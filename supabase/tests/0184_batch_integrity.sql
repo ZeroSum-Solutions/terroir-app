@@ -75,6 +75,22 @@ create function pg_temp.only(variadic p_allowed text[]) returns void language sq
  can_count='count'=any(p_allowed),can_place_sealed='place'=any(p_allowed),can_manage_places='manage'=any(p_allowed) where id='f1536000-0000-4000-8000-000000000004'$$;
 create function pg_temp.single_setup(n integer,p_key text) returns jsonb language sql as $$select public.pilot_materialize_bottles('f1534000-0000-4000-8000-000000000001',
  'f1535000-0000-4000-8000-000000000001',pg_temp.k(n),jsonb_build_object('version',1,'lotId',pg_temp.r(p_key)))$$;
+-- Later work on one bottle.
+create function pg_temp.command(n integer,b uuid,k text,extra jsonb default '{}') returns jsonb language sql as $$select
+ pg_temp.scope(n)||jsonb_build_object('bottleId',s.bottle_id,'lotId',s.lot_id,'wineId',s.wine_id,'capturedCapacityMl',s.captured_capacity_ml,
+ 'expectedVersion',s.state_version,'expectedRemainingMl',s.remaining_ml,'expectedStatus',s.status,'kind',k)||extra
+ from public.pilot_stock_bottles s where s.bottle_id=b$$;
+create function pg_temp.dispose(n integer,b uuid,k text,extra jsonb default '{}') returns jsonb language sql as $$select public.pilot_commit_write_off('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n),pg_temp.command(n,b,k,extra))$$;
+create function pg_temp.serve(n integer,b uuid,k text,extra jsonb default '{}') returns jsonb language sql as $$select public.pilot_commit_physical_service('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n),pg_temp.command(n,b,k,extra))$$;
+create function pg_temp.move_one(n integer,b uuid,p_package integer,p_to uuid) returns jsonb language sql as $$select pg_temp.place(n,jsonb_build_object('version',1,'kind','move',
+ 'bottleId',s.bottle_id,'lotId',s.lot_id,'packageId','f1537300-0000-4000-8000-00000000000'||p_package,'wineId',s.wine_id,'capturedCapacityMl',s.captured_capacity_ml,
+ 'expectedVersion',s.state_version,'expectedRemainingMl',s.remaining_ml,'expectedStatus','sealed','expectedRetired',false,'sourcePlaceId',s.custody_location_id,
+ 'destinationPlaceId',p_to,'reason','Synthetic single move','confirmsSameBottlePresent',true)) from public.pilot_stock_bottles s where s.bottle_id=b$$;
+create function pg_temp.sealed_bottle(p_key text) returns uuid language sql security definer as $$select b.id from public.physical_bottles b
+ where to_jsonb(b.lot_id)=pg_temp.r(p_key) and b.status='sealed' and not b.retired order by b.lot_ordinal limit 1$$;
+create function pg_temp.reverse_lot(n integer,p_key text) returns jsonb language sql as $$select public.pilot_commit_receipt('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n),
+ jsonb_build_object('version',1,'kind','reverse','source_ref','Synthetic batch correction','reason','Synthetic correction','receipt_id',
+ (select receipt_id from public.stock_cellar where to_jsonb(lot_id)=pg_temp.r(p_key))))$$;
 -- The guard of the 0178 down file, for this business only, so rows of a local demo cannot answer for it.
 create function pg_temp.down_guard() returns void language plpgsql as $$begin
  if exists(select 1 from public.stock_operations where kind in ('physical_materialize_batch','venue_sealed_batch_move')
@@ -189,6 +205,41 @@ insert into batch_results values('found-again',pg_temp.recount_at(64,pg_temp.r('
 select is(pg_temp.bottles_of('lot-later'),8::bigint,'retired bottles stay on record');
 select lives_ok('select pg_temp.check_setup(51)','so do a count that finds fewer and one that finds more again');
 
+-- Pouring, wasting, closing, moving, writing off, selling and undoing change bottles, never how many the set-up made.
+insert into batch_results values('open-bottle',to_jsonb(pg_temp.sealed_bottle('lot-later')));
+create function pg_temp.open_bottle() returns uuid language sql as $$select (pg_temp.r('open-bottle')#>>'{}')::uuid$$;
+insert into batch_results values('s-open',pg_temp.serve(100,pg_temp.open_bottle(),'open','{"preservationMethod":"none"}'));
+insert into batch_results values('s-pour',pg_temp.serve(101,pg_temp.open_bottle(),'pour','{"amountMl":150}'));
+insert into batch_results values('s-undo',pg_temp.serve(102,pg_temp.open_bottle(),'undo',jsonb_build_object('reversalOfOperationKey',pg_temp.k(101),'restoreMl',150,'confirmsSameBottlePresent',true)));
+select lives_ok('select pg_temp.check_setup(51)','an open bottle, a pour and its undo leave the receipt valid');
+insert into batch_results values('s-waste',pg_temp.serve(103,pg_temp.open_bottle(),'waste','{"amountMl":750,"reason":"Synthetic waste"}'));
+insert into batch_results values('s-close',pg_temp.serve(104,pg_temp.open_bottle(),'close'));
+select lives_ok('select pg_temp.check_setup(51)','so do a waste and an empty bottle');
+insert into batch_results values('lost-bottle',to_jsonb(pg_temp.sealed_bottle('lot-later')));
+insert into batch_results values('s-lost',pg_temp.dispose(105,(pg_temp.r('lost-bottle')#>>'{}')::uuid,'write_off','{"reason":"broken","note":null}'));
+select lives_ok('select pg_temp.check_setup(51)','so does a write-off');
+insert into batch_results values('s-back',pg_temp.dispose(106,(pg_temp.r('lost-bottle')#>>'{}')::uuid,'undo',
+ jsonb_build_object('reversalOfOperationKey',pg_temp.k(105),'restoreMl',750,'restoreStatus','sealed','confirmsSameBottlePresent',true)));
+insert into batch_results values('s-sale',pg_temp.dispose(107,pg_temp.sealed_bottle('lot-later'),'sell_bottle'));
+select lives_ok('select pg_temp.check_setup(51)','so do its undo and the sale of a whole bottle');
+insert into batch_results values('s-move',pg_temp.move_one(108,pg_temp.sealed_bottle('lot-later'),2,pg_temp.k(900)));
+insert into batch_results values('s-moves',pg_temp.move_many(109,pg_temp.batch(pg_temp.home(),pg_temp.k(900),1,(select count(*)::integer from public.physical_bottles b
+ join public.stock_lots l on l.id=b.lot_id where b.custody_location_id=pg_temp.home() and b.status='sealed' and not b.retired and l.package_id='f1537300-0000-4000-8000-000000000002'),2)));
+select lives_ok('select pg_temp.check_setup(51)','so do a single move and a batch move');
+-- A reversed delivery keeps its retired bottles and its first posting.
+insert into batch_results values('lot-reversed',to_jsonb(pg_temp.receive(11,2,2)));
+insert into batch_results values('reversed-setup',pg_temp.setup(55,pg_temp.lots('lot-reversed')));
+select lives_ok('select pg_temp.check_setup(55)','a set-up of two bottles is valid');
+insert into batch_results values('reversal',pg_temp.reverse_lot(56,'lot-reversed'));
+select is((select count(*) from public.physical_bottles where to_jsonb(lot_id)=pg_temp.r('lot-reversed') and retired),2::bigint,'the reversed delivery retires both bottles');
+select lives_ok('select pg_temp.check_setup(55)','a reversed delivery leaves the receipt valid');
+
+-- A single set-up at the very same time counts as later. One microsecond earlier does not.
+create function pg_temp.check_setup_beside(n integer,p_single integer,p_after interval) returns void language plpgsql as $$declare o public.stock_operations%rowtype;begin
+ o:=pg_temp.operation(n);o.committed_at:=(pg_temp.operation(p_single)).committed_at+p_after;perform stock_internal.check_setup_batch(o);end $$;
+select lives_ok($$select pg_temp.check_setup_beside(51,54,'0')$$,'a single set-up at the same time as the batch is allowed');
+select throws_ok($$select pg_temp.check_setup_beside(51,54,'1 microsecond')$$,'23514','PHYSICAL_SETUP_ORIGIN','a single set-up before the batch is refused');
+
 -- A set-up receipt that is not true. Key 51 created four bottles, 52 found them there, and 53 found a single set-up.
 select throws_ok($$select pg_temp.check_setup(51,pg_temp.lot_entry(51,'{"bottleCount":null}','0'))$$,'23514','PHYSICAL_RESULT_BINDING','a missing count is refused');
 select throws_ok($$select pg_temp.check_setup(51,pg_temp.lot_entry(51,'{"bottleCount":"4"}','4'))$$,'23514','PHYSICAL_RESULT_BINDING','a count in text is refused');
@@ -202,6 +253,28 @@ select throws_ok($$select pg_temp.check_setup(51,pg_temp.lot_entry(51,'{"bottleC
 select throws_ok($$select pg_temp.check_setup(52,pg_temp.lot_entry(52,'{"created":true}','4'))$$,'23514','PHYSICAL_SETUP_ORIGIN','a second batch cannot say that it created the same lot');
 select throws_ok($$select pg_temp.check_setup(53,pg_temp.lot_entry(53,'{"created":true}','2'))$$,'23514','PHYSICAL_SETUP_ORIGIN','a batch cannot claim a lot that a single set-up created');
 
+select throws_ok($$select pg_temp.check_setup(51,'{"lots":{"lotId":"x"}}')$$,'23514','PHYSICAL_RESULT_BINDING','lots that are no list are refused');
+select throws_ok($$select pg_temp.check_setup(51,'{"lots":null}')$$,'23514','PHYSICAL_RESULT_BINDING','so are missing lots');
+select throws_ok($$select pg_temp.check_setup(51,pg_temp.lot_entry(51,'{"bottleCount":0}','0'))$$,'23514','PHYSICAL_RESULT_BINDING','a lot without bottles is refused');
+select throws_ok($$select pg_temp.check_setup(51,pg_temp.lot_entry(51,'{"extra":1}','4'))$$,'23514','PHYSICAL_RESULT_BINDING','an unknown field of a lot is refused');
+select throws_ok($$select pg_temp.check_setup(51,'{"createdBottles":4.0}')$$,'23514','PHYSICAL_COMMAND_EFFECT_BINDING','a total written as 4.0 is refused');
+select throws_ok($$select pg_temp.check_setup(51,pg_temp.lot_entry(51,'{"bottleCount":4.0}','4'))$$,'23514','PHYSICAL_COMMAND_EFFECT_BINDING','a count written as 4.0 is refused');
+-- The same receipt, carried to another venue or business where these bottles are not.
+create function pg_temp.check_setup_in(p_tenant uuid,p_venue uuid) returns void language plpgsql as $$declare o public.stock_operations%rowtype;begin
+ o:=pg_temp.operation(51);o.owner_tenant_id:=p_tenant;o.venue_id:=p_venue;
+ o.canonical_payload:=stock_internal.command_payload(p_tenant,p_venue,o.actor_id,o.canonical_payload->4);
+ o.result:=o.result||jsonb_build_object('tenantId',p_tenant,'venueId',p_venue);perform stock_internal.check_setup_batch(o);end $$;
+select lives_ok($$select pg_temp.check_setup_in('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001')$$,'the receipt is valid at its own venue');
+select throws_ok($$select pg_temp.check_setup_in('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000002')$$,'23514','PHYSICAL_RESULT_BINDING','a lot of another venue is refused');
+select throws_ok($$select pg_temp.check_setup_in('f1534000-0000-4000-8000-000000000002','f1535000-0000-4000-8000-000000000003')$$,'23514','PHYSICAL_RESULT_BINDING','a lot of another business is refused');
+-- One extra bottle that is already retired, and a receipt that claims it. Only the received quantity shows that it is wrong.
+create function pg_temp.check_extra_bottle() returns void language plpgsql as $$begin
+ insert into public.physical_bottles(owner_tenant_id,venue_id,lot_id,wine_id,custody_location_id,lot_ordinal,captured_capacity_ml,remaining_ml,status,retired)
+ select b.owner_tenant_id,b.venue_id,b.lot_id,b.wine_id,b.custody_location_id,b.lot_ordinal+1,b.captured_capacity_ml,b.captured_capacity_ml,'sealed',true
+ from public.physical_bottles b where to_jsonb(b.lot_id)=pg_temp.r('lot-later') order by b.lot_ordinal desc limit 1;
+ perform pg_temp.check_setup(51,pg_temp.lot_entry(51,'{"bottleCount":5}','5'));end $$;
+select throws_ok('select pg_temp.check_extra_bottle()','23514','PHYSICAL_SETUP_ORIGIN','more created bottles than were received are refused');
+
 -- A set-up with an effect on stock. The added row is rolled back with the refusal.
 create function pg_temp.stray(n integer,p_what text) returns void language plpgsql as $$declare o public.stock_operations%rowtype;m public.stock_movements%rowtype;e public.physical_stock_events%rowtype;begin
  o:=pg_temp.operation(n);
@@ -212,10 +285,17 @@ create function pg_temp.stray(n integer,p_what text) returns void language plpgs
  perform stock_internal.check_batch_move(o);return;end if;
  m.id:=gen_random_uuid();m.operation_id:=o.id;m.actor_id:=o.actor_id;m.grant_id:=o.grant_id;m.grant_scope_kind:=o.grant_scope_kind;
  e.id:=gen_random_uuid();e.operation_id:=o.id;e.actor_ref:=o.actor_id;e.movement_id:=null;
- if p_what='movement' then insert into public.stock_movements select m.*;else insert into public.physical_stock_events select e.*;end if;
+ if p_what='movement' then insert into public.stock_movements select m.*;
+ elsif p_what='receipt' then insert into public.receipts(owner_tenant_id,venue_id,destination_location_id,operation_id,source_system,source_ref,received_by_actor_id,received_at)
+ values(o.owner_tenant_id,o.venue_id,pg_temp.home(),o.id,'manual_pilot','Synthetic stray receipt',o.actor_id,o.committed_at);
+ elsif p_what='observation' then insert into public.pilot_pos_observations values(gen_random_uuid(),o.owner_tenant_id,o.venue_id,o.id,'manual_pos','synthetic-stray','1',
+ 'f1537300-0000-4000-8000-000000000001',150,'sale',o.committed_at,o.committed_at,'Synthetic stray sale','manual',o.payload_sha256);
+ else insert into public.physical_stock_events select e.*;end if;
  perform stock_internal.check_setup_batch(o);end $$;
 select throws_ok($$select pg_temp.stray(51,'movement')$$,'23514','PHYSICAL_UNEXPECTED_EFFECT','a set-up with a stock movement is refused');
-select throws_ok($$select pg_temp.stray(51,'event')$$,'23514','PHYSICAL_UNEXPECTED_EFFECT','a set-up with a bottle event is refused');
+select throws_ok($$select pg_temp.stray(51,'event')$$,'23514','PHYSICAL_MOVEMENT_BINDING','a bottle event needs a movement of its own operation (0161), and a set-up may have none');
+select throws_ok($$select pg_temp.stray(51,'receipt')$$,'23514','PHYSICAL_UNEXPECTED_EFFECT','a set-up with a receipt is refused');
+select throws_ok($$select pg_temp.stray(51,'observation')$$,'23514','PHYSICAL_UNEXPECTED_EFFECT','a set-up with a sale record is refused');
 
 -- The limit in the check itself. The command never gets this far, so the bottles are made by hand, as the owner. The function always
 -- ends in an error, so those bottles are rolled back; LARGE_BATCH_ACCEPTED means that the check let them pass.
@@ -239,6 +319,7 @@ select throws_ok($$select pg_temp.stray(24,'conversion')$$,'23514','VENUE_BATCH_
 create function pg_temp.corrupt() returns trigger language plpgsql as $$declare mode text:=current_setting('batch_test.corruption',true);begin
  if tg_table_name='stock_movements' then
  if mode='kind' then new.kind:='count';
+ elsif mode='reason' then new.source_ref:='Another reason';
  elsif mode='receipt' then select r.id into strict new.receipt_id from public.receipts r where r.owner_tenant_id=new.owner_tenant_id and r.venue_id=new.venue_id and r.id<>new.receipt_id order by r.id limit 1;end if;
  elsif tg_table_name='stock_postings' then
  if mode='postings' then new.posting_ordinal:=3-new.posting_ordinal;end if;
@@ -257,7 +338,9 @@ create trigger a_batch_corrupt before insert on public.physical_stock_events for
 insert into batch_results values('spare',pg_temp.batch(pg_temp.k(900),pg_temp.home(),2,4));
 select pg_temp.keep_stock();
 select set_config('batch_test.corruption','kind',true);
-select throws_ok($$select pg_temp.move_many(70,pg_temp.r('spare'))$$,'23514','VENUE_BATCH_MOVE_BINDING','a movement of another kind is refused');
+select throws_ok($$select pg_temp.move_many(70,pg_temp.r('spare'))$$,'23514','PHYSICAL_MOVEMENT_BINDING','a movement of another kind is refused as soon as its event is written (0161)');
+select set_config('batch_test.corruption','reason',true);
+select throws_ok($$select pg_temp.move_many(70,pg_temp.r('spare'))$$,'23514','VENUE_BATCH_MOVE_BINDING','a movement with another reason is refused');
 select set_config('batch_test.corruption','receipt',true);
 select throws_ok($$select pg_temp.move_many(70,pg_temp.r('spare'))$$,'23514','VENUE_BATCH_MOVE_BINDING','a movement on another delivery is refused');
 select set_config('batch_test.corruption','postings',true);
@@ -275,14 +358,42 @@ drop trigger a_batch_corrupt on public.stock_movements;
 drop trigger a_batch_corrupt on public.stock_postings;
 drop trigger a_batch_corrupt on public.physical_stock_events;
 
+-- A stored event without a usable version. The triggers of 0154 and 0161 stop such a row, so they are off while it is made. The refusal rolls it all back.
+create function pg_temp.check_versions(p_before jsonb,p_after jsonb) returns void language plpgsql as $$begin
+ execute 'alter table public.physical_stock_events disable trigger user';
+ update public.physical_stock_events e set before_state=e.before_state||jsonb_build_object('stateVersion',p_before),after_state=e.after_state||jsonb_build_object('stateVersion',p_after)
+ where e.operation_id=(pg_temp.operation(24)).id and e.entry_ordinal=0;
+ if not found then raise exception 'FIXTURE_EVENT_MISSING';end if;
+ perform pg_temp.check_move(24);end $$;
+select throws_ok($$select pg_temp.check_versions('null','null')$$,'23514','VENUE_BATCH_MOVE_BINDING','a missing version is refused');
+select throws_ok($$select pg_temp.check_versions('-1','0')$$,'23514','VENUE_BATCH_MOVE_BINDING','a negative version is refused');
+select throws_ok($$select pg_temp.check_versions('"0"','"1"')$$,'23514','VENUE_BATCH_MOVE_BINDING','a version in text is refused');
+select lives_ok('select pg_temp.check_move(24)','the stored event itself is unchanged');
+
+-- The planner can answer both lookups of the set-up check from the new indexes.
+create function pg_temp.plan_of(p_query text) returns text language plpgsql as $$declare line text;plan text:='';begin
+ perform set_config('enable_seqscan','off',true);
+ for line in execute 'explain '||p_query loop plan:=plan||line||chr(10);end loop;
+ perform set_config('enable_seqscan','on',true);return plan;end $$;
+select matches(pg_temp.plan_of($$select 1 from public.stock_operations o where o.kind='physical_materialize_batch' and o.result->'lots' @> jsonb_build_array(jsonb_build_object('lotId','x','created',true))$$),
+ 'stock_operations_batch_setup_lots_idx','an earlier batch is found through its index');
+select matches(pg_temp.plan_of($$select 1 from public.stock_operations o where o.kind='physical_materialize' and o.result->>'lotId'='x' and o.committed_at<now()$$),
+ 'stock_operations_single_setup_lot_idx','an earlier single set-up is found through its index');
+
 -- Settling a batch that never got its answer. Package 1 has two bottles in the bin and two at home.
 create function pg_temp.settle(n integer,c jsonb) returns jsonb language sql as $$select public.pilot_settle_batch('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n),c)$$;
 create function pg_temp.given_up() returns bigint language sql security definer as $$select count(*) from public.pilot_given_up_keys where owner_tenant_id='f1534000-0000-4000-8000-000000000001'$$;
-create function pg_temp.settle_down_guard() returns void language plpgsql security definer as $$begin
- if exists(select 1 from public.pilot_given_up_keys where owner_tenant_id='f1534000-0000-4000-8000-000000000001') then
- raise exception using errcode='55000',message='GIVEN_UP_KEYS_DOWN_REQUIRES_NO_ROWS';end if;end $$;
+-- Made here, as the owner: a signed-in person cannot change a grant, an actor or a venue.
+create function pg_temp.revoke_four() returns boolean language sql security definer as $$update public.scope_grants set revoked_at=greatest(clock_timestamp(),granted_at),
+ revoked_by_actor_id='f1532000-0000-4000-8000-000000000001' where id='f1536000-0000-4000-8000-000000000004' returning revoked_at is not null$$;
+create function pg_temp.turn_off(n integer,p_off boolean) returns void language sql security definer as $$update public.actors set disabled_at=case when p_off then clock_timestamp() end
+ where id=('f1532000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid$$;
+create function pg_temp.archive(p_business boolean,p_venue boolean) returns void language sql security definer as $$
+ update public.tenants set archived_at=case when p_business then clock_timestamp() end where id='f1534000-0000-4000-8000-000000000001';
+ update public.venues set archived_at=case when p_venue then clock_timestamp() end where id='f1535000-0000-4000-8000-000000000001'$$;
+insert into public.scope_grants(id,actor_id,tenant_id,tenant_kind,scope_kind,role_label,can_view_catalog,granted_by_actor_id)
+values('f1536000-0000-4000-8000-000000000186','f1532000-0000-4000-8000-000000000005','f1534000-0000-4000-8000-000000000002','business','business_all','staff',true,'f1532000-0000-4000-8000-000000000001');
 insert into batch_results values('late',pg_temp.batch(pg_temp.k(900),pg_temp.home(),1,2));
-select lives_ok('select pg_temp.settle_down_guard()','without given-up keys the down guard lets the file run');
 set local role authenticated;
 select pg_temp.person(1);
 select pg_temp.keep_stock();
@@ -303,7 +414,20 @@ select ok(pg_temp.same_stock(),'none of this changed stock');
 -- The batch did happen: its receipt comes back and nothing is given up.
 select is(pg_temp.settle(70,pg_temp.r('spare')),pg_temp.r('spare-move')||'{"replayed":true}','a move that happened returns its receipt');
 select is(pg_temp.settle(51,pg_temp.lots('lot-later')),pg_temp.r('later')||'{"replayed":true}','so does a set-up');
-select is(pg_temp.given_up(),2::bigint,'and neither key is given up');
+select throws_ok($$select pg_temp.settle(70,pg_temp.batch(pg_temp.k(900),pg_temp.home(),1,4))$$,'23505','PHYSICAL_OPERATION_CONFLICT','a move that happened is not settled as another move');
+select throws_ok($$select pg_temp.settle(51,pg_temp.lots('lot-old'))$$,'23505','PHYSICAL_OPERATION_CONFLICT','nor a set-up as another set-up');
+select throws_ok($$select pg_temp.settle(23,pg_temp.r('late'))$$,'23505','PHYSICAL_OPERATION_CONFLICT','a key that another stock command used is a conflict');
+select is(pg_temp.given_up(),2::bigint,'and none of these keys is given up');
+-- An archived business or venue runs no batch, but its open requests can still be settled.
+select pg_temp.archive(true,false);
+select is(pg_temp.settle(70,pg_temp.r('spare')),pg_temp.r('spare-move')||'{"replayed":true}','an archived business still settles');
+select pg_temp.archive(false,true);
+select is(pg_temp.settle(80,pg_temp.r('late')),pg_temp.r('given-up')||'{"replayed":true}','so does an archived venue');
+select pg_temp.archive(false,false);
+select pg_temp.turn_off(1,true);
+select throws_ok($$select pg_temp.settle(70,pg_temp.r('spare'))$$,'42501','PHYSICAL_PERMISSION_DENIED','a disabled person settles nothing');
+select pg_temp.turn_off(1,false);
+select throws_ok($$select public.pilot_settle_batch('f1544000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(85),pg_temp.r('late'))$$,'42501','PHYSICAL_PERMISSION_DENIED','a private collection has no batches to settle');
 -- Someone else: no receipt, and no way to stop the batch of another person.
 select pg_temp.person(4);
 select throws_ok($$select pg_temp.settle(70,pg_temp.r('spare'))$$,'23505','PHYSICAL_OPERATION_CONFLICT','the receipt of another person stays private');
@@ -311,7 +435,9 @@ select is(pg_temp.settle(82,pg_temp.r('late'))->>'kind','stock_key_given_up','pe
 select pg_temp.person(5);
 select throws_ok($$select pg_temp.settle(83,pg_temp.r('late'))$$,'42501','PHYSICAL_PERMISSION_DENIED','a worker of only the second venue settles nothing at the first');
 select throws_ok($$select public.pilot_settle_batch('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000003',pg_temp.k(83),pg_temp.r('late'))$$,'42501','PHYSICAL_PERMISSION_DENIED','nor at a venue without a grant');
+select is(public.pilot_settle_batch('f1534000-0000-4000-8000-000000000002','f1535000-0000-4000-8000-000000000003',pg_temp.k(83),pg_temp.r('late'))->>'kind','stock_key_given_up','a grant for the whole business covers each of its venues');
 select pg_temp.person(4);
+select throws_ok($$select pg_temp.settle(83,'{"version":1,"kind":"batch_move"}')$$,'22023','VENUE_BATCH_COMMAND_INVALID','an incomplete move is refused');
 select throws_ok($$select pg_temp.settle(83,'{"version":1}')$$,'22023','PHYSICAL_COMMAND_INVALID','a command that is no batch is refused');
 select throws_ok($$select pg_temp.settle(83,null)$$,'22023','PHYSICAL_COMMAND_INVALID','so is no command');
 select throws_ok($$select public.pilot_settle_batch('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',null,pg_temp.r('late'))$$,'22023','PHYSICAL_COMMAND_INVALID','and no key');
@@ -319,17 +445,26 @@ select throws_ok($$select public.pilot_settle_batch('f1534000-0000-4000-8000-000
 select pg_temp.only('none');
 select throws_ok($$select pg_temp.move_many(34,pg_temp.batch(pg_temp.home(),pg_temp.k(900),1,1))$$,'42501','VENUE_PLACES_DENIED','without the right to move, a repeat is refused');
 select is(pg_temp.settle(34,pg_temp.batch(pg_temp.home(),pg_temp.k(900),1,1)),pg_temp.r('place-move')||'{"replayed":true}','but the sender can settle it');
-create function pg_temp.revoke_four() returns void language sql security definer as $$update public.scope_grants set revoked_at=greatest(clock_timestamp(),granted_at),
- revoked_by_actor_id='f1532000-0000-4000-8000-000000000001' where id='f1536000-0000-4000-8000-000000000004'$$;
-select pg_temp.revoke_four();
-select is(pg_temp.settle(34,pg_temp.batch(pg_temp.home(),pg_temp.k(900),1,1))->>'kind','venue_sealed_batch_move','also after all access was revoked');
-select is(pg_temp.settle(84,pg_temp.r('late'))->>'kind','stock_key_given_up','and can still give up a key');
 select ok(pg_temp.same_stock(),'settling changed no stock');
--- Person 1 can use a key that person 4 gave up: it only counts for its own sender.
+-- Person 1 can use a key that person 4 gave up: it only counts for its own sender. The answer of person 4 stays the same.
 select pg_temp.person(1);
 select is(pg_temp.move_many(82,pg_temp.r('late'))->'movedCount','1'::jsonb,'the key of another person still works for this one');
+select pg_temp.person(4);
+select is((pg_temp.settle(82,pg_temp.r('late'))-'actorId')||'{"replayed":true}',(pg_temp.r('given-up')-'actorId')||jsonb_build_object('operationKey',pg_temp.k(82),'replayed',true),'person 4 still gets the first answer');
+select throws_ok($$select pg_temp.settle(82,pg_temp.batch(pg_temp.k(900),pg_temp.home(),2,2))$$,'23505','PHYSICAL_OPERATION_CONFLICT','and still not for another move');
+-- Without an active grant there is no answer, for a batch that happened, a key given up or a new key.
+insert into batch_results values('rows',to_jsonb(pg_temp.given_up()));
+select ok(pg_temp.revoke_four(),'the access of person 4 is revoked');
+select throws_ok($$select pg_temp.settle(34,pg_temp.batch(pg_temp.home(),pg_temp.k(900),1,1))$$,'42501','PHYSICAL_PERMISSION_DENIED','after that the sender learns nothing about a move');
+select throws_ok($$select pg_temp.settle(82,pg_temp.r('late'))$$,'42501','PHYSICAL_PERMISSION_DENIED','nor about a key given up');
+select throws_ok($$select pg_temp.settle(84,pg_temp.r('late'))$$,'42501','PHYSICAL_PERMISSION_DENIED','and gives up no other key');
+select is(to_jsonb(pg_temp.given_up()),pg_temp.r('rows'),'no row was added');
 reset role;
-select throws_ok('select pg_temp.settle_down_guard()','55000','GIVEN_UP_KEYS_DOWN_REQUIRES_NO_ROWS','a given-up key stops the down migration');
+-- The row guard of the down file, word for word. A contract test compares the two.
+select throws_ok($down$do $$begin
+ if exists(select 1 from public.pilot_given_up_keys) then
+ raise exception using errcode='55000',message='GIVEN_UP_KEYS_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;$down$,'55000','GIVEN_UP_KEYS_DOWN_REQUIRES_NO_ROWS','a given-up key stops the down migration');
 select throws_ok($$update public.pilot_given_up_keys set given_up_at=now()$$,'23514','STOCK_HISTORY_IMMUTABLE','a given-up key cannot be changed');
 select throws_ok($$delete from public.pilot_given_up_keys$$,'23514','STOCK_HISTORY_IMMUTABLE','or taken back');
 select is((select string_agg(caller||' '||privilege,', ') from unnest(array['anon','authenticated','service_role']) caller cross join unnest(array['select','insert','update','delete','truncate']) privilege
@@ -339,7 +474,8 @@ select ok(has_function_privilege('authenticated','public.pilot_settle_batch(uuid
 
 -- Who can reach the functions.
 select is((select count(*) from pg_proc where oid in ('stock_internal.check_setup_batch(public.stock_operations)'::regprocedure,
- 'stock_internal.check_batch_move(public.stock_operations)'::regprocedure) and prosecdef and proconfig=array['search_path=""']),2::bigint,'both checks run as their owner with an empty search path');
+ 'stock_internal.check_batch_move(public.stock_operations)'::regprocedure,'stock_internal.guard_given_up_key()'::regprocedure,
+ 'public.pilot_settle_batch(uuid,uuid,uuid,jsonb)'::regprocedure) and prosecdef and proconfig=array['search_path=""']),4::bigint,'the checks, the guard and the settling run as their owner with an empty search path');
 select is((select string_agg(caller||' '||inner_function,', ') from unnest(array['anon','authenticated','service_role']) caller cross join unnest(array[
  'stock_internal.lock_setup_scope(uuid,uuid)','stock_internal.setup_batch_command(jsonb)','stock_internal.batch_move_command(jsonb)',
  'stock_internal.check_setup_batch(public.stock_operations)','stock_internal.check_batch_move(public.stock_operations)',
