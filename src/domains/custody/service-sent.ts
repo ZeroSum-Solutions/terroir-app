@@ -124,6 +124,7 @@ export type MarkStage = "pour-unanswered" | "unsent" | "waiting" | "refused" | "
 export function markStage(record: SentRecord, journal: PhysicalJournal | null): MarkStage | null {
   if (!record.mark) return null;
   if (journal && journal.status !== "confirmed" && holdsMark(record, journal)) {
+    if (journal.clearing) return "closed";
     return journal.status === "stale" || journal.status === "conflict" ? "refused" : "waiting";
   }
   return record.outcome ? "closed" : record.receipt === undefined ? "pour-unanswered" : "unsent";

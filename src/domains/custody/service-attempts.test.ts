@@ -6,7 +6,7 @@ import { findInHistory } from "./history-receipt";
 import { canonicalServicePayload, createServiceCommand, previewServiceCommand, type ServiceCommand } from "./physical-command";
 import { physicalRecoveryKey, readPhysicalJournalSnapshot, type PhysicalJournal } from "./physical-recovery";
 import { canonicalPhysicalRequest, type PhysicalRequest } from "./physical-request";
-import { answerEffect, applyAnswer, beginAttempt, clearRejected, isConfirmedKey, noteConfirmed, readLastConfirmed, undoAttempt } from "./service-attempts";
+import { answerEffect, applyAnswer, beginAttempt, beginClearing, endClearing, isConfirmedKey, noteConfirmed, readLastConfirmed, undoAttempt } from "./service-attempts";
 import { createDisposalCommand } from "./write-off";
 
 const user = id(90), key = physicalRecoveryKey(user, scope, "service");
@@ -57,11 +57,17 @@ describe("what an answer settles", () => {
     expect(answerEffect(journal(50, "confirmed", 1), journal(50, "uncertain", 1), false, status)).toBe("adopt");
   });
   it("keeps the entry of a refused later try until a person clears exactly that one", () => {
-    beginAttempt(storage, stored(), pour(50)); expect(() => clearRejected(storage, stored())).toThrow();
+    beginAttempt(storage, stored(), pour(50)); expect(() => beginClearing(storage, stored(), "absent")).toThrow(); expect(() => endClearing(storage, stored())).toThrow();
     const second = beginAttempt(storage, stored(), pour(50)); applyAnswer(storage, stored(), second, { kind: "refused" });
     expect(stored().journal).toMatchObject({ status: "uncertain", rejected: true, attempt: 2 });
-    const seen = stored(); beginAttempt(storage, stored(), pour(50)); expect(stored().journal!.rejected).toBeUndefined(); expect(() => clearRejected(storage, seen)).toThrow();
-    applyAnswer(storage, stored(), stored(), { kind: "refused" }); clearRejected(storage, stored()); expect(stored().journal).toBeNull();
+    const seen = stored(); beginAttempt(storage, stored(), pour(50)); expect(stored().journal!.rejected).toBeUndefined(); expect(() => beginClearing(storage, seen, "absent")).toThrow();
+    applyAnswer(storage, stored(), stored(), { kind: "refused" }); expect(() => beginClearing(storage, stored(), "refused")).toThrow(); expect(() => endClearing(storage, stored())).toThrow();
+    beginClearing(storage, stored(), "absent"); expect(() => beginAttempt(storage, stored(), pour(50))).toThrow(); expect(() => beginAttempt(storage, stored(), pour(51))).toThrow();
+    endClearing(storage, stored()); expect(stored().journal).toBeNull();
+  });
+  it("takes a receipt over an entry that is being cleared", () => {
+    const sent = beginAttempt(storage, stored(), pour(50)); beginAttempt(storage, stored(), pour(50)); applyAnswer(storage, stored(), stored(), { kind: "refused" }); beginClearing(storage, stored(), "absent");
+    applyAnswer(storage, stored(), sent, { kind: "confirmed", receipt: receipt(pour(50)) }); expect(stored().journal).toMatchObject({ status: "confirmed" }); expect(stored().journal!.clearing).toBeUndefined();
   });
   it("takes no receipt that isn't for exactly this entry", () => {
     const sent = beginAttempt(storage, stored(), pour(50));

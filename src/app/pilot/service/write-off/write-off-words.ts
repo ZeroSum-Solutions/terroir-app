@@ -41,6 +41,7 @@ export const RECORDED_AFTER_ALL = "An entry sent earlier from this tab was recor
 export const ALREADY_SENT = "This was already sent, perhaps from another tab, so it wasn’t sent again. Check the last entry above.";
 export const SETTLED_ELSEWHERE = "That entry was already settled, perhaps in another tab, so nothing was sent.";
 export const TAB_CHANGED = "Something was recorded or changed in another tab first, so nothing was sent. Check the entry against the stock shown now, then press again.";
+export const TAB_CHANGED_KEPT = "Something was recorded in another tab first, so nothing was changed. Stock is reloading; look at the entry again, then press again.";
 export const NOT_SENT = "Something changed just before sending, so nothing was sent. Your entry is kept. Check it, then press again.";
 export const NOT_CLEARED = "This device couldn’t clear the entry, so it is still kept. Try again, or reload the page.";
 /** The history read doesn’t say that a later count blocks an undo, so this is said only once the server has refused one. */
@@ -50,6 +51,9 @@ export const UNDO_REFUSED = "The server says this entry can no longer be undone.
 export const OPEN_BEHIND = "Stock isn’t up to date yet, so the bottle can’t be opened. Refresh stock above, then try again.";
 export const OPEN_UNSAVED = "This device can’t save the choice right now, so the bottle can’t be opened. Fix the saved entries above first.";
 export const CLEARED_RECORDED = "Cleared from this device. The bottle’s history already has this entry, so don’t enter it again.";
+export const CLEARED = "Cleared from this device. Look at how much the bottle holds now, and at its history, before recording anything on it.";
+export const CLEARING_LEFT = "You cleared this entry, but this device hasn’t finished removing it. It won’t be sent again.";
+export const SETUP_CLEARED = "Cleared from this device. Stock is reloading; look at what this delivery shows before setting up anything.";
 export const SETUP_REFUSED = "Not set up: this delivery’s bottles aren’t there to be set up any more. Discard this and reload stock.";
 export const SETUP_DISCARDED = "Discarded. Stock is reloading; set up what it shows then.";
 export const SETUP_TOO_MANY = "More than 1,000 bottles can’t be set up at once. Nothing was sent.";

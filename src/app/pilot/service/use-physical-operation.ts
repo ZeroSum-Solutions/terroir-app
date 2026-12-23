@@ -3,12 +3,12 @@ import {startTransition,useCallback,useEffect,useRef,useState,useLayoutEffect} f
 import type {StockWorkspace} from "@/domains/custody/stock-read";
 import {prepareCountDispatch,countDispatchCurrent} from "@/domains/custody/count-dispatch";
 import {canonicalPhysicalRequest,type PhysicalRequest} from "@/domains/custody/physical-request";
-import {applyAnswer,beginAttempt,clearRejected,isConfirmedKey,noteConfirmed,readLastConfirmed,undoAttempt,type AnswerEffect,type ServiceAnswer} from "@/domains/custody/service-attempts";
+import {applyAnswer,beginAttempt,beginClearing,endClearing,isConfirmedKey,noteConfirmed,readLastConfirmed,undoAttempt,type AnswerEffect,type ClearReason,type ServiceAnswer} from "@/domains/custody/service-attempts";
 import {assertPhysicalSnapshot,clearPhysicalSnapshot,settlePhysicalSnapshot,readPhysicalJournalSnapshot,physicalRecoveryKey,type PhysicalSnapshot,type PhysicalJournal,type RecoveryStorage} from "@/domains/custody/physical-recovery";
 import {stockTurnsSupported,waitForStockTurn} from "@/domains/custody/stock-turn";
 import {useWorkspaceAccess} from "./workspace-access";
 import {sendPhysicalRequest} from "./physical-client-api";
-import {ANSWER_WAITS,CLEARED_RECORDED,COMP_DISCARDED,COMP_NOTICE,FOUND_RECORDED,RECORDED_AFTER_ALL,RECORDING_OFF,REFUSED,REFUSED_AGAIN,SETUP_DISCARDED,SETUP_REFUSED,UNCONFIRMED} from "./write-off/write-off-words";
+import {ANSWER_WAITS,CLEARED,CLEARED_RECORDED,CLEARING_LEFT,COMP_DISCARDED,COMP_NOTICE,FOUND_RECORDED,RECORDED_AFTER_ALL,RECORDING_OFF,REFUSED,REFUSED_AGAIN,SETUP_CLEARED,SETUP_DISCARDED,SETUP_REFUSED,UNCONFIRMED} from "./write-off/write-off-words";
 export function operationStorage():RecoveryStorage|null{try{return window.localStorage;}catch{return null;}}
 const canonical=canonicalPhysicalRequest;
 /** What to say about a service entry as stored now. */
@@ -19,6 +19,12 @@ function serviceNotice(journal:PhysicalJournal,effect:AnswerEffect,refused:boole
  if(status==="stale"&&request.action==="materialize")return SETUP_REFUSED;
  return status==="confirmed"?request.action==="materialize"?"Bottles set up. Stock has not changed.":"Recorded.":status==="stale"?"Not recorded: stock changed since you started. Discard it and reload to try again."
   :status==="conflict"?"Not recorded: this entry doesn’t match what is stored. Discard it and reload to try again.":UNCONFIRMED;
+}
+/** What to say once an entry is let go. Only a definite refusal makes entering it again safe to suggest. */
+function clearedNotice({request:{action},clearing}:PhysicalJournal):string{
+ if(clearing==="recorded")return CLEARED_RECORDED;if(action==="comp")return COMP_DISCARDED;
+ if(clearing==="absent")return action==="materialize"?SETUP_CLEARED:CLEARED;
+ return action==="materialize"?SETUP_DISCARDED:"Discarded. Stock is reloading; enter it again once it shows.";
 }
 export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|"count",onConfirmed:(request?:PhysicalRequest)=>void){
  const accessCurrent=useWorkspaceAccess();
@@ -114,19 +120,23 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
    if(next.journal?.status==="confirmed"){callback.current(next.journal.request);return true;}
   }
  }
- function remove(clear:(token:PhysicalSnapshot)=>PhysicalSnapshot,said?:string){
+ function remove(clear:(token:PhysicalSnapshot)=>PhysicalSnapshot){
   if(!accessCurrent()||busyRef.current||!snapshot.current)return false;
-  try{const action=snapshot.current.journal?.request.action,next=clear(snapshot.current);restore(next,operationStorage());setNotice(said??(action==="comp"?COMP_DISCARDED:action==="materialize"?SETUP_DISCARDED:"Discarded. Stock is reloading; enter it again once it shows."));callback.current();return true;}
+  try{const before=snapshot.current.journal,next=clear(snapshot.current);restore(next,operationStorage());setNotice(before?clearedNotice(before):"");callback.current();return true;}
   catch{setBlocked(true);setNotice("The entry is still saved; this device couldn’t remove it. Reload the page.");return false;}
  }
  const abandonRejected=()=>remove(token=>clearPhysicalSnapshot(operationStorage(),token));
- /** After a person has confirmed that an entry the server won't check isn't recorded, or is (`known`) with another result. */
- const clearUnrecorded=(known=false)=>remove(token=>{const next=clearRejected(operationStorage(),token);if(known)recorded(token.journal!.request);return next;},known?CLEARED_RECORDED:undefined);
+ /** Service: stores that the entry is let go, before anything of it is removed. */
+ function startClearing(why:ClearReason){
+  if(!accessCurrent()||busyRef.current||!snapshot.current)return false;
+  try{const storage=operationStorage();restore(beginClearing(storage,snapshot.current,why),storage);setNotice("");return true;}catch{return false;}
+ }
+ const finishClearing=()=>remove(token=>{const next=endClearing(operationStorage(),token);if(token.journal!.clearing==="recorded")recorded(token.journal!.request);return next;});
  /** The bottle's history holds the entry: that settles it like the answer that never came. */
  function settleFound(receipt:unknown){
   const token=snapshot.current,storage=operationStorage();if(!accessCurrent()||busyRef.current||!token?.journal)return false;
   try{const {request}=token.journal,{effect,snapshot:next}=applyAnswer(storage,token,token,{kind:"confirmed",receipt});if(effect!=="confirmed")return false;recorded(request);restore(next,storage);setNotice(FOUND_RECORDED);callback.current(request);return true;}catch{return false;}
  }
  function isRetainedCurrent(){try{if(!accessCurrent()||!snapshot.current)return false;assertPhysicalSnapshot(operationStorage(),snapshot.current);return true;}catch{return false;}}
- return {journal,refusal,snapshot:displayedSnapshot,notice:notice||(journal?.rejected?REFUSED_AGAIN:""),blocked,busy,lastConfirmed,submit,adopt,abandonRejected,clearUnrecorded,settleFound,isRetainedCurrent,pending:journal!==null&&journal.status!=="confirmed"};
+ return {journal,refusal,snapshot:displayedSnapshot,notice:notice||(journal?.clearing?CLEARING_LEFT:journal?.rejected?REFUSED_AGAIN:""),blocked,busy,lastConfirmed,submit,adopt,abandonRejected,startClearing,finishClearing,settleFound,isRetainedCurrent,pending:journal!==null&&journal.status!=="confirmed"};
 }

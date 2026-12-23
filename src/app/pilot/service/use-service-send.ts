@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CustodyScope } from "@/domains/custody/contract";
 import { canonicalPhysicalRequest, type PhysicalRequest } from "@/domains/custody/physical-request";
-import { unresolved } from "@/domains/custody/service-attempts";
+import { unresolved, type ClearReason } from "@/domains/custody/service-attempts";
 import type { BottleForm } from "@/domains/custody/service-form";
 import { clearUnreadableSent, closeMark, dropRefusedSent, keepSent, markRequest, markState, noteAttempt, readSent, syncSent, takeBackSent, unanswered, type SentMark, type SentRecord } from "@/domains/custody/service-sent";
 import { takeStockTurn } from "@/domains/custody/stock-turn";
@@ -13,7 +13,7 @@ import { operationStorage, type usePhysicalOperation } from "./use-physical-oper
 import type { useServiceEditor } from "./use-service-editor";
 import { bottleCommand, entryIsRecord, entryMatchesCommand } from "./write-off/entry-state";
 import { sentStorage } from "./write-off/use-service-sent";
-import { ALREADY_SENT, COMP_ALREADY_CLOSED, COMP_ALREADY_LEFT, COMP_LEAVE_FAILED, COMP_LEAVE_LATE, COMP_LEFT, NOT_CLEARED, NOT_KEPT, NOT_SENT, OTHER_SENT, RECORDING_OFF, SETTLED_ELSEWHERE, TAB_BUSY, TAB_BUSY_KEPT, TAB_CHANGED, UNREADABLE_CLEARED, UNREADABLE_SENT } from "./write-off/write-off-words";
+import { ALREADY_SENT, COMP_ALREADY_CLOSED, COMP_ALREADY_LEFT, COMP_LEAVE_FAILED, COMP_LEAVE_LATE, COMP_LEFT, NOT_CLEARED, NOT_KEPT, NOT_SENT, OTHER_SENT, RECORDING_OFF, SETTLED_ELSEWHERE, TAB_BUSY, TAB_BUSY_KEPT, TAB_CHANGED, TAB_CHANGED_KEPT, UNREADABLE_CLEARED, UNREADABLE_SENT } from "./write-off/write-off-words";
 
 const same = (a: PhysicalRequest | undefined, b: PhysicalRequest) => !!a && canonicalPhysicalRequest(a) === canonicalPhysicalRequest(b);
 const SHOW_WAIT_MS = 250;
@@ -117,11 +117,16 @@ export function useServiceSend({ actorUserId, scope, editor, operation, accessCu
     const now = latest.current.operation.adopt();
     if (!now) { risk(NOT_CLEARED); return null; }
     if (now.raw !== raw || !now.journal) { risk(SETTLED_ELSEWHERE); return null; }
-    return now.journal.request;
+    // Stock is being read again for what the other tab recorded, and nothing is let go on old stock.
+    if (now.recorded) { risk(TAB_CHANGED_KEPT); return null; }
+    return now.journal;
   }
-  /** Lets go of an entry that isn't recorded: its form, then its record, and the journal last, so a stop halfway keeps the way out. */
-  function release(request: PhysicalRequest, clear: () => boolean) {
-    const storage = sentStorage(), { records } = readSent(storage, actorUserId, scope);
+  /** Lets go of an entry in fixed steps: the decision, its form, its record, and the journal last. Each can be done again after a stop halfway. */
+  function letGo(raw: string | null, why?: ClearReason) {
+    const journal = unchanged(raw);
+    if (!journal) return;
+    if (!journal.clearing && (!why || !latest.current.operation.startClearing(why))) return risk(NOT_CLEARED);
+    const { request } = journal, storage = sentStorage(), { records } = readSent(storage, actorUserId, scope);
     if (request.action === "comp") {
       const record = records.find(item => same(markRequest(item) ?? undefined, request));
       if (record) {
@@ -133,18 +138,20 @@ export function useServiceSend({ actorUserId, scope, editor, operation, accessCu
       if (!latest.current.dropForm(entry => record ? entryIsRecord(entry, record) : !entry.comp && entryMatchesCommand(entry, command))) return;
       if (!dropRefusedSent(storage, request)) return risk(NOT_CLEARED);
     }
-    clear();
+    latest.current.operation.finishClearing();
   }
   return { submitting, waiting, send,
     /** After a definite refusal. */
-    discard: (raw: string | null) => inTurn(() => { const request = unchanged(raw); if (request) release(request, latest.current.operation.abandonRejected); }),
+    discard: (raw: string | null) => inTurn(() => letGo(raw, "refused")),
     /** After a person confirmed that an entry the server won't check isn't recorded, or that the history has it with another result. */
-    clearUnrecorded: (raw: string | null, recorded: boolean) => inTurn(() => { const request = unchanged(raw); if (request) release(request, () => latest.current.operation.clearUnrecorded(recorded)); }),
+    clearUnrecorded: (raw: string | null, recorded: boolean) => inTurn(() => letGo(raw, recorded ? "recorded" : "absent")),
+    /** Only finishes what a person decided before, perhaps before a reload. */
+    finishClearing: (raw: string | null) => inTurn(() => letGo(raw)),
     settleFound: (raw: string | null, receipt: unknown) => inTurn(() => { if (unchanged(raw) && !latest.current.operation.settleFound(receipt)) risk(NOT_KEPT); }),
     clearUnreadable: () => inTurn(() => tell(clearUnreadableSent(sentStorage(), actorUserId, scope) ? { message: UNREADABLE_CLEARED, tone: "retained" } : { message: "This device couldn’t clear it. Try again, or reload the page.", tone: "risk" })),
     /** A clear choice of its own. It ends the mark on this device; the pour stays recorded. */
     leaveOrdinary: (record: SentRecord) => inTurn(() => {
-      latest.current.operation.adopt();
+      if (latest.current.operation.adopt()?.recorded) return risk(TAB_CHANGED_KEPT);
       const result = closeMark(sentStorage(), record, "left");
       if (result === "closed") { latest.current.dropForm(entry => entryIsRecord(entry, record)); tell({ message: COMP_LEFT, tone: "retained" }); }
       else risk(result === "sent" ? COMP_LEAVE_LATE : COMP_LEAVE_FAILED);

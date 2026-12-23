@@ -38,6 +38,7 @@ import { MarkPanel } from "./write-off/mark-panel";
 import { bottleNamer, requestWords } from "./write-off/request-words";
 import { UnansweredEntries } from "./write-off/unanswered-entries";
 import { UnrecordedCheck } from "./write-off/unrecorded-check";
+import { useFinishClearing } from "./write-off/use-finish-clearing";
 import { useMarkAfterPour, useServiceSent } from "./write-off/use-service-sent";
 import { COMP_FIRST, COMP_PRESS, COMP_UNSENT, COUNTED_SINCE, OPEN_BEHIND, OPEN_UNSAVED, RECORDING_OFF, RECORDING_OFF_KEPT, SETUP_TOO_MANY, TAB_WAITING, UNDO_REFUSED, markWords } from "./write-off/write-off-words";
 
@@ -275,6 +276,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const confirmedMarkWords = operation.journal?.status === "confirmed" && lastRequest?.action === "comp" ? `${lastRequest.command.amountMl} ml pour from ${bottleName(lastRequest.command.bottleId)}, on the house (${markWords(lastRequest.command)})` : "";
   const asked = operation.journal ? requestWords(operation.journal.request, data, bottleRef, sentMark) : "", rejectedRaw = operation.snapshot?.raw ?? null;
   const recoveryBlocked = recordingOff || outbox.waiting || operation.blocked || placementDirty || storageBlocked || readBehind;
+  useFinishClearing(operation.snapshot, !recoveryBlocked && !operation.busy, raw => void outbox.finishClearing(raw));
   const setupLots = data.lots.filter((lot) => lot.materializedCount === 0 && lot.packageCount > 0);
   return <div className="space-y-lg">
     <header><AvailabilityPanel data={data} refresh={refresh} readState={readState}><h2 className="break-words text-control text-grey">At <span className="font-medium text-ink">{data.context.venueName}</span> · {data.context.businessName}</h2></AvailabilityPanel></header>
@@ -284,8 +286,8 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
       onRemove={id => { removeEntry(id); statusRef.current?.focus(); }} /> : null}
     <OperationRecovery journal={operation.journal} summary={last && lastRow ? entrySummary(last, lastRow.identity.wineName) : confirmedMarkWords} asked={asked} busy={operation.busy} blocked={recoveryBlocked} retryBlocked={!canAct}
       focusAfter={selectedId ? [`bottle-result-${selectedId}`, `bottle-form-${selectedId}`] : undefined}
-      notice={recoveryNotice()} retry={retry} abandon={abandon} />
-    {canAct && operation.journal?.rejected && operation.snapshot ? <UnrecordedCheck key={operation.snapshot.raw} request={operation.journal.request} words={asked} disabled={operation.busy || recoveryBlocked}
+      notice={recoveryNotice()} retry={retry} abandon={abandon} finish={() => void outbox.finishClearing(rejectedRaw)} />
+    {canAct && operation.journal?.rejected && !operation.journal.clearing && operation.snapshot ? <UnrecordedCheck key={operation.snapshot.raw} request={operation.journal.request} words={asked} disabled={operation.busy || recoveryBlocked}
       read={bottleId => readBottleHistory(actorUserId, { actorId, tenantId, venueId }, bottleId)} onFound={async receipt => { await outbox.settleFound(rejectedRaw, receipt); statusRef.current?.focus(); }} onClear={async known => { await outbox.clearUnrecorded(rejectedRaw, known); statusRef.current?.focus(); }} /> : null}
     {mark && markShown && !markOnCard ? markPanel(bottleName(markBottle!)) : null}
     <UnansweredEntries orphans={kept.orphans} words={({ request, mark: own }) => requestWords(request, data, bottleRef, own)} unreadable={kept.unreadable} disabled={operation.busy || outbox.waiting || recordingOff} checkDisabled={frozen || operation.blocked || recordingOff || !canAct || placementDirty}

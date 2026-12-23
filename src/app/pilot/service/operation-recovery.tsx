@@ -6,6 +6,7 @@ import type { PhysicalJournal } from "@/domains/custody/physical-recovery";
 import { COMP_HEADING } from "./write-off/write-off-words";
 
 function heading(journal: PhysicalJournal): string {
+  if (journal.clearing) return "Not fully cleared yet";
   const rejected = journal.status === "stale" || journal.status === "conflict";
   if (journal.request.action === "comp") return COMP_HEADING[journal.status === "confirmed" ? "confirmed" : rejected ? "refused" : "waiting"];
   if (journal.status === "confirmed") return journal.request.action === "begin_count" ? "Count started" : journal.request.action === "materialize" ? "Bottles set up" : "Recorded";
@@ -15,9 +16,9 @@ function heading(journal: PhysicalJournal): string {
 }
 
 /** What happened to the last entry sent from this device, with the only safe next steps. Empty while nothing needs attention. */
-export function OperationRecovery({ journal, summary = "", asked = "", busy, blocked, retryBlocked = false, saidBelow, focusAfter, notice, retry, abandon }: {
+export function OperationRecovery({ journal, summary = "", asked = "", busy, blocked, retryBlocked = false, saidBelow, focusAfter, notice, retry, abandon, finish }: {
   journal: PhysicalJournal | null; /** What a recorded entry did. */ summary?: string; /** What an entry that isn’t recorded, or isn’t known to be, asks for. */ asked?: string; busy: boolean; blocked: boolean; retryBlocked?: boolean; saidBelow?: string; /** Ids to return focus to once an entry is confirmed, the first that is on the page. */ focusAfter?: string[]; notice: string;
-  retry: () => void; abandon: () => void;
+  retry: () => void; abandon: () => void; /** Finishes clearing an entry that was let go. */ finish?: () => void;
 }) {
   const status = useRef<HTMLParagraphElement>(null);
   const card = useRef<HTMLElement>(null);
@@ -53,7 +54,7 @@ export function OperationRecovery({ journal, summary = "", asked = "", busy, blo
     {pending && asked ? <p className="break-words text-control">{asked}</p> : null}
     <p ref={status} tabIndex={-1} role="status" className={`rounded-sm text-control focus-ring ${said === notice ? "text-ink-soft" : "font-medium"}`}>{said}</p>
     {pending ? <div className="mt-sm flex flex-wrap gap-sm">
-      {rejected ? <PressButton disabled={busy || blocked} onClick={() => { status.current?.focus(); abandon(); }}>Discard and reload stock</PressButton>
+      {journal.clearing ? <PressButton disabled={busy || blocked} onClick={() => { status.current?.focus(); finish?.(); }}>Finish clearing</PressButton> : rejected ? <PressButton disabled={busy || blocked} onClick={() => { status.current?.focus(); abandon(); }}>Discard and reload stock</PressButton>
         : <PressButton tone="primary" busy={busy} disabled={busy || blocked || retryBlocked} onClick={retry}>Check and send again</PressButton>}
     </div> : null}
   </section>;

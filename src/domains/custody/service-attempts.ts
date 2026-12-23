@@ -8,7 +8,8 @@ import { canonicalPhysicalRequest, matchesPhysicalReceipt, type PhysicalRequest 
  * receipt says the request is recorded, whichever try it answers, so it always wins.
  */
 const same = (journal: PhysicalJournal | null, request: PhysicalRequest) => journal?.canonicalRequest === canonicalPhysicalRequest(request);
-export const unresolved = (journal: PhysicalJournal | null) => journal?.status === "prepared" || journal?.status === "uncertain";
+/** May still be sent. One a person let go never is. */
+export const unresolved = (journal: PhysicalJournal | null) => !journal?.clearing && (journal?.status === "prepared" || journal?.status === "uncertain");
 /** Tries already begun. Entries saved before tries were numbered count as one once they were sent. */
 export const attemptsOf = (journal: PhysicalJournal) => journal.attempt ?? (journal.status === "prepared" ? 0 : 1);
 
@@ -55,9 +56,19 @@ export function applyAnswer(storage: RecoveryStorage | null, stored: PhysicalSna
   return { effect, snapshot: writePhysicalSnapshot(storage, stored, effect === "rejected" ? { ...base, status: "uncertain", rejected: true }
     : { ...base, status: effect, ...(answer.kind === "confirmed" ? { receipt: answer.receipt } : {}) }) };
 }
-/** Forgets a request the server won't take, once a person has confirmed that it isn't recorded. Only exactly the one they looked at. */
-export function clearRejected(storage: RecoveryStorage | null, expected: PhysicalSnapshot): PhysicalSnapshot {
-  if (!expected.journal?.rejected) throw new Error("receipt_required");
+export type ClearReason = NonNullable<PhysicalJournal["clearing"]>;
+/**
+ * Letting an entry go takes several removals, so the decision is stored first. Whatever stops it halfway, the entry can
+ * then only be finished clearing. `refused`: the server said no. `absent`, `recorded`: it won't check the entry, and a
+ * person confirmed what the history says. Only exactly the entry they looked at.
+ */
+export function beginClearing(storage: RecoveryStorage | null, expected: PhysicalSnapshot, clearing: ClearReason): PhysicalSnapshot {
+  if (!expected.journal) throw new Error("missing_operation");
+  return writePhysicalSnapshot(storage, expected, { ...expected.journal, clearing });
+}
+/** The last step, once nothing else of the entry is kept. */
+export function endClearing(storage: RecoveryStorage | null, expected: PhysicalSnapshot): PhysicalSnapshot {
+  if (!expected.journal?.clearing) throw new Error("receipt_required");
   return writePhysicalSnapshot(storage, expected, null);
 }
 
