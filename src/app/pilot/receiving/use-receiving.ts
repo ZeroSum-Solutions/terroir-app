@@ -174,19 +174,20 @@ export function useReceiving(initialScope?: Selection) {
     candidate: privateRecord.draft.attempt.candidate,
     submission: { ...privateRecord.submission, costRecord: { id: privateRecord.id, revision: privateRecord.revision } } } : null;
   const pending = privateSubmission ?? legacyPending;
-  const delivery = useDeliveryReview(scope, pending, (row) => {
+  const delivery = useDeliveryReview(scope, pending, (row, adopted) => {
     if (!scope?.actorUserId) return false;
     const draft: ReceivingDraft = { version: 1, scope: receivingScopeSchema.parse({ actorUserId: scope.actorUserId, businessId: scope.businessId, venueId: scope.venueId }),
       query: row?.product ?? "", packageCount: row ? row.accepted : "1", sourceRef: row?.sourceRef ?? "",
       attempt: row?.candidate && row.operationKey ? { candidate: row.candidate, operationKey: row.operationKey } : null };
     draftRef.current = draft; setQuery(draft.query); setPackageCount(draft.packageCount); setSourceRef(draft.sourceRef); setAttempt(draft.attempt); setLookup(null);
     // The last saved receipt is not this row's: its success card would stand over other numbers.
-    if (row) { setRecorded(null); cost.syncBase(draft); if (!draft.attempt && row.disposition === "substitution") setNotice(NOTE.substituted); }
+    if (adopted) void cost.adopt(draft); else if (row) cost.syncBase(draft);
+    if (row) { setRecorded(null); if (!draft.attempt && row.disposition === "substitution") setNotice(NOTE.substituted); }
     const kept = saveReceivingDraft(draft); if (!kept) setRecoveryBlocked(true); return kept;
   }, () => draftRef.current);
   useEffect(() => { retentionGuardRef.current = () => cost.canLeave() && delivery.canLeave(); }, [cost, delivery]);
   useLayoutEffect(() => { accessActions.current = { cost, delivery }; });
-  const costBlocked = access !== "verified" || cost.checking || cost.blocked && !cost.costFreeAllowed || delivery.blocked || cost.hasBoundPending && !pending;
+  const costBlocked = access !== "verified" || cost.checking || cost.blocked && !cost.costFreeAllowed || cost.stray !== null || delivery.blocked || cost.hasBoundPending && !pending;
 
   function edit(patch: Partial<Pick<ReceivingDraft, "query" | "packageCount" | "sourceRef" | "attempt">>) {
     if (!draftRef.current || pending || costBlocked || workingRef.current !== null) return;
@@ -289,7 +290,7 @@ export function useReceiving(initialScope?: Selection) {
       sourceRef: reference, expectedActorUserId: scope.actorUserId,
     };
     if (!pending && !cost.fits(submission)) {
-      if (draftRef.current) cost.syncBase(draftRef.current);
+      if (draftRef.current) void cost.adopt(draftRef.current);
       setNotice("The cost was checked for other details than this receipt has now, so nothing was sent. Check the cost again, then save."); return;
     }
     const generation = generationRef.current;

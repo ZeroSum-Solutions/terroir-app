@@ -13,8 +13,8 @@ const CHANGED = "This delivery list was changed in another tab, so your last cha
 type Pending = { candidate: LookupCandidateView; submission: ReceiptSubmission } | null;
 /** The request as the list may keep it: without its cost, but with the id of the private record that holds it. */
 const forList = (pending: NonNullable<Pending>) => ({ candidate: pending.candidate, submission: safeDeliverySubmission(pending.submission), costRecordId: pending.submission.costRecord?.id });
-/** `restore` shows a row in the entry form, or empties the form for null. It answers false when the browser didn't keep that. */
-export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending, restore: (row: DeliveryRow | null) => boolean | void, getBase: () => ReceivingDraft | null) {
+/** `restore` shows a row in the entry form, or empties the form for null; `adopted` when it comes with the list of another tab. It answers false when the browser didn't keep that. */
+export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending, restore: (row: DeliveryRow | null, adopted?: boolean) => boolean | void, getBase: () => ReceivingDraft | null) {
   const actor = scope?.actorUserId, business = scope?.businessId, venue = scope?.venueId;
   const identity = actor ? `${actor}:${business}:${venue}` : null;
   const [state, setState] = useState<{ identity: string | null; draft: DeliveryDraft | null; snapshot: DeliveryDraftSnapshot | null; blocked: boolean; notice: string; /** The list another tab saved meanwhile, until the person chose one. */ other?: DeliveryDraftSnapshot | null }>({ identity: null, draft: null, snapshot: null, blocked: true, notice: "" });
@@ -176,7 +176,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
     update({ ...ref.current, draft: next, snapshot: kept, blocked: false, other: null, notice: "" });
     // A receipt that still has to be sent again stays in the form, also when its row was already marked as saved.
     const sending = pendingRef.current?.submission.operationKey;
-    return restoreRef.current(next.rows.find(row => sending !== undefined && row.operationKey === sending) ?? next.rows.find(row => row.id === next.activeRowId) ?? null) !== false;
+    return restoreRef.current(next.rows.find(row => sending !== undefined && row.operationKey === sending) ?? next.rows.find(row => row.id === next.activeRowId) ?? null, keep === "saved") !== false;
   }
   /** Clears the list on the screen. A list another tab changed meanwhile was never looked at here, so it is shown instead of cleared. */
   function clear() {
@@ -185,7 +185,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
       if (retain(emptyDelivery(draft.scope), true)) return true;
       const { other } = ref.current; if (!other) { update({ ...ref.current, draft }); return false; }
       update({ ...ref.current, draft: other.value, snapshot: other, blocked: false, other: null, notice: "The list was changed in another tab, so it wasn’t cleared. This is the list as it is now. Clear it again if you still want to." });
-      restoreRef.current(other.value.rows.find(row => row.id === other.value.activeRowId) ?? null); return false;
+      restoreRef.current(other.value.rows.find(row => row.id === other.value.activeRowId) ?? null, true); return false;
     } catch { return false; }
   }
   function resumeAccess() {

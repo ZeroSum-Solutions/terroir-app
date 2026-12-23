@@ -114,7 +114,7 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
         <p role="status" className="text-body-sm text-ink-soft">This delivery has 100 wines, the most one delivery can hold, and every one is finished.</p>
         <PressButton className="mt-sm" disabled={busy || delivery.blocked} onClick={startNewDelivery}>Start a new delivery</PressButton>
       </div> : null}
-      {(pending || recoveryBlocked && !asksWhich) && !savingList ? (
+      {(pending || recoveryBlocked && !asksWhich && !cost.stray) && !savingList ? (
         <p role="status" className="text-body-sm text-grey">
           {recoveryBlocked ? "This browser couldn’t keep or check your receiving entries, so nothing more can be sent yet."
             : "The receipt below isn’t confirmed as recorded. Send it again before starting another."}

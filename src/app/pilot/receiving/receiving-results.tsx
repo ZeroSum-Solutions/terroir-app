@@ -104,7 +104,7 @@ export function ReceiptForm({ receiving, scope, rowLocked, ended = false, headin
   const { attempt, packageCount, setPackageCount, sourceRef, setSourceRef, cost, delivery, busy, pending, recoveryBlocked } = receiving;
   // Dropping a cost that was never sent stays possible while it isn't kept, or once access ended: the page can't be left with it.
   const canDrop = !busy && !delivery.blocked;
-  if (!attempt) return <OpenCost cost={cost} canDiscard={canDrop} alone />;
+  if (!attempt || cost.stray) return <OpenCost cost={cost} canDiscard={canDrop} alone />;
   const kind = attempt.candidate.packageKind;
   const fieldLocked = pending !== null || recoveryBlocked || rowLocked || ended;
   // A save that broke off before the ledger was asked leaves the row frozen for a cost that is still open: that cost can be checked again.

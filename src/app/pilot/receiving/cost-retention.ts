@@ -42,6 +42,22 @@ export function costFits(draft: CostDraft, submission: ReceiptSubmission): boole
     && String(Number(draft.packageCount)) === String(submission.packageCount) && draft.sourceRef.trim() === submission.sourceRef;
 }
 
+/** True when a cost and a receipt are the same request for the same wine. */
+export function isSameReceipt(cost: CostDraft, receipt: ReceivingDraft): boolean {
+  const ours = cost.attempt, theirs = receipt.attempt;
+  return ours?.operationKey === theirs?.operationKey && ours?.candidate.approvalId === theirs?.candidate.approvalId && ours?.candidate.packageId === theirs?.candidate.packageId;
+}
+/** A cost without a receipt it could still be saved with: `saved` when that receipt is finished, `moved` when the list on the screen has another one. */
+export type StrayCost = "saved" | "moved";
+export const STRAY: Record<StrayCost, string> = {
+  saved: "A cost is still open for a receipt that is already finished. Discard the cost to go on.",
+  moved: "A cost is still open for another receipt than the one on the screen. Discard the cost to go on.",
+};
+/** What to say when a price that was never kept goes with the receipt it was typed for. */
+export function typedPriceDropped(draft: CostDraft, record: PrivateCostRecord | null): string | null {
+  return hasUnsavedPrice(draft, record) && price(draft) ? `The cost you typed, ${price(draft)}, was for another receipt than the one on the screen now, so it was dropped.` : null;
+}
+
 /** True when an open cost belongs to another receipt than this one. Its price says nothing about this receipt, so it is never offered for it. */
 export function isForOtherReceipt(conflict: PrivateCostRecord | null, draft: CostDraft | null): boolean {
   const theirs = conflict?.draft.attempt?.operationKey, ours = draft?.attempt?.operationKey;

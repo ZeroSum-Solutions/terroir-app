@@ -37,9 +37,10 @@ export function CostRetentionRetry({ cost }: { cost: ReturnType<typeof useReceiv
 /** What is left to do about an open cost that isn't tied to a receipt yet: choose, keep or drop it. It never depends on a chosen wine. */
 export function OpenCost({ cost, canDiscard, alone = false }: { cost: Cost; canDiscard: boolean; /** No price field is on the screen, so the price is said here. */ alone?: boolean }) {
   if (!cost.draft) return null;
-  const still = cost.outstanding > 0 || cost.phase !== "idle", unsent = cost.record === null || cost.record.state === "draft";
+  const still = cost.outstanding > 0 || cost.phase !== "idle", unsent = cost.record === null || cost.record.state === "draft", wine = cost.draft.attempt?.candidate;
   return <div>
-    {alone && unsent ? <p className="break-words text-control">A cost is open here: {priceOf(cost.draft)}. Find its wine to go on, or discard it.</p> : null}
+    {alone && unsent ? <p className="break-words text-control">{cost.stray ? `A cost is still open: ${priceOf(cost.draft)}${wine ? ` for ${wineWords(wine)}` : ""}. ${cost.stray === "saved" ? "That receipt is already finished, so the cost can’t be added to it here" : "The list on the screen has another receipt now, so the cost isn’t used for it"}. Discard this cost to go on.`
+      : `A cost is open here: ${priceOf(cost.draft)}. Find its wine to go on, or discard it.`}</p> : null}
     {cost.unsaved ? <p role="status" className="mt-sm text-body-sm text-ink-soft">This cost is only on this page until you tick that it is right.</p> : null}
     <CostKeptElsewhere cost={cost} disabled={still} />
     <div className="flex flex-wrap gap-sm"><CostRetentionRetry cost={cost} />
