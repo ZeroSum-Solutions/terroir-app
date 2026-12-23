@@ -13,7 +13,8 @@ vi.mock("@/adapters/pilot/reconciliation", () => ({ readLiveReconciliationWindow
 const request = () => new Request(`http://localhost/api/pilot/brief?businessId=${SCOPE.tenantId}&venueId=${SCOPE.venueId}`);
 const view = {
   status: "available", posIncluded: true, windowSource: "count_sessions", cutoff: "2020-01-02T00:00:00.000000Z", inputSha256: "a".repeat(64),
-  packages: [{ status: "available", packageId: id(50), label: "SECRET_GAP", counted: 500, unexplained: -200, count: { countedAt: "2020-01-02T00:00:00.000000Z" } }],
+  packages: [{ status: "available", packageId: id(50), label: "SECRET_GAP", counted: 500, unexplained: -200, count: { countedAt: "2020-01-02T00:00:00.000000Z" },
+    window: { openingAt: "2020-01-01T00:00:00.000000Z", cutoff: "2020-01-02T00:00:00.000000Z", openingBasis: "count", openingSessionIds: [id(300)], closingSessionIds: [id(301)] } }],
 };
 
 function signIn(capabilities: Row, failing: string[] = []) {

@@ -61,7 +61,13 @@ function sameVenue(a: VenueSelection, b: { businessId?: string; venueId?: string
     && a.venueId.toLowerCase() === b.venueId.toLowerCase();
 }
 
-/** Today at one venue: what needs a decision, then what happened recently. */
+/** True when a card came back decided or undone. Opening its details also returns it, with nothing changed. */
+function hasMoved(items: readonly (ProposalView | CountProposalItem)[] | undefined, next: ProposalView | CountProposalView): boolean {
+  const before = items?.find((item) => item.id === next.id);
+  return before !== undefined && (before.status !== next.status || before.undoState !== next.undoState);
+}
+
+/** Today at one venue: what needs a decision, what is worth a look, then what happened recently. */
 export function TodayClient({ initialScope }: { initialScope?: VenueSelection }) {
   const businessId = initialScope?.businessId;
   const venueId = initialScope?.venueId;
@@ -110,7 +116,11 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
   // Its own read: advice that is slow or down never holds up a decision.
   const { brief, retry: retryBrief } = useBrief(load?.kind === "loaded" ? load.scope : initialScope ?? null, sessionEpoch, attempt);
 
+  const proposals = load?.kind === "loaded" ? load.proposals : undefined;
+  const countProposals = load?.kind === "loaded" ? load.countProposals : undefined;
+  // A decision can change what the advice rests on, so the advice is read again after one.
   const replace = useCallback((next: ProposalView) => {
+    if (hasMoved(proposals, next)) retryBrief();
     setState((current) => current?.load.kind === "loaded"
       ? {
         ...current,
@@ -120,9 +130,10 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
         },
       }
       : current);
-  }, []);
+  }, [proposals, retryBrief]);
 
   const replaceCount = useCallback((next: CountProposalView) => {
+    if (hasMoved(countProposals, next)) retryBrief();
     setState((current) => current?.load.kind === "loaded"
       ? {
         ...current,
@@ -132,7 +143,7 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
         },
       }
       : current);
-  }, []);
+  }, [countProposals, retryBrief]);
 
   const refresh = useCallback(() => setAttempt((n) => n + 1), []);
   const openAssistant = useCallback(() => {
@@ -218,8 +229,8 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
         onReplaceReceiving={replace}
         onReplaceCount={replaceCount}
         onReload={refresh}
+        advice={<AdvisorySection state={brief} scope={load.scope} onRetry={retryBrief} />}
       />
-      <AdvisorySection state={brief} scope={load.scope} onRetry={retryBrief} />
     </div>
   );
 }

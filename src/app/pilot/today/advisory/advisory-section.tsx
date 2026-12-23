@@ -13,7 +13,7 @@ const FAILED: Record<BriefKind, string> = {
 };
 
 /**
- * Advice, below the decisions and never counted among them. A card has no confirm button: it links
+ * Advice, directly below what is waiting and never counted among the decisions. A card has no confirm button: it links
  * to the screen where a person can act. A source that failed says so in its own line, so its
  * silence is never read as good news.
  */
@@ -22,7 +22,7 @@ export function AdvisorySection({ state, scope, onRetry }: { state: BriefState; 
   const cards = state.kind === "loaded" ? state.brief.cards : [];
   const failed = state.kind === "loaded"
     ? BRIEF_KINDS.filter((kind) => state.brief.sources[kind] === "unavailable").map((kind) => FAILED[kind])
-    : ["Suggestions can't load right now. Everything above is unaffected."];
+    : ["Suggestions can't load right now. Your decisions are unaffected."];
   if (cards.length === 0 && failed.length === 0) return null;
   return (
     <section aria-labelledby="today-advisory-heading" className="flex min-w-0 flex-col gap-md">
