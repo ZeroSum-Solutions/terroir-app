@@ -149,6 +149,11 @@ describe("a count that lands between the reads", () => {
     const { client } = db(place, { after: { "lots 1": () => { place.grants = [{ ...access(80), revoked_at: "2026-10-12T12:00:00Z" }]; }, "bottles 1": () => { place.grants = [{ ...access(80), revoked_at: "2026-10-12T12:00:00Z" }, access(81)]; } } });
     expect(await readAdviceCandidates(client, scope, only)).toMatchObject([{ sealedPackages: 0, openBottles: 1 }]);
   });
+  it("shows nothing, and no half of a count, when access ends while the stock is read", async () => {
+    const place: Place = { lots: [lot(20, 3)], bottles: [holding(21, 100)], volume: 1 };
+    const { client } = db(place, { after: { "lots 1": () => { place.grants = [{ ...access(80), revoked_at: "2026-10-12T12:00:00Z" }]; } } });
+    expect(await readAdviceCandidates(client, scope)).toEqual([]);
+  });
   it("gives up instead of showing open bottles that never settle", async () => {
     const place: Place = { lots: sealed(1, 1), bottles: [holding(21, 700)], volume: 1 };
     const pour = () => { place.volume! += 1; };
