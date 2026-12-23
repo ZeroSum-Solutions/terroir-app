@@ -15,16 +15,28 @@ import TodayPage from "./today/page";
 
 describe.each([["Today", TodayPage], ["Count", CountPage], ["Receiving", ReceivingPage], ["Service", ServicePage]])("the %s page", (_page, Page) => {
   beforeEach(() => { seen.mockClear(); });
-  // A broken link keeps its empty ids: dropping them would open the person's only venue under another workspace's name.
+  const B = "a0000000-0000-4000-8000-000000000001", V = "a0000000-0000-4000-8000-000000000002";
   it.each([
     ["no venue in the address", {}, undefined],
-    ["one venue", { businessId: "b", venueId: "v" }, { businessId: "b", venueId: "v" }],
-    ["a missing venue", { businessId: "b" }, { businessId: "b", venueId: "" }],
-    ["a repeated venue", { businessId: "b", venueId: ["v", "w"] }, { businessId: "b", venueId: "" }],
-    ["a personal collection", { tenantId: "p" }, { businessId: "", venueId: "" }],
-    ["a personal collection beside a venue", { tenantId: "p", businessId: "b", venueId: "v" }, { businessId: "", venueId: "" }],
-  ])("passes on %s", async (_name, params, expected) => {
-    renderToStaticMarkup(await Page({ searchParams: Promise.resolve(params) }));
+    ["one venue", { businessId: B, venueId: V }, { businessId: B, venueId: V }],
+  ])("opens with %s", async (_name, params, expected) => {
+    const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve(params) }));
     expect(seen.mock.calls).toEqual([[expected]]);
+    expect(html).not.toContain("doesn’t name a venue");
+  });
+  // Dropping a broken id would open the person's only venue under another workspace's name.
+  it.each([
+    ["a missing venue", { businessId: B }],
+    ["a missing business", { venueId: V }],
+    ["a repeated venue", { businessId: B, venueId: [V, B] }],
+    ["a repeated business", { businessId: [B, V], venueId: V }],
+    ["empty ids", { businessId: "", venueId: "" }],
+    ["an id cut short", { businessId: B, venueId: V.slice(0, -1) }],
+    ["a personal collection", { tenantId: B }],
+    ["a personal collection beside a venue", { tenantId: B, businessId: B, venueId: V }],
+  ])("says the link is broken for %s, and opens no venue", async (_name, params) => {
+    const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve(params) }));
+    expect(seen).not.toHaveBeenCalled();
+    expect(html).toContain("This link doesn’t name a venue Terroir can open. Choose a venue from the menu.");
   });
 });

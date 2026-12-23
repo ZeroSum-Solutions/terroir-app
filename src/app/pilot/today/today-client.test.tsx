@@ -81,14 +81,6 @@ async function typeSearch(value: string) {
 }
 
 describe("TodayClient unified inbox", () => {
-  it("sends a broken link to the server instead of opening the only venue", async () => {
-    const asked: string[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => { asked.push(String(url)); return json(403, { code: "forbidden" }); }));
-    await act(async () => { root.render(<TodayClient initialScope={{ businessId: "", venueId: "" }} />); });
-    expect(asked.length).toBeGreaterThan(0);
-    for (const url of asked) expect(url).toMatch(/[?&]businessId=&venueId=(&|$)/);
-  });
-
   it("stably orders receiving and count proposals pending-first, newest-first, with deterministic ID tiebreaker", async () => {
     const recPendingOlder = proposalView({ id: id(2), status: "pending", createdAt: "2026-12-01T10:00:00Z" });
     const recPendingTieA = proposalView({ id: id(1), status: "pending", createdAt: "2026-12-01T10:00:00Z" });
