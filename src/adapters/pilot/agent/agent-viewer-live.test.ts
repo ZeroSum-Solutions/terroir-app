@@ -173,7 +173,7 @@ const hash = (n: number) => n.toString(16).padStart(64, "0");
 
 /** One valid price line: a first bottle price, from now. */
 const bottlePrice = (approvalId: string) => ({
-  approvalId, serving: "bottle", pourMl: null, expectedPriceId: null, amountMinor: "4200", taxBasis: "before_tax", startsAt: null,
+  approvalId, serving: "bottle", pourMl: null, expectedPriceId: null, expectedCurrentPriceId: null, amountMinor: "4200", taxBasis: "before_tax", startsAt: null, timeZone: null,
 });
 
 /** Arguments shaped well enough to get past each function's input checks. */
@@ -240,7 +240,7 @@ function writerCall(name: (typeof PILOT_WRITERS)[number]): Record<string, unknow
       return { p_request_key: randomUUID(), p_business_id: business, p_venue_id: venue, p_approval_id: fixture.ids.catalog.approvalId };
     case "pilot_list_replace":
       return { p_request_key: randomUUID(), p_business_id: business, p_venue_id: venue, p_approval_id: fixture.ids.catalog.approvalId,
-        p_wine: { producer: "Agent denial", wine: "Agent denial", vintageKind: "non_vintage", volumeMl: 750 } };
+        p_wine: { producer: "Agent denial", wine: "Agent denial", vintageKind: "non_vintage", volumeMl: 750, target: { state: "new" } } };
     case "pilot_set_wine_prices":
       return { p_request_key: randomUUID(), p_business_id: business, p_venue_id: venue, p_currency: "EUR",
         p_lines: [bottlePrice(fixture.ids.catalog.approvalId)] };
@@ -430,7 +430,7 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
       const back = await refusedThenRun("pilot_list_put_back", { p_approval_id: removed.approvalId });
       await refusedThenRun("pilot_set_wine_prices", { p_currency: "EUR", p_lines: [bottlePrice(back.approvalId)] });
       await refusedThenRun("pilot_list_replace", { p_approval_id: back.approvalId,
-        p_wine: { producer: `Denial ${seeded.runId}`, wine: "Rouge corrected", vintageKind: "year", vintageYear: 2020, volumeMl: 750 } });
+        p_wine: { producer: `Denial ${seeded.runId}`, wine: "Rouge corrected", vintageKind: "year", vintageYear: 2020, volumeMl: 750, target: { state: "new" } } });
     });
   }, 60_000);
 

@@ -24,7 +24,7 @@ create function pg_temp.wine(p_wine text,p_year integer,p_ml integer) returns js
  select jsonb_build_object('producer','Domaine Synthétique','wine',p_wine,'vintageKind','year','vintageYear',p_year,'volumeMl',p_ml) $$;
 create function pg_temp.remove(k integer,a uuid) returns jsonb language sql as $$ select public.pilot_list_remove(pg_temp.key(k),pg_temp.id('business'),pg_temp.id('venue'),a) $$;
 create function pg_temp.put_back(k integer,a uuid) returns jsonb language sql as $$ select public.pilot_list_put_back(pg_temp.key(k),pg_temp.id('business'),pg_temp.id('venue'),a) $$;
-create function pg_temp.replace_with(k integer,a uuid,w jsonb) returns jsonb language sql as $$ select public.pilot_list_replace(pg_temp.key(k),pg_temp.id('business'),pg_temp.id('venue'),a,w) $$;
+create function pg_temp.replace_with(k integer,a uuid,w jsonb,t jsonb default '{"state":"new"}') returns jsonb language sql as $$ select public.pilot_list_replace(pg_temp.key(k),pg_temp.id('business'),pg_temp.id('venue'),a,w||jsonb_build_object('target',t)) $$;
 create function pg_temp.page(p_view text,p_search text) returns jsonb language sql as $$ select public.pilot_read_wine_list(pg_temp.id('business'),pg_temp.id('venue'),p_view,p_search,null,50) $$;
 create function pg_temp.names(p jsonb) returns text[] language sql immutable as $$ select array(select w.value->>'wine' from jsonb_array_elements(p->'wines') with ordinality w order by w.ordinality) $$;
 create function pg_temp.map_item(k integer,p_series integer,p_item text,p_head text,p_package uuid,p_from timestamptz) returns jsonb language sql as $$
@@ -189,7 +189,8 @@ select is(pg_temp.names(pg_temp.page('listed',null)),array['Alpha','Better','Del
 select is(pg_temp.page('listed','better')#>>'{wines,0,replaces,wine}','Beta','an owner sees what it replaced');
 select is(pg_temp.page('removed',null)#>>'{wines,0,replacedBy,wine}','Better','and what the old one became');
 -- Replacing with a wine already on the list lists nothing twice.
-insert into s_results select 'merge',pg_temp.replace_with(19,(pg_temp.r('replace')->>'approvalId')::uuid,pg_temp.wine('Gamma',2021,1500));
+insert into s_results select 'merge',pg_temp.replace_with(19,(pg_temp.r('replace')->>'approvalId')::uuid,pg_temp.wine('Gamma',2021,1500),
+ jsonb_build_object('state','listed','approvalId',pg_temp.id('gamma')));
 select is(pg_temp.r('merge')->>'outcome','already_listed','a wine already listed is said to be');
 select is(pg_temp.r('merge')->>'approvalId',pg_temp.id('gamma')::text,'and keeps its approval');
 select is(pg_temp.names(pg_temp.page('listed',null)),array['Alpha','Delta','Gamma'],'there is no duplicate');

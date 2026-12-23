@@ -18,12 +18,13 @@ create temporary table s_results(name text primary key,r jsonb not null);
 grant all on s_ids,s_results to authenticated;
 create function pg_temp.id(p text) returns uuid language sql stable as $$ select id from s_ids where name=p $$;
 create function pg_temp.r(p text) returns jsonb language sql stable as $$ select r from s_results where name=p $$;
-create function pg_temp.line(p_approval uuid,p_serving text,p_pour integer,p_expected uuid,p_amount text,p_tax text,p_starts text) returns jsonb language sql immutable as $$
- select jsonb_build_object('approvalId',p_approval,'serving',p_serving,'pourMl',p_pour,'expectedPriceId',p_expected,'amountMinor',p_amount,'taxBasis',p_tax,'startsAt',p_starts) $$;
+create function pg_temp.line(p_approval uuid,p_serving text,p_pour integer,p_expected uuid,p_amount text,p_tax text,p_starts text,p_current uuid default null) returns jsonb language sql immutable as $$
+ select jsonb_build_object('approvalId',p_approval,'serving',p_serving,'pourMl',p_pour,'expectedPriceId',p_expected,'expectedCurrentPriceId',coalesce(p_current,p_expected),
+  'amountMinor',p_amount,'taxBasis',p_tax,'startsAt',p_starts,'timeZone',case when p_starts is not null then 'Europe/Paris' end) $$;
 create function pg_temp.save(k integer,p_currency text,p_lines jsonb) returns jsonb language sql as $$
  select public.pilot_set_wine_prices(pg_temp.key(k),pg_temp.id('business'),pg_temp.id('venue'),p_currency,p_lines) $$;
-create function pg_temp.bottle(k integer,p_expected uuid,p_amount text) returns jsonb language sql as $$
- select pg_temp.save(k,'EUR',jsonb_build_array(pg_temp.line(pg_temp.id('alpha'),'bottle',null,p_expected,p_amount,case when p_amount is not null then 'before_tax' end,null))) $$;
+create function pg_temp.bottle(k integer,p_expected uuid,p_amount text,p_current uuid default null) returns jsonb language sql as $$
+ select pg_temp.save(k,'EUR',jsonb_build_array(pg_temp.line(pg_temp.id('alpha'),'bottle',null,p_expected,p_amount,case when p_amount is not null then 'before_tax' end,null,p_current))) $$;
 create function pg_temp.read() returns jsonb language sql as $$
  select public.pilot_read_wine_prices(pg_temp.id('business'),pg_temp.id('venue'),array[pg_temp.id('alpha-package'),pg_temp.id('beta-package')]) $$;
 create function pg_temp.series(p_serving text,p_pour integer) returns jsonb language sql as $$
@@ -142,7 +143,7 @@ select pg_temp.as_user(3);
 select ok(pg_temp.beta(100) is null,'staff are not told of it');
 select pg_temp.as_user(1);
 -- Saving today's price from now cancels the planned one. The rows stay.
-select is(pg_temp.bottle(18,pg_temp.id('planned'),'5000')#>>'{lines,0,outcome}','saved','keeping today''s price over a planned one is a save');
+select is(pg_temp.bottle(18,pg_temp.id('planned'),'5000',pg_temp.id('second-bottle'))#>>'{lines,0,outcome}','saved','keeping today''s price over a planned one is a save');
 select is(pg_temp.series('bottle',null)->'next','null'::jsonb,'the planned price is cancelled');
 
 -- Not sold this way any more.
