@@ -1,4 +1,4 @@
-import type { CountLine } from "./count-progress";
+import { lineDiffers, type CountLine } from "./count-progress";
 
 /**
  * Pure helpers for walking a venue during a physical count.
@@ -10,18 +10,20 @@ const exact = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 export type CountWalkGroup<T extends CountLine = CountLine> = { location: string; lines: T[] };
 export type CountWalkPlace = { location: string; total: number; reviewed: number; discrepancies: number; invalid: number };
-export type CountWalkDiscrepancy = Pick<CountLine, "key" | "wine" | "location" | "kind" | "expected"> & { observed: number; difference: number };
+export type CountWalkDiscrepancy = Pick<CountLine, "key" | "wine" | "location" | "kind" | "expected" | "uneven"> & { observed: number; difference: number };
 export type CountWalkSummary = {
   total: number; reviewed: number; remaining: number; invalid: number; discrepancies: number;
   placeBreakdown: CountWalkPlace[]; discrepancyLines: CountWalkDiscrepancy[]; invalidLines: CountLine[]; ready: boolean;
 };
 
 /**
- * Place, then open bottles before sealed lots, then wine, then the stable line key.
+ * Place, then wines with nothing expected last, then open bottles before sealed lots, then wine, then the stable line key.
+ * The screen draws lines in this order too, so moving to the next line never jumps back.
  * Labels equal to the collator but not identical stay apart, so each exact place forms one group.
  */
 export function compareCountWalk(a: CountLine, b: CountLine): number {
   return collator.compare(a.location, b.location) || exact(a.location, b.location)
+    || Number(a.nothingExpected ?? false) - Number(b.nothingExpected ?? false)
     || KIND_ORDER[a.kind] - KIND_ORDER[b.kind]
     || collator.compare(a.wine, b.wine)
     || exact(a.key, b.key);
@@ -59,7 +61,7 @@ export function findNextUnreviewed<T extends CountLine>(orderedLines: readonly T
 }
 
 function isDiscrepancy(line: CountLine): line is CountLine & { difference: number } {
-  return line.difference !== null && line.difference !== 0;
+  return line.difference !== null && lineDiffers(line);
 }
 
 /** Whole-cutoff summary. Pass every line of the cutoff, not a filtered view. */
@@ -75,6 +77,7 @@ export function summarizeCountWalk(lines: readonly CountLine[]): CountWalkSummar
   const discrepancyLines = ordered.filter(isDiscrepancy).map(line => ({
     key: line.key, wine: line.wine, location: line.location, kind: line.kind,
     expected: line.expected, observed: line.expected + line.difference, difference: line.difference,
+    ...(line.uneven ? { uneven: true } : {}),
   }));
   const invalidLines = ordered.filter(line => !line.valid);
   const total = ordered.length;
