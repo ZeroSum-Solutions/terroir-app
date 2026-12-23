@@ -81,9 +81,9 @@ export class RefusalReader {
 
   filler(at: number) {
     const word = this.words[at];
-    // "Any white but sweet" refuses the sweet, while "any white, but dry" wishes for it. It is taken neither way.
-    if (word === "but" && this.words.slice(0, at).some(before => EVERY.has(before))) {
-      this.state = { word, lists: false, verdict: null, blocked: true, settled: false, gap: false, joined: null, group: "" };
+    // "Any white but sweet" refuses the sweet, while "any white, but dry" wishes for it.
+    if (word === "but" && !this.breaks.has(at) && this.words.slice(0, at).some(before => EVERY.has(before))) {
+      this.state = { word, lists: false, verdict: null, blocked: false, settled: false, gap: false, joined: null, group: "" };
       return;
     }
     const s = this.state;

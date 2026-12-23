@@ -20,6 +20,10 @@ describe("a refusal never reads as a wish", () => {
     expect(names("not in the mood for steak")).toEqual([]);
     expect(parts("sweet or red are out").unclear).toEqual(["sweet", "red"]);
   });
+  it("reads but as except after any, and as a wish after a comma", () => {
+    expect(parts("any white but sweet").understood).toEqual(["white", "not sweet"]);
+    expect(parts("any white, but dry").understood).toEqual(["white", "dry"]);
+  });
   it.each(["dry white without oak for fish", "dry white, no oak for fish", "dry white w/o oak w/ fish", "dry white, not oaky for fish"])("still pairs the dish in %j", query => {
     expect(parts(query).understood).toEqual(["dry", "white", "for fish"]);
   });
