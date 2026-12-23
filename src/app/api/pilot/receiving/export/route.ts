@@ -3,6 +3,7 @@ import { NO_STORE, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-contex
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { receiptLinePages } from "@/adapters/pilot/receiving-history";
 import { RECEIPT_HISTORY_CSV_HEADER, receiptHistoryCsvLines } from "@/domains/pilot/receiving/history";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 /**
  * Every past receipt as CSV. The whole history is read before the first byte is
@@ -20,5 +21,5 @@ export async function GET(request: Request): Promise<Response> {
     const body = new ReadableStream<Uint8Array>({ pull(controller) { if (sent < pieces.length) controller.enqueue(pieces[sent++]); else controller.close(); } });
     return new Response(body, { headers: { ...NO_STORE, "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": 'attachment; filename="terroir-receipt-history.csv"', "X-Content-Type-Options": "nosniff" } });
-  } catch { return pilotJson("Receipt history export is temporarily unavailable.", 503); }
+  } catch (error) { noteFailure(error); return pilotJson("Receipt history export is temporarily unavailable.", 503); }
 }
