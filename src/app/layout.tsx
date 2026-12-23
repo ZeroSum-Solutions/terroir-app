@@ -17,6 +17,7 @@ export const metadata: Metadata = {
     title: "Terroir",
     statusBarStyle: "default",
   },
+  other: { "design-source": "Stash House: Vintry in motion, m_e8b2445765fc4bb28c4e54a07cd932ea, revision 2" },
 };
 
 export const viewport: Viewport = {

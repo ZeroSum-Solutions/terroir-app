@@ -27,5 +27,4 @@ export function openingOrder(wines: TourWine[], currentYear: number): TourWine[]
     rank[stateAt(a, currentYear)] - rank[stateAt(b, currentYear)] || a.until - b.until || a.id.localeCompare(b.id));
 }
 
-export const sum = (wines: TourWine[], of: (wine: TourWine) => number) => wines.reduce((total, wine) => total + of(wine), 0);
 export const bottles = (count: number) => `${count.toLocaleString("en-US")} ${count === 1 ? "bottle" : "bottles"}`;

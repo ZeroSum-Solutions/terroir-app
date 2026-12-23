@@ -1,8 +1,8 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { workspacesSchema, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
+import { selectedWorkspace, workspacesSchema, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { announcePilotSessionChange, isPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { readFetch } from "@/lib/pilot/read-fetch";
 import { signOutOfPilot } from "@/lib/pilot/sign-out";
@@ -18,11 +18,20 @@ const HOME_FRAME = "sm:rounded-card sm:border sm:border-rule sm:bg-surface sm:p-
 const INPUT =
   "mt-xs min-h-11 w-full rounded-pill border border-edge bg-surface-raised px-md text-base text-ink transition-colors placeholder:text-grey hover:border-mark/50 focus:bg-surface focus-ring";
 
+export function HomeLoading() {
+  return (
+    <section className={CARD}>
+      <p role="status" className="text-control text-ink-soft">Opening your wine…</p>
+    </section>
+  );
+}
+
+/** The chosen workspace is in the address, so the header knows it too and can offer switching and Personalize. */
 export function PilotClient() {
   const router = useRouter();
+  const params = useSearchParams();
   const [state, setState] = useState<ViewState>({ kind: "loading" });
   const [submitting, setSubmitting] = useState(false);
-  const [selection, setSelection] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const generation = useRef(0);
   const readController = useRef<AbortController | null>(null);
@@ -31,7 +40,7 @@ export function PilotClient() {
   const load = useCallback(async () => {
     const epoch = ++generation.current;
     readController.current?.abort(); const controller = new AbortController(); readController.current = controller;
-    setState({ kind: "loading" }); setSelection(null);
+    setState({ kind: "loading" });
     try {
       const response = await readFetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal });
       const parsed = response.ok ? workspacesSchema.safeParse(await response.json().catch(() => null)) : null;
@@ -47,7 +56,9 @@ export function PilotClient() {
     return () => { active = false; requests.current++; controller.current?.abort(); window.removeEventListener("terroir:session-changed", changed); };
   }, [load]);
   useRetryOnReconnect(state.kind === "unavailable", () => void load());
-  useEffect(() => { if (interacted.current) headingRef.current?.focus(); }, [state.kind, selection]);
+  const current = state.kind === "ready" ? selectedWorkspace(state.contexts, params) : null;
+  const currentKey = current ? workspaceKey(current) : null;
+  useEffect(() => { if (interacted.current) headingRef.current?.focus(); }, [state.kind, currentKey]);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); readController.current?.abort(); const epoch = ++generation.current; interacted.current = true;
@@ -80,13 +91,13 @@ export function PilotClient() {
     setSubmitting(false);
     readController.current?.abort(); generation.current++; setState({ kind: "sign-out-unfinished", message: result.message });
   }
-  if (state.kind === "loading") {
-    return (
-      <section className={CARD}>
-        <p role="status" className="text-control text-ink-soft">Opening your wine…</p>
-      </section>
-    );
+  function choose(context: WorkspaceContext) {
+    const href = workspaceHref("/pilot", context);
+    if (!requestWorkspaceNavigation(href)) return;
+    interacted.current = true;
+    router.push(href);
   }
+  if (state.kind === "loading") return <HomeLoading />;
   if (state.kind === "signed-out") {
     return (
       <section className={CARD}>
@@ -144,10 +155,9 @@ export function PilotClient() {
     );
   }
   if (state.kind !== "ready") return null;
-  const current = state.contexts.find(c => workspaceKey(c) === selection) ?? (state.contexts.length === 1 ? state.contexts[0] : null);
   return (
     <div className={HOME_FRAME}>
-      <WorkspaceHome contexts={state.contexts} current={current} headingRef={headingRef} submitting={submitting} signOut={() => void signOut()} choose={(context) => { if (requestWorkspaceNavigation(`home:${workspaceKey(context)}`)) { interacted.current = true; setSelection(workspaceKey(context)); } }} />
+      <WorkspaceHome contexts={state.contexts} current={current} headingRef={headingRef} submitting={submitting} signOut={() => void signOut()} choose={choose} />
     </div>
   );
 }

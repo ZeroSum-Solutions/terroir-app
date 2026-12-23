@@ -70,6 +70,13 @@ describe("authenticated workspace navigation", () => {
       expect(route.push).not.toHaveBeenCalled();
     } finally { window.removeEventListener("terroir:workspace-navigation", refuse); }
   });
+  it.each([["/pilot", "/pilot"], ["/pilot/service", "/pilot/collection"]])("on %s, switching workspace opens %s", async (pathname, opens) => {
+    stubWorkspaces(Response.json({ contexts: [venue, personal] })); route.pathname = pathname;
+    const container = await mount();
+    expect(container.querySelector('a[href^="/pilot/start?"]')?.textContent).toBe("Personalize");
+    await act(async () => { const select = container.querySelector("select")!; select.value = `personal:${personal.tenantId}:personal`; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(route.push).toHaveBeenCalledExactlyOnceWith(`${opens}?tenantId=${personal.tenantId}`);
+  });
   it("keeps the focused section link mounted across same-session navigation", async () => {
     let resolve!: (response: Response) => void;
     stubWorkspaces(Response.json({ contexts: [venue] }), new Promise<Response>((done) => { resolve = done; }));

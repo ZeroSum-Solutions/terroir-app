@@ -61,3 +61,13 @@ it("gives a way to refresh, not a number, when the records disagree", async () =
   await act(async () => [...container.querySelectorAll("button")].find((item) => item.textContent === "Refresh stock")!.click());
   expect(total(container)).toBe("4");
 });
+
+it("lets the first screen grow, so a short phone scrolls to the buttons instead of losing them", async () => {
+  transport.load.mockResolvedValue({ kind: "loaded", data: stock(4) });
+  const hero = (await mount(<LiveCellar />)).querySelector("h1")!.parentElement!;
+  expect(hero.className).toContain("min-h-");
+  expect(hero.className).not.toMatch(/(^|[\s:])h-|overflow-hidden/);
+  const card = hero.lastElementChild!;
+  expect(card.querySelectorAll("a").length).toBeGreaterThan(0);
+  expect(card.className).not.toMatch(/(^|[\s:])absolute/);
+});

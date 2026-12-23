@@ -69,7 +69,7 @@ export function RedSheet({ title, tone = "white", close, children }: { title: st
     <dialog ref={ref} aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); close(); }}
       className={cn("rf-sheet m-auto mb-[calc(1rem+env(safe-area-inset-bottom))] w-[calc(100%-2rem)] max-w-[28rem] overflow-hidden rounded-[28px] p-0 text-(--rf-ink) lg:mb-auto", SHEET_TONES[tone])}>
       <div className="flex max-h-[80dvh] flex-col overflow-y-auto p-6">
-        <h2 id={titleId} ref={titleRef} tabIndex={-1} className="rf-display outline-none! text-3xl font-bold tracking-tight">{title}</h2>
+        <h2 id={titleId} ref={titleRef} tabIndex={-1} className="rf-display text-3xl font-bold tracking-tight">{title}</h2>
         {children}
       </div>
     </dialog>

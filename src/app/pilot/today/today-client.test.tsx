@@ -104,6 +104,19 @@ describe("TodayClient unified inbox", () => {
     expect(container.querySelector("[aria-label='Ask Terroir']")).toBeNull();
   });
 
+  it("says a failed or stale list in the problem colours, not on a plain card", async () => {
+    let down = true;
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async (url: string) => down ? json(503, {}) : json(200, { scope, proposals: url.includes("kind=count.commit") ? [] : [proposalView()], skipped: 0 })));
+    const alert = () => container.querySelector("[role='alert']");
+    await renderToday();
+    expect(alert()?.textContent).toContain("Today can't load right now."); expect(alert()?.className).toContain("bg-risk-wash");
+    down = false; await act(async () => findButton("Try again")!.click()); await act(async () => { await Promise.resolve(); });
+    expect(alert()).toBeNull();
+    down = true; await act(async () => { window.dispatchEvent(new CustomEvent("terroir:proposal-changed")); }); await act(async () => { await Promise.resolve(); });
+    expect(alert()?.textContent).toContain("Today couldn't refresh."); expect(alert()?.className).toContain("bg-risk-wash");
+    expect(container.querySelector("[data-dot]")).toBeNull();
+  });
+
   it("filters by kind, status (including undone vs confirmed), and search query across wine, summary, and ID", async () => {
     const baroloPending = proposalView({
       id: id(10), status: "pending", createdAt: "2026-12-01T10:00:00Z",

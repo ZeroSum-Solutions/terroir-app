@@ -1,19 +1,19 @@
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PersonaPreference } from "@/domains/personas/preferences";
+import { PERSONA_STORAGE_KEY, type PersonaPreference } from "@/domains/personas/preferences";
 import type { WorkspaceContext } from "@/domains/personas/workspace-context";
 import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
 import { StartClient } from "./start-client";
-const route = vi.hoisted(() => ({ query: "", push: vi.fn() }));
+const route = vi.hoisted(() => ({ query: "", push: vi.fn(), choice: { version: 1, mode: "collector", goal: "browse" } as PersonaPreference }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(route.query), useRouter: () => ({ push: route.push }) }));
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
-vi.mock("@/components/terroir-ui/persona-onboarding", () => ({ PersonaOnboarding: ({ onComplete, modes }: { onComplete: (choice: PersonaPreference) => void; modes: string[] }) => <button data-modes={modes?.join(" ")} onClick={() => onComplete({ version: 1, mode: "collector", goal: "browse" })}>Choose collection</button> }));
+vi.mock("@/components/terroir-ui/persona-onboarding", () => ({ PersonaOnboarding: ({ onComplete, modes }: { onComplete: (choice: PersonaPreference) => void; modes: string[] }) => <button data-modes={modes?.join(" ")} onClick={() => onComplete(route.choice)}>Choose collection</button> }));
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
 const venue: WorkspaceContext = { kind: "business", tenantId: id(1), tenantName: "Venue owner", venueId: id(2), venueName: "Dining room", capabilities: { receive: false, correct: false, service: true, count: false, collection: false } };
 const personal: WorkspaceContext = { kind: "personal", tenantId: id(3), tenantName: "Private owner", venueId: null, capabilities: { receive: false, correct: false, service: false, count: false, collection: true } };
 const roots: Root[] = [];
-beforeEach(() => { (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true; localStorage.clear(); route.query = `businessId=${venue.tenantId}&venueId=${venue.venueId}`; route.push.mockReset(); });
+beforeEach(() => { (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true; localStorage.clear(); route.query = `businessId=${venue.tenantId}&venueId=${venue.venueId}`; route.push.mockReset(); route.choice = { version: 1, mode: "collector", goal: "browse" }; });
 afterEach(async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; localStorage.clear(); vi.unstubAllGlobals(); });
 async function mount() { const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root); await act(async () => root.render(<StartClient />)); return { container, root }; }
 
@@ -38,6 +38,31 @@ describe("real workspace onboarding", () => {
     expect(route.push).not.toHaveBeenCalled();
     route.query = `tenantId=${personal.tenantId}`; await act(async () => root.render(<StartClient />));
     expect(container.querySelector("a")).toBeNull(); expect(container.textContent).toBe("Choose collection");
+  });
+  it("sends a former counter to the work they still have, and forgets the goal they can no longer use", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ contexts: [venue, personal] })));
+    route.choice = { version: 1, mode: "service", goal: "reconcile", serviceRole: "owner" };
+    const { container } = await mount(); await act(async () => container.querySelector("button")!.click());
+    expect(route.push).toHaveBeenCalledExactlyOnceWith(`/pilot/service?businessId=${venue.tenantId}&venueId=${venue.venueId}`);
+    expect(JSON.parse(localStorage.getItem(PERSONA_STORAGE_KEY)!)).toEqual({ version: 1, mode: "service", goal: "find", serviceRole: "owner" });
+  });
+  it("never says a choice was saved when this browser refused to keep it", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ contexts: [venue, personal] })));
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => { throw new Error("blocked"); }, removeItem: vi.fn(), clear: vi.fn() });
+    const { container } = await mount(); await act(async () => container.querySelector("button")!.click());
+    const said = container.querySelector('[role="status"]')?.textContent;
+    expect(said).toContain("couldn’t save your choice"); expect(said).toContain("can’t open that in this workspace"); expect(said).not.toContain("is saved");
+  });
+  it("has one page heading while loading, signed out, unavailable, choosing a workspace and after a choice", async () => {
+    let answer!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(new Promise<Response>((done) => { answer = done; })).mockResolvedValueOnce(new Response(null, { status: 503 })).mockImplementation(async () => Response.json({ contexts: [venue, personal] })));
+    const { container, root } = await mount(); const headings = () => container.querySelectorAll("h1").length;
+    expect(headings()).toBe(1);
+    await act(async () => answer(new Response(null, { status: 401 }))); expect(container.textContent).toContain("signing in"); expect(headings()).toBe(1);
+    await act(async () => announcePilotSessionChange()); expect(container.querySelector('[role="alert"]')).not.toBeNull(); expect(headings()).toBe(1);
+    await act(async () => announcePilotSessionChange()); await act(async () => container.querySelector("button")!.click());
+    expect(container.querySelector('[role="status"]')).not.toBeNull(); expect(headings()).toBe(1);
+    route.query = ""; await act(async () => root.render(<StartClient />)); expect(container.textContent).toContain("Choose a workspace first"); expect(headings()).toBe(1);
   });
   it("offers a wine collection only where one can be opened", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ contexts: [venue, personal] })));

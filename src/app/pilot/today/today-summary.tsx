@@ -27,13 +27,15 @@ export function summaryText(waitingReceiving: number, waitingCounts: number, cou
 }
 
 /** The one line a manager reads first, large enough to need nothing around it. */
-export function TodaySummary({ scope, text, partial = false, waiting, countsLoaded, onRetry }: {
-  scope: VenueSelection; text: string; partial?: boolean; waiting: boolean; countsLoaded: boolean; onRetry: () => void;
+export function TodaySummary({ scope, text, partial = false, waiting, stale = false, countsLoaded, onRetry }: {
+  scope: VenueSelection; text: string; partial?: boolean; waiting: boolean; stale?: boolean; countsLoaded: boolean; onRetry: () => void;
 }) {
+  // Red is for a decision that waits, green for a complete all-clear. A list that is old or incomplete gets neither: the words say so.
+  const dot = stale ? null : waiting ? "bg-lit" : countsLoaded && !partial ? "bg-ready" : null;
   return (
     <div className="flex min-w-0 flex-col items-start gap-md">
       <p role="status" className="max-w-[22ch] text-balance font-serif text-[1.75rem] font-bold leading-[1.1] tracking-tight text-ink sm:text-4xl">
-        <span aria-hidden="true" className={`me-sm inline-block size-3 rounded-full align-middle ${waiting || partial ? "bg-lit" : "bg-ready"}`} />{text}
+        {dot ? <span aria-hidden="true" data-dot className={`me-sm inline-block size-3 rounded-full align-middle ${dot}`} /> : null}{text}
       </p>
       {partial ? <p className="text-body-sm text-ink-soft">Only the newest {LIST_LIMIT} of each kind are listed, so older items may still be waiting. If Ask Terroir prepared one for you, you can open it from that chat.</p> : null}
       {countsLoaded ? null : (
@@ -66,7 +68,7 @@ export function TodayEmpty({ scope, capabilities }: { scope: VenueSelection; cap
     <section aria-labelledby="today-empty-heading" className="flex min-w-0 flex-col gap-sm border-t border-rule-strong pt-lg">
       <h2 id="today-empty-heading" className="font-serif text-subheading font-bold text-ink">Decisions show up here</h2>
       <p className="text-body-sm text-ink-soft">
-        When Ask Terroir or a teammate prepares a receipt or a count, you confirm it here.
+        When Ask Terroir or a teammate prepares a receipt or a count, it waits here for someone who can confirm it.
         Deliveries saved on Receive go straight into stock.
       </p>
       <div className="flex flex-wrap gap-sm pt-2xs">

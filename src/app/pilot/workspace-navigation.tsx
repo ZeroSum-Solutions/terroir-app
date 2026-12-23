@@ -98,7 +98,8 @@ export function WorkspaceNavigation() {
   const manage = current ? manageEntries(current) : [];
   const ask = askAvailable ? <AskTerroirButton className="shell-ask focus-ring" /> : null;
   const choose = (next: WorkspaceContext) => {
-    const href = workspaceHref(firstPath(next), next);
+    // Home stays home, so another venue's unsent work can be checked from there.
+    const href = workspaceHref(pathname === "/pilot" ? "/pilot" : firstPath(next), next);
     if (requestWorkspaceNavigation(href)) router.push(href);
   };
   const personalize = current ? workspaceHref("/pilot/start", current) : null;

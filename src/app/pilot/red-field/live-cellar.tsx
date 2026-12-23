@@ -47,7 +47,7 @@ function LiveCellarView({ data, refresh, stale }: { data: StockWorkspace; refres
   </section>;
   const place = view.places.find((item) => item.id === placeId);
   return <>
-    <CellarHero total={view.sealed} label={`Sealed bottles at ${data.context.venueName}`} decor={SHELF} className="h-[calc(100dvh-65px)] lg:h-dvh [&>h1]:top-6 lg:[&>h1]:top-10"
+    <CellarHero total={view.sealed} label={`Sealed bottles at ${data.context.venueName}`} decor={SHELF}
       card={<>
         <HeroFigures label="Open now" value={bottles(view.open)} note={`${view.openMl.toLocaleString("en-US")} ml`} noteLabel="left to pour" />
         {view.unsettled ? <p role="status" className="mt-3 px-1 text-sm font-semibold">Some stock changed while this was loading.</p> : null}
