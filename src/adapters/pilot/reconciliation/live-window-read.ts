@@ -23,7 +23,13 @@ import {
 } from "./live-window-schemas";
 
 const COUNT_EVENT_KINDS = ["count", "sealed_count"] as const;
-const WINDOW_EVENT_KINDS = ["count", "sealed_count", "open", "close", "pour", "waste", "undo"] as const;
+/**
+ * `write_off` is not here yet, so a standing write-off is not a named loss in the window and
+ * the bottle it ended fails the coverage check. Read it, map it and let it end the bottle in
+ * `hasComparableCoverage` before the service route accepts write-offs
+ * (src/test/contracts/write-off-route-order.test.ts holds that order).
+ */
+export const WINDOW_EVENT_KINDS = ["count", "sealed_count", "open", "close", "pour", "waste", "undo"] as const;
 
 export type WindowReadBounds = {
   openingAt?: string;

@@ -27,7 +27,7 @@ export const reconciliationRowSchema = z.object({
 export const eventRowSchema = z.object({
   id: custodyId, operation_id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId,
   bottle_id: custodyId.nullable(), lot_id: custodyId, custody_location_id: custodyId.optional(),
-  event_kind: z.enum(["open", "pour", "waste", "close", "undo", "count", "move", "sealed_count"]),
+  event_kind: z.enum(["open", "pour", "waste", "close", "undo", "count", "move", "sealed_count", "write_off"]),
   before_state: z.unknown(), after_state: z.unknown(), occurred_at: z.string(),
   reverses_event_id: custodyId.nullable(),
 });

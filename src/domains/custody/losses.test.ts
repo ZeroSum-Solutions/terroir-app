@@ -26,6 +26,13 @@ describe("losses and comps for a period", () => {
       expect(lossesSchema.safeParse({ ...losses, ...change }).success, JSON.stringify(change).slice(0, 80)).toBe(false);
     }
   });
+  it("leaves out an entry at the exact end of the period, to the microsecond", () => {
+    const at = (occurredAt: string) => lossesSchema.safeParse({ ...losses, entries: [entry(1, { occurredAt }), ...losses.entries.slice(1)] }).success;
+    expect(at("2026-10-14T00:00:00.000000Z")).toBe(true);
+    expect(at("2026-10-13T23:59:59.999999Z")).toBe(false);
+    expect(at("2026-10-14T23:59:59.999999Z")).toBe(true);
+    expect(at("2026-10-15T00:00:00.000000Z")).toBe(false);
+  });
   it("takes a forward range of at most 400 days", () => {
     const from = "2026-01-01T00:00:00Z";
     expect(lossesRangeSchema.parse({ from, to: "2026-02-01T00:00:00-05:00" }).limit).toBe(200);

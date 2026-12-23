@@ -72,6 +72,24 @@ describe("exact bottle history and bounded correction review", () => {
     expect(container.textContent).toContain("Undone later. This entry stays in the history."); expect(container.textContent).toContain("This undid an earlier entry.");
     expect(buttons().some(button => button.textContent?.startsWith("Undo "))).toBe(false);
   });
+  it.each(["write_off", "pour"] as const)("holds back the undo of a whole-bottle %s until Service accepts it, and says so", async kind => {
+    const before = { ...bottle, status: "sealed" as const, remainingMl: 750, stateVersion: 1 };
+    const after = { ...bottle, status: "closed" as const, remainingMl: 0, stateVersion: 2 };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(historyFixture({ bottle: after, events: [historyEvent(1, { kind, before, after })] })))); const undo = vi.fn();
+    await act(async () => root.render(render(undo)));
+    expect(named("Undo 750 ml")).toBeUndefined(); expect(container.textContent).toContain("can’t be undone here yet");
+    await act(async () => root.render(render(undo, { canUndoWholeBottle: true })));
+    await act(async () => named("Undo 750 ml").click());
+    await act(async () => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await act(async () => named("Put 750 ml back").click());
+    expect(undo).toHaveBeenCalledOnce(); expect(undo.mock.calls[0][0]).toMatchObject({ action: "write_off", command: { kind: "undo", restoreStatus: "sealed" } });
+  });
+  it("gives the reason when a written-off bottle changed afterwards", async () => {
+    const before = { ...bottle, status: "sealed" as const, remainingMl: 750, stateVersion: 1 };
+    const after = { ...bottle, status: "closed" as const, remainingMl: 0, stateVersion: 2 };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(historyFixture({ bottle: { ...after, stateVersion: 3 }, events: [historyEvent(1, { kind: "write_off", before, after })] }))));
+    await act(async () => root.render(render())); expect(container.textContent).toContain("something was recorded for this bottle after this entry");
+  });
   it("resets confirmation on refresh, hides denied data and ignores late departed-bottle responses", async () => {
     let resolve!: (response: Response) => void;
     const fetch = vi.fn().mockResolvedValueOnce(Response.json(historyFixture())).mockReturnValueOnce(new Promise<Response>(done => { resolve = done; })).mockResolvedValueOnce(Response.json({ message: "denied" }, { status: 403 }));

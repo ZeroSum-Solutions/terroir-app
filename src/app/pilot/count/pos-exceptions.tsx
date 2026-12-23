@@ -12,6 +12,7 @@ const PLAIN: Record<string, string> = {
   "Unlinked commercial sale: no immutable physical pour link is recorded.": "This sale isn’t matched to a pour yet.",
   "Linked commercial evidence: the existing physical pour remains recorded.": "Matched to a pour. The pour is still recorded.",
   "This physical pour was undone and has no commercial link. It is not an unmatched active pour.": "This pour was undone and isn’t matched to a sale. It isn’t counted as a pour waiting for a sale.",
+  "This physical pour was recorded as given away. No commercial sale is expected for it.": "This pour was given away, so no sale is expected for it.",
   "Unmatched physical pour: no immutable commercial observation link is recorded. Matching format or volume alone does not establish a sale.": "This pour isn’t matched to a sale. Having the same wine and ml doesn’t prove it was sold.",
   "POS reconciliation access is not assigned. No commercial rows were read.": "You don’t have access to sales records here. Nothing was read.",
   "Reconciliation evidence is inconsistent or incomplete. Exception counts are unavailable; reload the scoped evidence.": "The sales and pours don’t line up, so the list can’t be shown. Reload the page.",

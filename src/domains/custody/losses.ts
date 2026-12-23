@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { custodyId, custodyScopeSchema, wholeMl } from "./contract";
 import { stockIdentitySchema } from "./stock-read";
+import { micros } from "@/domains/pilot/reconciliation/contract";
 import { compReasonSchema, writeOffReasonSchema } from "./write-off";
 
 const time = z.string().datetime({ offset: true });
@@ -47,7 +48,7 @@ export const lossesSchema = z.strictObject({
     || new Set(losses.entries.map((entry) => entry.eventId)).size !== losses.entries.length
     || losses.totals.reduce((sum, row) => sum + row.entries, 0) !== losses.entryCount
     || losses.truncated !== (losses.entries.length < losses.entryCount)
-    || losses.entries.some((entry) => Date.parse(entry.occurredAt) < Date.parse(losses.from) || Date.parse(entry.occurredAt) > Date.parse(losses.to))) {
+    || losses.entries.some((entry) => micros(entry.occurredAt) < micros(losses.from) || micros(entry.occurredAt) >= micros(losses.to))) {
     ctx.addIssue({ code: "custom", message: "Loss totals do not match their entries" });
   }
 });
