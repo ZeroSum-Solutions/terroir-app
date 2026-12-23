@@ -2,8 +2,9 @@ import type { CustodyScope } from "@/domains/custody/contract";
 import { micros } from "@/domains/pilot/reconciliation/contract";
 import { inTurns, tillNumberLists } from "../pos-window-read";
 import type { ReceivingDb } from "../receiving-catalog";
-import { parseInstant, tillKey } from "./live-window-assemble";
-import { EVENT_COLUMNS, readReferencedEvents, readScopedByValues, readScopedPages } from "./live-window-read-pages";
+import { instantOf, parseInstant, tillKey } from "./live-window-assemble";
+import type { CountedRead, ReadQuery } from "./live-window-complete-read";
+import { EVENT_COLUMNS, readReferencedEvents, readScopedByValues, readScopedPages, refuseRead } from "./live-window-read-pages";
 import {
   eventRowSchema,
   linkRowSchema,
@@ -22,27 +23,61 @@ const LINKS = "pilot_pos_links";
 const LINK_COLUMNS = "id,owner_tenant_id,venue_id,observation_id,physical_event_id,linked_at";
 
 /**
- * How long before the oldest count a returned glass may have been sold. A refund uses the newest
- * sale it can, so sales before this could only explain more of a gap, never change what is explained.
+ * How long before its opening count a glass given back in a window may have been sold. An older
+ * sale is not read. A refund that finds no sale is then unclear: its gap stays unexplained, and
+ * is not offered as a swap of two vintages, because the older sale could be its real cause.
  */
 const RETURN_DAYS = 7;
-const DAY_MS = 86_400_000;
+const RETURN_MICROS = BigInt(RETURN_DAYS * 86_400) * BigInt(1_000_000);
+const at = (value: string) => micros(parseInstant(value));
+
+/** Two counts that some wine is compared between. */
+export type Span = { opening: bigint; closing: bigint };
+/** The oldest sale that a void or refund in this window may give back. */
+export const returnsFloor = ({ opening }: Span) => opening - RETURN_MICROS;
+
+/**
+ * The sales, voids and refunds one window looks at: its own, and for a wine with a void or refund
+ * inside, the earlier ones from `floor` on, because one of them may be what was given back.
+ */
+function lookedAt(observations: readonly PosObservationRow[], { opening, closing }: Span, floor: bigint) {
+  const inside = (row: PosObservationRow) => at(row.occurred_at) >= opening && at(row.occurred_at) <= closing;
+  const returning = new Set(observations.filter((row) => row.financial_status !== "sale" && inside(row)).map((row) => row.package_id));
+  return (row: PosObservationRow) => inside(row)
+    || (returning.has(row.package_id) && at(row.occurred_at) >= floor && at(row.occurred_at) <= closing);
+}
+
+const between = (from: string, through: string) => (query: ReadQuery) => query.gte("occurred_at", from).lte("occurred_at", through);
 
 /** Sales, voids and refunds from one instant to another, both included. */
 export function fetchObservationsBetween(
   client: ReceivingDb, scope: CustodyScope, from: string, through: string,
 ): Promise<PosObservationRow[]> {
   return readScopedPages(client, OBSERVATIONS, OBSERVATION_COLUMNS, "id", observationRowSchema, scope, {
-    narrow: (query) => query.gte("occurred_at", from).lte("occurred_at", through),
+    narrow: between(from, through),
   });
 }
 
-/** Sales from before the counts, only of wines with a void or refund since. Too many to read: none. */
+/** The question how many rows `fetchObservationsBetween` would read now. */
+export const countObservationsBetween = (client: ReceivingDb, scope: CustodyScope, from: string, through: string): CountedRead => ({
+  client, table: OBSERVATIONS, columns: "id", refuse: refuseRead,
+  narrow: (query) => between(from, through)(query.eq("owner_tenant_id", scope.tenantId).eq("venue_id", scope.venueId)),
+});
+
+/**
+ * Sales from before the days already read, only of wines with a void or refund in a window that
+ * looks back that far. Too many to read: none, and the days already read are all there is.
+ */
 async function readReturnableSales(
-  client: ReceivingDb, scope: CustodyScope, observations: readonly PosObservationRow[], readFrom: string,
+  client: ReceivingDb, scope: CustodyScope, observations: readonly PosObservationRow[], readFrom: string, spans: readonly Span[],
 ): Promise<{ sales: PosObservationRow[]; returnsFrom: string }> {
-  const returned = observations.filter((row) => row.financial_status !== "sale").map((row) => row.package_id);
-  const returnsFrom = parseInstant(new Date(Date.parse(readFrom) - RETURN_DAYS * DAY_MS).toISOString());
+  const from = at(readFrom);
+  const reaching = spans.filter((span) => returnsFloor(span) < from);
+  if (reaching.length === 0) return { sales: [], returnsFrom: readFrom };
+  const oldest = reaching.map(returnsFloor).reduce((a, b) => (a < b ? a : b));
+  const returned = observations.filter((row) => row.financial_status !== "sale"
+    && reaching.some((span) => at(row.occurred_at) >= span.opening && at(row.occurred_at) <= span.closing)).map((row) => row.package_id);
+  const returnsFrom = instantOf(oldest);
   try {
     const sales = await readScopedByValues(
       client, OBSERVATIONS, OBSERVATION_COLUMNS, observationRowSchema, scope, "package_id", returned,
@@ -69,30 +104,40 @@ export type EvidenceBase = Pick<RawLiveWindowData, "events" | "observations" | "
 export type RelatedEvidence = Pick<RawLiveWindowData, "events" | "observations" | "links" | "returnsFrom">;
 
 /**
- * Adds to the rows between the oldest and the newest count every record they depend on, whatever
- * its date: other versions of the same till record, matches with both their ends, originals of
+ * Adds to the rows between the oldest and the newest count every record that the compared windows
+ * depend on, whatever its date: other versions of the same till record, matches with both their ends, originals of
  * undos and comps, and the undo of each matched pour. Without them a pour taken back would still
- * explain a gap, and a refund could use a sale that was matched or disputed.
+ * explain a gap, and a refund could use a sale that was matched or disputed. The days read to
+ * find each wine's counts can be many more than the days compared, so only those are asked about.
  */
 export async function readRelatedEvidence(
-  client: ReceivingDb, scope: CustodyScope, base: EvidenceBase, readFrom: string, through: string, includePos: boolean,
+  client: ReceivingDb, scope: CustodyScope, base: EvidenceBase, readFrom: string, spans: readonly Span[],
 ): Promise<RelatedEvidence> {
   const events = new Map(base.events.map((row) => [row.id, row]));
   const observations = new Map(base.observations.map((row) => [row.id, row]));
   const links = new Map<string, PosLinkRow>();
   let returnsFrom = readFrom;
-  if (includePos) {
-    const prior = await readReturnableSales(client, scope, base.observations, readFrom);
+  if (spans.length > 0) {
+    const prior = await readReturnableSales(client, scope, base.observations, readFrom, spans);
     returnsFrom = prior.returnsFrom;
     for (const row of prior.sales) observations.set(row.id, row);
-    for (const row of await readTillVersions(client, scope, [...observations.values()])) observations.set(row.id, row);
+    const all = [...observations.values()];
+    const tests = spans.map((span) => lookedAt(all, span, returnsFloor(span)));
+    const needed = new Map(all.filter((row) => tests.some((test) => test(row))).map((row) => [row.id, row]));
+    for (const row of await readTillVersions(client, scope, [...needed.values()])) {
+      observations.set(row.id, row);
+      needed.set(row.id, row);
+    }
+    const inSpan = (value: string) => spans.some((span) => at(value) >= span.opening && at(value) <= span.closing);
+    const first = instantOf(spans.map((span) => span.opening).reduce((a, b) => (a < b ? a : b)));
+    const last = instantOf(spans.map((span) => span.closing).reduce((a, b) => (a > b ? a : b)));
     const linksOf = (column: "observation_id" | "physical_event_id", ids: readonly string[]) =>
       readScopedByValues(client, LINKS, LINK_COLUMNS, linkRowSchema, scope, column, ids);
     const found = await Promise.all([
-      linksOf("observation_id", [...observations.values()].flatMap((row) => (row.financial_status === "sale" ? [row.id] : []))),
-      linksOf("physical_event_id", base.events.flatMap((row) => (row.event_kind === "pour" ? [row.id] : []))),
+      linksOf("observation_id", [...needed.values()].flatMap((row) => (row.financial_status === "sale" ? [row.id] : []))),
+      linksOf("physical_event_id", base.events.flatMap((row) => (row.event_kind === "pour" && inSpan(row.occurred_at) ? [row.id] : []))),
       readScopedPages(client, LINKS, LINK_COLUMNS, "id", linkRowSchema, scope, {
-        narrow: (query) => query.gte("linked_at", readFrom).lte("linked_at", through),
+        narrow: (query) => query.gte("linked_at", first).lte("linked_at", last),
       }),
     ]);
     for (const row of found.flat()) links.set(row.id, row);
@@ -100,6 +145,10 @@ export async function readRelatedEvidence(
     for (const row of await readScopedByValues(
       client, OBSERVATIONS, OBSERVATION_COLUMNS, observationRowSchema, scope, "id", missing,
     )) observations.set(row.id, row);
+    // A matched sale from other days explains a pour only while its own record is undisputed.
+    const matched = [...new Set([...links.values()].map((row) => row.observation_id))]
+      .flatMap((id) => (needed.has(id) ? [] : observations.get(id) ?? []));
+    for (const row of await readTillVersions(client, scope, matched)) observations.set(row.id, row);
   }
   const matchedPours = [...links.values()].map((row) => row.physical_event_id);
   const originals = new Set([
@@ -117,21 +166,14 @@ export async function readRelatedEvidence(
 
 /**
  * One window's rows: those inside it, and the outside records they depend on. A wine with a void
- * or refund inside also brings its earlier sales and returns, because one of them may be what was
- * given back. A match with an end that was not read is refused, never left out.
+ * or refund inside also brings its earlier sales and returns from `floor` on. A match with an end that was not read is refused, never left out.
  */
-export function rowsForWindow(raw: RawLiveWindowData, opening: bigint, cutoff: bigint) {
-  const at = (value: string) => micros(parseInstant(value));
+export function rowsForWindow(raw: RawLiveWindowData, opening: bigint, cutoff: bigint, floor: bigint) {
   const inside = (value: string) => at(value) >= opening && at(value) <= cutoff;
   const observationById = new Map(raw.observations.map((row) => [row.id, row]));
   const eventById = new Map(raw.events.map((row) => [row.id, row]));
 
-  const returning = new Set(raw.observations
-    .filter((row) => row.financial_status !== "sale" && inside(row.occurred_at)).map((row) => row.package_id));
-  const compared = (row: PosObservationRow) => inside(row.occurred_at)
-    || (returning.has(row.package_id) && at(row.occurred_at) <= cutoff);
-  const tills = new Set(raw.observations.filter(compared).map(tillKey));
-
+  const compared = lookedAt(raw.observations, { opening, closing: cutoff }, floor);
   const links = raw.links.filter((link) => {
     const sale = observationById.get(link.observation_id);
     const pour = eventById.get(link.physical_event_id);
@@ -139,7 +181,8 @@ export function rowsForWindow(raw: RawLiveWindowData, opening: bigint, cutoff: b
     return inside(link.linked_at) || inside(pour.occurred_at) || compared(sale);
   });
   const matchedSales = new Set(links.map((link) => link.observation_id));
-  const observations = raw.observations.filter((row) => tills.has(tillKey(row)) || matchedSales.has(row.id));
+  const tills = new Set(raw.observations.filter((row) => compared(row) || matchedSales.has(row.id)).map(tillKey));
+  const observations = raw.observations.filter((row) => tills.has(tillKey(row)));
 
   const comps = raw.comps.filter((row) => inside(row.recorded_at));
   const kept = new Set([

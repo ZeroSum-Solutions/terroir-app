@@ -11,12 +11,14 @@ import {
   buildMovements,
   buildObservations,
   buildPhysicalEvents,
+  instantOf,
   parseInstant,
 } from "./live-window-assemble";
 import { buildConflictUnavailableRow, detectExternalRevisionConflicts } from "./live-window-checks";
 import { buildLossMovements } from "./live-window-losses";
-import { rowsForWindow } from "./live-window-evidence";
+import { returnsFloor, rowsForWindow } from "./live-window-evidence";
 import { ReconciliationReadError, type RawLiveWindowData } from "./live-window-schemas";
+import { buildIncompletePackages, TOO_MANY_RECORDS } from "./live-window-sessions";
 import { winesWithUnseenPackages, type VenueWines } from "./live-window-siblings";
 import {
   runScopedReconciliation,
@@ -34,18 +36,42 @@ export type WindowRun = {
 /** The most rows of one kind that one calculation takes. More is refused by name, never cut. */
 const MAX_INPUT_ROWS = 10_000;
 
-/** Runs reconcile() once for every wine that shares one opening and closing cutoff. */
+type WindowInput = { openingAt: string; cutoff: string; packages: ReconciliationInput["packages"] };
+
+/**
+ * Runs reconcile() once for every wine that shares one opening and closing cutoff. Earlier sales
+ * are read for refunds only, so a window too full with them is tried without them: such a refund
+ * then stays unexplained. A window too full by itself refuses its own wines, not the whole venue.
+ */
 export function reconcileWindow(
   scope: CustodyScope,
   venue: RawLiveWindowData,
   wines: VenueWines,
   labels: Record<string, PackageLabelOverride>,
-  window: { openingAt: string; cutoff: string; packages: ReconciliationInput["packages"] },
+  window: WindowInput,
 ): WindowRun {
+  const opening = micros(window.openingAt);
+  const read = micros(venue.returnsFrom);
+  const oldest = returnsFloor({ opening, closing: micros(window.cutoff) });
+  for (const floor of [read > oldest ? read : oldest, opening]) {
+    const run = runWindow(scope, venue, wines, labels, window, floor);
+    if (run) return run;
+  }
+  return {
+    packages: buildIncompletePackages(scope, window.openingAt, window.cutoff, window.packages, labels, TOO_MANY_RECORDS),
+    exceptions: [], result: null,
+  };
+}
+
+/** Null when the rows from `floor` on are more than one calculation takes. */
+function runWindow(
+  scope: CustodyScope, venue: RawLiveWindowData, wines: VenueWines, labels: Record<string, PackageLabelOverride>,
+  window: WindowInput, floor: bigint,
+): WindowRun | null {
   const { openingAt, cutoff } = window;
   const opening = micros(openingAt);
   const closing = micros(cutoff);
-  const raw = { ...venue, ...rowsForWindow(venue, opening, closing) };
+  const raw = { ...venue, ...rowsForWindow(venue, opening, closing, floor) };
   const external = detectExternalRevisionConflicts(
     raw.observations, new Set(window.packages.map((p) => p.packageId)), opening, closing,
   );
@@ -61,7 +87,7 @@ export function reconcileWindow(
   const events = buildPhysicalEvents(raw, wines.lotMeta, readyIds);
   const eventIds = new Set(events.map((e) => e.id));
   // Venue-wide observations go through reconcile() before any packageId filter, so conflicting multi-package revisions stay visible.
-  const observations = buildObservations(raw.observations, readyIds, raw.returnsFrom);
+  const observations = buildObservations(raw.observations, readyIds, instantOf(floor));
   const observationIds = new Set(observations.map((o) => o.id));
   const links = raw.links
     .filter((l) => observationIds.has(l.observation_id) || eventIds.has(l.physical_event_id))
@@ -69,9 +95,7 @@ export function reconcileWindow(
       id: l.id, observationId: l.observation_id, physicalEventId: l.physical_event_id, linkedAt: parseInstant(l.linked_at),
     }));
   const movements = [...buildMovements(raw, readyIds), ...buildLossMovements(raw, events, opening, closing)];
-  if ([events, observations, links, movements].some((rows) => rows.length > MAX_INPUT_ROWS)) {
-    throw new ReconciliationReadError("reconciliation_limit_exceeded");
-  }
+  if ([events, observations, links, movements].some((rows) => rows.length > MAX_INPUT_ROWS)) return null;
   try {
     // Unmapped POS import rows withhold source_record/occurred_at from authenticated SELECT (0163/0166);
     // unmapped completeness is explicitly surfaced via `unmappedPos.status = "unavailable"`.

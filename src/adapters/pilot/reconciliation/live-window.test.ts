@@ -18,8 +18,8 @@ describe("readLiveReconciliationWindow", () => {
     const { client, rpc } = stubDb(threeBottleShortageTables());
     const view = await readLiveReconciliationWindow(client, SCOPE, {}, NOW);
 
-    // The only RPC is the read that lists undone counts, in the caller's own scope. No write RPC is called.
-    expect(rpc.mock.calls).toEqual([[UNDONE_LIST_RPC, { p_tenant_id: SCOPE.tenantId, p_venue_id: SCOPE.venueId, p_kinds: ["count.commit"] }]]);
+    // The only RPC is the read that lists undone counts, asked first and last, in the caller's own scope. No write RPC is called.
+    expect(rpc.mock.calls).toEqual(Array(2).fill([UNDONE_LIST_RPC, { p_tenant_id: SCOPE.tenantId, p_venue_id: SCOPE.venueId, p_kinds: ["count.commit"] }]));
     expect(view.status).toBe("available");
     expect(view.isSyntheticDemo).toBe(false);
     expect(view.posIncluded).toBe(true);

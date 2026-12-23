@@ -1,6 +1,6 @@
 import type { CustodyScope } from "@/domains/custody/contract";
 import type { ReceivingDb } from "../receiving-catalog";
-import { countRows } from "./live-window-complete-read";
+import { countRows, type CountedRead, type ReadQuery } from "./live-window-complete-read";
 import {
   EVENT_COLUMNS,
   LOT_PROJECTION,
@@ -103,11 +103,20 @@ export async function assertSameDeliveries(client: ReceivingDb, scope: CustodySc
   if (now !== known) throw refuseRead("changed");
 }
 
+const eventsBetween = (from: string, through: string) => (query: ReadQuery) =>
+  query.in("event_kind", WINDOW_EVENT_KINDS).gte("occurred_at", from).lte("occurred_at", through);
+
 /** Every stock event from one count cutoff to another, both included. */
 export function fetchEventsBetween(
   client: ReceivingDb, scope: CustodyScope, from: string, through: string,
 ): Promise<PhysicalEventRow[]> {
   return readScopedPages(client, "physical_stock_events", EVENT_COLUMNS, "id", eventRowSchema, scope, {
-    narrow: (query) => query.in("event_kind", WINDOW_EVENT_KINDS).gte("occurred_at", from).lte("occurred_at", through),
+    narrow: eventsBetween(from, through),
   });
 }
+
+/** The question how many events `fetchEventsBetween` would read now. */
+export const countEventsBetween = (client: ReceivingDb, scope: CustodyScope, from: string, through: string): CountedRead => ({
+  client, table: "physical_stock_events", columns: "id", refuse: refuseRead,
+  narrow: (query) => eventsBetween(from, through)(query.eq("owner_tenant_id", scope.tenantId).eq("venue_id", scope.venueId)),
+});

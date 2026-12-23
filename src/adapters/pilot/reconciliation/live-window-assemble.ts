@@ -35,6 +35,12 @@ export function parseInstant(value: string): string {
   return canonicalInstant(value);
 }
 
+/** The instant of a number of microseconds, spelled as `parseInstant` spells it. */
+export function instantOf(value: bigint): string {
+  const thousand = BigInt(1000);
+  return `${new Date(Number(value / thousand)).toISOString().slice(0, -1)}${String(value % thousand).padStart(3, "0")}Z`;
+}
+
 export function buildLotMeta(lots: readonly LotHistoryRow[]) {
   const byLot = new Map<string, {
     packageId: string; wineId: string; vintageYear: number | null; packageVolumeMl: number;
@@ -143,18 +149,19 @@ export function buildObservations(
 ): ReconciliationInput["observations"] {
   const mine = rows.filter((o) => packageIds.has(o.package_id));
   // Another version of the same till record can name a wine that is not compared here, so the
-  // calculation never sees it. Which version is true is unknown, so no refund may use this one.
+  // calculation never sees it. Which version is true is unknown, so this one explains nothing.
   const elsewhere = new Set(rows.filter((o) => !packageIds.has(o.package_id)).map(tillKey));
   const from = micros(returnsFrom);
-  const unusable = (o: PosObservationRow) => o.financial_status === "sale"
-    && (elsewhere.has(tillKey(o)) || micros(parseInstant(o.occurred_at)) < from);
+  // Returns from before this instant were not read, so a sale from then may be given back already.
+  const tooOld = (o: PosObservationRow) => micros(parseInstant(o.occurred_at)) < from;
   return mine
     .map((o) => ({
       id: o.id, packageId: o.package_id, sourceSystem: o.source_system, sourceEventId: o.source_event_id,
       sourceRevision: o.source_revision, quantityMl: o.quantity_ml, financialStatus: o.financial_status,
       occurredAt: parseInstant(o.occurred_at), recordedAt: parseInstant(o.recorded_at),
       sourceRef: o.source_ref, provenance: o.provenance, possibleDuplicateOf: null,
-      ...(unusable(o) ? { returnable: false as const } : {}),
+      ...(o.financial_status === "sale" && elsewhere.has(tillKey(o)) ? { disputed: true as const } : {}),
+      ...(o.financial_status === "sale" && tooOld(o) ? { returnable: false as const } : {}),
     }));
 }
 

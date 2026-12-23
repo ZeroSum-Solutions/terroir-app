@@ -6,7 +6,7 @@ import type { ReceivingDb } from "../receiving-catalog";
 import { buildCountLines, buildLabels, buildLotMeta, parseInstant } from "./live-window-assemble";
 import { summarizePackageStatus } from "./live-window-checks";
 import { COVERAGE_MESSAGES, findCoverageProblem, SPLIT_COUNT_MESSAGE } from "./live-window-coverage";
-import { readRelatedEvidence } from "./live-window-evidence";
+import { readRelatedEvidence, type Span } from "./live-window-evidence";
 import { readCountHistory, type CountHistory } from "./live-window-history";
 import { readWindowLosses } from "./live-window-losses";
 import { COUNT_PARTS_MAX_SPAN_MICROS } from "./live-window-parts";
@@ -48,6 +48,7 @@ import {
   REPORT_DELIVERY_SINCE_COUNT,
   uncountedDeliveries,
 } from "./live-window-uncounted";
+import { assertCountsStand, assertSameHistory, countsUsed } from "./live-window-unchanged";
 import { readUndoneCounts, type UndoneCounts } from "./live-window-undone";
 import type { PackageWindow, ScopedPackageReconciliation } from "./scoped-reconciliation";
 
@@ -96,8 +97,7 @@ function refusalFor(
   lots: readonly LotReceipt[], events: readonly PhysicalEventRow[], stock: StockRecord | null, oldestReadMicros: bigint,
 ): string | null {
   if (!includePos) return NO_POS_ACCESS;
-  const used = [...wine.closing.sessions, ...wine.opening?.sessions ?? [], ...wine.emptyAt ? [wine.emptyAt] : []];
-  if (!undone.complete && used.some((s) => !undone.standing.has(s.sessionId))) return UNDONE_LIST_FULL;
+  if (!undone.complete && countsUsed(wine).some((s) => !undone.standing.has(s.sessionId))) return UNDONE_LIST_FULL;
   if (!wine.settled) return HISTORY_TOO_LONG;
   const opening = wine.opening?.cutoff ?? wine.emptyAt;
   if (!opening) {
@@ -121,6 +121,17 @@ function refusalFor(
     { count: wine.closing.count, atMicros: wine.closing.cutoff.cutoffMicros },
   ], lots, stock);
   return missed && COVERAGE_MESSAGES[missed];
+}
+
+/** The pairs of counts that wines are compared between, each once. */
+function comparedSpans(wines: readonly WineWindow[]): Span[] {
+  const spans = new Map<string, Span>();
+  for (const wine of wines) {
+    const opening = (wine.opening?.cutoff ?? wine.emptyAt)?.cutoffMicros;
+    const closing = wine.closing.cutoff.cutoffMicros;
+    if (opening !== undefined && opening < closing) spans.set(`${opening} ${closing}`, { opening, closing });
+  }
+  return [...spans.values()];
 }
 
 /** Groups events by wine, so each wine's coverage check reads only its own rows. */
@@ -258,7 +269,11 @@ async function readWindow(
   const losses = includePos
     ? await readWindowLosses(client, scope, { openingAt: readFrom, cutoff: closing.cutoff })
     : { writeOffs: [], comps: [] };
-  const related = await readRelatedEvidence(client, scope, { ...history, ...losses }, readFrom, closing.cutoff, includePos);
+  const related = await readRelatedEvidence(client, scope, { ...history, ...losses }, readFrom, includePos ? comparedSpans(wines) : []);
+  if (includePos) {
+    await assertSameHistory(client, scope, history, closing.cutoff);
+    await assertCountsStand(client, scope, undone, wines);
+  }
   const raw: RawLiveWindowData = { ...venue, ...losses, ...related };
   const labels = buildLabels(raw);
   const wineEvents = eventsByPackage(raw, lotMeta);
@@ -280,7 +295,9 @@ async function readWindow(
     pair.packages.push(toPackageInput(wine.closing.count, wine.closing.cutoff, wine.opening?.count));
     pairs.set(`${openingAt} ${cutoff}`, pair);
   }
-  const venueWines = { lotMeta, lots, stock, reported: new Set(wines.map((wine) => wine.packageId)) };
+  const countedAt = new Map(wines.map(({ packageId, closing: end, opening }) =>
+    [packageId, [...end.sessions, ...opening?.sessions ?? []].map((session) => session.cutoffMicros)]));
+  const venueWines = { lotMeta, lots, stock, countedAt };
   const everyOpeningMissing = refused.length === wines.length && refused.every((item) => item.reason === MISSING_OPENING_ONE);
   const countLines = buildCountLines(history.events);
   for (const { wine, reason } of refused) {

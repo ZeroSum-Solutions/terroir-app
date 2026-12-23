@@ -45,6 +45,8 @@ export const REPORT_CUT_SHORT =
 export const MAX_COUNT_LINES = 1_000;
 export const TOO_MANY_LINES =
   "This wine has more than 1,000 count lines in one count, too many to compare safely, so expected stock and variance are unavailable.";
+export const TOO_MANY_RECORDS =
+  "There are more sales or stock changes between these two counts than one comparison can read, so expected stock and variance are unavailable.";
 export const SAME_CUTOFF =
   "Two counts of this wine carry the same time, so expected stock and variance are unavailable.";
 export const UNDONE_CLOSING =

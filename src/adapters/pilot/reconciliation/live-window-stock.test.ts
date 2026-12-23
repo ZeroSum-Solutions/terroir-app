@@ -120,9 +120,9 @@ describe("stock that both counts left out", () => {
       expect(row).toMatchObject(MISSED);
     });
 
-    it("says it cannot tell when stock never stands still", async () => {
-      const row = await busy((week, n) => { week.move(at(21, `10:${10 + n}`), 2, 71, n % 2 ? CELLAR : BAR, n % 2 ? BAR : CELLAR); });
-      expect(row).toMatchObject({ status: "unavailable", variance: null, message: expect.stringMatching(/Too much has changed/) });
+    it("refuses the whole read, to be tried again, when stock never stands still", async () => {
+      const row = busy((week, n) => { week.move(at(21, `10:${10 + n}`), 2, 71, n % 2 ? CELLAR : BAR, n % 2 ? BAR : CELLAR); });
+      await expect(row).rejects.toMatchObject({ code: "reconciliation_records_changed" });
     });
   });
 

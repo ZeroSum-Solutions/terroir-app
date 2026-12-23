@@ -49,6 +49,12 @@ describe("a pour taken back only after the count", () => {
     expect(await compared(week)).toMatchObject({ expected: 600, counted: 600, variance: 0, unexplained: 0, linkedCount: 1 });
   });
 
+  it("no longer counts as matched when the pour was taken back before the count", async () => {
+    const week = counted(counted(bar(), 10, 19, 750).service("pour", at(20, "20:00"), 1, BOTTLE, 750, 600)
+      .sale(at(20, "20:01"), WINE, 150, "till-1").match(at(20, "20:05"), "till-1", BOTTLE).takeBack(at(20, "20:30"), BOTTLE), 11, 20, 750);
+    expect(await compared(week)).toMatchObject({ linkedCount: 0, variance: 150, unexplained: 150 });
+  });
+
   it("still stood at the count, for an unmatched pour while other wines were counted later", async () => {
     const before = await compared(night());
     const week = night().takeBack(at(21, "09:00"), BOTTLE);
@@ -101,6 +107,75 @@ describe("a refund gives back only a sale whose wine stayed", () => {
   it("leaves the gap unexplained when the sale is older than the days read before the first count", async () => {
     expect(causes(await compared(refunded(bar().sale(at(10, "20:00"), WINE, 150))))).toEqual([]);
   });
+});
+
+describe("a match with an earlier sale whose record is disputed", () => {
+  /** Poured and matched on the 20th, sold on 1 December. */
+  const night = (other?: (week: Week) => Week) => {
+    const week = bar().sale(at(3, "20:00"), WINE, 150, "till-1");
+    counted(week, 10, 19, 750).service("pour", at(20, "20:00"), 1, BOTTLE, 750, 600).match(at(20, "20:05"), "till-1", BOTTLE);
+    return counted(other ? other(week) : week, 11, 20, 600);
+  };
+
+  it("explains the shortage while the record has one version", async () => {
+    expect(await compared(night())).toMatchObject({ variance: -150, unexplained: 0 });
+  });
+
+  it("explains nothing when another version names another quantity or another wine", async () => {
+    for (const other of [
+      (week: Week) => week.sale(at(3, "20:00"), WINE, 75, "till-1", "r2"),
+      (week: Week) => week.sale(at(3, "20:00"), OTHER, 150, "till-1", "r2"),
+    ]) {
+      const row = await compared(night(other));
+      expect(row).toMatchObject({ variance: -150, unexplained: -150 });
+      expect(causes(row)).toEqual([]);
+    }
+  });
+});
+
+describe("a venue with many sales", () => {
+  /** 22 nightly counts of every wine, and `perDay` sales a day spread over them. */
+  const nights = (wines: number, perDay: number) => {
+    const week = venueWeek();
+    const all = Array.from({ length: wines }, (_, n) => n);
+    for (const n of all) week.lot(n + 1, WINE + n, "2026-11-01T10:00:00.000000Z", 5);
+    const day = (n: number, time: string) => new Date(Date.parse(at(1, time)) + (n - 2) * 86_400_000).toISOString().replace("Z", "000Z");
+    for (let n = 0; n < 22; n += 1) {
+      for (let sold = 0; sold < perDay; sold += 1) week.sale(day(n, "19:00"), WINE + (sold % wines), 150);
+      if (n === 21) for (const wine of all) week.refund(day(n, "20:00"), WINE + wine, 150);
+      week.count(1_000 + n, day(n, "23:00"), all.map((wine) => ({ lot: wine + 1, after: 5 })));
+    }
+    return week;
+  };
+
+  it("compares every wine on a night when each had a refund", async () => {
+    const view = await read(nights(24, 480));
+    expect(view.packages).toHaveLength(24);
+    expect(view.packages.map((row) => row.status)).toEqual(Array(24).fill("available"));
+  }, 30_000);
+
+  it("asks for matches and other versions only for the days compared, not for every day read", async () => {
+    const { client, queries } = stubDb(nights(24, 100).tables());
+    await readLiveReconciliationWindow(client, SCOPE, {}, NOW);
+    const ids = (table: string, column: string) => queries.filter((query) => query.table === table)
+      .flatMap((query) => query.ins.flatMap(([name, values]) => (name === column ? values : [])));
+    // Refunds look back seven days before the opening count: 8 of the 22 days, 100 sales each.
+    expect(ids("pilot_pos_links", "observation_id").length).toBeLessThanOrEqual(900);
+    expect(queries.filter((query) => query.table === "pilot_pos_links").length).toBeLessThan(15);
+    expect(ids("pilot_pos_observations", "package_id")).toEqual([]);
+  }, 30_000);
+
+  it("refuses only the wine compared over too many records, and compares the others", async () => {
+    const week = venueWeek();
+    week.lot(1, WINE, at(1, "10:00"), 5);
+    week.lot(2, OTHER, at(1, "10:00"), 5);
+    week.count(9, at(18, "23:00"), [{ lot: 1, after: 5 }]).count(10, at(19, "23:00"), [{ lot: 2, after: 5 }]);
+    for (let n = 0; n < 6_000; n += 1) week.sale(at(19, "20:00"), WINE, 150).sale(at(20, "20:00"), WINE, 150);
+    week.count(11, at(20, "23:00"), [{ lot: 1, after: 5 }, { lot: 2, after: 5 }]);
+    const view = await read(week);
+    expect(rowFor(view, OTHER)).toMatchObject({ status: "available", variance: 0 });
+    expect(rowFor(view, WINE)).toMatchObject({ status: "unavailable", message: expect.stringMatching(/more sales or stock changes between these two counts/) });
+  }, 30_000);
 });
 
 describe("sales history is read only where the comparison needs it", () => {

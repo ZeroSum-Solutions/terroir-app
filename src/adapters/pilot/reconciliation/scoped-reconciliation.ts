@@ -217,7 +217,7 @@ export function runScopedReconciliation(
       variance: row.varianceMl,
       attributed,
       unexplained: row.unexplainedMl,
-      linkedCount: row.links.length,
+      linkedCount: row.links.filter((link) => !link.reversed).length,
       effectsCount: row.effects.length,
       candidates,
       citations: resolveCitations(allEvidenceIds, index, options.evidenceHrefPrefix),

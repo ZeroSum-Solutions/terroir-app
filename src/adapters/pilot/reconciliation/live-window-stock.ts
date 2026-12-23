@@ -170,12 +170,11 @@ async function readCellar(client: ReceivingDb, scope: CustodyScope): Promise<Cel
 
 /** Service goes on during a read. This many tries to see the stock and its changes stand still. */
 const STEADY_TRIES = 3;
-/** Too much to read, or never still: the answer is then unknown, which every reader of it can say. */
-const UNREADABLE = new Set<string>(["reconciliation_limit_exceeded", "reconciliation_records_changed"]);
 
 /**
  * Reads today's stock with the changes since the closing count. Null when there are too many to
- * read safely, or when stock kept changing. A bottle moved, counted or sold between the two reads
+ * read safely, which every reader of it can say. Stock that keeps changing refuses the read
+ * instead, because trying again helps then. A bottle moved, counted or sold between the two reads
  * would be taken back from stock that never held it, and could hide a bottle both counts missed.
  * Stock events are only ever added, so the same ones before and after prove nothing came between.
  */
@@ -206,9 +205,9 @@ export async function readStockRecord(
       if (after.every((row) => known.has(row.id))) return buildStockRecord(cellar, openBottles, [...history, ...after]);
       before = after;
     }
-    return null;
+    throw refuseRead("changed");
   } catch (error) {
-    if (error instanceof ReconciliationReadError && UNREADABLE.has(error.code)) return null;
+    if (error instanceof ReconciliationReadError && error.code === "reconciliation_limit_exceeded") return null;
     throw error;
   }
 }

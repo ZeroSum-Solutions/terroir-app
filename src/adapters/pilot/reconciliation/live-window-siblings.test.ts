@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { readLiveReconciliationWindow } from "./index";
+import { readLiveReconciliationWindow, type LiveReconciliationParams } from "./index";
 import { id, SCOPE, stubDb } from "./live-window.fixtures.test-helper";
 import { at, BAR, rowFor, venueWeek } from "./live-window.scenario.test-helper";
 
@@ -17,12 +17,12 @@ const cellar = () => {
 };
 const lines = (a: number, b: number) => [{ lot: 1, before: 5, after: a }, { lot: 2, before: 5, after: b }];
 /** A comes up one short and B one over, which is a swap only if no other vintage could be involved. */
-async function swapOffered(week: Week) {
+async function swapOffered(week: Week, params: LiveReconciliationParams = {}) {
   const tables = week.tables();
   for (const lot of tables.stock_lots.data as { disposition: { line: { identity_snapshot: { wine_id: string } } } }[]) {
     lot.disposition.line.identity_snapshot.wine_id = id(5300);
   }
-  const view = await readLiveReconciliationWindow(stubDb(tables).client, SCOPE, {}, NOW);
+  const view = await readLiveReconciliationWindow(stubDb(tables).client, SCOPE, params, NOW);
   return [A, B].map((wine) => {
     const row = rowFor(view, wine)!;
     if (row.status === "unavailable") throw new Error(`refused: ${row.message}`);
@@ -65,6 +65,30 @@ describe("two vintages that mirror each other", () => {
     week.lot(3, C, at(1, "10:00"), 5);
     week.count(10, at(19, "23:00"), lines(5, 5)).count(11, at(20, "23:00"), lines(4, 6));
     expect(await swapOffered(week)).toEqual([false, false]);
+  });
+
+  it("are still offered, however the counts are named, when the third vintage came and was counted a day later", async () => {
+    const week = cellar();
+    week.count(10, at(19, "23:00"), lines(5, 5)).count(11, at(20, "23:00"), lines(4, 6));
+    week.lot(3, C, at(21, "10:00"), 6);
+    week.count(12, at(21, "18:00"), [{ lot: 3, after: 6 }]);
+    for (const params of [{}, { closingSessionId: id(11) }, { openingAt: at(19, "23:00"), cutoff: at(20, "23:00") }]) {
+      expect(await swapOffered(week, params)).toEqual([true, true]);
+    }
+  });
+
+  it("are not, however the counts are named, when one was refunded and its sale is older than the days read", async () => {
+    const refunded = () => cellar().sale(at(10, "20:00"), A, 750).refund(at(20, "20:00"), A, 750)
+      .count(10, at(19, "23:00"), lines(5, 5)).count(11, at(20, "23:00"), lines(6, 4));
+    // A count of anything on the 9th makes the default read go back past the sale.
+    const longer = refunded();
+    longer.lot(4, 400, at(1, "10:00"), 2);
+    longer.count(9, at(9, "23:00"), [{ lot: 4, after: 2 }]);
+    for (const week of [refunded(), longer]) {
+      for (const params of [{}, { closingSessionId: id(11) }, { openingAt: at(19, "23:00"), cutoff: at(20, "23:00") }]) {
+        expect(await swapOffered(week, params)).toEqual([false, false]);
+      }
+    }
   });
 
   it("are still offered when the third vintage was gone before the first count or came after the last", async () => {
