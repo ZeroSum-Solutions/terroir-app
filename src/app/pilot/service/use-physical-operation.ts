@@ -66,7 +66,7 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
  },[actorUserId,actorId,tenantId,venueId,channel,adopt]);
  useEffect(()=>{if(accessCurrent()){busyRef.current=false;startTransition(()=>{setBusy(false);setNotice(shown=>shown==="Sending…"?UNCONFIRMED:shown);adopt();});}},[accessCurrent,adopt]);
  function restore(token:PhysicalSnapshot,storage:RecoveryStorage|null){assertPhysicalSnapshot(storage,token);snapshot.current=token;setPresentation({journal:token.journal,snapshot:token});}
- function recorded(request:PhysicalRequest){const storage=operationStorage();noteConfirmed(storage,request);const last=readLastConfirmed(storage,actorUserId,{actorId,tenantId,venueId});confirmedRef.current=last;setLastConfirmed(last);}
+ function recorded(request:PhysicalRequest){const storage=operationStorage();const note=noteConfirmed(storage,request);confirmedRef.current=readLastConfirmed(storage,actorUserId,{actorId,tenantId,venueId});setLastConfirmed(note);}
  const idle=()=>{busyRef.current=false;setBusy(false);};
  /**
   * True only when this very request was answered as recorded, to the window that is still waiting for it. For a service
@@ -105,7 +105,8 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
    setRefusal(effect!=="adopt"&&"code" in outcome&&outcome.code?{operationKey:request.operationKey,code:outcome.code}:null);
    setNotice(mine?serviceNotice(next.journal!,effect,outcome.kind==="refused"):effect==="recorded-elsewhere"?RECORDED_AFTER_ALL:"");
    // Free before stock is read again: that ends this window's current access, and only a current one is cleared below.
-   idle();if(confirmed)callback.current(request);
+   // What other tabs stored meanwhile was not heard while this one was busy.
+   idle();if(confirmed)callback.current(request);else adopt();
    return effect==="confirmed"||undefined;
   }
   async function sendCount():Promise<boolean|void>{

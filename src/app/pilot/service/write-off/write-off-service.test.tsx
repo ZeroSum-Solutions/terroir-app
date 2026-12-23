@@ -1,4 +1,4 @@
-import { act, createElement, type ReactNode } from "react";
+import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bottle } from "@/domains/custody/fixtures.test-helper";
 import { COMP_REASONS, WRITE_OFF_REASONS } from "@/domains/custody/write-off";
@@ -14,8 +14,6 @@ vi.mock("motion/react", () => {
 });
 beforeEach(startScreens);
 afterEach(endScreens);
-const choose = async (screen: Screen, label: string, day: string) => { const input = [...screen.container.querySelectorAll("label")].find(item => item.textContent?.startsWith(label))!.querySelector("input")!;
-  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, day); input.dispatchEvent(new Event("input", { bubbles: true })); }); };
 const lossesOf = (screen: Screen) => [...screen.container.querySelectorAll("details")].find(item => item.querySelector("summary")?.textContent?.startsWith("Losses and comps"))!.textContent!;
 
 describe("broken or bad", () => {
@@ -116,7 +114,7 @@ describe("the exact entry", () => {
 
 describe("losses after stock changes", () => {
   it("says the list is behind after a write-off and an undo, and leaves the undone entry out once loaded again", async () => {
-    server(); const screen = await mount(); await choose(screen, "First day", "2026-10-13"); await choose(screen, "Last day", "2026-10-15"); await screen.press("Show these days"); expect(lossesOf(screen)).toContain("Nothing was recorded");
+    server(); const screen = await mount(); await screen.press("Last 7 days"); expect(lossesOf(screen)).toContain("Nothing was recorded");
     await screen.quick(bottle.bottleId, "write_off"); await screen.press("Corked"); await screen.press("Take this bottle out of stock"); expect(lossesOf(screen)).toContain("may be out of date");
     await screen.press("Load again"); expect(lossesOf(screen)).toContain("400 ml"); expect(lossesOf(screen)).toContain("Corked"); expect(lossesOf(screen)).not.toContain("out of date");
     await screen.press("Done"); await screen.press("Bottle history"); await undoFirst(screen, "Undo write-off"); expect(lossesOf(screen)).toContain("may be out of date");
@@ -159,7 +157,7 @@ describe("on the house", () => {
   it("never marks a pour by itself on a page opened later: the card asks, and other bottles wait", async () => {
     const { sent, live } = server(); let screen = await mount(); await pourFor(screen, "Guest"); live.failStock = true; await screen.press("Record pour on the house");
     // Stock couldn’t refresh, so the mark is held back; the card says so instead of claiming it is on its way.
-    expect(sent).toHaveLength(1); expect(screen.text()).toContain("It isn’t marked as on the house yet (Guest). Stock couldn’t refresh. Press “Refresh stock” above, then mark it."); expect(screen.find("Mark as on the house")!.disabled).toBe(true);
+    expect(sent).toHaveLength(1); expect(screen.text()).toContain("It isn’t marked as on the house yet (Guest). Stock couldn’t refresh. Press “Refresh stock” above, then mark it or leave it."); expect(screen.find("Mark as on the house")!.disabled).toBe(true);
     await leave(); live.failStock = false; screen = await mount(); await screen.settle();
     expect(sent).toHaveLength(1); expect(screen.text()).toContain("It isn’t marked as on the house yet (Guest).");
     await screen.quick(sealed.bottleId, "write_off"); expect(screen.text()).toContain("it isn’t settled whether it’s on the house"); expect(screen.find("Mark as on the house")).toBeDefined();

@@ -13,7 +13,10 @@ const quoted = (note: string | null | undefined) => note?.trim() ? `: ${note.tri
 /** Exactly what one request does, for deciding whether to send it again or discard it. Read from the request, never from a form. */
 export function requestWords(request: PhysicalRequest, data: StockWorkspace, refText: (id: string) => string, mark?: SentMark): string {
   const name = bottleNamer(data.bottles, refText);
-  if (request.action === "materialize") return `Set up the bottles of ${data.lots.find(lot => lot.lotId === request.command.lotId)?.identity.wineName ?? "a wine not listed right now"}`;
+  if (request.action === "materialize") {
+    const { lotId } = request.command, lot = data.lots.find(row => row.lotId === lotId);
+    return `Set up the bottles of ${lot ? `${lot.identity.wineName}${lot.locationLabel ? ` at ${lot.locationLabel}` : ""}` : "a wine not listed right now"}, delivery ${shortRef(lotId)}`;
+  }
   if (request.action === "comp") return `Mark the ${request.command.amountMl} ml pour from ${name(request.command.bottleId)} as on the house (${markWords(request.command)}), entry ${shortRef(request.command.pourEventId)} in its history`;
   if (request.action !== "service" && request.action !== "write_off") return "";
   const { command } = request, bottle = name(command.bottleId);

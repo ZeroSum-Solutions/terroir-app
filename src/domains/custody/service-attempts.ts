@@ -101,6 +101,9 @@ export function isConfirmedKey(key: string | null, user: string, scope: CustodyS
 export function readLastConfirmed(storage: RecoveryStorage | null, user: string, scope: CustodyScope): string | null {
   try { return storage?.getItem(confirmedKey(user, scope)) ?? null; } catch { return null; }
 }
-export function noteConfirmed(storage: RecoveryStorage | null, request: PhysicalRequest): void {
-  try { storage?.setItem(confirmedKey(request.actorUserId, request.scope), JSON.stringify({ version: 1, operationKey: request.operationKey })); } catch { /* Only lists read earlier depend on it, and they can be loaded again. */ }
+/** Different text every time, so a slow answer to an earlier entry is news as well. Returned even when it couldn't be stored, for this tab's own lists. */
+export function noteConfirmed(storage: RecoveryStorage | null, request: PhysicalRequest): string {
+  const note = JSON.stringify({ version: 1, operationKey: request.operationKey, noted: crypto.randomUUID() });
+  try { storage?.setItem(confirmedKey(request.actorUserId, request.scope), note); } catch { /* Only lists in other tabs depend on it, and they can be loaded again. */ }
+  return note;
 }

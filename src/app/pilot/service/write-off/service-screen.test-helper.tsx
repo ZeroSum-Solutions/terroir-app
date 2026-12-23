@@ -54,15 +54,15 @@ export function server(replies: Reply[] = []) {
     if (original === undefined || original && (undone(original) || live.counted && original.before.status === "sealed")) throw new Refused("PHYSICAL_REVERSAL_INVALID");
     const postState = request.action === "service" ? previewServiceCommand(request.command, before, scope) : previewDisposalCommand(request.command, before, scope);
     stock.set(before.bottleId, postState);
-    const at = `2026-10-14T12:00:00.${String(receipts.size + 1).padStart(6, "0")}Z`, kind = command.kind === "sell_bottle" ? "pour" : command.kind;
+    const at = `${new Date().toISOString().slice(0, 19)}.${String(receipts.size + 1).padStart(6, "0")}Z`, kind = command.kind === "sell_bottle" ? "pour" : command.kind;
     events.push({ eventId, operationKey: request.operationKey, bottleId: before.bottleId, lotId: before.lotId, custodyLocationId: id(15), actorRef: scope.actorId, kind, occurredAt: at, recordedAt: at,
       before, after: postState, reversesEventId: original?.eventId ?? null });
     return request.action === "service" ? { ...base, kind: "physical_service", canonicalPayload: canonicalServicePayload(request.command), eventId, postState }
       : { ...base, kind: "bottle_disposal", canonicalPayload: canonicalDisposalPayload(request.command), eventId, postState };
   }
-  /** As pilot_read_losses adds it up: an entry that was undone counts for nothing, whenever it was undone. */
+  /** As pilot_read_losses adds it up: an entry of the period, unless it was undone, whenever that was. */
   function losses(from: string, to: string) {
-    const rows = events.filter(event => !undone(event)).flatMap(event => {
+    const rows = events.filter(event => !undone(event) && event.occurredAt >= from && event.occurredAt < to).flatMap(event => {
       const request = sent.find(item => item.operationKey === event.operationKey)!, amountMl = event.before.remainingMl - event.after.remainingMl, wholeBottle = event.before.status === "sealed";
       const row = { eventId: event.eventId, bottleId: event.bottleId, occurredAt: event.occurredAt, amountMl, identity: identity(event.before) }, comp = comps.find(item => item.pourEventId === event.eventId);
       if (request.action === "write_off" && request.command.kind === "write_off") return [{ ...row, kind: "write_off", reason: request.command.reason as string | null, note: request.command.note, wholeBottle }];
@@ -98,7 +98,7 @@ export function server(replies: Reply[] = []) {
     }
     const at = new URL(url, "http://localhost"), observation = { startedAt: "2026-10-16T12:00:00.000Z", completedAt: "2026-10-16T12:00:01.000Z", consistency: "multiquery" };
     if (at.pathname === "/api/pilot/workspaces") return Response.json({ contexts: [{ kind: "business", tenantId: scope.tenantId, tenantName: "Business A", venueId: scope.venueId, venueName: "Venue A", capabilities: { receive: true, correct: false, service: live.service, count: false, collection: false } }] });
-    if (at.pathname === "/api/pilot/service/losses") return Response.json(losses(at.searchParams.get("from")!, at.searchParams.get("to")!));
+    if (at.pathname === "/api/pilot/service/losses") return at.searchParams.get("venueId") !== scope.venueId ? new Response("", { status: 403 }) : Response.json(losses(at.searchParams.get("from")!, at.searchParams.get("to")!));
     if (url.startsWith("/api/pilot/physical/history/bottles")) return Response.json({ version: 1, actorUserId: live.actorUserId, scope, after: null, nextAfter: null, observation,
       bottles: [...stock.values()].map(row => ({ bottleId: row.bottleId, lotId: row.lotId, custodyLocationId: id(15), status: row.status, retired: false, identity: identity(row) })).sort((a, b) => a.bottleId < b.bottleId ? -1 : 1) });
     if (url.startsWith("/api/pilot/physical/history")) {

@@ -91,6 +91,9 @@ it("remembers the last recorded entry after another takes the journal's place, f
   expect(readLastConfirmed(storage, user, scope)).toBeNull(); noteConfirmed(storage, pour(50)); const last = readLastConfirmed(storage, user, scope);
   beginAttempt(storage, stored(), pour(51)); expect(readLastConfirmed(storage, user, scope)).toBe(last); noteConfirmed(storage, pour(51)); expect(readLastConfirmed(storage, user, scope)).not.toBe(last);
   expect(readLastConfirmed(storage, user, { ...scope, venueId: id(99) })).toBeNull();
+  // A slow receipt of the earlier entry is news too: a list read after that entry, and before the later one, is still behind.
+  noteConfirmed(storage, pour(50)); expect(readLastConfirmed(storage, user, scope)).not.toBe(last);
+  const full = { getItem: () => null, setItem: () => { throw new Error("full"); }, removeItem: () => {} }; expect(noteConfirmed(full, pour(50))).not.toBe(noteConfirmed(full, pour(50)));
   const written = [...storage.values.keys()].find(item => item.includes("service-confirmed"))!;
   expect(isConfirmedKey(written, user, scope)).toBe(true); expect(isConfirmedKey(written, id(91), scope)).toBe(false); expect(isConfirmedKey(key, user, scope)).toBe(false);
 });

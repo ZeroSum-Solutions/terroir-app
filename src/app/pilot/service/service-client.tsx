@@ -33,7 +33,7 @@ import { entrySummary, refsFor } from "./service-words";
 import { AccessNote, useVenueAbility } from "./venue-access";
 import { useWorkspaceAccess, useWorkspaceHidden } from "./workspace-access";
 import { bottleCommand, entryAwaiting, entryComplete, entryMarked, entryRecorded } from "./write-off/entry-state";
-import { markBlocker } from "./write-off/mark-blocker";
+import { leaveBlocker, markBlocker } from "./write-off/mark-blocker";
 import { MarkPanel } from "./write-off/mark-panel";
 import { bottleNamer, requestWords } from "./write-off/request-words";
 import { UnansweredEntries } from "./write-off/unanswered-entries";
@@ -109,13 +109,14 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const finishedEntry = Object.values(form.forms).some(entry => entryRecorded(entry, proof));
   const dirty = draft ? serviceFormMeaningful(draft) && !recorded : false;
   const activeDirty = dirty || operation.pending || !!mark || !!kept.orphans.length;
-  const blocker = outbox.waiting ? TAB_WAITING : markBlocker({ ability: ability.state, readState, editorConflict: !!editor.editor.conflict, storageBlocked, recordingOff, operationBlocked: operation.blocked, otherPending: operation.pending && operation.journal?.request.action !== "comp", placementOpen: placementDirty });
+  const markNow = { readState, editorConflict: !!editor.editor.conflict, storageBlocked, recordingOff };
+  const blocker = outbox.waiting ? TAB_WAITING : markBlocker({ ...markNow, ability: ability.state, operationBlocked: operation.blocked, otherPending: operation.pending && operation.journal?.request.action !== "comp", placementOpen: placementDirty });
   // A refresh that failed leaves the request it followed marked as busy, though nothing is being sent any more.
   const sending = operation.busy && readState !== "stale";
   const afterPour = useMarkAfterPour({ open: mark, stage, busy: sending, readState, blocker, send: markOnTheHouse });
   /** Changes with every confirmed entry, also one from another tab, so lists read before it can say they are behind. */
   const revision = operation.lastConfirmed;
-  const canLeave = stage === "unsent" && !outbox.waiting && !recordingOff && !sending && readState !== "refreshing" && !afterPour.armed;
+  const canLeave = stage === "unsent" && !outbox.waiting && !sending && !afterPour.armed && !leaveBlocker(markNow);
   /** Entries whose undo the server has refused while this page is open. */
   const [refusedUndos, setRefusedUndos] = useState<Record<string, string>>({});
   const refusedRequest = operation.refusal?.code === "PHYSICAL_REVERSAL_INVALID" && operation.refusal.operationKey === operation.journal?.request.operationKey ? sent : null;
