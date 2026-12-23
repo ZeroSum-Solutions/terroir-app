@@ -322,8 +322,7 @@ export function useReceiving(initialScope?: Selection) {
         if (!delivery.acknowledge(saved.submission, outcome.receipt)) {
           setRecoveryBlocked(true); setNotice("The receipt is in stock, but this browser couldn’t mark its row as saved. Sending it again won’t add it twice."); return;
         }
-        if (!prepared) cost.settleLeftover();
-        if (!(prepared ? cost.complete(prepared) : completePendingReceipt(scope, saved as PendingReceipt))) {
+        if (!(prepared ? cost.complete(prepared) : cost.settleLeftover() && completePendingReceipt(scope, saved as PendingReceipt))) {
           setRecoveryBlocked(true);
           setNotice("The receipt is in stock, but this browser couldn’t clear its own copy. Reload this page before starting another.");
           return;
@@ -361,7 +360,7 @@ export function useReceiving(initialScope?: Selection) {
         live, goOn, open: row => delivery.select(row.id), none: row => delivery.changeRows([row.id], zeroDeliveryRow), prepare: delivery.prepare,
         keep: (candidate, submission) => { const kept = preparePendingReceipt(scope, candidate, submission); if (kept) setPending(kept); return kept; },
         send: submission => submitReceipt(scope, submission), release: (row, rechoose) => releaseRow(scope, delivery, row, () => setPending(null), rechoose), acknowledge: delivery.acknowledge,
-        complete: kept => { if (!completePendingReceipt(scope, kept)) return false; setPending(null); setAttempt(null); return clearEntry("The receipt is in stock, but this browser couldn’t clear its entry. Reload this page before saving more."); },
+        complete: kept => { if (!cost.settleLeftover() || !completePendingReceipt(scope, kept)) return false; setPending(null); setAttempt(null); return clearEntry("The receipt is in stock, but this browser couldn’t clear its entry. Reload this page before saving more."); },
         access: state => { ++generationRef.current; workingRef.current = null; applyContext(state); },
       });
       if (result?.stopped?.unkept) setRecoveryBlocked(true);

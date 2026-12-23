@@ -243,10 +243,13 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
     } catch (error) { fail(error, intent.token, intent.epoch); return false; }
     finally { if (intent.sameLifetime()) update({ phase: "idle", retentionUncertain: current.current.blocked || current.current.outstanding > 0 || savedVersion.current !== localVersion.current }); }
   }
-  /** Lets go of the reference to a discarded cost once the copy sent without it is settled. A reference that moved on is not touched. */
+  /** Lets go of the reference to a discarded cost once the copy sent without it is settled. A reference that moved on is not touched. False when it couldn't be removed: it then stays, to be removed the next time. */
   function settleLeftover() {
-    const left = leftover.current; leftover.current = null;
-    if (left && scope) clearCostPointer(receivingScopeSchema.parse(scopeIdentity(scope)), left);
+    const left = leftover.current; if (!left || !scope) return true;
+    const partition = receivingScopeSchema.parse(scopeIdentity(scope));
+    try { const now = readCostPointer(partition); if (now?.id !== left.id || now.revision !== left.revision) { leftover.current = null; return true; } } catch { return false; }
+    if (!clearCostPointer(partition, left)) return false;
+    leftover.current = null; return true;
   }
   function complete(expected: PrivateCostRecord) {
     if (!canExposePrivate || current.current.verification !== "verified" || current.current.identity !== partitionKey(expected.scope) || current.current.record?.id !== expected.id || current.current.record?.revision !== expected.revision) return false;
