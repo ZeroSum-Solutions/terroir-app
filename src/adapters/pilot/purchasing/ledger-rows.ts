@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { HistoryCost, HistoryEvent, HistoryLot } from "@/domains/analytics/market/history";
 import { custodyId, wholeMl, type CustodyScope } from "@/domains/custody/contract";
 import type { ReceivingDb } from "../receiving-catalog";
-import { PurchasingReadError, readEveryPage, venueRows } from "./pages";
+import { PurchasingReadError, readEveryPage, venueRows, type VenueRelation } from "./pages";
 
 /** A 90 day window of a busy venue: about 200 pours, wastes, undos and count lines a day. */
 export const MAX_EVENTS = 20_000;
@@ -35,16 +35,20 @@ function toEvent(row: z.infer<typeof eventRowSchema>): HistoryEvent {
     reversesEventId: row.reverses_event_id };
 }
 
+export const EVENTS_TABLE = "physical_stock_events";
+export const eventRows = (scope: CustodyScope, windowStart: string): VenueRelation => ({
+  table: EVENTS_TABLE, columns: EVENT_COLUMNS,
+  narrow: (query) => venueRows(scope).narrow(query).in("event_kind", [...EVENT_KINDS]).gte("occurred_at", windowStart),
+});
+
 /**
  * Service and count events from the window start on. There is no upper bound:
  * an undo is always recorded after its pour, so every undo that touches this
  * window is in this one read.
  */
 export async function readEvents(client: ReceivingDb, scope: CustodyScope, windowStart: string): Promise<HistoryEvent[]> {
-  const venue = venueRows(scope);
-  const rows = await readEveryPage({ client, table: "physical_stock_events", columns: EVENT_COLUMNS, schema: eventRowSchema,
-    maxRows: MAX_EVENTS, inScope: venue.inScope,
-    narrow: (query) => venue.narrow(query).in("event_kind", [...EVENT_KINDS]).gte("occurred_at", windowStart) });
+  const rows = await readEveryPage({ client, ...eventRows(scope, windowStart), schema: eventRowSchema, maxRows: MAX_EVENTS,
+    inScope: venueRows(scope).inScope });
   return rows.map(toEvent);
 }
 
@@ -71,14 +75,18 @@ function lotInScope(row: LotRow, scope: CustodyScope): boolean {
     && row.package_id === line.received_package_id && line.identity_snapshot.package_id === row.package_id;
 }
 
+export const lotRows = (scope: CustodyScope): VenueRelation => ({
+  table: "stock_lots", columns: LOT_COLUMNS,
+  narrow: (query) => query.eq("owner_tenant_id", scope.tenantId)
+    .eq("disposition.owner_tenant_id", scope.tenantId)
+    .eq("disposition.line.owner_tenant_id", scope.tenantId).eq("disposition.line.venue_id", scope.venueId)
+    .eq("disposition.line.receipt.owner_tenant_id", scope.tenantId).eq("disposition.line.receipt.venue_id", scope.venueId),
+});
+
 /** Every lot the venue ever received, finished and reversed ones included, with the receipt it came from. */
 export async function readLots(client: ReceivingDb, scope: CustodyScope): Promise<HistoryLot[]> {
-  const rows = await readEveryPage({ client, table: "stock_lots", columns: LOT_COLUMNS, schema: lotRowSchema,
-    maxRows: MAX_RECEIPT_ROWS, inScope: (row) => lotInScope(row, scope),
-    narrow: (query) => query.eq("owner_tenant_id", scope.tenantId)
-      .eq("disposition.owner_tenant_id", scope.tenantId)
-      .eq("disposition.line.owner_tenant_id", scope.tenantId).eq("disposition.line.venue_id", scope.venueId)
-      .eq("disposition.line.receipt.owner_tenant_id", scope.tenantId).eq("disposition.line.receipt.venue_id", scope.venueId) });
+  const rows = await readEveryPage({ client, ...lotRows(scope), schema: lotRowSchema, maxRows: MAX_RECEIPT_ROWS,
+    inScope: (row) => lotInScope(row, scope) });
   return rows.map((row) => {
     const { line } = row.disposition, wine = line.identity_snapshot;
     return { lotId: row.id, packageId: row.package_id, packageVolumeMl: row.package_volume_ml, receiptId: line.receipt_id,
@@ -91,13 +99,16 @@ export async function readLots(client: ReceivingDb, scope: CustodyScope): Promis
 const reversalRowSchema = z.object({ id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, receipt_id: custodyId,
   kind: z.literal("reverse") });
 
+export const reversalRows = (scope: CustodyScope): VenueRelation => ({
+  table: "stock_movements", columns: "id,owner_tenant_id,venue_id,receipt_id,kind",
+  narrow: (query) => venueRows(scope).narrow(query).eq("kind", "reverse"),
+});
+
 /** Receipts taken back, by a reversal or by a replacement. */
-export async function readReversedReceipts(client: ReceivingDb, scope: CustodyScope): Promise<Set<string>> {
-  const venue = venueRows(scope);
-  const rows = await readEveryPage({ client, table: "stock_movements", columns: "id,owner_tenant_id,venue_id,receipt_id,kind",
-    schema: reversalRowSchema, maxRows: MAX_RECEIPT_ROWS, inScope: venue.inScope,
-    narrow: (query) => venue.narrow(query).eq("kind", "reverse") });
-  return new Set(rows.map((row) => row.receipt_id));
+export async function readReversedReceipts(client: ReceivingDb, scope: CustodyScope): Promise<string[]> {
+  const rows = await readEveryPage({ client, ...reversalRows(scope), schema: reversalRowSchema, maxRows: MAX_RECEIPT_ROWS,
+    inScope: venueRows(scope).inScope });
+  return rows.map((row) => row.receipt_id);
 }
 
 const BIGINT_MAX = BigInt("9223372036854775807");

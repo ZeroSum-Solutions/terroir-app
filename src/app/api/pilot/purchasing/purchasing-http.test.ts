@@ -2,9 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  ACTOR, BUSINESS, daysAgo, grant, id, NOW, OTHER_VENUE, pourRow, USER, VENUE, venueClient, type VenueOptions,
+  ACTOR, BUSINESS, daysAgo, grant, id, lotRow, NOW, OTHER_VENUE, pourRow, USER, VENUE, venueClient, type VenueOptions,
 } from "@/adapters/pilot/purchasing/venue.fixtures.test-helper";
-import { MAX_EVENTS } from "@/adapters/pilot/purchasing/ledger-rows";
+import { MAX_EVENTS, MAX_RECEIPT_ROWS } from "@/adapters/pilot/purchasing/ledger-rows";
 import { purchasingResponseSchema } from "@/domains/analytics/market/history";
 import { purchasingGet } from "./purchasing-http";
 
@@ -92,6 +92,24 @@ describe("purchasingGet", () => {
     const { response, body } = await get({ tables: { physical_stock_events: events } });
     expect(response.status).toBe(200);
     expect(purchasingResponseSchema.parse(body)).toMatchObject({ status: "unavailable", reason: "too_much_history" });
+    expect(body.message).toContain("A shorter period may work.");
+    expect(body).not.toHaveProperty("rows");
+  });
+
+  it("suggests no shorter period when the deliveries themselves are too many", async () => {
+    const lots = Array.from({ length: MAX_RECEIPT_ROWS + 1 }, (_, n) => ({ ...lotRow(), id: id(100_000 + n) }));
+    expect((await get({ tables: { stock_lots: lots } })).body)
+      .toMatchObject({ reason: "too_much_history", message: "There is too much history here to add up in one go, so no figures are shown." });
+  });
+
+  it("asks to try again when the records keep changing during the read", async () => {
+    let n = 10;
+    const { response, body } = await get({ onRead: (table, tables) => {
+      if (table === "pilot_stock_summary") tables.physical_stock_events.push(pourRow(n++, 100, 0));
+    } });
+    expect(response.status).toBe(200);
+    expect(purchasingResponseSchema.parse(body)).toMatchObject({ status: "unavailable", reason: "records_changed",
+      message: "The stock records changed while they were being added up, so no figures are shown. Try again." });
     expect(body).not.toHaveProperty("rows");
   });
 

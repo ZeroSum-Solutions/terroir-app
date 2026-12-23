@@ -51,7 +51,7 @@ export function summarizeUsage(
   const restored = restoredByEvent(events);
   for (const event of events) {
     const lot = lots.get(event.lotId);
-    if (!lot) throw new PurchasingHistoryError("event_lot_unknown");
+    if (!lot) throw new PurchasingHistoryError("facts_inconsistent");
     const at = Date.parse(event.occurredAt);
     if (Number.isNaN(at)) throw new PurchasingHistoryError("event_volume_invalid");
     if (event.kind === "undo" || at < start || at > end) continue;

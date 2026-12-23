@@ -21,15 +21,17 @@ async function isActive(client: ReceivingDb, table: string, column: "disabled_at
 /**
  * Whether the caller may see cost at this venue right now: one active grant on
  * the venue or the whole business must carry both catalog and cost. Asked
- * before the cost query and again after the reads. A failed read throws, so it
- * is never mistaken for an answer.
+ * before the cost query and again after the reads. Only grants that cover this
+ * venue are asked for, so grants on other venues cannot crowd it out of a capped
+ * answer. A failed read throws, so it is never mistaken for an answer.
  */
 export async function readCostAccess(client: ReceivingDb, scope: CustodyScope): Promise<boolean> {
   const [grants, actorActive, tenantActive, venueActive] = await Promise.all([
     client.from("scope_grants")
       .select("actor_id,tenant_id,tenant_kind,scope_kind,venue_id,can_view_catalog,view_cost,revoked_at")
       .eq("actor_id", scope.actorId).eq("tenant_id", scope.tenantId).eq("tenant_kind", "business").eq("view_cost", true)
-      .is("revoked_at", null),
+      .is("revoked_at", null)
+      .or(`scope_kind.eq.business_all,and(scope_kind.eq.venue,venue_id.eq.${custodyId.parse(scope.venueId)})`),
     isActive(client, "actors", "disabled_at", scope.actorId),
     isActive(client, "tenants", "archived_at", scope.tenantId),
     isActive(client, "venues", "archived_at", scope.venueId),

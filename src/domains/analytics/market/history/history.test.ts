@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { purchasingRowSchema } from "./contract";
 import { buildPurchasingHistory, historyWindow } from "./history";
 import {
-  count, daysAgo, delivery, facts, id, lot, NOW, PACKAGE, pour, RECEIPT, sealed, sealedCount, undo, waste, WINDOW,
+  count, daysAgo, delivery, facts, id, LOT, lot, NOW, PACKAGE, pour, RECEIPT, sealed, sealedCount, undo, waste, WINDOW,
 } from "./history.fixtures.test-helper";
 import type { HistoryFacts } from "./facts";
 
@@ -17,7 +17,7 @@ describe("usage from the ledger", () => {
   it("gives the known answers for a fixed history", () => {
     const row = only({
       events: [pour(150, 1), pour(150, 10), pour(400, 27), pour(150, 29)],
-      stock: { sealed: [sealed(4)], open: [{ packageId: PACKAGE, remainingMl: 300 }] },
+      stock: { sealed: [sealed(4)], open: [{ lotId: LOT, packageId: PACKAGE, remainingMl: 300 }], unseenLotIds: [] },
     });
     expect(row).toMatchObject({
       windowStart: daysAgo(28), windowEnd: daysAgo(0), asOf: daysAgo(0), firstReceivedAt: daysAgo(60),
@@ -66,7 +66,7 @@ describe("usage from the ledger", () => {
 
   it("counts finished lots through their receipt lineage", () => {
     const row = only({ lots: [lot(), delivery(1, { receivedAt: daysAgo(20) })], events: [pour(750, 25), pour(150, 2, { lotId: id(101) })],
-      stock: { sealed: [sealed(0), sealed(2, id(101))], open: [] } });
+      stock: { sealed: [sealed(0), sealed(2, id(101))], open: [], unseenLotIds: [] } });
     expect(row).toMatchObject({ usageMl: 900, onHand: { ml: 1500, sealedPackages: 2 }, evidence: { receipts: 2 } });
   });
 
@@ -75,7 +75,7 @@ describe("usage from the ledger", () => {
     expect(() => only({ events: [poured, undo(poured, 150, 1)] })).toThrow("undo_invalid");
     expect(() => only({ events: [poured, undo(poured, 60, 1), undo(poured, 60, 1)] })).toThrow("undo_invalid");
     expect(() => only({ events: [{ ...undo(poured, 100, 1), reversesEventId: null } as typeof poured] })).toThrow("undo_invalid");
-    expect(() => only({ events: [pour(100, 2, { lotId: id(999) })] })).toThrow("event_lot_unknown");
+    expect(() => only({ events: [pour(100, 2, { lotId: id(999) })] })).toThrow("facts_inconsistent");
     expect(() => only({ events: [pour(-100, 2)] })).toThrow("event_volume_invalid");
   });
 });
@@ -103,14 +103,27 @@ describe("days of supply", () => {
 
   it("names zero usage, and says zero days only when the shelf is empty", () => {
     expect(only({}).daysOfSupply).toEqual({ state: "no_usage" });
-    expect(only({ events: [pour(150, 1)], stock: { sealed: [sealed(0)], open: [] } })).toMatchObject({
+    expect(only({ events: [pour(150, 1)], stock: { sealed: [sealed(0)], open: [], unseenLotIds: [] } })).toMatchObject({
       onHand: { state: "known", ml: 0 }, daysOfSupply: { state: "known", days: 0 },
     });
   });
 
+  it("never says zero days, or zero a day, while wine is left or was used", () => {
+    // 15 litres used in 28 days, about 536 ml a day, and 50 ml left in an open bottle: 0.09 of a day.
+    const events = Array.from({ length: 20 }, () => pour(750, 1));
+    const left = (remainingMl: number) =>
+      ({ sealed: [sealed(0)], open: [{ lotId: LOT, packageId: PACKAGE, remainingMl }], unseenLotIds: [] });
+    expect(only({ events, stock: left(50) })).toMatchObject({ averageDaily: { ml: 535.7 }, onHand: { state: "known", ml: 50 } });
+    expect(only({ events, stock: left(50) }).daysOfSupply).toEqual({ state: "known", days: 0.1, underOneTenth: true });
+    expect(only({ events, stock: left(54) }).daysOfSupply).toEqual({ state: "known", days: 0.1 });
+    // 1 ml in 28 days is 0.036 ml a day.
+    expect(only({ events: [pour(1, 1)] }).averageDaily).toEqual({ ml: 0.1, underOneTenth: true, overDays: 28 });
+    expect(only({}).averageDaily).toEqual({ ml: 0, overDays: 28 });
+  });
+
   it("rounds down so the figure never promises more than the stock covers", () => {
     // One 750 ml bottle: 2,999 ml used in 28 days gives 7.002 days, 3,001 ml gives 6.997.
-    const daysFor = (parts: number[]) => only({ events: parts.map((ml) => pour(ml, 1)), stock: { sealed: [sealed(1)], open: [] } }).daysOfSupply;
+    const daysFor = (parts: number[]) => only({ events: parts.map((ml) => pour(ml, 1)), stock: { sealed: [sealed(1)], open: [], unseenLotIds: [] } }).daysOfSupply;
     expect(daysFor([28])).toEqual({ state: "known", days: 750 });
     expect(daysFor([750, 750, 750, 749])).toEqual({ state: "known", days: 7 });
     expect(daysFor([750, 750, 750, 750, 1])).toEqual({ state: "known", days: 6.9 });
@@ -118,8 +131,8 @@ describe("days of supply", () => {
 
   it("says stock is unknown when it was not read or a standing lot has no balance", () => {
     const events = [pour(150, 1)];
-    for (const overrides of [{ stock: null }, { stock: { sealed: [], open: [] } },
-      { lots: [lot(), delivery(1)], stock: { sealed: [sealed(3)], open: [] } }] satisfies Partial<HistoryFacts>[]) {
+    for (const overrides of [{ stock: null }, { stock: { sealed: [], open: [], unseenLotIds: [] } },
+      { lots: [lot(), delivery(1)], stock: { sealed: [sealed(3)], open: [], unseenLotIds: [] } }] satisfies Partial<HistoryFacts>[]) {
       expect(only({ events, ...overrides })).toMatchObject({ usageMl: 150, onHand: { state: "unknown" }, daysOfSupply: { state: "stock_unknown" } });
     }
   });
@@ -129,7 +142,7 @@ describe("cost and receipts", () => {
   const cost = (n: number, amountMinor: string, currency = "USD") =>
     ({ receiptId: id(300 + n), receiptLineId: id(400 + n), amountMinor, currency });
   const lots = [lot({ receivedAt: daysAgo(60) }), delivery(1, { receivedAt: daysAgo(30) }), delivery(2, { receivedAt: daysAgo(3) })];
-  const stock = { sealed: [sealed(1), sealed(1, id(101)), sealed(1, id(102))], open: [] };
+  const stock = { sealed: [sealed(1), sealed(1, id(101)), sealed(1, id(102))], open: [], unseenLotIds: [] };
 
   it("compares the latest delivery with the one before it, whatever the read order", () => {
     expect(only({ lots, stock, costs: [cost(2, "2250"), cost(0, "1000"), cost(1, "2000")] }).cost).toEqual({
@@ -144,13 +157,33 @@ describe("cost and receipts", () => {
     const corrected = delivery(3, { receivedAt: daysAgo(1), correctsReceiptId: RECEIPT });
     const row = only({
       lots: [...lots, corrected], reversedReceiptIds: new Set([RECEIPT, id(302)]),
-      stock: { sealed: [...stock.sealed, sealed(1, id(103))], open: [] },
+      stock: { sealed: [...stock.sealed, sealed(1, id(103))], open: [], unseenLotIds: [] },
       costs: [cost(0, "9999"), cost(1, "2000"), cost(2, "5000"), cost(3, "1600")],
     });
     expect(row.firstReceivedAt).toBe(daysAgo(60));
     expect(row.evidence.receipts).toBe(2);
     expect(row.cost).toMatchObject({ state: "compared", latest: { receiptId: id(301), amountMinor: "2000" },
       previous: { receiptId: id(303), amountMinor: "1600", receivedAt: daysAgo(60) }, changePercent: "25.0" });
+  });
+
+  it("orders two deliveries recorded in the same millisecond", () => {
+    // The ids run against the times, so only the microseconds can give this order.
+    const at = (n: number, micros: string) => delivery(n, { receivedAt: `2026-11-20T10:00:00.123${micros}+00:00` });
+    const row = only({ lots: [lot(), at(1, "900"), at(2, "1")], stock, costs: [cost(1, "2000"), cost(2, "1000")] });
+    expect(row.cost).toMatchObject({ latest: { receiptId: id(301), receivedAt: "2026-11-20T10:00:00.123Z" }, previous: { receiptId: id(302) } });
+  });
+
+  it("refuses records that do not describe one moment", () => {
+    const replacement = delivery(1, { correctsReceiptId: RECEIPT });
+    const torn: Partial<HistoryFacts>[] = [
+      { reversedReceiptIds: new Set([id(309)]) },
+      { lots: [lot(), replacement], stock },
+      { lots: [replacement], stock: null },
+      { stock: { sealed: [sealed(1), sealed(1, id(109))], open: [], unseenLotIds: [] } },
+      { stock: { sealed: [sealed(1)], open: [{ lotId: id(109), packageId: PACKAGE, remainingMl: 1 }], unseenLotIds: [] } },
+      { costs: [cost(9, "1000")] },
+    ];
+    for (const overrides of torn) expect(() => only(overrides)).toThrow("facts_inconsistent");
   });
 
   it("names mixed currency, one cost and no cost", () => {
@@ -175,6 +208,6 @@ describe("cost and receipts", () => {
   });
 
   it("returns nothing for a venue with no deliveries", () => {
-    expect(buildPurchasingHistory(facts({ lots: [], stock: { sealed: [], open: [] } }), WINDOW)).toEqual({ historyStart: null, rows: [] });
+    expect(buildPurchasingHistory(facts({ lots: [], stock: { sealed: [], open: [], unseenLotIds: [] } }), WINDOW)).toEqual({ historyStart: null, rows: [] });
   });
 });

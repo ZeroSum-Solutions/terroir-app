@@ -3,11 +3,14 @@ import type { z } from "zod";
 import { custodyId, type CustodyScope } from "@/domains/custody/contract";
 import type { ReceivingDb } from "../receiving-catalog";
 
-export type PurchasingReadErrorCode = "read_unavailable" | "scope_mismatch" | "cursor_invalid" | "row_limit";
+export type PurchasingReadErrorCode = "read_unavailable" | "scope_mismatch" | "cursor_invalid" | "row_limit" | "records_changed";
 
 export class PurchasingReadError extends Error {
-  constructor(readonly code: PurchasingReadErrorCode, options?: ErrorOptions) {
+  /** The relation that passed its row limit, when one did. */
+  readonly table?: string;
+  constructor(readonly code: PurchasingReadErrorCode, options?: ErrorOptions & { table?: string }) {
     super(code, options);
+    this.table = options?.table;
     this.name = "PurchasingReadError";
   }
 }
@@ -17,15 +20,16 @@ const PAGE_SIZE = 1000;
 type Row = { id: string };
 type ScopedQuery = ReturnType<ReturnType<ReceivingDb["from"]>["select"]>;
 
+/** One relation narrowed to the rows a reader wants. The page read and the count both use it, so they see the same rows. */
+export type VenueRelation = { table: string; columns: string; narrow: (query: ScopedQuery) => ScopedQuery };
+
 /**
  * Every row of one relation in id order. A short page is not an end marker (a
  * hosted row cap below the page size would cut it silently), so the read stops
  * only on an empty page. More than `maxRows` is refused, never cut.
  */
-export async function readEveryPage<T extends Row>(options: {
-  client: ReceivingDb; table: string; columns: string; schema: z.ZodType<T>; maxRows: number;
-  narrow: (query: ScopedQuery) => ScopedQuery;
-  inScope: (row: T) => boolean;
+export async function readEveryPage<T extends Row>(options: VenueRelation & {
+  client: ReceivingDb; schema: z.ZodType<T>; maxRows: number; inScope: (row: T) => boolean;
 }): Promise<T[]> {
   const rows: T[] = [];
   let cursor: string | undefined;
@@ -35,7 +39,7 @@ export async function readEveryPage<T extends Row>(options: {
     const { data, error } = await query.order("id").range(0, PAGE_SIZE - 1);
     if (error || !Array.isArray(data)) throw new PurchasingReadError("read_unavailable", { cause: error });
     if (data.length === 0) return rows;
-    if (rows.length + data.length > options.maxRows) throw new PurchasingReadError("row_limit");
+    if (rows.length + data.length > options.maxRows) throw new PurchasingReadError("row_limit", { table: options.table });
     for (const value of data) {
       const parsed = options.schema.safeParse(value);
       if (!parsed.success) throw new PurchasingReadError("read_unavailable", { cause: parsed.error });
@@ -46,6 +50,18 @@ export async function readEveryPage<T extends Row>(options: {
       rows.push(parsed.data);
     }
   }
+}
+
+/**
+ * Refuses rows that no longer match the relation. For append-only relations
+ * only: their rows are never changed or removed, so an equal count means that
+ * nothing was added since the first page was read, and that no row was added
+ * behind the page cursor. No rows are returned.
+ */
+export async function assertUnchanged(client: ReceivingDb, relation: VenueRelation, rowsRead: number): Promise<void> {
+  const { count, error } = await relation.narrow(client.from(relation.table).select(relation.columns, { count: "exact", head: true }));
+  if (error || typeof count !== "number") throw new PurchasingReadError("read_unavailable", { cause: error });
+  if (count !== rowsRead) throw new PurchasingReadError("records_changed");
 }
 
 /** For relations that carry the owner and venue on the row itself. */

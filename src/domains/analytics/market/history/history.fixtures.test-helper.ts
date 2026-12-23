@@ -36,5 +36,5 @@ export const sealedCount = (beforePackages: number, afterPackages: number, days:
 export const sealed = (packageCount: number, lotId = LOT) => ({ lotId, packageId: PACKAGE, packageCount, packageVolumeMl: 750 });
 
 export function facts(overrides: Partial<HistoryFacts> = {}): HistoryFacts {
-  return { events: [], lots: [lot()], reversedReceiptIds: new Set(), stock: { sealed: [sealed(4)], open: [] }, ...overrides };
+  return { events: [], lots: [lot()], reversedReceiptIds: new Set(), stock: { sealed: [sealed(4)], open: [], unseenLotIds: [] }, ...overrides };
 }

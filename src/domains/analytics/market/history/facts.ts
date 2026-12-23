@@ -32,7 +32,9 @@ export type HistoryLot = {
 
 export type HistoryStock = {
   sealed: readonly { lotId: string; packageId: string; packageCount: number; packageVolumeMl: number }[];
-  open: readonly { packageId: string; remainingMl: number }[];
+  open: readonly { lotId: string; packageId: string; remainingMl: number }[];
+  /** Lots with a sealed or open bottle at a place the stock read does not cover, such as one that was switched off. */
+  unseenLotIds: readonly string[];
 };
 
 /** A normalized per-package product cost, in integer minor units as text. */

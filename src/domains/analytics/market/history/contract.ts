@@ -48,9 +48,18 @@ export const onHandSchema = z.discriminatedUnion("state", [
 ]);
 export type OnHand = z.infer<typeof onHandSchema>;
 
+/**
+ * Set when the real figure is above zero but under 0.1. The number beside it is
+ * then 0.1 and reads "less than 0.1": a plain 0 always means none at all.
+ */
+const underOneTenth = z.literal(true).optional();
+
 export const daysOfSupplySchema = z.discriminatedUnion("state", [
-  /** Rounded down to one decimal place, so the figure never promises more than the stock covers. */
-  z.strictObject({ state: z.literal("known"), days: z.number().finite().min(0) }),
+  /**
+   * Rounded down to one decimal place, so the figure never promises more than
+   * the stock covers. Zero only when nothing is left; see `underOneTenth`.
+   */
+  z.strictObject({ state: z.literal("known"), days: z.number().finite().min(0), underOneTenth }),
   z.strictObject({ state: z.literal("no_usage") }),
   z.strictObject({ state: z.literal("not_enough_history") }),
   z.strictObject({ state: z.literal("stock_unknown") }),
@@ -69,11 +78,15 @@ export const purchasingRowSchema = z.strictObject({
   /** Signed: what counts added or took away. Never part of usage. */
   countAdjustmentMl: z.number().int(),
   /** Null without enough venue history. `overDays` is the part of the window this package was in the venue. */
-  averageDaily: z.strictObject({ ml: z.number().finite().min(0), overDays: z.number().finite().positive() }).nullable(),
+  averageDaily: z.strictObject({ ml: z.number().finite().min(0), underOneTenth, overDays: z.number().finite().positive() }).nullable(),
   onHand: onHandSchema,
   daysOfSupply: daysOfSupplySchema,
   evidence: z.strictObject({
-    /** Pours and waste entries still standing after undos; `undone` counts the ones an undo took back in full. */
+    /**
+     * Pours and waste entries still standing after undos; `undone` counts the
+     * ones an undo took back in full. The ledger records only full undos. A
+     * partial one would lower the volume and leave its entry counted as standing.
+     */
     pours: count, wastes: count, undone: count,
     /** Counts that changed the recorded stock. */
     countAdjustments: count,
@@ -100,14 +113,20 @@ export const purchasingResponseSchema = z.discriminatedUnion("status", [
   }),
   z.strictObject({
     ...envelope, status: z.literal("unavailable"),
-    reason: z.literal("too_much_history"), message: z.string().min(1),
+    /** `records_changed`: the ledger moved during the read, twice, so its parts do not describe one moment. */
+    reason: z.enum(["too_much_history", "records_changed"]), message: z.string().min(1),
   }),
 ]);
 export type PurchasingResponse = z.infer<typeof purchasingResponseSchema>;
 
-/** The ledger facts do not fit together. The caller reports the read as unavailable; no figure is guessed. */
+/**
+ * The ledger facts do not fit together. The caller reports the read as
+ * unavailable; no figure is guessed. `facts_inconsistent` means one fact names a
+ * record another read did not return, which is what a write between two reads
+ * looks like, so that read is worth repeating.
+ */
 export class PurchasingHistoryError extends Error {
-  constructor(readonly code: "event_volume_invalid" | "event_lot_unknown" | "undo_invalid" | "cost_invalid") {
+  constructor(readonly code: "event_volume_invalid" | "facts_inconsistent" | "undo_invalid" | "cost_invalid") {
     super(code);
     this.name = "PurchasingHistoryError";
   }

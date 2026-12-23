@@ -1,4 +1,4 @@
-import { DAY_MS, MIN_HISTORY_DAYS, type DaysOfSupply, type OnHand } from "./contract";
+import { DAY_MS, MIN_HISTORY_DAYS, type DaysOfSupply, type OnHand, type PurchasingRow } from "./contract";
 import type { HistoryStock } from "./facts";
 
 const big = (value: number) => BigInt(value);
@@ -20,11 +20,12 @@ export function stockByPackage(stock: HistoryStock): Map<string, PackageStock> {
 
 /**
  * Sealed packages plus what is left in open bottles. Stock is unknown when it
- * was not read, or when a standing lot has no balance in the read: a finished
- * lot keeps a zero balance, so a missing one is not a zero.
+ * was not read, when a standing lot has no balance in the read (a finished lot
+ * keeps a zero balance, so a missing one is not a zero), or when some of its
+ * bottles stand at a place the read does not cover.
  */
-export function onHandFor(standingLotIds: readonly string[], stock: PackageStock | undefined): OnHand {
-  if (!stock || stock.sealed.length === 0) return { state: "unknown" };
+export function onHandFor(standingLotIds: readonly string[], stock: PackageStock | undefined, hasUnseenBottles: boolean): OnHand {
+  if (!stock || stock.sealed.length === 0 || hasUnseenBottles) return { state: "unknown" };
   const seen = new Set(stock.sealed.map((lot) => lot.lotId));
   if (standingLotIds.some((lotId) => !seen.has(lotId))) return { state: "unknown" };
   const sealedPackages = stock.sealed.reduce((sum, lot) => sum + lot.packageCount, 0);
@@ -46,9 +47,11 @@ export function hasEnoughHistory(historyStart: number | null, asOf: number): boo
 }
 
 /** Millilitres per day, rounded to one decimal place, for display. Days of supply uses the exact ratio. */
-export function averageDailyMl(usageMl: number, periodMs: number): number {
+export function averageDaily(usageMl: number, periodMs: number): NonNullable<PurchasingRow["averageDaily"]> {
+  const overDays = Math.round((periodMs / DAY_MS) * 10) / 10;
   const scaled = big(usageMl) * big(DAY_MS) * big(10);
-  return Number((scaled * big(2) + big(periodMs)) / (big(periodMs) * big(2))) / 10;
+  if (usageMl > 0 && scaled < big(periodMs)) return { ml: 0.1, underOneTenth: true, overDays };
+  return { ml: Number((scaled * big(2) + big(periodMs)) / (big(periodMs) * big(2))) / 10, overDays };
 }
 
 export function daysOfSupply(input: { enoughHistory: boolean; onHand: OnHand; usageMl: number; periodMs: number }): DaysOfSupply {
@@ -56,5 +59,6 @@ export function daysOfSupply(input: { enoughHistory: boolean; onHand: OnHand; us
   if (input.onHand.state === "unknown") return { state: "stock_unknown" };
   if (input.usageMl === 0) return { state: "no_usage" };
   const tenths = (big(input.onHand.ml) * big(input.periodMs) * big(10)) / (big(input.usageMl) * big(DAY_MS));
+  if (input.onHand.ml > 0 && tenths === big(0)) return { state: "known", days: 0.1, underOneTenth: true };
   return { state: "known", days: Number(tenths) / 10 };
 }

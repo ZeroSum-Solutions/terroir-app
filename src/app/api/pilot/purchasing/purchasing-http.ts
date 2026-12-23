@@ -1,5 +1,5 @@
 import { physicalContext } from "@/adapters/pilot/physical-api";
-import { readCostAccess, readPurchasingHistory } from "@/adapters/pilot/purchasing";
+import { readCostAccess, readPurchasingHistory, type PurchasingRead } from "@/adapters/pilot/purchasing";
 import {
   DEFAULT_WINDOW_DAYS, purchasingResponseSchema, windowDaysSchema, type WindowDays,
 } from "@/domains/analytics/market/history";
@@ -7,7 +7,8 @@ import { sameScope } from "@/domains/custody/contract";
 import { NO_STORE, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
 
 const TOO_MUCH_HISTORY = "There is too much history here to add up in one go, so no figures are shown. A shorter period may work.";
-const TOO_MUCH_HISTORY_SHORTEST = "There is too much history here to add up in one go, so no figures are shown.";
+const TOO_MUCH_HISTORY_ANY_PERIOD = "There is too much history here to add up in one go, so no figures are shown.";
+const RECORDS_CHANGED = "The stock records changed while they were being added up, so no figures are shown. Try again.";
 const QUERY_KEYS = new Set(["businessId", "venueId", "windowDays"]);
 
 /** 7, 28 or 90 days, written exactly so. Anything else is refused, not rounded to the default. */
@@ -18,6 +19,13 @@ function windowDaysOf(params: URLSearchParams): WindowDays | null {
   if (values.length > 1 || !/^[0-9]{1,2}$/.test(values[0])) return null;
   const parsed = windowDaysSchema.safeParse(Number(values[0]));
   return parsed.success && String(parsed.data) === values[0] ? parsed.data : null;
+}
+
+type Unavailable = Extract<PurchasingRead, { status: "unavailable" }>;
+/** A shorter period is suggested only when it can help: deliveries are read in full whatever the period is. */
+function unavailableMessage(history: Unavailable): string {
+  if (history.reason === "records_changed") return RECORDS_CHANGED;
+  return history.shorterPeriodMayWork ? TOO_MUCH_HISTORY : TOO_MUCH_HISTORY_ANY_PERIOD;
 }
 
 /**
@@ -42,8 +50,7 @@ export async function purchasingGet(request: Request): Promise<Response> {
     };
     const body = purchasingResponseSchema.parse(history.status === "available"
       ? { ...envelope, status: history.status, historyStart: history.historyStart, rows: history.rows }
-      : { ...envelope, status: history.status, reason: history.reason,
-        message: days === 7 ? TOO_MUCH_HISTORY_SHORTEST : TOO_MUCH_HISTORY });
+      : { ...envelope, status: history.status, reason: history.reason, message: unavailableMessage(history) });
 
     const final = await resolvePilotScope(request, context.client);
     if (final.kind === "response") return final.response;

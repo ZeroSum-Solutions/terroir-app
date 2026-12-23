@@ -1,4 +1,5 @@
 import { PurchasingHistoryError, type CostMovement, type CostPoint } from "./contract";
+import { compareInstants, isoInstant } from "./instant";
 
 const ZERO = BigInt(0);
 
@@ -16,8 +17,8 @@ export type DatedCost = CostPoint & { recordedAt: string };
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 /** Newest delivery first. Deliveries at one instant keep the order they were recorded in. */
 const newestFirst = (a: DatedCost, b: DatedCost) =>
-  Date.parse(b.receivedAt) - Date.parse(a.receivedAt)
-  || Date.parse(b.recordedAt) - Date.parse(a.recordedAt)
+  compareInstants(b.receivedAt, a.receivedAt)
+  || compareInstants(b.recordedAt, a.recordedAt)
   || compare(b.receiptId, a.receiptId);
 
 /**
@@ -28,7 +29,7 @@ const newestFirst = (a: DatedCost, b: DatedCost) =>
 export function costMovement(costs: readonly DatedCost[]): CostMovement {
   if (new Set(costs.map((cost) => cost.receiptId)).size !== costs.length) throw new PurchasingHistoryError("cost_invalid");
   const [latest, previous] = [...costs].sort(newestFirst).map(({ amountMinor, currency, receiptId, receivedAt }) =>
-    ({ amountMinor, currency, receiptId, receivedAt }));
+    ({ amountMinor, currency, receiptId, receivedAt: isoInstant(receivedAt) }));
   if (!latest) return { state: "no_cost" };
   if (!previous) return { state: "no_comparison", latest };
   if (latest.currency !== previous.currency) return { state: "currency_mismatch", latest, previous };

@@ -1,7 +1,8 @@
 import { DAY_MS, PurchasingHistoryError, type PurchasingRow, type WindowDays } from "./contract";
 import { costMovement, type DatedCost } from "./cost";
 import type { HistoryCost, HistoryFacts, HistoryLot } from "./facts";
-import { averageDailyMl, averagingPeriodMs, daysOfSupply, hasEnoughHistory, onHandFor, stockByPackage } from "./supply";
+import { averageDaily, averagingPeriodMs, daysOfSupply, hasEnoughHistory, onHandFor, stockByPackage } from "./supply";
+import { compareInstants, isoInstant } from "./instant";
 import { emptyUsage, summarizeUsage } from "./usage";
 
 export type HistoryWindow = { days: WindowDays; start: string; end: string };
@@ -15,9 +16,11 @@ export function historyWindow(days: WindowDays, asOf: Date): HistoryWindow {
 /**
  * When each receipt's delivery arrived. A replacement is recorded at the moment
  * of the correction, so it takes the date of the delivery it corrects: an old
- * delivery corrected today is not the latest delivery.
+ * delivery corrected today is not the latest delivery. A correction and the
+ * reversal of what it corrects are one write, so a parent that is missing or
+ * still standing means the reads saw two moments.
  */
-function deliveryDates(lots: readonly HistoryLot[]): Map<string, string> {
+function deliveryDates(lots: readonly HistoryLot[], reversed: ReadonlySet<string>): Map<string, string> {
   const receipts = new Map(lots.map((lot) => [lot.receiptId, lot]));
   const dates = new Map<string, string>();
   for (const lot of receipts.values()) {
@@ -25,25 +28,36 @@ function deliveryDates(lots: readonly HistoryLot[]): Map<string, string> {
     const visited = new Set([lot.receiptId]);
     while (origin.correctsReceiptId !== null && !visited.has(origin.correctsReceiptId)) {
       const parent = receipts.get(origin.correctsReceiptId);
-      if (!parent) break;
+      if (!parent || !reversed.has(parent.receiptId)) throw new PurchasingHistoryError("facts_inconsistent");
       visited.add(parent.receiptId);
       origin = parent;
     }
-    dates.set(lot.receiptId, new Date(origin.receivedAt).toISOString());
+    dates.set(lot.receiptId, origin.receivedAt);
   }
   return dates;
 }
 
 const earliest = (dates: readonly string[]): string | null =>
-  dates.reduce<string | null>((first, date) => (first === null || date < first ? date : first), null);
+  dates.reduce<string | null>((first, date) => (first === null || compareInstants(date, first) < 0 ? date : first), null);
 
-function costsByPackage(costs: readonly HistoryCost[], standing: readonly HistoryLot[], dates: ReadonlyMap<string, string>) {
-  const lines = new Map(standing.map((lot) => [lot.receiptLineId, lot]));
+/** Every reversal, balance and bottle must name a lot that was read. */
+function assertLotsCover(facts: HistoryFacts): void {
+  const lots = new Set(facts.lots.map((lot) => lot.lotId)), receipts = new Set(facts.lots.map((lot) => lot.receiptId));
+  const stockLots = facts.stock
+    ? [...facts.stock.sealed.map((lot) => lot.lotId), ...facts.stock.open.map((bottle) => bottle.lotId), ...facts.stock.unseenLotIds] : [];
+  if (stockLots.some((lotId) => !lots.has(lotId)) || [...facts.reversedReceiptIds].some((receiptId) => !receipts.has(receiptId))) {
+    throw new PurchasingHistoryError("facts_inconsistent");
+  }
+}
+
+function costsByPackage(costs: readonly HistoryCost[], facts: HistoryFacts, dates: ReadonlyMap<string, string>) {
+  const lines = new Map(facts.lots.map((lot) => [lot.receiptLineId, lot]));
   const byPackage = new Map<string, DatedCost[]>();
   for (const cost of costs) {
     const lot = lines.get(cost.receiptLineId);
-    if (!lot) continue; // A reversed receipt, or one that arrived after the lots were read.
+    if (!lot) throw new PurchasingHistoryError("facts_inconsistent");
     if (lot.receiptId !== cost.receiptId) throw new PurchasingHistoryError("cost_invalid");
+    if (facts.reversedReceiptIds.has(lot.receiptId)) continue;
     const list = byPackage.get(lot.packageId) ?? [];
     list.push({ amountMinor: cost.amountMinor, currency: cost.currency, receiptId: cost.receiptId,
       receivedAt: dates.get(lot.receiptId)!, recordedAt: lot.receivedAt });
@@ -71,16 +85,18 @@ const byWine = (a: PurchasingRow, b: PurchasingRow) => text(a.producerName, b.pr
  * changed in the window. Pure: the same facts always give the same rows.
  */
 export function buildPurchasingHistory(facts: HistoryFacts, window: HistoryWindow): PurchasingHistory {
+  assertLotsCover(facts);
   const start = Date.parse(window.start), end = Date.parse(window.end);
   const lotPackages = new Map(facts.lots.map((lot) => [lot.lotId, lot]));
-  const dates = deliveryDates(facts.lots);
+  const dates = deliveryDates(facts.lots, facts.reversedReceiptIds);
   const standing = facts.lots.filter((lot) => !facts.reversedReceiptIds.has(lot.receiptId));
   const historyStart = earliest(standing.map((lot) => dates.get(lot.receiptId)!));
   const enoughHistory = hasEnoughHistory(historyStart === null ? null : Date.parse(historyStart), end);
   const usageByPackage = summarizeUsage(facts.events, lotPackages, start, end);
-  const costs = facts.costs && costsByPackage(facts.costs, standing, dates);
+  const costs = facts.costs && costsByPackage(facts.costs, facts, dates);
 
   const stock = facts.stock && stockByPackage(facts.stock);
+  const unseenPackages = new Set(facts.stock?.unseenLotIds.map((lotId) => lotPackages.get(lotId)?.packageId));
 
   const rows: PurchasingRow[] = [];
   for (const [packageId, lots] of groupByPackage(facts.lots)) {
@@ -89,17 +105,16 @@ export function buildPurchasingHistory(facts: HistoryFacts, window: HistoryWindo
     const changed = usage.usageMl > 0 || usage.wasteMl > 0 || usage.countAdjustments > 0;
     if (kept.length === 0 && !changed) continue;
     // Names come from the newest receipt: an older snapshot may hold a name that was corrected since.
-    const named = lots.reduce((newest, lot) => (Date.parse(lot.receivedAt) > Date.parse(newest.receivedAt) ? lot : newest));
+    const named = lots.reduce((newest, lot) => (compareInstants(lot.receivedAt, newest.receivedAt) > 0 ? lot : newest));
     const firstReceivedAt = earliest(kept.map((lot) => dates.get(lot.receiptId)!));
     const periodMs = averagingPeriodMs(start, end, firstReceivedAt === null ? null : Date.parse(firstReceivedAt));
-    const onHand = onHandFor(kept.map((lot) => lot.lotId), stock?.get(packageId));
+    const onHand = onHandFor(kept.map((lot) => lot.lotId), stock?.get(packageId), unseenPackages.has(packageId));
     rows.push({
       packageId, ...named.identity, volumeMl: named.packageVolumeMl,
-      windowStart: window.start, windowEnd: window.end, asOf: window.end, firstReceivedAt,
+      windowStart: window.start, windowEnd: window.end, asOf: window.end,
+      firstReceivedAt: firstReceivedAt && isoInstant(firstReceivedAt),
       usageMl: usage.usageMl, wasteMl: usage.wasteMl, countAdjustmentMl: usage.countAdjustmentMl,
-      averageDaily: enoughHistory
-        ? { ml: averageDailyMl(usage.usageMl, periodMs), overDays: Math.round((periodMs / DAY_MS) * 10) / 10 }
-        : null,
+      averageDaily: enoughHistory ? averageDaily(usage.usageMl, periodMs) : null,
       onHand,
       daysOfSupply: daysOfSupply({ enoughHistory, onHand, usageMl: usage.usageMl, periodMs }),
       evidence: { pours: usage.pours, wastes: usage.wastes, undone: usage.undone, countAdjustments: usage.countAdjustments,
@@ -107,5 +122,5 @@ export function buildPurchasingHistory(facts: HistoryFacts, window: HistoryWindo
       ...(costs ? { cost: costMovement(costs.get(packageId) ?? []) } : {}),
     });
   }
-  return { historyStart, rows: rows.sort(byWine) };
+  return { historyStart: historyStart && isoInstant(historyStart), rows: rows.sort(byWine) };
 }

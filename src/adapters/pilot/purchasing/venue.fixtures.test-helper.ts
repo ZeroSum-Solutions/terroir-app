@@ -37,6 +37,18 @@ export const costRow = (n: number, amount: string, currency = "USD"): Row => ({ 
   amount_minor: amount, currency });
 export const reversalRow = (n: number): Row => ({ id: id(800 + n), ...owned, receipt_id: id(300 + n), kind: "reverse" });
 
+/** A tracked bottle as `physical_bottles` holds it, at the place the stock page shows unless another is given. */
+export const bottleRow = (n: number, place = PLACE, status = "sealed", lotId = LOT): Row => ({
+  id: id(2000 + n), ...owned, lot_id: lotId, custody_location_id: place, status, retired: false });
+/** A sealed balance with its joined chain, as the full stock reader selects it. */
+export const balanceRow = (n: number): Row => {
+  const lot = lotRow(n), { disposition } = lot as { disposition: { line: Row } };
+  return { id: lot.id, owner_tenant_id: BUSINESS, lot_id: lot.id, account_id: id(900), unit_kind: "package", quantity: 1, posting_version: 1,
+    account: { id: id(900), owner_tenant_id: BUSINESS, custody_location_id: PLACE, kind: "available_sealed", unit_kind: "package", active: true,
+      location: { id: PLACE, tenant_id: BUSINESS, venue_id: VENUE, name: "Cellar", active: true } },
+    lot: { ...lot, disposition: { ...disposition, line: { ...disposition.line, package_volume_ml: 750 } } } };
+};
+
 /** One page of `pilot_stock_summary`: sealed balances and one open bottle. */
 export function stockPage(packages: Record<string, number>, openMl?: number) {
   const lots = Object.entries(packages).sort(([a], [b]) => (a < b ? -1 : 1)).map(([lotId, quantity]) => ({
@@ -62,6 +74,14 @@ export type VenueOptions = {
 
 const at = (row: Row, path: string) => path.split(".").reduce<unknown>((value, key) => (value as Row | undefined)?.[key], row);
 const text = (value: unknown) => String(value);
+/** `a.eq.1,and(b.eq.2,c.gt.3)`: the conditions PostgREST joins with OR, one level of AND inside. */
+function anyOf(row: Row, expression: string): boolean {
+  return (expression.match(/and\([^)]*\)|[^,]+/g) ?? []).some((term) =>
+    (term.startsWith("and(") ? term.slice(4, -1).split(",") : [term]).every((condition) => {
+      const [, column, operator, wanted] = /^([\w.]+)\.(eq|gt)\.(.+)$/.exec(condition)!;
+      return operator === "eq" ? text(at(row, column)) === wanted : text(at(row, column)) > wanted;
+    }));
+}
 
 export function venueClient(options: VenueOptions = {}) {
   const tables: Record<string, Row[]> = {
@@ -73,14 +93,15 @@ export function venueClient(options: VenueOptions = {}) {
     stock_lots: [lotRow()],
     stock_movements: [],
     stock_receipt_costs: [costRow(0, "1500")],
+    physical_bottles: [bottleRow(1)],
     ...options.tables,
   };
-  const reads: { table: string; columns: string; filters: [string, string, unknown][] }[] = [];
+  const reads: { table: string; columns: string; countOnly: boolean; filters: [string, string, unknown][] }[] = [];
   const from = (table: string) => {
-    const read = { table, columns: "", filters: [] as [string, string, unknown][] };
+    const read = { table, columns: "", countOnly: false, filters: [] as [string, string, unknown][] };
     reads.push(read);
     const tests: ((row: Row) => boolean)[] = [];
-    let limit = Infinity, offset = 0;
+    let limit = Infinity, offset = 0, countOnly = false;
     const chain: Record<string, unknown> = {};
     const filter = (name: string, test: (value: unknown, wanted: unknown) => boolean) => {
       chain[name] = (column: string, wanted: unknown) => {
@@ -93,8 +114,23 @@ export function venueClient(options: VenueOptions = {}) {
     filter("is", (value, wanted) => value === wanted);
     filter("in", (value, wanted) => (wanted as unknown[]).includes(value));
     filter("gt", (value, wanted) => text(value) > text(wanted));
-    filter("gte", (value, wanted) => Date.parse(text(value)) >= Date.parse(text(wanted)));
-    chain.select = (columns: string) => { read.columns = columns; return chain; };
+    filter("lt", (value, wanted) => text(value) < text(wanted));
+    filter("gte", (value, wanted) => (typeof wanted === "number" ? Number(value) >= wanted : Date.parse(text(value)) >= Date.parse(text(wanted))));
+    chain.not = (column: string, operator: string, list: string) => {
+      read.filters.push([`not.${operator}`, column, list]);
+      tests.push((row) => !list.slice(1, -1).split(",").includes(text(at(row, column))));
+      return chain;
+    };
+    chain.or = (expression: string) => {
+      read.filters.push(["or", "", expression]);
+      tests.push((row) => anyOf(row, expression));
+      return chain;
+    };
+    chain.select = (columns: string, how?: { head?: boolean }) => {
+      read.columns = columns;
+      countOnly = read.countOnly = how?.head === true;
+      return chain;
+    };
     chain.order = () => chain;
     chain.range = (first: number, last: number) => { offset = first; limit = last - first + 1; return chain; };
     chain.then = (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) => {
@@ -102,8 +138,9 @@ export function venueClient(options: VenueOptions = {}) {
       const error = options.errors?.[table];
       if (error) return Promise.resolve({ data: null, error }).then(resolve, reject);
       const used = options.leaky?.includes(table) ? [] : tests;
-      const rows = (tables[table] ?? []).filter((row) => used.every((test) => test(row)))
-        .sort((a, b) => (text(a.id) < text(b.id) ? -1 : 1)).slice(offset, offset + Math.min(limit, options.pageCap ?? 1000));
+      const matching = (tables[table] ?? []).filter((row) => used.every((test) => test(row)));
+      if (countOnly) return Promise.resolve({ data: null, count: matching.length, error: null }).then(resolve, reject);
+      const rows = matching.sort((a, b) => (text(a.id) < text(b.id) ? -1 : 1)).slice(offset, offset + Math.min(limit, options.pageCap ?? 1000));
       return Promise.resolve({ data: structuredClone(rows), error: null }).then(resolve, reject);
     };
     return chain;
