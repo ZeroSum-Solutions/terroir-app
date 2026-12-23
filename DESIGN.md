@@ -132,7 +132,7 @@ chrome:
 
 # Terroir design direction
 
-The product owner's October 11 selection makes [the Lit Rack v3 kit](docs/design/reference-kit/v3-20261011/README.md)
+The product owner's October 11 selection makes the Lit Rack v3 kit
 the implemented visual baseline for the five pilot flows. It supersedes earlier
 visual references where they conflict. Retain the October 4 mobile-first,
 three-persona and fluid-motion brief.
