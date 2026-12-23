@@ -67,7 +67,7 @@ export type ScopedPackageUnavailable = {
 
 export type ScopedPackageReconciliation = ScopedPackageAvailable | ScopedPackageUnavailable;
 
-export type PackageLabelOverride = { label?: string; wineName?: string };
+export type PackageLabelOverride = { label?: string; wineName?: string; vintageKind?: "unknown" | "non_vintage" | "year" };
 
 export type ScopedReconciliationOptions = {
   labels?: Record<string, PackageLabelOverride>;
@@ -95,13 +95,14 @@ export type ScopedReconciliationView = {
   result: ReconciliationResult | null;
 };
 
-function packageLabel(
+export function packageLabel(
   item: { packageId: string; vintageYear: number | null; packageVolumeMl: number },
   override?: PackageLabelOverride,
 ): string {
   if (override?.label) return override.label;
   const base = override?.wineName ?? `Package ${shortEvidenceId(item.packageId)}`;
-  const vintage = item.vintageYear !== null ? String(item.vintageYear) : "NV";
+  const vintage = item.vintageYear !== null ? String(item.vintageYear)
+    : override?.vintageKind === "non_vintage" ? "NV" : "vintage unknown";
   return `${base} · ${vintage} · ${item.packageVolumeMl} ml`;
 }
 
