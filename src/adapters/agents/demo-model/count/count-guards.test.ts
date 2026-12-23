@@ -155,12 +155,12 @@ describe("numbers and words that are not a count of single bottles", () => {
     expect(last).toContain("none is open");
   });
 
-  it.each(["I counted 3 bottles of Vintage Port", "I counted 4 bottles of the 2020 vintage", "I counted 4 bottles of the 2020 release"])("needs the wine's own name for %j", async (message) => {
+  it.each(["I counted 3 bottles of Vintage Port", "I counted 3 bottles of this Vintage Port", "I counted 3 bottles of this 2019 Vintage Port", "I counted 4 bottles of the 2020 vintage", "I counted 4 bottles of the 2020 release"])("needs the wine's own name for %j", async (message) => {
     const data = { stock: { lots: [lot(5, 1, 12, wine(5, "Quinta", "Tawny Port", 2019)), lot(6, 1, 12, wine(6, "Beta", "Nebbiolo", 2020))], bottles: [] } };
     expect((await converse([message], data)).counts).toEqual([]);
   });
 
-  it.each(["I counted 375-ml sealed bottles of Nebbiolo", "I counted 375 ml sealed bottles of Nebbiolo", "I counted 375-ml Nebbiolo", "I counted 375 ml Nebbiolo bottles"])("never writes a bottle size into the open bottle for %j", async (message) => {
+  it.each(["I counted 375-ml sealed bottles of Nebbiolo", "I counted 375 ml sealed bottles of Nebbiolo", "I counted 375-ml Nebbiolo", "I counted 375 - ml Nebbiolo bottle", "I counted 375- ml Nebbiolo", "I counted 375 ml Nebbiolo bottles"])("never writes a bottle size into the open bottle for %j", async (message) => {
     const data = { stock: { lots: [lot(3, 1, 0, NEBBIOLO)], bottles: [bottle(3, 3, 1, "open", 450, NEBBIOLO, at("Bar"))] } };
     expect((await converse([message], data)).counts).toEqual([]);
   });

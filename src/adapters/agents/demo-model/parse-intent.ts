@@ -58,8 +58,8 @@ const OPEN_BOTTLES = /\b(?:open|opened|half[\s-]full|partial)\b/i;
 const MORE_NUMBER = /^\s*[,.x×*\/]\s*\d/i;
 /** "750 ml bottles", "375 ml sealed bottles": the size of bottles, not what is left in one. */
 const ML_SIZE = /^\s*(?:bottles?|btls?)\b|\b(?:bottles|btls|sealed|unopened|closed|full)\b/i;
-/** "The 2020 release of this wine": beside "this" these say which year. In any other place they can be part of a name, as in "Vintage Port". */
-const YEAR_WORD = /\b(?:vintage|release)\b/gi;
+/** "The 2020 release of this wine", "this 2020 vintage": right after a year, with nothing but "of this" behind it, these say which year. In any other place they can be part of a name, as in "this Vintage Port". */
+const YEAR_WORD = /(\b(?:19|20)\d{2}\s+)(?:vintage|release)\b(?=\s*(?:of\s+(?:this|that|these|it)\b|[.,;!?]|$))/gi;
 const HELP_PREFIX = /^\s*(?:help|hi|hello|hey|thanks|thank\s+you|\?)\b/i;
 const UNSUPPORTED_ACTION = /^\s*(?:order|transfer|delete|remove|pour|open|close|undo|confirm|reject)\b/i;
 const STOCK_SIGNAL = /\b(?:stock|inventory|on\s+hand|how\s+many|how\s+much|what(?:'s|s|\s+is)\s+here|what\s+do\s+we\s+have|do\s+we\s+have|any\b.+\bleft|in\s+bin|in\s+rack|in\s+cellar|in\s+bar|at\s+bin|at\s+rack|at\s+cellar|at\s+bar|bin|rack|cellar|bar|wine|wines|bottle|bottles|sealed|open|packages?|lots?|count)\b/i;
@@ -122,9 +122,9 @@ export function parseGuidedIntent(raw: string): GuidedIntent {
       const unit: "sealed" | "ml" = countMatch[2] ? "ml" : "sealed";
       const rest = countMatch[3] ?? "";
       const { winePart, placePart } = splitPlace(rest);
-      const named = PAGE_WORD.test(winePart) ? winePart.replace(YEAR_WORD, " ") : winePart;
+      const named = PAGE_WORD.test(winePart) ? winePart.replace(YEAR_WORD, "$1") : winePart;
       // "375-ml" describes a bottle. An amount left in one is said "375 ml".
-      const hyphen = /\d-\s*m/i.test(countMatch[0].slice(0, countMatch[0].length - rest.length));
+      const hyphen = /\d\s*-[\s-]*m/i.test(countMatch[0].slice(0, countMatch[0].length - rest.length));
       const refuse = refusal(trimmed.slice(0, countMatch.index), rest, unit, hyphen);
       return {
         kind: "count",
