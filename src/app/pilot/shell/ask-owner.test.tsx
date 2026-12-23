@@ -26,6 +26,7 @@ function held() {
 }
 
 let venues: typeof venue[];
+let server: ReturnType<typeof chatServer>;
 /** How many account reads were sent. */
 let reads: number;
 let account: () => Response | Promise<Response>;
@@ -52,7 +53,7 @@ beforeEach(() => {
   window.dispatchEvent(new Event("terroir:session-changed"));
   route.query = ""; venues = [venue]; reads = 0;
   account = refused;
-  const server = chatServer();
+  server = chatServer();
   server.turn.mockImplementation(() => jsonResponse({ scope: scopeOf(), conversation: { id: "c0000000-0000-0000-0000-000000000001", turn: 1 }, message: "Here’s a delivery to check.",
     result: { kind: "proposal", text: "Here’s a delivery to check.", proposal: proposalView({ id: PROPOSAL, status: "pending" }) } }));
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
@@ -167,6 +168,25 @@ describe("whose Ask Terroir this is", () => {
       await keepsNewWords(slow);
     });
 
+    it("keeps its words although an untouched conversation was opened and closed before", async () => {
+      await show("/pilot/today");
+      await press("Ask Terroir"); await press("Close Ask Terroir");
+      expect(drawer()).toBeNull();
+      const slow = held(); account = slow.answer;
+      await show("/pilot/account");
+      await press("Ask Terroir");
+      await keepsNewWords(slow);
+    });
+
+    it("keeps its words although a conversation was closed after everything typed in it was removed", async () => {
+      await show("/pilot/today");
+      await press("Ask Terroir"); await type("How many"); await type(""); await press("Close Ask Terroir");
+      const slow = held(); account = slow.answer;
+      await show("/pilot/account");
+      await press("Ask Terroir");
+      await keepsNewWords(slow);
+    });
+
     it("keeps its words after “Change venue” replaced a kept conversation", async () => {
       venues = [venue, other];
       await show("/pilot/account");
@@ -201,6 +221,30 @@ describe("whose Ask Terroir this is", () => {
     await slow.reply(person(SECOND)());
     await press("Ask Terroir"); await press(venue.venueName);
     expect(box().value).toBe("");
+  });
+});
+
+describe("what a closed Ask Terroir keeps", () => {
+  beforeEach(() => { account = person(FIRST); });
+
+  it("keeps words that wait in another chat", async () => {
+    await show("/pilot/today");
+    await press("Ask Terroir"); await type("Receive six bottles."); await press("Ask");
+    await type("And four more."); await press("New chat");
+    expect(box().value).toBe("");
+    await press("Close Ask Terroir");
+    expect(drawer()?.hidden).toBe(true); expect(drawer()!.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("keeps a question that is still being answered, and its answer", async () => {
+    let reply!: () => void;
+    const { turn } = server, answered = turn.getMockImplementation()!;
+    turn.mockImplementation((...args) => new Promise<Response>((resolve) => { reply = () => resolve(answered(...args) as Response); }));
+    await show("/pilot/today");
+    await press("Ask Terroir"); await type("Receive six bottles."); await press("Ask"); await press("Close Ask Terroir");
+    await act(async () => reply());
+    await press("Ask Terroir");
+    expect(drawer()!.querySelector("[data-proposal-id]")).not.toBeNull();
   });
 });
 

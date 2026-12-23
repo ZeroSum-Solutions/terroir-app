@@ -96,6 +96,9 @@ export function GlobalAskDrawer({
   const [drawerState, setDrawerState] = useState<{ epoch: string; workspaceKey: string; open: boolean } | null>(null);
   const [pickedVenue, setPickedVenue] = useState<{ contextKey: string; venueKey: string } | null>(null);
 
+  /** Whether the conversation holds anything. An untouched one isn't kept when it is closed, so the next is a new one. */
+  const [holdsWork, setHoldsWork] = useState(false);
+
   const sameScope = !disabled
     && drawerState !== null
     && drawerState.epoch === drawerEpoch
@@ -115,7 +118,7 @@ export function GlobalAskDrawer({
   const isDropped = onScreen !== null && dropped !== null && onScreen.kind === dropped.kind && onScreen.id === dropped.id;
   if (onScreen && dropped && !isDropped) setDropped(null);
   const selectedEntity = isDropped ? null : onScreen;
-  const renderDrawer = isOpen || (sameScope && activeVenue !== null);
+  const renderDrawer = isOpen || (sameScope && activeVenue !== null && holdsWork);
   // Neither outlives the conversation: coming back to a page never mounts one that nobody asked for.
   if (drawerState && !renderDrawer) setDrawerState(null);
   if (isOpen && pickedVenue && !activeVenue) setPickedVenue(null);
@@ -261,6 +264,7 @@ export function GlobalAskDrawer({
                     onDropUsed={(used) => setDropped((now) => (now === used ? null : now))}
                     open={true}
                     visible={isOpen}
+                    onHoldsWork={setHoldsWork}
                     onOpenChange={isOpen ? handleSheetOpenChange : undefined}
                   />
                 </div>

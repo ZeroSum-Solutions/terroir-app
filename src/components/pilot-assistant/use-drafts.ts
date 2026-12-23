@@ -28,6 +28,8 @@ export function useDrafts() {
   const change = (next: (text: string) => string) => setDrafts((current) => ({ ...current, text: next(current.text) }));
   return {
     draft: drafts.text,
+    /** Whether any words wait here, in the box or for another chat. */
+    any: [drafts.text, ...drafts.others.values()].some((words) => words.trim() !== ""),
     setDraft: (text: string) => change(() => text),
     /** Puts words in the box unless something else is there. */
     fill: (words: string) => change((text) => (text.trim() ? text : words)),
