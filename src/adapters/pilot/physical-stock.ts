@@ -9,7 +9,7 @@ const identitySnapshotSchema = z.object({
   wine_id: custodyId, package_id: custodyId, producer_name: z.string(), wine_name: z.string(),
   vintage_kind: z.enum(["unknown", "non_vintage", "year"]), vintage_year: z.number().int().nullable(), volume_ml: z.number().int(),
 });
-function identity(value: unknown) {
+export function stockIdentityFromSnapshot(value: unknown) {
   const row = identitySnapshotSchema.parse(value);
   return stockIdentitySchema.parse({ wineId: row.wine_id, packageId: row.package_id,
     producerName: row.producer_name, wineName: row.wine_name, vintageKind: row.vintage_kind,
@@ -29,7 +29,7 @@ const lotRowSchema = z.object({
 export function projectPhysicalStockRow(value: unknown, scope: CustodyScope): LocatedBottle {
   const row = bottleRowSchema.parse(value);
   if (row.owner_tenant_id !== scope.tenantId || row.venue_id !== scope.venueId) throw new Error("stock_scope_mismatch");
-  const wine = identity(row.identity_snapshot);
+  const wine = stockIdentityFromSnapshot(row.identity_snapshot);
   if (wine.packageId !== row.package_id) throw new Error("stock_identity_mismatch");
   return locatedBottleSchema.parse({
     bottle: parsePhysicalBottle({ tenantId: row.owner_tenant_id, venueId: row.venue_id,
@@ -45,7 +45,7 @@ export function projectPhysicalLot(value: unknown, scope: CustodyScope): StockLo
   return stockLotSchema.parse({ lotId: row.lot_id, tenantId: row.owner_tenant_id, venueId: row.venue_id,
     custodyLocationId: row.custody_location_id, locationLabel: row.location_label,
     packageCount: row.package_count, packageVolumeMl: row.package_volume_ml,
-    materializedCount: row.materialized_count, identity: identity(row.identity_snapshot) });
+    materializedCount: row.materialized_count, identity: stockIdentityFromSnapshot(row.identity_snapshot) });
 }
 const balanceProjection = "owner_tenant_id,lot_id,account_id,unit_kind,quantity,posting_version,"
   + "account:stock_accounts!inner(id,owner_tenant_id,custody_location_id,kind,unit_kind,active,"
@@ -79,7 +79,7 @@ function projectSealedBalance(value: unknown, scope: CustodyScope, materialized:
     || row.account_id !== account.id || account.custody_location_id !== location.id || row.lot_id !== lot.id
     || disposition.receipt_line_id !== line.id || line.receipt_id !== line.receipt.id
     || lot.package_id !== line.received_package_id || lot.package_volume_ml !== line.package_volume_ml
-    || identity(line.identity_snapshot).packageId !== lot.package_id) throw new Error("stock_scope_mismatch");
+    || stockIdentityFromSnapshot(line.identity_snapshot).packageId !== lot.package_id) throw new Error("stock_scope_mismatch");
   return projectPhysicalLot({ lot_id: lot.id, owner_tenant_id: scope.tenantId, venue_id: scope.venueId,
     package_count: row.quantity, package_volume_ml: lot.package_volume_ml, materialized_count: materialized.get(lot.id) ?? 0,
     custody_location_id: location.id, location_label: location.name, identity_snapshot: line.identity_snapshot }, scope);
