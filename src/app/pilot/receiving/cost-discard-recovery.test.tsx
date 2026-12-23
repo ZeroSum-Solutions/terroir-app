@@ -379,6 +379,36 @@ describe("a cost discard with a second window open", () => {
   });
 });
 
+describe("trying to keep a cost again while another window moved on", () => {
+  const failWrites = () => vi.mocked(fetch).mockImplementation(async (raw, init) => String(raw).includes("/cost-draft") && init?.body ? response({}, 503) : server(raw, init));
+  /** This window's change to the amount isn't kept, and another window has a say before it tries again. */
+  async function unkeptChange() {
+    await enterSix(); const other = await openSecond();
+    failWrites(); await act(async () => value.cost.setAmount("22.00")); await settle(); expect(value.cost.blocked).toBe(true);
+    vi.mocked(fetch).mockImplementation(server); return other;
+  }
+  it("doesn’t write this window’s older amount over a newer one another window kept", async () => {
+    const other = await unkeptChange(); await act(async () => other.value.cost.setAmount("21.00")); await settle(); expect(record?.draft.costAmount).toBe("21.00");
+    expect(await tryAgain()).toBe(false); expect(record?.draft.costAmount).toBe("21.00"); expect(value.notice).toBe(CHANGED); expect(value.cost.draft).toBeNull();
+  });
+  it("finishes a discard another window made, rather than asking to keep the cost again", async () => {
+    const other = await unkeptChange(); await act(async () => { expect(await other.value.cost.abandon()).toBe(true); });
+    expect(await tryAgain()).toBe(false); expect(record?.state).toBe("abandoned"); expect(value.notice).toBe(CHANGED); expect(value.cost.draft).toBeNull();
+  });
+  it("still keeps this window’s own change whose answer was lost", async () => {
+    await enterSix(); vi.mocked(fetch).mockImplementation(async (raw, init) => { const answer = await server(raw, init); if (String(raw).includes("/cost-draft") && init?.body) throw new Error("lost answer"); return answer; });
+    await act(async () => value.cost.setAmount("22.00")); await settle(); expect(value.cost.blocked).toBe(true); expect(record?.draft.costAmount).toBe("22.00");
+    vi.mocked(fetch).mockImplementation(server); expect(await tryAgain()).toBe(true); expect(value.cost.blocked).toBe(false); expect(record?.draft.costAmount).toBe("22.00"); expect(JSON.parse(pointer()!).revision).toBe(record!.revision);
+  });
+  it("keeps saying to reload when a second queued save meets the block the first one left", async () => {
+    await mount(); await act(async () => value.setQuery("Wine")); await act(async () => value.search(event)); await act(async () => value.cost.enable());
+    localStorage.setItem(scopeStorageKey(partition, "private-record"), JSON.stringify({ version: 1, scope: partition, id: id(90), revision: 1, state: "draft" }));
+    await act(async () => { value.cost.setAmount("1.00"); value.cost.setAmount("2.00"); }); await settle();
+    expect(value.notice).toBe(CHANGED); expect(value.cost.draft).toBeNull();
+    await act(async () => requestPilotVisibilityCheck()); await settle(); expect(value.notice).toBe(CHANGED);
+  });
+});
+
 describe("a change to the receipt while the first cost save is out", () => {
   it("reaches the kept cost, so the receipt isn't frozen at a count its cost doesn't have", async () => {
     await mount(); await act(async () => value.setQuery("Wine")); await act(async () => value.search(event));
