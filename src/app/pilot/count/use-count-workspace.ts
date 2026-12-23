@@ -91,7 +91,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
       startTransition(() => { setStorageBlocked(true); setOlderCount(isOlderCount(error)); setNotice({ message: recoveryMessage(error), tone: "risk" }); });
     }
   }, [data.actorUserId, scope,setForm]);
-  const { planBehind, settleAgain } = useCountSettle({ actorUserId: data.actorUserId, scope, journal: operation.journal, accessCurrent, refresh });
+  const { planBehind, settled, settleAgain } = useCountSettle({ actorUserId: data.actorUserId, scope, journal: operation.journal, accessCurrent, refresh });
   useEffect(() => {
     const journal = operation.journal;
     if (!accessCurrent() || readState !== "current" || storageBlocked || journal?.status !== "confirmed" || journal.request.action !== "begin_count") return;
@@ -384,5 +384,5 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
   return { scope, form, formReady: form !== null && reviewsReady === reviewBinding, retired, storageBlocked, unsupportedForm, recorded, checking, locked, reviewLocked,
     ability, canAct, operation, countAttempt, attemptMismatch, archiveBlocked, conflictingForm, refusedCount, olderCount, notice, setNotice, step, status,
     lines, progress, visibleLines, visibleKeys, walkGroups, walkPlaces, tails, recentEntries, query, setQuery, place, setPlace, view, setView,
-    currentFormRetained, focusLine, planBehind, settleAgain, setAsideOlder, review, update, begin, submit, newSession, retryRetaining, retryReading, retryReadingArchive, recoverFrozenAttempt, retryOperation, abandonOperation };
+    currentFormRetained, focusLine, planBehind, settled, settleAgain, setAsideOlder, review, update, begin, submit, newSession, retryRetaining, retryReading, retryReadingArchive, recoverFrozenAttempt, retryOperation, abandonOperation };
 }

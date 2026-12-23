@@ -48,7 +48,7 @@ function namesake(target: Target, facts: StockFacts): ReactNode {
 }
 const expected = (line: PlanLine) => line.targets[0].kind === "bottle" ? `${line.quantity} ml expected` : `${plural(line.quantity, "sealed bottle")} expected`;
 
-export function CountSlicePlanner({ data, stockCurrent, disabled, begin }: { data: StockWorkspace; stockCurrent: boolean; disabled: boolean;
+export function CountSlicePlanner({ data, settled, stockCurrent, disabled, begin }: { data: StockWorkspace; /** Changes when the saved plan may have moved on. */ settled?: unknown; stockCurrent: boolean; disabled: boolean;
   begin: (selector: ExactCountSelector, operationKey: string, expectedRaw: string) => void }) {
   const accessCurrent = useWorkspaceAccess();
   const [state, setState] = useState<{ plan: CountPlan; raw: string | null } | null>(null);
@@ -60,7 +60,7 @@ export function CountSlicePlanner({ data, stockCurrent, disabled, begin }: { dat
       const plan = saved.plan ?? createCountPlan(data, () => crypto.randomUUID(), new Date().toISOString());
       startTransition(() => { setState({ plan, raw: saved.raw }); setError(""); });
     } catch { startTransition(() => setError("The count plan saved on this device can’t be read, so a count can’t start. It hasn’t been changed.")); }
-  }, [data]);
+  }, [data, settled]);
   function review(checked: boolean) {
     if (!accessCurrent() || !state || disabled) return;
     try {

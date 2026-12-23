@@ -208,6 +208,12 @@ describe("two tabs with one count", () => {
     await back.press(AGAIN); expect(counts()).toHaveLength(1); expect(back.asked()).toContain("can’t tell whether bottles outside this count changed");
     await back.press(AGAIN); expect(counts()).toHaveLength(2); expect(counts()[1]).toEqual(counts()[0]);
     expect(journal()?.status).toBe("confirmed"); expect(plan().slices[0].status).toBe("complete"); expect(back.container.querySelector('[aria-label="Sent count"]')).toBeNull();
+    expect(back.said()).not.toContain("in progress"); expect(back.said()).toContain("Every part of this count is done or set aside."); await back.press("Plan a new count from current stock"); expect(back.said()).toContain("ready to start");
+  });
+  it("shows the part as done when the page opens on a recorded count whose numbers are gone", async () => {
+    const page = await tab(); await page.start(); await page.tick(); const key = countPlanKey(user, scope), active = localStorage.getItem(key)!; await page.press("Record count"); await page.press("Start another count"); await page.close();
+    localStorage.setItem(key, active); expect(plan().slices[0].status).toBe("active"); expect(journal()?.status).toBe("confirmed"); const back = await tab();
+    expect(plan().slices[0].status).toBe("complete"); expect(back.said()).not.toContain("in progress"); expect(back.said()).toContain("Every part of this count is done or set aside."); await back.press("Plan a new count from current stock"); expect(back.said()).toContain("ready to start");
   });
 });
 
@@ -297,7 +303,7 @@ describe("closing a count", () => {
   it("says when a recorded count couldn’t be marked in the plan, and does it when asked again", async () => {
     const page = await tab(); await page.start(); await page.tick(); answers = ["lost"]; await page.press("Record count"); await page.close(); localStorage.removeItem(countFormKey(user, scope)); let refuse = true;
     device((key, writing) => refuse && writing && key.startsWith("terroir:count-plan:") ? new Error("refused") : null); const back = await tab(); await back.press(AGAIN); await back.press(AGAIN); expect(journal()?.status).toBe("confirmed");
-    const panel = () => back.container.querySelector('[aria-label="Count plan not updated"]'); expect(panel()?.textContent).toContain("still shows as in progress");
+    const panel = () => back.container.querySelector('[aria-label="Count plan not updated"]'); expect(panel()?.textContent).toContain("still shows as in progress"); expect(back.said()).not.toContain("Every part of this count is done");
     await back.press("Update the count plan"); expect(panel()).not.toBeNull(); refuse = false; await back.press("Update the count plan");
     expect(panel()).toBeNull(); expect(plan().slices[0].status).toBe("complete"); expect(back.said()).toContain("Every part of this count is done or set aside.");
   });
