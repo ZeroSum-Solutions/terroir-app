@@ -24,9 +24,9 @@ export function useCountWines({ proposalId, digest, items, open, scope: { busine
   /** It can still be confirmed or undone. */
   open: boolean; scope: AssistantScope;
 }): (item: CountItem) => Wine | undefined {
-  const [read, setRead] = useState<{ place: string; wines: Wines } | null>(null);
+  const [read, setRead] = useState<{ place: string; digest: string; wines: Wines } | null>(null);
   const place = placeOf(businessId, venueId, proposalId);
-  const wines = read?.place === place ? read.wines : null;
+  const wines = read?.place === place && read.digest === digest ? read.wines : null;
   const missing = open && wines === null && items !== null && items.some((item) => item.identity === undefined);
 
   useEffect(() => {
@@ -36,7 +36,7 @@ export function useCountWines({ proposalId, digest, items, open, scope: { busine
       if (outcome.kind !== "ok") return;
       const { proposal } = outcome.data;
       if (!("items" in proposal) || placeOf(proposal.businessId, proposal.venueId, proposal.id) !== place || proposal.digest !== digest) return;
-      setRead({ place, wines: winesIn(proposal.items) });
+      setRead({ place, digest, wines: winesIn(proposal.items) });
     }).catch(() => undefined);
     return () => controller.abort();
   }, [missing, place, proposalId, digest, businessId, venueId]);

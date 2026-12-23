@@ -92,6 +92,18 @@ describe("a count card on its own", () => {
     expect(text()).toContain("Sample Reserve");
   });
 
+  it("reads the wines again when the same count changes its digest", async () => {
+    const changed = "e".repeat(64);
+    await show(count());
+    await held[0].answer(answerOf(countProposalRead()));
+    expect(text()).toContain(OLD);
+    await show(count({ digest: changed }));
+    expect(text()).not.toContain(OLD);
+    expect(held).toHaveLength(2);
+    await held[1].answer(answerOf(readAs(LATER, { digest: changed })));
+    expect(text()).toContain(NEW);
+  });
+
   it("gives up a read when another count takes its place, and takes nothing from it later", async () => {
     await show(count());
     await show(count({ id: OTHER_PROPOSAL }));
