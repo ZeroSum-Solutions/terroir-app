@@ -15,7 +15,7 @@ export async function physicalContext(request: Request) {
   return { kind: "resolved", client, scope, actorUserId: resolution.actorUserId, context: resolution.context } as const;
 }
 function errorResponse(error: unknown) {
-  noteFailure(error, "PHYSICAL_UNAVAILABLE");
+  noteFailure(error, error instanceof PhysicalLedgerError && error.code === null ? "PHYSICAL_UNAVAILABLE" : null);
   if (!(error instanceof PhysicalLedgerError)) return pilotJson("Stock is temporarily unavailable.", 503);
   if (error.message === "PHYSICAL_PERMISSION_DENIED") return pilotJson("Pilot access is not assigned.", 403);
   const code = error.message;
