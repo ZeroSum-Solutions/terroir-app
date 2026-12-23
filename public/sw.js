@@ -9,6 +9,8 @@
  * CACHE_NAME below (pwa-offline.test.ts checks this). The new worker then
  * replaces the old page and deletes every older copy of it. Other caches on
  * this address are left alone.
+ * If its <style> changed, also update the style hash in
+ * src/lib/security/response-headers.ts (next-config.test.ts checks this).
  *
  * Removing it from every device: keep this file at /sw.js, because browsers
  * only replace a worker that still answers, and replace its contents with:
