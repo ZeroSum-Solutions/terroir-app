@@ -10,6 +10,8 @@
 //
 // CLEANUP: stock history is immutable, so the fixture's rows stay in the local stack under this run's own ids
 // once the receipt commits (the helper checks for "retained"). The raised can_service flag is journaled and restored.
+// ORDER: the 0176 down file refuses while those rows exist. Run db:test:rollback, and finish any change to 0176, first
+// (docs/runbooks/local-migrate.md, "A migration that is not on main yet").
 import { randomUUID } from "node:crypto";
 
 import { describe, expect, test } from "vitest";

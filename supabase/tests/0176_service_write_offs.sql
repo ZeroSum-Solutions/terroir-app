@@ -182,7 +182,8 @@ create function pg_temp.corrupt() returns trigger language plpgsql as $$declare 
  if tg_table_name='stock_operations' and mode='result' then new.result:=new.result-'postState';
  elsif tg_table_name='stock_movements' and mode='reason' then new.reason_code:='spoiled';
  elsif tg_table_name='pilot_pour_comps' and mode='comp' then new.reason_code:='staff';
- elsif tg_table_name='stock_postings' and mode='posting' and new.posting_ordinal in (3,4) then new.quantity_delta:=new.quantity_delta/abs(new.quantity_delta)*100;
+ elsif tg_table_name='stock_postings' and mode='posting' then
+ if new.posting_ordinal in (3,4) then new.quantity_delta:=sign(new.quantity_delta)*100;end if;
  end if;return new;end $$;
 create trigger a_loss_corrupt before insert on public.stock_operations for each row execute function pg_temp.corrupt();
 create trigger a_loss_corrupt before insert on public.stock_movements for each row execute function pg_temp.corrupt();
