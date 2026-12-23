@@ -16,13 +16,13 @@ const wine = (n: number, wineName: string, vintageYear: number | null = 2019): A
   releaseId: id(500 + n), vintageKind: vintageYear === null ? "non_vintage" : "year", vintageYear, wineId: id(600 + n), wineName, producerId: id(700 + n), producerName: "Example Estate", countryCode: null });
 type Body = ReturnType<typeof receiptSubmissionSchema.parse>;
 type Past = { packageId: string; sourceRef: string; reversed?: boolean };
-let root: Root, container: HTMLDivElement, catalog: ApprovedCatalogRow[], past: Past[] | null, posts: Body[], stock: Map<string, Body>, answers: ("lost" | "never arrived" | "invalid" | "conflict" | "not approved" | null)[], matchStatus: number, matchCalls: number;
+let root: Root, container: HTMLDivElement, catalog: ApprovedCatalogRow[], past: Past[] | null, posts: Body[], stock: Map<string, Body>, answers: ("lost" | "never arrived" | "invalid" | "conflict" | "not approved" | null)[], matchStatus: number;
 
 /** The server as this screen sees it. The ledger adds stock once per operation key. */
 async function server(raw: string | URL | Request, init?: RequestInit): Promise<Response> {
   const url = String(raw), body = init?.body ? JSON.parse(String(init.body)) : null;
   if (url.includes("/receiving/match")) {
-    matchCalls += 1; if (matchStatus !== 200) return Response.json({}, { status: matchStatus });
+    if (matchStatus !== 200) return Response.json({}, { status: matchStatus });
     const matches = await matchDeliveryRows({ scope, rows: body.rows }, { catalog: { listApproved: async () => catalog } });
     return Response.json({ scope, matches: matches.map((match) => ({ ...match, suggestions: match.suggestions.map((suggestion) => ({ ...suggestion, candidate: reviewedPackageSchema.strip().parse(suggestion.candidate) })) })) });
   }
@@ -42,7 +42,7 @@ async function server(raw: string | URL | Request, init?: RequestInit): Promise<
 }
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  localStorage.clear(); sessionStorage.clear(); catalog = [wine(1, "River Red"), wine(2, "Hill White"), wine(3, "Valley Rose")]; past = []; posts = []; stock = new Map(); answers = []; matchStatus = 200; matchCalls = 0;
+  localStorage.clear(); sessionStorage.clear(); catalog = [wine(1, "River Red"), wine(2, "Hill White"), wine(3, "Valley Rose")]; past = []; posts = []; stock = new Map(); answers = []; matchStatus = 200;
   vi.spyOn(window, "matchMedia").mockReturnValue({ matches: false, media: "", onchange: null, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: () => true });
   vi.stubGlobal("fetch", vi.fn(server));
 });
