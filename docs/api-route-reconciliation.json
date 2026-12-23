@@ -9,7 +9,7 @@
     "concreteRequirementCount": 32,
     "exactDiscoveredCount": 17,
     "plannedPromiseCount": 15,
-    "extensionDiscoveredCount": 156,
+    "extensionDiscoveredCount": 158,
     "crossCuttingRequirementCount": 6,
     "ter020LeafCount": 8
   },
@@ -604,6 +604,18 @@
       "operationId": "api:POST:/api/pdf",
       "classification": "exact",
       "concreteRequirementId": "TER-CF-210",
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/account",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/account/password",
+      "classification": "extension",
+      "concreteRequirementId": null,
       "semanticAliasContext": []
     },
     {

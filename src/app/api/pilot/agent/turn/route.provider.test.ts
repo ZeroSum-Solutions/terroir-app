@@ -115,7 +115,9 @@ describe("POST /api/pilot/agent/turn with live provider model", () => {
 
     resolveAssistantMock.mockImplementation((client) => {
       const built = actual.resolveTurnAssistant(client, { tools, providerConfig: config, policyPort, fetchImpl })!;
-      return { ...built, buildContext: async () => placedContext() };
+      // A delivery is offered only to a person who may also look up the wine it names.
+      const context = placedContext();
+      return { ...built, buildContext: async () => ({ ...context, actor: { ...context.actor, capabilities: ["can_receive", "can_view_catalog"] } }) };
     });
 
     const response = await POST(postTurn(FIRST_TURN));

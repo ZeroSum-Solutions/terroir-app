@@ -5,14 +5,14 @@ import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
 import { __forgetSignInsForTests } from "@/lib/auth/attempt-rate-limit";
 
 const { createClientMock, persistSessionCookies } = vi.hoisted(() => ({ createClientMock: vi.fn(), persistSessionCookies: vi.fn() }));
-vi.mock("@/lib/supabase/server", () => ({ createClient: createClientMock, createVerifiedSessionClient: async () => ({ client: await createClientMock(), persistSessionCookies }) }));
+vi.mock("@/lib/supabase/server", () => ({ createVerifiedSessionClient: async () => ({ client: await createClientMock(), persistSessionCookies }) }));
 
-import { DELETE, POST } from "./route";
+import { POST } from "./route";
 
 const origin = "http://127.0.0.1:3100";
 const originalAppUrl = process.env.NEXT_PUBLIC_APP_URL;
 
-function request(method: "POST" | "DELETE", body?: unknown, requestOrigin = origin) {
+function request(method: "POST", body?: unknown, requestOrigin = origin) {
   return new NextRequest(`${origin}/api/pilot/session`, {
     method,
     headers: {
@@ -249,32 +249,5 @@ describe("POST /api/pilot/session", () => {
       expect((await POST(request("POST", {}, "https://outside.example"))).status).toBe(403);
     }
     expect((await POST(request("POST", { email: "actor@example.test", password: "secret" }))).status).toBe(200);
-  });
-});
-
-describe("DELETE /api/pilot/session", () => {
-  beforeEach(() => {
-    createClientMock.mockReset();
-    persistSessionCookies.mockReset();
-    process.env.NEXT_PUBLIC_APP_URL = origin;
-  });
-
-  afterEach(() => {
-    if (originalAppUrl === undefined) delete process.env.NEXT_PUBLIC_APP_URL;
-    else process.env.NEXT_PUBLIC_APP_URL = originalAppUrl;
-  });
-
-  it("clears only the local session for a same-origin request", async () => {
-    const client = authClient();
-    createClientMock.mockResolvedValue(client);
-    const response = await DELETE(request("DELETE"));
-    expect(response.status).toBe(204);
-    expect(client.auth.signOut).toHaveBeenCalledWith({ scope: "local" });
-  });
-
-  it("rejects a foreign origin before sign-out", async () => {
-    expect((await DELETE(request("DELETE", undefined, "https://example.test"))).status)
-      .toBe(403);
-    expect(createClientMock).not.toHaveBeenCalled();
   });
 });

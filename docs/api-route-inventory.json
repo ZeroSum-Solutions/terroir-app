@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "generatorVersion": 1,
   "sourceRoot": "src/app/api",
-  "routeFileCount": 144,
-  "discoveredOperationCount": 173,
+  "routeFileCount": 146,
+  "discoveredOperationCount": 175,
   "discoveredOperations": [
     {
       "operationId": "api:GET:/api/assistant",
@@ -517,6 +517,28 @@
       "path": "/api/pdf",
       "source": {
         "file": "src/app/api/pdf/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/account",
+      "method": "GET",
+      "path": "/api/pilot/account",
+      "source": {
+        "file": "src/app/api/pilot/account/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/account/password",
+      "method": "POST",
+      "path": "/api/pilot/account/password",
+      "source": {
+        "file": "src/app/api/pilot/account/password/route.ts",
         "exportKind": "function-declaration",
         "localName": "POST",
         "moduleSpecifier": null

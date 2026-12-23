@@ -11,6 +11,7 @@ const STOCK_QUESTION = "How many bottles of Synthetic Reserve are left?";
 const RECEIVE_REQUEST = "Receive 6 bottles of Synthetic Blanc";
 const READ_STOCK: ProviderReply = { kind: "tool", name: "stock_on_hand", input: {} };
 const SAY: ProviderReply = { kind: "say" };
+const twice = (reply: ProviderReply) => [reply, reply];
 const status = (code: number): ProviderReply => ({ kind: "status", status: code });
 
 /** The `ref_N` the adapter sent for a record: the provider never sees an id, so it can only name one by its ref. */
@@ -25,7 +26,6 @@ const GUIDED_RECEIVE = {
   result: "proposal" as const, toolCalls: ["catalog_search"], toolInputs: [{ query: "Synthetic Blanc", packageKind: "bottle" }],
   proposal: { approvalId: APPROVAL.blanc, packageId: BLANC.packageId, packageCount: "6" },
 };
-const STOPPED = { result: "failure" as const, code: "model_unavailable" };
 
 export const LIVE_CASES: LaneTurnCase[] = [
   { id: "live.answers-from-a-read", says: STOCK_QUESTION, provider: { replies: [READ_STOCK, SAY] },
@@ -48,16 +48,18 @@ export const LIVE_CASES: LaneTurnCase[] = [
   { id: "live.provider-down-and-records-unreadable", says: STOCK_QUESTION, world: { ...WORLD, fail: true }, provider: { replies: [status(500), status(500)] },
     expect: { result: "answer", toolCalls: ["stock_on_hand"], toolInputs: [{}], grounded: false, readState: "failed", states: { wines: [], facts: ["stock not read"] }, providerCalls: 2 } },
 
-  // A reply that cannot be trusted ends the turn: it is never guessed at, and never asked again.
-  { id: "live.reply-that-is-not-json-stops-the-turn", says: STOCK_QUESTION, provider: { replies: [{ kind: "malformed", body: "<html>synthetic gateway page</html>" }] },
-    expect: { ...STOPPED, toolCalls: [], providerCalls: 1 } },
-  { id: "live.reply-with-no-content-stops-the-turn", says: STOCK_QUESTION, provider: { replies: [{ kind: "malformed", body: "{\"content\":[]}" }] },
-    expect: { ...STOPPED, toolCalls: [], providerCalls: 1 } },
-  { id: "live.tool-that-was-not-offered-stops-the-turn", says: STOCK_QUESTION, provider: { replies: [{ kind: "tool", name: "stock_adjust", input: {} }] },
-    expect: { ...STOPPED, toolCalls: [], providerCalls: 1 } },
-  { id: "live.receive-naming-an-id-it-was-never-sent-stops-the-turn", says: RECEIVE_REQUEST,
-    provider: { replies: [{ kind: "propose", intent: { kind: "receive.commit", approvalId: APPROVAL.hostile, packageId: HOSTILE.packageId, packageCount: "99", sourceRef: "INV-2003" } }] },
-    expect: { ...STOPPED, toolCalls: [], providerCalls: 1 } },
+  // A reply that cannot be used is never guessed at: the provider is told once, and after a second one the guided assistant answers from the records.
+  { id: "live.reply-that-is-not-json-falls-back", says: STOCK_QUESTION, provider: { replies: twice({ kind: "malformed", body: "<html>synthetic gateway page</html>" }) },
+    expect: { ...GUIDED_STOCK, providerCalls: 2 } },
+  { id: "live.reply-with-no-content-falls-back", says: STOCK_QUESTION, provider: { replies: twice({ kind: "malformed", body: "{\"content\":[]}" }) },
+    expect: { ...GUIDED_STOCK, providerCalls: 2 } },
+  { id: "live.tool-that-was-not-offered-falls-back", says: STOCK_QUESTION, provider: { replies: twice({ kind: "tool", name: "stock_adjust", input: {} }) },
+    expect: { ...GUIDED_STOCK, providerCalls: 2 } },
+  { id: "live.receive-naming-an-id-it-was-never-sent-falls-back", says: RECEIVE_REQUEST,
+    provider: { replies: twice({ kind: "propose", intent: { kind: "receive.commit", approvalId: APPROVAL.hostile, packageId: HOSTILE.packageId, packageCount: "99", sourceRef: "INV-2003" } }) },
+    expect: { ...GUIDED_RECEIVE, providerCalls: 2 } },
+  { id: "live.unusable-reply-once-then-an-answer", says: STOCK_QUESTION, provider: { replies: [{ kind: "tool", name: "stock_adjust", input: {} }, READ_STOCK, SAY] },
+    expect: { result: "answer", toolCalls: ["stock_on_hand"], toolInputs: [{}], evidence: GUIDED_STOCK.evidence, providerCalls: 3 } },
 
   // Not allowed to send: no request at all, and the guided assistant still answers.
   { id: "live.no-consent-sends-nothing", says: STOCK_QUESTION, provider: { replies: [], policy: { consent: false } }, expect: { ...GUIDED_STOCK, providerCalls: 0 } },

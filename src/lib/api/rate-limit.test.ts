@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { __bucketCountForTests, __resetRateLimitForTests, MAX_BUCKETS, rateLimit } from "./rate-limit";
+import { __bucketCountForTests, __resetRateLimitForTests, MAX_BUCKETS, peekRateLimit, rateLimit } from "./rate-limit";
 
 describe("rateLimit", () => {
   beforeEach(() => {
@@ -64,6 +64,23 @@ describe("rateLimit", () => {
     if (!early.ok && !late.ok) {
       expect(late.retryAfterSeconds).toBeLessThan(early.retryAfterSeconds);
     }
+  });
+
+  it("says what the next request would get without counting it", () => {
+    expect(peekRateLimit("one", 1, 60_000, 0)).toEqual({ ok: true });
+    expect(__bucketCountForTests()).toBe(0);
+    for (let i = 0; i < 5; i++) expect(peekRateLimit("one", 1, 60_000, 0).ok).toBe(true);
+    expect(rateLimit("one", 1, 60_000, 0).ok).toBe(true);
+    expect(peekRateLimit("one", 1, 60_000, 1_000)).toEqual(rateLimit("one", 1, 60_000, 1_000));
+    expect(peekRateLimit("one", 1, 60_000, 1_000).ok).toBe(false);
+    expect(peekRateLimit("one", 1, 60_000, 60_000).ok).toBe(true);
+  });
+
+  it("looks at the shared bucket for a newcomer when the group is full", () => {
+    rateLimit("a", 1, 60_000, 0, "small", 1);
+    expect(peekRateLimit("b", 1, 60_000, 0, "small", 1).ok).toBe(true);
+    rateLimit("b", 1, 60_000, 0, "small", 1);
+    expect(peekRateLimit("c", 1, 60_000, 0, "small", 1).ok).toBe(false);
   });
 
   it("forgets expired buckets and keeps live ones", () => {
