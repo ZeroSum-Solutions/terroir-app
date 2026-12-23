@@ -26,13 +26,15 @@ export function useCurrentDecisions({ scope, shown, conversationId, entries, set
   const { businessId, venueId } = scope;
   const lookRef = useRef<AbortController | null>(null);
   const ownRef = useRef(false);
+  const lookedAt = useRef(0);
 
   const look = useEffectEvent(async () => {
     lookRef.current?.abort();
-    if (!shown || !conversationId) return;
+    if (!shown) return;
+    const asOf = lookedAt.current = moment();
+    if (!conversationId) return;
     const controller = new AbortController();
     lookRef.current = controller;
-    const asOf = moment();
     const decisions = await currentDecisions(scope, conversationId, entries, controller.signal).catch(() => []);
     if (!controller.signal.aborted && decisions.length > 0) {
       setEntries((current) => current.map((entry) => {
@@ -45,6 +47,10 @@ export function useCurrentDecisions({ scope, shown, conversationId, entries, set
   useEffect(() => {
     void look();
   }, [shown]);
+  // A card that was asked for before the last look came too late for it.
+  const newest = entries.at(-1), newestCard = newest?.proposal && newest.asOf;
+  const lookIfMissed = useEffectEvent(() => { if (newestCard && newestCard < lookedAt.current) void look(); });
+  useEffect(() => lookIfMissed(), [newestCard]);
   useEffect(() => () => lookRef.current?.abort(), [businessId, venueId]);
   useEffect(() => {
     const onVisible = () => { if (document.visibilityState === "visible") void look(); };

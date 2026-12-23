@@ -124,3 +124,17 @@ describe("an Undo whose outcome is unknown", () => {
     expect(sheet.text()).not.toContain(UNKNOWN);
   });
 });
+
+it("looks again at a card that arrives after the sheet was reopened, since it may be decided by then", async () => {
+  await sheet.click("New chat");
+  await sheet.ask("Receive six more.");
+  const turn = waiting("/agent/turn");
+  await reopen();
+  await answer(turn, jsonResponse({ scope: scopeOf(), conversation: { id: CHAT, turn: 1 }, message: MADE.replyText,
+    result: { kind: "proposal", text: MADE.replyText, proposal: proposalView({ id: PROPOSAL, status: "pending" }) } }));
+  await answer(chatRead(), chatJson("executed"));
+  await answer(cardRead(), cardJson(CONFIRMED));
+  expect(sheet.text()).toContain("Receipt confirmed");
+  expect(sheet.button("Confirm")).toBeUndefined();
+  expect(held.filter((item) => item.url.includes(CHAT))).toHaveLength(0);
+});
