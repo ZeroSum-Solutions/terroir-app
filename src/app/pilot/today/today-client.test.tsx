@@ -164,7 +164,8 @@ describe("TodayClient unified inbox", () => {
     }));
 
     await renderToday();
-    expect(fetchCalls).toBe(2);
+    // Receipts, counts and advice: one read each.
+    expect(fetchCalls).toBe(3);
 
     const openListener = vi.fn();
     window.addEventListener("terroir:open-assistant", openListener);
@@ -175,19 +176,19 @@ describe("TodayClient unified inbox", () => {
     await act(async () => {
       window.dispatchEvent(new CustomEvent("terroir:proposal-changed", { detail: { businessId: id(999), venueId: id(998) } }));
     });
-    expect(fetchCalls).toBe(2);
+    expect(fetchCalls).toBe(3);
 
     await act(async () => {
       window.dispatchEvent(new CustomEvent("terroir:proposal-changed", { detail: scope }));
       await Promise.resolve();
     });
-    expect(fetchCalls).toBe(4);
+    expect(fetchCalls).toBe(6);
 
     await act(async () => {
       window.dispatchEvent(new Event("terroir:session-changed"));
       await Promise.resolve();
     });
-    expect(fetchCalls).toBe(6);
+    expect(fetchCalls).toBe(9);
   });
 
   it("preserves partial-load count error banner and CountProposalCard mandatory quantity inspection", async () => {
