@@ -21,6 +21,15 @@ const sameTurn = (a: TurnAttempt, b: TurnAttempt) => a.turn === b.turn && a.conv
 const same = (a: TurnAttempt, b: TurnAttempt) => sameTurn(a, b) && a.message === b.message;
 
 export const findOpen = (open: readonly OpenQuestion[], attempt: TurnAttempt) => open.find((item) => same(item.attempt, attempt));
+/**
+ * The earlier try of this question that the server may hold, or null. It has to
+ * go again exactly as it was: the server compares the screen it was asked from
+ * too, so a bottle chosen since would make it a different question.
+ */
+export function heldBefore(open: readonly OpenQuestion[], attempt: TurnAttempt): TurnAttempt | null {
+  const before = findOpen(open, attempt);
+  return before?.unsure ? before.attempt : null;
+}
 /** Once a turn is answered, nothing else can take it. */
 export const withoutTurn = (open: readonly OpenQuestion[], attempt: TurnAttempt) => open.filter((item) => !sameTurn(item.attempt, attempt));
 
@@ -30,25 +39,28 @@ export function mayBeTaken(outcome: AssistantApiErrorOutcome): boolean {
   return outcome.status !== 400 && !(outcome.code !== undefined && NOT_TAKEN.has(outcome.code));
 }
 
-/** Adds a question, or updates it. An earlier try that may have been taken still may have been. */
+/** Adds a question, or updates it. An earlier try that may have been taken still may have been, so what it sent is kept. */
 export function remember(open: readonly OpenQuestion[], attempt: TurnAttempt, sentAt: number, unsure: boolean): OpenQuestion[] {
   const before = findOpen(open, attempt);
   return [...open.filter((item) => item !== before),
-    { attempt, sentAt, unsure: unsure || before?.unsure === true, held: before?.held === true }];
+    { attempt: before?.unsure ? before.attempt : attempt, sentAt, unsure: unsure || before?.unsure === true, held: before?.held === true }];
 }
 
-/** What a chat read from the server says about the questions asked in it, and the texts that must leave the message box. */
-export function settleWith(open: readonly OpenQuestion[], chat: ReloadConversationData, startKey?: string): { open: OpenQuestion[]; taken: string[] } {
-  const id = chat.conversation.id, taken: string[] = [];
+/** What a chat read from the server says about the questions asked in it: those still open, those answered, and the texts that must leave the message box. */
+export function settleWith(open: readonly OpenQuestion[], chat: ReloadConversationData, startKey?: string): { open: OpenQuestion[]; answered: TurnAttempt[]; taken: string[] } {
+  const id = chat.conversation.id, taken: string[] = [], answered: TurnAttempt[] = [];
   const left = open.flatMap((item): OpenQuestion[] => {
     if (!askedIn(item.attempt, { id, startKey })) return [item];
     const stored = chat.turns.find((turn) => turn.turn === item.attempt.turn && turn.personText === item.attempt.message);
     if (!stored || stored.status === "failed") return [];
     taken.push(item.attempt.message);
-    if (stored.status !== "pending") return [];
+    if (stored.status !== "pending") {
+      answered.push(item.attempt);
+      return [];
+    }
     return [{ ...item, unsure: true, held: true, attempt: { ...item.attempt, conversationId: id, startKey: undefined } }];
   });
-  return { open: left, taken };
+  return { open: left, answered, taken };
 }
 
 /** Leaving a chat: the questions that nobody can settle from the next one, and the rest. */

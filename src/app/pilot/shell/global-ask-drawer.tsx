@@ -5,8 +5,9 @@ import { ChevronRight, Sparkles, X } from "lucide-react";
 
 import { PilotAssistantSheet } from "@/components/pilot-assistant";
 import { workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
-import { useAssistantEntity } from "@/lib/pilot/assistant-entity";
+import { useAssistantEntity, type PublishedEntity } from "@/lib/pilot/assistant-entity";
 import { onOpenAssistant } from "@/lib/pilot/assistant-events";
+import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import styles from "./global-ask.module.css";
 
 type BusinessWorkspaceContext = Extract<WorkspaceContext, { kind: "business" }>;
@@ -96,8 +97,11 @@ export function GlobalAskDrawer({
         : null;
   // What the page has chosen, unless the person drops it here for their next question.
   const onScreen = useAssistantEntity(activeVenue && { businessId: activeVenue.tenantId, venueId: activeVenue.venueId });
-  const [droppedChoice, setDroppedChoice] = useState<number | null>(null);
-  const selectedEntity = onScreen && onScreen.choice !== droppedChoice ? onScreen : null;
+  // It stays dropped while the page checks or refreshes it, until a question without it is answered or something else is chosen.
+  const [dropped, setDropped] = useState<Pick<PublishedEntity, "kind" | "id"> | null>(null);
+  const isDropped = onScreen !== null && dropped !== null && onScreen.kind === dropped.kind && onScreen.id === dropped.id;
+  if (onScreen && dropped && !isDropped) setDropped(null);
+  const selectedEntity = isDropped ? null : onScreen;
   const renderDrawer = isOpen || (sameScope && activeVenue !== null);
 
   const openDrawer = useCallback(() => {
@@ -117,7 +121,8 @@ export function GlobalAskDrawer({
   }, [closeDrawer]);
 
   useEffect(() => {
-    const onSessionChanged = () => {
+    const onSessionChanged = (event: Event) => {
+      if (!isPilotVisibilityCheck(event)) setDropped(null);
       shouldReturnFocusRef.current = false;
       setResetNonce((value) => value + 1);
       setDrawerState(null);
@@ -233,8 +238,9 @@ export function GlobalAskDrawer({
                     scope={{ businessId: activeVenue.tenantId, venueId: activeVenue.venueId, venueName: activeVenue.venueName }}
                     route={pathname}
                     selectedEntity={selectedEntity}
-                    onDropEntity={selectedEntity ? () => setDroppedChoice(selectedEntity.choice) : undefined}
-                    onDropUsed={() => setDroppedChoice(null)}
+                    onDropEntity={selectedEntity ? () => setDropped({ kind: selectedEntity.kind, id: selectedEntity.id }) : undefined}
+                    dropped={dropped}
+                    onDropUsed={(used) => setDropped((now) => (now === used ? null : now))}
                     open={true}
                     visible={isOpen}
                     onOpenChange={isOpen ? handleSheetOpenChange : undefined}

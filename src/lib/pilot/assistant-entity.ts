@@ -12,7 +12,7 @@ import { isPilotVisibilityCheck } from "./navigation-events";
  * checks again that this person may see it in this venue.
  */
 export type ScreenEntity = Readonly<{ businessId: string; venueId: string; kind: AgentEntityKind; id: string; label: string }>;
-/** `choice` is new each time something is chosen, so dropping one for a question doesn't hide the next. */
+/** `choice` is new each time something is published, so a screen that goes away takes back only its own. */
 export type PublishedEntity = ScreenEntity & Readonly<{ choice: number }>;
 
 const UNNAMED: Record<AgentEntityKind, string> = {

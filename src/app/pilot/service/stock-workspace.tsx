@@ -84,7 +84,7 @@ export function StockWorkspaceLoader({ initialScope, children, preserveOnRefresh
   const currentGeneration = access.generation;
   useLayoutEffect(() => { access.grant(current?.kind === "loaded"); }, [access, current, currentGeneration]);
   const allowed = current?.kind === "loaded";
-  const lease = useMemo(() => ({ access, generation: currentGeneration, allowed }), [access, currentGeneration, allowed]);
+  const lease = useMemo(() => ({ access, generation: currentGeneration, allowed, hidden }), [access, currentGeneration, allowed, hidden]);
   const finishedUnread = current?.kind === "loaded" ? current.finishedUnread : undefined;
   if (data) {
     const readState = current?.kind === "loaded" ? "current" : failed ? "stale" : "refreshing";

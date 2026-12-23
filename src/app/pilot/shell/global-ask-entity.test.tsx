@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BUSINESS, VENUE } from "@/domains/agents/proposal-view.test-helper";
-import { answerJson, jsonResponse, splitChatList } from "@/components/pilot-assistant/chat-fetch.test-helper";
+import { answerJson, chatServer, jsonResponse, pastChat, splitChatList, storedTurn } from "@/components/pilot-assistant/chat-fetch.test-helper";
 import type { WorkspaceContext } from "@/domains/personas/workspace-context";
 import { usePublishAssistantEntity, type ScreenEntity } from "@/lib/pilot/assistant-entity";
 import { GlobalAskDrawer } from "./global-ask-drawer";
@@ -13,6 +13,8 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const VENUE_B = "20000000-0000-4000-8000-000000000002";
 const OTHER_BUSINESS = "10000000-0000-4000-8000-0000000000ff";
 const CHAT = "c0000000-0000-4000-8000-000000000001";
+const LOST = "c0000000-0000-4000-8000-000000000002";
+const REMOVE = "Remove from question: Reserve, 2021, Bin A5";
 const venue = (venueId: string, venueName: string): WorkspaceContext => ({
   kind: "business", tenantId: BUSINESS, tenantName: "Maison Cellar", venueId, venueName,
   capabilities: { receive: true, correct: true, service: true, count: true, collection: false },
@@ -108,6 +110,102 @@ describe("asking about what is on screen", () => {
     expect(chip()).toBe("Service");
     await click("Open bottles");
     expect(screens()).toEqual([withBottle(first), { route: ROUTE }]);
+  });
+
+  it("keeps a bottle removed while a second question fails and the drawer is closed and reopened", async () => {
+    answers(1); fails(); answers(2); answers(3);
+    await render(first);
+    await click("Ask Terroir");
+    await click("Which bottles are open?");
+    await click(REMOVE);
+    await click("Open bottles");
+    await click("Close Ask Terroir");
+    await click("Ask Terroir");
+    expect(chip()).toBe("Service");
+    await click("Ask");
+    expect(chip()).toBe("Service · Reserve, 2021, Bin A5");
+    await click("Open bottles");
+    expect(screens()).toEqual([withBottle(first), { route: ROUTE }, { route: ROUTE }, withBottle(first)]);
+  });
+
+  it("keeps a bottle removed when its question fails and a past chat is opened, and after a lost answer is found there", async () => {
+    const chats = chatServer([{ chat: pastChat(CHAT, "What is in stock?"), turns: [storedTurn(1)] }]);
+    vi.stubGlobal("fetch", chats.fetch);
+    await render(first);
+    await click("Ask Terroir");
+    await click(REMOVE);
+    await click("Which bottles are open?");
+    const { startKey, message } = chats.sent("POST", "/api/pilot/agent/turn")[0].body as { startKey: string; message: string };
+    const open = async (id: string) => {
+      await click("Past chats");
+      await act(async () => container.querySelector<HTMLButtonElement>(`[data-chat="${id}"] button`)!.click());
+    };
+    await open(CHAT);
+    expect(container.textContent).toContain("Reply 1.");
+    expect(chip()).toBe("Service");
+    // Asked again in a chat of its own, answered there, and the answer lost on the way.
+    await click("New chat");
+    chats.turn.mockImplementationOnce((body) => {
+      chats.held.set(LOST, { chat: { ...pastChat(LOST, message), startKey: String(body.startKey) }, turns: [storedTurn(1, { personText: message })] });
+      return jsonResponse({ message: "Unavailable." }, 503);
+    });
+    await click("Which bottles are open?");
+    expect(chats.sent("POST", "/api/pilot/agent/turn")[1].body?.startKey).not.toBe(startKey);
+    expect(chip()).toBe("Service");
+    await open(LOST);
+    expect(chip()).toBe("Service · Reserve, 2021, Bin A5");
+  });
+
+  it("isn't used up by Enter pressed while an earlier question is waiting", async () => {
+    let answer!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { answer = resolve; }));
+    answers(2);
+    await render(first);
+    await click("Ask Terroir");
+    await click("Which bottles are open?");
+    await click(REMOVE);
+    await act(async () => { container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    await act(async () => { answer(jsonResponse(answerJson(CHAT, 1, "Answer 1."))); });
+    expect(chip()).toBe("Service");
+    await click("Open bottles");
+    expect(screens()).toEqual([withBottle(first), { route: ROUTE }]);
+  });
+
+  it("isn't used up by a question asked before it, when nothing was chosen yet", async () => {
+    let answer!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { answer = resolve; }));
+    await render(null);
+    await click("Ask Terroir");
+    await click("Which bottles are open?");
+    await render(first);
+    await click(REMOVE);
+    await act(async () => { answer(jsonResponse(answerJson(CHAT, 1, "Answer 1."))); });
+    expect(chip()).toBe("Service");
+  });
+
+  it("stays removed while the page checks or renames the same bottle, not for the next person", async () => {
+    await render(first);
+    await click("Ask Terroir");
+    await click(REMOVE);
+    await render(null);
+    await render({ ...first, label: "Reserve, 2021, Rack 9" });
+    expect(chip()).toBe("Service");
+    await act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); });
+    await render(null);
+    await render(first);
+    await click("Ask Terroir");
+    expect(chip()).toBe("Service · Reserve, 2021, Bin A5");
+  });
+
+  it("says aloud when what the next question is about changes", async () => {
+    const said = () => container.querySelector('[data-context-change][aria-live="polite"]')?.textContent;
+    await render(first);
+    await click("Ask Terroir");
+    expect(said()).toBe("");
+    await click(REMOVE);
+    expect(said()).toBe("Your next question is about the Service page only.");
+    await render(second);
+    expect(said()).toBe("Your next question is about Service · Blanc, 2022, Rack 2.");
   });
 
   it("retries with the screen the question was asked from, after the choice moves on or is removed", async () => {

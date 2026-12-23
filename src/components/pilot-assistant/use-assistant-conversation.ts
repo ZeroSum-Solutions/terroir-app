@@ -6,15 +6,15 @@ import type { AnyProposalView } from "@/domains/agents";
 import { emitProposalChanged } from "@/lib/pilot/assistant-events";
 import {
   createAssistantUuid, sendAgentTurn,
-  type AssistantApiErrorKind, type AssistantEntityContext, type AssistantScope, type AssistantScreen, type PastChat,
+  type AssistantApiErrorKind, type AssistantEntityContext, type AssistantScope, type PastChat,
 } from "./assistant-api";
 import type { AssistantThreadEntry } from "./assistant-thread-item";
 import { proposalCard, readChat, type ChatTarget, type ShownChat } from "./read-chat";
-import { askedIn, findOpen, leaveBehind, mayBeTaken, remember, settleWith, withoutTurn, type OpenQuestion } from "./open-questions";
+import { askedIn, findOpen, heldBefore, leaveBehind, mayBeTaken, remember, settleWith, withoutTurn, type OpenQuestion } from "./open-questions";
 import { findStoppedTurn } from "./stopped-turn";
 import { entriesFromReload, entryFromTurnResponse } from "./thread-entries";
 import {
-  LEFT_UNCHECKED, NOT_CHECKED, NOT_FOUND, OTHER_CAME_FIRST, stillFinishing, type FailedAttempt, type ThreadNotice, type TurnAttempt,
+  LEFT_UNCHECKED, NOT_CHECKED, NOT_FOUND, OTHER_CAME_FIRST, stillFinishing, type FailedAttempt, type RemovedEntity, type ThreadNotice, type TurnAttempt,
 } from "./turn-attempt";
 import { useOverdueQuestion } from "./use-overdue-question";
 import { noteRead, stopWaiting, waitingIn as waitingTurns, type WaitingTurns } from "./waiting-turns";
@@ -29,11 +29,14 @@ export function useAssistantConversation(params: {
   scope: AssistantScope;
   route: string;
   selectedEntity: AssistantEntityContext | null;
+  /** What the person took off their next question, until a question asked without it is answered. */
+  removed?: RemovedEntity | null;
+  onRemovalUsed?: (removed: RemovedEntity) => void;
   onProposalChanged?: () => void;
   /** True while a chat is being forgotten: nothing may be asked in it or opened until that is over. */
   held?: boolean;
 }) {
-  const { scope, route, selectedEntity, onProposalChanged, held = false } = params;
+  const { scope, route, selectedEntity, removed = null, onRemovalUsed, onProposalChanged, held = false } = params;
   const scopeKey = `${scope.businessId}\0${scope.venueId}`;
 
   const [trackedScopeKey, setTrackedScopeKey] = useState(scopeKey);
@@ -134,6 +137,11 @@ export function useAssistantConversation(params: {
     if (messages.length > 0) setDraft((current) => (messages.includes(current.trim()) ? "" : current));
   }
 
+  /** Only an answer uses up a removal, and only the one its question was asked with. */
+  function answered(attempt: TurnAttempt) {
+    if (attempt.removed) onRemovalUsed?.(attempt.removed);
+  }
+
   /** Leaves the questions that couldn't be checked behind with their chat, and says so. */
   function leave(questions: readonly OpenQuestion[]) {
     const left = leaveBehind(questions);
@@ -149,6 +157,7 @@ export function useAssistantConversation(params: {
     setEntries(entriesFromReload(chat.conversation.id, chat.turns, proposals));
     const settled = settleWith(questions, chat, startKey);
     clearFromBox(settled.taken);
+    settled.answered.forEach(answered);
     leave(settled.open);
     // Nothing else tells the page: the answer that would have said so was cut off.
     if (noteRead(waitingRef.current, chat, asked)) emitProposalChanged(scope);
@@ -210,6 +219,7 @@ export function useAssistantConversation(params: {
       setConversationId(conversation.id);
       setNextTurn((current) => Math.max(current, conversation.turn + 1));
       setOpen(withoutTurn(open, attempt));
+      if (outcome.data.replay ? outcome.data.turn.status === "answered" : outcome.data.result.kind !== "failed") answered(attempt);
       stopWaiting(waitingRef.current, conversation.id, conversation.turn);
       setEntries((prev) => {
         const next = entryFromTurnResponse(attempt.message, outcome.data, card);
@@ -285,20 +295,20 @@ export function useAssistantConversation(params: {
     abortRef.current.abort();
   }
 
+  /** The question as it would be asked now. */
+  function asAsked(message: string): TurnAttempt {
+    return {
+      kind: "turn", turn: nextTurn, message, startKey: conversationId ? undefined : startKey, conversationId: conversationId ?? undefined,
+      screen: selectedEntity ? { route, entity: { kind: selectedEntity.kind, id: selectedEntity.id } } : { route },
+      about: selectedEntity, removed,
+    };
+  }
+
   function sendText(rawText: string) {
     const message = rawText.trim();
     if (!message || locked()) return;
-    const screen: AssistantScreen = selectedEntity
-      ? { route, entity: { kind: selectedEntity.kind, id: selectedEntity.id } }
-      : { route };
-    void submitTurn({
-      kind: "turn",
-      turn: nextTurn,
-      message,
-      startKey: conversationId ? undefined : startKey,
-      conversationId: conversationId ?? undefined,
-      screen,
-    });
+    const attempt = asAsked(message);
+    void submitTurn(heldBefore(open, attempt) ?? attempt);
   }
 
   async function reload(target: ChatTarget | null = conversationId ? { id: conversationId } : null) {
@@ -370,10 +380,17 @@ export function useAssistantConversation(params: {
     onProposalChanged?.();
   }
 
+  const said = notice ?? (phase === "idle" ? stillFinishing(entries, overdue?.attempt.turn ?? null) : null);
   return {
-    conversationId, entries, pending, draft, setDraft, alert, notice: notice ?? (phase === "idle" ? stillFinishing(entries, overdue?.attempt.turn ?? null) : null),
+    conversationId, entries, pending, draft, setDraft, alert, notice: said,
     busy: phase === "asking" || phase === "stopping", stopping: phase === "stopping", locked: phase !== "idle" || held,
     canRetry: failedAttempt !== null, retryOpensChat: failedAttempt?.kind === "reload" && failedAttempt.target.id === undefined,
+    /** The very questions that Retry, Send again and Ask would send as they were first asked. */
+    resends: {
+      retry: failedAttempt?.kind === "turn" ? failedAttempt : null,
+      overdue: said?.action === "resend" ? overdue?.attempt ?? null : null,
+      box: phase === "idle" ? heldBefore(open, asAsked(draft.trim())) : null,
+    },
     canStartNew: conversationId !== null || entries.length > 0 || alert !== null || notice !== null,
     sendText, stop, reload, newChat, chatForgotten, retry, act, updateProposal,
   };
