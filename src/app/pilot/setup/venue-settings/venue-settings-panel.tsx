@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
-import type { VenueSettingsValues, VenueSettingsView } from "@/domains/pilot/venue-settings/contract";
+import type { VenueSettingsView } from "@/domains/pilot/venue-settings/contract";
+import type { VenueSettingsValues } from "@/domains/pilot/venue-settings/save-request";
 import { CARD, useAnswerGuard, useLeaveGuard } from "../setup-api";
 import { sendVenueSettings } from "./settings-api";
 import { SettingsFields } from "./settings-fields";

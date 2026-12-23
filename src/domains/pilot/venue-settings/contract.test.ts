@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { currencyCanBeCleared, currencyChoices, saveVenueSettingsRequestSchema, venueSettingsSchema } from "./contract";
+import { currencyCanBeCleared, currencyChoices, venueSettingsSchema } from "./contract";
 import { venueCurrencyOf } from "./currency-port";
+import { saveVenueSettingsRequestSchema } from "./save-request";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const settings = { timeZone: "Europe/Paris", dayStartHour: 0, currency: "EUR" };

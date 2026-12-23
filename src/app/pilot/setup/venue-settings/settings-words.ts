@@ -1,5 +1,5 @@
 import type { CostCurrency } from "@/domains/pilot/receiving/cost";
-import type { VenueSettingsValues } from "@/domains/pilot/venue-settings/contract";
+import type { VenueSettingsValues } from "@/domains/pilot/venue-settings/save-request";
 import { timeZoneLabel } from "@/domains/pilot/venue-settings/time-zones";
 
 /** The words on the venue settings screen. "Not set" is always said, never left blank or filled in. */

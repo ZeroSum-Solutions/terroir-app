@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { costCurrencySchema } from "@/domains/pilot/receiving/cost";
-import { TIME_ZONE_NAME } from "@/domains/pilot/venue-settings/time-zones";
+import { TIME_ZONE_NAME } from "@/domains/pilot/venue-settings/time-zone-name";
 
 /** Source checks on migration 0179. They read SQL text; the pgTAP suite proves behaviour on a database. */
 const sql = (...path: string[]) => readFileSync(join(process.cwd(), "supabase", ...path), "utf8");

@@ -3,30 +3,15 @@ import { z } from "zod";
 import { costCurrencySchema, type CostCurrency } from "@/domains/pilot/receiving/cost";
 import { SETUP_REFUSALS } from "@/domains/setup/onboarding-contract";
 
-import { isVenueTimeZone, TIME_ZONE_NAME } from "./time-zones";
+import { TIME_ZONE_NAME } from "./time-zone-name";
 
 /**
  * Venue settings contract (migration 0179): the venue's time zone, the hour its business day starts, and its currency.
- * Null means nobody has chosen the value. No reader may fill one in.
+ * Null means nobody has chosen the value. No reader may fill one in. What a person sends is in ./save-request.
  */
-const UUID = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
-const versionSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
-const hourSchema = z.number().int().min(0).max(23).nullable();
-
-export const venueSettingsValuesSchema = z.object({
-  timeZone: z.string().refine(isVenueTimeZone).nullable(),
-  dayStartHour: hourSchema,
-  currency: costCurrencySchema.nullable(),
-}).strict();
-export type VenueSettingsValues = z.infer<typeof venueSettingsValuesSchema>;
-
-export const saveVenueSettingsRequestSchema = z.object({
-  requestKey: UUID, businessId: UUID, venueId: UUID,
-  /** The version the person was looking at: 0 when nothing had been saved. */
-  expectedVersion: versionSchema,
-  settings: venueSettingsValuesSchema,
-}).strict();
-export type SaveVenueSettingsRequest = z.infer<typeof saveVenueSettingsRequestSchema>;
+export const UUID = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+export const versionSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+export const hourSchema = z.number().int().min(0).max(23).nullable();
 
 // A stored zone is only checked for shape: the database knows it even if this device does not.
 const stored = {

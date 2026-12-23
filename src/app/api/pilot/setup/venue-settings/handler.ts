@@ -1,5 +1,6 @@
 import { readVenueSettings, saveVenueSettings, VenueSettingsRefusal } from "@/adapters/pilot/venue-settings/venue-settings";
-import { saveVenueSettingsRequestSchema, VENUE_SETTINGS_REFUSALS } from "@/domains/pilot/venue-settings/contract";
+import { VENUE_SETTINGS_REFUSALS } from "@/domains/pilot/venue-settings/contract";
+import { saveVenueSettingsRequestSchema } from "@/domains/pilot/venue-settings/save-request";
 import type { VenueScope } from "@/domains/pilot/venue-settings/currency-port";
 import { noteFailure } from "@/lib/observability/note-failure";
 import { NO_STORE, PILOT_UUID, pilotJson } from "@/lib/pilot/scope-context";

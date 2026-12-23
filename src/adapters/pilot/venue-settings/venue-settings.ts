@@ -4,8 +4,9 @@ import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { SetupUnavailable, type SetupRpcOptions } from "@/adapters/pilot/setup/onboarding";
 import {
   isVenueSettingsRefusal, saveVenueSettingsResultSchema, venueSettingsSchema,
-  type SaveVenueSettingsRequest, type SaveVenueSettingsResult, type VenueSettings, type VenueSettingsRefusalCode,
+  type SaveVenueSettingsResult, type VenueSettings, type VenueSettingsRefusalCode,
 } from "@/domains/pilot/venue-settings/contract";
+import type { SaveVenueSettingsRequest } from "@/domains/pilot/venue-settings/save-request";
 import { venueCurrencyOf, type VenueCurrencyReader, type VenueScope } from "@/domains/pilot/venue-settings/currency-port";
 
 /** A refusal the database raised on purpose; the route answers its status and plain message. */

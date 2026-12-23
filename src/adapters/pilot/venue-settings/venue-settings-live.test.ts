@@ -1,13 +1,14 @@
 // @vitest-environment node
 //
 // Live checks for venue settings (migration 0179) through the real PostgREST, Auth and row-level security, with
-// ordinary signed-in clients only: "not set" read as such, every time zone the app offers accepted by the database,
-// a double submit with one request key, two saves from one version, who reads and who writes, another business,
+// ordinary signed-in clients only: "not set" read as such, a time zone the database does not know, a double submit with one request key, two saves from one version, who reads and who writes, another business,
 // and a currency held by a recorded cost.
 //
 // NOT HERE: a delivery recording a cost while the currency changes. The owner SQL helper runs one guarded transaction
 // at a time, so two open transactions cannot be staged from this file. The SQL suite supabase/tests/0179_venue_settings.sql
 // covers the rules row by row, and the lock order is read from the source.
+//
+// Nor the list of zones the app offers: it comes from Intl, which a live suite may not load.
 //
 // ENVIRONMENT: runs only through `pnpm verify:phase <this file>` (see the agent live helper's header).
 // With no live variables the suite is skipped, and a skip is not a pass.
@@ -20,9 +21,8 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { ownerQuery, ownerSql, runLive, signIn } from "@/adapters/agents/context/live.test-helper";
 import { addWines, createRestaurant, setTeamAccess } from "@/adapters/pilot/setup/onboarding";
-import type { VenueSettingsValues } from "@/domains/pilot/venue-settings/contract";
+import type { VenueSettingsValues } from "@/domains/pilot/venue-settings/save-request";
 import type { VenueScope } from "@/domains/pilot/venue-settings/currency-port";
-import { venueTimeZones } from "@/domains/pilot/venue-settings/time-zones";
 import { createPilotFreshFixture, type PilotFreshFixture } from "@/test/fixtures/pilot-fresh";
 import { sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
 
@@ -93,9 +93,10 @@ describe.skipIf(!runLive).sequential("venue settings against the live schema, RL
     expect(await venueCurrencyReader(owner)(scope)).toEqual({ kind: "not_set" });
   }, 60_000);
 
-  test("the database knows every time zone the app offers", () => {
-    const offered = venueTimeZones().map((zone) => `(${sqlLiteral(zone)})`).join(",");
-    expect(ownerQuery(`select o.name from (values ${offered}) o(name) where not setup_internal.known_time_zone(o.name) order by 1`)).toEqual([]);
+  test("the database refuses a time zone it does not know, and nothing is stored", async () => {
+    const owner = await signIn(fixture, "noGrant");
+    expect(await refusal(saveVenueSettings(owner, save(0, { ...PARIS, timeZone: "Mars/Olympus" })))).toBe("SETUP_REQUEST_INVALID");
+    expect((await readVenueSettings(owner, scope)).settingsVersion).toBe(0);
   }, 60_000);
 
   test("a double submit saves once, and of two saves from one version one is stale", async () => {

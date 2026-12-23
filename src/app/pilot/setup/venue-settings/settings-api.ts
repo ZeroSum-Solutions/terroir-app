@@ -1,7 +1,8 @@
 import {
   saveVenueSettingsResultSchema, venueSettingsViewSchema,
-  type SaveVenueSettingsResult, type VenueSettingsValues, type VenueSettingsView,
+  type SaveVenueSettingsResult, type VenueSettingsView,
 } from "@/domains/pilot/venue-settings/contract";
+import type { VenueSettingsValues } from "@/domains/pilot/venue-settings/save-request";
 import type { VenueScope } from "@/domains/pilot/venue-settings/currency-port";
 
 import { requestKeyFor, sendSetup, settleRequestKey } from "../setup-api";
