@@ -2,8 +2,12 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { unstable_getResponseFromNextConfig } from "next/experimental/testing/server";
-import { describe, expect, it } from "vitest";
+import { NextRequest } from "next/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { proxy } from "@/proxy";
 import nextConfig from "../../../next.config";
+
+afterEach(() => { vi.unstubAllEnvs(); });
 
 describe("development origin contract", () => {
   it("allows the loopback host used by local Supabase auth callbacks", () => {
@@ -33,16 +37,47 @@ describe("security headers on every response", () => {
     }
   });
 
-  // Next drops a route's own policy when one is already set, so a route may only
-  // declare what the shared policy already guarantees.
-  it("is at least as strict as every policy an API route declares", () => {
-    const root = path.join(process.cwd(), "src/app/api");
+  // Next drops a route's own header when one is already set, so a route may only declare
+  // what next.config.ts already sends for its address.
+  it("is at least as strict as every policy a route declares", () => {
+    const root = path.join(process.cwd(), "src/app");
     const declared = readdirSync(root, { recursive: true, encoding: "utf8" })
-      .filter((file) => /\.tsx?$/.test(file) && !/\.test\./.test(file))
+      .filter((file) => /(^|\/)route\.tsx?$/.test(file))
       .flatMap((file) => readFileSync(path.join(root, file), "utf8").split("\n")
-        .filter((line) => /content-security-policy/i.test(line))
-        .map((line) => [file, /content-security-policy"?\s*:\s*"([^"]*)"/i.exec(line)?.[1]]));
-    expect(declared).toEqual([["pilot/collection/photo/route.ts", "default-src 'none'"]]);
+        .filter((line) => /content-security-policy|referrer-policy|permissions-policy/i.test(line))
+        .map((line) => `${file} ${line.match(/"(?:content-security|referrer|permissions)-policy"?\s*:\s*"[^"]*"/i)?.[0]}`))
+      .sort();
+    expect(declared).toEqual([
+      'api/dev-login/route.ts "Referrer-Policy": "no-referrer"',
+      `api/pilot/collection/photo/route.ts "Content-Security-Policy": "default-src 'none'"`,
+      'auth/callback/route.ts "Referrer-Policy": "no-referrer"',
+      'auth/confirm/route.ts "Referrer-Policy": "no-referrer"',
+      'auth/signout/route.ts "Referrer-Policy": "no-referrer"',
+    ]);
+  });
+
+  it.each(["/auth/confirm", "/auth/callback", "/auth/signout", "/api/dev-login"])(
+    "keeps the stricter no-referrer of the sign-in route %s", async (pathname) => {
+      const { headers } = await unstable_getResponseFromNextConfig({ nextConfig, url: `http://127.0.0.1:3100${pathname}` });
+      expect(headers.get("referrer-policy")).toBe("no-referrer");
+      expect(headers.get("x-content-type-options")).toBe("nosniff");
+      expect(headers.get("content-security-policy")).toContain("default-src 'none'");
+    });
+
+  // Next answers a redirect from its config before it adds any header, so there are none.
+  it("has no config redirect, so an old address gets the proxy's denial", async () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.example");
+    expect(nextConfig.redirects).toBeUndefined();
+    for (const old of ["/scanner", "/dashboard", "/wine-list", "/pour", "/availability", "/reconcile"]) {
+      for (const pathname of [old, `${old}/item`]) {
+        const url = `https://app.example${pathname}`;
+        const config = await unstable_getResponseFromNextConfig({ nextConfig, url });
+        expect([config.status, config.headers.get("location")]).toEqual([200, null]);
+        const denied = proxy(new NextRequest(url));
+        expect(denied.status).toBe(404);
+        expect(denied.headers.get("strict-transport-security")).toBe("max-age=31536000");
+      }
+    }
   });
 
   it("leaves transport security to the proxy, which knows the configured origin", async () => {

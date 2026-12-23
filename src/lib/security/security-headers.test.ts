@@ -117,9 +117,15 @@ describe("transport security", () => {
     for (const answer of answers) expect(answer.headers.get("strict-transport-security")).toBe("max-age=31536000");
   });
 
+  it.each(["https://app.example.", "https://[::ffff:10.0.0.1]"])("is sent for %s, which is not this machine", (origin) => {
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", origin);
+    expect(strictTransportSecurity()).toBe("max-age=31536000");
+  });
+
   it.each([
     "http://localhost:3140", "http://127.0.0.1:3140", "https://localhost", "https://127.0.0.1:3140",
-    "https://[::1]:3140", "https://terroir.localhost", "http://app.example", "not a url", "",
+    "https://[::1]:3140", "https://terroir.localhost", "https://localhost.", "https://terroir.localhost.",
+    "https://[::ffff:127.0.0.1]", "https://[::ffff:127.8.0.1]:3140", "http://app.example", "not a url", "",
   ])("is not sent for %j", (origin) => {
     vi.stubEnv("NEXT_PUBLIC_APP_URL", origin);
     expect(strictTransportSecurity()).toBeNull();

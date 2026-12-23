@@ -30,3 +30,11 @@ export const STATIC_SECURITY_HEADERS: { key: string; value: string }[] = [
   { key: "Referrer-Policy", value: "same-origin" },
   { key: "Permissions-Policy", value: PERMISSIONS_POLICY },
 ];
+
+/**
+ * Sign-in links carry one-time codes in their address, so these routes send no
+ * referrer at all. Next would drop the routes' own copy in favour of the shared
+ * value, so next.config.ts sets the stricter one for them; the later entry wins.
+ */
+export const NO_REFERRER = { key: "Referrer-Policy", value: "no-referrer" };
+export const NO_REFERRER_PATHS = ["/auth/:path*", "/api/dev-login"];

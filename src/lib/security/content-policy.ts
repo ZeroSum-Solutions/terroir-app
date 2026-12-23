@@ -41,9 +41,11 @@ export function pageContentPolicy(nonce: string, development = process.env.NODE_
 
 const HSTS_ONE_YEAR = "max-age=31536000";
 
+/** Takes a hostname the URL parser has already written in its one normal form. */
 function isLoopback(hostname: string): boolean {
-  return hostname === "localhost" || hostname.endsWith(".localhost")
-    || hostname === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(hostname);
+  const host = hostname.replace(/\.$/, ""); // "localhost." is the same host, written fully.
+  return host === "localhost" || host.endsWith(".localhost") || /^127\.\d+\.\d+\.\d+$/.test(host)
+    || host === "[::1]" || /^\[::ffff:7f[0-9a-f]{2}:/.test(host); // 127.x.x.x inside IPv6
 }
 
 /**

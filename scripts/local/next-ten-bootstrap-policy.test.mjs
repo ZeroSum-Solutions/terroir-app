@@ -47,7 +47,7 @@ const request = (path, method = 'GET', headers = {}) => ({
 test('normal policy admits only exact GET login, retaining closed writers, HEAD and Auth routes', () => {
   assert.equal(policy.classifyPilotRoute('/login', 'GET'), 'candidate-page');
   assert.equal(proxy(request('/login')).headers.get('x-middleware-next'), '1');
-  assert.equal(originCalls, 0, 'login GET must not evaluate Auth or origin effects');
+  assert.equal(originCalls, 0, 'the routing decision for a login GET looks up no origin');
   for (const method of ['HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'TRACE', 'get']) {
     assert.equal(policy.classifyPilotRoute('/login', method), 'denied');
     assert.equal(proxy(request('/login', method)).status, 404);
