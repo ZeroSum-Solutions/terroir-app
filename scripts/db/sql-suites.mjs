@@ -126,6 +126,7 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0191_count_moved_stock", up: "supabase/migrations/0191_count_moved_stock.sql",
   down: "supabase/migrations/down/0191_count_moved_stock.down.sql",
+  seed: "supabase/tests/0191_roundtrip_seed.sql", check: "supabase/tests/0191_roundtrip_check.sql",
 }];
 
 /** Python source-contract suites governing multi-session concurrency folders. */

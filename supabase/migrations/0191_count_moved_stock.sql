@@ -1,38 +1,72 @@
 -- 0191: a sealed count is refused when it can no longer be true.
--- 1. Stock of the same wine moved at that place after the count's snapshot, outside the counted deliveries (another
---    delivery recorded, a bottle opened, a count of a neighbouring delivery). The count's own numbers still pass their own
---    checks, so sending it would add the moved bottles a second time.
+-- 1. Stock of the same package at the same place moved after the count began, outside the counted deliveries (another
+--    delivery recorded or reversed, a bottle opened, written off or moved, a count of a neighbouring delivery). The count's
+--    own numbers still pass their own checks, so sending it would add the moved bottles a second time.
 -- 2. A newer count of the same delivery at that place stands, including one that found no difference and posted nothing.
+--    An assistant count that was undone, and the count that undid it, do not stand (the same rule as 0187).
 -- Both leave nothing behind: no key kept, the session still open. The person starts a new count and sends a corrected number.
--- A session that was already recorded is passed on untouched, so a replayed key is answered as before. Wraps the public command (the 0168 version) and changes nothing inside it.
--- Every stock command of a venue holds that venue's row, and a delivery holds it exclusively (0153), so nothing can be recorded
--- between the check and the count. One gap remains: a delivery whose request started a few milliseconds before the count began, and
--- waited for the venue, is stamped with its start time, which is before the snapshot, and is not seen. Install with callers quiesced.
+-- When the session began, one row keeps what the check later compares: the posting version of every other lot of the counted
+-- packages at the counted places, and how many newer counts stood. A posting version only rises when something is posted, and
+-- it is read under the venue lock that begin and every stock command take, so no clock is involved: a writer that took its
+-- time before it waited for the lock, or stamped it earlier than the count began, is still seen.
+-- The check runs after the 0168 command, which answers first for a wrong account, an invalid command, a used key or a replay;
+-- when it refuses, everything that command wrote is undone with it. A session begun before 0191 has no row and is passed on untouched.
+create table public.pilot_count_baselines (
+ session_id uuid primary key,owner_tenant_id uuid not null,outside jsonb not null,newer_counts bigint not null check(newer_counts>=0),
+ foreign key(session_id,owner_tenant_id) references public.pilot_count_sessions(id,owner_tenant_id) on delete restrict
+);
+create trigger pilot_count_baselines_immutable before update or delete on public.pilot_count_baselines for each row execute function stock_internal.immutable_history();
+alter table public.pilot_count_baselines enable row level security;
+revoke all on public.pilot_count_baselines from public,anon,authenticated,service_role;
+
+-- Other lots of the counted packages at the counted places, with the posting version of each.
+create function stock_internal.count_outside(p_session uuid) returns jsonb language sql stable set search_path='' as $$
+ select coalesce(jsonb_object_agg(b.lot_id::text||':'||b.account_id::text,b.posting_version),'{}'::jsonb)
+ from public.stock_balances b join public.stock_lots o on o.id=b.lot_id
+ where (o.package_id,b.account_id) in (select l.package_id,s.account_id from public.pilot_count_lot_snapshots s join public.stock_lots l on l.id=s.lot_id where s.session_id=p_session)
+ and not exists(select 1 from public.pilot_count_lot_snapshots t where t.session_id=p_session and t.lot_id=b.lot_id and t.account_id=b.account_id) $$;
+-- Counts of another session that hold one of this session's deliveries and stand.
+create function stock_internal.count_newer(p_session uuid) returns bigint language sql stable set search_path='' as $$
+ select count(distinct r.session_id) from public.pilot_count_lot_snapshots s
+ join public.pilot_count_lot_snapshots t on t.lot_id=s.lot_id and t.account_id=s.account_id and t.session_id<>s.session_id
+ join public.pilot_count_reconciliations r on r.session_id=t.session_id join public.stock_operations so on so.id=r.operation_id
+ where s.session_id=p_session
+ and not exists(select 1 from public.agent_proposals ap where ap.owner_tenant_id=so.owner_tenant_id and so.venue_id is not null and ap.venue_id=so.venue_id
+ and ap.kind='count.commit' and ap.undo_state='undone' and so.operation_key in (ap.operation_key,ap.undo_operation_key)) $$;
+revoke all on function stock_internal.count_outside(uuid),stock_internal.count_newer(uuid) from public,anon,authenticated,service_role;
+
+alter function public.pilot_begin_count(uuid,uuid,uuid,jsonb) set schema stock_internal;
+alter function stock_internal.pilot_begin_count(uuid,uuid,uuid,jsonb) rename to pilot_begin_count_before_moved_stock;
+revoke all on function stock_internal.pilot_begin_count_before_moved_stock(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+create function public.pilot_begin_count(p_tenant_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare result_value jsonb;
+begin
+ result_value:=stock_internal.pilot_begin_count_before_moved_stock(p_tenant_id,p_venue_id,p_operation_key,p_command);
+ if result_value->'version'='2'::jsonb and result_value->'replayed'='false'::jsonb then
+ insert into public.pilot_count_baselines values((result_value->>'sessionId')::uuid,p_tenant_id,
+ stock_internal.count_outside((result_value->>'sessionId')::uuid),stock_internal.count_newer((result_value->>'sessionId')::uuid));
+ end if;
+ return result_value;
+end $$;
+revoke all on function public.pilot_begin_count(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.pilot_begin_count(uuid,uuid,uuid,jsonb) to authenticated;
+
 alter function public.pilot_commit_count(uuid,uuid,uuid,jsonb) set schema stock_internal;
 alter function stock_internal.pilot_commit_count(uuid,uuid,uuid,jsonb) rename to pilot_commit_count_before_moved_stock;
 revoke all on function stock_internal.pilot_commit_count_before_moved_stock(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
 create function public.pilot_commit_count(p_tenant_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
 returns jsonb language plpgsql volatile security definer set search_path='' as $$
-declare g public.scope_grants%rowtype; ses public.pilot_count_sessions%rowtype;
+declare result_value jsonb;base public.pilot_count_baselines%rowtype;
 begin
- g:=stock_internal.lock_exact_count_scope(p_tenant_id,p_venue_id);
- if p_operation_key is not null and jsonb_typeof(p_command)='object' and p_command->'version'='2'::jsonb
- and jsonb_typeof(p_command->'sealedEntries')='array' and jsonb_typeof(p_command->'sessionId')='string'
- and p_command->>'sessionId' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
- then
- select * into ses from public.pilot_count_sessions where id=(p_command->>'sessionId')::uuid and owner_tenant_id=p_tenant_id
- and venue_id is not distinct from p_venue_id and actor_ref=g.actor_id;
- if found and not exists(select 1 from public.pilot_count_reconciliations where session_id=ses.id) then
- if exists(select 1 from public.pilot_count_lot_snapshots s join public.pilot_count_lot_snapshots t on t.lot_id=s.lot_id and t.account_id=s.account_id and t.session_id<>s.session_id
- join public.pilot_count_reconciliations r on r.session_id=t.session_id where s.session_id=ses.id and r.observed_at>ses.cutoff) then
- raise exception using errcode='PT409',message='PHYSICAL_COUNT_SUPERSEDED'; end if;
- if exists(select 1 from public.pilot_count_lot_snapshots s join public.stock_lots l on l.id=s.lot_id
- join public.stock_balances b on b.account_id=s.account_id join public.stock_lots o on o.id=b.lot_id and o.package_id=l.package_id
- where s.session_id=ses.id and b.updated_at>ses.cutoff
- and not exists(select 1 from public.pilot_count_lot_snapshots t where t.session_id=ses.id and t.lot_id=b.lot_id and t.account_id=b.account_id)) then
- raise exception using errcode='PT409',message='PHYSICAL_COUNT_STOCK_MOVED'; end if;
+ result_value:=stock_internal.pilot_commit_count_before_moved_stock(p_tenant_id,p_venue_id,p_operation_key,p_command);
+ if p_command->'version'='2'::jsonb and result_value->'replayed'='false'::jsonb then
+ select * into base from public.pilot_count_baselines where session_id=(p_command->>'sessionId')::uuid;
+ if found then
+ if stock_internal.count_newer(base.session_id)>base.newer_counts then raise exception using errcode='PT409',message='PHYSICAL_COUNT_SUPERSEDED'; end if;
+ if stock_internal.count_outside(base.session_id) is distinct from base.outside then raise exception using errcode='PT409',message='PHYSICAL_COUNT_STOCK_MOVED'; end if;
  end if; end if;
- return stock_internal.pilot_commit_count_before_moved_stock(p_tenant_id,p_venue_id,p_operation_key,p_command);
+ return result_value;
 end $$;
 revoke all on function public.pilot_commit_count(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.pilot_commit_count(uuid,uuid,uuid,jsonb) to authenticated;

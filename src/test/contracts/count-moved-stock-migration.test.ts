@@ -6,31 +6,42 @@ import { PHYSICAL_ERRORS } from "@/adapters/pilot/physical-ledger";
 import { FORWARD_SQL_SUITES, ROLLBACK_ROUNDTRIP_MIGRATIONS } from "../../../scripts/db/sql-suites.mjs";
 
 /** Source checks on migration 0191. They read SQL text; the pgTAP suite proves behaviour on a database. */
-const root = join(process.cwd(), "supabase");
-const sql = (...path: string[]) => readFileSync(join(root, ...path), "utf8");
+const read = (...path: string[]) => readFileSync(join(process.cwd(), ...path), "utf8");
 const NAME = "0191_count_moved_stock";
-const up = sql("migrations", `${NAME}.sql`), down = sql("migrations", "down", `${NAME}.down.sql`);
+const up = read("supabase", "migrations", `${NAME}.sql`), down = read("supabase", "migrations", "down", `${NAME}.down.sql`);
+const code = up.split("\n").filter(line => !line.startsWith("--")).join("\n");
 const INNER = "stock_internal.pilot_commit_count_before_moved_stock";
+const commit = code.slice(code.indexOf("create function public.pilot_commit_count"));
+const runbook = read("docs", "runbooks", "rebuild-release.md");
+const section = runbook.slice(runbook.indexOf("### Migration 0191"), runbook.indexOf("## Release approval checklist"));
 
 describe("migration 0191", () => {
-  it("checks only a session that is not yet recorded, so a replayed key is answered as before, and checks before the count it wraps", () => {
-    const replay = up.indexOf("not exists(select 1 from public.pilot_count_reconciliations where session_id=ses.id)"), moved = up.indexOf("PHYSICAL_COUNT_STOCK_MOVED"), newer = up.indexOf("PHYSICAL_COUNT_SUPERSEDED");
-    const call = up.indexOf(`return ${INNER}(p_tenant_id,p_venue_id,p_operation_key,p_command);`);
-    expect(replay).toBeGreaterThan(0);
-    expect(moved).toBeGreaterThan(replay); expect(newer).toBeGreaterThan(replay);
-    expect(call).toBeGreaterThan(Math.max(moved, newer));
+  it("runs the count it wraps first, so a wrong account, an invalid command, a used key and a replay are answered as before", () => {
+    const call = commit.indexOf(`:=${INNER}(p_tenant_id,p_venue_id,p_operation_key,p_command)`);
+    const replay = commit.indexOf("result_value->'replayed'='false'::jsonb");
+    expect(call).toBeGreaterThan(0);
+    expect(replay).toBeGreaterThan(call);
+    for (const refusal of ["PHYSICAL_COUNT_SUPERSEDED", "PHYSICAL_COUNT_STOCK_MOVED"]) expect(commit.indexOf(refusal)).toBeGreaterThan(replay);
   });
-  it("takes the venue lock before it reads, so no delivery is recorded between the check and the count", () => {
-    const lock = up.indexOf("stock_internal.lock_exact_count_scope("), read = up.indexOf("from public.pilot_count_sessions");
-    expect(lock).toBeGreaterThan(0); expect(lock).toBeLessThan(read);
-    expect(up).not.toMatch(/for (no key )?update/);
+  it("compares postings and counts kept when the session began, never a clock time", () => {
+    expect(code).not.toMatch(/updated_at|cutoff|observed_at|clock_timestamp|now\(\)|statement_timestamp/);
+    expect(code).toContain("b.posting_version");
+    expect(code).toContain("stock_internal.count_outside(base.session_id) is distinct from base.outside");
   });
-  it("keeps rights as they were: one public command for signed-in people and a private inner one", () => {
-    expect(up).toContain(`revoke all on function ${INNER}(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;`);
-    expect(up).toContain("grant execute on function public.pilot_commit_count(uuid,uuid,uuid,jsonb) to authenticated;");
-    expect(down).toContain("grant execute on function public.pilot_commit_count(uuid,uuid,uuid,jsonb) to authenticated;");
-    expect(down).toContain("drop function public.pilot_commit_count(uuid,uuid,uuid,jsonb);");
-    expect(down).toContain(`alter function ${INNER}(uuid,uuid,uuid,jsonb) set schema public;`);
+  it("lets an undone assistant count and the count that undid it stand aside, as 0187 does", () => {
+    expect(code).toContain("ap.kind='count.commit' and ap.undo_state='undone' and so.operation_key in (ap.operation_key,ap.undo_operation_key)");
+  });
+  it("keeps the baseline closed and fixed, and rights as they were: one public command for signed-in people and private inner ones", () => {
+    expect(code).toContain("enable row level security");
+    expect(code).toContain("revoke all on public.pilot_count_baselines from public,anon,authenticated,service_role;");
+    expect(code).toContain("for each row execute function stock_internal.immutable_history()");
+    expect(code).toContain(`revoke all on function ${INNER}(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;`);
+    for (const name of ["pilot_commit_count", "pilot_begin_count"]) {
+      expect(code).toContain(`grant execute on function public.${name}(uuid,uuid,uuid,jsonb) to authenticated;`);
+      expect(down).toContain(`grant execute on function public.${name}(uuid,uuid,uuid,jsonb) to authenticated;`);
+      expect(down).toContain(`drop function public.${name}(uuid,uuid,uuid,jsonb);`);
+    }
+    expect(down).toContain("drop table public.pilot_count_baselines;");
     for (const text of [up, down]) expect(text).not.toContain("\r");
   });
   it("uses codes the app turns into a plain reason, as refusals the count can be sent again after", () => {
@@ -39,8 +50,16 @@ describe("migration 0191", () => {
       expect(PHYSICAL_ERRORS).toContain(code);
     }
   });
-  it("is covered by the forward and rollback suites", () => {
+  it("is covered by the forward suite and a rollback pair that checks what is left and what comes back", () => {
     expect(FORWARD_SQL_SUITES).toContain(`supabase/tests/${NAME}.sql`);
-    expect(ROLLBACK_ROUNDTRIP_MIGRATIONS).toContainEqual({ name: NAME, up: `supabase/migrations/${NAME}.sql`, down: `supabase/migrations/down/${NAME}.down.sql` });
+    expect(ROLLBACK_ROUNDTRIP_MIGRATIONS).toContainEqual({ name: NAME, up: `supabase/migrations/${NAME}.sql`, down: `supabase/migrations/down/${NAME}.down.sql`,
+      seed: "supabase/tests/0191_roundtrip_seed.sql", check: "supabase/tests/0191_roundtrip_check.sql" });
+  });
+  it("tells the runbook reader to ship the new app first, to run the down file before an older app goes back, and that open tabs need a reload", () => {
+    expect(section).toMatch(/new app (goes )?(out )?before 0191|before 0191[^.]*new app/i);
+    expect(section).toMatch(/down file before an older app/i);
+    expect(section).toMatch(/reload/i);
+    expect(section).toMatch(/one (new )?table/i);
+    expect(section).not.toMatch(/changes no table/i);
   });
 });

@@ -97,6 +97,15 @@ create function pg_temp.rebind_actor() returns void language plpgsql security de
  update public.actors set auth_user_id='f1531000-0000-4000-8000-0000000000aa' where id='f1532000-0000-4000-8000-000000000001';
  perform set_config('request.jwt.claims','{"sub":"f1531000-0000-4000-8000-0000000000aa","role":"authenticated"}',true);
 end $$;
+-- A session begun the way 0168 did, before this check existed: it has no baseline row.
+create function pg_temp.begin_count_before(n integer,p_key text) returns void language plpgsql security definer as $$begin
+ insert into moved_results values('session-'||n,stock_internal.pilot_begin_count_before_moved_stock('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n),
+ jsonb_build_object('version',2,'bottleIds','[]'::jsonb,'lotLocations',jsonb_build_array(jsonb_build_object('lotId',pg_temp.lot(p_key),'custodyLocationId',pg_temp.home(p_key))))));end $$;
+create function pg_temp.baselines(n integer) returns bigint language sql stable security definer as $$select count(*) from public.pilot_count_baselines where session_id=(pg_temp.r('session-'||n)->>'sessionId')::uuid$$;
+create function pg_temp.closed() returns boolean language sql stable security definer as $$select not has_table_privilege('authenticated','public.pilot_count_baselines','select,insert,update,delete')
+ and not has_function_privilege('authenticated','stock_internal.count_outside(uuid)','execute') and not has_function_privilege('authenticated','stock_internal.count_newer(uuid)','execute')
+ and not has_function_privilege('authenticated','stock_internal.pilot_commit_count_before_moved_stock(uuid,uuid,uuid,jsonb)','execute')
+ and not has_function_privilege('authenticated','stock_internal.pilot_begin_count_before_moved_stock(uuid,uuid,uuid,jsonb)','execute')$$;
 update public.scope_grants set can_manage_places=true,can_place_sealed=true where id='f1536000-0000-4000-8000-000000000001';
 grant select on public.physical_bottles to authenticated;
 set local role authenticated;
@@ -190,8 +199,8 @@ select throws_ok($$select pg_temp.commit_count(820,3)$$,'PT409','PHYSICAL_COUNT_
 -- A count acknowledged before a newer count stands is still answered as before.
 select pg_temp.deliver(901,'rp',1,5);
 select pg_temp.begin_count(910,'rp');
-select pg_temp.begin_count(920,'rp');
 insert into moved_results values('rp-first',pg_temp.commit_count(910,5));
+select pg_temp.begin_count(920,'rp');
 insert into moved_results values('rp-newer',pg_temp.commit_count(920,5));
 select is(pg_temp.commit_count(910,5),pg_temp.r('rp-first')||'{"replayed":true}','replay: a count answered before a newer count stands is answered again, and says it is a replay');
 
@@ -200,11 +209,21 @@ select pg_temp.deliver(1001,'ag',1,6);
 select pg_temp.begin_count(1010,'ag');
 select pg_temp.agent_count(1020,'ag',6);
 select pg_temp.agent_undo(1020);
-select is(pg_temp.commit_count(1010,5)->'sealedEntries'->0->>'packageCount','6','undone assistant count: a person''s count of the delivery is recorded');
+select is(pg_temp.commit_count(1010,5)->'sealedEntries'->0->>'packageCount','5','undone assistant count: a person''s count of the delivery is recorded');
 select pg_temp.deliver(1101,'ag2',1,6);
 select pg_temp.begin_count(1110,'ag2');
 select pg_temp.agent_count(1120,'ag2',6);
 select throws_ok($$select pg_temp.commit_count(1110,5)$$,'PT409','PHYSICAL_COUNT_SUPERSEDED','standing assistant count: a person''s older count of the delivery is refused');
+
+-- A session begun before 0191 has no baseline and is passed on untouched; one begun after it has one, which no signed-in person can read.
+select pg_temp.deliver(1301,'old',1,6);
+select pg_temp.begin_count_before(1310,'old');
+select pg_temp.begin_count(1330,'old');
+select is(pg_temp.baselines(1310)||' '||pg_temp.baselines(1330),'0 1','baseline: a session begun before the check has none, a new one has one');
+select pg_temp.deliver(1320,'old-late',1,2);
+select is(pg_temp.commit_count(1310,6)->'sealedEntries'->0->>'packageCount','6','baseline: a session without one is recorded as before');
+select throws_ok($$select pg_temp.commit_count(1330,5)$$,'PT409','PHYSICAL_COUNT_SUPERSEDED','baseline: a session with one is checked');
+select ok(pg_temp.closed(),'rights: the baseline and the inner commands are closed to signed-in people');
 
 -- The database's own answers to a bad request come first, also for a session whose stock moved.
 select pg_temp.deliver(1201,'fx',1,6);

@@ -271,11 +271,18 @@ doesn't wait for calls that are already running, and `pnpm db:migrate` doesn't e
 
 ### Migration 0191 on a database in use
 
-0191 puts one new function in front of the count command and keeps the old one behind it under a new name. It changes no
-table, right or stored row. A count that started before it committed finishes by the old rule: at worst it adds a
-delivery's bottles a second time, as it could before. A count sent later is refused when stock of that wine moved at the
-place after its snapshot, or when a newer count stands. Nothing is written for a refused count, so the person starts a count again.
-The down file puts the old command back. Run it before an older app goes back; an older app only gives the general reason.
+0191 puts one new function in front of the count command and one in front of the command that begins a count, and keeps
+the old ones behind them under new names. It adds one table, `pilot_count_baselines`, that no signed-in person can read.
+It changes no right or stored row. A count begun before it has no row there and finishes by the old rule: at worst it adds
+a delivery's bottles a second time, as it could before. A count begun later is refused when stock of that wine moved at
+the place after it began, or when a newer count stands. Nothing is written for a refused count, so the person starts a count again.
+
+- **The new app goes out before 0191.** An app from before it doesn't know the two new reasons: it reads them as "could
+  not be confirmed", keeps offering "Check and send again", and every resend is refused again. Nothing is written by the
+  resends, but the person is stuck until they discard the count.
+- **Run the down file before an older app goes back,** for the same reason. The down file puts the old commands back and
+  drops the table. A count begun under 0191 is then passed on unchecked, as one begun before it was.
+- **A tab opened before the new app needs a reload** to show the plain reason.
 
 ## Release approval checklist
 
