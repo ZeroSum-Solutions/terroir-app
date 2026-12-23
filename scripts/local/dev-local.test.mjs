@@ -51,10 +51,15 @@ async function withAppPortHeld(callback) {
   // Drop every connection at once: server.close() waits for open ones, so a stray
   // local client (a port scanner, for one) would otherwise hang this test for good.
   const server = createServer((socket) => { socket.on("error", () => {}); socket.destroy(); });
-  const own = await new Promise((resolve, reject) => {
+  const listen = () => new Promise((resolve, reject) => {
+    server.removeAllListeners("listening").removeAllListeners("error");
     server.once("error", (error) => (error.code === "EADDRINUSE" ? resolve(false) : reject(error)));
     server.listen(3140, "127.0.0.1", () => resolve(true));
   });
+  // This test in another checkout holds the port for under a second and then lets go, which
+  // would free it under the launch. Wait to hold it; only a lasting holder counts as busy.
+  let own = await listen();
+  for (const until = Date.now() + 15_000; !own && Date.now() < until; own = await listen()) await new Promise(resolve => setTimeout(resolve, 100));
   try { return await callback(); } finally { if (own) await new Promise(resolve => server.close(resolve)); }
 }
 test("guarded launch strips provider credentials and pins app/API origin", () => {

@@ -10,6 +10,7 @@ import {
   buildEvidenceIndex,
   resolveCitations,
   shortEvidenceId,
+  type CountLines,
   type EvidenceCitation,
   type EvidenceKind,
 } from "./evidence-index";
@@ -23,6 +24,18 @@ export type ReconciliationCandidateView = {
   attributedMl: number;
   evidenceIds: string[];
   citations: EvidenceCitation[];
+};
+
+/** The two counts one package was compared between. Live reads only. */
+export type PackageWindow = {
+  /** Null when no opening count exists. */
+  openingAt: string | null;
+  cutoff: string;
+  /** `first_delivery`: the wine had no stock at openingAt because all of it arrived later. */
+  openingBasis: "count" | "first_delivery" | "none";
+  /** Every part of each count, oldest first. */
+  openingSessionIds: string[];
+  closingSessionIds: string[];
 };
 
 export type ScopedPackageAvailable = {
@@ -44,6 +57,9 @@ export type ScopedPackageAvailable = {
   candidates: ReconciliationCandidateView[];
   citations: EvidenceCitation[];
   count: Balance["count"];
+  window?: PackageWindow;
+  /** Something the reader must know that this comparison leaves out. Live reads only. */
+  note?: string;
 };
 
 export type ScopedPackageUnavailable = {
@@ -54,7 +70,8 @@ export type ScopedPackageUnavailable = {
   vintageYear: number | null;
   packageVolumeMl: number;
   expected: null;
-  counted: number;
+  /** Null when no count has covered this wine. Never shown as zero. */
+  counted: number | null;
   variance: null;
   attributed: null;
   unexplained: null;
@@ -62,12 +79,14 @@ export type ScopedPackageUnavailable = {
   message: string;
   evidenceIds: string[];
   citations: EvidenceCitation[];
-  count: Unavailable["count"];
+  count: Unavailable["count"] | null;
+  window?: PackageWindow;
+  note?: string;
 };
 
 export type ScopedPackageReconciliation = ScopedPackageAvailable | ScopedPackageUnavailable;
 
-export type PackageLabelOverride = { label?: string; wineName?: string };
+export type PackageLabelOverride = { label?: string; wineName?: string; vintageKind?: "unknown" | "non_vintage" | "year" };
 
 export type ScopedReconciliationOptions = {
   labels?: Record<string, PackageLabelOverride>;
@@ -77,6 +96,7 @@ export type ScopedReconciliationOptions = {
   historyIncomplete?: boolean;
   historyReason?: string;
   evidenceHrefPrefix?: string;
+  countLines?: CountLines;
 };
 
 export type ScopedReconciliationView = {
@@ -95,13 +115,14 @@ export type ScopedReconciliationView = {
   result: ReconciliationResult | null;
 };
 
-function packageLabel(
+export function packageLabel(
   item: { packageId: string; vintageYear: number | null; packageVolumeMl: number },
   override?: PackageLabelOverride,
 ): string {
   if (override?.label) return override.label;
   const base = override?.wineName ?? `Package ${shortEvidenceId(item.packageId)}`;
-  const vintage = item.vintageYear !== null ? String(item.vintageYear) : "NV";
+  const vintage = item.vintageYear !== null ? String(item.vintageYear)
+    : override?.vintageKind === "non_vintage" ? "NV" : "vintage unknown";
   return `${base} · ${vintage} · ${item.packageVolumeMl} ml`;
 }
 
@@ -110,7 +131,7 @@ export function runScopedReconciliation(
   input: ReconciliationInput,
   options: ScopedReconciliationOptions = {},
 ): ScopedReconciliationView {
-  const index = buildEvidenceIndex(input, options.evidenceHrefPrefix);
+  const index = buildEvidenceIndex(input, options.evidenceHrefPrefix, options.countLines);
   const meta = {
     isSyntheticDemo: Boolean(options.isSyntheticDemo),
     ...(options.scenarioLabel ? { scenarioLabel: options.scenarioLabel } : {}),

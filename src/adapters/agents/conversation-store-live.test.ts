@@ -61,24 +61,30 @@ describe.skipIf(!runLive).sequential("agent conversation store (live)", () => {
       expect(reloaded).toMatchObject({ id, lastTurn: 2 });
       expect(reloaded!.turns.map((turn) => [turn.turn, turn.status])).toEqual([[1, "answered"], [2, "pending"]]);
 
+      // The list holds the owner's own chats here, newest first, each with its first question.
+      expect(await owner.list(scope, 20)).toEqual([expect.objectContaining({ id, startKey, lastTurn: 2, firstQuestion: "Synthetic message one." })]);
+
       // Another person in the same venue: the conversation does not exist for them.
       const sameVenue = createConversationStore(await signIn(seeded, "a1Cost"));
       await expect(sameVenue.begin(scope, { ...later, turn: 3, requestHash: hash(3) })).rejects.toBeInstanceOf(ConversationRefusal);
       await expect(sameVenue.begin(scope, first)).rejects.toMatchObject({ code: "unavailable" });
       expect(await sameVenue.read(scope, id, 50)).toBeNull();
       expect(await sameVenue.history(scope, id, 3)).toEqual([]);
+      expect(await sameVenue.list(scope, 20)).toEqual([]);
       expect(await sameVenue.forget(scope, id)).toBe(false);
 
       // A person with no grant in this venue is refused by scope before the conversation is looked up.
       const elsewhere = createConversationStore(await signIn(seeded, "b1"));
       await expect(elsewhere.begin(scope, { ...later, turn: 3, requestHash: hash(3) })).rejects.toBeInstanceOf(ProposalError);
       expect(await elsewhere.read(scope, id, 50)).toBeNull();
+      expect(await elsewhere.list(scope, 20)).toEqual([]);
 
       // The owner in another venue: the same id is not theirs there.
       const otherVenue = { businessId: seeded.ids.businesses.a, venueId: seeded.ids.venues.a2 };
       await expect(owner.begin(otherVenue, { ...later, turn: 3, requestHash: hash(3) })).rejects.toBeInstanceOf(Error);
       expect(await owner.read(otherVenue, id, 50)).toBeNull();
       expect(await owner.history(otherVenue, id, 3)).toEqual([]);
+      expect(await owner.list(otherVenue, 20)).toEqual([]);
 
       // Direct table writes are refused for a signed-in person.
       const client = await signIn(seeded, "a1");
@@ -88,6 +94,7 @@ describe.skipIf(!runLive).sequential("agent conversation store (live)", () => {
       // Forget removes the conversation and its turns, once.
       expect(await owner.forget(scope, id)).toBe(true);
       expect(await owner.read(scope, id, 50)).toBeNull();
+      expect(await owner.list(scope, 20)).toEqual([]);
       expect(await owner.forget(scope, id)).toBe(false);
     });
   });

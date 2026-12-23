@@ -1,8 +1,9 @@
-// `pnpm verify:phase <paths...> [--project=<name>]`: the phase proof runner (PLAN.md Phase 0).
+// `pnpm verify:phase <paths...> [--project=<name>] [--allow-legacy-history]`: the phase proof runner (PLAN.md Phase 0).
 //
 // Each path goes to its runner:
-//   e2e/**/*.test.ts            -> refused: e2e runs are withheld from the stack, because the
-//                                  app server and browser bypass the per-request checks;
+//   the e2e files in BROWSER_SPECS -> Playwright, which starts its own app server on 3140; the
+//                                  run is held to run-level checks (./browser-run.mjs). Every
+//                                  other e2e path is refused, and so is a mix with live files;
 //   supabase/tests/**/*.sql     -> TAP through the database container's psql (rollback-only
 //                                  test files; `\ir` includes are inlined);
 //   src/**/*-live.test.ts       -> vitest against the bootstrapped stack, one file at a time,
@@ -11,8 +12,10 @@
 // Live and e2e runs get their variables only after the lock is held and the status,
 // containers, history and the cluster behind the database URL are checked; the shared
 // fixture refuses live variables without the marker (./live-verification.mjs).
-// The only flag is `--project=<name>` (Playwright projects, e2e paths only). Every other
-// flag is refused: a flag can select another config, add retries or filter tests out.
+// The flags are `--project=<name>` (Playwright projects, e2e paths only) and
+// `--allow-legacy-history` (runs that use the stack: accept a history that recorded no
+// migration text, and say so). Every other flag is refused: a flag can select another
+// config, add retries or filter tests out.
 //
 // It prints `verify:phase ok passed N skipped 0 failed 0` only when every runner
 // passes, nothing fails or skips, and EVERY requested path and project ran at least
@@ -27,8 +30,10 @@ import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { acquireStackLock } from "../db/lock.mjs";
+import { LEGACY_HISTORY_FLAG, takeLegacyHistoryFlag } from "../db/stack.mjs";
+import { admitBrowserSpec, analyzePlaywright, failOnStackChange, holdSignals, keepLock, readReport, runPlaywright } from "./browser-run.mjs";
 import { CANDIDATE, REPO_ROOT, assertCandidateConfig, assertCleanProcessEnvironment } from "./candidate-target.mjs";
-import { checkOwnedStack, confirmCluster, recoverLiveJournal, stackReaders, verifyLiveTarget } from "./live-stack.mjs";
+import { assertStackUnchanged, checkOwnedStack, confirmCluster, recoverLiveJournal, stackReaders, verifyLiveTarget } from "./live-stack.mjs";
 import { assertGuardedLiveSuites } from "./live-suite-admission.mjs";
 import { LIVE_WORKER_FLAGS, assertExactLiveSelection } from "./live-selection.mjs";
 import { VERIFICATION_VARIABLE, clusterGuardSql } from "./live-verification.mjs";
@@ -53,19 +58,16 @@ export function classify(argv) {
   for (const arg of argv) {
     if (arg.startsWith("-")) {
       const project = /^--project=([a-z0-9][a-z0-9_-]*)$/i.exec(arg);
-      if (!project) throw new Error(`REFUSING: ${arg} is not accepted. The only flag is --project=<name> (e2e paths).`);
+      if (!project) throw new Error(`REFUSING: ${arg} is not accepted. The only flags are --project=<name> (e2e paths) and ${LEGACY_HISTORY_FLAG}.`);
       if (!groups.projects.includes(project[1])) groups.projects.push(project[1]);
       continue;
     }
     const path = repoRelative(arg);
     let bucket;
     if (path.startsWith("e2e/")) {
-      if (!/^e2e\/.+\.test\.ts$/.test(path)) throw new Error(`REFUSING: ${path} is not an e2e/**/*.test.ts file.`);
-      // Withheld: the app server and the browser an e2e run starts send their requests
-      // straight to the stack, past the fixture's per-request checks, and the dev server
-      // drops the verification variables. Until they share the verified transport, no
-      // e2e run is bound to the stack.
-      throw new Error(`REFUSING: ${path} is an e2e file. E2e runs are withheld from the stack: the app server and the browser do not pass through the per-request verification (docs/runbooks/local-stack.md).`);
+      // The raw argument, not the normalised one: `..` or `./` in an e2e path is refused.
+      admitBrowserSpec(arg);
+      bucket = groups.e2e;
     } else if (path.endsWith(".sql")) {
       if (!path.startsWith(`${SQL_ROOT}/`)) throw new Error(`REFUSING: SQL test files must be under ${SQL_ROOT}/; ${path} is not.`);
       // Down assertions expect a database AFTER a down migration; fixtures are includes, not tests;
@@ -82,15 +84,29 @@ export function classify(argv) {
     if (!bucket.includes(path)) bucket.push(path);
   }
   if (groups.e2e.length + groups.sql.length + groups.live.length + groups.unit.length === 0) {
-    throw new Error("usage: pnpm verify:phase <test paths...> [--project=<name>]");
+    throw new Error(`usage: pnpm verify:phase <test paths...> [--project=<name>] [${LEGACY_HISTORY_FLAG}]`);
   }
   if (groups.projects.length && groups.e2e.length === 0) {
     throw new Error(`REFUSING: --project applies to Playwright, but no e2e path was given.`);
   }
+  // A live suite is held to per-request checks a browser run does not make: keep the two proofs apart.
+  if (groups.e2e.length && groups.live.length) {
+    throw new Error("REFUSING: browser specs and live suites run separately. Give them to two verify:phase commands.");
+  }
   return groups;
 }
 
-export { assertGuardedLiveSuites };
+/** The classified paths, and whether the run may use a stack whose history recorded no file text. */
+export function parseRun(argv) {
+  const { rest, allowLegacy } = takeLegacyHistoryFlag(argv);
+  const groups = classify(rest);
+  if (allowLegacy && groups.e2e.length + groups.sql.length + groups.live.length === 0) {
+    throw new Error(`REFUSING: ${LEGACY_HISTORY_FLAG} applies to runs that use the stack, but only unit paths were given.`);
+  }
+  return { groups, allowLegacy };
+}
+
+export { analyzePlaywright, assertGuardedLiveSuites };
 
 /** Every requested path must be an existing file inside the repository (symlinks resolved). */
 export function assertPathsExist(paths, root = REPO_ROOT) {
@@ -160,43 +176,8 @@ export function analyzeVitest(report, paths, root = REPO_ROOT, exitStatus = 0, {
   return { passed, failed, skipped, missing, ...(unexpected.length ? { note: `ran files that were not admitted: ${unexpected.join(", ")}` } : {}) };
 }
 
-/** Playwright JSON report -> counts. Flaky and expected-failure tests are failures. */
-export function analyzePlaywright(report, paths, projects = [], exitStatus = 0) {
-  let passed = 0, failed = 0, skipped = 0;
-  const perPath = new Map(paths.map((path) => [path, 0]));
-  const perProject = new Map(projects.map((project) => [project, 0]));
-  const walk = (suite) => {
-    for (const spec of suite.specs ?? []) {
-      const file = `e2e/${String(spec.file ?? suite.file ?? "").replace(/^\.?\//, "")}`;
-      for (const test of spec.tests ?? []) {
-        if (test.status === "skipped") skipped += 1;
-        else if (test.status === "expected" && test.expectedStatus === "passed") {
-          passed += 1;
-          if (perPath.has(file)) perPath.set(file, perPath.get(file) + 1);
-          if (perProject.has(test.projectName)) perProject.set(test.projectName, perProject.get(test.projectName) + 1);
-        } else failed += 1; // unexpected, flaky, or a test that is expected to fail
-      }
-    }
-    for (const child of suite.suites ?? []) walk(child);
-  };
-  for (const suite of report.suites ?? []) walk(suite);
-  failed += (report.errors ?? []).length;
-  if (exitStatus !== 0 && failed === 0) failed = 1;
-  const missing = [...perPath, ...[...perProject].map(([project, n]) => [`--project=${project}`, n])]
-    .filter(([, n]) => n === 0).map(([name]) => name);
-  return { passed, failed, skipped, missing };
-}
-
-function readJson(file) {
-  try {
-    return JSON.parse(readFileSync(file, "utf8"));
-  } catch {
-    return null;
-  }
-}
-
 /**
- * The bound on one whole runner child (a vitest, live vitest or Playwright run): fifteen
+ * The bound on one whole runner child (a vitest or live vitest run): fifteen
  * minutes, the child guard's ceiling. Six live suites (27 tests) took 45 s on the local stack.
  */
 export const RUN_TIMEOUT_MS = 15 * 60 * 1000;
@@ -216,7 +197,7 @@ export function run(cmd, args, env, timeout = RUN_TIMEOUT_MS) {
 function runVitest(paths, out) {
   const file = join(out, "vitest.json");
   const status = run("pnpm", ["exec", "vitest", "run", ...paths, "--reporter=default", "--reporter=json", `--outputFile.json=${file}`], process.env);
-  const report = readJson(file);
+  const report = readReport(file);
   if (!report) return { passed: 0, failed: 1, skipped: 0, missing: [], note: `vitest wrote no report (exit ${status})` };
   return analyzeVitest(report, paths, REPO_ROOT, status);
 }
@@ -297,19 +278,9 @@ export function liveVitestArgs(paths, file) {
 function runLiveVitest(paths, status, marker, out) {
   const file = join(out, "vitest-live.json");
   const code = run("pnpm", liveVitestArgs(paths, file), e2eEnvironment(status, process.env, marker));
-  const report = readJson(file);
+  const report = readReport(file);
   if (!report) return { passed: 0, failed: 1, skipped: 0, missing: [], note: `vitest wrote no report (exit ${code})` };
   return analyzeVitest(report, paths, REPO_ROOT, code, { exact: true });
-}
-
-function runPlaywright(paths, projects, status, marker, out) {
-  const file = join(out, "playwright.json");
-  const env = { ...e2eEnvironment(status, process.env, marker), PLAYWRIGHT_JSON_OUTPUT_NAME: file };
-  const code = run("pnpm", ["exec", "playwright", "test", ...paths, ...projects.map((project) => `--project=${project}`),
-    "--reporter=list,json,./e2e/no-skips-reporter.ts"], env);
-  const report = readJson(file);
-  if (!report) return { passed: 0, failed: 1, skipped: 0, missing: [], note: `playwright wrote no report (exit ${code})` };
-  return analyzePlaywright(report, paths, projects, code);
 }
 
 export function verdict(results) {
@@ -321,41 +292,65 @@ export function verdict(results) {
   return { ok, missing, ...total };
 }
 
-export function main(argv = process.argv.slice(2)) {
+/** The checks need no stack and throw at once; the run itself is asynchronous because a browser run must hear a stop signal. */
+export function main(argv = process.argv.slice(2), steps = {}) {
   assertCleanProcessEnvironment();
   assertCandidateConfig();
-  const groups = classify(argv);
+  const { groups, allowLegacy } = parseRun(argv);
   assertPathsExist([...groups.e2e, ...groups.sql, ...groups.live, ...groups.unit]);
   assertGuardedLiveSuites(groups.live);
   if (groups.live.length) assertExactLiveSelection(groups.live);
-  const needsLive = groups.e2e.length > 0 || groups.live.length > 0;
+  return execute(argv, groups, { allowLegacy }, steps);
+}
+
+/** The run. Its steps are parameters so that a test can prove, on a stand-in stack, which of them run and in what order. */
+async function execute(argv, groups, history, {
+  lock = acquireStackLock, check = checkOwnedStack, readers = stackReaders, verify = verifyLiveTarget, confirm = confirmCluster,
+  unit = runVitest, sql = runSql, live = runLiveVitest, browse = runPlaywright, unchanged = assertStackUnchanged, recover = recoverLiveJournal,
+}) {
+  const browser = groups.e2e.length > 0;
+  const needsLive = browser || groups.live.length > 0;
   const needsStack = groups.sql.length > 0 || needsLive;
-  const release = needsStack ? acquireStackLock({ command: `verify:phase ${argv.join(" ")}`, worktree: REPO_ROOT }) : () => {};
+  // The lock's own handlers release it and exit at once. A browser run first stops Playwright and its app server.
+  const held = browser ? holdSignals() : null;
+  const heard = () => new Promise((resolve) => { setImmediate(resolve); }); // a signal sent during synchronous checks arrives here
+  let release = () => {};
+  let stillRunning;
   let out;
   try {
+    if (needsStack) release = lock({ command: `verify:phase ${argv.join(" ")}`, worktree: REPO_ROOT, signals: !browser });
     out = mkdtempSync(join(tmpdir(), "verify-phase-"));
     const results = [];
-    if (groups.unit.length) results.push({ runner: "vitest", ...runVitest(groups.unit, out) });
+    if (groups.unit.length) results.push({ runner: "vitest", ...unit(groups.unit, out) });
     if (needsStack) {
       console.log(`verify:phase stack: lock held by pid ${process.pid}`);
-      const owned = checkOwnedStack();
+      const owned = check(console.log, history);
       const { status } = owned;
       // Every statement below goes to the container just inspected (pinned by id), and
       // the cluster in it must be the one behind the canonical URL, SQL-only runs included.
-      const read = stackReaders(owned);
-      const live = needsLive ? verifyLiveTarget(owned, { read }) : undefined;
-      const systemIdentifier = live?.systemIdentifier ?? confirmCluster({ read });
-      const marker = live?.marker;
+      const read = readers(owned);
+      const target = needsLive ? verify(owned, { read }) : undefined;
+      const systemIdentifier = target?.systemIdentifier ?? confirm({ read });
+      const marker = target?.marker;
       try {
-        if (groups.sql.length) results.push({ runner: "sql", ...runSql(groups.sql, { systemIdentifier, run: read.sql }) });
-        if (groups.live.length) results.push({ runner: "vitest-live", ...runLiveVitest(groups.live, status, marker, out) });
-        if (groups.e2e.length) results.push({ runner: "playwright", ...runPlaywright(groups.e2e, groups.projects, status, marker, out) });
+        if (groups.sql.length) results.push({ runner: "sql", ...sql(groups.sql, { systemIdentifier, run: read.sql }) });
+        if (groups.live.length) results.push({ runner: "vitest-live", ...live(groups.live, status, marker, out) });
+        if (browser) {
+          await heard();
+          try {
+            results.push({ runner: "playwright", ...await browse({
+              paths: groups.e2e, projects: groups.projects, env: e2eEnvironment(status, process.env, marker), out, signal: held.signal,
+            }) });
+          } catch (error) {
+            stillRunning = error.stillRunning; // read here: a later step may throw over this error
+            throw error;
+          }
+        }
       } finally {
+        if (browser) failOnStackChange(results.find((result) => result.runner === "playwright"), () => unchanged(owned, systemIdentifier, { read }));
         // A suite restores what it switched; a killed worker cannot. Put back what its
         // journal recorded on this cluster before the lock is released.
-        if (live) {
-          recoverLiveJournal({ home: process.env.HOME ?? "", systemIdentifier: live.systemIdentifier, run: read.replay, when: "after the run" });
-        }
+        if (target) recover({ home: process.env.HOME ?? "", systemIdentifier, run: read.replay, when: "after the run" });
       }
     }
     for (const result of results) {
@@ -367,18 +362,29 @@ export function main(argv = process.argv.slice(2)) {
       const ran = total.missing.length ? `; no passing test for: ${total.missing.join(", ")}` : "";
       throw new Error(`verify:phase FAILED ${line}${ran} (every path and runner must pass at least one test, with no skips)`);
     }
+    if (held) await heard();
+    if (held?.signal.aborted) throw new Error(`interrupted: stopped by ${held.signal.reason} after the tests finished (${line})`);
     console.log(`verify:phase ok ${line}`);
+  } catch (error) {
+    if (held) await heard(); // whatever failed, a signal sent meanwhile decides the exit code
+    if (held?.signal.aborted) process.exitCode = held.exitCode();
+    throw error;
   } finally {
-    if (out) rmSync(out, { recursive: true, force: true });
-    release();
+    try {
+      if (out) rmSync(out, { recursive: true, force: true });
+    } finally {
+      if (stillRunning) console.error(keepLock(release, stillRunning));
+      else release();
+      held?.release();
+    }
   }
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    main();
+    await main();
   } catch (error) {
     console.error(error.message);
-    process.exitCode = 1;
+    process.exitCode ||= 1;
   }
 }

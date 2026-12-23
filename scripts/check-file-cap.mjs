@@ -42,7 +42,7 @@ export const CAP = 1000;
 export const SCAN_DIRS = ["src", "scripts", "e2e", "supabase"];
 
 /** Hand-written source extensions the gate counts. */
-export const EXTENSIONS = [".ts", ".tsx", ".mjs", ".js", ".py", ".sql", ".sh"];
+export const EXTENSIONS = [".ts", ".tsx", ".mjs", ".mts", ".js", ".py", ".sql", ".sh"];
 
 /** Repo-relative path of the baseline file. */
 export const BASELINE_PATH = "scripts/file-cap-baseline.json";

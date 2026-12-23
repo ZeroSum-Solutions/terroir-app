@@ -113,7 +113,7 @@ describe("POST /api/pilot/agent/turn: the turn is begun before any work", () => 
     configure([LOOKUP, { kind: "propose", intent: SIX }]);
     const response = await POST(sent);
     expect(response.status).toBe(409);
-    expect(await response.json()).toEqual({ message: ADMISSION_REFUSALS[outcome] });
+    expect(await response.json()).toEqual({ code: outcome, message: ADMISSION_REFUSALS[outcome] });
     expect(build).not.toHaveBeenCalled();
     expect(models.at(-1)!.seen).toEqual([]);
     expect(transportClientMock).not.toHaveBeenCalled();
