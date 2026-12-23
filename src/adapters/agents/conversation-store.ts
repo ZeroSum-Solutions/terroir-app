@@ -4,7 +4,7 @@ import { z } from "zod";
 // Leaf modules only, not the agents or conversation barrels: the store live suite
 // runs through the live-suite admission scan, which walks every local import.
 import {
-  ConversationRefusal, HISTORY_TURN_LIMIT, chatQuestion,
+  ConversationRefusal, HISTORY_TURN_LIMIT, STALE_PENDING_MS, chatQuestion,
   type BeginResult, type ConversationRefusalCode, type ConversationScope, type ConversationStore,
   type StoredChat, type StoredConversation, type StoredTurn,
 } from "@/domains/agents/conversation/conversation-state";
@@ -64,7 +64,8 @@ const turnRowSchema = z.object({
   turn: turnNumber, status, person_text: z.string(), reply_text: z.string().nullable(),
   result_kind: resultKind.nullable(), proposal_id: uuid.nullable(),
 });
-const turnStateSchema = z.object({ status, request_hash: z.string() });
+const readTurnRowSchema = turnRowSchema.extend({ admitted_at: z.string().min(1) });
+const turnStateSchema = z.object({ status, request_hash: z.string(), person_text: z.string() });
 const conversationRowSchema = z.object({ id: uuid, last_turn: z.number().int().min(0) });
 const chatRowSchema = z.object({
   id: uuid, start_key: uuid, last_turn: z.number().int().min(0), created_at: z.string().min(1),
@@ -159,16 +160,20 @@ export function createConversationStore(client: ConversationStoreClient): Conver
     find: async (scope, conversationId, turn) => {
       const conversation = await readScopedConversation(client, scope, conversationId);
       if (!conversation) return null;
-      const row = await read(client.from("agent_conversation_turns").select("status,request_hash")
+      const row = await read(client.from("agent_conversation_turns").select("status,request_hash,person_text")
         .eq("conversation_id", conversation.id).eq("turn", turn).maybeSingle(), turnStateSchema.nullable());
-      return row && { status: row.status, requestHash: row.request_hash };
+      return row && { status: row.status, requestHash: row.request_hash, personText: row.person_text };
     },
-    read: async (scope, conversationId, limit): Promise<StoredConversation | null> => {
+    read: async (scope, conversationId, limit, beforeTurn): Promise<StoredConversation | null> => {
       const conversation = await readScopedConversation(client, scope, conversationId);
       if (!conversation) return null;
-      const rows = await read(client.from("agent_conversation_turns").select(TURN_COLUMNS)
-        .eq("conversation_id", conversation.id).order("turn", { ascending: false }).limit(limit), z.array(turnRowSchema).max(limit));
-      return { id: conversation.id, lastTurn: conversation.last_turn, turns: rows.map(toTurn).reverse() };
+      const turns = client.from("agent_conversation_turns").select(`${TURN_COLUMNS},admitted_at`).eq("conversation_id", conversation.id);
+      const rows = await read((beforeTurn === undefined ? turns : turns.lt("turn", beforeTurn))
+        .order("turn", { ascending: false }).limit(limit), z.array(readTurnRowSchema).max(limit));
+      // Only a hint for the screen: whether the turn may really be begun again is decided by the database's own clock.
+      const overdue = (row: z.infer<typeof readTurnRowSchema>) => row.status === "pending" && Date.now() - Date.parse(row.admitted_at) >= STALE_PENDING_MS;
+      return { id: conversation.id, lastTurn: conversation.last_turn,
+        turns: rows.map((row) => (overdue(row) ? { ...toTurn(row), overdue: true as const } : toTurn(row))).reverse() };
     },
     list: async (scope, limit): Promise<StoredChat[]> => {
       const rows = await read(client.from("agent_conversations").select("id,start_key,last_turn,created_at,business_id,venue_id")

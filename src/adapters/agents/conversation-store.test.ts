@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { ProposalError } from "@/domains/agents";
-import { ConversationRefusal } from "@/domains/agents/conversation";
+import { ConversationRefusal, STALE_PENDING_MS } from "@/domains/agents/conversation";
 
 import { ConversationStoreFault, createConversationStore, mapConversationError, type ConversationStoreClient } from "./conversation-store";
 
@@ -9,7 +9,7 @@ const SCOPE = { businessId: "10000000-0000-0000-0000-000000000001", venueId: "20
 const ID = "5a000000-0000-8000-8000-000000000001";
 const HASH = "a".repeat(64);
 const PROPOSAL = "a1000000-0000-4000-8000-000000000001";
-const ROW = { turn: 1, status: "answered", person_text: "Hi.", reply_text: "Hello.", result_kind: "answer", proposal_id: null };
+const ROW = { turn: 1, status: "answered", person_text: "Hi.", reply_text: "Hello.", result_kind: "answer", proposal_id: null, admitted_at: "2026-12-20T10:00:00+00:00" };
 
 type Answer = { data: unknown; error: { code?: string; message?: string } | null };
 
@@ -145,12 +145,25 @@ describe("createConversationStore", () => {
     expect(await createConversationStore(fakeClient(undefined, [{ data: null, error: null }]).client).read(SCOPE, ID, 50)).toBeNull();
   });
 
+  it("reads the turns before one, so a long chat can be read back a page at a time", async () => {
+    const { client, queries } = fakeClient(undefined, [{ data: { id: ID, last_turn: 80 }, error: null }, { data: [{ ...ROW, turn: 30 }], error: null }]);
+    expect((await createConversationStore(client).read(SCOPE, ID, 50, 31))!.turns.map((turn) => turn.turn)).toEqual([30]);
+    expect(queries[1].calls).toEqual([["select", "turn,status,person_text,reply_text,result_kind,proposal_id,admitted_at"], ["eq", "conversation_id", ID],
+      ["lt", "turn", 31], ["order", "turn", { ascending: false }], ["limit", 50]]);
+  });
+
+  it("marks only a turn that has been unfinished for so long that its first attempt is lost", async () => {
+    const pending = (turn: number, age: number) => ({ ...ROW, turn, status: "pending", reply_text: null, result_kind: null, admitted_at: new Date(Date.now() - age).toISOString() });
+    const { client } = fakeClient(undefined, [{ data: { id: ID, last_turn: 3 }, error: null }, { data: [pending(3, 1_000), pending(2, STALE_PENDING_MS), ROW], error: null }]);
+    expect((await createConversationStore(client).read(SCOPE, ID, 50))!.turns.map((turn) => turn.overdue)).toEqual([undefined, true, undefined]);
+  });
+
   it("finds how one turn stands by its number, within the caller's venue", async () => {
-    const { client, queries } = fakeClient(undefined, [{ data: { id: ID, last_turn: 80 }, error: null }, { data: { status: "pending", request_hash: HASH }, error: null }]);
-    expect(await createConversationStore(client).find(SCOPE, ID, 3)).toEqual({ status: "pending", requestHash: HASH });
+    const { client, queries } = fakeClient(undefined, [{ data: { id: ID, last_turn: 80 }, error: null }, { data: { status: "pending", request_hash: HASH, person_text: "Hi." }, error: null }]);
+    expect(await createConversationStore(client).find(SCOPE, ID, 3)).toEqual({ status: "pending", requestHash: HASH, personText: "Hi." });
     expect(queries[0].calls).toContainEqual(["eq", "venue_id", SCOPE.venueId]);
     expect(queries[1]).toEqual({ relation: "agent_conversation_turns", calls: [
-      ["select", "status,request_hash"], ["eq", "conversation_id", ID], ["eq", "turn", 3], ["maybeSingle"]] });
+      ["select", "status,request_hash,person_text"], ["eq", "conversation_id", ID], ["eq", "turn", 3], ["maybeSingle"]] });
     expect(await createConversationStore(fakeClient(undefined, [{ data: null, error: null }]).client).find(SCOPE, ID, 3)).toBeNull();
     expect(await createConversationStore(fakeClient(undefined, [{ data: { id: ID, last_turn: 1 }, error: null }, { data: null, error: null }]).client)
       .find(SCOPE, ID, 3)).toBeNull();
