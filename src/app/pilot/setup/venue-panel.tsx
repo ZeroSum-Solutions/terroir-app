@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SETUP_VENUE_LIMIT, setupNameSchema, venueResultSchema, type SetupStatus } from "@/domains/setup/onboarding-contract";
 import { placesProblem } from "./create-restaurant-form";
-import { INPUT, placeLines, requestKeyFor, sendSetup, settleRequestKey, useAnswerGuard, useLeaveGuard } from "./setup-api";
+import { INPUT, placeLines, requestKeyFor, sendSetup, settleRequestKey, useAnswerGuard, useLeaveGuard, useOnClear } from "./setup-api";
 
 type Venue = SetupStatus["owned"][number]["venues"][number];
 
@@ -12,7 +12,7 @@ type Venue = SetupStatus["owned"][number]["venues"][number];
  * Rename the chosen venue and add rooms to it. Existing rooms are never removed here. The name field shows the saved
  * name until someone types in it, so a rename made elsewhere shows up on the next read instead of being sent back.
  */
-export function VenueEditor({ businessId, venue, onSaved }: { businessId: string; venue: Venue; onSaved: () => void }) {
+export function VenueEditor({ businessId, venue, cleared, onSaved }: { businessId: string; venue: Venue; cleared: number; onSaved: () => void }) {
   const [edited, setEdited] = useState<string | null>(null);
   const [rooms, setRooms] = useState("");
   const [busy, setBusy] = useState(false);
@@ -22,6 +22,7 @@ export function VenueEditor({ businessId, venue, onSaved }: { businessId: string
   const name = edited ?? venue.venueName;
   const renamed = name.trim() !== venue.venueName;
   useLeaveGuard(busy || renamed || rooms.trim() !== "");
+  useOnClear(cleared, () => { setEdited(null); setRooms(""); setTried(false); setMessage(null); });
   const roomsBad = placesProblem(rooms);
   const nameBad = !setupNameSchema.safeParse(name).success;
 
@@ -65,7 +66,7 @@ export function VenueEditor({ businessId, venue, onSaved }: { businessId: string
   );
 }
 
-export function AddVenueForm({ account, businessId, venueCount, onAdded }: { account: string; businessId: string; venueCount: number; onAdded: (venueId: string) => void }) {
+export function AddVenueForm({ account, businessId, venueCount, cleared, onAdded }: { account: string; businessId: string; venueCount: number; cleared: number; onAdded: (venueId: string) => void }) {
   const [name, setName] = useState("");
   const [rooms, setRooms] = useState("");
   const [busy, setBusy] = useState(false);
@@ -74,6 +75,7 @@ export function AddVenueForm({ account, businessId, venueCount, onAdded }: { acc
   // At the limit the form is gone, so typing nobody can reach or empty holds nothing. A send still does.
   const full = venueCount >= SETUP_VENUE_LIMIT;
   useLeaveGuard(busy || (!full && (name.trim() !== "" || rooms.trim() !== "")));
+  useOnClear(cleared, () => { setName(""); setRooms(""); setMessage(null); });
   const roomsBad = placesProblem(rooms);
   if (full) return <p className="text-control text-ink-soft">This restaurant has {SETUP_VENUE_LIMIT} venues, the most allowed here.</p>;
 

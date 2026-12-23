@@ -32,6 +32,8 @@ export function SetupClient() {
   const [businessId, setBusinessId] = useState<string | null>(null);
   const [venueId, setVenueId] = useState<string | null>(null);
   const [again, setAgain] = useState(0);
+  /** Grows when the person asks to drop what they typed. */
+  const [cleared, setCleared] = useState(0);
   useEffect(() => {
     // Coming back to the tab only reads again. Until that says whose page this is, the page is held out of sight.
     const failed = (sent: Refused) => setLoad((shown) => mayPass(sent) && shown.kind === "ready" && shown.session === session.changes && shown.asked === reload
@@ -77,7 +79,7 @@ export function SetupClient() {
     </div>
   );
   const { status, contexts, links } = load;
-  const page = (content: ReactNode) => <HeldScreen held={heldBy(load.confirmed, session.checks)} onRetry={checkAgain}>{content}</HeldScreen>;
+  const page = (content: ReactNode) => <HeldScreen held={heldBy(load.confirmed, session.checks)} onRetry={checkAgain} onClear={() => setCleared((value) => value + 1)}>{content}</HeldScreen>;
   const account = status.accountId;
   if (status.actor === "disabled") return page(<p role="alert" className={CARD}>This account is turned off. Ask the restaurant&apos;s owner to check it.</p>);
 
@@ -94,7 +96,7 @@ export function SetupClient() {
         ) : (
           <p className="text-control text-ink-soft">Joining a restaurant that already uses Terroir? Ask its owner to give your email address access, then reload this page. Only create one here if it&apos;s yours.</p>
         )}
-        <CreateRestaurantForm account={account} onCreated={refresh} />
+        <CreateRestaurantForm account={account} cleared={cleared} onCreated={refresh} />
       </div>,
     );
   }
@@ -121,10 +123,10 @@ export function SetupClient() {
             </SelectField>
           </label>
         ) : null}
-        <div className="mt-md"><VenueEditor key={venue.venueId} businessId={business.businessId} venue={venue} onSaved={refresh} /></div>
+        <div className="mt-md"><VenueEditor key={venue.venueId} businessId={business.businessId} venue={venue} cleared={cleared} onSaved={refresh} /></div>
         <details className="mt-lg border-t border-rule pt-md">
           <summary className="flex min-h-11 cursor-pointer items-center text-control font-medium focus-ring">Add another venue</summary>
-          <div className="mt-sm"><AddVenueForm key={business.businessId} account={account} businessId={business.businessId} venueCount={business.venues.length} onAdded={(id) => { setVenueId(id); refresh(); }} /></div>
+          <div className="mt-sm"><AddVenueForm key={business.businessId} account={account} businessId={business.businessId} venueCount={business.venues.length} cleared={cleared} onAdded={(id) => { setVenueId(id); refresh(); }} /></div>
         </details>
       </section>
 
@@ -136,7 +138,7 @@ export function SetupClient() {
             ? `${venue.listedWines} ${venue.listedWines === 1 ? "wine is" : "wines are"} on the list for ${venue.venueName}. Add more any time.`
             : `Add the wines you buy for ${venue.venueName}. Deliveries can only bring in wines that are on this list.`}
         </p>
-        <div className="mt-md"><WineEntry key={venue.venueId} account={account} businessId={business.businessId} venueId={venue.venueId} venueName={venue.venueName} onSaved={refresh} /></div>
+        <div className="mt-md"><WineEntry key={venue.venueId} account={account} businessId={business.businessId} venueId={venue.venueId} venueName={venue.venueName} cleared={cleared} onSaved={refresh} /></div>
       </section>
 
       <section aria-labelledby="setup-next" className="grid gap-md">
