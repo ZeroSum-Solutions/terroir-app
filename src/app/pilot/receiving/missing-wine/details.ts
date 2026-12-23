@@ -57,8 +57,9 @@ function endOf(wine: Identity): string {
 }
 /** What the lookup compares, at full length. */
 const identityOf = (wine: Identity) => `${normalizeIdentityText(`${wine.producer} ${wine.wine}`)} ${endOf(wine)}`.trim();
-/** The names without case, accents and punctuation, but with the letters of every script, which the lookup leaves out. */
-const lettersOf = (wine: Identity) => `${wine.producer} ${wine.wine}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+/** The names without case, accents and punctuation, but with the letters of every script, which the lookup leaves out. The producer and the wine
+ * stay apart: "Hill" with "Farm Red" is not "Hill Farm" with "Red". */
+const lettersOf = (wine: Identity) => [wine.producer, wine.wine].map((name) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim()).join("\n");
 const namesOf = (item: LookupCandidateView) => ({ ...item, producer: item.producerName, wine: item.wineName });
 
 /** Every wine in an answer that the lookup takes for this one. More than one of them can't be received. */
