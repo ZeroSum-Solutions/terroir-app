@@ -78,7 +78,7 @@ export async function changePasswordResponse(request: Request): Promise<Response
 
     const address = consumeAuthAttempt(request.headers);
     if (!address.ok) return tooMany(address.retryAfterSeconds);
-    const guess = rateLimit(`password-guess:${user.id}`, PASSWORD_GUESS_LIMIT, PASSWORD_GUESS_WINDOW_MS);
+    const guess = rateLimit(user.id, PASSWORD_GUESS_LIMIT, PASSWORD_GUESS_WINDOW_MS, Date.now(), "password-guess");
     if (!guess.ok) return tooMany(guess.retryAfterSeconds);
 
     const check = await checkCurrentPassword({ id: user.id, email: user.email }, input.currentPassword);

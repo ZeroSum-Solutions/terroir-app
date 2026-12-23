@@ -9,6 +9,8 @@ import {
 const noteFailure = vi.hoisted(() => vi.fn());
 vi.mock("next/headers", () => ({ cookies: async () => jar }));
 vi.mock("@/lib/observability/note-failure", () => ({ noteFailure }));
+import { POST as signInRoute } from "@/app/api/pilot/session/route";
+import { __forgetSignInsForTests } from "@/lib/auth/attempt-rate-limit";
 import { PASSWORD_GUESS_LIMIT, accountResponse, changePasswordResponse } from "./account-http";
 
 const origin = "http://127.0.0.1:3100";
@@ -41,7 +43,7 @@ const asked = (what: string) => calls.filter((call) => call.what === what).lengt
 
 beforeEach(() => {
   resetFakeAuth();
-  __resetRateLimitForTests();
+  __resetRateLimitForTests(); __forgetSignInsForTests();
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.stubEnv("NEXT_PUBLIC_APP_URL", origin);
   // The one header whose address counts, once the server is told to trust it.
@@ -262,6 +264,19 @@ describe("limits on guessing", () => {
     expect(limited).toMatchObject({ status: 429, body: { code: "TOO_MANY_ATTEMPTS", message: expect.stringContaining("Wait a minute") } });
     expect(limited.headers.get("Retry-After")).toBe("60");
     expect(asked(CHECK)).toBe(5);
+  });
+
+  it("counts sign-in tries and password changes from one address together", async () => {
+    const tryToSignIn = async (password: string) => (await signInRoute(new Request(`${origin}/api/pilot/session`, {
+      method: "POST", headers: { Origin: origin, "Content-Type": "application/json", "x-real-ip": "192.0.2.1" }, body: JSON.stringify({ email: alice.email, password }),
+    }))).status;
+    for (let n = 0; n < 4; n++) expect(await tryToSignIn("a-wrong-guess")).toBe(401);
+    expect(await tryToSignIn(alice.password)).toBe(200); expect(signedInCookie()).toBe(true);
+    calls.length = 0;
+    expect((await change()).status).toBe(429); expect(asked(CHECK)).toBe(0);
+    // Alice has signed in from here, so the guesses don't stop her signing in again; another address may still change it.
+    expect(await tryToSignIn(alice.password)).toBe(200);
+    expect((await change(typed, origin, "192.0.2.2")).status).toBe(200);
   });
 
   it("limits guesses at one account across addresses, and leaves other accounts alone", async () => {

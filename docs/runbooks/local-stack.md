@@ -118,6 +118,8 @@ bash scripts/local/serve-private.sh --origin=https://<name>.ts.net:<port>
 tailscale serve --bg --https=<port> http://127.0.0.1:3145
 ```
 
+- Sign-in tries are counted by the address `tailscale serve` writes in `X-Forwarded-For`.
+  The start script sets this. Do not put another proxy in front.
 - The origin is fixed when the app is built. A different address needs a new start.
 - Use `tailscale serve` only. Never use `tailscale funnel`: it makes the address public.
 - Put `TERROIR_AGENT_MODEL=guided-demo` in front to answer Ask Terroir from the keyless demo.
@@ -163,7 +165,7 @@ database container keeps `/var/lib/postgresql/data` on the project's own volume
 `supabase_db_terroir-rebuild-local` (one mount, of type volume; the volume carries this
 project's Supabase CLI label, uses the `local` driver and has no device or bind
 options), the migration history
-(read inside that container, by its full id), and that the database URL reaches the
+(read inside that container, by its full id; see "Migration history" below), and that the database URL reaches the
 same cluster as the database container, a cluster that runs from that data directory.
 Every stack-bound run makes that cluster check, SQL-only runs included, and sends its
 SQL to the inspected container by its full id; each `supabase/tests/*.sql` file is
@@ -172,10 +174,80 @@ verification marker that names the cluster id, the network, both containers and 
 data volume, and replays the undo journal under `~/.cache/terroir-rebuild/live-journal/`
 for that cluster, then hands the suite the canonical IPv4 URLs with the marker.
 
+Browser specs run through the same command, one exact list and nothing else:
+
+```
+pnpm verify:phase e2e/pilot-scope.test.ts
+pnpm verify:phase e2e/pilot-receiving.test.ts
+pnpm verify:phase e2e/pilot-proposal-receiving.test.ts
+```
+
+The list is `BROWSER_SPECS` in [browser-run.mjs](../../scripts/local/browser-run.mjs), and
+`playwright.config.ts` matches the same three. Name a spec exactly as above: another e2e
+file, a directory, `./` or a path with `..` is refused, and so is a browser spec next to a
+live suite in one command. SQL and unit paths may join it.
+
+A browser run is held to checks on the whole run, because the app server and the browser
+do not make the fixture's per-request checks:
+
+- The stack lock is held from the first check until everything the run started is confirmed
+  gone. When that cannot be confirmed the lock stays (see "A kept lock" below).
+- The checks above run first: containers, migration history and cluster id.
+- Port 3140 must be free. The runner asks for up to 10 seconds, because the port test in
+  another checkout can hold it briefly. Playwright then starts its own app server through
+  `scripts/local/dev-local.sh` and never reuses one.
+- The browser reaches `127.0.0.1:3140` and nothing else. Every other address, the stack's
+  ports included, goes to a proxy port where nothing listens.
+- What the fixture writes keeps the guarded transport and the one-run marker.
+- After the run the network, both container ids, their start times, the data volume and
+  the cluster id must be what they were before it. Any change fails the run.
+- A skipped, flaky or failed test, a spec that ran no test and a file nobody named fail it.
+
+Ctrl-C, `kill` or the 15-minute limit stops a run in order:
+
+1. Playwright is asked to clean up and gets 45 seconds.
+2. Whatever is left of the run is killed by pid. A pid is killed only when its start time is
+   the recorded one. Unless Playwright ended by itself with exit code 0, this also finds an
+   app server of this checkout that lost its parent. It must have been launched by the exact
+   commands of `dev-local.sh`, or be a Next server that listens on 3140. A server on another
+   port, or a command that only names those files (a lint run), is left alone.
+3. Port 3140 must stay free for 3 seconds, so a server that was still starting is seen.
+4. The stack is checked again and the undo journal is replayed.
+5. The lock is released.
+
+The exit code is 130 for Ctrl-C, 143 for `kill` and 1 for the limit. A signal that arrives
+after the tests finished but before the result is printed ends the run with the same code,
+whether the tests passed or failed, and never with `ok`.
+
+A kept lock: when a process of the run may still be alive, or a server of this checkout still
+holds 3140, the runner prints `the stack lock is KEPT` with what may be alive and the command
+that clears the lock. It offers `kill -9` only for a pid that is confirmed to be the run's.
+A pid or a process group it could not identify comes with a command to look at it first. The
+lock carries the first confirmed pid, or the runner's own pid when there is none, and the next
+command is refused with the reminder to check 3140. A dead pid in that refusal does not mean
+the app server is gone. Stop what is left, check that nothing listens on 3140, then clear the
+lock with the printed command. A listener that belongs to another checkout fails
+the run but does not keep the lock.
+
+What a browser run does not cover:
+
+- Requests from the app server to the stack, and requests a spec sends from Node
+  (`page.request`), are not checked one by one. If the stack were replaced and put back
+  between the two checks, only the container ids and start times would show it.
+- The browser limit does not apply to `page.request`. A contract test
+  (`src/test/contracts/playwright-safety.test.ts`) keeps the admitted specs on plain paths.
+- A run stopped while the fixture is still being created can leave that run's synthetic
+  people and businesses behind; one stopped later runs the spec's own cleanup. See
+  "Maintenance of retained and leftover runs".
+- `kill -9` of the runner cannot be caught. Playwright then finishes on its own, and the
+  lock stays until it is cleared by hand. Check that nothing listens on 3140 first.
+- The two receiving specs commit stock history, which no role can delete, so their rows
+  stay when they pass.
+- The other e2e files and `e2e/next-ten` have no way onto this stack.
+
 Withheld from the stack, and refused by `pnpm verify:phase` before it takes the lock:
 
-- e2e files (`e2e/**`). The app server and the browser they start send requests that do
-  not pass through the fixture's per-request checks.
+- Every other e2e file (`e2e/**`).
 - Live suites that live-suite admission refuses.
 
   Scope of admission. Admission is a drift guard over plainly written suites, not a
@@ -211,11 +283,18 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
   refuses a body with a line that starts with a backslash (`assertNoMetaCommandLine` in
   `pilot-fresh-sql.ts`). These hold only for requests that go through the fixture.
 
-  Refused today: suites that build their own Supabase client or do not use the shared
-  fixture (the older unified and fuzzy search suites, the import suites and `pilot-live`).
+  Refused today, because each builds its own Supabase client or does not use the shared
+  fixture:
+  - `src/app/api/search/unified-search-live.test.ts`
+  - `src/domains/identity/identity-on-write.test.ts`, `normalize.test.ts` and
+    `tenant-isolation.test.ts` in the same folder
+  - `src/domains/import/p3-live.test.ts` and `src/domains/import/tenant-isolation.test.ts`
+  - `src/lib/jobs/tenant-isolation.test.ts`
+  - `src/test/fixtures/pilot-live.test.ts`
+
   The wrapper never hands them keys, and `src/test/live-db-target.ts` refuses them
-  without a verified run. The X-Wines search suite
-  (`src/app/api/search/xwines-search-live.test.ts`) now runs through the legacy live
+  without a verified run. The X-Wines search, fuzzy search and import hardening suites are
+  admitted: `src/app/api/search/xwines-search-live.test.ts` runs through the legacy live
   helper, [legacy-live.ts](../../src/test/fixtures/legacy-live.ts) (`openLegacyLive`),
   which inserts a legacy suite's synthetic rows in the owner session, hands it a
   signed-in fixture client and deletes only the rows it inserted; it is the path for
@@ -614,6 +693,28 @@ migration as split statements, which the bootstrap history check and
 change records the old text of 0166 and is refused the same way. Rebuild either with
 `pnpm db:bootstrap --recreate`, which removes this project's volumes and any synthetic
 data in them.
+
+### Migration history
+
+`pnpm db:bootstrap` and `pnpm db:migrate` record the full text of each migration file.
+Before a run uses the stack, the recorded version, name and md5 of the text of every
+migration are compared with this checkout, in order. Any difference is refused.
+
+A stack built before the text was recorded has NULL there. Its versions and names can
+match while the files it was built from were different, so it is refused too. When
+rebuilding is not an option, for example because the stack holds data to keep, accept it
+for one run by name:
+
+```
+pnpm verify:phase <paths...> --allow-legacy-history
+pnpm db:test:forward --allow-legacy-history
+pnpm db:test:rollback --allow-legacy-history
+```
+
+The run then prints `WARNING: migration file text was NOT compared`. Say so wherever its
+result is reported. The flag has no effect on a history that holds its text, and it never
+accepts a wrong version or name, an empty array, or text recorded for some rows only.
+`db:bootstrap`, `db:migrate`, `agent:viewer` and `demo:restaurant` have no such flag.
 
 ## Hand-built stacks: default privileges
 

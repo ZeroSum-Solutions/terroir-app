@@ -67,7 +67,7 @@ export function phraseWordIndex(words: readonly string[], phrase: string): numbe
 
 /** Phrases that flip a facet from "wanted" to "ruled out", already in the
  *  shape normalize() produces (no apostrophes: "isn't" arrives as "isnt"). */
-const NEGATION_PHRASES: readonly string[] = [
+export const NEGATION_PHRASES: readonly string[] = [
   "not", "no", "nothing", "nothin", "without", "except", "excluding", "besides", "minus",
   "isnt", "arent", "dont", "doesnt", "didnt", "wasnt", "werent", "wont", "cant",
   "other than", "apart from", "rather than", "anything but", "but not",

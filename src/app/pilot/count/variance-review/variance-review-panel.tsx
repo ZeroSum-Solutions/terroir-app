@@ -11,6 +11,9 @@ import styles from "../../service/pilot-flow.module.css";
 const formatMl = (value: number) => `${value.toLocaleString("en-US")} ml`;
 const formatSignedMl = (value: number) => `${value > 0 ? "+" : ""}${value.toLocaleString("en-US")} ml`;
 
+/** "2026-12-20 23:30 UTC": wines in one report can be compared between different counts. */
+const minute = (instant: string) => `${instant.slice(0, 10)} ${instant.slice(11, 16)} UTC`;
+
 const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card";
 const PILL = "inline-flex w-fit max-w-full items-center rounded-pill border border-rule-strong/70 bg-surface-raised px-3 py-1 font-mono text-xs font-medium text-ink-soft";
 const KPI_TILE = "rounded-lg border border-rule bg-surface-raised/90 p-sm";
@@ -77,6 +80,30 @@ function EvidenceList({
   );
 }
 
+function PackageWindowLine({ window }: { window: ScopedPackageReconciliation["window"] }) {
+  if (!window) return null;
+  const closing = <time dateTime={window.cutoff}>{minute(window.cutoff)}</time>;
+  return (
+    <p data-package-window className={`${styles.mono} mt-xs text-xs text-ink-soft`}>
+      {window.openingAt ? (
+        <>
+          {window.openingBasis === "first_delivery" ? "No stock at " : "Counted "}
+          <time dateTime={window.openingAt}>{minute(window.openingAt)}</time>
+          {window.openingBasis === "first_delivery" ? ", then counted " : " to "}{closing}
+        </>
+      ) : window.closingSessionIds.length > 0 ? (
+        <>Counted {closing}, with no earlier count to compare</>
+      ) : (
+        <>Not counted by {closing}</>
+      )}
+    </p>
+  );
+}
+
+function PackageNote({ note }: { note?: string }) {
+  return note ? <p role="note" className={`${styles.riskNote} mt-sm`}>{note}</p> : null;
+}
+
 function PackageReconciliationCard({
   pkg,
   selectedId,
@@ -91,9 +118,11 @@ function PackageReconciliationCard({
       <article className={CARD} data-package-id={pkg.packageId} data-reconciliation-status="unavailable">
         <p className={PILL}>Unavailable · {pkg.reason === "ambiguous_revision" ? "Ambiguous history" : "Incomplete history"}</p>
         <h3 className="mt-sm font-serif text-xl text-ink">{pkg.label}</h3>
+        <PackageWindowLine window={pkg.window} />
         <p role="status" className={`${styles.riskNote} mt-sm`}>{pkg.message}</p>
+        <PackageNote note={pkg.note} />
         <dl className="my-md grid grid-cols-2 gap-sm sm:grid-cols-4">
-          <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Observed count</span></dt><dd className={KPI_VALUE}><strong>{formatMl(pkg.counted)}</strong></dd></div>
+          <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Observed count</span></dt><dd className={KPI_VALUE}><strong>{pkg.counted === null ? "Not counted" : formatMl(pkg.counted)}</strong></dd></div>
           <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Expected</span></dt><dd className={KPI_VALUE}><strong>Unavailable</strong></dd></div>
           <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Attributed</span></dt><dd className={KPI_VALUE}><strong>Unavailable</strong></dd></div>
           <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Unexplained</span></dt><dd className={KPI_VALUE}><strong>Unavailable</strong></dd></div>
@@ -110,6 +139,8 @@ function PackageReconciliationCard({
     <article className={CARD} data-package-id={pkg.packageId} data-reconciliation-status="available">
       <p className={PILL}>Available · Opening {formatMl(pkg.openingMl)}</p>
       <h3 className="mt-sm font-serif text-xl text-ink">{pkg.label}</h3>
+      <PackageWindowLine window={pkg.window} />
+      <PackageNote note={pkg.note} />
       <dl className="my-md grid grid-cols-2 gap-sm sm:grid-cols-4">
         <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Expected</span></dt><dd className={KPI_VALUE}><strong>{formatMl(pkg.expected)}</strong></dd></div>
         <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Counted</span></dt><dd className={KPI_VALUE}><strong>{formatMl(pkg.counted)}</strong></dd></div>
@@ -185,6 +216,9 @@ export function VarianceReviewPanel({
           Window: <time dateTime={view.openingAt}>{view.openingAt}</time> to{" "}
           Cutoff <time dateTime={view.cutoff}>{view.cutoff}</time>
         </p>
+        {view.packages.some((pkg) => pkg.window) ? (
+          <p className="mt-xs text-sm text-ink-soft">Each wine is compared between its own two counts. Their times are on its card.</p>
+        ) : null}
         {view.isSyntheticDemo ? (
           <p role="note" className="mt-sm rounded-lg border border-rule bg-surface-raised px-sm py-xs text-sm text-ink-soft">
             <strong>{view.scenarioLabel ?? "Synthetic demo"}:</strong>{" "}
@@ -195,6 +229,8 @@ export function VarianceReviewPanel({
           <p role="status" className={`${styles.riskNote} mt-sm`}>
             Reconciliation unavailable: {view.unavailableReason ?? "History is incomplete for this shift window."}
           </p>
+        ) : view.status === "partial" && view.unavailableReason ? (
+          <p role="status" className={`${styles.riskNote} mt-sm`}>{view.unavailableReason}</p>
         ) : null}
       </header>
       {view.packages.map((pkg) => (

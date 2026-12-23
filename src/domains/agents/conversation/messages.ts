@@ -1,4 +1,5 @@
 import { COUNT_PROPOSAL_KIND, proposalFailureMessage } from "../proposal";
+import { TURN_STOPPED_TEXT } from "./conversation-state";
 import type { TurnFailure, TurnRefusal, TurnResult } from "./ports";
 import { readNotice, withNotice } from "./read-labels";
 
@@ -50,6 +51,7 @@ const FAILURES: Record<TurnFailure, string> = {
   tool_error: "A lookup failed, so that couldn’t be finished. Nothing was changed.",
   model_unavailable: "Ask Terroir isn’t available right now. Send the same message again in a moment.",
   proposal_unavailable: "That couldn’t be prepared right now. Send the same message again in a moment.",
+  stopped: TURN_STOPPED_TEXT,
   context_invalid: "Ask Terroir isn’t available right now. Send the same message again in a moment.",
   tools_unavailable: "Ask Terroir isn’t available right now. Send the same message again in a moment.",
 };

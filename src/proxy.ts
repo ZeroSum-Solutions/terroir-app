@@ -4,6 +4,7 @@ import { getAppOrigin } from "@/lib/auth/redirects";
 import { NOT_FOUND_DOCUMENT, NOT_FOUND_DOCUMENT_CSP } from "@/lib/pilot/not-found-document";
 import { classifyPilotRoute } from "@/lib/pilot/route-policy";
 import { createNonce, pageContentPolicy, strictTransportSecurity } from "@/lib/security/content-policy";
+import { NON_PAGE_CSP } from "@/lib/security/response-headers";
 
 const ROUTER_TRANSPORT_HEADERS = [
   "next-action", "rsc", "next-router-state-tree", "next-router-prefetch",
@@ -17,13 +18,15 @@ function hasRouterTransport(request: NextRequest): boolean {
 }
 
 /**
- * A top-level browser navigation to a denied address gets the branded page;
- * every API, asset, router, script or non-GET request keeps the plain denial.
+ * A top-level browser navigation to a denied address gets the branded page.
+ * When public/sw.js passes one on, the browser sends "empty" with "navigate".
+ * Every API, asset, router, script or non-GET request keeps the plain denial.
  * Both bodies are constants, so neither says which addresses exist.
  */
 function isBrowserDocumentRequest(request: NextRequest): boolean {
+  const destination = request.headers.get("sec-fetch-dest");
   return request.method === "GET"
-    && request.headers.get("sec-fetch-dest") === "document"
+    && (destination === "document" || destination === "empty" && request.headers.get("sec-fetch-mode") === "navigate")
     && !/^\/(api|_next)(\/|$)/i.test(request.nextUrl.pathname)
     && !hasRouterTransport(request);
 }
@@ -41,7 +44,7 @@ function notFound(request: NextRequest): NextResponse {
   }
   return new NextResponse("Not found.", {
     status: 404,
-    headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" },
+    headers: { ...headers, "Content-Type": "text/plain; charset=utf-8", "Content-Security-Policy": NON_PAGE_CSP },
   });
 }
 

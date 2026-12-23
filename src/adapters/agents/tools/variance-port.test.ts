@@ -96,6 +96,47 @@ describe("variance-port & agent registry wiring", () => {
     });
   });
 
+  it("labels a wine compared between other counts than the stated window, and only that wine", async () => {
+    const [pkg] = sampleView().packages;
+    const window = { openingBasis: "count" as const, openingSessionIds: [], closingSessionIds: [id(401)] };
+    vi.mocked(readLiveReconciliationWindow).mockResolvedValue(sampleView({ packages: [
+      { ...pkg, window: { ...window, openingAt: OPEN_AT, cutoff: CLOSE_AT } },
+      { ...pkg, packageId: id(202), window: { ...window, openingAt: OPEN_AT, cutoff: "2026-12-20T22:45:00.000000Z" } },
+    ] }));
+    const ports = createAgentToolPorts(FAKE_CLIENT, NOW);
+    const read = await ports.variance!.readVariance({ businessId: id(1), venueId: id(2), actorId: id(11), actorUserId: id(10) }, { includePos: true });
+    expect(read.packages.map((row) => row.label)).toEqual([
+      pkg.label, `${pkg.label} (counted 2026-12-20 16:00 UTC to 2026-12-20 22:45 UTC)`,
+    ]);
+  });
+
+  it("says a wine had no stock at the opening instead of claiming it was counted then, and names a delivery left out", async () => {
+    const [pkg] = sampleView().packages;
+    const window = { openingAt: OPEN_AT, cutoff: CLOSE_AT, openingSessionIds: [], closingSessionIds: [id(401)] };
+    vi.mocked(readLiveReconciliationWindow).mockResolvedValue(sampleView({ packages: [
+      { ...pkg, window: { ...window, openingBasis: "first_delivery" } },
+      { ...pkg, packageId: id(202), note: "A delivery came later.", window: { ...window, openingBasis: "count" } },
+    ] }));
+    const ports = createAgentToolPorts(FAKE_CLIENT, NOW);
+    const read = await ports.variance!.readVariance({ businessId: id(1), venueId: id(2), actorId: id(11), actorUserId: id(10) }, { includePos: true });
+    expect(read.packages.map((row) => row.label)).toEqual([
+      `${pkg.label} (no stock at 2026-12-20 16:00 UTC, then counted 2026-12-20 23:30 UTC)`,
+      `${pkg.label} (a later delivery is not counted yet)`,
+    ]);
+  });
+
+  it("passes a wine nobody has counted through as null, not zero", async () => {
+    const { packageId, wineId, label, vintageYear, packageVolumeMl } = sampleView().packages[0];
+    vi.mocked(readLiveReconciliationWindow).mockResolvedValue(sampleView({ status: "partial", packages: [{
+      status: "unavailable", packageId, wineId, label, vintageYear, packageVolumeMl,
+      expected: null, counted: null, variance: null, attributed: null, unexplained: null, reason: "incomplete_history",
+      message: "No count has covered it.", evidenceIds: [], citations: [], count: null,
+      window: { openingAt: null, cutoff: CLOSE_AT, openingBasis: "none", openingSessionIds: [], closingSessionIds: [] },
+    }] }));
+    const result = await createAgentReadToolRegistry(FAKE_CLIENT, NOW).run(makeContext(), EXPLAIN_VARIANCE_TOOL, {});
+    expect(result.data).toMatchObject({ status: "partial", packages: [{ status: "unavailable", label, countedMl: null, varianceMl: null }] });
+  });
+
   it("caches repeated identical scope+query calls within one turn", async () => {
     vi.mocked(readLiveReconciliationWindow).mockResolvedValue(sampleView());
     const ports = createAgentToolPorts(FAKE_CLIENT, NOW);

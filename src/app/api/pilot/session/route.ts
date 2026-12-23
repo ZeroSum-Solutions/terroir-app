@@ -1,7 +1,7 @@
 import { readPilotJson, pilotBodyResponse } from "@/lib/pilot/request-body";
 import { z } from "zod";
 
-import { consumeAuthAttempt } from "@/lib/auth/attempt-rate-limit";
+import { consumeSignInAttempt, rememberSignIn } from "@/lib/auth/attempt-rate-limit";
 import { clearSessionCookies, endSessions, isSessionEnded, pinSession } from "@/lib/auth/pinned-session";
 import { classifyAuthError, isSameOrigin } from "@/lib/auth/session-http";
 import { createVerifiedSessionClient } from "@/lib/supabase/server";
@@ -34,7 +34,7 @@ export async function POST(request: Request): Promise<Response> {
     return pilotBodyResponse(error) ?? json("Enter a valid email and password.", 400);
   }
 
-  const attempt = consumeAuthAttempt(request.headers);
+  const attempt = consumeSignInAttempt(request.headers, input.email);
   if (!attempt.ok) {
     return Response.json({ message: "Too many sign-in attempts. Try again shortly." }, {
       status: 429,
@@ -60,6 +60,7 @@ export async function POST(request: Request): Promise<Response> {
       return json(unavailable ? "Sign-in is temporarily unavailable." : "Email or password was not recognized.", unavailable ? 503 : 401);
     }
     session.persistSessionCookies();
+    rememberSignIn(request.headers, input.email);
     return Response.json(
       { authenticated: true },
       { status: 200, headers: NO_STORE },

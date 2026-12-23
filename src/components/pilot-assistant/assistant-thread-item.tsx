@@ -16,6 +16,8 @@ export type AssistantThreadEntry = {
   readStateBadge?: ReadStateBadge;
   evidence?: EvidenceGroup[];
   proposal?: AnyProposalView | AnyProposalSummary;
+  /** The server hasn't stored how this turn ended yet. */
+  pending?: boolean;
   reloadedProposal?: { id: string; status: string | null };
 };
 

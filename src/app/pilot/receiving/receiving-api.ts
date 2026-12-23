@@ -189,7 +189,8 @@ export type SubmitOutcome =
   | { kind: "recorded"; receipt: ReceiptView }
   | { kind: "conflict"; message: string }
   | { kind: "context"; state: ContextState }
-  | { kind: "error"; message: string };
+  /** `refused` is set when the server said a definite no: the details are invalid, or the approval is gone. */
+  | { kind: "error"; message: string; refused?: "invalid" | "not_approved" };
 
 export type ReceiptSubmission = {
   operationKey: string;
@@ -231,6 +232,8 @@ export async function submitReceipt(
     // already consumed the body.
     if (response.status === 401) return { kind: "context", state: { kind: "signed-out" } };
     if (response.status === 403) return { kind: "context", state: { kind: "denied" } };
+    if (response.status === 400) return { kind: "error", message: messageOf(body), refused: "invalid" };
+    if (response.status === 503 && z.object({ code: z.literal("stock_approval_unavailable") }).safeParse(body).success) return { kind: "error", message: messageOf(body), refused: "not_approved" };
     if (!response.ok) return { kind: "error", message: messageOf(body) };
     const parsed = receiptBodySchema.safeParse(body);
     if (!parsed.success || parsed.data.canonicalSubmission !== JSON.stringify(receiptSubmissionSchema.parse({ ...submission, expectedActorUserId: scope.actorUserId })) || parsed.data.receipt.operationKey !== submission.operationKey

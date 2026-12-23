@@ -6,7 +6,7 @@ export const AUTH_LINK_ERROR = "link";
 
 export const AUTH_ERROR_MESSAGES = {
   invalid_email: "Enter a valid email address.",
-  invalid_password: "Password must be at least 6 characters.",
+  invalid_password: "Password must be at least 8 characters.",
   password_mismatch: "Passwords do not match.",
   invalid_credentials: "Email or password is incorrect.",
   rate_limited: "Too many attempts. Try again shortly.",
@@ -67,8 +67,9 @@ export function getAppOrigin(): string {
     );
   }
 
-  const isLoopback = isLoopbackHost(url.hostname);
-  if (url.protocol !== "https:" && !isLoopback) {
+  // Any other scheme can have the origin "null", which is what a sandboxed page sends.
+  const isLocalHttp = url.protocol === "http:" && isLoopbackHost(url.hostname);
+  if (url.protocol !== "https:" && !isLocalHttp) {
     throw new Error("NEXT_PUBLIC_APP_URL must use HTTPS outside localhost.");
   }
   if (process.env.NODE_ENV === "production" && url.protocol !== "https:") {

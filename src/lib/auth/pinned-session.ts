@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import type { AuthFailure, VerifiedUser } from "@/lib/auth/session-http";
 import { requireSupabasePublicConfig } from "@/lib/supabase/config";
 import { createVerifiedSessionClient } from "@/lib/supabase/server";
+import { sessionCookieOptions } from "@/lib/supabase/session-cookies";
 import { createStatelessAuthClient } from "./stateless-client";
 
 /** One access token, and the person Auth says it belongs to. */
@@ -76,14 +77,14 @@ export async function setPassword(accessToken: string, currentPassword: string, 
   return new AuthApiError("Password update refused", response.status, code);
 }
 
-/** Removes this app's sign-in cookies from the browser. Asks Auth nothing. */
+/** Removes this app's sign-in cookies from the browser, with the attributes they are written with. Asks Auth nothing. */
 export async function clearSessionCookies(): Promise<void> {
   const { url, cookieName } = requireSupabasePublicConfig();
-  // The Auth client's own default name, and the numbered pieces a long session is split into.
+  // The Auth client's own default name, and the numbered pieces a long value is split into.
   const base = cookieName ?? `sb-${new URL(url).hostname.split(".")[0]}-auth-token`;
   const store = await cookies();
   for (const { name } of store.getAll()) {
     const rest = name.startsWith(base) ? name.slice(base.length) : null;
-    if (rest !== null && /^(?:|\.\d+|-code-verifier)$/.test(rest)) store.set(name, "", { path: "/", sameSite: "lax", maxAge: 0 });
+    if (rest !== null && /^(?:-code-verifier)?(?:\.\d+)?$/.test(rest)) store.set(name, "", { ...sessionCookieOptions(), maxAge: 0 });
   }
 }
