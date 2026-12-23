@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
-import { receivingScopeSchema, type ReceivingDraft } from "@/domains/pilot/receiving/review-draft";
+import { receivingScopeSchema, receivingStorage, scopeStorageKey, type ReceivingDraft } from "@/domains/pilot/receiving/review-draft";
 import { confirmDeliveryRow, deliveryDraftSchema, editDeliveryRow, emptyDelivery, newDeliveryRow, prepareDeliveryRow, rechooseDeliveryRow, recordDeliveryRow, releaseDeliveryRow, zeroDeliveryRow,
   type DeliveryDraft, type DeliveryPatch, type DeliveryRow } from "@/domains/pilot/receiving/delivery-review";
 import { importDeliveryList } from "@/domains/pilot/receiving/delivery-import";
@@ -157,6 +157,8 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
     needsRow: live.draft?.kind === "csv" && !live.draft.rows.some(row => row.id === live.draft?.activeRowId), bind, edit, select, rechoose, changeRows, prepare, release, acknowledge,
     /** The rows as they were last kept, also while a save is running and the screen has not caught up. */
     keptRows: () => ref.current.draft?.rows ?? [],
+    /** True when the kept list is no longer the one this window read, so no change made from here can be kept until the page is reloaded. */
+    stale: () => { const basis = ref.current.snapshot; try { return basis !== null && receivingStorage()?.getItem(scopeStorageKey(basis.value.scope, "delivery")) !== basis.raw; } catch { return false; } },
     confirm: () => { try { const row = active(); return row ? changeRow(confirmDeliveryRow(row)) : false; } catch { return false; } },
     zero: () => { try { const draft = current(), row = active(); return row ? retain({ ...draft, activeRowId: null, rows: draft.rows.map(item => item.id === row.id ? zeroDeliveryRow(row) : item) }) : false; } catch { return false; } },
     importText: (text: string) => { try { const draft = current(); if (draft.rows.length) return false; return retain(importDeliveryList(draft.scope, text, () => crypto.randomUUID())); } catch { if (!suspended.current) update({ ...ref.current, notice: "Check the column names and row values, then load the list again." }); return false; } },

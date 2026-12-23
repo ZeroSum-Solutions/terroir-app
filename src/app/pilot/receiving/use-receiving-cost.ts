@@ -11,7 +11,7 @@ import { clearCostPointer, CostAccessError, loadCostPermission, readCostPointer,
 type Verification = "checking" | "verified" | "unavailable" | "denied";
 const partitionKey = (scope: ReceivingScope) => `${scope.actorUserId}:${scope.businessId}:${scope.venueId}`;
 function gate() { let release = () => {}; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; }
-export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => ReceivingDraft | null, restore: (draft: ReceivingDraft) => void, legacyPending = false, onAccessLost: () => void = () => {}, releaseRow: (operationKey: string) => boolean = () => false) {
+export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => ReceivingDraft | null, restore: (draft: ReceivingDraft) => void, legacyPending = false, onAccessLost: () => void = () => {}, releaseRow: (operationKey: string) => boolean | "stale" = () => false) {
   const actorUserId = scope?.actorUserId, businessId = scope?.businessId, venueId = scope?.venueId;
   const identity = actorUserId ? `${actorUserId}:${businessId}:${venueId}` : null;
   const [state, setState] = useState<{ identity: string | null; verification: Verification; checking: boolean; allowed: boolean; blocked: boolean; record: PrivateCostRecord | null; draft: CostDraft | null; notice: string | null; outstanding: number; retentionUncertain: boolean; boundPending: boolean; phase: "idle" | "preparing" | "recovering" | "abandoning" }>(

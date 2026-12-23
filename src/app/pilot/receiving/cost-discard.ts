@@ -33,7 +33,7 @@ export async function keepRecoveredPointer(record: PrivateCostRecord, believed: 
  * and in one go. The row goes back to review first: once the pointer is gone, nothing else would stop it from being sent without its cost.
  * When anything can't be read or kept, the pointer stays.
  */
-export function finishCostDiscard(record: PrivateCostRecord, asked: CostPointer | null, release: (operationKey: string) => boolean): "finished" | "unfinished" | "changed" {
+export function finishCostDiscard(record: PrivateCostRecord, asked: CostPointer | null, release: (operationKey: string) => boolean | "stale"): "finished" | "unfinished" | "changed" {
   const scope = record.scope, operationKey = record.draft.attempt?.operationKey;
   try {
     if (asked?.id !== record.id || !unchanged(scope, asked)) return "changed";
@@ -42,8 +42,8 @@ export function finishCostDiscard(record: PrivateCostRecord, asked: CostPointer 
       // A copy sent without a cost under this key may be in stock already, so its row stays as it was sent. The pointer goes once that is settled.
       if (copy.kind === "pending" && copy.operation.submission.operationKey === operationKey) return "finished";
       const sent = () => readDeliveryDraft(scope, () => crypto.randomUUID()).rows.some(row => row.operationKey === operationKey && (row.status === "prepared" || row.status === "legacy_pending"));
-      // Still sent although this window had nothing to open: its list is out of date, and trying again here can't change that.
-      if (sent()) { const opened = release(operationKey); if (sent()) return opened ? "changed" : "unfinished"; }
+      // Still sent although this window had nothing to open, or its list is out of date: trying again here can't change that. Only a refused write is worth trying again.
+      if (sent()) { const opened = release(operationKey); if (sent()) return opened === false ? "unfinished" : "changed"; }
     }
     return clearCostPointer(scope, asked) ? "finished" : "unfinished";
   } catch { return "unfinished"; }
