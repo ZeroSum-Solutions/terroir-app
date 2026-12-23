@@ -98,7 +98,7 @@ export function TeamClient() {
   };
   const wanted = ownedTeam(load.owned, link)?.businessId ?? "";
   return (
-    <HeldScreen held={heldBy(load.confirmed, session.checks)} onRetry={checkAgain} onClear={() => setCleared((value) => value + 1)}>
+    <HeldScreen held={heldBy(load.confirmed, session.checks)} onRetry={checkAgain} onClear={wanted === "" ? undefined : () => setCleared((value) => value + 1)}>
       <LinkNotice link={link} />
       <div className="grid gap-xl">
         {load.owned.length > 1 || wanted === "" ? (

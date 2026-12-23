@@ -26,7 +26,7 @@ export function mayPass(sent: Refused): boolean {
  * Hides a page while the server hasn't said whose it is, and keeps what was typed in it. Someone else may have signed
  * in from another tab, so nothing of it is readable or usable until the same account is confirmed.
  */
-export function HeldScreen({ held, onRetry, onClear, children }: { held: Held | null; onRetry: () => void; /** Drops what was typed, which would otherwise stop someone leaving. */ onClear?: () => void; children: ReactNode }) {
+export function HeldScreen({ held, onRetry, onClear, children }: { held: Held | null; onRetry: () => void; /** Drops what was typed, which would otherwise stop someone leaving. Left out when the page has no form. */ onClear?: () => void; children: ReactNode }) {
   const content = useRef<HTMLDivElement>(null), reason = useRef<HTMLParagraphElement>(null);
   const before = useRef<{ focus: HTMLElement | null; top: number } | null>(null);
   const [cleared, setCleared] = useState(false);
@@ -61,7 +61,7 @@ export function HeldScreen({ held, onRetry, onClear, children }: { held: Held | 
         <div className="grid justify-items-start gap-md">
           {held.message === null
             ? <p role="status" className="text-control text-ink-soft">Checking your account…</p>
-            : <p ref={reason} tabIndex={-1} role="alert" className="text-control text-risk-ink outline-none">{held.message}{cleared ? "" : " Anything you typed is still here."}</p>}
+            : <p ref={reason} tabIndex={-1} role="alert" className="text-control text-risk-ink outline-none">{held.message}{cleared || !onClear ? "" : " Anything you typed is still here."}</p>}
           <PressButton onClick={() => { pressed.current = true; onRetry(); }}>Try again</PressButton>
           {onClear && held.message !== null && !cleared
             ? <PressButton onClick={() => { onClear(); setCleared(true); reason.current?.focus(); }}>Clear what I typed</PressButton> : null}

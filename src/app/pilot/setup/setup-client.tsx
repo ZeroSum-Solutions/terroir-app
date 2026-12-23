@@ -21,7 +21,7 @@ type Links = { kind: "reading"; again: boolean } | { kind: "read" } | { kind: "f
 type Load =
   | { kind: "loading" } | { kind: "signed-out" }
   | { kind: "unavailable"; message: string }
-  | { kind: "ready"; status: SetupStatusView; contexts: WorkspaceContext[]; links: Links; confirmed: Confirmed; session: number; asked: number };
+  | { kind: "ready"; status: SetupStatusView; contexts: WorkspaceContext[]; links: Links; confirmed: Confirmed; session: number };
 
 /**
  * The page follows what the server says the account has, so a reload, another tab or a lost answer resumes at the
@@ -38,7 +38,7 @@ export function SetupClient() {
   const [cleared, setCleared] = useState(0);
   useEffect(() => {
     // Coming back to the tab only reads again. Until that says whose page this is, the page is held out of sight.
-    const failed = (sent: Refused) => setLoad((shown) => mayPass(sent) && shown.kind === "ready" && shown.session === session.changes && shown.asked === reload
+    const failed = (sent: Refused) => setLoad((shown) => mayPass(sent) && shown.kind === "ready" && shown.session === session.changes
       ? { ...shown, confirmed: failedAt(session.checks, sent.message) }
       : sent.status === 401 ? { kind: "signed-out" } : { kind: "unavailable", message: sent.message });
     const controller = new AbortController();
@@ -51,7 +51,7 @@ export function SetupClient() {
       // Shown before the next read: another account's page goes now, and the same account's comes back.
       setLoad((shown) => {
         const same = shown.kind === "ready" && shown.session === session.changes && shown.status.accountId === accountId ? shown : null;
-        return { kind: "ready", status: status.data, contexts: same?.contexts ?? [], confirmed: confirmedAt(session.checks), session: session.changes, asked: reload,
+        return { kind: "ready", status: status.data, contexts: same?.contexts ?? [], confirmed: confirmedAt(session.checks), session: session.changes,
           links: owned.length > 0 ? { kind: "reading", again: same !== null && (same.links.kind === "failed" || same.links.kind === "reading" && same.links.again) } : { kind: "read" } };
       });
       if (owned.length === 0) return;
@@ -95,9 +95,9 @@ export function SetupClient() {
     </div>
   );
   const { status, contexts, links } = load;
-  const page = (content: ReactNode) => <HeldScreen held={heldBy(load.confirmed, session.checks)} onRetry={checkAgain} onClear={() => setCleared((value) => value + 1)}><LinkNotice link={link} />{content}</HeldScreen>;
+  const page = (content: ReactNode, forms = true) => <HeldScreen held={heldBy(load.confirmed, session.checks)} onRetry={checkAgain} onClear={forms ? () => setCleared((value) => value + 1) : undefined}><LinkNotice link={link} />{content}</HeldScreen>;
   const account = status.accountId;
-  if (status.actor === "disabled") return page(<p role="alert" className={CARD}>This account is turned off. Ask the restaurant&apos;s owner to check it.</p>);
+  if (status.actor === "disabled") return page(<p role="alert" className={CARD}>This account is turned off. Ask the restaurant&apos;s owner to check it.</p>, false);
 
   if (status.owned.length === 0) {
     return page(
@@ -133,6 +133,7 @@ export function SetupClient() {
           </label>
         ) : null}
       </div>,
+      false,
     );
   }
   const context = contexts.find((item) => item.kind === "business" && item.tenantId === business.businessId && item.venueId === venue.venueId);

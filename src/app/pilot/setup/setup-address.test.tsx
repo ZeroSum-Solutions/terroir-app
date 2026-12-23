@@ -180,6 +180,7 @@ describe("set up opens what its link names", () => {
   });
 });
 
+const comeBack = async () => { await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); }); await settle(); };
 const shownText = () => { const copy = container.cloneNode(true) as Element; copy.querySelectorAll("[hidden]").forEach((part) => part.remove()); return copy.textContent; };
 
 describe("Back and Forward on set up", () => {
@@ -293,5 +294,47 @@ describe("a late answer to adding a venue", () => {
     await settle();
     expect(field("Add rooms")!.value).toBe("Back store");
     expect(namedNow()).toEqual({ businessId: id(1), venueId: id(11) });
+  });
+});
+
+describe("a failed account check on set up", () => {
+  it("keeps typed rooms when the read after a save never finished", async () => {
+    await open(at(1, 11));
+    await fill("Add rooms", "Back store");
+    await fill("Producer", "Example Estate");
+    await fill("Wine", "Rouge");
+    await act(async () => button("Add to the review list").click());
+    const working = vi.mocked(fetch).getMockImplementation()!;
+    let reads: () => Promise<Response> = () => new Promise<Response>(() => undefined);
+    vi.mocked(fetch).mockImplementation(async (url, init) => init?.method === "POST"
+      ? Response.json({ version: 1, kind: "add_wines", businessId: id(1), venueId: id(11), wines: [], added: 1, alreadyListed: 0, listedAgain: 0, replayed: false }) : reads());
+    await act(async () => button("Save 1 wine").click());
+    await settle();
+    reads = async () => Response.json({ message: "Setup is busy." }, { status: 503 });
+    await comeBack();
+    expect(shownText()).toContain("Setup is busy. Anything you typed is still here.");
+    vi.mocked(fetch).mockImplementation(working);
+    await act(async () => button("Try again").click());
+    await settle();
+    expect(field("Add rooms")!.value).toBe("Back store");
+  });
+
+  it.each([401, 403])("still clears the page when the check answers %s", async (code) => {
+    await open(at(1, 11));
+    await fill("Add rooms", "Back store");
+    vi.mocked(fetch).mockImplementation(async () => Response.json({ message: "No." }, { status: code }));
+    await comeBack();
+    expect(container.querySelector("form")).toBeNull();
+  });
+
+  it.each([["a link to somewhere they don't own", at(7, 71), "active"], ["an account that is turned off", at(1, 11), "disabled"]])("offers nothing to clear on %s", async (_what, href, actor) => {
+    status = { ...status, actor };
+    await open(href);
+    vi.mocked(fetch).mockImplementation(async () => Response.json({ message: "Setup is busy." }, { status: 503 }));
+    await comeBack();
+    expect(shownText()).toContain("Setup is busy.");
+    expect(shownText()).not.toContain("Anything you typed");
+    expect(button("Clear what I typed")).toBeUndefined();
+    expect(button("Try again")).toBeDefined();
   });
 });
