@@ -46,7 +46,8 @@ export function projectPhysicalLot(value: unknown, scope: CustodyScope): StockLo
     custodyLocationId: row.custody_location_id, locationLabel: row.location_label,
     packageCount: row.package_count, packageVolumeMl: row.package_volume_ml,
     materializedCount: row.materialized_count, identity: identity(row.identity_snapshot),
-    ...(row.received_at ? { receivedAt: row.received_at } : {}) });
+    // Only the order of deliveries rests on this date: one that can't be read is left out, not a reason to lose the stock.
+    ...(stockLotSchema.shape.receivedAt.safeParse(row.received_at).success && row.received_at ? { receivedAt: row.received_at } : {}) });
 }
 const balanceProjection = "owner_tenant_id,lot_id,account_id,unit_kind,quantity,posting_version,"
   + "account:stock_accounts!inner(id,owner_tenant_id,custody_location_id,kind,unit_kind,active,"
