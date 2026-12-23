@@ -60,6 +60,16 @@ describe("stock that both counts left out", () => {
     expect(rowFor(await read(week), WINE)).toMatchObject(MISSED);
   });
 
+  it("refuses a lot sold through between two counts that both left it out", async () => {
+    const week = venueWeek();
+    week.lot(1, WINE, at(1, "10:00"), 5);
+    week.lot(2, WINE, at(1, "10:00"), 2);
+    week.count(10, at(19, "23:00"), [{ lot: 1, after: 5 }]);
+    sellThrough(week, 2, [60, 61], 20);
+    week.count(11, at(20, "23:00"), [{ lot: 1, after: 5 }]);
+    expect(rowFor(await read(week), WINE)).toMatchObject({ status: "unavailable", variance: null });
+  });
+
   it("compares a wine whose older lot was sold through, long ago or after the counts", async () => {
     const week = venueWeek();
     week.lot(1, WINE, at(1, "10:00"), 5);
