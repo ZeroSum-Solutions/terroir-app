@@ -38,13 +38,16 @@ async function assertFreshPosRead(client:ReceivingDb,scope:CustodyScope){
  const grants=z.array(z.object({actor_id:custodyId,tenant_id:custodyId,tenant_kind:z.literal("business"),scope_kind:z.enum(["business_all","venue"]),venue_id:custodyId.nullable(),can_reconcile_pos:z.boolean(),revoked_at:z.null()})).safeParse(data);
  if(error||!grants.success||!grants.data.some(g=>g.actor_id===scope.actorId&&g.tenant_id===scope.tenantId&&g.can_reconcile_pos&&(g.scope_kind==="business_all"||g.venue_id===scope.venueId)))throw new Error("pos_read_denied");
 }
-export async function readPosWorkspace(client:ReceivingDb,actorUserId:string,scope:CustodyScope){const [rawObservations,rawLinks,rawEvents,rawLots,rawCatalog,stock,rawComps]=await Promise.all([
- pages(client,"pilot_pos_observations","id,owner_tenant_id,venue_id,package_id,source_system,source_event_id,source_revision,quantity_ml,financial_status,occurred_at,recorded_at,source_ref,provenance","id",scope),
+export async function readPosWorkspace(client:ReceivingDb,actorUserId:string,scope:CustodyScope){
+ // Links and comps first: the pour or sale each one names was already there, so a row added during the read cannot name one the later reads miss.
+ const [rawLinks,rawComps]=await Promise.all([
  pages(client,"pilot_pos_links","id,owner_tenant_id,venue_id,observation_id,physical_event_id,linked_at","id",scope),
+ pages(client,"pilot_pour_comps","id,owner_tenant_id,venue_id,pour_event_id","id",scope)]);
+ const [rawObservations,rawEvents,rawLots,rawCatalog,stock]=await Promise.all([
+ pages(client,"pilot_pos_observations","id,owner_tenant_id,venue_id,package_id,source_system,source_event_id,source_revision,quantity_ml,financial_status,occurred_at,recorded_at,source_ref,provenance","id",scope),
  pages(client,"physical_stock_events","id,owner_tenant_id,venue_id,bottle_id,lot_id,event_kind,before_state,after_state,occurred_at,reverses_event_id","id",scope),
  historicalLots(client,scope),
- pages(client,"pilot_v1_approved_catalog","approval_id,business_id,venue_id,package_id,producer_name,wine_name,volume_ml","approval_id",scope,"business_id"),readPhysicalStock(client,scope),
- pages(client,"pilot_pour_comps","id,owner_tenant_id,venue_id,pour_event_id","id",scope)]);
+ pages(client,"pilot_v1_approved_catalog","approval_id,business_id,venue_id,package_id,producer_name,wine_name,volume_ml","approval_id",scope,"business_id"),readPhysicalStock(client,scope)]);
  const seen=new Set<string>();function check(id:string,tenant:string,venue:string|null){if(tenant!==scope.tenantId||venue!==scope.venueId||seen.has(id))throw new Error("pos_scope_mismatch");seen.add(id);}
  const observations=rawObservations.map(v=>{const r=z.object({id:custodyId,owner_tenant_id:custodyId,venue_id:custodyId,package_id:custodyId,source_system:posObservationSchema.shape.sourceSystem,source_event_id:z.string(),source_revision:z.string(),quantity_ml:z.number(),financial_status:posObservationSchema.shape.financialStatus,occurred_at:z.string(),recorded_at:z.string(),source_ref:z.string(),provenance:posObservationSchema.shape.provenance}).parse(v);check(r.id,r.owner_tenant_id,r.venue_id);return posObservationSchema.parse({id:r.id,packageId:r.package_id,sourceSystem:r.source_system,sourceEventId:r.source_event_id,sourceRevision:r.source_revision,quantityMl:r.quantity_ml,financialStatus:r.financial_status,occurredAt:r.occurred_at,recordedAt:r.recorded_at,sourceRef:r.source_ref,provenance:r.provenance});});
  if(new Set(observations.map(o=>JSON.stringify([o.sourceSystem,o.sourceEventId,o.sourceRevision]))).size!==observations.length)throw new Error("pos_duplicate_external_record");

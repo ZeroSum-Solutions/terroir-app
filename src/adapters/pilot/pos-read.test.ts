@@ -19,6 +19,12 @@ describe("scoped POS read projections",()=>{
   for(const rows of [[{...comp,venue_id:id(99)}],[{...comp,pour_event_id:id(98)}],[comp,{...comp,id:id(61)}]])await expect(readPosWorkspace(db({pilot_pour_comps:rows}).client,actorUserId,scope)).rejects.toThrow();
   await expect(readPosWorkspace(db({pilot_pour_comps:[comp]},{table:"pilot_pour_comps",afterPage:0}).client,actorUserId,scope)).rejects.toThrow("pos_read_unavailable");
  });
+ it("still answers when a glass is poured and given away while it reads",async()=>{
+  stock();const live:Record<string,unknown[]>={physical_stock_events:[],pilot_pour_comps:[]},base=db(live).client as unknown as {from:(table:string)=>{then:(resolve:(v:unknown)=>unknown)=>unknown}};
+  // Each table holds what it held when its read began. Both new rows arrive once the first of the two tables has been read.
+  const client={from:(table:string)=>{const q=base.from(table),then=q.then;q.then=resolve=>then(value=>{if(table==="physical_stock_events"||table==="pilot_pour_comps"){const landed=db({physical_stock_events:[rawEvent],pilot_pour_comps:[{id:id(60),owner_tenant_id:scope.tenantId,venue_id:scope.venueId,pour_event_id:event.id}]}).client as unknown as typeof base;base.from=landed.from;}return resolve(value);});return q;}} as unknown as ReceivingDb;
+  expect((await readPosWorkspace(client,actorUserId,scope)).events).toHaveLength(1);
+ });
  it("rejects foreign rows and duplicated external identities, avoiding fabricated or duplicated commercial progress",async()=>{stock();for(const rows of [[{...rawObservation,owner_tenant_id:id(99)}],[rawObservation,{...rawObservation,id:id(44)}],[{...rawObservation,quantity_ml:1.5}]])await expect(readPosWorkspace(db({pilot_pos_observations:rows}).client,actorUserId,scope)).rejects.toThrow();});
  it("preserves historical pour package identity when all received bottles are opened, closed or retired",async()=>{
   // Source DTO regression, not executed receive/open/close proof: there is no
