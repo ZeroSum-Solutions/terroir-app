@@ -32,7 +32,7 @@ export function SetupClient() {
   const session = useSessionRevision();
   const [reload, setReload] = useState(0);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
-  const link = useOwnedLink();
+  const link = useOwnedLink(`${session.changes}:${load.kind === "ready" ? load.status.accountId : ""}`);
   const [again, setAgain] = useState(0);
   /** Grows when the person asks to drop what they typed. */
   const [cleared, setCleared] = useState(0);

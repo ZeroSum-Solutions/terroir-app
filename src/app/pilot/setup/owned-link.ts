@@ -36,15 +36,16 @@ export function ownedTeam(owned: readonly Business[], link: { businessId: string
  * The restaurant and venue in the address, which the header reads too, so the two never name different ones. Both ids
  * are null when the address names nothing; a broken link has empty ids, which match nothing.
  * Back and Forward change the address without asking. While something here is typed or being sent the page keeps what
- * it shows, says so, and sends nothing until the person chooses.
+ * it shows, says so, and sends nothing until the person chooses. `person` changes with the session and the account.
  */
-export function useOwnedLink() {
+export function useOwnedLink(person: string) {
   const pathname = usePathname(), live = useSearchParams().toString();
   const [shown, setShown] = useState(live);
   const [notice, setNotice] = useState<LinkNotice | null>(null);
-  // The words were about an earlier address. If the page is still held, the effect below says so again.
-  const [noticeFor, setNoticeFor] = useState(live);
-  if (noticeFor !== live) { setNoticeFor(live); setNotice(null); }
+  // The words were about an earlier address or person. If the page is still held, the effect below says so again.
+  const about = `${person}?${live}`;
+  const [noticeFor, setNoticeFor] = useState(about);
+  if (noticeFor !== about) { setNoticeFor(about); setNotice(null); }
   const inStep = useCallback(() => window.location.pathname === pathname && addressQuery() === shown, [pathname, shown]);
   useEffect(() => {
     // `live` only says that the address changed. The address itself is newer when this page has just changed it.
@@ -55,7 +56,7 @@ export function useOwnedLink() {
       if (requestWorkspaceNavigation(`${pathname}?${now}`)) { setShown(now); setNotice(null); } else setNotice("moved");
     });
     return () => { alive = false; };
-  }, [live, pathname, shown]);
+  }, [live, pathname, shown, person]);
   useEffect(() => {
     const sending = (event: Event) => { if (!inStep()) { event.preventDefault(); setNotice("moved"); } };
     window.addEventListener(SETUP_SEND, sending);

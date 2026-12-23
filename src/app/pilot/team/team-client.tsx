@@ -25,11 +25,11 @@ type Load =
 export function TeamClient() {
   const session = useSessionRevision();
   const [reload, setReload] = useState(0);
-  const link = useOwnedLink();
+  const [load, setLoad] = useState<Load>({ kind: "loading" });
+  const link = useOwnedLink(`${session.changes}:${load.kind === "ready" ? load.account : ""}`);
   const { businessId, venueId } = link;
   const [again, setAgain] = useState(0);
   const [cleared, setCleared] = useState(0);
-  const [load, setLoad] = useState<Load>({ kind: "loading" });
 
   const asked = `${reload}:${businessId ?? "none"}:${venueId ?? "none"}`;
 

@@ -48,6 +48,7 @@ afterEach(async () => {
 });
 
 const teamReads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("/api/pilot/team?")).length;
+const comeBack = () => act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
 const settle = async () => { for (let turn = 0; turn < 3; turn += 1) await act(async () => { await new Promise((done) => setTimeout(done, 0)); }); };
 async function open(href: string) {
   openAt(href);
@@ -200,5 +201,29 @@ describe("Back and Forward on team", () => {
     await settle();
     expect(posts).toEqual([]);
     expect(button("Stay here")).toBeDefined();
+  });
+});
+
+describe("the words about something unfinished", () => {
+  const refusePick = async () => {
+    await open(at(1, 11));
+    await typeEmail("new@example.test");
+    await pick("Restaurant", id(2));
+    expect(container.textContent).toContain("This page has something unfinished.");
+  };
+  it("go when the session changes", async () => {
+    await refusePick();
+    await act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); });
+    await settle();
+    expect(container.textContent).toContain("Give someone access to First Table");
+    expect(container.textContent).not.toContain("This page has something unfinished.");
+  });
+  it("go when a check finds another account", async () => {
+    await refusePick();
+    setup = () => Response.json({ ...status, accountId: id(91) });
+    await comeBack();
+    await settle();
+    expect(email()!.value).toBe("");
+    expect(container.textContent).not.toContain("This page has something unfinished.");
   });
 });
