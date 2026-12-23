@@ -1,17 +1,36 @@
+import { ModelStepFault, type ModelFaultCode } from "@/domains/agents/conversation/ports";
 import type { ModelInput, ModelPort, ModelStep } from "@/domains/agents/model";
+import { isOfferedIntent } from "./offered-tools";
 import {
   DEFAULT_STEP_COST_CENTS,
   type ProviderPolicyPort,
   type ServerProviderConfig,
   type TenantProviderPolicy,
 } from "./policy";
-import { buildRedactedOutboundPayload, resolveTurnRefs } from "./redact-payload";
+import { buildRedactedOutboundPayload, resolveTurnRefs, UnknownTurnRefError, type RedactedOutboundPayload } from "./redact-payload";
 import { executeProviderStep, ProviderTransportError } from "./transports";
 
 const PROPOSAL_ALREADY_CREATED_TEXT =
   "A proposal has already been prepared for this turn. Please review, confirm, or reject it before starting another action.";
 
 const FALLBACK_TRANSPORT_CODES = new Set<ProviderTransportError["code"]>(["timeout", "rate_limited", "unavailable"]);
+
+/** What an unusable reply is called. Its text is dropped here: it may repeat a name, an id or a token the model made up. */
+function faultCodeOf(error: unknown): ModelFaultCode {
+  if (error instanceof UnknownTurnRefError) return "unknown_ref";
+  if (!(error instanceof ProviderTransportError)) return "malformed_step";
+  if (error.code === "multi_tool_response") return "multiple_tools";
+  return error.code === "unoffered_tool" ? "unoffered_tool" : "malformed_step";
+}
+
+/** The step with its tokens turned back into record ids, or a throw when it names a record or a kind it wasn't offered. */
+function resolveStep(step: ModelStep, payload: RedactedOutboundPayload, input: ModelInput, policy: TenantProviderPolicy): ModelStep {
+  if (step.kind === "tool") return { kind: "tool", callId: step.callId, name: step.name, input: resolveTurnRefs(step.input, payload.refMap) };
+  if (step.kind !== "propose") return step;
+  const intent = resolveTurnRefs(step.intent, payload.refMap);
+  if (!isOfferedIntent(intent, input.context, new Set(policy.allowedDataClasses))) throw new ModelStepFault("malformed_step");
+  return { kind: "propose", intent };
+}
 
 export type LivePilotModelOptions = Readonly<{
   config: ServerProviderConfig | null;
@@ -24,6 +43,8 @@ export type LivePilotModelOptions = Readonly<{
 function policyAllowsConfig(policy: TenantProviderPolicy, config: ServerProviderConfig, stepCostCents: number): boolean {
   if (!policy.allowed) return false;
   if (!policy.consentRevision || policy.consentRevision.trim().length === 0) return false;
+  // Without the words of the question there is nothing to ask a provider.
+  if (!policy.allowedDataClasses.includes("conversation_text")) return false;
   if (policy.provider !== config.provider) return false;
   if (policy.model !== config.model) return false;
   if (!Number.isFinite(policy.budgetRemainingCents) || policy.budgetRemainingCents < stepCostCents) return false;
@@ -34,6 +55,8 @@ function policyAllowsConfig(policy: TenantProviderPolicy, config: ServerProvider
  * Live `ModelPort` with per-step tenant consent/budget preflight, explicit
  * outbound redaction + turn-local ref tokens, strict single-decision transport
  * validation, and clean guided fallback when live execution is unavailable.
+ * A reply that arrived but can't be used is a `ModelStepFault`, which the turn
+ * tells the model once so it can correct itself.
  * A person's Stop (`signal`) rejects before spend is reserved and before the
  * provider is called, and cancels a call in flight.
  */
@@ -84,34 +107,18 @@ export function createLivePilotModel(options: LivePilotModelOptions): ModelPort 
       signal?.throwIfAborted();
       const payload = buildRedactedOutboundPayload(input, policy);
 
-      let rawStep: ModelStep;
+      let step: ModelStep;
       try {
-        rawStep = await executeProviderStep({
-          config: options.config,
-          payload,
-          deadlineMs: policy.deadlineMs,
-          fetchImpl: options.fetchImpl,
-          signal,
-        });
+        step = resolveStep(await executeProviderStep({
+          config: options.config, payload, deadlineMs: policy.deadlineMs, fetchImpl: options.fetchImpl, signal,
+        }), payload, input, policy);
       } catch (error) {
-        if (error instanceof ProviderTransportError && FALLBACK_TRANSPORT_CODES.has(error.code)) {
-          return runFallback(input, signal);
-        }
-        throw error;
+        signal?.throwIfAborted();
+        if (error instanceof ProviderTransportError && FALLBACK_TRANSPORT_CODES.has(error.code)) return runFallback(input, signal);
+        throw error instanceof ModelStepFault ? error : new ModelStepFault(faultCodeOf(error));
       }
-
-      if (rawStep.kind === "tool") {
-        const resolvedInput = resolveTurnRefs(rawStep.input, payload.refMap);
-        return { kind: "tool", callId: rawStep.callId, name: rawStep.name, input: resolvedInput };
-      }
-
-      if (rawStep.kind === "propose") {
-        const resolvedIntent = resolveTurnRefs(rawStep.intent, payload.refMap);
-        proposalEmitted = true;
-        return { kind: "propose", intent: resolvedIntent };
-      }
-
-      return rawStep;
+      if (step.kind === "propose") proposalEmitted = true;
+      return step;
     },
   };
 }

@@ -7,7 +7,9 @@ import { jsonSnapshot } from "./json-value";
 import { canonicalId } from "./ids";
 import { countItemsIn, type OfferedCountItem } from "./propose-count-step";
 import { proposeFromTurn, type OfferedPair } from "./propose-step";
-import type { EvidenceRef, ModelMessage, ModelToolSpec, TurnFailure, TurnInput, TurnResult } from "./ports";
+import {
+  ModelStepFault, type EvidenceRef, type ModelFaultCode, type ModelMessage, type ModelToolSpec, type TurnFailure, type TurnInput, type TurnResult,
+} from "./ports";
 import { readStateOf, turnRead, type ReadLabels, type TurnRead } from "./read-labels";
 import { stoppableWriter, unlessStopped } from "./stop";
 import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
@@ -26,7 +28,8 @@ import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
  *   escape), then validated. A malformed step, an unknown tool, a tool
  *   error or a tool input or output that is not plain JSON data is fed back to
  *   the model once as a tool message; the second fault of any kind in the same
- *   turn fails it.
+ *   turn fails it. A model adapter reports a reply it could not turn into a step
+ *   the same way (`ModelStepFault`); any other error from it means it is unavailable.
  * - Tool input, tool output and a proposal intent are each copied once into a
  *   plain JSON snapshot (`jsonSnapshot`). Validation, the transcript, the tool
  *   call and the writer all use that one snapshot, never the original value.
@@ -158,7 +161,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   let lookupFaults = 0;
 
   /** Feeds one fault back to the model, or fails the turn on the second. */
-  const fault = (reason: TurnFailure, callId?: string, code?: ToolRefusalCode): TurnResult | null => {
+  const fault = (reason: TurnFailure, callId?: string, code?: ToolRefusalCode | ModelFaultCode): TurnResult | null => {
     faults += 1;
     if (faults > FAULT_BUDGET) return { kind: "failed", reason };
     const text = JSON.stringify(code === undefined ? { error: reason } : { error: reason, code });
@@ -172,9 +175,12 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     try {
       raw = await unlessStopped(input.signal, () => input.model.next(
         { context: adapterCopy(context), messages: messages.map((message) => ({ ...message })), tools: structuredClone(specs) }, input.signal));
-    } catch {
+    } catch (error) {
       if (input.signal?.aborted) return STOPPED;
-      return { kind: "failed", reason: "model_unavailable" };
+      if (!(error instanceof ModelStepFault)) return { kind: "failed", reason: "model_unavailable" };
+      const stop = fault(error.code === "unoffered_tool" ? "unknown_tool" : "invalid_step", undefined, error.code);
+      if (stop) return stop;
+      continue;
     }
     if (input.signal?.aborted) return STOPPED;
     const read = readStep(raw);

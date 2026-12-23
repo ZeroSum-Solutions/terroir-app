@@ -17,6 +17,24 @@ export type TurnModel = ModelPort;
 export type TurnTools = ToolRegistry;
 export type { EvidenceRef, ModelMessage, ModelStep, ModelToolSpec };
 
+/** How a model's reply can be unusable: broken, more than one call, a tool it wasn't offered, or a record it was never shown. */
+export const MODEL_FAULT_CODES = ["malformed_step", "multiple_tools", "unoffered_tool", "unknown_ref"] as const;
+export type ModelFaultCode = (typeof MODEL_FAULT_CODES)[number];
+
+/**
+ * Thrown by a model whose reply arrived but can't be used. The turn tells the
+ * model once and lets it correct itself; any other error from a model means it
+ * could not be reached. Only the code is kept, never what the reply said.
+ */
+export class ModelStepFault extends Error {
+  readonly code: ModelFaultCode;
+  constructor(code: ModelFaultCode) {
+    super(code);
+    this.name = "ModelStepFault";
+    this.code = code;
+  }
+}
+
 /**
  * What one successful tool call cited: its leading references the turn kept,
  * how many distinct observations it made, and how many were dropped to share
