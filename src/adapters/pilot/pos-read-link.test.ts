@@ -32,6 +32,13 @@ describe("a sale that got another version before its match arrived", () => {
     await expect(check({ pilot_pos_observations, pilot_pos_links: [linkRow(74, 71, 75)] })).rejects.toThrow("pos_rejected");
   });
 
+  it("still gets its receipt when the match and another version are both saved during the check", async () => {
+    let reads = 0;
+    const pilot_pos_observations = [sale, saleRow(80, at, { source_event_id: "42", source_revision: "2" })];
+    await expect(check({ pilot_pos_observations, get pilot_pos_links() { return reads++ ? [linkRow(74, 71, 72)] : []; } })).resolves.toBeUndefined(); expect(reads).toBe(2);
+    await expect(check({ pilot_pos_observations }, { failure: { table: "pilot_pos_links", afterPage: 1 } })).rejects.toThrow("pos_uncertain");
+  });
+
   it("says it doesn't know when a read fails, and reads nothing for a sale entered by hand", async () => {
     for (const table of ["pilot_pos_links", "pilot_pos_observations"]) await expect(check({ pilot_pos_observations: [sale] }, { failure: { table, afterPage: 0 } })).rejects.toThrow("pos_uncertain");
     const db = fakeDatabase({}); await assertOneSaleVersion(db.client, observe); expect(db.asked).toEqual([]);

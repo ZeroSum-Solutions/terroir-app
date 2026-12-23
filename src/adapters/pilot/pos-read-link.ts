@@ -24,9 +24,9 @@ export async function assertOneSaleVersion(client: ReceivingDb, request: PosRequ
     return parsed.data;
   };
   const { tenantId, venueId } = request.scope;
-  const saved = await read(linkRow, client.from("pilot_pos_links").select("observation_id,physical_event_id")
-    .eq("owner_tenant_id", tenantId).eq("venue_id", venueId).eq("observation_id", command.observationId).eq("physical_event_id", command.physicalEventId).limit(1));
-  if (saved.length) return;
+  const isSaved = async () => (await read(linkRow, client.from("pilot_pos_links").select("observation_id,physical_event_id")
+    .eq("owner_tenant_id", tenantId).eq("venue_id", venueId).eq("observation_id", command.observationId).eq("physical_event_id", command.physicalEventId).limit(1))).length > 0;
+  if (await isSaved()) return;
   const [sale] = await read(saleRow, client.from("pilot_pos_observations").select("id,source_system,source_event_id,source_revision")
     .eq("owner_tenant_id", tenantId).eq("venue_id", venueId).eq("id", command.observationId).limit(1));
   if (!sale) return;
@@ -34,5 +34,6 @@ export async function assertOneSaleVersion(client: ReceivingDb, request: PosRequ
   const others = await read(versionRow, client.from("pilot_pos_observations").select("id")
     .eq("owner_tenant_id", tenantId).eq("venue_id", venueId).eq("source_event_id", sale.source_event_id)
     .in("source_system", posFamilySystems(sale.source_system)).neq("source_revision", sale.source_revision).limit(1));
-  if (others.length) throw new Error("pos_rejected");
+  // This same match may have been saved while the check ran, and its retry must still get the receipt.
+  if (others.length && !await isSaved()) throw new Error("pos_rejected");
 }

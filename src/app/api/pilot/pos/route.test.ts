@@ -1,12 +1,12 @@
 import { describe,it,expect,vi,beforeEach } from "vitest";
 import { actorUserId,scope,observe,link,receipt,linkReceipt,workspace,id } from "@/domains/pilot/pos/fixtures.test-helper";
-const mocks=vi.hoisted(()=>({context:vi.fn(),read:vi.fn(),commit:vi.fn(),version:vi.fn()}));vi.mock("@/adapters/pilot/pos-context",()=>({posContext:mocks.context}));vi.mock("@/adapters/pilot/pos-read",()=>({readPosWorkspace:mocks.read}));vi.mock("@/adapters/pilot/pos-ledger",()=>({commitPos:mocks.commit}));
+const mocks=vi.hoisted(()=>({context:vi.fn(),read:vi.fn(),commit:vi.fn(),version:vi.fn(),fresh:vi.fn()}));vi.mock("@/adapters/pilot/pos-context",()=>({posContext:mocks.context}));vi.mock("@/adapters/pilot/pos-read",()=>({readPosWorkspace:mocks.read,assertFreshPosRead:mocks.fresh}));vi.mock("@/adapters/pilot/pos-ledger",()=>({commitPos:mocks.commit}));
 vi.mock("@/adapters/pilot/pos-read-link",()=>({assertOneSaleVersion:mocks.version}));
 import { GET,POST } from "./route";
 import { PosWindowTooLarge } from "@/adapters/pilot/pos-window-read";
 import { StockTooLargeError } from "@/domains/custody/stock-read";
 function request(body:unknown=observe){return new Request(`http://localhost/api/pilot/pos?businessId=${scope.tenantId}&venueId=${scope.venueId}`,{method:"POST",body:JSON.stringify(body)});}
-beforeEach(()=>{vi.clearAllMocks();mocks.context.mockResolvedValue({kind:"resolved",client:{},actorUserId,scope,permission:true});mocks.read.mockResolvedValue(workspace);mocks.commit.mockResolvedValue(receipt);});
+beforeEach(()=>{vi.clearAllMocks();mocks.context.mockResolvedValue({kind:"resolved",client:{},actorUserId,scope,permission:true});mocks.read.mockResolvedValue(workspace);mocks.commit.mockResolvedValue(receipt);mocks.fresh.mockResolvedValue(undefined);});
 describe("business POS admission",()=>{
  it("returns permission false and no data for unassigned access, never consulting commercial tables",async()=>{mocks.context.mockResolvedValue({kind:"resolved",client:{},actorUserId,scope,permission:false});const r=await GET(request());expect(await r.json()).toEqual({actorUserId,scope,permission:false,packages:[],observations:[],events:[],links:[]});expect(r.headers.get("cache-control")).toBe("no-store");expect((await POST(request())).status).toBe(403);expect(mocks.read).not.toHaveBeenCalled();expect(mocks.commit).not.toHaveBeenCalled();});
  it("authenticates before reads/writes and binds actual actor/scope despite client presentation",async()=>{mocks.context.mockResolvedValueOnce({kind:"response",response:Response.json({}, {status:401})});expect((await GET(request())).status).toBe(401);expect(mocks.read).not.toHaveBeenCalled();for(const r of [{...observe,actorUserId:id(99)},{...observe,scope:{...scope,actorId:actorUserId}},{...observe,scope:{...scope,venueId:id(99)}}])expect((await POST(request(r))).status).toBe(403);expect(mocks.commit).not.toHaveBeenCalled();});
@@ -16,6 +16,12 @@ describe("business POS admission",()=>{
   const get=()=>GET(new Request(`http://localhost/api/pilot/pos?businessId=${scope.tenantId}&venueId=${scope.venueId}`));
   for(const error of [new StockTooLargeError(),new PosWindowTooLarge("pos_read_too_large")]){mocks.read.mockRejectedValueOnce(error);const r=await get();expect(r.status).toBe(413);expect(await r.json()).toEqual({message:expect.stringContaining("Trying again won’t help"),actorUserId,scope});}
   mocks.read.mockRejectedValueOnce(new Error("pos_read_unavailable"));expect((await get()).status).toBe(503);
+ });
+ it("names nobody as allowed when access was withdrawn during a read that is too large, or can't be checked again",async()=>{
+  for(const error of [new StockTooLargeError(),new PosWindowTooLarge("pos_read_too_large")]){
+   mocks.read.mockRejectedValueOnce(error);mocks.fresh.mockRejectedValueOnce(new Error("pos_read_denied"));const r=await GET(request());
+   expect(r.status).toBe(413);expect(await r.json()).toEqual({message:expect.stringContaining("Trying again won’t help")});expect(mocks.fresh).toHaveBeenLastCalledWith({},scope);
+  }
  });
  it("passes an older period to the read, refuses a bad one, and names the test file tools only when they are on",async()=>{
   const get=(query="")=>GET(new Request(`http://localhost/api/pilot/pos?businessId=${scope.tenantId}&venueId=${scope.venueId}${query}`));

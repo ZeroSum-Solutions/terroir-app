@@ -33,7 +33,8 @@ async function historicalLotChunk(client:ReceivingDb,scope:CustodyScope,lotIds:s
  if(data.length===0)return rows;
  }
 }
-async function assertFreshPosRead(client:ReceivingDb,scope:CustodyScope){
+/** Throws unless the person still has sales access now. A long read can outlast it. */
+export async function assertFreshPosRead(client:ReceivingDb,scope:CustodyScope){
  const{data,error}=await client.from("scope_grants").select("actor_id,tenant_id,tenant_kind,scope_kind,venue_id,can_reconcile_pos,revoked_at")
  .eq("actor_id",scope.actorId).eq("tenant_id",scope.tenantId).is("revoked_at",null);
  const grants=z.array(z.object({actor_id:custodyId,tenant_id:custodyId,tenant_kind:z.literal("business"),scope_kind:z.enum(["business_all","venue"]),venue_id:custodyId.nullable(),can_reconcile_pos:z.boolean(),revoked_at:z.null()})).safeParse(data);
