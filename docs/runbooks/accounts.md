@@ -35,8 +35,8 @@ refuses the token 6 minutes after **Continue**, which allows a minute for clocks
 When Auth cannot be reached to end the session, the cookie is still removed. The page then says
 that it could not confirm the end; after a sign-in or sign-out the app log has "A password reset
 left open on this device was not ended." No browser holds the token any more. A copy of it
-would still work at Auth itself, not in the app, until it expires: one hour after **Continue**
-with `jwt_expiry` as in `supabase/config.toml`. The same is true of a browser that was closed.
+would still work in the app for those 6 minutes, and at Auth itself until it expires: one hour
+after **Continue** with `jwt_expiry` as in `supabase/config.toml`. The same is true of a browser that was closed.
 Do not set `jwt_expiry` below 10 minutes on any project, or a reset has less than its 5 minutes.
 
 ## The operator command
