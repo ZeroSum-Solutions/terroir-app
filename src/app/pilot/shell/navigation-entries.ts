@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { Archive, Compass, ListChecks, PackageOpen, ShoppingCart, Store, Sun, Users, Wine } from "lucide-react";
+import { Archive, Compass, ListChecks, PackageOpen, ShoppingCart, SlidersHorizontal, Store, Sun, Users, Wine } from "lucide-react";
 import { workspaceHref, type WorkspaceContext, type WorkspacePath } from "@/domains/personas/workspace-context";
 
 /** One link in the workspace navigation. `pathname` marks the current page. */
@@ -8,7 +8,7 @@ export type NavigationEntry = { pathname: string; href: string; label: string; I
 const ICONS: Record<string, LucideIcon> = {
   "/pilot/today": Sun, "/pilot/service": Wine, "/pilot/receiving": PackageOpen,
   "/pilot/count": ListChecks, "/pilot/collection": Archive, "/pilot/discovery": Compass,
-  "/pilot/setup": Store, "/pilot/team": Users, "/pilot/purchasing": ShoppingCart,
+  "/pilot/setup": Store, "/pilot/setup/venue": SlidersHorizontal, "/pilot/team": Users, "/pilot/purchasing": ShoppingCart,
 };
 
 function entry(path: WorkspacePath, label: string, context: WorkspaceContext): NavigationEntry {
@@ -41,6 +41,6 @@ export function manageEntries(context: WorkspaceContext): NavigationEntry[] {
   if (context.kind !== "business") return [];
   return [
     entry("/pilot/purchasing", "Purchasing", context),
-    ...(context.owner ? [entry("/pilot/setup", "Set up", context), entry("/pilot/team", "Team", context)] : []),
+    ...(context.owner ? [entry("/pilot/setup", "Set up", context), entry("/pilot/setup/venue", "Venue settings", context), entry("/pilot/team", "Team", context)] : []),
   ];
 }
