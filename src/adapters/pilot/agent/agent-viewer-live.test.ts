@@ -19,9 +19,9 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { afterAll, beforeAll, describe, expect, onTestFinished, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
-import { ownerSql, raiseGrantFlags, venueGrantIdOf, withLedgerFixture } from "@/adapters/agents/context/live.test-helper";
+import { raiseGrantFlags, withLedgerFixture } from "@/adapters/agents/context/live.test-helper";
 import { createPilotFreshFixture, type PilotFreshFixture } from "@/test/fixtures/pilot-fresh";
 import { liveRunRequested, loadFreshRuntimeEnv, ownerTargetFor, type VerifiedRuntime } from "@/test/fixtures/pilot-fresh-env";
 import { runOwnerQuery, sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
@@ -389,10 +389,7 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
       expect(await refusedThenRun("pilot_materialize_bottles_batch", request({ version: 1, lotIds: [lotId] })))
         .toMatchObject({ createdBottles: 3, replayed: false });
 
-      // The shared helper cannot raise the place flags. They are set on this run's own grant and put back.
-      const grant = sqlLiteral(venueGrantIdOf(seeded, "a1Cost", venue));
-      onTestFinished(() => ownerSql(`update public.scope_grants set can_manage_places = false, can_place_sealed = false where id = ${grant};`));
-      ownerSql(`update public.scope_grants set can_manage_places = true, can_place_sealed = true where id = ${grant};`);
+      raiseGrantFlags(seeded, "a1Cost", venue, ["can_manage_places", "can_place_sealed"]);
       const [home] = ownerQuery(`select distinct custody_location_id from public.physical_bottles where lot_id = ${sqlLiteral(lotId)}`);
       const bin = randomUUID();
       const place = await person.rpc("pilot_commit_venue_place", request({
