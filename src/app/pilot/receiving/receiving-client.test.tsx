@@ -832,4 +832,11 @@ describe("ReceivingClient", () => {
     expect(mintedKeys).toEqual(KEYS.slice(1));
   });
 
+  it("doesn’t hold the page for an empty delivery list the browser couldn’t keep", async () => {
+    grant.canReceive = false; const real = localStorage.setItem.bind(localStorage);
+    vi.spyOn(localStorage, "setItem").mockImplementation((name, value) => { if (name.includes(":delivery:")) throw new Error("quota"); real(name, value); });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(CONTEXT_OK()));
+    const container = await mount(<ReceivingClient />);
+    expect(container.querySelector("[data-pilot-receiving-no-receive]")).not.toBeNull();
+  });
 });
