@@ -35,6 +35,16 @@ describe("C8 cost review licensed controls", () => {
     const open = await render(view({ draft, record: record("prepared"), abandon }), true); const button = open.host.querySelector("button")!;
     expect(button.textContent).toBe("Discard if not in stock"); expect(open.host.textContent).toContain("isn’t confirmed as in stock yet"); expect(open.host.textContent).not.toContain("haven’t been saved to stock"); expect(button.disabled).toBe(false); await act(async () => button.click()); expect(abandon).toHaveBeenCalledTimes(1); await act(async () => open.root.unmount());
   });
+  it("offers to discard a cost that is still only being entered, without claiming anything about stock", async () => {
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const draft = { ...upgradeCostDraft({ version: 1, scope, query: "", packageCount: "1", sourceRef: "", attempt: null }), costAmount: "1.00" };
+    const abandon = vi.fn(), record = { id, revision: 2, state: "draft", scope, draft, submission: null } as unknown as ReturnType<typeof useReceivingCost>["record"];
+    const render = async (canDiscard: boolean, patch: Partial<ReturnType<typeof useReceivingCost>> = {}) => { const host = document.createElement("div"), root = createRoot(host);
+      await act(async () => root.render(<ReceivingCostReview cost={view({ draft, record, abandon, ...patch })} disabled canDiscard={canDiscard} />)); return { host, root, button: [...host.querySelectorAll("button")].find(item => item.textContent === "Discard this cost") }; };
+    const busy = await render(false); expect(busy.button?.disabled).toBe(true); expect(busy.host.textContent).not.toContain("in stock"); await act(async () => busy.root.unmount());
+    const open = await render(true); expect(open.button?.disabled).toBe(false); await act(async () => open.button!.click()); expect(abandon).toHaveBeenCalledTimes(1); await act(async () => open.root.unmount());
+    const unkept = await render(true, { record: null }); expect(unkept.button).toBeUndefined(); await act(async () => unkept.root.unmount());
+  });
   it("offers to finish a discard, and doesn’t say the cost isn’t kept", () => {
     const draft = { ...upgradeCostDraft({ version: 1, scope, query: "", packageCount: "1", sourceRef: "", attempt: null }), costAmount: "12.00" };
     const record = { id, revision: 3, state: "abandoned", scope, draft, submission: null } as unknown as ReturnType<typeof useReceivingCost>["record"];
