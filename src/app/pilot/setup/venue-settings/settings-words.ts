@@ -27,10 +27,6 @@ export function valuesOf(settings: VenueSettingsValues): VenueSettingsValues {
 export function changedFields(from: VenueSettingsValues, to: VenueSettingsValues): Field[] {
   return FIELDS.filter((field) => from[field] !== to[field]);
 }
-/** Only what a person changed, to carry over onto newer stored settings. The rest follows what is stored. */
-export function ownChanges(from: VenueSettingsValues, to: VenueSettingsValues): Partial<VenueSettingsValues> {
-  return Object.fromEntries(changedFields(from, to).map((field) => [field, to[field]]));
-}
 
 /** "USD", "USD and EUR", "USD, EUR and GBP". */
 export function listWords(items: readonly string[]): string {
