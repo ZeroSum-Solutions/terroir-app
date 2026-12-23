@@ -62,6 +62,18 @@ describe("exact bottle immutable history and existing undo eligibility", () => {
       }
     }
   });
+  it("does not undo a pour or waste once a later count set the bottle's level, but undoes one recorded after it", () => {
+    const [pour, waste] = historyFixture().events;
+    const at = (remainingMl: number, stateVersion: number) => ({ ...bottle, remainingMl, stateVersion });
+    const count = historyEvent(3, { kind: "count", before: at(400, 3), after: at(400, 4) });
+    const later = historyEvent(4, { before: at(400, 4), after: at(300, 5) });
+    const h = historyFixture({ bottle: at(300, 5), events: [pour, waste, count, later] });
+    for (const event of [pour, waste]) {
+      expect(historyUndoEligibility(h, event)).toEqual({ eligible: false, reason: "A later count set this bottle's level." });
+      expect(() => createHistoryUndoRequest(h, event.eventId, id(500), true, h.actorUserId, scope, bottle.bottleId)).toThrow("history_undo_ineligible");
+    }
+    expect(historyUndoEligibility(h, later)).toEqual({ eligible: true, restoreMl: 100 });
+  });
   it("orders tied timestamps by exact event ID and preserves PostgreSQL microseconds", () => {
     const a = { recordedAt: "2026-10-14T12:00:00.000001Z", eventId: id(99) };
     const b = { recordedAt: "2026-10-14T12:00:00.000002Z", eventId: id(1) };

@@ -49,6 +49,16 @@ describe("identity-bound operation lifecycle across stock refresh", () => {
     expect(view.container.textContent).toContain("busy:false"); expect(view.container.textContent).toContain("Recorded.");
     expect(confirmed).toHaveBeenCalledExactlyOnceWith(first);
   });
+  it("tells someone whose undo was refused to count again if the level is wrong", async () => {
+    send.mockResolvedValue({ kind: "stale" });
+    const undo: PhysicalRequest = { ...first, operationKey: id(26), command: createServiceCommand(after, scope, { kind: "undo", operationKey: id(26),
+      reversalOfOperationKey: first.operationKey, restoreMl: 125, confirmsSameBottlePresent: true }) };
+    const view = await mount(); await act(async () => view.root.render(<Harness request={undo} />));
+    await click(view.container, "First");
+    expect(view.container.textContent).toContain("Not recorded: this bottle was counted or changed after that entry. Discard it and reload. If the amount left is wrong, count the bottle again.");
+    await click(view.container, "Clear"); await act(async () => view.root.render(<Harness />)); await click(view.container, "First");
+    expect(view.container.textContent).toContain("Not recorded: stock changed since you started.");
+  });
   it("keeps a late old-identity acknowledgement out of the new UI and its busy state", async () => {
     const settles: Array<(value: TransportOutcome) => void> = [];
     send.mockImplementation(() => new Promise<TransportOutcome>(resolve => settles.push(resolve)));
