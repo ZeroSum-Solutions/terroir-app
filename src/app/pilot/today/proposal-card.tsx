@@ -1,11 +1,12 @@
 "use client";
 import { packageWord } from "@/lib/pilot/package-words";
-import { useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { proposalFailureMessage, type ProposalView } from "@/domains/agents";
 import { formatReceiptCost, receiptCostSchema } from "@/domains/pilot/receiving/cost";
-import { loadCost, postDecision, type ActionOutcome, type VenueSelection } from "./today-api";
+import { decisionState } from "./decision-state";
+import { loadCost, loadProposal, postDecision, type ActionOutcome, type VenueSelection } from "./today-api";
 import { formatVenueTime } from "./venue-time";
 
 const STATUS_TEXT: Record<ProposalView["status"], string> = {
@@ -50,19 +51,41 @@ export function formatCost(cost: unknown): string | null {
 }
 
 /** `canDecide` is false only when this person is known to lack the receive grant the server checks on confirm and reject. */
-type Props = { proposal: ProposalView; scope: VenueSelection; onChange: (proposal: ProposalView) => void; canDecide?: boolean };
+type Props = {
+  proposal: ProposalView;
+  scope: VenueSelection;
+  /** A decision was saved. This is how it left the receipt. `asked` is the one shown when it was sent. */
+  onChange: (proposal: ProposalView, asked: ProposalView) => void;
+  /** The receipt was read again. `asked` is the one shown when the read began, so an answer that comes too late can be told. */
+  onRead: (read: ProposalView, asked: ProposalView) => void;
+  canDecide?: boolean;
+  /** A reason typed here before and not sent, kept by the page because this card can move between its sections. */
+  draft?: string;
+  onDraft?: (reason: string) => void;
+};
 
 /** One proposal and the decisions a person can take on it. */
-export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Props) {
+export function ProposalCard({ proposal, scope, onChange, onRead, canDecide = true, draft = "", onDraft }: Props) {
   const [busy, setBusy] = useState(false);
   const [loadingCost, setLoadingCost] = useState(false);
-  const [notice, setNotice] = useState("");
-  const [reason, setReason] = useState("");
+  const [said, setNotice] = useState<{ about: string; text: string; canCheck: boolean } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [reason, setTyped] = useState(draft);
+  const setReason = (text: string) => { setTyped(text); setNoReason(false); onDraft?.(text); };
+  const [noReason, setNoReason] = useState(false);
+  const noReasonId = useId();
   const [cost, setCost] = useState<string | null>(null);
   const [costFailed, setCostFailed] = useState(false);
   // Retained across retries: a repeated undo with this key replays, never doubles.
   const undoKey = useRef<string | null>(null);
+  const newest = useRef(proposal);
+  const decisions = useRef(0);
+  useEffect(() => { newest.current = proposal; }, [proposal]);
   const { summary } = proposal;
+  // A message is about the state it was said in. Once another state shows, it is dropped, so it can't come back later.
+  const about = decisionState(proposal);
+  const notice = said?.about === about ? said : null;
+  if (said && !notice) setNotice(null);
   const waiting = proposal.status === "pending";
   // A prepared-cost proposal is decided by its creator under the private grant, not the receive grant (0172, agent_internal.authorize).
   const pending = waiting && (canDecide || proposal.kind === "receive.commit_prepared_cost");
@@ -75,17 +98,39 @@ export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Pr
     ? "Receive unknown quantity"
     : `Receive ${summary.packageCount} ${packageWord(summary.packageKind, summary.packageCount)}`;
 
+  if (noReason && !pending && !undoable) setNoReason(false);
+
   async function act(action: "confirm" | "reject" | "undo") {
-    if (action !== "confirm" && reason.trim() === "") { setNotice("Add a short reason first."); return; }
+    if (action !== "confirm" && reason.trim() === "") { setNoReason(true); return; }
     if (action === "undo") undoKey.current ??= crypto.randomUUID();
     const body: Record<string, string> = { proposalId: proposal.id, digest: proposal.digest };
     if (action !== "confirm") body.reason = reason.trim();
     if (action === "undo" && undoKey.current) body.undoKey = undoKey.current;
-    setBusy(true); setNotice("");
+    decisions.current += 1;
+    setBusy(true); setNotice(null); setNoReason(false);
     const outcome: ActionOutcome = await postDecision(action, scope, body);
     setBusy(false);
-    if (outcome.kind === "done") { setReason(""); onChange(outcome.proposal); return; }
-    setNotice(outcome.kind === "refused" ? outcome.message : "Not saved. Retry: the same request is sent again.");
+    if (outcome.kind === "done") { setReason(""); onChange(outcome.proposal, proposal); return; }
+    // No clear answer means it may have been saved, so the next step is to look, not to send it again.
+    setNotice(outcome.kind === "refused"
+      ? { about, text: outcome.message, canCheck: outcome.isStale }
+      : { about, text: "There was no clear answer, so this may already have been saved. Show the latest to check.", canCheck: true });
+  }
+
+  async function showLatest() {
+    const decided = decisions.current;
+    setChecking(true);
+    const latest = await loadProposal(scope, proposal.id);
+    setChecking(false);
+    const listed = newest.current;
+    // The page weighs every answer against its list, and reads the list again when they differ.
+    if (latest) onRead(latest, proposal);
+    // A decision sent since has its own message.
+    if (decisions.current !== decided) return;
+    if (!latest) { setNotice({ about, text: "The latest couldn’t load. This may already have been saved or changed. Try again.", canCheck: true }); return; }
+    // It was refreshed meanwhile and doesn't match, so any warning stays until the list has been read again.
+    if (listed !== proposal && decisionState(listed) !== decisionState(latest)) return;
+    setNotice(decisionState(latest) === about ? { about, text: latest.status === "pending" ? "Checked just now: this is still waiting for a decision." : "Checked just now: this has not been undone.", canCheck: true } : null);
   }
 
   async function showCost() {
@@ -130,7 +175,7 @@ export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Pr
       ) : null}
       {undoStockBlocked ? (
         <p role="status" className="rounded-lg border border-rule bg-surface-raised p-sm text-body-sm text-ink-soft">
-          Undo is unavailable because these bottles have moved, been opened, or already been reversed.
+          Undo is unavailable because these bottles have been counted, moved, opened, or already reversed. If a confirmed count includes them, undo that count first.
         </p>
       ) : null}
       {undoPermissionBlocked ? (
@@ -150,10 +195,13 @@ export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Pr
             className="min-h-12 rounded-[14px] border border-edge bg-surface px-md text-base font-normal text-ink focus-ring"
             value={reason}
             maxLength={1000}
+            aria-invalid={noReason || undefined}
+            aria-describedby={noReason ? noReasonId : undefined}
             onChange={(event) => setReason(event.target.value)}
           />
         </label>
       ) : null}
+      {noReason ? <p id={noReasonId} role="alert" className="text-body-sm text-risk-ink">Add a short reason first.</p> : null}
       {pending || undoable ? (
         <div className="flex flex-wrap gap-sm pt-2xs">
           {pending ? <PressButton tone="primary" busy={busy} onClick={() => act("confirm")}>Confirm receipt</PressButton> : null}
@@ -162,9 +210,10 @@ export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Pr
         </div>
       ) : null}
       {notice ? (
-        <p role="alert" className="rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-body-sm text-risk-ink">
-          {notice}
-        </p>
+        <div role="alert" className="flex flex-wrap items-center gap-sm rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-body-sm text-risk-ink">
+          <p>{notice.text}</p>
+          {notice.canCheck ? <PressButton size="sm" busy={checking} onClick={showLatest}>Show the latest</PressButton> : null}
+        </div>
       ) : null}
     </article>
   );

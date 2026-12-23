@@ -79,7 +79,7 @@ describe("count proposals over HTTP", () => {
     answer(null, { code: "22023", message: "AGENT_COUNT_UNDO_UNAVAILABLE" });
     const response = await UNDO(post("/undo", { proposalId: PROPOSAL, digest: DIGEST, undoKey: OPERATION, reason: "Miscount" }));
     expect(response.status).toBe(409);
-    expect((await response.json()).message).toMatch(/counted or moved/);
+    expect((await response.json()).message).toMatch(/stock changed after the count/);
   });
 
   it("answers an undo of a count that never ran with the count's own refusal", async () => {
