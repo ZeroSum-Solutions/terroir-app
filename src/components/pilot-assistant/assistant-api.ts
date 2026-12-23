@@ -12,7 +12,8 @@ export type AssistantApiErrorKind = "signed-out" | "denied" | "conflict" | "unav
 export type AssistantApiErrorOutcome = { kind: AssistantApiErrorKind; message: string; status?: number; code?: string };
 export type AssistantApiOutcome<T> = { kind: "ok"; data: T } | AssistantApiErrorOutcome;
 export type ConversationRef = { id: string; turn: number };
-export type ReloadedTurn = StoredTurn & { proposalStatus: string | null };
+/** `overdue` marks a turn left unfinished for so long that its first attempt is presumed lost. */
+export type ReloadedTurn = StoredTurn & { proposalStatus: string | null; proposalUndoState?: string | null; overdue?: boolean };
 export type ProposalDecisionAction = "confirm" | "reject" | "undo";
 
 export type TurnSuccessData =
@@ -62,7 +63,9 @@ const storedTurnSchema = z.object({
 const reloadResponseSchema = z.object({
   scope: scopeSchema,
   conversation: z.object({ id: z.string(), lastTurn: z.number().int().min(0) }),
-  turns: z.array(storedTurnSchema.extend({ proposalStatus: z.string().nullable() })),
+  turns: z.array(storedTurnSchema.extend({
+    proposalStatus: z.string().nullable(), proposalUndoState: z.string().nullish(), overdue: z.boolean().optional(),
+  })),
 });
 const listResponseSchema = z.object({
   scope: scopeSchema,
@@ -152,6 +155,21 @@ export async function sendAgentTurn(params: SendAgentTurnParams): Promise<Assist
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   }, params.signal);
+  return readTurn(res);
+}
+
+/** Ends a question that was left unfinished, by its number alone, and says how it ended. It is never asked again. */
+export async function recoverAgentTurn(params: {
+  scope: AssistantScope; conversationId: string; turn: number; signal?: AbortSignal;
+}): Promise<AssistantApiOutcome<TurnSuccessData>> {
+  return readTurn(await fetchJson(`/api/pilot/agent/turn${scopeQuery(params.scope)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ conversationId: params.conversationId, turn: params.turn, recover: true }),
+  }, params.signal));
+}
+
+function readTurn(res: Awaited<ReturnType<typeof fetchJson>>): AssistantApiOutcome<TurnSuccessData> {
   if (!res.ok) return res.outcome;
   const raw = res.body && typeof res.body === "object" ? (res.body as Record<string, unknown>) : null;
   const conv = raw?.conversation && typeof raw.conversation === "object" ? (raw.conversation as Record<string, unknown>) : null;
@@ -173,10 +191,11 @@ export async function listConversations(params: {
   return parsed.success ? { kind: "ok", data: parsed.data.conversations } : { kind: "unavailable", message: "Your past chats couldn’t be loaded." };
 }
 
+/** Reads the newest turns of a chat, or the newest `before` one of them. */
 export async function reloadConversation(params: {
-  scope: AssistantScope; conversationId: string; signal?: AbortSignal;
+  scope: AssistantScope; conversationId: string; before?: number; signal?: AbortSignal;
 }): Promise<AssistantApiOutcome<ReloadConversationData>> {
-  const url = `/api/pilot/agent/conversations/${encodeURIComponent(params.conversationId)}${scopeQuery(params.scope)}`;
+  const url = `/api/pilot/agent/conversations/${encodeURIComponent(params.conversationId)}${scopeQuery(params.scope)}${params.before ? `&before=${params.before}` : ""}`;
   const res = await fetchJson(url, { method: "GET" }, params.signal);
   if (!res.ok) return res.outcome;
   const parsed = reloadResponseSchema.safeParse(res.body);

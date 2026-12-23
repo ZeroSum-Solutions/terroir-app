@@ -1,35 +1,30 @@
--- 0188: a delivery is not taken back or changed once a standing count includes it.
--- The count already says how many bottles are there, so taking the delivery out again would remove counted bottles.
--- Refused with the existing STOCK_REVERSAL_UNAVAILABLE: every reversal, and every replacement with another wine or number.
--- A replacement that changes only the cost, currency or reference still goes through while the count agrees with the receipt.
--- Replaces the 0153 receipt command (renamed by 0155) with one more check: same locks in the same order, and a replayed
--- key is still answered first. Signatures and access rights stay as they are, and no stored row changes.
+-- 0188: once a standing count includes a delivery, the delivery is not reversed or replaced any more, not even for its
+-- cost or reference. The count already says how many bottles are there. Refused with the existing STOCK_REVERSAL_UNAVAILABLE.
+-- A repeated key gets its stored answer and nothing else: the 0155 wrapper checked and retired bottles again after it.
+-- Same locks in the same order, same signatures and rights; no stored row changes.
+-- Known limit: a delivery counted and then replaced before 0188 leaves a replacement that no count includes, so that
+-- replacement can still be corrected. Count it to close it.
 
 -- A count stands unless the assistant's count was undone. Neither that count nor the one that put its figures back then counts.
 create function stock_internal.count_stands(p_operation_id uuid) returns boolean language sql stable security definer set search_path='' as $$
  select exists(select 1 from public.stock_operations co where co.id=p_operation_id
- and not exists(select 1 from public.agent_proposals ap where ap.owner_tenant_id=co.owner_tenant_id and ap.venue_id is not distinct from co.venue_id
+ and not exists(select 1 from public.agent_proposals ap where ap.owner_tenant_id=co.owner_tenant_id and ap.venue_id=co.venue_id
  and ap.kind='count.commit' and ap.undo_state='undone' and co.operation_key in (ap.operation_key,ap.undo_operation_key))) $$;
--- A delivery's bottles exist only from its receipt on, so any count of them is later. It covers the delivery at any place in
--- the venue, because a correction takes the whole delivery out, wherever its bottles were counted.
--- A replacement with the same wine and number stands for the same bottles, so it stays covered by the count before it.
+-- A delivery's bottles exist only from its receipt on, so any count of them is later. One place is enough: a correction
+-- takes the whole delivery out, wherever its bottles were counted.
 create function stock_internal.receipt_counted(p_tenant_id uuid,p_receipt_id uuid) returns boolean language sql stable security definer set search_path='' as $$
- with recursive same_bottles(receipt_id) as (select p_receipt_id union
- select older.receipt_id from same_bottles s join public.receipts r on r.id=s.receipt_id and r.owner_tenant_id=p_tenant_id
- join public.receipt_lines newer on newer.receipt_id=r.id
- join public.receipt_lines older on older.receipt_id=r.corrects_receipt_id and older.received_package_id=newer.received_package_id
- and older.received_packages=newer.received_packages)
- select exists(select 1 from same_bottles s join public.receipt_lines rl on rl.receipt_id=s.receipt_id and rl.owner_tenant_id=p_tenant_id
- join public.receipt_line_dispositions d on d.receipt_line_id=rl.id
+ select exists(select 1 from public.receipt_lines rl join public.receipt_line_dispositions d on d.receipt_line_id=rl.id
  join public.stock_lots l on l.origin_disposition_id=d.id and l.owner_tenant_id=p_tenant_id
  join public.physical_stock_events counted on counted.lot_id=l.id and counted.owner_tenant_id=p_tenant_id
- where counted.event_kind in ('count','sealed_count') and stock_internal.count_stands(counted.operation_id)) $$;
+ where rl.receipt_id=p_receipt_id and rl.owner_tenant_id=p_tenant_id
+ and counted.event_kind in ('count','sealed_count') and stock_internal.count_stands(counted.operation_id)) $$;
 revoke all on function stock_internal.count_stands(uuid),stock_internal.receipt_counted(uuid,uuid) from public,anon,authenticated,service_role;
 
 -- The assistant's undo and its undoEligible flag asked only about the assistant's own counts. A person's count closes it too.
 create or replace function agent_internal.receipt_counted(t uuid,receipt uuid) returns boolean language sql stable security definer set search_path='' as $$
  select stock_internal.receipt_counted(t,receipt) $$;
 
+-- The 0153 receipt command (renamed by 0155) with the count check, and the 0155 wrapper's bottle work at its end.
 create or replace function stock_internal.pilot_commit_receipt_v1(p_business_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare
@@ -40,7 +35,7 @@ declare
   op_id uuid:=gen_random_uuid(); receipt_id uuid; line_id uuid; disposition_id uuid; lot_id uuid;
   receive_id uuid; reverse_id uuid; orig public.stock_movements%rowtype;
   location_id uuid; physical_id uuid; boundary_id uuid; chosen_id uuid;
-  result_value jsonb; at_time timestamptz:=clock_timestamp(); rec record; ids uuid[];
+  result_value jsonb; at_time timestamptz; rec record; ids uuid[];
 begin
   if auth.role() is distinct from 'authenticated' or auth.uid() is null then
     raise exception using errcode='42501',message='STOCK_AUTH_REQUIRED';
@@ -178,14 +173,9 @@ begin
       or b.quantity is null or b.quantity-p.quantity_delta<0)) then
     raise exception using errcode='22023',message='STOCK_REVERSAL_UNAVAILABLE';
   end if;
-  -- 0188: a standing count already says what is there. Only a replacement that leaves the counted stock as it is may follow it:
-  -- same wine and number, and exactly that number still in stock. A bottle the count added would lose its record.
-  if command_kind<>'receive' and stock_internal.receipt_counted(p_business_id,target_receipt) and (command_kind='reverse'
-    or (select count(*)=1 and bool_and(rl.received_package_id=package and rl.received_packages=packages)
-      from public.receipt_lines rl where rl.receipt_id=target_receipt) is not true
-    or (select sum(b.quantity) from public.stock_balances b join public.stock_accounts a on a.id=b.account_id
-      where a.kind in ('available_sealed','quarantine') and b.lot_id in(select p.lot_id from public.stock_postings p where p.movement_id=orig.id))
-      is distinct from packages) then
+  -- 0188: every lock is held here, so a count is either in or still to come. Once one stands, the delivery stays as it is.
+  at_time:=clock_timestamp();
+  if command_kind<>'receive' and stock_internal.receipt_counted(p_business_id,target_receipt) then
     raise exception using errcode='22023',message='STOCK_REVERSAL_UNAVAILABLE';
   end if;
   ids:=array_remove(array[reverse_id,receive_id],null);
@@ -224,8 +214,22 @@ begin
         posting_version=public.stock_balances.posting_version+excluded.posting_version,updated_at=excluded.updated_at;
   end loop;
   perform stock_internal.check_operation(op_id);
+  -- 0188: from the 0155 wrapper, which ran it again after a repeated key was answered.
+  if command_kind<>'receive' then
+ if exists(select 1 from public.physical_bottles b join public.stock_lots l on l.id=b.lot_id
+ join public.receipt_line_dispositions d on d.id=l.origin_disposition_id join public.receipt_lines rl on rl.id=d.receipt_line_id
+ where b.owner_tenant_id=p_business_id and b.venue_id=p_venue_id and not b.retired and b.status<>'sealed'
+ and rl.receipt_id=target_receipt) then
+ raise exception using errcode='22023',message='STOCK_REVERSAL_UNAVAILABLE';end if;
+ update public.physical_bottles b set retired=true where b.owner_tenant_id=p_business_id and b.venue_id=p_venue_id and not b.retired and b.lot_id in
+ (select l.id from public.stock_lots l join public.receipt_line_dispositions d on d.id=l.origin_disposition_id
+ join public.receipt_lines rl on rl.id=d.receipt_line_id where rl.owner_tenant_id=p_business_id and rl.receipt_id=target_receipt);
+  end if;
   return result_value;
 end $$;
+create or replace function stock_internal.pilot_commit_receipt_before_cost_recovery(p_business_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
+returns jsonb language plpgsql security definer set search_path='' as $$ begin
+ return stock_internal.pilot_commit_receipt_v1(p_business_id,p_venue_id,p_operation_key,p_command); end $$;
 
 -- The 0187 command, reading "this count stands" from the shared function instead of its own copy.
 create or replace function stock_internal.pilot_commit_physical_service_0155_transport(p_tenant_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)

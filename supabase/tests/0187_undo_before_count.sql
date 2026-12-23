@@ -25,10 +25,10 @@ create function pg_temp.send(n integer,c jsonb) returns jsonb language sql as $$
 create function pg_temp.serve(n integer,b integer,k text,extra jsonb default '{}') returns jsonb language sql as $$select pg_temp.send(n,pg_temp.command(n,b,k,extra))$$;
 create function pg_temp.undo_command(n integer,b integer,p_original integer,p_ml integer) returns jsonb language sql as $$select
  pg_temp.command(n,b,'undo',jsonb_build_object('reversalOfOperationKey',pg_temp.k(p_original),'restoreMl',p_ml,'confirmsSameBottlePresent',true))$$;
--- A person's exact count of one open bottle. n is the begin key, n+1 the commit key.
+-- A person's count of one open bottle, begun and saved the way the count screen does. n is the begin key, n+1 the commit key.
 create function pg_temp.recount(n integer,b integer,p_target integer) returns jsonb language plpgsql as $$declare s jsonb;o jsonb;begin
  s:=public.pilot_begin_count('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n),
- jsonb_build_object('version',1,'bottleIds',jsonb_build_array(pg_temp.bottle(b)),'lotIds','[]'::jsonb));
+ jsonb_build_object('version',2,'bottleIds',jsonb_build_array(pg_temp.bottle(b)),'lotLocations','[]'::jsonb));
  o:=s->'bottles'->0;
  return public.pilot_commit_count('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n+1),(pg_temp.scope(n+1)||jsonb_build_object('version',2,'kind','physical_count','sessionId',s->'sessionId',
  'entries',jsonb_build_array(jsonb_build_object('bottleId',o->'bottleId','lotId',o->'lotId','wineId',o->'wineId','capturedCapacityMl',o->'capturedCapacityMl',
@@ -50,7 +50,7 @@ insert into undo_results values('receive',public.pilot_commit_receipt('f1534000-
  '{"version":1,"kind":"receive","source_ref":"Synthetic undo fixture","approval_id":"f1537400-0000-4000-8000-000000000001","package_id":"f1537300-0000-4000-8000-000000000001","package_count":"6","cost":null}'));
 insert into undo_results values('materialize',public.pilot_materialize_bottles('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(2),
  jsonb_build_object('version',1,'lotId',(select lot_id from public.stock_cellar where receipt_id=(pg_temp.r('receive')->>'receipt_id')::uuid))));
-insert into undo_results select 'open-'||b,pg_temp.serve(10+b,b,'open','{"preservationMethod":"none"}') from generate_series(0,4) b;
+insert into undo_results select 'open-'||b,pg_temp.serve(10+b,b,'open','{"preservationMethod":"none"}') from generate_series(0,5) b;
 
 -- Pour, count, undo the pour: the count already says what is there.
 insert into undo_results values('pour',pg_temp.serve(20,0,'pour','{"amountMl":150}'));
@@ -65,7 +65,9 @@ insert into undo_results values('later-undo-command',pg_temp.undo_command(25,0,2
 insert into undo_results values('later-undo',pg_temp.send(25,pg_temp.r('later-undo-command')));
 select is(pg_temp.left_ml(0),200,'a pour recorded after the count is undone back to the counted level');
 insert into undo_results values('next-count',pg_temp.recount(26,0,190));
-select is(pg_temp.send(25,pg_temp.r('later-undo-command'))-'replayed',pg_temp.r('later-undo')-'replayed','the same undo key returns its first answer after a later count');
+insert into undo_results values('later-undo-replay',pg_temp.send(25,pg_temp.r('later-undo-command')));
+select is(pg_temp.r('later-undo-replay')-'replayed',pg_temp.r('later-undo')-'replayed','the same undo key returns its first answer after a later count');
+select is(pg_temp.r('later-undo-replay')->'replayed','true'::jsonb,'and says it is a replay');
 select is(pg_temp.left_ml(0),190,'the replay changes nothing');
 select throws_ok($$select pg_temp.send(28,pg_temp.undo_command(28,0,20,150))$$,'22023','PHYSICAL_REVERSAL_INVALID','the first pour stays closed to undo');
 
@@ -91,6 +93,15 @@ insert into undo_results values('again-count-undo',pg_temp.agent_count_undo(51))
 insert into undo_results values('again-recount',pg_temp.recount(53,3,210));
 select throws_ok($$select pg_temp.send(55,pg_temp.undo_command(55,3,50,150))$$,'22023','PHYSICAL_REVERSAL_INVALID','a new count after an undone one closes the undo');
 select is(pg_temp.left_ml(3),210,'the new counted level stays');
+
+-- An undone assistant count does not take the person's count before it away.
+insert into undo_results values('kept-pour',pg_temp.serve(70,5,'pour','{"amountMl":150}'));
+insert into undo_results values('kept-count',pg_temp.recount(71,5,200));
+insert into undo_results values('kept-agent-count',pg_temp.agent_count(73,5,180));
+insert into undo_results values('kept-agent-undo',pg_temp.agent_count_undo(73));
+select is(pg_temp.left_ml(5),200,'undoing the assistant count puts the person''s count back');
+select throws_ok($$select pg_temp.send(75,pg_temp.undo_command(75,5,70,150))$$,'22023','PHYSICAL_REVERSAL_INVALID','the person''s count still closes the undo after the assistant count is undone');
+select is(pg_temp.left_ml(5),200,'the refused undo leaves the person''s count');
 
 -- A count before the pour, and a later count of another bottle of the same delivery, say nothing about it.
 insert into undo_results values('before-count',pg_temp.recount(60,4,300));

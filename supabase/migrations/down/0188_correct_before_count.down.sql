@@ -1,5 +1,5 @@
--- Puts the 0153 receipt command, the 0172 assistant check and the 0187 service command back, word for word, then drops
--- the two functions 0188 added. No stored row changes.
+-- Puts the 0153 receipt command, its 0155 wrapper, the 0172 assistant check and the 0187 service command back, word for
+-- word, then drops the two functions 0188 added. No stored row changes.
 create or replace function agent_internal.receipt_counted(t uuid,receipt uuid) returns boolean
 language sql stable security definer set search_path='' as $$
  select exists(select 1 from public.agent_proposals c where c.owner_tenant_id=t and c.kind='count.commit' and c.status='executed' and c.undo_state='not_undone'
@@ -193,6 +193,19 @@ begin
   perform stock_internal.check_operation(op_id);
   return result_value;
 end $$;
+create or replace function stock_internal.pilot_commit_receipt_before_cost_recovery(p_business_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
+returns jsonb language plpgsql security definer set search_path='' as $$ declare r jsonb; begin
+ r:=stock_internal.pilot_commit_receipt_v1(p_business_id,p_venue_id,p_operation_key,p_command);
+ if p_command->>'kind' in ('reverse','replace') then
+ if exists(select 1 from public.physical_bottles b join public.stock_lots l on l.id=b.lot_id
+ join public.receipt_line_dispositions d on d.id=l.origin_disposition_id join public.receipt_lines rl on rl.id=d.receipt_line_id
+ where b.owner_tenant_id=p_business_id and b.venue_id=p_venue_id and not b.retired and b.status<>'sealed'
+ and rl.receipt_id=(p_command->>'receipt_id')::uuid) then
+ raise exception using errcode='22023',message='STOCK_REVERSAL_UNAVAILABLE';end if;
+ update public.physical_bottles b set retired=true where b.owner_tenant_id=p_business_id and b.venue_id=p_venue_id and not b.retired and b.lot_id in
+ (select l.id from public.stock_lots l join public.receipt_line_dispositions d on d.id=l.origin_disposition_id
+ join public.receipt_lines rl on rl.id=d.receipt_line_id where rl.owner_tenant_id=p_business_id and rl.receipt_id=(p_command->>'receipt_id')::uuid);
+ end if; return r; end $$;
 create or replace function stock_internal.pilot_commit_physical_service_0155_transport(p_tenant_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare g public.scope_grants%rowtype; b public.physical_bottles%rowtype; old_b public.physical_bottles%rowtype;
@@ -265,7 +278,7 @@ begin
  if exists(select 1 from public.physical_stock_events counted join public.stock_operations co on co.id=counted.operation_id
  where counted.bottle_id=b.id and counted.event_kind='count'
  and (counted.after_state->>'stateVersion')::bigint>(original.after_state->>'stateVersion')::bigint
- and not exists(select 1 from public.agent_proposals ap where ap.owner_tenant_id=p_tenant_id and ap.venue_id is not distinct from p_venue_id
+ and not exists(select 1 from public.agent_proposals ap where ap.owner_tenant_id=p_tenant_id and p_venue_id is not null and ap.venue_id=p_venue_id
  and ap.kind='count.commit' and ap.undo_state='undone' and co.operation_key in (ap.operation_key,ap.undo_operation_key))) then
  raise exception using errcode='22023',message='PHYSICAL_REVERSAL_INVALID'; end if;
  old_event:=original.id; b.remaining_ml:=b.remaining_ml+amount;

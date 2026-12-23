@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { bottleHistorySchema, createHistoryUndoRequest, endedWholeBottle, historyUndoEligibility, type BottleHistory as History, type BottleHistoryEvent } from "@/domains/custody/bottle-history";
 import { sameScope, type CustodyScope } from "@/domains/custody/contract";
@@ -15,13 +15,15 @@ type Props = { actorUserId: string; scope: CustodyScope; bottleId: string } & (
   | { readOnly?: false; stateVersion: number; locked: boolean; onUndo: (request: PhysicalRequest) => Promise<void>;
     /** Off until Service accepts the undo of a write-off or a whole-bottle sale. */ canUndoWholeBottle?: boolean }
 );
+/** Told of the bottle in every history that loads, read-only ones too: it can be newer than the stock on screen. Keep the function stable. */
+export const HistorySeenContext = createContext<((bottle: History["bottle"]) => void) | null>(null);
 const EVENT_WORD: Record<BottleHistoryEvent["kind"], string> = { open: "Opened", pour: "Pour", waste: "Waste", close: "Closed", undo: "Undo", count: "Count", move: "Moved", write_off: "Written off" };
 const REASONS: Record<string, string> = {
   "Service permission is not assigned.": "You can’t undo here: your account doesn’t include Service.",
   "Only the same open, active bottle can receive an undo.": "Can’t undo: this bottle is no longer open.",
   "This event is not in the current history.": "Can’t undo: refresh the history first.",
   "This event already has a reversal.": "Already undone.",
-  "A later count set this bottle's level.": "Can’t undo: this bottle was counted after this entry. If the amount left is wrong, count it again.",
+  "A later count set this bottle's level.": "Can’t undo: this bottle was counted after this entry. If the amount left is wrong, the bottle needs a new count.",
   "The full original amount cannot be restored to this bottle.": "Can’t undo: the bottle doesn’t have room for the full amount.",
   "The bottle changed after this entry.": "Can’t undo: something was recorded for this bottle after this entry.",
 };
@@ -29,7 +31,7 @@ const NOT_HERE_YET = "This entry can’t be undone here yet.";
 const reasonWords = (reason: string) => REASONS[reason] ?? "This entry can’t be undone.";
 
 export function BottleHistory({ actorUserId, scope, bottleId, stateVersion, locked, onUndo, canUndoWholeBottle = false, readOnly = false }: Props) {
-  const { actorId, tenantId, venueId } = scope;
+  const { actorId, tenantId, venueId } = scope, onSeen = useContext(HistorySeenContext);
   const [version, setVersion] = useState(0);
   const [resolved, setResolved] = useState<Read | null>(null);
   const [review, setReview] = useState<{ binding: string; eventId: string; confirmed: boolean } | null>(null);
@@ -64,6 +66,7 @@ export function BottleHistory({ actorUserId, scope, bottleId, stateVersion, lock
   }, [actorUserId, actorId, tenantId, venueId, bottleId, requestIdentity]);
   const state = resolved?.identity === requestIdentity ? resolved : null;
   const history = state?.kind === "loaded" ? state.history : null;
+  useEffect(() => { if (history) onSeen?.(history.bottle); }, [history, onSeen]);
   const binding = history ? `${key}:${JSON.stringify(history)}` : "";
   const activeReview = review?.binding === binding ? review : null;
   const chosen = history?.events.find(event => event.eventId === activeReview?.eventId);

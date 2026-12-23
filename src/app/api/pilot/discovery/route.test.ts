@@ -1,5 +1,5 @@
 import { describe,it,expect,vi,beforeEach } from "vitest";
-import { ADVICE_BODY_BYTES,DISCOVER_TOO_LARGE_MESSAGE,DiscoverTooLargeError } from "@/domains/pilot/advice/limits";
+import { ADVICE_BODY_BYTES,DISCOVER_NO_ACCESS_MESSAGE,DISCOVER_TOO_LARGE_MESSAGE,DiscoverAccessError,DiscoverTooLargeError } from "@/domains/pilot/advice/limits";
 import { adviceRequestSchema } from "@/domains/pilot/advice/contract";
 import { scope,candidate,request,assertion,receipt,id } from "@/domains/pilot/advice/fixtures.test-helper";
 const mocks=vi.hoisted(()=>({context:vi.fn(),stock:vi.fn(),commit:vi.fn(),choose:vi.fn()}));
@@ -25,5 +25,10 @@ describe("discovery route boundaries",()=>{
  it("says in plain words that a stock list is too big, for every read of it",async()=>{
   mocks.stock.mockRejectedValue(new DiscoverTooLargeError());
   for(const response of [await GET(req({})),await advice(req(request)),await recheck(req({scope,packageId:candidate.packageId}))]){expect(response.status).toBe(413);expect((await response.json()).message).toBe(DISCOVER_TOO_LARGE_MESSAGE);}
+ });
+ it("refuses when access ended during a read, and never answers with an empty stock or a zero",async()=>{
+  mocks.stock.mockRejectedValue(new DiscoverAccessError());
+  for(const response of [await GET(req({})),await advice(req(request)),await recheck(req({scope,packageId:candidate.packageId}))]){expect(response.status).toBe(403);expect(await response.json()).toEqual({message:DISCOVER_NO_ACCESS_MESSAGE});}
+  expect(mocks.choose).not.toHaveBeenCalled();
  });
 });

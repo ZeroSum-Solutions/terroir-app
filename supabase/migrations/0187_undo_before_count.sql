@@ -75,7 +75,7 @@ begin
  if exists(select 1 from public.physical_stock_events counted join public.stock_operations co on co.id=counted.operation_id
  where counted.bottle_id=b.id and counted.event_kind='count'
  and (counted.after_state->>'stateVersion')::bigint>(original.after_state->>'stateVersion')::bigint
- and not exists(select 1 from public.agent_proposals ap where ap.owner_tenant_id=p_tenant_id and ap.venue_id is not distinct from p_venue_id
+ and not exists(select 1 from public.agent_proposals ap where ap.owner_tenant_id=p_tenant_id and p_venue_id is not null and ap.venue_id=p_venue_id
  and ap.kind='count.commit' and ap.undo_state='undone' and co.operation_key in (ap.operation_key,ap.undo_operation_key))) then
  raise exception using errcode='22023',message='PHYSICAL_REVERSAL_INVALID'; end if;
  old_event:=original.id; b.remaining_ml:=b.remaining_ml+amount;

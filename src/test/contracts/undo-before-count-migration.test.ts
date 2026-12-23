@@ -26,7 +26,7 @@ describe("migration 0187 against 0155", () => {
     expect(start).toBeGreaterThan(after.indexOf("for update of e;"));
     expect(start).toBeGreaterThan(after.indexOf("if result_value is not null then return result_value; end if;"));
     const guard = after.slice(start, end);
-    for (const text of ["counted.event_kind='count'", "'stateVersion'", "ap.undo_state='undone'", "PHYSICAL_REVERSAL_INVALID"]) expect(guard).toContain(text);
+    for (const text of ["counted.event_kind='count'", "'stateVersion'", "p_venue_id is not null and ap.venue_id=p_venue_id", "ap.undo_state='undone'", "PHYSICAL_REVERSAL_INVALID"]) expect(guard).toContain(text);
     expect(after.replace(guard, "")).toBe(before);
   });
   it("puts the 0155 function back in the down file", () => {

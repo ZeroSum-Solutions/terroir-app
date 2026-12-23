@@ -3,99 +3,148 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import { selectedWorkspace, workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import type { VenueSettingsView } from "@/domains/pilot/venue-settings/contract";
+import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
-import { CARD, clearSetupStorage, INPUT, PRIMARY_LINK, sendSetup, useSessionRevision } from "../setup-api";
-import { readSettings } from "./settings-api";
+import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "../held-screen";
+import { CARD, clearSetupStorage, INPUT, PRIMARY_LINK, sendSetup, useSessionRevision, type Refused } from "../setup-api";
+import { readSettings, sameWhose } from "./settings-api";
 import { VenueSettingsPanel } from "./venue-settings-panel";
 
+/** The venues, always with the account they were listed for. */
+const listSchema = workspacesSchema.required({ accountId: true });
 type Venue = Extract<WorkspaceContext, { kind: "business" }>;
 type Load =
-  | { kind: "loading" } | { kind: "signed-out" } | { kind: "no-venue" } | { kind: "unavailable"; message: string }
-  | { kind: "choose"; venues: Venue[]; session: number }
-  | { kind: "ready"; venues: Venue[]; venue: Venue; settings: VenueSettingsView; session: number; query: string };
+  | { kind: "loading" } | { kind: "signed-out"; why: string } | { kind: "no-venue" } | { kind: "unavailable"; message: string }
+  | { kind: "choose"; venues: Venue[]; confirmed: Confirmed; session: number; query: string }
+  | { kind: "ready"; venues: Venue[]; venue: Venue; settings: VenueSettingsView; confirmed: Confirmed; session: number; query: string };
 
 /**
  * One venue's settings for anyone who works there; only an owner can change them. The venue comes from the address, or
  * is the only one there is. With several and none named, the person picks: nothing is chosen for them.
  *
- * The page holds the one copy of what is stored. Reads and saves are numbered in the order they are asked for, and an
- * answer older than the one shown is dropped, so a slow read never brings back what a newer answer replaced.
+ * The account, business and venue together say what is shown. When any of them changes, the earlier one leaves the
+ * screen at once and its late answers are dropped. Every return to the tab hides the page until the same account is
+ * confirmed, and keeps the choices made in it.
  */
 export function VenueSettingsClient() {
   const session = useSessionRevision();
   const params = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
-  const [held, setHeld] = useState(false);
-  const letGo = useCallback(() => setHeld(false), []);
+  const [unfinished, setUnfinished] = useState(false);
+  const letGo = useCallback(() => setUnfinished(false), []);
+  const [again, setAgain] = useState(0);
+  const [cleared, setCleared] = useState(0);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const query = params.toString();
   const page = `${session.changes}|${query}`;
   const asked = useRef(0);
-  const shown = useRef<{ page: string; order: number; settings: VenueSettingsView } | null>(null);
-  const current = useRef(page);
+  /** The one copy of what is stored. Set back to null as soon as the page is for someone else, or another venue. */
+  const shown = useRef<{ order: number; settings: VenueSettingsView } | null>(null);
+  const current = useRef({ page, check: session.checks });
+  const reading = useRef<AbortController | null>(null);
 
-  /** Takes an answer if nothing newer is shown on this page, and gives back what the page shows now. */
-  function take(on: string, order: number, settings: VenueSettingsView): VenueSettingsView {
+  /**
+   * Takes an answer for what the page shows, and gives back what it shows now. A higher version is newer, whatever was
+   * asked first; at the same version the later question is. An answer about anyone or anything else is dropped.
+   */
+  function take(order: number, settings: VenueSettingsView): VenueSettingsView | null {
     const last = shown.current;
-    const newer = !last || last.page !== on || (last.order < order && (last.settings.accountId !== settings.accountId || last.settings.settingsVersion <= settings.settingsVersion));
-    if (newer) shown.current = { page: on, order, settings };
-    return newer ? settings : last.settings;
+    if (!last || !sameWhose(last.settings, settings)) return null;
+    const ahead = settings.settingsVersion - last.settings.settingsVersion;
+    if (ahead > 0 || (ahead === 0 && order > last.order)) shown.current = { order, settings };
+    const now = shown.current!.settings;
+    setLoad((previous) => previous.kind === "ready" ? { ...previous, settings: now } : previous);
+    return now;
   }
 
   useEffect(() => {
-    current.current = page;
-    const controller = new AbortController();
+    current.current = { page, check: session.checks };
+    const controller = reading.current = new AbortController();
+    const { signal } = controller;
+    const close = (to: Load) => { shown.current = null; setLoad(to); };
     void (async () => {
-      // A check that got no answer (offline, busy) leaves the page as it is, so nobody's choices are lost to it.
-      const fail = (sent: { status: number; message: string }) => setLoad((previous) => {
-        if (sent.status === 401) return { kind: "signed-out" };
-        const same = previous.kind === "ready" && `${previous.session}|${previous.query}` === page;
-        return same && (sent.status === 0 || sent.status >= 500) ? previous : { kind: "unavailable", message: sent.message };
-      });
-      const listed = await sendSetup("/api/pilot/workspaces", workspacesSchema, { signal: controller.signal });
-      if (controller.signal.aborted) return;
-      if (!listed.ok) { fail(listed); return; }
-      const venues = listed.data.contexts.filter((context): context is Venue => context.kind === "business");
-      if (venues.length === 0) { setLoad({ kind: "no-venue" }); return; }
-      const venue = selectedWorkspace(venues, new URLSearchParams(query));
-      if (!venue || venue.kind !== "business") { setLoad({ kind: "choose", venues, session: session.changes }); return; }
-      const order = asked.current += 1;
-      const settings = await readSettings({ businessId: venue.tenantId, venueId: venue.venueId }, null, controller.signal);
-      if (controller.signal.aborted) return;
-      if (!settings.ok) { fail(settings); return; }
-      // What another account left in this tab goes before anything of this one is shown.
-      clearSetupStorage(settings.data.accountId);
-      setLoad({ kind: "ready", venues, venue, settings: take(page, order, settings.data), session: session.changes, query });
+      // A check that got no answer (offline, busy) keeps the page, still hidden, so nobody's choices are lost to it.
+      const fail = (sent: Refused) => {
+        if (sent.status === 401) close({ kind: "signed-out", why: "to see venue settings" });
+        else if (mayPass(sent)) setLoad((previous) => (previous.kind === "ready" || previous.kind === "choose") && `${previous.session}|${previous.query}` === page
+          ? { ...previous, confirmed: failedAt(session.checks, sent.message) } : { kind: "unavailable", message: sent.message });
+        else close({ kind: "unavailable", message: sent.message });
+      };
+      // Accounts can change between the two reads. So a refusal counts only once the list names the same account again.
+      let refused = null as Refused & { accountId: string } | null;
+      for (;;) {
+        const listed = await sendSetup("/api/pilot/workspaces", listSchema, { signal });
+        if (signal.aborted) return;
+        if (!listed.ok) { fail(listed); return; }
+        const { accountId, contexts } = listed.data;
+        if (refused?.accountId === accountId) { fail(refused); return; }
+        const venues = contexts.filter((context): context is Venue => context.kind === "business");
+        if (venues.length === 0) { close({ kind: "no-venue" }); return; }
+        const venue = selectedWorkspace(venues, new URLSearchParams(query));
+        if (!venue || venue.kind !== "business") { close({ kind: "choose", venues, confirmed: confirmedAt(session.checks), session: session.changes, query }); return; }
+        const whose = { accountId, businessId: venue.tenantId, venueId: venue.venueId };
+        if (shown.current && !sameWhose(shown.current.settings, whose)) close({ kind: "loading" });
+        const order = asked.current += 1;
+        const settings = await readSettings(whose, signal);
+        if (signal.aborted) return;
+        if (settings.ok) {
+          // What another account left in this tab goes before anything of this one is shown.
+          clearSetupStorage(accountId);
+          shown.current ??= { order, settings: settings.data };
+          setLoad({ kind: "ready", venues, venue, settings: take(order, settings.data)!, confirmed: confirmedAt(session.checks), session: session.changes, query });
+          return;
+        }
+        if (refused || settings.status === 401 || mayPass(settings)) { fail(settings); return; }
+        if (settings.code === ACCOUNT_CHANGED) close({ kind: "loading" });
+        refused = { ...settings, accountId };
+      }
     })();
     return () => controller.abort();
-  }, [session.checks, session.changes, query, page]);
+  }, [session.checks, session.changes, query, page, again]);
 
-  function showSettings(settings: VenueSettingsView) {
-    setLoad((previous) => previous.kind === "ready" && `${previous.session}|${previous.query}` === page ? { ...previous, settings } : previous);
-  }
   async function refresh(before: VenueSettingsView): Promise<VenueSettingsView | null> {
     const order = asked.current += 1;
-    const sent = await readSettings(before, before.accountId);
-    if (current.current !== page) return null;
-    if (sent.ok) {
-      const settings = take(page, order, sent.data);
-      showSettings(settings);
-      return settings;
-    }
-    if (sent.status === 401) setLoad({ kind: "signed-out" });
-    else if (sent.status >= 400 && sent.status < 500 && sent.status !== 408 && sent.status !== 429) setLoad({ kind: "unavailable", message: sent.message });
+    const sent = await readSettings(before);
+    if (current.current.page !== page || !shown.current || !sameWhose(shown.current.settings, before)) return null;
+    if (sent.ok) return take(order, sent.data);
+    if (sent.status === 401) gone({ kind: "signed-out", why: "to see what is saved now" });
+    else if (!mayPass(sent)) gone({ kind: "unavailable", message: sent.message });
     return null;
+  }
+  function gone(to: Load) {
+    shown.current = null;
+    setLoad(to);
+  }
+  /** A save was refused for who is asking. The page is hidden until a read asked from now on says it can be shown. */
+  function refuse(message: string) {
+    reading.current?.abort();
+    setLoad((previous) => previous.kind === "ready" ? { ...previous, confirmed: failedAt(current.current.check, message) } : previous);
+  }
+  /** A save found another account signed in. This one's page closes, and no read asked before now can open it again. */
+  function someoneElse(message: string) {
+    reading.current?.abort();
+    gone({ kind: "unavailable", message });
+  }
+  function checkAgain() {
+    setLoad((previous) => previous.kind === "ready" || previous.kind === "choose" ? { ...previous, confirmed: { ...previous.confirmed, failed: null } } : { kind: "loading" });
+    setAgain((value) => value + 1);
   }
 
   // After a session change nothing read for the earlier account stays on screen.
   const outdated = ("session" in load && load.session !== session.changes) || (load.kind === "ready" && load.query !== query);
   if (load.kind === "loading" || outdated) return <p role="status" className="text-control text-ink-soft">Loading venue settings…</p>;
-  if (load.kind === "signed-out") return <p className="text-control">Sign in to see venue settings. <Link href="/login" className="underline focus-ring">Sign in</Link></p>;
-  if (load.kind === "unavailable") return <p role="alert" className="text-control text-risk-ink">{load.message} Reload the page to try again.</p>;
+  if (load.kind === "signed-out") return <p className="text-control">Sign in {load.why}. <Link href="/login" className="underline focus-ring">Sign in</Link></p>;
+  if (load.kind === "unavailable") return (
+    <div className="grid justify-items-start gap-md">
+      <p role="alert" className="text-control text-risk-ink">{load.message}</p>
+      <PressButton onClick={checkAgain}>Try again</PressButton>
+    </div>
+  );
   if (load.kind === "no-venue") {
     return (
       <section className={CARD}>
@@ -113,28 +162,27 @@ export function VenueSettingsClient() {
     const href = `${pathname}?${new URLSearchParams({ businessId: next.tenantId, venueId: next.venueId })}`;
     // Unsaved choices hold the page; the picker then stays on this venue.
     if (requestWorkspaceNavigation(href)) router.replace(href);
-    else setHeld(true);
+    else setUnfinished(true);
   }
+  const editing = load.kind === "ready" && load.settings.canEdit;
+  const held = heldBy(load.confirmed, session.checks);
   return (
-    <div className="grid gap-xl">
-      {load.venues.length > 1 || !chosen ? (
-        <label className="block text-control">Venue
-          <SelectField className={INPUT} value={chosen?.venueId ?? ""} onChange={(event) => choose(event.target.value)}>
-            {chosen ? null : <option value="" disabled>Choose a venue</option>}
-            {load.venues.map((venue) => <option key={venue.venueId} value={venue.venueId}>{severalBusinesses ? `${venue.venueName}, ${venue.tenantName}` : venue.venueName}</option>)}
-          </SelectField>
-        </label>
-      ) : null}
-      {held ? <p role="status" className="text-control text-ink-soft">This page has something unfinished. Save or undo it, then switch venues.</p> : null}
-      {load.kind === "ready" ? (
-        <VenueSettingsPanel key={`${load.settings.accountId}:${load.venue.venueId}:${load.settings.canEdit}`} venueName={load.venue.venueName} settings={load.settings}
-          refresh={() => refresh(load.settings)} onSignedOut={() => setLoad({ kind: "signed-out" })} onFinished={letGo}
-          onSaved={(saved) => {
-            showSettings(take(page, asked.current += 1, saved));
-            // The save says nothing about recorded amounts, so those are read again; if that fails the page stays as it is.
-            void refresh(saved);
-          }} />
-      ) : null}
-    </div>
+    <HeldScreen held={held} onRetry={checkAgain} onClear={editing ? () => setCleared((value) => value + 1) : undefined}>
+      <div className="grid gap-xl">
+        {load.venues.length > 1 || !chosen ? (
+          <label className="block text-control">Venue
+            <SelectField className={INPUT} value={chosen?.venueId ?? ""} onChange={(event) => choose(event.target.value)}>
+              {chosen ? null : <option value="" disabled>Choose a venue</option>}
+              {load.venues.map((venue) => <option key={venue.venueId} value={venue.venueId}>{severalBusinesses ? `${venue.venueName}, ${venue.tenantName}` : venue.venueName}</option>)}
+            </SelectField>
+          </label>
+        ) : null}
+        {unfinished ? <p role="status" className="text-control text-ink-soft">This page has something unfinished. Save or undo it, then switch venues.</p> : null}
+        {load.kind === "ready" ? (
+          <VenueSettingsPanel key={`${load.settings.accountId}:${load.venue.venueId}`} venueName={load.venue.venueName} settings={load.settings}
+            hidden={held !== null} cleared={cleared} refresh={() => refresh(load.settings)} onSomeoneElse={someoneElse} onRefused={refuse} onFinished={letGo} />
+        ) : null}
+      </div>
+    </HeldScreen>
   );
 }
