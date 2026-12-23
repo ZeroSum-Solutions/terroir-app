@@ -10,7 +10,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CustodyScope } from "@/domains/custody/contract";
 import { posRequestSchema,type PosWorkspace } from "@/domains/pilot/pos/contract";
 import { readPosRecovery,savePosRecovery,beginPosOperation,clearPosOperation,advancePosOutcome,type PosRecovery } from "@/domains/pilot/pos/recovery";
-import { loadPos,submitPos } from "./pos-api";
+import { loadPos,PosTooLargeError,submitPos } from "./pos-api";
 import { actionablePosSales,matchingPosPours } from "@/domains/pilot/pos/exceptions";
 import { PosExceptions } from "./pos-exceptions";
 import { readableTime, refsFor, shortRef } from "../service/service-words";
@@ -25,8 +25,9 @@ export function PosPanel({actorUserId,scope}:{actorUserId:string;scope:CustodySc
  // An access check re-reads the dates on screen, so it never swaps an older period for the latest one.
  const scopeKey=`${actorUserId}:${actorId}:${tenantId}:${venueId}`;const until=useRef<{key:string;value:string|null}>({key:scopeKey,value:null});const onUntil=useCallback((value:string|null)=>{until.current={key:scopeKey,value};},[scopeKey]);
  const verify=useCallback((signal:AbortSignal)=>loadPos(actorUserId,{actorId,tenantId,venueId},signal,until.current.key===scopeKey?until.current.value:null),[actorUserId,actorId,tenantId,venueId,scopeKey]);
- return <FeatureAccessBoundary key={scopeKey} verify={verify} admitted={posGranted} deniedMessage="You no longer have access to sales records here. Nothing was read.">{authority=><PosWorkspacePanel actorUserId={actorUserId} scope={scope} authority={authority} onUntil={onUntil}/>}</FeatureAccessBoundary>;
+ return <FeatureAccessBoundary key={scopeKey} verify={verify} admitted={posGranted} explain={tooLarge} deniedMessage="You no longer have access to sales records here. Nothing was read.">{authority=><PosWorkspacePanel actorUserId={actorUserId} scope={scope} authority={authority} onUntil={onUntil}/>}</FeatureAccessBoundary>;
 }
+const tooLarge=(error:unknown)=>error instanceof PosTooLargeError?error.message:null;
 type Period={until:string|null};
 const LATEST:Period={until:null};
 const SAME_SALE=`If it is the same sale, clear this and do not enter it again. Only use a new version for a later void, refund or correction. ${DIFFERENT_SALE}`;
