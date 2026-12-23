@@ -16,7 +16,7 @@ const data = { scope, rows: actionRows, notCovered, outsideTheMap, clearingCases
 // cannot update it. Lines with a count in them (the header, "Today 2 routes", the read in effect sentence) change with the row set.
 const FIXED_LINES: readonly string[] = [
   "# Pilot action map",
-  "Assistant can propose: 2 of 27 write actions.",
+  "Assistant can propose: 2 of 28 write actions.",
   "Each row of the table below is marked \"assistant can propose: yes\" or \"no\". This file is generated from",
   "`src/test/contracts/agent-action-map.data.ts` by `src/test/contracts/agent-action-map.render.ts`,",
   "and the contract test in `src/test/contracts/agent-action-map.test.ts` fails when it differs from the render",
@@ -36,7 +36,7 @@ const FIXED_LINES: readonly string[] = [
   "  (a comment counts); `export`, optional white space and `*`; `export`, optional white space, an optional `type`, a",
   "  `{ ... }` list and `from`; a backslash and `u` followed by a hex digit or `{` (`\\u`); or `module.exports`, `exports`",
   "  followed by `.` or `[`, or `require(`, with optional white space around the `.` of `module.exports` and before the `.`, the `[` or the `(` of the others.",
-  "  Two `POST` routes (`advice` and `recheck`) are read in effect but are listed, because method alone cannot tell.",
+  "  Three `POST` routes (`match`, `advice` and `recheck`) are read in effect but are listed, because method alone cannot tell.",
   "- Server actions: a file under `src/`, of any extension, is a server action file when its text holds the words",
   "  use server, with one space between them and a quote character directly on each side: a double quote, a single quote",
   "  or a backtick, and the two need not match. A comment or a string counts, not only a directive.",

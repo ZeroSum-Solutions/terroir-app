@@ -175,6 +175,11 @@ describe("candidate proxy containment", () => {
     ["DELETE", "/api/pilot/session"],
     ["GET", "/api/pilot/receiving/lookup"],
     ["POST", "/api/pilot/receiving"],
+    ["GET", "/api/pilot/purchasing"],
+    ["GET", "/api/pilot/brief"],
+    ["GET", "/api/pilot/stock/open-age"],
+    ["GET", "/api/pilot/agent/conversations"],
+    ["POST", "/api/pilot/receiving/match"],
   ])("passes registered API method %s %s", (method, pathname) => {
     const request = new NextRequest(`http://127.0.0.1:3100${pathname}`, {
       method, headers: { Origin: getAppOrigin() },
@@ -184,7 +189,7 @@ describe("candidate proxy containment", () => {
     expect(response.headers.get("x-middleware-next")).toBe("1");
   });
 
-  it.each(["/api/pilot/receiving", "/api/pilot/receiving/correction", "/api/pilot/service", "/api/pilot/count", "/api/pilot/session", "/api/pilot/collection", "/api/pilot/collection/photo", "/api/pilot/discovery/advice", "/api/pilot/discovery/recheck", "/api/pilot/discovery/facts", "/api/pilot/setup", "/api/pilot/setup/venues", "/api/pilot/setup/wines", "/api/pilot/team", "/api/pilot/team/revoke"])("rejects cross-origin and missing-origin writes before routing %s", (pathname) => {
+  it.each(["/api/pilot/receiving", "/api/pilot/receiving/match", "/api/pilot/receiving/correction", "/api/pilot/service", "/api/pilot/count", "/api/pilot/session", "/api/pilot/collection", "/api/pilot/collection/photo", "/api/pilot/discovery/advice", "/api/pilot/discovery/recheck", "/api/pilot/discovery/facts", "/api/pilot/setup", "/api/pilot/setup/venues", "/api/pilot/setup/wines", "/api/pilot/team", "/api/pilot/team/revoke"])("rejects cross-origin and missing-origin writes before routing %s", (pathname) => {
     for (const origin of [undefined, "http://localhost:9999", "null", "https://outside.example"]) {
       const response = proxy(new NextRequest(`http://127.0.0.1:3100${pathname}`, {
         method: "POST", headers: { "Content-Type": "text/plain", ...(origin ? { Origin: origin } : {}) }, body: "{}",
@@ -192,6 +197,20 @@ describe("candidate proxy containment", () => {
       expect(response.status).toBe(403);
       expect(response.headers.get("x-middleware-next")).toBeNull();
       expect(response.headers.get("cache-control")).toBe("no-store");
+    }
+  });
+
+  it.each([
+    ["/api/pilot/purchasing", "GET"],
+    ["/api/pilot/brief", "GET"],
+    ["/api/pilot/stock/open-age", "GET"],
+    ["/api/pilot/agent/conversations", "GET"],
+    ["/api/pilot/receiving/match", "POST"],
+  ])("answers 404 for every method on %s except %s", (pathname, allowed) => {
+    for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].filter((name) => name !== allowed)) {
+      const response = proxy(new NextRequest(`http://127.0.0.1:3100${pathname}`, { method, headers: { Origin: getAppOrigin() } }));
+      expect(response.status, method).toBe(404);
+      expect(response.headers.get("x-middleware-next")).toBeNull();
     }
   });
 
