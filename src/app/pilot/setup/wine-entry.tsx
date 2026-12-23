@@ -34,15 +34,23 @@ export function WineEntry({ account, businessId, venueId, venueName, onSaved }: 
   const slot = `wines:${venueId}`;
   const [draft, setDraftState] = useState<Draft>(() => storedDraft(account, slot));
   const [typeOpen] = useState(() => draft.review.length === 0);
+  // Rows left from an earlier visit are shown, not folded away.
+  const [pasteOpen] = useState(() => draft.paste.trim() !== "");
   const answerGuard = useAnswerGuard();
   const [problems, setProblems] = useState<WineProblem[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [result, setResult] = useState<AddWinesResult | null>(null);
-  useLeaveGuard(busy || draft.review.length > 0 || draft.paste.trim() !== "");
+  useLeaveGuard(busy || draft.review.length > 0 || draft.paste.trim() !== "", () => {
+    if (busy) { setMessage("Your wines are still being saved. You can leave when that finishes."); return true; }
+    if (readDraft(account, slot) === JSON.stringify(draft)) return false;
+    setMessage("This browser can't keep these wines while you're away. Save them, or remove them and clear the box, then leave.");
+    return true;
+  });
 
   function setDraft(next: Draft) {
     setDraftState(next);
+    setMessage(null);
     saveDraft(account, slot, next.review.length === 0 && next.paste === "" ? null : JSON.stringify(next));
   }
 
@@ -86,7 +94,8 @@ export function WineEntry({ account, businessId, venueId, venueName, onSaved }: 
     if (!current()) return;
     setBusy(false);
     settleRequestKey(account, slot, sent);
-    if (!sent.ok) { setMessage(sent.message); return; }
+    setMessage(sent.ok ? null : sent.message);
+    if (!sent.ok) return;
     setDraft({ paste: draft.paste, review: [] });
     setProblems((items) => items.filter((problem) => problem.retry));
     setResult(sent.data);
@@ -100,7 +109,7 @@ export function WineEntry({ account, businessId, venueId, venueName, onSaved }: 
         <summary className="flex min-h-11 cursor-pointer items-center text-control font-medium focus-ring">Type one wine</summary>
         <div className="mt-sm"><WineLineForm disabled={busy} onAdd={addTyped} /></div>
       </details>
-      <details className="rounded-card border border-rule p-md">
+      <details className="rounded-card border border-rule p-md" open={pasteOpen}>
         <summary className="flex min-h-11 cursor-pointer items-center text-control font-medium focus-ring">Paste a list</summary>
         <p className="mt-sm text-control text-ink-soft">Copy rows from a spreadsheet or a CSV file. Columns in this order: producer, wine, vintage, bottle size. A blank size is read as 750 ml; a blank vintage as not known.</p>
         <label className="mt-sm block text-control">Rows to read

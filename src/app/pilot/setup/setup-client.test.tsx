@@ -433,6 +433,40 @@ describe("restaurant setup", () => {
     expect([...container.querySelectorAll("details")].find((item) => item.querySelector("summary")?.textContent === "Type one wine")!.open).toBe(true);
   });
 
+  it("lets someone leave with a row still to fix, and shows that row when they come back", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
+    const container = await mount();
+    await act(async () => type(field(container, "Rows to read"), "Domaine Example,,2020,750 ml"));
+    await act(async () => button(container, "Read these rows").click());
+    expect(container.textContent).toContain("1 row was not added");
+    expect(requestWorkspaceNavigation("/pilot/service")).toBe(true);
+    // Signing out clears what this tab keeps, and says itself why it was held.
+    expect(requestWorkspaceNavigation("sign-out")).toBe(false);
+    await leavePage();
+    const back = await mount();
+    const rows = field(back, "Rows to read");
+    expect(rows.value).toContain("Domaine Example,,2020,750 ml");
+    expect(rows.closest("details")!.open).toBe(true);
+  });
+
+  it("still holds the page while wines are being saved, and when this browser can't keep the rows", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }), "POST /api/pilot/setup/wines": never };
+    const container = await mount();
+    await act(async () => type(field(container, "Rows to read"), "Domaine Example,Village Rouge,2020,750 ml"));
+    await act(async () => button(container, "Read these rows").click());
+    expect(requestWorkspaceNavigation("/pilot/service")).toBe(true);
+    const full = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => { throw new Error("full"); });
+    await act(async () => type(field(container, "Rows to read"), "Another"));
+    await act(async () => { expect(requestWorkspaceNavigation("/pilot/service")).toBe(false); });
+    expect(container.querySelector("[role=alert]")?.textContent).toContain("can't keep these wines");
+    full.mockRestore();
+    await act(async () => type(field(container, "Rows to read"), ""));
+    expect(requestWorkspaceNavigation("/pilot/service")).toBe(true);
+    await act(async () => button(container, "Save 1 wine").click());
+    await act(async () => { expect(requestWorkspaceNavigation("/pilot/service")).toBe(false); });
+    expect(container.querySelector("[role=alert]")?.textContent).toContain("still being saved");
+  });
+
   it("lets an owner of two restaurants choose which one to set up, and names it", async () => {
     const second = { businessId: id(4), businessName: "Second Table", venues: [{ ...venue, venueId: id(5), venueName: "Patio" }] };
     routes = { "GET /api/pilot/setup": () => Response.json({ ...owned, owned: [...owned.owned, second] }), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };

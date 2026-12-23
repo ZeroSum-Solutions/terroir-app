@@ -173,11 +173,18 @@ export function useAnswerGuard(): () => () => boolean {
   }, []);
 }
 
-/** Holds the page while unsaved typing or a send is in progress, the same way other pilot drafts do. */
-export function useLeaveGuard(dirty: boolean): void {
+/**
+ * Holds the page while unsaved typing or a send is in progress, the same way other pilot drafts do. A form whose
+ * typing is kept in this tab passes `hold`: it is asked on each in-app link, and says why when it answers true.
+ * Signing out clears what the tab keeps, so that is always held; the sign-out button says why itself.
+ */
+export function useLeaveGuard(dirty: boolean, hold?: () => boolean): void {
   useEffect(() => {
     if (!dirty) return;
-    const guard = (event: Event) => event.preventDefault();
+    const guard = (event: Event) => {
+      const signingOut = event instanceof CustomEvent && event.detail?.destination === "sign-out";
+      if (signingOut || !hold || hold()) event.preventDefault();
+    };
     const unload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
     window.addEventListener("terroir:workspace-navigation", guard);
     window.addEventListener("beforeunload", unload);
@@ -185,7 +192,7 @@ export function useLeaveGuard(dirty: boolean): void {
       window.removeEventListener("terroir:workspace-navigation", guard);
       window.removeEventListener("beforeunload", unload);
     };
-  }, [dirty]);
+  }, [dirty, hold]);
 }
 
 /** One place name per line; blank lines are ignored. */
