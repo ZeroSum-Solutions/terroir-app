@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import type { ModelInput, ModelStep } from "@/domains/agents/model";
 import { fitEntries, fitReply, replyLength } from "../fit-reply";
+import { foldWords } from "../follow-up/options";
 import { fitsName } from "../receiving/same-name";
 import { namedVenueTime } from "../venue-time";
 import { calendarRange, holdsWholeDay, venueDate } from "./calendar";
@@ -39,19 +40,33 @@ export function periodIn(data: Receiving, truncated: boolean, { period }: Delive
   return { words, whole: (whole || reached) && holdsWholeDay(data.since, from, timeZone), receipts, earlier };
 }
 
-function answer(read: Period, wineTokens: string[], timeZone: string, limit = MAX_LOOKUP_REPLY_CHARS): string {
+type Asked = Pick<DeliveriesRequest, "wineTokens" | "sizeMl">;
+const SIZE_PART = / · (\d+) ml\b/;
+const CLOSE_LETTERS = 3;
+
+/** Whole words only: "Rosé" is in "Prosecco", but no Prosecco is a rosé for that. `close` takes the start of a word too: "Cab" for Cabernet. */
+function fitsAsked(wine: string, { wineTokens, sizeMl }: Asked, close = false): boolean {
+  if (sizeMl !== undefined && Number(SIZE_PART.exec(wine)?.[1]) !== sizeMl) return false;
+  const name = wine.replace(SIZE_PART, ""), starts = foldWords(name);
+  return wineTokens.length === 0 || fitsName(name, wineTokens.join(" "))
+    || (close && wineTokens.every((token) => fitsName(name, token) || foldWords(token).every((word) => word.length >= CLOSE_LETTERS && starts.some((held) => held.startsWith(word)))));
+}
+
+function answer(read: Period, asked: Asked, timeZone: string, limit = MAX_LOOKUP_REPLY_CHARS): string {
   const { words: period, whole } = read;
-  const cut = [...(read.note === undefined ? [] : [read.note]), ...(whole ? [] : ["This isn’t everything: some records didn’t fit, so don’t read it as a full total."])];
-  // Whole words only: "Rosé" is in "Prosecco", but no Prosecco is a rosé for that.
-  const isWanted = (line: { wine: string }) => wineTokens.length === 0 || fitsName(line.wine, wineTokens.join(" "));
+  const said = [...asked.wineTokens, ...(asked.sizeMl === undefined ? [] : [`${asked.sizeMl} ml`])].join(" ");
+  const holds = (close: boolean) => read.receipts.some((receipt) => receipt.lines.some((line) => fitsAsked(line.wine, asked, close)));
+  const close = said !== "" && !holds(false) && holds(true);
+  const cut = [...(close ? [`No delivery${whole ? "" : " this could read"} has “${said}” as a whole word, so this is the closest match.`] : []), ...(read.note === undefined ? [] : [read.note]), ...(whole ? [] : ["This isn’t everything: some records didn’t fit, so don’t read it as a full total."])];
+  const isWanted = (line: { wine: string }) => fitsAsked(line.wine, asked, close);
   const receipts = read.receipts.flatMap((receipt) => {
     const lines = receipt.lines.filter(isWanted);
-    return lines.length > 0 || (wineTokens.length === 0 && receipt.packagesReceived === undefined) ? [{ ...receipt, lines }] : [];
+    return lines.length > 0 || (said === "" && receipt.packagesReceived === undefined) ? [{ ...receipt, lines }] : [];
   });
-  if (receipts.length === 0 && wineTokens.length > 0 && read.receipts.length > 0) {
+  if (receipts.length === 0 && said !== "" && read.receipts.length > 0) {
     // A word that names no wine must not hide what did arrive, so the rest is shown under what was not found.
-    const missed = `No delivery ${whole ? "on record" : "this could read"} ${period} matches “${wineTokens.join(" ")}”. Here is what did arrive.`;
-    return `${missed}\n\n${answer(read, [], timeZone, limit - replyLength(missed, []) - 2)}`;
+    const missed = `No delivery ${whole ? "on record" : "this could read"} ${period} matches “${said}”. Here is what did arrive.`;
+    return `${missed}\n\n${answer(read, { wineTokens: [] }, timeZone, limit - replyLength(missed, []) - 2)}`;
   }
   if (receipts.length === 0) {
     const none = whole ? `No deliveries were recorded ${period}.` : `No deliveries turned up ${period} in what this could read.`;
@@ -63,7 +78,7 @@ function answer(read: Period, wineTokens: string[], timeZone: string, limit = MA
   // One wine in one size adds up. Different ones never do.
   const total = new Set(lines.map((line) => line.packageId)).size === 1 ? lines.reduce((sum, line) => sum + line.packageCount, 0) : undefined;
   const deliveries = `${kept.length} ${kept.length === 1 ? "delivery" : "deliveries"}`;
-  const wine = wineTokens.length > 0 ? ` of “${wineTokens.join(" ")}”` : "";
+  const wine = said === "" ? "" : ` ${close ? "close to" : "of"} “${said}”`;
   const header = !whole ? `Deliveries${wine} ${period}, newest first:`
     : kept.length === 0 ? `Every delivery${wine} ${period} was taken back:`
       : `${deliveries}${wine} ${period}${total === undefined ? "" : `, with ${total.toLocaleString("en-US")} received in all`}.`;
@@ -78,6 +93,6 @@ function answer(read: Period, wineTokens: string[], timeZone: string, limit = MA
 export function handleDeliveriesStep(input: ModelInput, request: DeliveriesRequest): ModelStep {
   return runLookup(input, {
     tool: "receiving_recent", callId: "guided-deliveries-1", data: receivingDataSchema, toolInput: { days: request.days }, what: "deliveries",
-    answer: (data, truncated) => answer({ ...periodIn(data, truncated, request, input.context.place.timezone), note: request.note }, request.wineTokens, input.context.place.timezone),
+    answer: (data, truncated) => answer({ ...periodIn(data, truncated, request, input.context.place.timezone), note: request.note }, request, input.context.place.timezone),
   });
 }

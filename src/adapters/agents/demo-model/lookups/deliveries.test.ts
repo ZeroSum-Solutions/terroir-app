@@ -55,6 +55,46 @@ describe("the days a question names", () => {
   });
 });
 
+describe("a time before a named day or week", () => {
+  const receipts = [line(1, 2, "2026-06-15T09:00:00.000Z"), line(2, 6, "2026-06-14T20:00:00.000Z")];
+  it.each(["What arrived before today?", "What arrived before yesterday?", "What came in the week before last?", "What came in before this week?", "What came in the month before last?"])("isn't answered as that day: %s", async (text) => {
+    const said = await ask(text, { receipts });
+    expect(said).toContain("isn’t a time this can look up");
+    expect(said).not.toContain("matches “");
+    expect(said.split("\n")[0]).toBe("2 deliveries in the last 30 days, with 8 received in all.");
+  });
+
+  it.each([
+    ["What came in last week and this week?", "2 deliveries since last week (Jun 8 to Jun 15, UTC), with 8 received in all."],
+    ["What came in this week and last week?", "2 deliveries since last week (Jun 8 to Jun 15, UTC), with 8 received in all."],
+    ["What came in last week and today?", "2 deliveries since last week (Jun 8 to Jun 15, UTC), with 8 received in all."],
+    ["What came in last month and this month?", "2 deliveries since last month (May 1 to Jun 15, UTC), with 8 received in all."],
+  ])("covers both when two are named: %s", async (text, header) => {
+    expect((await ask(text, { receipts })).split("\n")[0]).toBe(header);
+  });
+});
+
+describe("the wine a delivery question names", () => {
+  const at = "2026-06-14T20:00:00.000Z";
+  const bin = wine(4, "Bin 375"), half = wine(5, "Bin 389", { volumeMl: 375 }), cab = wine(6, "Cabernet Sauvignon");
+
+  it("holds a size to the size, never to a number in the name", async () => {
+    expect(await ask("How much 375ml Bin arrived?", { receipts: [line(1, 2, at, bin)] })).toMatch(/^No delivery on record in the last 30 days matches “bin 375 ml”/);
+    const both = await ask("How much 375ml Bin arrived?", { receipts: [line(1, 2, at, bin), line(2, 5, at, half)] });
+    expect(both).toMatch(/^1 delivery of “bin 375 ml” in the last 30 days, with 5 received in all\./);
+    expect(await ask("How much Bin 375 arrived?", { receipts: [line(1, 2, at, bin), line(2, 5, at, half)] })).toMatch(/^1 delivery of “bin 375” .* with 2 received in all\./);
+  });
+
+  it("offers the closest match for the start of a word, and says that it is one", async () => {
+    const said = await ask("How much Cab did we receive?", { receipts: [line(1, 6, at, cab), line(2, 3, at, PROSECCO)] });
+    expect(said).toMatch(/^1 delivery close to “cab” in the last 30 days, with 6 received in all\./);
+    expect(said).toContain("No delivery has “cab” as a whole word, so this is the closest match.");
+    expect(said).not.toContain("Prosecco");
+    expect(await ask("How much Ca did we receive?", { receipts: [line(1, 6, at, cab)] })).toMatch(/^No delivery on record/);
+    expect(await ask("How much Rosé did we receive?", { receipts: [line(1, 3, at, PROSECCO)] })).toMatch(/^No delivery on record/);
+  });
+});
+
 describe("a time that is only partly understood", () => {
   const at = "2026-06-14T20:00:00.000Z", receipts = [line(1, 6, at), line(2, 4, "2026-06-13T20:00:00.000Z")];
   it("reads the previous week and the day before yesterday", async () => {

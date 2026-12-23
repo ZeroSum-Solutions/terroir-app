@@ -2,7 +2,7 @@ import { normalizeText, tokenize } from "../parse-intent";
 import { DAYS_TO_READ, type CalendarPeriod } from "./calendar";
 import { parseUnitToken, parseWineDetails, sizeInWords, type ReceivingPackageKind, type WineDetails } from "../receiving/receiving-handler";
 
-export type DeliveriesRequest = { kind: "deliveries"; days: number; /** "in the last 7 days", or the calendar days that were named. */ period: string | CalendarPeriod; /** What about the time that was named can't be looked up. */ note?: string; wineTokens: string[] };
+export type DeliveriesRequest = { kind: "deliveries"; days: number; /** "in the last 7 days", or the calendar days that were named. */ period: string | CalendarPeriod; /** What about the time that was named can't be looked up. */ note?: string; wineTokens: string[]; /** "375ml", held to the size of a wine and never to a number in its name. */ sizeMl?: number };
 export type HistoryRequest = { kind: "history"; /** The question names a wine instead of the bottle on the page. */ named: boolean };
 export type DescribeRequest = { kind: "describe" };
 export type CatalogRequest = { kind: "catalog"; details: WineDetails & { packageKind?: ReceivingPackageKind }; /** "Can we receive this?" */ unnamed: boolean };
@@ -51,6 +51,7 @@ const WEEKDAY = "(?:mon|tues|wednes|thurs|fri|satur|sun)day";
 /** Times this can't look up. Each is named in the answer, and never taken for a wine: "in November", "3 days ago", "on Monday". A month after "of" or "from" can start a wine's name, so it has to end the phrase. */
 const UNREAD = new RegExp(`\\b(?:between\\s+${MONTH}.*?\\s+and\\s+${MONTH}(?:\\s+\\d{1,2}(?:st|nd|rd|th)?)?|(?:from|for|of|by)\\s+${MONTH}(?=\\s*(?:\\d|[?.!,]|$))(?:\\s+\\d{1,4}(?:st|nd|rd|th)?)?`
   + `|(?:in|since|during|last|this|early|late|until|before)\\s+(?:(?:the\\s+)?(?:start|end|middle)\\s+of\\s+)?${MONTH}(?:\\s+(?:\\d{4}|\\d{1,2}(?:st|nd|rd|th)?))?`
+  + `|(?<!\\bday\\s)before\\s+(?:today|yesterday|(?:this|last)\\s+(?:week|month))|(?:the\\s+)?(?:week|month)\\s+before\\s+last`
   + `|(?:on\\s+)?(?:(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH}|${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?)(?:,?\\s+\\d{4})?|on\\s+the\\s+\\d{1,2}(?:st|nd|rd|th)|\\d{4}-\\d{2}-\\d{2}`
   + `|(?:(?:on|since|last|this)\\s+)+${WEEKDAY}s?|(?:\\d+|an?|two|three|four|five|six|few)\\s+(?:hour|day|week|month|year)s?\\s+ago|(?<!the\\s)(?:last|previous)\\s+year|(?:last|previous|this)\\s+(?:quarter|weekend|season|summer|spring|autumn|fall|winter))\\b`, "i");
 const PART_OF_DAY = /\b(?:last\s+night|yesterday\s+(?:morning|afternoon|evening|night)|this\s+(?:morning|afternoon|evening)|tonight)\b/i;
@@ -74,6 +75,10 @@ function periodOf(text: string): { days: number; period: string | CalendarPeriod
   const since = /\bsince\b/i.test(text);
   const named = (name: CalendarPeriod["name"], open = since) => ({ days: DAYS_TO_READ[name], period: { name, ...(open ? { since: true as const } : {}) }, rest: text });
   if (span) return last(Math.min(MAX_DAYS, Math.max(1, Number(span[1]) * UNIT_DAYS[span[2].toLowerCase()])), text.replace(span[0], " "));
+  // "Last week and this week" is one stretch, from the first of them to now.
+  for (const [unit, nearer] of [["month", "(?:this|last)\\s+week|this\\s+month|yesterday|today"], ["week", "this\\s+week|yesterday|today"]] as const) {
+    if (new RegExp(`\\b(?:last|previous)\\s+${unit}\\b`, "i").test(text) && new RegExp(`\\b(?:${nearer})\\b`, "i").test(text)) return named(`last ${unit}`, true);
+  }
   const today = /\b(?:today|tonight|this\s+(?:morning|afternoon|evening))\b/i.test(text);
   if (/\bday\s+before\s+yesterday\b/i.test(text)) return named("the day before yesterday");
   if (/\b(?:yesterday|last\s+night)\b/i.test(text)) return named("yesterday", since || today);
@@ -117,7 +122,8 @@ function parseHistory(text: string): HistoryRequest | null {
 function parseDeliveries(text: string): DeliveriesRequest | null {
   if (NOT_PAST.test(text) || !(DELIVERY_NAME.test(text) || (DELIVERY_ASK.test(text) && ARRIVED.test(text)))) return null;
   const { rest, ...window } = windowOf(text);
-  return { kind: "deliveries", ...window, wineTokens: tokenize(sizeInWords(rest)).filter((word) => !DELIVERY_WORDS.has(word)) };
+  const words = sizeInWords(rest), size = /\b(\d+) ml\b/.exec(words);
+  return { kind: "deliveries", ...window, wineTokens: tokenize(size ? words.replace(size[0], " ") : words).filter((word) => !DELIVERY_WORDS.has(word)), ...(size ? { sizeMl: Number(size[1]) } : {}) };
 }
 
 /** Questions that one read tool answers: recent deliveries, a bottle's history, what is on the page, what can be received. */
