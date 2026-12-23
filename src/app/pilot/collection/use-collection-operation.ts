@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, useMemo, useLayoutEffect, startTransition, useContext } from "react";
 import { useWorkspaceAccess, WorkspaceAccessContext } from "../service/workspace-access";
 import { collectionRequestSchema, matchesCollectionResponse, type CollectionRequest, type CollectionWorkspace } from "@/domains/pilot/collection/contract";
-import { readCollectionJournal, beginCollectionOperation, advanceCollectionOutcome, clearCollectionRejected, settledCollectionOperation, type CollectionJournal } from "@/domains/pilot/collection/recovery";
+import { readCollectionJournal, beginCollectionOperation, advanceCollectionOutcome, clearCollectionRejected, type CollectionJournal } from "@/domains/pilot/collection/recovery";
 export function useCollectionOperation(data: CollectionWorkspace, refresh: () => void) {
     const accessCurrent = useWorkspaceAccess();
     const lease = useContext(WorkspaceAccessContext);
@@ -41,11 +41,9 @@ export function useCollectionOperation(data: CollectionWorkspace, refresh: () =>
         try {
             const parsed = collectionRequestSchema.parse(request);
             if (parsed.actorUserId !== actorUserId || parsed.scope.actorId !== actorId || parsed.scope.tenantId !== tenantId) throw new Error("collection_scope_changed");
-            // Another tab may have the answer to this same request already: show it instead of sending.
-            const settled = settledCollectionOperation(localStorage, parsed);
-            if (settled) { busyRef.current = false; setBusy(false); showOutcome(settled); return; }
             frozen = beginCollectionOperation(localStorage, parsed, journal);
             setJournal(frozen);
+            if(frozen.status==="confirmed"||frozen.status==="rejected"){busyRef.current=false;setBusy(false);return;}
         }
         catch {
             if (!current()) return;

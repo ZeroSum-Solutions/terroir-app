@@ -7,7 +7,7 @@ type Options = {
   /** Which load is on screen, or null while none is. */ shown: string | null;
   busy: boolean; isBusy: () => boolean;
   read: (signal: AbortSignal) => Promise<AdviceWorkspace>;
-  onFresh: (fresh: AdviceWorkspace) => void; onFailed: (error: unknown) => void;
+  onFresh: (fresh: AdviceWorkspace) => void; onFailed: () => void;
   /** Loads the whole screen, for when no stock is shown yet. */ reload: () => void;
 };
 
@@ -25,7 +25,7 @@ export function useStockRefresh(options: Options) {
     reading.current?.abort();
     const controller = new AbortController(); reading.current = controller;
     const settle = (then: () => void) => { if (controller.signal.aborted) return; reading.current = null; if (isBusy()) waiting.current = true; else then(); };
-    read(controller.signal).then(fresh => settle(() => onFresh(fresh)), error => settle(() => onFailed(error)));
+    read(controller.signal).then(fresh => settle(() => onFresh(fresh)), () => settle(onFailed));
   });
   const changed = useEffectEvent((businessId: string, venueId: string) => {
     const { scope } = options;
@@ -39,6 +39,6 @@ export function useStockRefresh(options: Options) {
     if (busy) { if (reading.current) { reading.current.abort(); reading.current = null; waiting.current = true; } }
     else if (waiting.current) { waiting.current = false; resume(); }
   }, [busy]);
-  // A full load is newer than any read behind it, and than a change that was waiting for one.
-  useEffect(() => () => { reading.current?.abort(); reading.current = null; waiting.current = false; }, [shown]);
+  // A full load is newer than any read behind it.
+  useEffect(() => () => { reading.current?.abort(); reading.current = null; }, [shown]);
 }

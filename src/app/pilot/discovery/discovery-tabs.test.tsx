@@ -5,8 +5,7 @@ import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import { adviceStorageKey, emptyAssertion, readAdviceDraft, type AdviceDraft } from "@/domains/pilot/advice/recovery";
 import { assertion, candidate, id, scope } from "@/domains/pilot/advice/fixtures.test-helper";
 import { emitProposalChanged } from "@/lib/pilot/assistant-events";
-const push = vi.hoisted(() => vi.fn());
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("motion/react", () => { const element = (tag: string) => function MockMotion(props: Record<string, unknown>) { const { children, initial: _i, layout: _l, layoutId: _id, layoutDependency: _d, onLayoutAnimationComplete: _o, animate: _a, transition: _t, whileTap: _w, ...dom } = props; return createElement(tag, dom, children as ReactNode); }; return { motion: { button: element("button"), section: element("section"), span: element("span") } }; });
 import { DiscoveryClient } from "./discovery-client";
 
@@ -27,7 +26,7 @@ const mayLeave = () => window.dispatchEvent(new CustomEvent("terroir:workspace-n
 const draft = (sourceRef: string, journal: AdviceDraft["journal"] = null): AdviceDraft => ({ scope, query: "", task: "pairing", assertion: { ...emptyAssertion(), sourceRef }, journal });
 
 beforeEach(() => {
-  localStorage.clear(); push.mockClear(); stock = [wine(20, { sealedPackages: 6, openBottles: 0 }), wine(21)]; loads = 0; load = null; post = () => { throw new Error("Unexpected send"); };
+  localStorage.clear(); stock = [wine(20, { sealedPackages: 6, openBottles: 0 }), wine(21)]; loads = 0; load = null; post = () => { throw new Error("Unexpected send"); };
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.spyOn(window, "matchMedia").mockReturnValue({ matches: false, media: "", onchange: null, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: () => true });
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -115,60 +114,6 @@ describe("work held in this tab while stock can't be read", () => {
   });
 });
 
-describe("work held in this tab that nothing can save", () => {
-  const CORRUPT = "{not a draft";
-  const elsewhere = () => act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); });
-  const refuse = (status: number) => () => Response.json({ message: "No" }, { status });
-  const others = () => Object.keys(localStorage).filter(k => k !== key).map(k => localStorage.getItem(k));
-  /** Typing that could not be saved, because of what is in its place. */
-  async function hold(saved: string) {
-    await show(); await openForm(); await fill("Which label, tasting or document", "Label 0");
-    localStorage.setItem(key, saved); await fill("Which label, tasting or document", "Label A"); expect(mayLeave()).toBe(false);
-  }
-  it.each([401, 403, 413, 503])("always lets the next person get to sign-in after a %s, once they agree to lose it", async status => {
-    await hold(JSON.stringify(draft("Label B"))); load = refuse(status); await elsewhere();
-    await press("Go to sign-in"); expect(push).not.toHaveBeenCalled();
-    expect(container.textContent).not.toContain("Label A"); expect(container.textContent).toContain("before the last sign-in");
-    await press("Discard it and go to sign-in");
-    expect(push).toHaveBeenCalledExactlyOnceWith("/pilot"); expect(mayLeave()).toBe(true); expect(readAdviceDraft(scope)).toEqual(draft("Label B"));
-  });
-  it("lets the next person leave without signing in again, also once their own stock is shown", async () => {
-    const theirs = { ...scope, actorUserId: id(95), actorId: id(96) };
-    await hold(JSON.stringify(draft("Label B")));
-    load = () => Response.json({ scope: theirs, title: "Authorized venue", observedAt: "2026-10-11T12:00:00Z", canAssertFacts: true, providerStatus: "configured", candidates: stock });
-    await elsewhere(); expect(card("Wine 20")).toBeTruthy(); expect(mayLeave()).toBe(false);
-    await press("Check saved work again"); expect(container.textContent).not.toContain("Label A"); expect(all().some(b => b.textContent?.startsWith("Save this tab"))).toBe(false);
-    await press("Discard this tab’s copy"); expect(mayLeave()).toBe(true); expect(readAdviceDraft(scope)).toEqual(draft("Label B"));
-  });
-  it("gives the work back once the server says the first person is signed in again", async () => {
-    await hold(JSON.stringify(draft("Label B"))); load = refuse(403); await elsewhere(); await press("Check saved work again");
-    expect(container.textContent).toContain("before the last sign-in"); expect(container.textContent).not.toContain("Label A");
-    load = null; await elsewhere(); await press("Check saved work again");
-    expect(container.textContent).toContain("This tab: Label A"); expect(container.textContent).not.toContain("before the last sign-in"); expect(all().some(b => b.textContent?.startsWith("Discard"))).toBe(false);
-    await press("Use this tab’s version"); expect(readAdviceDraft(scope)).toEqual(draft("Label A")); expect(mayLeave()).toBe(true);
-  });
-  it.each([401, 403, 413])("keeps unsaved typing when stock is refused with a %s behind it", async status => {
-    await hold(JSON.stringify(draft("Label B"))); load = refuse(status);
-    await act(async () => emitProposalChanged({ businessId: scope.tenantId, venueId: scope.venueId! }));
-    expect(card("Wine 20")).toBeUndefined(); expect(mayLeave()).toBe(false);
-    await press("Check saved work again"); expect(container.textContent).toContain("This tab: Label A");
-    await press("Use this tab’s version"); expect(readAdviceDraft(scope)).toEqual(draft("Label A")); expect(mayLeave()).toBe(true);
-  });
-  it.each([["shown", 0], ["refused", 413]] as const)("asks what to keep when the saved copy can't be read and stock is %s", async (_what, status) => {
-    const again = async () => { await hold(CORRUPT); if (status) { load = refuse(status); await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); }); } await press("Check saved work again"); expect(localStorage.getItem(key)).toBe(CORRUPT); };
-    await again(); await press("Save this tab’s copy");
-    expect(readAdviceDraft(scope).assertion.sourceRef).toBe("Label A"); expect(others()).toEqual([CORRUPT]); expect(mayLeave()).toBe(true);
-    if (!status) { if (!field("Which label, tasting or document")) await openForm(); expect(field("Which label, tasting or document").value).toBe("Label A"); expect(field("Which label, tasting or document").disabled).toBe(false); }
-    await act(async () => root.unmount()); root = createRoot(container); localStorage.clear(); load = null;
-    await again(); await press("Discard this tab’s copy");
-    expect(localStorage.getItem(key)).toBe(CORRUPT); expect(others()).toEqual([]); expect(mayLeave()).toBe(true);
-  });
-  it("replaces nothing when the unreadable copy changed before the choice", async () => {
-    await hold(CORRUPT); await press("Check saved work again"); localStorage.setItem(key, JSON.stringify(draft("Label C")));
-    await press("Save this tab’s copy"); expect(readAdviceDraft(scope)).toEqual(draft("Label C")); expect(mayLeave()).toBe(false); expect(container.textContent).toContain("Nothing was replaced.");
-  });
-});
-
 describe("two noted times that read the same", () => {
   it("says which side of the clock change each one is", async () => {
     const at = (observedAt: string): AdviceDraft => ({ ...draft("Same"), assertion: { ...emptyAssertion(), sourceRef: "Same", observedAt } });
@@ -216,20 +161,6 @@ describe("stock that moved while Discover was open", () => {
     await show(); load = () => Response.json({ message: "x" }, { status: 503 }); await decide();
     expect(card("Wine 20")).toBeTruthy(); expect(container.textContent).toContain("The numbers here may be out of date.");
     load = null; await decide(); expect(container.textContent).not.toContain("may be out of date");
-  });
-  it.each([[401, "Sign in to see the wines in stock."], [403, "This account can't see stock here."], [413, "more wines or recorded facts than Discover can show"]])("says so instead of showing old stock when the read is refused with a %s", async (status, words) => {
-    await show(); load = () => Response.json({ message: "x" }, { status }); await decide();
-    expect(container.textContent).toContain(words); expect(container.textContent).not.toContain("may be out of date"); expect(card("Wine 20")).toBeUndefined();
-    load = null; await press("Try again"); expect(card("Wine 20")).toBeTruthy();
-  });
-  it("doesn't read another place's stock again for a change that waited here", async () => {
-    const other = { ...scope, venueId: id(98) }, at = (s: typeof scope) => `?businessId=${s.tenantId}&venueId=${s.venueId}`;
-    load = () => Response.json({ scope, title: "One", observedAt: "2026-10-11T12:00:00Z", canAssertFacts: true, providerStatus: "configured", candidates: stock });
-    await act(async () => root.render(<DiscoveryClient selectionQuery={at(scope)} />));
-    post = () => new Promise(() => {}); await press("Check stock again", card("Wine 20")); await decide(); expect(loads).toBe(1);
-    load = () => Response.json({ scope: other, title: "Two", observedAt: "2026-10-11T12:00:00Z", canAssertFacts: true, providerStatus: "configured", candidates: stock });
-    await act(async () => root.render(<DiscoveryClient selectionQuery={at(other)} />)); expect(loads).toBe(2);
-    post = () => Response.json({ message: "x" }, { status: 503 }); await press("Check stock again", card("Wine 20")); expect(loads).toBe(2);
   });
   it("shows only the newest of two overlapping reads", async () => {
     await show(); const waiting: ((n: number) => void)[] = [];

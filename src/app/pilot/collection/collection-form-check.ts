@@ -67,21 +67,3 @@ export function checkCollectionStep(step: CollectionStep, draft: CollectionFormD
   if (packageCount === null || Object.keys(problems).length) return { problems };
   return { command: { version: 1, kind: "add", packageId: draft.packageId, packageCount, locationId: draft.addLocation, ...consent } };
 }
-
-/** Whether the form still holds what this change recorded, so clearing it can't lose something typed since. */
-export function holdsRecorded(command: CollectionCommand, draft: CollectionFormDraft): boolean {
-  const same = (typed: string, recorded: string) => typed.trim() === recorded.trim();
-  if (command.kind === "identity") {
-    const vintage = readVintage(draft.vintage);
-    return same(draft.producer, command.producerName) && same(draft.wine, command.wineName) && Number(draft.volume) === command.volumeMl
-      && vintage?.vintageKind === command.vintageKind && vintage.vintageYear === command.vintageYear;
-  }
-  if (command.kind === "location") return same(draft.locationName, command.name) && draft.locationKind === command.locationKind
-    && (command.parentLocationId === null || draft.parent === command.parentLocationId);
-  return command.kind === "add" && draft.packageId === command.packageId && Number(draft.count) === command.packageCount && draft.addLocation === command.locationId;
-}
-
-/** Whether the form still gives the source and agreement this change was sent with. A place is recorded without them. */
-export function holdsTerms(command: CollectionCommand, draft: CollectionFormDraft): boolean {
-  return !("sourceRef" in command) || draft.consent && draft.source.trim() === command.sourceRef.trim();
-}
