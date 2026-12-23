@@ -163,8 +163,7 @@ export function useReceiving(initialScope?: Selection) {
   }, legacyPending !== null, () => setRecorded(previous => {
     if (!previous) return null;
     try { return Object.prototype.hasOwnProperty.call(JSON.parse(previous.canonicalSubmission), "cost") ? null : previous; } catch { return null; }
-  }), (operationKey) => {
-    // A copy sent without a cost under this key may be in stock already, so its row stays as it was sent.
+  }), (operationKey) => { // A copy sent without a cost under this key may be in stock already, so its row stays as it was sent.
     if (legacyPending?.submission.operationKey === operationKey) return true;
     const rows = accessActions.current?.delivery; rows?.resumeAccess(); return rows?.release(operationKey) ?? false;
   });
