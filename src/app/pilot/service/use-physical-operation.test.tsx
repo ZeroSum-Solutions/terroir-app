@@ -69,6 +69,15 @@ describe("identity-bound operation lifecycle across stock refresh", () => {
     expect(view.container.textContent).toContain("busy:false"); expect(view.container.textContent).toContain("couldn’t confirm this was recorded");
   });
 });
+it("says why an undo was refused when the answer arrives, and saves nothing new about it",async()=>{
+ send.mockResolvedValue({kind:"stale",refusalCode:"PHYSICAL_REVERSAL_INVALID"});const a=await mount();await click(a.container,"First");
+ expect(a.container.textContent).toContain("Not recorded: this can’t be undone.");expect(a.container.textContent).not.toMatch(/stock changed since|try again/);
+ expect(Object.values({...localStorage}).join("")).toContain('"stale"');expect(Object.values({...localStorage}).join("")).not.toMatch(/refusalCode|PHYSICAL_REVERSAL_INVALID/);
+});
+it("says stock changed for a refusal without words of its own, and after any discard sends nobody to enter it again unchecked",async()=>{
+ send.mockResolvedValue({kind:"stale"});const {container}=await mount();await click(container,"First");expect(container.textContent).toContain("Not recorded: stock changed since you started.");
+ await click(container,"Clear");expect(container.textContent).toContain("Discarded. Stock is reloading; check what it shows before you enter anything again.");
+});
 function CountHarness({data=workspace,onConfirmed=()=>{}}:{data?:StockWorkspace;onConfirmed?:(request?:PhysicalRequest)=>void}){
  const op=usePhysicalOperation(data,"count",onConfirmed),request:PhysicalRequest={version:1,actorUserId:data.actorUserId,scope:data.scope,operationKey:id(91),action:"begin_count",command:{version:1,bottleIds:[bottle.bottleId],lotIds:[]}};
  return <><button onClick={()=>void op.submit(request)}>Count</button><p>{op.notice}</p><output>{op.journal?.status} busy:{String(op.busy)}</output></>;

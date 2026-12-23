@@ -5,7 +5,7 @@ import { custodyId, custodyScopeSchema, sameScope, type CustodyScope } from "@/d
 import { canonicalPhysicalRequest, matchesPhysicalReceipt, type PhysicalRequest } from "@/domains/custody/physical-request";
 import { FINISHED_BOTTLES_MAX, stockTooLargeSchema, stockWorkspaceSchema, type StockWorkspace } from "@/domains/custody/stock-read";
 
-import { refusalKind } from "./physical-refusals";
+import { refusalKind, refusalNotice } from "./physical-refusals";
 
 export type VenueSelection = { businessId: string; venueId: string };
 const contextSchema = z.object({ businessId: custodyId, venueId: custodyId, businessName: z.string(), venueName: z.string() });
@@ -75,7 +75,7 @@ function answer(data: StockWorkspace, named: (data: StockWorkspace) => string[],
 const replySchema = z.strictObject({ actorUserId: custodyId, scope: custodyScopeSchema,
   operationKey: custodyId, canonicalRequest: z.string(), receipt: z.unknown() });
 export type TransportOutcome = { kind: "confirmed"; receipt: unknown }
-  | { kind: "uncertain" | "stale" | "conflict" | "blocked" };
+  | { kind: "uncertain" | "stale" | "conflict" | "blocked"; refusalCode?: string };
 export async function sendPhysicalRequest(request: PhysicalRequest, count?: { token: CountDispatch; guard: () => boolean; sha?: typeof countRequestSha256 }, beforeSend?:()=>boolean): Promise<TransportOutcome> {
   const endpoint = request.action === "count" || request.action === "begin_count" ? "count" : "service";
   try {
@@ -96,7 +96,7 @@ export async function sendPhysicalRequest(request: PhysicalRequest, count?: { to
     if (response.status === 409) {
       const code = z.object({ code: z.string() }).safeParse(body);
       const kind = code.success ? refusalKind(code.data.code) : null;
-      if (kind) return { kind };
+      if (kind) return { kind, ...(code.success && refusalNotice(code.data.code) ? { refusalCode: code.data.code } : {}) };
     }
     const result = replySchema.safeParse(body);
     if (!response.ok || !result.success) return { kind: "uncertain" };
