@@ -11,8 +11,8 @@ it("is decoration, and says which way it moves", () => {
   expect(renderToStaticMarkup(<BrandMark state="think" />)).toContain('data-brand-mark="think"');
 });
 it("moves only when the person has not asked for less motion", () => {
-  const start = css.indexOf("@media (prefers-reduced-motion: no-preference)");
-  expect(start).toBeGreaterThan(0);
-  expect(css.slice(0, start)).not.toContain("animation:");
-  expect([...css.matchAll(/animation:/gu)]).toHaveLength(3);
+  // The whole block, up to the brace that closes it in the first column.
+  const block = /@media \(prefers-reduced-motion: no-preference\) \{\n[\s\S]*?\n\}/u.exec(css)?.[0] ?? "";
+  expect([...block.matchAll(/animation:/gu)]).toHaveLength(3);
+  expect(css.replace(block, "")).not.toContain("animation:");
 });

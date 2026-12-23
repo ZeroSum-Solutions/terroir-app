@@ -13,7 +13,7 @@
   font-size: 14px; font-weight: 600; line-height: 1.25; letter-spacing: -0.01em;
 }
 .launcherBtn:hover:not(:disabled), .primaryActionBtn:hover:not(:disabled), .sendButton:hover:not(:disabled) {
-  color: var(--t-on-inverse);
+  background: var(--t-primary-hover); color: var(--t-on-inverse);
 }
 .launcherBtn:active:not(:disabled), .primaryActionBtn:active:not(:disabled), .sendButton:active:not(:disabled) { transform: scale(0.97); }
 .primaryActionBtn:disabled, .sendButton:disabled {
@@ -25,7 +25,8 @@
   display: flex; flex-direction: column; width: 100%; max-width: 100%; min-width: 0; min-height: 0; flex: 1;
   border: 1px solid var(--t-rule); border-radius: 24px;
   background: var(--t-canvas); color: var(--t-ink);
-  box-shadow: var(--t-shadow-card); overflow: hidden;
+  /* When notices leave the thread no room, the whole sheet scrolls, so the message box is never out of reach. */
+  box-shadow: var(--t-shadow-card); overflow: hidden auto; overscroll-behavior-y: contain;
 }
 
 .header {
@@ -63,7 +64,7 @@
   background: var(--t-surface);
 
   color: var(--t-ink); cursor: pointer; touch-action: manipulation;
-  
+
   transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, transform var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) ease;
 }
 .newThreadBtn {
@@ -101,8 +102,9 @@
 .heroWrap { display: flex; flex-direction: column; min-height: 100%; padding: 8px 6px 4px; }
 .heroTitle { margin: 0; font-family: var(--font-serif); font-size: clamp(40px, 12vw, 52px); font-weight: 800; line-height: 0.95; letter-spacing: -0.03em; text-wrap: balance; color: var(--t-ink); }
 .emptyState { margin: 12px 0 0; color: var(--t-ink-soft); font-size: 14px; line-height: 1.45; }
-/* Questions are words, not cards: the list sits low, where a thumb reaches it. */
-.starterList { display: flex; flex-direction: column; margin-top: auto; padding-top: 24px; }
+/* Questions are words, not cards. On a phone the list sits low, where a thumb reaches it. */
+.starterList { display: flex; flex-direction: column; padding-top: 24px; }
+@media (max-width: 767px) { .starterList { margin-top: auto; } }
 .starterRow {
   display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; width: 100%; min-height: 60px; padding: 10px 0;
   border: 0; border-bottom: 1px solid var(--t-rule-strong); background: transparent; color: var(--t-ink);
@@ -113,6 +115,9 @@
 .starterRow:disabled { cursor: not-allowed; color: var(--t-ink-disabled); }
 .starterNote { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 14px/1.4 var(--font-sans); letter-spacing: 0; color: var(--t-ink-soft); }
 .handOff { display: flex; align-items: center; min-height: 48px; color: var(--t-ink); font-size: 15px; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+.stayed { padding: 10px 14px; border-radius: 16px; background: var(--t-risk-wash); color: var(--t-risk-ink); font-size: 14px; line-height: 1.45; }
+.stayed p { margin: 0; }
+.stayed .handOff { color: inherit; }
 
 .quickStrip { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px 4px; background: var(--t-canvas); flex-shrink: 0; }
 .quickChip { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 13px; border-radius: 9999px; font-size: 13px; font-weight: 560; color: var(--t-ink-soft); }
@@ -156,7 +161,7 @@
   border: 1px solid var(--t-rule);
   background: var(--t-surface-raised);
 
-  
+
 }
 .proposalHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .proposalVenuePill { padding: 3px 9px; border-radius: 9999px; border: 1px solid var(--t-rule); background: var(--t-surface); color: var(--t-ink-soft); font: 500 11.5px/1.3 var(--font-mono); }
@@ -172,7 +177,7 @@
 .countReviewBox { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 14px; border: 1px dashed var(--t-edge); background: var(--t-surface); }
 .reasonField { display: flex; flex-direction: column; gap: 5px; }
 .reasonLabel { font-size: 11.5px; font-weight: 500; color: var(--t-ink-soft); }
-.reasonInput { min-height: 44px; min-width: 0; width: 100%; padding: 8px 14px; border-radius: 14px; border: 1px solid var(--t-rule-strong); background: var(--t-surface); color: var(--t-ink); font-size: 14.5px; }
+.reasonInput { min-height: 44px; min-width: 0; width: 100%; padding: 8px 14px; border-radius: 14px; border: 1px solid var(--t-edge); background: var(--t-surface); color: var(--t-ink); font-size: 14.5px; }
 .proposalActions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 2px; }
 .primaryActionBtn { min-height: 44px; padding: 0 16px; font-size: 14px; font-weight: 600; }
 .glassActionBtn { min-height: 44px; padding: 0 14px; font-size: 14px; font-weight: 560; }
@@ -200,7 +205,8 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .launcherBtn, .iconButton, .newThreadBtn, .starterRow, .quickChip, .composer, .sendButton, .primaryActionBtn, .glassActionBtn { transition: none; }
-  .launcherBtn:hover, .launcherBtn:active, .starterRow:hover:not(:disabled),
+  .launcherBtn:active:not(:disabled), .primaryActionBtn:active:not(:disabled), .glassActionBtn:hover:not(:disabled), .glassActionBtn:active:not(:disabled), .starterRow:hover:not(:disabled),
   .sendButton:hover:not(:disabled), .sendButton:active:not(:disabled), .newThreadBtn:hover:not(:disabled), .newThreadBtn:active:not(:disabled),
   .iconButton:hover:not(:disabled), .iconButton:active:not(:disabled), .quickChip:hover:not(:disabled), .quickChip:active:not(:disabled) { transform: none; }
+  .glassActionBtn:hover:not(:disabled) { translate: none; }
 }

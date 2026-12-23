@@ -375,7 +375,7 @@ export function useAssistantConversation(params: {
 
   const said = notice ?? (phase === "idle" ? stillFinishing(entries, overdue?.attempt.turn ?? null, lost?.turn ?? null) : null);
   return {
-    conversationId, entries, earlier, pending, draft, alert, notice: said,
+    conversationId, entries, earlier, pending, draft, unsent: drafts.unsent, alert, notice: said,
     setDraft: (text: string) => { setEdited(true); drafts.setDraft(text); },
     busy: phase === "asking" || phase === "stopping", stopping: phase === "stopping", locked: phase !== "idle" || held,
     canRetry: failedAttempt !== null && !replaced, replaced, retryOpensChat: failedAttempt?.kind === "reload" && failedAttempt.target.id === undefined,

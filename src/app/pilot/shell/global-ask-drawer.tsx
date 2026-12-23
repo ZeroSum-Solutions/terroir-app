@@ -235,7 +235,7 @@ export function GlobalAskDrawer({
                     key={`${drawerEpoch}:${activeVenue.tenantId}:${activeVenue.venueId}`}
                     scope={{ businessId: activeVenue.tenantId, venueId: activeVenue.venueId, venueName: activeVenue.venueName }}
                     route={pathname}
-                    serviceHref={activeVenue.capabilities.service && pathname !== "/pilot/service" ? workspaceHref("/pilot/service", activeVenue) : undefined}
+                    serviceHref={activeVenue.capabilities.service && !(pathname === "/pilot/service" && current?.kind === "business") ? workspaceHref("/pilot/service", activeVenue) : undefined}
                     selectedEntity={selectedEntity}
                     onDropEntity={selectedEntity ? () => setDropped({ kind: selectedEntity.kind, id: selectedEntity.id }) : undefined}
                     dropped={dropped}

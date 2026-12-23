@@ -7,6 +7,7 @@ import { workspaceHref, type WorkspaceContext } from "@/domains/personas/workspa
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { isSigningOut, signOutOfPilot } from "@/lib/pilot/sign-out";
 import { clearSetupStorage, useAnswerGuard } from "../setup/setup-api";
+import { workspaceNames } from "./venue-switcher";
 import { useSignedInAccount, type AccountState } from "../account/use-signed-in-account";
 
 const ACCOUNT_PATH = "/pilot/account";
@@ -80,9 +81,15 @@ export function AccountMenu({ current, pathname, leaving, onSignOut, onFollow }:
 }) {
   const { state } = useSignedInAccount();
   const href = accountHref(current);
+  const names = current ? workspaceNames(current) : null;
 
   return (
     <section aria-label="Account">
+      {/* The phone bar may cut a long name. The sidebar shows it whole. */}
+      {names ? <div className="shell-current">
+        <p className="shell-section-label">Working in</p>
+        <p className="px-sm pb-sm text-body-sm text-ink wrap-anywhere">{names.name} · {names.detail}</p>
+      </div> : null}
       <p className="shell-section-label">Signed in as</p>
       <p data-testid="signed-in-email" className="px-sm pb-3xs text-body-sm text-ink wrap-anywhere">{whoText(state)}</p>
       <div className="shell-settings-links">

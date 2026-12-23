@@ -41,6 +41,8 @@ describe("Ask preview", () => {
     const { container, press } = await open(null);
     expect(container.querySelector("h1")?.textContent).toBe("What brings you here?");
     expect(container.querySelector("input")).toBeNull();
+    // What is said aloud starts with the word on screen, so it can be asked for by voice.
+    expect(container.querySelector("header a")?.getAttribute("aria-label")).toMatch(/^Terroir/);
     await press("I keep a collection");
     expect(container.querySelector("h1")?.textContent).toBe("What will you open?");
   });

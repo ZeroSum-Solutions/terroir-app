@@ -28,6 +28,8 @@ export function useDrafts() {
   const change = (next: (text: string) => string) => setDrafts((current) => ({ ...current, text: next(current.text) }));
   return {
     draft: drafts.text,
+    /** Words are typed and not sent, here or in a chat that is not on screen. */
+    unsent: drafts.text.trim() !== "" || drafts.others.size > 0,
     setDraft: (text: string) => change(() => text),
     /** Puts words in the box unless something else is there. */
     fill: (words: string) => change((text) => (text.trim() ? text : words)),

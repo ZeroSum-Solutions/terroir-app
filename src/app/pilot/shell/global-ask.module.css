@@ -67,7 +67,7 @@
   background: var(--t-surface);
 
   color: var(--t-ink); cursor: pointer; touch-action: manipulation;
-  
+
   transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, transform var(--motion-fast) var(--ease-standard);
 }
 .changeVenueButton {
@@ -95,7 +95,7 @@
   border: 1px solid var(--t-rule);
   background: var(--t-surface);
 
-  
+
 }
 .pickerTitle {
   margin: 0; font-family: var(--font-sans); font-size: 14px; font-weight: 600;
