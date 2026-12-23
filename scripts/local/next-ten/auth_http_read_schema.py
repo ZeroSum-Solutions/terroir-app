@@ -66,8 +66,10 @@ def pos(value):
         'sourceRef':lambda v:S(v,1,200),'provenance':t.enum('manual','synthetic')})
     event=t.object_schema({**dict.fromkeys(('id','packageId','bottleId'),U),'quantityMl':I(1,30000),'occurredAt':t.datetime_string,'undone':B})
     link=t.object_schema({**dict.fromkeys(('id','observationId','physicalEventId'),U),'linkedAt':t.datetime_string})
+    period=t.object_schema({'from':t.datetime_string,'to':t.datetime_string,'latest':B,'shortened':B})
     result=t.object_schema({'actorUserId':U,'scope':CS,'permission':B,'packages':t.array(package,0,1000),
-        'observations':t.array(obs,0,10000),'events':t.array(event,0,10000),'links':t.array(link,0,10000)})(value)
+        'observations':t.array(obs,0,10000),'events':t.array(event,0,10000),'links':t.array(link,0,10000),
+        'period':period,'testFiles':B},optional=('period','testFiles'))(value)
     t.check(result['permission'] or not any(result[k] for k in ('packages','observations','events','links')));return result
 
 

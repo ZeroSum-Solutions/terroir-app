@@ -72,6 +72,10 @@ class ResponseSchemas(unittest.TestCase):
             with self.subTest(field=field),self.assertRaises(AssertionError):read('C1',changed,reg)
         empty={**value,'permission':False,'packages':[],'observations':[],'events':[],'links':[]};a.reads.pos(empty)
         with self.assertRaises(AssertionError):a.reads.pos({**value,'permission':False})
+        period={'from':'2026-11-07T17:00:00.000Z','to':'2026-12-22T17:00:00.000Z','latest':True,'shortened':False}
+        read('C1',{**value,'period':period,'testFiles':True},reg)
+        for bad in ({'period':{**period,'latest':1}},{'period':{**period,'other':1}},{'period':None},{'testFiles':'yes'}):
+            with self.subTest(bad=bad),self.assertRaises(AssertionError):read('C1',{**value,**bad},reg)
         reg,value=d.profile('C4');value['packages'][0]['volumeMl']=True
         with self.assertRaises(AssertionError):read('C4',value,reg)
     def test_history_refinements_validate_full_states_cursor_and_reversal_associations(self):

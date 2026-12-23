@@ -142,6 +142,20 @@ describe("dates shown", () => {
     fail = false; await click("Show older sales"); expect(has("Old-sale")).toBe(true);
   });
 
+  it("re-reads the dates on screen after a failed step back and a save, and never carries them to another venue", async () => {
+    let fail = true;
+    await openPeriods(url => fail && url.includes("until=") ? Response.json({}, { status: 503 }) : undefined);
+    await click("Enter a sale by hand"); await click("Show older sales"); fail = false;
+    await fill("Wine and bottle size", workspace.packages[0].packageId); await fill("Till record number", "Till-9"); await fill("ml sold", "150"); await fill("When it happened", "2026-10-10T12:00"); await save();
+    expect(has("Old-sale")).toBe(true);
+    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+    expect(reads.at(-1)).toContain(until); expect(has("Old-sale")).toBe(true);
+    const before = reads.length, other = { ...scope, venueId: id(990) };
+    serve(() => Response.json({ ...latest, scope: other })); await act(async () => root.render(<PosPanel actorUserId={actorUserId} scope={other} />));
+    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+    expect(reads.length).toBeGreaterThan(before); expect(reads.slice(before).join()).not.toContain("until=");
+  });
+
   it("says when a saved sale is from other dates than the ones shown", async () => {
     await openPeriods(); await click("Enter a sale by hand");
     await fill("Wine and bottle size", workspace.packages[0].packageId); await fill("Till record number", "Till-9"); await fill("ml sold", "150"); await fill("When it happened", "2026-10-10T12:00"); await save();
@@ -153,7 +167,7 @@ describe("made-up sales file tools", () => {
   const words = /synthetic|mapping|csv/i;
   const mapping = (status: string) => JSON.stringify({ version: 1, actorUserId, scope, draft: emptyMappingDraft(), journal: status ? { status } : null });
   it("are not on a restaurant's screen", async () => {
-    await open(); expect(container.textContent).not.toMatch(words); expect(has("Test sales files")).toBe(false);
+    await open(); await click("Enter a sale by hand"); await click("Match a sale to a pour"); expect(container.textContent).not.toMatch(words); expect(has("Test sales files")).toBe(false);
     await act(async () => root.unmount()); root = createRoot(container);
     await open({ ...workspace, testFiles: true }); expect(has("Test sales files")).toBe(true); expect(has("Import sales evidence")).toBe(true); expect(has("Review effective source mappings")).toBe(true);
   });
