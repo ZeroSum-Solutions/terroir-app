@@ -67,7 +67,10 @@ async function begin(store: ConversationStore, scope: Readonly<VenueScope>, body
  * called. Only an admitted turn does work; the same request again returns the
  * stored outcome without calling the model or the proposal writer; a changed,
  * skipped, stale or still-running turn is refused (409). Model history comes
- * from the stored answered turns, never from the request. The route stays
+ * from the stored answered turns, never from the request. A person's Stop
+ * aborts the request: seen before the turn begins it leaves no turn, seen
+ * before the proposal write it stores the turn as failed, and after that the
+ * outcome is finished and stored. The route stays
  * closed behind the proxy.
  */
 export async function POST(request: Request): Promise<Response> {
@@ -93,6 +96,7 @@ export async function POST(request: Request): Promise<Response> {
     const key: TurnKey = Object.freeze({
       conversationId: expected.conversationId, turn: expected.turn, requestHash: await requestHash(body),
     });
+    if (request.signal.aborted) return pilotJson("This was stopped before it started.", 409);
     const begun = await begin(store, expected.scope, body, key);
     if (begun instanceof Response) return begun;
     if (begun.outcome === "replay") {
@@ -119,6 +123,7 @@ export async function POST(request: Request): Promise<Response> {
       }
       const result = await runTurn({
         context, message: body.message, history, model: assistant.model, tools: assistant.tools, writer: lazyProposalOnlyWriter,
+        signal: request.signal,
       });
       const message = turnResultMessage(result);
       completion = turnCompletion(result, message);

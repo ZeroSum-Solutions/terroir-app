@@ -57,6 +57,9 @@ import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
  *   valid) is counted in `lookupFaults`, set only when above zero; a malformed
  *   step, bad input or an unknown tool name is not a lookup. None of these
  *   comes from the model's text.
+ * - Stop: an aborted `signal` ends the turn as `stopped` before the next model
+ *   step, tool call or proposal write, without waiting for a read in flight.
+ *   Once a proposal write starts it is finished and its outcome is returned.
  */
 export const TOOL_CALL_CEILING = 16;
 export const FAULT_BUDGET = 1;
@@ -132,6 +135,24 @@ function listTools(input: TurnInput, context: Parameters<typeof adapterCopy>[0])
   }
 }
 
+const STOPPED: TurnResult = { kind: "failed", reason: "stopped" };
+
+/** Waits for a model step or a read, or rejects as soon as the person stops. The abandoned work changes nothing. */
+async function unlessStopped<T>(signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
+  if (!signal) return work();
+  signal.throwIfAborted();
+  let stop = () => {};
+  const stopped = new Promise<never>((_resolve, reject) => {
+    stop = () => reject(signal.reason);
+    signal.addEventListener("abort", stop, { once: true });
+  });
+  try {
+    return await Promise.race([work(), stopped]);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
+
 export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const context = snapshotTurnContext(input.context);
   if (!context) return { kind: "failed", reason: "context_invalid" };
@@ -162,10 +183,13 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   for (let pass = 0; pass <= cap + FAULT_BUDGET + 1; pass += 1) {
     let raw: unknown;
     try {
-      raw = await input.model.next({ context: adapterCopy(context), messages: messages.map((message) => ({ ...message })), tools: structuredClone(specs) });
+      raw = await unlessStopped(input.signal, () => input.model.next(
+        { context: adapterCopy(context), messages: messages.map((message) => ({ ...message })), tools: structuredClone(specs) }, input.signal));
     } catch {
+      if (input.signal?.aborted) return STOPPED;
       return { kind: "failed", reason: "model_unavailable" };
     }
+    if (input.signal?.aborted) return STOPPED;
     const read = readStep(raw);
     const parsed = read ? modelStepSchema.safeParse(read) : null;
     if (!parsed?.success) {
@@ -199,8 +223,9 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     let result: { text: string; evidence: EvidenceRef[]; read: TurnRead } | null = null;
     let returned: unknown;
     try {
-      returned = await input.tools.run(adapterCopy(context), step.name, structuredClone(toolInput.value));
+      returned = await unlessStopped(input.signal, () => input.tools.run(adapterCopy(context), step.name, structuredClone(toolInput.value)));
     } catch (error) {
+      if (input.signal?.aborted) return STOPPED;
       const outcome = classifyToolError(error);
       if (outcome.kind === "refused") {
         refusals.push({ callId: step.callId, tool: step.name, code: outcome.code });

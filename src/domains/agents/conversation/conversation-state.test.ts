@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { proposalView } from "../proposal-view.test-helper";
 import {
-  FAILED_TURN, HISTORY_TEXT_LIMIT, HISTORY_TURN_LIMIT, REPLY_TEXT_LIMIT, STALE_PENDING_MS, decideAdmission, historyFromTurns, requestHash,
+  CHAT_QUESTION_LIMIT, FAILED_TURN, HISTORY_TEXT_LIMIT, HISTORY_TURN_LIMIT, REPLY_TEXT_LIMIT, STALE_PENDING_MS, chatQuestion, decideAdmission, historyFromTurns, requestHash,
   turnCompletion, type AdmissionInput, type StoredTurn,
 } from "./conversation-state";
 import { READ_NOTICES, uncountedNotice } from "./read-labels";
@@ -33,6 +33,19 @@ describe("decideAdmission", () => {
     ["an earlier turn that is not stored", at({ turn: 2, stored: null }), { outcome: "stale" }],
   ])("%s", (_label, input, expected) => {
     expect(decideAdmission(input)).toEqual(expected);
+  });
+});
+
+describe("chatQuestion", () => {
+  it("keeps a short question on one line", () => {
+    expect(chatQuestion("  What is\n in  stock? ")).toBe("What is in stock?");
+    expect(chatQuestion("x".repeat(CHAT_QUESTION_LIMIT))).toBe("x".repeat(CHAT_QUESTION_LIMIT));
+  });
+
+  it("cuts a long one by whole characters and marks the cut", () => {
+    const cut = chatQuestion("\u{1F377}".repeat(200));
+    expect(Array.from(cut)).toHaveLength(CHAT_QUESTION_LIMIT);
+    expect(cut).toBe(`${"\u{1F377}".repeat(CHAT_QUESTION_LIMIT - 1)}…`);
   });
 });
 

@@ -3,10 +3,10 @@ export {
   deriveConversationId, resolveConversationClaim, verifyConversationId, type ConversationClaim, type ConversationOwner,
 } from "./conversation-id";
 export {
-  ADMISSION_REFUSALS, ConversationRefusal, FAILED_TURN, HISTORY_TEXT_LIMIT, HISTORY_TURN_LIMIT, RELOAD_TURN_LIMIT, REPLY_TEXT_LIMIT,
-  STALE_PENDING_MS, decideAdmission, historyFromTurns, requestHash, turnCompletion,
+  ADMISSION_REFUSALS, CHAT_LIST_LIMIT, ConversationRefusal, FAILED_TURN, HISTORY_TEXT_LIMIT, HISTORY_TURN_LIMIT, RELOAD_TURN_LIMIT, REPLY_TEXT_LIMIT,
+  STALE_PENDING_MS, chatQuestion, decideAdmission, historyFromTurns, requestHash, turnCompletion,
   type Admission, type AdmissionInput, type AdmissionOutcome, type BeginResult, type BeginTurn, type CompleteTurn,
-  type ConversationRefusalCode, type ConversationScope, type ConversationStore, type StoredConversation, type StoredResultKind,
+  type ConversationRefusalCode, type ConversationScope, type ConversationStore, type StoredChat, type StoredConversation, type StoredResultKind,
   type StoredTurn, type StoredTurnState, type StoredTurnStatus, type TurnRequestShape,
 } from "./conversation-state";
 export { TOOL_EVIDENCE_CEILING, TURN_EVIDENCE_LIMIT } from "./evidence";
