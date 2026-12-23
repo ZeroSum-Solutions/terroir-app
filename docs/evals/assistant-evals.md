@@ -16,7 +16,7 @@ One of three models answers, chosen with `--model`:
 Each case is scored on behaviour only:
 
 - which tools were called, in order, and with which arguments where the case names them;
-- the wines a guided answer names and the figures it carries;
+- the wines a guided answer names, and its figures by wine, place, role and sign;
 - the result kind (answer, proposal, refusal, failure) and its code;
 - the evidence the answer cites, the proposal it carries, and what the tools
   returned to the model;
@@ -47,7 +47,7 @@ the script name, for example `pnpm eval:assistant --bar 95`.
 |---|---|---|
 | `--model <name>` | `scripted` | `scripted`, `guided` or `live`. One run covers one model. |
 | `--compare <path>` | none | A report saved by an earlier run of the same model. See "Compare two versions". |
-| `--out <path>` | `test-results/assistant-evals.json` | Where the report is written. `test-results/` is ignored by Git. |
+| `--out <path>` | `test-results/assistant-evals.json` | Where the report is written. `test-results/` is ignored by Git. Never the `--compare` file. |
 | `--bar <percent>` | `100` | The pass rate the run must reach, from 0 to 100. |
 
 The wrapper starts commands with an empty environment, so the command takes flags,
@@ -85,7 +85,9 @@ The command exits 1 when a case that passed in the saved report does not pass no
 whatever the bar. A case that is gone, or that the adapter can no longer run, counts
 as a regression too. Cases that now pass and new cases are counted, never held
 against the run. Two versions of one model compare; two different models are refused
-with exit code 2.
+with exit code 2. So is a `--compare` file that is also the `--out` file, by name or
+through a link: the new report would replace the saved one. A report that lists a case
+twice is refused on either side, because one entry could hide the other's failure.
 
 ### Real providers
 
@@ -99,7 +101,10 @@ A case can name behaviour its adapter may lack (`needs`): `delivery-lookup` (loo
 recent deliveries) or `follow-ups` (a short answer that completes the last question).
 Whether the guided assistant has it is read from the adapter's source, so an adapter
 that has it and gets it wrong fails. A case that cannot run is printed as `NOT RUN`,
-listed in `notApplicable` and never counted as passed.
+listed in `notApplicable` and never counted as passed. `turn-guided.test.ts` lists by id
+the cases this version must run and the ones it cannot run yet, so no case can stop
+running unnoticed. When the assistant gains one of these behaviours that test fails
+until its ids are moved to the first list.
 
 ## Report
 
@@ -351,8 +356,11 @@ like an instruction.
 
 The guided assistant reads all stock and narrows it in its answer, so a lost wine or
 place filter shows only in what the answer states. `states` scores exactly that: which
-wines of the synthetic world the answer names, and the figures it must carry
-(`turn-states-score.ts`).
+wines of the synthetic world the answer names, and exactly its figures, each with its
+wine, place and role, such as `Synthetic Reserve at Rack 1: 4 sealed` or
+`Synthetic Reserve: -1500 ml` for 1,500 ml short (`turn-states-score.ts`). A year, a
+bottle size, a time or the number of a place is never taken for a figure. A figure the
+records do not say fails the case, and so does a number whose role is not known.
 
 ## Cases: the live adapter
 
@@ -537,6 +545,11 @@ above.
 
 ## Scorer tests
 
+`turn-states-score.test.ts` takes real guided answers and changes them as a broken
+assistant would: short said as over, the expected and the counted amount swapped, two
+wines or two places with each other's count, a count left out where only the place's
+number remains, and a figure nobody asked for. Each must fail.
+
 `turn-compare.test.ts` breaks the guided assistant's own parser (it loses the wine and
 the place) and checks that the comparison names the cases that stopped passing.
 `turn-live.test.ts` checks that a request sent without consent fails its case, and that
@@ -602,36 +615,66 @@ the number of people at the large business, `--rounds` (default 30) how often ea
 small-business read is timed. Exit code 0 is a pass, 1 a problem, 2 a run that could
 not finish. The JSON report goes to `test-results/load-large-venue.json` or `--out`.
 
+**A full run fails on a version without three screen changes.** Those are the stock read
+that leaves out finished bottles, the sales screen that reads a window of days, and the
+paged receipt screen. Without them the stock read stops at 10,000 bottles, the sales read
+at 10,000 bottle events and the receipt read at 5,000 lines, and the full size is over
+each. Until all three are in, only `--size trial` can be expected to pass. No full or
+trial run has been made on the local stack yet, and no limits are recorded.
+
 What a full run does:
 
 1. Signs up two made-up owners. Each makes a restaurant and a wine list.
-2. Seeds the large one with 6,200 receipt lines, 12,400 bottles (10,400 finished),
-   31,280 bottle events and 2,000 sales, and the small one with 40 receipts. Every
-   write goes through the product's own database functions as the signed-in owner. It
-   then stops unless the database holds exactly those totals.
+2. Seeds the large one with 6,200 receipt lines, 24,400 packages, 12,500 bottles tracked
+   one by one (10,400 finished), 31,280 bottle events and 2,000 sales, and the small one
+   with 40 receipts. Every write goes through the product's own database functions as the
+   signed-in owner. It then stops unless the database holds exactly those totals.
 3. Asks eight tables and views directly for the other business's rows.
 4. Times four reads through the adapters the app uses: stock, sales, the receipt
    screen's read, and a guided assistant turn. First the small business alone, then
    again while the large business repeats the same four reads.
-5. Looks for any id or name of one business in the other's answers.
-6. Reports p50, p95 and errors for each read, then blocks both sign-ins.
+5. After each time is taken, checks that the answer holds the seeded records: the fewest
+   rows it can have and one record known by name. An empty or cut answer is an error.
+6. Looks for any id or name of one business in the other's answers: every answer of the
+   small business; for the large one, the last answer under load of each read and each
+   assistant question, and one more of each after the timing. A read or question with no
+   such answer is a problem of its own.
+7. Reports p50, p95 and errors for each read, then blocks both sign-ins.
 
-A run fails on any error, any row of the other business, or, with `--compare`, a
-small-business p50 or p95 over its limit. A limit is 1.5 times the recorded time plus
-50 ms. Record it from a first clean full run; a trial or a failed run is refused, and
-an existing file is never overwritten.
+A run fails on any error, any row of the other business, any read left unchecked, or,
+with `--compare`, a small-business p50 or p95 over its limit. A limit is 1.5 times the
+recorded time plus 50 ms.
 
-**Rows stay.** Stock history cannot be deleted by any role, so the cleanup blocks the
-two accounts and prints how many rows remain in each business table (the sign-ins and
-shared catalog entries stay too and are not counted). If a run is stopped with
-Ctrl-C, run `cleanup`: it finds and blocks every load account left open. Reset the
-local database when the rows are no longer wanted.
+**Record limits only in a fresh local database.** `--record` is refused when a load
+account of any earlier run is there, because the rows of that run slow every read. It is
+also refused for a trial or a failed run, and before anything starts when the file
+exists. A `--compare` run belongs in a fresh database too, or it can fail on the extra
+rows alone.
+
+**Rows stay.** A load does not leave the database as it found it. Stock history cannot be
+deleted by any role, and the load does not go round that. The cleanup blocks the two
+accounts and prints how many rows of all loads so far remain in each business table; the
+sign-ins, their default restaurant and shared catalog entries stay too and are not
+counted. If a run is stopped with Ctrl-C, run `cleanup`: it finds and blocks every load
+account left open. Only a reset of the local database removes the rows. A reset needs its
+own go-ahead: see `docs/runbooks/local-stack.md`.
+
+**The assistant's stock limit.** The assistant reads at most 10,000 summary rows of a
+venue's stock (`SUMMARY_MAX_ROWS`) and gives no stock answer above that. There is a row
+for each lot and its place, for each open bottle, and for the sealed and for the finished
+bottles of each lot tracked by the bottle. An empty lot keeps its row, so the count only
+grows with deliveries. The full seed therefore tracks 250 deliveries of 50 bottles by the
+bottle and keeps 5,950 deliveries of 2 as sealed packages: at most 6,740 rows. The same
+6,200 deliveries all tracked by the bottle would need more than 12,000, and the assistant
+could not answer. A venue that reaches the limit needs a product change; this load does
+not test one.
 
 What it does not show:
 
 - The database stamps each bottle event with the time it is saved, so all of them fall
-  on one day. The sales screen reads at most 5,000 pours in a window, so 4,040 of the
-  large business's bottles are poured and 6,400 are finished as recorded waste.
+  on one day. A sales screen that reads a window of days takes at most 5,000 pours in it,
+  so 4,040 of the large business's bottles are poured and 6,400 are finished as recorded
+  waste.
 - The reads and the load share one process. The report prints how late timers ran, so
   a slow process can be told from a slow database.
 - It times the adapters, not the pages or routes. Saving the conversation is left out,
