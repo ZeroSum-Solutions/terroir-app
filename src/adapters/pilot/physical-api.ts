@@ -5,6 +5,7 @@ import { NO_STORE, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-contex
 import { custodyScopeSchema, sameScope } from "@/domains/custody/contract";
 import { canonicalPhysicalRequest, physicalRequestSchema, type PhysicalRequest } from "@/domains/custody/physical-request";
 import { commitPhysicalRequest, PhysicalLedgerError } from "./physical-ledger";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 export async function physicalContext(request: Request) {
   const client: ReceivingDb = await createClient();
@@ -14,11 +15,13 @@ export async function physicalContext(request: Request) {
   return { kind: "resolved", client, scope, actorUserId: resolution.actorUserId, context: resolution.context } as const;
 }
 function errorResponse(error: unknown) {
+  noteFailure(error, error instanceof PhysicalLedgerError && error.code === null ? "PHYSICAL_UNAVAILABLE" : null);
   if (!(error instanceof PhysicalLedgerError)) return pilotJson("Stock is temporarily unavailable.", 503);
   if (error.message === "PHYSICAL_PERMISSION_DENIED") return pilotJson("Pilot access is not assigned.", 403);
   const code = error.message;
   const status = code === "PHYSICAL_COMMAND_INVALID" ? 400
-    : ["PHYSICAL_OPERATION_CONFLICT", "PHYSICAL_STALE_STATE", "PHYSICAL_COUNT_STALE_CUTOFF", "PHYSICAL_INSUFFICIENT_VOLUME", "PHYSICAL_EXPLICIT_WASTE_REQUIRED", "PHYSICAL_REVERSAL_INVALID","PHYSICAL_IDENTITY_MISMATCH"].includes(code) ? 409 : 503;
+    : ["PHYSICAL_OPERATION_CONFLICT", "PHYSICAL_STALE_STATE", "PHYSICAL_COUNT_STALE_CUTOFF", "PHYSICAL_INSUFFICIENT_VOLUME", "PHYSICAL_EXPLICIT_WASTE_REQUIRED", "PHYSICAL_REVERSAL_INVALID","PHYSICAL_IDENTITY_MISMATCH",
+      "WRITE_OFF_UNAVAILABLE", "POUR_COMP_UNAVAILABLE", "POUR_COMP_UNDONE", "POUR_COMP_EXISTS", "POUR_COMP_LINKED"].includes(code) ? 409 : 503;
   return Response.json({ code, message: status === 409 ? "This operation needs review against its original snapshot." : "The operation could not be confirmed." }, { status, headers: NO_STORE });
 }
 export async function physicalPost(request: Request, allowed: PhysicalRequest["action"][]) {

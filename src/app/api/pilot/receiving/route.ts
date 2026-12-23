@@ -8,6 +8,7 @@ import { preparedCostSubmissionSchema } from "@/domains/pilot/receiving/cost-con
 import { receiptSubmissionSchema } from "@/domains/pilot/receiving/review-draft";
 import { createClient } from "@/lib/supabase/server";
 import { NO_STORE, PILOT_UUID, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 /**
  * Acceptance cases 2 and 3: confirm one reviewed receipt, at most once.
@@ -40,7 +41,10 @@ function rejection(code: ReceivingErrorCode): Response {
   if (code === "STOCK_COMMAND_INVALID") {
     return pilotJson("Check the product, quantity and reference, then try again.", 400);
   }
-  // Every other ledger code — approval, receipt, reversal, balance, history —
+  // The words stay general, but the code lets the screen open the row again: the ledger looks for the
+  // operation key before the approval, so this answer proves that nothing is in stock under the key.
+  if (code === "STOCK_APPROVAL_UNAVAILABLE") return Response.json({ code: "stock_approval_unavailable", message: UNAVAILABLE }, { status: 503, headers: NO_STORE });
+  // Every other ledger code — receipt, reversal, balance, history —
   // is reported as unavailability. Which one it was is not the operator's to see.
   return pilotJson(UNAVAILABLE, 503);
 }
@@ -125,6 +129,7 @@ export async function POST(request: Request): Promise<Response> {
       balance,
     }, { status: 200, headers: NO_STORE });
   } catch (error) {
+    noteFailure(error);
     if (error instanceof PilotBodyError && error.reason === "invalid") return rejection("STOCK_COMMAND_INVALID");
     const bodyResponse = pilotBodyResponse(error); if (bodyResponse) return bodyResponse;
     if (isReceivingError(error)) return rejection(error.code);

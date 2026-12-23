@@ -5,7 +5,9 @@
 // port falls back). Compared: stock_on_hand for the whole venue, every wine and
 // every package at several row caps, the wine description, and the count
 // proposal for every open bottle, every lot at a place and a sealed bottle,
-// refusals included.
+// refusals included. One accepted difference has its own test: with finished
+// bottles at more places than the unseen count may exclude, only the summary
+// path says it can't count unseen bottles.
 import { describe, expect, it, vi } from "vitest";
 
 import { BUSINESS, context, fakePorts, VENUE } from "@/domains/agents/tools/fixtures.test-helper";
@@ -78,8 +80,16 @@ describe("agent stock answers: the database summary against the full read", () =
     await expectParity(venueFromSnapshot(WORLD.stock!, BUSINESS, VENUE));
   });
 
-  it("the eval world with closed bottles at more places than the unseen count may exclude: the same answers", async () => {
-    await expectParity(venueFromSnapshot(MANY_PLACES.stock!, BUSINESS, VENUE));
+  it("the eval world with closed bottles at more places than the unseen count may exclude: only the summary says it can't count", async () => {
+    const venue = venueFromSnapshot(MANY_PLACES.stock!, BUSINESS, VENUE);
+    const viaSummary = await answers(venue, "present", false), viaFull = await answers(venue, "missing", false);
+    // The full read lists live bottles only, so a place holding nothing but finished ones no longer
+    // lengthens the exclusion list, and the count of unseen live bottles can be made.
+    const unable = Object.keys(viaSummary.out).filter((key) => JSON.stringify(viaSummary.out[key]).includes('"uncountedBottles":{"count":null}'));
+    expect(unable.length).toBeGreaterThan(0);
+    for (const key of unable) expect(JSON.stringify(viaFull.out[key])).not.toContain("uncountedBottles");
+    for (const key of Object.keys(viaSummary.out)) if (!unable.includes(key)) expect(viaSummary.out[key]).toEqual(viaFull.out[key]);
+    expect(viaSummary.proposed).toEqual(viaFull.proposed);
   });
 
   it("the eval world with one place switched off: the same answers, and the place is gone from both", async () => {

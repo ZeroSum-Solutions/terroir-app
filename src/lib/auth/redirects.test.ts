@@ -28,6 +28,18 @@ describe("authentication redirect configuration", () => {
     expect(() => getAppOrigin()).toThrow("must use HTTPS");
   });
 
+  it.each(["foo://localhost/", "ftp://localhost", "ws://127.0.0.1:3140"])("rejects %s, which is neither https nor loopback http", (value) => {
+    vi.stubEnv("NODE_ENV", "test");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", value);
+    expect(() => getAppOrigin()).toThrow("must use HTTPS");
+  });
+
+  it("still accepts loopback http in development", () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "http://127.0.0.1:3140");
+    expect(getAppOrigin()).toBe("http://127.0.0.1:3140");
+  });
+
   it("rejects credentials, paths, queries, and fragments in the app origin", () => {
     vi.stubEnv("NODE_ENV", "test");
     for (const value of [

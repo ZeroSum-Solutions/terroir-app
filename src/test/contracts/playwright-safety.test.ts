@@ -1,11 +1,12 @@
 // @vitest-environment node
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import type { FullResult, TestCase, TestResult } from "@playwright/test/reporter";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import NoSkippedTestsReporter from "../../../e2e/no-skips-reporter";
+import { BROWSER_SPECS } from "../../../scripts/local/browser-run.mjs";
 
 const repoRoot = path.resolve(__dirname, "../../..");
 
@@ -52,6 +53,31 @@ describe("Playwright safety contract", () => {
     vi.stubEnv("PLAYWRIGHT_BASE_URL", "http://127.0.0.1:3140");
     const { default: config } = await import("../../../playwright.config");
     expect(config.webServer).toMatchObject({ port: 3140, reuseExistingServer: false, command: "scripts/local/dev-local.sh" });
+  });
+
+  test("runs exactly the specs verify:phase admits, in a browser that reaches only the app", async () => {
+    vi.stubEnv("AUTH_E2E_ENABLED", "0");
+    const { default: config } = await import("../../../playwright.config");
+    expect(config.testDir).toBe("./e2e");
+    expect((config.testMatch as string[]).map((name) => `e2e/${name}`).sort()).toEqual([...BROWSER_SPECS].sort());
+    expect(config.projects).toBeUndefined();
+    // A leftover test.only fails the run instead of dropping the other tests from the report.
+    expect(config.forbidOnly).toBe(true);
+    expect(config.use?.browserName).toBe("chromium");
+    // Everything but the app goes to a proxy port where nothing listens; <-loopback> takes away
+    // Chromium's own exception for loopback addresses, so the stack's ports are refused as well.
+    expect(config.use?.launchOptions).toEqual({
+      args: ["--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>;127.0.0.1:3140"],
+    });
+  });
+
+  test("the admitted specs address the app by path only: no other host, browser or request client", () => {
+    // Requests a spec makes from Node (page.request) do not pass through the browser's proxy flags.
+    for (const file of [...BROWSER_SPECS, "e2e/sign-in.ts"]) {
+      const code = readFileSync(path.join(repoRoot, file), "utf8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+      expect(code, file).not.toMatch(/https?:\/\/\w|newContext|\.launch\(|chromium|firefox|webkit|baseURL|supabase-js|node:(?!crypto")/);
+      expect(code, file).not.toMatch(/\b(?:goto|request\.\w+)\(\s*["'`](?!\/(?!\/))/);
+    }
   });
 
   test("starts its own guarded local server", () => {
@@ -107,5 +133,14 @@ describe("Playwright safety contract", () => {
     reporter.onTestEnd(testCase, { status: "passed" } as TestResult);
 
     await expect(reporter.onEnd({ status: "passed" } as FullResult)).resolves.toBeUndefined();
+  });
+
+  test("every spec under e2e/ is one that can run", () => {
+    // A spec nobody admits never runs, so it goes stale unseen. e2e/next-ten has its own runner.
+    const specs = readdirSync(path.join(repoRoot, "e2e"), { recursive: true, encoding: "utf8" })
+      .map((name) => name.split(path.sep).join("/"))
+      .filter((name) => !name.startsWith("next-ten/") && /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(name));
+
+    expect(specs.map((name) => `e2e/${name}`).sort()).toEqual([...BROWSER_SPECS].sort());
   });
 });

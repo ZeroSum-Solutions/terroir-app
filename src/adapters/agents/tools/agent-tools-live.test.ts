@@ -88,19 +88,23 @@ describe.skipIf(!runLive).sequential("agent read-tool ports (live)", () => {
         p_tenant_id: business, p_venue_id: a1, p_operation_key: randomUUID(), p_command: { version: 1, lotId },
       });
       expect(made.error).toBeNull();
-      const [bottleId] = (made.data as { bottleIds: string[] }).bottleIds;
+      // The stock summary (0174) answers a lot's sealed bottles at one place with one row, carrying the lowest
+      // of their ids. The command lists ids in bottle order, so the first of its two is that id only by chance.
+      const madeIds = (made.data as { bottleIds: string[] }).bottleIds.map((id) => id.toLowerCase()).sort();
+      expect(madeIds).toHaveLength(2);
+      const [bottleId] = madeIds;
 
       const stock = await ports().stock.readStock(costScope);
-      const held = stock.bottles.find((row) => row.bottleId === bottleId.toLowerCase());
-      expect(held).toBeDefined();
-      const place = held!.locationId;
+      const held = stock.bottles.filter((row) => row.lotId === lotId.toLowerCase());
+      expect(held.map((row) => [row.bottleId, row.status])).toEqual([[bottleId, "sealed"]]);
+      const place = held[0].locationId;
       expect(stock.lots.every((row) => row.businessId === business.toLowerCase() && row.venueId === a1.toLowerCase())).toBe(true);
 
       // Receipt history, bottle history and the package read, as the tools make them.
       const lines = await ports().receiving.readReceiptLines(costScope);
       expect(lines.rows.filter((row) => row.receiptId === receiptId.toLowerCase()).map((row) => row.packageCount)).toEqual([2]);
       const record = await ports().bottles.readBottle(costScope, bottleId.toUpperCase());
-      expect(record).toMatchObject({ bottleId: bottleId.toLowerCase(), retired: false, place: { locationId: place } });
+      expect(record).toMatchObject({ bottleId, retired: false, place: { locationId: place } });
       expect(await ports().bottles.readBottle(costScope, randomUUID())).toBeNull();
       const approvals = await ports().catalog.readPackage(costScope, seeded.ids.catalog.packageId);
       expect(approvals.map((row) => row.approvalId)).toContain(seeded.ids.catalog.approvalId.toLowerCase());
@@ -114,7 +118,7 @@ describe.skipIf(!runLive).sequential("agent read-tool ports (live)", () => {
       // A place switched off drops out of the stock views, and the unseen count still counts its bottle.
       const switchBack = switchPlaceOff(seeded, place);
       const dark = await ports().stock.readStock(costScope);
-      expect(dark.bottles.some((row) => row.bottleId === bottleId.toLowerCase())).toBe(false);
+      expect(dark.bottles.some((row) => row.lotId === lotId.toLowerCase())).toBe(false);
       expect(dark.lots.some((row) => row.locationId === place)).toBe(false);
       expect((await ports().stock.countUnseenBottles(costScope, wineFilter, [])).count).toBeGreaterThanOrEqual(1);
       switchBack();

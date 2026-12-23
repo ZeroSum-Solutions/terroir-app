@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readFetch } from "@/lib/pilot/read-fetch";
 import { costDraftWriteSchema, privateCostRecordSchema, type PrivateCostRecord } from "@/domains/pilot/receiving/cost-contract";
 import { receivingId, receivingScopeSchema, receivingStorage, scopeStorageKey, type ReceivingScope, type DraftStorage } from "@/domains/pilot/receiving/review-draft";
 
@@ -17,12 +18,12 @@ async function response(request: Promise<Response>) {
   return result.json();
 }
 export async function loadCostPermission(scope: ReceivingScope): Promise<boolean> {
-  const data = permissionSchema.parse(await response(fetch(`/api/pilot/receiving/cost-permission${costQuery(scope)}`, { cache: "no-store" })));
+  const data = permissionSchema.parse(await response(readFetch(`/api/pilot/receiving/cost-permission${costQuery(scope)}`, { cache: "no-store" })));
   if (!sameScope(data.scope, scope)) throw new CostAccessError();
   return data.canEnterAndViewCost;
 }
 export async function readPrivateCost(scope: ReceivingScope, id?: string): Promise<PrivateCostRecord | null> {
-  const data = responseSchema.parse(await response(fetch(`/api/pilot/receiving/cost-draft${costQuery(scope)}${id ? `&id=${encodeURIComponent(id)}` : ""}`, { cache: "no-store" })));
+  const data = responseSchema.parse(await response(readFetch(`/api/pilot/receiving/cost-draft${costQuery(scope)}${id ? `&id=${encodeURIComponent(id)}` : ""}`, { cache: "no-store" })));
   if (!sameScope(data.scope, scope) || data.record && !sameScope(data.record.scope, scope)) throw new CostAccessError();
   return data.record;
 }

@@ -9,12 +9,13 @@ export type PosExceptionFilter = typeof POS_EXCEPTION_FILTERS[number];
 export type PosEvidenceRow = {
   key: string;
   occurredAt: string;
-  classification: "unlinked_sale" | "linked_sale" | "reversed_link" | "ambiguous_revision" | "commercial_status" | "unmatched_pour" | "undone_pour";
+  classification: "unlinked_sale" | "linked_sale" | "reversed_link" | "ambiguous_revision" | "commercial_status" | "unmatched_pour" | "undone_pour" | "comped_pour";
   observation?: Observation;
   pour?: Pour;
   link?: Link;
   reasons: string[];
 };
+export const COMPED_POUR_REASON = "This physical pour was recorded as given away. No commercial sale is expected for it.";
 export type PosExceptions = { status: "available"; rows: PosEvidenceRow[]; counts: Record<PosExceptionFilter, number> } | { status: "unavailable"; reason: string };
 
 // Revisions are opaque identities. Neither occurrence nor recording time establishes
@@ -74,7 +75,7 @@ export function buildPosExceptions(workspace: PosWorkspace): PosExceptions {
       if (link && !pour?.undone) reasons.push("Linked commercial evidence: the existing physical pour remains recorded.");
       return { key: JSON.stringify([...scopeKey, "observation", o.id]), occurredAt: o.occurredAt, classification, observation: o, pour, link, reasons };
     });
-    for (const pour of pours) if (!linkedPours.has(pour.id)) rows.push({ key: JSON.stringify([...scopeKey, "pour", pour.id]), occurredAt: pour.occurredAt, classification: pour.undone ? "undone_pour" : "unmatched_pour", pour, reasons: [pour.undone ? "This physical pour was undone and has no commercial link. It is not an unmatched active pour." : "Unmatched physical pour: no immutable commercial observation link is recorded. Matching format or volume alone does not establish a sale."] });
+    for (const pour of pours) if (!linkedPours.has(pour.id)) rows.push({ key: JSON.stringify([...scopeKey, "pour", pour.id]), occurredAt: pour.occurredAt, classification: pour.undone ? "undone_pour" : pour.comped ? "comped_pour" : "unmatched_pour", pour, reasons: [pour.undone ? "This physical pour was undone and has no commercial link. It is not an unmatched active pour." : pour.comped ? COMPED_POUR_REASON : "Unmatched physical pour: no immutable commercial observation link is recorded. Matching format or volume alone does not establish a sale."] });
     rows.sort(compareRows);
     const summary: Extract<PosExceptions, { status: "available" }> = { status: "available", rows, counts: Object.fromEntries(POS_EXCEPTION_FILTERS.map(filter => [filter, 0])) as Record<PosExceptionFilter, number> };
     for (const filter of POS_EXCEPTION_FILTERS) summary.counts[filter] = filterPosExceptions(summary, filter).length;

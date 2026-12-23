@@ -3,12 +3,15 @@ import { vi } from "vitest";
 import type { CustodyScope } from "@/domains/custody/contract";
 import { micros } from "@/domains/pilot/reconciliation/contract";
 import type { ReceivingDb } from "../receiving-catalog";
+import { currentStockTables } from "./live-window.stock.test-helper";
 
 export const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 export const SCOPE: CustodyScope = { tenantId: id(1), venueId: id(2), actorId: id(3) };
 export const OPEN_AT = "2026-12-20T16:00:00.000000Z";
 export const CLOSE_AT = "2026-12-20T23:30:00.000000Z";
 export const NOW = () => new Date("2026-12-20T23:35:00.000Z");
+
+export const UNDONE_LIST_RPC = "pilot_agent_list_proposals_by_kind";
 
 export type TableMap = Record<string, { data: unknown; error: unknown }>;
 export type RecordedQuery = {
@@ -18,6 +21,12 @@ export type RecordedQuery = {
   gtes: [string, string][];
   ltes: [string, string][];
 };
+
+/** Reads a column, or a `column->>key` path the way PostgREST does. */
+function columnValue(row: Record<string, unknown>, column: string): unknown {
+  const [name, key] = column.split("->>");
+  return key ? (row[name] as Record<string, unknown> | null)?.[key] : row[name];
+}
 
 function compareBound(value: unknown, bound: string): number {
   const str = String(value);
@@ -29,10 +38,18 @@ function compareBound(value: unknown, bound: string): number {
   return str < bound ? -1 : str > bound ? 1 : 0;
 }
 
-export function stubDb(tables: TableMap) {
+/** The caller's own grant: a venue grant that may view the catalog, unless a test supplies another. */
+const DEFAULT_GRANTS = [{
+  actor_id: SCOPE.actorId, tenant_id: SCOPE.tenantId, tenant_kind: "business",
+  scope_kind: "venue", venue_id: SCOPE.venueId, can_view_catalog: true, revoked_at: null,
+}];
+
+export function stubDb(given: TableMap) {
+  const tables: TableMap = { scope_grants: { data: DEFAULT_GRANTS, error: null }, ...currentStockTables(given, SCOPE), ...given };
   const queried: string[] = [];
   const queries: RecordedQuery[] = [];
-  const rpc = vi.fn(async () => ({ data: null, error: null }));
+  // RPC answers are looked up by function name; the only one this reader calls lists count proposals.
+  const rpc = vi.fn(async (name: string) => tables[name] ?? { data: name === UNDONE_LIST_RPC ? [] : null, error: null });
   const client = {
     rpc,
     from(table: string) {
@@ -41,11 +58,12 @@ export function stubDb(tables: TableMap) {
       queries.push(record);
       let after: [string, string] | null = null;
       let rangeLimit: [number, number] | null = null;
-      let orderBy: string | null = null;
+      const orderBy: string[] = [];
       const chain: Record<string, unknown> = {};
       chain.select = () => chain;
       chain.eq = (col: string, val: unknown) => { record.eqs.push([col, val]); return chain; };
-      chain.order = (col: string) => { orderBy = col; return chain; };
+      chain.is = (col: string, val: unknown) => { record.eqs.push([col, val]); return chain; };
+      chain.order = (col: string) => { orderBy.push(col); return chain; };
       chain.range = (from: number, to: number) => { rangeLimit = [from, to]; return chain; };
       chain.in = (col: string, vals: string[]) => { record.ins.push([col, vals]); return chain; };
       chain.gt = (col: string, val: unknown) => { after = [col, String(val)]; return chain; };
@@ -55,10 +73,10 @@ export function stubDb(tables: TableMap) {
         const res = tables[table] ?? { data: [], error: null };
         if (res.error || !Array.isArray(res.data)) return Promise.resolve(res).then(resolve);
         let rows = [...(res.data as Record<string, unknown>[])];
-        if (orderBy) rows.sort((a, b) => String(a[orderBy!]).localeCompare(String(b[orderBy!])));
+        rows.sort((a, b) => orderBy.reduce((order, col) => order || String(a[col]).localeCompare(String(b[col])), 0));
         for (const [col, val] of record.eqs) {
           if (!col.includes(".") && col !== "owner_tenant_id" && col !== "venue_id" && col !== "business_id") {
-            rows = rows.filter((r) => r[col] === val);
+            rows = rows.filter((r) => columnValue(r, col) === val);
           }
         }
         for (const [col, vals] of record.ins) rows = rows.filter((r) => vals.includes(String(r[col])));
@@ -97,7 +115,7 @@ export function lotRow(lotId: string, packageId: string, wineId: string, wineNam
 export function threeBottleShortageTables(): TableMap {
   const openSession = id(10); const closeSession = id(11);
   const openOp = id(20); const closeOp = id(21);
-  const pkg = id(100); const wine = id(101); const lot = id(102); const bottle = id(103);
+  const pkg = id(100); const wine = id(101); const lot = id(102); const bottle = id(103); const nextBottle = id(104);
   const linkedSale = id(201); const voidObs = id(202);
   const linkedPour = id(301); const unlinkedPour = id(302); const linkId = id(401);
   return {
@@ -121,9 +139,13 @@ export function threeBottleShortageTables(): TableMap {
     physical_stock_events: {
       data: [
         { id: id(310), operation_id: openOp, owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, bottle_id: null, lot_id: lot, event_kind: "sealed_count", before_state: { packageCount: 10 }, after_state: { packageCount: 10 }, occurred_at: OPEN_AT, reverses_event_id: null },
-        { id: id(311), operation_id: closeOp, owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, bottle_id: null, lot_id: lot, event_kind: "sealed_count", before_state: { packageCount: 9 }, after_state: { packageCount: 6 }, occurred_at: CLOSE_AT, reverses_event_id: null },
+        { id: id(311), operation_id: closeOp, owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, bottle_id: null, lot_id: lot, event_kind: "sealed_count", before_state: { packageCount: 8 }, after_state: { packageCount: 6 }, occurred_at: CLOSE_AT, reverses_event_id: null },
+        { id: id(312), operation_id: id(25), owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, bottle_id: bottle, lot_id: lot, event_kind: "open", before_state: { remainingMl: 750 }, after_state: { remainingMl: 750 }, occurred_at: "2026-12-20T18:05:00.000000Z", reverses_event_id: null },
         { id: linkedPour, operation_id: id(22), owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, bottle_id: bottle, lot_id: lot, event_kind: "pour", before_state: { remainingMl: 750 }, after_state: { remainingMl: 0 }, occurred_at: "2026-12-20T18:10:00.000000Z", reverses_event_id: null },
-        { id: unlinkedPour, operation_id: id(23), owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, bottle_id: bottle, lot_id: lot, event_kind: "pour", before_state: { remainingMl: 750 }, after_state: { remainingMl: 0 }, occurred_at: "2026-12-20T19:30:00.000000Z", reverses_event_id: null },
+        { id: id(313), operation_id: id(26), owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, bottle_id: bottle, lot_id: lot, event_kind: "close", before_state: { remainingMl: 0 }, after_state: { remainingMl: 0 }, occurred_at: "2026-12-20T18:15:00.000000Z", reverses_event_id: null },
+        { id: id(314), operation_id: id(27), owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, bottle_id: nextBottle, lot_id: lot, event_kind: "open", before_state: { remainingMl: 750 }, after_state: { remainingMl: 750 }, occurred_at: "2026-12-20T19:25:00.000000Z", reverses_event_id: null },
+        { id: unlinkedPour, operation_id: id(23), owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, bottle_id: nextBottle, lot_id: lot, event_kind: "pour", before_state: { remainingMl: 750 }, after_state: { remainingMl: 0 }, occurred_at: "2026-12-20T19:30:00.000000Z", reverses_event_id: null },
+        { id: id(315), operation_id: id(28), owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, bottle_id: nextBottle, lot_id: lot, event_kind: "close", before_state: { remainingMl: 0 }, after_state: { remainingMl: 0 }, occurred_at: "2026-12-20T19:35:00.000000Z", reverses_event_id: null },
       ],
       error: null,
     },

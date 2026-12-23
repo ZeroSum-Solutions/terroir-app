@@ -24,7 +24,7 @@ async function fill(label:string,value:string){const target=field(label),prototy
 async function mount(){await act(async()=>root.render(<PosImportPanel actorUserId={actorUserId} scope={scope} onConfirmed={confirmed}/>));await click("Import sales evidence");await until(()=>!!container.querySelector('[aria-label="Synthetic CSV content"]')||!!container.textContent?.includes("storage is unavailable or corrupt"));}
 async function parse(content=csv){await fill("Synthetic CSV content",content);await click("Parse and retain file review");}
 async function reviewAll(){for(const n of [1,2,3]){await fill(`Row ${n} disposition`,n===3?"excluded":"accepted");if(n!==3){await fill(`Row ${n} approved package`,id(16));await fill(`Row ${n} reviewed commercial ml`,"150");}await fill(`Row ${n} review reason`,n===3?"Excluded by review":"Reviewed exact package and ml");}}
-async function confirm(){await act(async()=>field("I reviewed every import row").click());await fill("Type IMPORT to confirm","IMPORT");}
+async function confirm(){await act(async()=>field("I reviewed every import row").click());await fill("Type IMPORT to confirm","import");}
 describe("retained synthetic import workflow",()=>{
  it("keeps unparsed edits across equivalent scope refresh and blocks navigation and closing",async()=>{
   const fetch=vi.fn(async()=>Response.json(catalog));vi.stubGlobal("fetch",fetch);await mount();

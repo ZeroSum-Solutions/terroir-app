@@ -68,7 +68,7 @@ export interface StockReadPort {
   countUnseenBottles(scope: ToolScope, filter: { wineId?: string }, seenLocationIds: string[]): Promise<UnseenCount>;
 }
 
-export type BottleEventKind = "open" | "pour" | "waste" | "close" | "undo" | "count" | "move";
+export type BottleEventKind = "open" | "pour" | "waste" | "close" | "undo" | "count" | "move" | "write_off";
 
 export type BottleEventRow = {
   eventId: string;
@@ -132,9 +132,15 @@ export type ReceiptLineRow = Scoped & {
   correctionEventId: string | null;
 };
 
+/** The receipts a tool needs: those received since a moment, or one receipt. */
+export type ReceiptBound = { since: string } | { receiptId: string };
+
 export interface ReceivingReadPort {
-  /** The whole venue's receipt lines, one read. Tools read twice and compare before they count. */
-  readReceiptLines(scope: ToolScope): Promise<{ rows: ReceiptLineRow[]; observedAt: string }>;
+  /**
+   * Every receipt line in the bound, one read, with no line limit. Without a bound it is the whole venue, which
+   * no tool asks for. Tools read twice and compare before they count.
+   */
+  readReceiptLines(scope: ToolScope, bound?: ReceiptBound): Promise<{ rows: ReceiptLineRow[]; observedAt: string }>;
 }
 
 export type CostComponentKind = "product" | "tax" | "freight" | "discount" | "deposit" | "duty" | "other";
@@ -207,7 +213,7 @@ export type VariancePackageRow = Scoped & (
   }
   | {
     status: "unavailable"; packageId: string; wineId: string; label: string; vintageYear: number | null;
-    packageVolumeMl: number; countedMl: number; reason: string; message: string; citations: VarianceCitation[];
+    packageVolumeMl: number; countedMl: number | null; reason: string; message: string; citations: VarianceCitation[];
   }
 );
 export type VarianceSnapshot = Scoped & {

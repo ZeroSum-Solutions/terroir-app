@@ -143,14 +143,20 @@ describe("pilot shell chrome", () => {
 
 describe("running the business", () => {
   const owner: WorkspaceContext = { ...longVenue, owner: true };
-  it("lists Set up and Team only for the business's owner", async () => {
-    expect(manageEntries(longVenue)).toEqual([]); expect(manageEntries(personal)).toEqual([]);
+  it("lists Purchasing for everyone at a venue, and Set up and Team only for the business's owner", async () => {
     const scope = `?businessId=${id(1)}&venueId=${id(2)}`;
-    expect(manageEntries(owner).map((entry) => [entry.label, entry.href])).toEqual([["Set up", `/pilot/setup${scope}`], ["Team", `/pilot/team${scope}`]]);
+    const purchasing = ["Purchasing", `/pilot/purchasing${scope}`];
+    expect(manageEntries(longVenue).map((entry) => [entry.label, entry.href])).toEqual([purchasing]); expect(manageEntries(personal)).toEqual([]);
+    expect(manageEntries(owner).map((entry) => [entry.label, entry.href])).toEqual([purchasing, ["Set up", `/pilot/setup${scope}`], ["Team", `/pilot/team${scope}`]]);
     expect(workEntries(owner).map((entry) => entry.label)).toEqual(["Today", "Service", "Receive", "Count", "Discover"]);
     const container = await mount([owner]);
-    expect([...container.querySelectorAll('nav[aria-label="Manage"] a')].map((link) => link.textContent)).toEqual(["Set up", "Team"]);
-    expect((await mount([longVenue])).querySelector('nav[aria-label="Manage"]')).toBeNull();
+    expect([...container.querySelectorAll('nav[aria-label="Manage"] a')].map((link) => link.textContent)).toEqual(["Purchasing", "Set up", "Team"]);
+    expect([...(await mount([longVenue])).querySelectorAll('nav[aria-label="Manage"] a')].map((link) => link.textContent)).toEqual(["Purchasing"]);
+    route.query = `tenantId=${personal.tenantId}`;
+    const cellar = await mount([personal]);
+    expect(cellar.textContent).toContain(personal.tenantName);
+    expect(cellar.querySelector("a[href^='/pilot/collection']")).not.toBeNull();
+    expect(cellar.querySelector('nav[aria-label="Manage"]')).toBeNull();
   });
 
   it("sends an account that can open nothing yet from the home page to setup, and no one else", async () => {

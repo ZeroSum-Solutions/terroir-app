@@ -2,7 +2,8 @@ import { z } from "zod";
 
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 
-import { readAllPages } from "./scope-context-read";
+import { noteFailedRead, readAllPages } from "./scope-context-read";
+import { noteSharedFailure } from "@/lib/observability/shared-failure";
 
 /**
  * Business/venue context resolution for the pilot routes.
@@ -162,6 +163,7 @@ export async function resolvePilotScope(
 ): Promise<PilotScopeResolution> {
   const authenticated = await client.auth.getUser();
   if (authenticated.error || !authenticated.data.user) {
+    noteSharedFailure(authenticated.error);
     const unavailable = authUnavailable(authenticated.error);
     return { kind: "response", response: pilotJson(
       unavailable ? "Pilot data is temporarily unavailable." : "Sign in required.",
@@ -206,6 +208,7 @@ export async function resolvePilotScope(
     }, venueRowSchema),
   ]);
   if (!grants.ok || !businesses.ok || !venues.ok) {
+    noteFailedRead(grants, businesses, venues);
     console.error("[pilot/scope] context resolution failed", {
       grants: grants.ok ? "ok" : grants.reason,
       businesses: businesses.ok ? "ok" : businesses.reason,
@@ -237,6 +240,7 @@ export async function resolvePilotScope(
   if (contexts.length > 1) {
     const actorId = contexts[0].actorId;
     if (contexts.some((candidate) => candidate.actorId !== actorId)) {
+      noteSharedFailure(null, "SCOPE_AMBIGUOUS");
       return { kind: "response", response: pilotJson("Pilot data is temporarily unavailable.", 503) };
     }
     // Only the context is offered back: actors.id is the ledger's business, not

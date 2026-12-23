@@ -2,8 +2,9 @@ import { readPilotJson, pilotBodyResponse } from "@/lib/pilot/request-body";
 import { z } from "zod";
 
 import { getAppOrigin } from "@/lib/auth/redirects";
-import { consumeAuthAttempt } from "@/lib/auth/attempt-rate-limit";
+import { consumeSignInAttempt, rememberSignIn } from "@/lib/auth/attempt-rate-limit";
 import { createClient, createVerifiedSessionClient } from "@/lib/supabase/server";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 const credentialsSchema = z.object({
   email: z.string().trim().email().max(320),
@@ -18,7 +19,7 @@ function json(message: string, status: number): Response {
 
 function isSameOrigin(request: Request): boolean {
   const origin = request.headers.get("origin");
-  return origin !== null && origin === getAppOrigin();
+  try { return origin !== null && origin === getAppOrigin(); } catch { return false; /* No usable app origin: refuse. */ }
 }
 
 function classifySignInError(
@@ -52,7 +53,7 @@ export async function POST(request: Request): Promise<Response> {
     return pilotBodyResponse(error) ?? json("Enter a valid email and password.", 400);
   }
 
-  const attempt = consumeAuthAttempt(request.headers);
+  const attempt = consumeSignInAttempt(request.headers, input.email);
   if (!attempt.ok) {
     return Response.json({ message: "Too many sign-in attempts. Try again shortly." }, {
       status: 429,
@@ -67,21 +68,24 @@ export async function POST(request: Request): Promise<Response> {
     if (signedIn.error || !signedIn.data.user) {
       const status = classifySignInError(signedIn.error);
       if (status === 429) return json("Too many sign-in attempts. Try again shortly.", 429);
-      if (status === 503) return json("Sign-in is temporarily unavailable.", 503);
+      if (status === 503) { noteFailure(signedIn.error); return json("Sign-in is temporarily unavailable.", 503); }
       return json("Email or password was not recognized.", 401);
     }
     const verified = await supabase.auth.getUser();
     if (verified.error || verified.data.user?.id !== signedIn.data.user.id) {
+      noteFailure(verified.error);
       await supabase.auth.signOut({ scope: "local" });
       const unavailable = verified.error?.status === 0 || (verified.error?.status ?? 0) >= 500;
       return json(unavailable ? "Sign-in is temporarily unavailable." : "Email or password was not recognized.", unavailable ? 503 : 401);
     }
     session.persistSessionCookies();
+    rememberSignIn(request.headers, input.email);
     return Response.json(
       { authenticated: true },
       { status: 200, headers: NO_STORE },
     );
-  } catch {
+  } catch (error) {
+    noteFailure(error);
     return json("Sign-in is temporarily unavailable.", 503);
   }
 }
@@ -92,9 +96,10 @@ export async function DELETE(request: Request): Promise<Response> {
   try {
     const supabase = await createClient();
     const { error } = await supabase.auth.signOut({ scope: "local" });
-    if (error) return json("Sign-out is temporarily unavailable.", 503);
+    if (error) { noteFailure(error); return json("Sign-out is temporarily unavailable.", 503); }
     return new Response(null, { status: 204, headers: NO_STORE });
-  } catch {
+  } catch (error) {
+    noteFailure(error);
     return json("Sign-out is temporarily unavailable.", 503);
   }
 }

@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { createClient } from "@/lib/supabase/server";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 const NO_STORE = {
   "Cache-Control": "no-store",
@@ -168,6 +169,7 @@ export async function GET(request: Request): Promise<Response> {
     const supabase: ReceivingDb = await createClient();
     const authenticated = await supabase.auth.getUser();
     if (authenticated.error || !authenticated.data.user) {
+      noteFailure(authenticated.error);
       return json(
         authUnavailable(authenticated.error) ? "Pilot data is temporarily unavailable." : "Sign in required.",
         authUnavailable(authenticated.error) ? 503 : 401,
@@ -194,6 +196,7 @@ export async function GET(request: Request): Promise<Response> {
       supabase.from("venues").select("id,name,business_id"),
     ]);
     if (grantResult.error || businessResult.error || venueResult.error) {
+      noteFailure(grantResult.error ?? businessResult.error ?? venueResult.error);
       return json("Pilot data is temporarily unavailable.", 503);
     }
 
@@ -201,6 +204,7 @@ export async function GET(request: Request): Promise<Response> {
     const parsedBusinesses = z.array(businessRowSchema).safeParse(businessResult.data);
     const parsedVenues = z.array(venueRowSchema).safeParse(venueResult.data);
     if (!parsedGrants.success || !parsedBusinesses.success || !parsedVenues.success) {
+      noteFailure(parsedGrants.error ?? parsedBusinesses.error ?? parsedVenues.error);
       return json("Pilot data is temporarily unavailable.", 503);
     }
 
@@ -235,16 +239,17 @@ export async function GET(request: Request): Promise<Response> {
         .order("approval_id").range(0, size - 1);
       if (cursor !== undefined) query = query.gt("approval_id", cursor);
       const page = await query;
-      if (page.error) return json("Pilot data is temporarily unavailable.", 503);
+      if (page.error) { noteFailure(page.error); return json("Pilot data is temporarily unavailable.", 503); }
       const parsed = z.array(catalogRowSchema).safeParse(page.data ?? []);
-      if (!parsed.success) return json("Pilot data is temporarily unavailable.", 503);
+      if (!parsed.success) { noteFailure(parsed.error); return json("Pilot data is temporarily unavailable.", 503); }
       if (parsed.data.length === 0) break; // a short page is not an end marker under a hosted row cap
       const rows = parsed.data.slice(0, wanted - catalog.length);
       const next = rows[rows.length - 1].approval_id;
       if (paging.kind === "all" && catalog.length + rows.length > MAX_CATALOG_ROWS) {
+        noteFailure(null, "CATALOG_TOO_LARGE");
         return json(CATALOG_TOO_LARGE, 503, "catalog_too_large");
       }
-      if (cursor !== undefined && rows[0].approval_id <= cursor) return json("Pilot data is temporarily unavailable.", 503);
+      if (cursor !== undefined && rows[0].approval_id <= cursor) { noteFailure(null, "CATALOG_CURSOR_STALLED"); return json("Pilot data is temporarily unavailable.", 503); }
       catalog.push(...rows);
       cursor = next;
     }
@@ -273,7 +278,8 @@ export async function GET(request: Request): Promise<Response> {
       })),
       ...(paging.kind === "page" ? { page: { nextCursor } } : {}),
     }, { status: 200, headers: NO_STORE });
-  } catch {
+  } catch (error) {
+    noteFailure(error);
     return json("Pilot data is temporarily unavailable.", 503);
   }
 }
