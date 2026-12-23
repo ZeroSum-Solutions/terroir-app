@@ -1,3 +1,5 @@
+import { TIME_ZONE_NAME } from "@/domains/pilot/venue-settings/time-zone-name";
+
 export type VenueTimeOptions = { locale?: string; timeZone?: string | null };
 
 /**
@@ -9,8 +11,10 @@ export type VenueTimeOptions = { locale?: string; timeZone?: string | null };
  * the caller decides what to show; a raw ISO string never reaches the screen.
  *
  * `timeZone` is the venue's stored zone. Without one, or with null (the venue has
- * not set it), the reader's own device decides, as before. A zone this device
- * does not know returns null: showing the time in another zone would mislead.
+ * not set it), the reader's own device decides, as before: that is for showing a
+ * time only. Code that works something out from the venue's day must refuse when
+ * no zone is stored. A zone this device does not know, or one that is not a place
+ * a venue can be in, returns null: another zone's time would mislead.
  */
 export function formatVenueTime(
   iso: string,
@@ -18,17 +22,16 @@ export function formatVenueTime(
   options: VenueTimeOptions = {},
 ): string | null {
   const at = new Date(iso);
-  if (Number.isNaN(at.getTime())) return null;
+  if (Number.isNaN(at.getTime()) || Number.isNaN(now.getTime())) return null;
   const { locale } = options;
   const timeZone = options.timeZone ?? undefined;
   if (timeZone !== undefined && !knownZone(timeZone)) return null;
-  const dayKey = (value: Date) => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(value);
   const time = new Intl.DateTimeFormat(locale, { timeZone, hour: "numeric", minute: "2-digit" }).format(at);
-  const today = dayKey(now);
+  const today = dayKey(now, timeZone);
   // The calendar day before, not 24 hours before: a clock change makes some days 23 or 25 hours long.
   const [year, month, dayOfMonth] = today.split("-").map(Number);
   const yesterday = new Date(Date.UTC(year, month - 1, dayOfMonth - 1)).toISOString().slice(0, 10);
-  const day = dayKey(at);
+  const day = dayKey(at, timeZone);
   if (day === today) return `Today, ${time}`;
   if (day === yesterday) return `Yesterday, ${time}`;
   const sameYear = day.slice(0, 4) === today.slice(0, 4);
@@ -43,7 +46,15 @@ export function venueTimeInSentence(iso: string, now: Date = new Date(), options
   return formatVenueTime(iso, now, options)?.replace(/^(Today|Yesterday),/, word => word.toLowerCase()) ?? null;
 }
 
+/** The calendar day there as "2026-12-22", put together from its parts: how a locale orders a date is not a promise. */
+function dayKey(value: Date, timeZone: string | undefined): string {
+  const parts = new Intl.DateTimeFormat("en-US-u-ca-gregory-nu-latn", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(value);
+  const part = (type: "year" | "month" | "day") => parts.find((item) => item.type === type)?.value ?? "";
+  return `${part("year").padStart(4, "0")}-${part("month").padStart(2, "0")}-${part("day").padStart(2, "0")}`;
+}
+
 function knownZone(timeZone: string): boolean {
+  if (!TIME_ZONE_NAME.test(timeZone)) return false;
   try {
     new Intl.DateTimeFormat("en-US", { timeZone });
     return true;

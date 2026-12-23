@@ -46,7 +46,7 @@ export const VENUE_SETTINGS_REFUSALS = {
   SETUP_KEY_CONFLICT: SETUP_REFUSALS.SETUP_KEY_CONFLICT,
   VENUE_SETTINGS_DENIED: { status: 403, message: "You can't see this venue's settings. Ask the restaurant's owner for access." },
   VENUE_SETTINGS_STALE: { status: 409, message: "These settings changed after you opened them. Nothing you entered was saved." },
-  VENUE_CURRENCY_IN_USE: { status: 409, message: "The currency can't change because prices or costs are already recorded in another one. Nothing was saved." },
+  VENUE_CURRENCY_IN_USE: { status: 409, message: "This venue already has prices or costs in another currency, so it can't change to the one you chose. Nothing was saved." },
 } as const satisfies Record<string, { status: number; message: string }>;
 export type VenueSettingsRefusalCode = keyof typeof VENUE_SETTINGS_REFUSALS;
 export function isVenueSettingsRefusal(code: string): code is VenueSettingsRefusalCode {
@@ -55,7 +55,8 @@ export function isVenueSettingsRefusal(code: string): code is VenueSettingsRefus
 
 /**
  * The currencies an owner may choose now: the same rule as the database, so the screen can say why before a save.
- * Nothing recorded: any. Not set yet: one of those recorded. Set: only a currency that every recorded amount is in.
+ * Nothing recorded: any. Not set yet: one of those recorded. Set: only a currency that every recorded amount is in,
+ * which is how an owner corrects a wrong first choice.
  */
 export function currencyChoices(current: CostCurrency | null, recorded: readonly string[]): readonly CostCurrency[] {
   const all = costCurrencySchema.options;

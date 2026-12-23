@@ -1,7 +1,8 @@
 -- 0179 venue settings. Run as postgres against the bootstrapped candidate; rollback-only, synthetic rows only.
 -- Single-session behaviour: who reads and who writes, "not set", valid and refused values, the currency rules, stale
--- saves, request-key replay, row security and grants. Two saves at once and a save that waits for a receipt are in the
--- live suite (src/adapters/pilot/venue-settings/venue-settings-live.test.ts).
+-- saves, request-key replay, row security and grants. Two owners saving at once is in the live suite
+-- (src/adapters/pilot/venue-settings/venue-settings-live.test.ts). A save that waits for a delivery is in neither: it
+-- needs two open transactions. Here only the order of the locks is read from the source.
 -- The runner (scripts/db/sql-suites.mjs) wraps this file in BEGIN ... ROLLBACK.
 \set AUTOCOMMIT off
 set local terroir.forward_suite = 'on';
@@ -11,12 +12,12 @@ select no_plan();
 
 -- From the fixture: business 1 with venues 1 and 2, business 2 with venue 3; person 1 works at venue 1 with costs,
 -- person 4 only reads there. Added: 5 owns business 1, 6 has a venue-only grant labelled owner, 7 owns business 2,
--- 8 owned business 1 and is turned off.
+-- 8 owned business 1 and is turned off, 9 has a grant labelled owner that lacks one permission.
 insert into auth.users(id,aud,role,email,raw_app_meta_data,raw_user_meta_data,created_at,updated_at)
 select ('f1531000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,'authenticated','authenticated',
- 'venue-settings-'||i||'@example.test','{}','{"restaurant_name":"Synthetic settings legacy"}',now(),now() from generate_series(6,8) i;
+ 'venue-settings-'||i||'@example.test','{}','{"restaurant_name":"Synthetic settings legacy"}',now(),now() from generate_series(6,9) i;
 insert into public.actors(id,auth_user_id)
-select ('f1532000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,('f1531000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid from generate_series(6,8) i;
+select ('f1532000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,('f1531000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid from generate_series(6,9) i;
 create function pg_temp.k(i integer) returns uuid language sql immutable as $$ select ('f1791000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid $$;
 create function pg_temp.person(i integer) returns uuid language sql immutable as $$ select ('f1532000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid $$;
 create function pg_temp.business(i integer) returns uuid language sql immutable as $$ select ('f1534000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid $$;
@@ -35,6 +36,9 @@ select setup_internal.insert_grant(pg_temp.person(8),pg_temp.business(1),null,'o
 insert into public.scope_grants(actor_id,tenant_id,tenant_kind,scope_kind,venue_id,role_label,can_view_catalog,view_cost,can_receive,can_correct,
  enter_cost,can_service,can_count,can_reconcile_pos,can_manage_places,can_place_sealed,granted_by_actor_id)
 values(pg_temp.person(6),pg_temp.business(1),'business','venue',pg_temp.venue(1),'owner',true,true,true,true,true,true,true,true,true,true,pg_temp.person(5));
+insert into public.scope_grants(actor_id,tenant_id,tenant_kind,scope_kind,role_label,can_view_catalog,view_cost,can_receive,can_correct,
+ enter_cost,can_service,can_count,can_reconcile_pos,can_manage_places,can_place_sealed,granted_by_actor_id)
+values(pg_temp.person(9),pg_temp.business(1),'business','business_all','owner',true,true,true,true,true,true,false,true,true,true,pg_temp.person(5));
 update public.actors set disabled_at=now() where id=pg_temp.person(8);
 
 -- Not set is a real state: every value is null, at version 0, and reading makes no row.
@@ -43,8 +47,8 @@ select pg_temp.as_user(5);
 select is(pg_temp.seen(2),jsonb_build_object('version',1,'businessId',pg_temp.business(1),'venueId',pg_temp.venue(2),'settingsVersion',0,
  'timeZone',null,'dayStartHour',null,'currency',null,'updatedAt',null,'canEdit',true,'recordedCurrencies','[]'::jsonb),'an owner reads a venue with nothing set');
 select pg_temp.as_user(4);
-select is(pg_temp.seen(1)-'updatedAt',jsonb_build_object('version',1,'businessId',pg_temp.business(1),'venueId',pg_temp.venue(1),'settingsVersion',0,
- 'timeZone',null,'dayStartHour',null,'currency',null,'canEdit',false,'recordedCurrencies',null),'a member reads the same, without editing or cost facts');
+select is(pg_temp.seen(1),jsonb_build_object('version',1,'businessId',pg_temp.business(1),'venueId',pg_temp.venue(1),'settingsVersion',0,
+ 'timeZone',null,'dayStartHour',null,'currency',null,'updatedAt',null,'canEdit',false,'recordedCurrencies',null),'a member reads the same, without editing or cost facts');
 select is((select count(*)::integer from public.pilot_venue_settings),0,'reading creates no row');
 
 -- Who may write.
@@ -54,6 +58,10 @@ select throws_ok($$select pg_temp.save(1,1,0,pg_temp.settings('Europe/Paris',5,'
 select pg_temp.as_user(6);
 select throws_ok($$select pg_temp.save(1,1,0,pg_temp.settings('Europe/Paris',5,'EUR'))$$,'42501','SETUP_NOT_OWNER','a venue-only grant labelled owner cannot save');
 select is(pg_temp.seen(1)->>'canEdit','false','and is not told it can');
+select pg_temp.as_user(9);
+select throws_ok($$select pg_temp.save(1,1,0,pg_temp.settings('Europe/Paris',5,'EUR'))$$,'42501','SETUP_NOT_OWNER','a grant labelled owner that lacks one permission cannot save');
+select is(pg_temp.seen(1)-array['version','businessId','venueId','settingsVersion','timeZone','dayStartHour','currency','updatedAt'],
+ jsonb_build_object('canEdit',false,'recordedCurrencies',null),'and is not told it can, nor shown which currencies costs use');
 select pg_temp.as_user(7);
 select throws_ok($$select pg_temp.save(1,1,0,pg_temp.settings('Europe/Paris',5,'EUR'))$$,'42501','SETUP_NOT_OWNER','another business cannot save');
 select throws_ok($$select pg_temp.seen(1)$$,'42501','VENUE_SETTINGS_DENIED','another business cannot read');
@@ -119,8 +127,31 @@ reset role;
 select is((select updated_by_actor_id from public.pilot_venue_settings where venue_id=pg_temp.venue(2)),pg_temp.person(5),'the row names who saved it');
 select is((select count(*)::integer from public.pilot_setup_requests where kind='venue_settings' and business_id=pg_temp.business(1)),7,'each accepted request is kept once');
 
--- Currency against money already recorded at venue 1.
+-- Currency against money already recorded at venue 1. First a real delivery that is ready to record with its cost.
+create function pg_temp.delivery(p_action text,p_revision integer,p_value jsonb) returns jsonb language sql as $$
+ select public.pilot_write_receiving_cost_draft(pg_temp.business(1),pg_temp.venue(1),pg_temp.k(401),p_revision,p_action,p_value) $$;
+create function pg_temp.delivery_typing() returns jsonb language sql as $$
+ select jsonb_build_object('version',2,'scope',jsonb_build_object('actorUserId',auth.uid(),'businessId',pg_temp.business(1),'venueId',pg_temp.venue(1)),
+ 'query','synthetic','packageCount','4','sourceRef','Synthetic settings delivery','costAmount','12.50','costCurrency','EUR','costConfirmed',true,
+ 'attempt',jsonb_build_object('operationKey',pg_temp.k(402),'candidate',jsonb_build_object('approvalId','f1537400-0000-4000-8000-000000000003','packageId','f1537300-0000-4000-8000-000000000003',
+ 'producerName','Synthetic producer','wineName','Synthetic wine','vintageKind','year','vintageYear',2020,'packageKind','bottle','volumeMl',1500,'countryCode',null,'canonicalIdentity','synthetic 2020 1500 ml'))) $$;
+create function pg_temp.delivery_ready() returns jsonb language sql as $$
+ select jsonb_build_object('operationKey',pg_temp.k(402),'approvalId','f1537400-0000-4000-8000-000000000003','packageId','f1537300-0000-4000-8000-000000000003','packageCount',4,
+ 'packageVolumeMl',1500,'sourceRef','Synthetic settings delivery','expectedActorUserId',auth.uid(),'cost',jsonb_build_object('costMinor','1250','currency','EUR','basis','per_package')) $$;
 set local role authenticated;
+select pg_temp.as_user(1);
+select lives_ok($$select pg_temp.delivery('save',0,pg_temp.delivery_typing())$$,'a delivery is typed with a cost in EUR');
+select pg_temp.as_user(5);
+select is(pg_temp.seen(1)->'recordedCurrencies','[]'::jsonb,'typing does not hold the currency');
+select pg_temp.as_user(1);
+select lives_ok($$select pg_temp.delivery('prepare',1,pg_temp.delivery_ready())$$,'and is made ready to record');
+select pg_temp.as_user(5);
+select is(pg_temp.seen(1)->'recordedCurrencies','["EUR"]'::jsonb,'a delivery ready to record holds its currency');
+select throws_ok($$select pg_temp.save(19,1,0,pg_temp.settings(null,null,'USD'))$$,'55000','VENUE_CURRENCY_IN_USE','another currency is refused while it waits');
+select pg_temp.as_user(1);
+select lives_ok($$select pg_temp.delivery('abandon',2,null)$$,'the delivery is given up');
+select pg_temp.as_user(5);
+select is(pg_temp.seen(1)->'recordedCurrencies','[]'::jsonb,'and no longer holds it');
 select pg_temp.as_user(1);
 select lives_ok($$select public.pilot_commit_receipt(pg_temp.business(1),pg_temp.venue(1),pg_temp.k(101),jsonb_build_object('version',1,'kind','receive',
  'source_ref','Synthetic settings receipt','approval_id','f1537400-0000-4000-8000-000000000001','package_id','f1537300-0000-4000-8000-000000000001',
@@ -128,6 +159,9 @@ select lives_ok($$select public.pilot_commit_receipt(pg_temp.business(1),pg_temp
 select pg_temp.as_user(5);
 select is(pg_temp.seen(1)->'recordedCurrencies','["USD"]'::jsonb,'the owner sees which currency costs use');
 select is(pg_temp.seen(2)->'recordedCurrencies','[]'::jsonb,'the other venue has none');
+select pg_temp.as_user(4);
+select is(pg_temp.seen(1)->'recordedCurrencies','null'::jsonb,'a member is never told which currency costs use, even when there are some');
+select pg_temp.as_user(5);
 select throws_ok($$select pg_temp.save(20,1,0,pg_temp.settings('Europe/Paris',5,'EUR'))$$,'55000','VENUE_CURRENCY_IN_USE','a first currency must match the recorded costs');
 select is(pg_temp.seen(1)->>'settingsVersion','0','a refused currency saves none of the settings');
 select is(pg_temp.save(21,1,0,pg_temp.settings('Europe/Paris',5,null))->>'settingsVersion','1','the other settings can be saved without a currency');
@@ -166,6 +200,16 @@ insert into public.pilot_receiving_cost_drafts(id,owner_tenant_id,venue_id,actor
  (pg_temp.k(203),pg_temp.business(1),pg_temp.venue(2),pg_temp.person(6),1,'prepared','{}',
   jsonb_build_object('operationKey',pg_temp.k(303),'cost',jsonb_build_object('costMinor','5','currency','CAD','basis','per_package')),now(),now());
 select is(setup_internal.venue_money_currencies(pg_temp.business(1),pg_temp.venue(2)),array['CAD'],'a cost ready to record counts');
+
+-- A venue archived after the first check and before the locks: this stand-in for the business lock archives it there.
+create or replace function setup_internal.lock_business(p_business_id uuid) returns void
+language plpgsql volatile security definer set search_path='' as $$
+begin update public.venues set archived_at=now() where business_id=p_business_id and archived_at is null; end $$;
+set local role authenticated;
+select pg_temp.as_user(5);
+select throws_ok($$select pg_temp.save(30,2,6,pg_temp.settings('Europe/Rome',6,'GBP'))$$,'42501','SETUP_NOT_OWNER','a venue archived while the save waited is not changed');
+select is(pg_temp.seen(2)->>'settingsVersion','6','and keeps its settings');
+reset role;
 
 -- An archived venue or business is closed to both.
 update public.venues set archived_at=now() where id=pg_temp.venue(2);

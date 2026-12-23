@@ -1,14 +1,13 @@
 // @vitest-environment node
 //
 // Live checks for venue settings (migration 0179) through the real PostgREST, Auth and row-level security, with
-// ordinary signed-in clients only: "not set" read as such, a time zone the database does not know, a double submit with one request key, two saves from one version, who reads and who writes, another business,
+// ordinary signed-in clients only: "not set" read as such, a time zone the database does not know, every zone the app
+// offers, a double submit with one request key, two owners saving from one version, who reads and who writes, another business,
 // and a currency held by a recorded cost.
 //
 // NOT HERE: a delivery recording a cost while the currency changes. The owner SQL helper runs one guarded transaction
 // at a time, so two open transactions cannot be staged from this file. The SQL suite supabase/tests/0179_venue_settings.sql
 // covers the rules row by row, and the lock order is read from the source.
-//
-// Nor the list of zones the app offers: it comes from Intl, which a live suite may not load.
 //
 // ENVIRONMENT: runs only through `pnpm verify:phase <this file>` (see the agent live helper's header).
 // With no live variables the suite is skipped, and a skip is not a pass.
@@ -20,8 +19,9 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { ownerQuery, ownerSql, runLive, signIn } from "@/adapters/agents/context/live.test-helper";
-import { addWines, createRestaurant, setTeamAccess } from "@/adapters/pilot/setup/onboarding";
+import { addVenue, addWines, createRestaurant, setTeamAccess } from "@/adapters/pilot/setup/onboarding";
 import type { VenueSettingsValues } from "@/domains/pilot/venue-settings/save-request";
+import { VENUE_TIME_ZONES } from "@/domains/pilot/venue-settings/time-zone-list";
 import type { VenueScope } from "@/domains/pilot/venue-settings/currency-port";
 import { createPilotFreshFixture, type PilotFreshFixture } from "@/test/fixtures/pilot-fresh";
 import { sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
@@ -75,6 +75,8 @@ describe.skipIf(!runLive).sequential("venue settings against the live schema, RL
     const owner = await signIn(fixture, "noGrant");
     const made = await createRestaurant(owner, { requestKey: randomUUID(), businessName: `Settings ${fixture.runId}`, venueName: "Dining room", places: ["Cellar"] });
     scope = { businessId: made.businessId, venueId: made.venueId };
+    // A second owner, with their own sign-in and their own request keys.
+    await setTeamAccess(owner, { businessId: scope.businessId, venueId: null, email: fixture.actors.a1.email, role: "owner" });
   }, 60_000);
 
   afterAll(async () => {
@@ -99,15 +101,35 @@ describe.skipIf(!runLive).sequential("venue settings against the live schema, RL
     expect((await readVenueSettings(owner, scope)).settingsVersion).toBe(0);
   }, 60_000);
 
-  test("a double submit saves once, and of two saves from one version one is stale", async () => {
+  test("the database knows every time zone the app offers, by that exact name", () => {
+    const names = `array[${VENUE_TIME_ZONES.map(sqlLiteral).join(",")}]`;
+    expect(ownerQuery(`select coalesce(string_agg(z, ', '), 'none') from unnest(${names}) z where not setup_internal.known_time_zone(z)`)).toEqual(["none"]);
+  }, 60_000);
+
+  test("a double submit saves once", async () => {
     const owner = await signIn(fixture, "noGrant");
     const first = save(0, PARIS);
     const both = await Promise.all([saveVenueSettings(owner, first), saveVenueSettings(owner, first)]);
     expect(both.map((result) => [result.settingsVersion, result.replayed]).sort()).toEqual([[1, false], [1, true]]);
     expect(await readVenueSettings(owner, scope)).toMatchObject({ ...PARIS, settingsVersion: 1 });
+  }, 60_000);
 
+  test("two owners save the first settings of a venue at once: one is saved, the other is told, and nothing is mixed", async () => {
+    const [one, two] = [await signIn(fixture, "noGrant"), await signIn(fixture, "a1")];
+    const terrace = await addVenue(one, { requestKey: randomUUID(), businessId: scope.businessId, venueName: "Terrace", places: [] });
+    const there = { businessId: scope.businessId, venueId: terrace.venueId };
+    const choices: VenueSettingsValues[] = [{ timeZone: "Europe/Rome", dayStartHour: 3, currency: "EUR" }, { timeZone: "America/New_York", dayStartHour: 4, currency: "USD" }];
+    const outcomes = await Promise.allSettled([one, two].map((client, index) => saveVenueSettings(client, { ...save(0, choices[index]), ...there })));
+    const won = outcomes.findIndex((outcome) => outcome.status === "fulfilled"), lost = outcomes[1 - won];
+    expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+    expect(lost.status === "rejected" && lost.reason).toEqual(new VenueSettingsRefusal("VENUE_SETTINGS_STALE"));
+    expect(await readVenueSettings(two, there)).toMatchObject({ ...choices[won], settingsVersion: 1, canEdit: true });
+  }, 60_000);
+
+  test("two owners change one version at once: one is saved and the other is stale", async () => {
+    const [owner, second] = [await signIn(fixture, "noGrant"), await signIn(fixture, "a1")];
     const outcomes = await Promise.allSettled([
-      saveVenueSettings(owner, save(1, { ...PARIS, dayStartHour: 6 })), saveVenueSettings(owner, save(1, { ...PARIS, dayStartHour: 7 })),
+      saveVenueSettings(owner, save(1, { ...PARIS, dayStartHour: 6 })), saveVenueSettings(second, save(1, { ...PARIS, dayStartHour: 7 })),
     ]);
     expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
     const lost = outcomes.find((outcome) => outcome.status === "rejected");

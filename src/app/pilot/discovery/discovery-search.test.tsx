@@ -57,7 +57,7 @@ describe("finding a wine with no advice service connected", () => {
     expect(why.textContent).toContain("Team tasting · Tasting 21 · noted ");
     expect([...why.querySelectorAll("[data-cited-assertion-id]")].map(e => e.getAttribute("data-cited-assertion-id"))).toEqual([id(121)]);
     expect(container.textContent).toContain("Terroir pairing guide, version 1");
-    expect(container.querySelector("details li")?.textContent).toContain("Maker · Fred · 2020 · 750 ml: style, body, sweetness not recorded.");
+    expect(container.querySelector("details li")?.textContent).toContain("Maker · Fred · 2020 · 750 ml bottle: style, body, sweetness not recorded.");
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
   it("finds a wine with no facts by name and says that is all it matched", async () => {
@@ -80,7 +80,7 @@ describe("wines that are not a plain match", () => {
     await act(async () => root.render(<DiscoveryClient />));
     await search("steak");
     const reasons = [...container.querySelectorAll("details li")].map(li => li.textContent);
-    expect(reasons).toContain("Maker · Alpha · 2020 · 750 ml: by the pairing guide it does not suit steak.");
+    expect(reasons).toContain("Maker · Alpha · 2020 · 750 ml bottle: by the pairing guide it does not suit steak.");
   });
   it("says when a label word or an unknown vintage kept a wine out, and when grapes are unclear", async () => {
     const undated = { ...wine(24, "Undated", {}), vintageKind: "unknown", vintageYear: null }, blend = wine(25, "Trio", { grapes: ["GSM"] });
@@ -88,7 +88,7 @@ describe("wines that are not a plain match", () => {
     await act(async () => root.render(<DiscoveryClient />));
     const reasons = () => [...container.querySelectorAll("details li")].map(li => li.textContent);
     await search("2020 red, not beta");
-    expect(reasons()).toEqual(["Maker · Undated · vintage unknown · 750 ml: its vintage is not known, so it may not be the one you asked for.", "Maker · Beta · 2020 · 750 ml: its label says “beta”, which you asked to avoid."]);
+    expect(reasons()).toEqual(["Maker · Undated · vintage unknown · 750 ml bottle: its vintage is not known, so it may not be the one you asked for.", "Maker · Beta · 2020 · 750 ml bottle: its label says “beta”, which you asked to avoid."]);
     await search("trio syrah");
     expect(container.querySelector("[data-why]")!.textContent).toContain("Grapes are recorded, but not clearly enough to say which.");
   });
@@ -119,8 +119,8 @@ describe("the advice service's choice", () => {
     expect(container.textContent).toContain("Suggestion");
     expect(container.textContent).toContain("Red suits steak.");
     expect(container.textContent).toContain("Team tasting · Tasting 21");
-    expect(container.textContent).toContain("Maker · Fred · 2020 · 750 ml: it needs more recorded facts.");
-    expect(container.textContent).toContain("Maker · Beta · 2020 · 750 ml: its sources list different grapes.");
+    expect(container.textContent).toContain("Maker · Fred · 2020 · 750 ml bottle: it needs more recorded facts.");
+    expect(container.textContent).toContain("Maker · Beta · 2020 · 750 ml bottle: its sources list different grapes.");
   });
   it.each([["grilled salmon", "For salmon the guide prefers white or rosé. This wine is recorded as red."], ["something not red", "Asked to avoid red. Recorded as red."],
     ["2019 magnum with steak", "Asked for 2019. This wine is 2020. Asked for 1500 ml. This bottle is 750 ml."], ["riesling for steak", "Asked for riesling. Recorded grapes are Syrah."]])("shows what speaks against the choice for %j", async (query, against) => {
@@ -137,5 +137,17 @@ describe("the advice service's choice", () => {
   it("asks for facts when none of the chosen wines was ready", async () => {
     await render({ status: "manual_review", reason: "no_wine_ready", packageId: null, supportingAssertionIds: [], excluded: [], notes: [] }, null);
     expect(container.textContent).toContain("More wine facts needed");
+  });
+});
+
+describe("a wine the filter hides", () => {
+  it("is said to be hidden, never missing", async () => {
+    fetchMock.mockImplementation(async () => Response.json({ ...workspace, canAssertFacts: true }));
+    await act(async () => root.render(<DiscoveryClient />));
+    const set = (e: HTMLInputElement | HTMLSelectElement, value: string) => act(async () => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), "value")!.set!.call(e, value); e.dispatchEvent(new Event(e instanceof HTMLSelectElement ? "change" : "input", { bubbles: true })); });
+    await set([...container.querySelectorAll("select")].find(s => [...s.options].some(o => o.value === "ready"))!, "ready");
+    await set(container.querySelector<HTMLInputElement>('input[type="search"]')!, "Fred");
+    expect(container.textContent).toContain("1 wine in stock matches this search, but the wine facts filter hides it.");
+    expect(container.textContent).not.toMatch(/No (wine|match|label)/);
   });
 });

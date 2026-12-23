@@ -4,7 +4,7 @@ import Link from "next/link";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import { useEffect, useState } from "react";
 import { setupStatusViewSchema, type SetupStatusView } from "@/domains/setup/onboarding-contract";
-import { workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
+import { workspaceHref, workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { CreateRestaurantForm } from "./create-restaurant-form";
 import { NextSteps, WorkspaceLink } from "./next-steps";
 import { CARD, INPUT, PRIMARY_LINK, clearSetupStorage, sendSetup, useSessionRevision } from "./setup-api";
@@ -121,6 +121,7 @@ export function SetupClient() {
         {context
           ? <NextSteps context={context} listedWines={venue.listedWines} />
           : <p role="alert" className="text-control text-risk-ink">Your new venue isn&apos;t showing yet. Reload the page in a moment.</p>}
+        {context ? <Link href={workspaceHref("/pilot/setup/venue", context)} className="inline-flex min-h-11 items-center text-control underline focus-ring">Set this venue&apos;s time zone and currency</Link> : null}
         <Link href="/pilot/team" className="inline-flex min-h-11 items-center text-control underline focus-ring">Give your team access</Link>
       </section>
     </div>
