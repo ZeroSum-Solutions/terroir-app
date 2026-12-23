@@ -41,9 +41,10 @@ export function useLevel(target: LevelTarget, level: StockLevel, onLost: (words:
     step.current += 1;
     setBusy(true); setNotice(null); setInvalid(false);
     const here = answerGuard();
-    await work(here);
-    working.current = false;
-    if (here()) setBusy(false);
+    try { await work(here); } finally {
+      working.current = false;
+      if (here()) setBusy(false);
+    }
   }
 
   async function send(request: SaveStockLevelRequest, repeat: boolean, here: () => boolean) {

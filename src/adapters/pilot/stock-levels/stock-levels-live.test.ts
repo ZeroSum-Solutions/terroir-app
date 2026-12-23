@@ -7,8 +7,9 @@
 // NEEDS 0182 for the last read of the deleted account: that migration disables the person when the account is deleted.
 //
 // KEPT ROWS: a saved level is history and no role can delete it. This run's synthetic restaurant therefore stays in the
-// local stack, with one sign-in account marked deleted, and down/0183 refuses there from then on. Prove a revert
-// (`pnpm db:test:rollback`) before running this suite.
+// local stack, and down/0183 refuses there from then on. Prove a revert (`pnpm db:test:rollback`) before running this
+// suite. The two split grants and the deleted sign-in account are put back at once, pass or fail; a worker killed
+// between the two leaves them on this run's own synthetic people, and they are not in the undo journal.
 //
 // ENVIRONMENT: runs only through `pnpm verify:phase <this file>`. Without live variables the suite is skipped, and a
 // skip is not a pass.
@@ -28,7 +29,7 @@ const DOWN = new URL("../../../../supabase/migrations/down/0183_pilot_stock_leve
 const LEDGER = ["stock_operations", "receipts", "receipt_lines", "receipt_money_components", "stock_lots", "stock_accounts", "stock_movements",
   "stock_postings", "stock_balances", "physical_bottles", "physical_stock_events"];
 const ledger = () => ownerQuery(LEDGER.map((table) =>
-  `select '${table}=' || count(*) || ':' || md5(coalesce(string_agg(x::text, ',' order by x::text), '')) from public.${table} x`).join(" union all "));
+  `select '${table}=' || count(*) || ':' || md5(coalesce(string_agg(x::text, ',' order by x::text), '')) from public.${table} x`).join(" union all ") + " order by 1");
 
 const refusal = async (work: Promise<unknown>) => work.then(() => "saved", (error: unknown) => {
   if (error instanceof StockLevelRefusal) return error.code;
@@ -105,8 +106,13 @@ describe.skipIf(!runLive).sequential("stock levels against the live schema, RLS 
       ownerSql(`insert into public.scope_grants(actor_id, tenant_id, tenant_kind, scope_kind, venue_id, role_label, can_view_catalog, can_manage_places, granted_by_actor_id)
         values (${person}, ${sqlLiteral(scope.businessId)}, 'business', 'business_all', null, 'staff', true, false, ${by}),
           (${person}, ${sqlLiteral(scope.businessId)}, 'business', 'venue', ${sqlLiteral(scope.venueId)}, 'staff', false, true, ${by});`);
-      expect(await readStockLevels(split, scope)).toMatchObject({ canEdit: false, levels: [{ minPackages: 6 }] });
-      expect(await refusal(saveStockLevel(split, request(version, 7)))).toBe("STOCK_LEVEL_DENIED");
+      try {
+        expect(await readStockLevels(split, scope)).toMatchObject({ canEdit: false, levels: [{ minPackages: 6 }] });
+        expect(await refusal(saveStockLevel(split, request(version, 7)))).toBe("STOCK_LEVEL_DENIED");
+      } finally {
+        ownerSql(`update public.scope_grants set revoked_at = now(), revoked_by_actor_id = ${by}
+          where actor_id = ${person} and tenant_id = ${sqlLiteral(scope.businessId)} and revoked_at is null;`);
+      }
 
       // A listing that ended yesterday hides the level and refuses a save; the level itself is kept.
       const account = sqlLiteral(seeded.actors.noGrant.id);
@@ -122,9 +128,15 @@ describe.skipIf(!runLive).sequential("stock levels against the live schema, RLS 
       expect(await stored()).toMatchObject({ minPackages: 6, levelVersion: version });
 
       // A deleted sign-in account still holds a valid session for a while. It gets neither.
-      ownerSql(`update auth.users set deleted_at = now() where id = ${sqlLiteral(seeded.actors.a2.id)};`);
-      expect(["SETUP_AUTH_REQUIRED", "SETUP_ACTOR_DISABLED"]).toContain(await refusal(saveStockLevel(partner, request(version, 7))));
-      expect(await refusal(readStockLevels(partner, scope))).toBe("STOCK_LEVEL_DENIED");
+      const deleted = sqlLiteral(seeded.actors.a2.id);
+      ownerSql(`update auth.users set deleted_at = now() where id = ${deleted};`);
+      try {
+        expect(["SETUP_AUTH_REQUIRED", "SETUP_ACTOR_DISABLED"]).toContain(await refusal(saveStockLevel(partner, request(version, 7))));
+        expect(await refusal(readStockLevels(partner, scope))).toBe("STOCK_LEVEL_DENIED");
+      } finally {
+        ownerSql(`update auth.users set deleted_at = null where id = ${deleted};
+          update public.actors set disabled_at = null where auth_user_id = ${deleted} and disabled_at is not null;`);
+      }
 
       expect(await stored()).toMatchObject({ minPackages: 6, levelVersion: version });
       expect(ledger()).toEqual(before);

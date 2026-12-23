@@ -20,7 +20,7 @@ const saved = (minPackages: number | null, levelVersion: number) => ({ version: 
 
 let root: Root;
 let container: HTMLDivElement;
-let reads: (() => Response)[];
+let reads: (() => Response | Promise<Response>)[];
 let saves: (() => Response | Promise<Response>)[];
 let sent: Record<string, unknown>[];
 beforeEach(() => {
@@ -129,8 +129,28 @@ describe("Keep at least", () => {
     expect(input().value).toBe("3"); expect(input().disabled).toBe(false);
     await open();
     expect(input().value).toBe("6"); expect(button("Send it again")).toBeDefined();
-    reads = [() => Response.json(stored(null, 0))];
-    await press("Check what is saved");
+  });
+  it("shows no late read or late save at another venue, and finds the save again back home", async () => {
+    let read!: (response: Response) => void, answer!: (response: Response) => void;
+    const other = () => Response.json(stored(3, 1, { venueId: id(7) }));
+    reads = [() => Response.json(stored(null, 0)), () => new Promise<Response>((resolve) => { read = resolve; }), other, () => Response.json(stored(6, 1)), other, () => Response.json(stored(6, 1))];
+    saves = [() => new Promise<Response>((resolve) => { answer = resolve; })];
+    await open(); await type("6"); await act(async () => button("Save")!.click());
+    // Away and back while the save is on its way: its request is still there, locked.
+    await open({ venueId: id(7) });
+    expect(container.querySelector("input")).toBeNull();
+    await open({ venueId: id(8) });
+    await act(async () => read(other())); await settle();
+    expect(container.querySelector("input")).toBeNull();
+    await open();
+    expect(input().value).toBe("6"); expect(button("Send it again")).toBeDefined();
+    await open({ venueId: id(7) });
+    await act(async () => answer(Response.json(saved(6, 1)))); await settle();
+    expect(input().value).toBe("3"); expect(container.textContent).not.toContain("Saved:");
+    // Its answer arrived meanwhile, so nothing is left to send again.
+    await open();
+    expect(input().value).toBe("6"); expect(input().disabled).toBe(false); expect(button("Send it again")).toBeUndefined();
+    expect(sent).toHaveLength(1);
   });
   it("frees the number after a look, and says whether it was saved", async () => {
     reads = [() => Response.json(stored(null, 0)), () => Response.json({}, { status: 503 }), () => Response.json(stored(null, 0))];
