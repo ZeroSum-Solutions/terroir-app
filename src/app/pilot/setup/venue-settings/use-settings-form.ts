@@ -17,8 +17,6 @@ export type FormProps = {
   onSomeoneElse: (message: string) => void;
   /** This account may not save here now, so the page is hidden until the server says what it may see. */
   onRefused: (message: string, status: number) => void;
-  /** A save was confirmed, so its choices were not lost. */
-  onSaved: () => void;
   /** Grows when the person asks to drop their choices while the page is hidden. A save on its way still holds the page. */
   cleared: number;
 };
@@ -49,7 +47,7 @@ function savedNotice(version: number, settings: VenueSettingsView): Notice {
   return { tone: "ok", text, stored: false, canCheck: version > settings.settingsVersion };
 }
 
-export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, onSaved, cleared }: FormProps) {
+export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, cleared }: FormProps) {
   const [step, setStep] = useState<"edit" | "check">("edit");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
@@ -58,6 +56,9 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, o
   const [saved, setSaved] = useState<number | null>(null);
   /** The highest version any save was confirmed as. It outlives the note: nothing older is ever shown as what is stored. */
   const [confirmed, setConfirmed] = useState(0);
+  const [owner, setOwner] = useState(settings.canEdit);
+  /** The answer that turned an owner's page into a staff page. Right after a confirmed save there was nothing to clear. */
+  const [takenBy, setTakenBy] = useState<VenueSettingsView | null>(null);
   const [clearedAt, setClearedAt] = useState(cleared);
   const working = useRef(false);
   const answerGuard = useAnswerGuard();
@@ -71,7 +72,9 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, o
   }
   // Someone who is no longer an owner has given up their choices. If they are one again, they start from what is stored
   // by then. Only a save that may have been made is still worth telling them.
-  if (!settings.canEdit && (draft || step !== "edit" || saved !== null || problem?.refusal)) {
+  if (owner !== settings.canEdit) {
+    setOwner(settings.canEdit);
+    setTakenBy(owner && saved === null ? settings : null);
     setDraft(null);
     setStep("edit");
     setSaved(null);
@@ -134,7 +137,7 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, o
       setStep("edit");
       setSaved(sent.data.settingsVersion);
       setConfirmed(sent.data.settingsVersion);
-      onSaved();
+      setTakenBy(null);
       // An answer to a save doesn't say what this person may see or change by now. Only a read does.
       void refresh();
     } else if (sent.code === ACCOUNT_CHANGED) onSomeoneElse(sent.message);
@@ -159,5 +162,5 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, o
   const unread = confirmed > settings.settingsVersion;
   const notice = problem ? problemNotice(problem, settings) : saved !== null ? savedNotice(saved, settings)
     : unread ? { tone: "ok" as const, text: "These settings have changed since they were last read here.", stored: false, canCheck: true } : null;
-  return { step, moveOn, from, values, changes, busy, notice, unfinished, unread, edit, startOver, save, checkStored };
+  return { step, moveOn, from, values, changes, busy, notice, unfinished, unread, demoted: takenBy === settings, edit, startOver, save, checkStored };
 }

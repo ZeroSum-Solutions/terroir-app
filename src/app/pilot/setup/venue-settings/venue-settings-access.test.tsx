@@ -29,7 +29,7 @@ const commit: Send = (body) => {
   return Response.json({ version: 1, kind: "venue_settings", businessId: id(1), venueId: id(2), settingsVersion: stored.settingsVersion, ...body.settings as object, outcome: "saved", replayed: false });
 };
 const as = (who: object) => Response.json({ ...stored, ...who, accountId: account });
-const DROPPED = "Your unsaved choices were dropped when your access was checked.";
+const CLEARED = "Anything that wasn’t saved here was cleared.";
 const lost: Send = () => { throw new TypeError("offline"); };
 
 let page: HTMLElement, close: () => void;
@@ -214,28 +214,84 @@ it("closes the form when the settings are refused, also when nothing answers aft
   onRead = () => { onList = busy; return denied(); };
   await returnToTab();
   expect(page.querySelector("select, h2")).toBeNull();
-  expect(alert()).toBe(`Busy. ${DROPPED}`);
+  expect(alert()).toBe(`Busy. ${CLEARED}`);
   expect(free()).toBe(true);
+  await press("Try again");
+  expect(alert()).toBe("Busy.");
   onList = list;
   onRead = now;
   await press("Try again");
   expect(field("Currency").value).toBe("");
-  expect(page.textContent).toContain(DROPPED);
-  await choose("Currency", "GBP");
-  expect(page.textContent).not.toContain(DROPPED);
+  expect(page.textContent).not.toContain("cleared");
 });
 
-it("does not tell another account that choices were dropped", async () => {
+it.each(["opens", "is busy", "cannot be reached"])("says nothing was cleared to another account whose page %s after the refusal", async (how) => {
   await choose("Currency", "EUR");
   const list = onList;
-  onRead = () => { onList = busy; return denied(); };
+  onRead = () => {
+    account = id(people + 1);
+    onRead = how === "is busy" ? busy : now;
+    return denied();
+  };
+  if (how === "cannot be reached") onRead = () => { onList = busy; return denied(); };
   await returnToTab();
+  if (how === "cannot be reached") await returnToTab();
+  if (how === "opens") expect(field("Currency").value).toBe("");
+  else expect(alert()).toBe("Busy.");
+  expect(page.textContent).not.toMatch(/cleared|dropped/);
   onList = list;
+});
+
+it("says that anything unsaved was cleared when an owner becomes staff, until the next check", async () => {
+  await choose("Currency", "EUR");
+  put(STAFF);
+  await returnToTab();
+  expect(page.textContent).toContain(CLEARED);
+  await returnToTab();
+  expect(shown()).toEqual(["Not set", "Not set"]);
+  expect(page.textContent).not.toMatch(/cleared|dropped/);
+});
+
+it("says that anything unsaved was cleared when the venue is no longer listed, until the next check", async () => {
+  await choose("Currency", "EUR");
+  onList = () => Response.json({ accountId: account, contexts: [] });
+  await returnToTab();
+  expect(page.textContent).toContain(CLEARED);
+  expect(free()).toBe(true);
+  await returnToTab();
+  expect(page.textContent).toContain("once you work at a venue");
+  expect(page.textContent).not.toMatch(/cleared|dropped/);
+});
+
+it("says nothing of clearing to someone who comes as staff, or is refused after that", async () => {
+  await act(async () => close());
+  const root = createRoot(page);
+  close = () => root.unmount();
+  put(STAFF);
+  await act(async () => root.render(<VenueSettingsClient />));
+  await settle();
+  for (const answer of [now, busy, denied]) {
+    onRead = answer;
+    await returnToTab();
+    expect(page.textContent).not.toMatch(/cleared|dropped|Anything you typed/);
+  }
+  expect(alert()).toBe("No access.");
+});
+
+it.each(["the read after it", "a check already on its way", "a later check"])("says nothing of clearing when %s says staff after a confirmed save", async (which) => {
+  const save = later(), check = later(), sent: Record<string, unknown>[] = [];
+  onSave = (body) => { sent.push(body); return save.wait(); };
+  await saveCurrency("EUR");
+  const saved = await commit(sent[0]);
+  if (which === "a check already on its way") { onRead = check.wait; await returnToTab(); }
+  if (which !== "a later check") put(STAFF);
   onRead = now;
-  account = id(people + 1);
-  await press("Try again");
-  expect(field("Currency").value).toBe("");
-  expect(page.textContent).not.toContain(DROPPED);
+  await save.open(saved);
+  await check.open(now());
+  put(STAFF);
+  await returnToTab();
+  expect(shown()).toEqual(["Not set", "Euro (EUR)"]);
+  expect(page.textContent).not.toMatch(/cleared|dropped/);
 });
 
 it.each(["undone after it got no answer", "cleared while it was being sent"])("never brings back a choice that was %s", async (how) => {
@@ -291,20 +347,20 @@ it("takes no notice of an older version that arrives late, also not for what it 
   expect(alert()).toBeUndefined();
 });
 
-it("closes the form after a save is refused with a 403, and says the choices were dropped", async () => {
+it("closes the form after a save is refused with a 403, and says once that anything unsaved was cleared", async () => {
   onSave = () => refusal("SETUP_NOT_OWNER", 403, "Only an owner can.");
   await saveCurrency("EUR");
   onRead = busy;
-  for (const words of ["Only an owner can.", "Busy."]) {
+  for (const words of [`Only an owner can. ${CLEARED}`, "Busy."]) {
     expect(page.querySelector("select, form")).toBeNull();
-    expect(alert()).toBe(`${words} ${DROPPED}`);
+    expect(alert()).toBe(words);
     expect(button("Clear what I typed")).toBeUndefined();
     await press("Try again");
   }
   onRead = now;
   await press("Try again");
   expect(field("Currency").value).toBe("");
-  expect(page.textContent).toContain(DROPPED);
+  expect(page.textContent).not.toContain("cleared");
 });
 
 it("is not changed or checked again by an earlier read once a save was refused with a 401", async () => {
@@ -344,20 +400,22 @@ it("never shows settings older than a confirmed save, also when the person was s
   onRead = busy;
   await save.open(await commit(sent[0]));
   expect(page.querySelector("select, dd")).toBeNull();
-  expect(page.textContent).not.toMatch(/USD|US dollar|dropped/);
+  expect(page.textContent).not.toMatch(/USD|US dollar|cleared|dropped/);
   onRead = now;
   await press("Check what is saved now");
   expect(field("Currency").value).toBe("EUR");
 });
 
-it("says that new choices were dropped when two reads disagreed, also once the owner's page is back", async () => {
+it("says that anything unsaved was cleared while two reads disagree, and no longer once the owner's page is back", async () => {
   const slow = await slowRead();
   await choose("Time zone", "Europe/Paris");
+  const again = later();
+  onRead = again.wait;
   await slow.open(as(STAFF));
+  expect(page.textContent).toContain(CLEARED);
+  await again.open(now());
   expect(field("Time zone").value).toBe("");
-  expect(page.textContent).toContain(DROPPED);
-  await choose("Time zone", "Europe/Rome");
-  expect(page.textContent).not.toContain(DROPPED);
+  expect(page.textContent).not.toMatch(/cleared|dropped/);
 });
 
 it.each(["a check", "a save"])("acts on a 403 for %s when the rest of the answer never comes", async (what) => {
@@ -365,6 +423,6 @@ it.each(["a check", "a save"])("acts on a 403 for %s when the rest of the answer
   await choose("Currency", "EUR");
   if (what === "a save") { onSave = stalled; await press("Check changes"); await press("Save these settings"); }
   else { onRead = stalled; await returnToTab(); }
-  await vi.waitFor(async () => { await settle(); expect(page.querySelector("select, form")).toBeNull(); expect(alert()).toContain(DROPPED); }, 4000);
+  await vi.waitFor(async () => { await settle(); expect(page.querySelector("select, form")).toBeNull(); expect(alert()).toContain(CLEARED); }, 4000);
   expect(free()).toBe(true);
 });

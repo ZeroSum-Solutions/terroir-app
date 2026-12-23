@@ -5,14 +5,14 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import type { VenueSettingsValues } from "@/domains/pilot/venue-settings/save-request";
 import { CARD } from "../setup-api";
 import { currencyFits, SettingsFields } from "./settings-fields";
-import { changedFields, FIELD_NAMES, FIELDS, valueWords } from "./settings-words";
+import { changedFields, CLEARED, FIELD_NAMES, FIELDS, valueWords } from "./settings-words";
 import { useSettingsForm, type FormProps } from "./use-settings-form";
 
 /**
  * One venue's settings. Everyone reads them; an owner edits, checks each change against what is stored, then saves.
  * A save that was refused, or got no answer, keeps the person's own choices for another look beside what is stored now.
  */
-export function VenueSettingsPanel({ venueName, hidden, onFinished, onChoices, ...props }: FormProps & { venueName: string; /** Nothing in a hidden page can take the focus. */ hidden: boolean; onFinished: () => void; /** Whether there are choices that could be lost. */ onChoices: (some: boolean) => void }) {
+export function VenueSettingsPanel({ venueName, hidden, onFinished, ...props }: FormProps & { venueName: string; /** Nothing in a hidden page can take the focus. */ hidden: boolean; onFinished: () => void }) {
   const { settings } = props;
   const form = useSettingsForm(props);
   const { step, from, values, changes, busy, notice, unfinished } = form;
@@ -25,8 +25,6 @@ export function VenueSettingsPanel({ venueName, hidden, onFinished, onChoices, .
     shownStep.current = step;
   }, [step, hidden]);
   useEffect(() => { if (!unfinished) onFinished(); }, [unfinished, onFinished]);
-  const choices = settings.canEdit && changes.length > 0;
-  useEffect(() => onChoices(choices), [choices, onChoices]);
 
   const message = notice ? <>
     <p role={notice.tone === "risk" ? "alert" : "status"} className={`text-control ${notice.tone === "risk" ? "text-risk-ink" : "text-ready-ink"}`}>{notice.text}</p>
@@ -44,6 +42,7 @@ export function VenueSettingsPanel({ venueName, hidden, onFinished, onChoices, .
     return card(venueName, <>
       <Stored settings={settings} />
       <p className="mt-md text-control text-ink-soft">Only the restaurant’s owner can change these.</p>
+      {form.demoted ? <p role="status" className="mt-sm text-control text-ink-soft">{CLEARED}</p> : null}
     </>);
   }
   if (step === "check") {
