@@ -17,7 +17,8 @@ type Receipt = Awaited<ReturnType<typeof readReceiptHistory>>[number];
 const many = <T extends object = object>(count: number, row: (n: number) => T = () => ({}) as T) => Array.from({ length: count }, (_, n) => row(n));
 
 const stock = { lots: many<{ identity: Pick<Stock["lots"][number]["identity"], "producerName" | "wineName"> }>(120, () => ({ identity: { producerName: first.producer, wineName: first.wine } })), bottles: many(40) } satisfies Partial<Record<keyof Stock, object[]>>;
-const sales = { observations: many<Pick<Sales["observations"][number], "sourceRef">>(40, (n) => ({ sourceRef: `${marker} check ${n + 1}` })), events: many(85), links: many(20) } satisfies Partial<Record<keyof Sales, object[]>>;
+const sales = { observations: many<Pick<Sales["observations"][number], "sourceRef">>(40, (n) => ({ sourceRef: `${marker} check ${n + 1}` })), events: many(85), links: many(20),
+  packages: many<Pick<Sales["packages"][number], "label">>(1, () => ({ label: `${first.producer} · ${first.wine} · 2012 · 750 ml` })) } satisfies Partial<Record<keyof Sales, object[]>>;
 const receipts = many<Pick<Receipt, "sourceRef">>(receiptCount(size), (n) => ({ sourceRef: `${marker} delivery ${n + 1}` }));
 const answer = { text: `- ${first.producer} · ${first.wine} · 2012 · 750 ml: 3 sealed`, evidence: [{}] };
 
@@ -33,7 +34,7 @@ describe("what a measured answer must hold", () => {
   });
 
   it.each(["stock", "sales", "receipts", "assistant"] as const)("fails an empty %s answer", (operation) => {
-    for (const empty of [null, {}, [], { lots: [], bottles: [], observations: [], events: [], links: [], rows: [], text: "", evidence: [] }]) expect(short(operation, 0, empty)).not.toBeNull();
+    for (const empty of [null, {}, [], { lots: [], bottles: [], observations: [], events: [], links: [], packages: [], rows: [], text: "", evidence: [] }]) expect(short(operation, 0, empty)).not.toBeNull();
   });
 
   it("says what is missing from a cut answer", () => {
@@ -41,6 +42,8 @@ describe("what a measured answer must hold", () => {
     expect(short("stock", 0, { ...stock, bottles: many(39) })).toBe("39 bottles, expected at least 40");
     expect(short("sales", 0, { ...sales, events: many(84) })).toBe("84 pours, expected at least 85");
     expect(short("sales", 0, { ...sales, links: [] })).toBe("0 matches, expected at least 20");
+    const { packages: _packages, ...noWines } = sales;
+    for (const cut of [noWines, { ...sales, packages: [] }, { ...sales, packages: [{ label: `${marker} Copperlea · 2012 · 750 ml` }] }]) expect(short("sales", 0, cut)).toBe(`${first.producer} ${first.wine} to sell is not in it`);
     expect(short("receipts", 0, receipts.slice(1))).toBe("119 receipt lines, expected at least 120");
     expect(short("receipts", 0, { rows: receipts.slice(0, 49) })).toBe("49 receipt lines, expected at least 50");
     expect(short("assistant", 0, { ...answer, evidence: [] })).toBe("0 cited records, expected at least 1");

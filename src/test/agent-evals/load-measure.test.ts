@@ -9,7 +9,7 @@ import type { TurnResult } from "@/domains/agents/conversation";
 import { bottle, catalogEntry, lot } from "@/domains/agents/tools/fixtures.test-helper";
 
 import { shortAnswer } from "./load-answers";
-import { drive, type Driven, type Reads } from "./load-drive";
+import { SAMPLED_BETWEEN, drive, type Driven, type Reads } from "./load-drive";
 import { PROBES, fingerprint, foreignPaths, probeOtherTenant } from "./load-isolation";
 import { MARKERS, SIZES, loadId, receiptCount, wineLines } from "./load-plan";
 import { READ_FUNCTIONS, answered, isLocalRead, questions, readOnlyClient, readOnlyFetch, screenReceiptRead } from "./load-reads";
@@ -26,7 +26,7 @@ const stats = (p50: number, p95: number, patch: Partial<OperationStats["stock"]>
   Object.fromEntries(OPERATIONS.map((operation) => [operation, { samples: 30, p50, p95, errors: 0, reasons: [], ...patch }])) as OperationStats;
 const report = (patch: Partial<LoadReport> = {}): LoadReport => ({
   version: 1, size: "full", workers: 4, rounds: 30, seeded: { large: {}, small: {} }, receiptRead: "readReceiptPage", small: { alone: stats(10, 20), underLoad: stats(20, 40) },
-  large: stats(100, 200), eventLoopDelayMs: { p50: 10, p95: 12 }, crossTenant: { answersChecked: 240, probes: 16, found: [], unchecked: [] }, ...patch,
+  large: stats(100, 200), eventLoopDelayMs: { p50: 10, p95: 12 }, crossTenant: { answersChecked: 240, largeUnderLoad: { taken: 900, checked: 24 }, probes: 16, found: [], unchecked: [] }, ...patch,
 });
 
 describe("the statistics", () => {
@@ -62,11 +62,12 @@ describe("the thresholds", () => {
 
   it("are not needed to fail a run with an error, an unread screen or a row of the other business", () => {
     expect(problemsOf(report(), null)).toEqual([]);
-    expect(problemsOf(report({ crossTenant: { answersChecked: 1, probes: 1, found: ["small business stock, answer.lots[0]"], unchecked: [] } }), null)).toEqual(["a row of the other business was returned: small business stock, answer.lots[0]"]);
-    expect(problemsOf(report({ crossTenant: { answersChecked: 0, probes: 16, found: [], unchecked: [] } }), null)).toEqual(["no answer was checked for rows of the other business"]);
-    expect(problemsOf(report({ crossTenant: { answersChecked: 9, probes: 16, found: [], unchecked: ["large business stock (timed out)"] } }), null)).toEqual(["not checked for rows of the other business: large business stock (timed out)"]);
+    expect(problemsOf(report({ crossTenant: { answersChecked: 1, largeUnderLoad: { taken: 0, checked: 0 }, probes: 1, found: ["small business stock, answer.lots[0]"], unchecked: [] } }), null)).toEqual(["a row of the other business was returned: small business stock, answer.lots[0]"]);
+    expect(problemsOf(report({ crossTenant: { answersChecked: 0, largeUnderLoad: { taken: 0, checked: 0 }, probes: 16, found: [], unchecked: [] } }), null)).toEqual(["no answer was checked for rows of the other business"]);
+    expect(problemsOf(report({ crossTenant: { answersChecked: 9, largeUnderLoad: { taken: 0, checked: 0 }, probes: 16, found: [], unchecked: ["large business stock (timed out)"] } }), null)).toEqual(["not checked for rows of the other business: large business stock (timed out)"]);
     expect(problemsOf(report({ large: stats(1, 1, { samples: 0 }) }), null)[0]).toBe("large business: stock was never read");
-    expect(reportLines(report())).toHaveLength(14);
+    expect(reportLines(report())).toHaveLength(15);
+    expect(reportLines(report()).at(-1)).toBe("large answers under load: 24 of 900 checked for rows of the other business, 876 not checked");
   });
 });
 
@@ -112,8 +113,11 @@ describe("the driver", () => {
       expect(result.large[operation].samples).toBeGreaterThanOrEqual(3);
     }
     expect(overlap).toBeGreaterThan(0);
-    // Every small answer; then of the large ones the last of each read and question under load, and one more of each.
-    expect(result).toMatchObject({ answersChecked: 5 * 4 * 2 + 6 + 6, found: [], unchecked: [] });
+    // Every small answer; then of the large ones a sample of each read and question under load, and one more of each.
+    const { taken, checked } = result.largeUnderLoad;
+    expect(result).toMatchObject({ answersChecked: 5 * 4 * 2 + checked + 6, found: [], unchecked: [] });
+    expect(taken).toBe(OPERATIONS.reduce((sum, operation) => sum + result.large[operation].samples, 0));
+    expect(checked).toBeLessThanOrEqual(6 * (SAMPLED_BETWEEN + 2));
     expect(new Set(vi.mocked(large.assistant).mock.calls.map(([n]) => n))).toEqual(new Set([0, 1, 2]));
   });
 
@@ -136,6 +140,30 @@ describe("the driver", () => {
     const result = await drive({ small: { ...complete, questions: 1, reads: small, other }, large: { ...complete, reads: underLoad, other: ownPrint }, workers: 1, rounds: 1 });
     expect(result.found).toContain("large business sales, answer.id");
     expect(result.found).toContain("large business assistant question 3, answer.text");
+  });
+
+  /** One worker reads the large business while the small one's second stock read waits for 40 of its stock reads. */
+  const longRun = async (leaksAt: (call: number) => boolean, random = () => 0) => {
+    let calls = 0;
+    const large = reads(() => ({})), small = reads(() => ({}));
+    large.stock = async () => { calls += 1; return leaksAt(calls) ? { id: OWN } : {}; };
+    small.stock = async () => { const from = calls; if (vi.mocked(small.sales).mock.calls.length > 0) while (calls < from + 40) await new Promise((resolve) => { setImmediate(resolve); }); return {}; };
+    const result = await drive({ small: { ...complete, questions: 1, reads: small, other }, large: { ...complete, questions: 1, reads: large, other: ownPrint }, workers: 1, rounds: 1, random });
+    expect(result.large.stock.samples).toBeGreaterThanOrEqual(40);
+    return result;
+  };
+
+  it("finds a row that only the first of many large answers holds", async () => {
+    expect((await longRun((call) => call === 1)).found).toEqual(["large business stock, answer.id"]);
+  });
+
+  it("checks a few of the answers between, and says how many it did not", async () => {
+    // A random of 0 puts each later answer in the first place of the pick; one near 1 keeps the first picks: calls 2 to 4.
+    expect((await longRun((call) => call === 3, () => 0.999)).found).toEqual(["large business stock, answer.id"]);
+    const { found, unchecked, largeUnderLoad } = await longRun((call) => call === 20, () => 0.999);
+    expect({ found, unchecked }).toEqual({ found: [], unchecked: [] });
+    expect(largeUnderLoad.checked).toBe(4 * (SAMPLED_BETWEEN + 2));
+    expect(largeUnderLoad.taken - largeUnderLoad.checked).toBeGreaterThanOrEqual(35);
   });
 
   it("counts an answer without the seeded records as a failure, not as a fast time", async () => {

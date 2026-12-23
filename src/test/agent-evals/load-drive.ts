@@ -12,8 +12,11 @@ export type Driven = {
   /** What an answer lacks of the seeded records, or null. For the assistant, `n` is the question. */
   short: (operation: Operation, n: number, answer: unknown) => string | null;
 };
-export type DriveInput = { small: Driven; large: Driven; workers: number; rounds: number; clock?: () => number };
-export type DriveResult = Pick<LoadReport, "small" | "large" | "eventLoopDelayMs"> & { answersChecked: number; found: string[]; unchecked: string[] };
+export type DriveInput = { small: Driven; large: Driven; workers: number; rounds: number; clock?: () => number; random?: () => number };
+export type DriveResult = Pick<LoadReport, "small" | "large" | "eventLoopDelayMs"> & { answersChecked: number; largeUnderLoad: { taken: number; checked: number }; found: string[]; unchecked: string[] };
+
+/** The large answers of one read or question kept between its first and its last. An answer can be megabytes. */
+export const SAMPLED_BETWEEN = 3;
 
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 200);
 const milliseconds = (nanoseconds: number) => Math.round(nanoseconds / 1e5) / 10;
@@ -23,17 +26,34 @@ const everyRead = ({ questions }: Driven): Asked[] =>
   OPERATIONS.flatMap((operation) => Array.from({ length: operation === "assistant" ? questions : 1 }, (_, n) => ({ operation, n })));
 const nameOf = ({ operation, n }: Asked) => (operation === "assistant" ? `assistant question ${n + 1}` : operation);
 
+type Held = { answer: unknown };
+/** `passed` counts the answers that were neither the first nor, by now, the last. */
+type Kept = { asked: Asked; first: Held; between: Held[]; last: Held | null; passed: number };
+/** Keeps the first and the last answer, and an even random pick of those between. */
+function keep(kept: Map<string, Kept>, asked: Asked, answer: unknown, random: () => number): void {
+  const entry = kept.get(nameOf(asked));
+  if (!entry) { kept.set(nameOf(asked), { asked, first: { answer }, between: [], last: null, passed: 0 }); return; }
+  if (entry.last) {
+    entry.passed += 1;
+    const at = entry.passed <= SAMPLED_BETWEEN ? entry.passed - 1 : Math.floor(random() * entry.passed);
+    if (at < SAMPLED_BETWEEN) entry.between[at] = entry.last;
+  }
+  entry.last = { answer };
+}
+
 /**
  * Times the small business alone, then again while `workers` people of the large
  * one repeat all four reads without a pause. An answer that lacks seeded records
  * is an error, never a fast time. Every answer of the small business is checked
  * for a row of the large one, after its time was taken. The large answers are
- * big, and checking each one would itself slow the small reads: the last answer
- * of each read and question taken under load is kept and checked after the
- * timing, and each is then read and checked once more. One of those last reads
- * that fails is named in `unchecked`.
+ * big, and checking each one would itself slow the small reads: of each read and
+ * question the first answer taken under load, the last and a few picked evenly
+ * from those between are kept and checked after the timing, and each is then
+ * read and checked once more. One of those last reads that fails is named in
+ * `unchecked`. `largeUnderLoad` says how many answers there were and how many
+ * were checked, so what was not looked at is never silent.
  */
-export async function drive({ small, large, workers, rounds, clock = () => performance.now() }: DriveInput): Promise<DriveResult> {
+export async function drive({ small, large, workers, rounds, clock = () => performance.now(), random = Math.random }: DriveInput): Promise<DriveResult> {
   const found: string[] = [], unchecked: string[] = [];
   let answersChecked = 0;
   const check = (who: string, asked: Asked, answer: unknown, other: Fingerprint) => {
@@ -71,7 +91,7 @@ export async function drive({ small, large, workers, rounds, clock = () => perfo
   };
 
   const alone = await smallRounds();
-  const largeSamples: Sample[] = [], kept = new Map<string, { asked: Asked; answer: unknown }>();
+  const largeSamples: Sample[] = [], kept = new Map<string, Kept>(), largeUnderLoad = { taken: 0, checked: 0 };
   let driving = true;
   const delay = monitorEventLoopDelay({ resolution: 10 });
   delay.enable();
@@ -81,7 +101,7 @@ export async function drive({ small, large, workers, rounds, clock = () => perfo
       const asked = roundOf(large, OPERATIONS[(worker + n) % OPERATIONS.length], worker + Math.floor(n / OPERATIONS.length));
       const { sample, answer } = await take(large, asked);
       largeSamples.push(sample);
-      if (answer !== null) kept.set(nameOf(asked), { asked, answer });
+      if (answer !== null) { largeUnderLoad.taken += 1; keep(kept, asked, answer, random); }
       // A read that fails at once must not keep the small business from running.
       await new Promise<void>((resolve) => { setImmediate(resolve); });
     }
@@ -94,7 +114,9 @@ export async function drive({ small, large, workers, rounds, clock = () => perfo
     await Promise.all(people);
     delay.disable();
   }
-  for (const { asked, answer } of kept.values()) check("large business", asked, answer, large.other);
+  for (const { asked, first, between, last } of kept.values()) {
+    for (const { answer } of [first, ...between, ...(last ? [last] : [])]) { largeUnderLoad.checked += 1; check("large business", asked, answer, large.other); }
+  }
   kept.clear();
   for (const asked of everyRead(large)) {
     const { sample, answer } = await take(large, asked);
@@ -103,7 +125,7 @@ export async function drive({ small, large, workers, rounds, clock = () => perfo
   }
   for (const asked of everyRead(small)) if (!checkedSmall.has(nameOf(asked))) unchecked.push(`small business ${nameOf(asked)}`);
   return {
-    small: { alone, underLoad }, large: summarise(largeSamples), answersChecked, found, unchecked,
+    small: { alone, underLoad }, large: summarise(largeSamples), answersChecked, largeUnderLoad, found, unchecked,
     eventLoopDelayMs: { p50: milliseconds(delay.percentile(50)), p95: milliseconds(delay.percentile(95)) },
   };
 }

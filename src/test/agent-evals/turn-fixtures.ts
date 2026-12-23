@@ -37,6 +37,10 @@ export const APPROVAL = {
 /** The same wine as `RESERVE` in a second package, a 1500 ml bottle, approved here: only `TWO_SIZES` holds it. */
 export const RESERVE_MAGNUM = { ...RESERVE, packageId: id(205), volumeMl: 1500 };
 
+/** A wine as an answer must name it: producer, wine, year and bottle size. Written here on its own, so a product label that loses a part fails. */
+export const labelOf = (wine: Pick<typeof RESERVE, "producerName" | "wineName" | "vintageYear" | "volumeMl">) =>
+  `${wine.producerName} · ${wine.wineName} · ${wine.vintageYear ?? "NV"} · ${wine.volumeMl} ml`;
+
 export const TRACKED_BOTTLE = id(501);
 export const UNKNOWN_BOTTLE = id(599);
 export const FOREIGN_BOTTLE = id(598);

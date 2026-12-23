@@ -31,6 +31,8 @@ export function shortAnswer(tenant: TenantName, size: TenantSize): (operation: O
     sales: (answer) => {
       const sales = rowsOf(answer, "observations");
       return [holds("sales", sales, size.sales), holds("pours", rowsOf(answer, "events"), size.poured + size.open), holds("matches", rowsOf(answer, "links"), size.matched),
+        // The wines a sale can be matched to: without them the screen is of no use, however fast.
+        has(`${first.producer} ${first.wine} to sell`, rowsOf(answer, "packages"), (row) => String(row.label).startsWith(`${first.producer} · ${first.wine} · `)),
         has(`${marker} check 1`, sales, (row) => row.sourceRef === `${marker} check 1`)];
     },
     receipts: (answer) => {

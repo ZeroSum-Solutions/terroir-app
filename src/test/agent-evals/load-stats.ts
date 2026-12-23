@@ -38,8 +38,11 @@ export type LoadReport = RunShape & {
   large: OperationStats;
   /** How late timers ran while the large business was driven: the reads and the load share one process. */
   eventLoopDelayMs: { p50: number; p95: number };
-  /** `unchecked` names each read or assistant question of which no answer was checked, or whose last check failed. */
-  crossTenant: { answersChecked: number; probes: number; found: string[]; unchecked: string[] };
+  /**
+   * `unchecked` names each read or assistant question of which no answer was checked, or whose last check failed.
+   * `largeUnderLoad` counts the large answers taken under load and those of them that were checked: a sample, not all.
+   */
+  crossTenant: { answersChecked: number; largeUnderLoad: { taken: number; checked: number }; probes: number; found: string[]; unchecked: string[] };
 };
 
 const limit = z.strictObject({ p50: z.number().positive(), p95: z.number().positive() });
@@ -100,6 +103,7 @@ export function problemsOf(report: LoadReport, thresholds: Thresholds | null): s
 
 /** The report as lines for a person. */
 export function reportLines(report: LoadReport): string[] {
+  const large = report.crossTenant.largeUnderLoad;
   const row = (who: string, stats: OperationStats) => OPERATIONS.map((operation) => {
     const { samples, p50, p95, errors } = stats[operation];
     return `${who.padEnd(18)} ${operation.padEnd(10)} n=${samples} p50=${p50 ?? "none"} ms p95=${p95 ?? "none"} ms errors=${errors}`;
@@ -108,5 +112,6 @@ export function reportLines(report: LoadReport): string[] {
     ...row("small alone", report.small.alone), ...row("small under load", report.small.underLoad), ...row("large", report.large),
     `timer delay under load: p50 ${report.eventLoopDelayMs.p50} ms, p95 ${report.eventLoopDelayMs.p95} ms`,
     `cross-tenant rows: ${report.crossTenant.found.length} (${report.crossTenant.answersChecked} answers and ${report.crossTenant.probes} direct reads checked)`,
+    `large answers under load: ${large.checked} of ${large.taken} checked for rows of the other business, ${large.taken - large.checked} not checked`,
   ];
 }

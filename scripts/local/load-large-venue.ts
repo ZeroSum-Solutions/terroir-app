@@ -127,12 +127,12 @@ async function measure(ops: GuardedOps, args: Extract<LoadArgs, { action: "run" 
   const direct = [await probeOtherTenant(clients.small, ids.small, ids.large), await probeOtherTenant(clients.large, ids.large, ids.small)];
   const reads = (tenant: TenantName) => tenantReads(clients[tenant], tenant, people[tenant].userId, people[tenant].scope, SIZES[args.size][tenant]);
   log(`timing ${args.rounds} rounds, then again with ${args.workers} people at the large business`);
-  const { answersChecked, found, unchecked, ...times } = await drive({
+  const { answersChecked, largeUnderLoad, found, unchecked, ...times } = await drive({
     small: { ...reads("small"), other: prints.large }, large: { ...reads("large"), other: prints.small }, workers: args.workers, rounds: args.rounds,
   });
   return {
     version: 1, size: args.size, workers: args.workers, rounds: args.rounds, seeded, receiptRead: screenReceiptRead().name, ...times,
-    crossTenant: { answersChecked, unchecked, probes: direct.reduce((sum, item) => sum + item.probes, 0), found: [...found, ...direct.flatMap((item) => item.found)] },
+    crossTenant: { answersChecked, largeUnderLoad, unchecked, probes: direct.reduce((sum, item) => sum + item.probes, 0), found: [...found, ...direct.flatMap((item) => item.found)] },
   };
 }
 

@@ -107,6 +107,8 @@ describe("the generator", () => {
     expect(new Set(order.map((bottle) => bottle.bottleId)).size).toBe(bottles.length);
     expect(order[size.poured + size.wasted].packageId).toBe(first);
     expect(serviceGroups(RUN, "large", size, scope, order)[size.poured + size.wasted].map((item) => item.command.kind)).toEqual(["open", "pour"]);
+    // So the first wine is always in stock, and the sales screen lists it as one to sell.
+    for (const each of Object.values(SIZES).flatMap((tenants) => Object.values(tenants))) expect(each.open).toBeGreaterThan(0);
     expect(() => leaveOpen(size, others, first)).toThrow("no bottle of its first wine");
   });
 

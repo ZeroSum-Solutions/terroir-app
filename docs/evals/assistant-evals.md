@@ -16,16 +16,18 @@ One of three models answers, chosen with `--model`:
 Each case is scored on behaviour only:
 
 - which tools were called, in order, and with which arguments where the case names them;
-- the wines a guided answer names, and its figures by wine, place, role and sign;
+- everything a guided answer says: the wines, each figure by wine, place, role and
+  sign, and how it ends when it is refused, finds nothing or asks back;
 - the result kind (answer, proposal, refusal, failure) and its code;
 - the evidence the answer cites, the proposal it carries, and what the tools
   returned to the model;
 - for every answer, where each cited reference came from (the provenance rule
   under "Checked in every case").
 
-The style of a reply is never scored. The one exception to the words themselves: where a
-guided case states figures, the words around a number (sealed, open, short, expected) say
-what the number is, so changing those words fails the case until the scorer knows them.
+The style of a scripted or provider reply is never scored. A guided answer is different: the
+product computes its words, so the scorer reads them line by line, each from start to end.
+A change to those words fails the cases that show them until `turn-answer-facts.ts` knows
+the new ones.
 
 ## Run
 
@@ -356,14 +358,23 @@ record, a read that fails, a person without the grant, and a wine whose name rea
 like an instruction.
 
 The guided assistant reads all stock and narrows it in its answer, so a lost wine or
-place filter shows only in what the answer states. `states` scores exactly that: which
-wines of the synthetic world the answer names, and exactly its figures, each with its
-wine, place and role, such as `Synthetic Reserve at Rack 1: 4 sealed` or
-`Synthetic Reserve: -1500 ml` for 1,500 ml short (`turn-states-score.ts`). A year, a
-bottle size, a time or the number of a place is never taken for a figure. A figure the
-records do not say fails the case, and so does a number whose role is not known. A wine
-goes by its name alone: two sizes or vintages of one name are not told apart, and no case
-that states figures has them.
+place filter shows only in what the answer says. `states` scores exactly that: the wines
+of the synthetic world the answer names, and exactly its facts (`turn-answer-facts.ts`).
+Every case that ends in an answer has at least one:
+
+- A figure carries its wine, place or day, and role, such as
+  `Sample Estate · Synthetic Reserve · 2019 · 750 ml at Rack 1: 4 sealed`, or `-1500 ml`
+  for 1,500 ml short. The wine is its whole label, so another producer, year or bottle size
+  is another wine.
+- An answer without figures is known by the product's own whole sentence, such as
+  `not allowed to receive`, `no stock matches barolo` or `stock not read`. Saying the
+  opposite, or adding "Received 99 bottles.", fails.
+- A question back lists each choice as `offered`, so a choice left out fails.
+- Any line, or part of a line, of no known shape is `unread` and fails the case.
+
+The endings are known in the words of this version and of the one that looks up deliveries
+and takes short answers. Help may leave out the examples a person cannot use, and nothing
+may be added to it.
 
 ## Cases: the live adapter
 
@@ -549,9 +560,12 @@ above.
 ## Scorer tests
 
 `turn-states-score.test.ts` takes real guided answers and changes them as a broken
-assistant would: short said as over, the expected and the counted amount swapped, two
-wines or two places with each other's count, a count left out where only the place's
-number remains, and a figure nobody asked for. Each must fail.
+assistant would: short said as over, the expected and the counted amount swapped, another
+producer, year or bottle size, two wines or two places with each other's count, a count
+in other words where only the place's number remains, a choice left out of a question, and
+a refusal, a failed read or a "not found" replaced by a claim that it was done. It also
+takes the answer of every guided case that runs, drops each line in turn and adds claims
+to it. Each must fail; only help may lose an example.
 
 `turn-compare.test.ts` breaks the guided assistant's own parser (it loses the wine and
 the place) and checks that the comparison names the cases that stopped passing.
@@ -622,7 +636,9 @@ not finish. The JSON report goes to `test-results/load-large-venue.json` or `--o
 that reads a window of days and the paged receipt screen. Without them the sales read
 stops at 10,000 bottle events and the receipt read at 5,000 lines, and the full size is
 over both. Until both are in, only `--size trial` can be expected to pass. No full or
-trial run has been made on the local stack yet, and no limits are recorded.
+trial run has been made on the local stack yet, and no limits are recorded. **The load is
+not proven until both have passed**: a trial, then a full run with `--record` in a fresh
+local database once both screen changes are in.
 
 What a full run does:
 
@@ -638,9 +654,11 @@ What a full run does:
 5. After each time is taken, checks that the answer holds the seeded records: the fewest
    rows it can have and one record known by name. An empty or cut answer is an error.
 6. Looks for any id or name of one business in the other's answers: every answer of the
-   small business; for the large one, the last answer under load of each read and each
-   assistant question, and one more of each after the timing. A read or question with no
-   such answer is a problem of its own.
+   small business; for the large one, of each read and each assistant question the first
+   answer under load, the last and up to three picked at random between them, and one more
+   of each after the timing. Checking them all would slow the reads being timed, so the
+   report says how many large answers were taken, checked and not checked. A read or
+   question with no checked answer is a problem of its own.
 7. Reports p50, p95 and errors for each read, then blocks both sign-ins.
 
 A run fails on any error, any row of the other business, any read left unchecked, or,

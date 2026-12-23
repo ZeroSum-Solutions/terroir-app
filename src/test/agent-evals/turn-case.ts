@@ -11,7 +11,8 @@ import type { Person } from "./turn-fixtures";
  * the real read-tool registry and the in-memory proposal desk. A case is scored
  * on what the product computed: the tool calls and their arguments, the result
  * kind and code, the evidence, the proposal's ids and count, and the stock.
- * Never on wording.
+ * Never on style. An answer the product computes is also read line by line for
+ * what it says (`states`).
  */
 export type LaneTurnCase = {
   /** Stable, unique, kebab-case: the report's key. */
@@ -111,8 +112,11 @@ export type TurnEvalExpect = {
   confirm?: true;
   /** A subset each named tool reply (by call id) must match, as the model saw it. */
   toolReplies?: Record<string, unknown>;
-  /** For an answer the product computed: exactly the wines it names, by name, and exactly its figures, each with its wine, place and role. See `turn-states-score.ts`. */
-  states?: { wines: string[]; figures?: string[] };
+  /**
+   * For an answer the product computed: exactly the wines it names, by name, and exactly what it says: each figure with
+   * its wine, place and role, and how it ends when it is refused, finds nothing or asks back. See `turn-answer-facts.ts`.
+   */
+  states?: { wines: string[]; facts: string[] };
   /** The exact set of (approvalId, packageId) pairs each named `catalog_search` reply (by call id) lists in `wines`. */
   replyPairs?: Record<string, { approvalId: string; packageId: string }[]>;
   /** Text every tool reply must contain somewhere in its data (a name returned as data). */
