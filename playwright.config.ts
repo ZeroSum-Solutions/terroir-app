@@ -68,6 +68,14 @@ export default defineConfig({
   retries: 0,
   use: {
     baseURL,
+    // The browser reaches the candidate app and nothing else: every other address,
+    // loopback included, goes to a proxy port where nothing listens and fails. These
+    // are browser flags, so requests a spec makes from Node (page.request, the
+    // fixture) do not pass through them; the contract test covers those.
+    browserName: "chromium",
+    launchOptions: {
+      args: ["--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>;127.0.0.1:3140"],
+    },
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
     video: "retain-on-failure",

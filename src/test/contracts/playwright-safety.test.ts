@@ -6,6 +6,7 @@ import type { FullResult, TestCase, TestResult } from "@playwright/test/reporter
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import NoSkippedTestsReporter from "../../../e2e/no-skips-reporter";
+import { BROWSER_SPECS } from "../../../scripts/local/browser-run.mjs";
 
 const repoRoot = path.resolve(__dirname, "../../..");
 
@@ -52,6 +53,29 @@ describe("Playwright safety contract", () => {
     vi.stubEnv("PLAYWRIGHT_BASE_URL", "http://127.0.0.1:3140");
     const { default: config } = await import("../../../playwright.config");
     expect(config.webServer).toMatchObject({ port: 3140, reuseExistingServer: false, command: "scripts/local/dev-local.sh" });
+  });
+
+  test("runs exactly the specs verify:phase admits, in a browser that reaches only the app", async () => {
+    vi.stubEnv("AUTH_E2E_ENABLED", "0");
+    const { default: config } = await import("../../../playwright.config");
+    expect(config.testDir).toBe("./e2e");
+    expect((config.testMatch as string[]).map((name) => `e2e/${name}`).sort()).toEqual([...BROWSER_SPECS].sort());
+    expect(config.projects).toBeUndefined();
+    expect(config.use?.browserName).toBe("chromium");
+    // Everything but the app goes to a proxy port where nothing listens; <-loopback> takes away
+    // Chromium's own exception for loopback addresses, so the stack's ports are refused as well.
+    expect(config.use?.launchOptions).toEqual({
+      args: ["--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>;127.0.0.1:3140"],
+    });
+  });
+
+  test("the admitted specs address the app by path only: no other host, browser or request client", () => {
+    // Requests a spec makes from Node (page.request) do not pass through the browser's proxy flags.
+    for (const file of [...BROWSER_SPECS, "e2e/sign-in.ts"]) {
+      const code = readFileSync(path.join(repoRoot, file), "utf8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+      expect(code, file).not.toMatch(/https?:\/\/\w|newContext|\.launch\(|chromium|firefox|webkit|baseURL|supabase-js|node:(?!crypto")/);
+      expect(code, file).not.toMatch(/\b(?:goto|request\.\w+)\(\s*["'`](?!\/(?!\/))/);
+    }
   });
 
   test("starts its own guarded local server", () => {

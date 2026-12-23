@@ -120,3 +120,25 @@ export function checkOwnedStack(log = console.log) {
   log(`verify:phase stack: schema_migrations checked against the ${migrations.length} migration files of this checkout`);
   return { status, networkId, containers };
 }
+
+/**
+ * After a browser run: the endpoints must still be the containers inspected before it,
+ * never restarted or recreated, on the same network and volume, with the same cluster
+ * behind the database URL. The app server and the browser make no per-request check,
+ * so this is what says every request of the run reached the stack that was checked.
+ * @param {{ networkId: string, containers: Record<string, { id: string, startedAt: string, volume?: string }> }} owned
+ * @param {string} systemIdentifier the cluster id read before the run
+ */
+export function assertStackUnchanged(owned, systemIdentifier, { log = console.log, read, networkId = requireNetworkId, inspect = undefined }) {
+  const network = networkId();
+  if (network !== owned.networkId) throw new Error("REFUSING: the stack changed during the run: its network was recreated.");
+  const now = assertOwnedStack(network, inspect);
+  for (const [name, before] of Object.entries(owned.containers)) {
+    const changed = ["id", "startedAt", "volume"].filter((key) => now[name]?.[key] !== before[key]);
+    if (changed.length) throw new Error(`REFUSING: the stack changed during the run: ${name} has another ${changed.join(", ")} than before it.`);
+  }
+  if (confirmCluster({ log, read }) !== systemIdentifier) {
+    throw new Error("REFUSING: the stack changed during the run: the database URL reaches another cluster than before it.");
+  }
+  log("verify:phase stack: the same containers, start times and cluster after the browser run");
+}

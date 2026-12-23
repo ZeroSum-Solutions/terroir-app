@@ -172,10 +172,58 @@ verification marker that names the cluster id, the network, both containers and 
 data volume, and replays the undo journal under `~/.cache/terroir-rebuild/live-journal/`
 for that cluster, then hands the suite the canonical IPv4 URLs with the marker.
 
+Browser specs run through the same command, one exact list and nothing else:
+
+```
+pnpm verify:phase e2e/pilot-scope.test.ts
+pnpm verify:phase e2e/pilot-receiving.test.ts
+pnpm verify:phase e2e/pilot-proposal-receiving.test.ts
+```
+
+The list is `BROWSER_SPECS` in [browser-run.mjs](../../scripts/local/browser-run.mjs), and
+`playwright.config.ts` matches the same three. Name a spec exactly as above: another e2e
+file, a directory, `./` or a path with `..` is refused, and so is a browser spec next to a
+live suite in one command. SQL and unit paths may join it.
+
+A browser run is held to checks on the whole run, because the app server and the browser
+do not make the fixture's per-request checks:
+
+- The stack lock is held from the first check until the app server is gone.
+- The checks above run first: containers, migration history and cluster id.
+- Port 3140 must be free. The runner asks for up to 10 seconds, because the port test in
+  another checkout can hold it briefly. Playwright then starts its own app server through
+  `scripts/local/dev-local.sh` and never reuses one.
+- The browser reaches `127.0.0.1:3140` and nothing else. Every other address, the stack's
+  ports included, goes to a proxy port where nothing listens.
+- What the fixture writes keeps the guarded transport and the one-run marker.
+- After the run the network, both container ids, their start times, the data volume and
+  the cluster id must be what they were before it. Any change fails the run.
+- A skipped, flaky or failed test, a spec that ran no test and a file nobody named fail it.
+
+Ctrl-C, `kill` or the 15-minute limit stops a run in order: Playwright is asked to clean up
+and gets 45 seconds, whatever is left of it is killed by pid, port 3140 is confirmed free,
+the stack is checked again and then the lock is released. The exit code is 130 for Ctrl-C,
+143 for `kill` and 1 for the limit.
+
+What a browser run does not cover:
+
+- Requests from the app server to the stack, and requests a spec sends from Node
+  (`page.request`), are not checked one by one. If the stack were replaced and put back
+  between the two checks, only the container ids and start times would show it.
+- The browser limit does not apply to `page.request`. A contract test
+  (`src/test/contracts/playwright-safety.test.ts`) keeps the admitted specs on plain paths.
+- A run stopped while the fixture is still being created can leave that run's synthetic
+  people and businesses behind; one stopped later runs the spec's own cleanup. See
+  "Maintenance of retained and leftover runs".
+- `kill -9` of the runner cannot be caught. Playwright then finishes on its own, and the
+  lock stays until it is cleared by hand. Check that nothing listens on 3140 first.
+- The two receiving specs commit stock history, which no role can delete, so their rows
+  stay when they pass.
+- The other e2e files and `e2e/next-ten` have no way onto this stack.
+
 Withheld from the stack, and refused by `pnpm verify:phase` before it takes the lock:
 
-- e2e files (`e2e/**`). The app server and the browser they start send requests that do
-  not pass through the fixture's per-request checks.
+- Every other e2e file (`e2e/**`).
 - Live suites that live-suite admission refuses.
 
   Scope of admission. Admission is a drift guard over plainly written suites, not a

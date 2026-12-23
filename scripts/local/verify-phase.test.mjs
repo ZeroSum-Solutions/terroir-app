@@ -1,6 +1,7 @@
 // node --test scripts/local/verify-phase.test.mjs — pure checks; no stack needed.
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { closeSync, mkdtempSync, mkdirSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -10,22 +11,47 @@ import {
   sqlSuiteScript, verdict,
 } from "./verify-phase.mjs";
 import * as phase from "./verify-phase.mjs";
+import {
+  BROWSER_SPECS, appPortHeld, failOnStackChange, holdSignals, runPlaywright, superviseChild, trackTree,
+} from "./browser-run.mjs";
+import { assertStackUnchanged } from "./live-stack.mjs";
+import { DATA_DIRECTORY, DB_VOLUME, NETWORK, OWNED_ENDPOINTS } from "../db/stack.mjs";
 import * as admission from "./live-suite-admission.mjs";
-import { REPO_ROOT } from "./candidate-target.mjs";
+import { CANDIDATE, REPO_ROOT } from "./candidate-target.mjs";
 
 const { EXEMPT_MODULES } = admission;
 
-test("paths go to their runners; --project needs an e2e path, and every e2e path is withheld", () => {
+test("paths go to their runners; --project needs an e2e path", () => {
   const groups = classify(["supabase/tests/x.test.sql", "src/app/api/pilot/receiving"]);
   assert.deepEqual(groups, {
     e2e: [], sql: ["supabase/tests/x.test.sql"], live: [], unit: ["src/app/api/pilot/receiving"], projects: [],
   });
   assert.throws(() => classify([]), /usage/);
   assert.throws(() => classify(["src/x", "--project=iphone"]), /no e2e path/);
-  // The app server and browser of an e2e run bypass the per-request checks: refused before any lock.
-  for (const e2e of [["e2e/pilot-receiving.test.ts"], ["e2e/pilot-receiving.test.ts", "--project=iphone"], ["src/x", "e2e/pilot-scope.test.ts"]]) {
-    assert.throws(() => classify(e2e), /REFUSING: e2e\/.* is an e2e file\. E2e runs are withheld/, e2e.join(" "));
+});
+
+test("exactly three browser specs are admitted, named exactly; every other e2e path is refused", () => {
+  assert.deepEqual([...BROWSER_SPECS], ["e2e/pilot-scope.test.ts", "e2e/pilot-receiving.test.ts", "e2e/pilot-proposal-receiving.test.ts"]);
+  assert.deepEqual(classify([...BROWSER_SPECS]).e2e, [...BROWSER_SPECS]);
+  assertPathsExist([...BROWSER_SPECS]);
+  for (const refused of [
+    "e2e/pour-flow.test.ts", "e2e/demo-critical-journeys.test.ts", "e2e/next-ten/receiving.ts", "e2e/next-ten/x.test.ts",
+    "e2e/../e2e/pilot-scope.test.ts", "src/../e2e/pilot-scope.test.ts", "e2e/next-ten/../pilot-scope.test.ts",
+    "./e2e/pilot-scope.test.ts", "e2e//pilot-scope.test.ts", "e2e/pilot-scope.test.ts/", "e2e/pilot-scope", "e2e/pilot", "e2e/x.sql",
+  ]) {
+    assert.throws(() => classify([refused]), /REFUSING: .* is not an admitted browser spec/, refused);
+    assert.throws(() => classify(["e2e/pilot-scope.test.ts", refused]), /not an admitted browser spec/, refused);
   }
+  assert.throws(() => classify(["../e2e/pilot-scope.test.ts"]), /leaves the repository/);
+});
+
+test("browser specs are never mixed with live suites, in either order; SQL and unit paths may join them", () => {
+  const live = "src/adapters/agents/tools/agent-tools-live.test.ts";
+  for (const mixed of [["e2e/pilot-scope.test.ts", live], [live, "e2e/pilot-scope.test.ts"]]) {
+    assert.throws(() => classify(mixed), /browser specs and live suites run separately/);
+  }
+  const groups = classify(["e2e/pilot-scope.test.ts", "supabase/tests/x.test.sql", "src/x"]);
+  assert.deepEqual([groups.e2e, groups.sql, groups.unit], [["e2e/pilot-scope.test.ts"], ["supabase/tests/x.test.sql"], ["src/x"]]);
 });
 
 test("a src/**/*-live.test.ts file is a live Vitest suite; a directory stays a unit path", () => {
@@ -637,4 +663,184 @@ test("run() refuses an argument list that is not an array and a timeout past the
   for (const timeout of [0, -1, 1.5, phase.RUN_TIMEOUT_MS + 1, 10 ** 12, Number.POSITIVE_INFINITY, "60000"]) {
     assert.throws(() => phase.run(missing, [], {}, timeout), /run\(\) refuses timeout .*: a run needs a whole number of ms from 1 to 900000/, String(timeout));
   }
+});
+
+// ---- The browser run (browser-run.mjs) ----
+
+const SCOPE = "e2e/pilot-scope.test.ts";
+const browserReport = (statuses, file = "pilot-scope.test.ts") => ({
+  suites: [{ file, specs: statuses.map((status) => ({ file, tests: [{ status, expectedStatus: "passed", projectName: "" }] })) }],
+});
+
+test("a browser run with a skipped, flaky, failed or zero test, or a file nobody named, is not ok", () => {
+  const judge = (report, exit = 0) => verdict([analyzePlaywright(report, [SCOPE], [], exit)]);
+  assert.equal(judge(browserReport(["expected"])).ok, true);
+  for (const status of ["skipped", "flaky", "unexpected"]) assert.equal(judge(browserReport(["expected", status])).ok, false, status);
+  assert.equal(judge(browserReport([])).ok, false);
+  assert.equal(judge({ suites: [] }).ok, false);
+  assert.equal(judge(browserReport(["expected"]), 1).ok, false, "a non-zero exit");
+  const extra = analyzePlaywright({ suites: [...browserReport(["expected"]).suites, ...browserReport(["expected"], "pour-flow.test.ts").suites] }, [SCOPE]);
+  assert.equal(verdict([extra]).ok, false);
+  assert.match(extra.note, /not named: e2e\/pour-flow\.test\.ts/);
+});
+
+const CLUSTER = "7000000000000000001";
+function stackFixture(change = () => {}) {
+  const network = { id: "net-1" };
+  const volumeObject = { Name: DB_VOLUME, Driver: "local", Options: null, Labels: { "com.supabase.cli.project": CANDIDATE.project } };
+  const objects = {};
+  const containers = {};
+  for (const { name, port, host, hostPort, volume } of OWNED_ENDPOINTS) {
+    objects[name] = {
+      Id: `${name}-id`, State: { Running: true, StartedAt: "2026-01-01T00:00:00Z" },
+      Config: { Labels: { "com.supabase.cli.project": CANDIDATE.project } },
+      NetworkSettings: { Networks: { [NETWORK]: { NetworkID: network.id } }, Ports: { [port]: [{ HostIp: host, HostPort: hostPort }] } },
+      ...(volume ? { Mounts: [{ Destination: DATA_DIRECTORY, Type: "volume", Name: volume }] } : {}),
+    };
+    containers[name] = { id: `${name}-id`, startedAt: "2026-01-01T00:00:00Z", ...(volume ? { volume } : {}) };
+  }
+  const cluster = { inside: CLUSTER, url: CLUSTER };
+  change({ objects, network, cluster });
+  return () => assertStackUnchanged({ networkId: "net-1", containers }, CLUSTER, {
+    log: () => {}, networkId: () => network.id, inspect: (name, kind) => (kind === "volume" ? volumeObject : objects[name] ?? null),
+    read: { container: () => `${cluster.inside}|${DATA_DIRECTORY}`, url: () => cluster.url },
+  });
+}
+
+test("a stack that changed during a browser run fails it: recreated, restarted, another network or another cluster", () => {
+  const passed = () => ({ runner: "playwright", passed: 6, failed: 0, skipped: 0, missing: [] });
+  const judge = (check) => {
+    const result = passed();
+    const printed = [];
+    const same = failOnStackChange(result, check, (line) => printed.push(line));
+    return { same, ok: verdict([result]).ok, note: result.note, printed: printed.join("\n") };
+  };
+  assert.deepEqual(judge(stackFixture()), { same: true, ok: true, note: undefined, printed: "" });
+  const [db, kong] = OWNED_ENDPOINTS.map((endpoint) => endpoint.name);
+  const changes = {
+    "another id": [({ objects }) => { objects[db].Id = "other"; }, /has another id than before/],
+    "a restart": [({ objects }) => { objects[kong].State.StartedAt = "2026-01-01T00:05:00Z"; }, /has another startedAt than before/],
+    "a stopped container": [({ objects }) => { objects[kong].State.Running = false; }, /is not this project's container/],
+    "another network": [({ network }) => { network.id = "net-2"; }, /its network was recreated/],
+    "another cluster": [({ cluster }) => { cluster.inside = cluster.url = "7000000000000000002"; }, /another cluster than before/],
+    "a split target": [({ cluster }) => { cluster.url = "7000000000000000002"; }, /another cluster than the project's/],
+  };
+  for (const [name, [change, message]] of Object.entries(changes)) {
+    const got = judge(stackFixture(change));
+    assert.deepEqual([got.same, got.ok, got.note], [false, false, "the stack changed during the run"], name);
+    assert.match(got.printed, message, name);
+  }
+  // A run that already failed has no result to mark; the change is still printed.
+  const lines = [];
+  assert.equal(failOnStackChange(undefined, stackFixture(changes["another id"][0]), (line) => lines.push(line)), false);
+  assert.match(lines.join("\n"), /changed during the run/);
+});
+
+test("the browser run needs the app port free before it and after it", async () => {
+  const base = { paths: [SCOPE], projects: [], env: {}, out: tmpdir() };
+  let started = 0;
+  const supervise = async () => { started += 1; return 0; };
+  await assert.rejects(runPlaywright({ ...base, supervise, portHeld: async () => "EADDRINUSE" }), /REFUSING: 127\.0\.0\.1:3140 is already in use \(EADDRINUSE\)/);
+  assert.equal(started, 0);
+  const states = [null, "EADDRINUSE"];
+  await assert.rejects(runPlaywright({ ...base, supervise, portHeld: async () => states.shift() }), /still in use after the browser run/);
+  assert.equal(started, 1);
+  const failing = async () => { throw new Error("interrupted: the browser run timed out"); };
+  const after = [null, "EADDRINUSE"];
+  await assert.rejects(runPlaywright({ ...base, supervise: failing, portHeld: async () => after.shift() }), /timed out; and 127\.0\.0\.1:3140 is still in use/);
+  await assert.rejects(runPlaywright({ ...base, paths: ["e2e/pour-flow.test.ts"], supervise, portHeld: async () => null }), /not an admitted browser spec/);
+  // A run that wrote no report is one failure, never zero tests.
+  const none = await runPlaywright({ ...base, out: join(tmpdir(), "verify-phase-no-such-dir"), supervise, portHeld: async () => null });
+  assert.equal(verdict([none]).ok, false);
+});
+
+test("a port that frees up while it is asked again counts as free", async () => {
+  let asked = 0;
+  const probe = async () => { asked += 1; if (asked < 3) throw Object.assign(new Error("busy"), { code: "EADDRINUSE" }); };
+  assert.equal(await appPortHeld({ probe }), null);
+  assert.equal(asked, 3);
+  assert.equal(await appPortHeld({ within: 0, probe: async () => { throw Object.assign(new Error("busy"), { code: "EADDRINUSE" }); } }), "EADDRINUSE");
+});
+
+/** A child that starts its own server-like process in another process group, as Playwright starts a web server. */
+const PARENT = (onInt) => `
+  const { spawn } = require("node:child_process");
+  const server = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+  process.on("SIGINT", () => { ${onInt} });
+  console.log(server.pid);
+  setInterval(() => {}, 1000);`;
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+async function gone(pid) {
+  for (let i = 0; i < 100 && alive(pid); i += 1) await new Promise((resolve) => { setTimeout(resolve, 50); });
+  return !alive(pid);
+}
+
+/** Runs PARENT under the supervisor with its output in a file, so the test can read the server's pid. */
+async function supervised(onInt, options, afterStart = () => {}) {
+  const dir = mkdtempSync(join(tmpdir(), "verify-phase-"));
+  const file = join(dir, "out");
+  const fd = openSync(file, "w");
+  try {
+    const run = superviseChild(process.execPath, ["-e", PARENT(onInt)], { env: process.env, log: () => {}, stdio: ["ignore", fd, "ignore"], ...options });
+    const outcome = run.then((status) => ({ status }), (error) => ({ error: error.message }));
+    let pid = 0;
+    for (let i = 0; i < 200 && !pid; i += 1) {
+      await new Promise((resolve) => { setTimeout(resolve, 25); });
+      pid = Number(readFileSync(file, "utf8").trim());
+    }
+    assert.ok(pid > 0 && alive(pid), "the detached process started");
+    afterStart();
+    return { ...await outcome, serverGone: await gone(pid) };
+  } finally {
+    closeSync(fd);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("a stopped run is asked to clean up first, and what it leaves behind is killed", async () => {
+  const controller = new AbortController();
+  const stopped = await supervised("process.exit(0)", { grace: 5_000, signal: controller.signal }, () => controller.abort("SIGTERM"));
+  assert.deepEqual(stopped, { error: "interrupted: the browser run was stopped by SIGTERM", serverGone: true });
+});
+
+test("a run that times out and ignores the request is killed, with the detached process it started", async () => {
+  const hung = await supervised("", { timeout: 3_000, grace: 200 });
+  assert.deepEqual(hung, { error: "interrupted: the browser run timed out after 3000 ms", serverGone: true });
+});
+
+test("the supervisor returns the exit status, refuses an unbounded timeout and a run stopped before it began", async () => {
+  const env = process.env;
+  assert.equal(await superviseChild(process.execPath, ["-e", "process.exit(3)"], { env, log: () => {} }), 3);
+  for (const timeout of [0, 900_001, Infinity, "5"]) {
+    await assert.rejects(superviseChild(process.execPath, ["-e", ""], { env, timeout }), /refuses timeout/, String(timeout));
+  }
+  await assert.rejects(superviseChild(process.execPath, ["-e", ""], { env, signal: AbortSignal.abort("SIGINT") }), /stopped by SIGINT before the browser run started/);
+  await assert.rejects(superviseChild("/no/such/command", [], { env, log: () => {} }), /could not start/);
+});
+
+test("the tree keeps an orphaned group, and never takes a stranger that reused a pid", () => {
+  const row = (pid, ppid, pgid, started = "Mon 1") => ({ pid, ppid, pgid, started });
+  const tables = [
+    [row(10, 1, 10), row(11, 10, 11), row(12, 11, 11), row(90, 1, 90)],
+    // The root and the group leader are gone; the server is reparented but keeps its group.
+    [row(12, 1, 11), row(13, 1, 11), row(90, 1, 90)],
+    // Every remembered pid now belongs to someone else.
+    [row(10, 1, 10, "Tue 2"), row(11, 1, 11, "Tue 2"), row(14, 11, 11, "Tue 2")],
+  ];
+  const tree = trackTree(10, () => tables.shift());
+  assert.deepEqual(tree.sample(), [10, 11, 12]);
+  assert.deepEqual(tree.sample(), [12, 13]);
+  assert.deepEqual(tree.sample(), []);
+});
+
+test("the first stop signal is held as an abort with its exit code; the handlers go with release", () => {
+  const target = new EventEmitter();
+  const held = holdSignals(target);
+  assert.equal(held.exitCode(), 1);
+  target.emit("SIGTERM");
+  target.emit("SIGINT");
+  assert.equal(held.signal.reason, "SIGTERM");
+  assert.equal(held.exitCode(), 143);
+  held.release();
+  assert.equal(target.listenerCount("SIGTERM") + target.listenerCount("SIGINT") + target.listenerCount("SIGHUP"), 0);
 });
