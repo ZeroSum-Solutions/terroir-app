@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ReceivingDb } from "./receiving-catalog";
+import { readComplete, type ReadQuery, type ReadRefusal } from "./reconciliation/live-window-complete-read";
 import { custodyId, type CustodyScope } from "@/domains/custody/contract";
 import { posObservationSchema, type PosPeriod } from "@/domains/pilot/pos/contract";
 import { POS_OVERLAP_HOURS } from "@/domains/pilot/pos/period";
@@ -10,7 +11,6 @@ export const POS_WINDOW_DAYS = 45;
 const NARROWER_DAYS = [POS_WINDOW_DAYS, 14, 4, 1];
 const WINDOW_ROWS = 5_000;
 const TOTAL_ROWS = 10_000;
-const PAGE_ROWS = 1_000;
 const CHUNK_IDS = 100;
 const CHUNK_TEXT = 4_000;
 const PARALLEL = 6;
@@ -39,32 +39,29 @@ const COMPS = { table: "pilot_pour_comps", columns: "id,owner_tenant_id,venue_id
 
 type Base = { id: string; owner_tenant_id: string; venue_id: string };
 type Source<T extends Base> = { table: string; columns: string; row: z.ZodType<T> };
-const selection = (client: ReceivingDb, source: Source<Base>, scope: CustodyScope) =>
-  client.from(source.table).select(source.columns).eq("owner_tenant_id", scope.tenantId).eq("venue_id", scope.venueId);
-type Query = ReturnType<typeof selection>;
 
 /** More rows than one read may return. Trying again can't help. */
 export class PosWindowTooLarge extends Error {}
 
-/** Pages by id until an empty page: the server may cap a page below what was asked for. */
-async function readRows<T extends Base>(client: ReceivingDb, scope: CustodyScope, source: Source<T>, narrow: (query: Query) => Query, limit: number): Promise<T[]> {
-  const rows: T[] = [];
-  let cursor: string | undefined;
-  for (;;) {
-    let query = narrow(selection(client, source, scope)).order("id").range(0, PAGE_ROWS - 1);
-    if (cursor) query = query.gt("id", cursor);
-    const { data, error } = await query;
-    if (error || !Array.isArray(data)) throw new Error("pos_read_unavailable");
-    if (!data.length) return rows;
-    for (const value of data as unknown[]) {
+const REFUSALS: Record<ReadRefusal, () => Error> = {
+  unavailable: () => new Error("pos_read_unavailable"),
+  too_many: () => new PosWindowTooLarge("pos_read_unavailable"),
+  cursor: () => new Error("pos_cursor_invalid"),
+  changed: () => new Error("pos_read_unavailable"),
+};
+
+/** Every matching row of the venue, or an error. Rows saved during the read are counted in. */
+function readRows<T extends Base>(client: ReceivingDb, scope: CustodyScope, source: Source<T>, narrow: (query: ReadQuery) => ReadQuery, limit: number): Promise<T[]> {
+  return readComplete({
+    client, table: source.table, columns: source.columns, key: "id", keyOf: row => row.id, maxRows: limit,
+    refuse: reason => REFUSALS[reason](),
+    narrow: query => narrow(query.eq("owner_tenant_id", scope.tenantId).eq("venue_id", scope.venueId)),
+    parse: value => {
       const row = source.row.parse(value);
       if (row.owner_tenant_id !== scope.tenantId || row.venue_id !== scope.venueId) throw new Error("pos_scope_mismatch");
-      if (cursor && row.id <= cursor) throw new Error("pos_cursor_invalid");
-      rows.push(row);
-      cursor = row.id;
-    }
-    if (rows.length > limit) throw new PosWindowTooLarge("pos_read_unavailable");
-  }
+      return row;
+    },
+  });
 }
 
 export function chunked(values: readonly string[], size = CHUNK_IDS): string[][] {
@@ -98,7 +95,7 @@ async function readWindow(client: ReceivingDb, scope: CustodyScope, until: strin
   const to = until ? new Date(until) : now;
   const from = new Date(to.getTime() - days * DAY_MS).toISOString();
   // The latest window has no upper bound: a pour saved a moment ago must not be missed by a slow clock.
-  const within = (query: Query) => until ? query.gte("occurred_at", from).lt("occurred_at", to.toISOString()) : query.gte("occurred_at", from);
+  const within = (query: ReadQuery) => until ? query.gte("occurred_at", from).lt("occurred_at", to.toISOString()) : query.gte("occurred_at", from);
   const [observations, events] = await Promise.all([
     readRows(client, scope, OBSERVATIONS, within, WINDOW_ROWS),
     readRows(client, scope, EVENTS, query => within(query).in("event_kind", ["pour", "undo"]), WINDOW_ROWS),

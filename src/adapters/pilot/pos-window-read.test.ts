@@ -105,6 +105,24 @@ describe("sales and pours read in a window of dates", () => {
     for (const table of Object.keys(tables)) await expect(readPosWorkspace(database(tables, { pageRows: 7, failure: { table, afterPage: 1 } }).client, actorUserId, scope, null, now)).rejects.toThrow("pos_read_unavailable");
   });
 
+  it("reads a sale and a pour saved behind the cursor as well as those ahead of it", async () => {
+    const tables = { pilot_pos_observations: many(9, 100, n => saleRow(n, recent)), physical_stock_events: many(9, 200, n => pourRow(n, recent)) };
+    const late = (table: string, call: number) => {
+      if (table === "pilot_pos_observations" && call === 2) tables.pilot_pos_observations.push(saleRow(50, recent), saleRow(900, recent));
+      if (table === "physical_stock_events" && call === 2) tables.physical_stock_events.push(pourRow(51, recent), pourRow(901, recent));
+    };
+    const read = await readPosWorkspace(database(tables, { pageRows: 4, beforeAnswer: late }).client, actorUserId, scope, null, now);
+    expect([read.observations.length, read.events.length]).toEqual([11, 11]);
+    expect([ids(read.observations)[0], ids(read.events)[0]]).toEqual([id(50), id(51)]);
+  });
+
+  it("refuses the read when sales are saved faster than they can be read", async () => {
+    const sales = many(9, 1_000, n => saleRow(n, recent));
+    let next = 999;
+    const busy = (table: string) => { if (table === "pilot_pos_observations") sales.push(saleRow(next--, recent)); };
+    await expect(readPosWorkspace(database({ pilot_pos_observations: sales }, { pageRows: 4, beforeAnswer: busy }).client, actorUserId, scope, null, now)).rejects.toThrow("pos_read_unavailable");
+  });
+
   it("reads fewer days, and says so, when 45 days hold too many records", async () => {
     const read = await readPosWorkspace(database({ pilot_pos_observations: [...many(5_001, 100_000, n => saleRow(n, "2026-11-20T20:00:00Z")), saleRow(100, recent)] }).client, actorUserId, scope, null, now);
     expect(ids(read.observations)).toEqual([id(100)]);
