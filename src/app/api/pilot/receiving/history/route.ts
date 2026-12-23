@@ -25,6 +25,12 @@ export async function GET(request: Request): Promise<Response> {
     const decide = (required: ("can_receive" | "can_correct")[]) => authority.decide({ actorId: resolution.actorId, businessId, venueId, required });
     const [page, receive, correct, replace, seeCosts] = await Promise.all([readReceiptPage(client, scope, wanted),
       decide(["can_receive"]), decide(["can_correct"]), decide(["can_receive", "can_correct"]), maySeeReceiptCosts(client, scope)]);
+    // Someone who lost access on the way sees no rows, which must not read as "never received".
+    if (!page.rows.length) {
+      const final = await resolvePilotScope(request, client);
+      if (final.kind === "response") return final.response;
+      if (final.actorId !== resolution.actorId || final.context.businessId !== businessId || final.context.venueId !== venueId) return pilotJson("Pilot access is not assigned.", 403);
+    }
     // Without the right there is no costs key at all. With it, a failed cost read must not take corrections away: it is null.
     const costs = seeCosts ? { costs: await readReceiptCosts(client, scope, page.rows).catch(costsUnread) } : {};
     return Response.json({ scope: { actorUserId: resolution.actorUserId, businessId, venueId },

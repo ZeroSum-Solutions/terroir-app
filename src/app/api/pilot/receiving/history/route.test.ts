@@ -55,6 +55,14 @@ describe("receipt history route", () => {
     serve([historyLine(1, 1)], { fail: { table: "stock_receipt_costs", call: 1, answer: "nothing" } }); expect((await (await ask()).json()).costs).toBeNull(); logged.mockRestore();
   });
 
+  it("checks access again before it says there are no receipts, and only then", async () => {
+    const found = await mocks.resolve(); mocks.resolve.mockClear(); serve([]);
+    const empty = await ask(); expect(empty.status).toBe(200); expect((await empty.json()).rows).toEqual([]); expect(mocks.resolve).toHaveBeenCalledTimes(2);
+    mocks.resolve.mockResolvedValueOnce(found).mockResolvedValueOnce({ kind: "response", response: Response.json({ message: "ended" }, { status: 403 }) }); expect((await ask()).status).toBe(403);
+    for (const other of [{ ...found, actorId: id(92) }, { ...found, context: { ...found.context, venueId: id(77) } }]) { mocks.resolve.mockResolvedValueOnce(found).mockResolvedValueOnce(other); expect((await ask()).status).toBe(403); }
+    mocks.resolve.mockClear(); serve([historyLine(1, 1)]); expect((await ask()).status).toBe(200); expect(mocks.resolve).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses another venue's page address and an unreadable request before reading anything", async () => {
     const { calls } = serve([historyLine(1, 1)]);
     const foreign = encodeHistoryCursor({ ...VENUE, venueId: id(77) }, { receivedAt: "2026-10-11T00:00:00+00:00", receiptId: receiptId(1) });

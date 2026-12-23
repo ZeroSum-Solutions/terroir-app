@@ -105,6 +105,13 @@ describe("one page of receipts", () => {
     expect(page.replacements).toEqual([{ receiptId: receiptId(1), replacedBy: receiptId(700) }]);
   });
 
+  it("looks for replacing receipts only after the lines are read, so a line shown as replaced always names its replacement", async () => {
+    const { client, calls } = over([historyLine(1, 1)]); await readReceiptPage(client, VENUE, { filter: ALL_RECEIPTS, after: null });
+    const at = (filter: RegExp) => calls.flatMap((call, index) => call.filters.some((own) => filter.test(own)) ? [index] : []);
+    const lines = at(/^receipt_id\.in/), replacing = at(/^corrects_receipt_id\.in/);
+    expect(lines.length).toBeGreaterThan(0); expect(replacing.length).toBeGreaterThan(0); expect(Math.max(...lines)).toBeLessThan(Math.min(...replacing));
+  });
+
   it("asks only for this venue and refuses an answer that holds another one's row", async () => {
     const { client, calls } = over([historyLine(1, 1), historyLine(2, 1, { venue_id: "20000000-0000-4000-8000-000000000099" })]);
     expect(ids((await readReceiptPage(client, VENUE, { filter: ALL_RECEIPTS, after: null })).rows)).toEqual([receiptId(1)]);

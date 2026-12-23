@@ -102,7 +102,7 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
     const history = await loadPast(rows.filter((row) => ids.includes(row.id)));
     if (mine !== token.current) return null;
     setLooking(false);
-    if (stamp !== stampOf(latest.current.rows)) { setCheck(null); setNote("A row changed in the meantime, so nothing was sent. Check the wines again."); return null; }
+    if (stamp !== stampOf(latest.current.delivery.keptRows())) { setCheck(null); setNote("A row changed in the meantime, so nothing was sent. Check the wines again."); return null; }
     return { ids, stamp, warnings: repeatWarnings(rows.filter((row) => ids.includes(row.id)), rows, history), history: history ? "ready" : "unavailable", again };
   }
   async function look() { const found = await inspect(ready.map((row) => row.id), 0); if (found) setCheck(found); }

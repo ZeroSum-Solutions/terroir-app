@@ -72,4 +72,34 @@ describe("every past receipt of some wines", () => {
     endless((call) => call < PAST_PAGES_MAX ? `page ${call}` : null); expect(await loadWineReceipts(scope, [wine(1)])).toHaveLength(PAST_PAGES_MAX);
     const asked = endless((call) => `page ${call}`); expect(await loadWineReceipts(scope, [wine(1)])).toBeNull(); expect(asked).toHaveLength(PAST_PAGES_MAX);
   });
+
+  describe("when a receipt is replaced while the list is read", () => {
+    const seventh = (rows: ReceiptHistoryPage["rows"]) => rows.filter((row) => row.sourceRef === "INV-7").map((row) => row.reversed);
+    it("reads again and finds the new receipt saved above the pages already read", async () => {
+      const past: Past[] = [{ packageId: wine(1), sourceRef: "INV-7" }, ...many(60)];
+      const asked = serve(past, (page, call) => {
+        if (call === 1) { past[0].reversed = true; past.push({ packageId: wine(1), sourceRef: "INV-7" }); return page; }
+        return page.rows.some((row) => row.receiptId === id(8000)) ? { ...page, replacements: [{ receiptId: id(8000), replacedBy: id(8061) }] } : page;
+      });
+      const rows = await loadWineReceipts(scope, [wine(1)]);
+      expect(seventh(rows!).sort()).toEqual([false, true]); expect(asked).toHaveLength(4);
+    });
+    it("accepts a replacing receipt that a second read leaves out too, because it holds other wines", async () => {
+      const asked = serve([{ packageId: wine(1), sourceRef: "INV-7", reversed: true }], (page) => ({ ...page, replacements: [{ receiptId: id(8000), replacedBy: id(8500) }] }));
+      expect(await loadWineReceipts(scope, [wine(1)])).toHaveLength(1); expect(asked).toHaveLength(2);
+    });
+    it("is unreadable when every read names another one", async () => {
+      const asked = serve([{ packageId: wine(1), sourceRef: "INV-7", reversed: true }], (page, call) => ({ ...page, replacements: [{ receiptId: id(8000), replacedBy: id(8500 + call) }] }));
+      expect(await loadWineReceipts(scope, [wine(1)])).toBeNull(); expect(asked).toHaveLength(4);
+    });
+  });
+  it("is unreadable when the first page is empty but says more follow", async () => {
+    serve(many(120), (page, call) => call === 1 ? { ...page, rows: [] } : page); expect(await loadWineReceipts(scope, [wine(1)])).toBeNull();
+  });
+  it("stops the other parts when one fails", async () => {
+    const wines = Array.from({ length: HISTORY_WINES_MAX + 1 }, (_, n) => wine(n)), signals: AbortSignal[] = [];
+    vi.stubGlobal("fetch", vi.fn((_url: string, { signal }: { signal: AbortSignal }) => { signals.push(signal);
+      return signals.length === 1 ? Promise.resolve(Response.json({}, { status: 503 })) : new Promise<Response>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))); }));
+    expect(await loadWineReceipts(scope, wines)).toBeNull(); expect(signals.map((signal) => signal.aborted)).toEqual([true, true]);
+  });
 });
