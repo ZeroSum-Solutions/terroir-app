@@ -124,3 +124,21 @@ it("hides costs and margins while access is checked again, and drops the late ma
   await late.answer(200, margins([priced(1)]));
   expect(text()).not.toMatch(/USD|margin/i);
 });
+
+it("reads an open wine's margin again every minute, and shows no cost when that fails", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const minute = () => act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+    await openFirst();
+    await last().answer(200, margins([priced(1)]));
+    await minute();
+    expect(marginReads()).toHaveLength(2);
+    expect(text()).toContain("Margin USD 33.50");
+    await last().answer(200, margins([priced(1, { priceId: id(702), priceMinor: "6000", margin: { state: "known", profitMinor: "4350", marginPercent: "72.5%", costPercent: "27.5%" } })]));
+    expect(text()).toContain("Margin USD 43.50");
+    await minute();
+    await last().answer(503, { message: "Try again in a moment." });
+    expect(text()).not.toMatch(/USD/);
+    expect(text()).toContain("The margin couldn’t be shown.");
+  } finally { vi.useRealTimers(); }
+});

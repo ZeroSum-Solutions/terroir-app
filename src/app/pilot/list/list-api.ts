@@ -42,6 +42,12 @@ async function inBatches<T extends Asked, R>(asked: Asked, path: string, ids: re
 export function readPrices(asked: Asked, ids: readonly string[]): Promise<Sent<PriceSeries[]>> {
   return inBatches(asked, PRICES_URL, ids, pricesAnswerSchema, (value) => value.prices);
 }
+/** For the price form: an answer given to someone who is not an owner any more counts as lost access. */
+export async function readOwnerPrices(asked: Asked, ids: readonly string[]): Promise<Sent<PriceSeries[]>> {
+  const sent = await inBatches(asked, PRICES_URL, ids, pricesAnswerSchema, (value) => [value]);
+  if (!sent.ok) return sent;
+  return sent.data.every((value) => value.canEdit) ? { ok: true, data: sent.data.flatMap((value) => value.prices) } : otherAnswer;
+}
 export function readMargins(asked: Asked, ids: readonly string[]): Promise<Sent<MarginRow[]>> {
   return inBatches(asked, "/api/pilot/list/margins", ids, marginsSchema, (value) => value.rows);
 }

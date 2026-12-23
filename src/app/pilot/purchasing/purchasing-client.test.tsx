@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PurchasingRow } from "@/domains/analytics/market/history";
 import { PurchasingClient, READ_LIMIT_MS } from "./purchasing-client";
-import { BUSINESS, figures, id, NONE, OTHER_VENUE, point, row, VENUE, withheld } from "./purchasing.fixtures.test-helper";
+import { BUSINESS, figures, id, NONE, OTHER_VENUE, point, row, USER, VENUE, withheld } from "./purchasing.fixtures.test-helper";
 
 vi.mock("motion/react", () => ({ motion: { button: function MockButton(props: Record<string, unknown>) {
   const { children, whileTap: _w, transition: _t, ...dom } = props;

@@ -60,11 +60,32 @@ it("reads again on a return to the tab, and clears at once when the session chan
   await last().answer(priceAnswer([series(1, "4800")]));
   await session({ reason: "visibility" });
   expect(requests).toHaveLength(2);
-  expect(text()).toContain("USD 48.00");
+  expect(text()).toBe("Reading the list price…");
   await last().answer({ message: "no" }, 403);
   expect(text()).not.toContain("USD");
   await show(2);
   await last().answer(priceAnswer([series(2, "4800")]));
   await session();
   expect(text()).toBe("Reading the list price…");
+});
+
+it("reads again every minute, and stops saying now when that fails", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const minute = () => act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+    await show(1);
+    await last().answer(priceAnswer([series(1, "4800")]));
+    await minute();
+    expect(requests).toHaveLength(2);
+    expect(text()).toContain("List price now: Bottle USD 48.00");
+    await last().answer(priceAnswer([series(1, "5100", id(302))]));
+    expect(text()).toContain("List price now: Bottle USD 51.00");
+    await minute();
+    await last().answer({ message: "down" }, 503);
+    expect(text()).not.toContain("now");
+    expect(text()).toContain("List price when last read: Bottle USD 51.00");
+    await minute();
+    await last().answer({ message: "no" }, 403);
+    expect(text()).toBe("This account can’t see the list price here.");
+  } finally { vi.useRealTimers(); }
 });

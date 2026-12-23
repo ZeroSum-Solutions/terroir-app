@@ -11,7 +11,7 @@ import { pourProblem, type PriceField, type PricedWine } from "./price-form";
 const MOVED_WORDS = { no: "", saved: "Changed by someone else. ", started: "A planned price has started. " } as const;
 
 /** One price with its own tax setting: changing it here changes no other price. */
-export function PriceBox({ field, problem, timeZone, onChange }: { field: PriceField; problem?: string; timeZone: string | null; onChange: (change: Partial<PriceField>) => void }) {
+export function PriceBox({ field, problem, old, timeZone, onChange }: { field: PriceField; /** True when the prices could not be read again. */ old: boolean; problem?: string; timeZone: string | null; onChange: (change: Partial<PriceField>) => void }) {
   const note = useId(), tax = useId(), label = servingWords(field, field.packageKind);
   return (
     <div>
@@ -26,7 +26,7 @@ export function PriceBox({ field, problem, timeZone, onChange }: { field: PriceF
         </label>
       </div>
       <p id={note} className={`mt-xs text-caption ${field.moved !== "no" || problem ? "text-risk-ink" : "text-ink-soft"}`}>
-        {problem ? `${problem} ` : ""}{MOVED_WORDS[field.moved]}Now: {priceWithTax(field.current)}{field.offered ? ". The box holds the old wine's price" : ""}
+        {problem ? `${problem} ` : ""}{MOVED_WORDS[field.moved]}{old ? "When last read" : "Now"}: {priceWithTax(field.current)}{field.offered ? ". The box holds the old wine's price" : ""}
       </p>
       {field.next ? (
         <label className="mt-xs flex min-h-11 items-center gap-sm text-control">

@@ -7,7 +7,7 @@ import { LIST_SEARCH_LIMIT, type ListChangeAnswer, type ListPage, type ListRow }
 import type { PriceSeries } from "@/domains/pilot/pricing/contract";
 import { COST_TAX_WORDS } from "@/domains/pilot/pricing/margin";
 import { CARD, INPUT, PRIMARY_LINK, useAnswerGuard } from "../setup/setup-api";
-import { accessLost, readPrices, type Asked, type VenueChoice } from "./list-api";
+import { accessLost, readOwnerPrices, readPrices, type Asked, type VenueChoice } from "./list-api";
 import { PutBackDialog, RemoveDialog } from "./list-changes";
 import { unclearRequest, type Kept, type Outcome } from "./pending";
 import { PriceEditor, type PriceSheet } from "./price-editor";
@@ -66,7 +66,7 @@ export function ListWorkspace({ venue, checks }: { venue: VenueChoice; checks: n
     const { currency, timeZone } = page.prices, current = answerGuard(), mine = turn.current += 1;
     const ids = wines.map((row) => row.packageId), shown = new Set(page.list.wines.map((row) => row.packageId));
     // Wines chosen in an earlier search are not on this page, so their prices are read now.
-    const sent = ids.every((id) => shown.has(id)) ? { ok: true as const, data: page.prices.prices } : await readPrices(asked, ids);
+    const sent = ids.every((id) => shown.has(id)) ? { ok: true as const, data: page.prices.prices } : await readOwnerPrices(asked, ids);
     if (!current() || turn.current !== mine) return;
     if (!sent.ok) return accessLost(sent) ? list.lost(sent) : setNotice({ text: sent.message, alert: true });
     setNotice(null);
