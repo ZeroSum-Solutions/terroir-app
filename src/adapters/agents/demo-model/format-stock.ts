@@ -2,6 +2,7 @@ import type { AgentEntity } from "@/domains/agents/context";
 import type { StockGroup, StockOnHandOutput } from "@/domains/agents/tools/stock-on-hand";
 import type { StockIntent } from "./parse-intent";
 import { fitReply, replyLength } from "./fit-reply";
+import { isAuthorizationRefusal, notForYou } from "./lookups/run-lookup";
 import { filterStockGroups, type StockTurnResult } from "./stock-reader";
 
 const MAX_DISPLAYED_GROUPS = 25;
@@ -56,6 +57,7 @@ export function formatStockAnswer(
 ): string {
   if (stock.status === "refused") {
     return stock.code === "forbidden" ? "Your account can’t look up stock here. Ask the restaurant’s owner if you need it."
+      : isAuthorizationRefusal(stock.code) ? notForYou("stock")
       : "Stock couldn’t be read just now, so there’s nothing to show. Ask again in a moment.";
   }
   if (stock.status === "error") return "Stock couldn’t be read just now, so there’s nothing to show. Ask again in a moment.";
