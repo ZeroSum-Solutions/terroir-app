@@ -4,6 +4,7 @@ import type { ModelInput, ModelMessage, ModelStep } from "@/domains/agents/model
 import { EXPLAIN_VARIANCE_TOOL, type ExplainVarianceOutput } from "@/domains/agents/tools";
 import { fitReply, replyLength } from "../fit-reply";
 import { ml } from "../format-stock";
+import { isAuthorizationRefusal } from "../lookups/run-lookup";
 import { venueTime } from "../venue-time";
 
 export const VARIANCE_CALL_ID = "guided-variance-1" as const;
@@ -178,6 +179,7 @@ function describeDifference(pkg: Extract<VariancePackage, { status: "available" 
 
 function formatVarianceAnswer(result: Exclude<VarianceTurnResult, { status: "none" }>, timeZone: string): string {
   if (result.status === "refused" && result.code === "forbidden") return "Your account can’t compare counts here. Ask the restaurant’s owner if you need it.";
+  if (result.status === "refused" && isAuthorizationRefusal(result.code)) return "Comparing counts could not be completed for you here. Ask the restaurant’s owner if you need it.";
   if (result.status !== "ok") return "The counts couldn’t be compared just now. Ask again in a moment.";
 
   const { output, truncated } = result;

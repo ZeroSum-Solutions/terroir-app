@@ -1,5 +1,6 @@
 import type { ZodType } from "zod";
 
+import { AUTHORIZATION_REFUSALS } from "@/domains/agents/conversation/tool-outcome";
 import type { ModelInput, ModelStep } from "@/domains/agents/model";
 import { readCurrentTurn } from "../current-turn";
 
@@ -9,6 +10,10 @@ export const say = (text: string): ModelStep => ({ kind: "say", text });
 
 /** The sentence for a lookup this person isn't given. */
 export const notAssigned = (what: string) => `Looking up wines is not assigned to you here, so ${what} can’t be shown. Ask the restaurant’s owner if you need it.`;
+
+/** Every way the records can say no to this person. Asking again changes none of them. */
+export const isAuthorizationRefusal = (code: string) => Object.hasOwn(AUTHORIZATION_REFUSALS, code);
+export const notForYou = (what: string) => `Looking up ${what} could not be completed for you here. Ask the restaurant’s owner if you need it.`;
 
 export const isOffered = (input: ModelInput, tool: string) => input.tools.some((spec) => spec.name === tool);
 
@@ -26,5 +31,6 @@ export function runLookup<T>(input: ModelInput, lookup: {
   }
   if (read.status === "ok") return say(lookup.answer(read.output, read.truncated));
   if (read.status === "refused" && read.code === "forbidden") return say(`Your account can’t look up ${lookup.what} here. Ask the restaurant’s owner if you need it.`);
+  if (read.status === "refused" && isAuthorizationRefusal(read.code)) return say(notForYou(lookup.what));
   return say(`${lookup.what.charAt(0).toUpperCase()}${lookup.what.slice(1)} couldn’t be read just now. Ask again in a moment.`);
 }

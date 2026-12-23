@@ -54,6 +54,10 @@ describe.each(CASES)("$name", ({ message, tool, entity }) => {
   it("says a refusal, a failure and an unreadable answer as what they are, and stops", async () => {
     const refused = await answered({ refused: "forbidden", note: "internal note" });
     expect(refused.kind === "say" && refused.text).toMatch(/^Your account can’t look up /);
+    for (const code of ["cost_hidden", "scope_mismatch", "invalid_context"]) {
+      const step = await answered({ refused: code });
+      expect(step.kind === "say" && step.text, code).toMatch(/could not be completed for you here\. Ask the restaurant’s owner if you need it\.$/);
+    }
     for (const result of [{ refused: "invalid_input" }, { error: "tool_failed" }, { truncated: false, data: { surprise: true } }]) {
       const step = await answered(result);
       expect(step.kind === "say" && step.text).toMatch(/couldn’t be read just now\. Ask again in a moment\.$/);
@@ -113,6 +117,11 @@ describe("recent deliveries", () => {
     expect(Array.from(text).length).toBeLessThanOrEqual(MAX_LOOKUP_REPLY_CHARS);
   });
 
+  it("keeps the wine in the header when every delivery of it was taken back", async () => {
+    const { text } = await ask("When did we last receive Nebbiolo?", { receipts: receipts.slice(1) });
+    expect(text.split("\n")[0]).toBe("Every delivery of “nebbiolo” in the last 30 days was taken back:");
+  });
+
   it.each(["is there a delivery coming tomorrow?", "how do I receive a delivery?"])("does not answer %j from past deliveries", async (message) => {
     expect((await ask(message, { receipts })).reads).toEqual([]);
   });
@@ -151,8 +160,12 @@ describe("a bottle's history", () => {
     expect((await ask(message, { bottles: [bottleRecord({ events })] }, { entity: BOTTLE })).reads).toEqual(["bottle_history"]);
   });
 
-  it("does not answer for a wine named in the question from the bottle on the page", async () => {
-    const { text, reads } = await ask("What happened to the Chablis?", { bottles: [bottleRecord()] }, { entity: BOTTLE });
+  it.each(["What happened to the bottle today?", "What happened to this bottle this week?", "When was that one opened?"])("reads the open bottle for %j too", async (message) => {
+    expect((await ask(message, { bottles: [bottleRecord({ events })] }, { entity: BOTTLE })).reads).toEqual(["bottle_history"]);
+  });
+
+  it.each(["What happened to the Chablis?", "What happened to Chablis this week?", "What happened to this bottle of Chablis?", "history of Chablis this month"])("does not answer %j from the bottle on the page", async (message) => {
+    const { text, reads } = await ask(message, { bottles: [bottleRecord()] }, { entity: BOTTLE });
     expect(text).toContain("I can only look up the bottle you have open.");
     expect(reads).toEqual([]);
   });
@@ -220,6 +233,27 @@ describe("can we receive it", () => {
     expect(text).toContain("Receiving is not assigned to you here");
   });
 
+  it("never takes a year or a size for an amount", async () => {
+    const year = await ask("Can we receive 2018 Chablis?", { catalog });
+    expect(year.text).toContain("Nothing on your wine list matches “Chablis 2018” exactly.");
+    expect((await ask("Can we receive 2021 Chablis?", { catalog })).text).toMatch(/^Yes\. .*Chablis/);
+    expect((await ask("Can we receive 750 ml of Chablis?", { catalog })).text).toMatch(/^Yes\. .*Chablis/);
+    expect((await ask("Can we receive 1500 ml of Chablis?", { catalog })).text).toContain("matches “Chablis 1500 ml” exactly.");
+    expect((await ask("Can we receive 19 Crimes?", { catalog: [catalogEntry(1, identity(1, { producerName: "Alpha", wineName: "19 Crimes" }))] })).text).toMatch(/^Yes\. .*19 Crimes/);
+  });
+
+  it("says which container was asked for", async () => {
+    expect((await ask("Can we receive cans of Nebbiolo?", { catalog })).text).toContain("Nothing on your wine list matches “cans of Nebbiolo” exactly.");
+  });
+
+  it("never says a full no from part of the list", async () => {
+    const many = [...Array.from({ length: 100 }, (_, n) => catalogEntry(n + 1, identity(n + 1, { producerName: "Alpha", wineName: "Nebbiolo", vintageYear: null, vintageKind: "unknown" }))),
+      catalogEntry(101, identity(101, { producerName: "Beta", wineName: "Nebbiolo", vintageYear: 2019 }))];
+    const { text } = await ask("Can we receive Nebbiolo 2019?", { catalog: many }, { maxRows: 100 });
+    expect(text).toContain("Nothing in the part of your list this could read matches “Nebbiolo 2019” exactly.");
+    expect(text).not.toContain("Nothing on your wine list");
+  });
+
   it("asks for a name when there is none", async () => {
     const { text, reads } = await ask("Can we receive this?", { catalog });
     expect(text).toContain("Say the wine’s name");
@@ -227,7 +261,30 @@ describe("can we receive it", () => {
   });
 });
 
+describe("a wine named like something else", () => {
+  it("counts it, and answers what is left from stock", async () => {
+    const named = (wineName: string) => ({ stock: { lots: [lot(1, 1, 4, identity(1, { producerName: "Alpha", wineName }))], bottles: [] } });
+    const chat = guidedConversation(named("History"));
+    expect((await chat.say("I counted 4 bottles of History", { entity: BOTTLE })).result.kind).toBe("proposal");
+    for (const [message, wineName] of [["How many bottles of Special Delivery are left?", "Special Delivery"], ["How many bottles of Chablis are left from the delivery?", "Chablis"]]) {
+      const { reads, text } = await ask(message, named(wineName));
+      expect(reads, message).toEqual(["stock_on_hand"]);
+      expect(text, message).toContain("4 sealed");
+    }
+  });
+});
+
 describe("help", () => {
+  it("offers 'Why are we short?' only to someone who has the tool for it", async () => {
+    const help = async (tools: string[]) => {
+      const step = await createGuidedDemoModel().next({ context: { screen: {} } as ModelInput["context"], messages: [{ role: "user", text: "help" }],
+        tools: tools.map((name) => ({ name, description: name, inputJsonSchema: {} })) });
+      return step.kind === "say" ? step.text : "";
+    };
+    expect(await help(["stock_on_hand"])).not.toContain("Why are we short?");
+    expect(await help(["stock_on_hand", "explain_variance"])).toContain("- Why are we short?");
+  });
+
   it("lists questions about the page only when the page sent something to ask about", async () => {
     expect((await ask("help")).text).toContain(GUIDED_DEMO_HELP_TEXT);
     expect(GUIDED_DEMO_HELP_TEXT).not.toContain("this bottle");

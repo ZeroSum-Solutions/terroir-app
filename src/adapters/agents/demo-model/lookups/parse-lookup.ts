@@ -14,26 +14,32 @@ const DESCRIBE = new RegExp(`${LEAD}(?:(?:what(?:['’]?s|\\s+is)|tell\\s+me\\s+
 const CAN_RECEIVE = new RegExp(`${LEAD}(?:(?:can|could|may)\\s+(?:we|i|you)|(?:are\\s+we|am\\s+i)\\s+(?:able|allowed)\\s+to)\\s+(?:receive|accept|take\\s+in)\\b(.*)$`, "i");
 const WHAT_CAN_RECEIVE = new RegExp(`${LEAD}(?:what|which)(?:\\s+(?:wines?|bottles?))?\\s+can\\s+(?:we|i)\\s+receive\\s*[?.!]*\\s*$`, "i");
 const ON_LIST = new RegExp(`${LEAD}(?:is|are|do\\s+we\\s+have|have\\s+we\\s+got)\\s+(.+?)\\s+(?:on|in)\\s+(?:our|the|my|your)\\s+(?:wine\\s+)?(?:list|catalogu?e?)\\s*[?.!]*\\s*$`, "i");
-const AMOUNT_LEAD = /^\s*(?:(?:\d+(?:\.\d+)?|more|some|any|an?|the)\s+)*(?:(bottles?|btls?|cases?|cs|packages?|pkgs?|cans?|kegs?|bag[\s_-]*in[\s_-]*box(?:es)?)\s+(?:of\s+)?)?/i;
+const UNIT = "(?:bottles?|btls?|cases?|cs|packages?|pkgs?|cans?|kegs?|bag[\\s_-]*in[\\s_-]*box(?:es)?)\\b";
+/** "6 bottles of", "some", "a case of". A number is an amount only with a unit after it: "19 Crimes" is a name. */
+const AMOUNT_LEAD = new RegExp(`^\\s*(?:(?:(?:more|some|any|an?|the)\\b|\\d+(?:\\.\\d+)?(?=\\s*(?:more\\s+)?${UNIT}))\\s*)*(?:(${UNIT})\\s*(?:of\\s+)?)?`, "i");
 const UNNAMED = /^(?:(?:this|that|it|these|those|one)(?:\s+(?:one|wine|bottle|package))?)?$/i;
 
 const HAPPENED = /\bwhat(?:['’]?s|\s+has|\s+have)?\s+happened\s+(?:to|with)\b/i;
 const HISTORY = /\bhistory\b/i;
 const WHEN_OR_WHO = new RegExp(`${LEAD}(?:when|who)\\b.*\\b(?:open(?:ed)?|pour(?:ed)?|closed?|moved?|count(?:ed)?)\\b`, "i");
 const THIS_BOTTLE = /\b(?:this|that|it|its|bottle)\b/i;
-const ON_PAGE = /\b(?:this|its?|that\s+(?:bottle|one))\b/i;
+/** "This bottle", "that one", "this?" or "it". "This week" and "this bottle of Chablis" point at something else. */
+const ON_PAGE = /\b(?:its?\b|(?:this|that)(?:\s+(?:open\s+)?(?:bottle|one)\b(?!\s+of\b)|\s*[?.!]*\s*$))/i;
+/** What the history is asked of, right after "happened to" or "history of". */
+const SUBJECT = /\b(?:happened\s+(?:to|with)|history\s+(?:of|for|on))\s+(?:(?:the|our|my|open|same)\s+)*([^\s?.!,]+)/i;
+const TIME_WORDS = ["today", "yesterday", "tonight", "week", "weeks", "month", "months", "year", "day", "days", "morning", "afternoon", "evening", "night", "monday", "tuesday",
+  "wednesday", "thursday", "friday", "saturday", "sunday", "since", "during", "within", "over", "past", "recently", "lately", "ago", "hour", "hours", "far"];
 const HISTORY_WORDS = new Set(["happened", "has", "history", "with", "that", "its", "was", "when", "who", "opened", "poured", "pour", "close", "closed", "move", "moved",
-  "did", "last", "first", "been", "s", "and", "so", "ok", "okay", "what", "see", "full", "whole"]);
+  "did", "last", "first", "been", "s", "and", "so", "ok", "okay", "what", "see", "full", "whole", "our", "my", "same", "yet", "just", ...TIME_WORDS]);
 
 const ARRIVED = /\b(?:c[ao]me\s+in|delivered|arrived?|received?|deliver(?:y|ies)?|receipts?|shipments?|arrivals?)\b/i;
 const NOT_PAST = /\b(?:tomorrow|next|coming|expect(?:ed|ing)?|due|will|going\s+to|should|orders?|ordered|how\s+(?:do|can|should|to))\b/i;
 const DELIVERY_ASK = new RegExp(`${LEAD}(?:what(?:['’]?s)?|which|when|did|has|have|how\\s+(?:many|much)|any(?:thing)?|show|list|tell|check|were|was)\\b`, "i");
 const DELIVERY_NAME = new RegExp(`${LEAD}(?:(?:the|our|my)\\s+)?(?:(?:recent|latest|last|newest|today['’]?s|yesterday['’]?s|this\\s+week['’]?s)\\s+(?:deliver(?:y|ies)|receipts?|shipments?|arrivals?)|deliveries|shipments|arrivals)\\b`, "i");
 const DELIVERY_WORDS = new Set(["came", "come", "been", "was", "were", "delivered", "arrive", "arrived", "receive", "received", "delivery", "deliveries", "receipt",
-  "receipts", "shipment", "shipments", "arrival", "arrivals", "did", "has", "anything", "everything", "new", "recent", "recently", "latest", "newest", "last", "past",
-  "when", "since", "during", "within", "over", "our", "my", "get", "s", "and", "so", "ok", "okay", "but", "also", "today", "yesterday", "tonight", "week", "weeks", "month",
-  "months", "year", "day", "days", "morning", "afternoon", "evening", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "far", "with", "by", "that", "total",
-  "lately", "had", "every", "each", "just", "already", "deliver", "supplier", "suppliers", "currently"]);
+  "receipts", "shipment", "shipments", "arrival", "arrivals", "did", "has", "anything", "everything", "new", "recent", "latest", "newest", "last",
+  "when", "our", "my", "get", "s", "and", "so", "ok", "okay", "but", "also", "with", "by", "that", "total",
+  "had", "every", "each", "just", "already", "deliver", "supplier", "suppliers", "currently", ...TIME_WORDS]);
 
 const MAX_DAYS = 365;
 const UNIT_DAYS: Readonly<Record<string, number>> = { day: 1, week: 7, month: 31 };
@@ -57,9 +63,11 @@ function parseCatalog(text: string): CatalogRequest | null {
   if (WHAT_CAN_RECEIVE.test(text)) return { kind: "catalog", details: { wineQuery: "" }, unnamed: false };
   const found = CAN_RECEIVE.exec(text) ?? ON_LIST.exec(text);
   if (!found) return null;
-  const lead = AMOUNT_LEAD.exec(found[1])!;
+  // The vintage and the size come out first, so neither is ever taken for an amount.
+  const { wineQuery: named, vintage, volumeMl } = parseWineDetails(found[1]);
+  const lead = AMOUNT_LEAD.exec(named)!;
   const { packageKind } = parseUnitToken(lead[1]);
-  const { wineQuery, vintage, volumeMl } = parseWineDetails(found[1].slice(lead[0].length));
+  const wineQuery = named.slice(lead[0].length);
   const unnamed = UNNAMED.test(wineQuery) && vintage === undefined && volumeMl === undefined;
   return { kind: "catalog", unnamed, details: { wineQuery: UNNAMED.test(wineQuery) ? "" : wineQuery,
     ...(vintage === undefined ? {} : { vintage }), ...(volumeMl === undefined ? {} : { volumeMl }), ...(packageKind ? { packageKind } : {}) } };
@@ -68,7 +76,9 @@ function parseCatalog(text: string): CatalogRequest | null {
 function parseHistory(text: string): HistoryRequest | null {
   const asks = HAPPENED.test(text) || (HISTORY.test(text) && !ARRIVED.test(text)) || (WHEN_OR_WHO.test(text) && THIS_BOTTLE.test(text));
   if (!asks) return null;
-  return { kind: "history", named: !ON_PAGE.test(text) && tokenize(text).some((word) => !HISTORY_WORDS.has(word)) };
+  const names = (words: string) => tokenize(words).some((word) => !HISTORY_WORDS.has(word));
+  const subject = SUBJECT.exec(text)?.[1];
+  return { kind: "history", named: (subject !== undefined && names(subject)) || (!ON_PAGE.test(text) && names(text)) };
 }
 
 function parseDeliveries(text: string): DeliveriesRequest | null {

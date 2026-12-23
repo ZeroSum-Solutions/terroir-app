@@ -42,9 +42,10 @@ function answer(data: Receiving, truncated: boolean, request: DeliveriesRequest,
   const kept = receipts.filter((receipt) => !receipt.reversed);
   const total = kept.flatMap((receipt) => receipt.lines).reduce((sum, line) => sum + line.packageCount, 0);
   const deliveries = `${kept.length} ${kept.length === 1 ? "delivery" : "deliveries"}`;
-  const header = !whole ? `Deliveries ${period}, newest first:`
-    : kept.length === 0 ? `Every delivery ${period} was taken back:`
-      : `${deliveries}${wineTokens.length > 0 ? ` of “${wineTokens.join(" ")}”` : ""} ${period}, with ${total.toLocaleString("en-US")} received in all.`;
+  const wine = wineTokens.length > 0 ? ` of “${wineTokens.join(" ")}”` : "";
+  const header = !whole ? `Deliveries${wine} ${period}, newest first:`
+    : kept.length === 0 ? `Every delivery${wine} ${period} was taken back:`
+      : `${deliveries}${wine} ${period}, with ${total.toLocaleString("en-US")} received in all.`;
   const entries = receipts.map((receipt) => [
     `\n${namedVenueTime(receipt.receivedAt, timeZone)}${receipt.reversed ? " (taken back, not counted)" : ""}`,
     ...receipt.lines.map((line) => `- ${line.wine}: ${line.packageCount.toLocaleString("en-US")}`),

@@ -2,9 +2,13 @@ import type { AgentContext } from "@/domains/agents/context";
 import type { ModelStep } from "@/domains/agents/model";
 import { COUNT_PROPOSAL_KIND } from "@/domains/agents/proposal";
 import { COUNT_TOOL_CAPABILITIES } from "@/domains/agents/tools/count-proposal";
-import { COUNT_AMOUNT, COUNT_CONFIRM, COUNT_WHICH, COUNT_WHICH_AGAIN } from "../follow-up/questions";
+import type { StockGroup } from "@/domains/agents/tools/stock-on-hand";
+import { phraseWords } from "../follow-up/answer";
+import { choose, type Choice, type FollowUp } from "../follow-up/choose";
+import { parseOption } from "../follow-up/options";
+import { CONFIRM_WHY, COUNT_AMOUNT, COUNT_WHICH, NOTHING_FITS, NUMBER_UNCLEAR } from "../follow-up/questions";
 import type { ResolvedRequest } from "../follow-up/resolve-request";
-import { normalizeText } from "../parse-intent";
+import { fitsWords } from "../follow-up/words";
 import { extractCountCandidates, filterStockGroups, groupMatchesEntity, type CountCandidate, type StockTurnResult } from "../stock-reader";
 
 const MAX_SEALED_COUNT = 1000;
@@ -49,27 +53,39 @@ function describeCandidate(candidate: CountCandidate): string {
     : `${candidate.group.wine}, ${candidate.group.place} (sealed, delivery ${codeOf(candidate)})`;
 }
 
-/** Whole words win over parts of words, so "bar" is the bar before it is Barolo. */
-function narrowByWords(candidates: readonly CountCandidate[], words: readonly string[]): CountCandidate[] {
-  const holds = (whole: boolean) => candidates.filter((item) => {
-    const held = normalizeText(`${item.group.wine} ${item.group.place}`).split(" ");
-    return words.every((word) => word === codeOf(item) || held.includes(word)
-      || (!whole && word.length > 2 && !/^\d+$/.test(word) && held.some((part) => part.includes(word))));
-  });
-  const whole = holds(true);
-  return whole.length > 0 ? whole : holds(false);
-}
+const optionOf = (candidate: CountCandidate) => parseOption(describeCandidate(candidate));
 
-function which(question: string, candidates: readonly CountCandidate[]): ModelStep {
+function listOf(candidates: readonly CountCandidate[]): string[] {
   const left = candidates.length - MAX_OPTIONS;
-  const options = candidates.slice(0, MAX_OPTIONS).map((item) => `- ${describeCandidate(item)}`);
-  const more = left > 0 ? [`${left} more ${left === 1 ? "isn’t" : "aren’t"} shown.`] : [];
-  return { kind: "say", text: [`${question} Answer with the vintage, the place or the code in brackets:`, ...options, ...more].join("\n") };
+  return [...candidates.slice(0, MAX_OPTIONS).map((item) => `- ${describeCandidate(item)}`), ...(left > 0 ? [`${left} more ${left === 1 ? "isn’t" : "aren’t"} shown.`] : [])];
 }
 
-/** Turns a count and this turn's stock read into one proposal, or into a question. Every id comes from `stock`. */
-export function resolveCountStep(context: AgentContext, request: CountRequest, stock: Exclude<StockTurnResult, { status: "none" }>): ModelStep {
-  const { intent, answers, lastReply } = request;
+const LEADS = { which: COUNT_WHICH, again: `${NOTHING_FITS} Which one did you count?`, unclear: `${NUMBER_UNCLEAR} Which one did you count?` } as const;
+
+function which(lead: keyof typeof LEADS, candidates: readonly CountCandidate[]): ModelStep {
+  return { kind: "say", text: [`${LEADS[lead]} Answer with the vintage, the place or the code in brackets:`, ...listOf(candidates)].join("\n") };
+}
+
+/** What the request could be about. The page is used only for a first message: it can change before an answer. */
+function candidatesFor(context: AgentContext, { intent, followUp }: CountRequest, groups: readonly StockGroup[]): CountCandidate[] {
+  const named = followUp !== undefined && followUp.listed.length > 0;
+  const matching = filterStockGroups(groups, intent.wineTokens, intent.placeTokens, { entity: context.screen.entity, isThisRef: intent.isThisRef && !named });
+  const asked = extractCountCandidates(matching, intent.unit);
+  return followUp ? asked : narrowByEntity(asked, context);
+}
+
+/** A wine taken from words the last reply did not show, which stock doesn't hold either, was never an answer. */
+function isStray(followUp: FollowUp, candidates: readonly CountCandidate[]): boolean {
+  return followUp.answer?.tentative === true && !candidates.some((item) => fitsWords(describeCandidate(item), phraseWords(followUp.answer!)));
+}
+
+/**
+ * Turns a count and this turn's stock read into one proposal, or into a
+ * question. Every id comes from `stock`. `stray` is what to say when the
+ * message turns out not to be an answer.
+ */
+export function resolveCountStep(context: AgentContext, request: CountRequest, stock: Exclude<StockTurnResult, { status: "none" }>, stray: ModelStep): ModelStep {
+  const { intent, followUp } = request;
   const missing = missingCountCapabilities(context.actor.capabilities);
   if (missing.length > 0) return { kind: "say", text: missingCountText(missing) };
   if (stock.status === "refused") return { kind: "say", text: "Stock couldn’t be read, so no count was prepared." };
@@ -77,40 +93,33 @@ export function resolveCountStep(context: AgentContext, request: CountRequest, s
     return { kind: "say", text: "Stock couldn’t be read just now, so no count was prepared. Try again in a moment." };
   }
 
+  const asked = candidatesFor(context, request, stock.output.groups);
+  const choice: Choice<CountCandidate> = followUp ? choose(asked, optionOf, followUp)
+    : asked.length === 1 ? { kind: "one", row: asked[0], sure: false } : { kind: "which", rows: asked, lead: "which" };
+  const open = choice.kind === "which" ? choice.rows : choice.kind === "none" ? [] : [choice.row];
+
   const maxAllowed = intent.unit === "sealed" ? MAX_SEALED_COUNT : MAX_ML_COUNT;
   if (!Number.isInteger(intent.quantity) || intent.quantity < 0 || intent.quantity > maxAllowed) {
     const unitLabel = intent.unit === "sealed" ? `sealed bottles, from 0 to ${MAX_SEALED_COUNT.toLocaleString("en-US")}` : "the ml left in the bottle";
-    return { kind: "say", text: `${COUNT_AMOUNT} ${unitLabel}. No count was prepared.` };
+    const names = open.length === 0 ? [] : [open.length === 1 ? "The wine is:" : "It could be:", ...listOf(open)];
+    return { kind: "say", text: [`${COUNT_AMOUNT} ${unitLabel}. No count was prepared.`, ...names].join("\n") };
   }
-
-  const groups = filterStockGroups(stock.output.groups, intent.wineTokens, intent.placeTokens, {
-    entity: context.screen.entity,
-    isThisRef: intent.isThisRef,
-  });
-  const asked = extractCountCandidates(groups, intent.unit);
+  if (followUp && isStray(followUp, asked)) return stray;
   if (asked.length === 0) {
     const kindLabel = intent.unit === "sealed" ? "sealed stock" : "open bottle";
     return { kind: "say", text: `No ${kindLabel} here matches that, so no count was prepared. Ask what’s in stock to see the names and places.` };
   }
 
-  const before = answers.slice(0, -1).reduce(narrowByWords, asked);
-  const candidates = narrowByEntity(answers.length > 0 ? narrowByWords(before, answers.at(-1)!) : asked, context);
-
   // With part of the stock unread another match can always exist, so no answer could settle it.
   if (stock.truncated || stock.output.groups.some((group) => group.coverage !== "complete")) {
-    const besides = candidates.length === 1 ? ` besides ${describeCandidate(candidates[0])}` : "";
+    const besides = open.length === 1 ? ` besides ${describeCandidate(open[0])}` : "";
     return { kind: "say", text: `Not all stock could be read, so there may be another match${besides}. No count was prepared. Record this one on the Count page.` };
   }
-  if (candidates.length === 0) return which(COUNT_WHICH_AGAIN, before.length > 0 ? before : asked);
-  if (candidates.length > 1) return which(COUNT_WHICH, candidates);
-
-  const target = candidates[0];
-  // An answer picks from what was listed. The page or the stock can change in between, so one that wasn't listed is shown first.
-  // A list that was cut can't show that, unless the request leaned on the page ("this one") and so may now mean another wine.
-  const listed = lastReply === undefined || lastReply.split("\n").includes(`- ${describeCandidate(target)}`);
-  const leansOnPage = intent.isThisRef || (intent.wineTokens.length === 0 && intent.placeTokens.length === 0);
-  if (!listed && (leansOnPage || !/\n\d+ more (?:isn|aren)’t shown\.$/m.test(lastReply))) {
-    return { kind: "say", text: `${COUNT_CONFIRM} Say yes, or say which one it was:\n- ${describeCandidate(target)}` };
+  if (choice.kind === "none") return { kind: "say", text: "Nothing else here matches that, so no count was prepared. Ask what’s in stock to see the names and places." };
+  if (choice.kind === "which") return which(choice.lead, choice.rows);
+  const target = choice.row;
+  if (choice.kind === "confirm") {
+    return { kind: "say", text: `${CONFIRM_WHY[choice.why]} Is it the one you counted? Say yes, or say which one it was:\n- ${describeCandidate(target)}` };
   }
 
   const item = target.kind === "sealed"
