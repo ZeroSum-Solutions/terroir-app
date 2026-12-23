@@ -31,6 +31,13 @@ function parseRetained(raw: string): CountForm {
   }
   return countFormSchema.parse(value);
 }
+/** The exact bytes and session of an older count that can't be read without guessing. Null for any other record. */
+export function readLegacyAmbiguousForm(storage: RecoveryStorage | null, actorUserId: string, scope: CustodyScope): { raw: string; session: CountSession } | null {
+  try { readCountFormSnapshot(storage, actorUserId, scope); return null; }
+  catch (error) { if (!(error instanceof Error && error.message === "ambiguous_legacy_count_locations")) return null; }
+  const raw = storage!.getItem(key(actorUserId, scope))!, legacy = legacyCountFormSchema.parse(JSON.parse(raw));
+  return legacy.actorUserId === actorUserId && sameScope(legacy.session.scope, scope) ? { raw, session: legacy.session } : null;
+}
 /** Validate exact scope and retain original bytes for compare-before-write, including legacy forms. */
 export function readCountFormSnapshot(storage: RecoveryStorage | null, actorUserId: string, scope: CustodyScope): { form: CountForm | null; raw: string | null } {
   if (!storage) throw new Error("storage_unavailable");

@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import {
-  BOTTLE_PRESETS, SEALED_STEPS, parseWholeCount, partialBottleMl, recentEntryValue, stepBottleTenths, stepSealedCount,
+  BOTTLE_PRESETS, SEALED_STEPS, parseWholeCount, partialBottleMl, recentEntryValue, sealedStepFits, stepBottleTenths, stepSealedCount,
   type RecentCountEntry,
 } from "./count-fast-entry";
 import { focusCountInput } from "./focus-count-input";
@@ -22,19 +22,19 @@ export function CountFastEntryControls({ kind, max, value, subject, disabled, on
   kind: "bottle" | "lot"; max: number; value: string; subject: string; disabled: boolean; onValue: (value: string) => void;
 }) {
   const current = parseWholeCount(value);
-  const atZero = current === 0;
-  const atMax = current !== null && current >= max;
   if (kind === "lot") {
     return <div role="group" aria-label={`Quick sealed bottle entry for ${subject}`} className={ROW}>
       {SEALED_STEPS.map(delta => {
         const text = delta < 0 ? `${delta}` : `+${delta}`;
-        return <PressButton key={delta} type="button" className={CHIP} disabled={disabled || (delta < 0 ? atZero : atMax)}
+        return <PressButton key={delta} type="button" className={CHIP} disabled={disabled || !sealedStepFits(value, delta, max)}
           aria-label={`${text} ${packages(delta)} for ${subject}`} onClick={() => onValue(stepSealedCount(value, delta, max))}>{text}</PressButton>;
       })}
       <PressButton type="button" className={CHIP} disabled={disabled} aria-label={`Set 0 sealed bottles for ${subject}`}
         onClick={() => onValue("0")}>Set 0</PressButton>
     </div>;
   }
+  // A tenth is a mark on the bottle, not an amount: from 374 ml the next mark of a 750 ml bottle is 375 ml. So each button names where it goes.
+  const down = stepBottleTenths(value, -1, max), up = stepBottleTenths(value, 1, max);
   return <div role="group" aria-label={`Quick ml entry for ${subject}`}>
     <div className={ROW}>
       {BOTTLE_PRESETS.map(preset => {
@@ -45,10 +45,10 @@ export function CountFastEntryControls({ kind, max, value, subject, disabled, on
       })}
     </div>
     <div className={ROW}>
-      <PressButton type="button" className={CHIP} disabled={disabled || atZero} aria-label={`-1/10 bottle for ${subject}`}
-        onClick={() => onValue(stepBottleTenths(value, -1, max))}>-1/10</PressButton>
-      <PressButton type="button" className={CHIP} disabled={disabled || atMax} aria-label={`+1/10 bottle for ${subject}`}
-        onClick={() => onValue(stepBottleTenths(value, 1, max))}>+1/10</PressButton>
+      <PressButton type="button" className={CHIP} disabled={disabled || current === 0} aria-label={`Previous tenth · ${down} ml for ${subject}`}
+        onClick={() => onValue(down)}>Previous tenth · {down} ml</PressButton>
+      <PressButton type="button" className={CHIP} disabled={disabled || current !== null && current >= max} aria-label={`Next tenth · ${up} ml for ${subject}`}
+        onClick={() => onValue(up)}>Next tenth · {up} ml</PressButton>
     </div>
   </div>;
 }

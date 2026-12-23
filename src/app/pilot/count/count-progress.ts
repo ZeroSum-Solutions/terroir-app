@@ -98,9 +98,10 @@ export function countProgress(lines: CountLine[]) {
     invalid: lines.filter(line => !line.valid).length, complete: lines.length > 0 && reviewed === lines.length && lines.every(line => line.valid) };
 }
 export type CountView = "all" | "remaining" | "discrepancies";
-export function filterCountLines<T extends CountLine>(lines: readonly T[], query: string, location: string, view: CountView): T[] {
+/** A line without a usable number may differ too, so the differences view shows it. `keep` is the line being typed in: the view never takes it away. */
+export function filterCountLines<T extends CountLine>(lines: readonly T[], query: string, location: string, view: CountView, keep: string | null = null): T[] {
   const normalized = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
   const q = normalized(query.trim());
   return lines.filter(line => (!location || line.location === location) && normalized(`${line.wine} ${line.location} ${line.id} ${line.search ?? ""}`).includes(q)
-    && (view === "all" || view === "remaining" && !line.reviewed || view === "discrepancies" && lineDiffers(line)));
+    && (view === "all" || line.key === keep || view === "remaining" && !line.reviewed || view === "discrepancies" && (!line.valid || lineDiffers(line))));
 }

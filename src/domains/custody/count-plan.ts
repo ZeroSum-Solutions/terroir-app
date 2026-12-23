@@ -65,15 +65,17 @@ function planParts(units: CountPlan["targets"][]): CountPlan["targets"][] {
   }
   return parts;
 }
-export function createCountPlan(input: StockWorkspace, uuid: () => string, observedAt: string): CountPlan {
-  const data = parseStockWorkspace(input); const prepared = new Set([...data.bottles.map(row => row.bottle.lotId),
-    // Stock lists live bottles only: a lot whose bottles are all finished is still set up.
-    ...data.lots.filter(row => row.materializedCount > 0).map(row => row.lotId)]);
-  const targets: CountPlan["targets"] = data.bottles.map(row => ({ key: `bottle:${row.bottle.bottleId}`, kind: "bottle", bottleId: row.bottle.bottleId,
-    lotId: row.bottle.lotId, custodyLocationId: row.custodyLocationId, label: `${row.locationLabel} · ${row.identity.wineName}`,
-    quantity: row.bottle.remainingMl, disposition: row.bottle.status === "open" ? "planned" : "excluded",
-    reason: row.bottle.status === "open" ? "Open bottle: count remaining ml" : row.bottle.status === "sealed"
-      ? "Sealed physical identity: represented by its sealed lot/location balance" : "Closed bottle: excluded from physical count" }));
+/**
+ * Every line of current stock, in walking order, with whether it can be counted. A sealed bottle is counted through the
+ * sealed total of its delivery at its place, and a finished one has nothing to count, so neither gets a line of its own.
+ */
+function stockUnits(data: StockWorkspace): Unit[] {
+  const prepared = new Set([...data.bottles.map(row => row.bottle.lotId),
+    // Stock lists live bottles only: a lot whose bottles are all finished, or were counted down to none, is still set up.
+    ...data.lots.filter(row => row.materializedCount > 0 || row.setUpBefore).map(row => row.lotId)]);
+  const targets: CountPlan["targets"] = data.bottles.filter(row => row.bottle.status === "open").map(row => ({ key: `bottle:${row.bottle.bottleId}`, kind: "bottle",
+    bottleId: row.bottle.bottleId, lotId: row.bottle.lotId, custodyLocationId: row.custodyLocationId, label: `${row.locationLabel} · ${row.identity.wineName}`,
+    quantity: row.bottle.remainingMl, disposition: "planned", reason: "Open bottle: count remaining ml" }));
   targets.push(...data.lots.map(row => ({ key: `lot:${row.lotId}:${row.custodyLocationId}`, kind: "lot" as const, bottleId: null,
     lotId: row.lotId, custodyLocationId: row.custodyLocationId, label: `${row.locationLabel} · ${row.identity.wineName}`, quantity: row.packageCount,
     disposition: !prepared.has(row.lotId) || row.packageCount > 1000 ? "unsupported" as const : "planned" as const,
@@ -82,7 +84,32 @@ export function createCountPlan(input: StockWorkspace, uuid: () => string, obser
         : "Sealed lot/location: count whole packages" })));
   const position = new Map<string, WalkPosition>([...data.bottles.map((row): [string, WalkPosition] => [`bottle:${row.bottle.bottleId}`, row]),
     ...data.lots.map((row): [string, WalkPosition] => [`lot:${row.lotId}:${row.custodyLocationId}`, row])]);
-  const units = walkUnits(targets, position);
+  // A sealed bottle whose delivery has no sealed total at its place: nothing else stands for it, so it is named here.
+  const untotalled = new Map<string, CountPlan["targets"][number]>();
+  for (const row of data.bottles) {
+    const key = `lot:${row.bottle.lotId}:${row.custodyLocationId}`;
+    if (row.bottle.status !== "sealed" || !untotalled.has(key) && position.has(key)) continue;
+    const target = untotalled.get(key);
+    if (target) { target.quantity += 1; continue; }
+    position.set(key, row);
+    untotalled.set(key, { key, kind: "lot", bottleId: null, lotId: row.bottle.lotId, custodyLocationId: row.custodyLocationId,
+      label: `${row.locationLabel} · ${row.identity.wineName}`, quantity: 1, disposition: "unsupported", reason: "Sealed bottles without a sealed lot/location balance" });
+  }
+  return walkUnits([...targets, ...untotalled.values()], position);
+}
+/**
+ * What current stock has that the plan doesn't count or name as left out, and what the plan still has to count that
+ * stock no longer has in a form that can be counted. Parts already recorded or set aside are not looked at again.
+ */
+export function compareCountPlan(plan: CountPlan, input: StockWorkspace): { added: number; removed: number } {
+  const current = stockUnits(parseStockWorkspace(input)).flatMap(unit => unit.targets);
+  const saved = new Map(plan.targets.map(target => [target.key, target.disposition])), countable = new Set(current.filter(target => target.disposition === "planned").map(target => target.key));
+  const waiting = plan.slices.slice(plan.currentIndex).flatMap(slice => countSelectorKeys(slice.selector));
+  return { added: current.filter(target => target.disposition === "planned" ? saved.get(target.key) !== "planned" : !saved.has(target.key)).length,
+    removed: waiting.filter(key => !countable.has(key)).length };
+}
+export function createCountPlan(input: StockWorkspace, uuid: () => string, observedAt: string): CountPlan {
+  const data = parseStockWorkspace(input), units = stockUnits(data);
   const slices: CountPlan["slices"] = [];
   for (const selected of planParts(units.map(unit => unit.targets.filter(target => target.disposition === "planned")).filter(unit => unit.length))) {
     slices.push({ index: slices.length, beginOperationKey: uuid(), countOperationKey: uuid(), sessionId: null, status: "planned", reviewed: false,

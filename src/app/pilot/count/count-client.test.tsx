@@ -73,7 +73,7 @@ describe("frozen open and sealed count workflow", () => {
     const session = { version: 1 as const, kind: "count_session" as const, sessionId: id(50), operationKey: id(51), scope, cutoff: "2026-10-13T12:00:00Z", bottles: [bottle], lots: [lot, { ...lot, custodyLocationId: id(33) }] };
     const key = countFormKey(workspace.actorUserId, scope), raw = JSON.stringify({ ...freshCountForm(workspace.actorUserId, session), version: 1, sealedTargets: { [id(30)]: "5" } });
     localStorage.setItem(key, raw); const { container } = await mount();
-    expect(container.textContent).toContain("a new count can’t start on this device while it’s here");
+    expect(container.textContent).toContain("so it can’t be recorded. Nothing was changed. Set it aside to start a new count");
     for (const start of [...container.querySelectorAll("button")].filter(item => item.textContent?.startsWith("Start counting"))) expect(start.disabled).toBe(true);
     expect(localStorage.getItem(key)).toBe(raw);
   });
@@ -324,7 +324,6 @@ describe("frozen open and sealed count workflow", () => {
     expect(second.container.textContent).not.toContain("Counting now");
     expect([...Array(localStorage.length)].map((_, index) => localStorage.key(index)).some((key) => key?.endsWith(":retired"))).toBe(true);
     expect(transport.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
-    await click(button(second.container, "Plan a new count from current stock"));
     await click(button(second.container, "Start counting (2 lines)"));
     expect(second.container.textContent).toContain(readableTime("2026-10-11T23:05:00Z"));
     const attempts = transport.mock.calls.filter(([, init]) => init?.method === "POST");

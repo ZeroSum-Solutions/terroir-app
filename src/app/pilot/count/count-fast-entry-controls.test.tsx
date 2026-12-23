@@ -78,20 +78,21 @@ describe("CountFastEntryControls", () => {
     for (const item of buttons) await tap(item);
     expect(onValue.mock.calls.map(call => call[0])).toEqual(["4", "6", "11", "17", "0"]); expect(submit).not.toHaveBeenCalled();
   });
-  it("disables -1 at zero, steps up at max, and everything when input is disabled", async () => {
+  it("disables steps that don’t fit in full, and everything when input is disabled", async () => {
     const view = (value: string, disabled = false, max = 1000) => <CountFastEntryControls kind="lot" max={max} value={value} subject="S" disabled={disabled} onValue={() => undefined} />;
     const { container, root } = await render(view("0"));
     const state = () => [...container.querySelectorAll("button")].map(item => item.disabled);
     expect(state()).toEqual([true, false, false, false, false]);
     await act(async () => root.render(view("1000"))); expect(state()).toEqual([false, true, true, true, false]);
-    await act(async () => root.render(view("", false))); expect(state()).toEqual([false, false, false, false, false]);
+    await act(async () => root.render(view("995"))); expect(state()).toEqual([false, false, true, true, false]);
+    await act(async () => root.render(view("", false))); expect(state()).toEqual([true, false, false, false, false]);
     await act(async () => root.render(view("3", true))); expect(state()).toEqual([true, true, true, true, true]);
   });
   it("shows bottle presets with their whole ml and steps by tenths", async () => {
     const onValue = vi.fn();
     const { container } = await render(<CountFastEntryControls kind="bottle" max={750} value="375" subject="Wine at Bin A5" disabled={false} onValue={onValue} />);
     const buttons = [...container.querySelectorAll("button")];
-    expect(buttons.map(item => item.textContent)).toEqual(["Empty · 0 ml", "1/4 · 188 ml", "1/2 · 375 ml", "3/4 · 563 ml", "Full · 750 ml", "-1/10", "+1/10"]);
+    expect(buttons.map(item => item.textContent)).toEqual(["Empty · 0 ml", "1/4 · 188 ml", "1/2 · 375 ml", "3/4 · 563 ml", "Full · 750 ml", "Previous tenth · 300 ml", "Next tenth · 450 ml"]);
     expect(named(container, "3/4 · 563 ml for Wine at Bin A5").getAttribute("type")).toBe("button");
     for (const item of buttons) await tap(item);
     expect(onValue.mock.calls.map(call => call[0])).toEqual(["0", "188", "375", "563", "750", "300", "450"]);
@@ -99,10 +100,10 @@ describe("CountFastEntryControls", () => {
   it("disables tenth steps at empty and full", async () => {
     const view = (value: string) => <CountFastEntryControls kind="bottle" max={1500} value={value} subject="S" disabled={false} onValue={() => undefined} />;
     const { container, root } = await render(view("0"));
-    expect(named(container, "-1/10 bottle for S").disabled).toBe(true); expect(named(container, "+1/10 bottle for S").disabled).toBe(false);
+    expect(named(container, "Previous tenth · 0 ml for S").disabled).toBe(true); expect(named(container, "Next tenth · 150 ml for S").disabled).toBe(false);
     expect(named(container, "1/4 · 375 ml for S")).toBeTruthy();
     await act(async () => root.render(view("1500")));
-    expect(named(container, "-1/10 bottle for S").disabled).toBe(false); expect(named(container, "+1/10 bottle for S").disabled).toBe(true);
+    expect(named(container, "Previous tenth · 1350 ml for S").disabled).toBe(false); expect(named(container, "Next tenth · 1500 ml for S").disabled).toBe(true);
   });
 });
 
