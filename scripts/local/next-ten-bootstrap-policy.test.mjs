@@ -38,6 +38,7 @@ const { proxy } = compiled('src/proxy.ts', {
   'next/server': { NextResponse }, '@/lib/pilot/route-policy': policy,
   '@/lib/pilot/not-found-document': notFoundDocument,
   '@/lib/security/content-policy': contentPolicy,
+  '@/lib/security/response-headers': compiled('src/lib/security/response-headers.ts'),
   '@/lib/auth/redirects': { getAppOrigin() { originCalls++; return 'http://127.0.0.1:3130'; } },
 });
 const request = (path, method = 'GET', headers = {}) => ({

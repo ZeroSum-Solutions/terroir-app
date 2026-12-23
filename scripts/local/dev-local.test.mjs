@@ -22,7 +22,7 @@ function fixture(statusOverrides = {}, validContainer = true, bindAddress = "127
   for (const [name, body] of Object.entries({
     supabase: `console.log(${JSON.stringify(JSON.stringify(status))});`,
     docker: `const result = process.argv[2] === 'network' ? (process.argv[4] === ${JSON.stringify(networkName)} ? ${JSON.stringify([network])} : []) : process.argv[3] === ${JSON.stringify(CANDIDATE.kong)} ? ${JSON.stringify([kong])} : ${JSON.stringify([container])};console.log(JSON.stringify(result));`,
-    pnpm: `require('fs').appendFileSync(${JSON.stringify(marker + ".calls")}, JSON.stringify(process.argv.slice(2))+'\\n');if (process.argv[4] === 'build' && ${Boolean(topology.buildFails)}) process.exit(1);require('fs').writeFileSync(${JSON.stringify(marker)}, JSON.stringify({args:process.argv.slice(2), keys:Object.keys(process.env), app:process.env.NEXT_PUBLIC_APP_URL, db:process.env.NEXT_PUBLIC_SUPABASE_URL}));`,
+    pnpm: `require('fs').appendFileSync(${JSON.stringify(marker + ".calls")}, JSON.stringify(process.argv.slice(2))+'\\n');if (process.argv[4] === 'build' && ${Boolean(topology.buildFails)}) process.exit(1);require('fs').writeFileSync(${JSON.stringify(marker)}, JSON.stringify({args:process.argv.slice(2), keys:Object.keys(process.env), app:process.env.NEXT_PUBLIC_APP_URL, addressHeader:process.env.TERROIR_CLIENT_ADDRESS_HEADER, db:process.env.NEXT_PUBLIC_SUPABASE_URL}));`,
   })) writeFileSync(join(dir, name), `#!${process.execPath}\n${body}\n`, { mode: 0o700 });
   return { dir, marker, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, OPENROUTER_API_KEY: "synthetic-sentinel", SENTRY_AUTH_TOKEN: "synthetic-sentinel", HTTP_PROXY: "http://sentinel.invalid" }, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
@@ -183,6 +183,7 @@ test("the private server builds for its origin, then listens on loopback only", 
     assert.deepEqual(calls, [["exec", "next", "build"], ["exec", "next", "start", "--hostname", "127.0.0.1", "--port", "3145"]]);
     const proof = JSON.parse(readFileSync(f.marker, "utf8"));
     assert.equal(proof.app, PRIVATE_ORIGIN);
+    assert.equal(proof.addressHeader, "x-forwarded-for");
     assert.equal(proof.db, CANDIDATE.api);
     for (const key of ["OPENROUTER_API_KEY", "SENTRY_AUTH_TOKEN", "HTTP_PROXY"]) assert.ok(!proof.keys.includes(key));
   } finally { f.cleanup(); }
