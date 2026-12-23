@@ -17,9 +17,9 @@ type Props = {
 const FIELDS = [["planned", "Ordered"], ["arrived", "Arrived"], ["accepted", "Accepted into stock"], ["excluded", "Turned away"]] as const;
 
 function finished(row: DeliveryRow): string | null {
-  if (row.receipt || row.legacyReceiptId) return `Saved to stock: ${countWords(row)}.`;
+  if (row.receipt || row.legacyReceiptId) return `Saved to stock: ${countWords(row)}${row.candidate ? ` of ${wineWords(row.candidate)}` : ""}.`;
   if (row.status === "zero") return "None accepted. Nothing was added to stock.";
-  return isWaiting(row) ? "Sent, but not yet answered. Send this receipt again." : null;
+  return isWaiting(row) ? "Not confirmed as saved yet. Send this receipt again." : null;
 }
 
 function Suggestions({ row, match, looking, locked, inForm, onChoose, onSearch }: Omit<Props, "ticked" | "onTick" | "onChange">) {
@@ -29,7 +29,7 @@ function Suggestions({ row, match, looking, locked, inForm, onChoose, onSearch }
   const warning = chosen ? differsWords(chosen.differs) : null;
   return <div className="mt-sm space-y-sm">
     {row.candidate ? <p className="break-words text-control">Goes in as <span className="font-medium">{wineWords(row.candidate)}</span></p>
-      : <p className="text-body-sm text-grey">{looking ? "Looking for this wine…" : others.length ? "Which wine is it?" : "No suggestion for this row. Match it by hand."}</p>}
+      : <p className="text-body-sm text-grey">{looking ? "Looking for this wine…" : row.disposition === "substitution" ? "Choose the wine that came instead." : others.length ? "Which wine is it?" : "No suggestion for this row. Match it by hand."}</p>}
     {warning ? <p className="text-body-sm text-risk-ink">{warning}</p> : null}
     {row.candidate && others.length && !changing ? <PressButton className="mr-sm" aria-expanded={false} disabled={locked} onClick={() => setChanging(true)}>Other suggestions for row {row.sourceRow}</PressButton> : null}
     {!row.candidate || changing ? others.length ? <ul aria-label={`Suggested wines for row ${row.sourceRow}`} className="grid gap-sm">{others.map(({ candidate, differs, confirmable }) => <li key={`${candidate.approvalId}:${candidate.packageId}`} className="min-w-0 rounded-card border border-rule bg-surface p-sm">

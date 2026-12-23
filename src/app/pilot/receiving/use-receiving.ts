@@ -13,6 +13,7 @@ import { isNote, NOTE } from "./receiving-notes";
 import { useReceivingCost } from "./use-receiving-cost";
 import type { ReceiptSubmission } from "./receiving-api";
 import { saveRows, type SaveResult } from "./delivery-list/save-run";
+import { releaseRow, reopenRow } from "./delivery-list/release-row";
 import { completePendingReceipt, preparePendingReceipt, readPendingReceipt, type PendingReceipt } from "./pending-receipt";
 
 type Selection = { businessId: string; venueId: string };
@@ -330,7 +331,7 @@ export function useReceiving(initialScope?: Selection) {
       result = await saveRows(rows, actor, {
         live, open: row => delivery.select(row.id), none: row => delivery.changeRows([row.id], zeroDeliveryRow), prepare: delivery.prepare,
         keep: (candidate, submission) => { const kept = preparePendingReceipt(scope, candidate, submission); if (kept) setPending(kept); return kept; },
-        send: submission => submitReceipt(scope, submission), acknowledge: delivery.acknowledge,
+        send: submission => submitReceipt(scope, submission), release: row => releaseRow(scope, delivery, row, () => setPending(null)), acknowledge: delivery.acknowledge,
         complete: kept => { if (!completePendingReceipt(scope, kept)) return false; setPending(null); setAttempt(null); return clearEntry("The receipt is in stock, but this browser couldn’t clear its entry. Reload this page before saving more."); },
         access: state => { ++generationRef.current; workingRef.current = null; applyContext(state); },
       });
@@ -341,8 +342,17 @@ export function useReceiving(initialScope?: Selection) {
     }
   }
 
+  /** Opens a row whose request can't be taken as it is, after the person looked at the past receipts. Nothing is sent. */
+  function reopenListRow(id: string) {
+    const row = delivery.draft?.rows.find(item => item.id === id);
+    if (!scope || row?.status !== "prepared" || recoveryBlocked || costBlocked || costOpen || selectingRef.current || workingRef.current !== null) return false;
+    setListSave(null);
+    if (reopenRow(scope, delivery, row, () => setPending(null))) return true;
+    setRecoveryBlocked(true); setNotice("This browser couldn’t open that row for changes. Reload this page before saving more."); return false;
+  }
+
   return {
-    listSave, saveList, costOpen, context: access === "checking" ? { kind: "loading" as const } : access === "unavailable" ? { kind: "unavailable" as const } : context, accessSuspended: access !== "verified", retryCheckingAccess: verifyReceivingAccess, query, setQuery: (query: string) => edit({ query, attempt: null }), lookup, attempt,
+    listSave, saveList, reopenListRow, resetListSave: () => { if (workingRef.current === null) setListSave(null); }, costOpen, context: access === "checking" ? { kind: "loading" as const } : access === "unavailable" ? { kind: "unavailable" as const } : context, accessSuspended: access !== "verified", retryCheckingAccess: verifyReceivingAccess, query, setQuery: (query: string) => edit({ query, attempt: null }), lookup, attempt,
     packageCount, setPackageCount: (packageCount: string) => edit({ packageCount }), sourceRef, setSourceRef: (sourceRef: string) => edit({ sourceRef }),
     chooseCandidate,
     getCurrentReview: () => ({ product: draftRef.current?.query ?? "", packageCount: draftRef.current?.packageCount ?? "", sourceRef: draftRef.current?.sourceRef ?? "" }),

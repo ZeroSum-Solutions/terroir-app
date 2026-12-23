@@ -115,9 +115,10 @@ function writeDeliveryDraft(draft: DeliveryDraft, target: DraftStorage | null, a
       if (allowReset && !previous.rows.some(row => ["prepared", "legacy_pending"].includes(row.status)) && value.rows.length === 0) { /* Explicit new-delivery action. */ }
       else for (const old of previous.rows.filter(row => row.status !== "review")) {
         const next = value.rows.find(row => row.id === old.id); if (!next) return false;
-        // Safety of this arm rests on its single caller: the post-discard release in useReceiving, which runs only after the server confirmed the
-        // private request abandoned (so no ledger operation exists for the key). Do not add other callers without the same server proof.
-        if (old.status === "prepared" && next.status === "review") { if (JSON.stringify(next) !== JSON.stringify(releaseDeliveryRow(old))) return false; } // only the exact post-abandon release
+        // Safety of this arm rests on its callers. Three have proof that no ledger operation exists for the key: the post-discard release in
+        // useReceiving, and in the list's save run a server refusal that proves it or a request that was never sent. The fourth, `reopenRow`, has
+        // no proof: a person looked at the past receipts first, and the row gets a new key. Do not add a caller without one of these.
+        if (old.status === "prepared" && next.status === "review") { if (JSON.stringify(next) !== JSON.stringify(releaseDeliveryRow(old))) return false; } // only the exact release
         else if (["prepared", "legacy_pending"].includes(old.status)) {
           const normalized = (row: typeof old) => ({ ...row, status: "prepared", receipt: null, legacyReceiptId: null });
           if (!([old.status, old.status === "prepared" ? "recorded" : "legacy_recorded"].includes(next.status)) || JSON.stringify(normalized(old)) !== JSON.stringify(normalized(next))) return false;

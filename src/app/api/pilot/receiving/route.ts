@@ -40,7 +40,10 @@ function rejection(code: ReceivingErrorCode): Response {
   if (code === "STOCK_COMMAND_INVALID") {
     return pilotJson("Check the product, quantity and reference, then try again.", 400);
   }
-  // Every other ledger code — approval, receipt, reversal, balance, history —
+  // The words stay general, but the code lets the screen open the row again: the ledger looks for the
+  // operation key before the approval, so this answer proves that nothing is in stock under the key.
+  if (code === "STOCK_APPROVAL_UNAVAILABLE") return Response.json({ code: "stock_approval_unavailable", message: UNAVAILABLE }, { status: 503, headers: NO_STORE });
+  // Every other ledger code — receipt, reversal, balance, history —
   // is reported as unavailability. Which one it was is not the operator's to see.
   return pilotJson(UNAVAILABLE, 503);
 }

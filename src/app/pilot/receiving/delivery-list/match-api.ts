@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { reviewedPackageSchema } from "@/domains/pilot/receiving/review-draft";
-import { MAX_SUGGESTIONS, SUGGESTION_FIELDS } from "@/domains/pilot/receiving/match-rows";
+import { MAX_SUGGESTIONS, SUGGESTION_FIELDS, type MatchQuestion } from "@/domains/pilot/receiving/match-rows";
 import { receivingScopeQuery } from "../history-api";
 import type { PilotScopeView } from "../receiving-api";
 
@@ -13,7 +13,7 @@ const bodySchema = z.object({ scope: z.object({ actorUserId: z.string(), busines
 export type RowMatchView = z.infer<typeof matchSchema>;
 
 /** Suggestions per row id, or null when they can't be had right now: matching by hand still works. */
-export async function loadMatches(scope: PilotScopeView, rows: { id: string; text: string }[]): Promise<Map<string, RowMatchView> | null> {
+export async function loadMatches(scope: PilotScopeView, rows: MatchQuestion[]): Promise<Map<string, RowMatchView> | null> {
   try {
     const response = await fetch(`/api/pilot/receiving/match${receivingScopeQuery(scope)}`, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rows }) });
     if (!response.ok) return null;

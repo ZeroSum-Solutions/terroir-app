@@ -88,8 +88,8 @@ export function recordDeliveryRow(row: DeliveryRow, submission: DeliverySubmissi
   if (receipt.operationKey !== prepared.operationKey || prepared.receipt && JSON.stringify(prepared.receipt) !== JSON.stringify(receipt)) throw new Error("delivery_ack_conflict");
   return { ...prepared, status: prepared.status === "legacy_pending" || prepared.status === "legacy_recorded" ? "legacy_recorded" : "recorded", receipt, legacyReceiptId: prepared.status === "legacy_pending" ? receipt.receiptId : prepared.legacyReceiptId };
 }
-/** Returns a prepared (never recorded, never legacy) row to explicit review after its server-side private request was abandoned.
- * The operation key stays: no ledger operation exists under it, and a stale replay can only match the identical payload. */
+/** Returns a prepared (never recorded, never legacy) row to explicit review. The operation key stays, so the caller must know that no ledger
+ * operation exists under it (an abandoned private request, a refusal that proves it, a request never sent), or replace the key right after. */
 export function releaseDeliveryRow(row: DeliveryRow): DeliveryRow {
   if (row.status !== "prepared") throw new Error("delivery_release_unavailable");
   return deliveryRowSchema.parse({ ...row, status: "review", submission: null, confirmedRevision: null, revision: row.revision + 1 });

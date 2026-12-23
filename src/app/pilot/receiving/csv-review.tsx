@@ -24,7 +24,7 @@ export function CsvReview({ delivery, locked, onClear, canClose = () => true, gu
         if (file.size > MAX_RECEIVING_CSV_BYTES || !/\.(csv|txt)$/i.test(file.name)) { setNotice("Choose a CSV or text file of at most 64 KB."); return; }
         try { const value = await file.text(); if (token === revision.current) setText(value); } catch { setNotice("That file could not be read."); }
       }} /></label>
-      <PressButton className="mt-md" disabled={!editable || !text} onClick={() => { if (delivery.importText(text)) { setNotice(""); setRefused(""); } else { setNotice(readDeliveryList(text).refusal ?? "Check the column names and row values, then load the list again."); setRefused(text); } }}>Load the list</PressButton>
+      <PressButton className="mt-md" disabled={!editable || !text} onClick={() => { if (delivery.importText(text)) { list?.reset(); setNotice(""); setRefused(""); } else { setNotice(readDeliveryList(text).refusal ?? "Check the column names and row values, then load the list again."); setRefused(text); } }}>Load the list</PressButton>
       {rows.length && draft?.kind === "csv" ? <ListProblems text={draft.sourceText} loaded={rows} /> : refused && refused === text ? <ListProblems text={refused} loaded={[]} /> : null}
       <p role="status" className="mt-md text-control">{rows.filter(row => ["recorded", "legacy_recorded"].includes(row.status)).length} saved · {rows.filter(row => row.status === "zero").length} none accepted · {pending ? 1 : 0} waiting for an answer · {rows.filter(row => row.status === "review").length} not saved yet</p>
       {rows.length ? <p className="mt-sm text-control">Totals in packages: ordered {display(totals.planned)} · arrived {display(totals.arrived)} · accepted {display(totals.accepted)} · turned away {display(totals.excluded)}. Counts nobody has checked stay unknown.</p> : null}
@@ -35,10 +35,10 @@ export function CsvReview({ delivery, locked, onClear, canClose = () => true, gu
         {row.note ? <p className="mt-xs break-words text-control">{row.disposition}: {row.note}</p> : null}
         {row.receipt || row.legacyReceiptId ? <p className="mt-xs text-control">Saved to stock.</p>
           : row.status === "zero" ? <p className="mt-xs text-control">None accepted. Nothing was added to stock.</p>
-          : row.status === "prepared" || row.status === "legacy_pending" ? <p className="mt-xs text-control">Saved but not yet answered. Send this receipt again.</p>
+          : row.status === "prepared" || row.status === "legacy_pending" ? <p className="mt-xs text-control">Not confirmed as saved yet. Send this receipt again.</p>
             : <PressButton className="mt-sm" aria-pressed={draft?.activeRowId === row.id} disabled={locked || delivery.blocked || pending} onClick={() => delivery.select(row.id)}>Match row {row.sourceRow} to a wine</PressButton>}
       </article>; })}</div>}
-      {rows.length ? <PressButton className="mt-md" disabled={locked || pending || delivery.blocked} onClick={() => { if (delivery.clear()) { ++revision.current; setText(""); onClear(); } }}>Clear this list</PressButton> : null}
+      {rows.length ? <PressButton className="mt-md" disabled={locked || pending || delivery.blocked} onClick={() => { if (delivery.clear()) { ++revision.current; setText(""); list?.reset(); onClear(); } }}>Clear this list</PressButton> : null}
       <p role="status" className={`mt-sm text-control ${isNote(notice || delivery.notice) ? "text-ink-soft" : "text-risk-ink"}`}>{notice || delivery.notice}</p>{delivery.blocked ? <PressButton onClick={() => delivery.retryRetention()}>Try saving the list again</PressButton> : null}
     </ActionIsland></section>;
 }

@@ -5,7 +5,8 @@ import type { ContextState, LookupCandidateView, ReceiptSubmission, ReceiptView,
 
 /**
  * Saves the checked rows of a delivery one after another through the same steps as a single receipt: keep a copy in
- * the browser, send it, mark its row, clear the copy. The first answer that is not a clear yes stops the run. A row
+ * the browser, send it, mark its row, clear the copy. A clear no, which proves that nothing went into stock, opens the
+ * row again and the run goes on. Any other answer that is not a clear yes stops the run. A row
  * that was sent without an answer keeps its exact request, and the next run sends that same request first, so the
  * ledger recognises it and never adds it twice.
  */
@@ -13,8 +14,11 @@ export type SaveStop = {
   sourceRow: number; message: string;
   /** This browser failed to keep something, so nothing more may be sent until that is settled. */
   unkept: boolean;
+  /** Sending the same request again can't help, and it may be in stock: the person has to look at past receipts. */
+  stuck: boolean;
 };
-export type SaveResult = { saved: number; none: number; stopped: SaveStop | null };
+export type SaveRefusal = { sourceRow: number; message: string };
+export type SaveResult = { saved: number; none: number; refused: SaveRefusal[]; stopped: SaveStop | null };
 export type SavePorts = {
   /** False once the person, the venue or their access changed: the run then owns nothing any more. */
   live: () => boolean;
@@ -24,6 +28,8 @@ export type SavePorts = {
   prepare: (submission: ReceiptSubmission) => boolean;
   keep: (candidate: LookupCandidateView, submission: ReceiptSubmission) => PendingReceipt | null;
   send: (submission: ReceiptSubmission) => Promise<SubmitOutcome>;
+  /** Opens the row for changes again. Only for a request that is proven not to be in stock. */
+  release: (row: DeliveryRow) => boolean;
   acknowledge: (submission: ReceiptSubmission, receipt: ReceiptView) => boolean;
   complete: (kept: PendingReceipt) => boolean;
   access: (state: ContextState) => void;
@@ -41,11 +47,23 @@ function request(row: DeliveryRow, actorUserId: string): { candidate: LookupCand
     packageCount: Number(row.accepted), packageVolumeMl: row.candidate.volumeMl, sourceRef: row.sourceRef.trim(), expectedActorUserId: actorUserId }) };
 }
 
+/**
+ * Why a request is proven not to be in stock, or null when it may be. The ledger looks for the key before it looks at
+ * the approval, so a withdrawn approval proves it for any request. Invalid details are refused before the ledger is
+ * asked, so they prove it only for a request that was never sent before.
+ */
+function refusal(outcome: SubmitOutcome, sentBefore: boolean): string | null {
+  if (outcome.kind !== "error") return null;
+  if (outcome.refused === "not_approved") return "This wine is no longer approved for this venue as it was when you chose it. Choose its wine again.";
+  return outcome.refused === "invalid" && !sentBefore ? outcome.message : null;
+}
+
 /** Sends a waiting row first, then the others in list order. Returns null when the run stopped being this person's. */
 export async function saveRows(rows: readonly DeliveryRow[], actorUserId: string, ports: SavePorts): Promise<SaveResult | null> {
   let saved = 0, none = 0;
-  const stop = (row: DeliveryRow, message: string, unkept = false): SaveResult =>
-    ({ saved, none, stopped: { sourceRow: row.sourceRow, message, unkept } });
+  const refused: SaveRefusal[] = [];
+  const stop = (row: DeliveryRow, message: string, unkept = false, stuck = false): SaveResult =>
+    ({ saved, none, refused, stopped: { sourceRow: row.sourceRow, message, unkept, stuck } });
   for (const row of [...rows.filter(isWaiting), ...rows.filter((item) => !isWaiting(item))]) {
     if (!ports.live()) return null;
     if (!isWaiting(row) && row.accepted === "0") {
@@ -58,18 +76,31 @@ export async function saveRows(rows: readonly DeliveryRow[], actorUserId: string
     if (!isWaiting(row) && !ports.open(row)) return stop(row, "This browser couldn’t keep a copy of this receipt, so it wasn’t sent.", true);
     if (!ports.prepare(asked.submission)) return stop(row, "This row changed or couldn’t be kept in this browser, so it wasn’t sent. Check it again.");
     const kept = ports.keep(asked.candidate, asked.submission);
-    if (!kept) return stop(row, isWaiting(row) ? "This browser couldn’t check its copy of this receipt, so it wasn’t sent again. An earlier try may already be in stock."
-      : "This browser couldn’t keep a copy of this receipt, so it wasn’t sent.", true);
+    if (!kept) {
+      if (isWaiting(row)) return stop(row, "This browser couldn’t check its copy of this receipt, so it wasn’t sent again. An earlier try may already be in stock.", true);
+      return stop(row, ports.release(row) ? "This browser couldn’t keep a copy of this receipt, so it wasn’t sent."
+        : "This browser couldn’t keep a copy of this receipt, so it wasn’t sent. It couldn’t open the row for changes again either.", true);
+    }
     if (!ports.live()) return null;
     const outcome = await ports.send(kept.submission);
     if (!ports.live()) return null;
     if (outcome.kind === "context") { ports.access(outcome.state); return null; }
-    if (outcome.kind !== "recorded") return stop(row, outcome.kind === "conflict" ? outcome.message : `${outcome.message} This receipt may already be in stock, and sending it again won’t add it twice.`);
+    const reason = refusal(outcome, isWaiting(row));
+    // A row from before the delivery list has no way back to review, so it can only be sent again.
+    if (reason !== null && row.status !== "legacy_pending") {
+      if (!ports.release(row)) return stop(row, `${reason} Nothing was added to stock for it, but this browser couldn’t open the row for changes again.`, true);
+      refused.push({ sourceRow: row.sourceRow, message: reason });
+      continue;
+    }
+    if (outcome.kind === "conflict" || outcome.kind === "error" && outcome.refused) {
+      return stop(row, `${outcome.message} An earlier try may already be in stock.`, false, row.status !== "legacy_pending");
+    }
+    if (outcome.kind !== "recorded") return stop(row, `${outcome.message} This receipt may already be in stock, and sending it again won’t add it twice.`);
     if (!ports.acknowledge(kept.submission, outcome.receipt)) {
       return stop(row, "This receipt is in stock, but this browser couldn’t mark its row as saved. Sending it again won’t add it twice.", true);
     }
     saved += 1;
     if (!ports.complete(kept)) return stop(row, "This receipt is in stock, but this browser couldn’t clear its own copy. Reload this page before saving more.", true);
   }
-  return { saved, none, stopped: null };
+  return { saved, none, refused, stopped: null };
 }

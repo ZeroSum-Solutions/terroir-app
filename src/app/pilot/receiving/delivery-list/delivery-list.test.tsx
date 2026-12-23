@@ -16,7 +16,7 @@ const wine = (n: number, wineName: string, vintageYear: number | null = 2019): A
   releaseId: id(500 + n), vintageKind: vintageYear === null ? "non_vintage" : "year", vintageYear, wineId: id(600 + n), wineName, producerId: id(700 + n), producerName: "Example Estate", countryCode: null });
 type Body = ReturnType<typeof receiptSubmissionSchema.parse>;
 type Past = { packageId: string; sourceRef: string; reversed?: boolean };
-let root: Root, container: HTMLDivElement, catalog: ApprovedCatalogRow[], past: Past[] | null, posts: Body[], stock: Map<string, Body>, answers: ("lost" | "never arrived" | null)[], matchStatus: number, matchCalls: number;
+let root: Root, container: HTMLDivElement, catalog: ApprovedCatalogRow[], past: Past[] | null, posts: Body[], stock: Map<string, Body>, answers: ("lost" | "never arrived" | "invalid" | "conflict" | "not approved" | null)[], matchStatus: number, matchCalls: number;
 
 /** The server as this screen sees it. The ledger adds stock once per operation key. */
 async function server(raw: string | URL | Request, init?: RequestInit): Promise<Response> {
@@ -31,6 +31,9 @@ async function server(raw: string | URL | Request, init?: RequestInit): Promise<
       producerName: "Example Estate", wineName: "Wine", vintageKind: "year", vintageYear: 2019, reversed: row.reversed ?? false, reversedAt: row.reversed ? "2025-03-04T10:00:00Z" : null, correctionEventId: row.reversed ? id(900 + index) : null })) });
   if (init?.method === "POST") {
     const submission = receiptSubmissionSchema.parse(body); posts.push(submission); const answer = answers.shift();
+    if (answer === "invalid") return Response.json({ message: "Check the product, quantity and reference, then try again." }, { status: 400 });
+    if (answer === "conflict") return Response.json({ code: "stock_operation_conflict", message: "This request was already submitted with different details." }, { status: 409 });
+    if (answer === "not approved") return Response.json({ code: "stock_approval_unavailable", message: "Pilot data is temporarily unavailable." }, { status: 503 });
     if (answer !== "never arrived") stock.set(submission.operationKey, submission);
     if (answer) throw new Error("No answer");
     return Response.json({ scope, status: "committed", canonicalSubmission: JSON.stringify(submission), receipt: { operationKey: submission.operationKey, receiptId: id(1000 + stock.size), committedAt: "2026-12-22T00:00:00Z" }, balance: null });
@@ -94,8 +97,10 @@ describe("receiving a whole delivery", () => {
     answers = [null, "lost"];
     await load(invoice); await tick("Select every row"); await click("All arrived as ordered"); await click("Check 3 wines before saving"); await click("Save 3 wines to stock");
     await act(async () => root.unmount()); container.remove(); await mount(); expect(container.querySelector('[aria-label="Receipt waiting to be sent again"]')!.textContent).toContain("Hill White"); await click("Paste a delivery list");
-    await click("Send row 3 again, then save the other 1");
-    expect(posts[2]).toEqual(posts[1]); expect(stock.size).toBe(3); expect(text()).toContain("3 saved");
+    // Nobody knows any more which rows were being saved together, so the last one goes through the check again.
+    await click("Send row 3 again"); expect(posts).toHaveLength(3);
+    expect(posts[2]).toEqual(posts[1]); expect(stock.size).toBe(2); expect(text()).toContain("2 saved · 0 none accepted · 0 waiting for an answer · 1 not saved yet");
+    await tick("Row 4:"); await click("Check 1 wine before saving"); await click("Save 1 wine to stock"); expect(stock.size).toBe(3);
   });
   it("sends nothing for a row with none accepted, and marks it", async () => {
     await load("Wine,Qty,Invoice\nExample Estate River Red 2019 750ml,6,INV-7"); await click("Something differs in row 2");
@@ -142,6 +147,73 @@ describe("receiving a whole delivery", () => {
     const controls = container.querySelectorAll<HTMLElement>("button, input, select, textarea"); expect(controls.length).toBeGreaterThan(20);
     for (const control of controls) { const target = control.getAttribute("type") === "checkbox" ? control.closest("label")! : control; expect(target.className, control.outerHTML).toMatch(/(?:^| )min-h-(?:11|12|32)(?: |$)/); if (control.matches("select, textarea, input:not([type=checkbox]):not([type=file])")) expect(control.className).toContain("text-base"); }
   });
+});
+
+async function checkAll(count = 3) { await tick("Select every row"); await click("All arrived as ordered"); await click(`Check ${count} wines before saving`); }
+async function reload() { await act(async () => root.unmount()); container.remove(); await mount(); await click("Paste a delivery list"); }
+const outcome = () => container.querySelector("[data-delivery-outcome]")?.textContent ?? "";
+
+describe("a delivery the server or the list says no to", () => {
+  it("resumes only the rows that were being saved together, not another row that was checked by itself", async () => {
+    await load(invoice); await tick("Row 2:"); await click("All arrived as ordered"); await tick("Row 2:");
+    await click("Match row 2 to a wine"); await click("These numbers are right"); expect(posts).toEqual([]);
+    answers = ["lost"]; await tick("Row 3:"); await tick("Row 4:"); await click("All arrived as ordered"); await click("Check 2 wines before saving"); await click("Save 2 wines to stock");
+    await click("Send row 3 again, then save the other 1");
+    expect([...stock.values()].map((body) => body.packageId)).toEqual([id(402), id(403)]); expect(text()).toContain("2 saved · 0 none accepted · 0 waiting for an answer · 1 not saved yet");
+  });
+  it.each([["invalid", "Check the product, quantity and reference"], ["not approved", "This wine is no longer approved"]] as const)("opens row 3 again when it is refused as %s, saves the others, and stays open after a reload", async (kind, words) => {
+    answers = [null, kind]; await load(invoice); await checkAll(); await click("Save 3 wines to stock");
+    expect(posts).toHaveLength(3); expect([...stock.values()].map((body) => body.packageId)).toEqual([id(401), id(403)]);
+    expect(outcome()).toContain("2 wines saved to stock. Row 3 was not saved: "); expect(outcome()).toContain(words); expect(outcome()).toContain("Nothing was added to stock for it"); expect(outcome()).not.toContain("may already be in stock");
+    const open = async () => { expect(text()).toContain("2 saved · 0 none accepted · 0 waiting for an answer · 1 not saved yet"); expect(find("Match row 3 to a wine")!.disabled).toBe(false); expect(find("Clear this list")!.disabled).toBe(false); };
+    await open(); await reload(); await open();
+    await tick("Row 3:"); await click("Check 1 wine before saving"); await click("Save 1 wine to stock"); expect(stock.size).toBe(3);
+  });
+  it("opens a waiting row again when its approval turns out to be gone, and goes on with the rest", async () => {
+    answers = ["never arrived", "not approved"]; await load(invoice); await checkAll(); await click("Save 3 wines to stock"); await click("Send row 2 again, then save the other 2");
+    expect(stock.size).toBe(2); expect(text()).toContain("2 saved · 0 none accepted · 0 waiting for an answer · 1 not saved yet");
+  });
+  it.each(["conflict", "invalid"] as const)("lets the person open a waiting row that is refused as %s only after past receipts are shown, and sends nothing by itself", async (kind) => {
+    answers = ["lost", kind]; await load(invoice); await checkAll(); await click("Save 3 wines to stock"); await click("Send row 2 again, then save the other 2");
+    expect(outcome()).toContain("may already be in stock"); expect(find("Send row 2 again, then save the other 2")).toBeUndefined(); expect(find("Open row 2 for changes")).toBeUndefined();
+    past = null; await click("Look at past receipts for row 2"); expect(text()).toContain("so the row stays as it is"); expect(find("Open row 2 for changes")).toBeUndefined();
+    past = [{ packageId: id(401), sourceRef: "INV-7" }, { packageId: id(402), sourceRef: "INV-1" }]; await click("Look at past receipts for row 2");
+    expect(container.querySelector("[data-stuck-row]")!.textContent).toContain("6 bottles under INV-7"); expect(container.querySelector("[data-stuck-row]")!.textContent).not.toContain("INV-1");
+    await click("Open row 2 for changes"); expect(posts).toHaveLength(2); expect(text()).toContain("0 waiting for an answer · 3 not saved yet"); expect(container.querySelector("[data-stuck-row]")).toBeNull();
+    await reload(); expect(text()).toContain("0 waiting for an answer · 3 not saved yet");
+    await tick("Row 2:"); await click("Check 1 wine before saving"); expect(container.querySelector("[data-repeat-invoice]")!.textContent).toContain("Already received under INV-7");
+    await click("Save 1 wine to stock"); expect(posts).toHaveLength(3); expect(posts[2].operationKey).not.toBe(posts[0].operationKey);
+  });
+  it("reads past receipts again when the person presses save, and asks once more when something new turned up", async () => {
+    await load(invoice); await checkAll(); expect(container.querySelector("[data-repeat-invoice]")).toBeNull();
+    past = [{ packageId: id(401), sourceRef: "INV-7" }]; await click("Save 3 wines to stock");
+    expect(posts).toEqual([]); expect(text()).toContain("Nothing was sent: past receipts changed while this was open."); expect(container.querySelectorAll("[data-repeat-invoice]")).toHaveLength(1);
+    await click("Save 3 wines to stock"); expect(posts).toHaveLength(3);
+  });
+  it("closes the last look when a row outside it changes", async () => {
+    await load(invoice); await tick("Row 2:"); await click("Match row 3 to a wine"); await click("All arrived as ordered"); await click("Check 1 wine before saving"); expect(container.querySelector("[data-delivery-check]")).not.toBeNull();
+    await type("#receiving-source-ref, [name=sourceRef]", "INV-8"); expect(container.querySelector("[data-delivery-check]")).toBeNull(); expect(posts).toEqual([]);
+  });
+  it("takes back a wine it filled in when the row becomes a substitution, and does not fill it in again", async () => {
+    await load(invoice); expect(row(2).textContent).toContain("Goes in as"); await click("Something differs in row 2"); await type('[name="disposition"]', "substitution"); await settle();
+    expect(row(2).textContent).toContain("Choose the wine that came instead."); expect(row(2).textContent).not.toContain("Goes in as"); expect(row(3).textContent).toContain("Goes in as");
+    await reload(); expect(row(2).textContent).not.toContain("Goes in as");
+    await click("Use Example Estate River Red · 2019 · 750 ml bottle for row 2"); expect(row(2).textContent).toContain("Goes in as");
+  });
+  it("offers wines for the supplier's own words, and fills nothing in once the person searched for something else", async () => {
+    matchStatus = 404; await load(invoice); await click("Match row 2 to a wine"); await type("#receiving-query", "Hill White"); await click("Match row 3 to a wine");
+    matchStatus = 200; await click("Try suggestions again");
+    expect(row(2).textContent).not.toContain("Goes in as"); expect(find("Use Example Estate River Red · 2019 · 750 ml bottle for row 2")).toBeDefined(); expect(row(4).textContent).toContain("Goes in as");
+  });
+  it("does not show how the last list went over a new one", async () => {
+    await load(invoice); await checkAll(); await click("Save 3 wines to stock"); expect(outcome()).toContain("3 wines saved"); expect(row(2).textContent).toContain("6 bottles of Example Estate River Red");
+    await click("Clear this list"); await type("textarea", invoice); await click("Load the list"); expect(outcome()).toBe("");
+  });
+  it("shows the supplier's own words beside the wine in the last look", async () => {
+    await load("Wine,Vintage,Qty,Invoice\nExample Est River Red,2019,6,INV-7"); await click("Use Example Estate River Red · 2019 · 750 ml bottle for row 2"); await tick("Row 2:"); await click("All arrived as ordered"); await click("Check 1 wine before saving");
+    expect(container.querySelector("[data-delivery-check]")!.textContent).toContain("on the list: Example Est River Red 2019");
+  });
+  it("says there is nothing to load when only separators are pasted", async () => { await load(",,"); expect(text()).toContain("There is nothing to load yet."); });
 });
 
 describe("a new restaurant entering its opening stock", () => {
