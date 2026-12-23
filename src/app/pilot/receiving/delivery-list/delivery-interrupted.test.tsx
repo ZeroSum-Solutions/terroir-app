@@ -54,7 +54,7 @@ async function type(selector: string, value: string) { const element = container
   await act(async () => { Object.getOwnPropertyDescriptor(prototype.prototype, "value")!.set!.call(element, value); element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? "change" : "input", { bubbles: true })); }); }
 async function tick(label: string) { const box = [...container.querySelectorAll("label")].find((element) => element.textContent?.trim().startsWith(label))!.querySelector<HTMLInputElement>("input")!; await act(async () => box.click()); }
 async function mount() { container = document.createElement("div"); document.body.append(container); root = createRoot(container); await act(async () => root.render(<ReceivingClient initialScope={scope} />)); await settle(); }
-async function load(list: string) { await mount(); await click("Paste a delivery list"); await type("textarea", list); await click("Load the list"); }
+async function load(list: string) { await mount(); await click("Paste a delivery list"); await type("textarea", list); await tick("The numbers in this list count single containers"); await click("Load the list"); }
 const row = (n: number) => container.querySelector(`[data-delivery-row="${n}"]`)!;
 const invoice = "Invoice no\tQty\tVintage\tWine\tProducer\nINV-7\t6\t2019\tRiver Red\tExample Estate\nINV-7\t12\t2019\tHill White\tExample Estate\nINV-7\t3\t2019\tValley Rose\tExample Estate";
 
@@ -111,6 +111,74 @@ describe("going on after a lost answer", () => {
     await click("Match row 4 to a wine"); await click("These numbers are right");
     await click("Match row 3 to a wine"); expect(find("Numbers checked")).toBeDefined(); expect(posts).toHaveLength(2); answers = ["lost"]; await click("Save to stock"); expect(posts).toHaveLength(3);
     expect(find("Send row 3 again, then save the other 1")).toBeUndefined(); await click("Send row 3 again"); expect(wineCount(2)).toBe(1); expect(wineCount(3)).toBe(0);
+  });
+});
+
+describe("a refusal that comes back late", () => {
+  it("never opens a row again that another window has sent and recorded meanwhile", async () => {
+    let refuse = () => {}; const late = new Promise<Response>((resolve) => { refuse = () => resolve(Response.json({ message: "Check the product, quantity and reference, then try again." }, { status: 400 })); });
+    let first = true; vi.mocked(fetch).mockImplementation((url, init) => { if (init?.method !== "POST" || !first || String(url).includes("/match")) return server(url, init); first = false; return late; });
+    await load(invoice); await checkAll(); await click("Save 3 wines to stock"); const window1 = { root, container };
+    // The second window sends the same receipt. It is recorded, but the answer is lost.
+    answers = ["lost"]; await mount(); await click("Paste a delivery list"); await click("Send row 2 again"); expect(stock.size).toBe(1); await act(async () => root.unmount()); container.remove();
+    ({ root, container } = window1); refuse(); await settle();
+    expect(outcome()).toContain("An earlier try may already be in stock."); expect(outcome()).not.toContain("Nothing was added to stock"); expect(text()).toContain("1 waiting for an answer");
+    await reload(); await click("Send row 2 again"); expect(posts[1]).toEqual(posts[0]); expect(wineCount(1)).toBe(1);
+  });
+});
+
+describe("two windows on the same saved list", () => {
+  const checkRow = async () => { await tick("Row 2:"); await click("Check 1 wine before saving"); await click("Save 1 wine to stock"); };
+  const use = (name: string) => `Use Example Estate ${name} · 2019 · 750 ml bottle for row 2`;
+  /** Window A is told no. Window B still has the same request under way when A opens the row, does `change` and saves. B's request arrives last. */
+  async function race(change: () => Promise<void>, late: (typeof answers)[number] = null) {
+    let arrive = () => {}, hold = false; const gate = new Promise<void>((resolve) => { arrive = resolve; });
+    vi.mocked(fetch).mockImplementation(async (url, init) => { if (init?.method === "POST" && hold && !String(url).includes("/match")) { hold = false; await gate; answers = [late]; } return server(url, init); });
+    answers = ["invalid"]; await load(invoice); await checkAll(); await click("Save 3 wines to stock"); const a = { root, container };
+    await mount(); await click("Paste a delivery list"); hold = true; await click("Send row 2 again"); expect(hold).toBe(false); const b = { root, container };
+    ({ root, container } = a); await click("Look at past receipts for row 2"); await click("Open row 2 for changes"); await change();
+    return { b, arrive: async () => { arrive(); await settle(); } };
+  }
+  const end = async (b: { root: Root; container: HTMLDivElement }) => { await act(async () => b.root.unmount()); b.container.remove(); };
+  it.each([
+    ["changes nothing", async () => {}],
+    ["changes the number", async () => { await click("Something differs in row 2"); for (const field of ["planned", "arrived", "accepted"]) await type(`[data-delivery-row="2"] [name="${field}"]`, "5"); }],
+    ["chooses another wine and then the first one again", async () => { await click("Something differs in row 2"); await type('[name="disposition"]', "substitution"); await settle(); await type('[name="disposition"]', "none"); await settle(); await click(use("River Red")); }],
+    ["searches for the wine again in the entry form", async () => { await click("Match row 2 to a wine"); await type("#receiving-query", "River"); await type("#receiving-query", "River Red"); await click(use("River Red")); }],
+  ] as const)("adds the delivery once when the person %s", async (_what, change) => {
+    const { b, arrive } = await race(async () => { await change(); await checkRow(); }); await arrive();
+    expect(posts).toHaveLength(3); expect(new Set(posts.map((body) => body.operationKey)).size).toBe(1); expect(stock.size).toBe(1); await end(b);
+  });
+  it("lets the other window send nothing more once the row was opened here", async () => {
+    const { b, arrive } = await race(async () => {}, "never arrived"); await arrive(); const sent = posts.length;
+    const a = { root, container }; ({ root, container } = b);
+    for (const label of ["Send row 2 again", "Retry saved receipt"]) if (find(label) && !find(label)!.disabled) await click(label);
+    expect(posts).toHaveLength(sent); await end(b); ({ root, container } = a);
+  });
+  it("asks for the wine again after a reload when the other window's answer says it is no longer approved", async () => {
+    const { b, arrive } = await race(async () => {}, "not approved"); await arrive(); await end(b);
+    await reload(); await tick("Row 2:"); await click("Check 1 wine before saving"); await click("Save 1 wine to stock"); expect(stock.size).toBe(1); expect(posts.at(-1)!.operationKey).not.toBe(posts[0].operationKey);
+  });
+});
+
+describe("a list that was kept before anyone was asked what its numbers count", () => {
+  const COUNT = "The numbers in this list count single";
+  const asked = () => [...container.querySelectorAll("label")].some((label) => label.textContent?.trim().startsWith(COUNT));
+  /** Takes the answer off the stored list, which is how a list from before the question looks. */
+  async function fromBefore() {
+    const key = Object.keys(localStorage).find((name) => name.includes(":delivery:v1:"))!, { counted: _counted, ...draft } = JSON.parse(localStorage.getItem(key)!); localStorage.setItem(key, JSON.stringify(draft)); await reload();
+  }
+  it("saves nothing from the list or the entry form until the person answers, once", async () => {
+    await load(invoice); await click("Match row 2 to a wine"); await type("#delivery-planned", "6"); await type("#delivery-arrived", "6"); await type("#delivery-excluded", "0"); await type("#receiving-count", "6"); await click("These numbers are right"); expect(find("Save to stock")!.disabled).toBe(false);
+    await fromBefore(); expect(asked()).toBe(true); expect(find("Save to stock")!.disabled).toBe(true); expect(text()).toContain("say what its numbers count");
+    await act(async () => find("Save to stock")!.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))); await settle();
+    for (const box of row(3).querySelectorAll("input")) expect(box.disabled).toBe(true); expect(posts).toEqual([]);
+    await tick(COUNT); expect(asked()).toBe(false); await reload(); expect(asked()).toBe(false);
+    await click("Save to stock"); await tick("Row 3:"); await click("All arrived as ordered"); await click("Check 1 wine before saving"); await click("Save 1 wine to stock"); expect(posts.map((body) => body.packageId)).toEqual([id(401), id(402)]);
+  });
+  it("still sends a waiting row again as it was, and asks before the others", async () => {
+    answers = ["lost"]; await load(invoice); await checkAll(); await click("Save 3 wines to stock"); await fromBefore(); await click("Send row 2 again");
+    expect(posts[1]).toEqual(posts[0]); expect(stock.size).toBe(1); expect(asked()).toBe(true); expect(row(3).querySelector("input")!.disabled).toBe(true);
   });
 });
 

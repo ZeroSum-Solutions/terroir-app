@@ -69,6 +69,18 @@ describe("readDeliveryList", () => {
     expect(list.problems.map((item) => item.reason)).toEqual(["Case", "CS12"].map((unit) => `The unit is "${unit}", so the number may not count single bottles. Write how many bottles came and make the unit bottle, then load the list again.`));
     expect(list.unread).toEqual([]);
   });
+  it.each([
+    ["Pack size", "12x750ml"], ["Pack size", "1"], ["U.O.M.", "case"], ["Brand", "Black Box"], ["Packing slip", "PS-1042"], ["Unit net", "15.00"], ["SKU", "RR-12x750"], ["Comments", "Damaged box"],
+  ])("does not guess what is counted from the column %s that says %s: it names the column, and the person says what the numbers count", (header, value) => {
+    expect(readDeliveryList(sheet(["wine", "qty", header], ["River Red", "6", value]))).toMatchObject({ problems: [], rows: [{ planned: "6" }], unread: [header] });
+  });
+  it("refuses a unit it does not know, so what it says about the package is never dropped", () => {
+    expect(readDeliveryList("wine,qty,unit\nRiver Red 375 ml can,2,bouteilles").problems).toMatchObject([{ sourceRow: 2, reason: expect.stringContaining('The unit is "bouteilles"') }]);
+  });
+  it.each(["箱", "ケース", "-", "?"])("refuses the unit %s, which has no Latin letters or digits, and takes only a blank one as not given", (unit) => {
+    const list = readDeliveryList(sheet(["wine", "qty", "unit"], ["River Red", "2", unit], ["Hill White", "6", " "]));
+    expect(list.problems).toMatchObject([{ sourceRow: 2, reason: expect.stringContaining(`The unit is "${unit}"`) }]); expect(list.rows).toMatchObject([{ product: "Hill White", planned: "6" }]);
+  });
   it("uses a size or a can that the unit column gives, and takes a bare number there as unclear", () => {
     const list = readDeliveryList("wine,qty,unit\nRiver Red,6,1.5L\nHill White,6,can\nValley Rose,6,12\nStone Red,,case");
     expect(list.rows.map((row) => row.product)).toEqual(["River Red 1.5 L", "Hill White can", "Stone Red"]); expect(list.problems.map((item) => item.sourceRow)).toEqual([4]);

@@ -186,7 +186,7 @@ export function useReceiving(initialScope?: Selection) {
     if (!draftRef.current || pending || costBlocked || workingRef.current !== null) return;
     const next = { ...draftRef.current, ...patch };
     const retained = patch.attempt ? delivery.bind(patch.attempt.candidate, patch.attempt.operationKey, next.query, next.packageCount, next.sourceRef)
-      : delivery.row ? delivery.edit({ ...(patch.query !== undefined ? { product: patch.query, candidate: null, operationKey: null } : {}),
+      : delivery.row ? delivery.edit({ ...(patch.query !== undefined ? { product: patch.query, candidate: null } : {}),
         ...(patch.packageCount !== undefined ? { accepted: patch.packageCount } : {}), ...(patch.sourceRef !== undefined ? { sourceRef: patch.sourceRef } : {}) }) : true;
     if (!retained) { setNotice(patch.attempt && delivery.needsRow ? CHOOSE_ROW : "This browser couldn’t keep that change, so nothing can be sent yet."); return; }
     const saved = saveReceivingDraft(next); draftRef.current = next; cost.syncBase(next);
@@ -204,7 +204,7 @@ export function useReceiving(initialScope?: Selection) {
   function chooseCandidate(candidate: LookupCandidateView) {
     if (pending || recoveryBlocked || busy || lookup?.kind !== "ambiguous" || lookup.reason === "duplicate_identity" || isTruncatedLookup(lookup)
       || !lookup.candidates.some((item) => JSON.stringify(item) === JSON.stringify(candidate))) return;
-    edit({ attempt: { candidate, operationKey: crypto.randomUUID() } }); setLookup(null);
+    edit({ attempt: { candidate, operationKey: delivery.row?.operationKey ?? crypto.randomUUID() } }); setLookup(null);
   }
   /** Chooses a wine an owner just added, for the search that did not find it. Everything already entered stays. A row that became a substitution since is left alone: the wine added is the one that did not come. */
   function chooseAdded(candidate: LookupCandidateView, rowId: string | null, substituted: boolean): boolean {
@@ -212,7 +212,7 @@ export function useReceiving(initialScope?: Selection) {
     if ((delivery.row?.id ?? null) !== rowId || (row?.disposition === "substitution") !== substituted) return false;
     if (pending || recoveryBlocked || costBlocked || busy || attempt || lookup?.kind !== "not_found" || workingRef.current !== null) return false;
     // Said first, so a warning that the browser could not keep the choice replaces it.
-    setNotice(NOTE.wineAdded); edit({ attempt: { candidate, operationKey: crypto.randomUUID() } });
+    setNotice(NOTE.wineAdded); edit({ attempt: { candidate, operationKey: delivery.row?.operationKey ?? crypto.randomUUID() } });
     if (draftRef.current?.attempt?.candidate.approvalId !== candidate.approvalId) return false;
     setLookup(null); return true;
   }
@@ -236,7 +236,7 @@ export function useReceiving(initialScope?: Selection) {
     } else if (outcome.kind === "error") setNotice(outcome.message);
     else {
       setLookup(outcome.result);
-      const nextAttempt = outcome.result.kind === "exact" ? { candidate: outcome.result.candidate, operationKey: globalThis.crypto.randomUUID() } : null;
+      const nextAttempt = outcome.result.kind === "exact" ? { candidate: outcome.result.candidate, operationKey: delivery.row?.operationKey ?? globalThis.crypto.randomUUID() } : null;
       if (draftRef.current) {
         const draft = { ...draftRef.current, attempt: nextAttempt }; draftRef.current = draft;
         if (nextAttempt && !delivery.bind(nextAttempt.candidate, nextAttempt.operationKey, draft.query, draft.packageCount, draft.sourceRef)) {

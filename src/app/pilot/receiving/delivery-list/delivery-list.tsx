@@ -17,7 +17,7 @@ import { ListRow } from "./list-row";
 import { loadWineReceipts, winesOf } from "./past-receipts";
 import { repeatWarnings, type RepeatWarning } from "./repeat-invoice";
 import { SaveCheck } from "./save-check";
-import { isChecked, isWaiting, type SaveResult } from "./save-run";
+import { isChecked, isWaiting, stuckRow, type SaveResult } from "./save-run";
 import { StuckRow } from "./stuck-row";
 import { useSuggestions } from "./use-suggestions";
 
@@ -73,7 +73,7 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
     // The form that had the focus is gone; the person goes on from the wine it chose.
     document.querySelector<HTMLElement>(`[data-delivery-row="${addedTo.current}"] [data-row-wine]`)?.focus(); addedTo.current = null;
   }, [rows]);
-  const still = locked || delivery.blocked || costOpen || waiting !== null || looking;
+  const still = locked || delivery.blocked || delivery.needsCount || costOpen || waiting !== null || looking;
   const ticked = open.filter((row) => ticks.has(row.id)), ready = ticked.filter(isReady), unready = ticked.filter((row) => !isReady(row));
   // Only what the person already agreed to save together, exactly as they saw it, and only while the list's own last save is what stopped.
   // A save in the entry form ends that agreement, and after a reload nobody knows which rows it covered: they are checked again.
@@ -81,7 +81,7 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
   const rest = waiting && result?.stopped?.sourceRow === waiting.sourceRow && batch.rows.has(waiting.id) ? open.filter((row) => agreed(row) && isChecked(row) && isReady(row)) : [];
   // Any row that changes, here or in the entry form, can turn another one into a repeat.
   const checking = check && check.stamp === stampOf(rows) ? check : null;
-  const stuck = result?.stopped?.stuck && waiting?.status === "prepared" && waiting.sourceRow === result.stopped.sourceRow ? waiting : null;
+  const stuck = stuckRow(rows, result);
   const latest = useRef({ delivery, save, rows, blocked: false });
   useEffect(() => { latest.current = { delivery, save, rows, blocked: locked || delivery.blocked || costOpen || waiting !== null }; });
   const numbers = new Set(open.map((row) => row.sourceRef.trim()));
@@ -109,7 +109,7 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
   function chooseAdded(id: string, substituted: boolean, candidate: LookupCandidateView): string | null {
     const row = delivery.keptRows().find((item) => item.id === id);
     if (row?.status !== "review" || row.candidate || isSubstitution(row) !== substituted) return "This row changed in the meantime, so it was left as it is.";
-    if (!change([id], () => ({ candidate, operationKey: crypto.randomUUID() }))) return "This browser couldn’t keep that choice.";
+    if (!change([id], (item) => ({ candidate, operationKey: item.operationKey ?? crypto.randomUUID() }))) return "This browser couldn’t keep that choice.";
     addedTo.current = row.sourceRow; setNote(`${candidate.producerName} ${candidate.wineName} is on the wine list now and chosen for row ${row.sourceRow}. Nothing is in stock yet.`);
     return null;
   }
@@ -181,9 +181,9 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
       </div>
       <p role="status" className="text-body-sm text-ink-soft">{note || `${ticked.length} of ${open.length} selected.`}</p>
     </> : null}
-    <div className="grid gap-sm">{rows.map((row) => <ListRow key={row.id} row={row} match={suggestions.of(row)} looking={suggestions.state === "loading"} ticked={ticks.has(row.id)} locked={still} inForm={delivery.draft?.activeRowId === row.id}
+    <div className="grid gap-sm">{rows.map((row) => <ListRow key={row.id} row={row} match={suggestions.of(row)} looking={suggestions.state === "loading"} stuck={!costOpen && row.id === stuck?.id} ticked={ticks.has(row.id)} locked={still} inForm={delivery.draft?.activeRowId === row.id}
       onTick={(on) => tick([row.id], on)} onChange={(patch) => change([row.id], () => patch)} onSearch={() => { setCheck(null); delivery.select(row.id); }}
-      onChoose={(candidate) => change([row.id], () => ({ candidate, operationKey: crypto.randomUUID() }))}
+      onChoose={(candidate) => change([row.id], (item) => ({ candidate, operationKey: item.operationKey ?? crypto.randomUUID() }))}
       missing={isMissing(row) ? <MissingWine key={String(isSubstitution(row))} scope={scope} ownership={ownership} facts={factsOf(row, named, Boolean(suggestions.of(row)?.suggestions.length))} locked={still} slot={slotFor(scope.venueId, row.id, isSubstitution(row))}
         guard={guard} onLeft={setNote} onAdded={(candidate) => chooseAdded(row.id, isSubstitution(row), candidate)} onLookAgain={suggestions.retry} /> : null} />)}</div>
     {open.length && !running && !waiting ? checking

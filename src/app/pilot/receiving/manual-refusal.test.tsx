@@ -150,9 +150,9 @@ describe("a manual receipt whose wine left the list before it was saved", () => 
   it("drops it without a reload too, when the wine is chosen again and saved", async () => {
     await copyComesBack(); await expectSavedOnceAfterChoosingAgain(); expect(posts).toHaveLength(2); expect(copies()).toBe(0);
   });
-  it("drops it when the wine was searched twice, so that the row no longer carries the key's own number", async () => {
-    await enter(); await find(); await check(); approval = REAPPROVED; await sendAndCopyComesBack();
-    expect(JSON.parse(localStorage.getItem(kept(":delivery:v1:")[0])!).rows[0].id).not.toBe(posts[0].operationKey);
+  it("drops it when the wine was searched twice, which keeps the row's key", async () => {
+    await enter(); await find(); approval = REAPPROVED; await sendAndCopyComesBack();
+    expect(JSON.parse(localStorage.getItem(kept(":delivery:v1:")[0])!).rows[0].id).toBe(posts[0].operationKey);
     await expectOpenAfterReload(); await expectSavedOnceAfterChoosingAgain();
   });
   it("keeps an invoice number that was corrected after the refusal", async () => {
