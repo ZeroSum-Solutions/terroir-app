@@ -17,7 +17,8 @@ const nextConfig: NextConfig = {
   },
   // Every response starts from these; the proxy replaces the content policy on pages.
   // There is no redirects() here: Next answers those before it adds any header. An old
-  // address goes to the proxy, which denies it with the full set.
+  // address goes to the proxy, which denies it with the full set. One exception remains:
+  // Next answers a doubled slash (//host/x) with its own bare 308 before this list applies.
   async headers() {
     return [
       { source: "/:path*", headers: STATIC_SECURITY_HEADERS },
