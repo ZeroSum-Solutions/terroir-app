@@ -14,7 +14,7 @@ const EXPECTED: Record<(typeof PHYSICAL_ERRORS)[number], "stale" | "conflict" | 
   PHYSICAL_COMMAND_INVALID: null, PHYSICAL_PERMISSION_DENIED: null,
   PHYSICAL_OPERATION_CONFLICT: "conflict", PHYSICAL_IDENTITY_MISMATCH: "conflict",
   PHYSICAL_STALE_STATE: "stale", PHYSICAL_INSUFFICIENT_VOLUME: "stale", PHYSICAL_EXPLICIT_WASTE_REQUIRED: "stale",
-  PHYSICAL_REVERSAL_INVALID: "stale", PHYSICAL_COUNT_STALE_CUTOFF: "stale", PHYSICAL_COUNT_DELIVERY_REVERSED: "stale",
+  PHYSICAL_REVERSAL_INVALID: "stale", PHYSICAL_COUNT_STALE_CUTOFF: "stale",
   WRITE_OFF_UNAVAILABLE: "stale", POUR_COMP_UNAVAILABLE: "stale", POUR_COMP_UNDONE: "stale",
   POUR_COMP_EXISTS: "stale", POUR_COMP_LINKED: "stale",
 };
@@ -30,13 +30,11 @@ describe("what a refusal means for the entry", () => {
     const told = refusalNotice(code) ? { refusalCode: code } : {};
     expect(await sendPhysicalRequest(request)).toEqual({ kind: kind ?? "uncertain", ...told });
   });
-  it("has words of its own only where \"stock changed, try again\" is not true", () => {
-    expect(PHYSICAL_ERRORS.filter(code => refusalNotice(code))).toEqual(["PHYSICAL_REVERSAL_INVALID", "PHYSICAL_COUNT_DELIVERY_REVERSED"]);
+  it("has words of its own only for a refused undo, claims no cause for certain and never says to enter it again", () => {
+    expect(PHYSICAL_ERRORS.filter(code => refusalNotice(code))).toEqual(["PHYSICAL_REVERSAL_INVALID"]);
     expect(refusalNotice("toString")).toBeUndefined(); expect(refusalNotice(undefined)).toBeUndefined();
-    for (const code of ["PHYSICAL_REVERSAL_INVALID", "PHYSICAL_COUNT_DELIVERY_REVERSED"]) expect(refusalNotice(code)).not.toMatch(/enter it again|try again|stock changed/i);
-  });
-  it("sends bottles of a reversed delivery through a new count first, so receiving can't add them twice", () => {
-    expect(refusalNotice("PHYSICAL_COUNT_DELIVERY_REVERSED")).toMatch(/start the count over .*After that, .*receive only bottles it still doesn’t show\./);
+    // The same code answers an undo whose pour isn't found, so a count or a change since is only ever possible.
+    expect(refusalNotice("PHYSICAL_REVERSAL_INVALID")).toBe("Not recorded: this can’t be undone. The bottle may have been counted or changed since. Discard this to see stock as it is now.");
   });
   it("never guesses about a code it does not know", () => {
     for (const code of ["PHYSICAL_UNAVAILABLE", "toString", ""]) expect(refusalKind(code)).toBeNull();

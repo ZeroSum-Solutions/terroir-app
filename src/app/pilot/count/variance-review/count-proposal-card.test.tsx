@@ -291,13 +291,6 @@ describe("CountProposalCard", () => {
     expect(text()).not.toMatch(/poured|wasted|moved/);
   });
 
-  it("gives the true reason when undoing would put stock back on a delivery that was taken back", async () => {
-    await renderCard(viewFixture({ ...executed, undoEligible: false, canUndo: false, undoBlock: "delivery_reversed" }));
-    expect(text()).toContain("This can’t be undone, because a delivery it counted down was taken back out of stock.");
-    expect(text()).not.toContain("changed after the count");
-    expect(button("Undo count")).toBeUndefined();
-  });
-
   it("names the one bottle, or delivery and place, a count changes, since stock can hold another that reads the same", async () => {
     const [bottle, sealed] = viewFixture().items;
     await renderCard(viewFixture({ items: [bottle] }));

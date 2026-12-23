@@ -229,39 +229,48 @@ environment variable shapes (`NEXT_PUBLIC_SUPABASE_URL`,
   when it was applied or later, stay off. Only a backup made before 0182 ran has the earlier values, and restoring
   all of it also drops every later change.
 
-### Migrations 0187 and 0189 on a database in use
+### Migration 0187 on a database in use
 
-Both replace a stock command: 0187 the one behind pours, waste and their undo (`pilot_commit_physical_service`), 0189
-the one behind counts (`pilot_commit_count`). A call that is already running, for example one waiting for the venue
-lock, keeps the old rule and can still write by it after the migration has committed. `pnpm db:migrate` does not wait
-for such a call.
+0187 replaces the function behind pours, waste and their undo. It changes no table, right or stored row. Applying it
+doesn't wait for calls that are already running, and `pnpm db:migrate` doesn't either.
 
-1. Release the app of the same version first. An older app can't read an assistant count once 0189 adds `undoBlock` to
-   it: one such count makes the whole count list fail and leaves counts in a reloaded chat without a status. It also
-   reads the new count refusal as "not confirmed", so it keeps offering to send it again.
-2. Stop everything that writes: the app, the assistant, jobs and direct API calls. Keep it stopped until step 5.
-3. Check that no old call is left. Run this as `postgres`. The first query must be `true`, or the second hides other
-   users' sessions. The second and third must return no rows:
+- **What an old call can still do.** An undo that started before 0187 committed finishes by the old rule. At worst it
+  puts one poured or wasted amount back on a bottle that was counted after that pour, as every such undo could before
+  0187. The ledger stays consistent. A call that started later uses the new rule. If it happens, count that bottle again.
+- **Before you apply it,** stop the app, the assistant and jobs. That doesn't stop someone who calls the database API
+  directly with a valid sign-in, so check for old calls afterwards too.
+- **After it is applied,** note the time and run this as `postgres`. The first query must be `true`, or the second hides
+  other users' sessions. No row in the second or third may have started before that time. Let such a row finish, then
+  run them again. Background workers are listed too; an `autovacuum worker` makes no calls and can be ignored:
 
-   ```sql
-   select pg_has_role(current_user, 'pg_read_all_stats', 'USAGE');
-   select pid, usename, state, xact_start from pg_stat_activity where datname = current_database() and backend_type = 'client backend' and pid <> pg_backend_pid() and xact_start is not null;
-   select gid, prepared from pg_prepared_xacts where database = current_database();
-   ```
+  ```sql
+  select pg_has_role(current_user, 'pg_read_all_stats', 'USAGE');
+  select pid, backend_type, usename, state, xact_start from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() and xact_start is not null;
+  select gid, prepared from pg_prepared_xacts where database = current_database();
+  ```
 
-   If a row stays, find out what it is and let it finish. A session that is `idle in transaction` counts too.
-4. Apply 0187, then 0189. Run the three queries again after each one.
-5. Start writes again only when both migrations are recorded and the queries are still empty.
+- **Then look for an undo that slipped through.** Put the time you started applying 0187 in place of the example. Each
+  row is a bottle to count again, unless it was counted after that undo:
 
-The down files put the older commands back. Take the same steps for them, in the order 0189, then 0187.
+  ```sql
+  select u.bottle_id, u.recorded_at from public.physical_stock_events u join public.physical_stock_events o on o.id = u.reverses_event_id
+  where u.event_kind = 'undo' and o.event_kind in ('pour', 'waste') and u.recorded_at >= '2026-01-01 00:00+00' and exists (select 1 from public.physical_stock_events c where c.bottle_id = u.bottle_id and c.event_kind = 'count'
+   and (c.after_state->>'stateVersion')::bigint > (o.after_state->>'stateVersion')::bigint and (c.after_state->>'stateVersion')::bigint < (u.after_state->>'stateVersion')::bigint);
+  ```
+
+  It also lists an undo that is allowed because the assistant's count between was itself undone. Counting that bottle
+  again does no harm.
+- **App and database can go in either order,** forward and back. An older app already treats this refusal as final; it
+  only gives the general reason. To go back, run the down file first and then the app, so the newer words stay for as
+  long as the refusal can appear. The down file brings the old undo back and changes no stored row.
 
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187` and `0189`) applied cleanly on the isolated candidate database.
-- [ ] On a database already in use, writes were stopped and no older transaction was left before `0187` and `0189`, and again before writes started.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186` and `0187`) applied cleanly on the isolated candidate database.
+- [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
 - [ ] Explicit product-owner approval recorded before promotion or enabling any live LLM provider.

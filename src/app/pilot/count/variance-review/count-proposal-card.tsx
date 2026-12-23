@@ -215,7 +215,7 @@ export function CountProposalCard({ proposal, scope, onChange, onRead, canDecide
       ) : null}
       {undoStockBlocked ? (
         <p role="status" className="rounded-lg border border-rule bg-surface-raised p-sm text-sm text-ink-soft">
-          {current.undoBlock === "delivery_reversed" ? "This can’t be undone, because a delivery it counted down was taken back out of stock." : "This can’t be undone, because this stock changed after the count."}
+          This can’t be undone, because this stock changed after the count.
         </p>
       ) : null}
       {undoPermissionBlocked ? (

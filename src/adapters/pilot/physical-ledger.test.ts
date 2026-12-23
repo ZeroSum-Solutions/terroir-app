@@ -24,7 +24,7 @@ describe.each(cases)("physical ledger: $action", ({ action, command, rpc, receip
     const fake = fakeSupabase({ rpc: { data: { ...receipt, operationKey: id(99) }, error: null } });
     await expect(commitPhysicalRequest(fake.client, { ...base, action, command })).rejects.toThrow("PHYSICAL_RECEIPT_MISMATCH");
   });
-  it.each(["WRITE_OFF_UNAVAILABLE", "POUR_COMP_UNAVAILABLE", "POUR_COMP_UNDONE", "POUR_COMP_EXISTS", "POUR_COMP_LINKED", "PHYSICAL_STALE_STATE", "PHYSICAL_COUNT_DELIVERY_REVERSED"])("names the refusal %s", async (message) => {
+  it.each(["WRITE_OFF_UNAVAILABLE", "POUR_COMP_UNAVAILABLE", "POUR_COMP_UNDONE", "POUR_COMP_EXISTS", "POUR_COMP_LINKED", "PHYSICAL_STALE_STATE"])("names the refusal %s", async (message) => {
     const fake = fakeSupabase({ rpc: { data: null, error: { code: "22023", message } } });
     await expect(commitPhysicalRequest(fake.client, { ...base, action, command })).rejects.toThrow(message);
   });

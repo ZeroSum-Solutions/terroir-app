@@ -9,6 +9,14 @@ const root = join(process.cwd(), "supabase");
 const sql = (...path: string[]) => readFileSync(join(root, ...path), "utf8");
 const NAME = "0187_undo_before_count";
 
+const GUARD = ` if exists(select 1 from public.physical_stock_events counted join public.stock_operations co on co.id=counted.operation_id
+ where counted.bottle_id=b.id and counted.event_kind='count'
+ and (counted.after_state->>'stateVersion')::bigint>(original.after_state->>'stateVersion')::bigint
+ and not exists(select 1 from public.agent_proposals ap where ap.owner_tenant_id=p_tenant_id and p_venue_id is not null and ap.venue_id=p_venue_id
+ and ap.kind='count.commit' and ap.undo_state='undone' and co.operation_key in (ap.operation_key,ap.undo_operation_key))) then
+ raise exception using errcode='22023',message='PHYSICAL_REVERSAL_INVALID'; end if;
+`;
+
 /** From the argument list to the end of the body, so a rename or a schema change does not matter. */
 function definition(text: string, name: string): string {
   const start = text.indexOf(`function ${name}(`), open = text.indexOf("$$", start), close = text.indexOf("$$;", open + 2);
@@ -26,8 +34,16 @@ describe("migration 0187 against 0155", () => {
     expect(start).toBeGreaterThan(after.indexOf("for update of e;"));
     expect(start).toBeGreaterThan(after.indexOf("if result_value is not null then return result_value; end if;"));
     const guard = after.slice(start, end);
-    for (const text of ["counted.event_kind='count'", "'stateVersion'", "p_venue_id is not null and ap.venue_id=p_venue_id", "ap.undo_state='undone'", "PHYSICAL_REVERSAL_INVALID"]) expect(guard).toContain(text);
+    // The exact check: a database cannot show the owner condition alone, because a venue belongs to one business.
+    expect(guard.split("\n").filter(line => !line.trim().startsWith("--")).join("\n")).toBe(GUARD);
     expect(after.replace(guard, "")).toBe(before);
+  });
+  it("replaces that one function and changes no rights, before or after it", () => {
+    for (const path of [["migrations", `${NAME}.sql`], ["migrations", "down", `${NAME}.down.sql`]]) {
+      const text = sql(...path), start = text.indexOf(`create or replace function ${inner}(`), end = text.indexOf("end $$;", start) + "end $$;".length;
+      expect(start).toBeGreaterThan(0);
+      expect((text.slice(0, start) + text.slice(end)).split("\n").filter(line => line.trim() && !line.startsWith("--"))).toEqual([]);
+    }
   });
   it("puts the 0155 function back in the down file", () => {
     expect(definition(sql("migrations", "down", `${NAME}.down.sql`), inner)).toBe(before);

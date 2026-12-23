@@ -34,6 +34,14 @@ create function pg_temp.recount(n integer,b integer,p_target integer) returns js
  'entries',jsonb_build_array(jsonb_build_object('bottleId',o->'bottleId','lotId',o->'lotId','wineId',o->'wineId','capturedCapacityMl',o->'capturedCapacityMl',
  'expectedVersion',o->'stateVersion','expectedRemainingMl',o->'remainingMl','expectedStatus','open','targetRemainingMl',p_target,'note',null)),'sealedEntries','[]'::jsonb)));
 end $$;
+-- Another person's one count of two open bottles. Entries are saved in bottle order.
+create function pg_temp.recount_pair(n integer,b1 integer,b2 integer,p_target integer) returns jsonb language plpgsql as $$declare s jsonb;begin
+ s:=public.pilot_begin_count('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n),
+ jsonb_build_object('version',2,'bottleIds',jsonb_build_array(pg_temp.bottle(b1),pg_temp.bottle(b2)),'lotLocations','[]'::jsonb));
+ return public.pilot_commit_count('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n+1),pg_temp.scope(n+1)||jsonb_build_object('version',2,'kind','physical_count','sessionId',s->'sessionId',
+ 'actorId','f1532000-0000-4000-8000-000000000002','entries',(select jsonb_agg(jsonb_build_object('bottleId',o->'bottleId','lotId',o->'lotId','wineId',o->'wineId','capturedCapacityMl',o->'capturedCapacityMl',
+ 'expectedVersion',o->'stateVersion','expectedRemainingMl',o->'remainingMl','expectedStatus','open','targetRemainingMl',p_target,'note',null)) from jsonb_array_elements(s->'bottles') o),'sealedEntries','[]'::jsonb));
+end $$;
 -- The assistant's count of one open bottle, proposed and confirmed; then its undo by a compensating count under key n+1.
 create function pg_temp.digest(n integer) returns text language sql security definer as $$select digest from public.agent_proposals where id=pg_temp.k(n)$$;
 create function pg_temp.agent_count(n integer,b integer,p_target integer) returns jsonb language plpgsql as $$begin
@@ -62,16 +70,24 @@ create function pg_temp.own_recount(n integer,p_target integer) returns jsonb la
  'entries',jsonb_build_array(jsonb_build_object('bottleId',o->'bottleId','lotId',o->'lotId','wineId',o->'wineId','capturedCapacityMl',o->'capturedCapacityMl',
  'expectedVersion',o->'stateVersion','expectedRemainingMl',o->'remainingMl','expectedStatus','open','targetRemainingMl',p_target,'note',null)),'sealedEntries','[]'::jsonb));
 end $$;
+update public.scope_grants set can_count=true where id='f1536000-0000-4000-8000-000000000002';
 update public.scope_grants set can_manage_places=true,can_place_sealed=true where id='f1536000-0000-4000-8000-000000000001';
 update public.scope_grants set can_service=true,can_count=true where id='f1546000-0000-4000-8000-000000000001';
+
+-- Only a signed-in person may call the service command, and nobody the function behind it.
+select is(has_function_privilege(who,'public.pilot_commit_physical_service(uuid,uuid,uuid,jsonb)','execute'),who='authenticated',who||' on the service command')
+ from unnest(array['anon','authenticated','service_role']) who;
+select is(has_function_privilege(who,'stock_internal.pilot_commit_physical_service_0155_transport(uuid,uuid,uuid,jsonb)','execute'),false,who||' cannot call the function behind it')
+ from unnest(array['anon','authenticated','service_role']) who;
 
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"f1531000-0000-4000-8000-000000000001","role":"authenticated"}',true);
 insert into undo_results values('receive',public.pilot_commit_receipt('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(1),
- '{"version":1,"kind":"receive","source_ref":"Synthetic undo fixture","approval_id":"f1537400-0000-4000-8000-000000000001","package_id":"f1537300-0000-4000-8000-000000000001","package_count":"8","cost":null}'));
+ '{"version":1,"kind":"receive","source_ref":"Synthetic undo fixture","approval_id":"f1537400-0000-4000-8000-000000000001","package_id":"f1537300-0000-4000-8000-000000000001","package_count":"12","cost":null}'));
 insert into undo_results values('materialize',public.pilot_materialize_bottles('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(2),
  jsonb_build_object('version',1,'lotId',(select lot_id from public.stock_cellar where receipt_id=(pg_temp.r('receive')->>'receipt_id')::uuid))));
 insert into undo_results select 'open-'||b,pg_temp.serve(10+b,b,'open','{"preservationMethod":"none"}') from generate_series(0,6) b;
+insert into undo_results select 'open-'||b,pg_temp.serve(200+b,b,'open','{"preservationMethod":"none"}') from generate_series(8,11) b;
 
 -- Pour, count, undo the pour: the count already says what is there.
 insert into undo_results values('pour',pg_temp.serve(20,0,'pour','{"amountMl":150}'));
@@ -130,6 +146,41 @@ insert into undo_results values('other-pour',pg_temp.serve(62,4,'pour','{"amount
 insert into undo_results values('other-count',pg_temp.recount(63,1,220));
 insert into undo_results values('other-undo',pg_temp.send(65,pg_temp.undo_command(65,4,62,100)));
 select is(pg_temp.left_ml(4),300,'an earlier count and a count of another bottle leave the undo open');
+
+-- A count that went up still set the level: 375, two pours of 100, counted up from 175 to 200.
+insert into undo_results values('up-pour',pg_temp.serve(110,8,'pour','{"amountMl":100}'));
+insert into undo_results values('up-pour-2',pg_temp.serve(111,8,'pour','{"amountMl":100}'));
+insert into undo_results values('up-count',pg_temp.recount(112,8,200));
+select throws_ok($$select pg_temp.send(114,pg_temp.undo_command(114,8,110,100))$$,'22023','PHYSICAL_REVERSAL_INVALID','a count that went up closes the undo of an earlier pour');
+select is(pg_temp.left_ml(8),200,'the level counted up to stays');
+
+-- Another person counts two bottles, and the poured one is the second of that count.
+insert into undo_results values('second',(select to_jsonb(case when pg_temp.bottle(9)>pg_temp.bottle(10) then 9 else 10 end)));
+insert into undo_results values('pair-pour',pg_temp.serve(120,(pg_temp.r('second')#>>'{}')::integer,'pour','{"amountMl":150}'));
+select set_config('request.jwt.claims','{"sub":"f1531000-0000-4000-8000-000000000002","role":"authenticated"}',true);
+insert into undo_results values('pair-count',pg_temp.recount_pair(121,9,10,200));
+select set_config('request.jwt.claims','{"sub":"f1531000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+reset role;
+select is((select array[entry_ordinal::text,actor_ref::text] from public.physical_stock_events where event_kind='count' and bottle_id=pg_temp.bottle((pg_temp.r('second')#>>'{}')::integer)),
+ array['1','f1532000-0000-4000-8000-000000000002'],'the other person counted the poured bottle second');
+set local role authenticated;
+select throws_ok($$select pg_temp.send(123,pg_temp.undo_command(123,(pg_temp.r('second')#>>'{}')::integer,120,150))$$,'22023','PHYSICAL_REVERSAL_INVALID','another person''s count of two bottles closes the undo for the second one');
+select is(pg_temp.left_ml((pg_temp.r('second')#>>'{}')::integer),200,'the second bottle keeps the counted level');
+
+-- Three undone proposals carry the key of a standing count: a delivery here, a count at another venue and one at another business. None is this count's.
+insert into undo_results values('key-pour',pg_temp.serve(130,11,'pour','{"amountMl":150}'));
+insert into undo_results values('key-count',pg_temp.recount(131,11,200));
+reset role;
+insert into public.agent_proposals(id,scope_kind,owner_tenant_id,tenant_kind,venue_id,kind,proposer,agent_role,created_by_actor_id,created_by_auth_user_id,operation_key,
+ binding,basis,digest,status,result,decided_at,undo_state,undo_operation_key,undo_result,undone_at,created_at)
+select pg_temp.k(p.id),'venue',p.tenant,'business',p.venue,p.kind,'agent','synthetic_agent','f1532000-0000-4000-8000-000000000001','f1531000-0000-4000-8000-000000000001',pg_temp.k(132),
+ '{}','{}',repeat('0',64),'executed','{}',now(),'undone',pg_temp.k(p.id+1),'{}',now(),now()
+from (values(140,'f1534000-0000-4000-8000-000000000001'::uuid,'f1535000-0000-4000-8000-000000000001'::uuid,'receive.commit'),
+ (142,'f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000002','count.commit'),
+ (144,'f1534000-0000-4000-8000-000000000002','f1535000-0000-4000-8000-000000000003','count.commit')) p(id,tenant,venue,kind);
+set local role authenticated;
+select throws_ok($$select pg_temp.send(133,pg_temp.undo_command(133,11,130,150))$$,'22023','PHYSICAL_REVERSAL_INVALID','an undone delivery, or an undone count of another venue or business, does not take this count away');
+select is(pg_temp.left_ml(11),200,'the count with the shared key keeps its level');
 
 -- A write-off of the open bottle after the count, then its undo, brings the counted level back and not the pour.
 insert into undo_results values('off-pour',pg_temp.serve(80,6,'pour','{"amountMl":150}'));
