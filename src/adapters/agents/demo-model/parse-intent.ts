@@ -1,7 +1,8 @@
 /**
  * Deterministic intent parser for the keyless guided demo model.
- * Classifies a user message into a stock read, a count proposal, or help.
+ * Classifies a user message into a wine search, a stock read, a count proposal, or help.
  */
+import { alsoAWineQuestion, parseWineQuestion, type FindWinesIntent } from "./wine-finder/parse-wine-question";
 
 export type StockIntent = {
   kind: "stock";
@@ -24,7 +25,7 @@ export type CountIntentDraft = {
   isThisRef: boolean;
 };
 
-export type GuidedIntent = StockIntent | CountIntentDraft | { kind: "help" };
+export type GuidedIntent = StockIntent | FindWinesIntent | CountIntentDraft | { kind: "help" };
 
 const STOP_WORDS = new Set([
   "a", "an", "any", "are", "as", "at", "bottle", "bottles", "can", "case", "cases",
@@ -32,7 +33,7 @@ const STOP_WORDS = new Set([
   "from", "got", "hand", "have", "here", "how", "i", "in", "inventory", "is", "it",
   "left", "list", "lot", "lots", "many", "me", "milliliter", "milliliters", "millilitre",
   "millilitres", "ml", "much", "now", "of", "on", "open", "package", "packages", "please",
-  "remaining", "right", "sealed", "selected", "show", "some", "stock", "tell", "the",
+  "remaining", "right", "sealed", "selected", "show", "sitting", "some", "stock", "stored", "tell", "the",
   "there", "this", "to", "us", "we", "what", "whats", "which", "wine", "wines",
 ]);
 
@@ -111,8 +112,13 @@ export function parseGuidedIntent(raw: string): GuidedIntent {
     return { kind: "help" };
   }
 
-  if (STOCK_SIGNAL.test(trimmed)) {
-    const { winePart, placePart } = splitPlace(trimmed);
+  // Before stock: "wine" alone is a stock word, and "which wine goes with lamb" is not about stock.
+  const wineQuestion = parseWineQuestion(trimmed);
+  if (wineQuestion) return wineQuestion;
+
+  const { winePart, placePart } = splitPlace(trimmed.replace(/^no\s*,\s*/i, "")), byKind = alsoAWineQuestion(trimmed);
+  // "Which Syrah is in the garage": a place makes it about stock.
+  if (STOCK_SIGNAL.test(trimmed) || (byKind && placePart)) {
     return {
       kind: "stock",
       rawQuery: trimmed,
@@ -123,5 +129,5 @@ export function parseGuidedIntent(raw: string): GuidedIntent {
     };
   }
 
-  return { kind: "help" };
+  return byKind ?? { kind: "help" };
 }
