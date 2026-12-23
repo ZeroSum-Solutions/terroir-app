@@ -2,8 +2,10 @@ import { act,createElement,type ReactNode } from "react";
 import { createRoot,type Root } from "react-dom/client";
 import { beforeEach,afterEach,describe,it,expect,vi } from "vitest";
 import { PosPanel } from "./pos-panel";
+import { StockWorkspaceLoader } from "../service/stock-workspace";
 import { shortRef } from "../service/service-words";
 import { actorUserId,scope,workspace,observe,observation } from "@/domains/pilot/pos/fixtures.test-helper";
+import { STOCK_TOO_LARGE_MESSAGE } from "@/domains/custody/stock-read";
 import { beginPosOperation,emptyPosDraft,posKey } from "@/domains/pilot/pos/recovery";
 vi.mock("motion/react",()=>{const element=(tag:string)=>function MockMotion(props:Record<string,unknown>){const{children,initial:_i,layout:_l,layoutId:_id,layoutDependency:_d,animate:_a,transition:_t,whileTap:_w,...dom}=props;return createElement(tag,dom,children as ReactNode);};return{motion:{button:element("button"),section:element("section"),span:element("span")}};});
 let root:Root;let container:HTMLDivElement;
@@ -108,6 +110,19 @@ describe("saved sales edits this device can't read",()=>{
   for(const spy of [...spies,remove])expect(spy).not.toHaveBeenCalled();
   for(const spy of spies)spy.mockRestore();expect(localStorage.getItem(key)).toBe(raw);
   await click("Try saving sales edits again");expect(labels()).toContain("Enter a sale by hand");
+ });
+ it.each([[413,"Use what is saved",false],[503,"Use what is saved",false],[413,"Use the details from the other tab",true],[503,"Use the details from the other tab",true]] as const)("lets the person drop an unsaved edit, reading nothing, when stock answers %i (%s)",async(stockStatus,choice,otherTab)=>{
+  let stockAnswer=200;const stock={actorUserId,scope,context:{businessName:"Business",venueName:"Venue"},bottles:[],lots:[]};
+  vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.startsWith("/api/pilot/stock")?Response.json(stockAnswer===413?{code:"stock_too_large",message:STOCK_TOO_LARGE_MESSAGE,actorUserId,scope}:stock,{status:stockAnswer}):Response.json(allowed)));
+  await act(async()=>root.render(<StockWorkspaceLoader preserveOnRefresh>{(_data,refresh)=><><button onClick={refresh}>Count recorded</button><PosPanel actorUserId={actorUserId} scope={scope}/></>}</StockWorkspaceLoader>));
+  await click("Sales records");await click("Enter a sale by hand");await fill("Till record number","Synthetic-1");
+  if(otherTab){const stored=JSON.parse(localStorage.getItem(key)!);localStorage.setItem(key,JSON.stringify({...stored,draft:{...stored.draft,sourceEventId:"Synthetic-2"}}));}
+  const raw=localStorage.getItem(key),full=otherTab?null:onStorage("setItem").mockImplementation(()=>{throw new Error("full");});await fill("Till record number","Synthetic-3");full?.mockRestore();
+  stockAnswer=stockStatus;await(stockStatus===413?back():click("Count recorded"));
+  expect([...container.querySelectorAll("button")].find(b=>b.textContent===choice)?.closest("[hidden],[inert]")).toBeNull();expect(leaves()).toBe(false);
+  const spies=[onStorage("getItem"),onStorage("setItem"),onStorage("removeItem")];await click(choice);
+  expect(leaves()).toBe(false);await click(DROP);expect(leaves()).toBe(true);expect(unloads()).toBe(true);
+  for(const spy of spies)expect(spy.mock.calls.filter(([name])=>name.startsWith("terroir:pos:v1"))).toEqual([]);expect(localStorage.getItem(key)).toBe(raw);
  });
  it("doesn't hold the person for an unreadable record while a failed access check hides the way out, and does again after",async()=>{
   localStorage.setItem(key,"corrupt");await mount();expect(leaves()).toBe(false);
