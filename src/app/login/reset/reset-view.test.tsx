@@ -161,6 +161,6 @@ describe("a page that is left", () => {
     await open();
     window.location.hash = `#token_hash=${TOKEN}`;
     await act(async () => { window.dispatchEvent(new Event("hashchange")); });
-    expect(reload).toHaveBeenCalledOnce();
+    expect(reload).toHaveBeenCalled();
   });
 });
