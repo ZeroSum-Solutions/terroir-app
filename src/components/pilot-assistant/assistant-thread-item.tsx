@@ -13,6 +13,8 @@ export type ReadStateBadge = "complete" | "lower_bound" | "unavailable" | "no_re
 
 export type AssistantThreadEntry = {
   id: string;
+  /** When what it says about its proposal was asked for: a `moment`. */
+  asOf: number;
   turn: number;
   personText: string;
   replyText: string;
@@ -21,7 +23,11 @@ export type AssistantThreadEntry = {
   proposal?: AnyProposalView | AnyProposalSummary;
   /** The server hasn't stored how this turn ended yet. */
   pending?: boolean;
+  /** Unfinished for so long that the server takes its first attempt as lost. */
+  overdue?: boolean;
   reloadedProposal?: { id: string; status: string | null };
+  /** `proposal` says how it was decided, but its details couldn't be loaded. They are tried again at the next look. */
+  detailsMissing?: boolean;
 };
 
 /** Only a reply a person should be careful with carries a label; a full answer or plain help needs none. */
@@ -67,6 +73,7 @@ function summarizeEvidence(groups: readonly EvidenceGroup[]): { labels: string[]
 const RELOADED_NOTE: Record<string, string> = {
   pending: "This is waiting for a decision. You can confirm or reject it on Today.",
   executed: "This was confirmed. The details are on Today.",
+  undone: "This was confirmed and then undone. The details are on Today.",
   rejected: "This was rejected, so stock didn’t change.",
   failed: "This couldn’t be saved, so stock didn’t change.",
   stale: "Something changed before this was confirmed, so it wasn’t saved.",
@@ -79,7 +86,7 @@ function reloadedNote(status: string | null): string {
 type Props = {
   entry: AssistantThreadEntry;
   scope: AssistantScope;
-  onProposalUpdated: (entryId: string, proposal: AnyProposalView) => void;
+  onProposalUpdated: (entryId: string, proposal: AnyProposalView, readAt?: number) => void;
   /** The link to Today was followed, so a panel over the page can step aside. */
   onLeave?: () => void;
   /** A question is still waiting for its answer. Leaving for Today could drop it, so the link waits too. */
@@ -140,8 +147,9 @@ export function AssistantThreadItem({ entry, scope, onProposalUpdated, onLeave, 
         {entry.proposal ? (
           <AssistantProposalInline
             proposal={entry.proposal}
+            asOf={entry.asOf}
             scope={scope}
-            onUpdated={(updated) => onProposalUpdated(entry.id, updated)}
+            onUpdated={(updated, readAt) => onProposalUpdated(entry.id, updated, readAt)}
           />
         ) : entry.reloadedProposal ? (
           <>

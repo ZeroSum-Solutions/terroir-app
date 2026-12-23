@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 
 import { BUSINESS, VENUE } from "@/domains/agents/proposal-view.test-helper";
+import { RELOAD_TURN_LIMIT } from "@/domains/agents/conversation/conversation-state";
 import type { PastChat, ReloadedTurn } from "./assistant-api";
 
 const LIST_PATH = "/api/pilot/agent/conversations";
@@ -62,7 +63,9 @@ export function chatServer(chats: { chat: PastChat; turns: ReloadedTurn[] }[] = 
           held.delete(id);
           return jsonResponse({ scope: scopeOf(), conversation: { id }, forgotten: true });
         }
-        return jsonResponse({ scope: scopeOf(), conversation: { id, lastTurn: entry.chat.lastTurn }, turns: entry.turns });
+        const before = Number(new URL(url, "http://127.0.0.1").searchParams.get("before") ?? Infinity);
+        return jsonResponse({ scope: scopeOf(), conversation: { id, lastTurn: entry.chat.lastTurn },
+          turns: entry.turns.filter((turn) => turn.turn < before).slice(-RELOAD_TURN_LIMIT) });
       };
       answer().then(resolve, reject);
     }),
