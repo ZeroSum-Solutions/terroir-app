@@ -1,3 +1,6 @@
+import { existsSync, realpathSync } from "node:fs";
+import { resolve } from "node:path";
+
 import type { LaneName } from "./turn-case";
 import { DEFAULT_BAR } from "./turn-runner";
 
@@ -25,6 +28,12 @@ function parseLane(value: string): LaneName {
   return lane;
 }
 
+/** Whether two paths lead to one file, by name or, when both exist, through a link. */
+export function sameFile(one: string, other: string): boolean {
+  if (resolve(one) === resolve(other)) return true;
+  return existsSync(one) && existsSync(other) && realpathSync.native(one) === realpathSync.native(other);
+}
+
 export function parseArgs(argv: readonly string[]): EvalArgs {
   const values = new Map<Flag, string>();
   for (let index = 0; index < argv.length; index += 2) {
@@ -38,8 +47,11 @@ export function parseArgs(argv: readonly string[]): EvalArgs {
     values.set(flag, value ?? "nothing");
   }
   const bar = values.get("--bar");
+  const out = values.get("--out") ?? DEFAULT_OUT, compare = values.get("--compare") ?? null;
+  // The report is written even when a case regressed, so it would replace the passing one it was held against.
+  if (compare !== null && sameFile(out, compare)) throw new Error(`--compare and --out name the same file, ${out}: write the new report somewhere else`);
   return {
-    out: values.get("--out") ?? DEFAULT_OUT, bar: bar === undefined ? DEFAULT_BAR : parseBar(bar),
-    lane: parseLane(values.get("--model") ?? "scripted"), compare: values.get("--compare") ?? null,
+    out, bar: bar === undefined ? DEFAULT_BAR : parseBar(bar),
+    lane: parseLane(values.get("--model") ?? "scripted"), compare,
   };
 }

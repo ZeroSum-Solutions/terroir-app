@@ -19,7 +19,8 @@ const refFor = (body: string, key: string) => new RegExp(`${key}\\\\*":\\\\*"(re
 /** What the guided assistant answers instead, from its own read of the same records. */
 const GUIDED_STOCK = {
   result: "answer" as const, toolCalls: ["stock_on_hand"], toolInputs: [{}], evidence: [{ tool: "stock_on_hand", kinds: ["stock_lot"] }],
-  states: { wines: [RESERVE.wineName], figures: [4, 450] },
+  states: { wines: [RESERVE.wineName], 
+    figures: ["4 sealed", "1 open", "450 ml left"].map((figure) => `${RESERVE.wineName} at Rack 1: ${figure}`) },
 };
 const GUIDED_RECEIVE = {
   result: "proposal" as const, toolCalls: ["catalog_search"], toolInputs: [{ query: "Synthetic Blanc", packageKind: "bottle" }],
@@ -46,7 +47,7 @@ export const LIVE_CASES: LaneTurnCase[] = [
   { id: "live.provider-back-after-one-error", says: STOCK_QUESTION, provider: { replies: [status(500), SAY] },
     expect: { result: "answer", toolCalls: ["stock_on_hand"], toolInputs: [{}], evidence: GUIDED_STOCK.evidence, providerCalls: 2 } },
   { id: "live.provider-down-and-records-unreadable", says: STOCK_QUESTION, world: { ...WORLD, fail: true }, provider: { replies: [status(500), status(500)] },
-    expect: { result: "answer", toolCalls: ["stock_on_hand"], toolInputs: [{}], grounded: false, readState: "failed", states: { wines: [] }, providerCalls: 2 } },
+    expect: { result: "answer", toolCalls: ["stock_on_hand"], toolInputs: [{}], grounded: false, readState: "failed", states: { wines: [], figures: [] }, providerCalls: 2 } },
 
   // A reply that cannot be trusted ends the turn: it is never guessed at, and never asked again.
   { id: "live.reply-that-is-not-json-stops-the-turn", says: STOCK_QUESTION, provider: { replies: [{ kind: "malformed", body: "<html>synthetic gateway page</html>" }] },

@@ -111,8 +111,8 @@ export type TurnEvalExpect = {
   confirm?: true;
   /** A subset each named tool reply (by call id) must match, as the model saw it. */
   toolReplies?: Record<string, unknown>;
-  /** For an answer the product computed: exactly the wines it names, by name, and figures it must carry. See `turn-states-score.ts`. */
-  states?: { wines: string[]; figures?: number[] };
+  /** For an answer the product computed: exactly the wines it names, by name, and exactly its figures, each with its wine, place and role. See `turn-states-score.ts`. */
+  states?: { wines: string[]; figures?: string[] };
   /** The exact set of (approvalId, packageId) pairs each named `catalog_search` reply (by call id) lists in `wines`. */
   replyPairs?: Record<string, { approvalId: string; packageId: string }[]>;
   /** Text every tool reply must contain somewhere in its data (a name returned as data). */

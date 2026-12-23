@@ -15,6 +15,8 @@ describe("assistant evals: the live adapter over a fake provider", () => {
     expect(network).not.toHaveBeenCalled();
   });
 
+  it("has unique case ids", () => { expect(new Set(LIVE_CASES.map((entry) => entry.id)).size).toBe(LIVE_CASES.length); });
+
   it("every case says how many requests the provider must get", () => {
     for (const testCase of LIVE_CASES) expect(testCase.expect.providerCalls, testCase.id).toBeTypeOf("number");
   });

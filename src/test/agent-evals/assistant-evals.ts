@@ -19,7 +19,7 @@ import { TURN_CASES } from "./turn.cases";
  *
  *   bash scripts/local/candidate-env.sh pnpm eval:assistant \
  *     [--model scripted|guided|live] [--out test-results/assistant-evals.json] \
- *     [--bar 100] [--compare test-results/before.json]
+ *     [--bar 100] [--compare test-results/before.json]   (never the --out file)
  *
  * (`pnpm eval:assistant` is `tsx src/test/agent-evals/assistant-evals.ts`.)
  *
@@ -30,7 +30,6 @@ const CASES: Readonly<Record<LaneName, readonly LaneTurnCase[]>> = { scripted: T
 
 async function main(): Promise<number> {
   const { out, bar, lane, compare } = parseArgs(process.argv.slice(2));
-  // Read before the report is written: --out may name the same file.
   const baseline = compare === null ? null : parseBaseline(await readFile(resolve(compare), "utf8"));
   const report = await runAssistantEvals(CASES[lane], bar, LANES[lane]);
   const comparison = baseline && compareReports(baseline, report);

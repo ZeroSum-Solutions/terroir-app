@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { parseArgs } from "./assistant-evals-args";
@@ -62,8 +66,10 @@ describe("comparing two eval reports", () => {
   it.each([["not json", "is not JSON"], ["{}", "not a version 2"], ["{\"version\":1,\"suite\":\"assistant-turns\",\"cases\":[]}", "not a version 2"]])(
     "refuses %j as a baseline", (text, message) => { expect(() => parseBaseline(text)).toThrow(message); });
 
-  it("refuses a baseline that lists a case twice", async () => {
+  it("refuses a report that lists a case twice, on either side", async () => {
     const report = await guided();
+    const [first] = report.cases;
+    expect(() => compareReports(saved(report), { ...report, cases: [{ ...first, pass: false }, ...report.cases] })).toThrow("this run lists a case twice");
     expect(() => saved({ ...report, cases: [report.cases[0], report.cases[0]] })).toThrow("lists a case twice");
   });
 });
@@ -82,6 +88,21 @@ describe("the eval command's flags", () => {
     expect(parseArgs([])).toEqual({ out: "test-results/assistant-evals.json", bar: 1, lane: "scripted", compare: null });
     expect(parseArgs(["--model", "guided", "--compare", "before.json", "--bar", "90", "--out", "after.json"]))
       .toEqual({ out: "after.json", bar: 0.9, lane: "guided", compare: "before.json" });
+  });
+
+  it.each([
+    [["--compare", "before.json", "--out", "./x/../before.json"]], [["--compare", "test-results/assistant-evals.json"]],
+    [["--out", "/tmp/one.json", "--compare", "/tmp/./one.json"]],
+  ])("never write the report over the one it is compared with: %j", (argv) => { expect(() => parseArgs(argv)).toThrow("--compare and --out name the same file"); });
+
+  it("see through a link to the same file", () => {
+    const folder = mkdtempSync(join(tmpdir(), "assistant-evals-"));
+    try {
+      const saved = join(folder, "before.json"), link = join(folder, "link.json");
+      writeFileSync(saved, "{}");
+      symlinkSync(saved, link);
+      expect(() => parseArgs(["--compare", saved, "--out", link])).toThrow("name the same file");
+    } finally { rmSync(folder, { recursive: true, force: true }); }
   });
 
   it.each([

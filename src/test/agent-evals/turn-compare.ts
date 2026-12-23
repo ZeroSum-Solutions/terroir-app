@@ -8,6 +8,7 @@ const baselineSchema = z.object({
   adapter: z.object({ lane: z.enum(["scripted", "guided", "live"]), model: z.string(), source: z.string() }),
   cases: z.array(z.object({ id: z.string(), pass: z.boolean() })).min(1),
 });
+const listsTwice = (cases: readonly { id: string }[]) => new Set(cases.map((entry) => entry.id)).size !== cases.length;
 export type Baseline = z.infer<typeof baselineSchema>;
 
 export function parseBaseline(text: string): Baseline {
@@ -15,8 +16,7 @@ export function parseBaseline(text: string): Baseline {
   try { value = JSON.parse(text); } catch { throw new Error("the --compare file is not JSON"); }
   const parsed = baselineSchema.safeParse(value);
   if (!parsed.success) throw new Error(`the --compare file is not a version 2 assistant eval report: ${parsed.error.issues.map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ")}`);
-  const ids = parsed.data.cases.map((entry) => entry.id);
-  if (new Set(ids).size !== ids.length) throw new Error("the --compare file lists a case twice");
+  if (listsTwice(parsed.data.cases)) throw new Error("the --compare file lists a case twice");
   return parsed.data;
 }
 
@@ -42,6 +42,8 @@ export function compareReports(baseline: Baseline, current: AssistantEvalReport)
   if (baseline.adapter.lane !== lane || baseline.adapter.model !== model) {
     throw new Error(`cannot compare ${lane} (${model}) with a baseline of ${baseline.adapter.lane} (${baseline.adapter.model})`);
   }
+  // A second entry would stand in for the first, so a failure could hide behind a pass.
+  if (listsTwice(current.cases)) throw new Error("this run lists a case twice");
   const now = new Map(current.cases.map((entry) => [entry.id, entry]));
   const before = new Map(baseline.cases.map((entry) => [entry.id, entry.pass]));
   const skipped = new Map(current.notApplicable.map((entry) => [entry.id, entry.needs]));
