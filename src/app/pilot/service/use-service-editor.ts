@@ -101,6 +101,7 @@ export function useServiceEditor(actorUserId: string, scope: CustodyScope) {
     // What is on screen may be the only copy of an entry, so it stays until its replacement has been read.
     try { snapshot = readServiceFormSnapshot(operationStorage(), actorUserId, identity.scope); } catch { return "unavailable"; }
     recoverable.current = null;
+    setAdoptions(count => count + 1); // Taking the stored entries over is a takeover, whether or not another window announced it.
     setEditor({ ...editor, revision: editor.revision + 1, form: snapshot.value ?? empty, snapshot, status: "ready", conflict: false });
     return "ready";
   }
