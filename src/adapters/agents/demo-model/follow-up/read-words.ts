@@ -29,14 +29,19 @@ export function namesBin(text: string, options: readonly Option[]): boolean {
   return PLACE_NOUN.has(words[0]) && /^\d+$/.test(words[1] ?? "") && !options.some((option) => holdsPhrase(option.place, words.slice(0, 2)));
 }
 
-/** A bottle size said in words, "1.5 l" or "magnum", and the text without it. */
-export function takeSize(text: string): { volumeMl?: number; rest: string } {
+/** A bottle size said as a measure, "750 ml" or "1.5 l", and the text without it. */
+export function takeMeasured(text: string): { volumeMl?: number; rest: string } {
   const found = /\b(\d+(?:\.\d+)?)\s*(ml|millilit(?:er|re)s?|cl|l|lit(?:er|re)s?)\b/i.exec(text);
-  if (found) {
-    const unit = found[2].toLowerCase();
-    const volumeMl = Math.round(Number(found[1]) * (unit.startsWith("m") ? 1 : unit === "cl" ? 10 : 1000));
-    return volumeMl > 0 && volumeMl <= 100_000 ? { volumeMl, rest: text.replace(found[0], " ") } : { rest: text };
-  }
+  if (!found) return { rest: text };
+  const unit = found[2].toLowerCase();
+  const volumeMl = Math.round(Number(found[1]) * (unit.startsWith("m") ? 1 : unit === "cl" ? 10 : 1000));
+  return volumeMl > 0 && volumeMl <= 100_000 ? { volumeMl, rest: text.replace(found[0], " ") } : { rest: text };
+}
+
+/** The same, with "magnum" as a size too. */
+export function takeSize(text: string): { volumeMl?: number; rest: string } {
+  const measured = takeMeasured(text);
+  if (measured.volumeMl !== undefined) return measured;
   return /\bmagnums?\b/i.test(text) ? { volumeMl: 1500, rest: text.replace(/\bmagnums?\b/i, " ") } : { rest: text };
 }
 
@@ -134,7 +139,8 @@ function readPart(text: string, reading: Reading): Answer | null {
     const ref = REF.exec(rest);
     if (ref) { answer.sourceRef = ref[1].slice(0, 64); rest = rest.replace(ref[0], " "); }
   }
-  const size = takeSize(rest);
+  // "Magnum Red" may be a listed name, and then it is held against the names and the sizes both.
+  const size = reading.options.some((option) => option.name.includes("magnum")) ? takeMeasured(rest) : takeSize(rest);
   const kind = takeKind(size.rest, reading.options);
   // While ml is counted, "750 ml" may be the bottle's size or what is left in it.
   if (size.volumeMl !== undefined && reading.inMl) answer.problem = "unclear";

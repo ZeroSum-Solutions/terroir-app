@@ -34,7 +34,7 @@ describe("a delivery that was never set up", () => {
   it("says where to set it up, and prepares no count that would be refused", async () => {
     const { counts, last } = await converse(["I counted 5 bottles of Spritz"], data());
     expect(counts).toEqual([]);
-    expect(last).toContain("On the Service page, open “Set up received bottles”, then count them again.");
+    expect(last).toContain("On the Service page, open “Set up received bottles”, then count it again.");
   });
 });
 

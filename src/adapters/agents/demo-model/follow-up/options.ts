@@ -34,10 +34,22 @@ export function holdsPhrase(words: readonly string[], phrase: readonly string[])
   return words.some((_, start) => phrase.every((word, offset) => words[start + offset] === word));
 }
 
+/** Whether a place holds every word that was said, with a number or a letter next to the word it was said with: "Bin 2" is not "Bin 1, Rack 2". */
+export function holdsPlace(place: readonly string[], said: readonly string[]): boolean {
+  return said.every((word, at) => (at > 0 && /^(?:\p{N}+|[a-z])$/u.test(word)
+    ? place.some((held, index) => held === word && place[index - 1] === said[at - 1])
+    : place.includes(word)));
+}
+
+/** "Magnum" said of a wine: a word of its name, or its size. */
+export const isMagnum = ({ name, volumeMl }: Pick<Option, "name" | "volumeMl">, word: string): boolean =>
+  /^magnums?$/.test(word) && (volumeMl === 1500 || name.includes("magnum"));
+
 const STOCK_TAIL = / \((?:sealed, delivery|open bottle) ([0-9a-z]+)\)$/i;
 
 function splitPlace(text: string): { wine: string; place: string } {
-  const sized = /^(.*? \d+ ml), (.*)$/.exec(text);
+  // A container stands between the size and the place, and a place may hold a comma: "250 ml (can), Room A, Bin 1".
+  const sized = /^(.*? \d+ ml(?: \([^)]+\))?), (.*)$/.exec(text);
   if (sized) return { wine: sized[1], place: sized[2] };
   const at = text.lastIndexOf(", ");
   return at < 0 ? { wine: text, place: "" } : { wine: text.slice(0, at), place: text.slice(at + 2) };

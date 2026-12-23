@@ -8,9 +8,10 @@ import { choose, type Choice, type FollowUp, type Lead } from "../follow-up/choo
 import { CONFIRM_WHY, COUNT_AMOUNT, COUNT_WHICH, UNUSED, type ConfirmWhy } from "../follow-up/questions";
 import type { ResolvedRequest } from "../follow-up/resolve-request";
 import { isYear } from "../follow-up/amounts";
+import { holdsPlace } from "../follow-up/options";
 import { fitsWords } from "../follow-up/words";
 import { extractCountCandidates, type CountCandidate, type StockTurnResult } from "../stock-reader";
-import { describeCandidate, holdsPlace, isUnheard, matchCount, optionOf, type CountMatch } from "./match-count";
+import { describeCandidate, doubtLeft, isUnheard, matchCount, optionOf, readAgainstStock, type CountMatch } from "./match-count";
 
 const MAX_SEALED_COUNT = 1000;
 const MAX_ML_COUNT = 999_999_999;
@@ -63,12 +64,12 @@ function matchesFor(context: AgentContext, { intent, followUp }: CountRequest, g
 
 /** Why the one wine that was settled on still has to be shown for a yes, or null. A yes to its own line needs nothing more. */
 function doubtAbout(row: CountCandidate, { intent, followUp }: CountRequest, matches: readonly CountMatch[]): ConfirmWhy | null {
-  const { place } = optionOf(row);
+  const option = optionOf(row), { place } = option;
   const said = followUp ? [...followUp.earlier, ...(followUp.answer ? [followUp.answer] : [])].filter(identifies) : [];
   const spoken = said.flatMap((answer) => [...answer.places, ...answer.spots.map((spot) => [spot])]);
   // A place that was said is never swapped for another without a yes, however the wine was settled: "Cellar" may only be in a producer's name.
-  if (spoken.length > 0 ? !spoken.every((words) => holdsPlace(place, words)) : !holdsPlace(place, intent.placeTokens)) return "elsewhere";
-  return said.length > 0 ? null : matches.find((match) => match.row === row)?.why ?? null;
+  if (spoken.length > 0 ? !spoken.every((words) => holdsPlace(place, words)) : intent.placeLoose || !holdsPlace(place, intent.placeTokens)) return "elsewhere";
+  return followUp ? doubtLeft(option, intent, said, followUp.listed.length > 0) : matches.find((match) => match.row === row)?.why ?? null;
 }
 
 /** A wine taken from words the last reply did not show, which stock doesn't hold either, was never an answer. */
@@ -88,8 +89,8 @@ function renamed({ intent, followUp }: CountRequest, groups: readonly StockGroup
  * question. Every id comes from `stock`. `stray` is what to say when the
  * message turns out not to be an answer.
  */
-export function resolveCountStep(context: AgentContext, request: CountRequest, stock: Exclude<StockTurnResult, { status: "none" }>, stray: ModelStep): ModelStep {
-  const { intent, followUp } = request;
+export function resolveCountStep(context: AgentContext, asSaid: CountRequest, stock: Exclude<StockTurnResult, { status: "none" }>, stray: ModelStep): ModelStep {
+  const { followUp } = asSaid;
   const missing = missingCountCapabilities(context.actor.capabilities);
   if (missing.length > 0) return { kind: "say", text: missingCountText(missing) };
   if (stock.status === "refused") return { kind: "say", text: "Stock couldn’t be read, so no count was prepared." };
@@ -97,11 +98,11 @@ export function resolveCountStep(context: AgentContext, request: CountRequest, s
     return { kind: "say", text: "Stock couldn’t be read just now, so no count was prepared. Try again in a moment." };
   }
 
-  const { groups } = stock.output;
+  const { groups } = stock.output, intent = readAgainstStock(groups, asSaid.intent), request = { ...asSaid, intent };
   const matches = matchesFor(context, request, groups), pool = matches.map(({ row }) => row);
   const others = followUp && isStray(followUp, pool) ? renamed(request, groups) : [];
   const asked = others.length > 0 ? others : pool;
-  if (intent.opened || (asked.length === 0 && intent.unit === "sealed" && intent.wineTokens.some((word) => /^open(?:ed)?$/.test(word) && isUnheard(groups, word)))) return { kind: "say", text: OPENED_TEXT };
+  if (intent.opened) return { kind: "say", text: OPENED_TEXT };
   const chosen: Choice<CountCandidate> = followUp ? choose(asked, optionOf, followUp)
     : asked.length === 1 ? { kind: "one", row: asked[0], sure: false } : { kind: "which", rows: asked, lead: "which" };
   const doubt = chosen.kind === "one" && !chosen.sure ? doubtAbout(chosen.row, request, matches) : null;
@@ -135,7 +136,7 @@ export function resolveCountStep(context: AgentContext, request: CountRequest, s
   if (choice.kind === "which") return which(choice.lead, choice.rows);
   const target = choice.row;
   if (target.kind === "sealed" && target.group.setupNeeded?.includes(`stock_lot:${target.lotId}@${target.custodyLocationId}`)) {
-    return { kind: "say", text: `These bottles were received and not set up yet, so they can’t be counted. On the Service page, open “Set up received bottles”, then count them again. No count was prepared.\n${describeCandidate(target)}` };
+    return { kind: "say", text: `This stock was received and not set up yet, so it can’t be counted. On the Service page, open “Set up received bottles”, then count it again. No count was prepared.\n${describeCandidate(target)}` };
   }
   if (choice.kind === "confirm") {
     return { kind: "say", text: `${CONFIRM_WHY[choice.why]} Is it the one you counted? Say yes, or say which one it was:\n- ${describeCandidate(target)}` };

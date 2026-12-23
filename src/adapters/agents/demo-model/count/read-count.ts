@@ -1,6 +1,6 @@
 import { unitOf, withoutThanks } from "../follow-up/amounts";
 import { foldWords } from "../follow-up/options";
-import { takeSize } from "../follow-up/read-words";
+import { takeMeasured } from "../follow-up/read-words";
 import type { ReceivingPackageKind } from "../receiving/receiving-handler";
 import { COUNT_VERB, UNIT_WORD } from "../said-words";
 
@@ -19,6 +19,14 @@ export type CountIntentDraft = {
   wineTokens: string[];
   placeTokens: string[];
   isThisRef: boolean;
+  /** The place without the "left" that ended it. It stands only when no place here is called "Bar Left". */
+  placeShort?: string[];
+  /** The place was only found by its short form, so it needs a yes. */
+  placeLoose?: true;
+  /** The container's word with the word beside it: "Can Blau" and "Tin Can" may be names. Stock decides. */
+  unitPhrase?: string[];
+  /** Single letters with the words around them, because "Cuvée A" is not "A Mano, Cuvée B". */
+  letters?: SaidLetter[];
   /** The container that was said, when it was one. */
   container?: ReceivingPackageKind;
   /** The size that was said. */
@@ -29,11 +37,14 @@ export type CountIntentDraft = {
   opened?: true;
 };
 
+/** `article`: "a" before a wine that was poured from, which is a name only when the wine's name holds single letters. */
+export type SaidLetter = { word: string; before?: string; after?: string; article?: true };
+
 const NUMBER = "-?\\d+(?:\\.\\d+)?";
 const TIME = "(?:today|tonight|(?:this|the)\\s+(?:morning|afternoon|evening)|(?:just|right)\\s+now|now|so\\s+far)";
-const LEAD = `(?:(?:and|so|ok|okay|but|also|hey|hi|hello|well|please|actually|no|sorry|yes|yeah|yep|${TIME})[\\s,]+)*`;
+const LEAD = `(?:(?:and|so|ok|okay|but|also|hey|hi|hello|well|please|actually|no(?!\\s+count\\b)|sorry|yes|yeah|yep|${TIME})[\\s,]+)*`;
 /** "At the bar I counted 4": the place may come first, and it is never dropped. */
-const PLACE_FIRST = "(?:(?:in|at|on)\\s+([^,.;:!?]+?)[\\s,]+(?=(?:i|we)\\b))?";
+const PLACE_FIRST = `(?:(?:in|at|on)\\s+((?:(?!\\b(?:i|we)\\b)[^.;:!?])+?)(?:[\\s,]+(?=(?:i|we)\\b)|\\s*,\\s*(?=(?:(?:have|just|only|also|now)\\s+)*${COUNT_VERB}\\b)))?`;
 const COUNTER = "(?:(?:i|we)(?:['’]ve)?\\s+)?(?:(?:have|just|only|also|now)\\s+)*";
 const STATEMENT = new RegExp(`^\\s*${LEAD}${PLACE_FIRST}${COUNTER}${COUNT_VERB}\\s+(${NUMBER})(?![\\d.,:/–—-]*\\d)(?=ml\\b|milli|[^\\p{L}\\p{N}]|$)(.*)$`, "iu");
 const HOLDS_COUNT = new RegExp(`\\b${COUNT_VERB}\\s+${NUMBER}`, "i");
@@ -44,61 +55,83 @@ const CONTAINED = new RegExp(`^\\s*(?:${STATE})?(${UNIT_WORD})(?:\\s+(of)\\b)?`,
 const STATE_ONLY = new RegExp(`^\\s*${STATE}of\\b`, "i");
 /** "300 ml left in the bottle", before the wine. */
 const IN_BOTTLE = /^\s*(?:(?:left|remaining)\b\s*)?(?:(?:in|of)\s+(the|this|that|an?|my|our)\s+(?:open(?:ed)?\s+)?(?:bottle|btl|one)\b)?/i;
+/** The same after the wine: "300 ml of Chablis left in the bottle". */
+const IN_BOTTLE_LAST = /\s+(?:(?:left|remaining)\s+)?in\s+(?:the|this|that|an?|my|our)\s+(?:open(?:ed)?\s+)?(?:bottle|btl)\b(?=[\s.!,]*$|\s+(?:in|at|on|left|remaining)\b)/i;
 const PAGE_REF = /^\s*(?:of\s+)?(?:(?:this|that|these|those|it)(?:\s+(?:bottle|btl|wine|one)s?)?|(?:the\s+)?(?:selected|current)\s+(?:bottle|btl|wine|one)s?)\s*$/i;
+const ENDING = `here|there|currently|altogether|(?:in\\s+(?:stock|total|all|hand)|on\\s+hand)(?:\\s+(?:left|remaining))?|sitting|stored|${TIME}`;
 /** What may follow the wine or the place without changing either. */
-const TAIL = new RegExp(`(?:^|[\\s,]+)(?:left|remaining|here|there|currently|altogether|in\\s+(?:stock|total|all|hand)|on\\s+hand|sitting|stored|${TIME})[\\s,]*$`, "i");
-const UNIT_LAST = new RegExp(`\\s+(${UNIT_WORD})\\s*$`, "i");
-const PLACE_CLAUSE = /(?:^|\s)(?:in|at|on)\s+([^?,.;!]+)$/i;
+const TAIL = new RegExp(`(?:^|[\\s,]+)(?:${ENDING})[\\s,]*$`, "i");
+/** After a wine this says nothing; after a place it may be the place's own name, "Bar Left". */
+const LEFT = /(?:^|[\s,]+)(?:left|remaining)[\s,]*$/i;
+/** Never ml: at the end of a count of bottles, "750 ml" is their size. */
+const UNIT_LAST = new RegExp(`(?:^|\\s+)(?!ml\\b|milli)(${UNIT_WORD})[\\s,]*$`, "i");
+/** A single container's word that no "of" follows can be part of a name. */
+const MAY_BE_NAME = /^(?:can|keg|case)$/i;
+const PLACE_CLAUSE = /(?:^|\s)(?:in|at|on)\s+([^?.;!]+)$/i;
 /** Join the words of a name without saying which one it is. */
 const JOINING = new Set(["the", "of", "from", "by", "bottle", "bottles", "btl", "btls", "wine", "wines", "package", "packages", "vintage"]);
-/** Before the wine these point at it. "A" stays, because "Cuvée A" and "A Cuvée" are names, unless what is left in "a Chablis" was counted. */
-const LEADING = /^\s*(?:of\b\s*)?(?:(?:the|our|my|some|this|that|these|those)\b\s*)*/i, LEADING_ML = /^\s*(?:of\b\s*)?(?:(?:an?|the|our|my|some|this|that|these|those)\b\s*)*/i;
+/** Before the wine these point at it. "A" stays, because "Cuvée A" and "A Cuvée" are names. */
+const LEADING = /^\s*(?:of\b\s*)?(?:(?:the|our|my|some|this|that|these|those)\b\s*)*/i;
 const PLACE_JOINING = new Set(["the", "my", "our", "in", "at", "on", "of"]);
 
-function withoutTail(text: string): string {
+/** Takes off every ending, over and over. */
+function without(text: string, ...endings: readonly RegExp[]): string {
   let rest = text.replace(/[\s.!,;]+$/, "");
-  while (TAIL.test(rest)) rest = rest.replace(TAIL, "");
+  for (let ending = endings.find((each) => each.test(rest)); ending; ending = endings.find((each) => each.test(rest))) rest = rest.replace(ending, "");
   return rest;
 }
 
 const placeWords = (text: string) => foldWords(text).filter((word) => !PLACE_JOINING.has(word));
 
-/** One unit for "2 cases of Chablis" and "2 Chablis cases". A single "can" before a name, after another number than one, is part of the name. */
-function takeUnit(text: string, quantity: number): { said?: string; state?: string; rest: string } {
+/** The container said right after the number: "2 cases of Chablis", "2 open bottles". */
+function unitFirst(text: string): { said?: string; state?: string; isContainer?: boolean; rest: string } {
   const first = CONTAINED.exec(text);
-  const isName = first && first[3] === undefined && quantity !== 1 && /^(?:can|keg|case)$/i.test(first[2]);
-  if (first && !isName) return { said: first[2], state: first[1], rest: text.slice(first[0].length) };
+  if (first) return { said: first[2], state: first[1], isContainer: first[3] !== undefined, rest: text.slice(first[0].length) };
   const state = STATE_ONLY.exec(text);
-  if (state) return { state: state[1], rest: text.slice(state[0].length) };
-  const last = UNIT_LAST.exec(text);
-  return last ? { said: last[1], rest: text.slice(0, last.index) } : { rest: text };
+  return state ? { state: state[1], rest: text.slice(state[0].length) } : { rest: text };
 }
+
+/** Each single letter with the words said around it. */
+const lettersIn = (words: readonly string[], inMl: boolean): SaidLetter[] => words.flatMap((word, at) => (/^[a-z]$/.test(word)
+  ? [{ word, before: words[at - 1], after: words[at + 1], ...(inMl && at === 0 && word === "a" ? { article: true as const } : {}) }] : []));
 
 /**
  * Reads a message as one plain count. `unclear`: it says a count and more than
  * this can follow, such as a negative or a question. Null: it holds no count.
+ * What only the stock can settle, such as whether "Can Blau" is a name, is
+ * passed on as it was said.
  */
 export function readCount(raw: string): CountIntentDraft | { kind: "count_unclear" } | null {
   const text = withoutThanks(raw.trim());
   const found = text.includes("?") ? null : STATEMENT.exec(text);
   if (!found) return HOLDS_COUNT.test(raw) ? { kind: "count_unclear" } : null;
   const [, placeFirst = "", rawQuantity, after] = found;
-  const quantity = Number(rawQuantity);
-  const { said, state, rest } = takeUnit(withoutTail(after), quantity);
-  const spoken = unitOf(said), inMl = spoken === "ml";
-  const bottle = inMl ? IN_BOTTLE.exec(rest) : null;
-  const placed = PLACE_CLAUSE.exec(rest.slice(bottle?.[0].length ?? 0));
-  const named = rest.slice(bottle?.[0].length ?? 0, placed ? (bottle?.[0].length ?? 0) + placed.index : undefined);
-  const winePart = withoutTail(named).replace(/\bnon[\s-]*vintage\b/gi, " NV ");
+  const first = unitFirst(without(after, TAIL));
+  const inMl = unitOf(first.said) === "ml";
+  const bottle = inMl ? IN_BOTTLE.exec(first.rest) : null;
+  const said = without(first.rest.slice(bottle?.[0].length ?? 0).replace(inMl ? IN_BOTTLE_LAST : /$^/, ""), TAIL);
+
+  const placed = PLACE_CLAUSE.exec(said), place = placed?.[1] ?? "", short = without(place, LEFT, TAIL);
+  const winePart = without(placed ? said.slice(0, placed.index) : said, TAIL, LEFT).replace(/\bnon[\s-]*vintage\b/gi, " NV ");
   const onPage = PAGE_REF.test(winePart) || (/^(?:this|that)$/i.test(bottle?.[1] ?? "") && winePart.trim() === "");
-  const size = takeSize(winePart);
-  const words = onPage ? [] : foldWords(size.rest.replace(inMl ? LEADING_ML : LEADING, " "))
-    .filter((word) => !JOINING.has(word) && !(/^(?:sealed|unopened)$/.test(word) && !inMl) && !(/^(?:open|opened)$/.test(word) && inMl));
+  const size = takeMeasured(winePart);
+  const last = first.said === undefined && !onPage ? UNIT_LAST.exec(size.rest) : null;
+  const unitWord = first.said ?? last?.[1], spoken = unitOf(unitWord);
+
+  const lead = (last ? size.rest.slice(0, last.index) : size.rest).replace(LEADING, " ").replace(inMl ? /^\s*an\b/i : /$^/, " ");
+  const spokenWords = onPage ? [] : foldWords(lead);
+  const words = spokenWords.filter((word) => !JOINING.has(word) && !(/^(?:sealed|unopened)$/.test(word) && !inMl) && !(/^(?:open|opened)$/.test(word) && inMl));
+  const letters = lettersIn(spokenWords, inMl);
+  const beside = first.said !== undefined ? spokenWords[0] : spokenWords.at(-1);
+  const unitPhrase = unitWord !== undefined && !first.isContainer && MAY_BE_NAME.test(unitWord) && beside !== undefined
+    ? (first.said !== undefined ? [unitWord.toLowerCase(), beside] : [beside, unitWord.toLowerCase()]) : undefined;
   const container = spoken === "case" || spoken === "ml" ? null : spoken;
+  const placeTokens = (words: string) => [...placeWords(placeFirst), ...placeWords(words)];
   return {
-    kind: "count", quantity, rawQuantity, unit: inMl ? "ml" : "sealed", rawQuery: raw.trim(),
-    wineTokens: words, placeTokens: [...placeWords(placeFirst), ...placeWords(placed?.[1] ?? "")], isThisRef: onPage,
+    kind: "count", quantity: Number(rawQuantity), rawQuantity, unit: inMl ? "ml" : "sealed", rawQuery: raw.trim(),
+    wineTokens: words.length === 1 && letters[0]?.article ? [] : words, placeTokens: placeTokens(place), isThisRef: onPage,
+    ...(short === place ? {} : { placeShort: placeTokens(short) }), ...(unitPhrase ? { unitPhrase } : {}), ...(letters.length > 0 ? { letters } : {}),
     ...(container ? { container } : {}), ...(size.volumeMl === undefined || onPage ? {} : { volumeMl: size.volumeMl }),
-    ...(spoken === "case" ? { cases: true as const } : {}), ...(!inMl && /^open/i.test(state ?? "") ? { opened: true as const } : {}),
+    ...(spoken === "case" ? { cases: true as const } : {}), ...(!inMl && /^open/i.test(first.state ?? "") ? { opened: true as const } : {}),
   };
 }

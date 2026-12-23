@@ -1,5 +1,5 @@
 import { identifies, type Answer } from "./answer";
-import { holdsPhrase, type Option } from "./options";
+import { holdsPhrase, isMagnum, type Option } from "./options";
 import type { ConfirmWhy, UnusedWhy } from "./questions";
 
 /** An answer and what it was said in reply to. Words only: every row still comes from this turn's read. */
@@ -44,7 +44,7 @@ function fits(option: Option, answer: Answer, mode: Mode): boolean {
     && answer.codes.every((code) => option.code === code)
     && answer.places.every((place) => holdsPhrase(option.place, place))
     && answer.spots.every((spot) => option.place.includes(spot) || (mode.spots === true && option.name.includes(spot)))
-    && answer.phrases.every((phrase) => holdsPhrase(option.name, phrase) || holdsPhrase(option.place, phrase)
+    && answer.phrases.every((phrase) => holdsPhrase(option.name, phrase) || holdsPhrase(option.place, phrase) || (phrase.length === 1 && isMagnum(option, phrase[0]))
       || (mode.loose === true && phrase.length === 1 && phrase[0].length > 2 && words.some((word) => word.startsWith(phrase[0]))))
     && (answer.not === undefined || !fits(option, answer.not, { spots: true, named: true }));
 }

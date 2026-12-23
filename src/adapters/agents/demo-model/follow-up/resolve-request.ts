@@ -104,7 +104,7 @@ function joinAnswer(pending: Pending, { answer, amount }: ReadAnswer): Joinable 
   if (request.kind === "count") {
     // Another place or wine than the one shown is not held to the place said first.
     const moved = confirms && identifies(answer) && (answer.no || answer.tentative || answer.places.length > 0 || answer.spots.length > 0 || listedFits(listed.options, answer).length === 0);
-    return { kind: "count", before: request.intent, followUp, intent: { ...withQuantity(request.intent, amount), ...(moved ? { placeTokens: [] } : {}) } };
+    return { kind: "count", before: request.intent, followUp, intent: { ...withQuantity(request.intent, amount), ...(moved ? { placeTokens: [], placeShort: undefined } : {}) } };
   }
   if (confirms && answer.tentative && namesWine(answer)) return joinNewWords(request.intent, listed, { answer, amount });
   const intent = receiveWith(request.intent, answer, amount);
@@ -142,10 +142,10 @@ function joinNewWords(intent: ReceivingIntentDraft, listed: Listed, { answer, am
   };
 }
 
-/** What the cases question asked for: "so say how many cans arrived". */
+/** What a question about an amount asked for: "so say how many cans arrived", "a whole number for sealed cans". */
 function askedKind(reply: string): SaidAmount["unit"] {
-  const word = /so say how many (bottles|cans|kegs|boxes) arrived/.exec(reply)?.[1];
-  return word === "cans" ? "can" : word === "kegs" ? "keg" : word === "boxes" ? "bag_in_box" : word ? "bottle" : null;
+  const word = /(?:so say how many|Give a whole number for sealed) (bottles|cans|kegs|boxes|bags-in-box)\b/.exec(reply)?.[1];
+  return word === "cans" ? "can" : word === "kegs" ? "keg" : word === "boxes" || word === "bags-in-box" ? "bag_in_box" : word ? "bottle" : null;
 }
 
 /** The amount question again, with nothing changed. */
@@ -154,12 +154,18 @@ const askAgain = (pending: Pending): Joinable => ({ ...pending.request, before: 
 /** An amount given in answer to a question about the amount. One in the wrong unit is not used, so the question comes again. */
 function joinAmount(pending: Pending, said: SaidAmount, answer: Answer | null = null): Joinable {
   const { request, question, reply } = pending;
-  if (said.unit === null && isYear(said.value)) return askAgain(pending);
+  const inMl = request.kind === "count" && request.intent.unit === "ml";
+  // "750" after a list of 750 ml bottles is as likely to be their size.
+  if (said.unit === null && (isYear(said.value) || (!inMl && pending.listed.options.some((option) => option.volumeMl === Number(said.value))))) return askAgain(pending);
   const followUp = followUpTo(pending, answer !== null && identifies(answer) ? answer : null, said);
   if (request.kind === "count") {
-    const { options } = pending.listed;
-    const wanted = request.intent.unit === "ml" ? "ml" : options.length === 1 ? options[0].kind : "bottle";
-    return said.unit === null || said.unit === wanted ? { kind: "count", before: request.intent, intent: withQuantity(request.intent, said), followUp } : askAgain(pending);
+    const { options } = pending.listed, container = containerOf(said);
+    const counted = { kind: "count" as const, before: request.intent, intent: withQuantity(request.intent, said) };
+    // Bottles and cans were both listed: the container said now picks between them.
+    if (!inMl && container !== undefined && options.some((option) => option.kind === container) && options.some((option) => option.kind !== container)) {
+      return { ...counted, followUp: followUpTo(pending, { ...(answer ?? blank()), kind: container }, said) };
+    }
+    return said.unit === null || said.unit === (inMl ? "ml" : askedKind(reply)) ? { ...counted, followUp } : askAgain(pending);
   }
   const { intent } = request;
   const joined = (unit: ReceivingIntentDraft["unit"]): Joinable => ({ kind: "receive", before: intent, followUp, intent: { ...receiveWith(intent, answer, said), unit } });
@@ -218,7 +224,7 @@ function join(pending: Pending, raw: string, fresh: GuidedRequest): Joinable | n
 /** A message with words no answer has. It still belongs to the open request when it only gives an amount, and no wine of its own. */
 function unreadable(pending: Pending, text: string, fresh: GuidedRequest, wantsAmount: boolean): Joinable | null {
   // "I didn't count 4" answers nothing, and the count that is still open stays open.
-  const nameless = pending.request.kind === "count" && (fresh.kind === "count_unclear" || (fresh.kind === "count" && !fresh.isThisRef && !fresh.wineTokens.some((word) => /\p{L}/u.test(word))));
+  const nameless = pending.request.kind === "count" && (fresh.kind === "count_unclear" || (fresh.kind === "count" && !fresh.isThisRef && !fresh.wineTokens.some((word) => /\p{L}/u.test(word) && !/^magnums?$/.test(word))));
   if (wantsAmount && (nameless || ((asksNothing(text, fresh) || fresh.kind === "stock") && HOLDS_AMOUNT.test(text) && !asksSomething(text)))) return askAgain(pending);
   return nameless ? joinAnswer(pending, { answer: { ...blank(), problem: "again" } }) : null;
 }
