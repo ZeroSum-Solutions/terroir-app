@@ -23,10 +23,10 @@ function Causes({ wine }: { wine: ComparedWine }) {
   return <div className="mt-sm text-control">
     {part.length === 0 ? <p>Nothing on record explains it.</p> : null}
     <ul aria-label={`What may explain the gap for ${wineLabel(wine.label)}`} className="divide-y divide-rule">
-      {part.map((item, index) => <li key={index} data-variance-cause className="flex flex-wrap items-baseline justify-between gap-x-md py-xs">
-        <span>May be {causeWords(item.kind)}</span><span className="tabular-nums">{mlWords(Math.abs(item.attributedMl))}</span></li>)}
-      <li data-variance-unexplained className="flex flex-wrap items-baseline justify-between gap-x-md py-xs font-medium">
-        <span>Not explained yet</span><span className="tabular-nums">{mlWords(Math.abs(wine.unexplained))}</span></li>
+      {part.map((item, index) => <li key={index} data-variance-cause className="flex items-baseline justify-between gap-md py-xs">
+        <span className="min-w-0 break-words">May be {causeWords(item.kind)}</span><span className="shrink-0 tabular-nums">{mlWords(Math.abs(item.attributedMl))}</span></li>)}
+      <li data-variance-unexplained className="flex items-baseline justify-between gap-md py-xs font-medium">
+        <span>Not explained yet</span><span className="shrink-0 tabular-nums">{mlWords(Math.abs(wine.unexplained))}</span></li>
     </ul>
     {rest.length > 0 ? <p className="mt-xs text-body-sm text-ink-soft">Also on record, but none of the gap is put down to it: {rest.join(", ")}.</p> : null}
   </div>;
