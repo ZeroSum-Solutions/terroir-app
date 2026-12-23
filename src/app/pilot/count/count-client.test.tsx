@@ -626,11 +626,11 @@ describe("a count that started while stock could not be read afterwards", () => 
 
 describe("numbers that could not be saved here while another window saved its own", () => {
   it("lets this window give up its copy and open the saved one, so Count can be left", async () => {
-    let full = false; const original = Storage.prototype.setItem;
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
-      if (full && key === countFormKey(workspace.actorUserId, scope)) throw new Error("full");
-      return original.call(this, key, value);
-    });
+    let full = false; const backing = window.localStorage, formKey = countFormKey(workspace.actorUserId, scope);
+    const wrapped = { getItem: (key: string) => backing.getItem(key), removeItem: (key: string) => backing.removeItem(key), key: (index: number) => backing.key(index),
+      get length() { return backing.length; }, clear: () => backing.clear(),
+      setItem: (key: string, value: string) => { if (full && key === formKey) throw new Error("full"); backing.setItem(key, value); } };
+    vi.spyOn(window, "localStorage", "get").mockReturnValue(wrapped as Storage);
     vi.stubGlobal("fetch", fetcher([], false));
     const a = await mount(); await click(button(a.container, "Start counting (2 lines)"));
     const field = (view: { container: ParentNode }) => view.container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!;
