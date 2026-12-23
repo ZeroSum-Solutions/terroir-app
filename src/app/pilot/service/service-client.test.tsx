@@ -208,7 +208,7 @@ describe("real-data service workflow", () => {
     const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root);
     const entry = { bottle, action: "pour", amount: "0", reason: "", sameBottlePresent: false, preservationMethod: "none" } as const;
     const draft = "draft" in props ? { ...entry, ...props.draft } : entry;
-    await act(async () => root.render(<ServiceActionForm row={workspace.bottles[0]} refusal="Check the entry" recorded={false} awaiting={false} stockBehind={"stockBehind" in props} locked={false} busy={false} undoable={false} clearDisabled={false} onChange={vi.fn()} onSubmit={vi.fn()} onClear={vi.fn()} draft={draft} />));
+    await act(async () => root.render(<ServiceActionForm row={workspace.bottles[0]} refusal="Check the entry" recorded={false} awaiting={false} stockBehind={"stockBehind" in props} locked={false} busy={false} undoable={false} clearDisabled={false} onChange={vi.fn()} onSubmit={vi.fn()} onClear={vi.fn()} onDispose={vi.fn()} draft={draft} />));
     expect(container.textContent!.includes("Check the entry")).toBe(shown);
   });
   it("keeps a failure to set up received bottles out of the chosen bottle's entry, and leaves the focus alone", async () => {
