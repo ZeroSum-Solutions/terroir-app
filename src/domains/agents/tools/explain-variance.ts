@@ -57,7 +57,10 @@ const availablePackageSchema = z.strictObject({
   attributedMl: z.number().int(),
   unexplainedMl: z.number().int(),
   linkedCount: z.number().int().min(0),
+  /** Possible explanations. A record that accounts for none of the gap has attributedMl 0. */
   candidates: z.array(candidateSchema),
+  /** Present only when more records account for part of the gap than are listed. */
+  otherCandidates: z.strictObject({ count: z.number().int().min(1), attributedMl: z.number().int() }).optional(),
   citations: z.array(citationSchema),
 });
 
@@ -127,7 +130,11 @@ function mapPackageRow(row: VariancePackageRow, posIncluded: boolean) {
     };
   }
 
-  const shownCandidates = row.candidates.slice(0, MAX_CANDIDATES_PER_PACKAGE);
+  // What accounts for part of the gap comes first, so a cut never hides it behind a record that doesn't.
+  const contributes = (item: { attributedMl: number }) => item.attributedMl !== 0;
+  const ordered = [...row.candidates.filter(contributes), ...row.candidates.filter((item) => !contributes(item))];
+  const shownCandidates = ordered.slice(0, MAX_CANDIDATES_PER_PACKAGE);
+  const left = ordered.slice(MAX_CANDIDATES_PER_PACKAGE).filter(contributes);
   const candidateClipped = shownCandidates.length < row.candidates.length;
   return {
     clipped: citationClipped || candidateClipped,
@@ -146,6 +153,7 @@ function mapPackageRow(row: VariancePackageRow, posIncluded: boolean) {
       unexplainedMl: row.unexplainedMl,
       linkedCount: row.linkedCount,
       candidates: shownCandidates,
+      ...(left.length > 0 ? { otherCandidates: { count: left.length, attributedMl: left.reduce((sum, item) => sum + item.attributedMl, 0) } } : {}),
       citations: shownCitations,
     },
   };

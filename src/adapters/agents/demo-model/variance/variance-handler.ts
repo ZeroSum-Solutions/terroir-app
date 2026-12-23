@@ -6,8 +6,11 @@ import {
   causeWords, gapWords as gap, NO_SALES_ACCESS, plainReason, reportNotes, SALES_UNCHECKED, TWO_COUNTS_NEEDED, venueTime, wineCount as wines,
 } from "@/domains/pilot/reconciliation/plain-words";
 import { fitReply, replyLength } from "../fit-reply";
+import { fitsWords } from "../follow-up/words";
 import { ml } from "../format-stock";
 import { isAuthorizationRefusal } from "../lookups/run-lookup";
+import { namedVenueTime } from "../venue-time";
+import { namedWine } from "./named-wine";
 
 export const VARIANCE_CALL_ID = "guided-variance-1" as const;
 export const MAX_VARIANCE_REPLY_CHARS = 6000;
@@ -62,6 +65,7 @@ const varianceEnvelopeSchema = z.object({
         unexplainedMl: z.number().int(),
         linkedCount: z.number().int(),
         candidates: z.array(candidateSchema),
+        otherCandidates: z.object({ count: z.number().int().min(1), attributedMl: z.number().int() }).optional(),
         citations: z.array(citationSchema),
       }),
       z.object({
@@ -164,20 +168,35 @@ function describeUncompared(rows: readonly Extract<VariancePackage, { status: "u
 }
 
 function describeDifference(pkg: Extract<VariancePackage, { status: "available" }>): string {
+  // A record that accounts for none of the gap is no explanation of it.
+  const causes = pkg.candidates.filter((item) => item.attributedMl !== 0);
+  const other = pkg.otherCandidates;
   return [
     `- ${pkg.label}: ${gap(pkg.varianceMl)}. Expected ${ml(pkg.expectedMl)}, counted ${ml(pkg.countedMl)}.`,
-    ...pkg.candidates.slice(0, 5).map((item) => `  May be ${causeWords(item.kind)}: ${ml(Math.abs(item.attributedMl))}.`),
-    ...(pkg.unexplainedMl !== 0 && pkg.candidates.length > 0 ? [`  Not explained yet: ${ml(Math.abs(pkg.unexplainedMl))}.`] : []),
-    ...(pkg.candidates.length === 0 ? ["  Nothing on record explains it."] : []),
+    ...causes.map((item) => `  May be ${causeWords(item.kind)}: ${ml(Math.abs(item.attributedMl))}.`),
+    ...(other ? [`  ${other.count} more ${other.count === 1 ? "record" : "records"} may explain another ${ml(Math.abs(other.attributedMl))}.`] : []),
+    ...(pkg.unexplainedMl !== 0 && causes.length > 0 ? [`  Not explained yet: ${ml(Math.abs(pkg.unexplainedMl))}.`] : []),
+    ...(causes.length === 0 ? ["  Nothing on record explains it."] : []),
   ].join("\n");
 }
 
-function formatVarianceAnswer(result: Exclude<VarianceTurnResult, { status: "none" }>, timeZone: string): string {
+/** A wine compared between other counts than the report's own says so in its label. */
+const HAS_OWN_COUNTS = /\((?:counted|no stock at) \d{4}-\d{2}-\d{2} /;
+
+function formatVarianceAnswer(result: Exclude<VarianceTurnResult, { status: "none" }>, timeZone: string, named: string): string {
   if (result.status === "refused" && result.code === "forbidden") return "Your account can’t compare counts here. Ask the restaurant’s owner if you need it.";
   if (result.status === "refused" && isAuthorizationRefusal(result.code)) return "Comparing counts could not be completed for you here. Ask the restaurant’s owner if you need it.";
   if (result.status !== "ok") return "The counts couldn’t be compared just now. Ask again in a moment.";
 
-  const { output, truncated } = result;
+  const { truncated } = result;
+  const found = named === "" ? [] : result.output.packages.filter((pkg) => fitsWords(pkg.label, named));
+  if (named !== "" && found.length === 0 && result.output.packages.length > 0) {
+    // The words may name no wine at all, so the report still follows what was not found.
+    const missed = `${truncated ? "Nothing this could read" : "No wine in this comparison"} matches “${named}”. Here is everything ${truncated ? "it could read" : "that was compared"}.`;
+    return `${missed}\n\n${formatVarianceAnswer(result, timeZone, "")}`;
+  }
+  const output = found.length > 0 ? { ...result.output, packages: found } : result.output;
+  const matching = found.length > 0 ? ` matching “${named}”` : "";
   const compared = output.packages.filter((pkg) => pkg.status === "available");
   const unknown = output.packages.filter((pkg) => pkg.status === "unavailable");
   const conflicted = unknown.filter((pkg) => pkg.reason === "ambiguous_revision").length;
@@ -194,12 +213,17 @@ function formatVarianceAnswer(result: Exclude<VarianceTurnResult, { status: "non
     return fitReply(why, [...(conflicted > 0 ? [...uncovered, ...report] : []), ...sales, ...clipped], MAX_VARIANCE_REPLY_CHARS);
   }
 
-  const from = venueTime(output.openingAt, timeZone), to = venueTime(output.cutoff, timeZone);
+  const known = venueTime(output.openingAt, timeZone) !== null && venueTime(output.cutoff, timeZone) !== null;
+  const from = namedVenueTime(output.openingAt, timeZone), to = namedVenueTime(output.cutoff, timeZone);
+  const oneWindow = !compared.some((pkg) => HAS_OWN_COUNTS.test(pkg.label));
+  const span = !known ? "" : oneWindow ? ` between the counts on ${from} and ${to}` : ` in the report from ${from} to ${to}`;
   const different = compared.filter((pkg) => pkg.varianceMl !== 0)
     .sort((a, b) => a.varianceMl - b.varianceMl);
+  const when = known ? `, from ${from} to ${to}` : "";
   const header = different.length === 0
-    ? `${truncated ? "Every wine this could read and compare" : "Everything that could be compared"} matches: ${wines(compared.length)}${from && to ? `, from ${from} to ${to}` : ""}.`
-    : `${wines(different.length)} of ${compared.length} ${different.length === 1 ? "differs" : "differ"}${from && to ? ` between the counts on ${from} and ${to}` : ""}.`;
+    ? found.length > 0 ? `No difference for “${named}”${truncated ? " in what this could read" : ""}: ${wines(compared.length)} compared${when}.`
+      : `${truncated ? "Every wine this could read and compare" : "Everything that could be compared"} matches: ${wines(compared.length)}${when}.`
+    : `${wines(different.length)} of ${compared.length}${matching} ${different.length === 1 ? "differs" : "differ"}${span}.${known && !oneWindow ? " A wine counted at other times says so beside its name." : ""}`;
   const footer = [
     ...report, ...uncovered,
     ...(conflicted > 0 ? [`${wines(conflicted)} couldn’t be compared, because the sales records for ${conflicted === 1 ? "it" : "them"} don’t agree with each other.`] : []),
@@ -227,10 +251,12 @@ export function handleVarianceStep(input: ModelInput): ModelStep {
       return { kind: "say", text: "Your account can’t compare counts here. Ask the restaurant’s owner if you need it." };
     }
     const entity = input.context.screen.entity;
-    const toolInput = entity?.kind === "package" ? { packageId: entity.id } : {};
+    // The page's wine is not the answer to a question that names another one.
+    const { words, onPage } = namedWine(input.messages);
+    const toolInput = entity?.kind === "package" && (words === "" || onPage) ? { packageId: entity.id } : {};
     return { kind: "tool", callId: VARIANCE_CALL_ID, name: EXPLAIN_VARIANCE_TOOL, input: toolInput };
   }
-  return { kind: "say", text: formatVarianceAnswer(variance, input.context.place.timezone) };
+  return { kind: "say", text: formatVarianceAnswer(variance, input.context.place.timezone, namedWine(input.messages).words) };
 }
 
 export const handleVarianceIntent = handleVarianceStep;

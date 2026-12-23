@@ -51,7 +51,7 @@ const SUMMARIES: readonly Shape[] = [
   [whole(`${N} sealed and ${N} open, with ${N} ml left in (?:it|them)\\.`), (sealed, open, left) => [`all: ${sealed} sealed`, `all: ${open} open`, `all: ${left} ml left`]],
   [whole(`${N} sealed and ${N} open(?: in all)?\\.`), (sealed, open) => [`all: ${sealed} sealed`, `all: ${open} open`]],
   [whole(`${N} (sealed|open) in all\\.`), (n, state) => [`all: ${n} ${state}`]],
-  [whole(`${N} wines? of ${N} differs? between the counts on (${TIME}) and (${TIME})\\.`), (some, all, from, to) => [`all: ${some} of ${all} differ, ${from} to ${to}`]],
+  [whole(`${N} wines? of ${N} differs? between the counts on (${TIME})(?: UTC)? and (${TIME})(?: UTC)?\\.`), (some, all, from, to) => [`all: ${some} of ${all} differ, ${from} to ${to}`]],
   [whole(`${N} (?:delivery|deliveries) (${WHEN})(?:, with ${N} received in all)?\\.`), (count, when, received) => [`all: ${count} delivered ${when}`, ...(received === undefined ? [] : [`all: ${received} received`])]],
 ];
 

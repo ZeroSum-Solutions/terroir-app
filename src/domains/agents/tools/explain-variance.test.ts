@@ -158,4 +158,14 @@ describe("explain_variance tool", () => {
     expect((res.data as { packages: unknown[] }).packages).toHaveLength(5);
     expect(res.evidence.length).toBeLessThanOrEqual(TOOL_EVIDENCE_CEILING);
   });
+
+  it("lists what accounts for part of the gap first, and says how much the rest accounts for", async () => {
+    const pour = (n: number, attributedMl: number) => ({ kind: "unmatched_pour", label: "Unlinked pour", attributedMl, evidenceIds: [id(400 + n)] });
+    const row = { ...shortageSnapshot().packages[0], candidates: [pour(0, 0), ...Array.from({ length: 12 }, (_, n) => pour(n + 1, -100))] } as VarianceSnapshot["packages"][number];
+    const res = await makeRegistry(shortageSnapshot({ packages: [row] })).registry.run(context({ capabilities: ["can_view_catalog", "can_reconcile_pos"] }), EXPLAIN_VARIANCE_TOOL, {});
+    const [shown] = (res.data as { packages: { candidates: { attributedMl: number }[]; otherCandidates?: unknown }[] }).packages;
+    expect(shown.candidates.map((item) => item.attributedMl)).toEqual(Array(10).fill(-100));
+    expect(shown.otherCandidates).toEqual({ count: 2, attributedMl: -200 });
+    expect(res.truncated).toBe(true);
+  });
 });
