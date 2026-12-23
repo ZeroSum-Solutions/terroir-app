@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ReceivingDb } from "./receiving-catalog";
-import { countRows, inTurns, readComplete, type ReadQuery, type ReadRefusal } from "./reconciliation/live-window-complete-read";
+import { inTurns, readComplete, readsStoodStill, withReadLog, type ReadQuery, type ReadRefusal } from "./reconciliation/live-window-complete-read";
 import { custodyId, type CustodyScope } from "@/domains/custody/contract";
 import { posObservationSchema, type PosPeriod } from "@/domains/pilot/pos/contract";
 import { POS_OVERLAP_HOURS } from "@/domains/pilot/pos/period";
@@ -14,8 +14,11 @@ const TOTAL_ROWS = 10_000;
 const CHUNK_IDS = 100;
 const CHUNK_TEXT = 4_000;
 const DAY_MS = 86_400_000;
-/** Sales and pours can be saved while they are read. This many tries to see the days stand still. */
-const WINDOW_TRIES = 3;
+/**
+ * Sales and pours can be saved while they are read. Each try to see the days stand still ends this
+ * much before now: when this computer's clock is ahead, service is still being saved at dates before "now".
+ */
+const RETRY_BACK_MS = [0, 10_000, 60_000];
 
 const observationRow = z.object({
   id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, package_id: custodyId,
@@ -45,8 +48,6 @@ type Source<T extends Base> = { table: string; columns: string; row: z.ZodType<T
 export class PosWindowTooLarge extends Error {}
 /** Records dated before the read began kept being saved during it. Trying again usually finds them still. */
 export class PosWindowChanged extends Error {}
-/** Found after the days were read, so the days can be read again here. */
-class DaysChanged extends PosWindowChanged {}
 
 const REFUSALS: Record<ReadRefusal, () => Error> = {
   unavailable: () => new Error("pos_read_unavailable"),
@@ -59,9 +60,9 @@ const ofVenue = (scope: CustodyScope, narrow: (query: ReadQuery) => ReadQuery) =
   narrow(query.eq("owner_tenant_id", scope.tenantId).eq("venue_id", scope.venueId));
 
 /** Every matching row of the venue, or an error. Rows saved during the read are counted in. */
-function readRows<T extends Base>(client: ReceivingDb, scope: CustodyScope, source: Source<T>, narrow: (query: ReadQuery) => ReadQuery, limit: number): Promise<T[]> {
+function readRows<T extends Base>(client: ReceivingDb, scope: CustodyScope, source: Source<T>, narrow: (query: ReadQuery) => ReadQuery, limit: number, recount?: false): Promise<T[]> {
   return readComplete({
-    client, table: source.table, columns: source.columns, key: "id", keyOf: row => row.id, maxRows: limit,
+    client, table: source.table, columns: source.columns, key: "id", keyOf: row => row.id, maxRows: limit, recount,
     refuse: reason => REFUSALS[reason](),
     narrow: ofVenue(scope, narrow),
     parse: value => {
@@ -76,7 +77,7 @@ export function chunked(values: readonly string[], size = CHUNK_IDS): string[][]
   return Array.from({ length: Math.ceil(values.length / size) }, (_, n) => values.slice(n * size, (n + 1) * size));
 }
 function readByIds<T extends Base>(client: ReceivingDb, scope: CustodyScope, source: Source<T>, column: string, ids: readonly string[]) {
-  return inTurns(chunked(ids).map(chunk => () => readRows(client, scope, source, query => query.in(column, chunk), TOTAL_ROWS)));
+  return inTurns(chunked(ids).map(chunk => () => readRows(client, scope, source, query => query.in(column, chunk), TOTAL_ROWS, column === "id" ? false : undefined)));
 }
 
 /** A till number may hold a quote, comma or bracket, so every value is quoted and escaped. */
@@ -97,27 +98,15 @@ const tillKey = (row: PosObservationRow) => JSON.stringify([posSourceFamily(row.
 async function readWindow(client: ReceivingDb, scope: CustodyScope, until: string | null, now: Date, days: number) {
   const to = until ? new Date(until) : now;
   const from = new Date(to.getTime() - days * DAY_MS).toISOString();
+  // Both ends are fixed, so service that goes on after the read began is left for the next one. A slow
+  // clock on this computer leaves out as many seconds more, and the screen says up to when it shows.
   const within = (query: ReadQuery) => query.gte("occurred_at", from).lt("occurred_at", to.toISOString());
-  const served = (dates: (query: ReadQuery) => ReadQuery) => (query: ReadQuery) => dates(query).in("event_kind", ["pour", "undo"]);
-  const readDates = (dates: (query: ReadQuery) => ReadQuery) => Promise.all([
-    readRows(client, scope, OBSERVATIONS, dates, WINDOW_ROWS),
-    readRows(client, scope, EVENTS, served(dates), WINDOW_ROWS),
+  const [observations, events] = await Promise.all([
+    readRows(client, scope, OBSERVATIONS, within, WINDOW_ROWS),
+    readRows(client, scope, EVENTS, query => within(query).in("event_kind", ["pour", "undo"]), WINDOW_ROWS),
   ]);
-  const [observations, events] = await readDates(within);
-  /** Rows are only ever added, so the same number of them later proves that none was saved in between. */
-  const assertUnchanged = async () => {
-    const count = (table: string, narrow: (query: ReadQuery) => ReadQuery) =>
-      countRows({ client, table, columns: "id", refuse: reason => REFUSALS[reason](), narrow: ofVenue(scope, narrow) });
-    const [sales, pours] = await Promise.all([count(OBSERVATIONS.table, within), count(EVENTS.table, served(within))]);
-    if (sales !== observations.length || pours !== events.length) throw new DaysChanged("pos_read_unavailable");
-  };
-  // The latest window also takes what is dated after the read began: service goes on, and this computer's
-  // clock can be slow. Those rows are not counted again when the days are, or a busy venue could never open its
-  // newest sales. Only more than one page of them, from a very slow clock, is counted as it is read. A glass rung up in these moments can so show before its pour; the next read has both.
-  // A fast clock only means that rows saved in that many seconds are counted again, and the days read again.
-  const [lateSales, lateEvents] = until ? [[], []] : await readDates(query => query.gte("occurred_at", to.toISOString()));
   const period: PosPeriod = { from, to: to.toISOString(), latest: !until, shortened: days !== POS_WINDOW_DAYS };
-  return { observations: [...observations, ...lateSales], events: [...events, ...lateEvents], period, assertUnchanged };
+  return { observations, events, period };
 }
 
 /**
@@ -125,7 +114,8 @@ async function readWindow(client: ReceivingDb, scope: CustodyScope, until: strin
  * the same till number, matches, matched sales and pours, undos, and glasses given away. Without those, a matched or
  * undone record at the edge of the window would look open.
  */
-async function readDays(client: ReceivingDb, scope: CustodyScope, until: string | null, now: Date, days: number) {
+async function readDays(source: ReceivingDb, scope: CustodyScope, until: string | null, now: Date, days: number) {
+  const client = withReadLog(source);
   const window = await readWindow(client, scope, until, now, days);
   const observations = new Map<string, PosObservationRow>(), pours = new Map<string, PosEventRow>(), links = new Map<string, PosLinkRow>();
   const undone = new Set<string>(), comped = new Set<string>(), askedTills = new Set<string>();
@@ -169,14 +159,16 @@ async function readDays(client: ReceivingDb, scope: CustodyScope, until: string 
     if (newSales.length !== missingSales.length || newPours.length !== missingPours.length || newPours.some(event => event.event_kind !== "pour")) throw new Error("pos_link_invalid");
     if (observations.size + newSales.length > TOTAL_ROWS || pours.size + newPours.length > TOTAL_ROWS || links.size > TOTAL_ROWS) throw new PosWindowTooLarge("pos_read_unavailable");
   }
-  // A sale and its pour, or a pour and its undo, may be saved on either side of the first read.
-  await window.assertUnchanged();
+  // A sale and its pour, or a pour and its undo, match or gift, may be saved on either side of a read.
+  if (!await readsStoodStill(client)) throw new PosWindowChanged("pos_read_unavailable");
   return { period: window.period, observations: [...observations.values()], pours: [...pours.values()], links: [...links.values()], undone, comped };
 }
 
-async function readSteadyDays(...days: Parameters<typeof readDays>) {
-  for (let tries = 1; ; tries += 1) {
-    try { return await readDays(...days); } catch (error) { if (!(error instanceof DaysChanged) || tries === WINDOW_TRIES) throw error; }
+async function readSteadyDays(client: ReceivingDb, scope: CustodyScope, until: string | null, now: Date, days: number) {
+  for (let tries = 0; ; tries += 1) {
+    try { return await readDays(client, scope, until, new Date(now.getTime() - RETRY_BACK_MS[tries]), days); } catch (error) {
+      if (!(error instanceof PosWindowChanged) || tries === RETRY_BACK_MS.length - 1) throw error;
+    }
   }
 }
 

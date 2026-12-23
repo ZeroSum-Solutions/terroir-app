@@ -146,9 +146,29 @@ describe("sales and pours read in a window of dates", () => {
       const all = ids(read.observations), poured = ids(read.events);
       expect(all.filter(one => one < id(1_000))).toEqual(many(45, 100, n => ({ id: id(n) })).map(row => row.id));
       expect(poured.filter(one => one < id(1_000))).toEqual(many(45, 200, n => ({ id: id(n) })).map(row => row.id));
-      // Those saved before the newest minutes were read are there too, whatever this computer's clock says.
-      expect(all.length).toBeGreaterThan(45); expect(poured.length).toBeGreaterThan(45);
+      // Nothing dated after the read began: it could show half of what was saved together.
+      expect([all.length, poured.length]).toEqual([45, 45]);
     }
+  });
+
+  it("still opens the newest dates when this computer's clock is ahead, by reading up to a little earlier", async () => {
+    for (const pageRows of [1000, 20]) {
+      const tables: Tables = { pilot_pos_observations: [saleRow(100, recent)], physical_stock_events: many(45, 200, n => pourRow(n, recent)), pilot_pos_links: [] };
+      let next = 0;
+      const service = () => { next += 1; tables.physical_stock_events.push(pourRow(1_000 + next, new Date(now.getTime() - 3_000 + next).toISOString())); };
+      const read = await readPosWorkspace(database(tables, { pageRows, beforeAnswer: service }).client, actorUserId, scope, null, now);
+      expect(ids(read.events)).toEqual(many(45, 200, n => ({ id: id(n) })).map(row => row.id));
+      expect(read.period).toMatchObject({ to: "2026-12-22T11:59:50.000Z", latest: true });
+    }
+  });
+
+  it("reads again when a pour is given away after its records were looked up", async () => {
+    const tables: Tables = { pilot_pos_observations: [saleRow(100, recent)], physical_stock_events: [pourRow(200, recent)], pilot_pos_links: [], pilot_pour_comps: [] };
+    const comp = (table: string, call: number) => {
+      if (table === "pilot_pos_links" && call === 2) tables.pilot_pour_comps.push({ id: id(700), owner_tenant_id: scope.tenantId, venue_id: scope.venueId, pour_event_id: id(200) });
+    };
+    const given = await readPosWorkspace(database(tables, { beforeAnswer: comp }).client, actorUserId, scope, null, now);
+    expect(given.events[0].comped).toBe(true);
   });
 
   it("refuses the read when sales are saved faster than they can be read", async () => {
