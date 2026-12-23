@@ -8,10 +8,13 @@ import type { ReceivingDb } from "./receiving-catalog";
 const IDS_PER_READ = 50;
 const MAX_ROWS = 10_000;
 const scoped = { owner_tenant_id: custodyId, venue_id: custodyId };
-const retiredSchema = z.object({ id: custodyId, ...scoped, lot_id: custodyId });
+const trackedSchema = z.object({ id: custodyId, ...scoped, lot_id: custodyId });
 const reversalSchema = z.object({ id: custodyId, ...scoped, receipt_id: custodyId });
 const originSchema = z.object({ id: custodyId, owner_tenant_id: custodyId,
   disposition: z.object({ line: z.object({ venue_id: custodyId, receipt_id: custodyId }) }) });
+/** `account` is null when the person may not see it: the read rules leave out accounts that were switched off, and those at a place that was. */
+const hiddenBalanceSchema = z.object({ owner_tenant_id: custodyId, lot_id: custodyId, account_id: custodyId, quantity: z.number().int().positive(), account: z.null(),
+  lot: z.object({ disposition: z.object({ line: z.object({ venue_id: custodyId }) }) }) });
 
 async function inChunks<T>(ids: readonly string[], read: (chunk: string[]) => Promise<T[]>): Promise<T[]> {
   const rows: T[] = [];
@@ -30,7 +33,7 @@ async function readEmptiedLots(client: ReceivingDb, scope: CustodyScope, lots: r
   if (empty.length === 0) return new Set();
   const venue = venueRows(scope);
   const retired = await inChunks(empty, chunk => readEveryPage({ client, table: "physical_bottles", columns: "id,owner_tenant_id,venue_id,lot_id",
-    schema: retiredSchema, maxRows: MAX_ROWS, inScope: venue.inScope, narrow: query => venue.narrow(query).eq("retired", true).in("lot_id", chunk) }));
+    schema: trackedSchema, maxRows: MAX_ROWS, inScope: venue.inScope, narrow: query => venue.narrow(query).eq("retired", true).in("lot_id", chunk) }));
   const once = [...new Set(retired.map(row => row.lot_id))];
   if (once.length === 0) return new Set();
   const origins = await inChunks(once, chunk => readEveryPage({ client, table: "stock_lots",
@@ -67,17 +70,46 @@ async function countUnlistedBottles(client: ReceivingDb, scope: CustodyScope, se
 }
 
 /**
+ * Bottles that were received but never set up, where the read has no total for them because the place or its account
+ * was switched off. A delivery that was set up has a row for each bottle, and those are found by their own reads.
+ */
+async function countUnlistedPackages(client: ReceivingDb, scope: CustodyScope): Promise<number> {
+  const rows: z.infer<typeof hiddenBalanceSchema>[] = [];
+  for (let cursor: [string, string] | undefined; ;) {
+    let query = client.from("stock_balances").select("owner_tenant_id,lot_id,account_id,quantity,account:stock_accounts(id),"
+      + "lot:stock_lots!inner(disposition:receipt_line_dispositions!inner(line:receipt_lines!inner(venue_id)))")
+      .eq("owner_tenant_id", scope.tenantId).eq("unit_kind", "package").gt("quantity", 0).is("account", null)
+      .eq("lot.disposition.line.venue_id", scope.venueId).order("lot_id").order("account_id").range(0, 999);
+    if (cursor) query = query.or(`lot_id.gt.${cursor[0]},and(lot_id.eq.${cursor[0]},account_id.gt.${cursor[1]})`);
+    const { data, error } = await query;
+    if (error || !Array.isArray(data) || rows.length + data.length > MAX_ROWS) throw new Error("count_evidence_unavailable");
+    if (data.length === 0) break;
+    const page = data.map(row => hiddenBalanceSchema.parse(row)), last = page[page.length - 1];
+    if (page.some(row => row.owner_tenant_id !== scope.tenantId || row.lot.disposition.line.venue_id !== scope.venueId)) throw new Error("stock_scope_mismatch");
+    if (cursor && `${last.lot_id}:${last.account_id}` <= cursor.join(":")) throw new Error("stock_cursor_invalid");
+    rows.push(...page); cursor = [last.lot_id, last.account_id];
+  }
+  if (rows.length === 0) return 0;
+  const venue = venueRows(scope);
+  const setUp = new Set((await inChunks([...new Set(rows.map(row => row.lot_id))], chunk => readEveryPage({ client, table: "physical_bottles", columns: "id,owner_tenant_id,venue_id,lot_id",
+    schema: trackedSchema, maxRows: MAX_ROWS, inScope: venue.inScope, narrow: query => venue.narrow(query).in("lot_id", chunk) }))).map(row => row.lot_id));
+  return rows.filter(row => !setUp.has(row.lot_id)).reduce((sum, row) => sum + row.quantity, 0);
+}
+
+/**
  * What Count needs to know beyond live stock: which empty deliveries can still be counted, and how many bottles the
- * read could not list. A failure costs only that knowledge, never the stock itself: `unlistedBottles` is then null.
+ * read could not list. A failure costs only that knowledge, never the stock itself, and neither check costs the other:
+ * `unlistedBottles` is null whenever something wasn't checked, so full coverage is never claimed on a guess.
  */
 export async function withCountEvidence<T extends { lots: StockLot[]; bottles: LocatedBottle[] }>(client: ReceivingDb, scope: CustodyScope,
   stock: T): Promise<T & { unlistedBottles: number | null }> {
-  try {
-    const places = [...stock.lots, ...stock.bottles].map(row => row.custodyLocationId);
-    const [emptied, unlistedBottles] = await Promise.all([readEmptiedLots(client, scope, stock.lots), countUnlistedBottles(client, scope, places)]);
-    return { ...stock, unlistedBottles, lots: stock.lots.map(lot => emptied.has(lot.lotId) ? { ...lot, setUpBefore: true as const } : lot) };
-  } catch {
-    console.error("[pilot/stock] count evidence read failed; full coverage can't be claimed");
-    return { ...stock, unlistedBottles: null };
-  }
+  const orNull = <V>(read: Promise<V>, what: string): Promise<V | null> => read.catch(() => {
+    console.error(`[pilot/stock] ${what} could not be checked for Count; full coverage can't be claimed`);
+    return null;
+  });
+  const places = [...stock.lots, ...stock.bottles].map(row => row.custodyLocationId);
+  const [emptied, unlisted] = await Promise.all([orNull(readEmptiedLots(client, scope, stock.lots), "emptied deliveries"),
+    orNull(Promise.all([countUnlistedBottles(client, scope, places), countUnlistedPackages(client, scope)]), "unlisted bottles")]);
+  return { ...stock, unlistedBottles: emptied && unlisted ? unlisted[0] + unlisted[1] : null,
+    lots: stock.lots.map(lot => emptied?.has(lot.lotId) ? { ...lot, setUpBefore: true as const } : lot) };
 }

@@ -13,11 +13,14 @@ function fake(tables: Record<string, Row[]>, failing: string[] = []) {
   const client = { from(table: string) {
     const calls: Call[] = []; asked.push({ table, calls });
     const query: Row = {};
-    for (const method of ["select", "eq", "in", "not", "gt", "lt", "order", "range"]) query[method] = (...args: unknown[]) => { calls.push([method, ...args]); return query; };
+    for (const method of ["select", "eq", "in", "is", "or", "not", "gt", "lt", "order", "range"]) query[method] = (...args: unknown[]) => { calls.push([method, ...args]); return query; };
     query.then = (resolve: (value: unknown) => unknown) => {
       if (failing.includes(table)) return Promise.resolve({ data: null, count: null, error: { message: "refused" } }).then(resolve);
       const rows = (tables[table] ?? []).filter(row => calls.every(([method, column, value, list]) => {
-        const at = row[column as string] as string;
+        // A second page is asked for with a cursor over both ids; these tables fit in one.
+        if (method === "or") return false;
+        const at = String(column).split(".").reduce<unknown>((value, key) => (value as Row)?.[key], row) as string;
+        if (method === "is") return at === value;
         if (method === "eq") return at === value;
         if (method === "in") return (value as unknown[]).includes(at);
         if (method === "gt") return at > (value as string);
@@ -68,6 +71,28 @@ describe("what a count needs beyond live stock", () => {
     const at = [999, 1001, 1099, 1101, 1199, 1237, 1239, 1000, 1098, 1238];
     const { client } = fake({ physical_bottles: at.map((place, n) => tracked(100 + n, 1, { retired: false, custody_location_id: id(place) })) });
     expect((await withCountEvidence(client, scope, { lots, bottles: [] })).unlistedBottles).toBe(7);
+  });
+  it("counts bottles never set up whose place or account was switched off, once, and no set-up delivery twice", async () => {
+    const balance = (lotN: number, quantity: number, change: Row = {}): Row => ({ owner_tenant_id: scope.tenantId, unit_kind: "package", lot_id: id(lotN), account_id: id(900 + lotN), quantity, account: null,
+      lot: { disposition: { line: { venue_id: scope.venueId } } }, ...change });
+    const { client, asked } = fake({ physical_bottles: [tracked(100, 2, { retired: false, custody_location_id: id(40) })],
+      stock_balances: [balance(1, 4), balance(2, 1), balance(3, 6, { account: { id: id(903) } }), balance(4, 0), balance(5, 7, { lot: { disposition: { line: { venue_id: id(77) } } } })] });
+    expect((await withCountEvidence(client, scope, { lots: [lot(3, { packageCount: 6 })], bottles: [] })).unlistedBottles).toBe(4 + 1);
+    // The read rules hide what was switched off, so asking for inactive rows would always find none.
+    expect(asked.flatMap(read => read.calls).filter(call => String(call[1]).includes("active"))).toEqual([]);
+  });
+  it("says nothing was checked when a total comes back with an account the read could see", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const row = { owner_tenant_id: scope.tenantId, lot_id: id(1), account_id: id(901), quantity: 2, account: { id: id(901) }, lot: { disposition: { line: { venue_id: scope.venueId } } } };
+    const { client } = fake({}); const ignoring = { from: (table: string) => { const query = client.from(table) as unknown as Row;
+      if (table === "stock_balances") query.then = (resolve: (value: unknown) => unknown) => Promise.resolve({ data: [row], error: null }).then(resolve); return query; } } as unknown as ReceivingDb;
+    expect((await withCountEvidence(ignoring, scope, { lots: [lot(1)], bottles: [] })).unlistedBottles).toBeNull(); log.mockRestore();
+  });
+  it("keeps an emptied delivery countable when only the check for unlisted bottles fails", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client } = fake({ physical_bottles: [tracked(100, 1)], stock_lots: [origin(1, 201)] }, ["stock_balances"]);
+    const { lots, unlistedBottles } = await withCountEvidence(client, scope, { lots: [lot(1)], bottles: [] });
+    expect(lots[0].setUpBefore).toBe(true); expect(unlistedBottles).toBeNull(); log.mockRestore();
   });
   it("keeps the stock and says nothing was checked when the evidence can't be read", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
