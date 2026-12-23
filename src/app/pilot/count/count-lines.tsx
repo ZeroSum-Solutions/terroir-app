@@ -1,4 +1,5 @@
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { RECEIVE_ONLY_MISSING } from "@/domains/agents/counted-delivery-words";
 import { differenceWords, plural, timeInSentence } from "../service/service-words";
 import type { CountGroupLine } from "./count-groups";
 import { CountObservationFields } from "./count-observation-fields";
@@ -11,7 +12,8 @@ function expectation(line: CountGroupLine): string {
 }
 /** Says that one number covers several deliveries, and where a difference goes. */
 function spreadWords(line: CountGroupLine): string {
-  const how = line.deliveryOrderKnown ? ": missing bottles come off the oldest delivery first, and extra ones go on the newest" : "";
+  const extra = line.reversed.every(Boolean) ? "" : `, and extra ones go on the newest${line.reversed.includes(true) ? " that wasn’t taken back or replaced" : ""}`;
+  const how = line.deliveryOrderKnown ? `: missing bottles come off the oldest delivery first${extra}` : "";
   return `Counted together from ${plural(line.members.length, "delivery", "deliveries")}. If your number differs, Terroir spreads the difference across them${how}.`;
 }
 
@@ -50,6 +52,7 @@ export function CountLineCard({ line, tail, sameName, stockAt, inputDisabled, re
           onClick={() => onValue(line.value)}>Use {line.value} as one number</PressButton> : null}
       </div> : null}
       {line.members.length > 1 && !line.uneven ? <p className="mt-xs text-control text-ink-soft">{spreadWords(line)}</p> : null}
+    {line.reversed.every(Boolean) ? <p className="mt-xs text-control font-medium">{line.members.length > 1 ? "These deliveries were" : "This delivery was"} taken back or replaced, so nothing can be added here. Extra bottles must be received. {RECEIVE_ONLY_MISSING}</p> : null}
     </CountObservationFields>
   </section>;
 }

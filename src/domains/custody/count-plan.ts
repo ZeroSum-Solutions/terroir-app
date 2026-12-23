@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { custodyId, custodyScopeSchema } from "./contract";
+import type { CountDeliveries } from "./count-deliveries";
 import { exactBeginCountSchema, countSelectorKeys } from "./count-selector";
 import { parseStockWorkspace, type StockIdentity, type StockWorkspace } from "./stock-read";
 
@@ -65,10 +66,15 @@ function planParts(units: CountPlan["targets"][]): CountPlan["targets"][] {
   }
   return parts;
 }
-export function createCountPlan(input: StockWorkspace, uuid: () => string, observedAt: string): CountPlan {
+/** Why a delivery that was taken back or replaced, and holds nothing at a place, isn't counted there. */
+export const REVERSED_REASON = "Delivery taken back or replaced: nothing can be counted onto it";
+/** `deliveries` is null when it couldn't be read; the server still refuses what can't be counted. */
+export function createCountPlan(input: StockWorkspace, uuid: () => string, observedAt: string, deliveries: CountDeliveries | null = null): CountPlan {
   const data = parseStockWorkspace(input); const prepared = new Set([...data.bottles.map(row => row.bottle.lotId),
     // Stock lists live bottles only: a lot whose bottles are all finished, or were counted away, is still set up.
-    ...data.lots.filter(row => row.materializedCount > 0 || row.countedToZero).map(row => row.lotId)]);
+    ...data.lots.filter(row => row.materializedCount > 0 || deliveries?.countedToZero.has(row.lotId)).map(row => row.lotId)]);
+  // One that still shows bottles stays, so they can be counted down.
+  const leftOut = (row: StockWorkspace["lots"][number]) => row.packageCount === 0 && !!deliveries?.reversed.has(row.lotId);
   const targets: CountPlan["targets"] = data.bottles.map(row => ({ key: `bottle:${row.bottle.bottleId}`, kind: "bottle", bottleId: row.bottle.bottleId,
     lotId: row.bottle.lotId, custodyLocationId: row.custodyLocationId, label: `${row.locationLabel} · ${row.identity.wineName}`,
     quantity: row.bottle.remainingMl, disposition: row.bottle.status === "open" ? "planned" : "excluded",
@@ -76,8 +82,8 @@ export function createCountPlan(input: StockWorkspace, uuid: () => string, obser
       ? "Sealed physical identity: represented by its sealed lot/location balance" : "Closed bottle: excluded from physical count" }));
   targets.push(...data.lots.map(row => ({ key: `lot:${row.lotId}:${row.custodyLocationId}`, kind: "lot" as const, bottleId: null,
     lotId: row.lotId, custodyLocationId: row.custodyLocationId, label: `${row.locationLabel} · ${row.identity.wineName}`, quantity: row.packageCount,
-    disposition: !prepared.has(row.lotId) || row.packageCount > 1000 ? "unsupported" as const : "planned" as const,
-    reason: !prepared.has(row.lotId) ? "Unprepared stock: prepare physical identities separately before counting"
+    disposition: leftOut(row) ? "excluded" as const : !prepared.has(row.lotId) || row.packageCount > 1000 ? "unsupported" as const : "planned" as const,
+    reason: leftOut(row) ? REVERSED_REASON : !prepared.has(row.lotId) ? "Unprepared stock: prepare physical identities separately before counting"
       : row.packageCount > 1000 ? "Above 1000 packages at this exact place: separate supported work is required"
         : "Sealed lot/location: count whole packages" })));
   const position = new Map<string, WalkPosition>([...data.bottles.map((row): [string, WalkPosition] => [`bottle:${row.bottle.bottleId}`, row]),

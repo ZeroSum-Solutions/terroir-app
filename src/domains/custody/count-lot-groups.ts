@@ -8,7 +8,7 @@
 export const LOT_COUNT_LIMIT = 1000;
 
 type LotAtPlace = { lotId: string; custodyLocationId: string };
-export type LotFacts = { packageId: string; receivedAt?: string };
+export type LotFacts = { packageId: string; receivedAt?: string; /** Taken back or replaced: nothing more can be counted on it. */ reversed?: boolean };
 export type SealedLotGroup<T extends LotAtPlace> = {
   custodyLocationId: string;
   /** Null when current stock has no such lot, so nothing says which package it holds. */
@@ -44,14 +44,18 @@ export function groupSealedLots<T extends LotAtPlace>(lots: readonly T[], facts:
   });
 }
 
+/** The most that can be counted on these lots together. */
+export const sealedCapacity = (expected: readonly number[], reversed: readonly boolean[]) =>
+  expected.reduce((sum, count, i) => sum + (reversed[i] ? count : LOT_COUNT_LIMIT), 0);
+
 /**
  * Per-lot targets for one counted total. `expected` is ordered oldest first. A shortage comes off the oldest lot
- * first; an overage goes on the newest, and on to the next newest once a lot holds the limit. It depends only on
- * the expected counts and the total, never on an earlier target, so the same number always gives the same split.
+ * first; an overage goes on the newest that isn't reversed, and on to the next once a lot holds the limit. It depends only on
+ * the expected counts, which lots are reversed and the total, never on an earlier target, so the same number always gives the same split.
  */
-export function allocateSealedCount(expected: readonly number[], counted: number): number[] {
+export function allocateSealedCount(expected: readonly number[], counted: number, reversed: readonly boolean[] = []): number[] {
   if (!expected.length || expected.some(count => !Number.isInteger(count) || count < 0 || count > LOT_COUNT_LIMIT)) throw new RangeError("invalid_expected_count");
-  if (!Number.isInteger(counted) || counted < 0 || counted > expected.length * LOT_COUNT_LIMIT) throw new RangeError("invalid_counted_total");
+  if (!Number.isInteger(counted) || counted < 0 || counted > sealedCapacity(expected, reversed)) throw new RangeError("invalid_counted_total");
   const targets = [...expected];
   let change = counted - expected.reduce((sum, count) => sum + count, 0);
   for (let i = 0; change < 0; i++) {
@@ -59,7 +63,7 @@ export function allocateSealedCount(expected: readonly number[], counted: number
     targets[i] -= taken; change += taken;
   }
   for (let i = targets.length - 1; change > 0; i--) {
-    const added = Math.min(LOT_COUNT_LIMIT - targets[i], change);
+    const added = reversed[i] ? 0 : Math.min(LOT_COUNT_LIMIT - targets[i], change);
     targets[i] += added; change -= added;
   }
   return targets;

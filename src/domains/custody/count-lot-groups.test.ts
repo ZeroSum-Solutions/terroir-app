@@ -17,6 +17,17 @@ describe("allocateSealedCount", () => {
     ["one lot", [6], 4, [4]],
   ])("%s", (_name, expected, counted, targets) => expect(allocateSealedCount(expected, counted)).toEqual(targets));
 
+  it.each([
+    ["extra ones skip a newer reversed delivery", [6, 0], 8, [false, true], [8, 0]],
+    ["and go on to the next newest that stands", [6, 995, 2], 1010, [false, false, true], [8, 1000, 2]],
+    ["missing ones still come off the oldest, reversed or not", [2, 6], 5, [true, false], [0, 5]],
+    ["a reversed delivery alone can keep its number", [3], 3, [true], [3]],
+  ])("%s", (_name, expected, counted, reversed, targets) => expect(allocateSealedCount(expected, counted, reversed)).toEqual(targets));
+
+  it("refuses more than the deliveries that stand can take", () => {
+    expect(() => allocateSealedCount([3], 4, [true])).toThrow(RangeError);
+    expect(() => allocateSealedCount([6, 2], 1003, [false, true])).toThrow(RangeError);
+  });
   it("always adds up to the typed number, keeps every lot in range and leaves its input alone", () => {
     for (const expected of [[0], [0, 0, 0], [1, 1000], [1000, 0, 7], [3, 999, 12, 0, 5]]) {
       const before = [...expected], max = expected.length * LOT_COUNT_LIMIT;

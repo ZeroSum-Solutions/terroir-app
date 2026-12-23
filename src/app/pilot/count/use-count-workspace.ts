@@ -14,6 +14,7 @@ import { useVenueAbility } from "../service/venue-access";
 import { useWorkspaceAccess } from "../service/workspace-access";
 import { recordRecentCountEntry, type RecentCountEntry } from "./count-fast-entry";
 import { captureFrozenCountPrestate, recoverFrozenCount } from "./count-frozen-recovery";
+import { useCountDeliveries } from "./count-deliveries";
 import { countGroupLines, countGroupTails, sealedTargetsFor, stockFacts, type CountGroupLine, type StockFacts } from "./count-groups";
 import { countOutsideKey, outsideMoved, outsideShown, readOutsideSeen, retainOutsideSeen, type OutsideSeen } from "./count-outside";
 import { countLines, countProgress, countReviewKey, filterCountLines, readCountReviews, readCountReviewSnapshot, retainCountReviewSnapshot, type CountReviews, type CountView } from "./count-progress";
@@ -65,9 +66,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
     try{if(archiveBlocked||!archiveGate.snapshot||!countConflictSnapshotCurrent(operationStorage(),archiveGate.snapshot,()=>identityCurrent(epoch)))throw new Error("archive_unverified");return true;}
     catch{if(identityCurrent(epoch))setArchiveGate({binding:archiveBinding,state:"error"});return false;}
   }
-  /** The database refused this session as out of date and always will. Known until the page is reloaded. */
-  const discarded = operation.discarded?.stale ? operation.discarded.discarded : null, outOfDate = !!form && discarded?.action === "count" && discarded.command.sessionId === form.session.sessionId;
-  const locked = outOfDate || !canAct || readState !== "current" || operation.busy || checking || operation.pending || operation.blocked || storageBlocked || retired || unsupportedForm || attemptMismatch || archiveBlocked;
+  const locked = !canAct || readState !== "current" || operation.busy || checking || operation.pending || operation.blocked || storageBlocked || retired || unsupportedForm || attemptMismatch || archiveBlocked;
   const reviewLocked=!canAct||readState!=="current"||operation.busy||checking||operation.blocked||storageBlocked||retired||unsupportedForm||attemptMismatch||archiveBlocked;
   const recorded = !archiveBlocked && operation.journal?.status === "confirmed" && !!countAttempt && countRequestMatchesForm(form,countAttempt);
   const currentFormRetained = useCallback(() => {
@@ -159,7 +158,10 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
     return () => window.removeEventListener("terroir:workspace-navigation", guard);
   }, [form, currentFormRetained]);
   const reviewBinding = form ? countReviewKey(form) + JSON.stringify(form.session) : null;
-  const facts = useMemo(() => stockFacts(data), [data]);
+  const deliveries = useCountDeliveries(data, canAct);
+  // A count that was sent stays as it was sent.
+  const reversed = countAttempt ? undefined : deliveries?.reversed;
+  const facts = useMemo(() => stockFacts(data, reversed), [data, reversed]);
   const grouped = (current: CountForm, stock: StockFacts, ticks: CountReviews, seen: OutsideSeen) =>
     countGroupLines(countLines(current, ticks), new Map(current.session.bottles.map(bottle => [bottle.bottleId, bottle.lotId])), stock, seen);
   // Once a count was sent its numbers are settled, and asking for new ticks would only stand in the way of finding out what became of it.
@@ -361,7 +363,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
     ? recent.entries.flatMap(entry => { const line = lines.find(item => item.key === entry.key); return line ? [{ ...entry, value: line.value, tail: tails.get(entry.key) }] : []; }) : [];
   const step: 1 | 2 | 3 = !form ? 1 : recorded || progress.complete ? 3 : 2;
   const status: CountEndStatus = retired ? "retired" : recorded ? "recorded" : countAttempt && (operation.journal?.status === "stale" || operation.journal?.status === "conflict") ? "rejected" : operation.busy || (countAttempt && (operation.journal?.status === "prepared" || operation.journal?.status === "uncertain")) ? "pending" : locked ? "blocked" : "editing";
-  return { scope, form, formReady: form !== null && reviewsReady === reviewBinding, retired, storageBlocked, unsupportedForm, recorded, checking, locked, reviewLocked,
+  return { scope, deliveries, form, formReady: form !== null && reviewsReady === reviewBinding, retired, storageBlocked, unsupportedForm, recorded, checking, locked, reviewLocked,
     ability, canAct, operation, countAttempt, attemptMismatch, archiveBlocked, conflictingForm, notice, setNotice, step, status,
     lines, progress, visibleLines, visibleKeys, walkGroups, walkPlaces, tails, recentEntries, query, setQuery, place, setPlace, view, setView,
     currentFormRetained, review, update, begin, submit, newSession, retryRetaining, retryReading, retryReadingArchive, recoverFrozenAttempt, retryOperation, abandonOperation };

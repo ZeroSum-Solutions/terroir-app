@@ -2,7 +2,9 @@
 import { useWorkspaceAccess } from "../service/workspace-access";
 import { startTransition, useEffect, useMemo, useState, type ReactNode } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { createCountPlan, type CountPlan } from "@/domains/custody/count-plan";
+import { RECEIVE_ONLY_MISSING } from "@/domains/agents/counted-delivery-words";
+import type { CountDeliveries } from "@/domains/custody/count-deliveries";
+import { createCountPlan, REVERSED_REASON, type CountPlan } from "@/domains/custody/count-plan";
 import { readCountPlan, saveCountPlan, replaceResolvedCountPlan } from "@/domains/custody/count-plan-recovery";
 import { countSelectorKeys, type ExactCountSelector } from "@/domains/custody/count-selector";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
@@ -45,7 +47,8 @@ function namesake(target: Target, facts: StockFacts): ReactNode {
 }
 const expected = (line: PlanLine) => line.targets[0].kind === "bottle" ? `${line.quantity} ml expected` : `${plural(line.quantity, "sealed bottle")} expected`;
 
-export function CountSlicePlanner({ data, disabled, begin }: { data: StockWorkspace; disabled: boolean;
+export function CountSlicePlanner({ data, deliveries, disabled, begin }: { data: StockWorkspace; disabled: boolean;
+  /** Undefined while the first read runs, null when it failed. */ deliveries: CountDeliveries | null | undefined;
   begin: (selector: ExactCountSelector, operationKey: string, expectedRaw: string) => void }) {
   const accessCurrent = useWorkspaceAccess();
   const [state, setState] = useState<{ plan: CountPlan; raw: string | null } | null>(null);
@@ -54,10 +57,10 @@ export function CountSlicePlanner({ data, disabled, begin }: { data: StockWorksp
   useEffect(() => {
     try {
       const saved = readCountPlan(operationStorage(), data.actorUserId, data.scope);
-      const plan = saved.plan ?? createCountPlan(data, () => crypto.randomUUID(), new Date().toISOString());
-      startTransition(() => { setState({ plan, raw: saved.raw }); setError(""); });
+      const plan = saved.plan ?? (deliveries === undefined ? null : createCountPlan(data, () => crypto.randomUUID(), new Date().toISOString(), deliveries));
+      startTransition(() => { setState(plan && { plan, raw: saved.raw }); setError(""); });
     } catch { startTransition(() => setError("The count plan saved on this device can’t be read, so a count can’t start. It hasn’t been changed.")); }
-  }, [data]);
+  }, [data, deliveries]);
   function review(checked: boolean) {
     if (!accessCurrent() || !state || disabled) return;
     try {
@@ -68,7 +71,7 @@ export function CountSlicePlanner({ data, disabled, begin }: { data: StockWorksp
   function replan() {
     if (!accessCurrent() || !state || disabled) return;
     try {
-      const plan = createCountPlan(data, () => crypto.randomUUID(), new Date().toISOString());
+      const plan = createCountPlan(data, () => crypto.randomUUID(), new Date().toISOString(), deliveries);
       const raw = replaceResolvedCountPlan(operationStorage(), plan, state.raw); setState({ plan, raw }); setError("");
     } catch { setError("Finish or set aside every part before planning a new count. Nothing was changed."); }
   }
@@ -83,9 +86,10 @@ export function CountSlicePlanner({ data, disabled, begin }: { data: StockWorksp
       : <p role="status" className="text-control">{plan.slices.length ? "Every part of this count is done or set aside." : "Nothing here can be counted yet."}</p>}
     <p className="text-control">{counted} of {plural(countable.length, skipped ? "countable line" : "line")} counted so far. Stock as of {timeInSentence(plan.observedAt)}.</p>
     <p className="text-control text-ink-soft">{plan.slices.length > 1 ? "Larger stock is counted in parts, place by place, and each part is recorded on its own. " : ""}{skipped ? `${plural(skipped, "line")} can’t be counted here and ${skipped === 1 ? "stays" : "stay"} uncounted, so this isn’t a count of the whole venue.` : "This covers every open and sealed bottle Terroir has on record here."} Refreshing the page keeps this plan.</p>
+    {plan.targets.some(target => target.reason === REVERSED_REASON) ? <p className="text-control text-ink-soft">Deliveries that were taken back or replaced are left out. If you find bottles this count doesn’t list: {RECEIVE_ONLY_MISSING}</p> : null}
     {slice && <><label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" data-count-slice-review checked={slice.reviewed} disabled={disabled || slice.status !== "planned"} onChange={event => review(event.target.checked)} />{skipped ? "I looked over what’s in this part and what isn’t counted." : "I looked over what’s in this part."}</label>
       <PressButton tone="primary" disabled={disabled || !slice.reviewed || state.raw === null || slice.status !== "planned"} onClick={() => { if (accessCurrent() && state.raw) begin(slice.selector, slice.beginOperationKey, state.raw); }}>Start counting ({plural(included, "line")})</PressButton></>}
-    {!slice && <PressButton disabled={disabled} onClick={replan}>Plan a new count from current stock</PressButton>}
+    {!slice && <PressButton disabled={disabled || deliveries === undefined} onClick={replan}>Plan a new count from current stock</PressButton>}
     <details className="text-control"><summary className="min-h-11 cursor-pointer py-sm focus-ring">What’s in this count ({plural(lines.length, "line")})</summary>
       <div className="space-y-sm">{lines.map(line => { const target = line.targets[0]; return <article key={target.key} className="min-w-0 rounded-card border border-rule p-sm text-control">
         <p>{target.label}</p>{namesake(target, facts)}{line.details ? <p>{line.details}</p> : null}<p>{expected(line)} · {lineState(line, slice?.index)}</p>

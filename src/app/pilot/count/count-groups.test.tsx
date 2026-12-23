@@ -38,14 +38,18 @@ const target = (lot: string) => `${lot}:${PLACE_ID}`, key = (lot: string) => `lo
 const GROUP = key(id(201)), OTHER = key(id(203)), ZERO = key(id(204));
 const roots: Root[] = [];
 let sent: string[] = [], current = stock;
+/** What the read of reversed and counted-to-zero deliveries answers. */
+let deliveries: () => Response | Promise<Response>;
+const known = (reversed: string[], countedToZero: string[] = []) => () => Response.json({ actorUserId: user, scope, reversed, countedToZero });
 
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal("crypto", { randomUUID, subtle: { digest: async (_algorithm: string, input: ArrayBuffer) => Uint8Array.from(createHash("sha256").update(new Uint8Array(input)).digest()).buffer } });
-  localStorage.clear(); sent = []; current = stock;
+  localStorage.clear(); sent = []; current = stock; deliveries = known([]);
   vi.spyOn(window, "matchMedia").mockReturnValue({ matches: false, media: "", onchange: null,
     addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: () => true });
-  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.startsWith("/api/pilot/count/deliveries")) return deliveries();
     if (init?.method !== "POST") return Response.json(current);
     sent.push(String(init.body)); throw new Error("no answer");
   }));
@@ -56,7 +60,7 @@ async function mount() {
   const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root);
   await act(async () => root.render(<CountClient initialScope={{ businessId: scope.tenantId, venueId: scope.venueId }} />)); return container;
 }
-async function open() { saveCountForm(localStorage, freshCountForm(user, session)); return mount(); }
+async function open(counted = session) { saveCountForm(localStorage, freshCountForm(user, counted)); return mount(); }
 const input = (container: ParentNode, line: string) => container.querySelector<HTMLInputElement>(`input[data-count-key="${line}"]`)!;
 const tick = (container: ParentNode, line: string) => container.querySelector<HTMLInputElement>(`input[data-count-review-key="${line}"]`)!;
 const click = (element: HTMLElement) => act(async () => element.click());
@@ -311,5 +315,59 @@ describe("bottles outside the count that change while it is open", () => {
   it("says when stock was read next to the amount to take off", async () => {
     current = { ...withOutside(6), observation: { startedAt: "2026-12-11T10:00:00Z", completedAt: "2026-12-11T10:00:01Z", consistency: "multiquery" } };
     expect(note(await open(), "outside")).toMatch(/^As of .*:00.*, Terroir also has 6 sealed bottles/);
+  });
+});
+
+describe("deliveries that were taken back or counted to zero", () => {
+  // The newer delivery of the 2021 wine was taken back; six of the older one stand.
+  const emptied = (...lots: string[]): StockWorkspace => ({ ...stock, bottles: stock.bottles.filter(row => !lots.includes(row.bottle.lotId)),
+    lots: stock.lots.map(lot => lots.includes(lot.lotId) ? { ...lot, packageCount: 0, materializedCount: 0 } : lot) });
+  const countOf = (...lots: string[]): CountSession => ({ ...session, lots: session.lots.map(lot => lots.includes(lot.lotId) ? { ...lot, packageCount: 0 } : lot) });
+  const tickAll = async (container: ParentNode) => { for (const line of [GROUP, OTHER, ZERO]) await click(tick(container, line)); };
+  const card = (container: ParentNode) => input(container, GROUP).closest("section")!.textContent;
+  const FAILED = "Terroir couldn’t check which deliveries were taken back or counted to zero";
+
+  it("puts extra bottles on the delivery that stands, and sends that", async () => {
+    current = emptied(id(201)); deliveries = known([id(201)]);
+    const container = await open(countOf(id(201))); await type(input(container, GROUP), "8");
+    expect(targets().slice(0, 2)).toEqual(["0", "8"]); expect(card(container)).toContain("extra ones go on the newest that wasn’t taken back or replaced");
+    await tickAll(container); await click(button(container, "Record count"));
+    expect(countSessionCommandSchema.parse(JSON.parse(sent[0]).command).sealedEntries.slice(0, 2).map(entry => [entry.expectedPackages, entry.targetPackages])).toEqual([[0, 0], [6, 8]]);
+  });
+  it("asks for the number again when an earlier screen saved the extra bottle on the reversed delivery", async () => {
+    current = emptied(id(201)); deliveries = known([id(201)]); const counted = countOf(id(201)), form = freshCountForm(user, counted);
+    saveCountForm(localStorage, { ...form, sealedTargets: { ...form.sealedTargets, [target(id(201))]: "2" } });
+    const container = await mount(); expect(input(container, GROUP).value).toBe(""); expect(tick(container, GROUP).disabled).toBe(true);
+    await type(input(container, GROUP), "8"); expect(targets().slice(0, 2)).toEqual(["0", "8"]); expect(tick(container, GROUP).disabled).toBe(false);
+  });
+  it("says that extra bottles must be received when no delivery there stands", async () => {
+    deliveries = known([id(201), id(202)]); const container = await open();
+    expect(card(container)).toContain("Extra bottles must be received"); expect(card(container)).toContain("receive only bottles that stock doesn’t show");
+    await type(input(container, GROUP), "10"); expect(input(container, GROUP).value).toBe("10"); expect(card(container)).toContain("from 0 to 9"); expect(tick(container, GROUP).disabled).toBe(true);
+    await type(input(container, GROUP), "7"); expect(targets().slice(0, 2)).toEqual(["3", "4"]); expect(tick(container, GROUP).disabled).toBe(false);
+  });
+  it.each([404, 503])("works as before when that read answers %i, and says so once", async (status) => {
+    current = emptied(id(201)); deliveries = () => new Response("{}", { status });
+    const plan = await mount(); expect(plan.textContent!.split(FAILED)).toHaveLength(2); expect(button(plan, "Start counting (3 lines)")).toBeTruthy();
+    await act(async () => roots.splice(0)[0].unmount());
+    const container = await open(countOf(id(201))); expect(container.textContent!.split(FAILED)).toHaveLength(2);
+    await type(input(container, GROUP), "8"); expect(targets().slice(0, 2)).toEqual(["2", "6"]);
+  });
+  it("holds the plan, and never an open count, until the read has settled", async () => {
+    current = emptied(id(201), id(203), id(204)); let release = () => {};
+    deliveries = () => new Promise(resolve => { release = () => resolve(known([id(201)], [id(203)])()); });
+    const plan = await mount(); expect(plan.textContent).toContain("Loading the count plan…");
+    await act(async () => release());
+    await vi.waitFor(() => expect(button(plan, "Start counting (2 lines)")).toBeTruthy());
+    expect(plan.textContent).toContain("Deliveries that were taken back or replaced are left out."); expect(plan.textContent).not.toContain(FAILED);
+    expect(plan.textContent).toContain("1 line can’t be counted here");
+    await act(async () => roots.splice(0)[0].unmount());
+    const container = await open(); expect(input(container, GROUP).disabled).toBe(false); await type(input(container, GROUP), "8"); expect(targets().slice(0, 2)).toEqual(["3", "5"]);
+  });
+  it("leaves a count that was sent as it was sent, so its answer can still be asked for", async () => {
+    current = emptied(id(201)); deliveries = () => new Response("{}", { status: 503 });
+    const first = await open(countOf(id(201))); await type(input(first, GROUP), "8"); await tickAll(first); await click(button(first, "Record count")); expect(sent).toHaveLength(1);
+    await act(async () => roots.splice(0)[0].unmount()); deliveries = known([id(201)]);
+    const container = await mount(); expect(input(container, GROUP).value).toBe("8"); expect(card(container)).not.toContain("Enter a whole number");
   });
 });

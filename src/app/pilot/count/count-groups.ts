@@ -1,6 +1,6 @@
 import type { StockIdentity, StockWorkspace } from "@/domains/custody/stock-read";
 import { countLotTargetKey } from "@/domains/custody/count-form";
-import { allocateSealedCount, groupSealedLots, LOT_COUNT_LIMIT, type LotFacts } from "@/domains/custody/count-lot-groups";
+import { allocateSealedCount, groupSealedLots, LOT_COUNT_LIMIT, sealedCapacity, type LotFacts } from "@/domains/custody/count-lot-groups";
 import { refsFor, vintageWord } from "../service/service-words";
 import { countTails } from "./count-observation-fields";
 import type { OutsideSeen } from "./count-outside";
@@ -15,6 +15,8 @@ export type CountGroupLine = CountLine & {
   name: string; details: string;
   /** The saved lines behind this one, oldest delivery first when `deliveryOrderKnown`. */
   members: CountLine[]; deliveryOrderKnown: boolean;
+  /** Which of `members` were taken back or replaced, so that nothing more can be counted on them. */
+  reversed: boolean[];
   /** Numbers an earlier screen saved per delivery that the input alone doesn't show, in the order of `members`. */
   savedApart: boolean;
   /** Sealed bottles of the same package at the same place that current stock has and this count does not cover. */
@@ -54,7 +56,7 @@ export function placeName(label: string, custodyLocationId: string | undefined, 
   return shared?.label === label ? `${label} (place ref ${shared.ref})` : label;
 }
 /** Current stock by lot id. Only for display and for grouping; a count keeps its own captured numbers. */
-export function stockFacts(data: Pick<StockWorkspace, "bottles" | "lots">): StockFacts {
+export function stockFacts(data: Pick<StockWorkspace, "bottles" | "lots">, reversed?: ReadonlySet<string>): StockFacts {
   const identities = new Map<string, StockIdentity>(data.bottles.map(row => [row.bottle.lotId, row.identity]));
   for (const lot of data.lots) identities.set(lot.lotId, lot.identity);
   const shelves = new Map<string, LotHere[]>();
@@ -64,7 +66,7 @@ export function stockFacts(data: Pick<StockWorkspace, "bottles" | "lots">): Stoc
   }
   const received = new Map(data.lots.map(lot => [lot.lotId, lot.receivedAt]));
   return { identities, shelves, namesakes: namesakePlaces([...data.bottles, ...data.lots]), bottlePlaces: new Map(data.bottles.map(row => [row.bottle.bottleId, row.custodyLocationId])),
-    lots: new Map([...identities].map(([lotId, identity]) => [lotId, { packageId: identity.packageId, receivedAt: received.get(lotId) }])) };
+    lots: new Map([...identities].map(([lotId, identity]) => [lotId, { packageId: identity.packageId, receivedAt: received.get(lotId), reversed: reversed?.has(lotId) }])) };
 }
 
 /** The number shown for several saved targets: their sum, or the text they share when it is no number for any of them. */
@@ -89,22 +91,24 @@ export function countGroupLines(lines: readonly CountLine[], bottleLots: Readonl
     return identity ? { location, wine: identityText(identity), name: identity.wineName, details: identityDetails(identity) } : { location, wine: line.wine, name: line.wine, details: "" };
   };
   const lots = lines.filter(line => line.kind === "lot").map(line => ({ line, lotId: line.id, custodyLocationId: line.locationId }));
-  return [...lines.filter(line => line.kind === "bottle").map(line => ({ ...line, ...shown(line, bottleLots.get(line.id)), members: [line], deliveryOrderKnown: false, savedApart: false, outside: { packages: 0, deliveries: 0 }, outsideWas: null })),
+  return [...lines.filter(line => line.kind === "bottle").map(line => ({ ...line, ...shown(line, bottleLots.get(line.id)), members: [line], reversed: [false], deliveryOrderKnown: false, savedApart: false, outside: { packages: 0, deliveries: 0 }, outsideWas: null })),
     ...groupSealedLots(lots, facts.lots).map(group => {
-      const members = group.lots.map(lot => lot.line);
+      const reversed = group.lots.map(lot => facts.lots.get(lot.lotId)?.reversed ?? false);
+      // A number saved before that was known may raise such a delivery, which the database refuses: it must be typed again.
+      const members = group.lots.map(({ line }, i) => reversed[i] && line.valid && Number(line.value) > line.expected ? { ...line, valid: false } : line);
       // The group is addressed by its lowest lot id, so a changed delivery date never renames it.
       const first = members.reduce((a, b) => (b.id < a.id ? b : a));
-      const max = LOT_COUNT_LIMIT * members.length, expected = members.reduce((sum, member) => sum + member.expected, 0);
+      const max = sealedCapacity(members.map(member => member.expected), reversed), expected = members.reduce((sum, member) => sum + member.expected, 0);
       const valid = members.every(member => member.valid), value = sharedValue(members, max);
       // Numbers saved one delivery at a time can hide changes behind a total that looks right, so they are compared with the spread this screen would save.
       // A lot above the limit can't be recorded here at all, and the screen says so.
-      const uneven = valid && members.every(member => member.expected <= LOT_COUNT_LIMIT) && allocateSealedCount(members.map(member => member.expected), Number(value)).some((count, i) => count !== Number(members[i].value));
+      const uneven = valid && members.every(member => member.expected <= LOT_COUNT_LIMIT) && allocateSealedCount(members.map(member => member.expected), Number(value), reversed).some((count, i) => count !== Number(members[i].value));
       const outside = outsideCount(group.packageId, group.custodyLocationId, members, facts);
       const outsideWas = members.map(member => seen[member.key]).find(packages => packages !== undefined && packages !== outside.packages) ?? null;
       return { ...first, ...shown(first, first.id), value, expected, max, valid, reviewed: outsideWas === null && members.every(member => member.reviewed),
         difference: valid ? Number(value) - expected : null, // Names are captured per delivery and can be corrected between two, so every one of them finds the line.
         search: members.flatMap(member => { const identity = facts.identities.get(member.id); return [member.id, member.wine, ...(identity ? [identityText(identity), identity.producerName] : [])]; }).join(" "),
-        members, deliveryOrderKnown: group.deliveryOrderKnown,
+        members, reversed, deliveryOrderKnown: group.deliveryOrderKnown,
         uneven, savedApart: uneven || (value === "" && members.some(member => member.value !== "")), outside, outsideWas,
         // Bottles outside this count may stand on the shelf, so such a line is never folded away as an empty one.
         nothingExpected: expected === 0 && outside.packages === 0 };
@@ -122,6 +126,6 @@ export function countGroupTails(lines: readonly CountGroupLine[]): Map<string, s
  */
 export function sealedTargetsFor(line: CountGroupLine, value: string): Record<string, string> {
   const good = line.members.length > 1 && /^[0-9]{1,10}$/.test(value) && Number(value) <= line.max;
-  const targets = good ? allocateSealedCount(line.members.map(member => member.expected), Number(value)).map(String) : line.members.map(() => value);
+  const targets = good ? allocateSealedCount(line.members.map(member => member.expected), Number(value), line.reversed).map(String) : line.members.map(() => value);
   return Object.fromEntries(line.members.map((member, i) => [countLotTargetKey({ lotId: member.id, custodyLocationId: member.locationId }), targets[i]]));
 }

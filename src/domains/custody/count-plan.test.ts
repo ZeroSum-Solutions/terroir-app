@@ -65,14 +65,24 @@ describe("createCountPlan order", () => {
 });
 
 describe("a delivery with no bottles left", () => {
-  const empty = (countedToZero: boolean): StockWorkspace => { const data = stock([{ lot: 1, place: 0, pack: 1 }]);
-    return { ...data, bottles: [], lots: data.lots.map(lot => ({ ...lot, packageCount: 0, materializedCount: 0, ...(countedToZero ? { countedToZero: true as const } : {}) })) }; };
-  it("can be counted again once it was counted to zero", () => {
-    const made = plan(empty(true));
-    expect(made.targets.map(target => [target.disposition, target.quantity])).toEqual([["planned", 0]]);
+  const empty = (): StockWorkspace => { const data = stock([{ lot: 1, place: 0, pack: 1 }, { lot: 2, place: 0, pack: 1 }]);
+    return { ...data, bottles: [], lots: data.lots.map(lot => ({ ...lot, packageCount: 0, materializedCount: 0 })) }; };
+  const planned = (data: StockWorkspace, reversed: string[], countedToZero: string[]) =>
+    createCountPlan(data, () => id(next++), "2026-12-15T06:00:00Z", { reversed: new Set(reversed), countedToZero: new Set(countedToZero) });
+  const found = (made: ReturnType<typeof plan>) => Object.fromEntries(made.targets.map(target => [target.lotId, target.disposition]));
+
+  it("can be counted again once it was counted to zero, and not when it was never set up", () => {
+    const made = planned(empty(), [], [id(1)]);
+    expect(found(made)).toEqual({ [id(1)]: "planned", [id(2)]: "unsupported" });
     expect(made.slices.map(slice => countSelectorKeys(slice.selector))).toEqual([[`lot:${id(1)}:${id(500)}`]]);
   });
-  it("stays out of the count when it was never set up, or was taken back out", () => {
-    expect(plan(empty(false)).targets.map(target => target.disposition)).toEqual(["unsupported"]);
+  it("is left out when it was taken back or replaced, set up or not", () => {
+    expect(found(planned(empty(), [id(2)], [id(1)]))).toEqual({ [id(1)]: "planned", [id(2)]: "excluded" });
+    const drunk = empty(); drunk.lots[1].materializedCount = 2;
+    expect(found(planned(drunk, [id(2)], []))[id(2)]).toBe("excluded");
   });
+  it("stays in the count when a reversed delivery still shows bottles, so they can be counted down", () => {
+    expect(found(planned(stock([{ lot: 1, place: 0, pack: 1 }]), [id(1)], []))[id(1)]).toBe("planned");
+  });
+  it("is treated as before when nothing is known about the deliveries", () => expect(found(plan(empty()))).toEqual({ [id(1)]: "unsupported", [id(2)]: "unsupported" }));
 });
