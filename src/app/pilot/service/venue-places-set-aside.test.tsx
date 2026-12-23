@@ -5,7 +5,7 @@ import {VenuePlacesPanel} from "./venue-places-panel";
 import {StockWorkspaceLoader} from "./stock-workspace";
 import {user,scope,id,workspace,bottle,receipt} from "@/domains/custody/venue-place.fixtures.test-helper";
 import {locatedBottleSchema} from "@/domains/custody/stock-read";
-import {readVenuePlaceRecovery,venuePlaceRecoveryKey} from "@/domains/custody/venue-place-recovery";
+import {readVenuePlaceRecovery,setAsideVenuePlace,venuePlaceRecoveryKey} from "@/domains/custody/venue-place-recovery";
 import {captureWorkflowAdmission,type AdmissionFrame} from "@/domains/custody/workflow-admission";
 import {createServiceCommand} from "@/domains/custody/physical-command";
 import type {PhysicalRequest} from "@/domains/custody/physical-request";
@@ -184,5 +184,17 @@ describe("an unanswered place change that can't be sent",()=>{
   await click("Yes, set it aside");await act(async()=>release());
   await until(()=>document.activeElement?.textContent==="The place change was set aside. A copy of it stays in this browser.");
   expect(document.activeElement!.closest("[hidden]")).toBeNull();expect(hiddenFocus).not.toContain(true);
+ });
+});
+describe("storage that can't be read",()=>{
+ const leave=()=>{const event=new Event("terroir:workspace-navigation",{cancelable:true});window.dispatchEvent(event);return !event.defaultPrevented;};
+ it("never says that it kept a copy when there was no text to copy",()=>{
+  expect(setAsideVenuePlace(user,scope,null)).toBe("changed");expect(copies()).toEqual([]);expect(localStorage.getItem(key)).toBeNull();
+ });
+ it("lets a person leave when nothing they typed would be lost, and still holds pours",async()=>{
+  seen=asManager;stubReads();const read=localStorage.getItem.bind(localStorage);
+  vi.spyOn(localStorage,"getItem").mockImplementation(name=>{if(name===key)throw new Error("blocked");return read(name);});
+  await show();await until(()=>container.textContent?.includes("Places couldn’t load")===true);
+  expect(leave()).toBe(true);expect(lastDirty()).toBe(true);
  });
 });

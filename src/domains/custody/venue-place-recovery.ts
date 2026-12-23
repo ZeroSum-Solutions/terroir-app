@@ -36,12 +36,13 @@ export type SetAsideResult="done"|"changed"|"failed";
  * Clears exactly the stored text `expected`, also a change with no answer, which `clearVenuePlace` keeps. Text
  * stored since then is another tab's work and is left alone. A copy is kept beside it first: the change may have been
  * recorded, and only this text holds the key that proves it. Without that copy nothing is cleared.
+ * With no text there is nothing to copy, so the page has to read again.
  */
 export function setAsideVenuePlace(user:string,scope:CustodyScope,expected:string|null,storage=venuePlaceStorage()):SetAsideResult{
  const key=venuePlaceRecoveryKey(user,scope),copy=`${key}:set-aside:${crypto.randomUUID()}`;
  try{
-  if(!storage)return"failed";if(storage.getItem(key)!==expected)return"changed";
-  if(expected!==null){storage.setItem(copy,expected);if(storage.getItem(copy)!==expected)throw new Error("placement_copy_refused");}
+  if(!storage)return"failed";if(expected===null||storage.getItem(key)!==expected)return"changed";
+  storage.setItem(copy,expected);if(storage.getItem(copy)!==expected)throw new Error("placement_copy_refused");
   if(storage.getItem(key)!==expected)return"changed";
   if(write(decodeVenuePlaceRecovery(null,user,scope),storage))return"done";
  }catch{/* What was kept is still there. */}
