@@ -24,10 +24,10 @@ export function afterCutoff(window: Window, value: string) {
   return micros(value) > window.cutoff;
 }
 
-/** The match of a sale whose pour came after the cutoff and still stands: its wine left later, so nothing else explains it. */
-export function pouredAfterCutoff({ window, events, undos, bySale }: Pick<Evidence, "window" | "events" | "undos" | "bySale">, saleId: string) {
+/** The match of a sale whose pour came after an instant and still stands: its wine left later, so nothing else explains it. */
+export function pouredAfter({ events, undos, bySale }: Pick<Evidence, "events" | "undos" | "bySale">, saleId: string, instant: bigint) {
   const link = bySale.get(saleId);
-  return link && afterCutoff(window, events.get(link.physicalEventId)!.occurredAt) && !undos.has(link.physicalEventId) ? link : null;
+  return link && micros(events.get(link.physicalEventId)!.occurredAt) > instant && !undos.has(link.physicalEventId) ? link : null;
 }
 
 /** Whether a pour still stood at an instant: it was never undone, or only later. */

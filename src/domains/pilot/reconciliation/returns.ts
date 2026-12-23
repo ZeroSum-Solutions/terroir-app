@@ -1,5 +1,5 @@
 import { micros, type ReconciliationInput } from "./contract";
-import { afterCutoff, compare, inWindow, pouredAfterCutoff, type Evidence } from "./evidence";
+import { afterCutoff, atOrBeforeOpening, compare, inWindow, pouredAfter, type Evidence } from "./evidence";
 
 type Observation = ReconciliationInput["observations"][number];
 /** IDs of rows whose presence withholds a candidate. They feed the result. */
@@ -11,15 +11,18 @@ export type Cited = Set<string>;
  * needs such a sale: same package, at least the same ml, at or before the
  * void, not linked at cutoff to an active pour, with one undisputed version,
  * each sale used once across prior and current windows. A sale whose pour came
- * after cutoff and stands already explains its own ml, so it is not used twice.
+ * after the count that deducted it, and stands, already explains its own ml
+ * there, so it is not used twice.
  *
  * A return in an earlier window was paired as its own cutoff saw the records.
  * That cutoff is not known here, only that it fell between the return and this
  * opening. So an earlier return uses up every sale it could have been paired
  * with at any instant in that span. One sale is used unless a link or an undo
- * in the span changed the answer. A sale already given back is never offered
- * twice; at worst, more of a gap stays unexplained. An earlier return with
- * several versions uses up a sale too, on purpose: one of them may be true.
+ * in the span changed the answer, or its pour came after the return: a cutoff
+ * before that pour passed the sale over, so an older one is used up as well.
+ * A sale already given back is never offered twice; at worst, more of a gap
+ * stays unexplained. An earlier return with several versions uses up a sale
+ * too, on purpose: one of them may be true.
  */
 export function pairReturns(evidence: Evidence, cited: Cited): Map<string, string> {
   const { input, window, bySale, undos, revised } = evidence;
@@ -54,8 +57,9 @@ export function pairReturns(evidence: Evidence, cited: Cited): Map<string, strin
         if (current) for (const id of versions ?? [sale.id]) cited.add(id);
         continue;
       }
-      const later = current && pouredAfterCutoff(evidence, sale.id);
-      if (later) {
+      const counted = atOrBeforeOpening(window, sale.occurredAt) ? window.opening : window.cutoff;
+      const later = pouredAfter(evidence, sale.id, current ? counted : first);
+      if (current && later) {
         for (const id of [sale.id, later.id, later.physicalEventId]) cited.add(id);
         continue;
       }
@@ -72,6 +76,7 @@ export function pairReturns(evidence: Evidence, cited: Cited): Map<string, strin
         break;
       }
       priorUsed.set(sale.id, status.id);
+      if (later) continue;
       if (!span) break;
       // Only the instants at which this sale was not free can lead to an older one.
       if (span.from > first) first = span.from;

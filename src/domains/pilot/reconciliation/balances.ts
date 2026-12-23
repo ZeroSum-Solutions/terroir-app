@@ -1,5 +1,5 @@
 import { ReconciliationError, type Balance, type ReconciliationInput } from "./contract";
-import { activeAt, afterCutoff, atOrBeforeOpening, inWindow, pouredAfterCutoff, type Evidence } from "./evidence";
+import { activeAt, afterCutoff, atOrBeforeOpening, inWindow, pouredAfter, type Evidence } from "./evidence";
 import { suggest } from "./explain";
 import { pairReturns, type Cited } from "./returns";
 
@@ -112,7 +112,7 @@ function saleTiming(evidence: Evidence, row: Balance, sale: Observation, cited: 
   const undo = undos.get(pour.id);
   const ids = [sale.id, pour.id, link.id];
   if (afterCutoff(window, pour.occurredAt)) {
-    if (pouredAfterCutoff(evidence, sale.id)) suggest(row, "pour_after_cutoff", sale.quantityMl, ...ids);
+    if (pouredAfter(evidence, sale.id, window.cutoff)) suggest(row, "pour_after_cutoff", sale.quantityMl, ...ids);
     else cited.add(undo!.id);
   } else if (atOrBeforeOpening(window, pour.occurredAt) && !afterCutoff(window, link.linkedAt)) {
     if (!activeAtCutoff(evidence, pour.id)) cited.add(undo!.id);

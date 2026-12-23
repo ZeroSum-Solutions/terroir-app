@@ -56,6 +56,61 @@ describe("a sale is given back once across adjacent counts", () => {
   });
 });
 
+describe("a sale poured only after the count that a refund came before", () => {
+  const older = sold(60, onDay(1, "13:00")), newer = sold(61, onDay(1, "14:00"));
+  const first = refunded(70, onDay(1, "15:00")), second = refunded(71, onDay(2, "14:00"));
+  const nextDay = { ...pour, occurredAt: onDay(2, "12:00") };
+  const match = { ...link, observationId: newer.id, linkedAt: onDay(2, "13:00") };
+
+  it("does not let the refund of the next count use the sale that the first refund used", () => {
+    const [night, next] = chain({ observations: [older, newer, first, second], events: [nextDay], links: [match] }, 1500, 1650);
+    expect(only(reconcile(night))).toMatchObject({ varianceMl: 300, unexplainedMl: 0 });
+    expect(pairs(night)).toEqual([[older.id, first.id]]);
+    expect(pairs(next)).toEqual([]);
+    expect(only(reconcile(next))).toMatchObject({ varianceMl: 150, unexplainedMl: 150 });
+  });
+
+  it("does not let a refund use a sale whose later pour already explained the count before", () => {
+    const late = { ...match, linkedAt: onDay(2, "19:00") };
+    const [night, next] = chain({ observations: [newer, second], events: [nextDay], links: [late] }, 1500, 1500);
+    expect(only(reconcile(night))).toMatchObject({ varianceMl: 150, unexplainedMl: 0 });
+    expect(pairs(next)).toEqual([]);
+  });
+
+  it("lets the next refund use a third sale", () => {
+    const third = sold(62, onDay(1, "12:30"));
+    const [, next] = chain({ observations: [older, newer, third, first, second], events: [nextDay], links: [match] }, 1500, 1500);
+    expect(pairs(next)).toEqual([[third.id, second.id]]);
+  });
+
+  it("never explains two counts with one sale, whatever was poured, matched and taken back", () => {
+    let seed = 7, both = 0;
+    const next = (n: number) => (seed = (seed * 48_271) % 2_147_483_647) % n;
+    const minute = (n: number) => `${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`;
+    // Minutes since the first opening: the first count is 6 hours later, the second 30.
+    const when = (minutes: number) => { const total = 720 + minutes; return onDay(1 + Math.floor(total / 1440), minute(total % 1440)); };
+    for (let round = 0; round < 1_000; round += 1) {
+      const sales = Array.from({ length: 4 }, (_, n) => ({ n, at: 1 + next(350) }));
+      const refunds = [refunded(70, when(100 + next(259))), refunded(71, when(361 + next(1_400)))];
+      const events: ReconciliationInput["events"] = [], links: ReconciliationInput["links"] = [];
+      for (const { n, at } of sales) {
+        if (next(3) === 0) continue;
+        const poured = at + next(1_200), linked = poured + next(400);
+        events.push({ ...pour, id: id(80 + n), occurredAt: when(poured) });
+        links.push({ ...link, id: id(90 + n), observationId: id(60 + n), physicalEventId: id(80 + n), linkedAt: when(linked) });
+        if (next(3) === 0) events.push({ ...undo, id: id(100 + n), occurredAt: when(linked + next(300)), reversesEventId: id(80 + n) });
+      }
+      const windows = chain({ observations: [...sales.map(({ n, at }) => sold(60 + n, when(at))), ...refunds], events, links }, 1500, 1500);
+      const used = windows.map(window => only(reconcile(window)).candidates
+        .filter(item => item.kind === "void_or_refund" || item.kind === "pour_after_cutoff")
+        .flatMap(item => item.evidenceIds).filter(one => sales.some(({ n }) => id(60 + n) === one)));
+      expect(used[1].filter(one => used[0].includes(one)), `round ${round}`).toEqual([]);
+      if (used[0].length > 0 && used[1].length > 0) both += 1;
+    }
+    expect(both).toBeGreaterThan(100);
+  });
+});
+
 describe("a sale whose own record is disputed or incomplete", () => {
   const revision = (n: number, sourceRevision: string) => sold(n, early, { sourceEventId: "line-42", sourceRevision });
   const refunds = [refunded(70, onDay(1, "13:00")), refunded(71, onDay(1, "14:00"))];
