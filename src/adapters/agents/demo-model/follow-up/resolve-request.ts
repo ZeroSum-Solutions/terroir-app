@@ -161,8 +161,9 @@ function joinAmount(pending: Pending, said: SaidAmount, answer: Answer | null = 
   if (request.kind === "count") {
     const { options } = pending.listed, container = containerOf(said);
     const counted = { kind: "count" as const, before: request.intent, intent: withQuantity(request.intent, said) };
-    // Bottles and cans were both listed: the container said now picks between them.
-    if (!inMl && container !== undefined && options.some((option) => option.kind === container) && options.some((option) => option.kind !== container)) {
+    // Bottles and cans were both listed: the container said now picks between them. One that wasn't listed needs a yes to the wine the answer points at.
+    const picks = options.some((option) => option.kind === container) || (answer !== null && identifies({ ...answer, kind: undefined }));
+    if (!inMl && container !== undefined && picks && options.some((option) => option.kind !== container)) {
       return { ...counted, followUp: followUpTo(pending, { ...(answer ?? blank()), kind: container }, said) };
     }
     return said.unit === null || said.unit === (inMl ? "ml" : askedKind(reply)) ? { ...counted, followUp } : askAgain(pending);

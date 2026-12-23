@@ -45,15 +45,15 @@ export function takeSize(text: string): { volumeMl?: number; rest: string } {
   return /\bmagnums?\b/i.test(text) ? { volumeMl: 1500, rest: text.replace(/\bmagnums?\b/i, " ") } : { rest: text };
 }
 
-function takeKind(text: string, options: readonly Option[]): { kind?: ReceivingPackageKind; rest: string } {
+function takeKind(text: string, { options, inMl }: Reading): { kind?: ReceivingPackageKind; rest: string } {
   const found = /\b(cans?|kegs?|bag[\s-]*in[\s-]*box(?:es)?)\b/i.exec(text);
   if (found) {
     const said = found[1].toLowerCase();
     return { kind: said.startsWith("can") ? "can" : said.startsWith("keg") ? "keg" : "bag_in_box", rest: text.replace(found[0], " ") };
   }
-  // "The bottle" says something only beside a can or a keg.
-  const mixed = options.some((option) => option.kind !== "bottle") && options.some((option) => option.kind === "bottle");
-  return mixed && /\bbottles?\b/i.test(text) ? { kind: "bottle", rest: text } : { rest: text };
+  // "The bottle" says something only where a can or a keg could be meant. What is poured from is called a bottle, whatever it is.
+  const other = options.some((option) => option.kind !== "bottle") && (!inMl || options.some((option) => option.kind === "bottle"));
+  return other && /\bbottles?\b/i.test(text) ? { kind: "bottle", rest: text } : { rest: text };
 }
 
 /** Sorts the words into the parts of a label. Null when one of them is no part of any. */
@@ -139,9 +139,9 @@ function readPart(text: string, reading: Reading): Answer | null {
     const ref = REF.exec(rest);
     if (ref) { answer.sourceRef = ref[1].slice(0, 64); rest = rest.replace(ref[0], " "); }
   }
-  // "Magnum Red" may be a listed name, and then it is held against the names and the sizes both.
-  const size = reading.options.some((option) => option.name.includes("magnum")) ? takeMeasured(rest) : takeSize(rest);
-  const kind = takeKind(size.rest, reading.options);
+  // "Magnum Red" may be a listed name, and then it is held against the names and the sizes both. "Magnums" is only ever a size.
+  const size = !/\bmagnums\b/i.test(rest) && reading.options.some((option) => option.name.includes("magnum")) ? takeMeasured(rest) : takeSize(rest);
+  const kind = takeKind(size.rest, reading);
   // While ml is counted, "750 ml" may be the bottle's size or what is left in it.
   if (size.volumeMl !== undefined && reading.inMl) answer.problem = "unclear";
   else if (size.volumeMl !== undefined) answer.volumeMl = size.volumeMl;

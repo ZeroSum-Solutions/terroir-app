@@ -20,7 +20,7 @@ const MAX_OPTIONS = 6;
 /** For words that say a count and something more. Nothing is taken from them. */
 export const COUNT_UNCLEAR_TEXT = "That didn’t read as one plain count, so no count was prepared. Say one wine at a time, such as “I counted 4 bottles of Nebbiolo in the cellar”.";
 const OPENED_TEXT = "An open bottle is counted by what’s left in it, so no count was prepared. Say one bottle at a time, such as “I counted 300 ml of Chablis”. To count sealed bottles, say how many are sealed.";
-const SEALED_NAMES = { bottle: "sealed bottles", can: "sealed cans", keg: "sealed kegs", bag_in_box: "sealed bags-in-box" } as const;
+const SEALED_NAMES = { bottle: "sealed bottles", can: "sealed cans", keg: "sealed kegs", bag_in_box: "sealed bags-in-box", mixed: "sealed packages" } as const;
 
 export type CountRequest = Extract<ResolvedRequest, { kind: "count" }>;
 
@@ -112,7 +112,7 @@ export function resolveCountStep(context: AgentContext, asSaid: CountRequest, st
   const maxAllowed = intent.unit === "sealed" ? MAX_SEALED_COUNT : MAX_ML_COUNT;
   if (intent.cases || !Number.isInteger(intent.quantity) || intent.quantity < 0 || intent.quantity > maxAllowed) {
     const kinds = new Set(open.map((item) => optionOf(item).kind));
-    const unitLabel = intent.unit === "ml" ? "the ml left in the bottle" : `${SEALED_NAMES[kinds.size === 1 ? [...kinds][0] : "bottle"]}, from 0 to ${MAX_SEALED_COUNT.toLocaleString("en-US")}`;
+    const unitLabel = intent.unit === "ml" ? "the ml left in the bottle" : `${SEALED_NAMES[kinds.size === 1 ? [...kinds][0] : kinds.size > 1 ? "mixed" : "bottle"]}, from 0 to ${MAX_SEALED_COUNT.toLocaleString("en-US")}`;
     // A wine nobody named is not put forward here: an amount on its own would then stand as a yes to it.
     const names = open.length === 0 || (choice.kind === "confirm" && choice.why === "unnamed") ? [] : [open.length === 1 ? "The wine is:" : "It could be:", ...listOf(open)];
     return { kind: "say", text: [`${COUNT_AMOUNT} ${unitLabel}. ${intent.cases ? "Cases hold different numbers, so no count was prepared." : "No count was prepared."}`, ...names].join("\n") };

@@ -88,9 +88,9 @@ describe("recent deliveries", () => {
     expect(text).toMatch(/^1 delivery of “chablis” in the last \d+ days, with 6 received in all\./);
   });
 
-  it("still keeps the letter that ends a name", async () => {
+  it.each(["Did Cuvée A arrive?", "Did we receive Cuvée A wine?", "When did the Cuvée A bottle arrive?", "Did we receive a Cuvée A case?"])("still keeps the letter that ends a name: %j", async (question) => {
     const cuvee = (n: number, wineName: string) => wineLine(n, identity(n, { producerName: "Alpha", wineName, vintageYear: 2020 }), n, "2026-06-14T10:00:00.000Z");
-    const { text } = await ask("Did Cuvée A arrive?", { receipts: [cuvee(3, "Cuvée A"), cuvee(4, "Cuvée B")] });
+    const { text } = await ask(question, { receipts: [cuvee(3, "Cuvée A"), cuvee(4, "Cuvée B")] });
     expect(text).toContain("1 delivery of “cuvee a”"); expect(text).not.toContain("Cuvée B");
   });
 

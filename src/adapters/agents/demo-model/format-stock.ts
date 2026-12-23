@@ -2,6 +2,7 @@ import type { AgentEntity } from "@/domains/agents/context";
 import type { StockGroup, StockOnHandOutput } from "@/domains/agents/tools/stock-on-hand";
 import type { StockIntent } from "./parse-intent";
 import { fitReply, replyLength } from "./fit-reply";
+import { foldWords, holdsPlace } from "./follow-up/options";
 import { isAuthorizationRefusal, notForYou } from "./lookups/run-lookup";
 import { groupName, matchStock, type StockMatch, type StockTurnResult } from "./stock-reader";
 
@@ -49,7 +50,12 @@ function lines(groups: readonly StockGroup[], openOnly: boolean): string[] {
   ]);
 }
 
-function matching(groups: readonly StockGroup[], intent: StockIntent, entity?: AgentEntity): StockMatch {
+/** The question with its place as it is called here: "Bar Left" when there is one, or else the bar. */
+const placedIn = (groups: readonly StockGroup[], { placeShort, ...intent }: StockIntent): StockIntent =>
+  (placeShort && !groups.some((group) => holdsPlace(foldWords(group.place), intent.placeTokens)) ? { ...intent, placeTokens: placeShort } : intent);
+
+function matching(groups: readonly StockGroup[], asked: StockIntent, entity?: AgentEntity): StockMatch {
+  const intent = placedIn(groups, asked);
   const found = matchStock(groups, intent.wineTokens, intent.placeTokens, { entity, isThisRef: intent.isThisRef });
   return { ...found, groups: found.groups.filter((group) => !intent.openOnly || group.coverage === "partial" || group.openBottles > 0) };
 }
@@ -63,7 +69,7 @@ export const isNotInStock = (stock: Exclude<StockTurnResult, { status: "none" }>
 /** Builds a grounded answer directly from the returned `stock_on_hand` result. */
 export function formatStockAnswer(
   stock: Exclude<StockTurnResult, { status: "none" }>,
-  intent: StockIntent,
+  said: StockIntent,
   entity?: AgentEntity,
 ): string {
   if (stock.status === "refused") {
@@ -73,6 +79,7 @@ export function formatStockAnswer(
   }
   if (stock.status === "error") return "Stock couldn’t be read just now, so there’s nothing to show. Ask again in a moment.";
 
+  const intent = placedIn(stock.output.groups, said);
   const onPage = intent.wineTokens.length === 0 && intent.isThisRef;
   if (onPage && !(entity && /^(?:wine|package|bottle)$/.test(entity.kind))) return NO_THIS;
 

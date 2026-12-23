@@ -10,6 +10,8 @@ export type StockIntent = {
   rawQuery: string;
   wineTokens: string[];
   placeTokens: string[];
+  /** The place without the "left" that ended it. It stands only when no place here is called "Bar Left". */
+  placeShort?: string[];
   isThisRef: boolean;
   /** "Which bottles are open?": only open bottles are wanted. */
   openOnly: boolean;
@@ -35,8 +37,8 @@ const UNSUPPORTED_ACTION = /^\s*(?:order|transfer|delete|remove|pour|open|close|
 const STOCK_SIGNAL = /\b(?:stock|inventory|on\s+hand|how\s+many|how\s+much|what(?:'s|s|\s+is)\s+here|what\s+do\s+we\s+have|do\s+we\s+have|any\b.+\bleft|in\s+bin|in\s+rack|in\s+cellar|in\s+bar|at\s+bin|at\s+rack|at\s+cellar|at\s+bar|bin|rack|cellar|bar|wine|wines|bottle|bottles|sealed|open|packages?|lots?|count)\b/i;
 const OPEN_ONLY = /\bopen\b/i;
 const NOT_OPEN_ONLY = /\b(?:sealed|unopened|closed)\b/i;
-/** Points at the wine on the page. "This morning" is a time, and "the current stock" or "current wines" are the whole venue's. */
-const THIS_REF = /\bthis\b(?!\s+(?:morning|afternoon|evening|week|month|year|time)\b)|\b(?:selected|current)\s+(?:wine|bottle|package)\b(?!\s+(?:stock|lists?|counts?|inventory|levels?|totals?|selection|range|menu|cellar)\b)/i;
+/** Points at the wine on the page. "This morning" is a time, and "the current wine stock" is the whole venue's; what is selected never is. */
+const THIS_REF = /\bthis\b(?!\s+(?:morning|afternoon|evening|week|month|year|time)\b)|\bselected\s+(?:wine|bottle|package)\b|\bcurrent\s+(?:wine|bottle|package)\b(?!\s+(?:stock|lists?|counts?|inventory|levels?|totals?|selection|range|menu|cellar)\b)/i;
 /** A comma belongs to the place only before another numbered part: "Bin 1, Rack 2". */
 const PLACE_CLAUSE = /\b(?:in|at)\s+(?!the\s+bottle\b|this\s+bottle\b|bottle\b|stock\b|hand\b|total\b)([^?,.;!]+(?:,\s*[a-z]+\s+(?:\d+|[a-z])\b)*)$/i;
 
@@ -51,8 +53,8 @@ export function normalizeText(text: string): string {
     .trim();
 }
 
-/** What an article stands before, so "Chablis a week ago" holds no "Chablis A". */
-const COUNTED_NOUN = /^(?:bottle|case|can|package|lot|wine|glass|day|week|month|year|hour|night)$/;
+/** What an article stands before after a name, so "Chablis a week ago" holds no "Chablis A". A "Cuvée A bottle" does hold one. */
+const PER_NOUN = /^(?:glass|day|week|month|year|hour|night)$/;
 
 /** The words that can name a wine. `notNames`: words the question itself uses, on top of the everyday ones. */
 export function tokenize(text: string, notNames: ReadonlySet<string> = new Set()): string[] {
@@ -60,7 +62,7 @@ export function tokenize(text: string, notNames: ReadonlySet<string> = new Set()
   if (!normalized) return [];
   const isNameWord = (word: string | undefined) => word !== undefined && !STOP_WORDS.has(word) && !notNames.has(word);
   // "Cuvée A" is not "Cuvée": a letter after a name's word belongs to it, as in "Block A Shiraz". Anywhere else "a" is an article.
-  const inName = (at: number, all: readonly string[]) => isNameWord(all[at - 1]) && !COUNTED_NOUN.test(all[at + 1] ?? "");
+  const inName = (at: number, all: readonly string[]) => isNameWord(all[at - 1]) && !PER_NOUN.test(all[at + 1] ?? "");
   return normalized.split(" ").filter((word, at, all) => isNameWord(word) || (word === "a" && inName(at, all)));
 }
 
@@ -70,9 +72,11 @@ export function tokenizePlace(text: string): string[] {
   return normalized.split(" ").filter((word) => word.length > 0 && word !== "the" && word !== "my" && word !== "our");
 }
 
+const LEFT = /\s+(?:left|remaining)$/i;
+
 function splitPlace(clause: string): { winePart: string; placePart: string } {
   // "In the cellar are left": the place is the cellar.
-  const cleaned = clause.replace(/[?!.,;\s]+$/g, "").replace(/(\b(?:in|at)\s.*?)\s+(?:(?:are|is)\s+)?(?:left|remaining)$/i, "$1").trim();
+  const cleaned = clause.replace(/[?!.,;\s]+$/g, "").replace(/(\b(?:in|at)\s.*?)\s+(?:are|is)\s+(?:left|remaining)$/i, "$1").trim();
   const match = PLACE_CLAUSE.exec(cleaned);
   if (!match) return { winePart: cleaned, placePart: "" };
   return {
@@ -104,6 +108,7 @@ export function parseGuidedIntent(raw: string): GuidedIntent {
       rawQuery: trimmed,
       wineTokens: tokenize(winePart),
       placeTokens: tokenizePlace(placePart),
+      ...(LEFT.test(placePart) ? { placeShort: tokenizePlace(placePart.replace(LEFT, "")) } : {}),
       isThisRef: THIS_REF.test(winePart),
       openOnly: OPEN_ONLY.test(trimmed) && !NOT_OPEN_ONLY.test(trimmed),
     };

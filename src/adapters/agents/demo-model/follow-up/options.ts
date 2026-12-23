@@ -41,9 +41,8 @@ export function holdsPlace(place: readonly string[], said: readonly string[]): b
     : place.includes(word)));
 }
 
-/** "Magnum" said of a wine: a word of its name, or its size. */
-export const isMagnum = ({ name, volumeMl }: Pick<Option, "name" | "volumeMl">, word: string): boolean =>
-  /^magnums?$/.test(word) && (volumeMl === 1500 || name.includes("magnum"));
+/** "Magnum" said of a wine this size. A name that holds the word is held against it like any other. */
+export const isMagnumSize = ({ volumeMl }: Pick<Option, "volumeMl">, word: string): boolean => volumeMl === 1500 && /^magnums?$/.test(word);
 
 const STOCK_TAIL = / \((?:sealed, delivery|open bottle) ([0-9a-z]+)\)$/i;
 

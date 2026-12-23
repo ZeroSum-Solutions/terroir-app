@@ -1,5 +1,5 @@
 import { identifies, type Answer } from "./answer";
-import { holdsPhrase, isMagnum, type Option } from "./options";
+import { holdsPhrase, isMagnumSize, type Option } from "./options";
 import type { ConfirmWhy, UnusedWhy } from "./questions";
 
 /** An answer and what it was said in reply to. Words only: every row still comes from this turn's read. */
@@ -44,7 +44,7 @@ function fits(option: Option, answer: Answer, mode: Mode): boolean {
     && answer.codes.every((code) => option.code === code)
     && answer.places.every((place) => holdsPhrase(option.place, place))
     && answer.spots.every((spot) => option.place.includes(spot) || (mode.spots === true && option.name.includes(spot)))
-    && answer.phrases.every((phrase) => holdsPhrase(option.name, phrase) || holdsPhrase(option.place, phrase) || (phrase.length === 1 && isMagnum(option, phrase[0]))
+    && answer.phrases.every((phrase) => holdsPhrase(option.name, phrase) || holdsPhrase(option.place, phrase) || (phrase.length === 1 && isMagnumSize(option, phrase[0]))
       || (mode.loose === true && phrase.length === 1 && phrase[0].length > 2 && words.some((word) => word.startsWith(phrase[0]))))
     && (answer.not === undefined || !fits(option, answer.not, { spots: true, named: true }));
 }
@@ -114,9 +114,13 @@ export function choose<T>(pool: readonly T[], optionOf: (row: T) => Option, foll
     const other = select(live, answers);
     if (other.length > 0) return settle(other, "unlisted");
   }
+  const near = base.length > 0 ? base : live;
+  // "The bottles in the bar" where the bar has a keg: the place picks it, and the container needs a yes.
+  const inAnyKind = { ...answer, kind: undefined };
+  const otherKind = answer.kind !== undefined && identifies(inAnyKind) ? select(near, [inAnyKind]) : [];
+  if (otherKind.length > 0) return settle(otherKind, "differs");
   const again = all.filter(({ option }) => option.label === follow.doubted);
   if (again.length > 0) return settle(again, "refused");
-  const near = base.length > 0 ? base : live;
   if (answer.vintages.length > 0) {
     const inName = select(near, [answer], { named: true });
     const undated = select(near, [{ ...answer, vintages: [] }]).filter(({ option }) => option.vintageUnknown);

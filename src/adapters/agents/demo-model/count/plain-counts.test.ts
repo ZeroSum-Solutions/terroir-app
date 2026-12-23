@@ -20,10 +20,16 @@ describe("a plain count of one wine", () => {
     "I counted 4 sealed bottles of Nebbiolo", "I counted 4 btls of Nebbiolo", "I counted 4 packages of Nebbiolo", "I counted 4 unopened bottles of Nebbiolo",
     "I counted 4 bottles of Nebbiolo in the cellar", "I counted 4 bottles of Nebbiolo at the Cellar.", "I counted 4 of the 2019 Nebbiolo", "I counted 4 bottles of Alpha Nebbiolo 2019",
     "I counted 4 bottles of 2019 Nebbiolo from Alpha", "I counted 4 bottles of Nebbiolo 2019 750 ml", "I counted 4 bottles of Nebbiolo wine",
-    "I counted 4 bottles of Nebbiolo in stock", "I counted 4 bottles of Nebbiolo in total", "I counted 4 bottles of Nebbiolo here", "I counted 4 bottles of Nebbiolo left", "I counted 4 bottles of Nebbiolo right now",
+    "I counted 4 bottles of Nebbiolo in stock", "I counted 4 bottles of Nebbiolo in total", "I counted 4 bottles of Nebbiolo here", "I counted 4 bottles of Nebbiolo right now",
     "I counted 4 bottles of Nebbiolo please", "I counted 4 bottles of Nebbiolo on hand", "I counted 4 bottles of our Nebbiolo", "I counted 4 bottles of Alpha · Nebbiolo · 2019 · 750 ml",
   ])("prepares it from %j", async (words) => {
     expect((await converse([words], data())).counts).toEqual([NEBBIOLO_4]);
+  });
+
+  it("asks once when “left” may end the wine’s name", async () => {
+    const { counts, texts } = await converse(["I counted 4 bottles of Nebbiolo left", "yes"], data());
+    expect(texts[0]).toMatch(/^“Left” or “remaining” isn’t in its name\. Is it the one you counted\?/);
+    expect(counts).toEqual([NEBBIOLO_4]);
   });
 
   it.each([

@@ -34,6 +34,10 @@ describe("a stock answer about one name", () => {
     const answer = await ask("How many bottles of Cuvée A are left?", stock(["Alpha", "Cuvée A", 5, "Bar"], ["Alpha", "Cuvée B", 3, "Bar"]));
     expect(answer).toContain("5 sealed"); expect(answer).not.toContain("Cuvée B");
   });
+  it.each(["How many Cuvée A wine bottles are left?", "How many Cuvée A bottles are left?", "How many cases of Cuvée A wine are there?"])("keeps the letter before a container’s word: %j", async (question) => {
+    const answer = await ask(question, stock(["Alpha", "Cuvée A", 9, "Bar"], ["Alpha", "Cuvée B", 6, "Bar"]));
+    expect(answer).toContain("9 sealed"); expect(answer).not.toMatch(/Cuvée B|15/);
+  });
   it("still finds a wine with “at” in its name", async () => {
     expect(await ask("How many bottles of Meadow at Dawn are left", stock(["Alpha", "Meadow at Dawn", 5, "Bar"]))).toContain("5 sealed");
     expect(await ask("How many bottles of Meadow at Dawn", stock(["Alpha", "Meadow at Dawn", 5, "Bar"]))).toContain("5 sealed");
@@ -54,6 +58,11 @@ describe("“this wine” in a stock question", () => {
     expect(await ask(question, data())).toContain("50 sealed");
     const { last } = await converse([question], data(), { entity: { kind: "wine", id: wine(1, "Alpha", "Chablis").wineId } });
     expect(last).toContain("Nebbiolo"); expect(last).toContain("Chablis");
+  });
+  it.each(["Show selected wine stock", "Show the selected bottle count", "What is the selected wine stock?"])("keeps “selected” to the wine on the page: %j", async (question) => {
+    const { last } = await converse([question], data(), { entity: { kind: "wine", id: wine(1, "Alpha", "Chablis").wineId } });
+    expect(last).toContain("2 sealed"); expect(last).not.toContain("Nebbiolo");
+    expect(await ask(question, data())).toMatch(/^No wine is open on this page/);
   });
   it("holds to this wine when a place is said too", async () => {
     const split: FakeData = { stock: { lots: [lot(1, 1, 9, wine(1, "Alpha", "Nebbiolo"), { locationLabel: "Bar" }), lot(2, 1, 6, wine(2, "Beta", "Chablis"), { locationLabel: "Bar" }), lot(3, 2, 5, wine(1, "Alpha", "Nebbiolo"), { locationLabel: "Cellar" })], bottles: [] } };
@@ -77,6 +86,15 @@ describe("a place and its numbers", () => {
     expect(await ask("How many bottles are in Bin 2?", data)).toBe("Nothing on record here matches “bin 2”.");
     expect(await ask("How many bottles are in Bin 1, Rack 2?", data)).toMatch(/^Bin 1, Rack 2\n- .*9 sealed/);
     expect(await ask("How many bottles are in Rack 2?", data)).toContain("9 sealed");
+  });
+  it.each(["How many bottles are in Bar Left?", "What is in Bar Left?", "How many bottles are left in Bar Left?"])("keeps “left” when a place here has it: %j", async (question) => {
+    const answer = await ask(question, stock(["Alpha", "Nebbiolo", 6, "Bar Left"], ["Alpha", "Nebbiolo", 9, "Bar Right"]));
+    expect(answer).toContain("6 sealed"); expect(answer).not.toMatch(/Bar Right|15/);
+  });
+  it.each(["How many bottles are in the bar left?", "How many bottles of Nebbiolo in the bar are left?", "Any Nebbiolo in the bar remaining?"])("reads the place without it when none has it: %j", async (question) => {
+    const answer = await ask(question, stock(["Alpha", "Nebbiolo", 6, "Bar"], ["Alpha", "Nebbiolo", 9, "Cellar"]));
+    expect(answer).toContain("6 sealed"); expect(answer).not.toContain("Cellar");
+    expect(await ask("How many bottles are in the garage left?", stock(["Alpha", "Nebbiolo", 6, "Bar"]))).toBe("Nothing on record here matches “garage”.");
   });
   it("says so when the words name a place and no wine, and adds nothing up", async () => {
     const answer = await ask("How many bottles of Bin 389 are left?", stock(["Alpha", "Riesling", 6, "Bin 389"], ["Beta", "Merlot", 9, "Bin 389"]));
