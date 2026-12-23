@@ -29,8 +29,8 @@ export type RefusalWords = Readonly<{ title: string; notice: string; discarded: 
 const WORDS: Readonly<Record<string, RefusalWords>> = {
   PHYSICAL_REVERSAL_INVALID: {
     title: "Not recorded: this can’t be undone",
-    notice: "Not recorded: this can’t be undone, because the bottle was counted after it, it was undone already or the amount no longer fits in the bottle. Discard this. If the bottle’s level is wrong then, count the bottle again.",
-    discarded: "Discarded. Stock is reloading. If the bottle’s level is wrong once it shows, count the bottle again.",
+    notice: "Not recorded: this can’t be undone. It was undone already, the bottle was counted or changed since, or the amount no longer fits. Discard this to see stock as it is now.",
+    discarded: "Discarded. Stock is reloading. If it is wrong once it shows, count what is really there.",
   },
   PHYSICAL_COUNT_DELIVERY_REVERSED: {
     title: "Not recorded: a delivery in this count was taken back or replaced",

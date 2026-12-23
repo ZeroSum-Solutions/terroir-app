@@ -236,8 +236,9 @@ the one behind counts (`pilot_commit_count`). A call that is already running, fo
 lock, keeps the old rule and can still write by it after the migration has committed. `pnpm db:migrate` does not wait
 for such a call.
 
-1. Release the app of the same version first. An older app drops an assistant count from its list when 0189 adds
-   `undoBlock` to it, and reads the new count refusal as "not confirmed", so it keeps offering to send it again.
+1. Release the app of the same version first. An older app can't read an assistant count once 0189 adds `undoBlock` to
+   it: one such count makes the whole count list fail and leaves counts in a reloaded chat without a status. It also
+   reads the new count refusal as "not confirmed", so it keeps offering to send it again.
 2. Stop everything that writes: the app, the assistant, jobs and direct API calls. Keep it stopped until step 5.
 3. Check that no old call is left. Run this as `postgres`. The first query must be `true`, or the second hides other
    users' sessions. The second and third must return no rows:
