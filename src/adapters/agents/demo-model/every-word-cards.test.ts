@@ -13,6 +13,9 @@ const CUVEES = ["Alpha, Cuvée A, 2020, 750, bottle, Bar, 6", "Alpha, Cuvée B, 
 const CRIMES = ["Epsilon, 19 Crimes, 2020, 750, bottle, Bar, 6"], PLAIN = [`${CHABLIS}, Bar, 6`];
 const MAGNUM_RED = "Alpha, Magnum Red, 2020, 750, bottle, Bar, 6", RED_MAGNUM = "Beta, Red, 2020, 1500, bottle, Bar, 6";
 
+/** The last word of `text`, matched as it is written. */
+const lastWord = (text: string) => new RegExp(text.split(" ").at(-1)!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+
 /** What was found, the stock, what was said (" > " between messages), and every card there may be with the message that made it. `says` is in the last reply. */
 type Case = readonly [found: string, stock: readonly Row[], said: string, card: string | null, says?: RegExp, entity?: Entity];
 
@@ -110,9 +113,9 @@ const CASES: readonly Case[] = [
   ["N7h", PLAIN, "I counted 6-12 bottles of Chablis", null],
   // Neon 3.8: what a delivery card can't hold, on the first message and after "which one".
   ...["$240", "$20 each", "cost $120", "2 broken", "minus 1", "2026-12-20", "on Dec 20", "not the magnum"].flatMap((extra, at): Case[] => [
-    [`N8.${at}a`, PLAIN, `Receive 6 bottles of Chablis, ${extra}`, null, new RegExp(extra.split(" ").at(-1)!.replace("$", "\\$"))],
+    [`N8.${at}a`, PLAIN, `Receive 6 bottles of Chablis, ${extra}`, null, lastWord(extra)],
     [`N8.${at}b`, TWO_SIZES, `Receive 6 bottles of Chablis, ${extra} > Chablis`, null],
-    [`N8.${at}c`, PLAIN, `I counted 6 bottles of Chablis, ${extra}`, null, new RegExp(extra.split(" ").at(-1)!.replace("$", "\\$"))],
+    [`N8.${at}c`, PLAIN, `I counted 6 bottles of Chablis, ${extra}`, null, lastWord(extra)],
   ]),
   ["N8.8", PLAIN, "Receive 6 bottles of Chablis last month", null, /last month/],
   ["N8.9", PLAIN, "Receive 6 bottles of Chablis 2 days ago", null, /2 days ago/],
