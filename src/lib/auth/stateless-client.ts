@@ -4,10 +4,10 @@ import { requireSupabasePublicConfig } from "@/lib/supabase/config";
 import type { Database } from "@/types/database";
 
 /**
- * A client for checking a password, and nothing else. It keeps its session in memory only and never sees the
- * request's cookies, so the check cannot replace the session the person already has.
+ * An Auth client with the public key and no storage. It never sees the request's cookies and cannot write one, so
+ * what it is asked about is only ever the token or the password it is handed.
  */
-export function createPasswordCheckClient() {
+export function createStatelessAuthClient() {
   const config = requireSupabasePublicConfig();
   return createClient<Database>(config.url, config.publishableKey, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },

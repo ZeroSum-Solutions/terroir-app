@@ -2,14 +2,21 @@ import { readPilotJson, pilotBodyResponse } from "@/lib/pilot/request-body";
 import { z } from "zod";
 
 import { consumeAuthAttempt } from "@/lib/auth/attempt-rate-limit";
-import { classifyAuthError, isSameOrigin, readVerifiedUser } from "@/lib/auth/session-http";
-import { createClient, createVerifiedSessionClient } from "@/lib/supabase/server";
+import { clearSessionCookies, endSessions, isSessionEnded, pinSession } from "@/lib/auth/pinned-session";
+import { classifyAuthError, isSameOrigin } from "@/lib/auth/session-http";
+import { createVerifiedSessionClient } from "@/lib/supabase/server";
 import { noteFailure } from "@/lib/observability/note-failure";
 
 const credentialsSchema = z.object({
   email: z.string().trim().email().max(320),
   password: z.string().min(1).max(1024),
 }).strict();
+
+const accountId = z.string().min(1).max(64);
+const signOutSchema = z.union([
+  z.object({ scope: z.undefined().optional(), account: accountId.optional() }).strict(),
+  z.object({ scope: z.literal("everywhere"), account: accountId }).strict(),
+]);
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
@@ -64,31 +71,41 @@ export async function POST(request: Request): Promise<Response> {
 }
 
 /**
- * Signs this device out. `?scope=everywhere` ends every session of the account instead, this one included. Anything
- * else in the query is refused, so a mistyped scope never passes for the wider sign-out.
+ * Signs this device out. `?scope=everywhere` ends every session of the account instead, this one included.
+ * `account` is the account the screen is showing: when someone else is signed in by now, nothing is ended. The wider
+ * sign-out requires it. Anything else in the query is refused, so a mistyped scope never passes for the wider one.
  */
 export async function DELETE(request: Request): Promise<Response> {
   if (!isSameOrigin(request)) return json("Request not allowed.", 403);
-  const params = new URL(request.url).searchParams;
-  const everywhere = params.size === 1 && params.get("scope") === "everywhere";
-  if (params.size > 0 && !everywhere) return json("Check the sign-out request.", 400);
+  const query = signOutSchema.safeParse(Object.fromEntries(new URL(request.url).searchParams));
+  if (!query.success || new URL(request.url).searchParams.size !== Object.keys(query.data).length) return json("Check the sign-out request.", 400);
+  const { scope, account } = query.data;
 
   try {
-    const supabase = await createClient();
-    if (everywhere) {
-      // Auth's sign-out reports success for a session that has already ended, without ending the others.
-      const verified = await readVerifiedUser(supabase);
-      if ("status" in verified) {
-        if (verified.status === 401) return json("Sign in again to continue.", 401);
-        noteFailure(verified.error);
-        return json("Sign-out is temporarily unavailable.", 503);
-      }
+    const session = await pinSession();
+    if (!("user" in session)) {
+      if (!session.ended) return signOutUnavailable(session.error);
+      return scope === "everywhere" ? json("Sign in again to continue.", 401) : await signedOutHere();
     }
-    const { error } = await supabase.auth.signOut({ scope: everywhere ? "global" : "local" });
-    if (error) { noteFailure(error); return json("Sign-out is temporarily unavailable.", 503); }
-    return new Response(null, { status: 204, headers: NO_STORE });
+    if (account !== undefined && account !== session.user.id) return json("Someone else is signed in on this device now, so nothing was signed out.", 409);
+
+    const error = await endSessions(session.accessToken, scope === "everywhere" ? "global" : "local");
+    if (error && !isSessionEnded(error)) return signOutUnavailable(error);
+    // This sign-in ended before the others could be: only this device is known to be out.
+    if (error && scope === "everywhere") return json("Sign in again to continue.", 401);
+    return await signedOutHere();
   } catch (error) {
-    noteFailure(error);
-    return json("Sign-out is temporarily unavailable.", 503);
+    return signOutUnavailable(error);
   }
+}
+
+/** Only once Auth ended the session, or said it was already over. */
+async function signedOutHere(): Promise<Response> {
+  await clearSessionCookies();
+  return new Response(null, { status: 204, headers: NO_STORE });
+}
+
+function signOutUnavailable(error: unknown): Response {
+  noteFailure(error);
+  return json("Sign-out is temporarily unavailable.", 503);
 }

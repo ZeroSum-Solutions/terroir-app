@@ -1,147 +1,195 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
+import {
+  PUBLIC_KEY, alice, calls, clock, jar, refusal, replies, resetFakeAuth, rewriteCookie, secondsFromNow, sent, signInAs, signedInCookie, victim, written,
+} from "@/lib/auth/fake-auth.test-helper";
 
-const mocks = vi.hoisted(() => ({ session: vi.fn(), checker: vi.fn() }));
-vi.mock("@/lib/supabase/server", () => ({ createClient: mocks.session }));
-vi.mock("./password-check-client", () => ({ createPasswordCheckClient: mocks.checker }));
-import { accountResponse, changePasswordResponse } from "./account-http";
+const noteFailure = vi.hoisted(() => vi.fn());
+vi.mock("next/headers", () => ({ cookies: async () => jar }));
+vi.mock("@/lib/observability/note-failure", () => ({ noteFailure }));
+import { PASSWORD_GUESS_LIMIT, accountResponse, changePasswordResponse } from "./account-http";
 
 const origin = "http://127.0.0.1:3100";
-const user = { id: "account-1", email: "person@example.test", phone: "555", user_metadata: { secret: "metadata" } };
-const typed = { currentPassword: "current-Secret-1", newPassword: "brand-new-Secret-2", confirmation: "brand-new-Secret-2" };
+const typed = { accountId: alice.id, currentPassword: alice.password, newPassword: "brand-new-Secret-2", confirmation: "brand-new-Secret-2" };
+const CHECK = "POST token?grant_type=password";
+const RENEW = "POST token?grant_type=refresh_token";
+const unreachable = () => { throw new TypeError("transport detail"); };
 
-/** Every Auth call in the order it was made. */
-let calls: string[];
-function sessionClient(overrides: Record<string, unknown> = {}) {
-  const auth = {
-    getUser: vi.fn(async () => { calls.push("getUser"); return { data: { user }, error: null }; }),
-    updateUser: vi.fn(async () => { calls.push("update"); return { data: { user }, error: null }; }),
-    signOut: vi.fn(async ({ scope }: { scope: string }) => { calls.push(`signOut:${scope}`); return { error: null }; }),
-    ...overrides,
-  };
-  mocks.session.mockResolvedValue({ auth });
-  return auth;
-}
-function checkClient(overrides: Record<string, unknown> = {}) {
-  const auth = {
-    signInWithPassword: vi.fn(async () => { calls.push("check"); return { data: { user: { id: user.id } }, error: null }; }),
-    signOut: vi.fn(async ({ scope }: { scope: string }) => { calls.push(`checkSignOut:${scope}`); return { error: null }; }),
-    ...overrides,
-  };
-  mocks.checker.mockReturnValue({ auth });
-  return auth;
-}
-const failing = (error: unknown) => vi.fn().mockResolvedValue({ data: { user: null }, error });
-
-function request(body: unknown = typed, requestOrigin: string | null = origin) {
+function request(body: unknown = typed, requestOrigin: string | null = origin, address = "192.0.2.1") {
   return new Request(`${origin}/api/pilot/account/password`, {
-    method: "POST", headers: { "Content-Type": "application/json", ...(requestOrigin ? { Origin: requestOrigin } : {}) },
+    method: "POST", headers: { "Content-Type": "application/json", "x-real-ip": address, ...(requestOrigin ? { Origin: requestOrigin } : {}) },
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
 }
-/** Sends a change and checks the two things every answer must hold: never stored, never repeating a typed password. */
-async function change(body?: unknown, requestOrigin?: string | null) {
-  const response = await changePasswordResponse(request(body, requestOrigin));
+/** Checks what every answer must hold: never stored, no typed password or word of Auth's in it, and a 503 leaves its cause. */
+async function change(...args: Parameters<typeof request>) {
+  noteFailure.mockClear();
+  const response = await changePasswordResponse(request(...args));
   const text = await response.text();
-  for (const secret of Object.values(typed)) expect(text).not.toContain(secret);
+  for (const secret of [typed.currentPassword, typed.newPassword, "transport detail", "refused\""]) expect(text).not.toContain(secret);
   expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(noteFailure.mock.calls.length > 0).toBe(response.status === 503);
   return { status: response.status, body: JSON.parse(text) as Record<string, unknown>, headers: response.headers };
 }
+const asked = (what: string) => calls.filter((call) => call.what === what).length;
 
 beforeEach(() => {
-  calls = [];
+  resetFakeAuth();
   __resetRateLimitForTests();
-  mocks.session.mockReset(); mocks.checker.mockReset();
+  vi.spyOn(console, "error").mockImplementation(() => {});
   vi.stubEnv("NEXT_PUBLIC_APP_URL", origin);
 });
-afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("who is signed in", () => {
   it("returns only the verified id and email, never stored", async () => {
-    sessionClient();
+    await signInAs(alice);
     const response = await accountResponse();
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(await response.json()).toEqual({ accountId: "account-1", email: "person@example.test" });
+    expect(await response.json()).toEqual({ accountId: alice.id, email: alice.email });
   });
 
   it("names an account without an email as having none", async () => {
-    sessionClient({ getUser: vi.fn().mockResolvedValue({ data: { user: { id: "account-1", email: "" } }, error: null }) });
-    expect(await (await accountResponse()).json()).toEqual({ accountId: "account-1", email: null });
+    await signInAs(alice); replies.set("GET user", () => Response.json({ id: alice.id, email: "" }));
+    expect(await (await accountResponse()).json()).toEqual({ accountId: alice.id, email: null });
   });
 
   it("separates signed out from an Auth that cannot say", async () => {
-    for (const [error, status] of [[{ status: 400, name: "AuthSessionMissingError" }, 401], [{ status: 403 }, 401], [null, 401], [{ status: 0 }, 503], [{ status: 502 }, 503], [{ status: 429 }, 503]] as const) {
-      sessionClient({ getUser: failing(error) });
-      expect((await accountResponse()).status).toBe(status);
+    expect((await accountResponse()).status).toBe(401);
+    for (const [reply, status] of [[refusal(403, "session_not_found"), 401], [refusal(401), 401], [refusal(502), 503], [refusal(429), 503], [unreachable, 503]] as const) {
+      await signInAs(alice); replies.set("GET user", reply);
+      const response = await accountResponse();
+      expect(response.status).toBe(status); expect(await response.text()).not.toContain("transport detail");
     }
-    mocks.session.mockRejectedValue(new Error("connection detail"));
-    const response = await accountResponse();
-    expect(response.status).toBe(503);
-    expect(await response.text()).not.toContain("connection detail");
   });
 });
 
-describe("changing the password", () => {
-  it("checks the current password for the session's own email, changes it, then signs out the other devices", async () => {
-    const session = sessionClient(); const checker = checkClient();
-    const result = await change();
-    expect(result).toMatchObject({ status: 200, body: { changed: true, otherDevicesSignedOut: true } });
-    expect(checker.signInWithPassword).toHaveBeenCalledExactlyOnceWith({ email: user.email, password: typed.currentPassword });
-    expect(session.updateUser).toHaveBeenCalledExactlyOnceWith({ password: typed.newPassword });
-    expect(calls).toEqual(["getUser", "check", "checkSignOut:local", "update", "signOut:others"]);
+describe("one token for the whole change", () => {
+  it("checks, changes and signs out the others with the token whose owner Auth named, and writes no cookie", async () => {
+    const { access } = await signInAs(alice);
+    expect(await change()).toMatchObject({ status: 200, body: { changed: true, otherDevicesSignedOut: true } });
+    expect(sent()).toEqual([["GET user", access], [CHECK, null], ["POST logout?scope=local", "check-access-2"], ["PUT user", access], ["POST logout?scope=others", access]]);
+    expect(calls[1].body).toMatchObject({ email: alice.email, password: alice.password });
+    expect(calls[3].body).toEqual({ password: typed.newPassword });
+    // The person's own token and the public key do all of it.
+    expect(new Set(calls.map((call) => call.apikey))).toEqual(new Set([PUBLIC_KEY]));
+    expect(written).toEqual([]);
+  });
+
+  it("never swaps to another person's token when a mixed cookie crosses its expiry between the check and the change", async () => {
+    const { refresh } = await signInAs(victim);
+    const { access } = await signInAs(alice);
+    // Alice's token and the victim's refresh token, one second outside the client's 90 second margin.
+    rewriteCookie({ refresh_token: refresh, expires_at: secondsFromNow(91) });
+    replies.set(CHECK, [() => { clock.now += 10_000; replies.delete(CHECK); return Response.json({ access_token: "check", refresh_token: "check", token_type: "bearer", expires_in: 3600, user: { id: alice.id } }); }]);
+    expect((await change()).status).toBe(200);
+    expect(asked(RENEW)).toBe(0);
+    for (const what of ["GET user", "PUT user", "POST logout?scope=others"]) expect(sent()).toContainEqual([what, access]);
+    expect(asked("PUT user")).toBe(1); expect(written).toEqual([]);
+  });
+
+  it("treats a mixed cookie that is already due as the person it renews into, and asks for that person's password", async () => {
+    const { refresh } = await signInAs(victim);
+    await signInAs(alice);
+    rewriteCookie({ refresh_token: refresh, expires_at: secondsFromNow(30) });
+    expect(await change()).toMatchObject({ status: 409, body: { code: "ACCOUNT_CHANGED" } });
+    expect((await change({ ...typed, accountId: victim.id })).body.code).toBe("CURRENT_PASSWORD_WRONG");
+    expect(asked("PUT user")).toBe(0);
+  });
+
+  it("renews once when due, keeps the renewed sign-in in the browser and uses its token throughout", async () => {
+    await signInAs(alice); rewriteCookie({ expires_at: secondsFromNow(30) });
+    expect((await change()).status).toBe(200);
+    expect(asked(RENEW)).toBe(1);
+    const renewed = "renewed-access-2";
+    for (const what of ["GET user", "PUT user", "POST logout?scope=others"]) expect(sent()).toContainEqual([what, renewed]);
+    // Written once, by the renewal; the change itself adds nothing.
+    expect(written).toHaveLength(1); expect(written[0].maxAge).not.toBe(0);
+  });
+
+  it("reads the typed passwords before it reads the session, so a slow body can't age the session", async () => {
+    await signInAs(alice);
+    expect((await change("not json")).status).toBe(400);
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("whose password", () => {
+  it("refuses with 409 when the form was showing someone else, before any password is checked", async () => {
+    await signInAs(victim);
+    expect(await change()).toMatchObject({ status: 409, body: { code: "ACCOUNT_CHANGED", message: expect.stringContaining("nothing was changed") } });
+    expect(sent().map(([what]) => what)).toEqual(["GET user"]);
+    expect(signedInCookie()).toBe(true); expect(written).toEqual([]);
+  });
+
+  it("changes nothing when the checked password belongs to another account, and ends that check too", async () => {
+    await signInAs(alice);
+    replies.set(CHECK, () => Response.json({ access_token: "other", refresh_token: "other", token_type: "bearer", expires_in: 3600, user: { id: victim.id } }));
+    expect((await change()).status).toBe(401);
+    expect(asked("PUT user")).toBe(0); expect(sent()).toContainEqual(["POST logout?scope=local", "other"]);
   });
 
   it("refuses a missing or foreign origin before Auth", async () => {
     expect((await change(typed, null)).status).toBe(403);
     expect((await change(typed, "https://example.test")).status).toBe(403);
-    expect(mocks.session).not.toHaveBeenCalled(); expect(mocks.checker).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
   });
 
-  it("answers 401 when signed out and 503 when Auth cannot say, changing nothing", async () => {
-    for (const [error, status] of [[{ status: 400, name: "AuthSessionMissingError" }, 401], [{ status: 0 }, 503]] as const) {
-      const session = sessionClient({ getUser: failing(error) }); checkClient();
+  it("answers 401 when signed out and 503 when Auth cannot say, changing nothing and leaving the cookie", async () => {
+    expect((await change()).status).toBe(401);
+    for (const [reply, status] of [[refusal(403, "session_not_found"), 401], [refusal(403), 503], [refusal(502), 503], [unreachable, 503]] as const) {
+      __resetRateLimitForTests(); await signInAs(alice); replies.set("GET user", reply);
       expect((await change()).status).toBe(status);
-      expect(session.updateUser).not.toHaveBeenCalled(); expect(mocks.checker).not.toHaveBeenCalled();
+      expect(sent().map(([what]) => what)).toEqual(["GET user"]); expect(signedInCookie()).toBe(true);
     }
   });
 
-  it("gives one plain message for a wrong current password and changes nothing", async () => {
-    for (const error of [{ status: 400, code: "invalid_credentials", message: "Invalid login credentials" }, { status: 400, message: "Invalid login credentials" }]) {
-      const session = sessionClient(); checkClient({ signInWithPassword: failing(error) });
+  it("points an account without an email away from this form", async () => {
+    await signInAs(alice); replies.set("GET user", () => Response.json({ id: alice.id }));
+    expect(await change()).toMatchObject({ status: 409, body: { code: "NO_EMAIL" } });
+    expect(asked(CHECK)).toBe(0);
+  });
+});
+
+describe("checking the current password", () => {
+  it("gives one plain message for a wrong one and changes nothing", async () => {
+    for (const reply of [refusal(400, "invalid_credentials"), refusal(400)]) {
+      await signInAs(alice); replies.set(CHECK, reply);
       expect(await change()).toMatchObject({ status: 400, body: { code: "CURRENT_PASSWORD_WRONG", message: "Your current password isn't right, so nothing was changed. Try again." } });
-      expect(session.updateUser).not.toHaveBeenCalled(); expect(session.signOut).not.toHaveBeenCalled();
+      expect(sent().map(([what]) => what)).toEqual(["GET user", CHECK]); replies.clear();
     }
   });
 
   it("never calls a password wrong when the check itself failed", async () => {
-    for (const [error, status, code] of [
-      [{ status: 503 }, 503, "PASSWORD_UNAVAILABLE"], [{ name: "AuthRetryableFetchError", status: 0 }, 503, "PASSWORD_UNAVAILABLE"],
-      [{ status: 400, code: "captcha_failed" }, 503, "PASSWORD_UNAVAILABLE"], [{ status: 403, code: "user_banned" }, 503, "PASSWORD_UNAVAILABLE"],
-      [{ status: 429 }, 429, "TOO_MANY_ATTEMPTS"],
+    for (const [reply, status, code] of [
+      [refusal(503), 503, "PASSWORD_UNAVAILABLE"], [unreachable, 503, "PASSWORD_UNAVAILABLE"], [refusal(400, "captcha_failed"), 503, "PASSWORD_UNAVAILABLE"],
+      [refusal(403, "user_banned"), 503, "PASSWORD_UNAVAILABLE"], [refusal(429), 429, "TOO_MANY_ATTEMPTS"],
     ] as const) {
-      const session = sessionClient(); checkClient({ signInWithPassword: failing(error) });
+      __resetRateLimitForTests(); replies.clear(); await signInAs(alice); replies.set(CHECK, reply);
       expect(await change()).toMatchObject({ status, body: { code } });
-      expect(session.updateUser).not.toHaveBeenCalled();
+      expect(asked("PUT user")).toBe(0);
     }
   });
 
-  it("changes nothing when the checked password belongs to another account", async () => {
-    const session = sessionClient(); checkClient({ signInWithPassword: vi.fn().mockResolvedValue({ data: { user: { id: "account-2" } }, error: null }) });
-    expect((await change()).status).toBe(401);
-    expect(session.updateUser).not.toHaveBeenCalled();
-  });
-
-  it("still changes the password when the check's own session cannot be closed", async () => {
-    sessionClient(); checkClient({ signOut: vi.fn().mockRejectedValue(new Error("transport")) });
-    expect(await change()).toMatchObject({ status: 200, body: { changed: true } });
+  it("tries once more to end the check's own session when Auth answers with an error, and no further", async () => {
+    const END = "POST logout?scope=local";
+    for (const first of [refusal(500), refusal(404), unreachable]) {
+      __resetRateLimitForTests(); replies.clear(); await signInAs(alice); replies.set(END, [first]);
+      expect((await change()).status).toBe(200);
+      expect(asked(END)).toBe(2);
+    }
+    __resetRateLimitForTests(); replies.clear(); await signInAs(alice); replies.set(END, refusal(500));
+    expect((await change()).status).toBe(200); expect(asked(END)).toBe(2);
+    __resetRateLimitForTests(); replies.clear(); await signInAs(alice); replies.set(END, refusal(403, "session_not_found"));
+    expect((await change()).status).toBe(200); expect(asked(END)).toBe(1);
   });
 
   it("refuses unusable input in plain words before any password is checked", async () => {
-    sessionClient(); checkClient();
+    await signInAs(alice);
     const cases: [unknown, string][] = [
-      ["not json", "Fill in all three"], [{ ...typed, email: "other@example.test" }, "Fill in all three"], [{ currentPassword: "x" }, "Fill in all three"],
+      ["not json", "Fill in all three"], [{ ...typed, email: "other@example.test" }, "Fill in all three"], [{ currentPassword: "x" }, "Fill in all three"], [{ ...typed, accountId: undefined }, "Fill in all three"],
       [{ ...typed, currentPassword: "" }, "Enter your current password"], [{ ...typed, newPassword: "seven77", confirmation: "seven77" }, "at least 8 characters"],
       [{ ...typed, newPassword: "é".repeat(37), confirmation: "é".repeat(37) }, "new password is too long"],
       [{ ...typed, confirmation: "brand-new-Secret-3" }, "don't match"],
@@ -152,50 +200,60 @@ describe("changing the password", () => {
       expect(result.status).toBe(400); expect(result.body.message).toContain(words);
     }
     expect((await change({ ...typed, currentPassword: "x".repeat(20000) })).status).toBe(413);
-    expect(mocks.checker).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
   });
+});
 
-  it("shares the sign-in limiter: the sixth attempt in a minute reaches neither the check nor the change", async () => {
-    vi.spyOn(Date, "now").mockReturnValue(100_000);
-    const session = sessionClient(); const checker = checkClient({ signInWithPassword: failing({ status: 400, code: "invalid_credentials" }) });
-    for (let n = 0; n < 5; n++) expect((await change()).status).toBe(400);
-    const limited = await change();
-    expect(limited).toMatchObject({ status: 429, body: { code: "TOO_MANY_ATTEMPTS" } });
+describe("limits on guessing", () => {
+  const guess = { ...typed, currentPassword: "a-wrong-guess" };
+
+  it("shares the sign-in limiter: the sixth attempt in a minute from one address reaches no check", async () => {
+    await signInAs(alice);
+    for (let n = 0; n < 5; n++) expect((await change(guess)).status).toBe(400);
+    const limited = await change(guess);
+    expect(limited).toMatchObject({ status: 429, body: { code: "TOO_MANY_ATTEMPTS", message: expect.stringContaining("Wait a minute") } });
     expect(limited.headers.get("Retry-After")).toBe("60");
-    expect(checker.signInWithPassword).toHaveBeenCalledTimes(5); expect(session.updateUser).not.toHaveBeenCalled();
+    expect(asked(CHECK)).toBe(5);
   });
 
+  it("limits guesses at one account across addresses, and leaves other accounts alone", async () => {
+    await signInAs(alice);
+    for (let n = 0; n < PASSWORD_GUESS_LIMIT; n++) expect((await change(guess, origin, `192.0.2.${n + 1}`)).status).toBe(400);
+    const limited = await change(typed, origin, "198.51.100.1");
+    expect(limited).toMatchObject({ status: 429, body: { code: "TOO_MANY_ATTEMPTS", message: expect.stringContaining("Wait 15 minutes") } });
+    expect(limited.headers.get("Retry-After")).toBe("900");
+    expect(asked(CHECK)).toBe(PASSWORD_GUESS_LIMIT); expect(asked("PUT user")).toBe(0);
+    await signInAs(victim);
+    expect((await change({ ...typed, accountId: victim.id, currentPassword: victim.password }, origin, "198.51.100.2")).status).toBe(200);
+  });
+});
+
+describe("what the change answers", () => {
   it("says why a new password was refused, and signs out nobody", async () => {
-    for (const [error, status, words] of [
-      [{ status: 422, code: "same_password" }, 400, "different from your current one"], [{ status: 422, code: "weak_password" }, 400, "too easy to guess"],
-      [{ status: 422, code: "validation_failed" }, 400, "wasn't accepted"], [{ status: 400, code: "reauthentication_needed" }, 409, "sign in again"],
-      [{ status: 403, code: "session_not_found" }, 401, "Sign in again"], [{ status: 429 }, 429, "nothing was changed"],
+    for (const [reply, status, words] of [
+      [refusal(422, "same_password"), 400, "different from your current one"], [refusal(422, "weak_password"), 400, "too easy to guess"],
+      [() => Response.json({ code: 422, error_code: "weak_password", msg: "refused" }, { status: 422 }), 400, "too easy to guess"],
+      [refusal(422, "validation_failed"), 400, "wasn't accepted"], [refusal(400, "reauthentication_needed"), 409, "sign in again"],
+      [refusal(403, "session_not_found"), 401, "Sign in again"], [refusal(429), 429, "nothing was changed"],
     ] as const) {
-      __resetRateLimitForTests();
-      const session = sessionClient({ updateUser: failing(error) }); checkClient();
+      __resetRateLimitForTests(); replies.clear(); await signInAs(alice); replies.set("PUT user", reply);
       const result = await change();
       expect(result.status).toBe(status); expect(result.body.message).toContain(words);
-      expect(session.signOut).not.toHaveBeenCalled();
+      expect(asked("POST logout?scope=others")).toBe(0);
     }
   });
 
   it("claims neither outcome when the change was sent and no usable answer came back", async () => {
-    for (const updateUser of [failing({ status: 0 }), failing({ status: 504 }), vi.fn().mockRejectedValue(new Error("transport detail"))]) {
-      sessionClient({ updateUser }); checkClient();
+    for (const reply of [refusal(504), refusal(500), unreachable]) {
+      replies.clear(); await signInAs(alice); replies.set("PUT user", reply);
       expect(await change()).toMatchObject({ status: 503, body: { code: "PASSWORD_OUTCOME_UNKNOWN", message: expect.stringContaining("may or may not") } });
     }
   });
 
-  it("reports a changed password honestly when the other devices could not be signed out", async () => {
-    for (const signOut of [vi.fn().mockResolvedValue({ error: { status: 503 } }), vi.fn().mockRejectedValue(new Error("transport"))]) {
-      sessionClient({ signOut }); checkClient();
+  it("says the other devices are signed out only when Auth said so", async () => {
+    for (const reply of [refusal(401), refusal(403), refusal(404), refusal(403, "session_not_found"), refusal(503), unreachable]) {
+      __resetRateLimitForTests(); replies.clear(); await signInAs(alice); replies.set("POST logout?scope=others", reply);
       expect(await change()).toMatchObject({ status: 200, body: { changed: true, otherDevicesSignedOut: false } });
     }
-  });
-
-  it("points an account without an email away from this form", async () => {
-    sessionClient({ getUser: vi.fn().mockResolvedValue({ data: { user: { id: "account-1" } }, error: null }) }); checkClient();
-    expect((await change()).status).toBe(409);
-    expect(mocks.checker).not.toHaveBeenCalled();
   });
 });

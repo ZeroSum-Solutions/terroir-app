@@ -6,7 +6,7 @@ import { useEffect, useState, type MouseEvent } from "react";
 import { workspaceHref, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { signOutOfPilot } from "@/lib/pilot/sign-out";
-import { useAnswerGuard } from "../setup/setup-api";
+import { clearSetupStorage, useAnswerGuard } from "../setup/setup-api";
 import { useSignedInAccount, type AccountState } from "../account/use-signed-in-account";
 
 const ACCOUNT_PATH = "/pilot/account";
@@ -30,7 +30,8 @@ function whoText(state: AccountState): string {
  */
 export function useMenuSignOut(pathname: string, signedOut: boolean) {
   const [leaving, setLeaving] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  // `lasting` stays through the session change it is about: it tells the person here now why nothing happened.
+  const [problem, setProblem] = useState<{ text: string; lasting: boolean } | null>(null);
   const [shownOn, setShownOn] = useState(pathname);
   const answerGuard = useAnswerGuard();
   // What was said about one screen isn't true of the next, or once nobody is signed in.
@@ -38,8 +39,13 @@ export function useMenuSignOut(pathname: string, signedOut: boolean) {
   if (signedOut && problem !== null) setProblem(null);
 
   useEffect(() => {
-    // Someone else may be here now, and the message was not about them.
-    const changed = (event: Event) => { if (!isPilotVisibilityCheck(event)) setProblem(null); };
+    // Someone else may be here now: the request, the message and the setup typing kept in this tab were not theirs.
+    const changed = (event: Event) => {
+      if (isPilotVisibilityCheck(event)) return;
+      setLeaving(false);
+      setProblem((said) => said?.lasting ? said : null);
+      clearSetupStorage();
+    };
     window.addEventListener("terroir:session-changed", changed);
     return () => window.removeEventListener("terroir:session-changed", changed);
   }, []);
@@ -50,12 +56,14 @@ export function useMenuSignOut(pathname: string, signedOut: boolean) {
     setProblem(null);
     const samePerson = answerGuard();
     const result = await signOutOfPilot();
-    // Signed out: stay busy until /login replaces the page.
     if (result.kind === "signed-out") return;
-    setLeaving(false);
-    if (samePerson()) setProblem(result.message);
+    const lasting = result.kind === "failed" && result.someoneElse === true;
+    // The busy button may be the next person's own by now.
+    if (samePerson()) setLeaving(false);
+    else if (!lasting) return;
+    setProblem({ text: result.message, lasting });
   }
-  return { leaving, problem, signOut: () => void signOut() };
+  return { leaving, problem: problem?.text ?? null, signOut: () => void signOut() };
 }
 
 /**

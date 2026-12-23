@@ -1,5 +1,6 @@
 import type { AuthErrorCode } from "@/lib/auth/redirects";
-import { announcePilotSessionChange, isPilotVisibilityCheck, requestWorkspaceNavigation } from "./navigation-events";
+import { announcePilotSessionChange, requestWorkspaceNavigation } from "./navigation-events";
+import { confirmedAccountId, recheckAccount, sessionCount } from "./page-account";
 
 export type SignOutScope = "this-device" | "every-device";
 export type SignOutResult =
@@ -7,7 +8,8 @@ export type SignOutResult =
   /** An open screen holds work that would be lost, so nothing was sent. */
   | { kind: "refused"; message: string }
   /** `sessionEnded`: the server no longer knows this sign-in, so the page should ask who is signed in again. */
-  | { kind: "failed"; message: string; sessionEnded: boolean };
+  /** `someoneElse`: the server refused, because another account is signed in than the one this page showed. */
+  | { kind: "failed"; message: string; sessionEnded: boolean; someoneElse?: true };
 
 const REFUSED = "This screen has work that isn't saved, so you're still signed in. Save it or clear it, then sign out.";
 /** The server answered and ended nothing. */
@@ -22,16 +24,22 @@ const UNCONFIRMED: Record<SignOutScope, string> = {
 };
 /** An earlier try whose answer was lost may be what ended it, so this doesn't say the others are still signed in. */
 const ENDED = "Your sign-in here has ended, so we couldn't confirm that your other devices are signed out. Sign in again, then try once more.";
-const SOMEONE_ELSE = "The sign-in on this device changed, so nothing more was signed out.";
+/** The session changed under a press. No screen shows this: the person it was about has gone. */
+const CHANGED = "The sign-in on this device changed, so nothing more was signed out.";
+const SOMEONE_ELSE = "Someone else is signed in on this device now, so nothing was signed out.";
+const ACCOUNT_UNKNOWN = "We can't tell which account is signed in right now, so nothing was signed out. Try again in a moment.";
 /** The sign-in page shows this one's words: leaving here must not hide that the wider sign-out is unconfirmed. */
 const OTHERS_UNCONFIRMED = "other_devices_unconfirmed" satisfies AuthErrorCode;
 
-const attempts = new Map<SignOutScope, Promise<SignOutResult>>();
+/** `session` is when it was pressed: a later press after a session change is someone else's and never shares its answer. */
+type Attempt = { scope: SignOutScope; session: number; result: Promise<SignOutResult> };
+/** In the order they were pressed. Each waits for the one before it. */
+const attempts: Attempt[] = [];
 const listeners = new Set<() => void>();
 const tell = () => { for (const listener of listeners) listener(); };
 
 /** For a screen that must hold its own sign-out buttons while another part of the page is signing out. */
-export const isSigningOut = (): boolean => attempts.size > 0;
+export const isSigningOut = (): boolean => attempts.length > 0;
 export function onSigningOutChange(listener: () => void): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
@@ -39,47 +47,67 @@ export function onSigningOutChange(listener: () => void): () => void {
 
 /**
  * The one way out of the pilot. Open screens are asked first and may refuse. Only one request runs at a time: the same
- * press again shares its answer, and a press for the other scope waits for it. Every other screen and tab is told only
- * after the server confirms, and the page is then loaded fresh at /login so nothing of this person stays in memory.
+ * press again shares its answer, and a press for the other scope waits for it. The request names the account this page
+ * showed, and the server ends nothing when someone else is signed in. Every other screen and tab is told only after
+ * the server confirms, and the page is then loaded fresh at /login so nothing of this person stays in memory.
  */
 export function signOutOfPilot(scope: SignOutScope = "this-device"): Promise<SignOutResult> {
-  const already = attempts.get(scope);
-  if (already) return already;
-  const running = attempts.get(scope === "this-device" ? "every-device" : "this-device");
-  const attempt = (running ? sendAfter(running, scope) : send(scope)).finally(() => { attempts.delete(scope); tell(); });
-  attempts.set(scope, attempt);
+  const press = { scope, session: sessionCount(), accountId: confirmedAccountId() };
+  const already = attempts.find((attempt) => attempt.scope === scope && attempt.session === press.session);
+  if (already) return already.result;
+  const running = attempts.at(-1);
+  const attempt: Attempt = {
+    ...press,
+    result: (running ? sendAfter(running, press) : send(press)).finally(() => { attempts.splice(attempts.indexOf(attempt), 1); tell(); }),
+  };
+  attempts.push(attempt);
   tell();
-  return attempt;
+  return attempt.result;
 }
 
-async function sendAfter(running: Promise<SignOutResult>, scope: SignOutScope): Promise<SignOutResult> {
-  let someoneElse = false;
-  const changed = (event: Event) => { if (!isPilotVisibilityCheck(event)) someoneElse = true; };
-  window.addEventListener("terroir:session-changed", changed);
-  const first = await running.finally(() => window.removeEventListener("terroir:session-changed", changed));
+type Press = { scope: SignOutScope; session: number; accountId: string | null };
+
+async function sendAfter(running: Attempt, press: Press): Promise<SignOutResult> {
+  const first = await running.result;
   if (first.kind === "signed-out") {
     // This device is out either way, but its own sign-out can't be widened afterwards.
-    return scope === "this-device" ? first : { kind: "failed", message: ENDED, sessionEnded: true };
+    return press.scope === "this-device" ? first : { kind: "failed", message: ENDED, sessionEnded: true };
   }
   // The press was the earlier person's: it must not sign out whoever is here now.
-  if (someoneElse) return { kind: "failed", message: SOMEONE_ELSE, sessionEnded: false };
-  return send(scope, first.kind === "failed");
+  if (press.session !== sessionCount()) return { kind: "failed", message: CHANGED, sessionEnded: false };
+  return send(press, first.kind === "failed" && running.session === press.session);
 }
 
-async function send(scope: SignOutScope, widerFailed = false): Promise<SignOutResult> {
+function address({ scope, accountId }: Press): string {
+  const query = new URLSearchParams({ ...(scope === "every-device" ? { scope: "everywhere" } : {}), ...(accountId === null ? {} : { account: accountId }) });
+  return query.size === 0 ? "/api/pilot/session" : `/api/pilot/session?${query}`;
+}
+
+async function send(press: Press, widerFailed = false): Promise<SignOutResult> {
+  const { scope } = press;
+  // Leaving this device never waits for that read: a person must be able to leave a shared tablet when it fails.
+  if (scope === "every-device" && press.accountId === null) return { kind: "failed", message: ACCOUNT_UNKNOWN, sessionEnded: false };
   if (!requestWorkspaceNavigation("sign-out")) return { kind: "refused", message: REFUSED };
   let status = 0;
   try {
-    const url = scope === "every-device" ? "/api/pilot/session?scope=everywhere" : "/api/pilot/session";
-    status = (await fetch(url, { method: "DELETE", cache: "no-store", redirect: "error" })).status;
+    status = (await fetch(address(press), { method: "DELETE", cache: "no-store", redirect: "error" })).status;
   } catch { /* No answer: never counted as signed out. */ }
+  if (press.session !== sessionCount()) {
+    // Someone else is here now: no announcement and no new page. The answer may have cleared their cookie, so ask.
+    recheckAccount();
+    return { kind: "failed", message: CHANGED, sessionEnded: false };
+  }
+  if (status === 409) {
+    recheckAccount();
+    return { kind: "failed", message: SOMEONE_ELSE, sessionEnded: false, someoneElse: true };
+  }
   if (status === 401 && scope === "every-device") return { kind: "failed", message: ENDED, sessionEnded: true };
   // Exactly the server's own acknowledgement: a network's sign-in page can also answer 200.
   if (status !== 204) {
     const answered = status === 400 || status === 403 || status === 503;
     return { kind: "failed", message: (answered ? FAILED : UNCONFIRMED)[scope], sessionEnded: false };
   }
-  const othersUnconfirmed = scope === "this-device" && (widerFailed || attempts.has("every-device"));
+  const othersUnconfirmed = scope === "this-device" && (widerFailed || attempts.some((attempt) => attempt.scope === "every-device" && attempt.session === press.session));
   announcePilotSessionChange();
   // A document navigation: /login is a document-only entrance, and a full load clears this person from memory.
   window.location.assign(othersUnconfirmed ? `/login?error=${OTHERS_UNCONFIRMED}` : "/login");

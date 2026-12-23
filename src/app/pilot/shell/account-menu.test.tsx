@@ -25,6 +25,8 @@ const roots: Root[] = [];
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   route.pathname = "/pilot/setup"; route.query = "";
+  // Whoever an earlier test left on the page is gone.
+  window.dispatchEvent(new Event("terroir:session-changed"));
   sent = [];
   answers = { workspaces: contexts(venue), account: person("first@example.test"), signOut: () => new Response(null, { status: 204 }) };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -122,7 +124,7 @@ describe("signing out from the settings menu", () => {
     const container = await mount(); const button = signOut(container);
     await act(async () => { button.click(); button.click(); });
     await act(async () => button.click());
-    expect(sent).toEqual(["/api/pilot/session"]); expect(button.textContent).toBe("Signing out…"); expect(leave).not.toHaveBeenCalled();
+    expect(sent).toEqual([`/api/pilot/session?account=${id(9)}`]); expect(button.textContent).toBe("Signing out…"); expect(leave).not.toHaveBeenCalled();
     await act(async () => done(new Response(null, { status: 204 })));
     expect(leave).toHaveBeenCalledExactlyOnceWith("/login");
   });
@@ -177,20 +179,54 @@ describe("signing out from the settings menu", () => {
     await act(async () => announcePilotSessionChange()); expect(said(container)).toBe("");
   });
 
+  it("starts over when a return to the tab finds someone else, and keeps no setup typing of the person before", async () => {
+    answers.signOut = () => new Response(null, { status: 503 });
+    const container = await mount();
+    await act(async () => signOut(container).click()); expect(said(container)).toContain("still signed in");
+    sessionStorage.setItem("terroir:pilot-setup:someone:draft", "typed");
+    answers.account = () => Response.json({ accountId: id(8), email: "second@example.test" });
+    await cameBack();
+    expect(said(container)).toBe(""); expect(email(container)).toBe("second@example.test"); expect(sessionStorage.length).toBe(0);
+  });
+
+  it("frees the button for the next person, and the earlier answer never takes their own busy state", async () => {
+    const replies: ((response: Response) => void)[] = [];
+    answers.signOut = () => new Promise<Response>((resolve) => { replies.push(resolve); });
+    const container = await mount();
+    await act(async () => signOut(container).click());
+    answers.account = () => Response.json({ accountId: id(8), email: "second@example.test" });
+    await act(async () => announcePilotSessionChange());
+    expect(signOut(container).textContent).toBe("Sign out");
+    await act(async () => signOut(container).click());
+    await act(async () => replies[0](new Response(null, { status: 503 })));
+    expect(signOut(container).textContent).toBe("Signing out…"); expect(sent.at(-1)).toBe(`/api/pilot/session?account=${id(8)}`);
+    await act(async () => replies[1](new Response(null, { status: 503 })));
+    expect(signOut(container).textContent).toBe("Sign out"); expect(said(container)).toContain("still signed in");
+  });
+
+  it("tells the person here now why an earlier screen's sign-out did nothing", async () => {
+    const container = await mount();
+    answers.signOut = () => new Response(null, { status: 409 });
+    answers.account = () => Response.json({ accountId: id(8), email: "second@example.test" });
+    await act(async () => signOut(container).click());
+    expect(said(container)).toContain("Someone else is signed in on this device now, so nothing was signed out");
+    expect(email(container)).toBe("second@example.test"); expect(leave).not.toHaveBeenCalled();
+  });
+
   it("waits for a sign-out on every device, and the account page waits for this one", async () => {
     const replies: ((response: Response) => void)[] = [];
     answers.signOut = () => new Promise<Response>((resolve) => { replies.push(resolve); });
     const container = document.createElement("div"); document.body.append(container);
     const root = createRoot(container); roots.push(root);
-    await act(async () => root.render(<><WorkspaceNavigation /><SignOutPanel onSessionEnded={() => {}} /></>));
+    await act(async () => root.render(<><WorkspaceNavigation /><SignOutPanel accountKnown onSessionEnded={() => {}} onSomeoneElse={() => {}} /></>));
     const press = (text: string) => [...container.querySelectorAll("button")].find((node) => node.textContent === text)!;
     await act(async () => press("Sign out on every device").click());
     await act(async () => press("Yes, sign out everywhere").click());
     await act(async () => signOut(container).click());
-    expect(sent).toEqual(["/api/pilot/session?scope=everywhere"]); expect(leave).not.toHaveBeenCalled();
+    expect(sent).toEqual([`/api/pilot/session?scope=everywhere&account=${id(9)}`]); expect(leave).not.toHaveBeenCalled();
     await act(async () => replies[0](new Response(null, { status: 503 })));
     expect(said(container)).toContain("couldn't confirm that every device");
-    expect(sent).toEqual(["/api/pilot/session?scope=everywhere", "/api/pilot/session"]);
+    expect(sent).toEqual([`/api/pilot/session?scope=everywhere&account=${id(9)}`, `/api/pilot/session?account=${id(9)}`]);
     expect(press("Yes, sign out everywhere").disabled).toBe(true);
     await act(async () => replies[1](new Response(null, { status: 503 })));
     expect(press("Yes, sign out everywhere").disabled).toBe(false); expect(leave).not.toHaveBeenCalled();

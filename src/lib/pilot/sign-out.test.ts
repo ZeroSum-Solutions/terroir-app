@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authErrorMessage } from "@/lib/auth/redirects";
+import { isPilotVisibilityCheck } from "./navigation-events";
+import { confirmAccount } from "./page-account";
 import { isSigningOut, signOutOfPilot } from "./sign-out";
 
 let steps: string[];
-const changed = () => { steps.push("announce"); };
+const changed = (event: Event) => { steps.push(isPilotVisibilityCheck(event) ? "recheck" : "announce"); };
 beforeEach(() => {
+  window.dispatchEvent(new Event("terroir:session-changed"));
+  confirmAccount("a1");
   steps = [];
   window.addEventListener("terroir:session-changed", changed);
   vi.spyOn(window.location, "assign").mockImplementation((url) => { steps.push(`go:${String(url)}`); });
@@ -23,13 +27,13 @@ describe("the one way out", () => {
     const asked = (event: Event) => { steps.push(`ask:${(event as CustomEvent<{ destination: string }>).detail.destination}`); };
     window.addEventListener("terroir:workspace-navigation", asked);
     try { expect(await signOutOfPilot()).toEqual({ kind: "signed-out" }); } finally { window.removeEventListener("terroir:workspace-navigation", asked); }
-    expect(steps).toEqual(["ask:sign-out", "DELETE:/api/pilot/session", "announce", "go:/login"]);
+    expect(steps).toEqual(["ask:sign-out", "DELETE:/api/pilot/session?account=a1", "announce", "go:/login"]);
   });
 
   it("names the wider scope only when it is asked for", async () => {
     answer(status(204));
     await signOutOfPilot("every-device");
-    expect(steps[0]).toBe("DELETE:/api/pilot/session?scope=everywhere");
+    expect(steps[0]).toBe("DELETE:/api/pilot/session?scope=everywhere&account=a1");
   });
 
   it("sends nothing when an open screen refuses", async () => {
@@ -47,7 +51,7 @@ describe("the one way out", () => {
       steps = [];
       answer(respond);
       expect(await signOutOfPilot()).toMatchObject({ kind: "failed", message: expect.stringMatching(/you're still signed in|you may still be signed in/), sessionEnded: false });
-      expect(steps).toEqual(["DELETE:/api/pilot/session"]);
+      expect(steps).toEqual(["DELETE:/api/pilot/session?account=a1"]);
     }
   });
 
@@ -69,8 +73,8 @@ describe("the one way out", () => {
 });
 
 describe("one sign-out at a time", () => {
-  const HERE = "DELETE:/api/pilot/session";
-  const EVERYWHERE = "DELETE:/api/pilot/session?scope=everywhere";
+  const HERE = "DELETE:/api/pilot/session?account=a1";
+  const EVERYWHERE = "DELETE:/api/pilot/session?scope=everywhere&account=a1";
   const WARNED = "go:/login?error=other_devices_unconfirmed";
   function held() {
     const answers: ((response: Response) => void)[] = [];
@@ -91,7 +95,7 @@ describe("one sign-out at a time", () => {
 
   it("signs this device out after every device failed, and the sign-in page says the others are unconfirmed", async () => {
     for (const code of [503, 401]) {
-      steps = []; const reply = held();
+      confirmAccount("a1"); steps = []; const reply = held();
       const wide = signOutOfPilot("every-device"); const here = signOutOfPilot();
       reply(0, code);
       expect(await wide).toMatchObject({ kind: "failed" });
@@ -118,6 +122,56 @@ describe("one sign-out at a time", () => {
     window.dispatchEvent(new Event("terroir:session-changed"));
     reply(0, 503);
     expect(await wide).toMatchObject({ kind: "failed" }); expect(await here).toMatchObject({ kind: "failed" });
-    expect(steps).toEqual([EVERYWHERE, "announce"]);
+    expect(steps).toEqual([EVERYWHERE, "announce", "recheck"]);
+  });
+});
+
+describe("only the person on screen", () => {
+  const signedInAsSomeoneElse = () => { window.dispatchEvent(new Event("terroir:session-changed")); confirmAccount("b2"); };
+
+  it("leaves this device without naming an account when none is known, but never every device", async () => {
+    window.dispatchEvent(new Event("terroir:session-changed")); steps = [];
+    const fetch = answer(status(204));
+    expect(await signOutOfPilot("every-device")).toMatchObject({ kind: "failed", message: expect.stringContaining("can't tell which account") });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await signOutOfPilot()).toEqual({ kind: "signed-out" });
+    expect(steps).toEqual(["DELETE:/api/pilot/session", "announce", "go:/login"]);
+  });
+
+  it("says someone else is here when the server refuses, tells no other tab and asks who it is", async () => {
+    for (const scope of ["this-device", "every-device"] as const) {
+      steps = []; answer(status(409));
+      expect(await signOutOfPilot(scope)).toMatchObject({ kind: "failed", someoneElse: true, message: expect.stringContaining("nothing was signed out") });
+      expect(steps.slice(1)).toEqual(["recheck"]);
+    }
+  });
+
+  it("neither announces nor leaves the page when the session changed while the request ran", async () => {
+    for (const scope of ["this-device", "every-device"] as const) {
+      confirmAccount("a1"); steps = [];
+      let reply!: (response: Response) => void;
+      answer(() => new Promise<Response>((resolve) => { reply = resolve; }));
+      const result = signOutOfPilot(scope);
+      signedInAsSomeoneElse();
+      reply(new Response(null, { status: 204 }));
+      expect(await result).toMatchObject({ kind: "failed" });
+      expect(steps.slice(1)).toEqual(["announce", "recheck"]);
+      window.dispatchEvent(new Event("terroir:session-changed"));
+    }
+  });
+
+  it("gives the next person's own press its own request, after the earlier one ends", async () => {
+    const replies: ((response: Response) => void)[] = [];
+    answer(() => new Promise<Response>((resolve) => { replies.push(resolve); }));
+    const earlier = signOutOfPilot();
+    signedInAsSomeoneElse();
+    const own = signOutOfPilot();
+    expect(own).not.toBe(earlier);
+    replies[0](new Response(null, { status: 204 }));
+    expect(await earlier).toMatchObject({ kind: "failed" });
+    await vi.waitFor(() => expect(steps.at(-1)).toBe("DELETE:/api/pilot/session?account=b2"));
+    replies[1](new Response(null, { status: 204 }));
+    expect(await own).toEqual({ kind: "signed-out" });
+    expect(steps.slice(-2)).toEqual(["announce", "go:/login"]);
   });
 });

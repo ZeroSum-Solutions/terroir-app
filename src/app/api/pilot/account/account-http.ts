@@ -1,67 +1,86 @@
+import { rateLimit } from "@/lib/api/rate-limit";
 import {
-  CURRENT_PASSWORD_WRONG, PASSWORD_OUTCOME_UNKNOWN, changePasswordRequestSchema, passwordProblem, type ChangePasswordRequest,
+  ACCOUNT_CHANGED, CURRENT_PASSWORD_WRONG, PASSWORD_OUTCOME_UNKNOWN, changePasswordRequestSchema, passwordProblem, type ChangePasswordRequest,
 } from "@/lib/pilot/account-contract";
 import { consumeAuthAttempt } from "@/lib/auth/attempt-rate-limit";
+import { endSessions, isSessionEnded, pinSession, setPassword, type PinnedSession } from "@/lib/auth/pinned-session";
 import { classifyAuthError, isSameOrigin, readVerifiedUser, type AuthFailure } from "@/lib/auth/session-http";
+import { createStatelessAuthClient } from "@/lib/auth/stateless-client";
+import { noteFailure } from "@/lib/observability/note-failure";
 import { PilotBodyError, readPilotJson } from "@/lib/pilot/request-body";
 import { NO_STORE, pilotJson } from "@/lib/pilot/scope-context";
 import { createClient } from "@/lib/supabase/server";
-import { createPasswordCheckClient } from "./password-check-client";
 
 const PASSWORD_BODY_LIMIT = 16384;
+/** Guesses at one account's current password, from any address. Kept by this server process, like the address limit. */
+export const PASSWORD_GUESS_LIMIT = 10;
+export const PASSWORD_GUESS_WINDOW_MS = 15 * 60_000;
 
 const refuse = (code: string, message: string, status: number, headers: Record<string, string> = {}) =>
   Response.json({ code, message }, { status, headers: { ...NO_STORE, ...headers } });
 
 const signedOut = () => refuse("SIGNED_OUT", "Your sign-in has ended, so nothing was changed. Sign in again.", 401);
-const nothingChanged = () => refuse("PASSWORD_UNAVAILABLE", "We couldn't check your password right now. Nothing was changed. Try again in a moment.", 503);
-const outcomeUnknown = () => refuse("PASSWORD_OUTCOME_UNKNOWN", PASSWORD_OUTCOME_UNKNOWN, 503);
-const tooMany = (retryAfterSeconds?: number) => refuse(
-  "TOO_MANY_ATTEMPTS", "Too many attempts, so nothing was changed. Wait a minute, then try again.", 429,
-  retryAfterSeconds === undefined ? {} : { "Retry-After": String(retryAfterSeconds) },
-);
+const someoneElse = () => refuse(ACCOUNT_CHANGED, "Someone else is signed in on this device now, so nothing was changed.", 409);
+/** A 503 names its cause for the failure record, before any clean-up call can hide it. */
+function nothingChanged(cause: unknown): Response {
+  noteFailure(cause);
+  return refuse("PASSWORD_UNAVAILABLE", "We couldn't check your password right now. Nothing was changed. Try again in a moment.", 503);
+}
+function outcomeUnknown(cause: unknown): Response {
+  noteFailure(cause);
+  return refuse("PASSWORD_OUTCOME_UNKNOWN", PASSWORD_OUTCOME_UNKNOWN, 503);
+}
+function tooMany(retryAfterSeconds?: number): Response {
+  const minutes = Math.ceil((retryAfterSeconds ?? 60) / 60);
+  return refuse(
+    "TOO_MANY_ATTEMPTS", `Too many attempts, so nothing was changed. Wait ${minutes === 1 ? "a minute" : `${minutes} minutes`}, then try again.`, 429,
+    retryAfterSeconds === undefined ? {} : { "Retry-After": String(retryAfterSeconds) },
+  );
+}
 
 /** GET /api/pilot/account: the signed-in account's id and email, and nothing else about it. */
 export async function accountResponse(): Promise<Response> {
   try {
     const verified = await readVerifiedUser(await createClient());
     if ("status" in verified) {
-      return verified.status === 401
-        ? pilotJson("Sign in again to continue.", 401)
-        : pilotJson("We can't show who is signed in right now.", 503);
+      if (verified.status === 401) return pilotJson("Sign in again to continue.", 401);
+      noteFailure(verified.error);
+      return pilotJson("We can't show who is signed in right now.", 503);
     }
     return Response.json({ accountId: verified.user.id, email: verified.user.email || null }, { headers: NO_STORE });
-  } catch {
+  } catch (error) {
+    noteFailure(error);
     return pilotJson("We can't show who is signed in right now.", 503);
   }
 }
 
 /**
  * POST /api/pilot/account/password: replaces the signed-in person's own password, then signs out their other devices.
- * The account comes from the verified session, never from the body, and the current password is checked for that
- * account before anything changes. No answer repeats what was typed or what Auth said.
+ * The account comes from the session, which is read once: the person Auth names for that token is the person whose
+ * password is checked, changed and signed out elsewhere, all with that same token. The form's account id can only stop
+ * the change, never choose who it is for. No answer repeats what was typed or what Auth said.
  */
 export async function changePasswordResponse(request: Request): Promise<Response> {
   if (!isSameOrigin(request)) return refuse("NOT_ALLOWED", "Request not allowed.", 403);
   try {
-    const session = await createClient();
-    const verified = await readVerifiedUser(session);
-    if ("status" in verified) return verified.status === 401 ? signedOut() : nothingChanged();
-    const { user } = verified;
-    if (!user.email) return refuse("NO_EMAIL", "This account has no email address, so its password can't be changed here.", 409);
-
     const input = await readInput(request);
     if (input instanceof Response) return input;
 
-    const attempt = consumeAuthAttempt(request.headers);
-    if (!attempt.ok) return tooMany(attempt.retryAfterSeconds);
+    const session = await pinSession();
+    if (!("user" in session)) return session.ended ? signedOut() : nothingChanged(session.error);
+    const { user } = session;
+    if (user.id !== input.accountId) return someoneElse();
+    if (!user.email) return refuse("NO_EMAIL", "This account has no email address, so its password can't be changed here.", 409);
+
+    const address = consumeAuthAttempt(request.headers);
+    if (!address.ok) return tooMany(address.retryAfterSeconds);
+    const guess = rateLimit(`password-guess:${user.id}`, PASSWORD_GUESS_LIMIT, PASSWORD_GUESS_WINDOW_MS);
+    if (!guess.ok) return tooMany(guess.retryAfterSeconds);
 
     const refused = await checkCurrentPassword({ id: user.id, email: user.email }, input.currentPassword);
-    if (refused) return refused;
-
-    return await replacePassword(session, input.newPassword);
-  } catch {
-    return nothingChanged();
+    return refused ?? await replacePassword(session, input.newPassword);
+  } catch (error) {
+    return nothingChanged(error);
   }
 }
 
@@ -86,51 +105,50 @@ async function readInput(request: Request): Promise<ChangePasswordRequest | Resp
 
 /** Null when the password belongs to this exact account. */
 async function checkCurrentPassword(user: { id: string; email: string }, password: string): Promise<Response | null> {
-  const checker = createPasswordCheckClient();
-  const { data, error } = await checker.auth.signInWithPassword({ email: user.email, password });
+  const { data, error } = await createStatelessAuthClient().auth.signInWithPassword({ email: user.email, password });
   if (error) {
     if (classifyAuthError(error) === 429) return tooMany();
     // Only Auth's own "wrong email or password" says the password is wrong. A 400 is how older servers say it.
     if (error.code === "invalid_credentials" || (error.status === 400 && !error.code)) {
       return refuse(CURRENT_PASSWORD_WRONG, "Your current password isn't right, so nothing was changed. Try again.", 400);
     }
-    return nothingChanged();
+    return nothingChanged(error);
   }
-  // The check opened a session of its own. If ending it fails here, signing out the other devices ends it too.
-  await checker.auth.signOut({ scope: "local" }).catch(() => undefined);
-  return data.user?.id === user.id ? null : signedOut();
+  await endCheckSession(data.session.access_token);
+  return data.user.id === user.id ? null : signedOut();
 }
 
-type PasswordSession = {
-  auth: {
-    updateUser(attributes: { password: string }): Promise<{ error: AuthFailure | null }>;
-    signOut(options: { scope: "others" }): Promise<{ error: AuthFailure | null }>;
-  };
-};
+/**
+ * The check opened a session of its own, which nobody holds once this request is over. It is asked to end twice at
+ * most. If both fail it stays open at Auth, unless signing out the other devices, after a change that worked, ends it.
+ */
+async function endCheckSession(accessToken: string): Promise<void> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const error = await endSessions(accessToken, "local").catch((thrown: AuthFailure) => thrown);
+    if (error === null || isSessionEnded(error)) return;
+  }
+}
 
-async function replacePassword(session: PasswordSession, password: string): Promise<Response> {
+async function replacePassword({ accessToken }: PinnedSession, password: string): Promise<Response> {
   let error: AuthFailure | null;
   try {
-    ({ error } = await session.auth.updateUser({ password }));
-  } catch {
-    return outcomeUnknown();
+    error = await setPassword(accessToken, password);
+  } catch (thrown) {
+    return outcomeUnknown(thrown);
   }
   if (error) return updateRefusal(error);
-
-  let otherDevicesSignedOut = false;
-  try {
-    otherDevicesSignedOut = (await session.auth.signOut({ scope: "others" })).error === null;
-  } catch { /* The password did change; the answer says the other devices may still be signed in. */ }
+  // The password did change, so a failure here is told and does not undo that.
+  const otherDevicesSignedOut = await endSessions(accessToken, "others").then((failure) => failure === null, () => false);
   return Response.json({ changed: true, otherDevicesSignedOut }, { headers: NO_STORE });
 }
 
 function updateRefusal(error: AuthFailure): Response {
   const kind = classifyAuthError(error);
   if (kind === 429) return tooMany();
-  if (kind === 503) return outcomeUnknown();
+  if (kind === 503) return outcomeUnknown(error);
   if (error.code === "same_password") return refuse("NEW_PASSWORD_REFUSED", "Choose a new password that is different from your current one.", 400);
   if (error.code === "weak_password") return refuse("NEW_PASSWORD_REFUSED", "That new password is too easy to guess. Choose a longer or less common one.", 400);
   if (error.code === "reauthentication_needed") return refuse("SIGN_IN_AGAIN", "You signed in too long ago to change your password, so nothing was changed. Sign out, sign in again, then try once more.", 409);
-  if (error.status === 401 || error.status === 403 || error.status === 404 || error.name === "AuthSessionMissingError") return signedOut();
+  if (error.status === 401 || error.status === 403 || error.status === 404) return signedOut();
   return refuse("NEW_PASSWORD_REFUSED", "That new password wasn't accepted, so nothing was changed. Choose a different one.", 400);
 }

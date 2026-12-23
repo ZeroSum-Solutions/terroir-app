@@ -2,8 +2,9 @@
 
 import { useId, useRef, useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { recheckAccount } from "@/lib/pilot/page-account";
 import {
-  CURRENT_PASSWORD_WRONG, NEW_PASSWORD_MIN, PASSWORD_OUTCOME_UNKNOWN,
+  ACCESS_LINGERS, ACCOUNT_CHANGED, CURRENT_PASSWORD_WRONG, NEW_PASSWORD_MIN, PASSWORD_OUTCOME_UNKNOWN,
   passwordChangedSchema, passwordProblem, passwordRefusalSchema, type ChangePasswordRequest,
 } from "@/lib/pilot/account-contract";
 import { CARD, INPUT, useAnswerGuard, useLeaveGuard } from "../setup/setup-api";
@@ -41,10 +42,14 @@ const FIELDS = [
  * The typed passwords stay in the form's own inputs, never in stored state. `checking` holds sending while the page
  * reads again who is signed in; the parent starts the form over for another account.
  */
-export function ChangePasswordForm({ email, checking, onSignedOut }: {
+export function ChangePasswordForm({ accountId, email, checking, onSignedOut, onSomeoneElse }: {
+  /** The account on screen. The server changes nothing if it is no longer the one signed in. */
+  accountId: string;
   email: string | null;
   checking: boolean;
   onSignedOut: (message: string) => void;
+  /** Null clears what was said, once the person here now sends their own change. */
+  onSomeoneElse: (message: string | null) => void;
 }) {
   const id = useId();
   const [sending, setSending] = useState(false);
@@ -63,18 +68,21 @@ export function ChangePasswordForm({ email, checking, onSignedOut }: {
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (inFlight.current || checking) return;
-    const body = { currentPassword: field("currentPassword").value, newPassword: field("newPassword").value, confirmation: field("confirmation").value };
+    const body = { accountId, currentPassword: field("currentPassword").value, newPassword: field("newPassword").value, confirmation: field("confirmation").value };
     const problem = passwordProblem(body);
     if (problem) { setNotice({ tone: "risk", text: problem }); return; }
-    inFlight.current = true; setSending(true); setNotice(null); setVisible(false);
+    inFlight.current = true; setSending(true); setNotice(null); setVisible(false); onSomeoneElse(null);
     const current = answerGuard();
     const outcome = await sendChange(body);
-    if (!current()) return;
+    // Who is here now: the typed passwords go with the form when the page finds out.
+    if (outcome.kind === "refused" && outcome.code === ACCOUNT_CHANGED) { onSomeoneElse(outcome.message); if (current()) { inFlight.current = false; setSending(false); recheckAccount(); } return; }
+    // Someone else may be here now, and the answer is not about them. It can carry a renewed sign-in, so ask who is.
+    if (!current()) { recheckAccount(); return; }
     inFlight.current = false; setSending(false);
     if (outcome.kind === "changed") {
       formRef.current?.reset();
       setNotice(outcome.otherDevicesSignedOut
-        ? { tone: "ok", text: "Your password is changed. Your other devices are signed out, and this one stays signed in." }
+        ? { tone: "ok", text: `Your password is changed. Your other devices are signed out, and this one stays signed in. ${ACCESS_LINGERS}` }
         : { tone: "risk", text: "Your password is changed, but we couldn't sign out your other devices. Use “Sign out on every device” below." });
       return;
     }

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
+import { confirmAccount } from "@/lib/pilot/page-account";
 import { signedInAccountSchema, type SignedInAccount } from "@/lib/pilot/account-contract";
 
 export type AccountState =
@@ -33,7 +34,12 @@ export function useSignedInAccount(): { state: AccountState; session: number; re
 
   useEffect(() => {
     const controller = new AbortController();
-    void readAccount(controller.signal).then((next) => { if (!controller.signal.aborted) setState(next); });
+    void readAccount(controller.signal).then((next) => {
+      if (controller.signal.aborted) return;
+      // Someone else than before starts every screen over, through the listener above.
+      if (next.kind === "ready" && !confirmAccount(next.account.accountId)) return;
+      setState(next);
+    });
     return () => controller.abort();
   }, [revision]);
 

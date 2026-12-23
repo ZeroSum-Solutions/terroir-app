@@ -65,14 +65,14 @@ describe("capability-aware pilot home", () => {
     expect(fetch.mock.calls[1]).toEqual(["/api/pilot/session", expect.objectContaining({ method: "DELETE" })]); expect(container.querySelector('a[href^="/pilot/collection"]')).toBeNull(); expect(container.querySelector("#pilot-email")).not.toBeNull();
     expect(leave).toHaveBeenCalledExactlyOnceWith("/login"); leave.mockRestore();
   });
-  it("broadcasts successful sign-out after a newer read resolves old private destinations", async () => {
+  it("neither leaves nor tells other tabs when someone else signed in while the sign-out ran, and asks who is here", async () => {
     const leave = vi.spyOn(window.location, "assign").mockImplementation(() => {});
     const logout = deferred(); const fetch = vi.fn().mockResolvedValueOnce(ready([personal])).mockReturnValueOnce(logout.promise).mockResolvedValueOnce(ready([personal])).mockResolvedValueOnce(new Response(null, { status: 401 })); vi.stubGlobal("fetch", fetch);
     const container = await mount(); await act(async () => button(container, "Sign out").click());
     await act(async () => announcePilotSessionChange()); expect(container.querySelector('a[href^="/pilot/collection"]')).not.toBeNull();
     await act(async () => logout.resolve(new Response(null, { status: 204 })));
     expect(fetch).toHaveBeenCalledTimes(4); expect(container.querySelector('a[href^="/pilot/collection"]')).toBeNull(); expect(container.querySelector("#pilot-email")).not.toBeNull();
-    leave.mockRestore();
+    expect(leave).not.toHaveBeenCalled(); leave.mockRestore();
   });
   it("says the person is still signed in when sign-out fails, and goes back to the home page", async () => {
     const leave = vi.spyOn(window.location, "assign").mockImplementation(() => {});
@@ -85,7 +85,7 @@ describe("capability-aware pilot home", () => {
   });
   it("does not tell the next person about the previous person's failed sign-out", async () => {
     const logout = deferred();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(ready([personal])).mockReturnValueOnce(logout.promise).mockResolvedValueOnce(ready([venue])));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(ready([personal])).mockReturnValueOnce(logout.promise).mockImplementation(async () => ready([venue])));
     const container = await mount(); await act(async () => button(container, "Sign out").click());
     await act(async () => announcePilotSessionChange()); await act(async () => logout.resolve(new Response(null, { status: 503 })));
     expect(container.textContent).toContain("Dining room"); expect(container.textContent).not.toContain("still signed in");

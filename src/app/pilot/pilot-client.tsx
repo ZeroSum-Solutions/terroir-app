@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { workspacesSchema, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
-import { announcePilotSessionChange, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { announcePilotSessionChange, isPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { signOutOfPilot } from "@/lib/pilot/sign-out";
 import { useAnswerGuard } from "./setup/setup-api";
 import { WorkspaceHome } from "./home/workspace-home";
@@ -40,7 +40,7 @@ export function PilotClient() {
   useEffect(() => {
     const requests = generation; const controller = readController; let active = true;
     queueMicrotask(() => { if (active) void load(); });
-    const changed = () => { void load(); };
+    const changed = (event: Event) => { if (!isPilotVisibilityCheck(event)) setSubmitting(false); void load(); };
     window.addEventListener("terroir:session-changed", changed);
     return () => { active = false; requests.current++; controller.current?.abort(); window.removeEventListener("terroir:session-changed", changed); };
   }, [load]);
@@ -70,9 +70,9 @@ export function PilotClient() {
     setSubmitting(true); interacted.current = true;
     const samePerson = answerGuard();
     const result = await signOutOfPilot();
-    setSubmitting(false);
-    // Someone else may be signed in by now, and this answer is not about them.
+    // Someone else may be signed in by now: this answer is not about them, and the busy button may be theirs.
     if (result.kind === "signed-out" || !samePerson()) return;
+    setSubmitting(false);
     readController.current?.abort(); generation.current++; setState({ kind: "sign-out-unfinished", message: result.message });
   }
   if (state.kind === "loading") {

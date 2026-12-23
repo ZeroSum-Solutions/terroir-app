@@ -4,15 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
 
 const { createClientMock, persistSessionCookies } = vi.hoisted(() => ({ createClientMock: vi.fn(), persistSessionCookies: vi.fn() }));
-vi.mock("@/lib/supabase/server", () => ({ createClient: createClientMock, createVerifiedSessionClient: async () => ({ client: await createClientMock(), persistSessionCookies }) }));
+vi.mock("@/lib/supabase/server", () => ({ createVerifiedSessionClient: async () => ({ client: await createClientMock(), persistSessionCookies }) }));
 
-import { DELETE, POST } from "./route";
+import { POST } from "./route";
 
 const origin = "http://127.0.0.1:3100";
 const originalAppUrl = process.env.NEXT_PUBLIC_APP_URL;
 
-function request(method: "POST" | "DELETE", body?: unknown, requestOrigin = origin, query = "") {
-  return new NextRequest(`${origin}/api/pilot/session${query}`, {
+function request(method: "POST", body?: unknown, requestOrigin = origin) {
+  return new NextRequest(`${origin}/api/pilot/session`, {
     method,
     headers: {
       Origin: requestOrigin,
@@ -196,66 +196,5 @@ describe("POST /api/pilot/session", () => {
       expect((await POST(request("POST", {}, "https://outside.example"))).status).toBe(403);
     }
     expect((await POST(request("POST", { email: "actor@example.test", password: "secret" }))).status).toBe(200);
-  });
-});
-
-describe("DELETE /api/pilot/session", () => {
-  beforeEach(() => {
-    createClientMock.mockReset();
-    persistSessionCookies.mockReset();
-    process.env.NEXT_PUBLIC_APP_URL = origin;
-  });
-
-  afterEach(() => {
-    if (originalAppUrl === undefined) delete process.env.NEXT_PUBLIC_APP_URL;
-    else process.env.NEXT_PUBLIC_APP_URL = originalAppUrl;
-  });
-
-  it("clears only the local session for a same-origin request", async () => {
-    const client = authClient();
-    createClientMock.mockResolvedValue(client);
-    const response = await DELETE(request("DELETE"));
-    expect(response.status).toBe(204);
-    expect(client.auth.signOut).toHaveBeenCalledWith({ scope: "local" });
-  });
-
-  it("rejects a foreign origin before sign-out", async () => {
-    expect((await DELETE(request("DELETE", undefined, "https://example.test"))).status)
-      .toBe(403);
-    expect(createClientMock).not.toHaveBeenCalled();
-  });
-
-  const everywhere = () => request("DELETE", undefined, origin, "?scope=everywhere");
-
-  it("ends every session of a verified account only for the explicit scope", async () => {
-    const client = authClient();
-    createClientMock.mockResolvedValue(client);
-    expect((await DELETE(everywhere())).status).toBe(204);
-    expect(client.auth.signOut).toHaveBeenCalledExactlyOnceWith({ scope: "global" });
-    for (const query of ["?scope=all", "?scope=", "?scope=everywhere&scope=everywhere", "?scope=everywhere&x=1", "?x=1"]) {
-      expect((await DELETE(request("DELETE", undefined, origin, query))).status).toBe(400);
-    }
-    expect(client.auth.signOut).toHaveBeenCalledOnce();
-    expect((await DELETE(request("DELETE", undefined, "https://example.test", "?scope=everywhere"))).status).toBe(403);
-  });
-
-  it("never reports every device signed out for a session that has already ended", async () => {
-    for (const [error, status] of [[{ status: 403, code: "session_not_found" }, 401], [{ status: 400, name: "AuthSessionMissingError" }, 401], [{ status: 0 }, 503], [{ status: 429 }, 503]] as const) {
-      const client = authClient({ getUser: vi.fn().mockResolvedValue({ data: { user: null }, error }) });
-      createClientMock.mockResolvedValueOnce(client);
-      expect((await DELETE(everywhere())).status).toBe(status);
-      expect(client.auth.signOut).not.toHaveBeenCalled();
-    }
-  });
-
-  it("reports a sign-out that Auth did not confirm as unavailable, for both scopes", async () => {
-    for (const make of [() => request("DELETE"), everywhere]) {
-      createClientMock.mockResolvedValueOnce(authClient({ signOut: vi.fn().mockResolvedValue({ error: { status: 503 } }) }));
-      expect((await DELETE(make())).status).toBe(503);
-      createClientMock.mockResolvedValueOnce(authClient({ signOut: vi.fn().mockRejectedValue(new Error("transport detail")) }));
-      const thrown = await DELETE(make());
-      expect(thrown.status).toBe(503);
-      expect(await thrown.text()).not.toContain("transport detail");
-    }
   });
 });

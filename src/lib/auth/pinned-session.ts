@@ -1,0 +1,83 @@
+import { cookies } from "next/headers";
+
+import type { AuthFailure, VerifiedUser } from "@/lib/auth/session-http";
+import { requireSupabasePublicConfig } from "@/lib/supabase/config";
+import { createVerifiedSessionClient } from "@/lib/supabase/server";
+import { createStatelessAuthClient } from "./stateless-client";
+
+/** One access token, and the person Auth says it belongs to. */
+export type PinnedSession = { user: VerifiedUser; accessToken: string };
+/** `ended`: there is no usable sign-in. Otherwise Auth could not say, and `error` is why. */
+export type NoSession = { ended: boolean; error: AuthFailure | null };
+
+const ENDED_CODES = new Set([
+  "bad_jwt", "session_not_found", "session_expired", "user_not_found", "refresh_token_not_found", "refresh_token_already_used",
+]);
+
+/** Auth's own word that a sign-in is over. A bare 403 or 404 can come from anything in between, so it proves nothing. */
+export function isSessionEnded(error: AuthFailure): boolean {
+  return error.status === 401 || error.name === "AuthSessionMissingError" || (error.code !== undefined && ENDED_CODES.has(error.code));
+}
+
+/**
+ * Reads the request's session once and pins it. The cookie is not signed: its token, refresh token and expiry can
+ * belong to different people, and the Auth client decides from that expiry, on every call, whether to swap the token.
+ * So the swap happens here at most once, Auth names the owner of the exact token that came out, and every later step
+ * of the request sends that token and never looks at the cookie again.
+ *
+ * Only a swapped session is written back, at once, because its old refresh token no longer works. A failure writes
+ * nothing: the caller decides what becomes of the cookie.
+ */
+export async function pinSession(): Promise<PinnedSession | NoSession> {
+  const { client, persistSessionCookies } = await createVerifiedSessionClient();
+  const { data, error } = await client.auth.getSession();
+  // 400 is how Auth refuses a refresh token it doesn't accept.
+  if (error) return { ended: isSessionEnded(error) || error.status === 400, error };
+  if (!data.session) return { ended: true, error: null };
+  persistSessionCookies();
+
+  const accessToken = data.session.access_token;
+  const owner = await createStatelessAuthClient().auth.getUser(accessToken);
+  if (owner.error) return { ended: isSessionEnded(owner.error), error: owner.error };
+  return { user: owner.data.user, accessToken };
+}
+
+/**
+ * Ends sessions of the token's owner, with the owner's own token. Null only for Auth's own success: the client's
+ * `auth.signOut` also reports success for 401, 403, 404 and a missing session.
+ */
+export async function endSessions(accessToken: string, scope: "local" | "others" | "global"): Promise<AuthFailure | null> {
+  return (await createStatelessAuthClient().auth.admin.signOut(accessToken, scope)).error;
+}
+
+/**
+ * Sets the password of the token's owner. Sent directly, because the client's `updateUser` reads the session again,
+ * may swap it, and writes its cookie. Throws when no answer came.
+ */
+export async function setPassword(accessToken: string, password: string): Promise<AuthFailure | null> {
+  const { url, publishableKey } = requireSupabasePublicConfig();
+  const response = await fetch(new URL("auth/v1/user", url.endsWith("/") ? url : `${url}/`), {
+    method: "PUT", cache: "no-store", redirect: "error",
+    headers: {
+      apikey: publishableKey, Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json", "X-Supabase-Api-Version": "2024-01-01",
+    },
+    body: JSON.stringify({ password }),
+  });
+  if (response.ok) return null;
+  const answer = await response.json().catch(() => null) as { code?: unknown; error_code?: unknown } | null;
+  const code = [answer?.code, answer?.error_code].find((value) => typeof value === "string") as string | undefined;
+  return { status: response.status, ...(code ? { code } : {}) };
+}
+
+/** Removes this app's sign-in cookies from the browser. Asks Auth nothing. */
+export async function clearSessionCookies(): Promise<void> {
+  const { url, cookieName } = requireSupabasePublicConfig();
+  // The Auth client's own default name, and the numbered pieces a long session is split into.
+  const base = cookieName ?? `sb-${new URL(url).hostname.split(".")[0]}-auth-token`;
+  const store = await cookies();
+  for (const { name } of store.getAll()) {
+    const rest = name.startsWith(base) ? name.slice(base.length) : null;
+    if (rest !== null && /^(?:|\.\d+|-code-verifier)$/.test(rest)) store.set(name, "", { path: "/", sameSite: "lax", maxAge: 0 });
+  }
+}

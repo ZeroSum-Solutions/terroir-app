@@ -28,7 +28,7 @@ export function classifyAuthError(error: AuthFailure | null): 429 | 503 | 401 {
   return 401;
 }
 
-type VerifiedUser = { id: string; email?: string };
+export type VerifiedUser = { id: string; email?: string };
 type UserReader = { auth: { getUser(): Promise<{ data: { user: VerifiedUser | null }; error: AuthFailure | null }> } };
 
 /** The signed-in person as Auth confirms them now, never as a cookie claims. 401: signed out. 503: Auth could not say. */

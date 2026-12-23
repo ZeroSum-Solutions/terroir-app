@@ -14,11 +14,14 @@ import { useSignedInAccount } from "./use-signed-in-account";
 export function AccountClient() {
   const { state, session, reload } = useSignedInAccount();
   const [ended, setEnded] = useState<string | null>(null);
+  // Said to whoever is here now, so it stays while the page starts over for them.
+  const [someoneElse, setSomeoneElse] = useState<string | null>(null);
   // The reason belongs to the sign-in that ended, not to a later one.
   if (ended !== null && state.kind === "ready") setEnded(null);
   const accountId = state.kind === "ready" ? state.account.accountId : state.kind === "loading" ? state.heldAccountId : null;
 
   function sessionEnded(message: string) {
+    setSomeoneElse(null);
     setEnded(message);
     reload();
   }
@@ -37,6 +40,7 @@ export function AccountClient() {
   const email = state.kind === "ready" ? state.account.email : null;
   return (
     <div className="grid gap-lg">
+      {someoneElse ? <p role="alert" className="rounded-md border border-risk-ink/30 bg-risk-wash px-sm py-xs text-control text-risk-ink">{someoneElse}</p> : null}
       {state.kind === "loading" && accountId === null ? (
         <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>
       ) : state.kind === "unavailable" ? (
@@ -55,9 +59,9 @@ export function AccountClient() {
       )}
       {accountId === null ? null : state.kind === "ready" && email === null
         ? <p className={CARD}>This account has no email address, so its password can&apos;t be changed here.</p>
-        : <ChangePasswordForm key={accountId} email={email} checking={state.kind === "loading"} onSignedOut={sessionEnded} />}
+        : <ChangePasswordForm key={accountId} accountId={accountId} email={email} checking={state.kind === "loading"} onSignedOut={sessionEnded} onSomeoneElse={setSomeoneElse} />}
       {/* Always here while someone may be signed in: signing out never waits for the read above, and its answer needs a place. */}
-      <SignOutPanel key={session} onSessionEnded={sessionEnded} />
+      <SignOutPanel key={session} accountKnown={accountId !== null} onSessionEnded={sessionEnded} onSomeoneElse={setSomeoneElse} />
     </div>
   );
 }

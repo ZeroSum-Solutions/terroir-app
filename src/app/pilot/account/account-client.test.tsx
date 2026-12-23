@@ -14,6 +14,7 @@ const roots: Root[] = [];
 
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  window.dispatchEvent(new Event("terroir:session-changed"));
   sent = [];
   answers = { account: person("a1", "first@example.test"), password: status(200, { changed: true, otherDevicesSignedOut: true }), signOut: status(204) };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -75,9 +76,9 @@ describe("changing the password", () => {
     const form = container.querySelector("form")!;
     await act(async () => { for (let press = 0; press < 2; press++) form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
     await submit(container);
-    expect(sent).toEqual([{ url: "/api/pilot/account/password", method: "POST", body: { currentPassword: "old-password", newPassword: "a-new-password", confirmation: "a-new-password" } }]);
+    expect(sent).toEqual([{ url: "/api/pilot/account/password", method: "POST", body: { accountId: "a1", currentPassword: "old-password", newPassword: "a-new-password", confirmation: "a-new-password" } }]);
     await act(async () => done(Response.json({ changed: true, otherDevicesSignedOut: true })));
-    expect(container.querySelector('[role="status"]')?.textContent).toBe("Your password is changed. Your other devices are signed out, and this one stays signed in.");
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("Your password is changed. Your other devices are signed out, and this one stays signed in. A device that was already signed in can keep some access for up to an hour.");
     for (const name of ["currentPassword", "newPassword", "confirmation"]) expect(field(container, name).value).toBe("");
     expect(leave).not.toHaveBeenCalled();
   });
@@ -165,11 +166,54 @@ describe("signing out from the account page", () => {
     expect(document.activeElement).toBe(button(container, "Sign out on every device"));
     await act(async () => button(container, "Sign out on every device").click());
     await act(async () => button(container, "Yes, sign out everywhere").click());
-    expect(sent).toEqual([{ url: "/api/pilot/session?scope=everywhere", method: "DELETE" }]); expect(leave).toHaveBeenCalledExactlyOnceWith("/login");
+    expect(sent).toEqual([{ url: "/api/pilot/session?scope=everywhere&account=a1", method: "DELETE" }]); expect(leave).toHaveBeenCalledExactlyOnceWith("/login");
 
     const again = await mount();
     await act(async () => button(again, "Sign out on this device").click());
-    expect(sent[1]).toEqual({ url: "/api/pilot/session", method: "DELETE" });
+    expect(sent[1]).toEqual({ url: "/api/pilot/session?account=a1", method: "DELETE" });
+  });
+
+  it("offers every device only while the account is known", async () => {
+    answers.account = status(503);
+    const container = await mount();
+    expect(button(container, "Sign out on every device")).toBeUndefined(); expect(button(container, "Sign out on this device")).toBeDefined();
+    answers.account = person("a1", "first@example.test");
+    await act(async () => button(container, "Try again").click());
+    await act(async () => button(container, "Sign out on every device").click());
+    expect(container.querySelector("#account-everywhere")?.textContent).toContain("can keep some access for up to an hour");
+  });
+
+  it("closes the question and drops the failure when a return to the tab finds someone else", async () => {
+    answers.signOut = status(503);
+    const container = await mount();
+    await act(async () => button(container, "Sign out on every device").click());
+    await act(async () => button(container, "Yes, sign out everywhere").click());
+    expect(alertText(container)).toContain("couldn't confirm that every device");
+    await cameBack(); expect(alertText(container)).toContain("couldn't confirm that every device");
+    answers.account = person("b2", "second@example.test");
+    await cameBack();
+    expect(alertText(container)).toBeNull(); expect(button(container, "Yes, sign out everywhere")).toBeUndefined();
+    expect(container.querySelector('[data-testid="account-email"]')?.textContent).toBe("second@example.test");
+  });
+
+  it("changes and ends nothing for someone else, says so and shows who is here", async () => {
+    for (const press of ["password", "sign-out"]) {
+      window.dispatchEvent(new Event("terroir:session-changed"));
+      answers.account = person("a1", "first@example.test");
+      answers.password = status(409, { code: "ACCOUNT_CHANGED", message: "Someone else is signed in on this device now, so nothing was changed." });
+      answers.signOut = status(409);
+      const container = await mount(); type(container);
+      answers.account = person("b2", "second@example.test");
+      if (press === "password") await submit(container); else await act(async () => button(container, "Sign out on this device").click());
+      expect(alertText(container)).toContain("Someone else is signed in on this device now");
+      expect(container.querySelector('[data-testid="account-email"]')?.textContent).toBe("second@example.test");
+      expect(field(container, "currentPassword").value).toBe(""); expect(leave).not.toHaveBeenCalled();
+      // Their own next press is about them, so the old words go.
+      answers.signOut = status(503);
+      await act(async () => button(container, "Sign out on this device").click());
+      expect(container.textContent).not.toContain("Someone else is signed in"); expect(container.textContent).toContain("still signed in");
+      await act(async () => roots.pop()!.unmount());
+    }
   });
 
   it("says the person is still signed in when it fails", async () => {
