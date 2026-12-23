@@ -286,6 +286,10 @@ that ran. Dry runs, and refusals before a write, write nothing.
 ## A migration that is not on main yet
 
 The stack is shared by every lane on the host, and its history must stay at `main`'s.
+These steps work only for a number above the highest one on `main`. With a lower number, step 1 refuses, and so
+does the revert in step 3. Such a migration needs a database rebuilt from the lane's checkout, and another rebuild
+from `main` afterwards: see [Accounts and migration 0182](rebuild-release.md#accounts-and-migration-0182-on-a-hosted-project).
+
 A lane that carries a migration not yet on `main`:
 
 1. At the start of a live session, in the lane's worktree: `pnpm db:migrate --dry-run`,
