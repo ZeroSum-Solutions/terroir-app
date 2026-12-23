@@ -11,12 +11,12 @@ import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { listWords } from "./settings-words";
 import { VenueSettingsClient } from "./venue-settings-client";
 
-type Body = { requestKey: string; businessId: string; venueId: string; expectedVersion: number; settings: Record<string, unknown> };
+type Body = { accountId: string; requestKey: string; businessId: string; venueId: string; expectedVersion: number; settings: Record<string, unknown> };
 type Room = Record<string, unknown> & { settingsVersion: number };
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const API = "/api/pilot/setup/venue-settings", capabilities = { receive: true, correct: true, service: true, count: true, collection: false };
 const place = (n: number, venueName: string) => ({ kind: "business", tenantId: id(1), tenantName: "Synthetic Bistro", venueId: id(n), venueName, capabilities });
-const at = "2026-12-22T18:42:00.000000Z", UNKNOWN = "We don’t know if this was saved", CHECK = "Check what is saved";
+const at = "2026-12-22T18:42:00.000000Z", UNKNOWN = "We don’t know if this was saved", CHECK = "Check what is saved now";
 const refusal = (code: string, message: string, status = 409) => Response.json({ code, message }, { status });
 
 let people = 90;
@@ -24,12 +24,13 @@ let contexts: unknown[], rooms: Map<string, Room>, account: string, readFails: b
 let receipts: Map<string, object>, saves: Body[];
 const roots: Root[] = [];
 /** What the network does to a save, and to a read, after the server has handled it. */
-let onSave: (body: Body) => Response | Promise<Response>, onRead: (answer: () => Response) => Response | Promise<Response>, onList: typeof onRead;
+let onSave: (body: Body, signal?: AbortSignal | null) => Response | Promise<Response>, onRead: (answer: () => Response) => Response | Promise<Response>, onList: typeof onRead;
 
 const room = (n = 2) => rooms.get(id(n))!;
 const put = (change: object, n = 2) => rooms.set(id(n), { ...room(n), ...change });
 /** The server's own rules: a key is answered once and then repeated, and a save names the version it was made from. */
 function commit(body: Body): Response {
+  if (body.accountId !== account) return refusal("ACCOUNT_CHANGED", "Someone else is signed in on this device now, so nothing was saved.");
   const earlier = receipts.get(body.requestKey);
   if (earlier) return Response.json({ ...earlier, replayed: true });
   const now = rooms.get(body.venueId)!;
@@ -54,10 +55,9 @@ beforeEach(() => {
   onSave = commit;
   onRead = onList = (answer) => answer();
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-    if (init?.method === "POST") { const body = JSON.parse(String(init.body)) as Body; saves.push(body); return onSave(body); }
+    if (init?.method === "POST") { const body = JSON.parse(String(init.body)) as Body; saves.push(body); return onSave(body, init.signal); }
     if (readFails) throw new TypeError("offline");
-    if (url === "/api/pilot/account") return Response.json({ accountId: account, email: null });
-    if (url === "/api/pilot/workspaces") return onList(() => Response.json({ contexts }));
+    if (url === "/api/pilot/workspaces") return onList(() => Response.json({ accountId: account, contexts }));
     const venueId = new URL(url, "http://local.test").searchParams.get("venueId")!;
     return url.startsWith(`${API}?`) ? onRead(() => Response.json({ ...rooms.get(venueId), accountId: account })) : Response.json({}, { status: 500 });
   }));
@@ -127,7 +127,7 @@ describe("reading and saving", () => {
     expect(shown(page)).toEqual(["Not set becomes Paris, Europe", "Not set becomes Euro (EUR)"]);
     expect(document.activeElement?.textContent).toContain("Check the changes");
     await press(page, "Save these settings");
-    expect(saves).toEqual([{ requestKey: expect.any(String), businessId: id(1), venueId: id(2), expectedVersion: 0, settings: { timeZone: "Europe/Paris", dayStartHour: null, currency: "EUR" } }]);
+    expect(saves).toEqual([{ accountId: account, requestKey: expect.any(String), businessId: id(1), venueId: id(2), expectedVersion: 0, settings: { timeZone: "Europe/Paris", dayStartHour: null, currency: "EUR" } }]);
     expect(status(page)).toBe("Saved.");
     expect(field(page, "Time zone").value).toBe("Europe/Paris");
     expect(find(page, "Check changes")!.disabled).toBe(true);
@@ -209,20 +209,35 @@ describe("a save that changed underneath", () => {
     expect(status(page)).toBe("Saved.");
   });
 
-  it.each<[string, object]>([["another venue", { venueId: id(3) }], ["another business", { businessId: id(7) }], ["another account", { accountId: id(9001) }]])("never shows the settings of %s after a refusal, and reads again on request", async (_name, change) => {
+  it.each<[string, object]>([["another venue", { venueId: id(3) }], ["another business", { businessId: id(7) }]])("never shows the settings of %s after a refusal, and reads again on request", async (_name, change) => {
     const page = await mount();
     await choose(page, "Currency", "GBP");
     await press(page, "Check changes");
     put({ settingsVersion: 4, currency: "EUR" });
     onRead = () => Response.json({ ...room(), accountId: account, currency: "JPY", ...change });
     await press(page, "Save these settings");
-    expect(page.textContent).not.toContain("JPY");
-    expect(alert(page)).toContain("Nothing you entered was saved.");
-    expect(page.querySelector("select")).toBeNull();
+    expect(shown(page)).toEqual([]);
+    expect(alert(page)).toBe("These settings changed after you opened them. Nothing you entered was saved. We can’t show what is saved now.");
+    expect(field(page, "Currency").value).toBe("GBP");
     onRead = (answer) => answer();
-    await press(page, "Check what is saved now");
+    await press(page, CHECK);
     expect(shown(page)).toEqual(["Not set", "Euro (EUR)"]);
     expect(field(page, "Currency").value).toBe("GBP");
+  });
+
+  it("lets go of the page when the choices are undone, however often the read after a refusal fails", async () => {
+    const page = await mount();
+    await choose(page, "Currency", "GBP");
+    await press(page, "Check changes");
+    put({ settingsVersion: 4, currency: "EUR" });
+    readFails = true;
+    await press(page, "Save these settings");
+    await press(page, CHECK);
+    await press(page, CHECK);
+    expect(requestWorkspaceNavigation("/pilot")).toBe(false);
+    await press(page, "Undo my changes");
+    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
+    expect(closing()).toBe(true);
   });
 
   it("does not let an older read undo what a newer answer showed", async () => {
@@ -238,6 +253,16 @@ describe("a save that changed underneath", () => {
     await saveCurrency(page, "GBP");
     expect(saves[1].expectedVersion).toBe(1);
   });
+
+  it("takes a newer version from a read that was asked for earlier", async () => {
+    const page = await mount(), slow = later<Response>(), fast = { ...room(), accountId: account };
+    onRead = () => slow.promise;
+    await saveCurrency(page, "EUR");
+    onRead = () => Response.json({ ...fast, settingsVersion: 1, currency: "EUR" });
+    await returnToTab("visibility");
+    await slow.open(Response.json({ ...fast, settingsVersion: 3, currency: "GBP" }));
+    expect(field(page, "Currency").value).toBe("GBP");
+  });
 });
 
 describe("a save answered after a newer read", () => {
@@ -250,6 +275,16 @@ describe("a save answered after a newer read", () => {
     await returnToTab("visibility");
     readFails = true;
     await answer.open(mine);
+    expect(field(page, "Currency").value).toBe("GBP");
+    expect(status(page)).toBe("Your earlier save went through, and the settings have changed since. This is what is saved now.");
+  });
+
+  it("stops saying Saved once a later read shows someone else's change", async () => {
+    const page = await mount();
+    await saveCurrency(page, "EUR");
+    expect(status(page)).toBe("Saved.");
+    put({ settingsVersion: 2, currency: "GBP" });
+    await returnToTab("visibility");
     expect(field(page, "Currency").value).toBe("GBP");
     expect(status(page)).toBe("Your earlier save went through, and the settings have changed since. This is what is saved now.");
   });
@@ -271,12 +306,82 @@ describe("someone else signs in between the page's reads", () => {
     expect(page.textContent).toContain("Terrace");
   });
 
-  it("says so when it never gets both from one account", async () => {
-    let turn = 0;
-    onRead = (read) => { account = id(people + (turn += 1) % 9); return read(); };
+  it.each(["when the page opens", "on a return to the tab"])("never keeps another account's venues when the first one is back for the settings, %s", async (when) => {
+    nav.query = `businessId=${id(1)}&venueId=${id(2)}`;
+    const mine = account, listed: string[] = [];
+    const swap: typeof onRead = (list) => {
+      listed.push(account);
+      if (listed.length > 1) return list();
+      contexts = [place(2, "Dining room"), place(3, "Private cellar")]; account = id(people + 1);
+      const answer = list();
+      contexts = [place(2, "Dining room")]; account = mine;
+      return answer;
+    };
+    if (when === "when the page opens") onList = swap;
     const page = await mount();
-    expect(alert(page)).toContain("Someone else signed in while this page was loading.");
-    expect(page.textContent).not.toContain("Dining room");
+    if (when !== "when the page opens") { onList = swap; await returnToTab("visibility"); }
+    expect(listed).toEqual([mine, mine]);
+    expect(page.querySelector("h2")?.textContent).toBe("Dining room");
+    expect(page.textContent).not.toContain("Private cellar");
+  });
+
+  it("opens the new account's own venue when it may not see the one that was listed", async () => {
+    put({ currency: "GBP" }, 3);
+    onRead = (read) => {
+      if (account === id(people + 1)) return read();
+      account = id(people + 1); contexts = [place(3, "Terrace")];
+      return refusal("VENUE_SETTINGS_DENIED", "You don't have access to this venue's settings.", 403);
+    };
+    const page = await mount();
+    expect(page.querySelector("h2")?.textContent).toBe("Terrace");
+    expect(field(page, "Currency").value).toBe("GBP");
+  });
+
+  it("says a refusal as it is when the same account is still signed in, after one more look", async () => {
+    onList = vi.fn((list: () => Response) => list());
+    onRead = () => refusal("VENUE_SETTINGS_DENIED", "You don't have access to this venue's settings.", 403);
+    expect(alert(await mount())).toContain("You don't have access");
+    expect(onList).toHaveBeenCalledTimes(2);
+  });
+
+  it("hides the earlier account's settings at once, before the new one's arrive, and for good when they don't", async () => {
+    put({ currency: "EUR" });
+    const page = await mount(), slow = later<Response>();
+    account = id(people + 1);
+    onRead = () => slow.promise;
+    await returnToTab("visibility");
+    expect(page.querySelector("select")).toBeNull();
+    await slow.open(refusal("SETUP_BUSY", "Busy.", 503));
+    expect(page.querySelector("select")).toBeNull();
+    expect(alert(page)).toContain("Busy.");
+  });
+
+  it("saves nothing as another account, and takes the first one's choices off the screen", async () => {
+    const page = await mount();
+    await choose(page, "Currency", "EUR");
+    await press(page, "Check changes");
+    account = id(people + 1);
+    readFails = true;
+    await press(page, "Save these settings");
+    expect(saves[0].accountId).toBe(id(people));
+    expect(room().settingsVersion).toBe(0);
+    expect(alert(page)).toContain("Someone else is signed in on this device now, so nothing was saved.");
+    expect(page.querySelector("select, dd")).toBeNull();
+    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
+  });
+
+  it("drops a save's answer when another account has the same venue open by then", async () => {
+    const page = await mount(), answer = later<Response>();
+    onSave = () => answer.promise;
+    await saveCurrency(page, "EUR");
+    const mine = commit(saves[0]);
+    account = id(people + 1);
+    await returnToTab("visibility");
+    expect(field(page, "Currency").value).toBe("EUR");
+    await answer.open(mine);
+    expect(page.textContent).not.toContain("Saved.");
+    expect(field(page, "Currency").disabled).toBe(false);
+    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
   });
 });
 
@@ -307,6 +412,19 @@ describe("the only venue changes under the same address", () => {
     onRead = (read) => read();
     await answer.open(commit(saves[0]));
     await slow.open(Response.json({ ...room(3), accountId: account }));
+    expect(page.querySelector("h2")?.textContent).toBe("Terrace");
+    expect(field(page, "Currency").value).toBe("GBP");
+  });
+
+  it.each([403, 401])("is not taken away by a late %i about the earlier venue", async (code) => {
+    put({ currency: "GBP", settingsVersion: 1 }, 3);
+    const page = await mount(), slow = later<Response>();
+    onRead = () => slow.promise;
+    await saveCurrency(page, "USD");
+    contexts = [place(3, "Terrace")];
+    onRead = (read) => read();
+    await returnToTab("visibility");
+    await slow.open(refusal("VENUE_SETTINGS_DENIED", "You don't have access to this venue's settings.", code));
     expect(page.querySelector("h2")?.textContent).toBe("Terrace");
     expect(field(page, "Currency").value).toBe("GBP");
   });
@@ -361,156 +479,143 @@ describe("a save with no answer", () => {
   ];
   const receipt = (body: Body) => ({ version: 1, kind: "venue_settings", businessId: body.businessId, venueId: body.venueId, settingsVersion: body.expectedVersion + 1, ...body.settings, outcome: "saved", replayed: false });
 
-  it.each(lost)("after %s, says so and sends exactly the same save again", async (_name, network) => {
+  it.each(lost)("after %s, never says Saved, keeps the choices, and leaves nothing in this tab", async (_name, network) => {
     const page = await mount();
     onSave = network;
     await saveCurrency(page, "EUR");
-    expect(page.textContent).toContain(UNKNOWN);
     expect(page.textContent).not.toContain("Saved.");
-    expect(alert(page)).toBeTruthy();
-    expect(shown(page)).toEqual(["Not set becomes Euro (EUR)"]);
-    expect(page.querySelector("select")).toBeNull();
-    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
-    onSave = commit;
-    await press(page, "Send the same save again");
-    expect(saves).toHaveLength(2);
-    expect(saves[1]).toEqual(saves[0]);
-    expect(room()).toMatchObject({ settingsVersion: 1, currency: "EUR" });
-    expect(status(page)).toBe("Saved.");
-    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
+    expect(field(page, "Currency").value).toBe("EUR");
+    expect(field(page, "Currency").disabled).toBe(false);
+    if (room().settingsVersion === 1) {
+      expect(status(page)).toBe("Your choices are saved.");
+      expect(requestWorkspaceNavigation("/pilot")).toBe(true);
+    } else {
+      expect(alert(page)).toContain(UNKNOWN);
+      expect(alert(page)).toContain("it may still go through");
+      // The same version is stored, so the same choices can be saved again: as a new save from that version.
+      onSave = commit;
+      await press(page, "Check changes");
+      await press(page, "Save these settings");
+      expect(saves[1]).toEqual({ ...saves[0], requestKey: expect.any(String) });
+      expect(saves[1].requestKey).not.toBe(saves[0].requestKey);
+      expect(status(page)).toBe("Saved.");
+    }
     expect(sessionStorage).toHaveLength(0);
   });
 
-  it.each(["with this tab's storage", "when this tab can't store anything"])("keeps the exact save after leaving the page, %s", async (how) => {
-    if (how.startsWith("when")) vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
-    let page = await mount();
-    onSave = lost[2][1];
-    await saveCurrency(page, "EUR");
-    await leave();
-    page = await mount();
-    expect(page.textContent).toContain(UNKNOWN);
+  it("lets an owner correct a choice they did not want, and only one of the two saves is made", async () => {
+    put({ settingsVersion: 1, timeZone: "Europe/Paris" });
+    const page = await mount();
+    onSave = lost[1][1];
+    await choose(page, "Time zone", "Europe/Rome");
+    await press(page, "Check changes");
+    await press(page, "Save these settings");
+    await choose(page, "Time zone", "Europe/Lisbon");
+    expect(alert(page)).toContain(UNKNOWN);
+    await press(page, "Check changes");
+    expect(alert(page)).toContain(UNKNOWN);
+    // The first save arrives late, just before the second.
+    onSave = (body) => { commit(saves[0]); return commit(body); };
+    await press(page, "Save these settings");
+    expect(alert(page)).toContain("Nothing you entered was saved.");
+    expect(shown(page)).toEqual(["Rome, Europe", "Not set"]);
+    expect(field(page, "Time zone").value).toBe("Europe/Lisbon");
     onSave = commit;
-    await press(page, "Send the same save again");
-    expect(saves[1]).toEqual(saves[0]);
-    expect(room().settingsVersion).toBe(1);
+    await press(page, "Check changes");
+    await press(page, "Save these settings");
+    expect(room()).toMatchObject({ settingsVersion: 3, timeZone: "Europe/Lisbon" });
     expect(status(page)).toBe("Saved.");
   });
 
-  it("does not show one account's unanswered save to another", async () => {
-    onSave = lost[1][1];
-    await saveCurrency(await mount(), "EUR");
-    await leave();
-    account = id(people + 1);
-    let page = await mount();
-    expect(page.textContent).not.toContain(UNKNOWN);
-    expect(field(page, "Currency").value).toBe("");
-    await leave();
-    account = id(people);
-    page = await mount();
-    expect(page.textContent).toContain(UNKNOWN);
-  });
-
-  it("does not present an old save as the current settings when someone saved after it", async () => {
+  it("says what became of it as soon as any read shows a newer version", async () => {
     const page = await mount();
-    onSave = lost[2][1];
-    await saveCurrency(page, "EUR");
-    put({ settingsVersion: 2, currency: "GBP" });
-    onSave = commit;
-    await press(page, "Send the same save again");
-    expect(status(page)).toBe("Your earlier save went through, and the settings have changed since. This is what is saved now.");
-    expect(field(page, "Currency").value).toBe("GBP");
-    await saveCurrency(page, "USD");
-    expect(saves[2].expectedVersion).toBe(2);
-  });
-
-  it("does not guess the current settings when they can't be read after a repeated answer", async () => {
-    const page = await mount();
-    onSave = lost[2][1];
-    await saveCurrency(page, "EUR");
-    onSave = commit;
-    readFails = true;
-    await press(page, "Send the same save again");
-    expect(page.textContent).toContain("Your earlier save went through, but we can’t show what is saved now.");
-    expect(page.querySelector("select")).toBeNull();
-    readFails = false;
-    await press(page, "Check what is saved now");
-    expect(field(page, "Currency").value).toBe("EUR");
-  });
-
-  it("keeps the exact save while it can still arrive, also after a look at what is stored", async () => {
-    put({ settingsVersion: 2, currency: "USD" });
-    let page = await mount();
     onSave = lost[1][1];
     await saveCurrency(page, "EUR");
-    await press(page, CHECK);
-    // Nothing is stored yet, and the save may still be on its way: it is not called lost, and it can't be left behind.
-    expect(page.textContent).toContain(UNKNOWN);
-    expect(alert(page)).toBe("That save isn’t there yet, but it may still go through. Send the same save again to be sure.");
-    expect(page.querySelector("select")).toBeNull();
-    // It is kept for later, so nobody is held on this page, or kept from signing out, until an answer comes.
-    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
-    // Closing the tab would lose it, so the browser asks first.
-    expect(closing()).toBe(false);
-    await leave();
-    page = await mount();
-    expect(page.textContent).toContain(UNKNOWN);
     commit(saves[0]);
-    await press(page, CHECK);
+    await returnToTab("visibility");
     expect(status(page)).toBe("Your choices are saved.");
-    expect(field(page, "Currency").value).toBe("EUR");
-    expect(closing()).toBe(true);
-    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
-    expect(sessionStorage).toHaveLength(0);
-  });
-
-  it("lets the person see what is saved: unreadable, saved, or changed by someone else", async () => {
-    let page = await mount();
-    onSave = lost[2][1];
-    await saveCurrency(page, "EUR");
-    readFails = true;
-    await press(page, CHECK);
-    expect(page.textContent).toContain(UNKNOWN);
-    readFails = false;
-    await press(page, CHECK);
-    expect(status(page)).toBe("Your choices are saved.");
-    expect(find(page, "Check changes")!.disabled).toBe(true);
-
-    onSave = lost[1][1];
     await saveCurrency(page, "GBP");
     put({ settingsVersion: 5, currency: "USD" });
     await press(page, CHECK);
     expect(alert(page)).toContain("These settings changed after you sent that save.");
     expect(shown(page)).toEqual(["Not set", "US dollar (USD)"]);
     expect(field(page, "Currency").value).toBe("GBP");
-    await leave();
-    page = await mount();
-    expect(page.textContent).not.toContain(UNKNOWN);
   });
 
-  it("asks for a sign-in when the session ended, and still has the save afterwards", async () => {
+  it("says when what is stored can't be read either, and looks again on request", async () => {
     const page = await mount();
-    onSave = (body) => { commit(body); return refusal("HTTP_401", "Your session changed. Sign in again.", 401); };
+    onSave = (body) => { readFails = true; return lost[2][1](body); };
     await saveCurrency(page, "EUR");
-    expect(page.textContent).toContain("Sign in to see venue settings.");
+    expect(alert(page)).toBe(`${UNKNOWN}, and we can’t show what is saved now.`);
+    readFails = false;
+    await press(page, CHECK);
+    expect(status(page)).toBe("Your choices are saved.");
+  });
+
+  it("can always be let go: undoing the choices frees the page, and still says the save may arrive", async () => {
+    const page = await mount();
+    onSave = lost[1][1];
+    await saveCurrency(page, "EUR");
+    expect(requestWorkspaceNavigation("/pilot")).toBe(false);
+    await press(page, "Undo my changes");
+    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
+    expect(requestWorkspaceNavigation("sign-out")).toBe(true);
+    expect(closing()).toBe(true);
+    expect(alert(page)).toContain("it may still go through");
+    commit(saves[0]);
+    await returnToTab("visibility");
+    expect(field(page, "Currency").value).toBe("EUR");
+    // The choices were given up, so it does not call them saved.
+    expect(alert(page)).toBe("These settings changed after you sent that save.");
+  });
+
+  it("stops waiting for a save that never answers", async () => {
+    const stop = new AbortController(), limit = vi.spyOn(AbortSignal, "timeout").mockReturnValue(stop.signal);
+    const page = await mount();
+    onSave = (_body, signal) => new Promise((_done, fail) => signal?.addEventListener("abort", () => fail(signal.reason)));
+    await saveCurrency(page, "EUR");
+    expect(find(page, "Save these settings")).toBeTruthy();
+    expect(limit).toHaveBeenCalledTimes(1);
+    await act(async () => stop.abort(new DOMException("too long", "TimeoutError")));
+    await settle();
+    expect(alert(page)).toContain(UNKNOWN);
+    expect(field(page, "Currency").disabled).toBe(false);
+    await press(page, "Undo my changes");
+    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
+  });
+
+  it("asks for a sign-in when the session ended, and never says it was saved", async () => {
+    const page = await mount();
+    const ended = () => refusal("HTTP_401", "Your session changed. Sign in again.", 401);
+    onSave = (body) => { commit(body); onRead = ended; return ended(); };
+    await saveCurrency(page, "EUR");
+    expect(page.textContent).toContain("Sign in to see what is saved now.");
     expect(page.textContent).not.toContain("Saved.");
-    onSave = commit;
+    onRead = (answer) => answer();
     await returnToTab();
-    expect(page.textContent).toContain(UNKNOWN);
-    await press(page, "Send the same save again");
-    expect(saves[1]).toEqual(saves[0]);
+    expect(field(page, "Currency").value).toBe("EUR");
+  });
+
+  it("shows the settings to read only when the person is no longer an owner, and to change when they are again", async () => {
+    const page = await mount();
+    put({ canEdit: false, recordedCurrencies: null });
+    onSave = () => refusal("SETUP_NOT_OWNER", "Only the restaurant's owner can change these settings.", 403);
+    await saveCurrency(page, "EUR");
+    expect(shown(page)).toEqual(["Not set", "Not set"]);
+    expect(page.querySelector("select, button")).toBeNull();
+    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
+    put({ canEdit: true, recordedCurrencies: [] });
+    onSave = commit;
+    await returnToTab("visibility");
+    await saveCurrency(page, "GBP");
     expect(status(page)).toBe("Saved.");
   });
 
-  it("shows the settings to read only when the person is no longer an owner", async () => {
-    const page = await mount();
-    onSave = lost[2][1];
-    await saveCurrency(page, "EUR");
-    put({ canEdit: false, recordedCurrencies: null });
-    onSave = () => refusal("SETUP_NOT_OWNER", "Only the restaurant's owner can change these settings.", 403);
-    await press(page, "Send the same save again");
-    expect(shown(page)).toEqual(["Not set", "Euro (EUR)"]);
-    expect(page.querySelector("select, button")).toBeNull();
-    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
+  it("removes a save that an earlier version of this page kept in the tab", async () => {
+    sessionStorage.setItem(`terroir:pilot-setup:${account}:pending:venue-settings:${id(2)}`, "{}");
+    sessionStorage.setItem(`terroir:pilot-setup:${account}:draft:places`, "Bar");
+    await mount();
+    expect(Object.keys({ ...sessionStorage })).toEqual([`terroir:pilot-setup:${account}:draft:places`]);
   });
 });
 

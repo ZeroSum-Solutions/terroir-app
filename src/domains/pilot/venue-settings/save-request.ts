@@ -23,6 +23,8 @@ export const saveVenueSettingsRequestSchema = z.object({
   settings: venueSettingsValuesSchema,
 }).strict();
 export type SaveVenueSettingsRequest = z.infer<typeof saveVenueSettingsRequestSchema>;
+/** What the page sends: a save, and the account whose page it is. That account can only stop the save, never choose whose it is. */
+export const saveVenueSettingsBodySchema = saveVenueSettingsRequestSchema.extend({ accountId: UUID }).strict();
 
 type Scope = { businessId: string; venueId: string };
 export function sameScope(one: Scope, other: Scope): boolean {

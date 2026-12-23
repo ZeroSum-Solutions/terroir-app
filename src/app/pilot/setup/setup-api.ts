@@ -112,14 +112,15 @@ export function saveDraft(account: string, slot: string, value: string | null): 
 
 /**
  * Removes stored setup typing and keys. With an account, only that account's are kept: what another account left in
- * this tab (or an older unscoped entry) is removed before anything is shown.
+ * this tab (or an older unscoped entry) is removed before anything is shown. A save an earlier version of the venue
+ * settings page kept under `pending` goes too: nothing reads it now.
  */
 export function clearSetupStorage(keepAccount?: string): void {
   const keep = keepAccount === undefined ? null : `${PREFIX}${keepAccount}:`;
   try {
     for (let index = sessionStorage.length - 1; index >= 0; index -= 1) {
       const name = sessionStorage.key(index);
-      if (name?.startsWith(PREFIX) && (keep === null || !name.startsWith(keep))) sessionStorage.removeItem(name);
+      if (name?.startsWith(PREFIX) && (keep === null || !name.startsWith(keep) || name.startsWith(`${keep}pending:`))) sessionStorage.removeItem(name);
     }
   } catch { /* Storage is optional. */ }
 }
@@ -164,23 +165,19 @@ export function useAnswerGuard(): () => () => boolean {
   }, []);
 }
 
-/**
- * Holds the page while unsaved typing or a send is in progress, the same way other pilot drafts do. With `closing`, the
- * browser also asks before the tab closes: for what is kept in this tab, so moving around the app is safe and closing is not.
- */
-export function useLeaveGuard(dirty: boolean, closing = dirty): void {
+/** Holds the page while unsaved typing or a send is in progress, the same way other pilot drafts do. */
+export function useLeaveGuard(dirty: boolean): void {
   useEffect(() => {
     if (!dirty) return;
     const guard = (event: Event) => event.preventDefault();
-    window.addEventListener("terroir:workspace-navigation", guard);
-    return () => window.removeEventListener("terroir:workspace-navigation", guard);
-  }, [dirty]);
-  useEffect(() => {
-    if (!closing) return;
     const unload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("terroir:workspace-navigation", guard);
     window.addEventListener("beforeunload", unload);
-    return () => window.removeEventListener("beforeunload", unload);
-  }, [closing]);
+    return () => {
+      window.removeEventListener("terroir:workspace-navigation", guard);
+      window.removeEventListener("beforeunload", unload);
+    };
+  }, [dirty]);
 }
 
 /** One place name per line; blank lines are ignored. */
