@@ -89,7 +89,7 @@ export function useSettingsForm({ settings, refresh, onSaved, onSignedOut }: For
     // Kept before it is sent, so a page that closes now still has the exact request.
     keepPending(account, save);
     setPending(save);
-    const sent = await sendSave(save.request);
+    const sent = await sendSave(save);
     if (!outcomeUnknown(sent)) clearPending(account, save);
     if (!here()) return;
     if (!sent.ok && outcomeUnknown(sent)) {

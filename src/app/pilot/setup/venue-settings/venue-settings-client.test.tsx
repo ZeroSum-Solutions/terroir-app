@@ -295,6 +295,7 @@ describe("a save with no answer", () => {
     ["an answer the page can't read", (body) => { commit(body); return Response.json({ ok: true }); }],
     ["a success for another venue", (body) => Response.json({ ...receipt(body), venueId: id(3) })],
     ["a success for other values", (body) => Response.json({ ...receipt(body), currency: "USD" })],
+    ["a success that says nothing changed", (body) => Response.json({ ...receipt(body), settingsVersion: body.expectedVersion, outcome: "unchanged" })],
     ["a success at an impossible version", (body) => Response.json({ ...receipt(body), settingsVersion: 9 })],
   ];
   const receipt = (body: Body) => ({ version: 1, kind: "venue_settings", businessId: body.businessId, venueId: body.venueId, settingsVersion: body.expectedVersion + 1, ...body.settings, outcome: "saved", replayed: false });
