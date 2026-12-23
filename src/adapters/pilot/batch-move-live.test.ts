@@ -9,14 +9,14 @@
 // With no live variables the suite is skipped, and a skip is not a pass.
 //
 // CLEANUP: stock history is immutable, so the fixture's rows stay in the local stack under this run's own ids once a
-// receipt commits. The place flags are set on this run's own synthetic grant and put back when the test finishes.
+// receipt commits. Raised permissions on this run's own grants go back to their earlier values through the journal.
 // ORDER: the 0178 down file refuses while those rows exist. Run db:test:rollback, and finish any change to 0178, first
 // (docs/runbooks/local-migrate.md, "A migration that is not on main yet").
 import { randomUUID } from "node:crypto";
 
-import { describe, expect, onTestFinished, test } from "vitest";
+import { describe, expect, test } from "vitest";
 
-import { actorIdOf, ownerQuery, ownerSql, raiseGrantFlags, runLive, signIn, venueGrantIdOf, withLedgerFixture } from "@/adapters/agents/context/live.test-helper";
+import { actorIdOf, ownerQuery, raiseGrantFlags, runLive, signIn, withLedgerFixture } from "@/adapters/agents/context/live.test-helper";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { batchRequestSchema, type BatchRequest } from "@/domains/custody/batch-move";
 import { createServiceCommand } from "@/domains/custody/physical-command";
@@ -66,21 +66,26 @@ describe.skipIf(!runLive).sequential("batch set-up and move against the live sch
         { version: 1, kind: "batch_move", packageId, sourcePlaceId: from, destinationPlaceId: to, quantity, expectedSourceCount, confirmsBottlesPresent: true });
       await expect(commitBatch(client, move(home, bin, 12, 114))).rejects.toThrow("batch_denied");
 
-      const grant = sqlLiteral(venueGrantIdOf(seeded, "a1Cost", a1));
-      onTestFinished(() => ownerSql(`update public.scope_grants set can_manage_places = false, can_place_sealed = false where id = ${grant};`));
-      ownerSql(`update public.scope_grants set can_manage_places = true, can_place_sealed = true where id = ${grant};`);
+      raiseGrantFlags(seeded, "a1Cost", a1, ["can_manage_places", "can_place_sealed"]);
+      raiseGrantFlags(seeded, "a1", a1, ["can_place_sealed"]);
       await commitVenuePlace(client, venuePlaceRequestSchema.parse({ actorUserId, scope, operationKey: randomUUID(),
         command: { version: 1, kind: "create", placeId: bin, parentId: home, placeKind: "bin", name: "Batch live bin" } }));
 
       // Two people move from the same count at once: one move is recorded, the other is asked to look again.
-      const race = [move(home, bin, 12, 114), move(home, bin, 12, 114)];
-      const answers = await Promise.allSettled(race.map((item) => commitBatch(client, item)));
+      const colleague = await signIn(seeded, "a1") as unknown as ReceivingDb;
+      const theirs = move(home, bin, 12, 114);
+      const race = [{ client, request: move(home, bin, 12, 114) },
+        { client: colleague, request: batchRequestSchema.parse({ ...theirs, actorUserId: seeded.actors.a1.id, scope: { ...scope, actorId: actorIdOf(seeded, "a1") } }) }];
+      expect(race[1].request.scope.actorId).not.toBe(race[0].request.scope.actorId);
+      const answers = await Promise.allSettled(race.map((item) => commitBatch(item.client, item.request)));
       expect(answers.map((answer) => answer.status).sort()).toEqual(["fulfilled", "rejected"]);
-      // The loser either waited and saw the new count, or met the place lock and does not know yet. Sending it again settles it.
-      const loser = race[answers.findIndex((answer) => answer.status === "rejected")], winner = race[answers.findIndex((answer) => answer.status === "fulfilled")];
-      await expect(commitBatch(client, loser)).rejects.toThrow("batch_review_required");
+      // Both take their own grant first and then wait for the business row, so the loser always gets to see the new count.
+      // A deadlock (40P01), a busy place lock (40001) or a lost connection would come back as batch_uncertain and fail here.
+      const lost = answers.findIndex((answer) => answer.status === "rejected"), loser = race[lost], winner = race[1 - lost];
+      expect((answers[lost] as PromiseRejectedResult).reason).toMatchObject({ name: "BatchCommandError", code: "batch_review_required" });
+      await expect(commitBatch(loser.client, loser.request)).rejects.toThrow("batch_review_required");
       expect([at(home), at(bin)]).toEqual([102, 12]);
-      const first = await commitBatch(client, winner);
+      const first = await commitBatch(winner.client, winner.request);
       expect(first).toMatchObject({ replayed: true, movedCount: 12 });
       expect([at(home), at(bin)]).toEqual([102, 12]);
 
