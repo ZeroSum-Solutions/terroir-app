@@ -50,7 +50,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
   const { query, setQuery, place, setPlace, view, setView, editing, setEditing, focusLine } = useCountFilters();
   const [olderCount, setOlderCount] = useState(false);
   const resendAsked = useRef("");
-  const [notice, setNotice] = useState<{ message: string; tone: "risk" | "retained" }>({ message: "", tone: "retained" });
+  const [notice, setNotice] = useState<{ message: string; tone: "risk" | "retained"; /** About the sent count, so it is said beside its button. */ sent?: true }>({ message: "", tone: "retained" });
   const [recent, setRecent] = useState<{ sessionId: string; entries: RecentCountEntry[] }>({ sessionId: "", entries: [] });
   const operation = usePhysicalOperation(data, "count", refresh);
   const ability = useVenueAbility(tenantId, venueId, "count");
@@ -354,20 +354,20 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
   }
   /**
    * Sends the same saved request again. A sealed number was entered against the bottles outside the count, so those are
-   * read again first. When they changed, or can't be read, the person is told and asks a second time.
+   * read again first. When they changed, or can't be compared, the person is told and asks a second time. Unread, nothing goes out.
    */
   async function retryOperation() {
     const request = operation.journal?.request;
     if (!request || !canAct || checkingRef.current || archiveBlocked || !archiveCurrent()) return;
     const guard = requestGuard(request); setNotice({ message: "", tone: "retained" });
     if (request.action === "begin_count") restoreConfirmed.current = true;
-    if (request.action === "count" && form?.session.lots.length) {
+    if (request.action === "count" && request.command.sealedEntries.length) {
       checkingRef.current = true; setChecking(true);
       try {
-        const fresh = await readStockNow(data.actorUserId, scope), warning = resendWarning(fresh && outsideChangedSince(grouped(form, fresh, {}, outsideSeen)));
+        const fresh = await readStockNow(data.actorUserId, scope), warning = resendWarning(request, fresh, form && !attemptMismatch && fresh ? outsideChangedSince(grouped(form, fresh, {}, outsideSeen)) : null);
         if (!guard(request)) { setNotice({ message: "Something changed while stock was being checked, so nothing was sent. Reload the page, then check and send again.", tone: "risk" }); return; }
         const about = warning && `${request.operationKey} ${warning.about}`;
-        if (about && resendAsked.current !== about) { resendAsked.current = about; setNotice({ message: warning.message, tone: "risk" }); if (fresh) refresh(); return; }
+        if (warning && (warning.about === null || resendAsked.current !== about)) { resendAsked.current = about ?? ""; setNotice({ message: warning.message, tone: "risk", sent: true }); if (fresh) refresh(); return; }
       } finally { checkingRef.current = false; setChecking(false); }
     }
     await operation.submit(request, guard);

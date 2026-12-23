@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { custodyId, type CustodyScope } from "@/domains/custody/contract";
-import type { CountForm } from "@/domains/custody/count-form";
+import { countLotTargetKey, type CountForm } from "@/domains/custody/count-form";
 import type { RecoveryStorage } from "@/domains/custody/physical-recovery";
 import { loadStock } from "../service/physical-client-api";
+import type { PhysicalRequest } from "@/domains/custody/physical-request";
 import { stockFacts, type CountGroupLine, type StockFacts } from "./count-groups";
 import { countReviewKey } from "./count-progress";
 
@@ -59,12 +60,32 @@ export async function readStockNow(actorUserId: string, scope: CustodyScope): Pr
 }
 
 const which = (moved: readonly CountGroupLine[]) => moved.length === 1 ? `${moved[0].wine} at ${moved[0].location}` : `${moved.length} lines`;
-/** What to say before the same sent count goes out again. `null` for `changed` means stock couldn't be read. Null when nothing stands in the way. */
-export function resendWarning(changed: readonly CountGroupLine[] | null): { about: string; message: string } | null {
-  const once = "Nothing was sent just now, and the count may already be recorded.";
-  if (changed === null) return { about: "unread", message: `Stock couldn’t be checked. ${once} Press “Check and send again” once more to send the same numbers without that check.` };
-  if (!changed.length) return null;
-  return { about: JSON.stringify(outsideShown(changed)), message: `Bottles outside this count changed for ${which(changed)} after you entered the number. ${once} If it isn’t, sending it now records the number you entered before that change, and stock there can be wrong. Press “Check and send again” once more to send it anyway, then count there again.` };
+/**
+ * What current stock says about a sent count that has no answer yet. A version only goes up, and the database records a
+ * count only while every version is the one the count expects. "moved": it can't be recorded any more, so sending it
+ * finds out what became of it and changes nothing. "untouched": it isn't recorded, because recording it would have moved
+ * a version. Anything else is "unknown". None of them is an answer: only a receipt or a refusal is.
+ */
+export function sentCountStanding({ command }: Extract<PhysicalRequest, { action: "count" }>, { versions }: StockFacts): "moved" | "untouched" | "unknown" {
+  const rows = [...command.entries.map(entry => ({ now: versions.get(entry.bottleId), then: entry.expectedVersion, moves: true })),
+    ...command.sealedEntries.map(entry => ({ now: versions.get(countLotTargetKey(entry)), then: entry.expectedPostingVersion, moves: entry.targetPackages !== entry.expectedPackages }))];
+  if (rows.some(row => row.now !== undefined && row.now !== row.then)) return "moved";
+  return rows.every(row => row.now !== undefined) && rows.some(row => row.moves) ? "untouched" : "unknown";
+}
+/**
+ * What to say before the same sent count goes out again. Null when nothing stands in the way: asking is then safe, or
+ * changes nothing. `fresh` is null when stock couldn't be read, `changed` when the sent numbers are no longer the ones on this device.
+ * With `about` null nothing is sent however often the person asks; otherwise the same `about` asked again sends it.
+ */
+export function resendWarning(request: Extract<PhysicalRequest, { action: "count" }>, fresh: StockFacts | null, changed: readonly CountGroupLine[] | null): { about: string | null; message: string } | null {
+  if (!fresh) return { about: null, message: "Stock couldn’t be checked, so nothing was sent just now. This count stays saved, and it may already be recorded. Try again in a moment." };
+  const standing = sentCountStanding(request, fresh);
+  if (standing === "moved" || changed?.length === 0) return null;
+  const known = standing === "untouched" ? "Nothing was sent just now, and stock shows this count hasn’t been recorded so far. Look at the shelf first: sending it now"
+    : "Nothing was sent just now, and the count may already be recorded. If it isn’t, sending it now";
+  const again = "and stock there can be wrong. Press “Check and send again” once more to send it anyway, then count there again.";
+  if (!changed) return { about: standing, message: `Terroir can’t tell whether bottles outside this count changed since you entered these numbers. ${known} records them as they are, ${again}` };
+  return { about: JSON.stringify([standing, outsideShown(changed)]), message: `Bottles outside this count changed for ${which(changed)} after you entered the number. ${known} records the number you entered before that change, ${again}` };
 }
 export function movedNotice(moved: readonly CountGroupLine[]): string {
   return `Nothing was recorded. Bottles outside this count changed for ${which(moved)}, so ${moved.length === 1 ? "its tick is" : "their ticks are"} cleared. Check the number and tick again before recording.`;

@@ -41,7 +41,9 @@ export type StockFacts = { identities: ReadonlyMap<string, StockIdentity>; lots:
   shelves: ReadonlyMap<string, readonly LotHere[]>;
   /** Only places that share their name with another place, by place id: the name and a short ref that tells them apart. */
   namesakes: ReadonlyMap<string, { label: string; ref: string }>;
-  bottlePlaces: ReadonlyMap<string, string> };
+  bottlePlaces: ReadonlyMap<string, string>;
+  /** The version the ledger gives each open bottle, by bottle id, and each sealed total, by saved lot key. */
+  versions: ReadonlyMap<string, number> };
 const shelfKey = (packageId: string, custodyLocationId: string) => `${packageId}:${custodyLocationId}`;
 function namesakePlaces(rows: readonly { custodyLocationId: string; locationLabel: string }[]): StockFacts["namesakes"] {
   const byName = new Map<string, Set<string>>();
@@ -64,6 +66,8 @@ export function stockFacts(data: Pick<StockWorkspace, "bottles" | "lots">): Stoc
   }
   const received = new Map(data.lots.map(lot => [lot.lotId, lot.receivedAt]));
   return { identities, shelves, namesakes: namesakePlaces([...data.bottles, ...data.lots]), bottlePlaces: new Map(data.bottles.map(row => [row.bottle.bottleId, row.custodyLocationId])),
+    versions: new Map([...data.bottles.map(row => [row.bottle.bottleId, row.bottle.stateVersion] as const),
+      ...data.lots.flatMap(lot => lot.postingVersion === undefined ? [] : [[countLotTargetKey(lot), lot.postingVersion] as const])]),
     lots: new Map([...identities].map(([lotId, identity]) => [lotId, { packageId: identity.packageId, receivedAt: received.get(lotId) }])) };
 }
 

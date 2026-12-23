@@ -23,10 +23,11 @@ vi.mock("motion/react", () => {
 const user = id(90), OPEN = id(15), RACK = id(31), LOT = id(30), OUTSIDE = id(33);
 const identity = { wineId: bottle.wineId, packageId: id(16), producerName: "Producer", wineName: "Wine", vintageKind: "year" as const, vintageYear: 2021, volumeMl: 750 };
 /** One open bottle and four sealed ones to count, and a delivery of the same wine at the same place, not set up, that a count leaves outside. */
-const stock = (outside: number): StockWorkspace => ({ actorUserId: user, scope, context: { businessName: "Business A", venueName: "Venue A" }, unlistedBottles: 0,
+const stock = (outside: number, postingVersion?: number): StockWorkspace => ({ actorUserId: user, scope, context: { businessName: "Business A", venueName: "Venue A" }, unlistedBottles: 0,
   bottles: [{ bottle, custodyLocationId: OPEN, locationLabel: "Bin A5", identity }],
   lots: [[LOT, 4, 4], [OUTSIDE, outside, 0]].map(([lotId, packageCount, materializedCount]) => ({ lotId: lotId as string, tenantId: scope.tenantId, venueId: scope.venueId, custodyLocationId: RACK, locationLabel: "Rack",
-    packageCount: packageCount as number, packageVolumeMl: 750, materializedCount: materializedCount as number, identity })) });
+    packageCount: packageCount as number, packageVolumeMl: 750, materializedCount: materializedCount as number, identity,
+    ...(lotId === LOT && postingVersion !== undefined ? { postingVersion } : {}) })) });
 type Answer = "ok" | "lost" | "stale";
 let now: StockWorkspace | null, sent: PhysicalRequest[], sessions: number, answers: Answer[], held: Promise<void> | null;
 const counts = () => sent.filter(request => request.action === "count");
@@ -72,6 +73,12 @@ async function tab() {
       const input = container.querySelector<HTMLInputElement>(`input[inputmode="numeric"][aria-label^="${label}"]`)!;
       await act(async () => { input.focus(); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value); input.dispatchEvent(new Event("input", { bubbles: true })); });
     },
+    /** What the card with the send button says. */
+    asked: () => container.querySelector('[aria-label="Last entry"] [role="status"]')?.textContent ?? "",
+    async show(view: string) {
+      const select = [...container.querySelectorAll("select")].find(item => [...item.options].some(option => option.text === view))!;
+      await act(async () => { select.value = [...select.options].find(option => option.text === view)!.value; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    },
     async tick() { for (const input of container.querySelectorAll<HTMLInputElement>("input[data-count-review-key]")) if (!input.checked) await act(async () => input.click()); },
     async start(lines = 2) { await act(async () => container.querySelector<HTMLInputElement>("input[data-count-slice-review]")!.click()); await this.press(`Start counting (${lines} lines)`); },
     async close() { await act(async () => root.unmount()); roots.splice(roots.indexOf(root), 1); container.remove(); } };
@@ -88,15 +95,26 @@ describe("sending an unanswered count again", () => {
   });
   it("sends nothing at first when they changed, says so, and sends the same count only when asked again", async () => {
     const page = await unanswered(); now = stock(1); await page.press(AGAIN);
-    expect(counts()).toHaveLength(1); expect(page.said()).toContain("Bottles outside this count changed for Wine at Rack after you entered the number");
+    expect(counts()).toHaveLength(1); expect(page.asked()).toContain("Bottles outside this count changed for Producer Wine · 2021 · 750 ml at Rack after you entered the number");
+    expect(page.asked()).toContain("the count may already be recorded");
     expect(page.container.querySelector("[data-count-outside-changed]")?.textContent).toContain("held 2 sealed bottles then and hold 1 now.");
     now = stock(0); await page.press(AGAIN); expect(counts()).toHaveLength(1);
     await page.press(AGAIN); expect(counts()).toHaveLength(2); expect(counts()[1]).toEqual(counts()[0]); expect(page.said()).toContain(RECORDED);
   });
-  it("asks again too when stock can’t be read, so the request is never lost", async () => {
-    const page = await unanswered(); now = null; await page.press(AGAIN);
-    expect(counts()).toHaveLength(1); expect(page.said()).toContain("Stock couldn’t be checked."); expect(journal()?.status).toBe("uncertain");
-    await page.press(AGAIN); expect(counts()).toHaveLength(2);
+  it("says so when stock shows the count isn’t recorded, and still sends it only when asked again", async () => {
+    now = stock(2, 2); const page = await unanswered(); now = stock(1, 2); await page.press(AGAIN);
+    expect(counts()).toHaveLength(1); expect(page.asked()).toContain("stock shows this count hasn’t been recorded so far"); expect(page.asked()).not.toContain("may already be recorded");
+    expect(journal()?.status).toBe("uncertain"); await page.press(AGAIN); expect(counts()).toHaveLength(2);
+  });
+  it("asks at once when what was counted has moved on, because the count can’t be applied any more", async () => {
+    now = stock(2, 2); const page = await unanswered(); now = stock(1, 3); answers = ["stale"]; await page.press(AGAIN);
+    expect(counts()).toHaveLength(2); expect(counts()[1]).toEqual(counts()[0]); expect(journal()?.status).toBe("stale"); expect(page.said()).not.toContain(RECORDED);
+  });
+  it("sends nothing while stock can’t be read, however often it is asked, and keeps the request", async () => {
+    const page = await unanswered(); now = null;
+    for (let press = 0; press < 3; press++) { await page.press(AGAIN); expect(page.asked()).toContain("Stock couldn’t be checked, so nothing was sent"); }
+    expect(counts()).toHaveLength(1); expect(journal()?.status).toBe("uncertain");
+    now = stock(2); await page.press(AGAIN); expect(counts()).toHaveLength(2); expect(page.said()).toContain(RECORDED);
   });
   it("warns after a reload as well", async () => {
     const page = await unanswered(); await page.close(); now = stock(1); const back = await tab();
@@ -117,6 +135,7 @@ describe("two tabs with one count", () => {
     const page = await tab(); await page.start(); await page.type(SEALED, "3"); await page.tick(); answers = ["lost"]; await page.press("Record count"); await page.close();
     localStorage.removeItem(countFormKey(user, scope)); const back = await tab();
     expect(back.container.querySelector('[aria-label="Sent count"]')?.textContent).toContain("3 bottles (expected 4)");
+    await back.press(AGAIN); expect(counts()).toHaveLength(1); expect(back.asked()).toContain("can’t tell whether bottles outside this count changed");
     await back.press(AGAIN); expect(counts()).toHaveLength(2); expect(counts()[1]).toEqual(counts()[0]);
     expect(journal()?.status).toBe("confirmed"); expect(plan().slices[0].status).toBe("complete"); expect(back.container.querySelector('[aria-label="Sent count"]')).toBeNull();
   });
@@ -163,26 +182,26 @@ describe("an older count that can’t be read without guessing", () => {
   });
   it("stays until a sent count has its answer", async () => {
     localStorage.setItem(key, raw);
-    const request = physicalRequestSchema.parse({ version: 1, actorUserId: user, scope, operationKey: id(47), action: "count", command: { version: 2, operationKey: id(47), sessionId: id(45), entries: [],
-      sealedEntries: session.lots.map(row => ({ lotId: row.lotId, custodyLocationId: row.custodyLocationId, expectedPackages: 4, expectedPostingVersion: 2, targetPackages: 4 })) } });
+    const request = physicalRequestSchema.parse({ version: 1, actorUserId: user, scope, operationKey: id(47), action: "count", command: { version: 2, kind: "physical_count", ...scope, operationKey: id(47), sessionId: id(45), entries: [],
+      sealedEntries: session.lots.map(row => ({ lotId: row.lotId, custodyLocationId: row.custodyLocationId, expectedPackages: 4, expectedPostingVersion: 2, targetPackages: 4, note: null })) } });
     expect(freezePhysicalRequest(localStorage, "count", request, null).ok).toBe(true); retainPhysicalOutcome(localStorage, "count", request, "uncertain");
     const page = await tab(); expect(page.find("Set the older count aside")?.disabled).toBe(true);
-    await page.press(AGAIN); expect(counts()).toHaveLength(1); expect(localStorage.getItem(key)).toBe(raw);
+    await page.press(AGAIN); expect(counts()).toEqual([]); await page.press(AGAIN); expect(counts()).toHaveLength(1); expect(localStorage.getItem(key)).toBe(raw);
     await page.press("Set the older count aside"); expect(localStorage.getItem(`${key}:set-aside:${id(45)}`)).toBe(raw);
   });
 });
 
 describe("while counting", () => {
   it("keeps the line being typed in on screen under a filter", async () => {
-    const page = await tab(); await page.start(); await page.type(SEALED, "3"); await page.press("Different from expected");
+    const page = await tab(); await page.start(); await page.type(SEALED, "3"); await page.show("Different from expected");
     const input = () => page.container.querySelector<HTMLInputElement>(`input[aria-label^="${SEALED}"]`);
     await page.type(SEALED, ""); expect(input()).not.toBeNull(); await page.type(SEALED, "4"); expect(input()?.value).toBe("4");
-    await page.press("Every line"); await page.press("Different from expected"); expect(input()).toBeNull();
+    await page.show("Everything"); await page.show("Different from expected"); expect(input()).toBeNull();
   });
   it("doesn’t leave “Stock hasn’t changed” standing after a count of open bottles is recorded", async () => {
     now = { ...stock(0), lots: [] }; const page = await tab();
     await act(async () => page.container.querySelector<HTMLInputElement>("input[data-count-slice-review]")!.click()); await page.press("Start counting (1 line)");
-    await page.type("Open bottle", "300"); await page.tick(); expect(page.said()).toContain("Stock hasn’t changed.");
+    await page.type("ml left in the bottle", "300"); await page.tick(); expect(page.said()).toContain("Stock hasn’t changed.");
     await page.press("Record count"); expect(page.said()).toContain(RECORDED); expect(page.said()).not.toContain("Stock hasn’t changed.");
   });
 });

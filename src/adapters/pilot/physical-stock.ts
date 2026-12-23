@@ -1,6 +1,6 @@
 import {placeNameLength} from "@/domains/custody/place-name";
 import { z } from "zod";
-import { readDeliveryDates, type StockReceipt } from "./physical-stock-dates";
+import { readDeliveryDates } from "./physical-stock-dates";
 import type { ReceivingDb } from "./receiving-catalog";
 import { custodyId, type CustodyScope } from "@/domains/custody/contract";
 import { parsePhysicalBottle } from "@/domains/custody/physical-command";
@@ -84,12 +84,14 @@ function assertBalanceScope(row: BalanceRow, scope: CustodyScope): void {
     || lot.package_id !== line.received_package_id || lot.package_volume_ml !== line.package_volume_ml
     || stockIdentityFromSnapshot(line.identity_snapshot).packageId !== lot.package_id) throw new Error("stock_scope_mismatch");
 }
-function projectSealedBalance({ quantity, account: { location }, lot }: BalanceRow, scope: CustodyScope, materialized: ReadonlyMap<string, number>, dates: ReadonlyMap<string, string | undefined>): StockLot {
+function projectSealedBalance({ quantity, posting_version, account: { location }, lot }: BalanceRow, scope: CustodyScope, materialized: ReadonlyMap<string, number>, dates: ReadonlyMap<string, string | undefined>): StockLot {
   const { receipt } = lot.disposition.line;
-  return projectPhysicalLot({ lot_id: lot.id, owner_tenant_id: scope.tenantId, venue_id: scope.venueId,
+  const row = projectPhysicalLot({ lot_id: lot.id, owner_tenant_id: scope.tenantId, venue_id: scope.venueId,
     package_count: quantity, package_volume_ml: lot.package_volume_ml, materialized_count: materialized.get(lot.id) ?? 0,
     custody_location_id: location.id, location_label: location.name, identity_snapshot: lot.disposition.line.identity_snapshot,
     received_at: receipt.corrects_receipt_id ? dates.get(receipt.id) : receipt.received_at }, scope);
+  const version = Number(posting_version);
+  return Number.isSafeInteger(version) ? { ...row, postingVersion: version } : row;
 }
 /**
  * Tracked bottles per lot, finished ones included, without reading a row for each finished bottle.

@@ -27,7 +27,7 @@ beforeEach(() => {
   vi.stubGlobal("crypto", { randomUUID, subtle: { digest: async (_name: string, bytes: ArrayBuffer) => Uint8Array.from(createHash("sha256").update(new Uint8Array(bytes)).digest()).buffer } });
   vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true, media: "", onchange: null, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: () => true });
 });
-afterEach(async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; vi.restoreAllMocks(); localStorage.clear(); vi.unstubAllGlobals(); });
 async function mount(element: ReactNode) { const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root); await act(async () => root.render(element)); return { container, root }; }
 const beginButton = (container: HTMLElement) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.startsWith("Start counting"))!;
 const press = (container: HTMLElement, text: string) => { const found = [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === text); if (!found) throw new Error(`Missing button ${text}`); return found; };

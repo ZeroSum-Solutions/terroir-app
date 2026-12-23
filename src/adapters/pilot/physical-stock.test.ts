@@ -58,6 +58,7 @@ describe("location-composite stock pagination", () => {
     const result = await readPhysicalStock(fixture.client, scope);
     expect(result.lots).toHaveLength(1001);
     expect(result.lots.at(-1)).toMatchObject({ lotId: id(599), custodyLocationId: id(32) });
+    expect(result.lots.at(-1)?.postingVersion).toBe(1);
     expect(fixture.calls.filter(call => call[0] === "stock_balances" && call[1] === "order").map(call => call[2])).toEqual(["lot_id", "account_id", "lot_id", "account_id", "lot_id", "account_id", "lot_id", "account_id", "lot_id", "account_id", "lot_id", "account_id"]);
     expect(fixture.calls).toContainEqual(["stock_balances", "or", `lot_id.gt.${id(599)},and(lot_id.eq.${id(599)},account_id.gt.${id(31)})`]);
     const filters = fixture.calls.filter(call => call[0] === "stock_balances" && call[1] === "eq");

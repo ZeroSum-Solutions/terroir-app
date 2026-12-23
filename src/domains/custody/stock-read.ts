@@ -19,6 +19,8 @@ export const stockLotSchema = z.strictObject({
   packageVolumeMl: wholeMl.min(1), materializedCount: wholeMl, identity: stockIdentitySchema,
   /** When the delivery arrived. Left out by a read that doesn't carry it. */
   receivedAt: z.string().datetime({ offset: true }).optional(),
+  /** Goes up with every change to this sealed total and never down, also when a later change brings the number back. Left out by a read that doesn't carry it. */
+  postingVersion: z.number().int().nonnegative().optional(),
   /** Set up once and counted down to nothing since: no live bottle shows it, but a bottle found there can be counted. */
   setUpBefore: z.literal(true).optional(),
 }).refine((row) => row.packageVolumeMl === row.identity.volumeMl);
