@@ -34,6 +34,16 @@ async function isActive(
   return row !== undefined && row[column] === null;
 }
 
+/** The time zone the venue has set (0179), or the policy's fallback while it has set none. Answers name the zone they use. */
+async function readTimeZone(client: SupabaseClient, scope: { businessId: string; venueId: string }): Promise<string> {
+  const { data, error } = await client.from("pilot_venue_settings").select("time_zone")
+    .eq("owner_tenant_id", scope.businessId).eq("venue_id", scope.venueId).limit(1);
+  if (error) throw new AgentContextSourceError("pilot_venue_settings_unavailable", { cause: error });
+  if (!Array.isArray(data)) throw new AgentContextSourceError("pilot_venue_settings_unreadable");
+  const zone = (data[0] as { time_zone?: unknown } | undefined)?.time_zone;
+  return typeof zone === "string" ? zone : AGENT_POLICY.timezoneFallback;
+}
+
 function financialGrant(grant: AgentGrantRow) {
   return {
     actorId: grant.actor_id, tenantId: grant.tenant_id, tenantKind: grant.tenant_kind,
@@ -49,7 +59,7 @@ function financialGrant(grant: AgentGrantRow) {
  * `AgentContextSourceError` on a read fault (the caller answers 503).
  *
  * - `memberId` is `public.actors.id`, the ledger's actor. There is no member table.
- * - `timezone` is `AGENT_POLICY.timezoneFallback`: venues store no time zone yet.
+ * - `timezone` is the venue's own, or `AGENT_POLICY.timezoneFallback` while it has set none.
  * - `grantRevision` and `policyRevision` are derived hashes (see their helpers).
  */
 export async function gatherAgentFacts(
@@ -57,11 +67,12 @@ export async function gatherAgentFacts(
 ): Promise<GatheredAgentFacts | undefined> {
   const { businessId, venueId } = resolved.context;
   const scope = { actorId: resolved.actorId, businessId, venueId };
-  const [grants, actorActive, tenantActive, venueActive] = await Promise.all([
+  const [grants, actorActive, tenantActive, venueActive, timezone] = await Promise.all([
     readCoveringGrants(client, scope),
     isActive(client, "actors", "disabled_at", resolved.actorId),
     isActive(client, "tenants", "archived_at", businessId),
     isActive(client, "venues", "archived_at", venueId),
+    readTimeZone(client, scope),
   ]);
   const covering = coveringGrants(grants, scope);
   const selected = selectGrant(covering);
@@ -83,7 +94,7 @@ export async function gatherAgentFacts(
       capabilities: grantCapabilities(selected),
       grantRevision: deriveGrantRevision(covering),
     },
-    place: { businessId, venueId, timezone: AGENT_POLICY.timezoneFallback },
+    place: { businessId, venueId, timezone },
     canSeeCost,
     policyRevision: AGENT_POLICY_REVISION,
   };
