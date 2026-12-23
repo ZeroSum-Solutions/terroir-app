@@ -12,6 +12,7 @@ import { countFormKey, freshCountForm, readCountForm, saveCountForm } from "@/do
 import {countLines,retainCountReview,countReviewKey,readCountReviews} from "./count-progress";
 import {countConflictArchiveKey} from "@/domains/custody/count-attempt";
 import {physicalRecoveryKey} from "@/domains/custody/physical-recovery";
+import { readCountPlan } from "@/domains/custody/count-plan-recovery";
 import { CountClient } from "./count-client";
 
 vi.mock("motion/react", () => {
@@ -573,3 +574,76 @@ it("preserves quota-failed count observations hidden/inert through a visibility 
   expect(container.querySelector('input[inputmode="numeric"]')).toBe(input); expect(input.value).toBe("321"); expect(input.closest("[hidden]")).toBeNull();
   expect(container.textContent).toContain("This device couldn’t save that number"); expect(backing.getItem(key)).toBe(original);
 });
+
+/** The same account and venue open in two windows that share this device's storage. */
+async function twoWindows(sent: string[], loseAck = true) {
+  vi.stubGlobal("fetch", fetcher(sent, loseAck));
+  const a = await mount(); await click(button(a.container, "Start counting (2 lines)"));
+  await type(a.container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!, "350"); await reviewAll(a.container);
+  return { a, b: await mount() };
+}
+describe("a second window beside a count that is waiting for its answer", () => {
+  it("cannot discard the count window A sent and lost the answer to", async () => {
+    const sent: string[] = [], { a, b } = await twoWindows(sent);
+    await click(button(a.container, "Record count")); expect(sent).toHaveLength(1);
+    const before = localStorage.getItem(countFormKey(workspace.actorUserId, scope));
+    await click(button(b.container, "Discard this count and start over"));
+    expect(localStorage.getItem(countFormKey(workspace.actorUserId, scope))).toBe(before);
+    expect(b.container.textContent).toContain("another tab");
+    await click(button(a.container, "Check and send again")); expect(sent).toHaveLength(2);
+  });
+  it("cannot untick the plan review of a count that window A started and lost the answer to", async () => {
+    const base = fetcher([], false);
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && JSON.parse(String(init.body)).action === "begin_count") throw new Error("lost answer");
+      return base(url, init);
+    }));
+    const a = await mount(), reviewBox = (view: { container: ParentNode }) => view.container.querySelector<HTMLInputElement>('input[data-count-slice-review]')!;
+    await click(reviewBox(a)); const b = await mount();
+    await click(button(a.container, "Start counting (2 lines)"));
+    expect(readPhysicalJournal(localStorage, workspace.actorUserId, scope, "count")).toMatchObject({ ok: true, journal: { status: "uncertain" } });
+    await click(reviewBox(b));
+    const plan = readCountPlan(localStorage, workspace.actorUserId, scope).plan!;
+    expect(plan.slices[0].reviewed).toBe(true);
+    await click(button(a.container, "Check and send again"));
+    expect(readPhysicalJournal(localStorage, workspace.actorUserId, scope, "count")).toMatchObject({ ok: true, journal: { status: "uncertain" } });
+  });
+});
+
+describe("a count that started while stock could not be read afterwards", () => {
+  it("offers a refresh and opens the form from the confirmed start once stock loads", async () => {
+    const base = fetcher([], false); let down = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") { const answer = await base(url, init); down = true; return answer; }
+      return down ? new Response("", { status: 503 }) : base(url, init);
+    }));
+    const view = await mount(); await click(button(view.container, "Start counting (2 lines)"));
+    expect(view.container.querySelector('input[inputmode="numeric"]')).toBeNull();
+    down = false; await click(button(view.container, "Refresh stock"));
+    expect(view.container.querySelector('input[inputmode="numeric"]')).not.toBeNull();
+  });
+});
+
+describe("numbers that could not be saved here while another window saved its own", () => {
+  it("lets this window give up its copy and open the saved one, so Count can be left", async () => {
+    let full = false; const original = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+      if (full && key === countFormKey(workspace.actorUserId, scope)) throw new Error("full");
+      return original.call(this, key, value);
+    });
+    vi.stubGlobal("fetch", fetcher([], false));
+    const a = await mount(); await click(button(a.container, "Start counting (2 lines)"));
+    const field = (view: { container: ParentNode }) => view.container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!;
+    full = true; await type(field(a), "350");
+    const b = await mount(); full = false; await type(field(b), "300");
+    await click(button(a.container, "Try saving again"));
+    expect(field(a).value).toBe("350"); expect(readCountForm(localStorage, workspace.actorUserId, scope)!.openTargets[bottle.bottleId]).toBe("300");
+    await click(button(a.container, "Discard my unsaved numbers and open the saved count"));
+    expect(field(a).value).toBe("300");
+    expect([...a.container.querySelectorAll("button")].some(item => item.textContent === "Try saving again")).toBe(false);
+    const leave = new Event("terroir:workspace-navigation", { cancelable: true }); window.dispatchEvent(leave);
+    expect(leave.defaultPrevented).toBe(false);
+    expect(readCountForm(localStorage, workspace.actorUserId, scope)!.openTargets[bottle.bottleId]).toBe("300");
+  });
+});
+
