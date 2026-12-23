@@ -39,6 +39,11 @@ describe("losses and comps for a period", () => {
     const part = entry(1, { amountMl: 751, wholeBottle: false });
     expect(lossesSchema.safeParse({ ...losses, entryCount: 1, entries: [part], totals: [{ kind: "write_off", reason: "broken", entries: 1, wholeBottles: 0, amountMl: 751 }] }).success).toBe(false);
   });
+  it("refuses more than bottles can hold, also for a reason with no listed entry", () => {
+    const most = 2_147_483_647, other = (entries: number, amountMl: number) => lossesSchema.safeParse({ ...losses, truncated: true, entryCount: 1 + entries, entries: [entry(1)],
+      totals: [{ kind: "write_off", reason: "broken", entries: 1, wholeBottles: 1, amountMl: 750 }, { kind: "comp", reason: "guest", entries, wholeBottles: 0, amountMl }] }).success;
+    expect(other(2, 2 * most)).toBe(true); expect(other(2, 2 * most + 1)).toBe(false);
+  });
   it("leaves out an entry at the exact end of the period, to the microsecond", () => {
     const at = (occurredAt: string) => lossesSchema.safeParse({ ...losses, entries: [entry(1, { occurredAt }), ...losses.entries.slice(1)] }).success;
     expect(at("2026-10-14T00:00:00.000000Z")).toBe(true);

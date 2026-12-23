@@ -7,7 +7,7 @@ import type { LossEntry, Losses, LossTotal } from "@/domains/custody/losses";
 import styles from "../pilot-flow.module.css";
 import { INPUT } from "../service-bottle-card";
 import { MoreSection } from "../service-more";
-import { plural, readableTime, timeInSentence, vintageWord } from "../service-words";
+import { plural, readableTime, refsFor, timeInSentence, vintageWord } from "../service-words";
 import { COMP_WORD, WRITE_OFF_WORD } from "../write-off/write-off-words";
 import { lastDays, loadLosses, MAX_LOSS_DAYS, rangeOf, type LossDays, type LossesLoad } from "./losses-client-api";
 
@@ -62,7 +62,7 @@ export function LossesPanel({ actorUserId, scope, revision = null }: { actorUser
         : load.kind !== "loaded" ? FAILURE[load.kind]
         : `${behind ? "An entry was recorded after this was loaded, so these totals may be out of date. Load again to see it. " : ""}${daysWords(current.days)}, by this device’s clock. Loaded ${timeInSentence(load.at)}. ${load.losses.entryCount ? `${plural(load.losses.entryCount, "entry", "entries")}${load.losses.truncated ? `, of which the latest ${load.losses.entries.length} are listed` : ""}.` : "Nothing was recorded as lost or on the house."}`}</p>
       {/* Stays through a reload, so the keyboard keeps its place. */}
-      {current && !edited ? <PressButton aria-disabled={!load} className="aria-disabled:cursor-not-allowed aria-disabled:border-rule aria-disabled:text-ink-disabled" onClick={() => { if (load) setAsked({ ...current, revision }); }}>Load again</PressButton> : null}
+      {current && !edited ? <PressButton aria-disabled={!load} className="aria-disabled:cursor-not-allowed aria-disabled:border-rule aria-disabled:text-ink-disabled" onClick={() => { if (load) show(current.days); }}>Load again</PressButton> : null}
       {!edited && load?.kind === "loaded" && load.losses.entryCount ? <LossesResult losses={load.losses} /> : null}
     </div>
   </MoreSection>;
@@ -70,7 +70,7 @@ export function LossesPanel({ actorUserId, scope, revision = null }: { actorUser
 
 function LossesResult({ losses }: { losses: Losses }) {
   const groups = [["Lost", losses.totals.filter(row => row.kind !== "comp")], ["On the house", losses.totals.filter(row => row.kind === "comp")]] as const;
-  const shown = losses.entries.length;
+  const shown = losses.entries.length, bottleRef = refsFor(losses.entries.map(entry => entry.bottleId)), entryRef = refsFor(losses.entries.map(entry => entry.eventId));
   return <div className="space-y-md">
     {losses.truncated ? <p className="text-control">Showing the latest {shown} of {losses.entryCount}. Totals cover all {losses.entryCount}.</p> : null}
     {groups.map(([title, rows]) => rows.length ? <section key={title} aria-label={title}>
@@ -86,6 +86,7 @@ function LossesResult({ losses }: { losses: Losses }) {
         <p className="break-words text-ink-soft">{entry.identity.producerName} · {vintageWord(entry.identity)}</p>
         <p>{entry.kind === "comp" ? "On the house: " : ""}{reasonWord(entry)} · {ml(entry.amountMl)}{entry.wholeBottle ? ", full bottle" : ""}</p>
         {entry.note ? <p className="break-words">{entry.note}</p> : null}
+        <p className="break-words text-ink-soft">Bottle <span className="font-mono">{bottleRef(entry.bottleId)}</span> · entry <span className="font-mono">{entryRef(entry.eventId)}</span></p>
         <p className="text-grey"><time dateTime={entry.occurredAt}>{readableTime(entry.occurredAt)}</time></p>
       </li>)}</ul>
     </details>

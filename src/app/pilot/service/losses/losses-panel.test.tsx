@@ -16,6 +16,10 @@ beforeEach(async () => {
   await act(async () => root.render(<LossesPanel actorUserId={id(90)} scope={scope} />));
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+/** Opens a folded section, as pressing its heading does. */
+const unfold = (heading: string) => act(async () => { const item = [...container.querySelectorAll("details")].find(row => row.querySelector("summary")!.textContent!.startsWith(heading))!; item.open = true; item.dispatchEvent(new Event("toggle")); });
+/** What can be read: nothing that is folded away. */
+const shown = () => { const copy = container.cloneNode(true) as HTMLElement; for (const item of copy.querySelectorAll("details:not([open])")) for (const child of [...item.children]) if (child.tagName !== "SUMMARY") child.remove(); return copy.textContent!; };
 const press = (text: string) => act(async () => [...container.querySelectorAll("button")].find(item => item.textContent === text)!.click());
 const status = () => container.querySelector('[role="status"]')!.textContent!;
 const setDay = (index: number, value: string) => act(async () => { const input = container.querySelectorAll<HTMLInputElement>('input[type="date"]')[index];
@@ -51,14 +55,14 @@ it("totals each reason in ml and bottles, apart from what was on the house, with
   await press("Today");
   expect(container.querySelector('[aria-label="Lost"]')!.textContent).toBe("LostCorked (2 entries)1,150 ml, including 1 full bottleWaste from open bottles (1 entry)30 ml");
   expect(container.querySelector('[aria-label="On the house"]')!.textContent).toBe("On the houseStaff (1 entry)100 ml");
-  expect(container.textContent).toContain("Dropped glass"); expect(container.textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/);
+  await unfold("Losses and comps"); expect(shown()).toContain("1,150 ml"); expect(shown()).not.toContain("Dropped glass"); await unfold("Every entry"); expect(shown()).toContain("Dropped glass");
+  // Which bottle and which entry, to look it up in the bottle's history.
+  expect(shown()).toContain(`Bottle ${id(6).slice(-6)} · entry ${id(103).slice(-6)}`); expect(container.textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/);
   expect(status()).toContain("4 entries.");
 });
-/** Without what is folded away inside a closed section. */
-const shown = () => { const copy = container.cloneNode(true) as HTMLElement; for (const item of copy.querySelectorAll("section details:not([open])")) for (const child of [...item.children]) if (child.tagName !== "SUMMARY") child.remove(); return copy.textContent; };
 it("says when the list is shortened and that the totals are not", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => reply(url, from => ({ entryCount: 900, truncated: true, totals: [{ kind: "comp", reason: "guest", entries: 900, wholeBottles: 0, amountMl: 90000 }], entries: Array.from({ length: 200 }, (_, index) => entry(index, from, { kind: "comp", reason: "guest" })) }))));
-  await press("Last 30 days"); expect(shown()).toContain("Showing the latest 200 of 900. Totals cover all 900.");
+  await press("Last 30 days"); expect(shown()).not.toContain("Showing"); await unfold("Losses and comps"); expect(shown()).toContain("Showing the latest 200 of 900. Totals cover all 900.");
   expect(status()).toContain("900 entries, of which the latest 200 are listed.");
 });
 it("shows loading, then denied, offline and failed as themselves and never as nothing lost", async () => {
@@ -100,4 +104,12 @@ it("takes up to 399 days, names the limit on the fields, and keeps the reload bu
   let answer!: (response: Response) => void; const fetch = vi.fn((url: string) => new Promise<Response>(done => { answer = done; void url; })); vi.stubGlobal("fetch", fetch); await press("Today");
   await act(async () => answer(reply(fetch.mock.calls[0][0]))); const again = [...container.querySelectorAll("button")].find(item => item.textContent === "Load again")!; again.focus(); await act(async () => again.click());
   expect(document.activeElement).toBe(again); expect(again.getAttribute("aria-disabled")).toBe("true"); await act(async () => again.click()); expect(fetch).toHaveBeenCalledTimes(2);
+});
+it("reads the same days again by the clock the device has now", async () => {
+  const zone = process.env.TZ; process.env.TZ = "America/New_York";
+  try {
+    const fetch = vi.fn(async (url: string) => reply(url)); vi.stubGlobal("fetch", fetch); const from = (call: number) => new URL(fetch.mock.calls[call][0], "http://localhost").searchParams.get("from");
+    await setDay(0, "2026-10-14"); await setDay(1, "2026-10-14"); await press("Show these days"); expect(from(0)).toBe("2026-10-14T04:00:00.000Z");
+    process.env.TZ = "America/Los_Angeles"; await press("Load again"); expect(from(1)).toBe("2026-10-14T07:00:00.000Z"); expect(status()).toContain("Nothing was recorded");
+  } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
 });
