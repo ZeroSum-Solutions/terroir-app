@@ -268,6 +268,8 @@ describe("a cost discard with a second window open", () => {
     await sendSix("lost"); await loseAnswer();
     await act(async () => { expect(await other.value.cost.retryRetention()).toBe(false); }); await settle();
     expect(keptRow().status).toBe("prepared"); expect(pointer()).not.toBeNull(); expect(other.value.recoveryBlocked).toBe(true);
+    // Pressing again can never help in this window, so it says to reload instead of offering to finish discarding again.
+    expect(other.value.notice).toBe(CHANGED); expect(other.value.cost.draft).toBeNull();
     await closeAll(); await mount(); await expectFreshReview();
   });
   const discardNow = async () => { let ok = false; await act(async () => { ok = await value.cost.abandon(); }); return ok; };
