@@ -8,17 +8,18 @@ import {
   type AssistantApiErrorKind, type AssistantEntityContext, type AssistantScope, type PastChat,
 } from "./assistant-api";
 import type { AssistantThreadEntry } from "./assistant-thread-item";
-import { endLostTurn, lostTurn } from "./lost-turn";
+import { lostTurn } from "./lost-turn";
 import { proposalCard, readChat, type ChatTarget, type ShownChat } from "./read-chat";
 import { askedIn, findOpen, heldBefore, leaveBehind, mayBeTaken, notFound, remember, settleWith, wasLeft, withoutTurn, type OpenQuestion } from "./open-questions";
 import { findStoppedTurn } from "./stopped-turn";
-import { entriesFromReload, entryFromTurnResponse } from "./thread-entries";
+import { entriesFromReload, entryFromTurnResponse, withEntry } from "./thread-entries";
 import {
   ANSWERED_BEFORE, LEFT_UNCHECKED, NOT_CHECKED, NOT_FOUND, OPENED_ITS_OWN, OTHER_CAME_FIRST, stillFinishing, type FailedAttempt, type RemovedEntity, type ThreadNotice, type TurnAttempt,
 } from "./turn-attempt";
 import { useCurrentDecisions } from "./use-current-decisions";
 import { useDrafts } from "./use-drafts";
 import { useEarlierTurns } from "./use-earlier-turns";
+import { useEndLostTurn } from "./use-end-lost-turn";
 import { useLookBack } from "./use-look-back";
 import { useOneRequest } from "./use-one-request";
 import { useOverdueQuestion } from "./use-overdue-question";
@@ -190,12 +191,8 @@ export function useAssistantConversation(params: {
       setOpen(withoutTurn(open, attempt));
       if (outcome.data.replay ? outcome.data.turn.status === "answered" : outcome.data.result.kind !== "failed") answered(attempt);
       stopWaiting(waitingRef.current, conversation.id, conversation.turn);
-      setEntries((prev) => {
-        const next = entryFromTurnResponse(attempt.message, outcome.data, card);
-        if (elsewhere) return [next];
-        const index = prev.findIndex((item) => item.id === next.id);
-        return index >= 0 ? prev.map((item, i) => (i === index ? next : item)) : [...prev, next];
-      });
+      const next = entryFromTurnResponse(attempt.message, outcome.data, card);
+      setEntries((prev) => (elsewhere ? [next] : withEntry(prev, next)));
       const prepared = outcome.data.replay ? replayed : outcome.data.result.kind === "proposal" && outcome.data.result.proposal.id;
       if (prepared) announce();
       if (waitingIn(conversation.id).length > 0) void earlierEnds.look(conversation.id);
@@ -341,26 +338,15 @@ export function useAssistantConversation(params: {
     else void reload(failedAttempt.target);
   }
 
-  /** Ends a turn that was left unfinished, and shows what came of it in its place. */
-  async function recover(entry: AssistantThreadEntry, id: string) {
-    const running = request.start(), { signal } = running;
-    setPhase("reloading");
-    clearMessages();
-    try {
-      const outcome = await endLostTurn(scope, id, entry, signal);
-      if (request.outOfDate(running)) return;
-      setPhase("idle");
-      if (outcome.kind !== "ended") return setAlert({ kind: outcome.kind, message: outcome.message });
+  const recover = useEndLostTurn({
+    scope, request, onStart: () => { setPhase("reloading"); clearMessages(); }, onSettled: () => setPhase("idle"), onFailed: setAlert,
+    onEnded: (entry, id, outcome) => {
       stopWaiting(waitingRef.current, id, entry.turn);
-      setEntries((prev) => prev.map((item) => (item.id === entry.id ? outcome.entry : item)));
+      setEntries((prev) => withEntry(prev, outcome.entry));
       if (outcome.prepared) announce();
       if (outcome.askAgain) drafts.fill(entry.personText);
-    } catch {
-      if (!request.outOfDate(running)) setPhase("idle");
-    } finally {
-      request.settle(running);
-    }
-  }
+    },
+  });
 
   /** What the button beside the notice does. */
   function act() {

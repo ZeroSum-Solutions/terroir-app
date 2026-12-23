@@ -28,6 +28,11 @@ export function entryFromTurnResponse(personText: string, data: TurnSuccessData,
   };
 }
 
+/** Puts an entry in the thread, in place of what was shown for its turn. */
+export function withEntry(entries: AssistantThreadEntry[], next: AssistantThreadEntry): AssistantThreadEntry[] {
+  return entries.some((item) => item.id === next.id) ? entries.map((item) => (item.id === next.id ? next : item)) : [...entries, next];
+}
+
 /** How a decision stands, in one word. The database keeps an undo apart from the status, which stays `executed`. */
 export function decisionOf(turn: Pick<ReloadedTurn, "proposalStatus" | "proposalUndoState">): string | null {
   return turn.proposalUndoState === "undone" ? "undone" : turn.proposalStatus;
