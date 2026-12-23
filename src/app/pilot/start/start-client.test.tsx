@@ -46,6 +46,13 @@ describe("real workspace onboarding", () => {
     route.query = `tenantId=${personal.tenantId}`; await act(async () => root.render(<StartClient />));
     expect(container.querySelector("button")!.dataset.modes).toBe("service collector discovery");
   });
+  it("offers no wine collection in a personal workspace that can't open one", async () => {
+    const closed = { ...personal, capabilities: { ...personal.capabilities, collection: false } };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ contexts: [venue, closed] })));
+    route.query = `tenantId=${closed.tenantId}`;
+    const { container } = await mount();
+    expect(container.querySelector("button")!.dataset.modes).toBe("service discovery");
+  });
   it("removes choices on a session change before the next authentication response", async () => {
     let resolve!: (response: Response) => void;
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ contexts: [venue] })).mockReturnValueOnce(new Promise<Response>((done) => { resolve = done; })));
