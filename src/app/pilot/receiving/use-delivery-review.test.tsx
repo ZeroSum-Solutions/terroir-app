@@ -2,6 +2,7 @@ import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import { useDeliveryReview } from "./use-delivery-review";
+import { addRefusedReceipt } from "./pending-receipt";
 import type { ReceivingDraft } from "@/domains/pilot/receiving/review-draft";
 import { scopeStorageKey } from "@/domains/pilot/receiving/review-draft";
 import { editDeliveryRow, newDeliveryRow } from "@/domains/pilot/receiving/delivery-review";
@@ -10,10 +11,11 @@ const scope = { actorUserId: id(1), businessId: id(2), venueId: id(3), businessN
 const candidate = { approvalId: id(4), packageId: id(5), producerName: "Producer", wineName: "Wine", vintageKind: "unknown" as const, vintageYear: null, packageKind: "bottle", volumeMl: 750, countryCode: null, canonicalIdentity: "wine" };
 const base: ReceivingDraft = { version: 1, scope: { actorUserId: scope.actorUserId, businessId: scope.businessId, venueId: scope.venueId }, query: "Wine", packageCount: "1", sourceRef: "Invoice", attempt: { candidate, operationKey: id(6) } };
 let view: ReturnType<typeof useDeliveryReview>, root: Root | null; const restore = vi.fn();
-function Harness() { const delivery = useDeliveryReview(scope, null, restore, () => base); useEffect(() => { view = delivery; }); return <output>{delivery.draft?.rows.length ?? "hidden"}</output>; }
+let pending: Parameters<typeof useDeliveryReview>[1] = null;
+function Harness() { const delivery = useDeliveryReview(scope, pending, restore, () => base); useEffect(() => { view = delivery; }); return <output>{delivery.draft?.rows.length ?? "hidden"}</output>; }
 async function mount() { const host = document.createElement("div"); document.body.append(host); root = createRoot(host); await act(async () => root!.render(<Harness />)); }
 async function suspend(reason = "visibility") { await act(async () => window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason } }))); }
-beforeEach(() => { (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true; localStorage.clear(); restore.mockReset(); });
+beforeEach(() => { (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true; localStorage.clear(); restore.mockReset(); pending = null; });
 afterEach(async () => { if (root) await act(async () => root!.unmount()); root = null; document.body.innerHTML = ""; vi.restoreAllMocks(); });
 describe("delivery hidden snapshot continuity", () => {
  it("does not apply a failed row selection after retry while the parent still displays the original row", async () => {
@@ -69,6 +71,19 @@ describe("delivery hidden snapshot continuity", () => {
   await suspend(); expect(view.draft).toBeNull(); expect(view.prepare(submission)).toBe(false); await act(async () => view.resumeAccess());
   expect(view.draft).toEqual(retained); expect(view.row?.status).toBe("prepared"); expect(restore).toHaveBeenCalledTimes(calls);
   expect(Array.from({ length: localStorage.length }, (_, n) => localStorage.getItem(localStorage.key(n)!)).join()).not.toMatch(/costAmount|costCurrency|costMinor/);
+ });
+ it("keeps the row as it was sent when opening it for another wine can't be kept, also on the next try", async () => {
+  await mount(); await act(async () => { view.edit({ planned: "1", arrived: "1", excluded: "0" }); view.confirm(); });
+  const submission = { operationKey: id(6), approvalId: candidate.approvalId, packageId: candidate.packageId, packageCount: 1, packageVolumeMl: 750, sourceRef: "Invoice", expectedActorUserId: scope.actorUserId };
+  await act(async () => { expect(view.prepare(submission)).toBe(true); }); const sent = view.draft, calls = restore.mock.calls.length;
+  const broken = vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => { throw new Error("storage full"); });
+  await act(async () => { expect(view.rechoose(id(6))).toBe(false); }); expect(view.draft).toEqual(sent); expect(restore).toHaveBeenCalledTimes(calls);
+  broken.mockRestore(); await act(async () => { expect(view.retryRetention()).toBe(true); });
+  expect(JSON.parse(localStorage.getItem(scopeStorageKey(base.scope, "delivery"))!)).toEqual(sent);
+ });
+ it("never takes in a copy whose request was refused after the page read it", async () => {
+  pending = { candidate, submission: { operationKey: id(6), approvalId: candidate.approvalId, packageId: candidate.packageId, packageCount: 1, packageVolumeMl: 750, sourceRef: "Invoice", expectedActorUserId: scope.actorUserId } };
+  expect(addRefusedReceipt(scope, id(6))).toBe(true); await mount(); expect(view.draft?.rows).toEqual([]); expect(view.blocked).toBe(false);
  });
  it("holds the menu only while entries could be lost", async () => {
   const leave = () => window.dispatchEvent(new CustomEvent("terroir:workspace-navigation", { cancelable: true, detail: { href: "/pilot" } }));
