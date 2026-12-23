@@ -9,14 +9,14 @@ const NOW = new Date("2026-12-01T10:00:00.000Z");
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
 /** Returns every row whatever scope was asked for, like a broken policy would. */
-function client(lots: unknown[]) {
+function client(lots: unknown[], grants: unknown[] = [{ id: uuid(80) }]) {
   let reads = 0;
   const db = { from: (table: string) => {
     let keyset = false;
     if (table === "stock_cellar") reads += 1;
     const next = () => { keyset = true; return q; };
     const q = { select: () => q, eq: () => q, in: () => q, is: () => q, order: () => q, range: () => q, gt: (column: string) => (column === "remaining_ml" ? q : next()), or: next,
-      then: (resolve: (value: unknown) => unknown) => Promise.resolve({ data: table === "stock_cellar" && !keyset ? lots : [], error: null }).then(resolve) };
+      then: (resolve: (value: unknown) => unknown) => Promise.resolve({ data: table === "scope_grants" ? grants : table === "stock_cellar" && !keyset ? lots : [], error: null }).then(resolve) };
     return q;
   } } as unknown as ReceivingDb;
   return { db, reads: () => reads };
@@ -38,6 +38,10 @@ describe("the wine knowledge port", () => {
 
   it("refuses another business's row instead of leaving it out", async () => {
     await expect(registry(client([lot(), lot({ lot_id: uuid(21), owner_tenant_id: uuid(99) })]).db).run(context(), FIND_WINES_TOOL, { query: "Hill" })).rejects.toMatchObject({ code: "scope_mismatch" });
+  });
+
+  it("refuses when access to the venue has ended, instead of finding no wines", async () => {
+    await expect(registry(client([lot()], []).db).run(context(), FIND_WINES_TOOL, { query: "Hill" })).rejects.toMatchObject({ code: "forbidden" });
   });
 
   it("hands over the facts behind each wine left out, and none where nothing is recorded", () => {
