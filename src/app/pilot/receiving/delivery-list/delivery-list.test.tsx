@@ -123,7 +123,7 @@ describe("receiving a whole delivery", () => {
   it("warns before saving when the wine already came in on that invoice, and lets the person go on", async () => {
     past = [{ packageId: id(401), sourceRef: "inv 7" }, { packageId: id(402), sourceRef: "INV-7", reversed: true }];
     await load(invoice); await tick("Select every row"); await click("All arrived as ordered"); await click("Check 3 wines before saving");
-    const warnings = container.querySelectorAll("[data-repeat-invoice]"); expect(warnings).toHaveLength(1); expect(warnings[0].textContent).toContain("Already received under INV-7: 6 bottles");
+    const warnings = container.querySelectorAll("[data-repeat-invoice]"); expect(warnings).toHaveLength(1); expect(warnings[0].textContent).toContain("Already received under inv 7: 6 bottles");
     expect(posts).toEqual([]); await click("Go back to the list"); expect(posts).toEqual([]);
     await click("Check 3 wines before saving"); await click("Save 3 wines to stock"); expect(posts).toHaveLength(3);
   });
@@ -132,7 +132,7 @@ describe("receiving a whole delivery", () => {
   const failFrom = (failing: (cursor: string | null) => boolean) => vi.mocked(fetch).mockImplementation(async (url, init) => String(url).includes("/receiving/history") && failing(new URL(String(url), "http://localhost").searchParams.get("cursor")) ? Response.json({}, { status: 503 }) : server(url, init));
   it("warns about an earlier receipt that is far beyond the newest page, before saving and again when save is pressed", async () => {
     past = [{ packageId: id(401), sourceRef: "inv 7" }, ...newer(130)]; await load(invoice); await checkAll();
-    const warnings = () => container.querySelectorAll("[data-repeat-invoice]"); expect(warnings()).toHaveLength(1); expect(warnings()[0].textContent).toContain("Already received under INV-7: 6 bottles"); expect(text()).not.toContain("Past receipts can’t be read");
+    const warnings = () => container.querySelectorAll("[data-repeat-invoice]"); expect(warnings()).toHaveLength(1); expect(warnings()[0].textContent).toContain("Already received under inv 7: 6 bottles"); expect(text()).not.toContain("Past receipts can’t be read");
     past = [{ packageId: id(402), sourceRef: "INV 7" }, ...past, ...newer(60, 402)]; await click("Save 3 wines to stock");
     expect(posts).toEqual([]); expect(text()).toContain("Nothing was sent: past receipts changed while this was open."); expect(warnings()).toHaveLength(2);
   });

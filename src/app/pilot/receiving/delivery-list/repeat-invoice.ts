@@ -3,7 +3,7 @@ import type { ReceiptHistoryRow } from "@/domains/pilot/receiving/history";
 import { normalizeIdentityText } from "@/domains/pilot/receiving/lookup";
 
 /** A row that would add a wine again under an invoice number it already came in on. It warns; it never blocks. */
-export type RepeatWarning = { rowId: string; sourceRow: number; earlier: { packageCount: number; receivedAt: string }[]; alsoRows: number[] };
+export type RepeatWarning = { rowId: string; sourceRow: number; /** With the number each one was really saved under. */ earlier: { packageCount: number; receivedAt: string; sourceRef: string }[]; alsoRows: number[] };
 type PastReceipt = Pick<ReceiptHistoryRow, "packageId" | "sourceRef" | "reversed" | "packageCount" | "receivedAt">;
 
 /** "INV-7", "inv 7" and "Inv7" are the same invoice to a person. */
@@ -19,7 +19,7 @@ export function repeatWarnings(rows: readonly DeliveryRow[], list: readonly Deli
   return adding.flatMap((row) => {
     const same = (packageId: string | undefined, sourceRef: string) => packageId === row.candidate?.packageId && invoiceKey(sourceRef) === invoiceKey(row.sourceRef);
     const earlier = (history ?? []).filter((receipt) => !receipt.reversed && same(receipt.packageId, receipt.sourceRef))
-      .map(({ packageCount, receivedAt }) => ({ packageCount, receivedAt }));
+      .map(({ packageCount, receivedAt, sourceRef }) => ({ packageCount, receivedAt, sourceRef: sourceRef.trim() }));
     const alsoRows = others.filter((other) => other.id !== row.id && same(other.candidate?.packageId, other.sourceRef)).map((other) => other.sourceRow);
     return earlier.length > 0 || alsoRows.length > 0 ? [{ rowId: row.id, sourceRow: row.sourceRow, earlier, alsoRows }] : [];
   });

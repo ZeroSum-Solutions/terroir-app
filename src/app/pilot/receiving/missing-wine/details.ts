@@ -57,7 +57,7 @@ function endOf(wine: Identity): string {
 }
 /** What the lookup compares, at full length. */
 const identityOf = (wine: Identity) => `${normalizeIdentityText(`${wine.producer} ${wine.wine}`)} ${endOf(wine)}`.trim();
-/** The names without case, accents and punctuation, but with the letters of every script, which the lookup leaves out. */
+/** The names without case, accents and punctuation, but with the few letter-like signs the lookup leaves out, such as º. */
 const lettersOf = (wine: Identity) => `${wine.producer} ${wine.wine}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
 const namesOf = (item: LookupCandidateView) => ({ ...item, producer: item.producerName, wine: item.wineName });
 
@@ -70,7 +70,8 @@ function sameAs(result: LookupResultView, wine: Identity): LookupCandidateView[]
 /** The names as the search sends them, and whether they had to be shortened to fit. */
 function searchNames(wine: Identity) {
   const names = normalizeIdentityText(`${wine.producer} ${wine.wine}`), room = MAX_QUERY - endOf(wine).length - 1;
-  return { names: names.slice(0, room), shortened: names.length > room };
+  // A cut through one character would leave half of it, which no catalog name holds.
+  return { names: names.slice(0, room).replace(/[\uD800-\uDBFF]$/, ""), shortened: names.length > room };
 }
 /** A shortened search only finds wines that start alike. When more of them exist than the answer shows, it settles nothing. */
 const undecided = (result: LookupResultView, wine: Identity) => searchNames(wine).shortened && isTruncatedLookup(result);

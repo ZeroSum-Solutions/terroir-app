@@ -220,8 +220,12 @@ describe("a wine the list already has under another spelling", () => {
     expect(adds).toEqual([]); expect(row(3).textContent).toContain("has this wine twice"); expect(row(3).textContent).not.toContain("Goes in as");
   });
   it("neither adds nor chooses when the search can't tell two different names apart", async () => {
-    catalog = [{ ...wine(1, "Κτήμα", "Άλφα") }]; await load(); await click(ADD); await put(field("Producer"), "Οίκος"); await put(field("Wine"), "Βήτα"); await fill("2019", "750"); await click("Add to the wine list");
+    catalog = [{ ...wine(1, "Casa Example", "Nº 5") }]; await load(); await click(ADD); await put(field("Producer"), "Casa Example"); await put(field("Wine"), "N 5"); await fill("2019", "750"); await click("Add to the wine list");
     expect(adds).toEqual([]); expect(row(3).textContent).toContain("can’t tell the two apart"); expect(row(3).textContent).not.toContain("Goes in as");
+  });
+  it("tells names in another script apart", async () => {
+    catalog = [{ ...wine(1, "Κτήμα", "Άλφα") }]; await load(); await click(ADD); await put(field("Producer"), "Οίκος"); await put(field("Wine"), "Βήτα"); await fill("2019", "750"); await click("Add to the wine list");
+    expect(adds).toHaveLength(1);
   });
   it("adds nothing when a very long name has more look-alikes than one answer shows", async () => {
     const producer = "Estate ".repeat(20).trim(), name = "Parcel ".repeat(20).trim(); catalog = Array.from({ length: 26 }, (_, n) => wine(n, producer, `${name} ${n}`, 2015));

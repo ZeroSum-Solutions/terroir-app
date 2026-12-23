@@ -7,7 +7,7 @@ const legacySchema = z.strictObject({ version: z.literal(1), scope: receivingSco
   reviews: z.record(z.string(), z.strictObject({ product: z.string().max(200), packageCount: z.string().max(10), sourceRef: z.string().max(400) })).default({}),
   recorded: z.array(z.strictObject({ row: z.number().int().min(2).max(101), receiptId: receivingId })).max(100) });
 export const MAX_DELIVERY_DRAFT_BYTES = 1048576;
-export type DeliveryPending = { candidate: LookupCandidateView; submission: DeliverySubmission };
+export type DeliveryPending = { candidate: LookupCandidateView; submission: DeliverySubmission; /** The private cost it is sent with. */ costRecordId?: string };
 export type DeliveryDraftSnapshot = Readonly<{ raw: string | null; value: DeliveryDraft }>;
 const snapshots = new WeakMap<DeliveryDraftSnapshot, { target: DraftStorage; key: string }>();
 function mintSnapshot(target: DraftStorage, key: string, raw: string | null, value: DeliveryDraft): DeliveryDraftSnapshot {
@@ -26,6 +26,10 @@ export function readDeliveryDraftSnapshot(scope: ReceivingScope, uuid: () => str
 export function isFinishedReceipt(scope: ReceivingScope, operationKey: string): boolean {
   try { return readDeliveryDraft(scope, () => crypto.randomUUID()).rows.some(row => row.operationKey === operationKey && ["recorded", "legacy_recorded", "zero"].includes(row.status)); } catch { return false; }
 }
+/** The private cost that a frozen row of this browser's list is being sent with, for when its own reference is gone. */
+export function waitingCostRecord(scope: ReceivingScope): string | null {
+  try { return readDeliveryDraft(scope, () => crypto.randomUUID()).rows.find(row => (row.status === "prepared" || row.status === "legacy_pending") && row.costRecordId)?.costRecordId ?? null; } catch { return null; }
+}
 /** True only when the list holds this receipt as saved to stock, so another copy of its request has nothing left to do. */
 export function isRecordedReceipt(scope: ReceivingScope, operationKey: string): boolean {
   try { return readDeliveryDraft(scope, () => crypto.randomUUID()).rows.some(row => row.operationKey === operationKey && row.receipt?.operationKey === operationKey); } catch { return false; }
@@ -39,22 +43,30 @@ export function saveDeliveryDraftAgainst(snapshot: DeliveryDraftSnapshot, draft:
     return mintSnapshot(target, owner.key, JSON.stringify(value), value);
   } catch { return null; }
 }
+/** True when the stored list is no longer the one this editor started from, so a refused save is another tab's change and not a browser that can't keep anything. */
+export function deliveryChangedElsewhere(snapshot: DeliveryDraftSnapshot): boolean {
+  const owner = snapshots.get(snapshot);
+  try { return owner !== undefined && owner.target.getItem(owner.key) !== snapshot.raw; } catch { return false; }
+}
 export function safeDeliverySubmission(value: { operationKey: string; approvalId: string; packageId: string; packageCount: number; packageVolumeMl: number; sourceRef: string; expectedActorUserId?: string }): DeliverySubmission {
   // Explicit projection. Never serialize private cost, currency, private request or digest.
   return { operationKey: value.operationKey, approvalId: value.approvalId, packageId: value.packageId, packageCount: value.packageCount,
     packageVolumeMl: value.packageVolumeMl, sourceRef: value.sourceRef, expectedActorUserId: receivingId.parse(value.expectedActorUserId) };
 }
 export function adoptLegacyPending(draft: DeliveryDraft, pending: DeliveryPending): DeliveryDraft {
-  const existing = draft.rows.find(row => row.operationKey === pending.submission.operationKey);
+  const existing = draft.rows.find(row => row.operationKey === pending.submission.operationKey), mark = pending.costRecordId ? { costRecordId: pending.costRecordId } : {};
   if (existing) {
     if (existing.submission && JSON.stringify(existing.submission) === JSON.stringify(pending.submission)) return draft;
-    throw new Error("delivery_pending_conflict");
+    if (existing.status !== "review" || draft.rows.some(row => row.status === "prepared" || row.status === "legacy_pending")) throw new Error("delivery_pending_conflict");
+    // Another browser sent this row meanwhile. The request that went out is what may be in stock, so it replaces what is written here.
+    const sent = { ...existing, accepted: String(pending.submission.packageCount), sourceRef: pending.submission.sourceRef, candidate: pending.candidate, status: "legacy_pending" as const, submission: pending.submission, confirmedRevision: null, ...mark };
+    return deliveryDraftSchema.parse({ ...draft, rows: draft.rows.map(row => row.id === sent.id ? sent : row), activeRowId: sent.id });
   }
   if (draft.rows.length >= 101 || draft.rows.some(row => row.status === "prepared" || row.status === "legacy_pending")) throw new Error("delivery_pending_conflict");
   const sourceRow = Array.from({ length: 101 }, (_, index) => index + 1).find(index => !draft.rows.some(row => row.sourceRow === index));
   if (!sourceRow) throw new Error("delivery_pending_conflict");
   const row = { ...newDeliveryRow(pending.submission.operationKey, sourceRow, pending.candidate.wineName, pending.submission.sourceRef),
-    accepted: String(pending.submission.packageCount), candidate: pending.candidate, operationKey: pending.submission.operationKey, status: "legacy_pending" as const, submission: pending.submission };
+    accepted: String(pending.submission.packageCount), candidate: pending.candidate, operationKey: pending.submission.operationKey, status: "legacy_pending" as const, submission: pending.submission, ...mark };
   return deliveryDraftSchema.parse({ ...draft, rows: [...draft.rows, row], activeRowId: row.id });
 }
 export function readDeliveryDraft(scope: ReceivingScope, uuid: () => string, target = receivingStorage()): DeliveryDraft {
@@ -119,10 +131,9 @@ function writeDeliveryDraft(draft: DeliveryDraft, target: DraftStorage | null, a
       if (allowReset && !previous.rows.some(row => ["prepared", "legacy_pending"].includes(row.status)) && value.rows.length === 0) { /* Explicit new-delivery action. */ }
       else for (const old of previous.rows.filter(row => row.status !== "review")) {
         const next = value.rows.find(row => row.id === old.id); if (!next) return false;
-        // Safety of this arm rests on its callers. Three have proof that no ledger operation exists for the key: the post-discard release in
-        // useReceiving, and in the list's save run a server refusal that proves it or a request that was never sent. The fourth, `reopenRow`, has
-        // no proof: a person looked at the past receipts first, and the row gets a new key. Do not add a caller without one of these.
-        if (old.status === "prepared" && next.status === "review") { if (JSON.stringify(next) !== JSON.stringify(releaseDeliveryRow(old))) return false; } // only the exact release
+        // Safety of this arm rests on its callers: each holds a `ReleaseProof`, or the request was never sent. Only `reopenRow` has no proof:
+        // a person looked at the past receipts first, and the row gets a new key. Do not add a caller without one of these.
+        if (["prepared", "legacy_pending"].includes(old.status) && next.status === "review") { if (JSON.stringify(next) !== JSON.stringify(releaseDeliveryRow(old))) return false; } // only the exact release
         else if (["prepared", "legacy_pending"].includes(old.status)) {
           const normalized = (row: typeof old) => ({ ...row, status: "prepared", receipt: null, legacyReceiptId: null });
           if (!([old.status, old.status === "prepared" ? "recorded" : "legacy_recorded"].includes(next.status)) || JSON.stringify(normalized(old)) !== JSON.stringify(normalized(next))) return false;

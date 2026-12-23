@@ -10,13 +10,16 @@ const LINK = "inline-flex min-h-11 items-center text-left text-control underline
 const vintage = (row: ReceiptHistoryRow) => row.vintageKind === "year" ? row.vintageYear : row.vintageKind === "non_vintage" ? "Non-vintage" : "Vintage not given";
 export const receiptHeadingId = (receiptId: string) => `receipt-${receiptId}`;
 
+/** A correction takes back a whole receipt, so one that names a single wine would hide the others. */
+export const severalWines = (count: number) => `This receipt holds ${count} wines. A correction would take all of them back, so it can’t be corrected here yet.`;
+
 /** Rendered only for a person who may see costs. */
 function Cost({ costs }: { costs: KnownCosts }) {
   return <p className="mt-xs break-words text-control">{costs === "unread" ? "Costs can’t load right now." : costs.length ? `Cost: ${costWords(costs)}` : "No cost recorded"}</p>;
 }
 
 function ReceiptCard({ receipt, view, onOpen, correct }: { receipt: HistoryReceipt; view: HistoryView; onOpen: (receiptId: string) => void; correct: (row: ReceiptHistoryRow) => ReactNode }) {
-  const [first] = receipt.lines, replacedBy = view.replacedBy.get(receipt.receiptId), corrects = first.correctsReceiptId, costs = view.costs?.get(receipt.receiptId);
+  const [first] = receipt.lines, action = correct(first), replacedBy = view.replacedBy.get(receipt.receiptId), corrects = first.correctsReceiptId, costs = view.costs?.get(receipt.receiptId);
   return <article aria-labelledby={receiptHeadingId(receipt.receiptId)} className="rounded-card border border-rule bg-surface p-md shadow-card">
     <h4 id={receiptHeadingId(receipt.receiptId)} tabIndex={-1} className="break-words text-control font-medium focus-ring">
       {receipt.lines.length === 1 ? `${first.producerName} ${first.wineName}` : `${receipt.lines.length} wines on one receipt`}</h4>
@@ -29,7 +32,7 @@ function ReceiptCard({ receipt, view, onOpen, correct }: { receipt: HistoryRecei
       {replacedBy ? <button type="button" className={LINK} onClick={() => onOpen(replacedBy)}>Replaced by a later receipt</button> : null}
       {corrects ? <button type="button" className={LINK} onClick={() => onOpen(corrects)}>Corrects an earlier receipt</button> : null}
     </div>
-    {correct(first)}
+    {action && receipt.lines.length > 1 ? <p className="mt-sm text-control text-ink-soft">{severalWines(receipt.lines.length)}</p> : action}
   </article>;
 }
 

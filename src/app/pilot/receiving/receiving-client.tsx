@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { useRetryOnReconnect } from "../shell/connection-notice";
 import { CsvReview } from "./csv-review";
+import { ListKeptElsewhere } from "./kept-elsewhere";
 import { isWaiting } from "./delivery-list/save-run";
 import { useAnswerGuard } from "../setup/setup-api";
 import { forgetSearchTyping, MissingFromSearch } from "./missing-wine/missing-from-search";
@@ -41,7 +42,7 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
   const receiving = useReceiving(initialScope);
   const {
     context, query, setQuery, lookup, attempt, cost, delivery, notice, recorded, busy, pending, recoveryBlocked, interacted, selectingKey,
-    selectContext, reloadContext, retryCheckingAccess, accessSuspended, search, confirm, chooseCandidate, receiveAnother, listSave, saveList, reopenListRow, resetListSave, costOpen,
+    selectContext, reloadContext, retryCheckingAccess, accessSuspended, search, confirm, chooseCandidate, receiveAnother, listSave, saveList, reopenListRow, resetListSave, costOpen, clearedList, stockChanges, resolveList, startNewDelivery,
   } = receiving;
   const guard = useAnswerGuard();
   const access = useReceiveAccess(context.kind === "ready" && !accessSuspended ? context.scope : null);
@@ -72,12 +73,15 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
   const strayCopy = pending !== null && !costOpen && !delivery.draft?.rows.some(isWaiting);
   const listLocked = busy || recoveryBlocked || denied || strayCopy || Boolean(cost.draft);
   const searchLocked = busy || pending !== null || recoveryBlocked || rowLocked || denied;
-  const guarded = cost.retentionUncertain || cost.outstanding > 0 || cost.phase !== "idle" || Boolean(delivery.blocked && delivery.draft);
+  const listGuarded = cost.retentionUncertain || cost.outstanding > 0 || cost.phase !== "idle" || Boolean(delivery.blocked && delivery.draft);
+  // A price nobody ticked yet is only on this page. It holds the page, but not the delivery list: closing that loses nothing.
+  const guarded = listGuarded || cost.unsaved;
+  const asksWhich = Boolean(delivery.other || cost.conflict);
   // A save without an answer, or work this browser could not keep, stays reachable whatever the access says.
   const unanswered = pending !== null || recoveryBlocked || guarded || cost.boundPending
     || Boolean(delivery.draft?.rows.some((row) => row.status === "prepared" || row.status === "legacy_pending"));
   const retainedWork = pending !== null || recoveryBlocked || Boolean(delivery.draft?.rows.length) || Boolean(cost.draft) || cost.outstanding > 0 || cost.retentionUncertain;
-  const history = <ReceiptHistory scope={scope} candidate={attempt?.candidate ?? null} />;
+  const history = <ReceiptHistory scope={scope} candidate={attempt?.candidate ?? null} saved={stockChanges} />;
 
   if (access.kind === "checking" && !retainedWork) return <p role="status" className="min-h-12 text-body text-grey">Checking your access…</p>;
   if (denied && !unanswered) {
@@ -103,7 +107,12 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
       </form>
 
       {notice ? <p className={`break-words text-body-sm ${isNote(notice) ? "text-ink-soft" : "text-risk-ink"}`} data-pilot-receiving-notice role={isNote(notice) ? "status" : "alert"}>{notice}</p> : null}
-      {(pending || recoveryBlocked) && !savingList ? (
+      {delivery.other && delivery.draft ? <ListKeptElsewhere saved={delivery.other.value} mine={delivery.draft} disabled={busy} onKeep={resolveList} /> : null}
+      {delivery.full && !delivery.draft?.rows.some((row) => row.status === "review" || isWaiting(row)) ? <div>
+        <p role="status" className="text-body-sm text-ink-soft">This delivery has 100 wines, the most one delivery can hold, and every one is finished.</p>
+        <PressButton className="mt-sm" disabled={busy || delivery.blocked} onClick={startNewDelivery}>Start a new delivery</PressButton>
+      </div> : null}
+      {(pending || recoveryBlocked && !asksWhich) && !savingList ? (
         <p role="status" className="text-body-sm text-grey">
           {recoveryBlocked ? "This browser couldn’t keep or check your receiving entries, so nothing more can be sent yet."
             : "The receipt below isn’t confirmed as recorded. Send it again before starting another."}
@@ -114,11 +123,12 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
       {lookup?.kind === "not_found" ? (
         <div className="space-y-md">
           <p className="text-body text-grey" role="status">No wine in this venue’s catalog matches that search. Try the producer’s name alone.</p>
-          {attempt || denied || delivery.needsRow || !query.trim() ? null : <MissingFromSearch receiving={receiving} scope={scope} locked={searchLocked} guard={guard} />}
+          {attempt || denied || delivery.needsRow || delivery.full || !query.trim() ? null : <MissingFromSearch receiving={receiving} scope={scope} locked={searchLocked} guard={guard} />}
         </div>
       ) : null}
       {denied ? <p role="status" className="text-body-sm text-grey">Your receiving access at this venue has ended. {pending || rowLocked || cost.boundPending
         ? "The save below may already be in stock. Ask an owner to restore your access, then send it again."
+        : cost.unsaved ? "The cost you typed can’t be saved any more. Discard it below, then leave this page."
         : "Keep this page open until your entries below are kept."}</p> : null}
       {savingList ? null : <ReceiptForm receiving={receiving} scope={scope} rowLocked={rowLocked} ended={denied} headingRef={resultHeadingRef} onConfirm={confirm} />}
       <RecordedReceipt receiving={receiving} scope={scope} headingRef={resultHeadingRef}
@@ -127,7 +137,7 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
       <section aria-labelledby="receiving-more-heading" className="space-y-md border-t border-rule pt-lg">
         <h2 className="text-control font-medium text-ink-soft" id="receiving-more-heading">Whole delivery or past receipts</h2>
         <div className={styles.csvReview}>
-          <CsvReview delivery={delivery} onClear={receiveAnother} canClose={() => cost.canLeave() && delivery.canLeave()} guarded={guarded}
+          <CsvReview delivery={delivery} onClear={clearedList} canClose={() => (cost.unsaved || cost.canLeave()) && delivery.canLeave()} guarded={listGuarded}
             locked={listLocked} list={{ scope, progress: listSave, save: saveList, reopen: reopenListRow, reset: resetListSave, costOpen }} />
         </div>
         {history}

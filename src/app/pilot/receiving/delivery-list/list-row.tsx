@@ -18,6 +18,8 @@ type Props = {
 const FIELDS = [["planned", "Ordered"], ["arrived", "Arrived"], ["accepted", "Accepted into stock"], ["excluded", "Turned away"]] as const;
 
 function finished(row: DeliveryRow): string | null {
+  // A receipt kept by an older version of this list never had its number stored.
+  if ((row.receipt || row.legacyReceiptId) && row.accepted === "") return "Saved to stock · quantity unknown.";
   if (row.receipt || row.legacyReceiptId) return `Saved to stock: ${countWords(row)}${row.candidate ? ` of ${wineWords(row.candidate)}` : ""}.`;
   if (row.status === "zero") return "None accepted. Nothing was added to stock.";
   return isWaiting(row) ? "Not confirmed as saved yet. Send this receipt again." : null;

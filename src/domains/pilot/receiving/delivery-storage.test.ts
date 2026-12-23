@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { adoptLegacyPending, readDeliveryDraft, readDeliveryDraftSnapshot, safeDeliverySubmission, saveDeliveryDraft, saveDeliveryDraftAgainst } from "./delivery-storage";
-import { deliveryDraftSchema, editDeliveryRow, emptyDelivery, prepareDeliveryRow, recordDeliveryRow, releaseDeliveryRow } from "./delivery-review";
+import { deliveryDraftSchema, editDeliveryRow, emptyDelivery, newDeliveryRow, prepareDeliveryRow, recordDeliveryRow, isReleasedBy, releaseDeliveryRow } from "./delivery-review";
 import { scopeStorageKey } from "./review-draft";
 import { deliveryCandidate, deliveryId, deliveryScope, reviewedDelivery, deliverySubmission } from "./delivery.fixtures.test-helper";
 beforeEach(() => localStorage.clear());
@@ -89,5 +89,37 @@ describe("C9 retained version/scope/request integrity", () => {
   it("projects no cost/currency/private request/digest into public delivery retention", () => {
     const input = { ...deliverySubmission(), cost: { costMinor: "12345", currency: "USD", basis: "per_package" }, costRecord: { id: deliveryId(50), revision: 2 } };
     expect(safeDeliverySubmission(input)).toEqual(deliverySubmission()); expect(JSON.stringify(safeDeliverySubmission(input))).not.toMatch(/cost|currency|hash|12345|USD/);
+  });
+  it("keeps an unmarked list's exact bytes, and lets only a frozen row name its cost record", () => {
+    const draft = reviewedDelivery(); expect(JSON.stringify(deliveryDraftSchema.parse(draft))).toBe(JSON.stringify(draft)); expect(JSON.stringify(draft)).not.toContain("costRecordId");
+    expect(deliveryDraftSchema.safeParse({ ...draft, rows: [{ ...draft.rows[0], costRecordId: deliveryId(50) }] }).success).toBe(false);
+    const frozen = prepareDeliveryRow(draft.rows[0], deliverySubmission(), { id: deliveryId(50), bound: false });
+    expect(frozen.costRecordId).toBe(deliveryId(50)); expect(releaseDeliveryRow(frozen)).not.toHaveProperty("costRecordId");
+    expect(() => prepareDeliveryRow(frozen, deliverySubmission())).toThrow("delivery_cost_conflict");
+    expect(() => prepareDeliveryRow(frozen, deliverySubmission(), { id: deliveryId(51), bound: true })).toThrow("delivery_cost_conflict");
+    const plain = prepareDeliveryRow(draft.rows[0], deliverySubmission());
+    expect(() => prepareDeliveryRow(plain, deliverySubmission(), { id: deliveryId(50), bound: false })).toThrow("delivery_cost_conflict");
+  });
+  it("opens a frozen row only for its own refusal or its own abandoned cost", () => {
+    const row = reviewedDelivery().rows[0], key = row.operationKey!, plain = prepareDeliveryRow(row, deliverySubmission()), marked = prepareDeliveryRow(row, deliverySubmission(), { id: deliveryId(50), bound: false });
+    const gone = (costRecordId: string, preparedFor: string | null) => ({ kind: "abandoned" as const, costRecordId, preparedFor });
+    expect(isReleasedBy(plain, { kind: "refused", operationKey: key })).toBe(true); expect(isReleasedBy(plain, { kind: "unsent", operationKey: deliveryId(8) })).toBe(false);
+    expect(isReleasedBy(marked, gone(deliveryId(50), null))).toBe(true); expect(isReleasedBy(marked, gone(deliveryId(51), key))).toBe(false);
+    expect(isReleasedBy(plain, gone(deliveryId(50), key))).toBe(true); expect(isReleasedBy(plain, gone(deliveryId(50), null))).toBe(false);
+    expect(isReleasedBy(row, { kind: "refused", operationKey: key })).toBe(false);
+  });
+  it("puts the request that went out in place of the review of the same receipt", () => {
+    const draft = reviewedDelivery(), submission = { ...deliverySubmission(), packageCount: 3 };
+    const next = adoptLegacyPending(draft, { candidate: deliveryCandidate, submission, costRecordId: deliveryId(50) });
+    expect(next.rows).toHaveLength(1); expect(next.rows[0]).toMatchObject({ id: draft.rows[0].id, status: "legacy_pending", accepted: "3", planned: "6", submission, costRecordId: deliveryId(50) });
+    expect(() => adoptLegacyPending({ ...draft, rows: [prepareDeliveryRow(draft.rows[0], deliverySubmission())] }, { candidate: deliveryCandidate, submission })).toThrow("delivery_pending_conflict");
+  });
+  it("opens a waiting receipt of a full list again without losing a row", () => {
+    const rows = Array.from({ length: 100 }, (_, index) => ({ ...newDeliveryRow(deliveryId(100 + index), index + 2, "Label", ""), planned: "1" }));
+    const full = adoptLegacyPending({ ...emptyDelivery(deliveryScope), kind: "csv", rows }, { candidate: deliveryCandidate, submission: deliverySubmission() });
+    expect(saveDeliveryDraft(full)).toBe(true); expect(full.rows).toHaveLength(101);
+    const opened = { ...full, rows: full.rows.map((row) => row.status === "legacy_pending" ? releaseDeliveryRow(row) : row) };
+    expect(saveDeliveryDraftAgainst(readDeliveryDraftSnapshot(deliveryScope, () => deliveryId(99)), opened)).not.toBeNull();
+    expect(opened.rows.at(-1)).toMatchObject({ status: "review", planned: "", arrived: "", legacyReview: { packageCount: "4", sourceRef: "Invoice" } });
   });
 });

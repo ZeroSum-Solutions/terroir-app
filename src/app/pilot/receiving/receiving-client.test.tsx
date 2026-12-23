@@ -219,6 +219,15 @@ describe("ReceivingClient", () => {
     expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "POST")).toBe(false);
   });
 
+  it.each([["one copy", 1], ["both copies", 2]])("offers no button for a wine the catalog lists twice when a short search shows %s", async (_name, shown) => {
+    const copies = [2, 3].map((end) => candidate({ approvalId: `30000000-0000-0000-0000-00000000000${end}`, packageId: `40000000-0000-0000-0000-00000000000${end}`, wineName: "Hill Red", canonicalIdentity: "foucault hill red 2019 750 ml" })).slice(0, shown);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(CONTEXT_OK()).mockResolvedValueOnce(jsonResponse({ scope: SCOPE, query: "foucault",
+      result: { kind: "ambiguous", confirmable: false, reason: "no_exact_identity", candidates: [candidate(), ...copies], duplicates: copies.map((copy) => copy.approvalId) } }, 200)));
+    const container = await mount(<ReceivingClient />); await search(container, "foucault");
+    expect([...container.querySelectorAll("[data-pilot-receiving-choose]")].map((button) => button.getAttribute("data-pilot-receiving-choose"))).toEqual([candidate().packageId]);
+    expect(container.textContent).toContain("The catalog lists this wine more than once, so it can’t be chosen here.");
+  });
+
   it("tells the operator to refine when the server truncated the match list", async () => {
     const many = Array.from({ length: 25 }, (_, i) => candidate({
       approvalId: `30000000-0000-0000-0000-${String(i + 1).padStart(12, "0")}`,

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { lookupApprovedProduct } from "./lookup";
+import { lookupApprovedProduct, normalizeIdentityText } from "./lookup";
 import type { ApprovedCatalogPort, ApprovedCatalogRow } from "./types";
 
 const BUSINESS = "11111111-1111-4111-8111-111111111111";
@@ -152,5 +152,24 @@ describe("lookupApprovedProduct", () => {
     expect(result.kind).toBe("exact");
     if (result.kind !== "exact") throw new Error("expected an exact match");
     expect(result.candidate.approvalId).toBe("aaaaaaaa-0000-4000-8000-000000000005");
+  });
+
+  it("keeps the letters of another script, so two wines that differ only there are two wines", async () => {
+    const red = row({ producerName: "Kura", wineName: "\u8d64", vintageYear: 2021 }), white = row({ approvalId: "aaaaaaaa-0000-4000-8000-000000000002", producerName: "Kura", wineName: "\u767d", vintageYear: 2021 });
+    const ask = (text: string, rows: ApprovedCatalogRow[]) => lookupApprovedProduct({ scope: { businessId: BUSINESS, venueId: VENUE }, text }, { catalog: portReturning(rows) });
+    expect(await ask("Kura \u767d 2021 750 ml", [red])).toEqual({ kind: "not_found", confirmable: false });
+    expect(await ask("Kura \u767d 2021 750 ml", [red, white])).toMatchObject({ kind: "exact", candidate: { wineName: "\u767d" } });
+    expect(await ask("\u8d64", [red, white])).toMatchObject({ kind: "ambiguous", duplicates: [], candidates: [{ wineName: "\u8d64" }] });
+  });
+
+  it("names wines the catalog lists twice in a short search too, also when only one copy would show", async () => {
+    const copies = ["2", "3"].map((end) => row({ approvalId: `aaaaaaaa-0000-4000-8000-00000000000${end}`, packageId: `bbbbbbbb-0000-4000-8000-00000000000${end}`, wineName: "Hill Red" }));
+    const result = await lookupApprovedProduct({ scope: { businessId: BUSINESS, venueId: VENUE }, text: "dujac" }, { catalog: portReturning([row(), ...copies]) });
+    expect(result).toMatchObject({ kind: "ambiguous", reason: "no_exact_identity", duplicates: copies.map((copy) => copy.approvalId) });
+    expect(result.kind === "ambiguous" && result.candidates).toHaveLength(3);
+  });
+
+  it.each([["Ch\u00e2teau Nº5, 750ml", "chateau n 5 750 ml"], ["C\u0153ur 1er", "c\u0153ur 1 er"], ["\u304c\u3064 12\u5e74", "\u304c\u3064 12 \u5e74"], ["M\u02bbkai", "m kai"]])("normalizes %s", (text, expected) => {
+    expect(normalizeIdentityText(text)).toBe(expected);
   });
 });

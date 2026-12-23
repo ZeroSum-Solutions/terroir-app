@@ -22,7 +22,7 @@ const PROBLEMS: Record<HistoryTask, string> = {
  * never lands over a newer search. `one` is a single receipt opened from a
  * link; the list behind it stays as it was. Mount it once per venue and person.
  */
-export function useReceiptPages(scope: ReceivingScope) {
+export function useReceiptPages(scope: ReceivingScope, saved = 0) {
   const [view, setView] = useState<HistoryView | null>(null);
   const [one, setOne] = useState<HistoryView | null>(null);
   const [task, setTask] = useState<HistoryTask | null>("search");
@@ -32,8 +32,10 @@ export function useReceiptPages(scope: ReceivingScope) {
   const wanted = useRef<HistoryFilter>(ALL_RECEIPTS);
   /** The receipt opened on its own, as of now: a refresh started before "Back to the list" must not bring it back. */
   const openId = useRef<string | null>(null);
-  /** A refresh still owed to the list, when it failed or another read cut it short. */
-  const owed = useRef<{ receiptId?: string } | null>(null);
+  /** A refresh still owed to the list, when it failed or another read cut it short, with every receipt it must read again. */
+  const owed = useRef<string[] | null>(null);
+  /** A refresh that failed. It stays until the list really was read again: another page that loads doesn't make up for it. */
+  const [stale, setStale] = useState(false);
 
   /**
    * Every read goes through here. One answer without costs, or a refusal, is
@@ -49,13 +51,14 @@ export function useReceiptPages(scope: ReceivingScope) {
     } catch (error) { if (error instanceof HistoryDenied) hideCosts(); throw error; }
   }, [scope]);
 
-  const run = useCallback(async (kind: HistoryTask, work: (signal: AbortSignal) => Promise<void>, again: () => void): Promise<boolean> => {
+  const run = useCallback(async (kind: HistoryTask, work: (signal: AbortSignal) => Promise<void>, again: () => void, failed?: () => void): Promise<boolean> => {
     running.current?.abort();
     const controller = new AbortController(); running.current = controller;
     setTask(kind); setProblem(null);
     try { await work(controller.signal); return !controller.signal.aborted; }
     catch (error) {
       if (controller.signal.aborted) return false;
+      if (failed) { failed(); return false; }
       setProblem(error instanceof HistoryRefusal ? { task: kind, message: error.message, retry: null } : { task: kind, message: PROBLEMS[kind], retry: again });
       return false;
     } finally { if (running.current === controller) { running.current = null; setTask(null); } }
@@ -65,7 +68,7 @@ export function useReceiptPages(scope: ReceivingScope) {
     wanted.current = filter;
     return run("search", async (signal) => {
       const page = await read(signal, { filter, cursor: null });
-      if (!signal.aborted) { owed.current = null; openId.current = null; setOne(null); setView(firstView(filter, page)); }
+      if (!signal.aborted) { owed.current = null; setStale(false); openId.current = null; setOne(null); setView(firstView(filter, page)); }
     }, () => void again(filter));
   }, [read, run]);
 
@@ -97,26 +100,30 @@ export function useReceiptPages(scope: ReceivingScope) {
     }, () => void openOne(receiptId));
   }
 
-  /** Reads again after a correction. `receiptId` is the receipt it touched. */
+  /** Reads again after a change. `receiptId` is the receipt a correction touched. */
   async function refresh(receiptId?: string): Promise<boolean> {
-    const filter = wanted.current; owed.current = { receiptId };
-    return run("refresh", async (signal) => {
+    const filter = wanted.current, touched = [...new Set([...owed.current ?? [], ...receiptId ? [receiptId] : []])]; owed.current = touched;
+    const done = run("refresh", async (signal) => {
       const shown = openId.current;
-      const [newest, corrected, open] = await Promise.all([read(signal, { filter, cursor: null }),
-        receiptId ? loadOne(receiptId, signal) : null, shown && shown !== receiptId ? loadOne(shown, signal) : null]);
+      const [newest, open, ...corrected] = await Promise.all([read(signal, { filter, cursor: null }),
+        shown ? loadOne(shown, signal) : null, ...touched.filter((id) => id !== shown).map((id) => loadOne(id, signal))]);
       if (signal.aborted) return;
-      owed.current = null;
-      const answers = [newest, corrected, open];
-      setView((current) => withoutLostCosts(current?.filter === filter ? refreshedView(current, newest, corrected) : firstView(filter, newest), answers));
-      const reopened = shown === receiptId ? corrected : open;
-      if (shown && reopened && openId.current === shown) setOne(withoutLostCosts(firstView({ ...ALL_RECEIPTS, receiptId: shown }, reopened), answers));
-    }, () => void refresh(receiptId));
+      owed.current = null; setStale(false);
+      const again = shown && touched.includes(shown) ? [open, ...corrected] : corrected, answers = [newest, open, ...corrected];
+      setView((current) => withoutLostCosts(current?.filter === filter ? refreshedView(current, newest, again) : firstView(filter, newest), answers));
+      if (shown && open && openId.current === shown) setOne(withoutLostCosts(firstView({ ...ALL_RECEIPTS, receiptId: shown }, open), answers));
+    }, () => void refresh(), () => setStale(true));
+    return done;
   }
+
+  const seen = useRef(saved), latest = useRef(refresh);
+  useEffect(() => { latest.current = refresh; });
+  useEffect(() => { if (seen.current !== saved) { seen.current = saved; queueMicrotask(() => void latest.current()); } }, [saved]);
 
   function closeOne() {
     openId.current = null; setOne(null); setProblem(null);
     if (task === "one") running.current?.abort();
-    if (owed.current) void refresh(owed.current.receiptId);
+    if (owed.current) void refresh();
   }
 
   const shown = one ?? view;
@@ -128,5 +135,12 @@ export function useReceiptPages(scope: ReceivingScope) {
     return page.costs === null ? "unread" : page.costs ?? [];
   }, [loadOne]);
 
-  return { view: shown, single: one !== null, task, problem, search, older, openOne, closeOne, refresh, knownCosts, readCosts };
+  /** Every wine on one receipt: as shown, or read again with `fresh`. A receipt is always listed with all of its wines. */
+  const receiptLines = useCallback(async (receiptId: string, fresh = false) => {
+    const known = fresh ? [] : shown?.rows.filter((row) => row.receiptId === receiptId) ?? [];
+    return known.length ? known : (await loadOne(receiptId)).rows.filter((row) => row.receiptId === receiptId);
+  }, [loadOne, shown]);
+  const behind: HistoryProblem | null = stale && task !== "refresh" && task !== "search" ? { task: "refresh", message: PROBLEMS.refresh, retry: () => void refresh() } : null;
+
+  return { view: shown, single: one !== null, task, problem, behind, receiptLines, search, older, openOne, closeOne, refresh, knownCosts, readCosts };
 }

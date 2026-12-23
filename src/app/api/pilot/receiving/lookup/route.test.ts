@@ -179,4 +179,13 @@ describe("GET /api/pilot/receiving/lookup", () => {
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ message: "Pilot data is temporarily unavailable." });
   });
+
+  it("says which wines of a short search the catalog lists twice", async () => {
+    const copy = (end: string) => approved({ approvalId: `30000000-0000-0000-0000-00000000000${end}`, wineName: "Hill Red" });
+    listApproved.mockResolvedValue([approved(), copy("2"), copy("3")]);
+    createClientMock.mockResolvedValue(fakeScopeClient());
+    const body = await (await GET(request("?q=foucault"))).json();
+    expect(body.result.reason).toBe("no_exact_identity");
+    expect(body.result.duplicates).toEqual([copy("2").approvalId, copy("3").approvalId]);
+  });
 });

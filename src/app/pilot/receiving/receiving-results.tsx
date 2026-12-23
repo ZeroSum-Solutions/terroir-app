@@ -6,9 +6,9 @@ import type { FormEvent, RefObject } from "react";
 import { receiptSubmissionSchema } from "@/domains/pilot/receiving/review-draft";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { DeliveryRowReview } from "./delivery-row-review";
-import { CostRetentionRetry, ReceivingCostReview, ReceivingCostAcknowledgement } from "./receiving-cost-review";
+import { OpenCost, ReceivingCostReview, ReceivingCostAcknowledgement } from "./receiving-cost-review";
 import { INPUT, PANEL, PRIMARY } from "./receiving-styles";
-import { isTruncatedLookup, type LookupCandidateView, type PilotScopeView } from "./receiving-api";
+import { canChoose, isListedTwice, isTruncatedLookup, LISTED_TWICE, type LookupCandidateView, type PilotScopeView } from "./receiving-api";
 import type { useReceiving } from "./use-receiving";
 
 type Receiving = ReturnType<typeof useReceiving>;
@@ -65,7 +65,7 @@ export function MatchList({ lookup, disabled, headingRef, onChoose }: MatchesPro
   const message = single ? "1 wine matches this search. Check the producer, vintage and size before you choose it."
     : truncated ? `${lookup.totalCandidates ?? "Many"} wines match; the first ${lookup.candidates.length} are shown. Add the producer, vintage or size to narrow the search.`
     : duplicate ? `${lookup.candidates.length} catalog entries are the same wine, so none can be chosen here. Ask an owner to merge them before receiving it.`
-    : `${lookup.candidates.length} wines match. Choose the one that arrived, or narrow the search.`;
+    : `${lookup.candidates.length} wines match. ${lookup.candidates.some((candidate) => canChoose(lookup, candidate)) ? "Choose the one that arrived, or narrow the search." : "None of them can be chosen here."}`;
   return (
     <section className={PANEL} aria-labelledby="receiving-ambiguous-heading">
       <h2 className="focus-ring font-serif text-heading-sm" id="receiving-ambiguous-heading" ref={headingRef} tabIndex={-1}>
@@ -76,7 +76,8 @@ export function MatchList({ lookup, disabled, headingRef, onChoose }: MatchesPro
         {lookup.candidates.map((candidate) => (
           <li className="min-w-0 rounded-card border border-rule bg-surface p-md" data-pilot-receiving-candidate key={candidate.approvalId}>
             <CandidateLine candidate={candidate} />
-            {lookup.reason === "no_exact_identity" && !truncated ? (
+            {!duplicate && isListedTwice(lookup, candidate) ? <p className="mt-sm text-body-sm text-ink-soft">{LISTED_TWICE}</p> : null}
+            {canChoose(lookup, candidate) ? (
               <PressButton className="mt-sm" data-pilot-receiving-choose={candidate.packageId} disabled={disabled} onClick={() => onChoose(candidate)}>
                 Choose this wine
               </PressButton>
@@ -101,9 +102,13 @@ type AttemptProps = {
     With `ended` (receiving access gone) it only recovers: nothing new can be entered or saved. */
 export function ReceiptForm({ receiving, scope, rowLocked, ended = false, headingRef, onConfirm }: AttemptProps) {
   const { attempt, packageCount, setPackageCount, sourceRef, setSourceRef, cost, delivery, busy, pending, recoveryBlocked } = receiving;
-  if (!attempt) return <CostRetentionRetry cost={cost} />;
+  // Dropping a cost that was never sent stays possible while it isn't kept, or once access ended: the page can't be left with it.
+  const canDrop = !busy && !delivery.blocked;
+  if (!attempt) return <OpenCost cost={cost} canDiscard={canDrop} alone />;
   const kind = attempt.candidate.packageKind;
   const fieldLocked = pending !== null || recoveryBlocked || rowLocked || ended;
+  // A row frozen for a cost that isn't tied to it yet is sent again with that cost, once its price is ticked again.
+  const costLocked = busy || pending !== null || recoveryBlocked || ended || rowLocked && (cost.record === null || delivery.row?.costRecordId !== cost.record.id);
   const canSend = !ended || pending !== null || rowLocked;
   const label = busy ? "Saving…" : pending ? "Retry saved receipt" : packageCount === "0" ? "Keep the row: none accepted"
     : delivery.row?.status === "prepared" ? "Send the saved receipt again" : "Save to stock";
@@ -130,7 +135,7 @@ export function ReceiptForm({ receiving, scope, rowLocked, ended = false, headin
             onChange={(event) => setSourceRef(event.target.value)} value={sourceRef} />
         </label>
         <DeliveryRowReview delivery={delivery} disabled={busy || fieldLocked} />
-        <ReceivingCostReview cost={cost} canDiscard={!busy && !recoveryBlocked} disabled={busy || fieldLocked} />
+        <ReceivingCostReview cost={cost} canDiscard={!busy && (!recoveryBlocked || cost.blocked)} canDrop={canDrop} disabled={costLocked} />
         {packageCount === "0" && cost.draft ? <p className="text-body-sm text-grey">Keeping a row with none accepted drops its unsent cost. The cost already saved stays on the server.</p> : null}
         {canSend ? <button aria-busy={busy} className={`${PRIMARY} w-full sm:w-auto`} data-pilot-receiving-confirm
           disabled={busy || recoveryBlocked || Boolean(packageCount !== "0" && cost.draft && !cost.draft.costConfirmed) || Boolean(!pending && (!delivery.row || delivery.row.confirmedRevision !== delivery.row.revision))}

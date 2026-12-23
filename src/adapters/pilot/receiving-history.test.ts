@@ -155,6 +155,13 @@ describe("every receipt line", () => {
     expect(await readReceiptHistory(over([]).client, VENUE)).toEqual([]);
   });
 
+  it("refuses to call one line the whole history when the server gives one row at a time", async () => {
+    await expect(readReceiptHistory(over([historyLine(1, 1), historyLine(1, 2)], { rowCap: 1 }).client, VENUE)).rejects.toThrow("receipt_history_incomplete");
+    await expect(readReceiptHistory(over([historyLine(2, 1), historyLine(1, 1)], { rowCap: 1 }).client, VENUE)).rejects.toThrow("receipt_history_incomplete");
+    expect(await readReceiptHistory(over([historyLine(1, 1)], { rowCap: 1 }).client, VENUE)).toHaveLength(1);
+    expect(await readReceiptHistory(over(longHistory(9), { rowCap: 2 }).client, VENUE)).toHaveLength(9);
+  });
+
   it("does not take an answer with no list for the end of the history", async () => {
     await expect(readReceiptHistory(over(longHistory(3000), { fail: { table: VIEW, call: 2, answer: "nothing" } }).client, VENUE)).rejects.toThrow("receipt_history_unavailable");
     await expect(readReceiptPage(over(longHistory(30), { fail: { table: VIEW, call: 1, answer: "nothing" } }).client, VENUE, { filter: ALL_RECEIPTS, after: null })).rejects.toThrow("receipt_history_unavailable");

@@ -7,8 +7,12 @@ import type { RepeatWarning } from "./repeat-invoice";
 import { countWords, rowsWord, wineWords, winesWord } from "./list-words";
 
 function warningWords(row: DeliveryRow, warning: RepeatWarning): string {
-  const past = warning.earlier.map((receipt) => { const when = venueTimeInSentence(receipt.receivedAt); return `${countWords(row, receipt.packageCount)}${when ? ` (${when})` : ""}`; });
-  return [past.length ? `Already received under ${row.sourceRef.trim()}: ${past.join(", ")}.` : "",
+  const under = new Map<string, string[]>();
+  for (const { sourceRef, packageCount, receivedAt } of warning.earlier) {
+    const when = venueTimeInSentence(receivedAt);
+    under.set(sourceRef, [...under.get(sourceRef) ?? [], `${countWords(row, packageCount)}${when ? ` (${when})` : ""}`]);
+  }
+  return [...[...under].map(([sourceRef, past]) => `Already received under ${sourceRef}: ${past.join(", ")}.`),
     warning.alsoRows.length ? `${rowsWord(warning.alsoRows)} of this list ${warning.alsoRows.length === 1 ? "has" : "have"} the same wine and invoice number.` : ""].filter(Boolean).join(" ");
 }
 
