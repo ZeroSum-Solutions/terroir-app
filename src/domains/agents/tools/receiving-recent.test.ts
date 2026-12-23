@@ -175,9 +175,10 @@ describe("receiving_recent", () => {
       .rejects.toMatchObject({ code: "scope_mismatch" });
   });
 
-  it("rejects a window outside 1 to 365 days", async () => {
+  it("rejects a window outside 1 to 366 days", async () => {
     await expect(run({ days: 0 })).rejects.toMatchObject({ code: "invalid_input" });
-    await expect(run({ days: 4000 })).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(run({ days: 366 })).resolves.toBeDefined();
+    await expect(run({ days: 367 })).rejects.toMatchObject({ code: "invalid_input" });
   });
 
   it("cites a reversal by its own event at the time it happened, and keeps the receipt date", async () => {

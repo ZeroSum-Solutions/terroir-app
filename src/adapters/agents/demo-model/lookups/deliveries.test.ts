@@ -5,6 +5,7 @@ import { bottleRecord, id, identity, receiptLine, type FakeData } from "@/domain
 import { ALL_CAPABILITIES, guidedConversation } from "../demo-conversation.test-helper";
 import { createGuidedDemoModel } from "../index";
 import { calendarRange, DAYS_TO_READ, holdsWholeDay, venueDate } from "./calendar";
+import { periodIn } from "./deliveries";
 
 const wine = (n: number, wineName: string, more = {}) => identity(n, { producerName: "Alpha", wineName, vintageYear: 2021, ...more });
 const ROSE = wine(1, "Rosé"), PROSECCO = wine(2, "Prosecco"), MAGNUM = wine(3, "Rosé", { volumeMl: 1500 });
@@ -61,14 +62,28 @@ describe("a time that is only partly understood", () => {
     expect(await ask("What arrived the day before yesterday?", { receipts })).toMatch(/^1 delivery the day before yesterday \(Jun 13, UTC\), with 4 received in all\./);
   });
 
-  it.each(["What came in in November?", "What arrived 3 weeks ago?", "What came in on the 5th?", "What came in last year?", "What arrived on Monday?"])("is said, and never taken for a wine: %s", async (text) => {
+  it.each(["What came in in November?", "What arrived 3 weeks ago?", "What came in on the 5th?", "What came in last year?", "What arrived on Monday?", "Any deliveries for November?", "What came in between June 1 and June 5?"])("is said, and never taken for a wine: %s", async (text) => {
     const said = await ask(text, { receipts });
     expect(said).toContain("isn’t a time this can look up");
     expect(said).not.toContain("matches “");
   });
 
+  it.each([["How many bottles of March Hare arrived?", "march hare"], ["Any deliveries of Mar de Frades?", "mar de frades"], ["How much of May Rosé came in?", "may rose"]])(
+    "is not a month that starts a wine's name: %s", async (text, named) => {
+      const said = await ask(text, { receipts });
+      expect(said).not.toContain("isn’t a time");
+      expect(said.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()).toContain(`“${named}”`);
+    });
+
   it("says that a part of a day is read as the whole day", async () => {
     expect(await ask("What came in last night?", { receipts })).toContain("This covers the whole day, not only “last night”.");
+  });
+
+  it("isn't all of the year when its first day was only partly read", () => {
+    const request = { kind: "deliveries" as const, days: 365, period: { name: "this year" as const }, wineTokens: [] };
+    const read = (since: string) => periodIn({ asOf: "2028-12-31T12:00:00.000Z", since, receipts: [], totals: { receipts: 0, packagesReceived: 0, reversedReceipts: 0 } }, false, request, "UTC");
+    expect(read("2028-01-01T12:00:00.000Z").whole).toBe(false);
+    expect(read("2027-12-31T12:00:00.000Z").whole).toBe(true);
   });
 
   it("reads all of a leap year, and knows when only the end of a day was read", () => {

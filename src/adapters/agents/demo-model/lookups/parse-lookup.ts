@@ -48,8 +48,9 @@ const PERIOD = /\b(?:last|past|previous)\s+(\d{1,4})\s+(day|week|month)s?\b/i;
 
 const MONTH = "(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)";
 const WEEKDAY = "(?:mon|tues|wednes|thurs|fri|satur|sun)day";
-/** Times this can't look up. Each is named in the answer, and never taken for a wine: "in November", "3 days ago", "on Monday". */
-const UNREAD = new RegExp(`\\b(?:(?:in|since|during|from|for|of|last|this|early|late|until|before|by|between)\\s+(?:(?:the\\s+)?(?:start|end|middle)\\s+of\\s+)?${MONTH}(?:\\s+(?:\\d{4}|\\d{1,2}(?:st|nd|rd|th)?))?`
+/** Times this can't look up. Each is named in the answer, and never taken for a wine: "in November", "3 days ago", "on Monday". A month after "of" or "from" can start a wine's name, so it has to end the phrase. */
+const UNREAD = new RegExp(`\\b(?:between\\s+${MONTH}.*?\\s+and\\s+${MONTH}(?:\\s+\\d{1,2}(?:st|nd|rd|th)?)?|(?:from|for|of|by)\\s+${MONTH}(?=\\s*(?:\\d|[?.!,]|$))(?:\\s+\\d{1,4}(?:st|nd|rd|th)?)?`
+  + `|(?:in|since|during|last|this|early|late|until|before)\\s+(?:(?:the\\s+)?(?:start|end|middle)\\s+of\\s+)?${MONTH}(?:\\s+(?:\\d{4}|\\d{1,2}(?:st|nd|rd|th)?))?`
   + `|(?:on\\s+)?(?:(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH}|${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?)(?:,?\\s+\\d{4})?|on\\s+the\\s+\\d{1,2}(?:st|nd|rd|th)|\\d{4}-\\d{2}-\\d{2}`
   + `|(?:(?:on|since|last|this)\\s+)+${WEEKDAY}s?|(?:\\d+|an?|two|three|four|five|six|few)\\s+(?:hour|day|week|month|year)s?\\s+ago|(?<!the\\s)(?:last|previous)\\s+year|(?:last|previous|this)\\s+(?:quarter|weekend|season|summer|spring|autumn|fall|winter))\\b`, "i");
 const PART_OF_DAY = /\b(?:last\s+night|yesterday\s+(?:morning|afternoon|evening|night)|this\s+(?:morning|afternoon|evening)|tonight)\b/i;

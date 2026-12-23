@@ -8,7 +8,7 @@ import { nameOf } from "./count-window";
 
 /** Words a question about differences is made of. What is left may name a wine. */
 const QUESTION_WORDS = new Set(("why short shortage shortages shortfall variance variances missing bottle bottles btl btls case cases package packages wine wines reconcile reconciled reconciling reconciliation "
-  + "discrepancy discrepancies closing close closed shift shifts service unexplained explain explained explanation tell show give see check find about what whats which how much many who when "
+  + "discrepancy discrepancies opening closing close closed shift shifts service unexplained explain explained explanation tell show give see check find about what whats which how much many who when "
   + "cause caused causes causing reason reasons happened happening difference differences different differ differs count counts counted counting inventory stock venue restaurant report compare compared "
   + "come coming came look looks looking seem seems off out down over under by ml pour pours poured sale sales sold pos till so still again always keep keeps get getting got going gone went run running "
   + "be being been did does do has have had was were will can could would should more less than between since for from with without not no any anything everything all some every each our my us we i am is are "

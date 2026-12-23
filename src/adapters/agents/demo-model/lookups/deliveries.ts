@@ -27,7 +27,7 @@ type Receiving = z.infer<typeof receivingDataSchema>;
 type Period = { words: string; /** Everything received in it was read. */ whole: boolean; receipts: Receiving["receipts"]; /** Read, but from before it. */ earlier: Receiving["receipts"]; /** What about the time that was asked for this can't tell. */ note?: string };
 
 /** The part of the read the question is about. The tool gives newest first, so a read that goes back past the first day holds every day after it. */
-function periodIn(data: Receiving, truncated: boolean, { period }: DeliveriesRequest, timeZone: string): Period {
+export function periodIn(data: Receiving, truncated: boolean, { period }: DeliveriesRequest, timeZone: string): Period {
   // Costs aren't shown here, so a read cut only in its costs is still every delivery: totals come back only then.
   const whole = data.totals !== undefined || (data.receipts.length === 0 && !truncated);
   if (typeof period === "string") return { words: period, whole, receipts: data.receipts, earlier: [] };

@@ -60,6 +60,12 @@ describe("the wine a question about differences names", () => {
     expect(answer("Why is the Rioja short?", packages, { truncated: true })).toMatch(/^Nothing this could read matches “rioja”\./);
   });
 
+  it("knows a wine named before the word shortage", () => {
+    const packages = [wine(1, "Chablis", -100), wine(2, "Merlot", -300)];
+    expect(winesNamed("What happened with the Merlot shortage?", packages).found).toEqual([packages[1]]);
+    expect(winesNamed("What happened with the Rioja shortage?", packages)).toMatchObject({ found: [], missed: "rioja" });
+  });
+
   it("does not answer for the wine on the page when another is named", () => {
     const screen = { route: "/pilot/stock", entity: { kind: "package" as const, id: id(202) } };
     expect(calls("Why is the Chablis short?", screen)).toEqual({});
@@ -72,7 +78,7 @@ describe("a question that names no compared wine", () => {
   const RESERVE = wine(3, "Cellar Reserve", 0), packages = [wine(1, "Chablis", -100), wine(2, "Merlot", -300), RESERVE];
   const screen: Screen = { route: "/pilot/stock", entity: { kind: "package", id: id(202) } };
 
-  it.each(["We’re short, why?", "What's our biggest shortage?", "Why are we short after service?", "Can you explain the variance?", "Why aren’t we reconciled? Any variance?", "Why are we short in the cellar?"])("is answered for everything, with nothing said to be missing: %s", (text) => {
+  it.each(["What’s the unexplained variance?", "Explain the POS variance", "What’s the closing variance?", "Show the opening variance", "Explain our wine shortage", "What’s the count variance?", "We’re short, why?", "What's our biggest shortage?", "Why are we short after service?", "Can you explain the variance?", "Why aren’t we reconciled? Any variance?", "Why are we short in the cellar?"])("is answered for everything, with nothing said to be missing: %s", (text) => {
     const said = answer(text, packages);
     expect(said).toMatch(/^2 wines of 3 differ /);
     expect(said).not.toContain("matches “");
