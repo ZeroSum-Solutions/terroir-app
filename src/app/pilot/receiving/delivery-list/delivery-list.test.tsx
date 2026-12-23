@@ -209,8 +209,11 @@ describe("a delivery the server or the list says no to", () => {
     expect(posts).toHaveLength(1); expect(text()).toContain("1 waiting for an answer · 2 not saved yet"); expect(find("Open row 2 for changes")).toBeUndefined();
     past = null; await click("Look at past receipts for row 2"); expect(find("Open row 2 for changes")).toBeUndefined();
     past = [{ packageId: id(401), sourceRef: "INV-7" }]; await click("Look at past receipts for row 2");
-    expect(container.querySelector("[data-stuck-row]")!.textContent).toContain("If this delivery is listed here, don’t open the row: saving it again would count it twice.");
+    expect(container.querySelector("[data-stuck-row]")!.textContent).toContain("Opening the row sends nothing. If this delivery is already in stock, open the row and don’t save it again.");
     await click("Open row 2 for changes"); expect(posts).toHaveLength(1); expect(text()).toContain("0 waiting for an answer · 3 not saved yet");
+    // The delivery is in stock, so row 2 stays unsaved. The other rows go on without it.
+    await tick("Row 3:"); await tick("Row 4:"); await click("Check 2 wines before saving"); await click("Save 2 wines to stock");
+    expect(posts.slice(1).map((body) => body.packageId)).toEqual([id(402), id(403)]); expect(text()).toContain("2 saved · 0 none accepted · 0 waiting for an answer · 1 not saved yet"); expect(find("Clear this list")!.disabled).toBe(false);
   });
   it("asks for past receipts again when an opened row is refused once more", async () => {
     answers = ["invalid", "invalid"]; await load(invoice); await checkAll(); await click("Save 3 wines to stock"); await click("Look at past receipts for row 2"); await click("Open row 2 for changes");
