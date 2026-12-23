@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { deliveryCandidate, deliveryId as id, deliveryScope } from "@/domains/pilot/receiving/delivery.fixtures.test-helper";
@@ -14,7 +14,8 @@ function delivery() {
   return { draft: { kind: "csv", sourceText: "", activeRowId: active, rows: kept }, keptRows: () => kept, keptRow: () => kept.find((row) => row.id === active) ?? null,
     changeRows: (ids: string[], change: (row: DeliveryRow) => DeliveryRow) => { try { kept = kept.map((row) => ids.includes(row.id) ? change(row) : row); return true; } catch { return false; } } } as unknown as ReturnType<typeof useDeliveryReview>;
 }
-function Screen({ value }: { value: ReturnType<typeof useDeliveryReview> }) { useSuggestions(scope, value); return null; }
+let shown: ReturnType<typeof useSuggestions>;
+function Screen({ value }: { value: ReturnType<typeof useDeliveryReview> }) { const current = useSuggestions(scope, value); useLayoutEffect(() => { shown = current; }); return null; }
 const edit = (n: number, patch: DeliveryPatch) => { kept = kept.map((row) => row.id === id(n) ? editDeliveryRow(row, patch) : row); };
 const chosen = () => kept.map((row) => row.candidate?.packageId ?? null);
 
@@ -44,3 +45,6 @@ it("keeps a wine the person chose, and does not bring back one that a refused sa
 it("leaves the row in the entry form alone", async () => { active = id(2); await answered(); expect(chosen()).toEqual([null, wine]); });
 it("still fills in the others when one row can't change any more", async () => { kept = [{ ...kept[0], status: "zero" }, kept[1]]; await answered(); expect(chosen()).toEqual([null, wine]); });
 it("stops the request when the list goes away", async () => { expect(requests[0].aborted).toBe(false); await act(async () => root.unmount()); expect(requests[0].aborted).toBe(true); root = createRoot(document.createElement("div")); });
+it("fills in a row that was edited before the question was asked again", async () => {
+  await answered(); kept = kept.map((row) => editDeliveryRow(row, { candidate: null, operationKey: null })); await act(async () => shown.retry()); await answered(); expect(chosen()).toEqual([wine, wine]);
+});

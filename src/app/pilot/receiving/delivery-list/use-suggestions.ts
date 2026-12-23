@@ -15,9 +15,9 @@ export type Suggestions = { state: "loading" | "ready" | "unavailable"; of: (row
 const listed = (row: DeliveryRow) => (row.sourceProduct.trim() ? row.sourceProduct : row.product).trim();
 
 /** What to ask for each open row, with the producer and wine columns when the list has them. */
-function questions({ draft }: Delivery): MatchQuestion[] {
+function questions({ draft, keptRows }: Delivery): MatchQuestion[] {
   const named = new Map((draft?.kind === "csv" ? readDeliveryList(draft.sourceText).rows : []).map((row) => [row.sourceRow, row]));
-  return (draft?.rows ?? []).filter((row) => row.status === "review" && listed(row) !== "").map((row) => {
+  return keptRows().filter((row) => row.status === "review" && listed(row) !== "").map((row) => {
     const source = named.get(row.sourceRow);
     return { id: row.id, text: listed(row), ...(source?.named?.wine && source.product === row.sourceProduct ? source.named : {}) };
   });
@@ -25,9 +25,8 @@ function questions({ draft }: Delivery): MatchQuestion[] {
 
 /**
  * Asks for suggestions once each time the list opens. A full, single agreement is filled in for a row that has no
- * wine yet; everything else waits for the person, also a row that
- * changed before the answer came. A substituted row is never filled in: the list names the wine that
- * was ordered, not the one that came. Nothing here is saved to stock.
+ * wine yet; everything else waits for the person, also a row that changed before the answer came. A substituted row is
+ * never filled in: the list names the wine that was ordered, not the one that came. Nothing here is saved to stock.
  */
 export function useSuggestions(scope: PilotScopeView, delivery: Delivery): Suggestions {
   const [answer, setAnswer] = useState<{ matches: Map<string, RowMatchView> | null } | null>(null);
@@ -36,7 +35,7 @@ export function useSuggestions(scope: PilotScopeView, delivery: Delivery): Sugge
   useEffect(() => { deliveryRef.current = delivery; scopeRef.current = scope; });
   useEffect(() => {
     const leaving = new AbortController();
-    const asked = questions(deliveryRef.current), revisions = new Map((deliveryRef.current.draft?.rows ?? []).map((row) => [row.id, row.revision]));
+    const asked = questions(deliveryRef.current), revisions = new Map(deliveryRef.current.keptRows().map((row) => [row.id, row.revision]));
     void (asked.length ? loadMatches(scopeRef.current, asked, leaving.signal) : Promise.resolve(new Map<string, RowMatchView>())).then((matches) => {
       if (leaving.signal.aborted) return;
       const { keptRow, changeRows } = deliveryRef.current, inForm = keptRow()?.id;
