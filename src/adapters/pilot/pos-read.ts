@@ -33,12 +33,13 @@ async function historicalLotChunk(client:ReceivingDb,scope:CustodyScope,lotIds:s
  if(data.length===0)return rows;
  }
 }
-/** Throws unless the person still has sales access now. A long read can outlast it. */
+/** Throws unless the person still has sales access now. A long read can outlast it. `pos_read_denied` means it is confirmed gone; a lookup that failed says nothing about it. */
 export async function assertFreshPosRead(client:ReceivingDb,scope:CustodyScope){
  const{data,error}=await client.from("scope_grants").select("actor_id,tenant_id,tenant_kind,scope_kind,venue_id,can_reconcile_pos,revoked_at")
  .eq("actor_id",scope.actorId).eq("tenant_id",scope.tenantId).is("revoked_at",null);
  const grants=z.array(z.object({actor_id:custodyId,tenant_id:custodyId,tenant_kind:z.literal("business"),scope_kind:z.enum(["business_all","venue"]),venue_id:custodyId.nullable(),can_reconcile_pos:z.boolean(),revoked_at:z.null()})).safeParse(data);
- if(error||!grants.success||!grants.data.some(g=>g.actor_id===scope.actorId&&g.tenant_id===scope.tenantId&&g.can_reconcile_pos&&(g.scope_kind==="business_all"||g.venue_id===scope.venueId)))throw new Error("pos_read_denied");
+ if(error||!grants.success)throw new Error("pos_access_unavailable");
+ if(!grants.data.some(g=>g.actor_id===scope.actorId&&g.tenant_id===scope.tenantId&&g.can_reconcile_pos&&(g.scope_kind==="business_all"||g.venue_id===scope.venueId)))throw new Error("pos_read_denied");
 }
 /** `until` ends an older window; without it the read covers the latest days. */
 export async function readPosWorkspace(client:ReceivingDb,actorUserId:string,scope:CustodyScope,until:string|null=null,now=new Date()){
