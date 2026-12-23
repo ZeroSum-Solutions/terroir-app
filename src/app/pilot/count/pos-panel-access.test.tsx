@@ -148,9 +148,16 @@ describe("saved sales edits this device can't read",()=>{
   status=503;await back();expect(labels()).toContain("Retry feature access");expect(leaves()).toBe(true);expect(unloads()).toBe(true);
   status=200;await click("Retry feature access");expect(leaves()).toBe(false);expect(localStorage.getItem(key)).toBe("corrupt");
  });
- it("still holds the person for an unsaved edit while a failed access check hides it",async()=>{
-  await mount();await click("Enter a sale by hand");onStorage("setItem").mockImplementation(()=>{throw new Error("full");});await fill("Till record number","Synthetic-79");
+ it("holds the person for an unsaved edit while a failed access check hides it, and lets them discard it from outside the hidden part",async()=>{
+  await mount();await click("Enter a sale by hand");const full=onStorage("setItem").mockImplementation(()=>{throw new Error("full");});await fill("Till record number","Synthetic-79");const raw=localStorage.getItem(key);
   status=503;await back();expect(labels()).toContain("Retry feature access");expect(leaves()).toBe(false);expect(unloads()).toBe(false);
+  expect(container.textContent).not.toContain("Synthetic-79");
+  const ask=[...container.querySelectorAll("button")].find(b=>b.textContent?.trim()==="Discard the unsent sales edit");expect(ask?.closest("[hidden],[inert]")).toBeNull();
+  const spies=[onStorage("getItem"),onStorage("removeItem")];await click("Discard the unsent sales edit");
+  expect(leaves()).toBe(false);await click("Cancel");expect(leaves()).toBe(false);expect(labels()).toContain("Discard the unsent sales edit");
+  await click("Discard the unsent sales edit");await click("Yes, discard the edit");
+  expect(leaves()).toBe(true);expect(unloads()).toBe(true);expect(labels()).not.toContain("Yes, discard the edit");expect(container.textContent).not.toContain("Synthetic-79");
+  for(const spy of spies)expect(spy.mock.calls.filter(([name])=>name.startsWith("terroir:pos:v1"))).toEqual([]);full.mockRestore();expect(localStorage.getItem(key)).toBe(raw);
  });
  it("still holds the person for an edit that isn't saved",async()=>{
   await mount();await click("Enter a sale by hand");onStorage("setItem").mockImplementation(()=>{throw new Error("full");});
