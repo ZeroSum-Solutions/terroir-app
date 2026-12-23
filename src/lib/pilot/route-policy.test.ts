@@ -123,6 +123,7 @@ describe("candidate route policy", () => {
     ["/pilot/team", "candidate-page"],
     ["/pilot/purchasing", "candidate-page"],
     ["/pilot/account", "candidate-page"],
+    ["/pilot/list", "candidate-page"],
     ["/api/pilot/collection", "candidate-api"],
     ["/api/pilot/collection/photo", "candidate-api"],
     ["/api/pilot/discovery", "candidate-api"],
@@ -367,6 +368,19 @@ it("admits only the exact restaurant setup and team methods", () => {
     expect(classifyPilotRoute(page, "POST")).toBe("denied");
     expect(classifyPilotRoute(page + "/", "GET")).toBe("denied");
   }
+});
+
+it("admits only the exact wine list page and the methods of its three routes", () => {
+  const routes: Record<string, string[]> = { "/api/pilot/list": ["GET", "POST"], "/api/pilot/list/prices": ["GET", "POST"], "/api/pilot/list/margins": ["GET"] };
+  for (const [path, allowed] of Object.entries(routes)) {
+    for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+      expect(classifyPilotRoute(path, method), `${method} ${path}`).toBe(allowed.includes(method) ? "candidate-api" : "denied");
+    }
+    for (const variant of [path + "/", path.toUpperCase(), path + "/export", path + ".csv"]) expect(classifyPilotRoute(variant, "GET"), variant).toBe("denied");
+  }
+  expect(classifyPilotRoute("/pilot/list", "HEAD")).toBe("candidate-page");
+  for (const method of ["POST", "PUT", "DELETE"]) expect(classifyPilotRoute("/pilot/list", method)).toBe("denied");
+  for (const path of ["/pilot/list/", "/pilot/list/prices", "/PILOT/list"]) expect(classifyPilotRoute(path, "GET"), path).toBe("denied");
 });
 
 it("admits one method on each exact purchasing, brief, open-age, chat list and delivery match path", () => {

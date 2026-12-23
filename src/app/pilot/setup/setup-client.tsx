@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { setupStatusViewSchema, type SetupStatusView } from "@/domains/setup/onboarding-contract";
 import { workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { CreateRestaurantForm } from "./create-restaurant-form";
-import { NextSteps } from "./next-steps";
+import { NextSteps, WorkspaceLink } from "./next-steps";
 import { CARD, INPUT, PRIMARY_LINK, clearSetupStorage, sendSetup, useSessionRevision } from "./setup-api";
 import { AddVenueForm, VenueEditor } from "./venue-panel";
 import { WineEntry } from "./wine-entry";
@@ -112,6 +112,7 @@ export function SetupClient() {
             : `Add the wines you buy for ${venue.venueName}. Deliveries can only bring in wines that are on this list.`}
         </p>
         <div className="mt-md"><WineEntry key={venue.venueId} account={account} businessId={business.businessId} venueId={venue.venueId} venueName={venue.venueName} onSaved={refresh} /></div>
+        {context && venue.listedWines > 0 ? <WorkspaceLink path="/pilot/list" context={context} className="mt-md inline-flex min-h-11 items-center text-control underline focus-ring">Open the wine list to set prices or change a wine</WorkspaceLink> : null}
       </section>
 
       <section aria-labelledby="setup-next" className="grid gap-md">

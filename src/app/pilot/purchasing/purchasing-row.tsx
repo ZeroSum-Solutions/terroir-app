@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { PurchasingRow, WindowDays } from "@/domains/analytics/market/history";
@@ -14,11 +14,13 @@ function Facts({ facts }: { facts: Fact[] }) {
 }
 
 /** One wine in one size. Columns follow the width of the list, so a phone gets two and a wide screen gets one line. */
-export function PurchasingRowCard({ row, days, name, open, onToggle }: {
+export function PurchasingRowCard({ row, days, name, open, margins, onToggle }: {
   row: PurchasingRow; days: WindowDays;
   /** Names the wine for a screen reader, and tells two alike ones apart. */
   name: string;
   open: boolean; onToggle: () => void;
+  /** Margins on this wine's list prices, shown only beside a cost. */
+  margins: ReactNode;
 }) {
   const detailId = useId();
   const cost = row.cost && costSummary(row.cost);
@@ -45,7 +47,7 @@ export function PurchasingRowCard({ row, days, name, open, onToggle }: {
       {open ? <div id={detailId} role="group" aria-label={`Details for ${name}`} className="mt-md space-y-md border-t border-rule pt-md">
         {why ? <p className="break-words text-control text-ink">{why}</p> : null}
         <Facts facts={evidenceFacts(row, days)} />
-        {row.cost ? <Facts facts={costFacts(row.cost)} /> : null}
+        {row.cost ? <><Facts facts={costFacts(row.cost)} />{margins}</> : null}
       </div> : null}
     </li>
   );

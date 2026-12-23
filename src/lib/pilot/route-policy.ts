@@ -8,6 +8,7 @@ const CANDIDATE_PAGES = new Set([
   "/pilot", "/pilot/receiving", "/pilot/design", "/pilot/start",
   "/pilot/service", "/pilot/count", "/pilot/collection", "/pilot/discovery",
   "/pilot/today", "/pilot/tour", "/pilot/setup", "/pilot/team", "/pilot/purchasing", "/pilot/account",
+  "/pilot/list",
 ]);
 
 const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
@@ -65,6 +66,10 @@ const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
   ["/api/pilot/setup/wines", new Set(["POST"])],
   ["/api/pilot/team", new Set(["GET", "POST"])],
   ["/api/pilot/team/revoke", new Set(["POST"])],
+  // Wine list and selling prices (0180, 0181). Margins are read only, and only with the cost grant.
+  ["/api/pilot/list", new Set(["GET", "POST"])],
+  ["/api/pilot/list/prices", new Set(["GET", "POST"])],
+  ["/api/pilot/list/margins", new Set(["GET"])],
 ]);
 
 const REQUIRED_ASSETS = new Set([

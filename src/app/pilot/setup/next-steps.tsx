@@ -18,7 +18,7 @@ function guarded(href: string) {
   };
 }
 
-function WorkspaceLink({ path, context, className, children }: { path: WorkspacePath; context: WorkspaceContext; className: string; children: ReactNode }) {
+export function WorkspaceLink({ path, context, className, children }: { path: WorkspacePath; context: WorkspaceContext; className: string; children: ReactNode }) {
   const href = workspaceHref(path, context);
   return <Link href={href} onClick={guarded(href)} className={className}>{children}</Link>;
 }

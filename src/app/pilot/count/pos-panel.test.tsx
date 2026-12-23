@@ -70,3 +70,22 @@ it("keeps POS evidence hidden on a failed feature check even after stock succeed
  expect(row.closest("[hidden][inert][aria-hidden='true']")).not.toBeNull();fail=false;await click("Retry feature access");
  expect(container.querySelector("article")).toBe(row);expect(row.closest("[hidden]")).toBeNull();
 });
+
+it("shows the chosen wine's list price beside a sale, and never sends it", async () => {
+  const packageId = workspace.packages[0].packageId, bodies: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") { bodies.push(String(init.body)); throw new Error("lost"); }
+    return Response.json(url.startsWith("/api/pilot/list/prices") ? { version: 1, accountId: actorUserId, businessId: scope.tenantId, venueId: scope.venueId, currency: "EUR", timeZone: null, canEdit: false, readAt: "2026-10-12T12:00:00Z",
+      prices: [{ packageId, serving: "glass", pourMl: 150, newestPriceId: null, next: null, current: { priceId: id(95), amountMinor: "1150", currency: "EUR", taxBasis: "includes_tax", from: "2026-10-01T12:00:00Z" } }] } : workspace);
+  }));
+  await mount();
+  expect(container.textContent).toContain("a sale is saved without its price");
+  await click("Enter a sale by hand");
+  expect(container.textContent).not.toContain("List price now");
+  await fill("Wine and bottle size", packageId);
+  expect(container.textContent).toContain("List price now: Glass 150 ml EUR 11.50 tax included");
+  for (const [label, value] of [["Till record number", "R-1"], ["When it happened", toLocalInput("2026-10-10T12:00:00Z")], ["ml sold", "150"]]) await fill(label, value);
+  await reviewed("I checked the till record"); await fill("Type RECORD to confirm", "RECORD"); await click("Save sales record");
+  expect(bodies).toHaveLength(1);
+  expect(bodies[0]).not.toMatch(/1150|price|EUR/);
+});

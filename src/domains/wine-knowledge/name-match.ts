@@ -42,6 +42,8 @@ export function isOneLetterSlip(a: string, b: string): boolean {
 
 function wordMatch(word: string, words: ReadonlySet<string>): number {
   if (words.has(word)) return EXACT;
+  // "Lamb for 20" is a headcount, not the start of 2020 or 200 ml.
+  if (/^\d{1,2}$/.test(word)) return NO_MATCH;
   let best = NO_MATCH;
   // A slip in a number is a different vintage or size, never a typing mistake.
   const maySlip = word.length >= SLIP_MIN_LETTERS && /^[a-z]+$/.test(word);

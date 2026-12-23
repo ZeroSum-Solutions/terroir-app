@@ -17,6 +17,7 @@ import { readableTime, refsFor, shortRef } from "../service/service-words";
 import { CONFIRM_WORD_INPUT,confirmWord } from "@/lib/pilot/confirm-word";
 import { checkSale,DIFFERENT_SALE,isSentSale,SALE_KIND_WORDS,savedVersions } from "./pos-sale-fields";
 import { PosSaleForm,POS_INPUT as INPUT } from "./pos-sale-form";
+import { ListPrices } from "../list/list-prices";
 import { PosPeriodChoice } from "./pos-period";
 import { PosTestFiles } from "./pos-test-files";
 const posGranted=(value:PosWorkspace)=>value.permission;
@@ -65,7 +66,7 @@ function PosWorkspacePanel({actorUserId,scope,authority,onUntil}:{actorUserId:st
 <header>
 <h3 className="font-serif text-subheading">Sales entered by hand</h3>
 <p className="mt-xs text-control">Sales, voids and refunds are kept apart from counts and pours. They never change stock, and a void or refund never puts a bottle back.</p>
-<p className="mt-xs text-control text-grey">No till system is connected and no prices are kept. Sending the same record again doesn’t save it twice. A new version is kept as another record.</p>
+<p className="mt-xs text-control text-grey">No till system is connected, and a sale is saved without its price. Sending the same record again doesn’t save it twice. A new version is kept as another record.</p>
 </header>
  {!workspace.permission&&<p role="status">You don’t have access to sales records here. Nothing was read.</p>}{notice&&<p role="alert">{notice}</p>}{blocked&&<div role="alert">
 <p>This device can’t save your sales edits, so nothing can be sent.</p>
@@ -76,7 +77,7 @@ function PosWorkspacePanel({actorUserId,scope,authority,onUntil}:{actorUserId:st
 <p className="mt-xs text-control">{state.journal.label}</p>
 <p className="mt-xs text-control">Reference {shortRef(state.journal.request.operationKey)} · stock not changed</p>{state.journal.receipt&&<p className="mt-xs text-control">Saved as {shortRef(state.journal.receipt.observationId)}{state.journal.receipt.replayed?" · already saved before":""}</p>}{savedElsewhere&&<p className="mt-xs text-control">This sale is from other dates than the ones shown below. Choose those dates to see it.</p>}{refused&&(refusedCopy?<p className="mt-xs text-control">This till record is already saved: {workspace.packages.find(p=>p.packageId===refusedCopy.packageId)?.label??"a wine no longer on the list"} · {SALE_KIND_WORDS[refusedCopy.financialStatus]} · {refusedCopy.quantityMl} ml · {readableTime(refusedCopy.occurredAt)} · version {refusedCopy.sourceRevision}. {SAME_SALE}</p>:<p className="mt-xs text-control">This till record may already be saved, perhaps on dates not shown below. {SAME_SALE} If it was never saved, check that the wine is still on the list.</p>)}{pending&&<PressButton className="mt-sm" disabled={busy||blocked||!workspace.permission} onClick={()=>void commit(state.journal!.request.command.kind)}>Check and send the sales record again</PressButton>}{state.journal.status==="rejected"&&<PressButton className="mt-sm" disabled={busy||blocked} onClick={()=>clear(false)}>Clear the refused sales record</PressButton>}{state.journal.status==="confirmed"&&<PressButton className="mt-sm" disabled={busy||blocked} onClick={()=>clear(true)}>Enter another sales record</PressButton>}</div>}
  {workspace.permission&&state&&<ActionIsland label="Enter a sale by hand" title="Record a sale, void or refund. Stock doesn’t change." dirty={blocked} blockedMessage="Save or clear the sales edits before closing this.">
-<PosSaleForm key={state.journal?.request.operationKey??"new"} draft={state.draft} packages={workspace.packages} observations={savedId?workspace.observations.filter(o=>o.id!==savedId):workspace.observations} locked={locked} reviewed={reviewed} word={word} onChange={change} onReviewed={setReviewed} onWord={setWord} onSave={()=>void commit("observe")}/>
+<PosSaleForm key={state.journal?.request.operationKey??"new"} draft={state.draft} packages={workspace.packages} observations={savedId?workspace.observations.filter(o=>o.id!==savedId):workspace.observations} locked={locked} reviewed={reviewed} word={word} price={state.draft.packageId?<ListPrices actorUserId={actorUserId} scope={scope} packageId={state.draft.packageId}/>:null} onChange={change} onReviewed={setReviewed} onWord={setWord} onSave={()=>void commit("observe")}/>
 </ActionIsland>}
  {workspace.permission&&<PosTestFiles key={`tests:${actorUserId}:${scope.actorId}:${scope.tenantId}:${scope.venueId}`} actorUserId={actorUserId} scope={scope} enabled={workspace.testFiles===true} priorRevisions={workspace.observations} onConfirmed={()=>setRevision(v=>v+1)}/>}
  {workspace.permission&&shown&&<PosPeriodChoice period={shown} loading={periodLoading} disabled={busy} onChoose={choosePeriod}/>}
