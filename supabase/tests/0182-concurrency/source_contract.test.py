@@ -52,6 +52,16 @@ class AccountConcurrencySource(unittest.TestCase):
         first=code.index('delete from ')
         self.assertLess(code.rindex('raise exception'),first)
         self.assertLess(code.index('pg_constraint'),first)
+    def test_a_fixed_setup_key_alone_does_not_make_a_business_the_fixtures(self):
+        code=re.sub(r'--[^\n]*','',schedule('teardown.sql'))
+        checks,after=code[:code.index('delete from ')],code[code.index("select 'left_behind '"):]
+        for name in ['Race 0182 Bistro','Race 0182 Second','Race room','Second room']:self.assertIn(f"'{name}'",checks)
+        self.assertRegex(checks,r'(?s)t\.name is distinct from s\.name or g\.name is distinct from s\.name or v\.name is distinct from s\.venue_name.{0,40}raise exception .RACE_0182_LINKED_ELSEWHERE')
+        # The count after the deletes looks at recorded ids, never at names another row may share.
+        self.assertNotRegex(after,r'\b(name|email)\b')
+        link=schedule('link-same-key.sql')
+        self.assertIn('0000000000ab',link)
+        self.assertNotIn('Race 0182 Second',link)
     def test_every_file_uses_only_its_own_synthetic_ids(self):
         for path in HERE.glob('*.sql'):
             text=path.read_text()

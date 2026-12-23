@@ -61,7 +61,7 @@ test("a wrong answer or a row left behind fails the run", async () => {
 });
 
 /** Sessions for the refusal check: teardown.sql fails with `error` in session L, and answers in session T. */
-function linkStand({ error = "ERROR:  RACE_0182_LINKED_ELSEWHERE: 1 row(s) of memberships.user_id, scope_grants.actor_id", whole = "fixture whole" } = {}) {
+function linkStand({ error = "ERROR:  RACE_0182_LINKED_ELSEWHERE: 1 row(s) of memberships.user_id, scope_grants.actor_id, a business under a fixed setup key", whole = "fixture whole" } = {}) {
   const calls = [];
   const open = (name) => ({
     ready: Promise.resolve([]),

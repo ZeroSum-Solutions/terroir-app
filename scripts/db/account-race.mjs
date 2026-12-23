@@ -35,8 +35,9 @@ export const SCHEDULES = [
   { name: "turned on, then deletion", first: ["C", "turn-on.sql", "on"], second: ["D", "delete-account.sql", "deleted"], check: ["check-stays-off.sql", "off"] },
 ];
 
-/** What teardown.sql must refuse: the file that makes the link, and the table the refusal names. */
-export const LINKS = [["link-restaurant.sql", "memberships"], ["link-business.sql", "(pilot_setup_requests|scope_grants)"]];
+/** What teardown.sql must refuse: the file that makes the link, and what the refusal names. */
+export const LINKS = [["link-restaurant.sql", "memberships"], ["link-business.sql", "(pilot_setup_requests|scope_grants)"],
+  ["link-same-key.sql", "a business under a fixed setup key"]];
 
 /** One psql session that stays open. `send` resolves with the lines its SQL printed. */
 export function openSession(name, container, guard, start = spawn) {
