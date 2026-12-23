@@ -145,7 +145,7 @@ describe("Today with a half-typed reason", () => {
     ["503", () => Response.json({}, { status: 503 }), false], ["unreadable", () => new Response("<html>"), false],
     ["network failure", () => { throw new TypeError("network"); }, false],
   ])("says the cost is not theirs to see only when the server refuses: %s", async (_name, reply, refused) => {
-    await show(<ProposalCard proposal={proposalView({ summary: { ...receipt.summary, hasCost: true } })} scope={venue} onChange={vi.fn()} />);
+    await show(<ProposalCard proposal={proposalView({ summary: { ...receipt.summary, hasCost: true } })} scope={venue} onChange={vi.fn()} onRead={vi.fn()} />);
     answer = reply; await press("Show cost");
     expect(container.textContent!.includes("Cost is not available to you.")).toBe(refused);
     expect(container.textContent!.includes("The cost couldn’t load. Try again.")).toBe(!refused);

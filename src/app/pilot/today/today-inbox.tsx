@@ -3,9 +3,12 @@ import { useId, useMemo, useState, type ReactNode } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CountProposalSummary, CountProposalView, ProposalView } from "@/domains/agents";
-import { CountProposalCard, countStatusText } from "../count/variance-review";
+import { wineLabel } from "@/domains/agents/tools/labels";
+import { CountProposalCard, countStatusText, everyWineKnown, hasCountItems } from "../count/variance-review";
 import { ProposalCard, formatProposalWine, statusText } from "./proposal-card";
+import { sameId } from "./opened-proposal";
 import type { VenueSelection } from "./today-api";
+import { UnsearchedCounts } from "./unsearched-counts";
 
 const PILL_TRACK =
   "inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-pill border border-rule bg-surface-sunken/85 p-1 backdrop-blur-sm";
@@ -81,8 +84,8 @@ function searchHaystack(entry: InboxEntry): string {
   }
   const { proposal } = entry;
   const s = proposal.summary;
-  const itemText = "items" in proposal && Array.isArray(proposal.items)
-    ? proposal.items.map((item) => [item.wineName ?? "", item.locationLabel ?? "", item.kind === "bottle" ? item.bottleId : item.lotId].join(" ")).join(" ")
+  const itemText = hasCountItems(proposal)
+    ? proposal.items.map((item) => [item.identity ? wineLabel(item.identity) : item.wineName ?? "", item.locationLabel ?? "", item.kind === "bottle" ? item.bottleId : item.lotId].join(" ")).join(" ")
     : "";
   return [
     proposal.id,
@@ -99,6 +102,15 @@ export function matchesInboxSearch(entry: InboxEntry, rawQuery: string): boolean
   if (terms.length === 0) return true;
   const haystack = searchHaystack(entry);
   return terms.every((term) => haystack.includes(term));
+}
+
+/** Counts a search could not look inside: only a count read on its own says exactly which wines it holds. */
+export function countsNotSearched(
+  countProposals: readonly CountProposalItem[], filters: { kind: InboxKindFilter; status: InboxStatusFilter; search: string },
+): CountProposalItem[] {
+  if (filters.search.trim() === "" || filters.kind === "receiving") return [];
+  return countProposals.filter((proposal) => !(hasCountItems(proposal) && everyWineKnown(proposal.items)) && matchesStatusFilter(proposal, filters.status)
+    && !matchesInboxSearch({ kind: "count", proposal }, filters.search));
 }
 
 export function buildUnifiedInbox(
@@ -118,6 +130,8 @@ export function buildUnifiedInbox(
 }
 
 type TodayInboxProps = {
+  /** One a link asked for. It leads the page, whatever the filters say. */
+  openedId?: string;
   proposals: readonly ProposalView[];
   countProposals: readonly CountProposalItem[];
   scope: VenueSelection;
@@ -125,9 +139,11 @@ type TodayInboxProps = {
   canDecideReceiving: boolean;
   /** False only when this person is known to lack the count grant. */
   canDecideCounts: boolean;
-  onReplaceReceiving: (next: ProposalView) => void;
-  onReplaceCount: (next: CountProposalView) => void;
-  onReload: () => void;
+  /** `asked` is the row a decision was sent about, or a read began from. */
+  onReceiptDecided: (next: ProposalView, asked: ProposalView) => void;
+  onReceiptRead: (read: ProposalView, asked: ProposalView) => void;
+  onCountDecided: (next: CountProposalItem, asked: CountProposalItem) => void;
+  onCountRead: (read: CountProposalView, asked: CountProposalItem) => void;
   /** Shown between what is waiting and what is already decided, whatever the filters say. */
   advice?: ReactNode;
 };
@@ -137,25 +153,37 @@ export const FILTER_MIN_ITEMS = 4;
 
 /** Decisions first, then what happened, in one stable order. Filters appear once the list is long. */
 export function TodayInbox({
-  proposals,
-  countProposals,
+  openedId,
+  proposals: allProposals,
+  countProposals: allCounts,
   scope,
   canDecideReceiving,
   canDecideCounts,
-  onReplaceReceiving,
-  onReplaceCount,
-  onReload,
+  onReceiptDecided,
+  onReceiptRead,
+  onCountDecided,
+  onCountRead,
   advice,
 }: TodayInboxProps) {
   const searchId = useId();
   const [kindFilter, setKindFilter] = useState<InboxKindFilter>("all");
   const [statusFilter, setStatusFilter] = useState<InboxStatusFilter>("all");
   const [search, setSearch] = useState("");
+  /** Reasons typed and not sent yet, so a card that moves to another section keeps its own. */
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
 
+  const isOpened = (item: { id: string }) => openedId !== undefined && sameId(item.id, openedId);
+  const opened: InboxEntry[] = buildUnifiedInbox(allProposals.filter(isOpened), allCounts.filter(isOpened), { kind: "all", status: "all", search: "" });
+  const proposals = useMemo(() => allProposals.filter((item) => openedId === undefined || !sameId(item.id, openedId)), [allProposals, openedId]);
+  const countProposals = useMemo(() => allCounts.filter((item) => openedId === undefined || !sameId(item.id, openedId)), [allCounts, openedId]);
   const totalCount = proposals.length + countProposals.length;
   const entries = useMemo(
     () => buildUnifiedInbox(proposals, countProposals, { kind: kindFilter, status: statusFilter, search }),
     [proposals, countProposals, kindFilter, statusFilter, search],
+  );
+  const unsearched = useMemo(
+    () => countsNotSearched(countProposals, { kind: kindFilter, status: statusFilter, search }),
+    [countProposals, kindFilter, statusFilter, search],
   );
   const filtersActive = kindFilter !== "all" || statusFilter !== "all" || search.trim() !== "";
   // An active filter keeps its controls, so a shrinking list never hides an item with no way back.
@@ -169,27 +197,43 @@ export function TodayInbox({
     setSearch("");
   }
 
+  /** A reason belongs to one decision, so a card starts afresh when it goes from reject to undo. */
+  const reasonKey = ({ proposal }: InboxEntry) => `${proposal.id}:${proposal.status === "pending" ? "reject" : "undo"}`;
+  const draftFor = (entry: InboxEntry) => {
+    const key = reasonKey(entry);
+    return { draft: drafts[key], onDraft: (reason: string) => setDrafts((kept) => ({ ...kept, [key]: reason })) };
+  };
   const card = (entry: InboxEntry) => (entry.kind === "count" ? (
     <CountProposalCard
-      key={`count:${entry.proposal.id}`}
+      key={`count:${reasonKey(entry)}`}
       proposal={entry.proposal}
       scope={scope}
-      onChange={onReplaceCount}
-      onReload={onReload}
+      onChange={onCountDecided}
+      onRead={onCountRead}
       canDecide={canDecideCounts}
+      {...draftFor(entry)}
     />
   ) : (
     <ProposalCard
-      key={`receiving:${entry.proposal.id}`}
+      key={`receiving:${reasonKey(entry)}`}
       proposal={entry.proposal}
       scope={scope}
-      onChange={onReplaceReceiving}
+      onChange={onReceiptDecided}
+      onRead={onReceiptRead}
       canDecide={canDecideReceiving}
+      {...draftFor(entry)}
     />
   ));
 
   return (
     <div className="flex min-w-0 flex-col gap-lg" data-testid="unified-today-inbox">
+      {opened.length > 0 ? (
+        <section aria-labelledby="today-opened-heading" className="flex min-w-0 flex-col gap-md">
+          <h2 id="today-opened-heading" className="font-serif text-subheading text-ink">The one you opened</h2>
+          {opened.map(card)}
+        </section>
+      ) : null}
+
       {showFilters ? (
         <details className="group min-w-0 rounded-card border border-rule bg-surface p-md shadow-card sm:px-lg">
           <summary className="flex min-h-11 cursor-pointer items-center text-control font-medium text-ink focus-ring">
@@ -213,6 +257,8 @@ export function TodayInbox({
         </details>
       ) : null}
 
+      {unsearched.length > 0 ? <UnsearchedCounts counts={unsearched} scope={scope} onRead={onCountRead} /> : null}
+
       {waiting.length > 0 ? (
         <section aria-labelledby="today-waiting-heading" className="flex min-w-0 flex-col gap-md">
           <h2 id="today-waiting-heading" className="font-serif text-subheading text-ink">Needs a decision</h2>
@@ -222,7 +268,7 @@ export function TodayInbox({
 
       {entries.length === 0 && totalCount > 0 && filtersActive ? (
         <div role="status" className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface p-lg shadow-card">
-          <p className="text-control text-ink-soft">Nothing matches these filters.</p>
+          <p className="text-control text-ink-soft">{unsearched.length > 0 ? "Nothing matches in what was searched." : "Nothing matches these filters."}</p>
           <PressButton size="sm" onClick={clearFilters}>Clear filters</PressButton>
         </div>
       ) : null}
