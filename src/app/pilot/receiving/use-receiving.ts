@@ -166,7 +166,7 @@ export function useReceiving(initialScope?: Selection) {
     try { return Object.prototype.hasOwnProperty.call(JSON.parse(previous.canonicalSubmission), "cost") ? null : previous; } catch { return null; }
   }), (operationKey) => { // The caller reads the kept list afterwards, so nothing is answered here. A list this browser couldn’t keep is tried once more first.
     const rows = accessActions.current?.delivery; rows?.resumeAccess();
-    if (rows && !rows.release(operationKey) && rows.retryRetention()) rows.release(operationKey);
+    return Boolean(rows) && (rows!.release(operationKey) || rows!.retryRetention() && rows!.release(operationKey));
   });
   const privateRecord = cost.record && (cost.record.state === "prepared" || cost.record.state === "recorded") ? cost.record : null;
   const privateSubmission = privateRecord?.submission && privateRecord.draft.attempt ? { version: 1 as const, scope: privateRecord.scope,
