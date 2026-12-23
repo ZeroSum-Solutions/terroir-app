@@ -24,20 +24,30 @@ export function StockSummaryRow({
   actorUserId: string;
   scope: CustodyScope;
   onToggleInspect: () => void;
-  onSelectBottle: (bottleId: string) => void;
+  onSelectBottle?: (bottleId: string) => void;
   onSelectExactBottle?: (bottle: ExactBottleItem) => void;
 }) {
+  // The summary (0174) lists a tracked lot's sealed bottles twice: as the lot's sealed balance and as a group of
+  // tracked bottles with that same count. The two sort far apart, so each group says so without seeing
+  // the other row. A lot whose stock account is switched off has the group only, so the words must hold there too.
+  const trackedSealed = item.kind === "group" && item.status === "sealed";
   return (
     <li className="min-w-0 rounded-card border border-rule p-sm">
       <p className="break-words font-serif text-subheading">{item.identity.wineName}</p>
       <p className="break-words text-control">
         {item.identity.producerName} · {formatVintage(item)} · {item.identity.volumeMl} ml
       </p>
-      <p className="break-words text-control text-ink-soft">
+      {trackedSealed ? (
+        <p className="break-words text-control text-ink-soft">
+          {item.locationLabel} · <span className="font-mono">{item.bottleCount}</span> sealed{" "}
+          {item.bottleCount === 1 ? "bottle" : "bottles"} tracked one by one. If this wine’s sealed stock here is also
+          listed as its own line, it’s the same bottles: count them once.
+        </p>
+      ) : <p className="break-words text-control text-ink-soft">
         {item.locationLabel} · {item.status} · <span className="font-mono">{item.bottleCount}</span>{" "}
         {item.bottleCount === 1 ? "bottle" : "bottles"}
         {item.remainingMl !== null ? ` · ${item.remainingMl} ml` : ""}
-      </p>
+      </p>}
       {item.representativeBottleId ? (
         <p className="break-all text-control text-ink-soft">
           Display sample only: <span className="font-mono">{item.representativeBottleId.slice(-8)}</span>

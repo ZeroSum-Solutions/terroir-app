@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CustodyScope } from "@/domains/custody/contract";
-import { loadInventoryCsv } from "./inventory-export-api";
+import { InventoryExportTooLargeError, loadInventoryCsv } from "./inventory-export-api";
 import { plural, timeInSentence } from "./service-words";
 
 export function InventoryExportControl({ actorUserId, scope, venueName }: { actorUserId: string; scope: CustodyScope; venueName: string }) {
@@ -27,8 +27,8 @@ export function InventoryExportControl({ actorUserId, scope, venueName }: { acto
       finally { link.remove(); URL.revokeObjectURL(url); }
       setState({ identity, busy: false, failed: false,
         message: `Downloaded ${result.filename}: ${plural(result.rowCount, "row")}, stock as of ${timeInSentence(result.observation.completedAt)}.` });
-    } catch {
-      if (token === generation.current && !abort.signal.aborted) setState({ identity, busy: false, failed: true, message: "The stock list couldn’t download. Nothing was saved. Try again." });
+    } catch (error) {
+      if (token === generation.current && !abort.signal.aborted) setState({ identity, busy: false, failed: true, message: error instanceof InventoryExportTooLargeError ? error.message : "The stock list couldn’t download. Nothing was saved. Try again." });
     } finally { if (token === generation.current) { inFlight.current = false; controller.current = null; } }
   }
   const live = state.identity === identity ? state : { identity, busy: false, failed: false, message: "" };

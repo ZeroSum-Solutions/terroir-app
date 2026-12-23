@@ -6,6 +6,7 @@ import { createStockLedgerAdapter } from "@/adapters/pilot/receiving-ledger";
 import { correct, parseCorrectionCommand, isReceivingError } from "@/domains/pilot/receiving";
 import { replacementCommandSchema, replaceReceipt } from "@/domains/pilot/receiving/replace";
 import { correctionSubmissionSchema, matchingCorrection, type CorrectionSubmission } from "@/domains/pilot/receiving/history";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 function normalizeCorrectionSubmission(submission: CorrectionSubmission): CorrectionSubmission {
   const base = {
@@ -42,6 +43,7 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ scope: { actorUserId: resolution.actorUserId, businessId: base.businessId, venueId: base.venueId },
       canonicalSubmission: JSON.stringify(submission), status: outcome.status, result: outcome.result }, { headers: NO_STORE });
   } catch (error) {
+    noteFailure(error);
     const bodyResponse = pilotBodyResponse(error); if (bodyResponse) return bodyResponse;
     if (isReceivingError(error)) {
       if (error.code === "STOCK_PERMISSION_DENIED") return pilotJson("Correction access is not assigned.", 403);

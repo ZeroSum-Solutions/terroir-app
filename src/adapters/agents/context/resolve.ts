@@ -11,6 +11,7 @@ import { pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
 
 import { gatherAgentFacts, type ResolvedPilotScope } from "./facts";
 import { lookupVisibleEntity, type EntityLookup } from "./entity-lookup";
+import { noteSharedFailure } from "@/lib/observability/shared-failure";
 
 export type AgentConversationScope = { actorUserId: string; actorId: string; businessId: string; venueId: string };
 
@@ -77,6 +78,7 @@ export async function resolveAgentContext(
 }
 
 function unavailable(error: unknown): AgentContextResolution {
+  noteSharedFailure(error);
   console.error("[agents/context] context resolution failed", {
     reason: error instanceof Error ? error.message : "unknown",
   });

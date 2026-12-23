@@ -25,13 +25,29 @@ export const stockObservationSchema = z.strictObject({
   consistency: z.literal("multiquery"),
 }).refine((value) => Date.parse(value.completedAt) >= Date.parse(value.startedAt));
 export type StockObservation = z.infer<typeof stockObservationSchema>;
+/** The most bottles, or lot and place rows, one full stock read returns. */
+export const STOCK_ROW_CAP = 10_000;
+/** The most finished bottles one stock read adds by id. */
+export const FINISHED_BOTTLES_MAX = 50;
+/** Live bottles, or lot and place rows (empty ones included), are past the cap: trying again can't help, browsing in pages does. */
+export class StockTooLargeError extends Error {
+  constructor() { super("stock_projection_too_large"); this.name = "StockTooLargeError"; }
+}
+export const STOCK_TOO_LARGE_MESSAGE = "This venue has more stock records than this screen can load at once. Browse them page by page instead.";
+export const EXPORT_TOO_LARGE_MESSAGE = "This venue has more stock records than one stock list can hold, so no file was made. Trying again won’t help. Stock itself is not affected.";
+/** Who the refusal is for, so the paged stock browser can open in its place. */
+export const stockTooLargeSchema = z.strictObject({ code: z.literal("stock_too_large"), message: z.string().min(1),
+  actorUserId: custodyId, scope: custodyScopeSchema });
 export const stockWorkspaceSchema = z.strictObject({
   actorUserId: custodyId, scope: custodyScopeSchema,
   context: z.strictObject({ businessName: z.string().min(1), venueName: z.string().min(1) }),
-  bottles: z.array(locatedBottleSchema).max(10_000), lots: z.array(stockLotSchema).max(10_000),
+  // Live bottles stay within the cap (checked below); finished ones asked for by id come on top of it.
+  bottles: z.array(locatedBottleSchema).max(STOCK_ROW_CAP + FINISHED_BOTTLES_MAX), lots: z.array(stockLotSchema).max(STOCK_ROW_CAP),
   observation: stockObservationSchema.optional(),
 }).superRefine((workspace, ctx) => {
   const scope = workspace.scope;
+  const finished = workspace.bottles.filter(({ bottle }) => bottle.status === "closed").length;
+  if (workspace.bottles.length - finished > STOCK_ROW_CAP) ctx.addIssue({ code: "custom", message: "Too many live bottles" });
   if (workspace.bottles.some(({ bottle }) => bottle.tenantId !== scope.tenantId || bottle.venueId !== scope.venueId)
     || workspace.lots.some((lot) => lot.tenantId !== scope.tenantId || lot.venueId !== scope.venueId)
     || new Set(workspace.bottles.map(({ bottle }) => bottle.bottleId)).size !== workspace.bottles.length
