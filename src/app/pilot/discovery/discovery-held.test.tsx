@@ -204,6 +204,21 @@ describe("work in memory and answers that come late", () => {
     await older(refuse(401)()); await newer(stockOf(scope)()); expect(container.textContent).toContain(candidate.wineName); expect(container.textContent).toContain("This tab: Label A");
   });
 
+  it("ignores an older check's refusal whose words arrive during a newer check", async () => {
+    await hold(); const older = later(); await press(CHECK); let words!: ReadableStreamDefaultController; await older(new Response(new ReadableStream({ start: c => { words = c; } }), { status: 403 }));
+    await changedElsewhere(); const newer = later(); await press(CHECK); await act(async () => { words.close(); }); expect(container.textContent).not.toContain("can't see stock here");
+    await newer(stockOf(scope)()); expect(container.textContent).toContain(candidate.wineName); expect(container.textContent).toContain("This tab: Label A");
+  });
+
+  it("keeps stock read behind the screen, and the place a list that is too large names, when an older send is refused afterwards", async () => {
+    for (const newer of ["stock", "too large"]) {
+      await act(async () => root.render(null)); answer = stockOf(scope); localStorage.setItem(key, JSON.stringify(draft("Start", unanswered))); await show(); const facts = later(); await press("Send the same facts again");
+      localStorage.setItem(key, JSON.stringify(draft("Label B", newer === "stock" ? unanswered : null))); await changedElsewhere();
+      if (newer === "stock") { answer = stockOf(scope); await proposal(); } else { answer = refuse(413, scope); await press(CHECK); expect(container.textContent).toContain("Two versions"); }
+      await facts(refuse(401)()); expect(container.textContent).not.toContain("Sign in to see"); expect(container.textContent).toContain(newer === "stock" ? candidate.wineName : "Two versions");
+    }
+  });
+
   it("stops a check when the screen goes away", async () => {
     await hold(); later(); await press(CHECK); const signal = vi.mocked(fetch).mock.lastCall![1]!.signal!; await act(async () => root.render(null)); expect(signal.aborted).toBe(true);
   });
