@@ -20,7 +20,7 @@ const historyDataSchema = z.discriminatedUnion("found", [
     }),
     /** Oldest first. */
     events: z.array(z.object({
-      eventId: z.string(), kind: z.enum(["open", "pour", "waste", "close", "undo", "count", "move"]), occurredAt: z.string(),
+      eventId: z.string(), kind: z.enum(["open", "pour", "waste", "close", "undo", "count", "move", "write_off"]), occurredAt: z.string(),
       changeMl: z.number().int(), remainingMlAfter: amount, reversesEventId: z.string().nullable(),
     })),
     totals: z.object({ events: amount, pouredMl: amount, wastedMl: amount }).optional(),
@@ -36,6 +36,7 @@ function happened(event: Found["events"][number]): string {
     case "waste": return `Wasted ${change}, ${left}`;
     case "count": return `Counted, ${left}`;
     case "move": return "Moved";
+    case "write_off": return `Written off, ${change} gone`;
     case "close": return "Closed";
     case "undo": return `An earlier entry was undone, ${left}`;
   }
@@ -50,7 +51,7 @@ function answer(data: z.infer<typeof historyDataSchema>, truncated: boolean, tim
   const cut = truncated ? ["This isn’t everything: earlier entries didn’t fit."] : [];
   if (events.length === 0) return fitReply(`${now}\n${truncated ? "None of its entries could be shown." : "Nothing has been recorded for it yet."}`, cut, MAX_LOOKUP_REPLY_CHARS);
   const undone = new Set(events.flatMap((event) => (event.reversesEventId ? [event.reversesEventId] : [])));
-  const sums = totals ? [...(totals.pouredMl > 0 ? [`${ml(totals.pouredMl)} poured`] : []), ...(totals.wastedMl > 0 ? [`${ml(totals.wastedMl)} wasted`] : [])] : [];
+  const sums = totals ? [...(totals.pouredMl > 0 ? [`${ml(totals.pouredMl)} poured`] : []), ...(totals.wastedMl > 0 ? [`${ml(totals.wastedMl)} ${events.some((event) => event.kind === "write_off") ? "wasted or written off" : "wasted"}`] : [])] : [];
   const header = [now, ...(sums.length > 0 ? [`${sums.join(" and ")} in all.`] : []), "", "Newest first:"].join("\n");
   const entries = [...events].reverse().map((event) =>
     `- ${namedVenueTime(event.occurredAt, timeZone)}: ${happened(event)}${undone.has(event.eventId) ? " (undone later)" : ""}`);

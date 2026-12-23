@@ -25,7 +25,7 @@ const HOSTILE_SEALED = `${labelOf(HOSTILE)} at Rack 1: 1 sealed`;
 const SHORT = ["all: 1 of 1 differ, Jun 14, 4:00 PM to Jun 14, 11:30 PM",
   ...["-1500 ml", "expected 5250 ml", "counted 3750 ml", "may be a pour with no matching sale, 750 ml", "not explained 750 ml"].map((figure) => `${labelOf(RESERVE)}: ${figure}`)];
 /** The one delivery that counts, and the one that was taken back. */
-const DELIVERED = (days: number) => [`all: 1 delivered in ${days} days`, "all: 6 received",
+const DELIVERED = (when: string) => [`all: 1 delivered ${when}`, "all: 6 received",
   `${labelOf(RESERVE)} on Jun 14, 9:00 AM: 6 received`, `${labelOf(BLANC)} on Jun 10, 9:00 AM: 3 taken back`];
 /** An answer that shows no record: only how it ends. */
 const only = (ending: string) => ({ wines: [], facts: [ending] });
@@ -67,10 +67,10 @@ const DELIVERIES: LaneTurnCase[] = [
   { id: "deliveries.recent", says: "What came in recently?", needs: "delivery-lookup",
     expect: { result: "answer", toolCalls: ["receiving_recent"], toolInputs: [{ days: 30 }],
       evidence: [{ tool: "receiving_recent", kinds: ["receipt_line"] }], noEvidenceKinds: ["receipt_cost"],
-      states: { wines: [RESERVE.wineName, BLANC.wineName], facts: DELIVERED(30) } } },
-  { id: "deliveries.this-week", says: "What came in this week?", needs: "delivery-lookup",
-    expect: { result: "answer", toolCalls: ["receiving_recent"], toolInputs: [{ days: 7 }],
-      states: { wines: [RESERVE.wineName, BLANC.wineName], facts: DELIVERED(7) } } },
+      states: { wines: [RESERVE.wineName, BLANC.wineName], facts: DELIVERED("in the last 30 days") } } },
+  { id: "deliveries.last-week", says: "What came in last week?", needs: "delivery-lookup",
+    expect: { result: "answer", toolCalls: ["receiving_recent"], toolInputs: [{ days: 15 }],
+      states: { wines: [RESERVE.wineName, BLANC.wineName], facts: DELIVERED("last week (Jun 8 to Jun 14, UTC)") } } },
   { id: "deliveries.nothing-came-in", says: "Show recent deliveries", world: NOTHING_RECORDED, needs: "delivery-lookup",
     expect: { result: "answer", toolCalls: ["receiving_recent"], toolInputs: [{ days: 30 }], grounded: false, readState: "empty", states: only("no deliveries in 30 days") } },
   { id: "deliveries.not-allowed-to-look-up-wines", says: "Show recent deliveries", who: "receiveOnly", needs: "delivery-lookup",

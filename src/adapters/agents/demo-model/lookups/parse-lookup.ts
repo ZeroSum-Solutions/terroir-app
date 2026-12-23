@@ -1,7 +1,8 @@
 import { normalizeText, tokenize } from "../parse-intent";
+import { DAYS_TO_READ, type CalendarPeriod } from "./calendar";
 import { parseUnitToken, parseWineDetails, type ReceivingPackageKind, type WineDetails } from "../receiving/receiving-handler";
 
-export type DeliveriesRequest = { kind: "deliveries"; days: number; /** "in the last 7 days" */ period: string; wineTokens: string[] };
+export type DeliveriesRequest = { kind: "deliveries"; days: number; /** "in the last 7 days", or the calendar days that were named. */ period: string | CalendarPeriod; wineTokens: string[] };
 export type HistoryRequest = { kind: "history"; /** The question names a wine instead of the bottle on the page. */ named: boolean };
 export type DescribeRequest = { kind: "describe" };
 export type CatalogRequest = { kind: "catalog"; details: WineDetails & { packageKind?: ReceivingPackageKind }; /** "Can we receive this?" */ unnamed: boolean };
@@ -45,16 +46,24 @@ const MAX_DAYS = 365;
 const UNIT_DAYS: Readonly<Record<string, number>> = { day: 1, week: 7, month: 31 };
 const PERIOD = /\b(?:last|past|previous)\s+(\d{1,4})\s+(day|week|month)s?\b/i;
 
-/** The days to look back over. A venue keeps no time zone, so "today" is the last 24 hours and says so. */
-function periodOf(text: string): { days: number; period: string; rest: string } {
+/** The days to look back over. A day, week, month or year that is named is the venue's own; a number of days, "the past week" and no period at all run back from now. */
+function periodOf(text: string): { days: number; period: string | CalendarPeriod; rest: string } {
   const span = PERIOD.exec(text);
   const last = (days: number, rest = text) => ({ days, period: days === 1 ? "in the last 24 hours" : `in the last ${days} days`, rest });
+  const since = /\bsince\b/i.test(text);
+  const named = (name: CalendarPeriod["name"], open = since) => ({ days: DAYS_TO_READ[name], period: { name, ...(open ? { since: true as const } : {}) }, rest: text });
   if (span) return last(Math.min(MAX_DAYS, Math.max(1, Number(span[1]) * UNIT_DAYS[span[2].toLowerCase()])), text.replace(span[0], " "));
-  if (/\b(?:today|tonight|this\s+(?:morning|afternoon|evening))\b/i.test(text)) return last(1);
-  if (/\byesterday\b/i.test(text)) return last(2);
-  if (/\b(?:last|previous)\s+week\b/i.test(text)) return last(14);
-  if (/\bweek\b|day\b/i.test(text)) return last(7);
-  if (/\b(?:last|previous)\s+month\b/i.test(text)) return last(62);
+  const today = /\b(?:today|tonight|this\s+(?:morning|afternoon|evening))\b/i.test(text);
+  if (/\b(?:yesterday|last\s+night)\b/i.test(text)) return named("yesterday", since || today);
+  if (today) return named("today");
+  if (/\b(?:last|previous)\s+week\b/i.test(text)) return named("last week");
+  if (/\bpast\s+week\b/i.test(text)) return last(7);
+  if (/\bweek\b/i.test(text)) return named("this week");
+  if (/day\b/i.test(text)) return last(7);
+  if (/\b(?:last|previous)\s+month\b/i.test(text)) return named("last month");
+  if (/\bpast\s+month\b/i.test(text)) return last(31);
+  if (/\bmonth\b/i.test(text)) return named("this month");
+  if (/\b(?:this|the)\s+year\b/i.test(text)) return named("this year");
   if (/\byear\b/i.test(text)) return last(MAX_DAYS);
   return last(30);
 }

@@ -76,10 +76,10 @@ describe("recent deliveries", () => {
     reversed(wineLine(2, NEBBIOLO, 12, "2026-06-01T10:00:00.000Z"), 1, "2026-06-02T10:00:00.000Z")];
 
   it("names the window and leaves a delivery that was taken back out of the total", async () => {
-    const week = await ask("What came in this week?", { receipts });
-    expect(week.text.split("\n")[0]).toBe("1 delivery in the last 7 days, with 9 received in all.");
+    const week = await ask("What came in over the last 7 days?", { receipts });
+    expect(week.text.split("\n")[0]).toBe("1 delivery in the last 7 days.");
     const month = await ask("recent deliveries", { receipts });
-    expect(month.text).toContain("1 delivery in the last 30 days, with 9 received in all.");
+    expect(month.text).toContain("1 delivery in the last 30 days.");
     expect(month.text).toContain("Jun 1, 10:00 AM UTC (taken back, not counted)");
   });
 
@@ -87,18 +87,18 @@ describe("recent deliveries", () => {
     const found = await ask("When did we last receive Chablis?", { receipts });
     expect(found.text).toContain("1 delivery of “chablis” in the last 30 days, with 3 received in all.");
     expect(found.text).not.toContain("Nebbiolo");
-    const none = await ask("any Rioja delivered this week?", { receipts });
-    expect(none.text).toContain("No delivery on record in the last 7 days matches “rioja”. Here is what did arrive.");
-    expect(none.text).toContain("1 delivery in the last 7 days, with 9 received in all.");
+    const none = await ask("any Rioja delivered last week?", { receipts });
+    expect(none.text).toContain("No delivery on record last week (Jun 8 to Jun 14, UTC) matches “rioja”. Here is what did arrive.");
+    expect(none.text).toContain("1 delivery last week (Jun 8 to Jun 14, UTC).");
   });
 
-  it.each(["Show me recent deliveries", "What came in lately?", "What have we received so far this week?", "how many deliveries have we had this month", "What did the supplier deliver this week?", "list every delivery this month please"])(
+  it.each(["Show me recent deliveries", "What came in lately?", "What have we received so far this month?", "how many deliveries have we had this month", "What did the supplier deliver last week?", "list every delivery this month please"])(
     "takes no wine from the words of %j", async (message) => {
-      expect((await ask(message, { receipts })).text).toMatch(/^1 delivery in the last (?:7|30) days, with 9 received in all\./);
+      expect((await ask(message, { receipts })).text).toMatch(/^1 delivery (?:in the last 30 days|last week \(Jun 8 to Jun 14, UTC\)|this month \(Jun 1 to Jun 15, UTC\))\./);
     });
 
   it("says when there were none, and when some didn't fit", async () => {
-    expect((await ask("What came in today?")).text).toContain("No deliveries were recorded in the last 24 hours.");
+    expect((await ask("What came in today?")).text).toContain("No deliveries were recorded today (Jun 15, UTC).");
     const cut = await ask("recent deliveries", { receipts }, { maxRows: 1 });
     expect(cut.text).toContain("This isn’t everything");
     expect(cut.text).not.toContain("received in all");

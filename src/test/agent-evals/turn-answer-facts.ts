@@ -44,13 +44,15 @@ const ENDINGS: readonly Shape[] = [
 ];
 
 const TIME = "[A-Z][a-z]{2} \\d{1,2}(?:, \\d{4})?, \\d{1,2}:\\d{2} [AP]M";
+/** "in the last 30 days", "last week (Jun 8 to Jun 14, UTC)" */
+const WHEN = "in the last (?:\\d+ days|24 hours)|(?:since )?(?:today|yesterday|(?:this|last) (?:week|month|year)) \\([^()]+\\)";
 /** Lines about the whole answer. */
 const SUMMARIES: readonly Shape[] = [
   [whole(`${N} sealed and ${N} open, with ${N} ml left in (?:it|them)\\.`), (sealed, open, left) => [`all: ${sealed} sealed`, `all: ${open} open`, `all: ${left} ml left`]],
   [whole(`${N} sealed and ${N} open(?: in all)?\\.`), (sealed, open) => [`all: ${sealed} sealed`, `all: ${open} open`]],
   [whole(`${N} (sealed|open) in all\\.`), (n, state) => [`all: ${n} ${state}`]],
   [whole(`${N} wines? of ${N} differs? between the counts on (${TIME}) and (${TIME})\\.`), (some, all, from, to) => [`all: ${some} of ${all} differ, ${from} to ${to}`]],
-  [whole(`${N} (?:delivery|deliveries) in the last ${N} days, with ${N} received in all\\.`), (count, days, received) => [`all: ${count} delivered in ${days} days`, `all: ${received} received`]],
+  [whole(`${N} (?:delivery|deliveries) (${WHEN})(?:, with ${N} received in all)?\\.`), (count, when, received) => [`all: ${count} delivered ${when}`, ...(received === undefined ? [] : [`all: ${received} received`])]],
 ];
 
 const AMOUNTS: readonly Shape[] = [
