@@ -29,11 +29,6 @@ export const OTHER_CAME_FIRST: ThreadNotice = {
   message: "Another question was asked in this chat first, so yours wasn’t asked. It’s back in the message box.", action: null,
 };
 
-/** An answer that belongs to another chat than the one that was open takes its place, so nothing is asked under the wrong one. */
-export const OPENED_ITS_OWN: ThreadNotice = {
-  message: "We may already have had this question. It has a chat of its own, so that opened here. Your other chat is in Past chats.", action: null,
-};
-
 /** A question that seemed lost had arrived after all. What it says may be older than the person expects. */
 export const ANSWERED_BEFORE: ThreadNotice = { message: "Your question had arrived after all. This is the answer it got then.", action: null };
 

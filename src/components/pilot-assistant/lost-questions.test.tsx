@@ -36,20 +36,21 @@ describe("a stopped first question that wasn't found", () => {
     expect(sheet.asked()[1]).toEqual(sheet.asked()[0]);
   });
 
-  it("still does after New chat, and after another question was answered", async () => {
+  it("still does after New chat, from the next chat that hasn't started, but not from one that has", async () => {
     await stopUnfound(RECEIVE);
     await sheet.click("New chat");
     sheet.answers("Three are open.", OTHER);
     await sheet.ask(OPEN);
     expect(sheet.asked()[1].startKey).not.toBe(sheet.asked()[0].startKey);
+    await sheet.ask(RECEIVE);
+    expect(sheet.asked()[2]).toMatchObject({ conversationId: OTHER, turn: 2 });
+    await sheet.click("New chat");
     sheet.answers("Prepared.");
     await sheet.ask(RECEIVE);
-    expect(sheet.asked()[2]).toEqual(sheet.asked()[0]);
-    // It has a chat of its own, so that is what is shown, and the next question goes on there.
+    expect(sheet.asked()[3]).toEqual(sheet.asked()[0]);
     expect(sheet.turns()).toHaveLength(1);
-    expect(sheet.text()).toContain("It has a chat of its own, so that opened here.");
     await sheet.ask("And now?");
-    expect(sheet.asked()[3]).toMatchObject({ conversationId: CHAT, turn: 2 });
+    expect(sheet.asked()[4]).toMatchObject({ conversationId: CHAT, turn: 2 });
   });
 
   it("shows what it prepared, once, when it had arrived after all", async () => {
@@ -111,15 +112,28 @@ describe("Retry after the words were changed", () => {
     expect(sheet.asked().map((body) => body.message)).toEqual([RECEIVE, "Receive two bottles."]);
   });
 
-  it("is back once the box is empty or holds the same words", async () => {
+  it("is back once the box is empty, saying what it sends, or holds the same words", async () => {
+    expect(sheet.text()).not.toContain("Retry sends");
     await sheet.type("Receive two");
+    expect(sheet.text()).not.toContain("Retry sends");
     await sheet.type("");
     expect(sheet.button("Retry")).toBeDefined();
+    expect(sheet.container.querySelector('[role="alert"]')?.textContent).toContain(`Retry sends “${RECEIVE}”.`);
     await sheet.type("Receive two");
     await sheet.type(RECEIVE);
     await sheet.click("Retry");
     expect(sheet.asked()[1]).toEqual(sheet.asked()[0]);
   });
+});
+
+it("says what Retry sends when a starter failed while other words wait in the box", async () => {
+  await sheet.type(RECEIVE);
+  sheet.server.turn.mockImplementationOnce(() => jsonResponse({ message: "Not available." }, 429));
+  await sheet.click(OPEN);
+  expect(sheet.input().value).toBe(RECEIVE);
+  expect(sheet.text()).toContain(`Retry sends “${OPEN}”.`);
+  await sheet.click("Retry");
+  expect(sheet.asked()[1]).toEqual(sheet.asked()[0]);
 });
 
 describe("a question left unfinished that this browser no longer has", () => {
@@ -158,6 +172,21 @@ describe("a question left unfinished that this browser no longer has", () => {
     await sheet.click("See how it ended");
     expect(sheet.text()).toContain(TURN_UNSURE_TEXT);
     expect(sheet.input().value).toBe("");
+  });
+
+  it("lets go when the server never answers, and can be tried again", async () => {
+    sheet.server.turn.mockImplementationOnce(never);
+    await sheet.click("See how it ended");
+    expect(sheet.button("New chat")?.disabled).toBe(true);
+    // The server allows itself about 35 seconds, so its own answer has to be waited for.
+    await sheet.settle(40_000);
+    expect(sheet.container.querySelector('[role="alert"]')).toBeNull();
+    await sheet.settle(5_000);
+    expect(sheet.container.querySelector('[role="alert"]')?.textContent).toContain("That took too long.");
+    expect(sheet.button("New chat")?.disabled).toBe(false);
+    recovered({ replay: true, message: PREPARED.replyText, turn: storedTurn(1, { personText: RECEIVE, ...PREPARED }) });
+    await sheet.click("See how it ended");
+    expect(sheet.button("Confirm")?.disabled).toBe(false);
   });
 
   it("says so when it couldn't be ended, and can be tried again", async () => {

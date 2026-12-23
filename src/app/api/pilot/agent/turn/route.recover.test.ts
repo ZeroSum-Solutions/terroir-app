@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ConversationStoreFault } from "@/adapters/agents/conversation-store";
 import { proposalView } from "@/domains/agents/proposal-view.test-helper";
-import { STALE_PENDING_MS, TURN_UNSURE_TEXT, deriveTurnIdentity } from "@/domains/agents/conversation";
+import { STALE_PENDING_MS, deriveTurnIdentity } from "@/domains/agents/conversation";
 import { FAKE_BUSINESS_A, FAKE_VENUE_A1, fakeScopeClient } from "@/test/fixtures/pilot-scope-client";
 import { resetConversationStore, type MemoryConversationStore } from "./conversation-store.test-helper";
 import { FIRST_TURN, ISSUED, OWNER } from "./turn-route.test-helper";
@@ -16,7 +16,7 @@ vi.mock("./assistant", () => ({ resolveTurnAssistant: resolveAssistantMock }));
 vi.mock("@/adapters/agents/conversation-store", async (importOriginal) =>
   (await import("./conversation-store.test-helper")).mockedStoreModule(importOriginal as never));
 
-import { TURN_NEVER_FINISHED_TEXT } from "./recover-turn";
+import { NOT_CHECKED_TEXT, TURN_NEVER_FINISHED_TEXT } from "./recover-turn";
 import { POST } from "./route";
 
 const SCOPE = { businessId: FAKE_BUSINESS_A, venueId: FAKE_VENUE_A1 };
@@ -61,10 +61,21 @@ describe("POST /api/pilot/agent/turn with recover: an unfinished turn is ended, 
     expect(transportClientMock).not.toHaveBeenCalled();
   });
 
-  it("claims neither outcome when the proposal can't be looked up", async () => {
+  it("leaves the turn unfinished when the proposal can't be looked up, and ends it once it can", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     createClientMock.mockResolvedValue(fakeScopeClient({ rpc: { data: null, error: { code: "XX000", message: "down" } } }));
-    expect((await (await recover()).json()).message).toBe(TURN_UNSURE_TEXT);
-    expect(stored()).toMatchObject({ status: "failed", replyText: TURN_UNSURE_TEXT });
+    const response = await recover();
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ message: NOT_CHECKED_TEXT });
+    expect(stored().status).toBe("pending");
+    expect(store.complete).not.toHaveBeenCalled();
+    log.mockRestore();
+
+    createClientMock.mockResolvedValue(fakeScopeClient({ rpc: NOTHING }));
+    expect((await (await recover()).json()).code).toBe("in_progress");
+    store.clock.now += STALE_PENDING_MS;
+    expect((await (await recover()).json()).message).toBe(TURN_NEVER_FINISHED_TEXT);
+    expect(stored().status).toBe("failed");
   });
 
   it("leaves a turn alone that may still be running", async () => {

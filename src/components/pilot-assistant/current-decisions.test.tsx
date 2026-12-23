@@ -49,6 +49,19 @@ describe("a proposal decided somewhere else", () => {
     expect(sheet.button("Confirm")).toBeUndefined();
   });
 
+  it("gets its details at the next look when they didn't load before", async () => {
+    decided("executed");
+    await reopen();
+    expect(sheet.text()).toContain("Receipt confirmed");
+    expect(sheet.button("Undo")).toBeUndefined();
+    detail({ status: "executed", undoEligible: true, canUndo: true });
+    await reopen();
+    expect(sheet.button("Undo")).toBeDefined();
+    const looked = sheet.server.sent("GET", "/api/pilot/agent/proposals").length;
+    await reopen();
+    expect(sheet.server.sent("GET", "/api/pilot/agent/proposals")).toHaveLength(looked);
+  });
+
   it("is read again when another part of the page says that something was decided", async () => {
     decided("executed", "undone");
     detail({ status: "executed", undoState: "undone" });
@@ -91,4 +104,14 @@ it("says that a confirmed receipt was undone since when its chat is opened, and 
   expect(sheet.text()).toContain("This was confirmed and then undone.");
   await sheet.click("Reload chat");
   expect(sheet.text()).toContain("This was confirmed and then undone.");
+});
+
+it("asks for the proposal itself when the chat can't say how it stands", async () => {
+  decided("pending");
+  await sheet.openPast(CHAT);
+  expect(sheet.text()).toContain("This is waiting for a decision.");
+  sheet.server.held.get(CHAT)!.turns = [storedTurn(1, MADE)];
+  detail({ status: "rejected" });
+  await reopen();
+  expect(sheet.text()).toContain("This was rejected, so stock didn’t change.");
 });

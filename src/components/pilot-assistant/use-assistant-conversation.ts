@@ -3,29 +3,32 @@
 import { useRef, useState } from "react";
 
 import type { AnyProposalView } from "@/domains/agents";
+import { TURN_UNSURE_TEXT } from "@/domains/agents/conversation/conversation-state";
 import {
   createAssistantUuid, sendAgentTurn,
-  type AssistantApiErrorKind, type AssistantEntityContext, type AssistantScope, type PastChat,
+  type AssistantEntityContext, type AssistantScope, type PastChat,
 } from "./assistant-api";
 import type { AssistantThreadEntry } from "./assistant-thread-item";
+import type { Kept } from "./kept-questions";
 import { lostTurn } from "./lost-turn";
 import { proposalCard, readChat, type ChatTarget, type ShownChat } from "./read-chat";
-import { askedIn, findOpen, heldBefore, leaveBehind, mayBeTaken, notFound, remember, settleWith, wasLeft, withoutTurn, type OpenQuestion } from "./open-questions";
+import { alsoAlone, askedIn, findOpen, goneFrom, heldBefore, leaveBehind, mayBeTaken, notFound, remember, settleWith, wasLeft, withoutTurn, type OpenQuestion } from "./open-questions";
 import { findStoppedTurn } from "./stopped-turn";
-import { entriesFromReload, entryFromTurnResponse, withEntry } from "./thread-entries";
+import { entriesFromReload, entryFromTurnResponse, withEntry, withNewer } from "./thread-entries";
 import {
-  ANSWERED_BEFORE, LEFT_UNCHECKED, NOT_CHECKED, NOT_FOUND, OPENED_ITS_OWN, OTHER_CAME_FIRST, stillFinishing, type FailedAttempt, type RemovedEntity, type ThreadNotice, type TurnAttempt,
+  ANSWERED_BEFORE, LEFT_UNCHECKED, NOT_CHECKED, NOT_FOUND, OTHER_CAME_FIRST, stillFinishing, type RemovedEntity, type TurnAttempt,
 } from "./turn-attempt";
 import { useCurrentDecisions } from "./use-current-decisions";
-import { useDrafts } from "./use-drafts";
+import { useDrafts, type Gone } from "./use-drafts";
 import { useEarlierTurns } from "./use-earlier-turns";
 import { useEndLostTurn } from "./use-end-lost-turn";
+import { useKeptQuestions } from "./use-kept-questions";
 import { useLookBack } from "./use-look-back";
 import { useOneRequest } from "./use-one-request";
 import { useOverdueQuestion } from "./use-overdue-question";
+import { useThreadMessages } from "./use-thread-messages";
 import { noteRead, stopWaiting, waitingIn as waitingTurns, type WaitingTurns } from "./waiting-turns";
 
-export type AlertBanner = { kind: AssistantApiErrorKind; message: string };
 /** The question on its way to an answer. Shown at once, never stored in the browser. */
 export type PendingQuestion = { turn: number; personText: string };
 
@@ -53,15 +56,14 @@ export function useAssistantConversation(params: {
   const [nextTurn, setNextTurn] = useState(1);
   const [entries, setEntries] = useState<AssistantThreadEntry[]>([]);
   const [pending, setPending] = useState<PendingQuestion | null>(null);
-  const drafts = useDrafts(), { draft } = drafts;
+  const { kept, keep, sending } = useKeptQuestions(scopeKey);
+  const drafts = useDrafts(kept?.drafts), { draft } = drafts;
   const [phase, setPhase] = useState<Phase>("idle");
-  const [alert, setAlert] = useState<AlertBanner | null>(null);
-  const [notice, setNotice] = useState<ThreadNotice | null>(null);
-  const [failedAttempt, setFailedAttempt] = useState<FailedAttempt | null>(null);
-  // Whether the person typed since it failed. A starter button can fail while other words wait in the box.
-  const [edited, setEdited] = useState(false);
+  const {
+    alert, setAlert, notice, setNotice, failedAttempt, setFailedAttempt, edited, setEdited, clearMessages,
+  } = useThreadMessages(kept?.unknown ? LEFT_UNCHECKED : null);
   // Questions without a known end. The server may hold one whose text is back in the message box.
-  const [open, setOpen] = useState<OpenQuestion[]>([]);
+  const [open, setOpen] = useState<OpenQuestion[]>(kept?.open ?? []);
 
   const waitingRef = useRef<WaitingTurns>(new Map());
   const waitingIn = (id: string) => waitingTurns(waitingRef.current, id);
@@ -69,13 +71,6 @@ export function useAssistantConversation(params: {
   const lost = lostTurn(open, conversationId, entries);
   const announce = useCurrentDecisions({ scope, shown, conversationId, entries, setEntries });
   const earlier = useEarlierTurns({ scope, conversationId, entries, setEntries });
-
-  function clearMessages() {
-    setAlert(null);
-    setNotice(null);
-    setFailedAttempt(null);
-    setEdited(false);
-  }
 
   /** An empty chat with a new start key. The chat that was open stays on the server. */
   function resetThread() {
@@ -87,10 +82,11 @@ export function useAssistantConversation(params: {
     clearMessages();
   }
 
-  function resetAll() {
+  function resetAll(stays: Kept | null = null) {
     resetThread();
-    drafts.reset();
-    setOpen([]);
+    drafts.reset(stays?.drafts);
+    setOpen(stays?.open ?? []);
+    if (stays?.unknown) setNotice(LEFT_UNCHECKED);
     setPhase("idle");
   }
 
@@ -107,7 +103,7 @@ export function useAssistantConversation(params: {
     // What it would find is out of date once anything else is asked or read.
     onStart: earlierEnds.abort,
     onEpoch: () => { earlierEnds.abort(); waitingRef.current.clear(); },
-    onSessionChange: resetAll,
+    onSessionChange: (event) => resetAll(keep(event, { open, drafts: drafts.all, conversationId })),
   });
   const locked = () => request.running() || phase !== "idle" || held;
 
@@ -116,16 +112,16 @@ export function useAssistantConversation(params: {
     if (attempt.removed) onRemovalUsed?.(attempt.removed);
   }
 
-  /** Leaves the questions that couldn't be checked behind with their chat, and says so. Returns their words, which must leave the message box. */
-  function leave(questions: readonly OpenQuestion[]): string[] {
+  /** Leaves the questions that couldn't be checked behind with their chat, and says so. Returns those whose words must leave the message box. */
+  function leave(questions: readonly OpenQuestion[]): Gone[] {
     const left = leaveBehind(questions);
     setOpen(left.open);
-    if (left.lost.length > 0) setNotice(LEFT_UNCHECKED);
-    return left.lost;
+    if (left.unknown) setNotice(LEFT_UNCHECKED);
+    return left.gone;
   }
 
   /** Makes a chat the open one. A chat that was started keeps its own words, and one started here takes the words along. `gone` were asked, or can't be. */
-  function moveTo(id: string, key?: string, gone: readonly string[] = []) {
+  function moveTo(id: string, key?: string, gone: readonly Gone[] = []) {
     const same = conversationId === null ? key === startKey : id === conversationId;
     drafts.move(conversationId, same ? conversationId : id, gone);
     setConversationId(id);
@@ -136,7 +132,8 @@ export function useAssistantConversation(params: {
     const settled = settleWith(questions, chat, startKey), left = leave(settled.open);
     moveTo(chat.conversation.id, startKey, [...settled.taken, ...left]);
     setNextTurn(chat.conversation.lastTurn + 1);
-    setEntries(entriesFromReload(chat.conversation.id, chat.turns, proposals));
+    // `entries` is the thread from before the read. A decision made while it ran is newer.
+    setEntries((now) => withNewer(entriesFromReload(chat.conversation.id, chat.turns, proposals), entries, now));
     settled.answered.forEach(answered);
     // Nothing else tells the page: the answer that would have said so was cut off.
     if (noteRead(waitingRef.current, chat, asked)) announce();
@@ -149,11 +146,12 @@ export function useAssistantConversation(params: {
 
   async function submitTurn(attempt: TurnAttempt) {
     const running = request.start(), { signal, at: sentAt } = running;
+    const ended = sending(attempt, sentAt);
     setPhase("asking");
     clearMessages();
     if (!findOpen(open, attempt)?.held) {
       setPending({ turn: attempt.turn, personText: attempt.message });
-      drafts.clear([attempt.message]);
+      drafts.clear(conversationId, [goneFrom(attempt)]);
     }
     try {
       const outcome = await sendAgentTurn({
@@ -177,22 +175,22 @@ export function useAssistantConversation(params: {
         // The server already holds a chat with this start key, asked differently. Asking again would only say so again.
         const other = outcome.code === "changed" && !attempt.conversationId && attempt.startKey;
         setFailedAttempt(other ? { kind: "reload", target: { startKey: other } } : attempt);
-        setOpen(remember(open, attempt, sentAt, mayBeTaken(outcome)));
+        setOpen(remember(open, attempt, sentAt, mayBeTaken(outcome), outcome.code === "changed"));
         giveBack(attempt);
         return;
       }
       const { conversation } = outcome.data;
-      // A first question that was asked before has a chat of its own, whatever is open now.
-      const elsewhere = conversationId !== null && conversation.id !== conversationId;
-      moveTo(conversation.id, attempt.startKey, [attempt.message]);
-      setNextTurn((current) => (elsewhere ? conversation.turn + 1 : Math.max(current, conversation.turn + 1)));
-      if (elsewhere) setNotice(OPENED_ITS_OWN);
-      else if (outcome.data.replay && findOpen(open, attempt)?.missing) setNotice(ANSWERED_BEFORE);
+      moveTo(conversation.id, attempt.startKey, [goneFrom(attempt)]);
+      setNextTurn((current) => Math.max(current, conversation.turn + 1));
+      if (outcome.data.replay && outcome.data.turn.status === "failed") {
+        // It got no answer then, so the person has the words to ask again, unless something may have been prepared.
+        if (outcome.data.message !== TURN_UNSURE_TEXT) drafts.fill(attempt.message);
+      } else if (outcome.data.replay && findOpen(open, attempt)?.missing) setNotice(ANSWERED_BEFORE);
       setOpen(withoutTurn(open, attempt));
       if (outcome.data.replay ? outcome.data.turn.status === "answered" : outcome.data.result.kind !== "failed") answered(attempt);
       stopWaiting(waitingRef.current, conversation.id, conversation.turn);
       const next = entryFromTurnResponse(attempt.message, outcome.data, card);
-      setEntries((prev) => (elsewhere ? [next] : withEntry(prev, next)));
+      setEntries((prev) => withEntry(prev, next));
       const prepared = outcome.data.replay ? replayed : outcome.data.result.kind === "proposal" && outcome.data.result.proposal.id;
       if (prepared) announce();
       if (waitingIn(conversation.id).length > 0) void earlierEnds.look(conversation.id);
@@ -201,6 +199,7 @@ export function useAssistantConversation(params: {
       // Only Stop aborts a question in the same epoch: a venue or session change starts a new one.
       await settleStopped(attempt, sentAt);
     } finally {
+      ended();
       request.settle(running);
     }
   }
@@ -290,10 +289,13 @@ export function useAssistantConversation(params: {
         return;
       }
       const gone = outcome.status === 403 || outcome.status === 404;
-      if (gone && target.id === conversationId) {
-        if (conversationId) drafts.drop(conversationId);
+      if (gone && conversationId && target.id === conversationId) {
+        // Nothing asked in it can be found out any more.
+        drafts.clear(conversationId, open.map((item) => goneFrom(item.attempt)).filter((item) => item.chat === conversationId));
+        drafts.drop(conversationId);
         resetThread();
-        drafts.clear(leave(open));
+        leave(open);
+        setOpen((now) => now.filter((item) => item.attempt.conversationId !== conversationId));
       }
       if (!gone) setFailedAttempt({ kind: "reload", target });
       setAlert({ kind: outcome.kind, message: outcome.message });
@@ -320,7 +322,7 @@ export function useAssistantConversation(params: {
   function chatForgotten(chat: PastChat) {
     const back = open.filter((item) => askedIn(item.attempt, chat));
     setOpen(open.filter((item) => !back.includes(item)));
-    drafts.clear(back.map((item) => item.attempt.message));
+    drafts.clear(conversationId, back.map((item) => goneFrom(item.attempt)));
     drafts.drop(chat.id);
     if (conversationId ? chat.id === conversationId : chat.startKey === startKey) resetThread();
     else if (back.length > 0 || (failedAttempt?.kind === "reload" && failedAttempt.target.id === chat.id)) clearMessages();
@@ -359,7 +361,7 @@ export function useAssistantConversation(params: {
   }
 
   function updateProposal(entryId: string, updated: AnyProposalView) {
-    setEntries((prev) => prev.map((item) => (item.id === entryId ? { ...item, proposal: updated } : item)));
+    setEntries((prev) => prev.map((item) => (item.id === entryId ? { ...item, proposal: updated, detailsMissing: undefined } : item)));
     announce();
     onProposalChanged?.();
   }
@@ -370,6 +372,8 @@ export function useAssistantConversation(params: {
     setDraft: (text: string) => { setEdited(true); drafts.setDraft(text); },
     busy: phase === "asking" || phase === "stopping", stopping: phase === "stopping", locked: phase !== "idle" || held,
     canRetry: failedAttempt !== null && !replaced, replaced, retryOpensChat: failedAttempt?.kind === "reload" && failedAttempt.target.id === undefined,
+    /** What Retry sends, when the message box doesn't hold it. */
+    retrySends: failedAttempt?.kind === "turn" && !replaced && draft.trim() !== failedAttempt.message ? failedAttempt.message : null,
     /** The very questions that Retry and Send again would send as they were first asked. */
     resends: {
       retry: failedAttempt?.kind === "turn" && !replaced ? failedAttempt : null,
@@ -377,6 +381,8 @@ export function useAssistantConversation(params: {
     },
     /** The earlier try that these words would send again as it was: from the message box, or from a starter button. */
     resendOf: (words: string) => (phase === "idle" ? heldBefore(open, asAsked(words.trim())) : null),
+    /** Whether these words may already be on the server in a chat of their own, while Ask sends them to the open one. */
+    alsoAlone: (words: string) => phase === "idle" && alsoAlone(open, asAsked(words.trim())),
     /** False once a new chat was started since: it wouldn't ask the same words afresh. */
     canAskAfresh: (attempt: TurnAttempt | null) => attempt !== null && !wasLeft(open, attempt),
     canStartNew: conversationId !== null || entries.length > 0 || alert !== null || notice !== null,

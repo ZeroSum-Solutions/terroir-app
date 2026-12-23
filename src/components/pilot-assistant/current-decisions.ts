@@ -8,7 +8,7 @@ import { decisionOf } from "./thread-entries";
 type Shown = NonNullable<AssistantThreadEntry["proposal"]>;
 type Noted = NonNullable<AssistantThreadEntry["reloadedProposal"]>;
 /** What replaces a card or a note, and the very object it was compared with. */
-export type Decision = Readonly<{ entryId: string; proposal?: { was: Shown; now: Shown }; note?: { was: Noted; now: Noted } }>;
+export type Decision = Readonly<{ entryId: string; proposal?: { was: Shown; now: Shown; detailsMissing?: boolean }; note?: { was: Noted; now: Noted } }>;
 
 const preparedSomething = (entry: AssistantThreadEntry) => entry.proposal !== undefined || entry.reloadedProposal !== undefined;
 
@@ -48,13 +48,19 @@ export async function currentDecisions(
     if (!turn) return null;
     const now = decisionOf(turn), { proposal, reloadedProposal } = entry;
     if (proposal) {
-      if (turn.proposalId !== proposal.id || now === decisionOf({ proposalStatus: proposal.status, proposalUndoState: proposal.undoState })) return null;
+      if (turn.proposalId !== proposal.id) return null;
+      const same = now === decisionOf({ proposalStatus: proposal.status, proposalUndoState: proposal.undoState });
+      if (same && !entry.detailsMissing) return null;
       const card = await proposalCard(proposal.id, scope, signal);
       if (card?.id === proposal.id) return { entryId: entry.id, proposal: { was: proposal, now: card } };
-      return now === null ? null : { entryId: entry.id, proposal: { was: proposal, now: decidedElsewhere(proposal, turn) } };
+      return now === null || same ? null : { entryId: entry.id, proposal: { was: proposal, now: decidedElsewhere(proposal, turn), detailsMissing: true } };
     }
-    if (!reloadedProposal || now === null || reloadedProposal.status === now) return null;
-    return { entryId: entry.id, note: { was: reloadedProposal, now: { ...reloadedProposal, status: now } } };
+    if (!reloadedProposal) return null;
+    // The chat couldn't say, so the proposal itself is asked.
+    const card = now === null ? await proposalCard(reloadedProposal.id, scope, signal) : null;
+    const status = now ?? (card ? decisionOf({ proposalStatus: card.status, proposalUndoState: card.undoState }) : null);
+    if (status === null || reloadedProposal.status === status) return null;
+    return { entryId: entry.id, note: { was: reloadedProposal, now: { ...reloadedProposal, status } } };
   }));
   return found.filter((item) => item !== null);
 }
@@ -63,7 +69,7 @@ export async function currentDecisions(
 export function withDecisions(entries: AssistantThreadEntry[], decisions: readonly Decision[]): AssistantThreadEntry[] {
   return entries.map((entry) => {
     const found = decisions.find((item) => item.entryId === entry.id);
-    if (found?.proposal && entry.proposal === found.proposal.was) return { ...entry, proposal: found.proposal.now };
+    if (found?.proposal && entry.proposal === found.proposal.was) return { ...entry, proposal: found.proposal.now, detailsMissing: found.proposal.detailsMissing };
     if (found?.note && !entry.proposal && entry.reloadedProposal === found.note.was) return { ...entry, reloadedProposal: found.note.now };
     return entry;
   });

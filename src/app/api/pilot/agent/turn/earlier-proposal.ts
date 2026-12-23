@@ -5,6 +5,7 @@ import { COUNT_PROPOSAL_KIND, isProposalError } from "@/domains/agents";
 import {
   countProposalText, deriveTurnIdentity, proposalText, type ConversationOwner, type TurnResult,
 } from "@/domains/agents/conversation";
+import { noteFailure } from "@/lib/observability/note-failure";
 import { LOOKUP_LIMIT_MS, within } from "./turn-deadline";
 
 type FoundProposal = Extract<TurnResult, { kind: "proposal" }> | "unknown" | null;
@@ -27,10 +28,15 @@ export async function earlierProposal(
     const proposal = await createAnyProposalDesk(client).view({ businessId: owner.businessId, venueId: owner.venueId }, proposalId);
     return { kind: "proposal", proposal, text: proposal.kind === COUNT_PROPOSAL_KIND ? countProposalText(proposal) : proposalText(proposal) };
   } catch (error) {
-    return isProposalError(error) && error.code === "STOCK_PERMISSION_DENIED" ? null : "unknown";
+    if (isProposalError(error) && error.code === "STOCK_PERMISSION_DENIED") return null;
+    noteFailure(error);
+    return "unknown";
   }
 }
 
 /** The proposal this turn may have made, or "unknown" when it can't be found out in time. */
 export const lookUpProposal = (client: SupabaseClient, owner: ConversationOwner, turn: Readonly<{ conversationId: string; turn: number }>): Promise<FoundProposal> =>
-  within(LOOKUP_LIMIT_MS, () => earlierProposal(client, owner, turn), () => new Error("proposal_lookup_timeout")).catch(() => "unknown" as const);
+  within(LOOKUP_LIMIT_MS, () => earlierProposal(client, owner, turn), () => new Error("proposal_lookup_timeout")).catch((error: unknown) => {
+    noteFailure(error);
+    return "unknown" as const;
+  });

@@ -33,6 +33,24 @@ export function withEntry(entries: AssistantThreadEntry[], next: AssistantThread
   return entries.some((item) => item.id === next.id) ? entries.map((item) => (item.id === next.id ? next : item)) : [...entries, next];
 }
 
+/**
+ * A thread read from the server, with what was learned here while that took. `before` is the thread when the read began:
+ * a card or note that isn't the same object any more was decided or looked up since, so it is newer than what was read.
+ * A card also stays while the server says the same as it does, since a decision may be on its way from it.
+ */
+export function withNewer(read: AssistantThreadEntry[], before: readonly AssistantThreadEntry[], now: readonly AssistantThreadEntry[]): AssistantThreadEntry[] {
+  return read.map((entry) => {
+    const old = before.find((item) => item.id === entry.id), current = now.find((item) => item.id === entry.id);
+    if (!current || (!current.proposal && !current.reloadedProposal)) return entry;
+    const kept = { ...entry, proposal: current.proposal, reloadedProposal: current.reloadedProposal, detailsMissing: current.detailsMissing };
+    if (current.proposal !== old?.proposal || current.reloadedProposal !== old?.reloadedProposal) return kept;
+    const { proposal } = current;
+    const same = proposal && !entry.proposal && entry.reloadedProposal?.id === proposal.id
+      && entry.reloadedProposal.status === decisionOf({ proposalStatus: proposal.status, proposalUndoState: proposal.undoState });
+    return same ? kept : entry;
+  });
+}
+
 /** How a decision stands, in one word. The database keeps an undo apart from the status, which stays `executed`. */
 export function decisionOf(turn: Pick<ReloadedTurn, "proposalStatus" | "proposalUndoState">): string | null {
   return turn.proposalUndoState === "undone" ? "undone" : turn.proposalStatus;

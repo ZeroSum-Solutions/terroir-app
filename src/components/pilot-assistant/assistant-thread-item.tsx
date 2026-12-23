@@ -21,6 +21,8 @@ export type AssistantThreadEntry = {
   /** Unfinished for so long that the server takes its first attempt as lost. */
   overdue?: boolean;
   reloadedProposal?: { id: string; status: string | null };
+  /** `proposal` says how it was decided, but its details couldn't be loaded. They are tried again at the next look. */
+  detailsMissing?: boolean;
 };
 
 /** Only a reply a person should be careful with carries a label; a full answer or plain help needs none. */

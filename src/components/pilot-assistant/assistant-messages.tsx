@@ -26,6 +26,7 @@ export function AssistantMessages({ state, chats, onScreen, pastOpen, onOpenPast
         <div className={styles.alertBanner} role="alert" data-alert-kind={state.alert.kind}>
           <p className={styles.alertText}>{state.alert.message}</p>
           <ResendContext attempt={state.resends.retry} onScreen={onScreen} className={styles.alertText}>{(about) => `Retry asks about ${about}.`}</ResendContext>
+          {state.retrySends ? <p className={styles.alertText} data-retry-sends="">Retry sends “{state.retrySends}”.</p> : null}
           {state.replaced ? <p className={styles.alertText}>You changed your question. Ask sends it as it is now.</p> : null}
           <div className={styles.alertActions}>
             {state.canRetry ? (

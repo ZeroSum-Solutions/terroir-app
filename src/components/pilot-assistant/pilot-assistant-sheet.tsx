@@ -319,6 +319,9 @@ export function PilotAssistantSheet({
         <ResendContext attempt={inBox} onScreen={onScreen} id={boxNoteId} className={styles.resendNote}>
           {(about) => `We may already have this question, so Ask sends it as it was, about ${about}.${state.canAskAfresh(inBox) ? AFRESH : ""}`}
         </ResendContext>
+        {state.alsoAlone(state.draft) ? (
+          <p className={styles.resendNote} role="status">We may already have this question in a chat of its own. Ask sends it here as a new question.</p>
+        ) : null}
         <form className={styles.composer} onSubmit={handleSubmit}>
           <label htmlFor={inputId} className={styles.srOnly}>Ask Terroir a question</label>
           <input
