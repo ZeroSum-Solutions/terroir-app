@@ -22,12 +22,15 @@ export type LoadedToday = {
 
 export type TodayLoad = Exclude<ProposalLoad, { kind: "loaded" }> | LoadedToday;
 
-function combineTodayLoad(
-  receiving: ProposalLoad,
-  counts: Awaited<ReturnType<typeof loadCountProposals>>,
-): TodayLoad {
+type CountLoad = Awaited<ReturnType<typeof loadCountProposals>>;
+type Refusal = Extract<ProposalLoad, { kind: "signed-out" | "denied" }>;
+const isRefusal = (load: ProposalLoad | CountLoad): load is Refusal => load.kind === "signed-out" || load.kind === "denied";
+
+function combineTodayLoad(receiving: ProposalLoad, counts: CountLoad): TodayLoad {
+  // A refusal is an answer about this person, so it counts whatever the other read says.
+  if (isRefusal(receiving)) return receiving;
+  if (isRefusal(counts)) return counts;
   if (receiving.kind !== "loaded") return receiving;
-  if (counts.kind === "signed-out" || counts.kind === "denied") return counts;
   const countsOk = counts.kind === "loaded"
     && counts.scope.businessId === receiving.scope.businessId
     && counts.scope.venueId === receiving.scope.venueId;
@@ -115,6 +118,16 @@ export function takeCountRead(load: LoadedToday | null, read: CountProposalView,
   return { load: { ...load, countProposals: load.countProposals.map((item) => (item === row ? next : item)) }, moved: decisionState(row) !== decisionState(read) };
 }
 
+/** Both lists, or the first refusal the moment it lands: the other read may take long to fail, with the cards still up. */
+function readBoth(receiving: Promise<ProposalLoad>, counts: Promise<CountLoad>): Promise<TodayLoad> {
+  return new Promise((resolve, reject) => {
+    const refused = (load: ProposalLoad | CountLoad) => { if (isRefusal(load)) resolve(load); };
+    receiving.then(refused, reject);
+    counts.then(refused, reject);
+    Promise.all([receiving, counts]).then(([first, second]) => resolve(combineTodayLoad(first, second)), reject);
+  });
+}
+
 /** Adds the one a link named when neither list holds it. */
 async function withOpened(load: TodayLoad, openedId: string | undefined, signal: AbortSignal): Promise<TodayLoad> {
   if (!openedId || load.kind !== "loaded") return load;
@@ -130,11 +143,8 @@ async function withOpened(load: TodayLoad, openedId: string | undefined, signal:
 
 export async function loadToday(selection: VenueSelection | undefined, openedId: string | undefined, signal: AbortSignal): Promise<TodayLoad> {
   if (selection) {
-    const [receiving, counts] = await Promise.all([
-      loadProposals(selection, signal),
-      loadCountProposals(selection, signal),
-    ]);
-    return withOpened(combineTodayLoad(receiving, counts), openedId, signal);
+    const both = await readBoth(loadProposals(selection, signal), loadCountProposals(selection, signal));
+    return withOpened(both, openedId, signal);
   }
   const receiving = await loadProposals(undefined, signal);
   if (receiving.kind !== "loaded") return receiving;
