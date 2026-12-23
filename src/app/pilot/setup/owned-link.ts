@@ -7,8 +7,8 @@ import { SETUP_SEND } from "./setup-api";
 
 type Business = SetupStatus["owned"][number];
 type Venue = Business["venues"][number];
-/** A choice was refused, or the address changed while the page was held. */
-export type LinkNotice = "unfinished" | "moved";
+/** A choice was refused, the address changed while the page was held, or a new venue wasn't opened. */
+export type LinkNotice = "unfinished" | "moved" | "added";
 
 /** Whether two ids are the same one. Addresses may carry them in either case. */
 export const sameId = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
@@ -79,10 +79,16 @@ export function useOwnedLink() {
     if (requestWorkspaceNavigation(`${pathname}?${queryFor(businessId, venueId)}`)) open(businessId, venueId);
     else setNotice((value) => value ?? "unfinished");
   }
+  /** Opens a place just made, if the page is still where that started and nothing else here is unfinished. */
+  function openMade(made: { businessId: string; venueId: string; from: string }) {
+    if (made.from !== shown || !inStep()) return;
+    if (requestWorkspaceNavigation(`${pathname}?${queryFor(made.businessId, made.venueId)}`)) open(made.businessId, made.venueId);
+    else setNotice("added");
+  }
   /** After Back or Forward: the address returns to what the page shows, or the page follows it if nothing holds it. */
   const stay = () => show(shown);
   const follow = () => { const now = addressQuery(); if (requestWorkspaceNavigation(`${pathname}?${now}`)) show(now); };
-  return { businessId: scope?.businessId ?? null, venueId: scope?.venueId ?? null, /** Why the page stayed where it is. */ notice, open, choose, stay, follow };
+  return { businessId: scope?.businessId ?? null, venueId: scope?.venueId ?? null, /** Why the page stayed where it is. */ notice, /** What the page shows, as an address query. */ shown, choose, openMade, stay, follow };
 }
 
 const addressQuery = () => new URLSearchParams(window.location.search).toString();

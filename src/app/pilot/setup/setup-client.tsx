@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { setupStatusViewSchema, type SetupStatusView } from "@/domains/setup/onboarding-contract";
 import { workspaceHref, workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
@@ -66,8 +66,20 @@ export function SetupClient() {
     return () => controller.abort();
   }, [session.checks, session.changes, reload, again]);
   const refresh = () => setReload((value) => value + 1);
+  /** A place just made, where its form was sent from, and for whom. It opens once the list has been read again. */
+  const pending = useRef<{ businessId: string; venueId: string; from: string; account: string; session: number } | null>(null);
   // The header lists only what it read before, so it has to read again too, or it would name nothing.
-  const openNew = (made: { businessId: string; venueId: string }) => { link.open(made.businessId, made.venueId); requestPilotVisibilityCheck(); };
+  const openNew = (place: { businessId: string; venueId: string }) => {
+    if (load.kind === "ready") pending.current = { ...place, from: link.shown, account: load.status.accountId, session: load.session };
+    requestPilotVisibilityCheck();
+  };
+  useEffect(() => {
+    const made = pending.current;
+    if (!made || load.kind !== "ready" || heldBy(load.confirmed, session.checks)) return;
+    pending.current = null;
+    const mine = made.account === load.status.accountId && made.session === load.session;
+    if (mine && ownedVenue(ownedBusiness(load.status.owned, made.businessId), made.venueId)) link.openMade(made);
+  }, [load, session.checks, link]);
   // Unlike `refresh`, this follows no change, so what was typed is kept if it fails too.
   const checkAgain = () => {
     setLoad((shown) => shown.kind !== "ready" ? shown : { ...shown, confirmed: { ...shown.confirmed, failed: null }, links: { kind: "reading", again: true } });

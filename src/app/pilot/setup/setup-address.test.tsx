@@ -180,6 +180,8 @@ describe("set up opens what its link names", () => {
   });
 });
 
+const shownText = () => { const copy = container.cloneNode(true) as Element; copy.querySelectorAll("[hidden]").forEach((part) => part.remove()); return copy.textContent; };
+
 describe("Back and Forward on set up", () => {
   it("follows the address when nothing is unfinished", async () => {
     await open(at(1, 11));
@@ -229,5 +231,67 @@ describe("Back and Forward on set up", () => {
     await settle();
     await act(async () => button("Open the other one").click());
     expect(heading()).toBe("Second Table");
+  });
+});
+
+describe("a late answer to adding a venue", () => {
+  let done: (value: Response) => void;
+  const added = () => {
+    status = { ...status, owned: [{ ...first, venues: [...first.venues, venue(13, "Terrace")] }, second] };
+    return Response.json({ version: 1, kind: "add_venue", businessId: id(1), venueId: id(13), venueName: "Terrace", places: [], replayed: false });
+  };
+  async function startAdding() {
+    await open(at(1, 11));
+    await fill("New venue name", "Terrace");
+    answer = () => new Promise<Response>((resolve) => { done = resolve; });
+    await act(async () => button("Add this venue").click());
+  }
+  const listed = () => [...(field("Venue") as HTMLSelectElement).options].map((option) => option.value);
+
+  it("leaves rooms typed meanwhile where they are, and the new venue in the list", async () => {
+    await startAdding();
+    await fill("Add rooms", "Back store");
+    await act(async () => done(added()));
+    await settle();
+    expect(field("Add rooms")!.value).toBe("Back store");
+    expect(namedNow()).toEqual({ businessId: id(1), venueId: id(11) });
+    expect(field("Venue")!.value).toBe(id(11));
+    expect(listed()).toContain(id(13));
+    expect(container.textContent).toContain("Your new venue is in the Venue list.");
+  });
+
+  it("does not replace the address of a page someone is going back to", async () => {
+    await startAdding();
+    goBackTo(`/pilot/today?businessId=${id(2)}&venueId=${id(21)}`, false);
+    await act(async () => done(added()));
+    await settle();
+    expect(window.location.pathname).toBe("/pilot/today");
+    expect(namedNow()).toEqual({ businessId: id(2), venueId: id(21) });
+  });
+
+  it("does not replace a newer address on the same page", async () => {
+    await startAdding();
+    await act(async () => goBackTo(at(2, 21)));
+    await act(async () => done(added()));
+    await settle();
+    expect(namedNow()).toEqual({ businessId: id(2), venueId: id(21) });
+    expect(heading()).toBe("First Table");
+    expect(listed()).toContain(id(13));
+  });
+
+  it("keeps what was typed meanwhile when the list can't be read, and opens nothing by itself later", async () => {
+    await startAdding();
+    await fill("Add rooms", "Back store");
+    const working = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => init?.method === "POST" ? working(url, init) : Response.json({ message: "Setup is busy." }, { status: 503 }));
+    await act(async () => done(added()));
+    await settle();
+    expect(shownText()).toContain("Anything you typed is still here.");
+    expect(field("Add rooms")!.value).toBe("Back store");
+    vi.mocked(fetch).mockImplementation(working);
+    await act(async () => button("Try again").click());
+    await settle();
+    expect(field("Add rooms")!.value).toBe("Back store");
+    expect(namedNow()).toEqual({ businessId: id(1), venueId: id(11) });
   });
 });
