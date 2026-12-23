@@ -246,6 +246,7 @@ describe("a cost discard with a second window open", () => {
     await tryAgain(); expect(keptRow().status).toBe("prepared");
     await reload(); expect(value.delivery.blocked).toBe(false); expect(value.recoveryBlocked).toBe(false);
     await act(async () => value.confirm(event)); expect(stock).toHaveLength(1); expect(keptRow().status).toBe("recorded");
+    await reload(); expect(pointer()).toBeNull(); expect(value.recoveryBlocked).toBe(false); expect(value.pending).toBeNull();
   });
   it("changes nothing while the browser can’t say whether a copy without a cost went out", async () => {
     await loseDiscardAnswer(); const submission = keptRow().submission; await unmount();
