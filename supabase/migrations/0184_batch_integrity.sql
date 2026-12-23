@@ -2,6 +2,18 @@
 -- Neither command changes. New: one table of given-up operation keys, one guard on stock_operations and one function.
 -- Set-up: counts must be numbers and 'created' a boolean, at most 1000 bottles, and a created lot must match the bottles it began with.
 -- Move: every bottle has a movement of its own. Both checks run as their owner, like the other checks behind check_operation.
+-- Known limits:
+--  * A single set-up counts as earlier than a batch only by its wall-clock time. If the clock steps back between the two, a true
+--    set-up record can be refused, or an untrue one can pass. Equal times count as later, which is allowed.
+--  * A batch that made bottles but says 'created' false, or that reports too few bottles of a lot that was already set up, is not noticed.
+--  * A move does not prove its expectedSourceCount, or that the oldest bottles were taken: the record keeps no picture of the source place.
+--  * One move of 100 bottles still runs its check about 400 times, once for each deferred row (0153, 0154).
+
+-- Both lookups below ask who else set up a lot. These two indexes answer them without reading all operations of the business.
+create index stock_operations_batch_setup_lots_idx on public.stock_operations using gin ((result->'lots') jsonb_path_ops)
+ where kind='physical_materialize_batch';
+create index stock_operations_single_setup_lot_idx on public.stock_operations(owner_tenant_id,(result->>'lotId'),committed_at)
+ where kind='physical_materialize';
 create or replace function stock_internal.check_setup_batch(o public.stock_operations) returns void language plpgsql security definer set search_path='' as $$
 declare c jsonb:=o.canonical_payload->4;begin
  perform stock_internal.setup_batch_command(c);
@@ -14,7 +26,7 @@ declare c jsonb:=o.canonical_payload->4;begin
  if exists(select 1 from jsonb_array_elements(o.result->'lots') item where jsonb_typeof(item->'bottleCount') is distinct from 'number'
  or jsonb_typeof(item->'created') is distinct from 'boolean') or jsonb_typeof(o.result->'createdBottles') is distinct from 'number'
  then raise exception using errcode='23514',message='PHYSICAL_RESULT_BINDING';end if;
- if (o.result->>'createdBottles')::numeric not between 0 and 1000 then raise exception using errcode='23514',message='PHYSICAL_RESULT_BINDING';end if;
+ if (o.result->>'createdBottles')::integer not between 0 and 1000 then raise exception using errcode='23514',message='PHYSICAL_RESULT_BINDING';end if;
  if c->'lotIds' is distinct from (select jsonb_agg(item.value->'lotId' order by item.position) from jsonb_array_elements(o.result->'lots') with ordinality item(value,position))
  or exists(select 1 from jsonb_array_elements(o.result->'lots') item where item is distinct from
  jsonb_build_object('lotId',item->'lotId','bottleCount',(item->>'bottleCount')::integer,'created',(item->>'created')::boolean)
@@ -24,21 +36,29 @@ declare c jsonb:=o.canonical_payload->4;begin
  'venueId',o.venue_id,'command',c,'lots',o.result->'lots','createdBottles',(select coalesce(sum((item->>'bottleCount')::integer) filter(where (item->>'created')::boolean),0)
  from jsonb_array_elements(o.result->'lots') item),'replayed',false)
  then raise exception using errcode='23514',message='PHYSICAL_RESULT_BINDING';end if;
+ if o.result->'lots' @> '[{"created":true}]'::jsonb then
  -- A lot that this batch created had exactly these bottles. Retired bottles count, and bottles that a later sealed count found do not:
  -- such a count inserts one new bottle for each one it finds (0156).
  if exists(select 1 from jsonb_array_elements(o.result->'lots') item where item->'created'='true'::jsonb and (item->>'bottleCount')::bigint is distinct from
- (select count(*) from public.physical_bottles b where b.lot_id=(item->>'lotId')::uuid)
+ (select count(*) from public.physical_bottles b where b.lot_id=(item->>'lotId')::uuid and b.owner_tenant_id=o.owner_tenant_id and b.venue_id=o.venue_id)
  -(select coalesce(sum(greatest((e.after_state->>'packageCount')::bigint-(e.before_state->>'packageCount')::bigint,0)),0)
- from public.physical_stock_events e where e.lot_id=(item->>'lotId')::uuid and e.event_kind='sealed_count'))
+ from public.physical_stock_events e where e.lot_id=(item->>'lotId')::uuid and e.owner_tenant_id=o.owner_tenant_id and e.venue_id=o.venue_id
+ and e.event_kind='sealed_count'))
+ -- It also had exactly the packages that were received. Before a lot is set up only its receipt can add sealed stock (0153), and a
+ -- correction reverses that receipt with a movement of kind 'reverse', which closes the lot. The first posting never changes.
+ or exists(select 1 from jsonb_array_elements(o.result->'lots') item where item->'created'='true'::jsonb and (item->>'bottleCount')::numeric is distinct from
+ (select sum(p.quantity_delta) from public.stock_postings p join public.stock_movements m on m.id=p.movement_id and m.kind='receive'
+ join public.stock_accounts a on a.id=p.account_id and a.kind='available_sealed' where p.lot_id=(item->>'lotId')::uuid
+ and p.owner_tenant_id=o.owner_tenant_id and m.venue_id=o.venue_id and p.unit_kind='package' and p.quantity_delta>0))
  then raise exception using errcode='23514',message='PHYSICAL_SETUP_ORIGIN';end if;
  -- A lot is created once: no other batch says so, and no single set-up came before. A later single set-up adds no bottle and is allowed.
- if exists(select 1 from jsonb_array_elements(o.result->'lots') item join (select claimed.value->>'lotId' as lot_ref from public.stock_operations other
- cross join lateral jsonb_array_elements(other.result->'lots') claimed(value) where other.owner_tenant_id=o.owner_tenant_id and other.id<>o.id
- and other.kind='physical_materialize_batch' and claimed.value->'created'='true'::jsonb
- union all select single.result->>'lotId' from public.stock_operations single where single.owner_tenant_id=o.owner_tenant_id
- and single.kind='physical_materialize' and single.committed_at<=o.committed_at) earlier on earlier.lot_ref=item->>'lotId'
- where item->'created'='true'::jsonb)
+ if exists(select 1 from jsonb_array_elements(o.result->'lots') item where item->'created'='true'::jsonb and (
+ exists(select 1 from public.stock_operations other where other.kind='physical_materialize_batch' and other.owner_tenant_id=o.owner_tenant_id and other.id<>o.id
+ and other.result->'lots' @> jsonb_build_array(jsonb_build_object('lotId',item->'lotId','created',true)))
+ or exists(select 1 from public.stock_operations single where single.kind='physical_materialize' and single.owner_tenant_id=o.owner_tenant_id
+ and single.result->>'lotId'=item->>'lotId' and single.committed_at<o.committed_at)))
  then raise exception using errcode='23514',message='PHYSICAL_SETUP_ORIGIN';end if;
+ end if;
 exception when invalid_parameter_value or invalid_text_representation or numeric_value_out_of_range then
  raise exception using errcode='23514',message='PHYSICAL_COMMAND_EFFECT_BINDING';
 end $$;
@@ -68,6 +88,8 @@ declare c jsonb:=o.canonical_payload->4;moved jsonb;wanted integer;bound integer
  and e.custody_location_id=(c->>'destinationPlaceId')::uuid
  and e.before_state=jsonb_build_object('tenantId',o.owner_tenant_id,'venueId',o.venue_id,'bottleId',b.id,'lotId',b.lot_id,'wineId',b.wine_id,'capturedCapacityMl',b.captured_capacity_ml,
  'remainingMl',b.captured_capacity_ml,'stateVersion',(e.before_state->>'stateVersion')::bigint,'status','sealed','custodyLocationId',c->'sourcePlaceId')
+ -- A null version would equal itself in both comparisons.
+ and case when jsonb_typeof(e.before_state->'stateVersion')='number' then (e.before_state->>'stateVersion')::numeric>=0 else false end
  and e.after_state=e.before_state||jsonb_build_object('stateVersion',(e.before_state->>'stateVersion')::bigint+1,'custodyLocationId',c->'destinationPlaceId')
  and (select count(*) from public.stock_postings p join public.stock_accounts a on a.id=p.account_id where p.movement_id=m.id and p.owner_tenant_id=o.owner_tenant_id
  and p.lot_id=e.lot_id and p.unit_kind='package' and a.owner_tenant_id=o.owner_tenant_id and a.kind='available_sealed' and a.unit_kind='package'
@@ -84,6 +106,13 @@ revoke all on function stock_internal.check_setup_batch(public.stock_operations)
  from public,anon,authenticated,service_role;
 
 -- Batch rows that exist already must pass. A bad one stops this migration here instead of blocking a later pour or count.
+-- Lots that two batches both say they created are found once, for all rows together.
+do $$begin
+ if exists(select 1 from public.stock_operations o cross join lateral jsonb_array_elements(case when jsonb_typeof(o.result->'lots')='array'
+ then o.result->'lots' else '[]'::jsonb end) item where o.kind='physical_materialize_batch' and item->'created'='true'::jsonb
+ group by o.owner_tenant_id,item->>'lotId' having count(*)>1) then
+ raise exception using errcode='23514',message='PHYSICAL_SETUP_ORIGIN';end if;
+end $$;
 do $$declare o public.stock_operations%rowtype;begin
  for o in select * from public.stock_operations where kind in ('physical_materialize_batch','venue_sealed_batch_move') order by committed_at,id loop
  if o.kind='physical_materialize_batch' then perform stock_internal.check_setup_batch(o);else perform stock_internal.check_batch_move(o);end if;
@@ -103,6 +132,7 @@ create table public.pilot_given_up_keys (
  foreign key(venue_id,owner_tenant_id) references public.venues(id,business_id) on delete restrict
 );
 create index pilot_given_up_keys_actor_idx on public.pilot_given_up_keys(actor_id);
+create index pilot_given_up_keys_venue_idx on public.pilot_given_up_keys(venue_id,owner_tenant_id);
 create trigger pilot_given_up_keys_immutable before update or delete on public.pilot_given_up_keys for each row execute function stock_internal.immutable_history();
 alter table public.pilot_given_up_keys enable row level security;
 revoke all on public.pilot_given_up_keys from public,anon,authenticated,service_role;
@@ -121,36 +151,40 @@ create trigger stock_given_up_key before insert on public.stock_operations for e
  when (new.kind in ('physical_materialize_batch','venue_sealed_batch_move')) execute function stock_internal.guard_given_up_key();
 
 -- The answer is the stored receipt, or an object of kind 'stock_key_given_up'. It needs no stock permission, because the sender may have
--- lost it since. It does need a grant, also a revoked one, that covers this venue: others get no answer and take no lock.
--- Lock order: actor, tenant, venue, a part of the order of the commands. An archived business or venue can still be settled.
+-- lost it since. It does need an active grant that covers this venue. A person whose access was revoked learns nothing here.
+-- Locks as in lock_setup_scope (0178) and lock_venue_place_scope (0167): membership gate, actor, grant, tenant, venue. A grant that
+-- changes at the same moment answers 40001 and the caller tries again. An archived business or venue can still be settled.
 create function public.pilot_settle_batch(p_tenant_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
 returns jsonb language plpgsql security definer set search_path='' as $$
-declare actor_ref uuid;payload jsonb;result_value jsonb;given public.pilot_given_up_keys%rowtype;
+declare actor_ref uuid;payload jsonb;result_value jsonb;stored jsonb;given public.pilot_given_up_keys%rowtype;
 begin
  if auth.role() is distinct from 'authenticated' or auth.uid() is null or p_tenant_id is null or p_venue_id is null
  or current_setting('transaction_isolation')<>'read committed' then raise exception using errcode='42501',message='PHYSICAL_PERMISSION_DENIED';end if;
  if p_operation_key is null then raise exception using errcode='22023',message='PHYSICAL_COMMAND_INVALID';end if;
  if p_command->'kind' is not distinct from '"batch_move"'::jsonb then perform stock_internal.batch_move_command(p_command);
  else perform stock_internal.setup_batch_command(p_command);end if;
+ perform scope_internal.grant_membership_gate(false);
  select a.id into actor_ref from public.actors a where a.id=scope_internal.current_actor_id() and a.auth_user_id=auth.uid() and a.disabled_at is null for share;
- if actor_ref is null or not exists(select 1 from public.scope_grants sg where sg.actor_id=actor_ref and sg.tenant_id=p_tenant_id and sg.tenant_kind='business'
- and (sg.scope_kind='business_all' or sg.scope_kind='venue' and sg.venue_id=p_venue_id)) then
- raise exception using errcode='42501',message='PHYSICAL_PERMISSION_DENIED';end if;
+ if actor_ref is null then raise exception using errcode='42501',message='PHYSICAL_PERMISSION_DENIED';end if;
+ perform 1 from public.scope_grants sg where sg.actor_id=actor_ref and sg.tenant_id=p_tenant_id and sg.tenant_kind='business' and sg.revoked_at is null
+ and (sg.scope_kind='business_all' or sg.scope_kind='venue' and sg.venue_id=p_venue_id) order by sg.id limit 1 for no key update;
+ if not found then raise exception using errcode='42501',message='PHYSICAL_PERMISSION_DENIED';end if;
  perform 1 from public.tenants tenant where tenant.id=p_tenant_id and tenant.kind='business' for no key update;
  if not found then raise exception using errcode='42501',message='PHYSICAL_PERMISSION_DENIED';end if;
  perform 1 from public.venues venue where venue.id=p_venue_id and venue.business_id=p_tenant_id for no key update;
- if not found then raise exception using errcode='42501',message='PHYSICAL_PERMISSION_DENIED';end if;
+ if not found or scope_internal.current_actor_id() is distinct from actor_ref then raise exception using errcode='42501',message='PHYSICAL_PERMISSION_DENIED';end if;
  -- From here no batch of this business can commit. The payload names the actor, so the receipt of someone else is a conflict.
  payload:=stock_internal.command_payload(p_tenant_id,p_venue_id,actor_ref,p_command);
- result_value:=stock_internal.replay_physical(p_tenant_id,p_venue_id,p_operation_key,payload);
- if result_value is not null then return result_value;end if;
  result_value:=jsonb_build_object('version',1,'kind','stock_key_given_up','operationKey',p_operation_key,'actorId',actor_ref,
  'tenantId',p_tenant_id,'venueId',p_venue_id,'command',p_command,'replayed',false);
+ -- The caller's own given-up key comes first. Someone else may have used the same key since, and that must not change this answer.
  select * into given from public.pilot_given_up_keys where owner_tenant_id=p_tenant_id and venue_id=p_venue_id
  and operation_key=p_operation_key and actor_id=actor_ref;
  if found then
  if given.canonical_payload<>payload then raise exception using errcode='23505',message='PHYSICAL_OPERATION_CONFLICT';end if;
  return result_value||jsonb_build_object('replayed',true);end if;
+ stored:=stock_internal.replay_physical(p_tenant_id,p_venue_id,p_operation_key,payload);
+ if stored is not null then return stored;end if;
  insert into public.pilot_given_up_keys values(p_tenant_id,p_venue_id,p_operation_key,actor_ref,payload,clock_timestamp());
  return result_value;
 end $$;

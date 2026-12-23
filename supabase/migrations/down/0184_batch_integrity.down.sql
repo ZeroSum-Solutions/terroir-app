@@ -1,5 +1,11 @@
 -- Down 0184: refuse while any key is given up. Without its row a late request for that key could run after all.
 -- Then the exact checks of 0178 return. They accept every batch row that the stricter ones accept, so those rows need no guard.
+-- The row guard must see rows that commit while this file waits for its locks. In another isolation level it would read an older
+-- picture, find no row and drop the table, so such a transaction is refused before the first query.
+do $isolation$begin
+ if current_setting('transaction_isolation')<>'read committed' then
+ raise exception using errcode='25001',message='GIVEN_UP_KEYS_DOWN_REQUIRES_READ_COMMITTED';end if;
+end $isolation$;
 select scope_internal.grant_membership_gate(true);
 lock table public.stock_operations,public.pilot_given_up_keys in access exclusive mode;
 do $$begin
@@ -10,6 +16,8 @@ drop function public.pilot_settle_batch(uuid,uuid,uuid,jsonb);
 drop trigger stock_given_up_key on public.stock_operations;
 drop function stock_internal.guard_given_up_key();
 drop table public.pilot_given_up_keys;
+drop index public.stock_operations_batch_setup_lots_idx;
+drop index public.stock_operations_single_setup_lot_idx;
 create or replace function stock_internal.check_setup_batch(o public.stock_operations) returns void language plpgsql set search_path='' as $$
 declare c jsonb:=o.canonical_payload->4;begin
  perform stock_internal.setup_batch_command(c);
