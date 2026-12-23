@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState, useMemo, useLayoutEffect, startTransition, useContext } from "react";
+import { useEffect, useRef, useState, useMemo, useCallback, useLayoutEffect, startTransition, useContext } from "react";
 import { useWorkspaceAccess, WorkspaceAccessContext } from "../service/workspace-access";
 import { collectionRequestSchema, matchesCollectionResponse, type CollectionRequest, type CollectionWorkspace } from "@/domains/pilot/collection/contract";
 import { readCollectionJournal, beginCollectionOperation, advanceCollectionOutcome, clearCollectionRejected, type CollectionJournal } from "@/domains/pilot/collection/recovery";
@@ -31,6 +31,23 @@ export function useCollectionOperation(data: CollectionWorkspace, refresh: () =>
             setNotice("This device can’t save changes, so nothing can be sent.");
         } });
     } return () => { alive.current = false; }; }, [identity, accessCurrent]);
+    /** Another window moved the saved operation on: show what it saved and let the person look. Only an unreadable save locks. */
+    function showOtherWindow() {
+        try { const saved = readCollectionJournal(localStorage, data); setJournal(saved); setNotice("Another window changed this. What is saved is shown now; check it, then go on. Nothing was sent."); if (saved?.status === "confirmed") refresh(); return true; }
+        catch { setBlocked(true); return false; }
+    }
+    const held = useRef<string | undefined>(undefined);
+    useEffect(() => { held.current = journal?.status === "confirmed" ? journal.request.operationKey : undefined; }, [journal]);
+    /** The saved form moved on in another window, so read its saved operation too: both then show the same moment. */
+    const reread = useCallback(() => {
+        if (!alive.current || !accessCurrent() || activeIdentity.current !== identity || busyRef.current) return;
+        try {
+            const saved = readCollectionJournal(localStorage, identity);
+            setJournal(saved);
+            // What the other window recorded is not in the list shown here yet.
+            if (saved?.status === "confirmed" && saved.request.operationKey !== held.current) refresh();
+        } catch { setBlocked(true); }
+    }, [accessCurrent, identity, refresh]);
     /** Calls `onDispatch` only when the request really leaves this screen, just before it does. */
     async function send(request: CollectionRequest, file?: File, onDispatch?: () => void) {
         if (!current() || busyRef.current || blocked)
@@ -42,13 +59,15 @@ export function useCollectionOperation(data: CollectionWorkspace, refresh: () =>
             const parsed = collectionRequestSchema.parse(request);
             if (parsed.actorUserId !== actorUserId || parsed.scope.actorId !== actorId || parsed.scope.tenantId !== tenantId) throw new Error("collection_scope_changed");
             frozen = beginCollectionOperation(localStorage, parsed, journal);
+            if(frozen.status==="confirmed"||frozen.status==="rejected"){showOutcome(frozen);busyRef.current=false;setBusy(false);return;}
             setJournal(frozen);
-            if(frozen.status==="confirmed"||frozen.status==="rejected"){busyRef.current=false;setBusy(false);return;}
         }
-        catch {
+        catch (error) {
             if (!current()) return;
             busyRef.current = false;
             setBusy(false);
+            const moved = error instanceof Error && (error.message === "collection_journal_changed" || error.message === "unresolved_collection_operation");
+            if (moved && showOtherWindow()) return;
             setBlocked(true);
             try{setJournal(readCollectionJournal(localStorage,data));}catch{}
             setNotice("This device couldn’t save the change, so nothing was sent.");
@@ -124,9 +143,9 @@ export function useCollectionOperation(data: CollectionWorkspace, refresh: () =>
         setJournal(null);
         refresh();
     }
-    catch {
-        try{setJournal(readCollectionJournal(localStorage,data));}catch{}
-        setBlocked(true);
+    catch (error) {
+        if (error instanceof Error && error.message === "collection_journal_changed") { showOtherWindow(); return; }
+        setBlocked(true); setNotice("This device can’t save changes, so nothing can be sent.");
     } }
-    return { journal, busy, blocked, notice, pending: !!journal && journal.status !== "confirmed", send, discardRejected };
+    return { journal, busy, blocked, notice, pending: !!journal && journal.status !== "confirmed", send, discardRejected, reread };
 }
