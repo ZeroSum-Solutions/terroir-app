@@ -122,7 +122,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
   function prepare(submission: ReceiptSubmission) { try { const row = current().rows.find(item => item.operationKey === submission.operationKey); return row ? changeRow(prepareDeliveryRow(row, safeDeliverySubmission(submission))) : false; } catch { return false; } }
   /** True when nothing needed releasing or the released row was retained; false when retention failed. */
   function release(operationKey: string) {
-    try { const row = current().rows.find(item => item.operationKey === operationKey); if (!row || row.status !== "prepared") return true; return changeRow(releaseDeliveryRow(row)); } catch { return false; }
+    try { const row = current().rows.find(item => item.operationKey === operationKey); if (!row || row.status !== "prepared" && row.status !== "legacy_pending") return true; return changeRow(releaseDeliveryRow(row)); } catch { return false; }
   }
   function acknowledge(submission: ReceiptSubmission, receipt: ReceiptView) {
     try { const draft = current(), row = draft.rows.find(item => item.operationKey === submission.operationKey); if (!row) return false;

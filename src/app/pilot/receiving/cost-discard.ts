@@ -32,7 +32,7 @@ export function finishCostDiscard(record: PrivateCostRecord, asked: CostPointer 
       const copy = readPendingReceipt(scope); if (copy.kind === "blocked") return "unfinished";
       // A copy sent without a cost under this key may be in stock already, so its row stays as it was sent. The pointer goes once that is settled.
       if (copy.kind === "pending" && copy.operation.submission.operationKey === operationKey) return "finished";
-      const sent = () => readDeliveryDraft(scope, () => crypto.randomUUID()).rows.some(row => row.operationKey === operationKey && row.status === "prepared");
+      const sent = () => readDeliveryDraft(scope, () => crypto.randomUUID()).rows.some(row => row.operationKey === operationKey && (row.status === "prepared" || row.status === "legacy_pending"));
       // Still sent although this window had nothing to open: its list is out of date, and trying again here can't change that.
       if (sent()) { const opened = release(operationKey); if (sent()) return opened ? "changed" : "unfinished"; }
     }

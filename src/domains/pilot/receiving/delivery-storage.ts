@@ -122,7 +122,7 @@ function writeDeliveryDraft(draft: DeliveryDraft, target: DraftStorage | null, a
         // Safety of this arm rests on its callers. Three have proof that no ledger operation exists for the key: the post-discard release in
         // useReceiving, and in the list's save run (or, for a withdrawn approval, the entry form) a server refusal that proves it (also when a page load finds its key kept) or a request that was never sent. The fourth, `reopenRow`, has
         // no proof: a person looked at the past receipts first, and the row gets a new key. Do not add a caller without one of these.
-        if (old.status === "prepared" && next.status === "review") { if (![releaseDeliveryRow(old), rechooseDeliveryRow(old)].some(row => JSON.stringify(next) === JSON.stringify(row))) return false; } // only the exact release, with or without its wine
+        if ((old.status === "prepared" || old.status === "legacy_pending") && next.status === "review") { if (![releaseDeliveryRow(old), rechooseDeliveryRow(old)].some(row => JSON.stringify(next) === JSON.stringify(row))) return false; } // only the exact release, with or without its wine
         else if (["prepared", "legacy_pending"].includes(old.status)) {
           const normalized = (row: typeof old) => ({ ...row, status: "prepared", receipt: null, legacyReceiptId: null });
           if (!([old.status, old.status === "prepared" ? "recorded" : "legacy_recorded"].includes(next.status)) || JSON.stringify(normalized(old)) !== JSON.stringify(normalized(next))) return false;
