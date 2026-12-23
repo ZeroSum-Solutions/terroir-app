@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vitest";
+import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
+import type { LocatedBottle, StockLot, StockWorkspace } from "@/domains/custody/stock-read";
+import { sampleCellar } from "../tour/sample-cellar";
+import { liveCellar, rowAmount, wineTitle } from "./live-model";
+import { openingOrder, redScreen, ripeness, stateAt, windowWords, yearRange } from "./model";
+
+const wine = { ...sampleCellar(2026)[0], from: 2028, until: 2030 };
+
+describe("drinking window", () => {
+  it("changes state on the first and last year of the window", () => {
+    expect([2027, 2028, 2030, 2031].map((year) => stateAt(wine, year))).toEqual(["young", "ready", "ready", "past"]);
+    expect(windowWords({ ...wine, until: 2028 }, 2028).text).toBe("At its best in 2028.");
+  });
+  it("always lets the year control reach this year", () => {
+    expect(yearRange(wine, 2020)).toEqual({ start: 2020, end: 2032 });
+    expect(yearRange(wine, 2040)).toEqual({ start: 2026, end: 2040 });
+  });
+  it("fills from empty to full as the window opens, and stays full", () => {
+    expect([2026, 2027, 2028, 2035].map((year) => ripeness(wine, year, 2026))).toEqual([0, 0.5, 1, 1]);
+  });
+  it("puts ready wines first, then past, then young, and leaves out wines with no sealed bottle", () => {
+    const make = (name: string, from: number, until: number, bottles = 1) => ({ ...wine, id: name, from, until, bottles });
+    const order = openingOrder([make("young", 2030, 2031), make("past", 2019, 2020), make("later", 2020, 2030), make("soon", 2020, 2026), make("gone", 2020, 2026, 0)], 2026);
+    expect(order.map((item) => item.id)).toEqual(["soon", "later", "past", "young"]);
+  });
+  it("falls back to the cellar for an unknown screen", () => {
+    expect([redScreen("pour"), redScreen("nope"), redScreen(["open"]), redScreen(undefined)]).toEqual(["pour", "cellar", "cellar", "cellar"]);
+  });
+});
+
+const identity = { wineId: bottle.wineId, packageId: id(16), producerName: "Grower", wineName: "Cuvée", vintageKind: "year" as const, vintageYear: 2021, volumeMl: 750 };
+const located = (number: number, status: "sealed" | "open", place: string, label: string): LocatedBottle => ({
+  bottle: { ...bottle, bottleId: id(number), status, remainingMl: status === "open" ? 400 : 750 }, custodyLocationId: place, locationLabel: label, identity });
+const lot = (place: string, label: string, packageCount: number): StockLot => ({ lotId: bottle.lotId, tenantId: scope.tenantId, venueId: scope.venueId,
+  custodyLocationId: place, locationLabel: label, packageCount, packageVolumeMl: 750, materializedCount: 0, identity });
+const stock = (bottles: LocatedBottle[], lots: StockLot[]): StockWorkspace => ({ actorUserId: id(90), scope, context: { businessName: "Business", venueName: "Venue" }, bottles, lots,
+  observation: { startedAt: "2026-10-14T12:00:00.000Z", completedAt: "2026-10-14T12:00:02.000Z", consistency: "multiquery" } });
+
+describe("live cellar", () => {
+  it("totals sealed and open bottles and orders places by how much they hold", () => {
+    const view = liveCellar(stock([located(100, "open", id(30), "Bar")], [lot(id(30), "Bar", 2), lot(id(31), "Wall", 9), lot(id(32), "Empty", 0)]));
+    expect(view).toMatchObject({ sealed: 11, open: 1, openMl: 400, unsettled: false });
+    expect(view.places.map((place) => [place.label, place.count])).toEqual([["Wall", 9], ["Bar", 2]]);
+    expect(rowAmount(view.places[1].rows[0])).toBe("2 sealed, 1 open");
+  });
+  it("keeps a place that holds only an open bottle", () => {
+    const view = liveCellar(stock([located(100, "open", id(30), "Bar")], []));
+    expect(view.places[0]).toMatchObject({ label: "Bar", count: 0 });
+    expect(rowAmount(view.places[0].rows[0])).toBe("1 open");
+  });
+  it("marks stock whose reads disagree", () => {
+    const view = liveCellar(stock([located(100, "sealed", id(30), "Bar"), located(101, "sealed", id(30), "Bar")], [lot(id(30), "Bar", 1)]));
+    expect([view.unsettled, view.places[0].unsettled]).toEqual([true, true]);
+  });
+  it("names the vintage only when it is known", () => {
+    expect(wineTitle(identity)).toBe("Cuvée 2021");
+    expect(wineTitle({ ...identity, vintageKind: "non_vintage", vintageYear: null } as Parameters<typeof wineTitle>[0])).toBe("Cuvée NV");
+  });
+});

@@ -182,6 +182,15 @@ alone is not adoption. Inspect dependencies, external calls and accessibility
 before importing. Grow one internal component system; palette/font/framework
 choices are open to this session's direction and scoped dependency review.
 
+## Red Field (trial)
+
+A second look on trial at `/pilot/design/red-field` (sample cellar) and `/pilot/cellar` (live stock). It does not replace the tokens above, which still govern every other screen. Its colours and type live in `src/app/pilot/red-field/red-field.css`, scoped to `[data-look="red-field"]`, and it is always light.
+
+- One red field, one very large number, real bottle photographs. Red is the brand here, so risk is always said in words and never by red alone.
+- The red is `#e4290f` and the ink is `#000000`, a shade off the source, so small text on red passes 4.5:1 both ways. `red-field-palette.test.ts` holds that.
+- A bottle photograph stands for a wine's colour. Live stock records no colour, so there the bottles are decoration and name no wine.
+- The year control replaces the source's pinned scroll: the red fills as the wine ripens.
+
 ## Evidence and consistency
 
 Keep semantic tokens consistent between this YAML and CSS. Contrast checks,

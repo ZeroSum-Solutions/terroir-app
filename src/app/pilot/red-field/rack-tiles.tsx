@@ -1,0 +1,47 @@
+"use client";
+
+import { motion } from "motion/react";
+import Image, { type StaticImageData } from "next/image";
+import { useTerroirReducedMotion } from "@/components/terroir-ui/use-reduced-motion";
+import { cn } from "@/lib/utils";
+import { Bottle } from "./bottle";
+import darkWhite from "./media/dark-white.webp";
+import { CountUp } from "./parts";
+
+export type RackTile = { id: string; label: string; count: number; photos: StaticImageData[] };
+
+/** Fields in the order the tiles use them; the pattern repeats when there are more than four. */
+const FIELDS = ["bg-(--rf-red)", "bg-(--rf-ink) text-(--rf-white)", "bg-(--rf-white)", "bg-(--rf-pink)"];
+
+export function RackTiles({ tiles, onOpen }: { tiles: RackTile[]; onOpen: (id: string) => void }) {
+  const reduced = useTerroirReducedMotion();
+  return (
+    <ul className="mt-8 grid grid-cols-2 gap-3 lg:mt-14 lg:grid-cols-[2fr_1.3fr_1.1fr_1.1fr] lg:gap-4">
+      {tiles.map((tile, index) => {
+        const field = index % 4, wide = field < 2;
+        // A long place name or a tile left alone on its row needs the full width on a phone.
+        const alone = field === 2 && index === tiles.length - 1;
+        return (
+          <motion.li key={tile.id} className={wide || alone ? "col-span-2 lg:col-span-1" : ""} initial={reduced ? false : { y: 48, opacity: 0 }}
+            whileInView={{ y: 0, opacity: 1 }} viewport={{ once: true, margin: "0px 0px -40px" }}
+            transition={{ type: "spring", stiffness: 130, damping: 22, delay: field * 0.08 }}>
+            <button type="button" onClick={() => onOpen(tile.id)}
+              className={cn("group relative isolate block w-full overflow-hidden rounded-[28px] text-left lg:h-[580px]", field === 0 ? "h-80" : "h-72", FIELDS[field])}>
+              {field === 1 ? <Image src={darkWhite} alt="" unoptimized className="absolute inset-0 -z-10 h-full w-full object-cover object-[60%_38%] transition-transform duration-700 group-hover:scale-105" /> : null}
+              <span className="absolute left-5 top-5 z-10 block max-w-[75%] lg:left-7 lg:top-7">
+                <span className={cn(field === 0 ? "text-7xl lg:text-9xl" : wide ? "text-7xl" : "text-6xl lg:text-7xl", "rf-display block font-extrabold leading-[0.85] tracking-tight tabular-nums")}><CountUp value={tile.count} /></span>
+                <span className="mt-3 block break-words text-xl font-semibold leading-tight">{tile.label}</span>
+              </span>
+              {field === 1 ? null : tile.photos.slice(0, field === 0 ? 2 : 1).map((photo, at) => (
+                <span key={at} className={cn("absolute block mix-blend-multiply transition-transform duration-500 group-hover:-translate-y-4",
+                  field === 0 ? (at === 0 ? "right-6 top-4 lg:right-7 lg:top-[90px]" : "right-[34%] top-14 delay-75 lg:right-[38%] lg:top-[150px]") : "right-4 top-[116px] lg:right-7 lg:top-[180px]")}>
+                  <Bottle photo={photo} className={cn("w-auto max-w-none", field === 0 ? "h-[400px] lg:h-[680px]" : "h-[330px] lg:h-[640px]")} />
+                </span>
+              ))}
+            </button>
+          </motion.li>
+        );
+      })}
+    </ul>
+  );
+}

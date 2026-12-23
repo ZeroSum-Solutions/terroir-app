@@ -1,0 +1,63 @@
+/*
+ * Red Field: a trial look, white, red and black. It is additive: nothing here
+ * changes a screen that does not carry data-look="red-field".
+ * Red is #e4290f and small text on it is pure black or pure white, so both
+ * pairs clear 4.5:1 (red-field-palette.test.ts).
+ * Fonts: SIL OFL, licence texts beside the files.
+ */
+@font-face { font-family: "Funnel Display"; font-weight: 300 800; font-display: swap; src: url("./fonts/funnel-display-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Funnel Display"; font-weight: 300 800; font-display: swap; src: url("./fonts/funnel-display-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Host Grotesk"; font-weight: 300 800; font-display: swap; src: url("./fonts/host-grotesk-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Host Grotesk"; font-weight: 300 800; font-display: swap; src: url("./fonts/host-grotesk-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+
+[data-look="red-field"] {
+  --rf-field: #e5e5e2;
+  --rf-ink: #000000;
+  --rf-red: #e4290f;
+  --rf-white: #ffffff;
+  --rf-soft: #5a5856;
+  --rf-pink: #f0a9b4;
+  --rf-display: "Funnel Display", ui-sans-serif, system-ui, sans-serif;
+  color-scheme: light;
+  background: var(--rf-field);
+  color: var(--rf-ink);
+  font-family: "Host Grotesk", ui-sans-serif, system-ui, sans-serif;
+}
+[data-look="red-field"] .rf-display { font-family: var(--rf-display); }
+[data-look="red-field"] :focus-visible { outline: 3px solid var(--rf-ink); outline-offset: 3px; }
+[data-look="red-field"] .rf-on-dark:focus-visible { outline-color: var(--rf-white); }
+[data-look="red-field"] .rf-scroll { scrollbar-width: none; }
+[data-look="red-field"] .rf-scroll::-webkit-scrollbar { display: none; }
+
+.rf-sheet::backdrop { background: rgb(0 0 0 / 0.6); }
+
+/* The year control: a 44px target over a 12px track that the screen draws itself. */
+.rf-years { appearance: none; background: transparent; cursor: grab; touch-action: pan-y; }
+.rf-years:focus-visible { outline-offset: -2px !important; }
+.rf-years:active { cursor: grabbing; }
+.rf-years::-webkit-slider-runnable-track { height: 44px; background: transparent; }
+.rf-years::-moz-range-track { height: 44px; background: transparent; }
+.rf-years::-webkit-slider-thumb { appearance: none; margin-top: 6px; width: 32px; height: 32px; border-radius: 999px; background: var(--rf-white); border: 9px solid var(--rf-ink); }
+.rf-years::-moz-range-thumb { width: 14px; height: 14px; border-radius: 999px; background: var(--rf-white); border: 9px solid var(--rf-ink); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .rf-sheet[open] { animation: rf-sheet-in 320ms cubic-bezier(0.32, 0.72, 0, 1); }
+  @keyframes rf-sheet-in { from { transform: translateY(40%); opacity: 0; } }
+}
+
+/* The preview brings its own navigation, so the shell leaves no room for one. */
+.lit-rack-shell:has([data-look="red-field"][data-chrome="own"]) .lit-rack-content { padding-block-end: 0; }
+
+/* A live screen keeps the app's own navigation, in this look's colours. */
+.lit-rack-shell:has([data-look="red-field"][data-chrome="app"]) {
+  --t-canvas: #e5e5e2; --t-surface: #ffffff; --t-surface-raised: #ffffff; --t-wash: #e5e5e2;
+  --t-ink: #000000; --t-ink-soft: #3d3b3a; --t-grey: #5a5856; --t-mark: #e4290f; --t-focus: #000000;
+  --t-rule: #d2d2ce; --t-rule-strong: #b4b4b0; --t-edge: #d2d2ce; --t-glass: rgb(255 255 255 / 0.82); --t-glass-solid: #ffffff; --t-glass-edge: rgb(255 255 255 / 0.6);
+  --t-btn-glass-bg: #ffffff; --t-btn-glass-shadow: none; --t-shadow-card: none; --t-shadow-glass: 0 8px 30px rgb(11 10 10 / 0.14); --t-card-highlight: transparent;
+  background: #e5e5e2; color: #000000; color-scheme: light; font-family: "Host Grotesk", ui-sans-serif, system-ui, sans-serif;
+}
+.lit-rack-shell:has([data-look="red-field"][data-chrome="app"]) .lit-rack-brand { font-family: "Funnel Display", ui-sans-serif, system-ui, sans-serif; font-weight: 800; }
+@media (max-width: 1023px) {
+  .lit-rack-shell:has([data-look="red-field"][data-chrome="app"]) .lit-rack-tabs { inset-inline: 16px; inset-block-end: calc(12px + var(--safe-bottom)); min-block-size: 0; padding: 6px; border: 1px solid rgb(255 255 255 / 0.6); border-radius: 999px; }
+  .lit-rack-shell:has([data-look="red-field"][data-chrome="app"]) .lit-rack-tabs a { border-radius: 999px; }
+}

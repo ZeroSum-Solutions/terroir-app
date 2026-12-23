@@ -114,6 +114,8 @@ describe("candidate route policy", () => {
     ["/pilot", "candidate-page"],
     ["/pilot/receiving", "candidate-page"],
     ["/pilot/design", "candidate-page"],
+    ["/pilot/design/red-field", "candidate-page"],
+    ["/pilot/cellar", "candidate-page"],
     ["/pilot/start", "candidate-page"],
     ["/pilot/service", "candidate-page"],
     ["/pilot/count", "candidate-page"],
