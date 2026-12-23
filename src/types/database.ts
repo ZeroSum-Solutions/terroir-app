@@ -3503,6 +3503,52 @@ export type Database = {
           },
         ]
       }
+      pilot_venue_settings: {
+        Row: {
+          currency: string | null
+          day_start_hour: number | null
+          owner_tenant_id: string
+          time_zone: string | null
+          updated_at: string
+          updated_by_actor_id: string
+          venue_id: string
+          version: number
+        }
+        Insert: {
+          currency?: string | null
+          day_start_hour?: number | null
+          owner_tenant_id: string
+          time_zone?: string | null
+          updated_at: string
+          updated_by_actor_id: string
+          venue_id: string
+          version: number
+        }
+        Update: {
+          currency?: string | null
+          day_start_hour?: number | null
+          owner_tenant_id?: string
+          time_zone?: string | null
+          updated_at?: string
+          updated_by_actor_id?: string
+          venue_id?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pilot_venue_settings_updated_by_actor_id_fkey"
+            columns: ["updated_by_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pilot_venue_settings_venue_id_owner_tenant_id_fkey"
+            columns: ["venue_id", "owner_tenant_id"]
+            referencedRelation: "venues"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
       pilot_venues: {
         Row: {
           business_id: string
@@ -6641,6 +6687,10 @@ export type Database = {
         Args: { p_business_id: string; p_id?: string; p_venue_id: string }
         Returns: Json
       }
+      pilot_read_venue_settings: {
+        Args: { p_business_id: string; p_venue_id: string }
+        Returns: Json
+      }
       pilot_setup_add_venue: {
         Args: {
           p_business_id: string
@@ -6665,6 +6715,16 @@ export type Database = {
           p_places: Json
           p_request_key: string
           p_venue_name: string
+        }
+        Returns: Json
+      }
+      pilot_setup_save_venue_settings: {
+        Args: {
+          p_business_id: string
+          p_expected_version: number
+          p_request_key: string
+          p_settings: Json
+          p_venue_id: string
         }
         Returns: Json
       }
