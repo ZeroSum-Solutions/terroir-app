@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actorUserId, id, mappingReceipt, mappingRequest, scope, v2Receipt, v2Request } from "@/domains/pilot/pos/mapping.fixtures.test-helper";
+import { id, mappingReceipt, mappingRequest, v2Receipt, v2Request } from "@/domains/pilot/pos/mapping.fixtures.test-helper";
 import { importReceipt, importRequest } from "@/domains/pilot/pos/import.fixtures.test-helper";
 import { createRequest, receipt as placeReceipt } from "@/domains/custody/venue-place.fixtures.test-helper";
 import { safeCode } from "@/lib/observability/failure-codes";
