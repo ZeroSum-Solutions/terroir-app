@@ -3,6 +3,7 @@
 -- Replaces the 0155 service command (behind the 0162 transport wrapper) with one more check and nothing else: the same
 -- locks in the same order, the same refusal as any other undo that is not allowed, and a replayed key is still answered
 -- first. Signature, access rights and stored history stay as they are. 0177 holds the same rule for whole bottles.
+-- Install with callers quiesced.
 create or replace function stock_internal.pilot_commit_physical_service_0155_transport(p_tenant_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare g public.scope_grants%rowtype; b public.physical_bottles%rowtype; old_b public.physical_bottles%rowtype;
