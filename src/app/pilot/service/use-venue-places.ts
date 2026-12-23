@@ -76,6 +76,8 @@ export function useVenuePlaces(actorUserId:string,input:CustodyScope,externalLoc
  }
 
  function clear(){if(!accessCurrent()||!recovery||sending.current||loadingRef.current||blocked)return;const next=clearVenuePlace(recovery);if(next){restore(next);setConfirmed(false);refresh();}else{setBlocked(true);setNotice("The saved place change was changed in another tab. It is still kept; reload the page.");}}
+ /** What was kept was set aside by someone who can no longer send it: what is stored and the places are read again. */
+ function afterSetAside(){epoch.current++;snapshot.current=null;state.current=null;loadingRef.current=true;setLoading(true);setLoaded(null);setConfirmed(false);setRevision(v=>v+1);onCommitted();}
  const activate=useCallback(()=>{setActive(true);return()=>setActive(false);},[]);
- return{allowed,current,draft,pending,dirty,notice,busy,loading,blocked,confirmed,setConfirmed,change,send,clear,refresh,activate,unsaved:!!unpersisted,retryUnpersisted,discardUnpersisted,locked:externalLocked||!allowed||loading||busy||blocked||!!recovery?.journal};
+ return{allowed,current,draft,pending,dirty,notice,busy,loading,blocked,confirmed,setConfirmed,change,send,clear,afterSetAside,refresh,activate,unsaved:!!unpersisted,retryUnpersisted,discardUnpersisted,locked:externalLocked||!allowed||loading||busy||blocked||!!recovery?.journal};
 }

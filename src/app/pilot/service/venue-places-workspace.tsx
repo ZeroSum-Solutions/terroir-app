@@ -5,6 +5,7 @@ import { SelectField } from "@/components/terroir-ui/select-field";
 import type {LocatedBottle} from "@/domains/custody/stock-read";
 import {venuePlacePath, type VenuePlace} from "@/domains/custody/venue-place-contract";
 import type {useVenuePlaces} from "./use-venue-places";
+import {SetAside} from "./venue-places-set-aside";
 import {bottleStatusWord, refsFor, shortRef} from "./service-words";
 import {destinationChoices, missingFromVenuePlace, parentChoices, tidyVenuePlaceText} from "./venue-place-missing";
 
@@ -51,6 +52,7 @@ export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,lock
    {p.pending?<PressButton disabled={p.busy||p.blocked||locked||!p.allowed} onClick={()=>void p.send()}>Check and send the place change again</PressButton>
     :<PressButton disabled={p.loading||p.busy||p.blocked||!p.allowed} onClick={p.clear}>{journal.status==="confirmed"?"Done":"Clear this place change"}</PressButton>}
    {journal.status==="rejected"&&<p>Places or the bottle changed before this arrived. Clear it, then try again.</p>}
+   {p.pending&&!(command.kind==="create"?managePlaces:placeSealed)&&<SetAside actorUserId={recovery.actorUserId} scope={recovery.scope} onSetAside={p.afterSetAside}/>}
   </section>}
   {!managePlaces&&!placeSealed&&<p>Your account can’t add places or move bottles here. Ask the restaurant’s owner if you need to.</p>}
   {!journal&&<>
