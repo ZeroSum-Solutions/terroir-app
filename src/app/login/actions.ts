@@ -9,15 +9,17 @@ import { appUrl, authCallbackUrl, loginUrl } from "@/lib/auth/redirects";
 import { createClient } from "@/lib/supabase/server";
 
 const EmailSchema = z.string().trim().toLowerCase().email();
+/** Sign-in accepts older, shorter passwords; a new one must meet the Auth minimum. */
 const PasswordSchema = z.string().min(6).max(256);
+const NewPasswordSchema = PasswordSchema.min(8);
 
 function getEmail(formData: FormData): string | null {
   const parsed = EmailSchema.safeParse(formData.get("email"));
   return parsed.success ? parsed.data : null;
 }
 
-function getPassword(formData: FormData): string | null {
-  const parsed = PasswordSchema.safeParse(formData.get("password"));
+function getPassword(formData: FormData, schema = PasswordSchema): string | null {
+  const parsed = schema.safeParse(formData.get("password"));
   return parsed.success ? parsed.data : null;
 }
 
@@ -99,7 +101,7 @@ export async function signUpWithPassword(formData: FormData) {
   if (!email) {
     redirect(loginUrl({ next, signup: true, error: "invalid_email" }));
   }
-  const password = getPassword(formData);
+  const password = getPassword(formData, NewPasswordSchema);
   if (!password) {
     redirect(loginUrl({ next, signup: true, error: "invalid_password" }));
   }

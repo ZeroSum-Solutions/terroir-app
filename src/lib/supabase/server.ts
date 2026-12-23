@@ -2,6 +2,7 @@ import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import type { Database } from "@/types/database";
 import { requireSupabasePublicConfig } from "@/lib/supabase/config";
+import { sessionCookieOptions } from "@/lib/supabase/session-cookies";
 
 /**
  * Server-side Supabase client for Server Components, Server Actions,
@@ -25,7 +26,7 @@ async function createCookieClient(deferWrites: boolean, transport?: typeof fetch
     config.url,
     config.publishableKey,
     {
-      ...(config.cookieName ? { cookieOptions: { name: config.cookieName } } : {}),
+      cookieOptions: sessionCookieOptions(config.cookieName),
       ...(transport ? { global: { fetch: transport } } : {}),
       cookies: {
         getAll() {

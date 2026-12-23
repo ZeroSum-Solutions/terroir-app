@@ -127,8 +127,8 @@ describe("agent tool ports over the pilot reads", () => {
       wineName: "Cuvee 1", producerId: id(902), producerName: "Producer 1", countryCode: "FR" }]);
     const { client } = stubClient({});
     const ports = createAgentToolPorts(client, now);
-    const receipts = await ports.receiving.readReceiptLines(scope);
-    expect(vi.mocked(readReceiptHistory)).toHaveBeenCalledWith(client, { businessId: id(1), venueId: id(2) });
+    const receipts = await ports.receiving.readReceiptLines(scope, { receiptId: id(601) });
+    expect(vi.mocked(readReceiptHistory)).toHaveBeenCalledWith(client, { businessId: id(1), venueId: id(2) }, { receiptId: id(601) });
     expect(receipts.observedAt).toBe(NOW.toISOString());
     expect(receipts.rows[0]).toMatchObject({ receiptId: id(601), packageCount: 6, volumeMl: 750 });
     expect(receipts.rows[0]).toMatchObject({ reversed: true, reversedAt: "2026-06-02T10:00:00.000Z", correctionEventId: id(1201) });

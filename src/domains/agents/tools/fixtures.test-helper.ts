@@ -106,9 +106,9 @@ export function fakePorts(data: FakeData = {}) {
       record("bottles", scope, bottleId);
       return data.bottles?.find((row) => row.bottleId === bottleId) ?? null;
     } },
-    receiving: { async readReceiptLines(scope) {
+    receiving: { async readReceiptLines(scope, bound) {
       const read = calls.filter((call) => call.port === "receiving").length;
-      record("receiving", scope);
+      record("receiving", scope, bound);
       const rows = read === 0 ? data.receipts : data.laterReceipts?.[Math.min(read, data.laterReceipts.length) - 1] ?? data.receipts;
       return { rows: rows ?? [], observedAt: OBSERVED };
     } },
