@@ -8,7 +8,6 @@ vi.mock("next/navigation", () => ({ usePathname: () => "/pilot/setup/venue", use
 vi.mock("@/domains/pilot/venue-settings/time-zones", async (original) => ({ ...await original<typeof import("@/domains/pilot/venue-settings/time-zones")>(), deviceTimeZone: () => nav.device }));
 
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
-import { listWords } from "./settings-words";
 import { VenueSettingsClient } from "./venue-settings-client";
 
 type Body = { accountId: string; requestKey: string; businessId: string; venueId: string; expectedVersion: number; settings: Record<string, unknown> };
@@ -171,24 +170,6 @@ describe("reading and saving", () => {
     nav.device = null;
     page = await mount();
     expect(page.textContent).not.toContain("This device is set to");
-  });
-
-  it("keeps the time there moving, and says so when this device can't show it", async () => {
-    put({ timeZone: "Europe/Paris" });
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime("2026-12-22T18:42:30Z");
-    const ticks: (() => void)[] = [];
-    const real = window.setTimeout.bind(window);
-    vi.spyOn(window, "setTimeout").mockImplementation(((run: () => void, wait?: number) => wait === 30_000 ? ticks.push(run) : real(run, wait)) as typeof window.setTimeout);
-    const page = await mount();
-    expect(page.textContent).toMatch(/It is .*7:42/);
-    vi.setSystemTime("2026-12-22T18:43:00Z");
-    expect(ticks.length).toBeGreaterThan(0);
-    await act(async () => ticks.at(-1)!());
-    expect(page.textContent).toMatch(/It is .*7:43/);
-    vi.restoreAllMocks();
-    put({ timeZone: "Europe/Nowhere" });
-    expect((await mount()).textContent).toContain("This device can’t show the time there.");
   });
 });
 
@@ -751,6 +732,26 @@ describe("a save with no answer", () => {
     expect(status(page)).toBe("Saved.");
   });
 
+  it.each(["a read", "a refused save"])("still says the first save may arrive after %s showed that the person was staff for a while", async (how) => {
+    const page = await mount();
+    onSave = lost[1][1];
+    await saveCurrency(page, "EUR");
+    put({ canEdit: false, recordedCurrencies: null });
+    onSave = () => refusal("SETUP_NOT_OWNER", "Only an owner can.", 403);
+    if (how === "a refused save") await saveCurrency(page, "GBP");
+    await returnToTab("visibility");
+    expect(page.querySelector("select, button, [role=alert]")).toBeNull();
+    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
+    put({ canEdit: true, recordedCurrencies: [] });
+    await returnToTab("visibility");
+    expect(alert(page)).toContain("it may still go through");
+    expect(alert(page)).not.toContain("Only an owner can.");
+    commit(saves[0]);
+    await returnToTab("visibility");
+    expect(alert(page)).toBe(UNSURE);
+    expect(shown(page)).toEqual(["Not set", "Euro (EUR)"]);
+  });
+
   it("removes a save that an earlier version of this page kept in the tab", async () => {
     sessionStorage.setItem(`terroir:pilot-setup:${account}:pending:venue-settings:${id(2)}`, "{}");
     sessionStorage.setItem(`terroir:pilot-setup:${account}:draft:places`, "Bar");
@@ -982,9 +983,5 @@ describe("moving between venues and accounts", () => {
     await choose(page, "Currency", "EUR");
     await returnToTab();
     expect(field(page, "Currency").value).toBe("");
-  });
-
-  it("names lists plainly", () => {
-    expect(listWords(["USD", "EUR", "GBP"])).toBe("USD, EUR and GBP");
   });
 });

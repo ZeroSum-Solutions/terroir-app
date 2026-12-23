@@ -172,7 +172,7 @@ export function VenueSettingsClient() {
         ) : null}
         {unfinished ? <p role="status" className="text-control text-ink-soft">This page has something unfinished. Save or undo it, then switch venues.</p> : null}
         {load.kind === "ready" ? (
-          <VenueSettingsPanel key={`${load.settings.accountId}:${load.venue.venueId}:${load.settings.canEdit}`} venueName={load.venue.venueName} settings={load.settings}
+          <VenueSettingsPanel key={`${load.settings.accountId}:${load.venue.venueId}`} venueName={load.venue.venueName} settings={load.settings}
             hidden={held !== null} cleared={cleared} refresh={() => refresh(load.settings)} onSomeoneElse={(message) => gone({ kind: "unavailable", message })} onRefused={refuse} onFinished={letGo} />
         ) : null}
       </div>
