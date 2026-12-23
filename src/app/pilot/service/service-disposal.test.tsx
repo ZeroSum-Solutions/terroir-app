@@ -20,7 +20,8 @@ vi.mock("motion/react", () => {
 const sealed = { ...openBottle, status: "sealed" as const, remainingMl: 750, stateVersion: 1 };
 const other = { ...sealed, bottleId: id(7) };
 type Bottle = Omit<typeof sealed, "status"> & { status: "sealed" | "open" | "closed" };
-/** The stock and the ledger behind the page. A used key gets its first answer back, as migration 0176 does. */
+/** The stock and the ledger behind the page. A used key gets its first answer back, as migration 0176 does.
+    It stands in for the route: whether /api/pilot/service takes a write-off is not shown here. */
 let stock: Bottle[], place: string, ledger: Map<string, string>, bodies: string[], answer: "arrives" | "lost" | "stale", stockAnswers: boolean;
 let root: Root, container: HTMLDivElement;
 
@@ -88,6 +89,8 @@ describe("choosing and confirming", () => {
       expect(item.getAttribute("aria-label")).toContain(`Rosé, Bin A5, bottle ${sealed.bottleId.slice(-6)}`);
     }
     expect(card(other.bottleId).querySelector("[data-disposal]")).toBeNull();
+    await press("Write off", card()); await press("Cancel", card());
+    expect(button("Open bottle", card()).getAttribute("data-tone")).toBe("primary"); expect(button("Write off", card()).getAttribute("data-tone")).toBe("secondary");
   });
   it("names the wine, vintage, place and bottle, says it can't be undone here, and takes the focus", async () => {
     await mount(); await press("Write off", card());

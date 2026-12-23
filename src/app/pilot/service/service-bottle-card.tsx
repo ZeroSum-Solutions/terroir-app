@@ -71,7 +71,7 @@ export function ServiceActionForm({ row, refusal, draft, recorded, awaiting, sto
     <form className="space-y-md" onSubmit={event => { event.preventDefault(); onSubmit(); }}>
       {choices.length && !action && !recorded && !stockBehind ? <p className="text-control">Choose what happened.</p> : null}
       {choices.length ? <div role="group" aria-label="What happened" className="flex flex-wrap gap-sm">
-        {choices.map(choice => <PressButton key={choice} aria-pressed={action === choice} className={action === choice ? styles.selectedButton : ""}
+        {choices.map(choice => <PressButton key={choice} tone={choice === "open" && !action ? "primary" : "secondary"} aria-pressed={action === choice} className={action === choice ? styles.selectedButton : ""}
           disabled={locked} onClick={() => onChange({ action: choice })}>{ACTION_NAME[choice]}</PressButton>)}
         {row.bottle.status === "sealed" ? <DisposalButtons disabled={locked} onChoose={onDispose} /> : null}
       </div> : null}
