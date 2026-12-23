@@ -18,6 +18,7 @@ const TOOL_DATA_CLASS: Readonly<Record<string, AllowedDataClass>> = {
   bottle_history: "stock_summary",
   recent_receiving: "stock_summary",
   receiving_recent: "stock_summary",
+  find_wines: "wine_facts",
 };
 
 export const DENIED_FACT_LABEL_TOKENS = [
@@ -38,7 +39,21 @@ const PRIVATE_TITLE_PATTERNS = [
 ];
 
 export const isRecord = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+/** The rows of a list that may be sent: its first ones. `overLongLists` says when that left any out. */
 export const asArray = (v: unknown): unknown[] => (Array.isArray(v) ? v.slice(0, MAX_ARRAY_ITEMS) : []);
+/** The same for a list written oldest first: its newest rows, still in order. */
+export const latestOf = (v: unknown): unknown[] => (Array.isArray(v) ? v.slice(-MAX_ARRAY_ITEMS) : []);
+/** Every row, sent or not. Tokens are given out from these, so a token never depends on how much was cut. */
+export const everyRow = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
+/** Lists that are never sent, whatever their length. The app withholds them on purpose, so they cut nothing short. */
+const NEVER_SENT = new Set(["costs"]);
+
+/** True when any list in a tool result that is sent, however deep, has more rows than are sent. */
+export function overLongLists(v: unknown): boolean {
+  if (Array.isArray(v)) return v.length > MAX_ARRAY_ITEMS || v.some(overLongLists);
+  return isRecord(v) && Object.entries(v).some(([key, value]) => !NEVER_SENT.has(key) && overLongLists(value));
+}
 
 export function requiredDataClassForTool(toolName: string): AllowedDataClass | null {
   return TOOL_DATA_CLASS[toolName.trim()] ?? null;
@@ -77,7 +92,7 @@ export function registerId(v: unknown, registry: RefRegistry, privateIds: Readon
 }
 
 export function registerEvidenceIds(v: unknown, registry: RefRegistry, privateIds: ReadonlySet<string>): void {
-  for (const item of asArray(v)) {
+  for (const item of everyRow(v)) {
     if (typeof item !== "string") continue;
     for (const match of item.matchAll(UUID_GLOBAL)) {
       const canon = canonicalId(match[0]);

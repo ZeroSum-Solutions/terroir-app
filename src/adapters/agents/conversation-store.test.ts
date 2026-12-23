@@ -131,6 +131,17 @@ describe("createConversationStore", () => {
     expect(await createConversationStore(fakeClient(undefined, [{ data: null, error: null }]).client).read(SCOPE, ID, 50)).toBeNull();
   });
 
+  it("finds how one turn stands by its number, within the caller's venue", async () => {
+    const { client, queries } = fakeClient(undefined, [{ data: { id: ID, last_turn: 80 }, error: null }, { data: { status: "pending", request_hash: HASH }, error: null }]);
+    expect(await createConversationStore(client).find(SCOPE, ID, 3)).toEqual({ status: "pending", requestHash: HASH });
+    expect(queries[0].calls).toContainEqual(["eq", "venue_id", SCOPE.venueId]);
+    expect(queries[1]).toEqual({ relation: "agent_conversation_turns", calls: [
+      ["select", "status,request_hash"], ["eq", "conversation_id", ID], ["eq", "turn", 3], ["maybeSingle"]] });
+    expect(await createConversationStore(fakeClient(undefined, [{ data: null, error: null }]).client).find(SCOPE, ID, 3)).toBeNull();
+    expect(await createConversationStore(fakeClient(undefined, [{ data: { id: ID, last_turn: 1 }, error: null }, { data: null, error: null }]).client)
+      .find(SCOPE, ID, 3)).toBeNull();
+  });
+
   it("raises a fault on a failed read", async () => {
     await expect(createConversationStore(fakeClient(undefined, [{ data: null, error: { message: "permission denied" } }]).client)
       .read(SCOPE, ID, 50)).rejects.toBeInstanceOf(ConversationStoreFault);

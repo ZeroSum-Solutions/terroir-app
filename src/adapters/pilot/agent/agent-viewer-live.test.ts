@@ -21,9 +21,16 @@ import { readFileSync } from "node:fs";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
+import { actorIdOf, insertBusinessGrant, ownerSql, raiseGrantFlags, signIn, withLedgerFixture } from "@/adapters/agents/context/live.test-helper";
+import { readBottleHistory } from "@/adapters/pilot/bottle-history";
+import { commitPhysicalRequest } from "@/adapters/pilot/physical-ledger";
+import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
+import { createServiceCommand } from "@/domains/custody/physical-command";
 import { createPilotFreshFixture, type PilotFreshFixture } from "@/test/fixtures/pilot-fresh";
-import { liveRunRequested, loadFreshRuntimeEnv, ownerTargetFor, type VerifiedRuntime } from "@/test/fixtures/pilot-fresh-env";
+import { freshId, liveRunRequested, loadFreshRuntimeEnv, ownerTargetFor, type VerifiedRuntime } from "@/test/fixtures/pilot-fresh-env";
 import { runOwnerQuery, sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
+
+import { findReadCommand } from "./read-commands";
 
 const runLive = liveRunRequested();
 
@@ -33,11 +40,11 @@ const runLive = liveRunRequested();
  */
 const PILOT_WRITERS = [
   "pilot_agent_confirm", "pilot_agent_propose", "pilot_agent_read_proposal_cost", "pilot_agent_reject",
-  "pilot_agent_undo", "pilot_assert_wine_facts", "pilot_begin_count", "pilot_commit_collection", "pilot_commit_count",
+  "pilot_agent_undo", "pilot_assert_wine_facts", "pilot_begin_count", "pilot_commit_batch_move", "pilot_commit_collection", "pilot_commit_count",
   "pilot_commit_physical_service", "pilot_commit_pos", "pilot_commit_pos_import", "pilot_commit_pos_mapping",
   "pilot_commit_pour_comp", "pilot_commit_prepared_receiving_cost", "pilot_commit_receipt", "pilot_commit_venue_place",
   "pilot_commit_write_off",
-  "pilot_materialize_bottles", "pilot_read_receiving_cost_draft", "pilot_setup_add_venue", "pilot_setup_add_wines",
+  "pilot_materialize_bottles", "pilot_materialize_bottles_batch", "pilot_read_receiving_cost_draft", "pilot_setup_add_venue", "pilot_setup_add_wines",
   "pilot_setup_update_venue", "pilot_team_list", "pilot_team_revoke", "pilot_team_set_access", "pilot_write_receiving_cost_draft",
 ] as const;
 
@@ -143,14 +150,21 @@ function mutableRowCounts(target: PilotFreshFixture = fixture): { ops: number; f
 }
 
 /** Row count and a digest of every row's content, per table, for both fixture businesses. */
-function mutableRowSnapshot(target: PilotFreshFixture = fixture): Record<string, string> {
+function mutableRowSnapshot(
+  target: PilotFreshFixture = fixture,
+  tables: readonly string[] = ["stock_operations", "pilot_wine_fact_assertions", "pilot_receiving_cost_drafts", "agent_proposals", "agent_proposal_events"],
+): Record<string, string> {
   const businesses = `${sqlLiteral(target.ids.businesses.a)}, ${sqlLiteral(target.ids.businesses.b)}`;
-  const tables = ["stock_operations", "pilot_wine_fact_assertions", "pilot_receiving_cost_drafts", "agent_proposals", "agent_proposal_events"];
   const rows = ownerQuery(tables.map((table) => `
     select count(*)::text || ':' || coalesce(md5(string_agg(t::text, '|' order by t::text)), '-')
     from public.${table} t where t.owner_tenant_id in (${businesses})`).join("\n    union all\n"));
   return Object.fromEntries(tables.map((table, index) => [table, rows[index] ?? ""]));
 }
+
+/** Every table a stock command writes. */
+const LEDGER_TABLES = [
+  "stock_operations", "stock_movements", "stock_postings", "stock_balances", "physical_bottles", "physical_stock_events",
+] as const;
 
 const hash = (n: number) => n.toString(16).padStart(64, "0");
 
@@ -192,6 +206,15 @@ function writerCall(name: (typeof PILOT_WRITERS)[number]): Record<string, unknow
       return { ...physical, p_command: {
         version: 1, kind: "create", placeId: randomUUID(), parentId: randomUUID(), placeKind: "room", name: "Agent denial room",
       } };
+    // The batch commands check their input before the grant, so an empty command would be refused as bad input.
+    case "pilot_materialize_bottles_batch":
+      return { ...physical, p_command: { version: 1, lotIds: [randomUUID()] } };
+    case "pilot_commit_batch_move":
+      return { ...physical, p_command: {
+        version: 1, kind: "batch_move", packageId: fixture.ids.catalog.packageId,
+        sourcePlaceId: randomUUID(), destinationPlaceId: randomUUID(), quantity: 1, expectedSourceCount: 1,
+        reason: "Agent denial move", confirmsBottlesPresent: true,
+      } };
     case "pilot_setup_add_venue":
       return { p_request_key: randomUUID(), p_business_id: business, p_venue_name: "Agent denial venue", p_places: [] };
     case "pilot_setup_update_venue":
@@ -209,6 +232,34 @@ function writerCall(name: (typeof PILOT_WRITERS)[number]): Record<string, unknow
     default:
       return physical;
   }
+}
+
+/** The columns the exact-bottle read selects (stock-query/exact-bottles.ts, which live-suite admission does not allow here). */
+const BOTTLE_COLUMNS = "bottle_id,owner_tenant_id,venue_id,lot_id,wine_id,package_id,captured_capacity_ml,"
+  + "remaining_ml,state_version,status,custody_location_id,location_label,identity_snapshot";
+
+/** Receives two bottles at a venue as the operator; returns the receipt id. */
+async function receiveTwo(operator: SupabaseClient, at: { business: string; venue: string; approvalId: string; packageId: string }): Promise<string> {
+  const receipt = await operator.rpc("pilot_commit_receipt", {
+    p_business_id: at.business, p_venue_id: at.venue, p_operation_key: randomUUID(),
+    p_command: { version: 1, kind: "receive", source_ref: "agent viewer reads", cost: null,
+      approval_id: at.approvalId, package_id: at.packageId, package_count: "2" },
+  });
+  expect(receipt.error).toBeNull();
+  return (receipt.data as { receipt_id: string }).receipt_id;
+}
+
+/** Tracks a receipt's bottles one by one; returns its lot and the bottle ids. */
+async function trackBottles(operator: SupabaseClient, at: { business: string; venue: string; receiptId: string }) {
+  const [lotId] = ownerQuery(`select l.id from public.stock_lots l
+    join public.receipt_line_dispositions d on d.id = l.origin_disposition_id
+    join public.receipt_lines rl on rl.id = d.receipt_line_id
+    where rl.receipt_id = ${sqlLiteral(at.receiptId)} order by l.id limit 1`);
+  const made = await operator.rpc("pilot_materialize_bottles", {
+    p_tenant_id: at.business, p_venue_id: at.venue, p_operation_key: randomUUID(), p_command: { version: 1, lotId },
+  });
+  expect(made.error).toBeNull();
+  return { lotId, bottleIds: (made.data as { bottleIds: string[] }).bottleIds };
 }
 
 describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock through the database", () => {
@@ -335,6 +386,57 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
     expect(mutableRowCounts()).toEqual(before);
   });
 
+  test("the agent cannot set up or move real bottles in a batch (positive control: a permitted person runs the same request)", async () => {
+    await withLedgerFixture(createPilotFreshFixture, async (seeded, markCommitted) => {
+      const viewer = (await seeded.createJwtClient("agent")).client;
+      const person = (await seeded.createJwtClient("a1Cost")).client;
+      const business = seeded.ids.businesses.a, venue = seeded.ids.venues.a1;
+      const request = (command: Record<string, unknown>) => ({
+        p_tenant_id: business, p_venue_id: venue, p_operation_key: randomUUID(), p_command: command,
+      });
+      const snapshot = () => mutableRowSnapshot(seeded, LEDGER_TABLES);
+      // The refused request itself then succeeds for a permitted person, so only the permission was missing.
+      const refusedThenRun = async (name: "pilot_materialize_bottles_batch" | "pilot_commit_batch_move", args: ReturnType<typeof request>) => {
+        const before = snapshot();
+        const refused = await viewer.rpc(name, args);
+        expect(refused.data ?? null, name).toBeNull();
+        expect(refused.error?.code, name).toBe("42501");
+        expect(refused.error?.message, name).toMatch(/_DENIED$/);
+        expect(snapshot(), name).toEqual(before);
+        const allowed = await person.rpc(name, args);
+        expect(allowed.error, name).toBeNull();
+        expect(snapshot(), name).not.toEqual(before);
+        return allowed.data;
+      };
+
+      const receipt = await person.rpc("pilot_commit_receipt", {
+        p_business_id: business, p_venue_id: venue, p_operation_key: randomUUID(),
+        p_command: {
+          version: 1, kind: "receive", approval_id: seeded.ids.catalog.approvalId,
+          package_id: seeded.ids.catalog.packageId, package_count: "3", source_ref: "batch denial",
+        },
+      });
+      expect(receipt.error).toBeNull();
+      markCommitted();
+      const [lotId] = ownerQuery(`select id from public.stock_lots where owner_tenant_id = ${sqlLiteral(business)}`);
+      raiseGrantFlags(seeded, "a1Cost", venue, ["can_count"]);
+      expect(await refusedThenRun("pilot_materialize_bottles_batch", request({ version: 1, lotIds: [lotId] })))
+        .toMatchObject({ createdBottles: 3, replayed: false });
+
+      raiseGrantFlags(seeded, "a1Cost", venue, ["can_manage_places", "can_place_sealed"]);
+      const [home] = ownerQuery(`select distinct custody_location_id from public.physical_bottles where lot_id = ${sqlLiteral(lotId)}`);
+      const bin = randomUUID();
+      const place = await person.rpc("pilot_commit_venue_place", request({
+        version: 1, kind: "create", placeId: bin, parentId: home, placeKind: "bin", name: "Batch denial bin",
+      }));
+      expect(place.error).toBeNull();
+      expect(await refusedThenRun("pilot_commit_batch_move", request({
+        version: 1, kind: "batch_move", packageId: seeded.ids.catalog.packageId.toLowerCase(), sourcePlaceId: home, destinationPlaceId: bin,
+        quantity: 2, expectedSourceCount: 3, reason: "Put away", confirmsBottlesPresent: true,
+      }))).toMatchObject({ movedCount: 2, replayed: false });
+    });
+  }, 60_000);
+
   test("direct inserts and a self-granted capability are refused", async () => {
     for (const table of ["stock_operations", "scope_grants", "pilot_catalog_approvals", "venues", "receipts", "agent_proposals", "agent_proposal_events"]) {
       const insert = await agent.from(table).insert({});
@@ -421,6 +523,90 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
       expect((await seeded.cleanup()).kind).toBe("retained");
     }
   }, 30_000);
+
+  // The database reads behind stock_list, bottles_list and bottle_history, made as the viewer. The app
+  // routes in front of them are not run here: live-suite admission does not allow the modules they import,
+  // so agent-stock.test.ts covers the routes with a synthetic database client.
+  test("the agent reads the stock summary, one package's bottles and a bottle's history in its own venue only", async () => {
+    await withLedgerFixture(createPilotFreshFixture, async (seeded, markCommitted) => {
+      const business = seeded.ids.businesses.a;
+      const { a1, a2 } = seeded.ids.venues;
+      const { approvalId, packageId } = seeded.ids.catalog;
+      const operator = await signIn(seeded, "a1Cost");
+      const first = await receiveTwo(operator, { business, venue: a1, approvalId, packageId });
+      markCommitted();
+      raiseGrantFlags(seeded, "a1Cost", a1, ["can_service"]);
+      const { lotId, bottleIds: [bottleId] } = await trackBottles(operator, { business, venue: a1, receiptId: first });
+
+      // The same wine in stock at A2, so an empty answer there means refused, not empty. Arranged after
+      // the first receipt: from then on cleanup keeps the run's rows, this approval included.
+      const otherApprovalId = freshId(seeded.runId, "approval-a2");
+      ownerSql(`insert into public.pilot_catalog_approvals (id, package_id, business_id, venue_id, source_system, source_ref, approved_by)
+        values (${[otherApprovalId, packageId, business, a2, "synthetic", `agent viewer a2 ${seeded.runId}`, seeded.actors.a1Cost.id].map(sqlLiteral).join(", ")});`);
+      insertBusinessGrant(seeded, { actor: "a1Cost", businessId: business, role: "owner", canReceive: true, canService: true, grantedBy: "a1Cost" });
+      const second = await receiveTwo(operator, { business, venue: a2, approvalId: otherApprovalId, packageId });
+      const other = await trackBottles(operator, { business, venue: a2, receiptId: second });
+
+      // The operator opens one bottle through the real command, so its history has an event.
+      const operatorScope = { actorId: actorIdOf(seeded, "a1Cost"), tenantId: business, venueId: a1 };
+      const operatorUserId = seeded.actors.a1Cost.id;
+      const sealed = await readBottleHistory(operator as unknown as ReceivingDb, operatorUserId, operatorScope, bottleId);
+      const operationKey = randomUUID();
+      await commitPhysicalRequest(operator as unknown as ReceivingDb, {
+        version: 1, action: "service", actorUserId: operatorUserId, scope: operatorScope, operationKey,
+        command: createServiceCommand(sealed.bottle, operatorScope, { kind: "open", operationKey, preservationMethod: "none" }),
+      });
+
+      const before = mutableRowSnapshot(seeded);
+      const viewer = await signIn(seeded, "agent");
+      const summary = await viewer.rpc("pilot_stock_summary", { p_business_id: business, p_venue_id: a1, p_after: null, p_limit: 100 });
+      expect(summary.error).toBeNull();
+      const rows = (summary.data as { rows: { kind: string; lot_id: string; package_count?: number; bottles?: number; bottle_id?: string }[] }).rows
+        .filter((row) => row.lot_id === lotId);
+      // One sealed bottle left in the lot; the sealed group is that same bottle, not another one.
+      expect(rows.map((row) => [row.kind, row.package_count ?? row.bottles ?? row.bottle_id])).toEqual([["lot", 1], ["open", bottleId], ["group", 1]]);
+      expect(JSON.stringify(summary.data)).not.toMatch(/cost/i);
+
+      const bottles = await viewer.from("pilot_stock_bottles").select(BOTTLE_COLUMNS)
+        .eq("owner_tenant_id", business).eq("venue_id", a1).eq("package_id", packageId).order("bottle_id");
+      expect(bottles.error).toBeNull();
+      const bottleRows = (bottles.data ?? []) as unknown as Record<string, unknown>[];
+      expect(bottleRows.map((row) => row.status).sort()).toEqual(["open", "sealed"]);
+      for (const row of bottleRows) expect(Object.keys(row).sort()).toEqual(BOTTLE_COLUMNS.split(",").sort());
+
+      const viewerScope = { actorId: actorIdOf(seeded, "agent"), tenantId: business, venueId: a1 };
+      const viewerDb = viewer as unknown as ReceivingDb;
+      const history = await readBottleHistory(viewerDb, seeded.actors.agent.id, viewerScope, bottleId);
+      const command = findReadCommand("bottle_history");
+      const shown = command?.interpret(200, history, { businessId: business, venueId: a1, bottleId } as never);
+      expect(shown).toMatchObject({ kind: "ok", data: { bottle: { bottleId, status: "open" }, events: [{ kind: "open", after: { status: "open" } }] } });
+      for (const actor of [operatorScope.actorId, viewerScope.actorId, operatorUserId]) expect(JSON.stringify(shown)).not.toContain(actor);
+
+      // A2 of the same business holds stock: the owner connection and the operator both see it.
+      const stockAtA2 = { p_business_id: business, p_venue_id: a2, p_after: null, p_limit: 100 };
+      const historyAtA2 = (actorId: string) => ({ p_actor_id: actorId, p_tenant_id: business, p_venue_id: a2, p_bottle_id: other.bottleIds[0] });
+      const bottlesAtA2 = (client: SupabaseClient) => client.from("pilot_stock_bottles").select(BOTTLE_COLUMNS)
+        .eq("owner_tenant_id", business).eq("venue_id", a2);
+      expect(ownerQuery(`select count(*) from public.physical_bottles where venue_id = ${sqlLiteral(a2)} and not retired`)).toEqual(["2"]);
+      const operatorSummary = await operator.rpc("pilot_stock_summary", stockAtA2);
+      expect(operatorSummary.error).toBeNull();
+      expect((operatorSummary.data as { rows: { kind: string }[] }).rows.map((row) => row.kind)).toEqual(["lot", "group"]);
+      expect((await bottlesAtA2(operator)).data).toHaveLength(2);
+      expect((await operator.rpc("pilot_read_bottle_history", historyAtA2(operatorScope.actorId))).error).toBeNull();
+
+      // The viewer gets none of it.
+      const elsewhere = await viewer.rpc("pilot_stock_summary", stockAtA2);
+      expect(elsewhere.error).toBeNull();
+      expect(elsewhere.data).toMatchObject({ rows: [], total: 0 });
+      const hidden = await bottlesAtA2(viewer);
+      expect(hidden.error).toBeNull();
+      expect(hidden.data).toEqual([]);
+      const refused = await viewer.rpc("pilot_read_bottle_history", historyAtA2(viewerScope.actorId));
+      expect(refused.data ?? null).toBeNull();
+      expect(refused.error).toMatchObject({ code: "42501", message: "BOTTLE_HISTORY_DENIED" });
+      expect(mutableRowSnapshot(seeded)).toEqual(before);
+    });
+  }, 60_000);
 
   test("the agent can begin, complete and forget its own conversation, and no stock, fact, draft or proposal row changes", async () => {
     const business = fixture.ids.businesses.a;

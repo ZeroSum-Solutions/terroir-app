@@ -118,7 +118,7 @@ export function venueGrantIdOf(fixture: PilotFreshFixture, name: PilotFreshActor
   return id;
 }
 
-const RAISABLE = new Set(["can_service", "can_count"]);
+const RAISABLE = new Set(["can_service", "can_count", "can_manage_places", "can_place_sealed"]);
 
 /**
  * Turns capability flags on for the actor's venue grant at this venue and puts
@@ -126,7 +126,7 @@ const RAISABLE = new Set(["can_service", "can_count"]);
  * killed first, `pnpm verify:phase` restores the journaled prior values.
  */
 export function raiseGrantFlags(
-  fixture: PilotFreshFixture, name: PilotFreshActorName, venueId: string, flags: ("can_service" | "can_count")[],
+  fixture: PilotFreshFixture, name: PilotFreshActorName, venueId: string, flags: ("can_service" | "can_count" | "can_manage_places" | "can_place_sealed")[],
 ): void {
   if (flags.length === 0 || flags.some((flag) => !RAISABLE.has(flag))) throw new Error("unsupported grant flag");
   const grantId = venueGrantIdOf(fixture, name, venueId);
@@ -152,7 +152,7 @@ export function raiseGrantFlags(
  */
 export function insertBusinessGrant(fixture: PilotFreshFixture, input: {
   actor: PilotFreshActorName; businessId: string; role: "owner" | "staff";
-  viewCost?: boolean; canCount?: boolean; grantedBy: PilotFreshActorName;
+  viewCost?: boolean; canCount?: boolean; canReceive?: boolean; canService?: boolean; grantedBy: PilotFreshActorName;
 }): string {
   const id = freshId(fixture.runId, `business-grant-${randomUUID()}`);
   const grantedBy = actorIdOf(fixture, input.grantedBy);
@@ -163,11 +163,12 @@ export function insertBusinessGrant(fixture: PilotFreshFixture, input: {
     { kind: "business_grant", grantId: id, revokedBy: grantedBy, prior: at, changed: null },
     `insert into public.scope_grants (
       id, actor_id, tenant_id, tenant_kind, scope_kind, venue_id, role_label,
-      can_view_catalog, view_cost, can_count, granted_by_actor_id, granted_at
+      can_view_catalog, view_cost, can_count, can_receive, can_service, granted_by_actor_id, granted_at
     ) values (
       ${sqlLiteral(id)}, ${sqlLiteral(actorIdOf(fixture, input.actor))}, ${sqlLiteral(input.businessId)},
       'business', 'business_all', null, ${sqlLiteral(input.role)},
       true, ${input.viewCost ? "true" : "false"}, ${input.canCount ? "true" : "false"},
+      ${input.canReceive ? "true" : "false"}, ${input.canService ? "true" : "false"},
       ${sqlLiteral(grantedBy)}, ${sqlLiteral(at)}::timestamptz
     );`,
   );

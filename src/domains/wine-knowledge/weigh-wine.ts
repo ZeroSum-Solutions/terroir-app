@@ -43,8 +43,11 @@ const ASKED = 10, GUIDE_STYLE = 2, GUIDE_OTHER = 1;
 const cite = (basis: CitedReason["basis"], text: string, sources: FactSource[]): CitedReason => ({ basis, text, assertionIds: sources.map(s => s.assertionId), sources });
 const saidInName = (index: NameIndex, said: readonly string[]) => said.find(phrase => phrase.split(" ").every(word => index.words.has(word)));
 
-/** Weighs one wine against a request, using only that wine's own label and recorded facts. */
-export function weighWine(wine: AdviceCandidate, terms: readonly Term[], index = nameIndex(wine)): Weighed {
+/**
+ * Weighs one wine against a request, using only that wine's own label and recorded facts. `guideOnAsked` also says what
+ * the guide makes of a style or body that was asked for. It changes no order: "a white for lamb" still finds whites.
+ */
+export function weighWine(wine: AdviceCandidate, terms: readonly Term[], index = nameIndex(wine), guideOnAsked = false): Weighed {
   const w: Weighed = {
     contradicted: [], refused: false, refusedOnLabel: [], contradictedOnLabel: false, unconfirmed: new Set(), disputedRefusal: false, meetsRequest: false, dishes: [], reasons: [], cautions: [], disagreements: [],
     unknown: new Set(), grapesUnclear: false, firmHits: [], nameHits: [], nameQuality: 0, score: 0,
@@ -55,7 +58,7 @@ export function weighWine(wine: AdviceCandidate, terms: readonly Term[], index =
     if (term.kind === "name") weighName(w, index, term);
     else if (term.kind === "fact") weighFact(w, wine, index, term);
     else if (term.kind === "grape") weighGrape(w, wine, index, term);
-    else weighDish(w, wine, index, term, asked, refused);
+    else weighDish(w, wine, index, term, asked, refused, guideOnAsked);
   }
   return w;
 }
@@ -186,7 +189,7 @@ const byFit = (a: RuleVerdict, b: RuleVerdict) =>
   Number(b.styleFits) - Number(a.styleFits) || Number(ruleSuits(b)) - Number(ruleSuits(a)) || b.score - a.score;
 
 /** Judges one dish by itself, so a wine for the steak isn't marked down for the oysters. */
-function weighDish(w: Weighed, wine: AdviceCandidate, index: NameIndex, term: DishTerm, asked: ReadonlySet<FactField>, refused: ReadonlySet<string>) {
+function weighDish(w: Weighed, wine: AdviceCandidate, index: NameIndex, term: DishTerm, asked: ReadonlySet<FactField>, refused: ReadonlySet<string>, guideOnAsked: boolean) {
   const inName = saidInName(index, term.said);
   if (inName) addNameHit(w, inName, 0);
   // "Cheese" covers several rules. Half of one and half of another suit nothing, so each is weighed whole and the best one counts.
@@ -213,6 +216,13 @@ function weighDish(w: Weighed, wine: AdviceCandidate, index: NameIndex, term: Di
     const fact = recordedFact(wine, field);
     w.cautions.push(cite("pairing_guide", `For ${dish} the guide prefers ${listWords(preferred.map(valueWord), "or")}. This wine is recorded as ${valueWord(fact.values[0].value)}.`, fact.sources));
     w.score -= field === "style" ? GUIDE_STYLE : GUIDE_OTHER;
+  }
+  if (guideOnAsked) for (const field of asked) {
+    const fact = recordedFact(wine, field), preferred = [...new Set(alike.flatMap(rule => guidePreferences(rule.group, field)))];
+    if (fact.status !== "known" || !preferred.length) continue;
+    const value = fact.values[0].value, backing = alike.filter(rule => guidePreferences(rule.group, field).includes(value));
+    if (!backing.length) w.cautions.push(cite("pairing_guide", `For ${dish} the guide prefers ${listWords(preferred.map(valueWord), "or")}. This wine is recorded as ${valueWord(value)}.`, fact.sources));
+    else if (!best.wrongStyle) addReason(w, cite("pairing_guide", `${capital(valueWord(value))} suits ${backing.length === alike.length ? dish : listWords(backing.map(rule => dishKind(rule.group)), "and")}.`, fact.sources), 0);
   }
   w.dishes.push({ dish: term.said[0], suits: ruleSuits(best), wrongStyle: best.wrongStyle });
 }
