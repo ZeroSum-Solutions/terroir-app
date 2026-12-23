@@ -14,6 +14,10 @@ export type CountGroupLine = CountLine & {
   name: string; details: string;
   /** The saved lines behind this one, oldest delivery first when `deliveryOrderKnown`. */
   members: CountLine[]; deliveryOrderKnown: boolean;
+  /** Numbers an earlier screen saved per delivery that the input alone doesn't show, in the order of `members`. */
+  savedApart: boolean;
+  /** Sealed bottles of the same package at the same place that current stock has and this count does not cover. */
+  outside: { packages: number; deliveries: number };
 };
 
 export function identityDetails(identity: StockIdentity): string {
@@ -22,17 +26,28 @@ export function identityDetails(identity: StockIdentity): string {
 /** One line of text that tells two vintages, sizes or producers of a wine apart. */
 export function identityText(identity: StockIdentity): string {
   const producer = identity.producerName.trim();
-  const named = !producer || identity.wineName.toLowerCase().startsWith(producer.toLowerCase());
+  // Only a whole word counts as naming the producer: "Val" is not in "Valpolicella".
+  const rest = identity.wineName.toLowerCase().startsWith(producer.toLowerCase()) ? identity.wineName.slice(producer.length) : null;
+  const named = !producer || (rest !== null && !/^[\p{L}\p{M}\p{N}]/u.test(rest));
   return [named ? identity.wineName : `${producer} ${identity.wineName}`, vintageWord(identity), `${identity.volumeMl} ml`].join(" · ");
 }
 
-export type StockFacts = { identities: ReadonlyMap<string, StockIdentity>; lots: ReadonlyMap<string, LotFacts> };
+type LotHere = { lotId: string; packageCount: number };
+export type StockFacts = { identities: ReadonlyMap<string, StockIdentity>; lots: ReadonlyMap<string, LotFacts>;
+  /** Every lot current stock has of one package at one place. */
+  shelves: ReadonlyMap<string, readonly LotHere[]> };
+const shelfKey = (packageId: string, custodyLocationId: string) => `${packageId}:${custodyLocationId}`;
 /** Current stock by lot id. Only for display and for grouping; a count keeps its own captured numbers. */
 export function stockFacts(data: Pick<StockWorkspace, "bottles" | "lots">): StockFacts {
   const identities = new Map<string, StockIdentity>(data.bottles.map(row => [row.bottle.lotId, row.identity]));
   for (const lot of data.lots) identities.set(lot.lotId, lot.identity);
+  const shelves = new Map<string, LotHere[]>();
+  for (const { lotId, packageCount, custodyLocationId, identity } of data.lots) {
+    const key = shelfKey(identity.packageId, custodyLocationId), shelf = shelves.get(key);
+    if (shelf) shelf.push({ lotId, packageCount }); else shelves.set(key, [{ lotId, packageCount }]);
+  }
   const received = new Map(data.lots.map(lot => [lot.lotId, lot.receivedAt]));
-  return { identities, lots: new Map([...identities].map(([lotId, identity]) => [lotId, { packageId: identity.packageId, receivedAt: received.get(lotId) }])) };
+  return { identities, shelves, lots: new Map([...identities].map(([lotId, identity]) => [lotId, { packageId: identity.packageId, receivedAt: received.get(lotId) }])) };
 }
 
 /** The number shown for several saved targets: their sum, or the text they share when it is no number for any of them. */
@@ -44,22 +59,35 @@ function sharedValue(members: readonly CountLine[], max: number): string {
   return members.every(member => member.value === text) && !(/^[0-9]{1,10}$/.test(text) && Number(text) <= max) ? text : "";
 }
 
+function outsideCount(packageId: string | null, custodyLocationId: string, members: readonly CountLine[], facts: StockFacts) {
+  const inside = new Set(members.map(member => member.id));
+  const rest = (packageId === null ? [] : facts.shelves.get(shelfKey(packageId, custodyLocationId)) ?? []).filter(lot => !inside.has(lot.lotId) && lot.packageCount > 0);
+  return { packages: rest.reduce((sum, lot) => sum + lot.packageCount, 0), deliveries: rest.length };
+}
+
 export function countGroupLines(lines: readonly CountLine[], bottleLots: ReadonlyMap<string, string>, facts: StockFacts): CountGroupLine[] {
   const shown = (line: CountLine, lotId: string | undefined) => {
     const identity = lotId === undefined ? undefined : facts.identities.get(lotId);
     return identity ? { wine: identityText(identity), name: identity.wineName, details: identityDetails(identity) } : { wine: line.wine, name: line.wine, details: "" };
   };
   const lots = lines.filter(line => line.kind === "lot").map(line => ({ line, lotId: line.id, custodyLocationId: line.locationId }));
-  return [...lines.filter(line => line.kind === "bottle").map(line => ({ ...line, ...shown(line, bottleLots.get(line.id)), members: [line], deliveryOrderKnown: false })),
+  return [...lines.filter(line => line.kind === "bottle").map(line => ({ ...line, ...shown(line, bottleLots.get(line.id)), members: [line], deliveryOrderKnown: false, savedApart: false, outside: { packages: 0, deliveries: 0 } })),
     ...groupSealedLots(lots, facts.lots).map(group => {
       const members = group.lots.map(lot => lot.line);
       // The group is addressed by its lowest lot id, so a changed delivery date never renames it.
       const first = members.reduce((a, b) => (b.id < a.id ? b : a));
       const max = LOT_COUNT_LIMIT * members.length, expected = members.reduce((sum, member) => sum + member.expected, 0);
       const valid = members.every(member => member.valid), value = sharedValue(members, max);
+      // Numbers saved one delivery at a time can hide changes behind a total that looks right, so they are compared with the spread this screen would save.
+      // A lot above the limit can't be recorded here at all, and the screen says so.
+      const uneven = valid && members.every(member => member.expected <= LOT_COUNT_LIMIT) && allocateSealedCount(members.map(member => member.expected), Number(value)).some((count, i) => count !== Number(members[i].value));
+      const outside = outsideCount(group.packageId, group.custodyLocationId, members, facts);
       return { ...first, ...shown(first, first.id), value, expected, max, valid, reviewed: members.every(member => member.reviewed),
         difference: valid ? Number(value) - expected : null, search: members.map(member => member.id).join(" "),
-        members, deliveryOrderKnown: group.deliveryOrderKnown };
+        members, deliveryOrderKnown: group.deliveryOrderKnown,
+        uneven, savedApart: uneven || (value === "" && members.some(member => member.value !== "")), outside,
+        // Bottles outside this count may stand on the shelf, so such a line is never folded away as an empty one.
+        nothingExpected: expected === 0 && outside.packages === 0 };
     })];
 }
 

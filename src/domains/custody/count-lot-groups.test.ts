@@ -49,6 +49,10 @@ describe("groupSealedLots", () => {
       [id(2), { packageId: id(50), receivedAt: "2026-12-02T08:30:00+02:00" }], [id(3), { packageId: id(50), receivedAt: "2026-11-01T00:00:00Z" }]]);
     expect(groupSealedLots([lot(1), lot(2), lot(3)], facts)[0]).toMatchObject({ deliveryOrderKnown: true, lots: [lot(3), lot(2), lot(1)] });
   });
+  it("orders two deliveries in the same millisecond by the digits the database keeps", () => {
+    const facts = new Map([[id(1), { packageId: id(50), receivedAt: "2026-12-02T08:00:00.123999Z" }], [id(2), { packageId: id(50), receivedAt: "2026-12-02T08:00:00.123001Z" }]]);
+    expect(groupSealedLots([lot(1), lot(2)], facts)[0].lots).toEqual([lot(2), lot(1)]);
+  });
   it("falls back to lot id order, and says so, when any delivery has no date", () => {
     const facts = new Map([[id(1), { packageId: id(50), receivedAt: "2026-12-02T08:00:00Z" }], [id(2), { packageId: id(50) }]]);
     expect(groupSealedLots([lot(2), lot(1)], facts)[0]).toMatchObject({ deliveryOrderKnown: false, lots: [lot(1), lot(2)] });

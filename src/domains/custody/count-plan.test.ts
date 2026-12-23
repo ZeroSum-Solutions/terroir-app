@@ -44,6 +44,14 @@ describe("createCountPlan order", () => {
     expect(parts.map(part => part.length)).toEqual([95, 17]);
     expect(rows.slice(95, 107).every(row => parts[1].includes(`lot:${id(row.lot)}:${id(502)}`))).toBe(true);
   });
+  it("keeps one package together when a producer name was corrected between two deliveries", () => {
+    const rows = [{ lot: 5000, place: 3, pack: 300, identity: { producerName: "Alpha" } }, { lot: 5001, place: 3, pack: 300, identity: { producerName: "Gamma" } },
+      ...Array.from({ length: 99 }, (_, i) => ({ lot: 1000 + i, place: 3, pack: i, identity: { producerName: "Beta" } }))];
+    const parts = partKeys(stock(rows)), both = rows.slice(0, 2).map(row => `lot:${id(row.lot)}:${id(503)}`);
+    expect(parts.map(part => part.length)).toEqual([100, 1]);
+    expect(both.every(key => parts[0].includes(key))).toBe(true);
+    expect(partKeys(stock([...rows].reverse()))).toEqual(parts);
+  });
   it("splits only a package with more lots at one place than one part holds", () => {
     const rows = [{ lot: 1, place: 3, pack: 1 }, ...Array.from({ length: 130 }, (_, i) => ({ lot: 1000 + i, place: 2, pack: 300 })), { lot: 2, place: 1, pack: 2 }];
     expect(partKeys(stock(rows)).map(part => part.length)).toEqual([1, 100, 31]);

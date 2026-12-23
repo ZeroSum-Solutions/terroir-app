@@ -1,3 +1,4 @@
+import { PressButton } from "@/components/terroir-ui/press-button";
 import { differenceWords, plural } from "../service/service-words";
 import type { CountGroupLine } from "./count-groups";
 import { CountObservationFields } from "./count-observation-fields";
@@ -6,12 +7,23 @@ import { CountObservationFields } from "./count-observation-fields";
 function expectation(line: CountGroupLine): string {
   const unit = line.kind === "bottle" ? "ml" : "bottle";
   const wanted = unit === "ml" ? `${line.expected} ml` : plural(line.expected, "sealed bottle");
-  return `Expected ${wanted} · ${/^[0-9]{1,10}$/.test(line.value) ? differenceWords(Number(line.value), line.expected, unit) : "enter a whole number to compare"}`;
+  return `Expected ${wanted} · ${line.valid ? differenceWords(Number(line.value), line.expected, unit) : "enter a whole number to compare"}`;
 }
 /** Says that one number covers several deliveries, and where a difference goes. */
 function spreadWords(line: CountGroupLine): string {
   const how = line.deliveryOrderKnown ? ": missing bottles come off the oldest delivery first, and extra ones go on the newest" : "";
   return `Counted together from ${plural(line.members.length, "delivery", "deliveries")}. If your number differs, Terroir spreads the difference across them${how}.`;
+}
+
+/** The numbers an earlier screen saved one delivery at a time, which one total can't show. */
+function savedWords(line: CountGroupLine): string {
+  const each = line.members.map(member => `${member.value === "" ? "no number" : member.value} (expected ${member.expected})`).join(", ");
+  return `Saved earlier, one number per delivery${line.deliveryOrderKnown ? ", oldest first" : ""}: ${each}.`;
+}
+/** Bottles that look the same on the shelf but belong to another part, or can't be counted here yet. */
+function outsideWords({ packages, deliveries }: CountGroupLine["outside"], editable: boolean): string {
+  return `Terroir also has ${plural(packages, "sealed bottle")} of this wine here from ${plural(deliveries, "other delivery", "other deliveries")} not in this count.`
+    + (editable ? ` If you count the whole shelf, take ${packages} off before you enter the number.` : "");
 }
 
 /** Wine, what tells it apart, then place. The short ref, shown only when needed, keeps two lines that still read alike apart. */
@@ -26,7 +38,13 @@ export function CountLineCard({ line, tail, sameName, inputDisabled, reviewDisab
     <CountObservationFields line={line} wine={line.wine} place={line.location} tail={tail} value={line.value}
       inputDisabled={inputDisabled} reviewDisabled={reviewDisabled} onValue={onValue} onReview={onReview}>
       <p className="mt-xs text-control">{expectation(line)}</p>
-      {line.members.length > 1 ? <p className="mt-xs text-control text-ink-soft">{spreadWords(line)}</p> : null}
+      {line.outside.packages > 0 ? <p data-count-outside className="mt-xs text-control font-medium">{outsideWords(line.outside, !inputDisabled)}</p> : null}
+      {line.savedApart ? <div data-count-saved-apart className="mt-xs text-control">
+        <p className="font-medium">{savedWords(line)} {line.uneven ? "Recording uses these numbers, so stock changes for each delivery that differs." : "Enter one number for all of them."}</p>
+        {line.uneven ? <PressButton type="button" className="mt-xs px-sm" disabled={inputDisabled} aria-label={`Use ${line.value} as one number for ${line.wine} at ${line.location}, ref ${tail}`}
+          onClick={() => onValue(line.value)}>Use {line.value} as one number</PressButton> : null}
+      </div> : null}
+      {line.members.length > 1 && !line.uneven ? <p className="mt-xs text-control text-ink-soft">{spreadWords(line)}</p> : null}
     </CountObservationFields>
   </section>;
 }

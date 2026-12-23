@@ -18,6 +18,8 @@ export type SealedLotGroup<T extends LotAtPlace> = {
   deliveryOrderKnown: boolean;
 };
 
+/** Digits after the second, so two deliveries in the same millisecond still go in order: the database keeps microseconds. */
+const fraction = (at: string) => (/\.(\d+)/.exec(at)?.[1] ?? "").padEnd(9, "0");
 const byId = (a: LotAtPlace, b: LotAtPlace) => (a.lotId < b.lotId ? -1 : a.lotId > b.lotId ? 1 : 0);
 
 /**
@@ -34,10 +36,11 @@ export function groupSealedLots<T extends LotAtPlace>(lots: readonly T[], facts:
     else groups.set(key, { custodyLocationId: lot.custodyLocationId, packageId, lots: [lot] });
   }
   return [...groups.values()].map(group => {
-    const received = new Map(group.lots.map(lot => [lot, Date.parse(facts.get(lot.lotId)?.receivedAt ?? "")]));
-    const deliveryOrderKnown = [...received.values()].every(Number.isFinite);
+    const received = new Map(group.lots.map(lot => { const at = facts.get(lot.lotId)?.receivedAt ?? ""; return [lot, { ms: Date.parse(at), fraction: fraction(at) }]; }));
+    const deliveryOrderKnown = [...received.values()].every(at => Number.isFinite(at.ms));
+    const byArrival = (a: T, b: T) => { const x = received.get(a)!, y = received.get(b)!; return x.ms - y.ms || (x.fraction < y.fraction ? -1 : x.fraction > y.fraction ? 1 : 0); };
     return { ...group, deliveryOrderKnown,
-      lots: [...group.lots].sort((a, b) => (deliveryOrderKnown ? received.get(a)! - received.get(b)! : 0) || byId(a, b)) };
+      lots: [...group.lots].sort((a, b) => (deliveryOrderKnown ? byArrival(a, b) : 0) || byId(a, b)) };
   });
 }
 

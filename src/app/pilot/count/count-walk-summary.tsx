@@ -174,7 +174,7 @@ export function CountEndSummary({ lines, tails, status = "editing" }: {
         ? `Look over ${plural(summary.discrepancies, "difference")} before recording`
         : `${plural(summary.discrepancies, "difference")} in this count`}</summary>
       <ul aria-label="Differences from expected" className="space-y-xs">{summary.discrepancyLines.map(line => <li key={line.key} className="break-words">
-        {summaryRowLabel(line, varianceCounts, tails)}: expected {amount(line.kind, line.expected)}, counted {amount(line.kind, line.observed)} ({differenceWords(line.observed, line.expected, line.kind === "bottle" ? "ml" : "bottle").toLowerCase()})
+        {summaryRowLabel(line, varianceCounts, tails)}: expected {amount(line.kind, line.expected)}, counted {amount(line.kind, line.observed)} ({differenceWords(line.observed, line.expected, line.kind === "bottle" ? "ml" : "bottle").toLowerCase()}{line.uneven ? "; the numbers saved for its deliveries differ, see the line" : ""})
       </li>)}</ul>
     </details> : null}
     {summary.invalid > 0 ? <div className="text-control text-risk-ink">

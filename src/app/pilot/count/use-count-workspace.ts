@@ -281,7 +281,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
       if (form.session.version === 2 && (!currentPlan?.plan || currentPlan.raw !== planRaw.current)) throw new Error("count_plan_changed");
       const request=countRequestFromForm(form,operationKey);
       await operation.submit(request, requestGuard(request));
-    } catch { setNotice({ message: "Check the numbers. An open bottle can’t hold more ml than its size, and sealed bottles must be whole numbers from 0 to 1,000.", tone: "risk" }); }
+    } catch { setNotice({ message: "Check the numbers. An open bottle can’t hold more ml than its size, and sealed bottles must be whole numbers no higher than each line allows.", tone: "risk" }); }
   }
   const frozenPrestate=useMemo(()=>{
     try{return formToken&&reviewToken&&archiveGate.binding===archiveBinding&&archiveGate.snapshot&&operation.snapshot?captureFrozenCountPrestate({active:formToken,review:reviewToken,archive:archiveGate.snapshot,journal:operation.snapshot,context:{identity:identityKey,generation:mountedGeneration}}):null;}catch{return null;}

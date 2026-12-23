@@ -8,7 +8,13 @@ export const OPEN = "Open bottle", SEALED = "Sealed bottles", PLACE = "Place not
 export type CountLine = { key: string; id: string; kind: "bottle" | "lot"; locationId: string; location: string;
   wine: string; value: string; expected: number; max: number; valid: boolean; reviewed: boolean; difference: number | null;
   /** More text a search matches, such as the ids of every delivery behind a grouped line. */
-  search?: string };
+  search?: string;
+  /** Set when the saved numbers behind a grouped line change stock per delivery in a way its total doesn't show. */
+  uneven?: boolean;
+  /** A sealed wine Terroir expects none of here: listed last at its place, on screen and in the walk. */
+  nothingExpected?: boolean };
+/** Recording this line would change stock, also when the changes to its deliveries cancel out. */
+export const lineDiffers = (line: CountLine) => line.valid && (line.difference !== 0 || line.uneven === true);
 export type CountReviews = Record<string, string>;
 const reviewSchema = z.strictObject({ version: z.literal(1), actorUserId: custodyId, scope: custodyScopeSchema,
   sessionId: custodyId, snapshot: z.string(), reviewed: z.record(z.string(), z.string().max(10)) });
@@ -88,7 +94,7 @@ export function countLines(form: CountForm, reviewed: CountReviews): CountLine[]
 export function countProgress(lines: CountLine[]) {
   const reviewed = lines.filter(line => line.reviewed).length;
   return { total: lines.length, reviewed, remaining: lines.length - reviewed,
-    discrepancies: lines.filter(line => line.difference !== null && line.difference !== 0).length,
+    discrepancies: lines.filter(lineDiffers).length,
     invalid: lines.filter(line => !line.valid).length, complete: lines.length > 0 && reviewed === lines.length && lines.every(line => line.valid) };
 }
 export type CountView = "all" | "remaining" | "discrepancies";
@@ -96,5 +102,5 @@ export function filterCountLines<T extends CountLine>(lines: readonly T[], query
   const normalized = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
   const q = normalized(query.trim());
   return lines.filter(line => (!location || line.location === location) && normalized(`${line.wine} ${line.location} ${line.id} ${line.search ?? ""}`).includes(q)
-    && (view === "all" || view === "remaining" && !line.reviewed || view === "discrepancies" && line.difference !== null && line.difference !== 0));
+    && (view === "all" || view === "remaining" && !line.reviewed || view === "discrepancies" && lineDiffers(line)));
 }

@@ -41,14 +41,22 @@ function compareWalk(a: WalkPosition, b: WalkPosition): number {
     || collator.compare(x.producerName, y.producerName) || collator.compare(x.wineName, y.wineName)
     || (x.vintageYear ?? 0) - (y.vintageYear ?? 0) || exact(x.vintageKind, y.vintageKind) || x.volumeMl - y.volumeMl || exact(x.packageId, y.packageId);
 }
-/** Parts of up to 100 in the given order. All lots of one package at one place share a part when they fit in one. */
-function planParts(ordered: CountPlan["targets"], packageOf: (key: string) => string): CountPlan["targets"][] {
-  const units: CountPlan["targets"][] = []; let previous = "";
-  for (const target of ordered) {
-    const unit = target.kind === "lot" ? `${packageOf(target.key)}:${target.custodyLocationId}` : target.key;
-    if (unit === previous) units[units.length - 1].push(target); else units.push([target]);
-    previous = unit;
+type Unit = { id: string; position: WalkPosition; targets: CountPlan["targets"] };
+/**
+ * What is counted as one: an open bottle, or every lot of one package at one place. Names are captured per delivery and
+ * can be corrected between two, so a unit is built from ids first and takes its position from its lowest target key.
+ */
+function walkUnits(targets: CountPlan["targets"], position: ReadonlyMap<string, WalkPosition>): Unit[] {
+  const units = new Map<string, Unit>();
+  for (const target of [...targets].sort((a, b) => exact(a.key, b.key))) {
+    const at = position.get(target.key)!, id = target.kind === "lot" ? `lot:${at.identity.packageId}:${target.custodyLocationId}` : target.key;
+    const unit = units.get(id);
+    if (unit) unit.targets.push(target); else units.set(id, { id, position: at, targets: [target] });
   }
+  return [...units.values()].sort((a, b) => compareWalk(a.position, b.position) || exact(a.id, b.id));
+}
+/** Parts of up to 100 in walking order. A unit is split only when it holds more than one part does. */
+function planParts(units: CountPlan["targets"][]): CountPlan["targets"][] {
   const parts: CountPlan["targets"][] = [];
   for (const unit of units) {
     const room = parts.length ? PART_LIMIT - parts[parts.length - 1].length : 0;
@@ -72,16 +80,15 @@ export function createCountPlan(input: StockWorkspace, uuid: () => string, obser
         : "Sealed lot/location: count whole packages" })));
   const position = new Map<string, WalkPosition>([...data.bottles.map((row): [string, WalkPosition] => [`bottle:${row.bottle.bottleId}`, row]),
     ...data.lots.map((row): [string, WalkPosition] => [`lot:${row.lotId}:${row.custodyLocationId}`, row])]);
-  const order = (a: { key: string }, b: { key: string }) => compareWalk(position.get(a.key)!, position.get(b.key)!) || exact(a.key, b.key);
-  targets.sort(order);
+  const units = walkUnits(targets, position);
   const slices: CountPlan["slices"] = [];
-  for (const selected of planParts(targets.filter(target => target.disposition === "planned"), key => position.get(key)!.identity.packageId)) {
+  for (const selected of planParts(units.map(unit => unit.targets.filter(target => target.disposition === "planned")).filter(unit => unit.length))) {
     slices.push({ index: slices.length, beginOperationKey: uuid(), countOperationKey: uuid(), sessionId: null, status: "planned", reviewed: false,
       selector: exactBeginCountSchema.parse({ version: 2, bottleIds: selected.filter(t => t.kind === "bottle").map(t => t.bottleId),
         lotLocations: selected.filter(t => t.kind === "lot").map(t => ({ lotId: t.lotId, custodyLocationId: t.custodyLocationId })) }) });
   }
   return countPlanSchema.parse({ version: 1, actorUserId: data.actorUserId, scope: data.scope,
-    observedAt: data.observation?.completedAt ?? observedAt, targets, slices, currentIndex: 0 });
+    observedAt: data.observation?.completedAt ?? observedAt, targets: units.flatMap(unit => unit.targets), slices, currentIndex: 0 });
 }
 export function countPlanCoverage(plan: CountPlan) {
   const planned = plan.targets.filter(target => target.disposition === "planned").length;

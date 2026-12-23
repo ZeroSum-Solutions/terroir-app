@@ -17,7 +17,7 @@ import { ArchiveBlockedPanel, ConflictingObservations, FrozenAttemptPanel } from
 import { COUNT_HEADING_ID, CountProgressPanel, CountSessionCard, CountSteps } from "./count-session-view";
 import { CountSlicePlanner } from "./count-slice-planner";
 import { CountEndSummary, CountPlaceGroup, CountWalkControls } from "./count-walk-summary";
-import { CountZeroFold, nothingExpected } from "./count-zero-fold";
+import { CountZeroFold } from "./count-zero-fold";
 import { useCountWorkspace } from "./use-count-workspace";
 
 /** The count screen. `panels` renders the sections that sit beside a count, such as sales records; the scope it gets keeps its identity across renders. */
@@ -30,10 +30,9 @@ export function CountWorkspace({ data, refresh, readState, panels }: { data: Sto
     sameName={lines.some(other => other.key !== line.key && other.wine === line.wine && other.location === line.location)} inputDisabled={locked || recorded}
     reviewDisabled={reviewLocked || recorded || !line.valid || !formReady} onReview={checked => review([line], checked)} onValue={value => update(line, value)} />;
   function placeSections(location: string, placeLines: CountGroupLine[]) {
-    const zero = placeLines.filter(nothingExpected);
-    return <>{placeLines.filter(line => !nothingExpected(line)).map(lineSection)}
-      {zero.length ? <CountZeroFold location={location} lines={zero} open={query.trim() !== "" || view !== "all"} reviewDisabled={reviewLocked || recorded || !formReady}
-        onReview={review}>{zero.map(lineSection)}</CountZeroFold> : null}</>;
+    const zero = placeLines.filter(line => line.nothingExpected);
+    return <>{placeLines.filter(line => !line.nothingExpected).map(lineSection)}
+      {zero.length ? <CountZeroFold location={location} lines={zero} filtered={query.trim() !== "" || view !== "all"}>{zero.map(lineSection)}</CountZeroFold> : null}</>;
   }
   const serviceHref = `/pilot/service${scopeQuery({ businessId: scope.tenantId, venueId: scope.venueId })}`;
   const canOpenService = ability.state === "denied" ? Boolean(ability.capabilities?.service) : ability.state !== "allowed" || ability.capabilities?.service !== false;
