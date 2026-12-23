@@ -118,7 +118,7 @@ describe("set up opens what its link names", () => {
     expect(container.textContent).not.toContain("This page has something unfinished.");
   });
 
-  it("opens a venue just added, and has the header read it too", async () => {
+  it("opens a venue just added, without the check that closes Ask Terroir", async () => {
     await open(at(1, 11));
     const checks = vi.fn();
     window.addEventListener("terroir:session-changed", checks);
@@ -132,7 +132,7 @@ describe("set up opens what its link names", () => {
     window.removeEventListener("terroir:session-changed", checks);
     expect(namedNow()).toEqual({ businessId: id(1), venueId: id(13) });
     expect(field("Venue")!.value).toBe(id(13));
-    expect(checks).toHaveBeenCalledTimes(1);
+    expect(checks).not.toHaveBeenCalled();
   });
 
   it("doesn't call a venue just added someone else's while the list is still being read", async () => {
@@ -148,7 +148,7 @@ describe("set up opens what its link names", () => {
     await settle();
     const alert = [...container.querySelectorAll('[role="alert"]')].find((item) => !item.closest("[hidden]"));
     expect(alert).toBeUndefined();
-    expect(container.textContent).toContain("Checking your account…");
+    expect(field("Venue")!.value).toBe(id(11));
     await act(async () => list(Response.json(added)));
     await settle();
     expect(field("Venue")!.value).toBe(id(13));
@@ -279,6 +279,22 @@ describe("a late answer to adding a venue", () => {
     expect(field("Venue")!.value).toBe(id(11));
     expect(listed()).toContain(id(13));
     expect(container.textContent).toContain("Your new venue is in the Venue list.");
+  });
+
+  it("leaves the page where it is while Ask Terroir is open over it, and the new venue in the list", async () => {
+    await startAdding();
+    const ask = document.createElement("div");
+    ask.setAttribute("role", "dialog");
+    ask.setAttribute("aria-modal", "true");
+    document.body.append(ask);
+    await act(async () => done(added()));
+    await settle();
+    expect(namedNow()).toEqual({ businessId: id(1), venueId: id(11) });
+    expect(container.textContent).toContain("Your new venue is in the Venue list.");
+    ask.remove();
+    await fill("Venue", id(13));
+    expect(namedNow()).toEqual({ businessId: id(1), venueId: id(13) });
+    expect(container.textContent).not.toContain("Your new venue is in the Venue list.");
   });
 
   it("does not replace the address of a page someone is going back to", async () => {

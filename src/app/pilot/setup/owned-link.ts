@@ -87,10 +87,13 @@ export function useOwnedLink(person: string) {
     if (requestWorkspaceNavigation(`${pathname}?${queryFor(businessId, venueId)}`)) open(businessId, venueId);
     else setNotice((value) => value ?? "unfinished");
   }
-  /** Opens a place just made, if the page is still where that started and nothing else here is unfinished. */
+  /**
+   * Opens a place just made, if the page is still where that started and nothing else here is unfinished. Another venue
+   * empties Ask Terroir, so nothing opens by itself under a dialog.
+   */
   function openMade(made: { businessId: string; venueId: string; from: string }) {
     if (made.from !== shown || !inStep()) return;
-    if (requestWorkspaceNavigation(`${pathname}?${queryFor(made.businessId, made.venueId)}`)) open(made.businessId, made.venueId);
+    if (!document.querySelector('[role="dialog"][aria-modal="true"]') && requestWorkspaceNavigation(`${pathname}?${queryFor(made.businessId, made.venueId)}`)) open(made.businessId, made.venueId);
     else setNotice("added");
   }
   /** After Back or Forward: the address returns to what the page shows, or the page follows it if nothing holds it. */

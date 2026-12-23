@@ -9,7 +9,7 @@ export function LinkNotice({ link }: { link: ReturnType<typeof useOwnedLink> }) 
   useEffect(() => { if (link.refused > 0) words.current?.focus(); }, [link.refused]);
   if (link.notice === null) return null;
   if (link.notice === "unfinished") return <p role="status" className="mb-md text-control text-ink-soft">This page has something unfinished. Save or clear it, then choose again.</p>;
-  if (link.notice === "added") return <p role="status" className="mb-md text-control text-ink-soft">Your new venue is in the Venue list. Save or clear what is unfinished here, then choose it.</p>;
+  if (link.notice === "added") return <p role="status" className="mb-md text-control text-ink-soft">Your new venue is in the Venue list. Save or clear anything unfinished here, then choose it.</p>;
   return (
     <div className="mb-md grid gap-sm">
       <p ref={words} tabIndex={-1} role="status" className="text-control text-risk-ink focus-ring">The address changed while something here was unfinished. Nothing is sent until you choose. To save it, stay here first. To open the other one, clear it first.</p>
