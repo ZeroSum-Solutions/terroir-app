@@ -5,10 +5,10 @@ import {prepareCountDispatch,countDispatchCurrent} from "@/domains/custody/count
 import {canonicalPhysicalRequest,type PhysicalRequest} from "@/domains/custody/physical-request";
 import {applyAnswer,beginAttempt,clearRejected,isConfirmedKey,noteConfirmed,readLastConfirmed,undoAttempt,type AnswerEffect,type ServiceAnswer} from "@/domains/custody/service-attempts";
 import {assertPhysicalSnapshot,clearPhysicalSnapshot,settlePhysicalSnapshot,readPhysicalJournalSnapshot,physicalRecoveryKey,type PhysicalSnapshot,type PhysicalJournal,type RecoveryStorage} from "@/domains/custody/physical-recovery";
-import {takeStockTurn} from "@/domains/custody/stock-turn";
+import {stockTurnsSupported,takeStockTurn} from "@/domains/custody/stock-turn";
 import {useWorkspaceAccess} from "./workspace-access";
 import {sendPhysicalRequest} from "./physical-client-api";
-import {CLEARED_RECORDED,COMP_DISCARDED,COMP_NOTICE,FOUND_RECORDED,RECORDED_AFTER_ALL,REFUSED,REFUSED_AGAIN,SETUP_DISCARDED,SETUP_REFUSED,UNCONFIRMED} from "./write-off/write-off-words";
+import {CLEARED_RECORDED,COMP_DISCARDED,COMP_NOTICE,FOUND_RECORDED,RECORDED_AFTER_ALL,RECORDING_OFF,REFUSED,REFUSED_AGAIN,SETUP_DISCARDED,SETUP_REFUSED,UNCONFIRMED} from "./write-off/write-off-words";
 export function operationStorage():RecoveryStorage|null{try{return window.localStorage;}catch{return null;}}
 const canonical=canonicalPhysicalRequest;
 /** What to say about a service entry as stored now. */
@@ -68,6 +68,7 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
   */
  async function submit(request:PhysicalRequest,beforeDispatch?:(outgoing:PhysicalRequest)=>boolean,lastCheck?:(outgoing:PhysicalRequest,pending:PhysicalSnapshot)=>boolean,sentBefore=0):Promise<boolean|void>{
   const expected=snapshot.current;if(!accessCurrent()||busyRef.current||blocked||!expected)return;
+  if(channel==="service"&&!stockTurnsSupported()){setNotice(RECORDING_OFF);return;}
   if(expected.journal?.status==="confirmed"&&expected.journal.canonicalRequest===canonical(request)){setNotice("Already recorded.");return;}
   if(expected.journal&&["stale","conflict"].includes(expected.journal.status)){setNotice("Deal with the refused entry above before sending another.");return;}
   const epoch=generation.current,storage=operationStorage(),guard=(outgoing:PhysicalRequest=request)=>accessCurrent()&&epoch===generation.current&&(beforeDispatch?beforeDispatch(outgoing)===true:true);

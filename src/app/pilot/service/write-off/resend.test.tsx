@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import { readPhysicalJournal } from "@/domains/custody/physical-recovery";
 import { readSent } from "@/domains/custody/service-sent";
-import { installTestLocks } from "@/domains/custody/stock-turn.test-helper";
 import { endScreens, leave, mount, pourFor, sealed, server, session, startScreens, tell, tick, type Screen } from "./service-screen.test-helper";
 
 vi.mock("motion/react", () => {
@@ -14,9 +13,8 @@ vi.mock("motion/react", () => {
   };
   return { motion: { button: element("button"), section: element("section"), span: element("span") } };
 });
-let locks: ReturnType<typeof installTestLocks> | null = null;
 beforeEach(startScreens);
-afterEach(async () => { await endScreens(); locks?.remove(); locks = null; });
+afterEach(endScreens);
 const INVALID = { code: "PHYSICAL_COMMAND_INVALID", status: 400 }, LOOK = "Look in this bottle’s history", CLEAR = "Clear this entry", CHECK = "Check and send again";
 const journal = () => { const read = readPhysicalJournal(localStorage, id(90), scope, "service"); if (!read.ok) throw new Error(read.reason); return read.journal; };
 const records = () => readSent(localStorage, id(90), scope).records;
@@ -24,9 +22,7 @@ const writeOff = async (screen: Screen) => { await screen.quick(sealed.bottleId,
 const TAKE = "Take this bottle out of stock";
 const confirmClear = async (screen: Screen) => { const box = screen.container.querySelector<HTMLInputElement>('[aria-label="An entry the server won’t check"] input[type="checkbox"]')!; await act(async () => box.click()); };
 
-describe.each([["with", true], ["without", false]])("a request that may have been sent before, %s the browser's lock", (_name, locked) => {
-  beforeEach(() => { if (locked) locks = installTestLocks(); });
-
+describe("a request that may have been sent before", () => {
   it("has a way out when no try arrived and the server then refuses the request itself, also after a reload", async () => {
     const db = server(["never-arrived", INVALID]); let screen = await mount(); await writeOff(screen); await screen.press(TAKE); await screen.press(CHECK);
     expect(screen.said()).not.toContain("Not recorded:"); expect(screen.find("Discard and reload stock")).toBeUndefined();

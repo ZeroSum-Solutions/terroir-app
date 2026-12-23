@@ -1,11 +1,13 @@
 import type { AvailabilityReadState } from "@/domains/custody/availability";
 import type { VenueAbility } from "../venue-access";
+import { RECORDING_OFF_KEPT } from "./write-off-words";
 
-export type MarkConditions = { ability: VenueAbility["state"]; readState: AvailabilityReadState; editorConflict: boolean; storageBlocked: boolean; operationBlocked: boolean;
+export type MarkConditions = { ability: VenueAbility["state"]; readState: AvailabilityReadState; editorConflict: boolean; storageBlocked: boolean; recordingOff: boolean; operationBlocked: boolean;
   otherPending: boolean; placementOpen: boolean };
 
 /** What is holding up marking a recorded pour, and what to press. Null when it can be sent now. The button and the words both come from this. */
 export function markBlocker(now: MarkConditions): string | null {
+  if (now.recordingOff) return RECORDING_OFF_KEPT;
   if (now.ability === "denied") return "Marking it needs Service access. Ask someone who has it, or leave it as an ordinary pour.";
   if (now.ability === "checking") return "Your access is being checked. You can mark it once that’s done.";
   if (now.ability === "unavailable") return "Your access couldn’t be checked. Try that again above, then mark it.";

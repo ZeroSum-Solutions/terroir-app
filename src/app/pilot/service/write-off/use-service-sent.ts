@@ -28,7 +28,7 @@ export function useServiceSent(actorUserId: string, { actorId, tenantId, venueId
       try {
         if (!syncNeeded(sentStorage(), actorUserId, scope)) return;
         const turn = await takeStockTurn(actorUserId, scope);
-        try { if (!gone && turn.state !== "busy") syncSent(sentStorage(), actorUserId, scope); } finally { turn.release(); }
+        try { if (!gone && turn.state === "held") syncSent(sentStorage(), actorUserId, scope); } finally { turn.release(); }
         if (!gone) startTransition(changed);
       } catch { /* The next send copies it first, or isn't sent. */ }
     })();

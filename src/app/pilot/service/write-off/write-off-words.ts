@@ -51,3 +51,7 @@ export const CLEARED_RECORDED = "Cleared from this device. The bottle’s histor
 export const SETUP_REFUSED = "Not set up: this delivery’s bottles aren’t there to be set up any more. Discard this and reload stock.";
 export const SETUP_DISCARDED = "Discarded. Stock is reloading; set up what it shows then.";
 export const SETUP_TOO_MANY = "More than 1,000 bottles can’t be set up at once. Nothing was sent.";
+/** The browser has no lock between tabs, so two of them could send the same thing. */
+export const RECORDING_OFF = "Nothing can be recorded in this browser: it’s too old to keep two open tabs apart. Update the browser, or use another one. You can still look at stock and history here.";
+export const RECORDING_OFF_KEPT = "This is kept on this device. Update the browser to finish it.";
+export const UNREADABLE_CLEARED = "Cleared. What it asked for may be recorded, so look at the bottle’s history and how much it holds now before recording anything on it.";

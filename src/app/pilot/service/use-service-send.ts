@@ -5,7 +5,7 @@ import type { CustodyScope } from "@/domains/custody/contract";
 import { canonicalPhysicalRequest, type PhysicalRequest } from "@/domains/custody/physical-request";
 import { unresolved } from "@/domains/custody/service-attempts";
 import type { BottleForm } from "@/domains/custody/service-form";
-import { closeMark, dropRefusedSent, keepSent, markRequest, markState, noteAttempt, readSent, takeBackSent, unanswered, type SentMark, type SentRecord } from "@/domains/custody/service-sent";
+import { clearUnreadableSent, closeMark, dropRefusedSent, keepSent, markRequest, markState, noteAttempt, readSent, takeBackSent, unanswered, type SentMark, type SentRecord } from "@/domains/custody/service-sent";
 import { takeStockTurn } from "@/domains/custody/stock-turn";
 import { assertWorkflowAdmissionCurrent, captureWorkflowAdmission, verifyWorkflowAdmissionDigests } from "@/domains/custody/workflow-admission";
 import type { ServiceNotice } from "./service-storage-controls";
@@ -13,7 +13,7 @@ import { operationStorage, type usePhysicalOperation } from "./use-physical-oper
 import type { useServiceEditor } from "./use-service-editor";
 import { bottleCommand, entryIsRecord, entryMatchesCommand } from "./write-off/entry-state";
 import { sentStorage } from "./write-off/use-service-sent";
-import { ALREADY_SENT, COMP_ALREADY_CLOSED, COMP_ALREADY_LEFT, COMP_LEAVE_FAILED, COMP_LEAVE_LATE, COMP_LEFT, NOT_CLEARED, NOT_KEPT, NOT_SENT, OTHER_SENT, SETTLED_ELSEWHERE, TAB_BUSY, TAB_CHANGED, UNREADABLE_SENT } from "./write-off/write-off-words";
+import { ALREADY_SENT, COMP_ALREADY_CLOSED, COMP_ALREADY_LEFT, COMP_LEAVE_FAILED, COMP_LEAVE_LATE, COMP_LEFT, NOT_CLEARED, NOT_KEPT, NOT_SENT, OTHER_SENT, RECORDING_OFF, SETTLED_ELSEWHERE, TAB_BUSY, TAB_CHANGED, UNREADABLE_CLEARED, UNREADABLE_SENT } from "./write-off/write-off-words";
 
 const same = (a: PhysicalRequest | undefined, b: PhysicalRequest) => !!a && canonicalPhysicalRequest(a) === canonicalPhysicalRequest(b);
 /** `new`: a person confirmed it just now. `check`: it was sent before and has no answer. */
@@ -44,7 +44,7 @@ export function useServiceSend({ actorUserId, scope, editor, operation, accessCu
     const turn = await takeStockTurn(actorUserId, scope);
     try {
       if (!editor.current()) return;
-      if (turn.state === "busy") return risk(TAB_BUSY);
+      if (turn.state !== "held") return risk(turn.state === "busy" ? TAB_BUSY : RECORDING_OFF);
       if (!token) throw new Error("service_form_unavailable");
       const now = operation.adopt();
       if (!now) return risk(NOT_KEPT);
@@ -98,7 +98,7 @@ export function useServiceSend({ actorUserId, scope, editor, operation, accessCu
     if (submitting() || !editor.current()) return;
     const lock = accessCurrent; running.current = lock;
     const turn = await takeStockTurn(actorUserId, scope);
-    try { if (!latest.current.editor.current()) return; if (turn.state === "busy") risk(TAB_BUSY); else change(); }
+    try { if (!latest.current.editor.current()) return; if (turn.state === "held") change(); else risk(turn.state === "busy" ? TAB_BUSY : RECORDING_OFF); }
     catch { risk(NOT_CLEARED); }
     finally { turn.release(); if (running.current === lock) running.current = null; changed(); }
   }
@@ -131,6 +131,7 @@ export function useServiceSend({ actorUserId, scope, editor, operation, accessCu
     /** After a person confirmed that an entry the server won't check isn't recorded, or that the history has it with another result. */
     clearUnrecorded: (raw: string | null, recorded: boolean) => inTurn(() => { const request = unchanged(raw); if (request) release(request, () => latest.current.operation.clearUnrecorded(recorded)); }),
     settleFound: (raw: string | null, receipt: unknown) => inTurn(() => { if (unchanged(raw) && !latest.current.operation.settleFound(receipt)) risk(NOT_KEPT); }),
+    clearUnreadable: () => inTurn(() => tell(clearUnreadableSent(sentStorage(), actorUserId, scope) ? { message: UNREADABLE_CLEARED, tone: "retained" } : { message: "This device couldn’t clear it. Try again, or reload the page.", tone: "risk" })),
     /** A clear choice of its own. It ends the mark on this device; the pour stays recorded. */
     leaveOrdinary: (record: SentRecord) => inTurn(() => {
       latest.current.operation.adopt();

@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import { readServiceForm, serviceFormKey } from "@/domains/custody/service-form";
 import { readSent } from "@/domains/custody/service-sent";
-import { installTestLocks } from "@/domains/custody/stock-turn.test-helper";
 import { endScreens, leave, mount, pourFor, sealed, server, session, startScreens, tell, tick, type Screen } from "./service-screen.test-helper";
 
 vi.mock("motion/react", () => {
@@ -14,15 +13,12 @@ vi.mock("motion/react", () => {
   };
   return { motion: { button: element("button"), section: element("section"), span: element("span") } };
 });
-let locks: ReturnType<typeof installTestLocks> | null = null;
 beforeEach(startScreens);
-afterEach(async () => { await endScreens(); locks?.remove(); locks = null; });
+afterEach(endScreens);
 const records = () => readSent(localStorage, id(90), scope).records;
 const NOT_MARKED = "isn’t marked as on the house yet";
 
-// Browsers with the shared lock between tabs, and older ones without it: the answers must be the same.
-describe.each([["with", true], ["without", false]])("two tabs, %s the browser's lock", (_name, locked) => {
-  beforeEach(() => { if (locked) locks = installTestLocks(); });
+describe("two tabs", () => {
   /** Tab A has confirmed a pour on the house; its answer is on its way. */
   async function pouring(replies: Parameters<typeof server>[0] = []) {
     const db = server(replies), a = await mount(), b = await mount(); const answer = db.hold("service");

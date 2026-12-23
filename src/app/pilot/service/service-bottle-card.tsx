@@ -29,8 +29,8 @@ const SUBMIT_NAME: Record<Exclude<ServiceAction, "">, string> = { open: "Open th
   sell_bottle: "Record bottle sold", write_off: "Take this bottle out of stock" };
 
 /** One bottle with its quick actions. The chosen bottle shows its entry form below. */
-export function ServiceBottleCard({ row, refText, selected, canAct, quickDisabled, undoable, onPick, children }: {
-  row: LocatedBottle; refText: string; selected: boolean; canAct: boolean; quickDisabled: boolean; undoable: boolean;
+export function ServiceBottleCard({ row, refText, selected, canAct, quickDisabled, recordingOff = false, undoable, onPick, children }: {
+  row: LocatedBottle; refText: string; selected: boolean; canAct: boolean; quickDisabled: boolean; /** Only the history can be opened. */ recordingOff?: boolean; undoable: boolean;
   onPick: (action?: Exclude<ServiceAction, "">) => void; children?: ReactNode;
 }) {
   const { bottle, identity } = row;
@@ -46,7 +46,7 @@ export function ServiceBottleCard({ row, refText, selected, canAct, quickDisable
       <BottleGauge remainingMl={bottle.remainingMl} capacityMl={bottle.capturedCapacityMl} /></div>
     {canAct && !selected ? <div role="group" aria-label={`Actions for ${name}`} className="flex flex-wrap gap-sm">
       {actions.map(action => <PressButton key={action} tone={action === "pour" || action === "open" ? "primary" : "secondary"} data-bottle-action={action}
-        aria-label={`${ACTION_NAME[action]}: ${name}`} disabled={quickDisabled} onClick={() => onPick(action)}>{ACTION_NAME[action]}</PressButton>)}
+        aria-label={`${ACTION_NAME[action]}: ${name}`} disabled={quickDisabled || recordingOff} onClick={() => onPick(action)}>{ACTION_NAME[action]}</PressButton>)}
       <PressButton data-bottle-action="history" aria-label={`History: ${name}`} disabled={quickDisabled} onClick={() => onPick()}>History</PressButton>
     </div> : null}
     {selected ? <><p className="mt-sm text-control font-medium">Chosen bottle</p>{children}</> : null}

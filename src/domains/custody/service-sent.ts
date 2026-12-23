@@ -202,9 +202,8 @@ export function markState(storage: SentStorage | null, request: PhysicalRequest)
   } catch { return "failed"; }
 }
 /**
- * Ends a mark without sending it. Sending writes the journal and then reads this record; this writes the record and
- * then reads the journal, so even without the browser's lock one of the two sees the other. The choice is never taken
- * back: if the mark did leave, only its receipt replaces it.
+ * Ends a mark without sending it, in the caller's stock turn. The journal is read again after writing. The choice is
+ * never taken back: if the mark did leave, only its receipt replaces it.
  */
 export function closeMark(storage: SentStorage | null, record: SentRecord, outcome: "left" | "refused"): "closed" | "sent" | "failed" {
   try {
@@ -218,6 +217,7 @@ export function closeMark(storage: SentStorage | null, record: SentRecord, outco
     return started() ? "sent" : "closed";
   } catch { return "failed"; }
 }
+/** In the caller's stock turn. */
 export function clearUnreadableSent(storage: SentStorage | null, user: string, scope: CustodyScope): boolean {
   try { for (const key of readSent(storage, user, scope).unreadable) storage!.removeItem(key); return true; } catch { return false; }
 }
