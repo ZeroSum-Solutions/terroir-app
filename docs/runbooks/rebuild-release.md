@@ -261,9 +261,10 @@ doesn't wait for calls that are already running, and `pnpm db:migrate` doesn't e
   order by u.recorded_at desc;
   ```
 
-  Count each listed bottle again if it is still in stock. Skip one only if it was counted after that undo and that count
-  was not undone itself. The list also holds undos that were allowed because the assistant's count between was undone;
-  counting such a bottle again does no harm. Start the app, the assistant and jobs again when the old calls are gone.
+  This is a wide list of bottles to look at, not proof that a level is wrong. Count every listed bottle that is still in
+  stock again, also one that shows a later count: the assistant's count can have been undone since, and the list doesn't
+  show that. It also holds undos that were allowed because the count between was undone; counting such a bottle again
+  does no harm. Start the app, the assistant and jobs again when the old calls are gone.
 - **App and database can go in either order,** forward and back. An older app already treats this refusal as final; it
   only gives the general reason. To go back, run the down file first and then the app, so the newer words stay for as
   long as the refusal can appear. The down file brings the old undo back and changes no stored row.
