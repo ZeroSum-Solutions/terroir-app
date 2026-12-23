@@ -1,5 +1,5 @@
 // @vitest-environment node
-// scripts/local/load-large-venue.ts with no database: its arguments, what it refuses
+// scripts/local/load-large-venue.mts with no database: its arguments, what it refuses
 // and its cleanup. The run itself needs the local stack.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,7 +11,7 @@ import { runBounded } from "../bounded-child";
 import { loadFreshRuntimeEnv, ownerTargetFor } from "../fixtures/pilot-fresh-env";
 import { acquireStackLock } from "../../../scripts/db/lock.mjs";
 import { CANDIDATE, REPO_ROOT } from "../../../scripts/local/candidate-target.mjs";
-import { assertLoadTarget, assertNewFile, parseLoadArgs, thenCleanUp } from "../../../scripts/local/load-large-venue";
+import { assertLoadTarget, assertNewFile, parseLoadArgs, thenCleanUp } from "../../../scripts/local/load-large-venue.mjs";
 import { issueVerification } from "../../../scripts/local/live-verification.mjs";
 import { e2eEnvironment } from "../../../scripts/local/verify-phase.mjs";
 
@@ -77,7 +77,7 @@ describe("the target", () => {
 
   // The process is refused on its environment, before the stack lock or any request.
   it("stops the command itself when the environment points anywhere else", () => {
-    const result = runBounded(process.execPath, ["--import", "tsx", join(REPO_ROOT, "scripts/local/load-large-venue.ts"), "run"], 20_000, {
+    const result = runBounded(process.execPath, ["--import", "tsx", join(REPO_ROOT, "scripts/local/load-large-venue.mts"), "run"], 20_000, {
       cwd: REPO_ROOT, env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", NEXT_PUBLIC_SUPABASE_URL: "https://project.supabase.co" } as unknown as NodeJS.ProcessEnv,
     });
     expect(result.status).toBe(2);
@@ -87,7 +87,7 @@ describe("the target", () => {
 
   // `pnpm exec` adds variables the guard refuses, so the documented command starts node itself.
   it("starts through candidate-env.sh as documented, and stops on a bad argument before it needs the stack", () => {
-    const result = runBounded("bash", ["scripts/local/candidate-env.sh", "node", "--import", "tsx", "scripts/local/load-large-venue.ts", "run", "--size", "huge"], 20_000, { cwd: REPO_ROOT });
+    const result = runBounded("bash", ["scripts/local/candidate-env.sh", "node", "--import", "tsx", "scripts/local/load-large-venue.mts", "run", "--size", "huge"], 20_000, { cwd: REPO_ROOT });
     expect(result.stderr).toMatch(/^usage/m);
     expect(result.status).toBe(2);
   }, 60_000);

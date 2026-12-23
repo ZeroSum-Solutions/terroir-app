@@ -615,16 +615,16 @@ of borrowing c1's share (N-a).
 
 ## Large venue load
 
-`scripts/local/load-large-venue.ts` measures what a small restaurant gets while a very
+`scripts/local/load-large-venue.mts` measures what a small restaurant gets while a very
 large one is busy. It runs only on the local stack: it takes the stack lock, makes the
 same target checks as the live suites and refuses any other API or database. It calls
 no provider.
 
 ```bash
-bash scripts/local/candidate-env.sh node --import tsx scripts/local/load-large-venue.ts run --size trial
-bash scripts/local/candidate-env.sh node --import tsx scripts/local/load-large-venue.ts run --record src/test/agent-evals/load-thresholds.json
-bash scripts/local/candidate-env.sh node --import tsx scripts/local/load-large-venue.ts run --compare src/test/agent-evals/load-thresholds.json
-bash scripts/local/candidate-env.sh node --import tsx scripts/local/load-large-venue.ts cleanup
+bash scripts/local/candidate-env.sh node --import tsx scripts/local/load-large-venue.mts run --size trial
+bash scripts/local/candidate-env.sh node --import tsx scripts/local/load-large-venue.mts run --record src/test/agent-evals/load-thresholds.json
+bash scripts/local/candidate-env.sh node --import tsx scripts/local/load-large-venue.mts run --compare src/test/agent-evals/load-thresholds.json
+bash scripts/local/candidate-env.sh node --import tsx scripts/local/load-large-venue.mts cleanup
 ```
 
 Run `--size trial` first: it is small and proves every step. `--workers` (default 4) is
