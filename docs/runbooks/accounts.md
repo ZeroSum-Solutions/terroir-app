@@ -32,14 +32,16 @@ scripts cannot read, and nothing in the browser can renew it. These end it and r
 - saving the new password
 
 If nobody does any of these, the page takes the form away after 5 minutes and the cookie runs
-out, but the session at Auth is not ended. The app itself refuses the token 6 minutes after **Continue**, which allows a minute for clocks that differ.
+out, but the session at Auth is not ended. The app itself refuses the token 6 minutes after
+**Continue**, which allows a minute for clocks that differ.
 
-When Auth does not end the session within 5 seconds, the cookie is still removed. The page then says
-that it could not confirm the end; after a sign-in or sign-out the app log has "A password reset
-left open on this device was not ended." No browser holds the token any more. A copy of it
+When Auth does not end the session within 5 seconds, the cookie is still removed. The page then
+says that it could not confirm the end; after a sign-in or sign-out the app log has "A password
+reset left open on this device was not ended." No browser holds the token any more. A copy of it
 would still work in the app for those 6 minutes, and at Auth itself until it expires: one hour
-after **Continue** with `jwt_expiry` as in `supabase/config.toml`. The same is true when
-the time ran out or the browser was closed.
+after **Continue** with `jwt_expiry` as in `supabase/config.toml`. The same is true when the time
+ran out or the browser was closed.
+
 Do not set `jwt_expiry` below 10 minutes on any project, or a reset has less than its 5 minutes.
 
 ## The operator command
