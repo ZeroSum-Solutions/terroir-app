@@ -188,7 +188,13 @@ function listSequences() {
   });
 }
 
-export async function collectDatabaseEvidence() {
+/**
+ * With `checksumAll`, every non-empty table gets a content checksum, not only the ten
+ * largest; `checksum_scope` records which, so a restore collects the same set.
+ */
+export async function collectDatabaseEvidence({
+  checksumAll = process.env.BACKUP_CHECKSUM_SCOPE === "all",
+} = {}) {
   const tables = listTables().map((entry) => ({
     ...entry,
     row_count: exactRowCount(entry),
@@ -203,7 +209,7 @@ export async function collectDatabaseEvidence() {
           `${right.schema}.${right.table}`,
         ),
     )
-    .slice(0, 10);
+    .slice(0, checksumAll ? undefined : 10);
   const checksummed = [];
   for (const entry of largest) {
     checksummed.push({
@@ -220,6 +226,7 @@ export async function collectDatabaseEvidence() {
     ],
     tables,
     sequences: listSequences(),
+    checksum_scope: checksumAll ? "all" : "largest",
     largest_non_empty_tables: checksummed,
   };
 }
@@ -230,11 +237,12 @@ function lexicalCompare(left, right) {
 
 export async function writeDatabaseEvidence({
   file = process.env.BACKUP_EVIDENCE_FILE,
+  checksumAll,
 } = {}) {
   if (!file) throw new Error("BACKUP_EVIDENCE_FILE is required.");
   writeFileSync(
     file,
-    `${JSON.stringify(await collectDatabaseEvidence(), null, 2)}\n`,
+    `${JSON.stringify(await collectDatabaseEvidence({ checksumAll }), null, 2)}\n`,
     "utf8",
   );
 }
