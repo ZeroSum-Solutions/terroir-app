@@ -319,7 +319,7 @@ describe("changing the list and prices", () => {
 
     it("goes on only when the corrected wine is what the person confirmed", async () => {
       expect(await tried(replace({ state: "new" }), null)).toEqual(["LIST_TILL_ITEM", sent]);
-      expect(await tried(replace({ state: "removed", approvalId: id(42) }), "removed")).toEqual(["LIST_TILL_ITEM", sent]);
+      for (const where of ["listed", "removed"] as const) expect(await tried(replace({ state: where, approvalId: id(42) }), where)).toEqual(["LIST_TARGET_EXISTS", []]);
       for (const [target, where] of [[{ state: "listed", approvalId: id(42) }, "removed"], [{ state: "listed", approvalId: id(42) }, null], [{ state: "new" }, "removed"],
         [{ state: "removed", approvalId: id(43) }, "removed"]] as const) expect(await tried(replace(target), where)).toEqual(["LIST_TARGET_CHANGED", []]);
     });

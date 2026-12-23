@@ -11,10 +11,6 @@ import { CARD, INPUT, useAnswerGuard, useLeaveGuard } from "../setup/setup-api";
 import { accessLost, findTarget } from "./list-api";
 import { STOCK_WORDS, useListChange, type ChangeProps } from "./list-changes";
 
-const TARGET_WORDS: Record<ReplaceTarget["state"], string> = {
-  new: "", listed: "The corrected wine is already on the list, so only that one stays.", removed: "The corrected wine was removed from this list earlier. It is put back, with its own last prices.",
-};
-
 /** Starts from the wine as it is, so only the mistake needs typing. */
 export function ReplaceForm(props: ChangeProps) {
   const { row, asked } = props;
@@ -43,6 +39,7 @@ export function ReplaceForm(props: ChangeProps) {
     const target = await findTarget(asked, line.data);
     if (!current()) return;
     setLooking(false);
+    if (target.ok && target.data.state !== "new") return setProblem(LIST_REFUSALS.LIST_TARGET_EXISTS.message);
     if (target.ok) return setChecked({ wine: line.data, target: target.data });
     if (accessLost(target)) return props.onRefused(target);
     setProblem(target.message);
@@ -71,7 +68,6 @@ export function ReplaceForm(props: ChangeProps) {
             return true;
           })}>
           <p className="text-control break-words">Old: {wineWords(row)}<span className="block font-semibold">New: {newWords}</span></p>
-          {TARGET_WORDS[checked.target.state] ? <p className="mt-sm text-control">{TARGET_WORDS[checked.target.state]}</p> : null}
           {change.message ? <p role="alert" className="mt-sm text-control text-risk-ink">{change.message}</p> : null}
         </ActionDialog>
       ) : null}

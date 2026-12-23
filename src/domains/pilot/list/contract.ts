@@ -89,6 +89,7 @@ export const LIST_REFUSALS = {
   LIST_OTHER_ACCOUNT: { status: 403, message: "Another account is signed in now. Nothing was sent. Sign in with the account that made this change." },
   LIST_BOTTLE_ONLY: { status: 409, message: "Only a bottle can have a bottle price or be corrected here. Nothing was saved." },
   LIST_TARGET_CHANGED: { status: 409, message: "The corrected wine was added or removed on this list after you checked it. Nothing was saved. Check the correction again." },
+  LIST_TARGET_EXISTS: { status: 409, message: "The corrected wine is already on this list, or was removed from it earlier. Nothing was saved. Remove the wrong wine instead, and put the other one back if it was removed." },
   LIST_TIME_ZONE_CHANGED: { status: 409, message: "This venue's time zone changed after you opened the page. Nothing was saved. Set the prices again." },
   LIST_START_REPEATED: { status: 400, message: "The clocks go back that night, so this hour happens twice. Choose another hour." },
   LIST_PLAN_WAITING: { status: 409, message: "One of these prices already has a planned change that starts earlier. Nothing was saved. Cancel that planned change first, starting now, then plan the new one." },

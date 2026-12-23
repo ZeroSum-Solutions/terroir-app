@@ -42,7 +42,8 @@ const sameTarget = (left: ReplaceTarget, right: ReplaceTarget) => left.state ===
 /**
  * Until migration 0186 the database does not compare the corrected wine with what the person saw, so it is read here
  * just before. Only a wine that is still on the list is checked: when it is not, this same change may already be
- * saved, and the database gives its stored answer or refuses.
+ * saved, and the database gives its stored answer or refuses. A corrected wine this list already knows is refused:
+ * 0180 finds only wines an owner typed, so it would list an imported one a second time.
  */
 async function checkReplacement(client: ReceivingDb, change: Extract<ListChange, { action: "replace" }>, options?: ListRpcOptions): Promise<void> {
   const [old] = await readOnList(client, change, "approval_id", [change.approvalId]);
@@ -52,7 +53,7 @@ async function checkReplacement(client: ReceivingDb, change: Extract<ListChange,
   if (!sameTarget(change.target, await readTarget(client, change, change.wine, options))) {
     // The change itself moves its target; only a wine that is still listed now proves that it was not saved meanwhile.
     if ((await readOnList(client, change, "approval_id", [change.approvalId])).length > 0) throw new ListRefusal("LIST_TARGET_CHANGED");
-  }
+  } else if (change.target.state !== "new") throw new ListRefusal("LIST_TARGET_EXISTS");
 }
 
 const FUNCTIONS = { remove: "pilot_list_remove", put_back: "pilot_list_put_back", replace: "pilot_list_replace" } as const;

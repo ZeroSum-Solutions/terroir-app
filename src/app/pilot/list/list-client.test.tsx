@@ -50,6 +50,7 @@ describe("the wine list page", () => {
     site.routes = { [`GET ${LIST}`]: () => page([row(1)], [], { prices: { currency: null } }) };
     await mount();
     expect(text()).toContain("Choose this venue's currency before you add prices.");
+    expect([...document.querySelectorAll("a")].find((link) => link.textContent === "Open venue settings")?.getAttribute("href")).toBe(`/pilot/setup/venue?${new URLSearchParams(scope)}`);
     expect(button("Set prices for")?.disabled).toBe(true);
   });
 
@@ -154,7 +155,7 @@ describe("changing the list", () => {
 });
 
 describe("correcting a wine", () => {
-  const done = (more = {}) => ({ version: 1, kind: "replace", accountId: ACCOUNT, ...scope, approvalId: id(209), wine: wine(2, "Village Rosé"), replaced: wine(1), outcome: "listed_again", replayed: false, ...more });
+  const done = () => ({ version: 1, kind: "replace", accountId: ACCOUNT, ...scope, approvalId: id(209), wine: wine(2, "Village Rosé"), replaced: wine(1), outcome: "added", replayed: false });
   const target = (where: string | null) => (call: Call) => !call.params.get("search") ? page([row(1)]) : page(call.params.get("view") === where ? [row(2, "village ROSÉ")] : [], [], { list: { view: call.params.get("view") } });
   async function correct(name: string) {
     await mount();
@@ -163,26 +164,27 @@ describe("correcting a wine", () => {
     await press("Check the correction");
   }
 
-  it("says that the corrected wine was removed earlier, and sends what was said", async () => {
-    site.routes = { [`GET ${LIST}`]: target("removed"), [`POST ${LIST}`]: () => done() };
+  it.each(["listed", "removed"])("does not correct a wine into one that is already known here (%s)", async (where) => {
+    site.routes = { [`GET ${LIST}`]: target(where) };
     await correct("Village Rosé");
-    expect(text()).toContain("The corrected wine was removed from this list earlier. It is put back, with its own last prices.");
-    await press("Replace");
-    expect(posts(LIST)).toMatchObject([{ target: { state: "removed", approvalId: id(202) } }]);
+    expect(text()).toContain("already on this list, or was removed from it earlier");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    expect(posts(LIST)).toEqual([]);
+    expect(field("Wine").value).toBe("Village Rosé");
   });
 
-  it("says that the corrected wine is already listed, and checks again when that changed", async () => {
-    site.routes = { [`GET ${LIST}`]: target("listed"), [`POST ${LIST}`]: () => refuse(409, "LIST_TARGET_CHANGED", "The corrected wine was added or removed.") };
+  it("checks again when the corrected wine was listed meanwhile", async () => {
+    site.routes = { [`GET ${LIST}`]: target(null), [`POST ${LIST}`]: () => refuse(409, "LIST_TARGET_CHANGED", "The corrected wine was added or removed.") };
     await correct("Village Rosé");
-    expect(text()).toContain("already on the list, so only that one stays");
     await press("Replace");
     expect(document.querySelector("[role=dialog]")).toBeNull();
     expect(text()).toContain("The corrected wine was added or removed.");
     expect(field("Wine").value).toBe("Village Rosé");
-    site.routes[`GET ${LIST}`] = target(null);
+    site.routes[`POST ${LIST}`] = () => done();
     await press("Check the correction");
     await press("Replace");
-    expect(posts(LIST).map((body) => (body.target as { state: string }).state)).toEqual(["listed", "new"]);
+    expect(posts(LIST)).toMatchObject([{ target: { state: "new" } }, { target: { state: "new" } }]);
+    expect(text()).not.toContain("Correct a wine");
   });
 
   it("refuses the same wine here, and corrects only bottles", async () => {
