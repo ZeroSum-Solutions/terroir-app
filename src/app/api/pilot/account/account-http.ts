@@ -3,7 +3,7 @@ import {
   ACCOUNT_CHANGED, CURRENT_PASSWORD_WRONG, PASSWORD_OUTCOME_UNKNOWN, changePasswordRequestSchema, passwordProblem, type ChangePasswordRequest,
 } from "@/lib/pilot/account-contract";
 import { AUTH_ATTEMPT_LIMIT, AUTH_ATTEMPT_WINDOW_MS } from "@/lib/auth/attempt-rate-limit";
-import { endSessions, pinSession, setPassword, type PinnedSession } from "@/lib/auth/pinned-session";
+import { endOwnSession, endSessions, pinSession, setPassword, type PinnedSession } from "@/lib/auth/pinned-session";
 import { classifyAuthError, isSameOrigin, isSessionEnded, type AuthFailure } from "@/lib/auth/session-http";
 import { createStatelessAuthClient } from "@/lib/auth/stateless-client";
 import { reportFailure } from "@/lib/observability/failure-report";
@@ -125,21 +125,9 @@ async function checkCurrentPassword(user: { id: string; email: string }, passwor
     }
     return refuseWith(nothingChanged(error));
   }
-  const leftOpen = await endCheckSession(data.session.access_token);
+  // Signing out the other devices, after a change that worked, ends it too.
+  const leftOpen = await endOwnSession(data.session.access_token);
   return { refused: data.user.id === user.id ? null : signedOut(), leftOpen };
-}
-
-/**
- * The check opened a session of its own, which nobody holds once this request is over. It is asked to end twice at
- * most. If both fail it stays open at Auth, unless signing out the other devices, after a change that worked, ends it.
- */
-async function endCheckSession(accessToken: string): Promise<AuthFailure | null> {
-  let error: AuthFailure | null = null;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    error = await endSessions(accessToken, "local").catch((thrown: AuthFailure) => thrown);
-    if (error === null || isSessionEnded(error)) return null;
-  }
-  return error;
 }
 
 /** Written here, because most answers it can come with leave no failure record. */

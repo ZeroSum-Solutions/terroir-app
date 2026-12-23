@@ -68,7 +68,9 @@ export interface StockReadPort {
   countUnseenBottles(scope: ToolScope, filter: { wineId?: string }, seenLocationIds: string[]): Promise<UnseenCount>;
 }
 
-export type BottleEventKind = "open" | "pour" | "waste" | "close" | "undo" | "count" | "move" | "write_off";
+/** `BOTTLE_EVENT_KINDS` of custody, which tool code may not import. A test keeps the two the same. */
+export const TOOL_BOTTLE_EVENT_KINDS = ["open", "pour", "waste", "close", "undo", "count", "move", "write_off"] as const;
+export type BottleEventKind = (typeof TOOL_BOTTLE_EVENT_KINDS)[number];
 
 export type BottleEventRow = {
   eventId: string;

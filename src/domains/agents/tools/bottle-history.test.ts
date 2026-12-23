@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import { BOTTLE_EVENT_KINDS } from "@/domains/custody/bottle-event-kinds";
 import { createReadToolRegistry } from "./index";
 import type { BottleHistoryOutput } from "./bottle-history";
-import type { BottleEventRow } from "./ports";
+import { TOOL_BOTTLE_EVENT_KINDS, type BottleEventRow } from "./ports";
 import { bottleRecord, context, fakePorts, id, isPlainJson, OTHER_BUSINESS } from "./fixtures.test-helper";
 
 const event = (n: number, kind: BottleEventRow["kind"], beforeMl: number, afterMl: number, reverses: number | null = null): BottleEventRow => ({
@@ -23,6 +24,10 @@ async function run(input: object, records = [bottleRecord({ events: history })],
 }
 
 describe("bottle_history", () => {
+  it("knows every kind of event that custody records", () => {
+    expect(TOOL_BOTTLE_EVENT_KINDS).toEqual(BOTTLE_EVENT_KINDS);
+  });
+
   it("says where the bottle is, what is left and what happened, with evidence for each", async () => {
     const { data, evidence, truncated } = await run({ bottleId: id(501) });
     expect(truncated).toBe(false);

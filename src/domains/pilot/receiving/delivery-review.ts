@@ -93,7 +93,8 @@ export function recordDeliveryRow(row: DeliveryRow, submission: DeliverySubmissi
 /** Returns a prepared (never recorded, never legacy) row to explicit review. The operation key stays, so the caller must know that no ledger
  * operation exists under it (an abandoned private request, a refusal that proves it, a request never sent), or replace the key right after. */
 export function releaseDeliveryRow(row: DeliveryRow): DeliveryRow {
-  if (row.status !== "prepared") throw new Error("delivery_release_unavailable");
+  // A row restored from the server on a device that never saw it goes back to review the same way. Its missing delivery checks are asked for again.
+  if (row.status !== "prepared" && row.status !== "legacy_pending") throw new Error("delivery_release_unavailable");
   return deliveryRowSchema.parse({ ...row, status: "review", submission: null, confirmedRevision: null, revision: row.revision + 1 });
 }
 /** The same for a row whose wine can't be saved any more: it goes back to review without that wine and its key, in one step. */

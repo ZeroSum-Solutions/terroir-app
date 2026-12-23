@@ -1,6 +1,7 @@
 import { readPhysicalJournal } from "@/domains/custody/physical-recovery";
 import { readServiceForm } from "@/domains/custody/service-form";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
+import { sentCommand } from "./service-disposal";
 import { operationStorage } from "./use-physical-operation";
 
 /** Every bottle this device's Service entries refer to: the last entry sent, the chosen bottle, then the kept entries. */
@@ -8,8 +9,8 @@ export function serviceNamedBottles({ actorUserId, scope }: StockWorkspace): str
   const storage = operationStorage();
   const ids: string[] = [];
   const read = readPhysicalJournal(storage, actorUserId, scope, "service");
-  const request = read.ok ? read.journal?.request : undefined;
-  if (request?.action === "service") ids.push(request.command.bottleId);
+  const command = read.ok ? sentCommand(read.journal?.request) : null;
+  if (command) ids.push(command.bottleId);
   try {
     const form = readServiceForm(storage, actorUserId, scope);
     if (form) ids.push(...(form.selectedId ? [form.selectedId] : []), ...Object.keys(form.forms));

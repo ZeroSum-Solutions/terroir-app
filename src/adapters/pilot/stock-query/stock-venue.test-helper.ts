@@ -254,6 +254,12 @@ export function venueClient(venue: Venue, options: ClientOptions) {
       return { data: balanceRows(venue, arg("in", "account.kind")?.[2] as string[] | undefined).filter((row) => after === undefined || `${row.lot_id}:${row.account_id}` > after).slice(0, 1000),
         error: null };
     }
+    if (table === "pilot_receipt_history") return { data: [], error: null };
+    if (table === "physical_bottles" && arg("in", "lot_id")) {
+      // Every lot that ever had a bottle has its first one, retired or not.
+      const asked = arg("in", "lot_id")![2] as string[];
+      return { data: asked.filter((lotId) => venue.bottles.some((b) => b.lotId === lotId)).map((lot_id) => ({ lot_id })), error: null };
+    }
     if (table === "physical_bottles") {
       const wine = arg("eq", "wine_id")?.[2] as string | undefined;
       const seen = String(arg("not", "custody_location_id")?.[3] ?? "()").slice(1, -1).split(",").filter(Boolean);

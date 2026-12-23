@@ -362,10 +362,11 @@ describe("checked-in API contract gate", () => {
       // /api/pilot/account/password — 172 + 2 = 174.
       // Venue settings added GET and POST /api/pilot/setup/venue-settings — 174 + 2 = 176.
       // Losses and comps added GET /api/pilot/service/losses — 176 + 1 = 177.
-      // The operation lookup added GET /api/pilot/stock/operation — 177 + 1 = 178.
-      discoveredOperationCount: 178,
+      // The operation lookup added GET /api/pilot/stock/operation, and password reset added POST
+      // /api/pilot/session/recovery and its /password — 177 + 1 + 2 = 180.
+      discoveredOperationCount: 180,
       plannedOperationCount: 15,
-      classificationCount: 178,
+      classificationCount: 180,
     });
     expect(paths.map((file) => readFileSync(resolve(file), "utf8"))).toEqual(
       before,

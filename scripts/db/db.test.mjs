@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { acquireStackLock, lockDirFor } from "./lock.mjs";
 import { applyAll, applyArgs, forwardMigrations, historyInsert } from "./migrations.mjs";
 import { checkBuiltHistory, parseArgs, preState } from "./bootstrap.mjs";
-import { DATA_DIRECTORY, HISTORY_QUERY, NETWORK, OWNED_ENDPOINTS, assertHistoryMatches, assertOwnedStack, compareHistory, expectedHistory, isEmptyState, isMissingObject, parseState, pinnedQuery, redact } from "./stack.mjs";
+import { DATA_DIRECTORY, HISTORY_QUERY, NETWORK, OWNED_ENDPOINTS, assertHistoryMatches, assertOwnedStack, compareHistory, expectedHistory, isEmptyState, isMissingObject, materializeWorkdir, parseState, pinnedQuery, redact } from "./stack.mjs";
 import { auditSqlSuiteInventory, parseArgs as parseSuiteArgs } from "./sql-suites.mjs";
 import { generatorArgs, parseArgs as parseTypesArgs, writeAtomically, finishTypes, PGMETA_IMAGE_ID } from "./types.mjs";
 
@@ -22,6 +22,18 @@ test("the lock is host-wide under HOME and refuses a relative HOME", () => {
   assert.equal(lockDirFor("/Users/x"), "/Users/x/.cache/terroir-rebuild/db.lock");
   assert.throws(() => lockDirFor("relative"), /absolute/);
   assert.throws(() => lockDirFor(""), /absolute/);
+});
+
+test("the staged workdir holds every email template its config names", () => {
+  const home = tempHome();
+  try {
+    const workdir = materializeWorkdir(home);
+    const named = [...readFileSync(join(workdir, "supabase/config.toml"), "utf8").matchAll(/^content_path = "(.+)"$/gm)].map((match) => match[1]);
+    assert.deepEqual(named, ["./supabase/templates/recovery.html"]);
+    for (const path of named) assert.equal(existsSync(join(workdir, path)), true, path);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("a second holder is refused while the first pid is alive", () => {

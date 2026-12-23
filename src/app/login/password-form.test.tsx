@@ -19,12 +19,12 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function mount(nextPath = "/pilot/count?businessId=owned&venueId=assigned") {
+async function mount(nextPath = "/pilot/count?businessId=owned&venueId=assigned", passwordReset = false) {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
   roots.push(root);
-  await act(async () => root.render(<PasswordForm nextPath={nextPath} />));
+  await act(async () => root.render(<PasswordForm nextPath={nextPath} passwordReset={passwordReset} />));
   container.querySelector<HTMLInputElement>('[name="email"]')!.value = email;
   container.querySelector<HTMLInputElement>('[name="password"]')!.value = password;
   return container;
@@ -34,6 +34,13 @@ function submit(container: HTMLElement) {
 }
 
 describe("password sign-in product form", () => {
+  it("offers the page for a forgotten password inside the form, as a link and not a button, only where reset is on", async () => {
+    expect((await mount()).querySelector('a[href="/login/forgot"]')).toBeNull();
+    const container = await mount(undefined, true);
+    const link = container.querySelector('form a[href="/login/forgot"]');
+    expect(link?.textContent).toBe("Forgot your password?");
+  });
+
   it("uses an explicit POST fallback and retains accessible password bounds and targets", async () => {
     const container = await mount();
     const form = container.querySelector("form")!;

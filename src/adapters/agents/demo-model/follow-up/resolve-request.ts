@@ -223,7 +223,8 @@ function unreadable(pending: Pending, text: string, fresh: GuidedRequest, wantsA
 function resolveOne(text: string, pending: Pending | null): ResolvedRequest {
   if (pending && CANCEL.test(text)) return { kind: "cancelled", about: pending.question.about };
   const fresh = parseRequest(text);
-  const joined = pending ? join(pending, text, fresh) : null;
+  // Cases, packs and open bottles are refused whatever was asked before them.
+  const joined = pending && !(fresh.kind === "count" && fresh.refuse) ? join(pending, text, fresh) : null;
   if (joined) return mayBeWords(text, fresh) && fresh.kind !== "help" ? { ...joined, instead: fresh } : joined;
   return fresh.kind === "count" ? { kind: "count", intent: fresh } : fresh.kind === "receive" ? { kind: "receive", intent: fresh } : fresh;
 }
