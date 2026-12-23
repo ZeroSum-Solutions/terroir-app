@@ -66,8 +66,8 @@ describe("a delivery the server won't set up", () => {
     await click(container, "Discard and reload stock");
     await vi.waitFor(() => expect(pour(container).disabled).toBe(false));
   });
-  it("keeps a setup unanswered when the database only failed", async () => {
-    serve(() => Response.json({ code: "PHYSICAL_UNAVAILABLE" }, { status: 503 }));
+  it.each(["PHYSICAL_UNAVAILABLE", "PHYSICAL_LOT_UNAVAILABLE"])("keeps a setup unanswered after a 503, also one that names %s", async code => {
+    serve(() => Response.json({ code }, { status: 503 }));
     const container = await open(); await click(container, "Set up 2 bottles");
     await vi.waitFor(() => expect(find(lastEntry(container), "Check and send again")?.disabled).toBe(false));
     expect(find(lastEntry(container), "Discard and reload stock")).toBeUndefined();

@@ -57,7 +57,8 @@ describe("authenticated physical service route", () => {
     ["another database error", { code: "40P01", message: "deadlock detected" }],
     ["the same words under another code", { code: "P0001", message: "PHYSICAL_LOT_UNAVAILABLE" }],
     ["the same words with no code", { message: "PHYSICAL_LOT_UNAVAILABLE" }],
-    ["a longer message that only contains them", { code: "22023", message: "PHYSICAL_LOT_UNAVAILABLE: retry" }],
+    ["a longer message that starts with them", { code: "22023", message: "PHYSICAL_LOT_UNAVAILABLE: retry" }],
+    ["a longer message that ends with them", { code: "22023", message: "detail: PHYSICAL_LOT_UNAVAILABLE" }],
   ])("keeps %s unanswered", async (_, error) => {
     mocks.rpc.mockResolvedValueOnce({ data: null, error });
     const response = await POST(request()); expect(response.status).toBe(503);
