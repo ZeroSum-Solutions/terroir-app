@@ -137,7 +137,7 @@ async function readBalances(client: ReceivingDb, scope: CustodyScope, bottles: r
     if (data.length === 0) {
       if (new Set(sealed.map(row => `${row.lot_id}:${row.account.custody_location_id}`)).size !== sealed.length) throw new Error("stock_cursor_invalid");
       const materialized = countMaterialized(bottles, opened);
-      for (const lotId of await readSetUpHistory(client, scope, sealed.filter(row => row.quantity === 0 && !materialized.has(row.lot_id)))) materialized.set(lotId, 1);
+      for (const lotId of await readSetUpHistory(client, scope, sealed.filter(row => row.quantity === 0 && (materialized.get(row.lot_id) ?? 0) === 0))) materialized.set(lotId, 1);
       return { lots: sealed.map(row => projectSealedBalance(row, scope, materialized)), versions };
     }
     const last = balanceRowSchema.parse(data[data.length - 1]);

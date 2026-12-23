@@ -26,10 +26,21 @@ export async function readSetUpHistory(client: ReceivingDb, scope: CustodyScope,
   const receipts = [...new Set(candidates.filter(row => found.has(row.lot_id)).map(row => row.lot.disposition.line.receipt_id))];
   const reversed = new Set<string>();
   for (let from = 0; from < receipts.length; from += CHUNK) {
-    const { data, error } = await client.from("pilot_receipt_history").select("receipt_id").eq("owner_tenant_id", scope.tenantId)
-      .eq("venue_id", scope.venueId).eq("reversed", true).in("receipt_id", receipts.slice(from, from + CHUNK));
-    if (error || !Array.isArray(data)) throw new Error("stock_read_unavailable");
-    for (const row of receiptRows.parse(data)) reversed.add(row.receipt_id);
+    const chunk = receipts.slice(from, from + CHUNK);
+    // One row per delivery line, so the hosted row cap can cut a page short. Only the id matters: ask again past the last one until nothing is left.
+    for (let after = ""; ;) {
+      let query = client.from("pilot_receipt_history").select("receipt_id").eq("owner_tenant_id", scope.tenantId)
+        .eq("venue_id", scope.venueId).eq("reversed", true).in("receipt_id", chunk).order("receipt_id").range(0, 999);
+      if (after) query = query.gt("receipt_id", after);
+      const { data, error } = await query;
+      if (error || !Array.isArray(data)) throw new Error("stock_read_unavailable");
+      if (data.length === 0) break;
+      const ids = receiptRows.parse(data).map(row => row.receipt_id);
+      for (const receiptId of ids) reversed.add(receiptId);
+      const next = ids.reduce((last, receiptId) => receiptId > last ? receiptId : last);
+      if (next <= after) throw new Error("stock_cursor_invalid");
+      after = next;
+    }
   }
   return new Set(candidates.filter(row => found.has(row.lot_id) && !reversed.has(row.lot.disposition.line.receipt_id)).map(row => row.lot_id));
 }
