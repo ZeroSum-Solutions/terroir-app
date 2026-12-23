@@ -124,7 +124,9 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
   function release(operationKey: string) {
     try { const draft = current(), row = draft.rows.find(item => item.operationKey === operationKey); if (!row || row.status !== "prepared" && row.status !== "legacy_pending") return true;
       // A list keeps 100 rows, and only a row restored with its request may be the 101st. Once opened it has no place left, so it leaves the list.
-      if (draft.rows.length > 100) { const here = draft.activeRowId === row.id;
+      // That only applies when the ordinary release would not fit: another saved restored request may already make room.
+      const opened = { ...draft, rows: draft.rows.map(item => item.id === row.id ? releaseDeliveryRow(row) : item) };
+      if (draft.rows.length > 100 && !deliveryDraftSchema.safeParse(opened).success) { const here = draft.activeRowId === row.id;
         return retain({ ...draft, activeRowId: here ? null : draft.activeRowId, rows: draft.rows.filter(item => item.id !== row.id) }) && (!here || restoreRef.current(null) !== false); }
       return changeRow(releaseDeliveryRow(row)); } catch { return false; }
   }

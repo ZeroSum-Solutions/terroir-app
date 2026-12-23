@@ -5,7 +5,8 @@ import { useDeliveryReview } from "./use-delivery-review";
 import { addRefusedReceipt } from "./pending-receipt";
 import type { ReceivingDraft } from "@/domains/pilot/receiving/review-draft";
 import { scopeStorageKey } from "@/domains/pilot/receiving/review-draft";
-import { editDeliveryRow, newDeliveryRow } from "@/domains/pilot/receiving/delivery-review";
+import { editDeliveryRow, newDeliveryRow, prepareDeliveryRow, recordDeliveryRow, confirmDeliveryRow, deliveryDraftSchema, emptyDelivery } from "@/domains/pilot/receiving/delivery-review";
+import { deliveryRow, deliverySubmission } from "@/domains/pilot/receiving/delivery.fixtures.test-helper";
 const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const scope = { actorUserId: id(1), businessId: id(2), venueId: id(3), businessName: "B", venueName: "V", role: "owner" };
 const candidate = { approvalId: id(4), packageId: id(5), producerName: "Producer", wineName: "Wine", vintageKind: "unknown" as const, vintageYear: null, packageKind: "bottle", volumeMl: 750, countryCode: null, canonicalIdentity: "wine" };
@@ -17,6 +18,21 @@ async function mount() { const host = document.createElement("div"); document.bo
 async function suspend(reason = "visibility") { await act(async () => window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason } }))); }
 beforeEach(() => { (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true; localStorage.clear(); restore.mockReset(); pending = null; });
 afterEach(async () => { if (root) await act(async () => root!.unmount()); root = null; document.body.innerHTML = ""; vi.restoreAllMocks(); });
+describe("releasing a request from a full list", () => {
+ it("returns an ordinary prepared row to review when a saved restored request already makes room for the 101st row", async () => {
+  const legacy = { ...newDeliveryRow(id(31), 1, "Restored wine", "Restored ref"), accepted: "1", candidate, operationKey: id(31), status: "legacy_pending" as const,
+    submission: { ...deliverySubmission(), operationKey: id(31), packageCount: 1, sourceRef: "Restored ref" } };
+  const recorded = recordDeliveryRow(legacy, legacy.submission, { operationKey: id(31), receiptId: id(32), committedAt: "2026-10-15T00:00:00Z" });
+  const row = deliveryRow(), prepared = prepareDeliveryRow(confirmDeliveryRow(row), deliverySubmission(row));
+  const fillers = Array.from({ length: 99 }, (_, index) => newDeliveryRow(id(100 + index), index + 3, `Wine ${index}`, `INV-${index}`));
+  const draft = deliveryDraftSchema.parse({ ...emptyDelivery(base.scope), kind: "csv", rows: [recorded, prepared, ...fillers], activeRowId: null });
+  expect(draft.rows).toHaveLength(101);
+  localStorage.setItem(scopeStorageKey(base.scope, "delivery"), JSON.stringify(draft)); await mount();
+  expect(view.draft?.rows).toHaveLength(101);
+  await act(async () => { expect(view.release(row.operationKey!)).toBe(true); });
+  expect(view.draft?.rows).toHaveLength(101); expect(view.draft?.rows.find(item => item.id === row.id)?.status).toBe("review"); expect(view.blocked).toBe(false);
+ });
+});
 describe("delivery hidden snapshot continuity", () => {
  it("does not apply a failed row selection after retry while the parent still displays the original row", async () => {
   await mount();
