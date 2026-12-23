@@ -13,7 +13,7 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 
 const entry = (status: PhysicalJournal["status"], action: "service" | "begin_count" | "materialize", kind = "pour") =>
   ({ status, request: { action, command: { kind } } }) as unknown as PhysicalJournal;
-async function show(journal: PhysicalJournal | null, props: { summary?: string; busy?: boolean; notice?: string; saidBelow?: string } = {}) {
+async function show(journal: PhysicalJournal | null, props: { summary?: string; asked?: string; focusAfter?: string[]; busy?: boolean; notice?: string; saidBelow?: string } = {}) {
   await act(async () => root.render(<OperationRecovery journal={journal} busy={false} blocked={false} notice="" retry={() => {}} abandon={() => {}} {...props} />));
 }
 const said = () => host.querySelector('[role="status"]')!.textContent;
@@ -33,6 +33,8 @@ it("never calls an unanswered or refused entry recorded, whatever summary it is 
   for (const status of ["uncertain", "stale", "conflict"] as const) {
     await show(entry(status, "service"), { summary: "150 ml poured from Rosé" });
     expect(host.textContent).not.toMatch(/poured|Recorded\./);
+    await show(entry(status, "service"), { summary: "150 ml poured from Rosé", asked: "Pour 150 ml from Rosé, bottle 0000a1" });
+    expect(host.textContent).toContain("Pour 150 ml from Rosé, bottle 0000a1"); expect(host.textContent).not.toMatch(/poured|Recorded\./);
   }
 });
 

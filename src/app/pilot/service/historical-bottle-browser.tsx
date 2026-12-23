@@ -12,21 +12,24 @@ import { scopeQuery } from "./physical-client-api";
 
 const INACTIVE_CONTROL = "aria-disabled:cursor-not-allowed aria-disabled:border-rule aria-disabled:bg-surface aria-disabled:text-ink-disabled";
 
-export function HistoricalBottleBrowser(props: { actorUserId: string; scope: CustodyScope }) {
+/** `onChoose` puts a finished bottle back on its Service card, the only place an entry can be undone. */
+type BrowserProps = { actorUserId: string; scope: CustodyScope; onChoose?: (bottleId: string) => void; /** Changes when an entry is confirmed here, so the list is read again. */ stockRevision?: string | null };
+
+export function HistoricalBottleBrowser(props: BrowserProps) {
   const { actorUserId, scope: { actorId, tenantId, venueId } } = props;
   return <ActionIsland key={`${actorUserId}:${actorId}:${tenantId}:${venueId}`} label="Past bottles and their history" hint="Find a bottle again and see each pour, waste entry and correction." title="Every bottle here, including finished ones">
     <HistoricalBottleList {...props} />
   </ActionIsland>;
 }
 
-function HistoricalBottleList({ actorUserId, scope }: { actorUserId: string; scope: CustodyScope }) {
+function HistoricalBottleList({ actorUserId, scope, onChoose, stockRevision = null }: BrowserProps) {
   const { actorId, tenantId, venueId } = scope;
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [revision, setRevision] = useState(0);
   const [sessionEpoch, setSessionEpoch] = useState(0);
   const after = cursors[cursors.length - 1];
-  const identity = useMemo(() => ({ actorUserId, actorId, tenantId, venueId, after, revision, sessionEpoch }),
-    [actorUserId, actorId, tenantId, venueId, after, revision, sessionEpoch]);
+  const identity = useMemo(() => ({ actorUserId, actorId, tenantId, venueId, after, revision, stockRevision, sessionEpoch }),
+    [actorUserId, actorId, tenantId, venueId, after, revision, stockRevision, sessionEpoch]);
   const [resolved, setResolved] = useState<{ identity: typeof identity; kind: "loaded"; page: HistoricalBottlePage }
     | { identity: typeof identity; kind: "denied" | "unavailable" } | null>(null);
   const [selected, setSelected] = useState<{ identity: typeof identity; bottle: HistoricalBottleSummary } | null>(null);
@@ -71,9 +74,12 @@ function HistoricalBottleList({ actorUserId, scope }: { actorUserId: string; sco
           <p className="break-words font-serif text-subheading">{row.identity.wineName}</p>
           <p className="break-words text-control">{row.identity.producerName} · {vintageWord(row.identity)} · {row.identity.volumeMl} ml</p>
           <p className="text-control text-ink-soft">{bottleStatusWord(row.status)}{row.retired ? " · no longer in stock" : ""} · bottle <span className="font-mono">{bottleRef(row.bottleId)}</span></p>
-          <PressButton className="mt-sm max-w-full whitespace-normal"
+          <div className="mt-sm flex flex-wrap gap-sm"><PressButton className="max-w-full whitespace-normal"
             aria-label={`Show history: ${row.identity.wineName}, bottle ${bottleRef(row.bottleId)}`}
             onClick={() => setSelected({ identity, bottle: row })}>Show history</PressButton>
+          {onChoose && row.status === "closed" && !row.retired ? <PressButton className="max-w-full whitespace-normal"
+            aria-label={`Open in Service: ${row.identity.wineName}, bottle ${bottleRef(row.bottleId)}`}
+            onClick={() => onChoose(row.bottleId)}>Open in Service</PressButton> : null}</div>
           {chosen?.bottleId === row.bottleId ? <div className="mt-md"><BottleHistory key={`${sessionEpoch}:${row.bottleId}`} actorUserId={actorUserId} scope={scope} bottleId={row.bottleId} readOnly /></div> : null}
         </li>)}
       </ul>

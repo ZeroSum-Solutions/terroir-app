@@ -16,6 +16,9 @@ const REFUSALS: Readonly<Record<string, "stale" | "conflict">> = {
   POUR_COMP_UNDONE: "stale",
   POUR_COMP_EXISTS: "stale",
   POUR_COMP_LINKED: "stale",
+  PHYSICAL_LOT_UNAVAILABLE: "stale",
+  PHYSICAL_BOTTLE_NOT_SEALED: "stale",
+  PHYSICAL_BOTTLE_NOT_OPEN: "stale",
   PHYSICAL_OPERATION_CONFLICT: "conflict",
   PHYSICAL_IDENTITY_MISMATCH: "conflict",
 };

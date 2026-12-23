@@ -25,6 +25,10 @@ export const physicalBottleSchema = z.strictObject({
 });
 export type PhysicalBottle = z.infer<typeof physicalBottleSchema>;
 
+/** The same physical bottle in the same state: every field, not only its version and level. */
+export function sameBottle(a: PhysicalBottle, b: PhysicalBottle): boolean {
+  return (Object.keys(physicalBottleSchema.shape) as (keyof PhysicalBottle)[]).every(key => a[key] === b[key]);
+}
 export const identityPrestateFields = {
   bottleId: custodyId, lotId: custodyId, wineId: custodyId,
   capturedCapacityMl: wholeMl.min(1), expectedVersion,
