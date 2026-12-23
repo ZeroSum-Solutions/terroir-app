@@ -103,7 +103,7 @@ export type ReconciliationInput = z.infer<typeof reconciliationInputSchema>;
 // Priority, then the originating row ID within each class. The first seven name
 // timing differences across a window boundary that a recorded link, comp
 // binding, reversal or arrival proves. The specification's seven kinds follow
-// in its order.
+// in its order. The last, a possible swap, is only a guess: it always has 0 ml.
 export const priority = [
   "sale_in_earlier_window", "comp_in_earlier_window", "pour_in_earlier_window", "pour_after_cutoff",
   "receipt_reversed_after_cutoff", "reversal_of_earlier_window", "transfer_booked_in_earlier_window",

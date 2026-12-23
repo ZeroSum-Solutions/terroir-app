@@ -256,6 +256,13 @@ describe("fluid component interactions", () => {
     expect(complete).toHaveBeenCalledWith({ version: 1, mode: "collector", goal: "cellar" });
   });
 
+  it("offers only the experiences it is given, and starts without a choice when the saved one isn't among them", async () => {
+    const { container } = await mount(<PersonaOnboarding modes={["service", "discovery"]} initial={{ version: 1, mode: "collector", goal: "browse" }} onComplete={vi.fn()} />);
+    expect([...container.querySelectorAll<HTMLInputElement>('input[type="radio"]')].map((input) => input.value)).toEqual(["service", "discovery"]);
+    expect(container.querySelector("input:checked")).toBeNull();
+    expect(button(container, "Continue").disabled).toBe(true);
+  });
+
   it("opens onboarding on a first visit and rejects invalid saved role claims", async () => {
     localStorage.setItem(PERSONA_STORAGE_KEY, JSON.stringify({ ...defaultPreference("service"), serviceRole: "admin" }));
     const { container } = await mount(<DesignPreview />);
