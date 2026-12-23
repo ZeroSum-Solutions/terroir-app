@@ -14,7 +14,7 @@ const ml = z.number().int().min(0);
 const status = z.enum(["sealed", "open", "closed"]);
 const eventSchema = z.strictObject({
   eventId: toolUuid,
-  kind: z.enum(["open", "pour", "waste", "close", "undo", "count", "move"]),
+  kind: z.enum(["open", "pour", "waste", "close", "undo", "count", "move", "write_off"]),
   occurredAt: isoTime,
   /** Signed change in ml: negative when wine left the bottle. */
   changeMl: z.number().int(),
@@ -45,7 +45,7 @@ const outputSchema = z.discriminatedUnion("found", [
     }),
     /** The latest events, oldest first. */
     events: z.array(eventSchema),
-    /** Present only when every event is shown. Reversed pours and waste are not counted. */
+    /** Present only when every event is shown. Reversed events are not counted; a write-off counts as waste. */
     totals: z.strictObject({ events: ml, pouredMl: ml, wastedMl: ml }).optional(),
   }),
 ]);
@@ -65,7 +65,7 @@ function totals(record: BottleRecord) {
     if (reversed.has(event.eventId)) continue;
     const out = Math.max(0, event.beforeMl - event.afterMl);
     if (event.kind === "pour") pouredMl += out;
-    if (event.kind === "waste") wastedMl += out;
+    if (event.kind === "waste" || event.kind === "write_off") wastedMl += out;
   }
   return { events: record.events.length, pouredMl, wastedMl };
 }
@@ -74,7 +74,7 @@ export function bottleHistoryTool(ports: ToolPorts): AgentTool<BottleHistoryInpu
   return {
     name: "bottle_history",
     description: "Where one tracked bottle is, how much is left, and what happened to it (opened, poured, wasted, "
-      + "moved, counted, closed), from the bottle's own ledger events at this venue. placeUnavailable means the "
+      + "moved, counted, written off, closed), from the bottle's own ledger events at this venue. placeUnavailable means the "
       + "bottle's place could not be read: never name a place for it. A null wine means its name could not be read: "
       + "the wine is still the one named by wineId. " + STOCK_ADVISORY_NOTE + " " + TRUNCATED_NOTE,
     inputSchema,

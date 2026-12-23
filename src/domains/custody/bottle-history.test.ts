@@ -43,6 +43,25 @@ describe("exact bottle immutable history and existing undo eligibility", () => {
     expect(() => bottleHistorySchema.parse({ ...h, events: [{ ...h.events[0], before: { ...h.events[0].before, venueId: id(99) } }] })).toThrow();
     expect(() => bottleHistorySchema.parse({ ...h, events: [historyEvent(1, { kind: "undo", reversesEventId: id(99) })] })).toThrow();
   });
+  it("undoes a write-off or a whole-bottle sale while it is the bottle's last entry", () => {
+    const start = { ...bottle, status: "sealed" as const, remainingMl: 750, stateVersion: 0 };
+    for (const [kind, before] of [["write_off", start], ["pour", start], ["write_off", { ...bottle, remainingMl: 300, stateVersion: 4 }]] as const) {
+      const ended = { ...bottle, status: "closed" as const, remainingMl: 0, stateVersion: before.stateVersion + 1 };
+      const event = historyEvent(1, { kind, before, after: ended }); const h = historyFixture({ bottle: ended, events: [event] });
+      expect(historyUndoEligibility(h, event)).toEqual({ eligible: true, restoreMl: before.remainingMl, restoreStatus: before.status });
+      const request = createHistoryUndoRequest(h, event.eventId, id(500), true, h.actorUserId, scope, bottle.bottleId);
+      expect(request).toMatchObject({ action: "write_off", command: { kind: "undo", reversalOfOperationKey: event.operationKey, restoreMl: before.remainingMl,
+        restoreStatus: before.status, expectedStatus: "closed", confirmsSameBottlePresent: true } });
+      expect(() => createHistoryUndoRequest(h, event.eventId, id(500), false, h.actorUserId, scope, bottle.bottleId)).toThrow();
+      const restored = { ...before, stateVersion: before.stateVersion + 2 };
+      const reversal = historyEvent(2, { kind: "undo", before: ended, after: restored, reversesEventId: event.eventId });
+      const undone = historyFixture({ bottle: restored, events: [event, reversal] });
+      expect(historyUndoEligibility(undone, event)).toEqual({ eligible: false, reason: "This event already has a reversal." });
+      for (const change of [{ canService: false }, { retired: true }, { bottle: { ...ended, stateVersion: ended.stateVersion + 1 } }]) {
+        expect(historyUndoEligibility(historyFixture({ bottle: ended, events: [event], ...change }), event).eligible).toBe(false);
+      }
+    }
+  });
   it("orders tied timestamps by exact event ID and preserves PostgreSQL microseconds", () => {
     const a = { recordedAt: "2026-10-14T12:00:00.000001Z", eventId: id(99) };
     const b = { recordedAt: "2026-10-14T12:00:00.000002Z", eventId: id(1) };

@@ -66,6 +66,14 @@ describe("the simulated till", () => {
     for (const change of [{ seed: "evening-2" }, { timeZone: "America/Chicago" }, { currency: "EUR" }]) expect((await ids(change)).filter((id) => first.has(id))).toEqual([]);
   });
 
+  it("keeps ids apart for seeds that a short digest would mix up, and takes the longest seed", async () => {
+    const ids = async (seed: string, timeZone = options.timeZone) => (await readAllSales(createSimulatedTill({ ...options, seed, timeZone }), period)).map((line) => line.sourceEventId);
+    const first = new Set(await ids("evening-15371-41"));
+    expect((await ids("evening-73852-122")).filter((id) => first.has(id))).toEqual([]);
+    expect(await ids("%".repeat(40), "America/Argentina/ComodRivadavia")).not.toEqual([]);
+    for (const seed of ["x".repeat(41), "a\nb"]) expect(() => createSimulatedTill({ ...options, seed })).toThrow("up to 40 characters");
+  });
+
   it("takes a venue id in capitals and keeps its own copy of the options", async () => {
     const mixed = { ...options, venueId: "ABCDEF00-0000-4000-8000-000000000001" };
     const asked = { ...period, venueId: mixed.venueId };
