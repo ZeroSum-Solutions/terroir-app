@@ -8,6 +8,7 @@ import { usd } from "../tour/windows";
 import type { TourWine } from "../tour/types";
 import { Bottle, photoFor } from "./bottle";
 import darkPour from "./media/dark-pour.webp";
+import darkPourRed from "./media/dark-pour-red.webp";
 import { RedButton } from "./parts";
 
 const SIZES = [75, 150, 250] as const;
@@ -37,7 +38,7 @@ export function PourScreen({ wine, others, onPour, onChange, onOpen }: {
           </motion.div> : null}
         </div>
         <motion.div className="relative overflow-hidden bg-(--rf-ink)" initial={reduced ? false : { clipPath: "inset(0 100% 0 0)" }} animate={{ clipPath: "inset(0 0% 0 0)" }} transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}>
-          <Image src={darkPour} alt="" unoptimized className="h-full w-full origin-[75%_100%] scale-[1.3] object-cover object-[78%_20%] lg:scale-100" />
+          <Image src={wine?.colour === "red" ? darkPourRed : darkPour} alt="" unoptimized className="h-full w-full origin-[75%_100%] scale-[1.3] object-cover object-[78%_20%] lg:scale-100" />
         </motion.div>
       </div>
       <div className="absolute inset-x-4 bottom-[calc(92px+env(safe-area-inset-bottom))] z-20 rounded-[28px] bg-(--rf-white) p-4 lg:inset-x-0 lg:bottom-8 lg:mx-auto lg:w-[460px] lg:p-5">

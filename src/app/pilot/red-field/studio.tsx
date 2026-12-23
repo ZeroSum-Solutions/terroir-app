@@ -78,7 +78,7 @@ export function RedFieldStudio({ currentYear, initialScreen }: { currentYear: nu
   return (
     <div data-look="red-field" data-chrome="own" className="min-h-dvh">
       <main>
-        {screen === "cellar" ? null : <p className={cn("absolute left-5 top-1.5 z-30 text-[13px] font-semibold leading-none lg:left-10 lg:top-9 lg:text-base", screen === "open" ? "" : "text-(--rf-soft)")}>Sample wines</p>}
+        {screen === "cellar" ? null : <p className={cn("absolute left-5 top-[calc(0.375rem+env(safe-area-inset-top))] z-30 text-[13px] font-semibold leading-none lg:left-10 lg:top-9 lg:text-base", screen === "open" ? "" : "text-(--rf-soft)")}>Sample wines</p>}
         {screen === "cellar" ? <>
           <div className="absolute inset-x-5 top-4 z-30 flex items-center justify-between lg:inset-x-10 lg:top-6">
             <p className="rf-display text-2xl font-extrabold tracking-tight">Terroir</p>

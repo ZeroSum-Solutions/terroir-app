@@ -188,9 +188,10 @@ A second look on trial at `/pilot/design/red-field` (sample cellar) and `/pilot/
 
 - One red field, one very large number, real bottle photographs. Red is the brand here, so risk is always said in words and never by red alone.
 - The red is `#e4290f` and the ink is `#000000`, a shade off the source, so small text on red passes 4.5:1 both ways. `red-field-palette.test.ts` holds that.
-- A bottle photograph stands for a wine's colour. Live stock records no colour, so there the bottles are decoration and name no wine.
-- Sign-in (`/login`) wears this look too: one shelf, one heading, one red button. Its errors are black on white.
-- Ask preview (`/pilot/design/ask`): one bar, and the screen becomes the answer. A question builds one piece from a fixed set (pour, window, count, place, match, rows, words) with one fact and one next move. There is no menu, and ideas appear only while the bar is in use. Every change is shown, confirmed and can be undone.
+- A bottle photograph stands for a wine's colour. Live stock records no colour, so there the bottles are decoration and name no wine. The photographs have a clear ground, so the same bottle keeps its colour on white, red or black.
+- When stock records do not settle a count, the screen says so in words. It never shows a guess as a number.
+- Sign-in (`/login`) wears this look too: one shelf, one heading, one red button. Its errors are black on white, in a space that is always kept, so nothing moves.
+- Ask preview (`/pilot/design/ask`): one bar, and the screen becomes the answer. A question builds one piece from a fixed set (pour, window, count, place, match, rows, words) with one fact and one next move. There is no menu, and ideas appear only while the bar is in use. Every change is shown, confirmed and can be undone until that wine changes again. Focus follows each step, and every sample screen says “Sample wines”.
 - Four starting points use the same screen in a different order: serving leads with open bottles, running the program with what is short, collecting with what to open first, and choosing with the dish. Someone serving or choosing never sees cost, and someone choosing changes nothing.
 - On Ask and sign-in the calm field covers the screen and red is one accent at a time. The reasoning, from study summaries and not a test of our own: lighter, more relaxing screens feel faster (Gorn et al. 2004); simple, familiar layouts are liked at first sight (Tuch et al. 2012); red reads as exciting (Labrecque and Milne 2012) but as a warning beside a task (Elliot et al. 2007). Check it with real users before treating it as settled.
 - Red on the field is 3.6:1, so it is for very large type only.

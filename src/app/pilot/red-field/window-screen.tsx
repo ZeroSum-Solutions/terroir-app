@@ -38,7 +38,7 @@ export function WindowScreen({ wine, currentYear, onOpenOne, onChange }: {
         <Bottle eager photo={photoFor(wine.colour, wine.id)} className="h-[min(54svh,112vw)] w-auto max-w-none lg:h-[74svh]" />
       </motion.div>
       <div className="absolute left-5 top-6 z-10 lg:left-10 lg:top-[100px]">
-        <h1 tabIndex={-1} className="rf-display outline-none! text-2xl font-bold tracking-tight lg:text-4xl">{wine.name} {wine.vintage}</h1>
+        <h1 tabIndex={-1} className="rf-display outline-none! max-w-[calc(100vw-10.75rem)] text-2xl leading-tight lg:max-w-none font-bold tracking-tight lg:text-4xl">{wine.name} {wine.vintage}</h1>
         <p className="mt-1 text-base font-medium lg:text-lg">{wine.bottles > 0 ? `${bottles(wine.bottles)} in bin ${wine.bin}` : `None left in bin ${wine.bin}`}</p>
         <p aria-hidden="true" className="rf-display -ml-[0.04em] mt-5 text-[27vw] font-extrabold leading-[0.8] tracking-[-0.03em] tabular-nums lg:mt-[3svh] lg:text-[min(23vw,40svh,calc((100svh-32rem)*1.2))]">{year}</p>
       </div>
