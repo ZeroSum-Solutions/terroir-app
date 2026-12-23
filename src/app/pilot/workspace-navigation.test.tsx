@@ -32,7 +32,7 @@ describe("authenticated workspace navigation", () => {
     const container = await mount();
     expect(container.querySelector('a[aria-current="page"]')?.getAttribute("href")).toBe(`/pilot/service?businessId=${venue.tenantId}&venueId=${venue.venueId}`);
     const labels = [...container.querySelectorAll("nav a")].map((link) => link.textContent);
-    expect(labels).toEqual(["Today", "Service", "Discover", "Purchasing"]);
+    expect(labels).toEqual(["Today", "Service", "Discover", "Purchasing", "Wine list"]);
     expect(container.querySelector('nav a')?.getAttribute("href")).toBe(`/pilot/today?businessId=${venue.tenantId}&venueId=${venue.venueId}`);
     expect(container.querySelector('a[href*="tenantId="]')).toBeNull();
     expect(container.querySelectorAll('[data-testid="global-ask-trigger"]')).toHaveLength(1);
@@ -41,7 +41,7 @@ describe("authenticated workspace navigation", () => {
     vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(Response.json({ contexts: [fullVenue, personal] }))));
     const businessContainer = await mount();
     expect([...businessContainer.querySelectorAll("nav a")].map((link) => link.textContent))
-      .toEqual(["Today", "Service", "Receive", "Count", "Discover", "Purchasing"]);
+      .toEqual(["Today", "Service", "Receive", "Count", "Discover", "Purchasing", "Wine list"]);
 
     route.pathname = "/pilot/collection";
     route.query = `tenantId=${personal.tenantId}`;

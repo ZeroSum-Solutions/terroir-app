@@ -1,6 +1,6 @@
 # Pilot action map
 
-Assistant can propose: 2 of 29 write actions.
+Assistant can propose: 2 of 31 write actions.
 
 Each row of the table below is marked "assistant can propose: yes" or "no". This file is generated from
 `src/test/contracts/agent-action-map.data.ts` by `src/test/contracts/agent-action-map.render.ts`,
@@ -68,6 +68,8 @@ The receiving route is a person's direct commit, so it is `no`. `confirm`, `reje
 | Create a restaurant | `src/app/api/pilot/setup/route.ts` | POST | permissions, other | `createRestaurant` (`pilot_setup_create_restaurant`) | `/pilot/setup` | no |  | Person action; one business, its first venue and places, and the creator's owner access. Keyed for retries. |
 | Add or rename a venue | `src/app/api/pilot/setup/venues/route.ts` | POST | other | `addVenue`, `updateVenue` (`pilot_setup_add_venue`, `pilot_setup_update_venue`) | `/pilot/setup` | no |  | Owner only. |
 | Add wines to the list | `src/app/api/pilot/setup/wines/route.ts` | POST | catalog | `addWines` (`pilot_setup_add_wines`) | `/pilot/setup` | no |  | Owner only; up to 200 wines, approved at one venue. |
+| Change the wine list | `src/app/api/pilot/list/route.ts` | POST | catalog | `changeWineList` (`pilot_list_replace`, `pilot_list_remove`, `pilot_list_put_back`) | `/pilot/list` | no |  | Owner only; replaces, removes or puts back listed wines. No stock change. |
+| Set wine prices | `src/app/api/pilot/list/prices/route.ts` | POST | money | `setWinePrices` (`pilot_set_wine_prices`) | `/pilot/list` | no |  | Owner only; adds price versions and never changes an old one. A stale save is refused. |
 | Give or change access | `src/app/api/pilot/team/route.ts` | POST | permissions | `setTeamAccess` (`pilot_team_set_access`) | `/pilot/team` | no |  | Owner only; existing accounts by email. |
 | Remove access | `src/app/api/pilot/team/revoke/route.ts` | POST | permissions | `revokeTeamAccess` (`pilot_team_revoke`) | `/pilot/team` | no |  | Owner only; never the last owner. |
 | Run an assistant turn | `src/app/api/pilot/agent/turn/route.ts` | POST | other | `createProposalOnlyWriter` | any `/pilot` page where Ask Terroir opens (`isAskAvailable`) | yes | `receive.commit`, `receive.commit_prepared_cost`, `count.commit` | Creates at most one proposal row through the propose-only writer, a receive or an exact count (`count.commit`, outside `PROPOSAL_KINDS`). No stock change. |

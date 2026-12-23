@@ -143,15 +143,15 @@ describe("pilot shell chrome", () => {
 
 describe("running the business", () => {
   const owner: WorkspaceContext = { ...longVenue, owner: true };
-  it("lists Purchasing for everyone at a venue, and Set up and Team only for the business's owner", async () => {
+  it("lists Purchasing and the wine list for everyone at a venue, and Set up and Team only for the business's owner", async () => {
     const scope = `?businessId=${id(1)}&venueId=${id(2)}`;
-    const purchasing = ["Purchasing", `/pilot/purchasing${scope}`];
-    expect(manageEntries(longVenue).map((entry) => [entry.label, entry.href])).toEqual([purchasing]); expect(manageEntries(personal)).toEqual([]);
-    expect(manageEntries(owner).map((entry) => [entry.label, entry.href])).toEqual([purchasing, ["Set up", `/pilot/setup${scope}`], ["Team", `/pilot/team${scope}`]]);
+    const everyone = [["Purchasing", `/pilot/purchasing${scope}`], ["Wine list", `/pilot/list${scope}`]];
+    expect(manageEntries(longVenue).map((entry) => [entry.label, entry.href])).toEqual(everyone); expect(manageEntries(personal)).toEqual([]);
+    expect(manageEntries(owner).map((entry) => [entry.label, entry.href])).toEqual([...everyone, ["Set up", `/pilot/setup${scope}`], ["Team", `/pilot/team${scope}`]]);
     expect(workEntries(owner).map((entry) => entry.label)).toEqual(["Today", "Service", "Receive", "Count", "Discover"]);
     const container = await mount([owner]);
-    expect([...container.querySelectorAll('nav[aria-label="Manage"] a')].map((link) => link.textContent)).toEqual(["Purchasing", "Set up", "Team"]);
-    expect([...(await mount([longVenue])).querySelectorAll('nav[aria-label="Manage"] a')].map((link) => link.textContent)).toEqual(["Purchasing"]);
+    expect([...container.querySelectorAll('nav[aria-label="Manage"] a')].map((link) => link.textContent)).toEqual(["Purchasing", "Wine list", "Set up", "Team"]);
+    expect([...(await mount([longVenue])).querySelectorAll('nav[aria-label="Manage"] a')].map((link) => link.textContent)).toEqual(["Purchasing", "Wine list"]);
     route.query = `tenantId=${personal.tenantId}`;
     const cellar = await mount([personal]);
     expect(cellar.textContent).toContain(personal.tenantName);

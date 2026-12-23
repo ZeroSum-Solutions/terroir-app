@@ -18,8 +18,7 @@ import { noteFailure } from "@/lib/observability/note-failure";
 import { noQuery, setupBody, setupErrorResponse, SetupInputError, setupRoute } from "../setup/setup-http";
 
 /**
- * Handlers for the wine list and its prices. The route files that export them, the route policy and the inventories
- * belong to the integrator.
+ * Handlers for the wine list and its prices, exported by the route files:
  *   /api/pilot/list          GET listGet      POST listPost
  *   /api/pilot/list/prices   GET pricesGet    POST pricesPost
  *   /api/pilot/list/margins  GET marginsGet
