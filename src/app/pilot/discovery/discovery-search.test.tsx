@@ -82,6 +82,16 @@ describe("wines that are not a plain match", () => {
     const reasons = [...container.querySelectorAll("details li")].map(li => li.textContent);
     expect(reasons).toContain("Maker · Alpha · 2020 · 750 ml: by the pairing guide it does not suit steak.");
   });
+  it("says when a label word or an unknown vintage kept a wine out, and when grapes are unclear", async () => {
+    const undated = { ...wine(24, "Undated", {}), vintageKind: "unknown", vintageYear: null }, blend = wine(25, "Trio", { grapes: ["GSM"] });
+    fetchMock.mockImplementation(async () => Response.json({ ...workspace, candidates: [fullRed, undated, blend] }));
+    await act(async () => root.render(<DiscoveryClient />));
+    const reasons = () => [...container.querySelectorAll("details li")].map(li => li.textContent);
+    await search("2020 red, not beta");
+    expect(reasons()).toEqual(["Maker · Undated · vintage unknown · 750 ml: its vintage is not known, so it may not be the one you asked for.", "Maker · Beta · 2020 · 750 ml: its label says “beta”, which you asked to avoid."]);
+    await search("trio syrah");
+    expect(container.querySelector("[data-why]")!.textContent).toContain("Grapes are recorded, but not clearly enough to say which.");
+  });
   it("offers another vintage under its own heading, never as a match", async () => {
     await act(async () => root.render(<DiscoveryClient />));
     await search("dry red 2019");
@@ -103,7 +113,7 @@ describe("wines that are not a plain match", () => {
 describe("the advice service's choice", () => {
   const base = { scope, checkedAt: "2026-10-11T12:00:00Z", confidence: null, seller: "unavailable" };
   const render = (result: Partial<Result>, recommended: AdviceCandidate | null) => act(async () =>
-    root.render(<AdviceResult result={{ ...base, ...result } as Result} recommended={recommended} chosen={workspace.candidates} query="steak" />));
+    root.render(<AdviceResult result={{ ...base, ...result } as Result} recommended={recommended} chosen={workspace.candidates} stock={workspace.candidates} query="steak" />));
   it("shows the same reasons and sources beside it, and names what it left out", async () => {
     await render({ status: "recommendation", reason: "provisional_thresholds", packageId: fullRed.packageId, supportingAssertionIds: [id(121)], excluded: [{ packageId: unknown.packageId, reason: "missing_evidence" }], notes: [{ packageId: fullRed.packageId, reason: "grapes_differ" }] }, fullRed);
     expect(container.textContent).toContain("Suggestion");
@@ -112,10 +122,17 @@ describe("the advice service's choice", () => {
     expect(container.textContent).toContain("Maker · Fred · 2020 · 750 ml: it needs more recorded facts.");
     expect(container.textContent).toContain("Maker · Beta · 2020 · 750 ml: its sources list different grapes.");
   });
-  it.each([["grilled salmon", "For salmon the guide prefers white or rosé. This wine is recorded as red."], ["something not red", "Asked to avoid red. Recorded as red."]])("shows what speaks against the choice for %j", async (query, against) => {
+  it.each([["grilled salmon", "For salmon the guide prefers white or rosé. This wine is recorded as red."], ["something not red", "Asked to avoid red. Recorded as red."],
+    ["2019 magnum with steak", "Asked for 2019. This wine is 2020. Asked for 1500 ml. This bottle is 750 ml."], ["riesling for steak", "Asked for riesling. Recorded grapes are Syrah."]])("shows what speaks against the choice for %j", async (query, against) => {
     const result = { ...base, status: "recommendation", reason: "provisional_thresholds", packageId: fullRed.packageId, confidence: 0.9, supportingAssertionIds: [id(121)], excluded: [], notes: [] };
-    await act(async () => root.render(<AdviceResult result={result as never} recommended={fullRed} chosen={[fullRed]} query={query} />));
+    await act(async () => root.render(<AdviceResult result={result as never} recommended={fullRed} chosen={[fullRed]} stock={workspace.candidates} query={query} />));
     expect(container.querySelector("[data-why]")!.textContent).toContain(`Against: ${against}`);
+  });
+  it("says which words of the request it did not check", async () => {
+    const result = { ...base, status: "recommendation", reason: "provisional_thresholds", packageId: fullRed.packageId, confidence: 0.9, supportingAssertionIds: [id(121)], excluded: [], notes: [] };
+    await act(async () => root.render(<AdviceResult result={result as never} recommended={fullRed} chosen={[fullRed]} stock={workspace.candidates} query="volcanic red, not in the mood for sweet" />));
+    expect(container.textContent).toContain("Not checked against your records: “volcanic”, “not mood”.");
+    expect(container.textContent).toContain("It isn’t clear whether the request wants “sweet” or not");
   });
   it("asks for facts when none of the chosen wines was ready", async () => {
     await render({ status: "manual_review", reason: "no_wine_ready", packageId: null, supportingAssertionIds: [], excluded: [], notes: [] }, null);

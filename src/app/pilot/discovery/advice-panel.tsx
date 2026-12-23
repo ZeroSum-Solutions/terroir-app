@@ -53,9 +53,9 @@ export function AdvicePanel(p: Props) {
   </section>;
 }
 
-type ResultProps = { result: Result; recommended: AdviceCandidate | null | undefined; chosen: readonly AdviceCandidate[]; query: string };
+type ResultProps = { result: Result; recommended: AdviceCandidate | null | undefined; chosen: readonly AdviceCandidate[]; /** Every wine in stock, for the grape names they record. */ stock: readonly AdviceCandidate[]; query: string };
 
-export function AdviceResult({ result, recommended, chosen, query }: ResultProps) {
+export function AdviceResult({ result, recommended, chosen, stock, query }: ResultProps) {
   const heading = result.status === "recommendation" ? "Suggestion" : result.status !== "manual_review" ? "Advice unavailable"
     : needsFacts(result.reason) ? "More wine facts needed" : "No clear suggestion";
   const label = (packageId: string) => { const wine = chosen.find(c => c.packageId === packageId); return wine ? wineLabel(wine) : "A chosen wine"; };
@@ -63,7 +63,7 @@ export function AdviceResult({ result, recommended, chosen, query }: ResultProps
     <h2 className="font-serif text-subheading">{heading}</h2>
     <p className="mt-xs break-words">{recommended ? wineLabel(recommended) : "No wine was ranked. Choose from the stock list yourself."}</p>
     <p className="mt-xs text-control">{reasonWords(result.reason)}{result.confidence !== null ? ` Confidence ${Math.round(result.confidence * 100)}%.` : ""}</p>
-    {recommended ? <Support wine={recommended} assertionIds={result.supportingAssertionIds} query={query} /> : null}
+    {recommended ? <Support wine={recommended} assertionIds={result.supportingAssertionIds} stock={stock} query={query} /> : null}
     {result.excluded.length ? <div className="mt-sm text-control">
       <h3 className="font-medium">Chosen but not ranked</h3>
       <ul className="mt-xs space-y-xs">{result.excluded.map(e => <li key={e.packageId} className="break-words">{label(e.packageId)}: {exclusionWords(e.reason)}.</li>)}</ul>
@@ -74,13 +74,16 @@ export function AdviceResult({ result, recommended, chosen, query }: ResultProps
 }
 
 /** The records behind the service's choice. The service gives no reasons of its own, so none are claimed for it. */
-function Support({ wine, assertionIds, query }: { wine: AdviceCandidate; assertionIds: readonly string[]; query: string }) {
-  const { match, usesGuide } = explainWine(wine, query);
+function Support({ wine, assertionIds, stock, query }: { wine: AdviceCandidate; assertionIds: readonly string[]; stock: readonly AdviceCandidate[]; query: string }) {
+  const { match, usesGuide, notUsed, unclear } = explainWine(wine, query, stock);
+  const quoted = (words: readonly string[]) => [...new Set(words)].map(word => `“${word}”`).join(", ");
   const facts = wine.evidence.filter(e => assertionIds.includes(e.assertionId));
   return <div className="mt-sm text-control">
     <h3 className="font-medium">What your records say about it</h3>
     {facts.map(e => <p key={e.assertionId} className="mt-xs break-words">{factsLine(e.facts)}<SourceLines sources={[e]} /></p>)}
     <WhyMatch match={match} />
+    {notUsed.length ? <p className="mt-xs break-words text-ink-soft">Not checked against your records: {quoted(notUsed)}.</p> : null}
+    {unclear.length ? <p className="mt-xs break-words text-ink-soft">It isn’t clear whether the request wants {quoted(unclear)} or not, so your records weren’t checked for it.</p> : null}
     {usesGuide ? <GuideNote /> : null}
   </div>;
 }

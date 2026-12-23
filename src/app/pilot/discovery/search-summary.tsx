@@ -6,7 +6,9 @@ import { GuideNote } from "./why-match";
 
 const LEFT_OUT: Record<LeftOutWine["reason"], (wine: LeftOutWine) => string> = {
   facts_not_recorded: wine => `${wine.fields.join(", ")} not recorded`,
+  vintage_unknown: () => "its vintage is not known, so it may not be the one you asked for",
   grapes_unclear: () => "its recorded grapes don’t say clearly enough",
+  refused_on_label: wine => `its label says ${quoted(wine.words ?? [])}, which you asked to avoid`,
   sources_disagree: wine => `sources disagree about ${wine.fields.join(", ")}`,
   recorded_otherwise: wine => `its recorded ${listWords(wine.fields, "and")} ${wine.fields.length === 1 || wine.fields.length === 0 ? "is" : "are"} not what you asked for`,
   does_not_suit: wine => `by the pairing guide it does not suit ${listWords(wine.dishes ?? ["this dish"], "or")}`,

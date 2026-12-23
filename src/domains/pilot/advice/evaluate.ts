@@ -41,21 +41,40 @@ export function supportingAssertionIds(candidate: AdviceCandidate, task: Task): 
   return candidate.evidence.filter(({ facts }) => NEEDED[task].some(field => facts[field] !== null)).map(e => e.assertionId);
 }
 
-/**
- * Each fact once, and only when the sources agree on it, with the kinds of source and the latest date of each.
- * However many times a wine was recorded this stays short. A very long grape list is left out, since no task needs it.
- */
-function traits(candidate: AdviceCandidate): string {
-  const agreed = (field: NeededField) => { const values = [...recordedValues(candidate, field)]; return values.length === 1 ? { [field]: values[0] } : {}; };
+type Evidence = AdviceCandidate["evidence"][number];
+/** The kinds of source these records are, each with its latest date. */
+function sourcesOf(records: readonly Evidence[]) {
   const latest = new Map<string, string>();
-  for (const { sourceKind, observedAt } of candidate.evidence) {
+  for (const { sourceKind, observedAt } of records) {
     const known = latest.get(sourceKind);
     if (!known || Date.parse(observedAt) > Date.parse(known)) latest.set(sourceKind, observedAt);
   }
-  const merged = { facts: { ...agreed("style"), ...agreed("sweetness"), ...agreed("body") }, sources: [...latest].map(([sourceKind, observedAt]) => ({ sourceKind, observedAt })) };
+  return [...latest].map(([sourceKind, observedAt]) => ({ sourceKind, observedAt })).sort((a, b) => a.sourceKind.localeCompare(b.sourceKind));
+}
+
+/**
+ * Each fact once, and only when the sources agree on it. Facts stand beside the kinds of source that state them and
+ * the latest date of each, so no fact ever carries the date of a record that says nothing about it.
+ * However many times a wine was recorded this stays short. A very long grape list is left out, since no task needs it.
+ */
+function traits(candidate: AdviceCandidate): string {
+  const groups = new Map<string, { facts: Record<string, string | string[]>; sources: ReturnType<typeof sourcesOf> }>();
+  const add = (field: string, value: string | string[], records: readonly Evidence[]) => {
+    const sources = sourcesOf(records), key = JSON.stringify(sources);
+    const group = groups.get(key) ?? { facts: {}, sources };
+    group.facts[field] = value;
+    groups.set(key, group);
+  };
+  for (const field of ["style", "sweetness", "body"] as const) {
+    const values = [...recordedValues(candidate, field)];
+    if (values.length === 1) add(field, values[0], candidate.evidence.filter(e => e.facts[field] !== null));
+  }
+  const withoutGrapes = JSON.stringify([...groups.values()]);
   const grapes = agreedGrapes(candidate);
-  const withGrapes = grapes?.length ? JSON.stringify({ ...merged, facts: { ...merged.facts, grapes } }) : "";
-  return withGrapes && withGrapes.length <= MAX_TRAITS_LENGTH ? withGrapes : JSON.stringify(merged);
+  if (!grapes?.length) return withoutGrapes;
+  add("grapes", grapes, candidate.evidence.filter(e => e.facts.grapes.length > 0));
+  const withGrapes = JSON.stringify([...groups.values()]);
+  return withGrapes.length <= MAX_TRAITS_LENGTH ? withGrapes : withoutGrapes;
 }
 
 /** No SQL, scopes, counts, locations, photos, costs, bearer or source-ref text reach the model. */

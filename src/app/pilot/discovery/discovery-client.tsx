@@ -89,7 +89,7 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
 <PressButton disabled={busy} onClick={()=>void retryStorage()}>Check saved work again</PressButton>
 </section>}
  {adviceOn?<AdvicePanel draft={draft} shortlist={shortlist} selectionIds={selectionIds} hasConsent={hasConsent} busy={busy} blocked={blocked} onChange={change} onConsent={checked=>{setConsent(checked);setConsentedBinding(checked?currentBinding:null);}} onEvaluate={()=>void evaluate()}/>:null}
- {error&&<p role="alert" className="break-words">{error}</p>}{result&&<AdviceResult result={result} recommended={recommended} chosen={shortlist??[]} query={draft?.query??""}/>}
+ {error&&<p role="alert" className="break-words">{error}</p>}{result&&<AdviceResult result={result} recommended={recommended} chosen={shortlist??[]} stock={stock} query={draft?.query??""}/>}
  {stockList}
  {draft?.journal&&<FactsOutcome journal={draft.journal} busy={busy} blocked={blocked} canAssert={workspace.canAssertFacts} onRetry={()=>void assertFacts()} onClear={clearRejected}/>}
  {workspace.canAssertFacts&&draft&&!pending&&<FactsForm assertion={draft.assertion} selected={selected} busy={busy} blocked={blocked} consent={assertConsent} word={assertWord} onConsent={setAssertConsent} onWord={setAssertWord} onChange={changeAssertion} onSubmit={()=>void assertFacts()}/>}

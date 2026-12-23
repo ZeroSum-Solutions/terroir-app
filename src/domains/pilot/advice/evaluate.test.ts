@@ -49,9 +49,17 @@ describe("stock-aware typed decisions",()=>{
  it("ranks a wine however many times it was recorded, and sends each agreed fact once",async()=>{
   const long=wine(25,"Long record",Array.from({length:100},()=>({grapes:["Syrah"]})));const choose=picks("wine_0");
   expect(await evaluateStockAdvice({choose},ask([long]),[long])).toMatchObject({status:"recommendation",packageId:long.packageId,excluded:[]});
-  expect(JSON.parse(decisionInput(ask([long]),[long]).evidence[0].value)).toEqual({facts:{style:"red",sweetness:"dry",body:"full",grapes:["Syrah"]},sources:[{sourceKind:"owner_tasting",observedAt:"2026-10-10T12:00:00Z"}]});
+  expect(JSON.parse(decisionInput(ask([long]),[long]).evidence[0].value)).toEqual([{facts:{style:"red",sweetness:"dry",body:"full",grapes:["Syrah"]},sources:[{sourceKind:"owner_tasting",observedAt:"2026-10-10T12:00:00Z"}]}]);
   const names=Array.from({length:20},(_,i)=>`${"Long grape name ".repeat(5)}${i}`);const wordy=wine(26,"Wordy record",[{grapes:names}]);
   expect(await evaluateStockAdvice({choose},ask([wordy]),[wordy])).toMatchObject({status:"recommendation"});
+ });
+ it("dates each fact by the records that state it",()=>{
+  const nothing={style:null,sweetness:null,body:null,grapes:[]};
+  const dated=(grapes:string[])=>{const base=wine(29,"Dated",[{grapes:[]},{...nothing,grapes}]);return{...base,evidence:base.evidence.map((e,i)=>({...e,observedAt:i?"2026-12-09T12:00:00Z":"2026-11-01T12:00:00Z"}))};};
+  const sent=(w:AdviceCandidate)=>JSON.parse(decisionInput(ask([w]),[w]).evidence[0].value);
+  const tasting={facts:{style:"red",sweetness:"dry",body:"full"},sources:[{sourceKind:"owner_tasting",observedAt:"2026-11-01T12:00:00Z"}]};
+  expect(sent(dated(["Syrah"]))).toEqual([tasting,{facts:{grapes:["Syrah"]},sources:[{sourceKind:"owner_tasting",observedAt:"2026-12-09T12:00:00Z"}]}]);
+  expect(sent(dated(Array.from({length:20},(_,i)=>`${"Long grape name ".repeat(5)}${i}`)))).toEqual([tasting]);
  });
  it("never sends a fact the sources disagree about",()=>{
   const blend=wine(27,"Blend",[{grapes:["Syrah"],sweetness:"dry"},{grapes:["Merlot"],sweetness:"sweet"}]);

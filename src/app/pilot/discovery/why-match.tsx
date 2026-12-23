@@ -39,6 +39,7 @@ export function WhyMatch({ match }: { match: WineMatch }) {
     <Statements label="Against" items={match.cautions} />
     <Statements label="Not used" items={match.disagreements} />
     {match.unknown.length ? <p className="mt-xs text-ink-soft">Not recorded: {match.unknown.join(", ")}.</p> : null}
+    {match.grapesUnclear ? <p className="mt-xs text-ink-soft">Grapes are recorded, but not clearly enough to say which.</p> : null}
   </div>;
 }
 
