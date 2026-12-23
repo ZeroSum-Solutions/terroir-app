@@ -7,14 +7,16 @@ import { candidate, id, scope } from "@/domains/pilot/advice/fixtures.test-helpe
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("motion/react", () => { const element = (tag: string) => function MockMotion(props: Record<string, unknown>) { const { children, initial: _i, layout: _l, layoutId: _id, layoutDependency: _d, onLayoutAnimationComplete: _o, animate: _a, transition: _t, whileTap: _w, ...dom } = props; return createElement(tag, dom, children as ReactNode); }; return { frame: { postRender: vi.fn() }, motion: { button: element("button"), section: element("section"), span: element("span") } }; });
 import DiscoveryPage from "./page";
+import { isSeen, reveal } from "./reveal.test-helper";
 
 let root: Root, container: HTMLDivElement, writes: string[];
 const wine = (n: number, change: Partial<AdviceCandidate> = {}): AdviceCandidate => ({ ...candidate, packageId: id(n), wineName: `Wine ${n}`, evidence: [], ...change });
 /** What a person can see: nothing inside a hidden part. */
-const seen = (e: Element) => !e.closest("[hidden]");
+const seen = isSeen;
 const buttons = () => [...container.querySelectorAll<HTMLButtonElement>("button")].filter(seen);
 const labels = () => buttons().map(b => b.textContent);
-const reds = () => buttons().filter(b => /(^|\s)bg-primary(\s|$)/.test(b.className)).map(b => b.textContent);
+/** Red buttons a person can press. One that is off is drawn grey. */
+const reds = () => buttons().filter(b => !b.disabled && b.dataset.tone === "primary" && /(^|\s)bg-primary(\s|$)/.test(b.className)).map(b => b.textContent);
 const press = (label: string) => act(async () => { const found = buttons().find(b => b.textContent === label); if (!found) throw new Error(`Can't see ${label}`); found.click(); });
 const opened = () => [...container.querySelectorAll('article h3 button[aria-expanded="true"]')].map(b => b.textContent);
 const search = (value: string) => act(async () => { const e = container.querySelector<HTMLInputElement>('input[type="search"]')!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(e, value); e.dispatchEvent(new Event("input", { bubbles: true })); });
@@ -39,7 +41,7 @@ it("starts with a short title, one field and closed wines that already say how m
   expect(opened()).toEqual([]); expect(reds()).toEqual([]);
   expect(labels()).toEqual(["Ask for advice", "Refresh stock", "Wine 20", "Wine 21", "Record wine facts"]);
   const count = [...container.querySelectorAll("article")[0].querySelectorAll("p")].filter(seen).map(p => p.textContent);
-  expect(count).toContain("6sealed bottles"); expect(count).not.toContain("0open bottles with wine");
+  expect(count).toContain("6 sealed bottles"); expect(count).not.toContain("0 open bottles with wine");
 });
 
 it("opens one wine at a time, with one red next move", async () => {
@@ -57,11 +59,13 @@ it("opens the best match of a search, and leaves it closed once a person closes 
 
 it("keeps advice closed until asked, then makes it the only red and takes the searched dish without typing it again", async () => {
   await show(); await search("Wine 20"); expect(labels()).not.toContain("Get advice");
-  await press("Ask for advice"); expect(reds()).toEqual(["Get advice"]);
+  await press("Ask for advice"); expect(reds()).toEqual([]);
   await press("Use “Wine 20” from the search");
   expect(container.querySelector("textarea")!.value).toBe("Wine 20"); expect(readAdviceDraft(scope).query).toBe("Wine 20");
   expect(document.activeElement).toBe(container.querySelector("textarea")); expect(writes).toEqual([]);
   expect(container.querySelector<HTMLInputElement>('input[aria-label^="Consent"]')!.checked).toBe(false);
+  for (const box of ['article input[type="checkbox"]', 'input[aria-label^="Consent"]']) { const e = await reveal(container.querySelector<HTMLInputElement>(box)!); await act(async () => e.click()); }
+  expect(reds()).toEqual(["Get advice"]);
 });
 
 it("says a request is kept after a reload, though advice is closed", async () => {

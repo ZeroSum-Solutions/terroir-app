@@ -9,6 +9,7 @@ import { emitProposalChanged } from "@/lib/pilot/assistant-events";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("motion/react", () => { const element = (tag: string) => function MockMotion(props: Record<string, unknown>) { const { children, initial: _i, layout: _l, layoutId: _id, layoutDependency: _d, onLayoutAnimationComplete: _o, animate: _a, transition: _t, whileTap: _w, ...dom } = props; return createElement(tag, dom, children as ReactNode); }; return { motion: { button: element("button"), section: element("section"), span: element("span") } }; });
 import { DiscoveryClient } from "./discovery-client";
+import { reveal } from "./reveal.test-helper";
 
 type Post = (path: string, body: Record<string, unknown>) => Response | Promise<Response>;
 let root: Root, container: HTMLDivElement, stock: AdviceCandidate[], post: Post, loads: number, load: (() => Response | Promise<Response>) | null;
@@ -18,9 +19,10 @@ afterAll(() => { if (zone === undefined) delete process.env.TZ; else process.env
 const wine = (n: number, change: Partial<AdviceCandidate> = {}): AdviceCandidate => ({ ...candidate, packageId: id(n), wineName: `Wine ${n}`, evidence: [], ...change });
 const all = () => [...container.querySelectorAll<HTMLButtonElement>("button")];
 const card = (name: string) => [...container.querySelectorAll("article")].find(c => c.querySelector("h3")?.textContent === name)!;
-const press = (label: string, within: Element = container) => act(async () => { const found = [...within.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === label); if (!found) throw new Error(`Missing ${label}`); found.click(); });
+const press = async (label: string, within: Element = container) => { const found = [...within.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === label); if (!found) throw new Error(`Missing ${label}`); await reveal(found); await act(async () => found.click()); };
 const field = (label: string) => container.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
 const fill = (label: string, value: string) => act(async () => { const e = field(label), proto = e instanceof HTMLSelectElement ? HTMLSelectElement : HTMLInputElement; Object.getOwnPropertyDescriptor(proto.prototype, "value")!.set!.call(e, value); e.dispatchEvent(new Event(e instanceof HTMLSelectElement ? "change" : "input", { bubbles: true })); });
+const tick = async (box: HTMLInputElement) => { await reveal(box); await act(async () => box.click()); };
 const openForm = () => act(async () => all().find(b => b.textContent?.startsWith("Record wine facts"))!.click());
 const show = () => act(async () => root.render(<DiscoveryClient />));
 const mayLeave = () => window.dispatchEvent(new CustomEvent("terroir:workspace-navigation", { cancelable: true }));
@@ -140,17 +142,17 @@ describe("two noted times that read the same", () => {
 describe("stock that moved while Discover was open", () => {
   const decide = () => act(async () => emitProposalChanged({ businessId: scope.tenantId, venueId: scope.venueId! }));
   const consent = () => container.querySelector<HTMLInputElement>('[aria-label="Consent to share this request with Typesafe JEV"]')!;
-  const choose = (name: string) => act(async () => card(name).querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+  const choose = (name: string) => tick(card(name).querySelector<HTMLInputElement>('input[type="checkbox"]')!);
   const searchBox = () => container.querySelector<HTMLInputElement>('input[type="search"]')!;
   async function working() {
     localStorage.setItem(key, JSON.stringify({ ...draft("Mine"), query: "Dinner" })); await show(); await choose("Wine 20"); await openForm();
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(searchBox(), "wine"); searchBox().dispatchEvent(new Event("input", { bubbles: true })); });
-    await act(async () => consent().click()); expect(consent().checked).toBe(true);
+    await tick(consent()); expect(consent().checked).toBe(true);
   }
   it("keeps the search, open form and consent when only counts changed", async () => {
     stock = [wine(20, { evidence: [{ ...candidate.evidence[0], packageId: id(20) }] }), wine(21)]; await working();
     stock = [{ ...stock[0], sealedPackages: 12 }, wine(21)]; await decide();
-    expect(card("Wine 20").textContent).toContain("12sealed bottles");
+    expect(card("Wine 20").textContent).toContain("12 sealed bottles");
     expect(searchBox().value).toBe("wine"); expect(field("Which label, tasting or document").value).toBe("Mine"); expect(consent().checked).toBe(true);
   });
   it("asks for consent again when a chosen wine's facts changed, and keeps the rest", async () => {
@@ -167,29 +169,29 @@ describe("stock that moved while Discover was open", () => {
     await show(); const waiting: ((n: number) => void)[] = [];
     load = () => new Promise(r => waiting.push(n => r(Response.json({ scope, title: "Authorized venue", observedAt: "2026-10-11T12:00:00Z", canAssertFacts: true, providerStatus: "configured", candidates: [wine(20, { sealedPackages: n, openBottles: 0 })] }))));
     await decide(); await decide(); await act(async () => waiting[1](9)); await act(async () => waiting[0](5));
-    expect(card("Wine 20").textContent).toContain("9sealed bottles");
+    expect(card("Wine 20").textContent).toContain("9 sealed bottles");
   });
   it("shows the counts the check read beside its time", async () => {
     post = () => Response.json({ scope, packageId: id(20), checkedAt: new Date().toISOString(), available: true, sealedPackages: 1, openBottles: 2, destination: `/pilot/service?businessId=${scope.tenantId}&venueId=${scope.venueId}`, seller: "unavailable" });
-    await show(); expect(card("Wine 20").textContent).toContain("6sealed bottles");
+    await show(); expect(card("Wine 20").textContent).toContain("6 sealed bottles");
     await press("Check stock again", card("Wine 20"));
-    expect(card("Wine 20").textContent).toContain("1sealed bottle"); expect(card("Wine 20").textContent).not.toContain("6sealed"); expect(card("Wine 20").textContent).toContain("2open bottles"); expect(card("Wine 20").textContent).toContain("In stock as of");
+    expect(card("Wine 20").textContent).toContain("1 sealed bottle"); expect(card("Wine 20").textContent).not.toContain("6 sealed"); expect(card("Wine 20").textContent).toContain("2 open bottles"); expect(card("Wine 20").textContent).toContain("In stock as of");
   });
   it.each(["Check stock again", "Continue to service"])("takes a wine that is gone off the list after %s, and drops that notice once it is back in stock", async label => {
     const checked = (left: number) => () => Response.json({ scope, packageId: id(20), checkedAt: new Date().toISOString(), available: left > 0, sealedPackages: left, openBottles: 0, destination: left > 0 ? `/pilot/service?businessId=${scope.tenantId}&venueId=${scope.venueId}` : null, seller: "unavailable" });
     await show(); if (label.startsWith("Continue")) { post = checked(6); await press("Check stock again", card("Wine 20")); }
     post = checked(0); await press(label, card("Wine 20"));
-    expect(card("Wine 20")).toBeUndefined(); expect(container.textContent).not.toContain("6sealed bottles"); expect(container.textContent).toContain("is no longer available");
+    expect(card("Wine 20")).toBeUndefined(); expect(container.textContent).not.toContain("6 sealed bottles"); expect(container.textContent).toContain("is no longer available");
     // Fresh stock without the wine leaves the notice; fresh stock with it takes the notice away.
     stock = [wine(20, { sealedPackages: 0, openBottles: 0 }), wine(21)]; await decide(); expect(container.textContent).toContain("is no longer available");
     stock = [wine(20, { sealedPackages: 3, openBottles: 0 }), wine(21)]; await decide();
-    expect(card("Wine 20").textContent).toContain("3sealed bottles"); expect(container.textContent).not.toContain("is no longer available");
+    expect(card("Wine 20").textContent).toContain("3 sealed bottles"); expect(container.textContent).not.toContain("is no longer available");
   });
   it("reads stock again after a decision in Ask Terroir for this venue only", async () => {
     await show(); stock = [wine(20, { sealedPackages: 12, openBottles: 0 })];
     await act(async () => emitProposalChanged({ businessId: scope.tenantId, venueId: id(99) })); expect(loads).toBe(1);
     await act(async () => emitProposalChanged({ businessId: scope.tenantId, venueId: scope.venueId! }));
-    expect(loads).toBe(2); expect(card("Wine 20").textContent).toContain("12sealed bottles");
+    expect(loads).toBe(2); expect(card("Wine 20").textContent).toContain("12 sealed bottles");
   });
   it("doesn't read another place's stock again for a change that waited here", async () => {
     const other = { ...scope, venueId: id(98) }, at = (s: typeof scope) => `?businessId=${s.tenantId}&venueId=${s.venueId}`;
@@ -199,7 +201,7 @@ describe("stock that moved while Discover was open", () => {
     await act(async () => emitProposalChanged({ businessId: scope.tenantId, venueId: scope.venueId! })); expect(loads).toBe(1);
     load = stockAt(other); await act(async () => root.render(<DiscoveryClient selectionQuery={at(other)} />)); expect(loads).toBe(2);
     await act(async () => late(Response.json({ scope, packageId: id(20), checkedAt: new Date().toISOString(), available: false, sealedPackages: 0, openBottles: 0, destination: null, seller: "unavailable" })));
-    expect(card("Wine 20").textContent).toContain("6sealed bottles"); expect(container.textContent).not.toContain("no longer available"); expect(loads).toBe(2);
+    expect(card("Wine 20").textContent).toContain("6 sealed bottles"); expect(container.textContent).not.toContain("no longer available"); expect(loads).toBe(2);
     post = () => Response.json({ message: "x" }, { status: 503 }); await press("Check stock again", card("Wine 20")); expect(loads).toBe(2);
   });
   it("ignores a refusal from before the person went to another place and came back", async () => {
@@ -247,12 +249,12 @@ describe("when a fact was noted around a clock change", () => {
 describe("the notice about chosen wines", () => {
   it("goes when the choices are cleared", async () => {
     stock = Array.from({ length: 9 }, (_, i) => wine(20 + i)); await show();
-    for (const c of stock) await act(async () => card(c.wineName).querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    for (const c of stock) await tick(card(c.wineName).querySelector<HTMLInputElement>('input[type="checkbox"]')!);
     expect(container.textContent).toContain("Eight wines are chosen. Remove one");
     // The same eight again is a new choice, so an old notice doesn't come back with it.
-    for (let i = 0; i < 2; i++) await act(async () => card("Wine 20").querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    for (let i = 0; i < 2; i++) await tick(card("Wine 20").querySelector<HTMLInputElement>('input[type="checkbox"]')!);
     expect(container.textContent).toContain("8 of 8 chosen"); expect(container.textContent).not.toContain("Eight wines are chosen");
-    await act(async () => card("Wine 28").querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()); expect(container.textContent).toContain("Eight wines are chosen");
+    await tick(card("Wine 28").querySelector<HTMLInputElement>('input[type="checkbox"]')!); expect(container.textContent).toContain("Eight wines are chosen");
     await press("Clear chosen wines");
     expect(container.textContent).toContain("0 of 8 chosen"); expect(container.textContent).not.toContain("Eight wines are chosen");
   });

@@ -10,6 +10,7 @@ const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("motion/react", () => { const element = (tag: string) => function MockMotion(props: Record<string, unknown>) { const { children, initial: _i, layout: _l, layoutId: _id, layoutDependency: _d, onLayoutAnimationComplete: _o, animate: _a, transition: _t, whileTap: _w, ...dom } = props; return createElement(tag, dom, children as ReactNode); }; return { motion: { button: element("button"), section: element("section"), span: element("span") } }; });
 import { DiscoveryClient } from "./discovery-client";
+import { reveal } from "./reveal.test-helper";
 import { OtherHeldWork } from "./held-work";
 
 const NOTE = "Which label, tasting or document", CHECK = "Check saved work again", DISCARD = "Discard it", DISCARD_OWN = "Discard this tab’s copy", KEEP_OWN = "Save this tab’s copy", YES = "Yes, discard it";
@@ -23,7 +24,7 @@ const refuse = (status: number, who?: AdviceScope) => () => Response.json({ mess
 const draft = (sourceRef: string, journal: AdviceDraft["journal"] = null): AdviceDraft => ({ scope, query: "", task: "pairing", assertion: { ...emptyAssertion(), sourceRef }, journal });
 const unanswered = { request: assertion, label: "Sent wine", status: "uncertain" as const };
 const find = (label: string) => [...container.querySelectorAll<HTMLElement>("button,a")].find(e => e.textContent?.trim() === label);
-const press = (label: string) => act(async () => { const found = find(label); if (!found) throw new Error(`Missing ${label}: ${container.textContent}`); found.click(); });
+const press = async (label: string) => { const found = find(label); if (!found) throw new Error(`Missing ${label}: ${container.textContent}`); await reveal(found); await act(async () => found.click()); };
 const field = (label: string) => container.querySelector<HTMLInputElement>(`[aria-label="${label}"]`);
 const fill = (value: string) => act(async () => { const e = field(NOTE)!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(e, value); e.dispatchEvent(new Event("input", { bubbles: true })); });
 const openForm = () => act(async () => [...container.querySelectorAll("button")].find(b => b.textContent?.startsWith("Record wine facts"))!.click());

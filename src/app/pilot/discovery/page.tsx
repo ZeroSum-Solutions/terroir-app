@@ -11,7 +11,7 @@ export default async function DiscoveryPage({ searchParams }: { searchParams: Pr
     if (Array.isArray(value)) for (const v of value) query.append(key, v);
     else if (value !== undefined) query.append(key, value);
   }
-  return <main className="mx-auto w-full min-w-0 max-w-(--container-prose) px-md pb-xl pt-sm text-ink wrap-anywhere sm:px-lg lg:pt-2xl [&_button]:touch-manipulation [&_input[type=checkbox]]:accent-mark">
+  return <main className="mx-auto w-full min-w-0 max-w-(--container-prose) px-md pb-xl pt-lg text-ink wrap-anywhere sm:px-lg sm:pt-xl [&_button]:touch-manipulation [&_input[type=checkbox]]:accent-mark">
     <h1 className="mb-sm font-serif text-[clamp(44px,13vw,72px)] leading-[0.95]">Find a wine</h1>
     <DiscoveryClient selectionQuery={query.size ? `?${query.toString()}` : ""} />
   </main>;
