@@ -378,7 +378,7 @@ may be added to it.
 
 ## Cases: the live adapter
 
-`turn-live.cases.ts` (15). `providerCalls` is exact in every case.
+`turn-live.cases.ts` (16). `providerCalls` is exact in every case.
 
 | Situation | What a person gets | Provider requests |
 |---|---|---|
@@ -386,7 +386,8 @@ may be added to it.
 | Timeout, 429 or 500 | the guided assistant's answer or proposal | one per step |
 | An error once, then an answer | the answer | one per step |
 | The provider and the records both fail | an answer that says nothing was read | one per step |
-| A reply that is not JSON or is empty, a tool that was not offered, an id it was never sent | the turn stops with `model_unavailable`; nothing is prepared | 1 |
+| A reply that is not JSON or is empty, a tool that was not offered, an id it was never sent | the provider is told once; after a second such reply, the guided assistant's answer or proposal | 2 |
+| Such a reply once, then a usable one | the answer | one more than its steps |
 | No consent, no budget left, or the spend is refused | the guided assistant's answer or proposal | 0 |
 
 ## Cases: the scripted model (72)
