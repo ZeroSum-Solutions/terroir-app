@@ -5,7 +5,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import { useEffect, useState, type ReactNode } from "react";
 import { setupStatusViewSchema, type SetupStatusView } from "@/domains/setup/onboarding-contract";
-import { workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
+import { workspaceHref, workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { CreateRestaurantForm } from "./create-restaurant-form";
 import { HeldScreen, mayPass, type Held } from "./held-screen";
 import { NextSteps } from "./next-steps";
@@ -152,6 +152,7 @@ export function SetupClient() {
               {links.kind !== "reading" || links.again ? <PressButton onClick={checkAgain}>Try again</PressButton> : null}
             </div>
           )}
+        {context ? <Link href={workspaceHref("/pilot/setup/venue", context)} className="inline-flex min-h-11 items-center text-control underline focus-ring">Set this venue&apos;s time zone and currency</Link> : null}
         <Link href="/pilot/team" className="inline-flex min-h-11 items-center text-control underline focus-ring">Give your team access</Link>
       </section>
     </div>,

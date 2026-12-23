@@ -120,6 +120,7 @@ describe("candidate route policy", () => {
     ["/pilot/collection", "candidate-page"],
     ["/pilot/discovery", "candidate-page"],
     ["/pilot/setup", "candidate-page"],
+    ["/pilot/setup/venue", "candidate-page"],
     ["/pilot/team", "candidate-page"],
     ["/pilot/purchasing", "candidate-page"],
     ["/pilot/account", "candidate-page"],
@@ -355,6 +356,7 @@ it("admits exact lowercase agent conversation prefix with case-insensitive UUID 
 it("admits only the exact restaurant setup and team methods", () => {
   const routes: Record<string, string[]> = {
     "/api/pilot/setup": ["GET", "POST"], "/api/pilot/setup/venues": ["POST"], "/api/pilot/setup/wines": ["POST"],
+    "/api/pilot/setup/venue-settings": ["GET", "POST"],
     "/api/pilot/team": ["GET", "POST"], "/api/pilot/team/revoke": ["POST"],
   };
   for (const [path, allowed] of Object.entries(routes)) {
@@ -363,7 +365,7 @@ it("admits only the exact restaurant setup and team methods", () => {
     }
     for (const variant of [path + "/", path.toUpperCase(), path + "/export"]) expect(classifyPilotRoute(variant, "POST")).toBe("denied");
   }
-  for (const page of ["/pilot/setup", "/pilot/team", "/pilot/purchasing"]) {
+  for (const page of ["/pilot/setup", "/pilot/setup/venue", "/pilot/team", "/pilot/purchasing"]) {
     expect(classifyPilotRoute(page, "POST")).toBe("denied");
     expect(classifyPilotRoute(page + "/", "GET")).toBe("denied");
   }
