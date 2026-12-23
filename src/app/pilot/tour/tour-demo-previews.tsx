@@ -1,6 +1,3 @@
-"use client";
-
-import { useMemo } from "react";
 import { ChevronDown } from "lucide-react";
 
 import { buildDemoClosingShiftWindow } from "@/adapters/pilot/reconciliation";
@@ -10,9 +7,11 @@ import { VarianceReviewPanel } from "../count/variance-review";
 /**
  * Sample-only previews mounted inside `/pilot/tour` under the Sample Data
  * banner so synthetic closing-shift and rack-fit demos stay out of live views.
+ * Built on the server: the sample window uses Node's crypto, which in the
+ * browser is a 450 KB stand-in that also trips the page's content policy.
  */
 export function TourDemoPreviews() {
-  const demoShiftView = useMemo(() => buildDemoClosingShiftWindow(), []);
+  const demoShiftView = buildDemoClosingShiftWindow();
 
   return (
     <section
