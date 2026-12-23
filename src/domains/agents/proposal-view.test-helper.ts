@@ -1,4 +1,4 @@
-import type { ProposalView } from "./proposal";
+import type { CountProposalView, CountWineIdentity, ProposalView } from "./proposal";
 
 export const BUSINESS = "10000000-0000-0000-0000-000000000001";
 export const VENUE = "20000000-0000-0000-0000-000000000001";
@@ -67,6 +67,14 @@ export function countProposalView(overrides: Record<string, unknown> = {}) {
     ],
     ...overrides,
   };
+}
+
+export const WINE_IDENTITY: CountWineIdentity = { producerName: "Sample Estate", wineName: "Sample Reserve", vintageKind: "year", vintageYear: 2019, volumeMl: 750 };
+
+/** The full count view as the single read answers it: each item also says which wine its lot is. */
+export function countProposalRead(overrides: Record<string, unknown> = {}): CountProposalView {
+  const view = countProposalView(overrides) as CountProposalView;
+  return { ...view, items: view.items.map((item) => ({ identity: WINE_IDENTITY, ...item })) };
 }
 
 export function countResult() {

@@ -37,7 +37,7 @@ const button = (name: string) => [...container.querySelectorAll("button")].find(
 const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
 async function render(proposal = proposalView(), onChange = vi.fn(), canDecide?: boolean) {
-  await act(async () => root.render(<ProposalCard proposal={proposal} scope={scope} onChange={onChange} canDecide={canDecide} />));
+  await act(async () => root.render(<ProposalCard proposal={proposal} scope={scope} onChange={onChange} onRead={onChange} canDecide={canDecide} />));
   return onChange;
 }
 
@@ -54,7 +54,7 @@ describe("ProposalCard", () => {
     await act(async () => button("Confirm receipt")!.click());
     expect(fetchMock.mock.calls[0][0]).toBe(`/api/pilot/agent/proposals/confirm?businessId=${BUSINESS}&venueId=${VENUE}`);
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ proposalId: PROPOSAL, digest: DIGEST });
-    expect(onChange).toHaveBeenCalledWith(executed);
+    expect(onChange).toHaveBeenCalledWith(executed, proposalView());
   });
 
   it("hides undo when stock is ineligible or actor lacks correction rights, and never renders ? for unknown counts", async () => {
@@ -101,14 +101,18 @@ describe("ProposalCard", () => {
     const keys = fetchMock.mock.calls.map((call) => JSON.parse(call[1].body).undoKey);
     expect(keys).toHaveLength(2);
     expect(keys[0]).toBe(keys[1]);
-    expect(container.textContent).toContain("Not saved. Retry");
+    expect(container.textContent).not.toContain("Not saved");
+    expect(container.textContent).toContain("There was no clear answer, so this may already have been saved.");
+    await act(async () => button("Show the latest")!.click());
+    expect(container.textContent).toContain("The latest couldn’t load. This may already have been saved or changed. Try again.");
   });
 
   it("shows a refusal in plain words and offers no action on a closed proposal", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer(409, { code: "AGENT_PROPOSAL_DIGEST_MISMATCH", message: "This proposal changed." })));
     await render();
     await act(async () => button("Confirm receipt")!.click());
-    expect(container.querySelector("[role=alert]")?.textContent).toBe("This proposal changed.");
+    expect(container.querySelector("[role=alert] p")?.textContent).toBe("This proposal changed.");
+    expect(button("Show the latest")).toBeDefined();
     await render(proposalView({ status: "stale" }));
     expect(container.querySelectorAll("button")).toHaveLength(0);
     expect(container.textContent).toContain("No stock changed.");
@@ -152,5 +156,86 @@ describe("ProposalCard", () => {
     await render(proposalView({ kind: "receive.commit_prepared_cost", createdByMe: true }), vi.fn(), false);
     expect(button("Confirm receipt")).toBeDefined();
     expect(container.textContent).not.toContain("Someone with receiving access");
+  });
+
+  it("reads the receipt again when a confirm had no clear answer, and shows that it was saved", async () => {
+    const executed = proposalView({ status: "executed", result: executedResult() });
+    const fetchMock = vi.fn().mockRejectedValueOnce(new Error("connection lost")).mockResolvedValue(answer(200, { scope, proposal: executed }));
+    vi.stubGlobal("fetch", fetchMock);
+    const onChange = await render();
+    await act(async () => button("Confirm receipt")!.click());
+    expect(container.querySelector("[role=alert]")?.textContent).toContain("this may already have been saved");
+    await act(async () => button("Show the latest")!.click());
+    expect(fetchMock.mock.calls[1][0]).toBe(`/api/pilot/agent/proposals?businessId=${BUSINESS}&venueId=${VENUE}&proposalId=${PROPOSAL}`);
+    expect(onChange).toHaveBeenCalledWith(executed, proposalView());
+    expect(container.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it("says a receipt is still waiting when the latest shows nothing was saved", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(answer(503, {})).mockResolvedValue(answer(200, { scope, proposal: proposalView() })));
+    await render();
+    await act(async () => button("Confirm receipt")!.click());
+    await act(async () => button("Show the latest")!.click());
+    expect(container.querySelector("[role=alert]")?.textContent).toContain("Checked just now: this is still waiting for a decision.");
+    expect(button("Confirm receipt")!.disabled).toBe(false);
+  });
+
+  it("names a confirmed count as a reason a receipt can't be undone", async () => {
+    await render(proposalView({ status: "executed", undoEligible: false, canUndo: false, result: executedResult() }));
+    expect(container.textContent).toContain("If a confirmed count includes them, undo that count first.");
+  });
+
+  it("keeps Show cost after a failed read, and says no access only when the server does", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(answer(503, {})).mockResolvedValueOnce(answer(403, {})));
+    await render(proposalView({ createdByMe: true, summary: { ...proposalView().summary, hasCost: true } }));
+    await act(async () => button("Show cost")!.click());
+    expect(container.textContent).toContain("The cost couldn’t load. Try again.");
+    expect(container.textContent).not.toContain("not available to you");
+    await act(async () => button("Show cost")!.click());
+    expect(container.textContent).toContain("Cost is not available to you.");
+  });
+
+  it("offers the latest when an undo is refused because the bottles were used since", async () => {
+    const executed = proposalView({ status: "executed", result: executedResult() });
+    const blocked = { ...executed, undoEligible: false, canUndo: false };
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(answer(409, { code: "STOCK_REVERSAL_UNAVAILABLE", message: "Bottles from this receipt were already used." }))
+      .mockResolvedValueOnce(answer(200, { scope, proposal: blocked })));
+    const onChange = await render(executed);
+    await act(async () => {
+      const input = container.querySelector("input")!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Wrong delivery");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Undo receipt")!.click());
+    await act(async () => button("Show the latest")!.click());
+    expect(onChange).toHaveBeenCalledWith(blocked, executed);
+    expect(container.textContent).not.toContain("this has not been undone");
+  });
+
+  it("keeps the warning that a confirm may have been saved when Reject is pressed with no reason", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer(503, {})));
+    await render();
+    await act(async () => button("Confirm receipt")!.click());
+    await act(async () => button("Reject")!.click());
+    expect(container.textContent).toContain("Add a short reason first.");
+    expect(container.textContent).toContain("this may already have been saved");
+    expect(button("Show the latest")).toBeDefined();
+  });
+
+  it("doesn't bring an old message back when undo is blocked and then allowed again", async () => {
+    const executed = proposalView({ status: "executed", result: executedResult() });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer(503, {})));
+    await render(executed);
+    await act(async () => {
+      const input = container.querySelector("input")!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Wrong delivery");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Undo receipt")!.click());
+    expect(container.querySelector("[role=alert]")).not.toBeNull();
+    await render({ ...executed, undoEligible: false, canUndo: false });
+    await render(executed);
+    expect(container.querySelector("[role=alert]")).toBeNull();
   });
 });
