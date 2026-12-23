@@ -1,0 +1,58 @@
+import type { AssistantApiErrorOutcome, ReloadConversationData } from "./assistant-api";
+import type { TurnAttempt } from "./turn-attempt";
+
+/** A question this browser asked and hasn't seen the end of. Held only in memory. */
+export type OpenQuestion = Readonly<{
+  attempt: TurnAttempt;
+  sentAt: number;
+  /** The server may have it, or may have prepared something for it. */
+  unsure: boolean;
+  /** Its chat was seen holding it unfinished. Then the thread shows it, not the message box. */
+  held: boolean;
+}>;
+
+/** Whether this question was asked in that chat. A first question knows its chat only by the start key. */
+export function askedIn(attempt: TurnAttempt, chat: { id?: string; startKey?: string }): boolean {
+  return attempt.conversationId ? attempt.conversationId === chat.id : attempt.startKey !== undefined && attempt.startKey === chat.startKey;
+}
+
+/** Whether both would take the same turn of the same chat. */
+const sameTurn = (a: TurnAttempt, b: TurnAttempt) => a.turn === b.turn && a.conversationId === b.conversationId && a.startKey === b.startKey;
+const same = (a: TurnAttempt, b: TurnAttempt) => sameTurn(a, b) && a.message === b.message;
+
+export const findOpen = (open: readonly OpenQuestion[], attempt: TurnAttempt) => open.find((item) => same(item.attempt, attempt));
+/** Once a turn is answered, nothing else can take it. */
+export const withoutTurn = (open: readonly OpenQuestion[], attempt: TurnAttempt) => open.filter((item) => !sameTurn(item.attempt, attempt));
+
+/** Only these say for certain that the question was not taken. Any other failure can come after it was. */
+const NOT_TAKEN = new Set(["changed", "skipped", "stale"]);
+export function mayBeTaken(outcome: AssistantApiErrorOutcome): boolean {
+  return outcome.status !== 400 && !(outcome.code !== undefined && NOT_TAKEN.has(outcome.code));
+}
+
+/** Adds a question, or updates it. An earlier try that may have been taken still may have been. */
+export function remember(open: readonly OpenQuestion[], attempt: TurnAttempt, sentAt: number, unsure: boolean): OpenQuestion[] {
+  const before = findOpen(open, attempt);
+  return [...open.filter((item) => item !== before),
+    { attempt, sentAt, unsure: unsure || before?.unsure === true, held: before?.held === true }];
+}
+
+/** What a chat read from the server says about the questions asked in it, and the texts that must leave the message box. */
+export function settleWith(open: readonly OpenQuestion[], chat: ReloadConversationData, startKey?: string): { open: OpenQuestion[]; taken: string[] } {
+  const id = chat.conversation.id, taken: string[] = [];
+  const left = open.flatMap((item): OpenQuestion[] => {
+    if (!askedIn(item.attempt, { id, startKey })) return [item];
+    const stored = chat.turns.find((turn) => turn.turn === item.attempt.turn && turn.personText === item.attempt.message);
+    if (!stored || stored.status === "failed") return [];
+    taken.push(item.attempt.message);
+    if (stored.status !== "pending") return [];
+    return [{ ...item, unsure: true, held: true, attempt: { ...item.attempt, conversationId: id, startKey: undefined } }];
+  });
+  return { open: left, taken };
+}
+
+/** Leaving a chat: the questions that nobody can settle from the next one, and the rest. */
+export function leaveBehind(open: readonly OpenQuestion[]): { open: OpenQuestion[]; lost: string[] } {
+  const stays = (item: OpenQuestion) => item.held || !item.unsure;
+  return { open: open.filter(stays), lost: open.filter((item) => !stays(item)).map((item) => item.attempt.message) };
+}
