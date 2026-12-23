@@ -1,8 +1,8 @@
-import { isYear, unitOf, type SaidAmount } from "../follow-up/amounts";
+import { isYear, unitOf, withoutThanks, type SaidAmount } from "../follow-up/amounts";
 import { asksSomething } from "../follow-up/answer";
-import type { Option } from "../follow-up/options";
+import { foldWords, type Option } from "../follow-up/options";
 import type { OpenQuestion } from "../follow-up/questions";
-import type { ReceivingIntentDraft } from "./parse-receiving";
+import { parseUnitToken, parseWineDetails, type ReceivingIntentDraft } from "./parse-receiving";
 import { dayRefused, otherDay, placeIn, placeRefused, withoutVenueStock } from "./place";
 import { REFERENCE_UNCLEAR, takeReference } from "./reference";
 import { AMOUNT_NOTE, saysSeveral, SEVERAL, ungroupNumbers, withoutUnusable } from "./said-amount";
@@ -25,12 +25,25 @@ const CONDITION = /[\s,]+(?:in\s+(?:good|great|perfect|fine)\s+(?:condition|shap
 /** "Not that one", "wrong wine". "Not 6" and "not cases" are about the amount. */
 const TURNS_DOWN = /\b(?:not|isn['’]?t|wasn['’]?t)\s+(?!(?:\d|cases?\b|bottles?\b|cans?\b|kegs?\b|boxes\b|sure\b|yet\b|all\b|more\b|less\b|counted\b))\p{L}|\bwrong\b|\b(?:another|different|other)\s+(?:one|wine)\b/iu;
 const SIZED = /^\s*((?:(?:yes|yeah|yep|ok|okay|correct|right|but|and|it\s+was|make\s+it)\b[\s,]*)*)(\d+)\s*(?:sealed\s+)?(bottles?|btls?|cans?|kegs?|bag[\s-]*in[\s-]*box(?:es)?|boxes)\b\s*,?\s*(?!of\b)(.*)$/i;
-const TOLD = /\b(?:about|actually|altogether|and|approximately|arrived|around|at|bottles?|btls?|but|came|cans?|cases?|counted|delivered|each|exactly|got|i|in|is|it|just|kegs?|least|maybe|more|most|not|of|only|or|per|please|received|roughly|sealed|so|sorry|that|the|there|think|total|units?|was|we|were|with)\b/gi;
+const TOLD = /\b(?:about|actually|all|altogether|and|approximately|arrived|around|at|bottles?|btls?|but|came|cans?|cases?|correct|counted|delivered|each|exactly|got|i|in|is|it|just|kegs?|least|maybe|more|most|not|of|ok|okay|only|or|per|please|received|roughly|sealed|so|sorry|that|the|there|think|total|units?|was|we|were|with|yeah|yep|yes)\b/gi;
 
 /** "6 bottles of Merlot" where only an amount was asked for: it names something the question didn't. */
 export const namesMore = (text: string) => /\p{L}{2,}/u.test(text.replace(TOLD, " "));
 export const OTHER_WINE = "That names another wine or says more than the amount, so no delivery was prepared. Say the whole delivery again, such as “Receive 6 bottles of Nebbiolo”.";
 const TURNED_DOWN = "You said that isn’t the wine that arrived, so no delivery was prepared. Say the whole delivery again with the right one, such as “Receive 6 bottles of Nebbiolo”.";
+
+/**
+ * Whether what stands beside an amount gives anything else: another wine,
+ * vintage, size, container or number. The one wine the question is about may
+ * be said again.
+ */
+function addsMore(said: string, options: readonly Option[]): boolean {
+  const { wineQuery, vintage, volumeMl, oddSize, packageKind } = parseWineDetails(withoutThanks(` ${said}`));
+  const [only] = options.length === 1 ? options : [];
+  if (oddSize !== undefined || (vintage !== undefined && String(vintage).toLowerCase() !== only?.vintage)) return true;
+  if ((volumeMl !== undefined && volumeMl !== only?.volumeMl) || (packageKind !== undefined && only !== undefined && packageKind !== only.kind)) return true;
+  return foldWords(wineQuery.replace(TOLD, " ")).some((word) => /\d|\p{L}{2}/u.test(word) && !only?.name.includes(word));
+}
 
 /** An amount that is also a listed vintage or size, where it can't be picking one of several wines. */
 function sizedAmount(text: string, options: readonly Option[], wants: OpenQuestion["wants"]): { amount: SaidAmount; text: string } | undefined {
@@ -62,7 +75,14 @@ export function screenReply(raw: string, intent: ReceivingIntentDraft, options: 
   const wantsAmount = wants === "amount" || wants === "bottles";
   if (wantsAmount && TURNS_DOWN.test(text)) return refuse(TURNED_DOWN);
   const next = ref === undefined ? held : { ...held, sourceRef: ref };
-  const rest = withoutUnusable(text);
-  if (rest !== undefined) return { text: rest, unusable: true, intent: { ...next, note: AMOUNT_NOTE, ...(wantsAmount ? {} : { quantity: 0, rawQuantity: "", bareNumber: undefined }) } };
-  return { intent: next, text, ...(sizedAmount(text, options, wants) ?? {}) };
+  const dozen = withoutUnusable(text);
+  if (dozen !== undefined) {
+    const { packageKind: container } = parseUnitToken(dozen.unit);
+    // Nothing beside the amount is read where only an amount was asked for, so it must not be dropped unsaid.
+    if (wantsAmount && (addsMore(dozen.rest, options) || (container !== undefined && options.length === 1 && options[0].kind !== container))) return refuse(OTHER_WINE);
+    return { text: dozen.rest, unusable: true, intent: { ...next, note: AMOUNT_NOTE, ...(container === undefined ? {} : { container }), ...(wantsAmount ? {} : { quantity: 0, rawQuantity: "", bareNumber: undefined }) } };
+  }
+  const sized = sizedAmount(text, options, wants);
+  if (!sized || !wantsAmount) return { intent: next, text, ...sized };
+  return addsMore(sized.text, options) ? refuse(OTHER_WINE) : { intent: next, amount: sized.amount, text: "" };
 }

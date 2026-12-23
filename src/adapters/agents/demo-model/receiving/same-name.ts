@@ -25,3 +25,27 @@ export function fitsName(label: string, said: string): boolean {
   }, [true]);
   return covered[words.length];
 }
+
+/**
+ * `fitsName` for the one wine a delivery is prepared for. "A" opens "a Chablis"
+ * and says nothing there, but after a name it is part of it: "Cuvée A" is not
+ * Cuvée B.
+ */
+export function fitsWhole(name: string, said: string): boolean {
+  if (!fitsName(name, said)) return false;
+  const held = new Set(wordsIn(name)), words = wordsIn(said);
+  const first = words.findIndex((word) => !namesNothing(word));
+  return words.slice(first + 1).every((word) => (word !== "a" && word !== "an") || held.has(word));
+}
+
+/**
+ * Whether the year that was said stands where the name has another number:
+ * "Bin 2020" for Bin 389. The year is read as the vintage, so the words left
+ * would fit. `query`: the words that still name the wine.
+ */
+export function yearForNumber(name: string, raw: string, year: number, query: string): boolean {
+  const before = new RegExp(`(\\p{L}+)\\s+${year}(?!\\d)`, "u").exec(raw)?.[1];
+  if (before === undefined) return false;
+  const [word] = wordsIn(before), said = wordsIn(query);
+  return wordsIn(name).some((held, index, all) => held === word && /^\d+$/.test(all[index + 1] ?? "") && all[index + 1] !== String(year) && !said.includes(all[index + 1]));
+}

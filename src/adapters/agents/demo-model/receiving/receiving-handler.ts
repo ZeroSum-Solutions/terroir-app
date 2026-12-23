@@ -6,12 +6,12 @@ import type { CatalogSearchInput, CatalogSearchOutput } from "@/domains/agents/t
 import { readCurrentTurn } from "../current-turn";
 import { identifies, phraseWords, type Answer } from "../follow-up/answer";
 import { choose, pinned, type Choice, type FollowUp } from "../follow-up/choose";
-import { foldWords, parseOption, wineWithKind, wordsOf } from "../follow-up/options";
+import { foldWords, holdsDigits, parseOption, wineWithKind, wordsOf } from "../follow-up/options";
 import { CASES, CONFIRM_WHY, RECEIVE_AMOUNT, UNUSED, type ConfirmWhy } from "../follow-up/questions";
 import type { ReceivingIntentDraft } from "./parse-receiving";
-import { dayRefused, otherDay, placeIn, placeRefused } from "./place";
+import { dayRefused, otherDay, placeIn, placeRefused, unreadPlace } from "./place";
 import { isPartNote, SEVERAL } from "./said-amount";
-import { fitsName } from "./same-name";
+import { fitsWhole, yearForNumber } from "./same-name";
 
 export * from "./parse-receiving";
 
@@ -97,18 +97,23 @@ function fieldDisagrees(intent: ReceivingIntentDraft, wine: Wine): boolean {
 function givesName(answer: Answer, wine: Wine): boolean {
   if (answer.label !== undefined) return true;
   const own = wine.wine.split(" · ").slice(1).filter((part) => !/^(?:\d{4}|NV|vintage unknown|\d+ ml)$/.test(part)).join(" ");
-  return fitsName(phraseWords(answer), own);
+  return fitsWhole(phraseWords(answer), own);
 }
 
+/** The producer and the wine, without the vintage and size: those never make up for a number in the name. */
+const nameOf = (wine: Wine) => parseOption(wine.wine).name.join(" ");
+const fitsWine = (wine: Wine, said: string) => fitsWhole(nameOf(wine), said);
+
 /** Whether the name that was said is not in the wine's own. A close match may be a spelling slip or another wine ("Pinot", Pinotage), so it counts only once its line was shown and picked by its whole name. */
-function isPartial({ wineQuery }: ReceivingIntentDraft, wine: Wine, match: CatalogSearchOutput["match"], followUp?: FollowUp): boolean {
-  if (fitsName(wine.wine, wineQuery)) return false;
+function isPartial({ wineQuery, vintage, rawQuery }: ReceivingIntentDraft, wine: Wine, match: CatalogSearchOutput["match"], followUp?: FollowUp): boolean {
+  const known = [wineQuery, ...(followUp ? [...followUp.earlier, ...(followUp.answer ? [followUp.answer] : [])].map(phraseWords) : [])].join(" ");
+  if (fitsWine(wine, wineQuery) && !(typeof vintage === "number" && yearForNumber(nameOf(wine), rawQuery, vintage, known))) return false;
   const picked = followUp?.answer && givesName(followUp.answer, wine) && !pinned(followUp) && followUp.listed.some((option) => option.label === labelOf(wine));
   return match !== "close" || !picked;
 }
 
 /** Whether a number is in the wine's own name, or is its size: "19 Crimes", "750 Chablis". */
-const namesNumber = (wine: Wine, number: string) => foldWords(wine.wine.replace(/ · \d+ ml$/, "")).some((word) => word === number || (/^\p{L}+\d+$/u.test(word) && word.replace(/^\p{L}+/u, "") === number));
+const namesNumber = (wine: Wine, number: string) => foldWords(wine.wine.replace(/ · \d+ ml$/, "")).some((word) => holdsDigits(word, number));
 const holdsNumber = (wine: Wine, number: string) => wine.volumeMl === Number(number) || namesNumber(wine, number);
 
 /** The words as they stand once a number said first turned out not to be the amount: then it is part of the name or the size. */
@@ -122,8 +127,8 @@ function withLeadNumber(intent: ReceivingIntentDraft, wines: readonly Wine[]): R
 /** "Chablis and Merlot": two parts that each name a wine of their own, when no one wine has both. */
 function namesTwo(wineQuery: string, wines: readonly Wine[]): boolean {
   const parts = wineQuery.split(/\s*(?:[,;&]|\b(?:and|plus)\b)\s*/i).map((part) => part.replace(/^\d{1,3}\s+(?=\p{L})/u, ""));
-  if (parts.length < 2 || wines.some((wine) => fitsName(wine.wine, wineQuery))) return false;
-  const fitting = parts.map((part) => wines.filter((wine) => fitsName(wine.wine, part))).filter((found) => found.length > 0);
+  if (parts.length < 2 || wines.some((wine) => fitsWine(wine, wineQuery))) return false;
+  const fitting = parts.map((part) => wines.filter((wine) => fitsWine(wine, part))).filter((found) => found.length > 0);
   return fitting.some((found, index) => fitting.slice(index + 1).some((other) => !found.some((wine) => other.includes(wine))));
 }
 
@@ -144,7 +149,7 @@ type Answered = {
 function settle(intent: ReceivingIntentDraft, { wines, match }: CatalogSearchOutput, { followUp, repeated }: Answered): { target: Wine } | { ask: ModelStep } {
   // The search lists every wine of that name. The vintage, size or container said rules out the ones that hold another.
   const agreeing = wines.filter((wine) => !fieldDisagrees(intent, wine));
-  const rows = agreeing.some((wine) => fitsName(wine.wine, intent.wineQuery)) ? agreeing : [...wines];
+  const rows = agreeing.some((wine) => fitsWine(wine, intent.wineQuery)) ? agreeing : [...wines];
   const choice: Choice<Wine> = followUp ? choose(wines, (wine) => parseOption(labelOf(wine)), followUp)
     : rows.length === 1 ? { kind: "one", row: rows[0], sure: false } : { kind: "which", rows, lead: "which" };
   if (choice.kind === "none") return { ask: { kind: "say", text: `Nothing else on your wine list matches “${intent.wineQuery}”, so no delivery was prepared. Check the name or vintage, or add the wine to your list first.` } };
@@ -206,12 +211,14 @@ export function handleReceivingStep(input: ModelInput, said: ReceivingIntentDraf
   const { wines, matched, match } = catalog.output;
   const intent = withLeadNumber(said, wines);
   const words = followUp?.answer ? phraseWords(followUp.answer) : intent.wineQuery;
-  if (stray && match !== "close" && !wines.some((wine) => fitsName(wine.wine, words))) return stray;
+  if (stray && match !== "close" && !wines.some((wine) => fitsWine(wine, words))) return stray;
   const names = wines.map((wine) => foldWords(wine.wine));
   const place = placeIn(intent.wineQuery, names), day = otherDay(intent.wineQuery, names);
   if (place !== undefined) return { kind: "say", text: placeRefused(place) };
   if (day !== undefined) return { kind: "say", text: dayRefused(day) };
-  if ((intent.several && !wines.some((wine) => fitsName(wine.wine, intent.wineQuery))) || namesTwo(intent.wineQuery, wines)) return { kind: "say", text: SEVERAL };
+  const unlisted = unreadPlace(intent.wineQuery, wines.map(nameOf));
+  if (unlisted !== undefined) return { kind: "say", text: placeRefused(unlisted) };
+  if ((intent.several && !wines.some((wine) => fitsWine(wine, intent.wineQuery))) || namesTwo(intent.wineQuery, wines)) return { kind: "say", text: SEVERAL };
 
   const cut = catalog.truncated || matched > wines.length;
   const settled = wines.length > 0 && !cut ? settle(intent, catalog.output, { followUp, repeated }) : null;

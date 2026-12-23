@@ -29,6 +29,9 @@ export function foldWords(text: string): string[] {
   return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^\p{L}\p{N}\p{M}]+/u).filter(Boolean);
 }
 
+/** Whether a word is this number or has it in it: "19Crimes" has 19, and "Bin389" has 389. */
+export const holdsDigits = (word: string, number: string) => word.split(/\D+/).includes(number);
+
 /** Whether the phrase's words stand next to each other, in order. */
 export function holdsPhrase(words: readonly string[], phrase: readonly string[]): boolean {
   return words.some((_, start) => phrase.every((word, offset) => words[start + offset] === word));

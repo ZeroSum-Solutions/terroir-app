@@ -1,9 +1,12 @@
 import { foldWords, holdsPhrase } from "../follow-up/options";
+import { fitsWhole } from "./same-name";
 
-const NOUN = "(?:aisle|back|bar|basement|bay|bin|cabinet|cave|cellar|column|cooler|counter|display|floor|fridge|garage|kitchen|level|lounge|office|pantry|patio|rack|restaurant|room|row|section|shelf|shelves|stockroom|storage|store|storeroom|terrace|vault|warehouse|zone)s?";
+const NOUN = "(?:aisle|back|bar|basement|bay|bin|cabinet|cave|cellar|column|cooler|counter|display|floor|fridge|garage|kitchen|level|lounge|office|pantry|patio|rack|restaurant|room|row|section|shelf|shelves|stand|station|stockroom|storage|store|storeroom|terrace|vault|walk[-\\s]?in|warehouse|zone)s?";
 const PLACED = new RegExp(`(?:^|[\\s,;(–-])((?:in|into|inside|to|at|on|onto|for|by)\\s+(?:[\\p{L}\\p{N}'’.-]+\\s+){0,4}?(${NOUN})\\b([^,;()]*?))(?=\\s+of\\s|\\s*[,;()]|[\\s.!]*$)`, "giu");
 /** "…, cellar" and "(back bar)": a place on its own at the end. */
 const TRAILING = new RegExp(`[,;(–-]\\s*((?:the\\s+|our\\s+)?(?:[\\p{L}\\p{N}]+\\s+)?(${NOUN})(?:\\s+(?:\\d+|[a-z]))?)\\s*\\)?[\\s.!]*$`, "iu");
+/** "…upstairs": a place that needs no word before it. */
+const FLOOR = /(?:^|[\s,;(–-])((?:(?:to|in|at|for)\s+)?(?:the\s+)?(?:upstairs|downstairs))\)?[\s.!]*$/i;
 const VENUE_STOCK = /[\s,]*\b(?:in|into|to|at|for)\s+(?:(?:the|our)\s+)?venue\s+stock\b(?!\s*room)/gi;
 
 /** Venue stock is where every delivery goes, so saying it asks for nothing else. */
@@ -23,7 +26,18 @@ export function placeIn(text: string, names: readonly (readonly string[])[]): st
     return phrase.trim().replace(/[\s.!]+$/, "");
   }
   const trailing = TRAILING.exec(text);
-  return trailing && !inName(trailing[2]) ? trailing[1].trim() : undefined;
+  if (trailing && !inName(trailing[2])) return trailing[1].trim();
+  const floor = FLOOR.exec(text)?.[1];
+  return floor !== undefined && !inName(floor) && !inName(floor.replace(/^.*\s/, "")) ? floor : undefined;
+}
+
+const AFTER_WINE = /^(.+?)\s+((in|into|inside|to|at|on|onto|for|near|behind|under)\s+.+)$/i;
+/** "Nebbiolo in the humidor": words after a listed wine that say where it went, in a place no list knows. A name that goes on with that word itself is a spelling to settle, not a place. */
+export function unreadPlace(query: string, names: readonly string[]): string | undefined {
+  const [, wine, place, link] = AFTER_WINE.exec(query) ?? [];
+  if (wine === undefined || names.some((name) => fitsWhole(name, query))) return undefined;
+  const joint = [...foldWords(wine).slice(-1), ...foldWords(link)];
+  return names.some((name) => fitsWhole(name, wine)) && !names.some((name) => holdsPhrase(foldWords(name), joint)) ? place : undefined;
 }
 
 const PLACED_HEAD = new RegExp(`\\b(?:in|into|inside|at|on|from|behind)\\s+(?:(?:the|our|my)\\s+)?(?:[\\p{L}\\p{N}]+\\s+)?(${NOUN})\\b(?:\\s+(\\d+|[\\p{L}]+))?`, "giu");

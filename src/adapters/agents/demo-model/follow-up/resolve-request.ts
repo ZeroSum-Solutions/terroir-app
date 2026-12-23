@@ -11,7 +11,7 @@ import { parseWineQuestion, type FindWinesIntent } from "../wine-finder/parse-wi
 import { bareAmount, isYear, spellNumbers, withoutThanks, type SaidAmount } from "./amounts";
 import { asksSomething, blank, identifies, namesWine, phraseWords, readAnswer, type Answer, type ReadAnswer } from "./answer";
 import { listedFits, type FollowUp } from "./choose";
-import { foldWords, optionsIn, parseOption, wordsOf, type Listed } from "./options";
+import { foldWords, holdsDigits, optionsIn, parseOption, wordsOf, type Listed } from "./options";
 import { questionIn, type OpenQuestion } from "./questions";
 
 /**
@@ -153,7 +153,7 @@ function askedKind(reply: string): SaidAmount["unit"] {
 const askAgain = (pending: Pending): Joinable => ({ ...pending.request, before: undefined, followUp: followUpTo(pending, null) }) as Joinable;
 
 /** "750" after a 750 ml wine, "389" after Bin 389: with no unit, it may be the wine that was read out and not how many arrived. */
-const partOfWine = (options: Listed["options"], value: string) => options.some((option) => option.volumeMl === Number(value) || option.name.includes(value));
+const partOfWine = (options: Listed["options"], value: string) => options.some((option) => option.volumeMl === Number(value) || option.name.some((word) => holdsDigits(word, value)));
 
 /** The amount question again, saying why a number that may be the wine's own wasn't used. */
 function askWhich(pending: Pending, value: string): Joinable {

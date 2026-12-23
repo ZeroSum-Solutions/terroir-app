@@ -69,11 +69,12 @@ const millilitres = (value: string, unit: string) => Math.round(Number(value) * 
 export const sizeInWords = (text: string) => text.replace(new RegExp(SIZE_PATTERN, "giu"), (_, value: string, unit: string) => ` ${millilitres(value, unit)} ml `)
   .replace(/\bmagnums?\b/gi, " 1500 ml ");
 
-export type WineDetails = Pick<ReceivingIntentDraft, "wineQuery" | "vintage" | "volumeMl" | "oddSize">;
+export type WineDetails = Pick<ReceivingIntentDraft, "wineQuery" | "vintage" | "volumeMl" | "oddSize" | "packageKind">;
 
-/** Takes the vintage and the size out of the words; what is left names the wine. */
+const IN_CONTAINER = /\s+in\s+(?:(?:an?|the)\s+)?(bottles?|btls?|cans?|kegs?|bag[\s_-]*in[\s_-]*box(?:es)?)$/i;
+/** Takes the vintage, the size and "in bottles" out of the words; what is left names the wine. */
 export function parseWineDetails(text: string): WineDetails {
-  let rest = text.replace(/[?!.,;]+$/g, "").trim();
+  let rest = text.replace(/[?!.,;]+$/g, "").replace(/^[\s,;:–—-]+(?=[\p{L}\p{N}])/u, "").trim();
   let volumeMl: number | undefined, oddSize: string | undefined;
   const sizeMatch = SIZE_PATTERN.exec(rest);
   if (sizeMatch) {
@@ -88,16 +89,22 @@ export function parseWineDetails(text: string): WineDetails {
   if (yearMatch) { vintage = Number(yearMatch[1]); rest = stripMatch(rest, yearMatch); }
   else if (NV_PATTERN.test(rest)) { vintage = "NV"; rest = rest.replace(NV_PATTERN, " ").trim(); }
 
-  // "Nebbiolo in 750 ml bottles" leaves "in bottles" once the size is out, which says nothing more.
-  if (sizeMatch) rest = rest.replace(/\s+in\s*(?:(?:a|the)\s+)?(?:bottles?)?$/i, "");
+  // "Nebbiolo in 750 ml bottles" leaves "in bottles" once the size is out. That names the container, and no part of the wine.
+  const held = IN_CONTAINER.exec(rest);
+  if (held) rest = rest.slice(0, held.index);
+  else if (volumeMl !== undefined || oddSize !== undefined) rest = rest.replace(/\s+in(?:\s+(?:a|the))?$/i, "");
+  const packageKind = parseUnitToken(held?.[1]).packageKind;
   const wineQuery = rest.replace(/\s+/g, " ").replace(/^of\s+/i, "").trim();
   return {
     wineQuery,
     ...(vintage !== undefined ? { vintage } : {}),
     ...(volumeMl !== undefined ? { volumeMl } : {}),
     ...(oddSize !== undefined ? { oddSize } : {}),
+    ...(packageKind !== undefined ? { packageKind } : {}),
   };
 }
+
+const TWO_CONTAINERS = "That names two kinds of container, so no delivery was prepared. Say it again with the one that arrived, such as “Receive 6 bottles of Nebbiolo”.";
 
 /** Says how the bottles or the day were, and nothing about which wine: "in good condition", "today". */
 const SAYS_NOTHING = /[\s,]+(?:in\s+(?:good|great|perfect|fine)\s+(?:condition|shape|order)|(?:just\s+now|today|this\s+(?:morning|afternoon|evening)))[\s.!]*$/i;
@@ -128,6 +135,7 @@ export function parseReceivingIntent(raw: string): ReceivingIntentDraft | null {
   return {
     kind: "receive", quantity: Number(rawQuantity), rawQuantity, unit, rawQuery, ...details, ...sourceRef,
     ...several,
+    ...(packageKind && details.packageKind && packageKind !== details.packageKind ? { refusal: TWO_CONTAINERS } : {}),
     ...(packageKind ? { packageKind } : {}), ...(match[2] ? {} : { bareNumber: true as const, leadNumber: rawQuantity }),
   };
 }

@@ -2,9 +2,10 @@ import { catalogEntry, identity, lot, type FakeData } from "@/domains/agents/too
 import { converse } from "../demo-conversation.test-helper";
 
 type Named = Parameters<typeof identity>[1];
-export type TestWine = ReturnType<typeof identity>;
-export const wine = (n: number, producerName: string, wineName: string, vintageYear: number, more: Partial<Named> = {}) =>
-  identity(n, { producerName, wineName, vintageYear, ...more });
+type PackageKind = NonNullable<Parameters<typeof catalogEntry>[1]>["packageKind"];
+export type TestWine = ReturnType<typeof identity> & { packageKind?: PackageKind };
+export const wine = (n: number, producerName: string, wineName: string, vintageYear: number, { packageKind, ...more }: Partial<Named> & { packageKind?: PackageKind } = {}): TestWine =>
+  ({ ...identity(n, { producerName, wineName, vintageYear, ...more }), ...(packageKind ? { packageKind } : {}) });
 
 const listing = (wines: readonly TestWine[]): FakeData => ({
   stock: { lots: wines.map((one, index) => lot(index + 1, 1, 4, one, { locationLabel: "Cellar" })), bottles: [] },
