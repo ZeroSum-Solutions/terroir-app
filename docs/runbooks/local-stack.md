@@ -3,12 +3,14 @@
 The guide to the local stack `terroir-rebuild-local`: one Supabase stack, shared by every
 checkout on the machine, holding made-up data only. Run every command from the repository
 root. The commands were checked against the scripts they name; a script's own refusal
-text wins over this page.
+text wins over this page, with one exception: a refusal that suggests `--recreate` is not
+permission to reset. The warning below still applies.
 
 > **Never reset without cause.** `pnpm db:bootstrap --recreate` stops this project's stack
 > and deletes its volumes. Every row goes, for every checkout and for the private address
-> below. Read the refusal first; most have a smaller fix. Tell anyone else who is using the
-> stack. If a row matters, make a backup and verify it first
+> below. Read the refusal first; most have a smaller fix. Do not recreate while the ownership
+> check fails or its cause is unknown: first find out whose stack it is and why it was refused.
+> Tell anyone else who is using the stack. If a row matters, make a backup and verify it first
 > ([backup-restore.md](backup-restore.md) says how far those commands are proven). Never stop,
 > reset or reuse another project's stack to clear a conflict.
 
@@ -24,7 +26,7 @@ text wins over this page.
 | Prove the listed down migrations | `pnpm db:test:rollback` | None |
 | Run the concurrency source contracts | `pnpm db:test:concurrency` | None; it uses no database |
 | Run one SQL suite | `pnpm verify:phase supabase/tests/<name>.test.sql` | None from a forward suite |
-| Run one live suite | `pnpm verify:phase src/<path>-live.test.ts` | Some. A run that commits a receipt keeps its people, venue and stock rows |
+| Run one live suite | `pnpm verify:phase src/<path>-live.test.ts` | Some. A run that commits stock or makes an agent proposal keeps its people, venue and rows |
 | Run a browser spec | `pnpm verify:phase e2e/pilot-scope.test.ts` | None when it finishes |
 | | `pnpm verify:phase e2e/pilot-receiving.test.ts` | Stock history, with its people and venue |
 | | `pnpm verify:phase e2e/pilot-proposal-receiving.test.ts` | Stock history, with its people and venue |
@@ -49,7 +51,7 @@ checkout`.
 | It plans one to three migrations | This checkout is ahead. Read [local-migrate.md](local-migrate.md) before you apply them |
 | The history is not an exact prefix of this checkout | Update the checkout first; the stack may be ahead of it. Another checkout may have applied its own migration for a live session: wait, and never revert it ([local-migrate.md](local-migrate.md)). A stack built before file text was recorded is refused the same way; see [Migration history](#migration-history) |
 | More than three are pending | The stack is too old to bring forward here. A rebuild is the way on; read the warning above |
-| The status, network or a container cannot be verified | The stack is stopped, missing or not this project's. See below |
+| The status, network or a container cannot be verified | The stack is stopped, missing or not this project's. Find out which before anything else; this is not a reason to recreate. See [Build the stack](#build-the-stack) |
 
 To check the configuration alone, with no stack running:
 
@@ -62,7 +64,10 @@ bash scripts/local/candidate-env.sh node scripts/local/candidate-target.mjs conf
 `pnpm db:bootstrap` starts the stack and applies every migration, on a machine that has none.
 It refuses anything that is not empty: a stopped stack, leftover volumes, or any recorded
 migration, table, account or stored file. No command in this repository starts a stopped
-stack again and keeps its data. `--recreate` is the only flag, and it deletes that data first.
+stack again and keeps its data. `--recreate` is the only flag, and it deletes that data first,
+so use it only when the warning at the top is met. If the stack is stopped, check first that no
+other program holds its 583xx ports: the volumes are deleted before the start can fail on a
+busy port.
 
 After a schema change, `pnpm db:types` writes `src/types/database.ts` from the running stack
 and `pnpm db:types --check` only compares. Both need the pinned generator image; the refusal
@@ -122,6 +127,11 @@ the Supabase CLI to leave out Studio, analytics, the edge runtime and the pooler
 The old `terroir-vw-local` stack and its 573xx addresses are forbidden targets. A loopback
 name alone is not enough: the API and the database must both be this stack's, so an approved
 API address does not excuse another database. `PG*` environment variables are refused too.
+
+Never link the Supabase CLI to a hosted project (`supabase link`), never run a hosted
+`db push`, and never write to a hosted database. [AGENTS.md](../../AGENTS.md), "Local
+database", has the rule. Apply a schema change to this stack only with `pnpm db:migrate`
+or `pnpm db:bootstrap`.
 
 ## Clean execution
 
@@ -576,8 +586,8 @@ scope rows stay. Leftovers accumulate, so on the local stack only, under the loc
    only while the run's operating group is absent; a group that exists means the
    provisioning committed, and the record is refused.
 4. Retained runs are not removed piecemeal: their ledger rows are immutable. When they
-   get in the way, rebuild the local stack with `pnpm db:bootstrap --recreate` (this
-   project's stack only), then rerun the live suites.
+   block work and the warning at the top of this page is met, rebuild the local stack with
+   `pnpm db:bootstrap --recreate` (this project's stack only), then rerun the live suites.
 5. A witness whose token the agent viewer run record lists is removed by
    `pnpm agent:viewer cleanup`: it checks that the user still holds the witness email
    (or is gone) and that no one but the witness user is a member of a restaurant with
@@ -640,9 +650,9 @@ them. Rebuild them rather than editing the recorded hash.
 past 0166 (`supabase db reset` applied 0001 to 0169 on 2026-12-16), but it records each
 migration as split statements, which the bootstrap history check and
 `scripts/local/verify-phase.mjs` do not accept. A stack the bootstrap built before this
-change records the old text of 0166 and is refused the same way. Rebuild either with
-`pnpm db:bootstrap --recreate`, which removes this project's volumes and any synthetic
-data in them.
+change records the old text of 0166 and is refused the same way. Once the warning at the top
+of this page is met, rebuild either with `pnpm db:bootstrap --recreate`, which removes this
+project's volumes and any synthetic data in them.
 
 ### Migration history
 
