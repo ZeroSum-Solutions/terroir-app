@@ -12,7 +12,7 @@ vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
 const EXPECTED: Record<(typeof PHYSICAL_ERRORS)[number], "stale" | "conflict" | null> = {
   // Sent as 400 and 403, never as a refusal of the entry's own state.
   PHYSICAL_COMMAND_INVALID: null, PHYSICAL_PERMISSION_DENIED: null,
-  PHYSICAL_OPERATION_CONFLICT: "conflict", PHYSICAL_IDENTITY_MISMATCH: "conflict",
+  PHYSICAL_OPERATION_CONFLICT: "conflict", PHYSICAL_IDENTITY_MISMATCH: "conflict", PHYSICAL_LOT_UNAVAILABLE: "conflict",
   PHYSICAL_STALE_STATE: "stale", PHYSICAL_INSUFFICIENT_VOLUME: "stale", PHYSICAL_EXPLICIT_WASTE_REQUIRED: "stale",
   PHYSICAL_REVERSAL_INVALID: "stale", PHYSICAL_COUNT_STALE_CUTOFF: "stale",
   WRITE_OFF_UNAVAILABLE: "stale", POUR_COMP_UNAVAILABLE: "stale", POUR_COMP_UNDONE: "stale",
@@ -30,11 +30,12 @@ describe("what a refusal means for the entry", () => {
     const told = refusalNotice(code) ? { refusalCode: code } : {};
     expect(await sendPhysicalRequest(request)).toEqual({ kind: kind ?? "uncertain", ...told });
   });
-  it("has words of its own only for a refused undo, claims no cause for certain and never says to enter it again", () => {
-    expect(PHYSICAL_ERRORS.filter(code => refusalNotice(code))).toEqual(["PHYSICAL_REVERSAL_INVALID"]);
+  it("has words of its own only for a refused undo or setup, claims no cause for certain and never says to enter it again", () => {
+    expect(PHYSICAL_ERRORS.filter(code => refusalNotice(code))).toEqual(["PHYSICAL_REVERSAL_INVALID", "PHYSICAL_LOT_UNAVAILABLE"]);
     expect(refusalNotice("toString")).toBeUndefined(); expect(refusalNotice(undefined)).toBeUndefined();
     // The same code answers an undo whose pour isn't found, so a count or a change since is only ever possible.
     expect(refusalNotice("PHYSICAL_REVERSAL_INVALID")).toBe("Not recorded: this can’t be undone. The bottle may have been counted or changed since. Discard this to see stock as it is now.");
+    expect(refusalNotice("PHYSICAL_LOT_UNAVAILABLE")).toBe("This setup was refused and added no bottles: these bottles can’t be set up here, or there are more than 1,000 in one delivery. Discard this to see stock as it is now.");
   });
   it("never guesses about a code it does not know", () => {
     for (const code of ["PHYSICAL_UNAVAILABLE", "toString", ""]) expect(refusalKind(code)).toBeNull();
