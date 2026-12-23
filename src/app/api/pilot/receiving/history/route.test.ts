@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fakePostgrest, historyLine, longHistory, receiptId, VENUE } from "@/adapters/pilot/postgrest-fake.test-helper";
+import { fakePostgrest, historyLine, longHistory, packageId, receiptId, VENUE } from "@/adapters/pilot/postgrest-fake.test-helper";
 import { id } from "@/domains/custody/fixtures.test-helper";
-import { encodeHistoryCursor, receiptHistoryPageSchema } from "@/domains/pilot/receiving/history-page";
+import { encodeHistoryCursor, HISTORY_WINES_MAX, receiptHistoryPageSchema } from "@/domains/pilot/receiving/history-page";
 import { GET as history } from "./route";
 import { GET as exportHistory } from "../export/route";
 
@@ -55,11 +55,32 @@ describe("receipt history route", () => {
     serve([historyLine(1, 1)], { fail: { table: "stock_receipt_costs", call: 1, answer: "nothing" } }); expect((await (await ask()).json()).costs).toBeNull(); logged.mockRestore();
   });
 
+  it("checks access again before it says there are no receipts, and only then", async () => {
+    const found = await mocks.resolve(); mocks.resolve.mockClear(); serve([]);
+    const empty = await ask(); expect(empty.status).toBe(200); expect((await empty.json()).rows).toEqual([]); expect(mocks.resolve).toHaveBeenCalledTimes(2);
+    mocks.resolve.mockResolvedValueOnce(found).mockResolvedValueOnce({ kind: "response", response: Response.json({ message: "ended" }, { status: 403 }) }); expect((await ask()).status).toBe(403);
+    for (const other of [{ ...found, actorId: id(92) }, { ...found, context: { ...found.context, venueId: id(77) } }]) { mocks.resolve.mockResolvedValueOnce(found).mockResolvedValueOnce(other); expect((await ask()).status).toBe(403); }
+    mocks.resolve.mockClear(); serve([historyLine(1, 1)]); expect((await ask()).status).toBe(200); expect(mocks.resolve).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses another venue's page address and an unreadable request before reading anything", async () => {
     const { calls } = serve([historyLine(1, 1)]);
     const foreign = encodeHistoryCursor({ ...VENUE, venueId: id(77) }, { receivedAt: "2026-10-11T00:00:00+00:00", receiptId: receiptId(1) });
     for (const query of [`?cursor=${encodeURIComponent(foreign)}`, "?cursor=nonsense", "?receiptId=1", "?from=yesterday", "?q=a&q=b"]) {
       const response = await ask(query); expect(response.status).toBe(400); expect((await response.json()).message).toMatch(/\.$/);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("gives only this venue's receipts of the wines asked for, also when another venue has the same wine", async () => {
+    serve([historyLine(1, 7), historyLine(2, 8), historyLine(3, 7, { venue_id: id(77) }), historyLine(4, 7, { owner_tenant_id: id(78) })]);
+    const page = receiptHistoryPageSchema.parse(await (await ask(`?packageIds=${packageId(7)},${packageId(9)}`)).json());
+    expect(page.rows.map((row) => [row.receiptId, row.packageId, row.venueId])).toEqual([[receiptId(1), packageId(7), VENUE.venueId]]); expect(page.nextCursor).toBeNull();
+  });
+  it("refuses a broken, repeated or oversized list of wines before reading anything", async () => {
+    const { calls } = serve([historyLine(1, 1)]), tooMany = Array.from({ length: HISTORY_WINES_MAX + 1 }, (_, n) => packageId(n)).join(",");
+    for (const list of ["", "1", `${packageId(1)},`, `${packageId(1)},${packageId(1)}`, `${packageId(1)}&packageIds=${packageId(2)}`, tooMany]) {
+      const response = await ask(`?packageIds=${list}`); expect(response.status, list).toBe(400); expect((await response.json()).message).toMatch(/\.$/);
     }
     expect(calls).toEqual([]);
   });

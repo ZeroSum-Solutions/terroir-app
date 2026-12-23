@@ -77,6 +77,7 @@ async function readHeads(client: ReceivingDb, scope: PilotScope, filter: History
     let query = client.from(VIEW).select("receipt_id,owner_tenant_id,venue_id,received_at")
       .eq("owner_tenant_id", scope.businessId).eq("venue_id", scope.venueId);
     if (filter.receiptId) query = query.eq("receipt_id", filter.receiptId);
+    if (filter.packageIds.length) query = query.in("package_id", [...filter.packageIds]);
     if (filter.from) query = query.gte("received_at", filter.from);
     if (filter.before) query = query.lt("received_at", filter.before);
     for (const word of words) query = query.or(wordFilter(word));
@@ -115,11 +116,10 @@ export async function readReceiptPage(client: ReceivingDb, scope: PilotScope, { 
   const page = heads.slice(0, HISTORY_PAGE_RECEIPTS), ids = page.map((head) => head.receiptId);
   if (!ids.length) return { rows: [], replacements: [], nextCursor: null };
   const within = (select: string) => client.from(VIEW).select(select).eq("owner_tenant_id", scope.businessId).eq("venue_id", scope.venueId);
-  const [lines, correcting] = await Promise.all([
-    readAll((from, to) => within(columns).in("receipt_id", ids).order("receipt_id").order("package_id").range(from, to), rowSchema, scope),
-    readAll((from, to) => within("receipt_id,owner_tenant_id,venue_id,corrects_receipt_id").in("corrects_receipt_id", ids)
-      .order("receipt_id").order("package_id").range(from, to), correctingSchema, scope),
-  ]);
+  const lines = await readAll((from, to) => within(columns).in("receipt_id", ids).order("receipt_id").order("package_id").range(from, to), rowSchema, scope);
+  // After the lines, not beside them: a receipt they show as replaced must come with the receipt that replaced it.
+  const correcting = await readAll((from, to) => within("receipt_id,owner_tenant_id,venue_id,corrects_receipt_id").in("corrects_receipt_id", ids)
+    .order("receipt_id").order("package_id").range(from, to), correctingSchema, scope);
   const byReceipt = new Map<string, ReceiptHistoryRow[]>(ids.map((id) => [id, []])), seen = new Set<string>();
   for (const line of lines) {
     const key = `${line.receipt_id}:${line.package_id}`, own = byReceipt.get(line.receipt_id);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ReceiptHistoryRow } from "./history";
 import { dayWords, groupByInvoice, mergeReceiptRows, startOfLocalDay } from "./history-groups";
-import { ALL_RECEIPTS, decodeHistoryCursor, encodeHistoryCursor, historyRequestParams, parseHistoryRequest } from "./history-page";
+import { ALL_RECEIPTS, decodeHistoryCursor, encodeHistoryCursor, HISTORY_WINES_MAX, historyRequestParams, parseHistoryRequest } from "./history-page";
 import { replacementWarnings } from "./replacement-check";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -19,9 +19,16 @@ describe("page requests", () => {
     for (const broken of ["", "x", cursor.slice(1), `${cursor}~1`, encodeHistoryCursor(scope, { ...at, receivedAt: 'x",receipt_id.gt.0' }), encodeHistoryCursor(scope, { ...at, receiptId: "1),(" })]) expect(decodeHistoryCursor(scope, broken)).toBeNull();
   });
   it("reads back what the screen asks for", () => {
-    const filter = { search: "Émile 2019", from: "2026-10-01T00:00:00.000Z", before: "2026-10-02T00:00:00.000Z", receiptId: uuid(9) };
+    const filter = { search: "Émile 2019", from: "2026-10-01T00:00:00.000Z", before: "2026-10-02T00:00:00.000Z", receiptId: uuid(9), packageIds: [uuid(30), uuid(31)] };
     expect(parseHistoryRequest(historyRequestParams(filter, encodeHistoryCursor(scope, at)), scope)).toEqual({ filter, after: at });
     expect(parseHistoryRequest(new URLSearchParams(), scope)).toEqual({ filter: ALL_RECEIPTS, after: null });
+  });
+  it("takes a full list of wines, in any case, and refuses one that is empty, broken, repeated or too long", () => {
+    const wines = Array.from({ length: HISTORY_WINES_MAX }, (_, n) => `abcdef00-0000-4000-8000-${String(n).padStart(12, "0")}`), read = (query: string) => parseHistoryRequest(new URLSearchParams(query), scope);
+    expect(read(`packageIds=${wines.join(",").toUpperCase()}`)).toEqual({ filter: { ...ALL_RECEIPTS, packageIds: wines }, after: null });
+    for (const list of ["", ",", "1", `${wines[0]},`, `${wines[0]},x`, `${wines[0]}, ${wines[1]}`, `${wines[0]}),venue_id.neq.(1`, `${wines[0]},${wines[0].toUpperCase()}`, [...wines, uuid(99)].join(","), `${wines[0]}&packageIds=${wines[1]}`]) {
+      expect(read(`packageIds=${list}`), list).toEqual({ refused: expect.stringMatching(/\.$/) });
+    }
   });
   it("refuses what it can't read, in words", () => {
     for (const query of ["q=a&q=b", "from=today", "receiptId=1", "cursor=!", `q=${"a".repeat(61)}`, "q=a b c d e f g h i", `q=${"ώ".repeat(60)}`, "from=2026-10-02T00:00:00Z&before=2026-10-01T00:00:00Z"]) {
