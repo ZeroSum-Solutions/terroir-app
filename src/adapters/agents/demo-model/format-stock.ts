@@ -3,7 +3,7 @@ import type { StockGroup, StockOnHandOutput } from "@/domains/agents/tools/stock
 import type { StockIntent } from "./parse-intent";
 import { fitReply, replyLength } from "./fit-reply";
 import { isAuthorizationRefusal, notForYou } from "./lookups/run-lookup";
-import { filterStockGroups, type StockTurnResult } from "./stock-reader";
+import { matchStock, type StockMatch, type StockTurnResult } from "./stock-reader";
 
 const MAX_DISPLAYED_GROUPS = 25;
 const MAX_ANSWER_CHARS = 6500;
@@ -49,13 +49,18 @@ function lines(groups: readonly StockGroup[], openOnly: boolean): string[] {
   ]);
 }
 
-const matching = (groups: readonly StockGroup[], intent: StockIntent, entity?: AgentEntity) =>
-  filterStockGroups(groups, intent.wineTokens, intent.placeTokens, { entity, isThisRef: intent.isThisRef })
-    .filter((group) => !intent.openOnly || group.coverage === "partial" || group.openBottles > 0);
+function matching(groups: readonly StockGroup[], intent: StockIntent, entity?: AgentEntity): StockMatch {
+  const found = matchStock(groups, intent.wineTokens, intent.placeTokens, { entity, isThisRef: intent.isThisRef });
+  return { ...found, groups: found.groups.filter((group) => !intent.openOnly || group.coverage === "partial" || group.openBottles > 0) };
+}
+
+/** "This wine" with no name beside it. "The current stock" is the whole venue's. */
+const THIS_WINE = /\bthis\b|\b(?:selected|current)\s+(?:wine|bottle|package)s?\b/i;
+const NO_THIS = "No wine is open on this page, so “this” could be any of them. Ask with its name, such as “How many bottles of Nebbiolo are left?”";
 
 /** Whether all of the stock was read and none of it goes by the words that were said. */
 export const isNotInStock = (stock: Exclude<StockTurnResult, { status: "none" }>, intent: StockIntent, entity?: AgentEntity): boolean =>
-  stock.status === "ok" && !stock.truncated && !stock.output.uncountedBottles && stock.output.groups.length > 0 && matching(stock.output.groups, intent, entity).length === 0;
+  stock.status === "ok" && !stock.truncated && !stock.output.uncountedBottles && stock.output.groups.length > 0 && matching(stock.output.groups, intent, entity).groups.length === 0;
 
 /** Builds a grounded answer directly from the returned `stock_on_hand` result. */
 export function formatStockAnswer(
@@ -70,18 +75,20 @@ export function formatStockAnswer(
   }
   if (stock.status === "error") return "Stock couldn’t be read just now, so there’s nothing to show. Ask again in a moment.";
 
+  if (!entity && intent.wineTokens.length === 0 && intent.placeTokens.length === 0 && THIS_WINE.test(intent.rawQuery)) return NO_THIS;
+
   const { output, truncated } = stock;
   const unseen = unseenNote(output.uncountedBottles);
   const narrowed = intent.openOnly || intent.wineTokens.length > 0 || intent.placeTokens.length > 0 || (intent.isThisRef && entity !== undefined);
-  const matched = byPlace(matching(output.groups, intent, entity));
+  const { groups: found, close } = matching(output.groups, intent, entity), matched = byPlace(found);
   const partial = matched.some((group) => group.coverage === "partial");
   const totals = output.totalsAtActivePlaces;
   // Totals come back only when every covered place fitted, so with them the one thing left out is what `unseen` already says.
   const unfitted = truncated && !(unseen && totals);
   const missing = "This isn’t everything: some records didn’t fit, so don’t read it as a full total.";
 
+  const asked = [...intent.wineTokens, ...intent.placeTokens].join(" ");
   if (matched.length === 0) {
-    const asked = [...intent.wineTokens, ...intent.placeTokens].join(" ");
     // With part of the stock unread, only the part that was read can be called empty.
     const all = !unseen && !truncated;
     const none = output.groups.length === 0 ? (all ? "There’s no stock on record here." : "No stock turned up in the places this could read.")
@@ -95,7 +102,8 @@ export function formatStockAnswer(
     ? [`${totals.sealedPackages} sealed and ${totals.openBottles} open${totals.openBottles > 0 ? `, with ${ml(totals.openRemainingMl)} left in ${totals.openBottles === 1 ? "it" : "them"}` : ""}.`, ""] : [];
   // Asked about one wine kept in several places, a person wants the sum first. Only whole reads are added up.
   const whole = matched.flatMap((group) => (group.coverage === "complete" ? [group] : []));
-  if (narrowed && !intent.openOnly && !truncated && !output.uncountedBottles && whole.length > 1 && whole.length === matched.length) {
+  if (close) header.push(`Nothing ${!unseen && !truncated ? "on record here" : "this could read"} has exactly the name “${asked}”. The closest:`, "");
+  else if (narrowed && !intent.openOnly && !truncated && !output.uncountedBottles && whole.length > 1 && whole.length === matched.length) {
     const sealed = whole.reduce((sum, group) => sum + group.sealedPackages, 0), open = whole.reduce((sum, group) => sum + group.openBottles, 0);
     if (sealed + open > 0) header.push(`${[...(sealed > 0 ? [`${sealed} sealed`] : []), ...(open > 0 ? [`${open} open`] : [])].join(" and ")} in all.`, "");
   }

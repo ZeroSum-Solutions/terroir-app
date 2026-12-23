@@ -116,12 +116,24 @@ export function readCurrentTurnStock(messages: readonly ModelMessage[]): StockTu
   return latest;
 }
 
+const wordsOf = (text: string) => normalizeText(text).split(" ").filter(Boolean);
+
+/** Whether every word is a whole word of the text. "Rose" is not in "Prosecco", and "bar" is not in "Barrel Room". */
 export function fieldMatchesTokens(field: string, tokens: readonly string[]): boolean {
-  if (tokens.length === 0) return true;
-  const words = normalizeText(field).split(" ").filter(Boolean);
-  return tokens.every((token) => (token.length <= 2 || /^\d+$/.test(token)
-    ? words.includes(token)
-    : words.some((word) => word.includes(token))));
+  const words = new Set(wordsOf(field));
+  return tokens.every((token) => words.has(token));
+}
+
+/** Whether every word is one, or starts one. Only ever a suggestion: nothing is added up or counted from it. */
+function fieldStartsTokens(field: string, tokens: readonly string[]): boolean {
+  const words = wordsOf(field);
+  return tokens.every((token) => words.some((word) => word === token || (token.length > 2 && !/^\d+$/.test(token) && word.startsWith(token))));
+}
+
+/** "Meadow at Dawn": what was read as a place stands after "in" or "at" in the wine's own name. */
+function namesPlaceItself(wine: string, placeTokens: readonly string[]): boolean {
+  const words = wordsOf(wine).filter((word) => word !== "the");
+  return words.some((word, at) => (word === "in" || word === "at") && placeTokens.every((token, offset) => words[at + 1 + offset] === token));
 }
 
 export function groupMatchesEntity(group: StockGroup, entity: AgentEntity): boolean {
@@ -132,29 +144,30 @@ export function groupMatchesEntity(group: StockGroup, entity: AgentEntity): bool
   return false;
 }
 
-export function filterStockGroups(
-  groups: readonly StockGroup[],
-  wineTokens: readonly string[],
-  placeTokens: readonly string[],
-  options: { entity?: AgentEntity; isThisRef?: boolean } = {},
-): StockGroup[] {
+export type StockMatch = {
+  groups: StockGroup[];
+  /** The names only start with what was said, so they are shown and never added up. */
+  close: boolean;
+};
+
+/**
+ * The stock a question is about. A place that was said is only ever held
+ * against places: when none has that name, no wine is shown in its stead.
+ */
+export function matchStock(groups: readonly StockGroup[], wineTokens: readonly string[], placeTokens: readonly string[], options: { entity?: AgentEntity; isThisRef?: boolean } = {}): StockMatch {
+  const all = (kept: StockGroup[], close = false): StockMatch => ({ groups: kept, close });
   if (wineTokens.length === 0 && placeTokens.length === 0) {
-    if (options.isThisRef && options.entity) {
-      return groups.filter((group) => groupMatchesEntity(group, options.entity!));
-    }
-    return [...groups];
+    const { entity } = options;
+    return all(options.isThisRef && entity ? groups.filter((group) => groupMatchesEntity(group, entity)) : [...groups]);
   }
-  if (placeTokens.length > 0) {
-    const primary = groups.filter((group) => fieldMatchesTokens(group.wine, wineTokens) && fieldMatchesTokens(group.place, placeTokens));
-    if (primary.length > 0) return primary;
-    if (wineTokens.length > 0) {
-      return groups.filter((group) => fieldMatchesTokens(group.wine, [...wineTokens, ...placeTokens]));
-    }
-    return [];
-  }
-  const byWine = groups.filter((group) => fieldMatchesTokens(group.wine, wineTokens));
-  if (byWine.length > 0) return byWine;
-  return groups.filter((group) => fieldMatchesTokens(`${group.wine} ${group.place}`, wineTokens));
+  const inPlace = groups.filter((group) => fieldMatchesTokens(group.place, placeTokens));
+  const byWine = inPlace.filter((group) => fieldMatchesTokens(group.wine, wineTokens));
+  if (byWine.length > 0) return all(byWine);
+  // With no "in" said, a place's name can stand beside the wine's: "Nebbiolo cellar".
+  const beside = placeTokens.length > 0 ? groups.filter((group) => wineTokens.length > 0 && fieldMatchesTokens(group.wine, wineTokens) && namesPlaceItself(group.wine, placeTokens))
+    : groups.filter((group) => fieldMatchesTokens(`${group.wine} ${group.place}`, wineTokens));
+  if (beside.length > 0) return all(beside);
+  return all(groups.filter((group) => fieldStartsTokens(group.wine, wineTokens) && fieldStartsTokens(group.place, placeTokens)), true);
 }
 
 export function extractCountCandidates(groups: readonly StockGroup[], unit: "sealed" | "ml"): CountCandidate[] {

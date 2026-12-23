@@ -1,5 +1,5 @@
-import { COUNT_VERB } from "../parse-intent";
 import type { ReceivingPackageKind } from "../receiving/receiving-handler";
+import { COUNT_VERB, UNIT_WORD } from "../said-words";
 import type { Option } from "./options";
 
 /** What a person counted in: a package kind, cases, ml, or null when they said none. */
@@ -9,7 +9,6 @@ export type SaidAmount = { value: string; unit: SaidUnit };
 export const isYear = (text: string) => /^(?:1[89]|2[01])\d{2}$/.test(text);
 
 const NUMBER = "(-?\\d+(?:\\.\\d+)?)";
-const UNIT_WORD = "(?:bottles?|btls?|cans?|kegs?|bag[\\s-]*in[\\s-]*box(?:es)?|boxes|cases?|packages?|ml|millilit(?:er|re)s?)\\b";
 const UNIT = `(?:sealed\\s+)?(${UNIT_WORD})`;
 /** Words that open a correction: "no, it was 6 bottles". */
 const LEAD = "(?:(?:yes|yeah|yep|no|ok|okay|actually|sorry|but|and|oh|only|just|i\\s+mean|i\\s+meant)\\b[\\s,]*)*";

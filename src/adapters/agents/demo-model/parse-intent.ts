@@ -1,7 +1,8 @@
 /**
  * Deterministic intent parser for the keyless guided demo model.
- * Classifies a user message into a wine search, a stock read, a count proposal, or help.
+ * Classifies a user message into a wine search, a stock read, a count, or help. `count/read-count.ts` reads the counts.
  */
+import { readCount, type CountIntentDraft } from "./count/read-count";
 import { alsoAWineQuestion, parseWineQuestion, type FindWinesIntent } from "./wine-finder/parse-wine-question";
 
 export type StockIntent = {
@@ -14,18 +15,9 @@ export type StockIntent = {
   openOnly: boolean;
 };
 
-export type CountIntentDraft = {
-  kind: "count";
-  quantity: number;
-  rawQuantity: string;
-  unit: "sealed" | "ml";
-  rawQuery: string;
-  wineTokens: string[];
-  placeTokens: string[];
-  isThisRef: boolean;
-};
+export type { CountIntentDraft };
 
-export type GuidedIntent = StockIntent | FindWinesIntent | CountIntentDraft | { kind: "help" };
+export type GuidedIntent = StockIntent | FindWinesIntent | CountIntentDraft | { kind: "count_unclear" } | { kind: "help" };
 
 const STOP_WORDS = new Set([
   "a", "an", "any", "are", "as", "at", "bottle", "bottles", "can", "case", "cases",
@@ -38,11 +30,6 @@ const STOP_WORDS = new Set([
 ]);
 
 const QUESTION_PREFIX = /^\s*(?:what(?:'s|s|\s+is)?|how|is|are|do|does|show|list|check|tell)\b/i;
-/** Every way a count is said. One pattern for all: a form known in one place only would be read as something else in another. */
-export const COUNT_VERB = "(?:exact\\s+count|counted|count(?:\\s+as)?)(?:\\s+(?:just|only|exactly))*";
-const COUNT_PATTERN = new RegExp(`\\b${COUNT_VERB}\\s+(-?\\d+(?:\\.\\d+)?)(?:\\s*(ml|milliliters?|millilitres?)\\b|\\b)(.*)`, "i");
-/** "4 bottles of this", "of that bottle": what is on the page, never a wine named before. */
-const PAGE_REF = /\bof\s+(?:this|that|these|it)(?:\s+(?:bottle|wine|one)s?)?\s*$/i;
 const HELP_PREFIX = /^\s*(?:help|hi|hello|hey|thanks|thank\s+you|\?)\b/i;
 const UNSUPPORTED_ACTION = /^\s*(?:order|transfer|delete|remove|pour|open|close|undo|confirm|reject)\b/i;
 const STOCK_SIGNAL = /\b(?:stock|inventory|on\s+hand|how\s+many|how\s+much|what(?:'s|s|\s+is)\s+here|what\s+do\s+we\s+have|do\s+we\s+have|any\b.+\bleft|in\s+bin|in\s+rack|in\s+cellar|in\s+bar|at\s+bin|at\s+rack|at\s+cellar|at\s+bar|bin|rack|cellar|bar|wine|wines|bottle|bottles|sealed|open|packages?|lots?|count)\b/i;
@@ -65,7 +52,8 @@ export function normalizeText(text: string): string {
 export function tokenize(text: string): string[] {
   const normalized = normalizeText(text);
   if (!normalized) return [];
-  return normalized.split(" ").filter((word) => word.length > 0 && !STOP_WORDS.has(word));
+  // "Cuvée A" is not "Cuvée": a letter straight after a name's word belongs to it.
+  return normalized.split(" ").filter((word, at, all) => word.length > 0 && (!STOP_WORDS.has(word) || (word === "a" && at > 0 && !STOP_WORDS.has(all[at - 1]))));
 }
 
 export function tokenizePlace(text: string): string[] {
@@ -75,7 +63,8 @@ export function tokenizePlace(text: string): string[] {
 }
 
 function splitPlace(clause: string): { winePart: string; placePart: string } {
-  const cleaned = clause.replace(/[?!.,;]+$/g, "").trim();
+  // "In the cellar are left": the place is the cellar.
+  const cleaned = clause.replace(/[?!.,;\s]+$/g, "").replace(/(\b(?:in|at)\s.*?)\s+(?:(?:are|is)\s+)?(?:left|remaining)$/i, "$1").trim();
   const match = PLACE_CLAUSE.exec(cleaned);
   if (!match) return { winePart: cleaned, placePart: "" };
   return {
@@ -88,25 +77,8 @@ export function parseGuidedIntent(raw: string): GuidedIntent {
   const trimmed = raw.trim();
   if (!trimmed) return { kind: "help" };
 
-  if (!QUESTION_PREFIX.test(trimmed)) {
-    const countMatch = COUNT_PATTERN.exec(trimmed);
-    if (countMatch) {
-      const rawQuantity = countMatch[1];
-      const unit: "sealed" | "ml" = countMatch[2] ? "ml" : "sealed";
-      const rest = countMatch[3] ?? "";
-      const { winePart, placePart } = splitPlace(rest);
-      return {
-        kind: "count",
-        quantity: Number(rawQuantity),
-        rawQuantity,
-        unit,
-        rawQuery: trimmed,
-        wineTokens: PAGE_REF.test(winePart) ? [] : tokenize(winePart),
-        placeTokens: tokenizePlace(placePart),
-        isThisRef: THIS_REF.test(trimmed) || PAGE_REF.test(winePart),
-      };
-    }
-  }
+  const count = QUESTION_PREFIX.test(trimmed) ? null : readCount(trimmed);
+  if (count) return count;
 
   if (HELP_PREFIX.test(trimmed) || /\bwhat\s+can\s+you\s+do\b/i.test(trimmed) || UNSUPPORTED_ACTION.test(trimmed)) {
     return { kind: "help" };

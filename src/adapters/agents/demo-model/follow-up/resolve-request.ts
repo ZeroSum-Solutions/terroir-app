@@ -46,8 +46,9 @@ const CANCEL = new RegExp("^\\s*(?:(?:ok|okay|actually|no|oh|please)[\\s,]+)*(?:
 
 const MAX_OPEN_WORDS = 8;
 
+/** A new amount. It is the number of bottles, so a count is no longer in cases. */
 function withQuantity<T extends { quantity: number; rawQuantity: string }>(intent: T, amount: SaidAmount | undefined): T {
-  return amount ? { ...intent, rawQuantity: amount.value, quantity: Number(amount.value) } : intent;
+  return amount ? { ...intent, rawQuantity: amount.value, quantity: Number(amount.value), ...("cases" in intent ? { cases: undefined } : {}) } : intent;
 }
 
 /** The container an amount was said in. A bare number or cases name none. */
@@ -156,7 +157,8 @@ function joinAmount(pending: Pending, said: SaidAmount, answer: Answer | null = 
   if (said.unit === null && isYear(said.value)) return askAgain(pending);
   const followUp = followUpTo(pending, answer !== null && identifies(answer) ? answer : null, said);
   if (request.kind === "count") {
-    const wanted = request.intent.unit === "ml" ? "ml" : "bottle";
+    const { options } = pending.listed;
+    const wanted = request.intent.unit === "ml" ? "ml" : options.length === 1 ? options[0].kind : "bottle";
     return said.unit === null || said.unit === wanted ? { kind: "count", before: request.intent, intent: withQuantity(request.intent, said), followUp } : askAgain(pending);
   }
   const { intent } = request;
@@ -187,7 +189,7 @@ const asksNothing = (raw: string, fresh: GuidedRequest) => fresh.kind === "help"
  * request it would otherwise be: when no wine here goes by it, it is that request after all.
  */
 const mayBeWords = (raw: string, fresh: GuidedRequest): fresh is StandsAlone =>
-  asksNothing(raw, fresh) || mayBeAName(fresh) || (/^\s*(?:no|nope)\b/i.test(raw) && fresh.kind !== "count" && fresh.kind !== "receive");
+  asksNothing(raw, fresh) || mayBeAName(fresh) || (/^\s*(?:no|nope)\b/i.test(raw) && fresh.kind !== "count" && fresh.kind !== "count_unclear" && fresh.kind !== "receive");
 
 /** The request with the answer joined to it, or null when the message isn't an answer. */
 function join(pending: Pending, raw: string, fresh: GuidedRequest): Joinable | null {
@@ -215,7 +217,8 @@ function join(pending: Pending, raw: string, fresh: GuidedRequest): Joinable | n
 
 /** A message with words no answer has. It still belongs to the open request when it only gives an amount, and no wine of its own. */
 function unreadable(pending: Pending, text: string, fresh: GuidedRequest, wantsAmount: boolean): Joinable | null {
-  const nameless = pending.request.kind === "count" && fresh.kind === "count" && !fresh.isThisRef && !fresh.wineTokens.some((word) => /\p{L}/u.test(word));
+  // "I didn't count 4" answers nothing, and the count that is still open stays open.
+  const nameless = pending.request.kind === "count" && (fresh.kind === "count_unclear" || (fresh.kind === "count" && !fresh.isThisRef && !fresh.wineTokens.some((word) => /\p{L}/u.test(word))));
   if (wantsAmount && (nameless || ((asksNothing(text, fresh) || fresh.kind === "stock") && HOLDS_AMOUNT.test(text) && !asksSomething(text)))) return askAgain(pending);
   return nameless ? joinAnswer(pending, { answer: { ...blank(), problem: "again" } }) : null;
 }

@@ -1,7 +1,7 @@
 import type { AgentContext } from "@/domains/agents/context";
 import type { ModelInput, ModelPort, ModelStep } from "@/domains/agents/model";
 import { EXPLAIN_VARIANCE_TOOL, FIND_WINES_TOOL } from "@/domains/agents/tools";
-import { missingCountCapabilities, missingCountText, resolveCountStep, type CountRequest } from "./count/count-step";
+import { COUNT_UNCLEAR_TEXT, missingCountCapabilities, missingCountText, resolveCountStep, type CountRequest } from "./count/count-step";
 import { resolveRequest, type StandsAlone } from "./follow-up/resolve-request";
 import { formatStockAnswer, isNotInStock } from "./format-stock";
 import { handleHistoryStep } from "./lookups/bottle-history";
@@ -101,6 +101,10 @@ function handleCountStep(input: ModelInput, request: CountRequest): ModelStep {
 function answerAlone(input: ModelInput, request: StandsAlone): ModelStep {
   switch (request.kind) {
     case "help": return { kind: "say", text: helpText(input) };
+    case "count_unclear": {
+      const missing = missingCountCapabilities(input.context.actor.capabilities);
+      return { kind: "say", text: missing.length > 0 ? missingCountText(missing) : COUNT_UNCLEAR_TEXT };
+    }
     case "variance": return handleVarianceStep(input);
     case "receive_unnamed": return { kind: "say", text: "Say which wine arrived, such as “Receive 6 bottles of Nebbiolo”. No delivery was prepared." };
     case "deliveries": return handleDeliveriesStep(input, request);

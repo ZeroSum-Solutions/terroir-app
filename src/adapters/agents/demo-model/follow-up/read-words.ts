@@ -29,7 +29,8 @@ export function namesBin(text: string, options: readonly Option[]): boolean {
   return PLACE_NOUN.has(words[0]) && /^\d+$/.test(words[1] ?? "") && !options.some((option) => holdsPhrase(option.place, words.slice(0, 2)));
 }
 
-function takeSize(text: string): { volumeMl?: number; rest: string } {
+/** A bottle size said in words, "1.5 l" or "magnum", and the text without it. */
+export function takeSize(text: string): { volumeMl?: number; rest: string } {
   const found = /\b(\d+(?:\.\d+)?)\s*(ml|millilit(?:er|re)s?|cl|l|lit(?:er|re)s?)\b/i.exec(text);
   if (found) {
     const unit = found[2].toLowerCase();

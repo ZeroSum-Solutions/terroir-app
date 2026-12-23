@@ -35,6 +35,8 @@ export const CONFIRM_WHY = {
   name_year: "That year is in its name, but isn’t its recorded vintage.",
   refused: "You said no to this one, but your answer fits it.",
   amount: "The amount is changed.",
+  unnamed: "You didn’t name a wine.",
+  place_word: "Some of the words you said are only in its place, not in its name.",
 } as const;
 export type ConfirmWhy = keyof typeof CONFIRM_WHY;
 
