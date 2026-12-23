@@ -14,9 +14,9 @@ const row = (index: number) => ({ approval_id: `00000000-0000-4000-8000-${String
   vintage_kind: "non_vintage", vintage_year: null, package_kind: "bottle", volume_ml: 750, country_code: "FR" });
 
 /** A client whose tables answer fixed rows, or `fail` for the catalog view. */
-function client(catalog: () => unknown) {
+function client(catalog: () => unknown, grants: () => unknown = () => ({ data: GRANTS, error: null })) {
   const answers: Record<string, () => unknown> = {
-    scope_grants: () => ({ data: GRANTS, error: null }),
+    scope_grants: grants,
     tenants: () => ({ data: [{ id: ID, name: "B" }], error: null }),
     venues: () => ({ data: [{ id: ID, name: "V", business_id: ID }], error: null }),
     pilot_v1_approved_catalog: catalog,
@@ -50,5 +50,11 @@ describe("the catalog's distinct failures", () => {
     const response = await fetch(`${server.origin}/api/pilot/catalog`);
     expect(response.status).toBe(503);
     expect(sink.records).toMatchObject([{ route: "/api/pilot/catalog", errorName, errorCode }]);
+  });
+
+  it("names a refused read of the member's access, met in shared scope code", async () => {
+    mocks.create.mockResolvedValue(client(() => ({ data: [], error: null }), () => ({ data: null, error: { code: "42501", message: "private" } })));
+    expect((await fetch(`${server.origin}/api/pilot/catalog`)).status).toBe(503);
+    expect(sink.records).toMatchObject([{ route: "/api/pilot/catalog", errorName: "DatabaseError", errorCode: "42501" }]);
   });
 });
