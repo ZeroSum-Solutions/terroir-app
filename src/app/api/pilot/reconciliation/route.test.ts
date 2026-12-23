@@ -161,6 +161,30 @@ describe("GET /api/pilot/reconciliation", () => {
     expect(mock.read).not.toHaveBeenCalled();
   });
 
+  it("passes one past closing count id and refuses it repeated, malformed or mixed with a window", async () => {
+    setupAuth({ can_reconcile_pos: true });
+    mock.read.mockResolvedValue(sampleView());
+    const scope = `businessId=${FAKE_BUSINESS_A}&venueId=${FAKE_VENUE_A1}`;
+    const session = "00000000-0000-4000-8000-0000000000AB";
+    expect((await GET(makeReq(`${scope}&closingSessionId=${session}`))).status).toBe(200);
+    expect(mock.read.mock.calls[0][2]).toMatchObject({ closingSessionId: session.toLowerCase(), includePos: true });
+    mock.read.mockClear();
+    for (const bad of [
+      "closingSessionId=tonight", "closingSessionId=", `closingSessionId=${session}&closingSessionId=${session}`,
+      `closingSessionId=${session}&cutoff=${encodeURIComponent(CLOSE_AT)}`, `closingSessionId=${session}&openingAt=${encodeURIComponent(OPEN_AT)}`,
+    ]) expect((await GET(makeReq(`${scope}&${bad}`))).status).toBe(400);
+    expect(mock.read).not.toHaveBeenCalled();
+  });
+
+  it("answers 404 in plain words for a closing count of another venue", async () => {
+    setupAuth({ can_reconcile_pos: true });
+    mock.read.mockRejectedValueOnce(new ReconciliationReadError("reconciliation_session_unknown"));
+    const res = await GET(makeReq());
+    expect(res.status).toBe(404);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(await res.json()).toEqual({ message: "That closing count was not found for this venue." });
+  });
+
   it("returns neutral 503 on ReconciliationReadError without leaking internal details", async () => {
     setupAuth({ can_reconcile_pos: true });
     mock.read.mockRejectedValueOnce(new ReconciliationReadError("reconciliation_read_unavailable", "SECRET_SQL_ERR"));

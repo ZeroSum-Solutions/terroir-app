@@ -87,6 +87,8 @@ function writeApp(dir: string): void {
     write(`src/app/api/${route}/route.ts`, `export { GET } from "@/app/api/${route}/route";\nexport const dynamic = "force-dynamic";\n`);
   }
   copyFileSync(path.join(ROOT, "src/proxy.ts"), path.join(dir, "src/proxy.ts"));
+  mkdirSync(path.join(dir, "public"));
+  for (const file of ["sw.js", "offline.html"]) copyFileSync(path.join(ROOT, "public", file), path.join(dir, "public", file));
 }
 
 /** Runs until `done` matches the output or the child ends, and fails with that output when time runs out. */
