@@ -171,7 +171,7 @@ describe("asking about what is on screen", () => {
     await click("Which bottles are open?");
     await click("Past chats");
     await act(async () => container.querySelector<HTMLButtonElement>(`[data-chat="${LOST}"] button`)!.click());
-    expect(chats.sent("GET", LOST)).not.toHaveLength(0);
+    expect(chats.sent("GET").filter((item) => item.path.endsWith(LOST))).toHaveLength(1);
     expect(chip()).toBe("Service");
   });
 
