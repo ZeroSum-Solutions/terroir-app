@@ -7,15 +7,21 @@
  *
  * Changing /offline.html: put the first 12 characters of its SHA-256 in
  * CACHE_NAME below (pwa-offline.test.ts checks this). The new worker then
- * replaces the old page and deletes every older cache.
+ * replaces the old page and deletes every older copy of it. Other caches on
+ * this address are left alone.
  *
  * Removing it from every device: keep this file at /sw.js, because browsers
  * only replace a worker that still answers, and replace its contents with:
  *
  *   self.addEventListener("install", () => self.skipWaiting());
  *   self.addEventListener("activate", (event) => event.waitUntil((async () => {
- *     for (const name of await caches.keys()) await caches.delete(name);
- *     await self.registration.unregister();
+ *     try {
+ *       for (const name of await caches.keys()) {
+ *         if (name.startsWith("terroir-offline-")) await caches.delete(name);
+ *       }
+ *     } finally {
+ *       await self.registration.unregister();
+ *     }
  *   })()));
  *
  * Also remove RegisterOfflinePage from src/app/pilot/layout.tsx, or the next
@@ -23,6 +29,7 @@
  * Application, Service workers, Unregister.
  */
 const OFFLINE_PAGE = "/offline.html";
+const CACHE_PREFIX = "terroir-offline-";
 const CACHE_NAME = "terroir-offline-d2d497c35021";
 
 self.addEventListener("install", (event) => {
@@ -37,10 +44,13 @@ self.addEventListener("install", (event) => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
-    for (const name of await caches.keys()) {
-      if (name !== CACHE_NAME) await caches.delete(name);
+    try {
+      for (const name of await caches.keys()) {
+        if (name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME) await caches.delete(name);
+      }
+    } finally {
+      await self.clients.claim();
     }
-    await self.clients.claim();
   })());
 });
 

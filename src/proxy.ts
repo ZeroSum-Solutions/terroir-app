@@ -16,13 +16,15 @@ function hasRouterTransport(request: NextRequest): boolean {
 }
 
 /**
- * A top-level browser navigation to a denied address gets the branded page;
- * every API, asset, router, script or non-GET request keeps the plain denial.
+ * A top-level browser navigation to a denied address gets the branded page.
+ * When public/sw.js passes one on, the browser sends "empty" with "navigate".
+ * Every API, asset, router, script or non-GET request keeps the plain denial.
  * Both bodies are constants, so neither says which addresses exist.
  */
 function isBrowserDocumentRequest(request: NextRequest): boolean {
+  const destination = request.headers.get("sec-fetch-dest");
   return request.method === "GET"
-    && request.headers.get("sec-fetch-dest") === "document"
+    && (destination === "document" || destination === "empty" && request.headers.get("sec-fetch-mode") === "navigate")
     && !/^\/(api|_next)(\/|$)/i.test(request.nextUrl.pathname)
     && !hasRouterTransport(request);
 }

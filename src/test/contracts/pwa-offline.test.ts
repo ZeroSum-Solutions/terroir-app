@@ -15,7 +15,7 @@ type Handler = (event: Record<string, unknown>) => void;
 type Ask = { url: string; method?: string; mode?: string; destination?: string };
 
 /** Runs the shipped worker file against an in-memory Cache Storage. */
-function startWorker(network: (url: string) => Promise<Response>) {
+function startWorker(network: (url: string) => Promise<Response>, source = worker) {
   const stores = new Map<string, Map<string, Response>>();
   const handlers = new Map<string, Handler>();
   const fetch = vi.fn((input: string | Ask, _init?: RequestInit) => network(new URL(typeof input === "string" ? input : input.url, ORIGIN).href));
@@ -28,8 +28,8 @@ function startWorker(network: (url: string) => Promise<Response>) {
       return { put: async (key: string, value: Response) => void store.set(key, value), match: async (key: string) => store.get(key)?.clone() };
     },
   };
-  const self = { addEventListener: (type: string, handler: Handler) => handlers.set(type, handler), skipWaiting: vi.fn(async () => {}), clients: { claim: vi.fn(async () => {}) }, location: { origin: ORIGIN } };
-  runInNewContext(worker, { self, caches, fetch, URL, Response, Error });
+  const self = { addEventListener: (type: string, handler: Handler) => handlers.set(type, handler), skipWaiting: vi.fn(async () => {}), clients: { claim: vi.fn(async () => {}) }, registration: { unregister: vi.fn(async () => true) }, location: { origin: ORIGIN } };
+  runInNewContext(source, { self, caches, fetch, URL, Response, Error });
   const lifecycle = async (type: "install" | "activate") => {
     let done: Promise<unknown> = Promise.resolve();
     handlers.get(type)!({ waitUntil: (work: Promise<unknown>) => { done = work; } });
@@ -63,13 +63,34 @@ describe("offline page worker", () => {
     expect(app.self.skipWaiting).not.toHaveBeenCalled();
   });
 
-  it("deletes older caches when it takes over", async () => {
+  it("deletes only its own older caches when it takes over", async () => {
     const app = startWorker(online);
-    await (await app.caches.open("terroir-offline-old")).put("/offline.html", new Response("old"));
+    for (const name of ["terroir-offline-old", "another-feature"]) await (await app.caches.open(name)).put("/kept", new Response("old"));
     await app.lifecycle("install");
     await app.lifecycle("activate");
-    expect(app.stored()).toEqual([`${cacheName} /offline.html`]);
+    expect(app.stored()).toEqual(["another-feature /kept", `${cacheName} /offline.html`]);
     expect(app.self.clients.claim).toHaveBeenCalledOnce();
+  });
+
+  it("still takes over when an older cache can't be deleted", async () => {
+    const app = startWorker(online);
+    await app.caches.open("terroir-offline-old");
+    app.caches.delete = async () => { throw new Error("storage"); };
+    await app.lifecycle("activate").catch(() => undefined);
+    expect(app.self.clients.claim).toHaveBeenCalledOnce();
+  });
+
+  it("documents a removal worker that clears its caches and always unregisters", async () => {
+    const removal = [...worker.matchAll(/^ \* {3}(.*)$/gm)].map(line => line[1]).join("\n");
+    const app = startWorker(online, removal);
+    for (const name of [cacheName, "another-feature"]) await (await app.caches.open(name)).put("/kept", new Response("old"));
+    await app.lifecycle("activate");
+    expect(app.stored()).toEqual(["another-feature /kept"]);
+    expect(app.self.registration.unregister).toHaveBeenCalledOnce();
+    await app.caches.open(cacheName);
+    app.caches.delete = async () => { throw new Error("storage"); };
+    await app.lifecycle("activate").catch(() => undefined);
+    expect(app.self.registration.unregister).toHaveBeenCalledTimes(2);
   });
 
   it("answers a page that can't be reached with the offline page", async () => {
@@ -97,7 +118,8 @@ describe("offline page worker", () => {
     ["a script", { url: "/_next/static/chunks/app.js", mode: "no-cors", destination: "script" }],
     ["a photo", { url: "/api/pilot/collection/photo", mode: "no-cors", destination: "image" }],
     ["a framed page", { url: "/pilot", destination: "iframe" }],
-    ["a posted form", { url: "/auth/signout", method: "POST" }],
+    ["a posted form", { url: "/login", method: "POST" }],
+    ["sign-out", { url: "/api/pilot/session", method: "DELETE", mode: "cors", destination: "" }],
   ] satisfies [string, Ask][])("leaves %s to the browser", async (_name, request) => {
     const app = startWorker(async () => { throw new TypeError("Failed to fetch"); });
     expect(await app.ask(request)).toBeNull();
@@ -110,7 +132,7 @@ describe("offline page worker", () => {
     await app.lifecycle("activate");
     await app.ask({ url: "/pilot/collection?tenantId=1" });
     await app.ask({ url: "/api/pilot/collection?tenantId=1", mode: "cors", destination: "" });
-    await app.ask({ url: "/auth/signout", method: "POST" });
+    await app.ask({ url: "/api/pilot/session", method: "DELETE", mode: "cors", destination: "" });
     await app.ask({ url: "/login" });
     expect(app.stored()).toEqual([`${cacheName} /offline.html`]);
   });
