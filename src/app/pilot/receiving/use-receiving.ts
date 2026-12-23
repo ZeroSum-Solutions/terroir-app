@@ -1,21 +1,22 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { readReceivingDraft, saveReceivingDraft, receivingScopeSchema, type ReceivingDraft } from "@/domains/pilot/receiving/review-draft";
+import { saveReceivingDraft, receivingScopeSchema, type ReceivingDraft } from "@/domains/pilot/receiving/review-draft";
 import { isLedgerText } from "@/domains/pilot/receiving/text-rules";
 import { canChoose, loadReceivingContext, lookupProduct, submitReceipt } from "./receiving-api";
 import type { ContextState, LookupCandidateView, LookupResultView, PilotScopeView, ReceiptView } from "./receiving-api";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { useDeliveryReview } from "./use-delivery-review";
 import { deliveryIssues, zeroDeliveryRow } from "@/domains/pilot/receiving/delivery-review";
-import { isFinishedReceipt, isRecordedReceipt } from "@/domains/pilot/receiving/delivery-storage";
 import { isNote, NOTE } from "./receiving-notes";
 import { useReceivingCost } from "./use-receiving-cost";
 import type { ReceiptSubmission } from "./receiving-api";
 import { saveRows, type SaveResult } from "./delivery-list/save-run";
 import { releaseRow, reopenRow } from "./delivery-list/release-row";
 import { clearSetupStorage } from "../setup/setup-api";
-import { completePendingReceipt, preparePendingReceipt, readPendingReceipt, type PendingReceipt } from "./pending-receipt";
+import { completePendingReceipt, preparePendingReceipt, type PendingReceipt } from "./pending-receipt";
+import { readSavedEntries } from "./saved-entries";
+import { sendReceipt } from "./send-receipt";
 
 type Selection = { businessId: string; venueId: string };
 type Attempt = { candidate: LookupCandidateView; operationKey: string };
@@ -59,24 +60,17 @@ export function useReceiving(initialScope?: Selection) {
     // What someone else typed for a missing wine goes, also when only a return to the tab shows that they left.
     if (next.kind === "ready") clearSetupStorage(next.scope.actorUserId); else if (next.kind === "signed-out") clearSetupStorage();
     if (next.kind === "ready") {
-      let saved = readPendingReceipt(next.scope);
-      try {
-        const partition = receivingScopeSchema.parse({ actorUserId: next.scope.actorUserId, businessId: next.scope.businessId, venueId: next.scope.venueId });
-        const blank: ReceivingDraft = { version: 1, scope: partition, query: "", packageCount: "1", sourceRef: "", attempt: null };
-        // A copy the browser failed to clear, of a receipt the list already shows in stock, would hold up every other receipt.
-        if (saved.kind === "pending" && isRecordedReceipt(partition, saved.operation.submission.operationKey) && completePendingReceipt(next.scope, saved.operation)) saved = { kind: "none" };
-        let draft = readReceivingDraft(partition) ?? blank;
-        // The list already shows this receipt as finished, so an entry the browser failed to clear must not come back as unfinished.
-        if (draft.attempt && saved.kind !== "pending" && isFinishedReceipt(partition, draft.attempt.operationKey)) { draft = blank; saveReceivingDraft(blank); }
-        draftRef.current = draft; setQuery(draft.query); setPackageCount(draft.packageCount); setSourceRef(draft.sourceRef); setAttempt(draft.attempt);
-        if (draft.attempt) setNotice(NOTE.receiptBack);
-      } catch { setRecoveryBlocked(true); setNotice("This browser can’t keep or read your receiving entries, so no receipt can be started."); }
-      if (saved.kind === "blocked") setRecoveryBlocked(true);
-      if (saved.kind === "pending") {
-        setPending(saved.operation);
-        setAttempt({ candidate: saved.operation.candidate, operationKey: saved.operation.submission.operationKey });
-        setPackageCount(String(saved.operation.submission.packageCount));
-        setSourceRef(saved.operation.submission.sourceRef);
+      const kept = readSavedEntries(next.scope);
+      if (kept.draft) {
+        draftRef.current = kept.draft; setQuery(kept.draft.query); setPackageCount(kept.draft.packageCount); setSourceRef(kept.draft.sourceRef); setAttempt(kept.draft.attempt);
+        if (kept.draft.attempt) setNotice(NOTE.receiptBack);
+      } else setNotice("This browser can’t keep or read your receiving entries, so no receipt can be started.");
+      if (kept.blocked) setRecoveryBlocked(true);
+      if (kept.pending) {
+        setPending(kept.pending);
+        setAttempt({ candidate: kept.pending.candidate, operationKey: kept.pending.submission.operationKey });
+        setPackageCount(String(kept.pending.submission.packageCount));
+        setSourceRef(kept.pending.submission.sourceRef);
       }
     }
     setContext(next);
@@ -281,63 +275,24 @@ export function useReceiving(initialScope?: Selection) {
       packageId: attempt.candidate.packageId, packageCount: count, packageVolumeMl: attempt.candidate.volumeMl,
       sourceRef: reference, expectedActorUserId: scope.actorUserId,
     };
-    if (!delivery.prepare(submission)) { setNotice("Check the numbers, the wine and any reason again before saving."); return; }
     const generation = generationRef.current;
-    workingRef.current = generation;
-    setInteracted(true); setBusy(true); setNotice(null); setListSave(null);
-    try {
-      let saved: { submission: ReceiptSubmission };
-      let prepared = privateRecord;
-      if (cost.draft || privateRecord) {
-        try {
-          prepared = await cost.prepare(submission);
-          if (generation !== generationRef.current) return;
-          if (!prepared.submission) throw new Error("cost_submission_missing");
-          saved = { submission: { ...prepared.submission, costRecord: { id: prepared.id, revision: prepared.revision } } };
-        } catch {
-          if (generation !== generationRef.current) return;
-          setNotice(privateRecord ? "The saved cost couldn’t be checked, so the receipt wasn’t sent this time. An earlier try may already be in stock: send it again before starting another."
-            : "The cost on this receipt isn’t kept and checked yet, so nothing was saved to stock."); return;
-        }
-      } else {
-        const retained = preparePendingReceipt(scope, attempt.candidate, submission);
-        if (!retained) {
-          setRecoveryBlocked(true);
-          setNotice(pending ? "This browser couldn’t check its copy of the receipt, so it wasn’t sent again. An earlier try may already be in stock."
-            : "This browser couldn’t keep a copy of the receipt, so nothing was sent."); return;
-        }
-        saved = retained; setPending(retained);
-      }
-      // All async preparation is over. Recheck the current generation, exact
-      // actor/partition/operation and private binding immediately before transport.
-      if (generation !== generationRef.current || workingRef.current !== generation
-        || retainedScope.current?.actorUserId !== scope.actorUserId || retainedScope.current?.businessId !== scope.businessId || retainedScope.current?.venueId !== scope.venueId
-        || draftRef.current?.attempt?.operationKey !== saved.submission.operationKey || saved.submission.expectedActorUserId !== scope.actorUserId
-        || prepared && !accessActions.current?.cost.canDispatchRecord(prepared)) return;
-      const outcome = await submitReceipt(scope, saved.submission);
-      if (generation !== generationRef.current) return;
-      workingRef.current = null;
-      if (outcome.kind === "recorded") {
-        if (!delivery.acknowledge(saved.submission, outcome.receipt)) {
-          setRecoveryBlocked(true); setNotice("The receipt is in stock, but this browser couldn’t mark its row as saved. Sending it again won’t add it twice."); return;
-        }
-        if (!(prepared ? cost.complete(prepared) : completePendingReceipt(scope, saved as PendingReceipt))) {
-          setRecoveryBlocked(true);
-          setNotice("The receipt is in stock, but this browser couldn’t clear its own copy. Reload this page before starting another.");
-          return;
-        }
-        setPending(null); setNotice(null); setRecorded(outcome.receipt); setLookup(null); setAttempt(null);
+    await sendReceipt({ scope, candidate: attempt.candidate, submission, pending, privateRecord }, {
+      cost, delivery,
+      start: () => { workingRef.current = generation; setInteracted(true); setBusy(true); setNotice(null); setListSave(null); },
+      current: () => generation === generationRef.current,
+      mayDispatch: (sent, prepared) => workingRef.current === generation
+        && retainedScope.current?.actorUserId === scope.actorUserId && retainedScope.current?.businessId === scope.businessId && retainedScope.current?.venueId === scope.venueId
+        && draftRef.current?.attempt?.operationKey === sent.operationKey && sent.expectedActorUserId === scope.actorUserId
+        && (!prepared || accessActions.current?.cost.canDispatchRecord(prepared) === true),
+      say: setNotice, block: () => setRecoveryBlocked(true), keep: setPending,
+      recorded: (receipt) => {
+        setPending(null); setNotice(null); setRecorded(receipt); setLookup(null); setAttempt(null);
         // The finished receipt leaves nothing behind: coming back to its wine, count and invoice number would invite saving it twice.
         clearEntry("The receipt is in stock, but this browser couldn’t clear its entry. Reload this page before starting another.");
-      } else if (outcome.kind === "context") {
-        ++generationRef.current; applyContext(outcome.state);
-      } else setNotice(outcome.message);
-    } finally {
-      if (generation === generationRef.current) {
-        if (workingRef.current === generation) workingRef.current = null;
-        setBusy(false);
-      }
-    }
+      },
+      access: (state) => { ++generationRef.current; workingRef.current = null; applyContext(state); },
+      done: () => { if (workingRef.current === generation) workingRef.current = null; setBusy(false); },
+    });
   }
 
   const costOpen = Boolean(cost.draft) || privateRecord !== null || cost.hasBoundPending;
