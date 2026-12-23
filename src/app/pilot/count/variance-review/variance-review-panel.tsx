@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import {
-  causeWords, gapWords, mlWords, NO_SALES_ACCESS, SALES_UNCHECKED, TWO_COUNTS_NEEDED, venueTime, wineCount,
+  causeWords, gapWords, isPossibleSwap, mlWords, NO_SALES_ACCESS, POSSIBLE_SWAP, SALES_UNCHECKED, TWO_COUNTS_NEEDED, venueTime, wineCount,
 } from "@/domains/pilot/reconciliation/plain-words";
 import { groupWines, type ComparedWine, type UncomparedWine, type VarianceGroups, type VarianceReviewView, type VarianceWine } from "./variance-review-view";
 import { recordWords, reviewNote, uncomparedReason, windowWords, wineLabel, wineNote } from "./variance-review-words";
@@ -21,7 +21,7 @@ function Causes({ wine }: { wine: ComparedWine }) {
   const part = wine.candidates.filter(item => item.attributedMl !== 0);
   const given = new Set(part.map(item => causeWords(item.kind)));
   // A second record of a kind that already has an amount is "another" one, so the two lines never contradict.
-  const rest = [...new Set(wine.candidates.filter(item => item.attributedMl === 0).map(item => causeWords(item.kind)))]
+  const rest = [...new Set(wine.candidates.filter(item => item.attributedMl === 0 && !isPossibleSwap(item)).map(item => causeWords(item.kind)))]
     .map(words => given.has(words) ? words.replace(/^an? /, "another ") : words);
   return <div className="mt-sm text-control">
     {part.length === 0 ? <p>Nothing on record explains it.</p> : null}
@@ -32,6 +32,7 @@ function Causes({ wine }: { wine: ComparedWine }) {
         <span>Not explained yet</span><span className="shrink-0 tabular-nums">{mlWords(Math.abs(wine.unexplained))}</span></li>
     </ul>
     {rest.length > 0 ? <p className="mt-xs text-body-sm text-ink-soft">Also on record, but none of the gap is put down to it: {rest.join(", ")}.</p> : null}
+    {wine.candidates.some(isPossibleSwap) ? <p className="mt-xs text-body-sm text-ink-soft">{POSSIBLE_SWAP}</p> : null}
   </div>;
 }
 
