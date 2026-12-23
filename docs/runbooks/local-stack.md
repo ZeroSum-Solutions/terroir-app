@@ -86,8 +86,9 @@ These commands share one lock for the whole machine, `~/.cache/terroir-rebuild/d
 `db:bootstrap`, `db:migrate`, `db:types`, `db:test:forward`, `db:test:rollback`,
 `demo:restaurant`, `agent:viewer`, `scripts/backup/backup-local.mjs`,
 `scripts/local/load-large-venue.mts`, and `verify:phase` when it is given SQL, a live suite
-or a browser spec. A busy lock is never taken over. The refusal names its owner and the one `rm -rf` command that clears it. Use that command only when the
-owner is gone, and read "A kept lock" below first if the owner was a browser run.
+or a browser spec. A busy lock is never taken over. The refusal names its owner and the one
+`rm -rf` command that clears it. Use that command only when the owner is gone, and read
+"A kept lock" below first if the owner was a browser run.
 
 ### What `verify:phase` accepts
 
