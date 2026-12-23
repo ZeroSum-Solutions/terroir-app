@@ -95,8 +95,38 @@ After the next restart, check these with a synthetic account:
 3. An ordinary session that sends Auth `PUT /user` with only a new password is refused.
 4. The reset page shows its own message for a password that Auth finds too weak.
 
+## Before a hosted project uses this
+
+**The caller's address.** Set `TERROIR_CLIENT_ADDRESS_HEADER` to the one header that the public
+edge overwrites with the caller's address: `x-real-ip` on Railway. The five tries a minute are
+counted by that address. While it is empty, or names a header the app does not know, everyone
+shares one allowance for each step, so five requests a minute stop password resets for every
+restaurant. No other header is ever read, so a caller cannot get a new allowance by sending one.
+`rebuild-release.md`, "Sign-in settings on a hosted project", has the check to run after deployment.
+
+**Supabase's own limits.** The app calls Auth from one server, so Auth sees one address for
+everybody. As documented by Supabase in December 2026:
+
+| Limit | Default | Counted for |
+|---|---|---|
+| Emails that Auth sends | 2 an hour with the built-in mail service | the whole project |
+| `/recover`, which asks for the email | 30 in 5 minutes | this server's address |
+| `/verify`, which **Continue** calls | 30 in 5 minutes | this server's address |
+| `PUT /user`, which **Save password** calls | 30 in 5 minutes | this server's address |
+| A second email to the same person | 60 seconds after the first | that person |
+
+Two emails an hour is too few to run on: set up custom SMTP, then raise the email limit. When a
+limit is reached, a request for a link still gets its usual answer and the app log says that no
+email was sent. **Continue** and **Save password** ask the person to wait a minute.
+
 ## Known limits
 
+- There is no limit for one email address across many network addresses. Someone who controls
+  many can keep asking for links for one person. Each new link ends the earlier one, so that
+  person may find only the newest link works, and the project's email allowance is used up. They
+  can still sign in with their password, and `recovery-link` still works.
+- The limiter remembers 50,000 network addresses for each step. During a flood from more than
+  that, new addresses share one allowance and resets slow down for everyone. Sign-in keeps its own.
 - Auth can accept one link twice when **Continue** is pressed twice in the same instant. Both
   are the holder of the same link, and the first saved password ends both.
 - Auth sends one person at most one email in a set time (`max_frequency`). A second request

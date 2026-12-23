@@ -6,10 +6,13 @@ import { AUTH_ATTEMPT_LIMIT, consumeAuthAttempt } from "@/lib/auth/attempt-rate-
 
 import { overLimit } from "./recovery-http";
 import { recoveryStatusRoute } from "./recovery-status";
-import { accessToken, APP, EMAIL, post, recoveryCookieHeader, stubAppEnvironment } from "./recovery.fixtures.test-helper";
+import { recoveryPasswordRoute } from "./recovery-password";
+import { recoveryRequestRoute } from "./recovery-request";
+import { recoveryVerifyRoute } from "./recovery-verify";
+import { accessToken, APP, EMAIL, fakeAuth, post, recoveryCookieHeader, stubAppEnvironment, TOKEN_HASH } from "./recovery.fixtures.test-helper";
 
 beforeEach(() => { stubAppEnvironment(); __resetRateLimitForTests(); });
-afterEach(() => { vi.unstubAllEnvs(); });
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 const ask = async (cookie?: string) => {
   const response = recoveryStatusRoute(new Request(`${APP}/api/pilot/session/recovery`, { headers: cookie ? { Cookie: cookie } : {} }));
@@ -30,7 +33,22 @@ describe("whether a reset is open in this browser", () => {
   });
 });
 
+/** Each step as its route answers it, with a body or a cookie good enough to reach the limit. */
+const steps: [string, (from: Parameters<typeof post>[2]) => Promise<Response>][] = [
+  ["asking", (from) => recoveryRequestRoute(post("", { email: EMAIL }, from), { auth: fakeAuth().auth, later: () => undefined })],
+  ["opening", (from) => recoveryVerifyRoute(post("/verify", { tokenHash: TOKEN_HASH }, from), { auth: fakeAuth().auth })],
+  ["saving", (from) => recoveryPasswordRoute(post("/password", { password: "synthetic-new", confirm: "synthetic-new" }, { cookie: recoveryCookieHeader(accessToken("otp")), ...from }))],
+];
+
 describe("the limits around a reset", () => {
+  it.each(steps)("counts %s by the address the edge wrote, and by nothing the caller can add", async (_name, step) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code: "bad_jwt" }, { status: 403 })));
+    for (let attempt = 0; attempt < AUTH_ATTEMPT_LIMIT; attempt += 1) expect((await step({ address: "192.0.2.10" })).status).not.toBe(429);
+    expect((await step({ address: "192.0.2.10" })).status).toBe(429);
+    expect((await step({ address: "198.51.100.7, 192.0.2.10", headers: { "x-real-ip": "198.51.100.8", "cf-connecting-ip": "198.51.100.9" } })).status).toBe(429);
+    expect((await step({ address: "192.0.2.11" })).status).not.toBe(429);
+  });
+
   it("gives sign-in and each step its own allowance", () => {
     const request = post("", {});
     for (let attempt = 0; attempt < AUTH_ATTEMPT_LIMIT; attempt += 1) expect(consumeAuthAttempt(request.headers).ok).toBe(true);

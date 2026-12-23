@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
 import { alice, calls, COOKIE, jar, recognise, refusal, replies, resetFakeAuth, rewriteCookie, secondsFromNow, sent, signedInCookie, signInAs, victim, written } from "@/lib/auth/fake-auth.test-helper";
 
-import { accessToken, APP, post, recoveryCookieHeader } from "./recovery.fixtures.test-helper";
+import { accessToken, post, recoveryCookieHeader, stubAppEnvironment } from "./recovery.fixtures.test-helper";
 import { recoveryPasswordRoute } from "./recovery-password";
 
 vi.mock("next/headers", () => ({ cookies: async () => jar }));
@@ -16,8 +16,8 @@ const good = { password: PASSWORD, confirm: PASSWORD };
 let token: string;
 
 beforeEach(() => {
+  stubAppEnvironment();
   resetFakeAuth();
-  vi.stubEnv("NEXT_PUBLIC_APP_URL", APP);
   __resetRateLimitForTests();
   token = accessToken("otp");
   recognise(token, alice);

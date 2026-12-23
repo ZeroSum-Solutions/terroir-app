@@ -8,14 +8,16 @@ export const APP = "http://127.0.0.1:3140";
 export const EMAIL = "guest@example.test";
 export const TOKEN_HASH = "synthetic_hash_0123456789";
 
+/** The edge writes the caller's address where the limiter is told to look; without this every address shares one allowance. */
 export function stubAppEnvironment() {
+  vi.stubEnv("TERROIR_CLIENT_ADDRESS_HEADER", "x-forwarded-for");
   vi.stubEnv("NEXT_PUBLIC_APP_URL", APP);
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "http://127.0.0.1:58321");
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "synthetic-publishable-key");
 }
 
-export function post(step: string, body: unknown, { origin = APP, cookie, address = "192.0.2.10" }: { origin?: string | null; cookie?: string; address?: string } = {}): Request {
-  const headers = new Headers({ "Content-Type": "application/json", "x-forwarded-for": address });
+export function post(step: string, body: unknown, { origin = APP, cookie, address = "192.0.2.10", headers: extra = {} }: { origin?: string | null; cookie?: string; address?: string; headers?: Record<string, string> } = {}): Request {
+  const headers = new Headers({ "Content-Type": "application/json", ...extra, "x-forwarded-for": address });
   if (origin) headers.set("Origin", origin);
   if (cookie) headers.set("Cookie", cookie);
   return new Request(`${APP}/api/pilot/session/recovery${step}`, { method: "POST", headers, body: typeof body === "string" ? body : JSON.stringify(body) });
