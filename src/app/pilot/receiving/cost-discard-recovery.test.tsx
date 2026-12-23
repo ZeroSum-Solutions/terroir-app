@@ -264,11 +264,30 @@ describe("a cost discard with a second window open", () => {
     expect(keptRow().status).toBe("prepared"); expect(pointer()).not.toBeNull(); expect(other.value.recoveryBlocked).toBe(true);
     await closeAll(); await mount(); await expectFreshReview();
   });
+  const discardNow = async () => { let ok = false; await act(async () => { ok = await value.cost.abandon(); }); return ok; };
   /** The first window discards the cost and sends the receipt again with a new one, without an answer. */
-  const sendAnotherCost = async () => {
+  const sendAnotherCost = async (sent: typeof stockRequest = "lost") => {
     await act(async () => value.delivery.confirm()); await act(async () => value.cost.enable()); await act(async () => value.cost.setAmount("25.00")); await act(async () => value.cost.setConfirmed(true));
-    await sendSix("lost"); return { kept: pointer(), row: stored(":delivery:") };
+    await sendSix(sent); return { kept: pointer(), row: stored(":delivery:") };
   };
+  /** Another window's save of its cost, whose answer arrives only when the returned function runs. The server has kept it. */
+  function holdNextSave() {
+    let arrive = () => {}, held = false; const wait = new Promise<void>(resolve => { arrive = resolve; });
+    vi.mocked(fetch).mockImplementation(async (raw, init) => {
+      const answer = await server(raw, init);
+      if (!held && String(raw).includes("/cost-draft") && init?.body && JSON.parse(String(init.body)).action === "save") { held = true; await wait; }
+      return answer;
+    });
+    return async () => { await act(async () => arrive()); await settle(); };
+  }
+  it("keeps the cost added after the discard when another window's save of the old cost is answered late", async () => {
+    await enterSix(); const other = await openSecond(), arrive = holdNextSave();
+    await act(async () => { void other.value.cost.setAmount("21.00"); }); await settle();
+    await tryAgain(); await sendSix("lost"); expect(await discardNow()).toBe(true);
+    const now = await sendAnotherCost("answer lost"); vi.mocked(fetch).mockImplementation(server);
+    await arrive(); expect(pointer()).toBe(now.kept); expect(other.value.notice).toBe(CHANGED);
+    await closeAll(); await mount(); expect(keptRow().status).toBe("prepared"); expect(value.pending?.submission).toMatchObject({ costRecord: { id: record!.id } });
+  });
   it("doesn’t put an older state of the same cost back when the other window’s first check is answered late", async () => {
     await enterSix(); const late = delayCostChecks(), other = await openSecond(); await sendSix("lost"); const kept = pointer();
     await late.arrive(); expect(pointer()).toBe(kept); expect(other.value.notice).toBe(CHANGED); expect(other.value.recoveryBlocked).toBe(true);
