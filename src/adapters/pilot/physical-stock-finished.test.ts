@@ -76,7 +76,7 @@ describe("tracked bottles per lot", () => {
   it("never counts fewer than the open bottles on screen when the opened balance is hidden", async () => {
     const venue = oneLotVenue({ open: 2 });
     const { client } = venueClient(venue, { summary: "missing" });
-    const hidden = { from: (table: string) => {
+    const hidden = { rpc: client.rpc, from: (table: string) => {
       const query = (client as unknown as { from: (t: string) => Record<string, (...args: unknown[]) => unknown> }).from(table), narrow = query.in;
       query.in = (column, values) => narrow(column, column === "account.kind" ? ["available_sealed"] : values);
       return query;
@@ -106,7 +106,7 @@ describe("a bottle that changes between the two reads", () => {
   function changing(venue: Venue, at: number, change: () => void) {
     const { client } = venueClient(venue, { summary: "missing" });
     let queries = 0;
-    return { queries: () => queries, client: { from: (table: string) => {
+    return { queries: () => queries, client: { rpc: client.rpc, from: (table: string) => {
       if (table === "pilot_stock_bottles" && ++queries === at) change();
       return client.from(table as never);
     } } as unknown as ReceivingDb };

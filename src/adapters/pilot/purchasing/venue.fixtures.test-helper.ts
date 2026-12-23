@@ -71,7 +71,7 @@ export type VenueOptions = {
   tables?: Record<string, Row[]>;
   leaky?: string[];
   errors?: Record<string, unknown>;
-  rpc?: () => { data: unknown; error: unknown };
+  rpc?: (name: string) => { data: unknown; error: unknown };
   /** Runs when a relation is read, before its rows are chosen. */
   onRead?: (table: string, tables: Record<string, Row[]>) => void;
   pageCap?: number;
@@ -155,7 +155,7 @@ export function venueClient(options: VenueOptions = {}) {
     from: vi.fn(from),
     rpc: vi.fn(async (name: string) => {
       options.onRead?.(name, tables);
-      return options.rpc?.() ?? { data: stockPage({ [LOT]: 4 }), error: null };
+      return options.rpc?.(name) ?? { data: stockPage({ [LOT]: 4 }), error: null };
     }),
   };
   return { client: client as unknown as ReceivingDb, tables, reads, tablesRead: () => reads.map((read) => read.table) };

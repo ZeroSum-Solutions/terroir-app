@@ -1,5 +1,6 @@
 import { vi } from "vitest";
 import type { ReceivingDb } from "./receiving-catalog";
+import { LIVE_BOTTLES_MISSING } from "./stock-query/stock-venue.test-helper";
 import { exportWorkspace, exportPlaces, rawBottle, rawBalance, rawPlace, id, scope } from "@/domains/custody/inventory-export.fixtures.test-helper";
 export function inventoryDb(overrides: Record<string, unknown[][]> = {}) {
   const data=exportWorkspace(), calls: unknown[][]=[];
@@ -10,7 +11,9 @@ export function inventoryDb(overrides: Record<string, unknown[][]> = {}) {
   };
   const tables={...defaults,...overrides}, counters:Record<string,number>={};
   const getUser=vi.fn().mockResolvedValue({data:{user:{id:id(90)}},error:null}), rpc=vi.fn(()=>{throw new Error("NO_WRITER");});
-  const client={auth:{getUser},rpc,from:(table:string)=>{
+  // The live bottle read (0186) is a read and is not in this database, so the reader uses the view. Any other call is a writer.
+  const call=(fn:string)=>fn==="pilot_stock_live_bottles"?Promise.resolve({data:null,error:LIVE_BOTTLES_MISSING}):(rpc as (name:string)=>unknown)(fn);
+  const client={auth:{getUser},rpc:call,from:(table:string)=>{
     calls.push([table,"from"]);const q:Record<string,unknown>={};let keyset=false;
     for(const method of ["select","eq","is","gte","gt","or","order","range","in"])q[method]=(...args:unknown[])=>{calls.push([table,method,...args]);if(method==="gt"||method==="or")keyset=true;return q;};
     q.then=(resolve:(v:unknown)=>unknown)=>{const pages=tables[table];if(!pages)throw new Error(`UNEXPECTED_TABLE_${table}`);

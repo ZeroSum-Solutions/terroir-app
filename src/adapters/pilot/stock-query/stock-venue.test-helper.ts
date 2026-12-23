@@ -211,10 +211,27 @@ export function summaryPage(venue: Venue, after: string | null, limit: number) {
     total: entries.length, fingerprint: createHash("sha256").update(entries.map((e) => `${e.key}=${e.version}`).join("|")).digest("hex") };
 }
 
+/** The live bottles as 0186 answers: every one a person may see, or only "more than the cap". */
+export function liveAnswer(venue: Venue, cap: number) {
+  const rows = viewRows(venue).filter((row) => row.status !== "closed");
+  return rows.length > cap ? { count: cap + 1, rows: [] } : { count: rows.length, rows };
+}
+
+/** What the API answers when the database does not have the function, word for word. */
+const missing = (fn: string, params: string) => ({ code: "PGRST202", hint: null,
+  details: `Searched for the function public.${fn} with parameters ${params} or with a single unnamed json/jsonb parameter, but no matches were found in the schema cache.`,
+  message: `Could not find the function public.${fn}(${params}) in the schema cache` });
+export const LIVE_BOTTLES_MISSING = missing("pilot_stock_live_bottles", "p_business_id, p_cap, p_venue_id");
+export const SUMMARY_MISSING = missing("pilot_stock_summary", "p_after, p_business_id, p_limit, p_venue_id");
+/** The answer for whichever stock function was called, on a database with neither. */
+export const stockFunctionMissing = (fn: string) => (fn === "pilot_stock_summary" ? SUMMARY_MISSING : LIVE_BOTTLES_MISSING);
+
 export type ClientOptions = {
   /** "missing": the function is not there, so the port falls back to the full read. */
   summary: "missing" | "present";
-  /** Called before each summary page, to change the venue between pages. */
+  /** The live bottle read (0186). "missing", the default: the reader pages the view instead. */
+  live?: "missing" | "present";
+  /** Called before each summary page or live bottle read, to change the venue between them. */
   beforePage?: (page: number) => void;
 };
 
@@ -261,7 +278,13 @@ export function venueClient(venue: Venue, options: ClientOptions) {
     },
     async rpc(fn: string, args: Record<string, unknown>) {
       rpcCalls.push({ fn, ...args });
-      if (fn !== "pilot_stock_summary" || options.summary === "missing") return { data: null, error: { code: "PGRST202" } };
+      if (fn === "pilot_stock_live_bottles") {
+        if (options.live !== "present") return { data: null, error: LIVE_BOTTLES_MISSING };
+        options.beforePage?.(pages++);
+        const inScope = args.p_business_id === venue.businessId && args.p_venue_id === venue.venueId;
+        return { data: inScope ? liveAnswer(venue, args.p_cap as number) : { count: 0, rows: [] }, error: null };
+      }
+      if (fn !== "pilot_stock_summary" || options.summary === "missing") return { data: null, error: SUMMARY_MISSING };
       const limit = args.p_limit as number;
       if (args.p_business_id !== venue.businessId || args.p_venue_id !== venue.venueId) return { data: null, error: { code: "42501" } };
       if (!Number.isInteger(limit) || limit < 1 || limit > 500) return { data: null, error: { code: "22023" } };

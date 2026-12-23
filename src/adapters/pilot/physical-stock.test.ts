@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import type { ReceivingDb } from "./receiving-catalog";
+import { LIVE_BOTTLES_MISSING } from "./stock-query/stock-venue.test-helper";
 import { readPhysicalStock, projectPhysicalStockRow } from "./physical-stock";
 
 const row = () => ({ bottle_id: bottle.bottleId, owner_tenant_id: scope.tenantId, venue_id: scope.venueId,
@@ -36,10 +37,12 @@ function balanceRow(view = lotRow(id(5), id(30))) {
           package_volume_ml: 750, identity_snapshot: view.identity_snapshot, receipt_id: id(702),
           receipt: { id: id(702), owner_tenant_id: scope.tenantId, venue_id: scope.venueId } } } } };
 }
+/** A database without the live bottle read (0186): the reader pages the view, which these cases script. */
+const rpc = async () => ({ data: null, error: LIVE_BOTTLES_MISSING });
 function pagedClient(pages: unknown[][]) {
   // Each logical balance read replays `pages` from the start; keyset continuations advance through them.
   const calls: [string, string, ...unknown[]][] = []; let page = 0;
-  return { calls, client: { from: (table: string) => {
+  return { calls, client: { rpc, from: (table: string) => {
     let keyset = false;
     const query: Record<string, unknown> = {};
     for (const method of ["select", "eq", "order", "range", "or", "gt", "gte", "in"]) query[method] = (...args: unknown[]) => { calls.push([table, method, ...args]); if (method === "or" || method === "gt") keyset = true; return query; };
@@ -98,7 +101,7 @@ describe("stock read consistency and row caps", () => {
   // Each entry is one complete logical bottle read (its keyset continuation page is empty).
   function scriptedBottleReads(reads: unknown[][], balances: unknown[][] = []) {
     let next = 0, nextBalance = 0;
-    return { client: { from: (table: string) => {
+    return { client: { rpc, from: (table: string) => {
       const query: Record<string, unknown> = {}; let keyset = false;
       for (const method of ["select", "eq", "order", "range", "or", "gt", "gte", "in"]) query[method] = () => { if (method === "gt" || method === "or") keyset = true; return query; };
       query.then = (resolve: (value: unknown) => unknown) => {

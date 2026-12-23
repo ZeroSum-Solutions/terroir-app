@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToolScope } from "@/domains/agents/tools";
 import { readPhysicalStock } from "@/adapters/pilot/physical-stock";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
+import { SUMMARY_MISSING } from "@/adapters/pilot/stock-query/stock-venue.test-helper";
 import { createAgentToolPorts } from "./index";
 
 vi.mock("@/adapters/pilot/physical-stock", async (original) => ({ ...await original<object>(), readPhysicalStock: vi.fn() }));
@@ -11,7 +12,7 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")
 const scope: ToolScope = { businessId: id(1), venueId: id(2), actorId: id(11), actorUserId: id(10) };
 const now = () => new Date("2026-06-15T12:00:00.000Z");
 /** No stock summary function (before migration 0174): the port keeps the full read these tests pin. */
-const client = { rpc: async () => ({ data: null, error: { code: "PGRST202" } }) } as unknown as ReceivingDb;
+const client = { rpc: async () => ({ data: null, error: SUMMARY_MISSING }) } as unknown as ReceivingDb;
 const observation = { startedAt: "2026-06-15T11:59:58.000Z", completedAt: "2026-06-15T11:59:59.000Z", consistency: "multiquery" as const };
 const empty = { observation, lots: [], bottles: [] };
 
