@@ -156,6 +156,10 @@ describe("receiving a whole delivery", () => {
     const problems = container.querySelector('[aria-label="Rows that could not be read"]')!; expect(problems.textContent).toContain("Row 3"); expect(problems.textContent).toContain("\"a few\" is not a whole number of bottles");
     expect(text()).toContain("Not read from this list: Price."); expect(row(2)).not.toBeNull(); expect(row(3)).toBeNull();
   });
+  it("suggests a wine but does not fill it in when the list has a column that is not read", async () => {
+    await load("Producer,Wine,Vintage,Size,Unit,Qty,Package,Invoice\nExample Estate,River Red,2019,750 ml,bottle,6,can,INV-7\nExample Estate,Hill White,2019,750 ml,bottle,6,,INV-7");
+    expect(row(2).textContent).not.toContain("Goes in as"); expect(find("Use Example Estate River Red · 2019 · 750 ml bottle for row 2")).toBeDefined(); expect(row(3).textContent).toContain("Goes in as");
+  });
   it("explains a list it can't load at all", async () => { await load("6,River Red\n12,Hill White"); expect(text()).toContain("The first row must name the columns"); expect(container.querySelector("[data-delivery-row]")).toBeNull(); });
   it("still matches by hand when suggestions are not available", async () => {
     matchStatus = 404; await load(invoice); expect(text()).toContain("Suggestions can’t load right now."); expect(find("Match row 2 to a wine")!.disabled).toBe(false);

@@ -140,6 +140,8 @@ describe("filling in a wine from a list", () => {
     ["a bottle in the name against a can", "Description,Unit,Qty\nBottle Shop Red 2019 750 ml can,bottle,6", ["Bottle Shop", "Red", 2019, 750, "can"]],
     ["an impossible size in the unit column", "Description,Unit,Qty\nEstate Red 2019 750 ml bottle,750 L,", ["Estate", "Red", 2019]],
     ["another size and package in the unit column", "Description,Unit,Qty\nEstate Red 2019 750 ml bottle,375 ml can,", ["Estate", "Red", 2019]],
+    ["a unit that may be a bottle or a box", "Description,Unit,Qty\nEstate Red 2019 3 L,B,6", ["Estate", "Red", 2019, 3000]],
+    ["the same unit against a box", "Description,Unit,Qty\nEstate Red 2019 3 L bag-in-box,B,6", ["Estate", "Red", 2019, 3000, "bag_in_box"]],
     ["a unit in another script", "Description,Unit,Qty\nEstate Red 2019 750 ml bottle,罐,6", ["Estate", "Red", 2019]],
     ["a column that is not read", "Description,Package,Qty\nEstate Red 2019 750 ml bottle,can,6", ["Estate", "Red", 2019]],
     ["a producer too long to compare", `producer,wine,vintage,size,unit,qty\n${"Red ".repeat(101)},Estate Red,2019,750 ml,can,6`, ["Estate", "Red", 2019, 750, "can"]],

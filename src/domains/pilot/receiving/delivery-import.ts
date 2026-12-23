@@ -139,7 +139,7 @@ const isSize = (cell: string) => /[a-z]/i.test(cell) && typeof parseVolume(cell)
 /** What the unit column adds about the wine itself: its size, or that it comes in a bottle, a can or a keg. */
 function unitWords(cell: string): string {
   const unit = headerName(cell), volume = isSize(cell) ? parseVolume(cell) : null;
-  if (/^(b|bot|bottles?|btls?|bts?)$/.test(unit)) return "bottle";
+  if (/^(bot|bottles?|btls?|bts?)$/.test(unit)) return "bottle";
   return typeof volume === "number" ? describeVolume(volume) : /^(can|keg)s?$/.exec(unit)?.[1] ?? "";
 }
 /** True when the cell is empty or says just what was written for it, apart from case and the space before a unit. */
@@ -169,9 +169,10 @@ function readRow(values: Fields, sourceRow: number, unread: boolean): DeliveryLi
   const before = [names, vintageText, size].filter(Boolean).join(" "), unit = unitWords(values.unit);
   // "750 ml bottle" with the unit bottle says it once.
   const product = unit === "" || before.toLowerCase().endsWith(` ${unit}`) ? before : `${before} ${unit}`;
+  // The unit "b" may be a bottle or a box.
   // A wine and a description beside each other may name two things, so together they are never taken as one name.
   const verbatim = !unread && names === name && (values.wine === "" || values.description === "") && asWritten(values.vintage, vintageText)
-    && (asWritten(values.size, size) || values.size !== "" && asWritten(values.size, `${volume} ml`)) && SINGLES.has(values.unit.toLowerCase());
+    && (asWritten(values.size, size) || values.size !== "" && asWritten(values.size, `${volume} ml`)) && SINGLES.has(values.unit.toLowerCase()) && values.unit.toLowerCase() !== "b";
   if (!isLedgerText(product, 200) || product.length > 200) return "The wine’s name is longer than 200 characters or has characters that can’t be saved.";
   const wineColumns = [values.wine, values.description].filter(Boolean).join(" ");
   const named = values.producer === "" || Math.max(values.producer.length, wineColumns.length) > MAX_NAMED_LENGTH ? null : { producer: values.producer, wine: wineColumns };
