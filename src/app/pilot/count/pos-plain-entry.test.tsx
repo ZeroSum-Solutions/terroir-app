@@ -11,7 +11,7 @@ import { canonicalMappingRequest } from "@/domains/pilot/pos/mapping-contract";
 import { mappingCatalog, mappingReceipt, mappingRequest } from "@/domains/pilot/pos/mapping.fixtures.test-helper";
 import { catalog } from "@/domains/pilot/pos/import.fixtures.test-helper";
 import { emptyMappingDraft, mappingRecoveryKey } from "@/domains/pilot/pos/mapping-recovery";
-import { emptyPosDraft, posKey, readPosRecovery, savePosRecovery } from "@/domains/pilot/pos/recovery";
+import { emptyPosDraft, posKey, readPosRecovery, savePosDraft } from "@/domains/pilot/pos/recovery";
 import { PosPanel } from "./pos-panel";
 import { keptTestFiles, PosTestFiles } from "./pos-test-files";
 vi.mock("motion/react", () => { const element = (tag: string) => function MockMotion(props: Record<string, unknown>) { const { children, initial: _i, layout: _l, layoutId: _id, layoutDependency: _d, animate: _a, transition: _t, whileTap: _w, ...dom } = props; return createElement(tag, dom, children as ReactNode); }; return { motion: { button: element("button"), section: element("section"), span: element("span") } }; });
@@ -92,7 +92,7 @@ describe("entering a sale in plain words", () => {
 
   it("restores an older draft with its own time zone and sends the same instant without rewriting it", async () => {
     const draft = { ...emptyPosDraft(), packageId: workspace.packages[0].packageId, sourceEventId: "Till-9", sourceRevision: "3", quantityMl: "150", sourceRef: "Kept source", occurredAt: "2026-10-11T19:30:00+01:00" };
-    savePosRecovery({ actorUserId, scope, draft, journal: null });
+    savePosDraft(readPosRecovery(actorUserId, scope), draft);
     const before = localStorage.getItem(posKey(actorUserId, scope));
     await open(); await click("Enter a sale by hand");
     expect([field("When it happened").value, field("Till record version").value, field("Where it came from").value]).toEqual(["2026-10-11T14:30", "3", "Kept source"]);
@@ -199,7 +199,7 @@ describe("the time of a sale", () => {
   it("sends an older draft's time in a form the server takes, and stops one that isn't a real date", async () => {
     for (const [kept, instant] of [["2026-10-11T19:30+01:00", "2026-10-11T18:30:00.000Z"], ["2026-10-11T19:30:00.1234567Z", "2026-10-11T19:30:00.123Z"], ["2026-10-11T19:30:00.123456Z", "2026-10-11T19:30:00.123456Z"], ["2026-02-30T12:00:00Z", null]] as const) {
       sent.length = 0;
-      savePosRecovery({ actorUserId, scope, draft: { ...emptyPosDraft(), packageId: workspace.packages[0].packageId, sourceEventId: "Till-9", quantityMl: "150", occurredAt: kept }, journal: null });
+      savePosDraft(readPosRecovery(actorUserId, scope), { ...emptyPosDraft(), packageId: workspace.packages[0].packageId, sourceEventId: "Till-9", quantityMl: "150", occurredAt: kept });
       await open(); await click("Enter a sale by hand"); await save();
       if (instant) expect(sent[0].command, kept).toMatchObject({ occurredAt: instant });
       else { expect(sent).toEqual([]); expect(field("When it happened").getAttribute("aria-invalid")).toBe("true"); expect(document.activeElement).toBe(field("When it happened")); }
