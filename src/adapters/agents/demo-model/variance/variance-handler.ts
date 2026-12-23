@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import type { ModelInput, ModelMessage, ModelStep } from "@/domains/agents/model";
 import { EXPLAIN_VARIANCE_TOOL, type ExplainVarianceOutput } from "@/domains/agents/tools";
+import { MAX_WINE_WORDS } from "@/domains/agents/tools/explain-variance";
 import {
   causeWords, gapWords as gap, NO_SALES_ACCESS, plainReason, reportNotes, SALES_UNCHECKED, TWO_COUNTS_NEEDED, venueTime, wineCount as wines,
 } from "@/domains/pilot/reconciliation/plain-words";
@@ -11,7 +12,7 @@ import { ml } from "../format-stock";
 import { isAuthorizationRefusal } from "../lookups/run-lookup";
 import { namedVenueTime } from "../venue-time";
 import { ownCounts } from "./count-window";
-import { pageWine, winesNamed } from "./named-wine";
+import { pageWine, wineWords, winesNamed } from "./named-wine";
 
 export const VARIANCE_CALL_ID = "guided-variance-1" as const;
 export const MAX_VARIANCE_REPLY_CHARS = 6000;
@@ -258,7 +259,9 @@ export function handleVarianceStep(input: ModelInput): ModelStep {
     if (!hasTool) {
       return { kind: "say", text: "Your account can’t compare counts here. Ask the restaurant’s owner if you need it." };
     }
-    const toolInput = entity?.kind === "package" && pageWine(text) ? { packageId: entity.id } : {};
+    // A long report is cut, so the wines that were asked about have to come first in it.
+    const wine = wineWords(text).slice(0, MAX_WINE_WORDS);
+    const toolInput = entity?.kind === "package" && pageWine(text) ? { packageId: entity.id } : wine === "" ? {} : { wine };
     return { kind: "tool", callId: VARIANCE_CALL_ID, name: EXPLAIN_VARIANCE_TOOL, input: toolInput };
   }
   return { kind: "say", text: formatVarianceAnswer(variance, input.context.place.timezone, { text, ...(entity?.kind === "package" ? { pageId: entity.id } : {}) }) };

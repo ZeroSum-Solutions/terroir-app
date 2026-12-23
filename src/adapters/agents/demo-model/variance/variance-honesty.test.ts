@@ -68,9 +68,45 @@ describe("the wine a question about differences names", () => {
 
   it("does not answer for the wine on the page when another is named", () => {
     const screen = { route: "/pilot/stock", entity: { kind: "package" as const, id: id(202) } };
-    expect(calls("Why is the Chablis short?", screen)).toEqual({});
+    expect(calls("Why is the Chablis short?", screen)).toEqual({ wine: "chablis" });
     expect(calls("Why is this short?", screen)).toEqual({ packageId: id(202) });
     expect(calls("Why is this Merlot short?", screen)).toEqual({ packageId: id(202) });
+  });
+});
+
+describe("sizes, amounts and more than one wine in a question", () => {
+  const small = wine(1, "Chablis", -100), big = wine(2, "Chablis", -200, { label: "Alpha · Chablis · 2021 · 1500 ml", packageVolumeMl: 1500 });
+  const merlot = wine(3, "Merlot", -300), margaux = wine(4, "Margaux", -400), all = [small, big, merlot, margaux];
+  const found = (text: string) => { const { found: some, missed } = winesNamed(text, all); return [some.map(({ packageId }) => all.findIndex((one) => one.packageId === packageId) + 1), missed]; };
+
+  it.each([
+    ["Why is the Chablis magnum short?", [2]], ["Why is the Chablis 1.5 L short?", [2]], ["Why is the Chablis 750ml missing?", [1]], ["Why is 750 ml Chablis short?", [1]],
+    ["Why are we 750 ml short on Chablis?", [1, 2]], ["We're 750ml short on Chablis, why?", [1, 2]], ["Why are we short by 750 ml on Chablis?", [1, 2]], ["Why is Chablis 300 ml short?", [1, 2]],
+    ["Why are we short 300ml on Merlot?", [3]], ["Why are we short 750 ml of Merlot?", [3]], ["Why is there a 750 ml shortage of Merlot?", [3]],
+    ["Why is Chablis two bottles short?", [1, 2]], ["Why is Merlot a couple of bottles short?", [3]], ["Why is Merlot half a case short?", [3]], ["Why are we a dozen bottles of Merlot short?", [3]],
+    ["Why is Margaux 2021 short?", [4]], ["Why is Margaux short since Mar 2026?", [4]],
+    ["Why is Chablis short and Merlot over?", [1, 2, 3]], ["Why is Merlot short and why is Margaux over?", [3, 4]], ["Why is Merlot short after service?", [3]], ["Why are we short on Merlot after the party?", [3]], ["Why is Merlot short, please, and thanks?", [3]],
+  ])("finds what is asked about: %s", (text, numbers) => {
+    expect(found(text)).toEqual([numbers, ""]);
+  });
+
+  it.each([
+    ["Why are we short Chablis and Rioja?", [1, 2], "rioja"], ["Why is Chablis short and Rioja over?", [1, 2], "rioja"], ["Why are we short Merlot, Rioja and Margaux?", [3, 4], "rioja"],
+    ["Why is Margaux 2019 short?", [], "margaux 2019"],
+  ])("says which one isn't there: %s", (text, numbers, missed) => {
+    expect(found(text)).toEqual([numbers, missed]);
+  });
+
+  it("doesn't answer for the page's 750 ml bottle when the magnum is asked about", () => {
+    const screen = { route: "/pilot/stock", entity: { kind: "package", id: merlot.packageId } } as Screen;
+    expect(calls("Why is the magnum short?", screen)).toEqual({ wine: "1500 ml" });
+    expect(answer("Why is the magnum short?", [merlot], { screen })).toMatch(/^No wine in this comparison matches “1500 ml”/);
+    expect(calls("Why are we 750 ml short?", screen)).toEqual({ packageId: merlot.packageId });
+  });
+
+  it("asks for the named wines first, so a long report can't cut them off", () => {
+    expect(calls("Why is Chablis short and Merlot over?", { route: "/pilot/count" })).toEqual({ wine: "chablis merlot" });
+    expect(calls("Why are we short tonight?", { route: "/pilot/count" })).toEqual({});
   });
 });
 
@@ -87,8 +123,8 @@ describe("a question that names no compared wine", () => {
   it("is about the wine on the page, but “this week” isn't", () => {
     expect(calls("Can you explain the variance?", screen)).toEqual({ packageId: id(202) });
     expect(calls("Why is this wine short?", screen)).toEqual({ packageId: id(202) });
-    expect(calls("Why is Chablis short this week?", screen)).toEqual({});
-    expect(calls("Why is Chablis short, and is it the till?", screen)).toEqual({});
+    expect(calls("Why is Chablis short this week?", screen)).toEqual({ wine: "chablis" });
+    expect(calls("Why is Chablis short, and is it the till?", screen)).toEqual({ wine: "chablis" });
     expect(answer("Why is there such a variance?", packages, { screen })).toMatch(/^1 wine of 1 differs /);
   });
 

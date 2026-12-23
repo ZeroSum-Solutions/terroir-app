@@ -56,6 +56,8 @@ function shortageSnapshot(overrides: Partial<VarianceSnapshot> = {}): VarianceSn
   };
 }
 
+const manyWines = (names: string[]) => shortageSnapshot({ packages: names.map((name, n) => ({ ...shortageSnapshot().packages[0], packageId: id(600 + n), label: `Domaine Test · ${name} · 2021 · 750 ml` })) });
+
 function makeRegistry(snapshot: VarianceSnapshot | (() => Promise<VarianceSnapshot>) = shortageSnapshot()) {
   const readVariance = vi.fn(async () => (typeof snapshot === "function" ? snapshot() : snapshot));
   const variance: VarianceReadPort = { readVariance };
@@ -93,6 +95,15 @@ describe("explain_variance tool", () => {
       }],
     });
     expect(result.evidence.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("gives the wines that were asked about before the rows are cut", async () => {
+    const { registry } = makeRegistry(manyWines(["Aligoté", "Barolo", "Rosé Brut", "Zinfandel"]));
+    const ctx = { ...context(), limits: { ...context().limits, maxRows: 2 } };
+    const labels = async (input: object) => ((await registry.run(ctx, EXPLAIN_VARIANCE_TOOL, input)).data as { packages: { label: string }[] }).packages.map(({ label }) => label.split(" · ")[1]);
+    expect(await labels({})).toEqual(["Aligoté", "Barolo"]);
+    expect(await labels({ wine: "zinfandel" })).toEqual(["Zinfandel", "Aligoté"]);
+    expect(await labels({ wine: "rose zinfandel" })).toEqual(["Rosé Brut", "Zinfandel"]);
   });
 
   it("degrades POS details when actor lacks can_reconcile_pos", async () => {

@@ -215,7 +215,7 @@ export class ConversationRefusal extends Error {
 export type ConversationStore = {
   begin(scope: ConversationScope, request: BeginTurn): Promise<BeginResult>;
   complete(scope: ConversationScope, request: CompleteTurn): Promise<void>;
-  /** The newest answered turns before `beforeTurn` (at most HISTORY_TURN_LIMIT), for model history. */
+  /** The newest answered turns before `beforeTurn` (at most HISTORY_TURN_LIMIT), oldest first, for model history. Newest unanswered ones come with them when some are missing in between. */
   history(scope: ConversationScope, conversationId: string, beforeTurn: number): Promise<StoredTurn[]>;
   /** How one turn stands, by its number, or null when the caller has no such turn. */
   find(scope: ConversationScope, conversationId: string, turn: number): Promise<Omit<StoredTurnState, "admittedAt"> | null>;

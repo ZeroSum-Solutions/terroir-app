@@ -16,6 +16,7 @@ import { evidenceRef } from "./labels";
 import { assertScoped, type ToolPorts, type VarianceCitation, type VariancePackageRow } from "./ports";
 
 export const EXPLAIN_VARIANCE_TOOL = "explain_variance" as const;
+export const MAX_WINE_WORDS = 200;
 const POS_CAPABILITY = "can_reconcile_pos";
 const MAX_CANDIDATES_PER_PACKAGE = 10;
 const MAX_CITATIONS_PER_PACKAGE = 12;
@@ -23,6 +24,7 @@ const MAX_TOP_CITATIONS = 20;
 
 const inputSchema = z.strictObject({
   packageId: toolUuid.optional().describe("Limit closing-shift reconciliation to one package."),
+  wine: z.string().max(MAX_WINE_WORDS).optional().describe("Words of the wines asked about. The wines they fit best come first, so a cut never hides them. Nothing is left out for it."),
   openingAt: isoTime.optional().describe("Opening boundary ISO timestamp (exclusive)."),
   cutoff: isoTime.optional().describe("Closing count cutoff ISO timestamp (inclusive)."),
 });
@@ -101,6 +103,14 @@ function isPosCitation(citation: VarianceCitation): boolean {
 
 function sanitizeCitations(citations: readonly VarianceCitation[], posIncluded: boolean): VarianceCitation[] {
   return posIncluded ? [...citations] : citations.filter((item) => !isPosCitation(item));
+}
+
+const squeeze = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, "");
+
+/** How many of the words asked about a label holds, however it is spaced. */
+function wordsHeld(wine: string | undefined): (label: string) => number {
+  const words = squeeze(wine ?? "").split(/\s+/).filter(Boolean);
+  return (label) => { const held = squeeze(label).replace(/\s+/g, ""); return words.filter((word) => held.includes(word)).length; };
 }
 
 function mapPackageRow(row: VariancePackageRow, posIncluded: boolean) {
@@ -190,7 +200,8 @@ export function explainVarianceTool(ports: ToolPorts): AgentTool<ExplainVariance
 
       const posIncluded = hasPosGrant && snapshot.posIncluded;
       const cap = rowCap(context);
-      const sorted = [...snapshot.packages].sort((a, b) => a.label.localeCompare(b.label) || a.packageId.localeCompare(b.packageId));
+      const held = wordsHeld(input.wine);
+      const sorted = [...snapshot.packages].sort((a, b) => held(b.label) - held(a.label) || a.label.localeCompare(b.label) || a.packageId.localeCompare(b.packageId));
       const bounded = sorted.slice(0, cap);
       const mapped = bounded.map((row) => mapPackageRow(row, posIncluded));
       const packages = mapped.map((entry) => entry.item);
