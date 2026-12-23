@@ -1,7 +1,8 @@
 import type { PrivateCostRecord } from "@/domains/pilot/receiving/cost-contract";
 import { completePendingReceipt, preparePendingReceipt, type PendingReceipt } from "./pending-receipt";
 import { submitReceipt, type ContextState, type LookupCandidateView, type PilotScopeView, type ReceiptSubmission, type ReceiptView } from "./receiving-api";
-import { isWaiting, refusal } from "./delivery-list/save-run";
+import { sentWith } from "@/domains/pilot/receiving/delivery-review";
+import { COST_ELSEWHERE, isWaiting, refusal } from "./delivery-list/save-run";
 import { costElsewhere } from "./cost-retention";
 import { releaseRow } from "./delivery-list/release-row";
 import type { useDeliveryReview } from "./use-delivery-review";
@@ -14,8 +15,10 @@ export type ReceiptToSend = {
 };
 export type SendPorts = {
   cost: Pick<ReturnType<typeof useReceivingCost>, "draft" | "kept" | "prepare" | "complete" | "abandon">;
-  delivery: Pick<ReturnType<typeof useDeliveryReview>, "prepare" | "acknowledge" | "release" | "changeRows" | "select" | "keptRows">;
+  delivery: Pick<ReturnType<typeof useDeliveryReview>, "prepare" | "acknowledge" | "changeRows" | "select" | "keptRows">;
   /** True once the server was asked to tie the cost to this receipt. Until then nothing can be in stock with it. */ bound: () => boolean;
+  /** Called when this save froze the row itself, and with null just before anything is sent. */ froze: (operationKey: string | null) => void;
+  /** Opens the row again if this window froze it and sent nothing. False when that couldn't be kept. */ unfreeze: () => boolean;
   /** Called for every yes from the ledger, also when this browser then fails to mark the row. */ sent: () => void; unkeep: () => void;
   start: () => void;
   /** False once the person, the venue or their access changed: this save then owns nothing any more. */ current: () => boolean;
@@ -39,22 +42,27 @@ async function reopen(scope: PilotScopeView, operationKey: string, no: NonNullab
   say(withCost ? `${none} Its cost was discarded too, so add it again.` : none);
 }
 
-/** Sends one receipt from the entry form: check its cost is kept, freeze its row, keep a copy, send it, mark the row, clear the copy. */
+/** Sends one receipt from the entry form: freeze its row, keep a copy, send it, mark the row, clear the copy. */
 export async function sendReceipt({ scope, candidate, submission, pending, privateRecord }: ReceiptToSend, ports: SendPorts): Promise<void> {
   const { cost, delivery, say, block } = ports;
   const before = delivery.keptRows().find((row) => row.operationKey === submission.operationKey), sentBefore = pending !== null || before !== undefined && isWaiting(before);
+  const withCost = cost.draft !== null || privateRecord !== null, unkept = "The cost on this receipt isn’t kept and checked yet, so nothing was saved to stock.";
   ports.start();
   try {
-    if (cost.draft && !privateRecord) {
-      const kept = await cost.kept(); if (!ports.current()) return;
-      if (!kept) { say("The cost on this receipt isn’t kept and checked yet, so nothing was saved to stock."); return; }
-    } else if (!privateRecord && !sentBefore) {
+    // The row is frozen for one cost record, so the server has to have that record first.
+    const costId = privateRecord?.id ?? (withCost ? await cost.kept() : null);
+    if (!ports.current()) return;
+    if (withCost && !costId) { say(unkept); return; }
+    const own = costId ? { id: costId, bound: privateRecord !== null } : undefined;
+    if (before && isWaiting(before) && !sentWith(before, own)) { say(before.costRecordId ? COST_ELSEWHERE : "Another window is saving this receipt without a cost, so it wasn’t sent from here. Discard the cost here, then send the receipt again."); return; }
+    if (!withCost && !sentBefore) {
       const waiting = await costElsewhere(scope, submission.operationKey); if (!ports.current()) return;
       if (waiting) { say(waiting); return; }
     }
-    if (!delivery.prepare(submission)) { say("Check the numbers, the wine and any reason again before saving."); return; }
+    if (!delivery.prepare(submission, own)) { say("Check the numbers, the wine and any reason again before saving."); return; }
+    if (before?.status === "review") ports.froze(submission.operationKey);
     let saved: { submission: ReceiptSubmission }, prepared = privateRecord;
-    if (cost.draft || privateRecord) {
+    if (withCost) {
       try {
         prepared = await cost.prepare(submission);
         if (!ports.current()) return;
@@ -63,9 +71,9 @@ export async function sendReceipt({ scope, candidate, submission, pending, priva
       } catch {
         if (!ports.current()) return;
         // Nothing went out and the cost is not tied to the receipt, so its row must not stay locked.
-        if (!privateRecord && !ports.bound() && !delivery.release(submission.operationKey)) block();
+        if (!privateRecord && !ports.bound() && !ports.unfreeze()) block();
         say(privateRecord ? "The saved cost couldn’t be checked, so the receipt wasn’t sent this time. An earlier try may already be in stock: send it again before starting another."
-          : "The cost on this receipt isn’t kept and checked yet, so nothing was saved to stock."); return;
+          : unkept); return;
       }
     } else {
       const retained = preparePendingReceipt(scope, candidate, submission);
@@ -79,6 +87,7 @@ export async function sendReceipt({ scope, candidate, submission, pending, priva
     // All async preparation is over. Recheck the current generation, exact
     // actor/partition/operation and private binding immediately before transport.
     if (!ports.current() || !ports.mayDispatch(saved.submission, prepared)) return;
+    ports.froze(null);
     const outcome = await submitReceipt(scope, saved.submission);
     if (!ports.current()) return;
     const no = refusal(outcome, sentBefore);
@@ -92,8 +101,7 @@ export async function sendReceipt({ scope, candidate, submission, pending, priva
       }
       ports.recorded(outcome.receipt);
     } else if (outcome.kind === "context") ports.access(outcome.state);
-    // A receipt from before the delivery list has no way back to review, so it can only be sent again.
-    else if (no && before?.status !== "legacy_pending") await reopen(scope, saved.submission.operationKey, no, prepared !== null, ports);
+    else if (no) await reopen(scope, saved.submission.operationKey, no, prepared !== null, ports);
     else say(outcome.message);
   } finally { if (ports.current()) ports.done(); }
 }

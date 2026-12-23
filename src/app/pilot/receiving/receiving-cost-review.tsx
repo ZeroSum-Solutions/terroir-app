@@ -3,6 +3,8 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import { COST_CURRENCY_EXPONENTS, formatReceiptCost, parseReceiptCost, costCurrencySchema } from "@/domains/pilot/receiving/cost";
 import type { useReceivingCost } from "./use-receiving-cost";
+import { isForOtherReceipt } from "./cost-retention";
+import { wineWords } from "./delivery-list/list-words";
 import { receiptSubmissionSchema } from "@/domains/pilot/receiving/review-draft";
 import { INPUT } from "./receiving-styles";
 
@@ -12,9 +14,13 @@ const priceOf = (draft: { costAmount: string; costCurrency: string }) => draft.c
 /** Two windows saved different costs. Both prices are shown; the one that stays has to be ticked again before it is saved. */
 function CostKeptElsewhere({ cost, disabled }: { cost: Cost; disabled: boolean }) {
   if (!cost.conflict || !cost.draft) return null;
-  const other = cost.conflict.draft, wine = other.attempt && other.attempt.operationKey !== cost.draft.attempt?.operationKey ? ` for ${other.attempt.candidate.producerName} ${other.attempt.candidate.wineName}` : "";
+  const other = cost.conflict.draft;
+  if (isForOtherReceipt(cost.conflict, cost.draft) && other.attempt) return <section aria-label="Cost of another receipt" className="mt-md rounded-card border border-rule-strong p-md">
+    <p role="alert" className="break-words text-control">{priceOf(other)} is open for another receipt: {wineWords(other.attempt.candidate)}{other.sourceRef.trim() ? `, ${other.sourceRef.trim()}` : ""}. Finish that receipt first, or discard one of the two costs.</p>
+    <PressButton className="mt-sm" disabled={disabled} onClick={() => void cost.discardOther()}>Discard the other cost</PressButton>
+  </section>;
   return <section aria-label="Cost saved in another window" className="mt-md rounded-card border border-rule-strong p-md">
-    <p role="alert" className="break-words text-control">Another window saved {priceOf(other)}{wine}. Here it is {priceOf(cost.draft)}. Which one is right for this receipt?</p>
+    <p role="alert" className="break-words text-control">Another window saved {priceOf(other)}. Here it is {priceOf(cost.draft)}. Which one is right for this receipt?</p>
     <div className="mt-sm flex flex-wrap gap-sm">
       <PressButton disabled={disabled} onClick={() => cost.resolveConflict("theirs")}>Use {priceOf(other)}</PressButton>
       <PressButton disabled={disabled} onClick={() => cost.resolveConflict("mine")}>Keep {priceOf(cost.draft)}</PressButton>
@@ -62,7 +68,7 @@ export function ReceivingCostReview({ cost, disabled, canDiscard = false, canDro
     </label>
     <p className="text-body-sm text-grey" role="status">{summary}</p>
     <label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" className="focus-ring h-5 w-5" disabled={locked || !valid} checked={cost.draft.costConfirmed} onChange={event => cost.setConfirmed(event.target.checked)} />The cost and currency are right.</label>
-  </fieldset>{cost.record?.state === "prepared" ? <div className="mt-sm"><p className="text-body-sm text-grey">This receipt isn’t confirmed as in stock yet. Send it again first. If it can’t be sent any more, discard it: a receipt that is already in stock won’t be discarded. You then check the numbers again and can add a cost again; without one, the receipt is saved without a cost.</p><PressButton className="mt-xs" disabled={!canDiscard || cost.blocked || cost.outstanding > 0 || cost.phase !== "idle"} onClick={() => void cost.abandon()}>Discard if not in stock</PressButton></div> : null}<OpenCost cost={cost} canDiscard={canDrop} /></div>;
+  </fieldset>{cost.record?.state === "prepared" ? <div className="mt-sm"><p className="text-body-sm text-grey">This receipt isn’t confirmed as in stock yet. Send it again first. If it can’t be sent any more, discard it: a receipt that is already in stock won’t be discarded. You then check the numbers again and can add a cost again; without one, the receipt is saved without a cost.</p><PressButton className="mt-xs" disabled={!canDiscard || cost.outstanding > 0 || cost.phase !== "idle"} onClick={() => void cost.abandon()}>Discard if not in stock</PressButton></div> : null}<OpenCost cost={cost} canDiscard={canDrop} /></div>;
 }
 
 /** Cost acknowledgement remains in authorized memory only; ordinary receipt/history DTOs stay cost-free. */

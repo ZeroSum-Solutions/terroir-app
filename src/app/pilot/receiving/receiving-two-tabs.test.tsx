@@ -4,15 +4,16 @@ vi.mock("./receive-access-api", async (original) => ({ ...await original<typeof 
 vi.mock("next/navigation", () => ({ usePathname: () => "/pilot/receiving", useSearchParams: () => new URLSearchParams(), useRouter: () => ({ push: vi.fn() }) }));
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { scopeStorageKey } from "@/domains/pilot/receiving/review-draft";
-import { adoptLegacyPending } from "@/domains/pilot/receiving/delivery-storage";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ReceiptForm } from "./receiving-results";
 import { receivingTabs, type Tab } from "./receiving-tabs.test-helper";
-import { testPartition, unavailable, type CostWrite } from "./receiving-server.test-helper";
+import { testPartition, testScope, unavailable, type CostWrite } from "./receiving-server.test-helper";
 
 let web: ReturnType<typeof receivingTabs>;
 beforeEach(() => { web = receivingTabs(); web.start(); });
 afterEach(async () => { vi.restoreAllMocks(); await web.stop(); });
 
-const listKey = scopeStorageKey(testPartition, "delivery"), pointerKey = scopeStorageKey(testPartition, "private-record");
+const listKey = scopeStorageKey(testPartition, "delivery");
 const storedRow = () => (JSON.parse(localStorage.getItem(listKey)!) as { rows: { status: string; operationKey: string }[] }).rows[0];
 const sentCosts = () => [...web.server.ledger.values()].map((entry) => (JSON.parse(entry.canonical) as { cost?: object }).cost ?? null);
 /** The ledger is out of reach for the first try, so the receipt is prepared with its cost and nothing is in stock. */
@@ -41,14 +42,14 @@ describe("a cost that was discarded where another tab can't see it", () => {
   it("opens the stored row again before it forgets the cost", async () => {
     await discardedWithoutAnAnswer(); await web.closeAll();
     const again = await web.open();
-    const said = again.v.notice; await web.save(again); expect(web.inStock()).toBe(0);
-    expect(storedRow().status).toBe("review"); expect(said).toContain("past receipts");
+    expect(storedRow().status).toBe("review"); expect(again.v.notice).toContain("past receipts");
+    await web.save(again); expect(web.inStock()).toBe(0);
   });
-  it("keeps track of it while the stored row is still locked and this tab has an older list", async () => {
+  it("never sends the receipt without it after a tab with an older list let go of the cost", async () => {
     const second = await discardedWithoutAnAnswer();
     await act(async () => second.v.cost.setAmount("13")); await act(async () => second.v.cost.setConfirmed(true)); await web.wait();
     await act(async () => { await second.v.cost.retryRetention(); }); await web.wait();
-    expect(storedRow().status === "prepared" && localStorage.getItem(pointerKey) === null).toBe(false);
+    await web.save(second); expect(web.inStock()).toBe(0);
     await web.closeAll(); const again = await web.open();
     await web.save(again); expect(web.inStock()).toBe(0); expect(again.v.delivery.row?.status).toBe("review");
   });
@@ -114,15 +115,32 @@ describe("a tick whose save is lost", () => {
     const again = await web.open();
     expect(again.v.delivery.row?.status).toBe("review"); expect(web.inStock()).toBe(0);
   });
-  it("opens a locked row again for a cost that was never tied to it", async () => {
+  /** The page closed after the row was frozen for the cost, before the server tied the two together. */
+  async function frozenWithAnOpenCost() {
     const tab = await web.open(); await web.row(tab, "Red", "6", "INV-7"); await web.price(tab, "12");
     web.server.before = (path, body) => path === "/cost-draft" && body?.action === "prepare" ? new Promise<Response>(() => {}) : undefined;
     await act(async () => { void tab.v.confirm({ preventDefault() {} } as never); }); await web.wait();
-    expect(storedRow().status).toBe("prepared"); await web.closeAll(); web.server.before = null;
-    const again = await web.open();
-    expect(again.v.cost.draft).toMatchObject({ costAmount: "12", costConfirmed: false }); expect(again.v.delivery.row?.status).toBe("review");
-    await act(async () => { again.v.delivery.confirm(); }); await act(async () => again.v.cost.setConfirmed(true)); await web.wait(); await web.save(again);
-    expect(sentCosts()).toEqual([expect.objectContaining({ costMinor: "1200" })]);
+    await web.closeAll(); web.server.before = null;
+    const again = await web.open(); expect(storedRow().status).toBe("prepared"); expect(again.v.cost.draft).toMatchObject({ costAmount: "12", costConfirmed: false });
+    return again;
+  }
+  const tickLocked = (tab: Tab) => {
+    const host = document.createElement("div"); host.innerHTML = renderToStaticMarkup(<ReceiptForm receiving={tab.v} scope={testScope as never} rowLocked headingRef={{ current: null }} onConfirm={() => {}} />);
+    const tick = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((box) => box.parentElement!.textContent!.includes("cost and currency are right"))!;
+    return tick.disabled || tick.closest("fieldset")!.disabled;
+  };
+  it("lets a receipt that is locked with an open cost be ticked and sent with it", async () => {
+    const again = await frozenWithAnOpenCost(); expect(tickLocked(again)).toBe(false);
+    await act(async () => again.v.cost.setConfirmed(true)); await web.wait(); await web.save(again);
+    expect(sentCosts()).toEqual([expect.objectContaining({ costMinor: "1200" })]); expect(storedRow().status).toBe("recorded");
+  });
+  it("opens that receipt again when the cost is discarded instead", async () => {
+    const again = await frozenWithAnOpenCost(); await discard(again);
+    expect(again.v.delivery.row?.status).toBe("review"); expect(web.server.open()).toBeNull();
+  });
+  it("keeps the price locked once it is tied to the receipt", async () => {
+    const tab = await web.open(); await web.row(tab, "Red", "6", "INV-7"); await web.price(tab, "12"); await preparedOnly(tab);
+    expect(tickLocked(tab)).toBe(true);
   });
 });
 
@@ -137,23 +155,11 @@ describe("a receipt brought back on a new device", () => {
     expect(again.v.delivery.blocked).toBe(false); expect(again.v.delivery.row?.status).toBe("legacy_pending");
     await web.save(again); expect(sentCosts()).toEqual([expect.objectContaining({ costMinor: "1200" })]);
   });
-});
-
-describe("a list row that was rebuilt open for a receipt being saved", () => {
-  const rebuilt = async () => {
-    const tab = await web.open(); await web.row(tab, "Red", "6", "INV-7"); const list = tab.v.delivery.draft!, row = list.rows[0];
-    const submission = { operationKey: row.operationKey!, approvalId: row.candidate!.approvalId, packageId: row.candidate!.packageId, packageCount: 6, packageVolumeMl: 750, sourceRef: "INV-7", expectedActorUserId: testPartition.actorUserId };
-    return { list, row, submission, candidate: row.candidate! };
-  };
-  it("is locked again as it was checked, so the receipt can still be discarded", async () => {
-    const { list, submission, candidate } = await rebuilt();
-    expect(adoptLegacyPending(list, { candidate, submission }).rows).toMatchObject([{ status: "prepared", submission }]);
-  });
-  it("is refused when any detail differs", async () => {
-    const { list, row, submission, candidate } = await rebuilt();
-    for (const other of [{ accepted: "5" }, { sourceRef: "INV-8" }, { candidate: { ...candidate, wineName: "White" } }]) {
-      expect(() => adoptLegacyPending({ ...list, rows: [{ ...row, ...other }] }, { candidate, submission })).toThrow("delivery_pending_conflict");
-    }
+  it("is checked again before it can be saved, once its cost is discarded there", async () => {
+    const first = await web.open(); await web.row(first, "Red", "6", "INV-7"); await web.price(first, "12"); await preparedOnly(first);
+    await web.closeAll(); web.browser();
+    const there = await web.open(); expect(there.v.delivery.row?.status).toBe("legacy_pending"); await discard(there);
+    expect(there.v.delivery.row).toMatchObject({ status: "review", confirmedRevision: null }); await web.save(there); expect(web.inStock()).toBe(0);
   });
 });
 

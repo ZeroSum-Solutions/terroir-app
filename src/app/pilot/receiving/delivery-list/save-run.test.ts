@@ -97,9 +97,14 @@ describe("saving a delivery row by row", () => {
       const { ports } = refusing(3, refused), release = vi.fn(() => true); await run([row(3)], { ...ports, release }); expect(release).toHaveBeenCalledWith(expect.objectContaining({ sourceRow: 3 }), rechoose);
     }
   });
-  it("never opens a row from before the delivery list again", async () => {
+  it("opens a receipt that had no row of its own again, once the ledger proves that it isn't in stock", async () => {
     const { ports, steps } = refusing(3, "not_approved");
-    expect(await run([{ ...waiting(3), status: "legacy_pending" }], ports)).toMatchObject({ refused: [], stopped: { sourceRow: 3, stuck: false } }); expect(steps).not.toContain("release 3");
+    expect(await run([{ ...waiting(3), status: "legacy_pending" }], ports)).toMatchObject({ refused: [{ sourceRow: 3 }], stopped: null }); expect(steps).toContain("release 3");
+  });
+  it("never sends a row that is frozen for a cost, and offers no way around it", async () => {
+    const { ports, sent, steps } = setup();
+    expect(await run([row(2), { ...waiting(3), costRecordId: id(50) }], ports)).toMatchObject({ saved: 0, stopped: { sourceRow: 3, stuck: false, unkept: false, message: expect.stringContaining("with its cost in another window") } });
+    expect(sent).toEqual([]); expect(steps).toEqual([]);
   });
   it("stops when a refused row can't be opened again", async () => {
     const { ports, sent } = refusing(2, "invalid"); ports.release = () => false;

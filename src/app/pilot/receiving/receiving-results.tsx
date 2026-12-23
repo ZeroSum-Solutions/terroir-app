@@ -107,6 +107,8 @@ export function ReceiptForm({ receiving, scope, rowLocked, ended = false, headin
   if (!attempt) return <OpenCost cost={cost} canDiscard={canDrop} alone />;
   const kind = attempt.candidate.packageKind;
   const fieldLocked = pending !== null || recoveryBlocked || rowLocked || ended;
+  // A row frozen for a cost that isn't tied to it yet is sent again with that cost, once its price is ticked again.
+  const costLocked = busy || pending !== null || recoveryBlocked || ended || rowLocked && (cost.record === null || delivery.row?.costRecordId !== cost.record.id);
   const canSend = !ended || pending !== null || rowLocked;
   const label = busy ? "Saving…" : pending ? "Retry saved receipt" : packageCount === "0" ? "Keep the row: none accepted"
     : delivery.row?.status === "prepared" ? "Send the saved receipt again" : "Save to stock";
@@ -133,7 +135,7 @@ export function ReceiptForm({ receiving, scope, rowLocked, ended = false, headin
             onChange={(event) => setSourceRef(event.target.value)} value={sourceRef} />
         </label>
         <DeliveryRowReview delivery={delivery} disabled={busy || fieldLocked} />
-        <ReceivingCostReview cost={cost} canDiscard={!busy && !recoveryBlocked} canDrop={canDrop} disabled={busy || fieldLocked} />
+        <ReceivingCostReview cost={cost} canDiscard={!busy && (!recoveryBlocked || cost.blocked)} canDrop={canDrop} disabled={costLocked} />
         {packageCount === "0" && cost.draft ? <p className="text-body-sm text-grey">Keeping a row with none accepted drops its unsent cost. The cost already saved stays on the server.</p> : null}
         {canSend ? <button aria-busy={busy} className={`${PRIMARY} w-full sm:w-auto`} data-pilot-receiving-confirm
           disabled={busy || recoveryBlocked || Boolean(packageCount !== "0" && cost.draft && !cost.draft.costConfirmed) || Boolean(!pending && (!delivery.row || delivery.row.confirmedRevision !== delivery.row.revision))}

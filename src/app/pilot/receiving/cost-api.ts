@@ -34,7 +34,7 @@ export async function writePrivateCost(scope: ReceivingScope, command: z.infer<t
   if (!sameScope(data.scope, scope) || !data.record || !sameScope(data.record.scope, scope) || data.record.id !== command.id) throw new CostAccessError();
   return data.record;
 }
-/** This is the ONLY persisted private-recovery client value. It contains no cost, currency or cost digest. */
+/** What this browser keeps of a private cost: this reference, and the bare record id on a delivery row that is being sent with it. Neither holds a price, a currency or a cost digest. */
 export function saveCostPointer(record: PrivateCostRecord, target = receivingStorage()): boolean {
   if (!target || record.state === "abandoned") return false;
   try {
@@ -49,6 +49,11 @@ export function readCostPointer(scope: ReceivingScope, target = receivingStorage
   if (raw.length > 1024) throw new Error("cost_pointer_invalid");
   const result = pointerSchema.parse(JSON.parse(raw)); if (!sameScope(result.scope, scope)) throw new Error("cost_pointer_mismatch");
   return result;
+}
+/** Drops this browser's reference to a cost that is gone. A reference to another record belongs to another receipt and stays. */
+export function dropCostPointer(scope: ReceivingScope, id: string): void {
+  const pointer = readCostPointer(scope);
+  if (pointer?.id === id && !clearCostPointer(scope, pointer)) throw new Error("cost_pointer_unavailable");
 }
 export function clearCostPointer(scope: ReceivingScope, expected: { id: string; revision: number }, target: DraftStorage | null = receivingStorage()): boolean {
   if (!target) return false;
