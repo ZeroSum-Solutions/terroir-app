@@ -21,16 +21,16 @@ export type RowMatch = { id: string; suggestions: RowSuggestion[]; /** The first
 /** `producer` and `wine` are given together, when the list has them in columns of their own. */
 export type MatchQuestion = { id: string; text: string } & Partial<NamedColumns>;
 
-type Entry = { candidate: LookupCandidate; /** The producer in full, small words too. */ producerName: string; producer: string[]; wine: string[]; all: string[]; names: Set<string>; label: string; confirmable: boolean };
+type Entry = { candidate: LookupCandidate; /** The names in full, see `spelled`. */ full: NamedColumns; /** The same in one list. */ said: string[]; producer: string[]; wine: string[]; all: string[]; names: Set<string>; label: string; confirmable: boolean };
 /** Everything the row says about each: two answers at once are kept, because then neither is certain. */
-type Reading = { words: string[]; years: number[]; nonVintage: boolean; volumeMl: number | null; kinds: string[]; /** How often it says "case". */ cases: number };
+type Reading = { words: string[]; /** All that is left when the year, the size and the pack are set aside, see `spelled`. */ name: string; years: number[]; nonVintage: boolean; volumeMl: number | null; kinds: string[]; /** How often it says "case". */ cases: number };
 
 const MIN_NAME_SCORE = 0.5;
 const USUAL_VOLUME_ML = 750;
 /** Words that say nothing about which wine it is. */
 const FILLER = new Set(["a", "and", "de", "del", "della", "des", "di", "du", "et", "l", "la", "le", "les", "of", "the", "y"]);
 const PACKING = new Set(["bottle", "bottles", "bt", "btl", "btls", "ml", "cl", "size"]);
-const SHORT: Record<string, string> = { ch: "chateau", dom: "domaine", st: "saint", ste: "sainte" };
+const SHORT: ReadonlyMap<string, string> = new Map([["ch", "chateau"], ["dom", "domaine"], ["st", "saint"], ["ste", "sainte"]]);
 const BARE_VOLUMES = new Set([187, 375, 750, 1500, 3000]);
 /** "6x2000" or "12x1.5": the number after bottles per case is a size, even without its unit. */
 const PACKED_SIZE = /(?<![\d.,])\d{1,2}\s*[x×]\s*(\d+(?:[.,]\d+)?)(?![\d.,]|\s*(?:ml|cl|litres?|liters?|ltr|lt|l)(?![a-z]))/gi;
@@ -42,11 +42,21 @@ const KINDS: [RegExp, string][] = [
 ];
 
 function wordsOf(text: string): string[] {
-  return normalizeIdentityText(text).split(" ").filter((word) => word !== "" && !FILLER.has(word)).map((word) => SHORT[word] ?? word);
+  return normalizeIdentityText(text).split(" ").filter((word) => word !== "" && !FILLER.has(word)).map((word) => SHORT.get(word) ?? word);
 }
 
-/** A producer in full, with only the usual short forms written out. Small words count here: "Casa" with "Del Sol" is not "Casa Del" with "Sol". */
-const producerOf = (name: string) => nameLetters(name).split(" ").map((word) => SHORT[word] ?? word).join(" ");
+/** Every word of a name, small words and other scripts too, with only the usual short forms written out: "Casa" with "Del Sol" is not "Casa Del" with "Sol", nor "Casa" with "Sol". */
+const spelled = (name: string) => nameLetters(name).split(" ").map((word) => SHORT.get(word) ?? word);
+const fullNames = ({ producer, wine }: NamedColumns): NamedColumns => ({ producer: spelled(producer).join(" "), wine: readRowText(wine).name });
+/** A list can repeat the producer in its wine column. */
+const sameWine = (row: NamedColumns, listed: NamedColumns) => row.wine === listed.wine || row.wine === `${listed.producer} ${listed.wine}`;
+/** Whether the names of a list's own columns are those of a listed wine, in full and apart. */
+export function sameNames(row: NamedColumns, listed: NamedColumns): boolean {
+  const names = fullNames(row), other = fullNames(listed);
+  return names.producer === other.producer && sameWine(names, other);
+}
+/** Without columns, in any order: the row says every word of the name, and no other. It may leave a small word out. */
+const sameWords = (row: string[], listed: string[]) => row.every((word) => listed.includes(word)) && listed.every((word) => FILLER.has(word) || row.includes(word));
 
 /** What a supplier's own words say: the name, the vintage and the size, with bottles-per-case notation set aside. */
 export function readRowText(input: string): Reading {
@@ -68,18 +78,20 @@ export function readRowText(input: string): Reading {
     volumes.push(read);
     return " ";
   }).replace(/\bn\s*\/\s*v\b|\bnon[\s-]?vintage\b/gi, " nv ");
+  const isYear = (word: string) => /^\d{4}$/.test(word) && Number(word) >= 1800 && Number(word) <= 2200;
   const words = wordsOf(text).filter((word) => {
     if (PACKING.has(word)) return false;
     if (CASE_WORDS.has(word)) { cases += 1; return false; }
     if (word === "nv") { nonVintage = true; return false; }
     if (!/^\d+$/.test(word)) return true;
     const number = Number(word);
-    if (word.length === 4 && number >= 1800 && number <= 2200) { years.push(number); return false; }
+    if (isYear(word)) { years.push(number); return false; }
     if (volumes.length === 0 && BARE_VOLUMES.has(number)) { volumes.push(number); return false; }
     return true;
   });
+  const name = spelled(text).filter((word) => !PACKING.has(word) && !CASE_WORDS.has(word) && word !== "nv" && !isYear(word) && !(BARE_VOLUMES.has(Number(word)) && volumes.includes(Number(word)))).join(" ");
   // Two different sizes in one row say nothing certain about either.
-  return { words, years, nonVintage, kinds, cases, volumeMl: volumes.length === 0 ? null : new Set(volumes).size === 1 ? volumes[0] : Number.NaN };
+  return { words, name, years, nonVintage, kinds, cases, volumeMl: volumes.length === 0 ? null : new Set(volumes).size === 1 ? volumes[0] : Number.NaN };
 }
 
 /** 1 for the same word, less for a shortened one ("cab" for "cabernet"), 0 otherwise. */
@@ -142,7 +154,7 @@ function kindOf({ kinds, cases }: Reading, { candidate, all }: Entry): Said {
 
 type Scored = RowSuggestion & { score: number; label: string; unsaid: boolean; kindUnsaid: boolean };
 /** `producer` and `wine` are set when the list has them in columns of their own. */
-type Comparisons = { all: Compare; producer: Compare | null; producerName: string | null; wine: Compare | null };
+type Comparisons = { all: Compare; producer: Compare | null; wine: Compare | null; full: NamedColumns | null; said: string[] };
 function score(reading: Reading, compare: Comparisons, entry: Entry): Scored | null {
   const producer = (compare.producer ?? compare.all).row(entry.producer);
   const wine = (compare.wine ?? compare.all).row(entry.wine);
@@ -153,8 +165,8 @@ function score(reading: Reading, compare: Comparisons, entry: Entry): Scored | n
   if (name < MIN_NAME_SCORE) return null;
   const vintage = vintageOf(reading, entry), size = sizeOf(reading, entry), kind = kindOf(reading, entry);
   const differs: SuggestionField[] = [];
-  if (producer < 1 || compare.producerName !== null && compare.producerName !== entry.producerName) differs.push("producer");
-  if (wine < 1 || explained < 1) differs.push("wine");
+  if (producer < 1 || compare.full && compare.full.producer !== entry.full.producer) differs.push("producer");
+  if (wine < 1 || explained < 1 || !(compare.full ? sameWine(compare.full, entry.full) : sameWords(compare.said, entry.said))) differs.push("wine");
   // A list that leaves the vintage out may mean any year, so a dated wine is a question for the person.
   if (vintage === "differs" || vintage === "unsaid" && entry.candidate.vintageKind === "year") differs.push("vintage");
   if (size === "differs") differs.push("size");
@@ -171,7 +183,7 @@ function entriesOf(rows: LookupCandidate[]): Entry[] {
   return rows.filter((row) => !seen.has(row.canonicalIdentity) && seen.add(row.canonicalIdentity)).map((candidate) => {
     const producer = wordsOf(candidate.producerName), wine = wordsOf(candidate.wineName);
     const all = [...producer, ...wine];
-    return { candidate, producerName: producerOf(candidate.producerName), producer, wine, all, names: new Set(all),
+    return { candidate, full: fullNames({ producer: candidate.producerName, wine: candidate.wineName }), said: readRowText(`${candidate.producerName} ${candidate.wineName}`).name.split(" "), producer, wine, all, names: new Set(all),
       label: [...new Set(all)].sort().join(" "), confirmable: times.get(candidate.canonicalIdentity) === 1 };
   });
 }
@@ -192,8 +204,8 @@ function compareWords({ words, years, cases }: Reading): Compare {
 function rankSuggestions(row: MatchQuestion, entries: Entry[]): RowMatch {
   const reading = readRowText(row.text);
   if (reading.words.length === 0) return { id: row.id, preselected: false, suggestions: [] };
-  const named = row.producer?.trim() && row.wine?.trim();
-  const compare: Comparisons = { all: compareWords(reading), producer: named ? compareWords(readRowText(row.producer!)) : null, producerName: named ? producerOf(row.producer!) : null, wine: named ? compareWords(readRowText(row.wine!)) : null };
+  const named = row.producer?.trim() && row.wine?.trim() ? { producer: row.producer, wine: row.wine } : null;
+  const compare: Comparisons = { all: compareWords(reading), producer: named && compareWords(readRowText(named.producer)), wine: named && compareWords(readRowText(named.wine)), full: named && fullNames(named), said: reading.name.split(" ") };
   const top: Scored[] = [];
   let best: Scored | undefined;
   let agreeing = 0;

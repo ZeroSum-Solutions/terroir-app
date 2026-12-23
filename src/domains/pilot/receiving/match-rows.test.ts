@@ -130,7 +130,26 @@ describe("matchDeliveryRows", () => {
   ])("offers but does not preselect %s / %s for %s / %s, where the producer ends elsewhere", async (producer, name, listedProducer, listedName) => {
     const listed = wine(listedProducer, listedName, 2019);
     const [result] = await matchDeliveryRows({ scope, rows: [{ id: "row", text: `${producer} ${name} 2019 750 ml`, producer, wine: name }] }, { catalog: { listApproved: async () => [listed] } });
-    expect(result).toMatchObject({ preselected: false, suggestions: [{ candidate: { packageId: listed.packageId }, differs: ["producer"], confirmable: true }] });
+    expect(result).toMatchObject({ preselected: false, suggestions: [{ candidate: { packageId: listed.packageId }, differs: ["producer", "wine"], confirmable: true }] });
+  });
+  const named = async (producer: string, name: string, catalog: ApprovedCatalogRow[]) => (await matchDeliveryRows({ scope, rows: [{ id: "row", text: `${producer} ${name} 2019 750 ml`, producer, wine: name }] }, { catalog: { listApproved: async () => catalog } }))[0];
+  it("does not take the wine that is left when the producer rules the other one out", async () => {
+    const left = wine("Casa", "Sol", 2019), split = wine("Casa Del", "Sol", 2019);
+    for (const catalog of [[split, left], [left]]) expect(await named("Casa", "Del Sol", catalog)).toMatchObject({ preselected: false });
+    expect((await named("Casa", "Del Sol", [left])).suggestions).toMatchObject([{ differs: ["wine"], confirmable: true }]);
+    expect((await match("Casa Del Sol 2019 750 ml", [left])).preselected).toBe(false);
+    expect((await named("Casa", "Del Sol", [left, wine("Casa", "Del Sol", 2019)])).preselected).toBe(true);
+  });
+  it.each([["Casa", "Red 北", "Casa", "Red"], ["Casa", "Red", "Casa", "Red 北"], ["Casa Κτήμα", "Red Άλφα Βήτα", "Casa Κτήμα", "Red Άλφα"]])("does not take %s / %s for %s / %s: a word in another script is part of the name", async (producer, name, listedProducer, listedName) => {
+    const listed = wine(listedProducer, listedName, 2019);
+    expect(await named(producer, name, [listed])).toMatchObject({ preselected: false, suggestions: [{ differs: ["wine"] }] });
+    expect((await match(`${producer} ${name} 2019 750 ml`, [listed])).preselected).toBe(false);
+  });
+  it("still preselects when only a year, a size or a pack is left over", async () => {
+    for (const name of ["Red 北 2019", "Red 北 750 ml", "Red 北 6x750", "2019 Red 北 12x75cl", "Casa Red 北"]) expect((await named("Casa", name, [wine("Casa", "Red 北", 2019)])).preselected).toBe(true);
+  });
+  it("reads a name that JavaScript also uses", async () => {
+    expect((await named("Constructor", "Red", [wine("Constructor", "Red", 2019), wine("Other", "Blue", 2019)])).preselected).toBe(true);
   });
   it("still preselects a producer that differs only in accents, case, commas or a usual short form", async () => {
     for (const producer of ["CHATEAU, Casa del", "Ch. Casa Del"]) {
