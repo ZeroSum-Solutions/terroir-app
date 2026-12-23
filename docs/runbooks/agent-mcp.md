@@ -23,7 +23,7 @@ integer: up to 100 for `stock_list` and `bottles_list`, up to 200 for `catalog_l
 `stock_list` takes `query` (words that must all match: producer, wine, vintage year or `nv`, place name,
 status), `placeId`, `limit` and `cursor`. Pass `nextCursor` back unchanged as `cursor`, with the same `query`
 and `placeId`, until it is null. With a filter, a page can be short or empty and still have more after it.
-`totalSummaryRows` counts every row at the venue, before the filters.
+`totalSummaryRows` counts every row at active places, before the filters. `query` never matches an id.
 
 Each row has a `kind`:
 
@@ -39,6 +39,12 @@ To count bottles on hand, add `bottleCount` only where `addToTotal` is true, ove
 If stock changes between two pages, the tool answers with an error (status 409) instead of an empty list.
 Discard the pages already read and start again without a cursor. A malformed cursor, or one from another
 venue, is refused the same way (status 400).
+
+`bottleCount` counts sealed packages, whatever the container.
+
+`bottles_list` gives no such warning. Each page is a separate read, so a bottle added or moved between pages
+can be missed, and a status already read can be out of date. If stock may have changed, start again without
+`afterBottleId`, and use `stock_list` to count bottles.
 
 To go from a row to one bottle, pass its `packageId` to `bottles_list`, then a `bottleId` to
 `bottle_history`. An `open` row carries its own `bottleId`. Places switched off are left out of `stock_list`
@@ -59,13 +65,15 @@ It cannot receive, count, move, sell or change anything, and it never returns co
   `can_reconcile_pos`, `enter_cost`, `view_cost`) or mid-session grant changes; the database
   grant and live denial suite remain the real enforcement boundary.
 - The app and database enforce the boundary, not the tool. `agent-viewer-live.test.ts` signs in
-  as the viewer and proves:
-  - all 14 pilot writer functions/procedures (plus alternate capability branches like `reverse`
-    and `move`) refuse it (`42501`, `*_DENIED`),
+  as the viewer and, when it is run against the local stack, checks that:
+  - every pilot writer function/procedure in its pinned list (plus alternate capability branches like `reverse`
+    and `move`) refuses it (`42501`, `*_DENIED`),
   - direct table/column writes on pilot, stock, scope, receipts, and collection tables are refused,
   - the viewer has 0 legacy `memberships` rows, cannot read seeded cost projections (`42501` /
     empty, with `a1Cost` as positive control), cannot widen its own grant, and leaves the ledger
-    unchanged.
+    unchanged,
+  - the stock, bottle and history reads answer for its own venue and refuse stock that is really
+    there in another venue of the same business.
 - The client only calls the four GET routes above (exact paths), only on the local origin, follows no
   redirects, caps response bodies at 2 MB, deduplicates concurrent sign-ins, applies rotated
   `Set-Cookie` headers on GETs, and keeps cookies in memory only. Always run through

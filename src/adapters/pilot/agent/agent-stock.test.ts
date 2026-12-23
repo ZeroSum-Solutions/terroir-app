@@ -31,7 +31,13 @@ type Bottle = { bottleId: string; status: string; placeId: string };
 
 const LOTS = 100;
 
-/** 250 summary rows: 100 lot rows of 3 sealed, 100 open bottles, and 50 groups of 2 tracked among those 3. */
+/** The first lots are tracked bottle by bottle; the rest have no bottle rows at all. */
+const TRACKED = 75;
+
+/**
+ * 250 summary rows: 100 lot rows of 3 sealed, and for each tracked lot one open bottle
+ * and one group of its 3 sealed bottles (0154 refuses a tracked count other than the balance).
+ */
 function venueOf250(): Venue {
   const r = random(7);
   const wines = packages();
@@ -47,8 +53,9 @@ function venueOf250(): Venue {
     venue.balances.push({ lotId: lot.id, accountId: r.uuid(), placeId, quantity: 3, postingVersion: 1, accountActive: true });
     const add = (status: "sealed" | "open", remainingMl: number) =>
       venue.bottles.push({ id: r.uuid(), lotId: lot.id, placeId, status, remainingMl, retired: false, stateVersion: 1 });
+    if (n >= TRACKED) continue;
     add("open", 300);
-    if (n % 2 === 0) { add("sealed", lot.identity.volume_ml); add("sealed", lot.identity.volume_ml); }
+    for (let sealed = 0; sealed < 3; sealed += 1) add("sealed", lot.identity.volume_ml);
   }
   return venue;
 }
@@ -159,10 +166,10 @@ describe("stock_list over the paged stock route", () => {
   it("does not count tracked sealed bottles twice", async () => {
     const { rows } = await readAll(agent().run, { ...ids, limit: MAX_STOCK_ROWS });
     const onHand = rows.filter((row) => row.addToTotal).reduce((sum, row) => sum + row.bottleCount, 0);
-    expect(onHand).toBe(LOTS * 3 + LOTS);
+    expect(onHand).toBe(LOTS * 3 + TRACKED);
     const groups = rows.filter((row) => row.kind === "group");
-    expect(groups).toHaveLength(50);
-    expect(groups.every((row) => !row.addToTotal && row.bottleId === null && row.bottleCount === 2)).toBe(true);
+    expect(groups).toHaveLength(TRACKED);
+    expect(groups.every((row) => !row.addToTotal && row.bottleId === null && row.bottleCount === 3)).toBe(true);
     expect(rows.find((row) => row.kind === "lot")).toMatchObject({ bottleCount: 3, remainingMl: null, bottleId: null, addToTotal: true });
     expect(rows.find((row) => row.kind === "open")).toMatchObject({ bottleCount: 1, remainingMl: 300, addToTotal: true });
     const description = findReadCommand("stock_list")?.description ?? "";
@@ -183,6 +190,21 @@ describe("stock_list over the paged stock route", () => {
     expect(wine.length).toBeGreaterThan(5);
     const none = dataOf(await run("stock_list", { ...ids, query: "no such wine" }));
     expect(none).toMatchObject({ rows: [], nextCursor: null, totalSummaryRows: 250 });
+  });
+
+  it("finds a vintage by the wine's year, never by digits inside an id", async () => {
+    // A 2020 wine whose lot id holds "2019"; no wine in this venue is a 2019.
+    const lot = venue.lots[0];
+    const id = `20190000${lot.id.slice(8)}`;
+    for (const row of [...venue.balances, ...venue.bottles]) if (row.lotId === lot.id) row.lotId = id;
+    lot.id = id;
+    const { run } = agent();
+    expect((await readAll(run, { ...ids, query: "2019" })).rows).toEqual([]);
+    const right = (await readAll(run, { ...ids, query: "2020" })).rows;
+    expect(right.filter((row) => row.lotId === id).map((row) => row.kind).sort()).toEqual(["group", "lot", "open"]);
+    for (const hidden of [id, lot.identity.package_id, lot.identity.wine_id]) {
+      expect((await readAll(run, { ...ids, query: hidden })).rows, hidden).toEqual([]);
+    }
   });
 
   it("says stock changed, never an empty list, when the fingerprint is stale", async () => {
@@ -252,6 +274,24 @@ describe("bottles_list over the exact-bottle page", () => {
     const place = venue.places[1].id;
     expect((await readBottles({ placeId: place })).map((row) => row.bottleId))
       .toEqual(expected.filter((row) => row.custody_location_id === place).map((row) => row.bottle_id));
+  });
+
+  it("can miss a bottle added between pages, so the description says to start again", async () => {
+    const { run } = agent();
+    const lot = venue.lots[0];
+    const input = { ...ids, packageId: lot.identity.package_id };
+    const first = dataOf(await run("bottles_list", { ...input, limit: 5 }));
+    // Its id sorts before the page already read.
+    const added = "00000000-0000-4000-8000-00000000abcd";
+    venue.bottles.push({ id: added, lotId: lot.id, placeId: venue.places[1].id, status: "open", remainingMl: 100, retired: false, stateVersion: 1 });
+    const rest = dataOf(await run("bottles_list", { ...input, limit: 100, afterBottleId: first.nextAfterBottleId }));
+    expect(rest.nextAfterBottleId).toBeNull();
+    expect((rest.bottles as Bottle[]).map((row) => row.bottleId)).not.toContain(added);
+    const again = dataOf(await run("bottles_list", { ...input, limit: 5 }));
+    expect((again.bottles as Bottle[])[0].bottleId).toBe(added);
+    const description = findReadCommand("bottles_list")?.description ?? "";
+    expect(description).toMatch(/Each page is a separate read/);
+    expect(description).toMatch(/start again without afterBottleId, and use stock_list to count/);
   });
 
   it("asks for packageId in plain words, and refuses an answer for another package", async () => {

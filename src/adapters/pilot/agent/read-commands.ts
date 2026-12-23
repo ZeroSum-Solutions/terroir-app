@@ -247,15 +247,16 @@ function projectHistory(value: z.infer<typeof historySchema>, input: ScopeInput 
 }
 
 const STOCK_LIST_DESCRIPTION = [
-  "Searches and pages through all active stock at one venue. Read only.",
+  "Searches and pages through all stock at one venue's active places; a place that is switched off is left out. Read only.",
   "Rows come in three kinds. lot: every sealed bottle of one lot at one place.",
   "open: one open bottle, with the ml left in it.",
   "group: individually tracked bottles of a lot at a place. A sealed group is part of its lot row's bottleCount,",
   "not extra stock; a closed group is finished bottles, not stock.",
   "To count bottles on hand, add bottleCount only where addToTotal is true; never add lot and group rows together.",
+  "bottleCount counts sealed packages, whatever the container.",
   "remainingMl is per bottle, and null on lot rows.",
   "Pass nextCursor back as cursor until it is null: with query or placeId a page can be short or empty and still have more after it.",
-  "totalSummaryRows counts every row at the venue, before query and placeId.",
+  "totalSummaryRows counts every row at active places, before query and placeId.",
   "If stock changes between pages you get an error: start again without a cursor.",
 ].join(" ");
 
@@ -292,9 +293,11 @@ export const READ_COMMANDS = [
   defineCommand({
     name: "bottles_list",
     title: "List tracked bottles of one wine package",
-    description: "Lists the individually tracked bottles (sealed, open or closed) of one wine package at a venue, a page at a time. "
+    description: "Lists the individually tracked bottles (sealed, open or closed) of one wine package at a venue's active places, a page at a time. "
       + "Closed bottles are finished. Sealed bottles here are already in stock_list's lot rows, and sealed stock that is not tracked "
-      + "bottle by bottle is not listed. Pass nextAfterBottleId back as afterBottleId until it is null. Read only.",
+      + "bottle by bottle is not listed. Pass nextAfterBottleId back as afterBottleId until it is null. "
+      + "Each page is a separate read and nothing warns you if stock changes between pages: a bottle can be missed or its status be out of date. "
+      + "If stock may have changed, start again without afterBottleId, and use stock_list to count bottles. Read only.",
     input: z.object({
       ...scopeShape, placeId, limit: stockLimit,
       packageId: namedId("packageId is required: use a packageId from stock_list.").describe("packageId from a stock_list row."),
