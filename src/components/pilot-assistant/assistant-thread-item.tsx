@@ -18,6 +18,8 @@ export type AssistantThreadEntry = {
   proposal?: AnyProposalView | AnyProposalSummary;
   /** The server hasn't stored how this turn ended yet. */
   pending?: boolean;
+  /** Unfinished for so long that the server takes its first attempt as lost. */
+  overdue?: boolean;
   reloadedProposal?: { id: string; status: string | null };
 };
 
@@ -64,6 +66,7 @@ function summarizeEvidence(groups: readonly EvidenceGroup[]): { labels: string[]
 const RELOADED_NOTE: Record<string, string> = {
   pending: "This is waiting for a decision. You can confirm or reject it on Today.",
   executed: "This was confirmed. The details are on Today.",
+  undone: "This was confirmed and then undone. The details are on Today.",
   rejected: "This was rejected, so stock didn’t change.",
   failed: "This couldn’t be saved, so stock didn’t change.",
   stale: "Something changed before this was confirmed, so it wasn’t saved.",

@@ -1,16 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { ArrowUp, ChevronRight, ClipboardCheck, GlassWater, History, Plus, RotateCcw, Sparkles, Square, Wine, X } from "lucide-react";
 
-import { PressButton } from "@/components/terroir-ui/press-button";
-import { emitProposalChanged } from "@/lib/pilot/assistant-events";
 import type { AssistantEntityContext, AssistantScope, PastChat } from "./assistant-api";
+import { AssistantMessages } from "./assistant-messages";
 import { AssistantThreadItem } from "./assistant-thread-item";
 import { AssistantPendingItem } from "./assistant-pending-item";
 import { ContextChip, ResendContext, resendAbout } from "./context-chip";
+import { EarlierTurns } from "./earlier-turns";
 import { PastChats } from "./past-chats";
-import { NOTICE_ACTIONS, type RemovedEntity } from "./turn-attempt";
+import type { RemovedEntity } from "./turn-attempt";
 import { useAssistantConversation } from "./use-assistant-conversation";
 import { usePastChats } from "./use-past-chats";
 import past from "./past-chats.module.css";
@@ -21,6 +21,8 @@ const STARTER_PROMPTS = [
   { prompt: "Which bottles are open?", title: "Which bottles are open?", chip: "Open bottles", subtitle: "Open bottles and how much is left in each", icon: GlassWater },
   { prompt: "Why are we short?", title: "Why are we short?", chip: "Why are we short?", subtitle: "Where the last count and the records don’t agree", icon: ClipboardCheck },
 ] as const;
+
+const AFRESH = " Start a new chat to ask about what’s on screen now.";
 
 export type PilotAssistantSheetProps = {
   scope: AssistantScope;
@@ -47,14 +49,9 @@ export function PilotAssistantSheet({
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
   const isOpen = open ?? internalOpen;
 
-  const handleProposalChanged = useCallback(() => {
-    emitProposalChanged({ businessId: scope.businessId, venueId: scope.venueId });
-    onProposalChanged?.();
-  }, [scope.businessId, scope.venueId, onProposalChanged]);
-
   const chats = usePastChats(scope, isOpen && visible);
   const state = useAssistantConversation({
-    scope, route, selectedEntity, removed: dropped, onRemovalUsed: onDropUsed, onProposalChanged: handleProposalChanged, held: chats.forgetting !== null,
+    scope, route, selectedEntity, removed: dropped, onRemovalUsed: onDropUsed, onProposalChanged, held: chats.forgetting !== null, shown: isOpen && visible,
   });
   const onScreen = { route, entity: selectedEntity };
   const { locked, pending } = state;
@@ -223,43 +220,7 @@ export function PilotAssistantSheet({
         </div>
       </header>
 
-      {state.alert ? (
-        <div className={styles.alertBanner} role="alert" data-alert-kind={state.alert.kind}>
-          <p className={styles.alertText}>{state.alert.message}</p>
-          <ResendContext attempt={state.resends.retry} onScreen={onScreen} className={styles.alertText}>{(about) => `Retry asks about ${about}.`}</ResendContext>
-          <div className={styles.alertActions}>
-            {state.canRetry ? (
-              <PressButton tone="secondary" className={styles.glassActionBtn} onClick={state.retry} disabled={locked}>
-                {state.retryOpensChat ? "Open that chat" : "Retry"}
-              </PressButton>
-            ) : null}
-            {state.alert.kind === "conflict" && state.conversationId ? (
-              <PressButton tone="secondary" className={styles.glassActionBtn} onClick={() => void state.reload()} disabled={locked}>
-                Reload
-              </PressButton>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-      {state.notice && !pastOpen ? (
-        <div className={past.notice} role="status">
-          <p className={past.note}>{state.notice.message}</p>
-          <ResendContext attempt={state.resends.overdue} onScreen={onScreen} className={past.note}>{(about) => `It was asked about ${about}.`}</ResendContext>
-          {state.notice.action ? (
-            <PressButton tone="secondary" className={styles.glassActionBtn} onClick={state.act} disabled={locked}>
-              {NOTICE_ACTIONS[state.notice.action]}
-            </PressButton>
-          ) : null}
-        </div>
-      ) : null}
-      {!pastOpen && (chats.forgetting || chats.problem) ? (
-        <div className={past.notice} role={chats.problem ? "alert" : "status"}>
-          <p className={past.note}>{!chats.problem ? "Forgetting that chat…" : chats.problem.unsure ? chats.problem.message : `That chat wasn’t forgotten. ${chats.problem.message}`}</p>
-          {chats.problem ? (
-            <PressButton tone="secondary" className={styles.glassActionBtn} onClick={openPast}>Past chats</PressButton>
-          ) : null}
-        </div>
-      ) : null}
+      <AssistantMessages state={state} chats={chats} onScreen={onScreen} pastOpen={pastOpen} onOpenPast={openPast} />
       {pastOpen ? (
         <PastChats status={chats.status} chats={chats.chats} message={chats.message} venueLabel={venueLabel} openId={state.conversationId}
           locked={locked} forgetting={chats.forgetting} problem={chats.problem}
@@ -286,7 +247,7 @@ export function PilotAssistantSheet({
                     <History className={styles.icon} />
                   </span>
                   <span className={styles.starterBody}>
-                    <span className={styles.starterTitle}>Continue last chat</span>
+                    <span className={styles.starterTitle}>Continue newest chat</span>
                     <span className={styles.starterSubtitle}>{lastChat.firstQuestion}</span>
                   </span>
                   <ChevronRight className={styles.starterArrow} aria-hidden="true" />
@@ -315,6 +276,8 @@ export function PilotAssistantSheet({
             </div>
           </div>
         ) : (
+          <>
+          <EarlierTurns key={state.conversationId} {...state.earlier} />
           <ol className={styles.threadList}>
             {state.entries.map((entry) => (
               <AssistantThreadItem
@@ -326,6 +289,7 @@ export function PilotAssistantSheet({
             ))}
             {pending ? <AssistantPendingItem question={pending} stopping={state.stopping} /> : null}
           </ol>
+          </>
         )}
       </div>
 
@@ -349,11 +313,11 @@ export function PilotAssistantSheet({
       <div className={styles.composerDock}>
         {starters.map(({ prompt, title, chip, noteId, again }) => (
           <ResendContext key={prompt} attempt={again} onScreen={onScreen} id={noteId} className={styles.resendNote}>
-            {(about) => `We may already have “${isEmpty ? title : chip}”, so tapping it sends it as it was, about ${about}. Start a new chat to ask about what’s on screen now.`}
+            {(about) => `We may already have “${isEmpty ? title : chip}”, so tapping it sends it as it was, about ${about}.${state.canAskAfresh(again) ? AFRESH : ""}`}
           </ResendContext>
         ))}
         <ResendContext attempt={inBox} onScreen={onScreen} id={boxNoteId} className={styles.resendNote}>
-          {(about) => `We may already have this question, so Ask sends it as it was, about ${about}. Start a new chat to ask about what’s on screen now.`}
+          {(about) => `We may already have this question, so Ask sends it as it was, about ${about}.${state.canAskAfresh(inBox) ? AFRESH : ""}`}
         </ResendContext>
         <form className={styles.composer} onSubmit={handleSubmit}>
           <label htmlFor={inputId} className={styles.srOnly}>Ask Terroir a question</label>

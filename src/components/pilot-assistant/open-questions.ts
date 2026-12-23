@@ -9,6 +9,14 @@ export type OpenQuestion = Readonly<{
   unsure: boolean;
   /** Its chat was seen holding it unfinished. Then the thread shows it, not the message box. */
   held: boolean;
+  /**
+   * A first question whose chat wasn't found, or couldn't be looked for. Its
+   * request may have reached the server or still will, so it only ever goes again
+   * under the key it was asked with: under a new one, it could be prepared twice.
+   */
+  missing?: boolean;
+  /** The person left the chat it was asked in. */
+  left?: boolean;
 }>;
 
 /** Whether this question was asked in that chat. A first question knows its chat only by the start key. */
@@ -28,8 +36,13 @@ export const findOpen = (open: readonly OpenQuestion[], attempt: TurnAttempt) =>
  */
 export function heldBefore(open: readonly OpenQuestion[], attempt: TurnAttempt): TurnAttempt | null {
   const before = findOpen(open, attempt);
-  return before?.unsure ? before.attempt : null;
+  if (before?.unsure) return before.attempt;
+  // A new chat is how a person asks about something else, so once theirs was left it has to be about the same thing.
+  const aboutTheSame = ({ screen }: TurnAttempt) => screen.entity?.kind === attempt.screen.entity?.kind && screen.entity?.id === attempt.screen.entity?.id;
+  return open.find((item) => item.missing && item.attempt.message === attempt.message && (!item.left || aboutTheSame(item.attempt)))?.attempt ?? null;
 }
+/** Whether its chat was left, so that a new chat is no way to ask the same words afresh. */
+export const wasLeft = (open: readonly OpenQuestion[], attempt: TurnAttempt) => findOpen(open, attempt)?.left === true;
 /** Once a turn is answered, nothing else can take it. */
 export const withoutTurn = (open: readonly OpenQuestion[], attempt: TurnAttempt) => open.filter((item) => !sameTurn(item.attempt, attempt));
 
@@ -43,7 +56,18 @@ export function mayBeTaken(outcome: AssistantApiErrorOutcome): boolean {
 export function remember(open: readonly OpenQuestion[], attempt: TurnAttempt, sentAt: number, unsure: boolean): OpenQuestion[] {
   const before = findOpen(open, attempt);
   return [...open.filter((item) => item !== before),
-    { attempt: before?.unsure ? before.attempt : attempt, sentAt, unsure: unsure || before?.unsure === true, held: before?.held === true }];
+    { ...before, attempt: before?.unsure ? before.attempt : attempt, sentAt, unsure: unsure || before?.unsure === true, held: before?.held === true }];
+}
+
+/**
+ * After looking for a stopped question that the server doesn't hold. In a chat
+ * that had started, the next question takes its number, so it can't be taken
+ * twice and is let go. A first question is kept as missing, with every earlier
+ * try under the same key.
+ */
+export function notFound(open: readonly OpenQuestion[], attempt: TurnAttempt, sentAt: number): OpenQuestion[] {
+  if (attempt.conversationId) return remember(withoutTurn(open, attempt), attempt, sentAt, false);
+  return remember(open, attempt, sentAt, true).map((item) => (item.unsure && sameTurn(item.attempt, attempt) ? { ...item, missing: true } : item));
 }
 
 /**
@@ -69,7 +93,7 @@ export function settleWith(open: readonly OpenQuestion[], chat: ReloadConversati
       if (item.unsure) answered.push(item.attempt);
       return [];
     }
-    return [{ ...item, unsure: true, held: true, attempt: { ...item.attempt, conversationId: id, startKey: undefined, removed: item.unsure ? item.attempt.removed : null } }];
+    return [{ sentAt: item.sentAt, unsure: true, held: true, attempt: { ...item.attempt, conversationId: id, startKey: undefined, removed: item.unsure ? item.attempt.removed : null } }];
   });
   return { open: left, answered, taken };
 }
@@ -77,9 +101,13 @@ export function settleWith(open: readonly OpenQuestion[], chat: ReloadConversati
 /**
  * Leaving a chat: the questions that nobody can settle from the next one, and
  * the rest. A removal made for a lost one then lasts one more question, even if
- * its answer turns up later. The chip shows that, and nothing extra is sent.
+ * its answer turns up later. The chip shows that, and nothing extra is sent. A
+ * first question is kept as missing: asked again, it goes under its own key.
  */
 export function leaveBehind(open: readonly OpenQuestion[]): { open: OpenQuestion[]; lost: string[] } {
-  const stays = (item: OpenQuestion) => item.held || !item.unsure;
-  return { open: open.filter(stays), lost: open.filter((item) => !stays(item)).map((item) => item.attempt.message) };
+  const settled = (item: OpenQuestion) => item.held || !item.unsure;
+  return {
+    open: open.flatMap((item) => (settled(item) ? [item] : item.attempt.conversationId ? [] : [{ ...item, missing: true, left: true }])),
+    lost: open.filter((item) => !settled(item) && !item.missing).map((item) => item.attempt.message),
+  };
 }
