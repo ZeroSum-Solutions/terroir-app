@@ -221,7 +221,7 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
     finally { if (intent.sameLifetime()) update({ phase: "idle", retentionUncertain: current.current.blocked || current.current.outstanding > 0 || savedVersion.current !== localVersion.current }); }
   }
   async function retryRetention() {
-    if (current.current.verification !== "verified" || current.current.identity !== identity || !scope || !live.allowed || !current.current.draft || current.current.phase !== "idle") return false;
+    if (current.current.verification !== "verified" || current.current.identity !== identity || !scope || !live.allowed || !current.current.draft || recordId.current === null || current.current.phase !== "idle") return false;
     const intent = capture(), desired = current.current.draft!; update({ phase: "recovering", retentionUncertain: true });
     try {
       await serial.current; intent.check();
