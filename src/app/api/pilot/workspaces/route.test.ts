@@ -26,12 +26,14 @@ beforeEach(() => {
 });
 
 describe("authenticated workspace projection", () => {
-  it("returns only scope labels and capabilities, without either actor identity", async () => {
+  it("names the signed-in account beside its scope labels and capabilities, and never its ledger actor", async () => {
     const response = await GET(new Request("http://localhost/api/pilot/workspaces"));
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("vary")).toBe("Cookie");
-    expect(await response.json()).toEqual({ contexts: [{ kind: "business", tenantId: id(1), tenantName: "Venue owner", venueId: id(2), venueName: "North", capabilities: { receive: false, correct: false, service: true, count: false, collection: false } }] });
+    const answer = await response.json();
+    expect(JSON.stringify(answer)).not.toContain(id(4));
+    expect(answer).toEqual({ accountId: id(3), contexts: [{ kind: "business", tenantId: id(1), tenantName: "Venue owner", venueId: id(2), venueName: "North", capabilities: { receive: false, correct: false, service: true, count: false, collection: false } }] });
   });
 
   it("requests only unrevoked grants for the ledger actor in stable id order", async () => {
@@ -204,7 +206,7 @@ describe("workspace authority from signed-in scope readers", () => {
     // The listing consumes a business 403 and still publishes the personal list.
     const response = await workspaces(memberA.auth_user_id, []);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ contexts: [] });
+    expect(await response.json()).toEqual({ accountId: memberA.auth_user_id, contexts: [] });
   });
 
   it("returns only the exact venue and gives an owner no implicit flags", async () => {
@@ -271,12 +273,12 @@ describe("workspace authority from signed-in scope readers", () => {
   it("omits an owned personal context without collection management", async () => {
     const response = await workspaces(memberA.auth_user_id, [{ ...personalGrant, can_manage_collection: false }]);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ contexts: [] });
+    expect(await response.json()).toEqual({ accountId: memberA.auth_user_id, contexts: [] });
   });
 
   it("omits an unowned personal context even with a collection grant", async () => {
     const response = await workspaces(memberB.auth_user_id, [{ ...personalGrant, actor_id: memberB.id }]);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ contexts: [] });
+    expect(await response.json()).toEqual({ accountId: memberB.auth_user_id, contexts: [] });
   });
 });

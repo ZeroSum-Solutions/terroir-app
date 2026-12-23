@@ -1,8 +1,9 @@
 import { readVenueSettings, saveVenueSettings, VenueSettingsRefusal } from "@/adapters/pilot/venue-settings/venue-settings";
 import { VENUE_SETTINGS_REFUSALS } from "@/domains/pilot/venue-settings/contract";
-import { saveVenueSettingsRequestSchema } from "@/domains/pilot/venue-settings/save-request";
+import { saveVenueSettingsBodySchema } from "@/domains/pilot/venue-settings/save-request";
 import type { VenueScope } from "@/domains/pilot/venue-settings/currency-port";
 import { noteFailure } from "@/lib/observability/note-failure";
+import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { NO_STORE, PILOT_UUID, pilotJson } from "@/lib/pilot/scope-context";
 
 import { noQuery, setupBody, setupRoute } from "../setup-http";
@@ -41,8 +42,12 @@ export async function GET(request: Request): Promise<Response> {
   return settingsRoute(async ({ client, userId }) => ({ ...await readVenueSettings(client, scope), accountId: userId }));
 }
 
-/** Saves the settings an owner confirmed, made from the version they were looking at. */
+/** Saves the settings an owner confirmed on their own page, made from the version they were looking at. */
 export async function POST(request: Request): Promise<Response> {
   if (!noQuery(request)) return pilotJson("Check the details and try again.", 400);
-  return settingsRoute(async ({ client }) => saveVenueSettings(client, await setupBody(request, saveVenueSettingsRequestSchema)));
+  return settingsRoute(async ({ client, userId }) => {
+    const { accountId, ...save } = await setupBody(request, saveVenueSettingsBodySchema);
+    if (accountId !== userId) throw new VenueSettingsRefusal(ACCOUNT_CHANGED);
+    return saveVenueSettings(client, save);
+  });
 }
