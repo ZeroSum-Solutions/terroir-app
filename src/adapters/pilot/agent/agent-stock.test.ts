@@ -328,6 +328,17 @@ describe("bottle_history over the history route", () => {
     expect(urls.at(-1)?.searchParams.get("bottleId")).toBe(input.bottleId);
   });
 
+  it("reads a bottle that was written off, and one whose write-off was undone", async () => {
+    const [first] = history.events, start = { ...history.bottle, remainingMl: 750, stateVersion: 1 };
+    const ended = { ...start, status: "closed" as const, remainingMl: 0, stateVersion: 2 }, back = { ...start, stateVersion: 3 };
+    const off = { ...first, kind: "write_off" as const, before: start, after: ended };
+    const undo = { ...history.events[1], kind: "undo" as const, before: ended, after: back, reversesEventId: off.eventId };
+    mock.history.mockResolvedValueOnce(historyFixture({ bottle: ended, events: [off] }));
+    expect(dataOf(await agent().run("bottle_history", input))).toMatchObject({ bottle: { status: "closed" }, events: [{ kind: "write_off", after: { status: "closed", remainingMl: 0 } }] });
+    mock.history.mockResolvedValueOnce(historyFixture({ bottle: back, events: [off, undo] }));
+    expect(dataOf(await agent().run("bottle_history", input))).toMatchObject({ events: [{ kind: "write_off" }, { kind: "undo", reversesEventId: off.eventId }] });
+  });
+
   it("names the likely cause when the bottle cannot be read, and refuses an answer for another bottle", async () => {
     mock.history.mockRejectedValueOnce(new Error("private detail"));
     expect(await agent().run("bottle_history", input)).toEqual({ kind: "error", status: 503,

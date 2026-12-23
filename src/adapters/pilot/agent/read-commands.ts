@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { BOTTLE_EVENT_KINDS } from "../../../domains/custody/bottle-event-kinds";
+
 /**
  * The agent's command list. One entry per read the CLI and the MCP server
  * offer; both surfaces are generated from this array, so a command exists
@@ -102,7 +104,7 @@ const historySchema = z.object({
   scope: scopeSchema, retired: z.boolean(),
   bottle: bottleStateSchema.extend({ bottleId: z.string(), lotId: z.string(), capturedCapacityMl: z.number() }),
   events: z.array(z.object({
-    eventId: z.string(), kind: z.enum(["open", "pour", "waste", "close", "undo", "count", "move"]),
+    eventId: z.string(), kind: z.enum(BOTTLE_EVENT_KINDS),
     custodyLocationId: z.string(), occurredAt: z.string(), recordedAt: z.string(),
     before: bottleStateSchema, after: bottleStateSchema, reversesEventId: z.string().nullable(),
   })),
@@ -314,7 +316,7 @@ export const READ_COMMANDS = [
   defineCommand({
     name: "bottle_history",
     title: "Read one bottle's history",
-    description: "Reads everything recorded for one tracked bottle, oldest first: opened, poured, wasted, closed, undone, counted and moved, "
+    description: "Reads everything recorded for one tracked bottle, oldest first: opened, poured, wasted, closed, undone, counted, moved and written off, "
       + "with its status and ml before and after. Get bottleId from bottles_list or an open stock_list row. "
       + "Does not say who did it. Read only.",
     input: z.object({
