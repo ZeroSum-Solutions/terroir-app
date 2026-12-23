@@ -15,6 +15,9 @@ const event = { preventDefault() {} } as FormEvent<HTMLFormElement>;
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 let value: ReturnType<typeof useReceiving>, root: Root | null, key = 30;
 let record: PrivateCostRecord | null, allowed: boolean, stock: Record<string, unknown>[];
+/** Every private record by its id. `record` is the one written last. */
+let records: Map<string, PrivateCostRecord>;
+const keep = (next: unknown) => { record = privateCostRecordSchema.parse(next); records.set(record.id, record); };
 /** What the network does to the next stock request, and to the answer of the next discard. */
 let stockRequest: "arrives" | "lost" | "answer lost", discardAnswer: "arrives" | "lost";
 
@@ -35,23 +38,24 @@ async function server(raw: string | URL | Request, init?: RequestInit): Promise<
   if (path.endsWith("/cost-draft")) {
     if (!allowed) return response({ message: "Denied" }, 403);
     if (!body) { const wanted = new URL(String(raw), "http://localhost").searchParams.get("id");
-      return response({ scope: partition, record: record && (wanted ? record.id === wanted : ["draft", "prepared"].includes(record.state)) ? record : null }); }
-    const revision = (record?.id === body.id ? record!.revision : 0) + 1;
-    if (body.action === "save") record = privateCostRecordSchema.parse({ version: 1, id: body.id, revision, state: "draft", scope: partition, draft: body.draft, submission: null });
-    if (body.action === "prepare") record = privateCostRecordSchema.parse({ ...record, revision, state: "prepared", submission: body.submission });
+      return response({ scope: partition, record: (wanted ? records.get(wanted) : [...records.values()].find(item => ["draft", "prepared"].includes(item.state))) ?? null }); }
+    const saved = records.get(body.id), revision = (saved?.revision ?? 0) + 1;
+    if (body.expectedRevision !== revision - 1 || saved?.state === "abandoned") return response({ code: "conflict", message: "Conflict" }, 409);
+    if (body.action === "save") keep({ version: 1, id: body.id, revision, state: "draft", scope: partition, draft: body.draft, submission: null });
+    if (body.action === "prepare") keep({ ...saved, revision, state: "prepared", submission: body.submission });
     if (body.action === "abandon") {
-      if (record!.state === "recorded") return response({ code: "stock_operation_conflict", message: "Conflict" }, 409);
-      record = privateCostRecordSchema.parse({ ...record, revision, state: "abandoned", submission: null });
+      if (saved!.state === "recorded") return response({ code: "stock_operation_conflict", message: "Conflict" }, 409);
+      keep({ ...saved, revision, state: "abandoned", submission: null });
       if (discardAnswer === "lost") throw new Error("lost answer");
     }
     return response({ scope: partition, record });
   }
   if (path === "/api/pilot/receiving") {
     if (stockRequest === "lost") throw new Error("never arrived");
-    const reserved = record && ["prepared", "recorded"].includes(record.state) && record.submission?.operationKey === body.operationKey;
-    if (Boolean(body.costRecord) !== Boolean(reserved)) return response({ code: "stock_operation_conflict", message: "Conflict" }, 409);
+    const reserved = [...records.values()].find(item => ["prepared", "recorded"].includes(item.state) && item.submission?.operationKey === body.operationKey);
+    if (body.costRecord?.id !== reserved?.id) return response({ code: "stock_operation_conflict", message: "Conflict" }, 409);
     if (!stock.some(item => item.operationKey === body.operationKey)) stock.push(body);
-    if (body.costRecord) record = { ...record!, state: "recorded" };
+    if (reserved) keep({ ...reserved, state: "recorded" });
     if (stockRequest === "answer lost") throw new Error("lost answer");
     return response({ scope, status: "committed", canonicalSubmission: JSON.stringify(receiptSubmissionSchema.parse(body)), receipt: { operationKey: body.operationKey, receiptId: id(20), committedAt: "2026-10-14T00:00:00Z" }, balance: null });
   }
@@ -60,17 +64,22 @@ async function server(raw: string | URL | Request, init?: RequestInit): Promise<
 const stored = (part: string) => { const name = Object.keys(localStorage).find(item => item.includes(part)); return name ? localStorage.getItem(name) : null; };
 const pointer = () => stored("private-record");
 const keptRow = () => JSON.parse(stored(":delivery:")!).rows[0];
-/** Six bottles at $20, prepared, whose stock request went out as `sent`. */
-async function prepareSix(sent: typeof stockRequest) {
+/** Six bottles at $20, confirmed and not sent yet. */
+async function enterSix() {
   await mount(); await act(async () => value.setQuery("Wine")); await act(async () => value.search(event));
   await act(async () => value.setPackageCount("6")); await act(async () => value.setSourceRef("Invoice"));
   await act(async () => value.delivery.edit({ planned: "6", arrived: "6", excluded: "0" })); await act(async () => value.delivery.confirm());
   await act(async () => value.cost.enable()); await act(async () => value.cost.setAmount("20.00")); await act(async () => value.cost.setConfirmed(true));
+}
+/** The same, prepared, whose stock request went out as `sent`. */
+async function prepareSix(sent: typeof stockRequest) { await enterSix(); await sendSix(sent); }
+async function sendSix(sent: typeof stockRequest) {
   stockRequest = sent; await act(async () => value.confirm(event)); stockRequest = "arrives";
   expect(value.delivery.row?.status).toBe("prepared"); expect(record?.state).toBe(sent === "lost" ? "prepared" : "recorded"); expect(pointer()).not.toBeNull();
 }
-async function loseDiscardAnswer() {
-  await prepareSix("lost"); discardAnswer = "lost"; await act(async () => { await value.cost.abandon(); }); discardAnswer = "arrives";
+async function loseDiscardAnswer() { await prepareSix("lost"); await loseAnswer(); }
+async function loseAnswer() {
+  discardAnswer = "lost"; await act(async () => { await value.cost.abandon(); }); discardAnswer = "arrives";
   expect(record?.state).toBe("abandoned"); expect(keptRow().status).toBe("prepared"); expect(pointer()).not.toBeNull();
 }
 const tryAgain = async () => { let ok = false; await act(async () => { ok = await value.cost.retryRetention(); }); await settle(); return ok; };
@@ -100,14 +109,27 @@ function dieAfterOneWrite() {
   spies = [vi.spyOn(localStorage, "setItem").mockImplementation((name, data) => once(name, () => set(name, data))), vi.spyOn(localStorage, "removeItem").mockImplementation(name => once(name, () => remove(name)))];
   return () => writes;
 }
+/** A second window of the same person on this device. The first one stays in `value`. */
+async function openSecond() {
+  const seen = {} as { value: ReturnType<typeof useReceiving> }, second = createRoot(document.createElement("div"));
+  extra.push(second); await act(async () => second.render(<Harness onValue={next => { seen.value = next; }} />)); await settle(); return seen;
+}
+let extra: Root[] = [];
+async function closeAll() { for (const item of extra.splice(0)) await act(async () => item.unmount()); await unmount(); }
+/** The server answers at once, but every answer to a check of a cost arrives only when the returned function runs. */
+function delayCostChecks() {
+  let arrive = () => {}, asked = 0; const wait = new Promise<void>(resolve => { arrive = resolve; });
+  vi.mocked(fetch).mockImplementation(async (raw, init) => { const answer = await server(raw, init); if (String(raw).includes("/cost-draft") && !init?.body) { asked++; await wait; } return answer; });
+  return { asked: () => asked, arrive: async () => { await act(async () => arrive()); await settle(); } };
+}
 const ways = [["a reload", reload], ["trying again", tryAgain]] as const;
 
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  localStorage.clear(); sessionStorage.clear(); record = null; allowed = true; stock = []; stockRequest = "arrives"; discardAnswer = "arrives"; key = 30;
+  localStorage.clear(); sessionStorage.clear(); record = null; allowed = true; stock = []; records = new Map(); stockRequest = "arrives"; discardAnswer = "arrives"; key = 30;
   vi.stubGlobal("crypto", { randomUUID: () => id(key++) }); vi.stubGlobal("fetch", vi.fn(server));
 });
-afterEach(async () => { restoreStorage(); await unmount(); document.body.innerHTML = ""; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(async () => { restoreStorage(); await closeAll(); document.body.innerHTML = ""; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("a cost discard whose answer was lost", () => {
   it.each(ways)("asks for the numbers again after %s, and sends nothing without them", async (_name, recover) => {
@@ -190,5 +212,46 @@ describe("a cost discard whose answer arrives", () => {
   it("goes on without a reload once the browser keeps the opened row", async () => {
     await prepareSix("lost"); const allow = refuse("setItem", ":delivery:"); expect(await discard()).toBe(false); allow();
     await act(async () => { value.delivery.retryRetention(); }); await settle(); expect(await tryAgain()).toBe(true); expect(value.notice).toBe("The unsent cost was discarded."); await expectFreshReview();
+  });
+});
+
+describe("a cost discard with a second window open", () => {
+  const checks = [
+    ["first check", async () => { const late = delayCostChecks(); await openSecond(); return late; }],
+    ["check on coming back to the page", async () => { const late = delayCostChecks(); await openSecond(); await act(async () => requestPilotVisibilityCheck()); await settle(); expect(late.asked()).toBe(2); return late; }],
+    ["try at keeping the cost", async () => { const other = await openSecond(), late = delayCostChecks(); await act(async () => { void other.value.cost.retryRetention(); }); await settle(); return late; }],
+  ] as const;
+  it.each(checks)("keeps the cost added after the discard when the other window’s %s is answered late", async (_name, ask) => {
+    await prepareSix("lost"); const first = record!.id, late = await ask(); expect(late.asked()).toBeGreaterThan(0);
+    await act(async () => { expect(await value.cost.abandon()).toBe(true); });
+    await act(async () => value.delivery.confirm()); await act(async () => value.cost.enable()); await act(async () => value.cost.setAmount("20.00")); await act(async () => value.cost.setConfirmed(true));
+    await sendSix("answer lost"); const second = record!.id, kept = pointer(); expect(second).not.toBe(first); expect(JSON.parse(kept!).id).toBe(second);
+    await late.arrive(); expect(pointer()).toBe(kept);
+    await closeAll(); vi.mocked(fetch).mockImplementation(server); await mount();
+    expect(keptRow().status).toBe("prepared"); expect(value.pending?.submission).toMatchObject({ costRecord: { id: second } });
+    await act(async () => value.confirm(event)); expect(stock).toHaveLength(1); expect(keptRow().status).toBe("recorded"); expect(pointer()).toBeNull();
+  });
+  it("keeps the row as it was sent when a copy without a cost went out in another window", async () => {
+    await loseDiscardAnswer(); const submission = keptRow().submission;
+    expect(preparePendingReceipt(scope, candidate, submission)).not.toBeNull(); stock.push(submission);
+    await tryAgain(); expect(keptRow().status).toBe("prepared");
+    await reload(); expect(value.delivery.blocked).toBe(false); expect(value.recoveryBlocked).toBe(false);
+    await act(async () => value.confirm(event)); expect(stock).toHaveLength(1); expect(keptRow().status).toBe("recorded");
+  });
+  it("changes nothing while the browser can’t say whether a copy without a cost went out", async () => {
+    await loseDiscardAnswer(); const submission = keptRow().submission; await unmount();
+    expect(preparePendingReceipt(scope, candidate, submission)).not.toBeNull(); stock.push(submission);
+    const read = sessionStorage.getItem.bind(sessionStorage);
+    spies.push(vi.spyOn(sessionStorage, "getItem").mockImplementation(name => { if (name.includes("pending-receipt")) throw new Error("unreadable"); return read(name); }));
+    await mount(); expect(keptRow().status).toBe("prepared"); expect(pointer()).not.toBeNull(); expect(value.recoveryBlocked).toBe(true);
+    restoreStorage(); await reload(); expect(value.delivery.blocked).toBe(false); expect(value.recoveryBlocked).toBe(false);
+    await act(async () => value.confirm(event)); expect(stock).toHaveLength(1); expect(keptRow().status).toBe("recorded");
+  });
+  it("keeps the pointer when this window still shows the row in review but the kept row was sent", async () => {
+    await enterSix(); const other = await openSecond(); expect(other.value.cost.record?.state).toBe("draft"); expect(other.value.delivery.row?.status).toBe("review");
+    await sendSix("lost"); await loseAnswer();
+    await act(async () => { expect(await other.value.cost.retryRetention()).toBe(false); }); await settle();
+    expect(keptRow().status).toBe("prepared"); expect(pointer()).not.toBeNull(); expect(other.value.recoveryBlocked).toBe(true);
+    await closeAll(); await mount(); await expectFreshReview();
   });
 });
