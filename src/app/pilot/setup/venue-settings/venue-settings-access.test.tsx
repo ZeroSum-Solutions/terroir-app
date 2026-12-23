@@ -299,7 +299,7 @@ it("stops asking to save or undo what was cleared, also for the next account", a
   expect(page.textContent).toContain(UNDO);
   onList = () => venues(3, 4);
   await returnToTab();
-  expect(page.textContent).toContain(CLEARED);
+  expect(page.querySelector("[role=status]")?.textContent).toBe(CLEARED);
   expect(page.textContent).not.toContain(UNDO);
   account = id(people + 1);
   await returnToTab();
@@ -329,11 +329,11 @@ it.each(["the read after it", "a check already on its way", "a later check"])("s
   const saved = await commit(sent[0]);
   if (which === "a check already on its way") { onRead = check.wait; await returnToTab(); }
   if (which !== "a later check") put(STAFF);
-  onRead = now;
+  // The check that was on its way is the one that says it: the read after the save stays out.
+  onRead = which === "a check already on its way" ? later().wait : now;
   await save.open(saved);
   await check.open(now());
-  put(STAFF);
-  await returnToTab();
+  if (which === "a later check") { put(STAFF); await returnToTab(); }
   expect(shown()).toEqual(["Not set", "Euro (EUR)"]);
   expect(page.textContent).not.toMatch(/cleared|dropped/);
 });

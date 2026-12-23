@@ -208,7 +208,7 @@ export function VenueSettingsClient() {
   return (
     <HeldScreen held={held} onRetry={checkAgain} onClear={editing ? () => setCleared((value) => value + 1) : undefined} kept={editing ? undefined : ""}>
       <div className="grid gap-xl">
-        {load.kind === "choose" && load.note ? <p role="status" className="text-control text-ink-soft">{load.note}</p> : null}
+        {load.kind === "choose" && load.note ? <p role="status" className="text-control text-ink-soft">{CLEARED}</p> : null}
         {load.venues.length > 1 || !chosen ? (
           <label className="block text-control">Venue
             <SelectField className={INPUT} value={chosen?.venueId ?? ""} onChange={(event) => choose(event.target.value)}>
