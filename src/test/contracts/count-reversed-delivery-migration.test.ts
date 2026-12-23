@@ -47,17 +47,17 @@ describe("migration 0189", () => {
   });
   it("puts all three bodies back in the down file and drops the two checks and the read", () => {
     for (const [name, body] of before) expect(definition(down, name)).toBe(body);
-    expect(down.match(/^drop .*$/gm)).toEqual([`drop function ${UNDO}(public.agent_proposals);`, `drop function ${LOT}(uuid);`, `drop function ${READ}(uuid,uuid);`]);
-    expect(down.match(/^create .*?\(/gm)).toEqual(before.map(([name]) => `create or replace function ${name}(`));
+    expect(down.match(/^[ \t]*drop .*$/gim)).toEqual([`drop function ${UNDO}(public.agent_proposals);`, `drop function ${LOT}(uuid);`, `drop function ${READ}(uuid,uuid);`]);
+    expect(down.match(/^[ \t]*create .*?\(/gim)).toEqual(before.map(([name]) => `create or replace function ${name}(`));
   });
   it("closes the two new checks to everyone and opens the new read to signed-in people only", () => {
-    expect(up.match(/^create function .*?\(/gm)).toEqual([`create function ${LOT}(`, `create function ${UNDO}(`, `create function ${READ}(`]);
-    expect(up.match(/^create or replace function .*?\(/gm)).toEqual(before.map(([name]) => `create or replace function ${name}(`));
-    expect(up.match(/^(grant|revoke|drop|alter) .*$/gm)).toEqual([
+    expect(up.match(/^[ \t]*create function .*?\(/gim)).toEqual([`create function ${LOT}(`, `create function ${UNDO}(`, `create function ${READ}(`]);
+    expect(up.match(/^[ \t]*create or replace function .*?\(/gim)).toEqual(before.map(([name]) => `create or replace function ${name}(`));
+    expect(up.match(/^[ \t]*(grant|revoke|drop|alter) .*$/gim)).toEqual([
       ...[`${LOT}(uuid)`, `${UNDO}(public.agent_proposals)`].map((name) => `revoke execute on function ${name} from public,anon,authenticated,service_role;`),
       `revoke all on function ${READ}(uuid,uuid) from public,anon,authenticated,service_role;`,
       `grant execute on function ${READ}(uuid,uuid) to authenticated;`]);
-    expect(down).not.toMatch(/^(grant|revoke|alter) /m);
+    expect(down).not.toMatch(/^[ \t]*(grant|revoke|alter) /im);
   });
   it("is covered by the forward and rollback suites", () => {
     expect(FORWARD_SQL_SUITES).toContain(`supabase/tests/${NAME}.sql`);

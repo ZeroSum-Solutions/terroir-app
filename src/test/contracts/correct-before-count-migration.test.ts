@@ -63,7 +63,7 @@ describe("migration 0188", () => {
     expect(definition(down, WRAPPER)).toBe(wrapper);
     expect(definition(down, SERVICE)).toBe(service);
     expect(definition(down, ASSISTANT)).toBe(definition(sql("migrations", "0172_agent_count_proposals.sql"), ASSISTANT));
-    expect(down.match(/^create or replace function /gm)).toHaveLength(4);
+    expect(down.match(/^[ \t]*create or replace function /gim)).toHaveLength(4);
     for (const name of ["stock_internal.receipt_counted(uuid,uuid)", "stock_internal.count_stands(uuid)"]) expect(down).toContain(`drop function ${name};`);
   });
   it("lets nobody call the shared checks directly", () => {
