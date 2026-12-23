@@ -17,10 +17,11 @@ const answerSchema = z.strictObject({
  * Whether the error says that this very function is not there. The code alone is not enough: something missing
  * inside the function gives the same one, and so does the function with other arguments, which the API then
  * suggests in its hint. Those are faults, and falling back would hide them behind a slow read.
+ * The API's wording around the name may differ between its versions, so only the name is looked for.
  */
 function isReadMissing(error: unknown): boolean {
   const { code, message, hint } = error as { code?: unknown; message?: unknown; hint?: unknown };
-  if (code === "PGRST202") return String(message).startsWith(`Could not find the function public.${READ}(`) && !String(hint).includes(`public.${READ}(`);
+  if (code === "PGRST202") return String(message).includes(`public.${READ}(`) && !String(hint).includes(`public.${READ}(`);
   return code === "42883" && String(message).startsWith(`function public.${READ}(`);
 }
 

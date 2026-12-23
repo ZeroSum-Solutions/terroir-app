@@ -100,6 +100,7 @@ describe("when the live bottle read fails", () => {
   const missingSql = "function public.pilot_stock_live_bottles(p_business_id => uuid, p_venue_id => uuid, p_cap => integer) does not exist";
   it.each([
     ["the API does not know the function", LIVE_BOTTLES_MISSING],
+    ["an API that words it differently does not know it", { ...LIVE_BOTTLES_MISSING, message: "No function public.pilot_stock_live_bottles(p_business_id, p_cap, p_venue_id) was found" }],
     ["the database does not know it", { code: "42883", message: missingSql, details: null, hint: "No function matches the given name and argument types. You might need to add explicit type casts." }],
   ])("reads the bottle view when %s", async (_name, error) => {
     const run = failing(error);
