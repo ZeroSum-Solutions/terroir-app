@@ -38,10 +38,13 @@ export function wineIdentity(identity: StockIdentity): WineIdentity {
  * (`readStockSummary`, migration 0174): balances and open bottles one per row,
  * sealed and closed bottles counted per lot and place, in pages of at most 500
  * rows. It is a SECURITY INVOKER function, so the caller's row policies decide
- * what it sees, the same as the stock screen's `readPhysicalStock`. The tools
- * give the same answers over it as over the full bottle list (see
- * `assembleBottles`); only when the function is missing does the port fall
- * back to `readPhysicalStock`, which the stock screen keeps using unchanged.
+ * what it sees, the same as the stock screen's `readPhysicalStock`. Only when
+ * the function is missing does the port fall back to `readPhysicalStock`,
+ * which lists live bottles and only counts finished ones. The tools give the
+ * same answers over both (see `assembleBottles`), with one accepted
+ * difference: the summary also names places that hold only finished bottles,
+ * so past `UNSEEN_CHECK_MAX_PLACES` places it says it can't count unseen
+ * bottles where the full read still can. No stock quantity differs.
  *
  * A port is built per request, and it reads each scope ONCE and hands every
  * later tool call in the turn the same snapshot, a failed read included. So a

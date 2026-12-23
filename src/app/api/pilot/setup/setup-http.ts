@@ -6,6 +6,7 @@ import { SETUP_REFUSALS } from "@/domains/setup/onboarding-contract";
 import { PilotBodyError, readPilotJson } from "@/lib/pilot/request-body";
 import { NO_STORE, pilotJson } from "@/lib/pilot/scope-context";
 import { createClient } from "@/lib/supabase/server";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 /** Setup and team bodies: the largest is 200 wine lines. */
 export const SETUP_BODY_LIMIT = 131072;
@@ -15,6 +16,7 @@ type Session = { client: ReceivingDb; userId: string };
 async function signedInUser(client: ReceivingDb): Promise<{ userId: string } | { response: Response }> {
   const authenticated = await client.auth.getUser();
   if (authenticated.error || !authenticated.data.user) {
+    noteFailure(authenticated.error);
     const status = authenticated.error?.status;
     const unavailable = status === 0 || (status ?? 0) >= 500;
     return { response: pilotJson(unavailable ? "Setup is temporarily unavailable. Try again." : "Sign in again to continue.", unavailable ? 503 : 401) };
@@ -43,6 +45,7 @@ export async function setupRoute<T>(work: (session: Session) => Promise<T>, resp
 }
 
 export function setupErrorResponse(error: unknown): Response {
+  noteFailure(error);
   if (error instanceof PilotBodyError) {
     // The same codes and headers as every other setup answer; never the submitted body.
     const [status, code, message] = error.reason === "too_large"
