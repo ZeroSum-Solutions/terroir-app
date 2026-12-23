@@ -54,7 +54,7 @@ export type BriefSourceState = z.infer<typeof briefSourceSchema>;
 export const briefSchema = z.strictObject({
   asOf: instant,
   sources: z.strictObject({ variance: briefSourceSchema, open_too_long: briefSourceSchema, count_overdue: briefSourceSchema }),
-  /** How many counted wines could not be compared beside those that could. Left out when there are none, so silence is a whole answer. */
+  /** How many wines, counted or not yet counted, could not be compared beside those that could. Left out when there are none, so silence is a whole answer. */
   winesNotCompared: z.number().int().min(1).optional(),
   cards: z.array(briefCardSchema).max(BRIEF_KINDS.length),
 }).refine((brief) => (brief.winesNotCompared === undefined || brief.sources.variance === "ready")

@@ -153,7 +153,7 @@ describe("advice on Today", () => {
     expect(checkAgain()).toBeUndefined();
   });
 
-  it.each([["without a card", [], 1, "1 counted wine couldn't be compared"], ["beside a card", [card], 2, "2 counted wines couldn't be compared"]] as const)(
+  it.each([["without a card", [], 1, "1 wine couldn't be compared"], ["beside a card", [card], 2, "2 wines couldn't be compared"]] as const)(
     "says how many wines could not be compared, %s", async (_name, cards, winesNotCompared, words) => {
       const { brief: read, ...rest } = await brief([...cards]).json();
       answer = async () => json(200, { ...rest, brief: { ...read, winesNotCompared } });

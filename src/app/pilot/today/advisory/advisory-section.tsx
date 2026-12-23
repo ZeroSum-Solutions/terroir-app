@@ -17,8 +17,8 @@ const INCONCLUSIVE = "Counts can't be compared with the records yet, so differen
 
 /** Beside a card or on its own: the wines that were compared say nothing about these. */
 const notComparedText = (count: number) => (count === 1
-  ? "1 counted wine couldn't be compared with the records, so any difference in it isn't known."
-  : `${count} counted wines couldn't be compared with the records, so any differences in them aren't known.`);
+  ? "1 wine couldn't be compared with the records, so any difference in it isn't known."
+  : `${count} wines couldn't be compared with the records, so any differences in them aren't known.`);
 
 /**
  * Advice, directly below what is waiting and never counted among the decisions. A card has no confirm button: it links
