@@ -75,6 +75,33 @@ describe("a year or a size is never how many arrived", () => {
   });
 });
 
+describe("a vintage or size said with a name that several wines have", () => {
+  const MAGNUM = wine(9, "Beta", "Chablis", 2021, { volumeMl: 1500 });
+  it.each([
+    [["Receive 6 bottles of 2019 Barolo"], [BAROLO, BAROLO_NEW], "6", 1],
+    [["Receive 2020 Barolo", "12"], [BAROLO, BAROLO_NEW], "12", 2],
+    [["Receive 3 bottles of 1.5L Chablis"], [CHABLIS, MAGNUM], "3", 2],
+    [["Receive 750 ml Chablis", "3"], [CHABLIS, MAGNUM], "3", 1],
+  ] as const)("picks the wine it belongs to: %j", async (messages, wines, packageCount, n) => {
+    const { said, sent } = await talk(listing(...wines), ...messages);
+    if (messages.length > 1) expect(said[0]).toMatch(/^Say how many arrived as a whole number.* The wine is:\n- /);
+    expect(sent).toEqual([expect.objectContaining({ packageCount, packageId: catalogEntry(n, wines[n - 1]).packageId })]);
+  });
+
+  it("offers only the wines that agree, and all of them when none does", async () => {
+    const other = wine(10, "Theta", "Barolo", 2019);
+    const some = await talk(listing(BAROLO, BAROLO_NEW, other), "Receive 6 bottles of 2019 Barolo", "Theta");
+    expect(some.said[0]).toContain("Eta · Barolo · 2019");
+    expect(some.said[0]).toContain("Theta · Barolo · 2019");
+    expect(some.said[0]).not.toContain("2020");
+    expect(some.sent).toEqual([expect.objectContaining({ packageCount: "6", packageId: other.packageId })]);
+    const none = await talk(listing(BAROLO, BAROLO_NEW), "Receive 6 bottles of 2015 Barolo");
+    expect(none.said[0]).toContain("2019");
+    expect(none.said[0]).toContain("2020");
+    expect(none.sent).toEqual([]);
+  });
+});
+
 describe("a wine that only resembles the one said", () => {
   it.each([["the name", ["Receive 6 bottles of Pinot"]], ["the name and then the amount", ["Receive 0 bottles of Pinot", "6"]]])("is shown for a yes after %s", async (_, messages) => {
     const { last, sent } = await talk(listing(PINOTAGE), ...messages);
