@@ -5,6 +5,7 @@ import {
   BOTTLE_PRESETS, SEALED_STEPS, parseWholeCount, partialBottleMl, recentEntryValue, stepBottleTenths, stepSealedCount,
   type RecentCountEntry,
 } from "./count-fast-entry";
+import { focusCountInput } from "./focus-count-input";
 
 const ROW = "mt-xs flex flex-wrap gap-xs";
 const CHIP = "px-sm";
@@ -50,13 +51,6 @@ export function CountFastEntryControls({ kind, max, value, subject, disabled, on
         onClick={() => onValue(stepBottleTenths(value, 1, max))}>+1/10</PressButton>
     </div>
   </div>;
-}
-
-function focusCountInput(key: string): boolean {
-  const target = [...document.querySelectorAll<HTMLInputElement>("input[data-count-key]")].find(input => input.dataset.countKey === key);
-  if (!target || target.disabled) return false;
-  target.focus();
-  return document.activeElement === target;
 }
 
 /** The last edited lines of this cutoff. A chip moves focus to that line's input. */
