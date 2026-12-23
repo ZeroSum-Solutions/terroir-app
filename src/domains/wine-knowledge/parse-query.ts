@@ -13,6 +13,7 @@ export type ParsedQuery = {
   /** Every word that is not filler or a size, however it was typed, for matching a whole label. */ words: string[]; terms: Term[];
   /** Things said that nothing recorded can answer. */ ignored: string[];
   /** Things named near a refusal that may be wanted or refused. They are not used either way. */ unclear: string[];
+  /** Small words that were passed over. */ skipped: string[];
 };
 
 const SIZE_WORDS: Readonly<Record<string, number>> = { magnum: 1500, magnums: 1500 };
@@ -76,13 +77,14 @@ function addTerm(terms: Term[], meaning: Exclude<Meaning, { kind: "cooking" }>, 
 
 /**
  * Splits a request into what it asks for and what it refuses. Whole words only: "red" is never found
- * inside "Fred". `isOnALabel` says whether a word starts a word on some label in stock.
+ * inside "Fred". `isOnALabel` says whether a word starts a word on some label in stock. `plain` are more small words.
  */
-export function parseQuery(query: string, recordedGrapes: ReadonlySet<string>, isOnALabel: (word: string) => boolean): ParsedQuery {
+export function parseQuery(query: string, recordedGrapes: ReadonlySet<string>, isOnALabel: (word: string) => boolean, plain: ReadonlySet<string> = new Set()): ParsedQuery {
+  const isSmall = (word: string) => isFiller(word) || plain.has(word);
   const { words, breaks, literal, possessive } = readWords(query);
   const known = vocabulary(recordedGrapes);
   const refusal = new RefusalReader(words, breaks);
-  const terms: Term[] = [], ignored: string[] = [], unclear: string[] = [];
+  const terms: Term[] = [], ignored: string[] = [], unclear: string[] = [], skipped: string[] = [];
   const sizes = new Set<number>(); // where a size was typed: it is never part of a label
   type Asked = { said: string[]; end: number; undo: () => void };
   let last = null as Asked | null; // the last thing asked for, in case a "no thanks" follows it
@@ -136,7 +138,8 @@ export function parseQuery(query: string, recordedGrapes: ReadonlySet<string>, i
     const phrase = phraseAt(at);
     if (phrase && isDoneness(at, phrase)) { (breaks.has(at) ? unclear : ignored).push(word); at += 1; continue; }
     if (phrase) { aboutLast = false; add(at, phrase); at += phrase.words.length; continue; }
-    if (isFiller(word)) {
+    if (isSmall(word)) {
+      skipped.push(word);
       if ((word === "and" || word === "or") && last?.end === at) joined = last;
       else if ((word === "wine" || word === "wines") && last?.end === at) last.end += 1;
       refusal.filler(at); at += 1; continue;
@@ -147,10 +150,10 @@ export function parseQuery(query: string, recordedGrapes: ReadonlySet<string>, i
     at += 1;
   }
   if (refusal.hanging) doubtLast();
-  const content = words.filter((word, at) => !isFiller(word) && !sizes.has(at));
+  const content = words.filter((word, at) => !isSmall(word) && !sizes.has(at));
   // Nothing but small words: they can still be the start of a name.
   if (!terms.length && !ignored.length && !unclear.length) for (const word of words) terms.push({ kind: "name", target: { word }, said: [word], ruledOut: false });
-  return { words: content.length ? content : words, terms: withoutCookingMethod(terms), ignored, unclear };
+  return { words: content.length ? content : words, terms: withoutCookingMethod(terms), ignored, unclear, skipped };
 }
 
 /** A dish, grape or style one letter away from a word nothing answered. Only ever shown, never searched for. */

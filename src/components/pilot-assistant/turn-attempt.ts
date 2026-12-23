@@ -1,8 +1,16 @@
-import type { AssistantScreen } from "./assistant-api";
+import type { AssistantEntityContext, AssistantScreen } from "./assistant-api";
 import type { AssistantThreadEntry } from "./assistant-thread-item";
 import type { ChatTarget } from "./read-chat";
 
-export type TurnAttempt = { kind: "turn"; turn: number; message: string; startKey?: string; conversationId?: string; screen: AssistantScreen };
+/** What a person took off the question. Each removal is its own object, so an answer uses up only the one its question was asked with. */
+export type RemovedEntity = Readonly<{ kind: AssistantEntityContext["kind"]; id: string }>;
+export type TurnAttempt = {
+  kind: "turn"; turn: number; message: string; startKey?: string; conversationId?: string; screen: AssistantScreen;
+  /** What `screen` names, in words. Never sent. */
+  about: AssistantEntityContext | null;
+  /** The removal in force when it was asked. Never sent. */
+  removed: RemovedEntity | null;
+};
 /** What Retry does: ask again, look again how a stopped question ended, or read a chat again. */
 export type FailedAttempt = TurnAttempt | { kind: "check"; attempt: TurnAttempt; sentAt: number } | { kind: "reload"; target: ChatTarget };
 

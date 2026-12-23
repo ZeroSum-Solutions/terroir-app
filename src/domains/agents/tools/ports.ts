@@ -226,6 +226,38 @@ export interface VarianceReadPort {
   readVariance(scope: ToolScope, query: VarianceQuery): Promise<VarianceSnapshot>;
 }
 
+type NamedPackage = Pick<WineIdentity, "packageId" | "producerName" | "wineName" | "vintageKind" | "vintageYear" | "volumeMl">;
+export type WineFactField = "style" | "sweetness" | "body" | "grapes";
+/** Where a recorded wine fact came from. Its free-text reference is left out on purpose: a person typed it. */
+export type WineFactSource = { assertionId: string; sourceKind: "owner_label" | "owner_tasting" | "producer_document"; observedAt: string };
+/** `recorded` is a recorded fact, `pairing_guide` a general rule applied to one, `label` only what the label says. */
+export type WineStatement = { basis: "recorded" | "pairing_guide" | "label"; text: string; sources: WineFactSource[] };
+export type FoundWineRow = Scoped & NamedPackage & {
+  sealedPackages: number; openBottles: number;
+  foundBy: "recorded_facts" | "label_only"; matchedOnLabel: string[];
+  reasons: WineStatement[]; cautions: WineStatement[];
+  /** Facts the sources disagree about. */
+  conflicts: { field: WineFactField; text: string; sources: WineFactSource[] }[];
+  /** Not recorded at all. */
+  unknown: WineFactField[]; grapesUnclear: boolean;
+};
+export type WineLeftOutRow = Scoped & NamedPackage & {
+  reason: "facts_not_recorded" | "vintage_unknown" | "grapes_unclear" | "refused_on_label" | "sources_disagree" | "recorded_otherwise" | "does_not_suit" | "not_the_name";
+  /** The recorded facts the reason rests on. Empty when it rests on the label, or on nothing being recorded. */
+  sources: WineFactSource[];
+};
+/** Wines in stock ranked for one request, best first. `missing`: a vintage or size none has, so `wines` are the closest.
+ * `unchecked`: words that do more than ask and that nothing here could check. With one, `wines` don't answer the whole question. */
+export type WineFindings = Scoped & {
+  observedAt: string; winesInStock: number; winesWithFacts: number;
+  understood: string[]; notUsed: string[]; unclear: string[]; didYouMean: string[]; unchecked: string[];
+  guide: { label: string; version: number } | null; missing: string[];
+  wines: FoundWineRow[]; leftOut: WineLeftOutRow[];
+};
+export interface WineKnowledgeReadPort {
+  findWines(scope: ToolScope, query: string): Promise<WineFindings>;
+}
+
 export type ToolPorts = {
   stock: StockReadPort;
   bottles: BottleReadPort;
@@ -233,6 +265,7 @@ export type ToolPorts = {
   costs: ReceiptCostPort;
   catalog: CatalogReadPort;
   variance?: VarianceReadPort;
+  wineKnowledge?: WineKnowledgeReadPort;
   now: () => Date;
 };
 

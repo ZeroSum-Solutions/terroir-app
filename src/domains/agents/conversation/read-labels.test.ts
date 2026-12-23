@@ -4,7 +4,7 @@ import { REPLY_TEXT_LIMIT } from "./conversation-state";
 import { turnResultMessage } from "./messages";
 import type { TurnResult } from "./ports";
 import {
-  MESSAGE_LIMIT, READ_NOTICES, atLeastNotice, readNotice, readStateOf, stripReadLabels, turnRead, uncountedNotice, withNotice,
+  MESSAGE_LIMIT, READ_NOTICES, SIMPLER_NOTICE, WINE_FACTS_NOTICE, atLeastNotice, historyReply, readNotice, readStateOf, stripReadLabels, turnRead, uncountedNotice, usedWineFacts, withNotice,
   type ReadLabels, type TurnRead,
 } from "./read-labels";
 
@@ -291,9 +291,36 @@ describe("stripReadLabels", () => {
     }
   });
 
+  it("takes off the simpler-assistant sentence, alone or after any suffix, and nothing else", () => {
+    const { cut, empty, no_read } = READ_NOTICES;
+    for (const text of WORD_SHAPES) {
+      for (const notice of [SIMPLER_NOTICE, ...[no_read, empty, cut, `${cut} ${uncountedNotice(3)}`].map((label) => `${label} ${SIMPLER_NOTICE}`)]) {
+        expect(stripReadLabels(withNotice(text, notice))).toBe(text);
+      }
+    }
+    for (const reply of [SIMPLER_NOTICE, `Words. ${SIMPLER_NOTICE}`, `Words.\n\n${SIMPLER_NOTICE} More.`, `Words.\n\nOther words. ${SIMPLER_NOTICE}`,
+      `Words.\n\n${SIMPLER_NOTICE} ${cut}`]) expect(stripReadLabels(reply)).toBe(reply);
+    for (const label of ["", `${cut} `]) expect(stripReadLabels(withNotice("Hill Syrah.", `${label}${WINE_FACTS_NOTICE} ${SIMPLER_NOTICE}`))).toBe("Hill Syrah.");
+  });
+
   it("takes off only the last suffix, so a words paragraph before it stays", () => {
     const { empty, failed } = READ_NOTICES;
     expect(stripReadLabels(`Two bottles.\n\n${empty}\n\n${empty}`)).toBe(`Two bottles.\n\n${empty}`);
     expect(stripReadLabels(`Two bottles.\n\n${failed}\n\n${failed}`)).toBe(`Two bottles.\n\n${failed}`);
+  });
+
+  it("marks an answer that read wine facts last, takes the mark off with the rest, and keeps it in history after a clip", () => {
+    const wines = read({ tool: "find_wines" });
+    expect(readNotice(answer([wines]))).toBe(WINE_FACTS_NOTICE);
+    expect(readNotice(answer([{ ...wines, truncated: true }]))).toBe(`${READ_NOTICES.cut} ${WINE_FACTS_NOTICE}`);
+    const clip = (text: string) => text.slice(0, 5);
+    for (const reads of [[wines], [{ ...wines, truncated: true }], [{ ...wines, read: "empty" as const }]]) {
+      const stored = turnResultMessage(answer(reads));
+      expect(stripReadLabels(stored)).toBe("Two bottles.");
+      expect(historyReply(stored, clip)).toBe(`Two b\n\n${WINE_FACTS_NOTICE}`);
+      expect(usedWineFacts(historyReply(stored, clip))).toBe(true);
+    }
+    expect(historyReply(turnResultMessage(answer([read({ truncated: true })])), clip)).toBe("Two b");
+    expect(stripReadLabels(`Two bottles. ${WINE_FACTS_NOTICE}`)).toBe(`Two bottles. ${WINE_FACTS_NOTICE}`);
   });
 });

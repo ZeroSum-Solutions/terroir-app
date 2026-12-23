@@ -5,6 +5,7 @@ import {
   ConversationRefusal, HISTORY_TURN_LIMIT, chatQuestion, decideAdmission, type BeginResult, type BeginTurn, type CompleteTurn,
   type ConversationScope, type StoredChat, type StoredTurn, type StoredTurnStatus,
 } from "@/domains/agents/conversation";
+import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
 
 type Row = { turn: number; requestHash: string; status: StoredTurnStatus; admittedAt: number; personText: string;
   replyText: string | null; resultKind: StoredTurn["resultKind"]; proposalId: string | null };
@@ -60,6 +61,11 @@ export function memoryConversationStore() {
     history: vi.fn(async (scope: ConversationScope, id: string, beforeTurn: number): Promise<StoredTurn[]> =>
       [...owned(scope, id).turns.values()].filter((row) => row.status === "answered" && row.turn < beforeTurn)
         .sort((a, b) => b.turn - a.turn).slice(0, HISTORY_TURN_LIMIT).reverse().map(view)),
+    find: vi.fn(async (scope: ConversationScope, id: string, turn: number) => {
+      const conversation = held.get(id);
+      const row = conversation?.scope.businessId === scope.businessId && conversation.scope.venueId === scope.venueId ? conversation.turns.get(turn) : undefined;
+      return row ? { status: row.status, requestHash: row.requestHash } : null;
+    }),
     read: vi.fn(async (scope: ConversationScope, id: string, limit: number) => {
       let conversation: Held;
       try {
@@ -91,7 +97,9 @@ export type MemoryConversationStore = ReturnType<typeof memoryConversationStore>
 /** The store the mocked `createConversationStore` hands to routes; replace it in `beforeEach`. */
 export const conversationStores: { current: MemoryConversationStore } = { current: memoryConversationStore() };
 
+/** A new store, and no turns counted against anyone yet. */
 export function resetConversationStore(): MemoryConversationStore {
+  __resetRateLimitForTests();
   conversationStores.current = memoryConversationStore();
   return conversationStores.current;
 }

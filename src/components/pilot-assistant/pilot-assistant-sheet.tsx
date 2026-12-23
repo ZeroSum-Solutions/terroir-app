@@ -8,8 +8,9 @@ import { emitProposalChanged } from "@/lib/pilot/assistant-events";
 import type { AssistantEntityContext, AssistantScope, PastChat } from "./assistant-api";
 import { AssistantThreadItem } from "./assistant-thread-item";
 import { AssistantPendingItem } from "./assistant-pending-item";
+import { ContextChip, ResendContext, resendAbout } from "./context-chip";
 import { PastChats } from "./past-chats";
-import { NOTICE_ACTIONS } from "./turn-attempt";
+import { NOTICE_ACTIONS, type RemovedEntity } from "./turn-attempt";
 import { useAssistantConversation } from "./use-assistant-conversation";
 import { usePastChats } from "./use-past-chats";
 import past from "./past-chats.module.css";
@@ -25,6 +26,11 @@ export type PilotAssistantSheetProps = {
   scope: AssistantScope;
   route: string;
   selectedEntity?: AssistantEntityContext | null;
+  /** Offers a way to ask without what is chosen on screen. */
+  onDropEntity?: () => void;
+  /** What was dropped, until a question asked without it is answered: `onDropUsed` then gives the same object back. */
+  dropped?: RemovedEntity | null;
+  onDropUsed?: (dropped: RemovedEntity) => void;
   onProposalChanged?: () => void;
   open?: boolean;
   defaultOpen?: boolean;
@@ -33,14 +39,8 @@ export type PilotAssistantSheetProps = {
   visible?: boolean;
 };
 
-function formatRouteLabel(route: string): string {
-  const segment = route.split(/[?#]/, 1)[0]?.split("/").filter(Boolean).at(-1);
-  if (!segment || segment === "pilot") return "Terroir";
-  return segment.replace(/[-_]+/g, " ").replace(/^\w/, (ch) => ch.toUpperCase());
-}
-
 export function PilotAssistantSheet({
-  scope, route, selectedEntity = null, onProposalChanged, open, defaultOpen = true, onOpenChange, visible = true,
+  scope, route, selectedEntity = null, onDropEntity, dropped = null, onDropUsed, onProposalChanged, open, defaultOpen = true, onOpenChange, visible = true,
 }: PilotAssistantSheetProps) {
   const headingId = useId();
   const inputId = useId();
@@ -53,8 +53,18 @@ export function PilotAssistantSheet({
   }, [scope.businessId, scope.venueId, onProposalChanged]);
 
   const chats = usePastChats(scope, isOpen && visible);
-  const state = useAssistantConversation({ scope, route, selectedEntity, onProposalChanged: handleProposalChanged, held: chats.forgetting !== null });
+  const state = useAssistantConversation({
+    scope, route, selectedEntity, removed: dropped, onRemovalUsed: onDropUsed, onProposalChanged: handleProposalChanged, held: chats.forgetting !== null,
+  });
+  const onScreen = { route, entity: selectedEntity };
   const { locked, pending } = state;
+  // A starter sends its own words, so it says for itself when they would go again as they were. The message box's note speaks for the same words.
+  const inBox = state.resendOf(state.draft), boxNoteId = `${inputId}-resend`;
+  const starters = STARTER_PROMPTS.map((starter, index) => {
+    const again = state.resendOf(starter.prompt), own = again !== inBox;
+    const noteId = resendAbout(again, onScreen) === null ? undefined : own ? `${boxNoteId}-${index}` : boxNoteId;
+    return { ...starter, noteId, again: own ? again : null };
+  });
   const [pastOpen, setPastOpen] = useState(false);
   // Where New chat was chosen: the last chat is offered only until then.
   const [startedAfreshIn, setStartedAfreshIn] = useState<string | null>(null);
@@ -154,6 +164,12 @@ export function PilotAssistantSheet({
     if (event.detail === 0) inputRef.current?.focus();
   }
 
+  /** The button goes away with the chip's words, so a keyboard moves on to the message box. A tap doesn't open the phone's keyboard. */
+  function dropEntity(event: MouseEvent<HTMLButtonElement>) {
+    if (event.detail === 0) (pastOpen ? pastButtonRef : inputRef).current?.focus();
+    onDropEntity?.();
+  }
+
   if (!isOpen) {
     return (
       <div className={styles.launcherWrap}>
@@ -166,7 +182,6 @@ export function PilotAssistantSheet({
   }
 
   const venueLabel = scope.venueName?.trim() || scope.venueId;
-  const entityLabel = selectedEntity ? `${selectedEntity.kind}: ${selectedEntity.label?.trim() || selectedEntity.id}` : null;
   const isEmpty = state.entries.length === 0 && !pending;
   const lastChat = isEmpty && !state.conversationId && startedAfreshIn !== scope.venueId ? chats.chats[0] : undefined;
 
@@ -204,15 +219,14 @@ export function PilotAssistantSheet({
 
         <div className={styles.contextRow}>
           <span className={styles.venueBadge} data-testid="assistant-venue-badge">{venueLabel}</span>
-          <span className={styles.contextChip} data-testid="assistant-context-badge">
-            {formatRouteLabel(route)}{entityLabel ? ` · ${entityLabel}` : ""}
-          </span>
+          <ContextChip route={route} entity={selectedEntity} onDrop={onDropEntity ? dropEntity : undefined} />
         </div>
       </header>
 
       {state.alert ? (
         <div className={styles.alertBanner} role="alert" data-alert-kind={state.alert.kind}>
           <p className={styles.alertText}>{state.alert.message}</p>
+          <ResendContext attempt={state.resends.retry} onScreen={onScreen} className={styles.alertText}>{(about) => `Retry asks about ${about}.`}</ResendContext>
           <div className={styles.alertActions}>
             {state.canRetry ? (
               <PressButton tone="secondary" className={styles.glassActionBtn} onClick={state.retry} disabled={locked}>
@@ -230,6 +244,7 @@ export function PilotAssistantSheet({
       {state.notice && !pastOpen ? (
         <div className={past.notice} role="status">
           <p className={past.note}>{state.notice.message}</p>
+          <ResendContext attempt={state.resends.overdue} onScreen={onScreen} className={past.note}>{(about) => `It was asked about ${about}.`}</ResendContext>
           {state.notice.action ? (
             <PressButton tone="secondary" className={styles.glassActionBtn} onClick={state.act} disabled={locked}>
               {NOTICE_ACTIONS[state.notice.action]}
@@ -277,12 +292,13 @@ export function PilotAssistantSheet({
                   <ChevronRight className={styles.starterArrow} aria-hidden="true" />
                 </button>
               ) : null}
-              {STARTER_PROMPTS.map(({ prompt, title, subtitle, icon: Icon }) => (
+              {starters.map(({ prompt, title, subtitle, icon: Icon, noteId }) => (
                 <button
                   key={prompt}
                   type="button"
                   className={styles.starterCard}
                   aria-label={title}
+                  aria-describedby={noteId}
                   disabled={locked}
                   onClick={() => send(prompt)}
                 >
@@ -315,11 +331,12 @@ export function PilotAssistantSheet({
 
       {!isEmpty ? (
         <div className={styles.quickStrip} role="group" aria-label="Quick starter questions">
-          {STARTER_PROMPTS.map(({ prompt, chip }) => (
+          {starters.map(({ prompt, chip, noteId }) => (
             <button
               key={prompt}
               type="button"
               className={styles.quickChip}
+              aria-describedby={noteId}
               disabled={locked}
               onClick={() => send(prompt)}
             >
@@ -330,6 +347,14 @@ export function PilotAssistantSheet({
       ) : null}
 
       <div className={styles.composerDock}>
+        {starters.map(({ prompt, title, chip, noteId, again }) => (
+          <ResendContext key={prompt} attempt={again} onScreen={onScreen} id={noteId} className={styles.resendNote}>
+            {(about) => `We may already have “${isEmpty ? title : chip}”, so tapping it sends it as it was, about ${about}. Start a new chat to ask about what’s on screen now.`}
+          </ResendContext>
+        ))}
+        <ResendContext attempt={inBox} onScreen={onScreen} id={boxNoteId} className={styles.resendNote}>
+          {(about) => `We may already have this question, so Ask sends it as it was, about ${about}. Start a new chat to ask about what’s on screen now.`}
+        </ResendContext>
         <form className={styles.composer} onSubmit={handleSubmit}>
           <label htmlFor={inputId} className={styles.srOnly}>Ask Terroir a question</label>
           <input
