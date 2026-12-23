@@ -39,6 +39,7 @@ describe("what a refusal means for the entry", () => {
   it("never tells anyone to count a reversed delivery as zero, or that stock changed first", () => {
     const words = refusalWords("PHYSICAL_COUNT_DELIVERY_REVERSED")!;
     expect(Object.values(words).join(" ")).not.toMatch(/zero|changed/);
+    expect(words.notice).toMatch(/Other parts .* may have been recorded; reload before planning again\..* receive only bottles that stock doesn’t show\./);
     // The card shows the heading only when the notice does not already open with it.
     expect(words.notice.startsWith(words.title)).toBe(true);
   });
