@@ -1,5 +1,6 @@
 import { sameScope, type CustodyScope } from "@/domains/custody/contract";
 import { lossesRangeSchema, lossesSchema, type Losses } from "@/domains/custody/losses";
+import { readFetch } from "@/lib/pilot/read-fetch";
 import { micros } from "@/domains/pilot/reconciliation/contract";
 import { scopeQuery } from "../physical-client-api";
 
@@ -35,7 +36,7 @@ export function rangeOf({ first, last }: LossDays): { from: string; to: string }
 export async function loadLosses(actorUserId: string, scope: CustodyScope, range: { from: string; to: string }, signal: AbortSignal): Promise<LossesLoad> {
   try {
     const query = `${scopeQuery({ businessId: scope.tenantId, venueId: scope.venueId })}&from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`;
-    const response = await fetch(`/api/pilot/service/losses${query}`, { cache: "no-store", signal });
+    const response = await readFetch(`/api/pilot/service/losses${query}`, { cache: "no-store", signal });
     if (response.status === 401 || response.status === 403) return { kind: "denied" };
     if (!response.ok) return { kind: "failed" };
     const parsed = lossesSchema.safeParse(await response.json());

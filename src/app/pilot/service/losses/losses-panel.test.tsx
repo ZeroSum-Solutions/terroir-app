@@ -54,9 +54,12 @@ it("totals each reason in ml and bottles, apart from what was on the house, with
   expect(container.textContent).toContain("Dropped glass"); expect(container.textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/);
   expect(status()).toContain("4 entries.");
 });
+/** Without what is folded away inside a closed section. */
+const shown = () => { const copy = container.cloneNode(true) as HTMLElement; for (const item of copy.querySelectorAll("section details:not([open])")) for (const child of [...item.children]) if (child.tagName !== "SUMMARY") child.remove(); return copy.textContent; };
 it("says when the list is shortened and that the totals are not", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => reply(url, from => ({ entryCount: 900, truncated: true, totals: [{ kind: "comp", reason: "guest", entries: 900, wholeBottles: 0, amountMl: 90000 }], entries: Array.from({ length: 200 }, (_, index) => entry(index, from, { kind: "comp", reason: "guest" })) }))));
-  await press("Last 30 days"); expect(container.textContent).toContain("Showing the latest 200 of 900. Totals cover all 900.");
+  await press("Last 30 days"); expect(shown()).toContain("Showing the latest 200 of 900. Totals cover all 900.");
+  expect(status()).toContain("900 entries, of which the latest 200 are listed.");
 });
 it("shows loading, then denied, offline and failed as themselves and never as nothing lost", async () => {
   let answer!: (response: Response) => void;
@@ -71,6 +74,8 @@ it("shows loading, then denied, offline and failed as themselves and never as no
 });
 it("refuses an answer for another account, and never shows an earlier answer under newly chosen days", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => reply(url, () => ({ actorUserId: id(91), entryCount: 0, totals: [], entries: [], truncated: false })))); await press("Today"); expect(status()).toContain("couldn’t load");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => reply(url, () => ({ from: "2020-01-01T00:00:00.000Z", entryCount: 0, totals: [], entries: [], truncated: false })))); await press("Today"); expect(status()).toContain("couldn’t load");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => reply(url, () => ({ scope: { ...scope, venueId: id(98) }, entryCount: 0, totals: [], entries: [], truncated: false })))); await press("Today"); expect(status()).toContain("couldn’t load");
   const waiting: ((response: Response) => void)[] = [], urls: string[] = [];
   vi.stubGlobal("fetch", vi.fn((url: string) => { urls.push(url); return new Promise<Response>(done => waiting.push(done)); }));
   await press("Today"); await press("Last 7 days"); await act(async () => waiting[0](reply(urls[0]))); expect(status()).toContain("Loading losses");

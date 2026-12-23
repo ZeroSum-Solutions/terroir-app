@@ -60,7 +60,7 @@ export function LossesPanel({ actorUserId, scope, revision = null }: { actorUser
         : edited ? "The days changed. Press “Show these days” to load them."
         : !load ? `Loading losses for ${daysWords(current.days)}…`
         : load.kind !== "loaded" ? FAILURE[load.kind]
-        : `${behind ? "An entry was recorded after this was loaded, so these totals may be out of date. Load again to see it. " : ""}${daysWords(current.days)}, by this device’s clock. Loaded ${timeInSentence(load.at)}. ${load.losses.entryCount ? `${plural(load.losses.entryCount, "entry", "entries")}.` : "Nothing was recorded as lost or on the house."}`}</p>
+        : `${behind ? "An entry was recorded after this was loaded, so these totals may be out of date. Load again to see it. " : ""}${daysWords(current.days)}, by this device’s clock. Loaded ${timeInSentence(load.at)}. ${load.losses.entryCount ? `${plural(load.losses.entryCount, "entry", "entries")}${load.losses.truncated ? `, of which the latest ${load.losses.entries.length} are listed` : ""}.` : "Nothing was recorded as lost or on the house."}`}</p>
       {/* Stays through a reload, so the keyboard keeps its place. */}
       {current && !edited ? <PressButton aria-disabled={!load} className="aria-disabled:cursor-not-allowed aria-disabled:border-rule aria-disabled:text-ink-disabled" onClick={() => { if (load) setAsked({ ...current, revision }); }}>Load again</PressButton> : null}
       {!edited && load?.kind === "loaded" && load.losses.entryCount ? <LossesResult losses={load.losses} /> : null}

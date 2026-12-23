@@ -9,6 +9,7 @@ import { loadPos } from "../count/pos-api";
 import { loadPosImportCatalog } from "../count/pos-import-api";
 import { loadMappingWorkspace } from "../count/pos-mappings-api";
 import { lookupProduct } from "../receiving/receiving-api";
+import { loadLosses } from "../service/losses/losses-client-api";
 import { fetchExactPackageBottles, fetchPagedStock } from "../service/stock-browser/stock-browser-api";
 import { loadVenuePlaces } from "../service/venue-places-api";
 
@@ -41,6 +42,7 @@ describe("smaller reads that never answer", () => {
     ["the sales records", () => loadPos(actorUserId, scope), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],
     ["the choices for a sales file", () => loadPosImportCatalog(actorUserId, scope), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],
     ["the matched menu items", () => loadMappingWorkspace(actorUserId, scope), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],
+    ["losses and comps", () => loadLosses(actorUserId, scope, { from: "2026-10-13T00:00:00.000Z", to: "2026-10-14T00:00:00.000Z" }, new AbortController().signal), (outcome) => expect(outcome).toEqual({ kind: "failed" })],
     ["the check before a form starts over", () => preserveAndResetCollectionDraft(collection as never, "form", "{", "{}", localStorage, new AbortController().signal), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],
   ])("ends %s at the limit", async (_name, read, check) => {
     const settled = vi.fn(); void read().then(settled, settled);

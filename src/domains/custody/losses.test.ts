@@ -34,6 +34,10 @@ describe("losses and comps for a period", () => {
     // The group shown in full must match exactly even though others are cut.
     const totals = [{ kind: "write_off", reason: "broken", entries: 1, wholeBottles: 1, amountMl: 751 }, { kind: "comp", reason: "guest", entries: 1, wholeBottles: 0, amountMl: 5 }];
     expect(lossesSchema.safeParse({ ...losses, truncated: true, entryCount: 2, entries: [entry(1)], totals }).success).toBe(false);
+    // Each missing entry holds at most the largest bottle there can be, and no listed one more than its own bottle.
+    expect(group(2, 1, 750 + 2_147_483_647)).toBe(true); expect(group(2, 1, 750 + 2_147_483_648)).toBe(false);
+    const part = entry(1, { amountMl: 751, wholeBottle: false });
+    expect(lossesSchema.safeParse({ ...losses, entryCount: 1, entries: [part], totals: [{ kind: "write_off", reason: "broken", entries: 1, wholeBottles: 0, amountMl: 751 }] }).success).toBe(false);
   });
   it("leaves out an entry at the exact end of the period, to the microsecond", () => {
     const at = (occurredAt: string) => lossesSchema.safeParse({ ...losses, entries: [entry(1, { occurredAt }), ...losses.entries.slice(1)] }).success;
