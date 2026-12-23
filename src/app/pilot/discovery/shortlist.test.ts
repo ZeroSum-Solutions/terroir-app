@@ -36,4 +36,13 @@ describe("explicit authorized stock shortlist", () => {
     expect(consentBinding(scope, "pairing", "Dinner", [{ ...candidate, packageKind: "can" }])).not.toBe(original);
     expect(shortlistContext([{ ...candidate, packageKind: "can" }])[0].labelBinding).not.toBe(shortlistContext([{ ...candidate, packageKind: "bottle" }])[0].labelBinding);
   });
+  it("reads a search against all stock, so a filter never makes a stocked wine sound absent", () => {
+    const merlot = { ...candidate, packageId: id(60), wineName: "Merlot", evidence: [] }, chablis = { ...candidate, packageId: id(61), wineName: "Chablis" };
+    const { visible, search } = searchStock([merlot, chablis], "chablis merlot", "ready", "pairing");
+    expect(search!.notUsed).toEqual([]);
+    expect([...search!.matches, ...search!.leftOut].map(w => w.packageId)).not.toContain(id(60));
+    expect(visible.map(w => w.packageId)).not.toContain(id(60));
+    expect(searchStock([merlot, chablis], "merlot", "ready", "pairing")).toMatchObject({ visible: [], search: { notUsed: [], matches: [] } });
+    expect(searchStock([merlot, chablis], "merlot", "missing_evidence", "pairing").visible.map(w => w.packageId)).toEqual([id(60)]);
+  });
 });
