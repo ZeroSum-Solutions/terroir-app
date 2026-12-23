@@ -42,6 +42,14 @@ describe("a letter or number in a wine's name", () => {
   });
 });
 
+describe("a size only another wine could be asked about in", () => {
+  it("names the wine that was said, not one with another letter", async () => {
+    const { last, cards } = await receiveTalk([wine(5, "Zeta", "Cuvée A", 2020), wine(6, "Zeta", "Cuvée B", 2020)], "Receive 6 bottles of Cuvée A magnum");
+    expect(cards).toEqual([]);
+    expect(last).toMatch(/^The closest wine on your list is Zeta · Cuvée A · 2020 · 750 ml, but its vintage, size or container differs/);
+  });
+});
+
 describe("a vintage, size or container right after the amount", () => {
   it.each(["Receive 6 x 2019 Chablis", "Receive 6, 375ml Chablis", "Receive 6 x 375 ml Chablis", "Receive 6, 2019 Chablis", "Receive 6 - 2019 Chablis", "Receive 6, 1.5 L Chablis"])("is held against the wine: %s", async (text) => {
     const { said, last, cards } = await receiveTalk([CHABLIS], text, "6");

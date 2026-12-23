@@ -149,7 +149,8 @@ type Answered = {
 function settle(intent: ReceivingIntentDraft, { wines, match }: CatalogSearchOutput, { followUp, repeated }: Answered): { target: Wine } | { ask: ModelStep } {
   // The search lists every wine of that name. The vintage, size or container said rules out the ones that hold another.
   const agreeing = wines.filter((wine) => !fieldDisagrees(intent, wine));
-  const rows = agreeing.some((wine) => fitsWine(wine, intent.wineQuery)) ? agreeing : [...wines];
+  const named = wines.filter((wine) => fitsWine(wine, intent.wineQuery));
+  const rows = agreeing.some((wine) => named.includes(wine)) ? agreeing : named.length > 0 ? named : [...wines];
   const choice: Choice<Wine> = followUp ? choose(wines, (wine) => parseOption(labelOf(wine)), followUp)
     : rows.length === 1 ? { kind: "one", row: rows[0], sure: false } : { kind: "which", rows, lead: "which" };
   if (choice.kind === "none") return { ask: { kind: "say", text: `Nothing else on your wine list matches “${intent.wineQuery}”, so no delivery was prepared. Check the name or vintage, or add the wine to your list first.` } };
