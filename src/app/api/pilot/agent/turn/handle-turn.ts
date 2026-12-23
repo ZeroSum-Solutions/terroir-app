@@ -171,9 +171,9 @@ async function runAdmitted(turn: Turn, readmitted: boolean): Promise<{ response:
       await failQuietly(store, expected.scope, key);
       return { response: ran, outcome: "no_context" };
     }
-    // The database may have saved a proposal whose reply was lost. Asking again would prepare a second one.
+    // The database may have saved a proposal whose reply was lost, or may be about to. Asking again would prepare a second one.
     const lost = ran.kind === "failed" && ran.reason === "proposal_unavailable" && writer.sent()
-      ? preparedBy(turn.assistant.model, await madeBy(turn)) ?? (writer.gaveUp() ? "unknown" as const : null) : null;
+      ? preparedBy(turn.assistant.model, await madeBy(turn)) ?? (writer.mayStillBeSaved() ? "unknown" as const : null) : null;
     result = lost && lost !== "unknown" ? lost : ran;
     outcome = outcomeOf(result);
     message = lost === "unknown" ? TURN_UNSURE_TEXT : turnResultMessage(result);

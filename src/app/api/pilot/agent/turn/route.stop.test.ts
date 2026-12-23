@@ -172,7 +172,23 @@ describe("POST /api/pilot/agent/turn: a proposal whose reply was lost", () => {
     expect(stored()).toMatchObject({ status: "answered", resultKind: "proposal", proposalId });
   });
 
-  it("asks for the same message again only when the database has no such proposal", async () => {
+  // The write may still be saved after the lookup, so finding nothing proves nothing.
+  it.each([
+    ["the connection was lost", () => Promise.reject(new Error("connection lost"))],
+    ["the client says the request failed", async () => ({ data: null, error: { code: "", message: "TypeError: fetch failed" } })],
+    ["a gateway answered for the database", async () => ({ data: null, error: { message: "Bad gateway" } })],
+    ["the database lost its own connection", async () => ({ data: null, error: { code: "08006", message: "connection failure" } })],
+    ["the database couldn't say how it ended", async () => ({ data: null, error: { code: "40003", message: "statement completion unknown" } })],
+    ["the answer couldn't be read", async () => ({ data: { id: 1 }, error: null })],
+  ])("points to Today when %s and no such proposal is found yet", async (_name, answer) => {
+    rpc.mockImplementation(answer as never);
+    view.mockReturnValue({ data: null, error: { code: "42501", message: "STOCK_PERMISSION_DENIED" } });
+    expect((await (await ask(FIRST_TURN)).json()).message).toBe(TURN_UNSURE_TEXT);
+    expect(stored()).toMatchObject({ status: "failed", replyText: TURN_UNSURE_TEXT, proposalId: null });
+  });
+
+  it.each(["40001", "55P03", "57014"])("asks for the same message again when the database itself turned the write down (%s)", async (code) => {
+    rpc.mockImplementation((async () => ({ data: null, error: { code, message: "not now" } })) as never);
     view.mockReturnValue({ data: null, error: { code: "42501", message: "STOCK_PERMISSION_DENIED" } });
     expect((await (await ask(FIRST_TURN)).json()).message).toContain("Send the same message again");
     expect(stored()).toMatchObject({ status: "failed", proposalId: null });

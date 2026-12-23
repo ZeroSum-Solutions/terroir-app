@@ -44,6 +44,19 @@ export function mapProposalError(error: RpcError): Error {
   return new ProposalAdapterError("proposal_unavailable", { cause: error });
 }
 
+/** SQLSTATEs that say the connection or the server went away: the work may still have been saved. */
+const UNSURE_SQLSTATE = /^(?:08|57P|58|XX)|^40003$/;
+
+/**
+ * Whether the database itself turned a write down, so nothing was saved. A lost connection, a gateway's
+ * error, an unreadable answer or anything else proves nothing: the write may have been saved, or may be yet.
+ */
+export function wroteNothing(error: unknown): boolean {
+  if (error instanceof ProposalError) return true;
+  const code = error instanceof ProposalAdapterError ? (error.cause as RpcError | undefined)?.code : null;
+  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) && !UNSURE_SQLSTATE.test(code);
+}
+
 const rawJson = z.unknown();
 
 async function call<T>(client: RpcClient, fn: string, args: Record<string, unknown>, schema: z.ZodType<T>): Promise<T> {
