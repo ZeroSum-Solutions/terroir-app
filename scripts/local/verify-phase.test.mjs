@@ -608,23 +608,25 @@ test("a live run counts only the admitted files and its workers cannot build cod
 });
 
 test("the live paths must select exactly the admitted suites", async () => {
-  const { assertExactLiveSelection } = await import("./live-selection.mjs");
+  const { assertExactLiveSelection, vitestSelection } = await import("./live-selection.mjs");
   assert.doesNotThrow(() => assertExactLiveSelection(["src/a-live.test.ts"], () => ["src/a-live.test.ts"]));
   assert.throws(() => assertExactLiveSelection(["src/a-live.test.ts"], () => ["src/a-live.test.ts", "src/a-live.test.tsx"]),
     /REFUSING: .*Vitest would also run: src\/a-live\.test\.tsx/);
-  // Against Vitest itself: a positional path is a substring filter. The files sit under src because the
-  // repository's own config includes only src/**; a root outside the repository would need a pnpm project of its own.
-  const dir = mkdtempSync(join(REPO_ROOT, "src", "zz-live-selection-"));
-  const rel = `src/${dir.split(/[\\/]/).pop()}`;
+  // Against Vitest itself: a positional path is a substring filter. The files sit in a project of their own under the
+  // ignored .tmp folder: inside src, a suite that scans src at the same moment would trip over them as they vanish.
+  mkdirSync(join(REPO_ROOT, ".tmp"), { recursive: true });
+  const dir = mkdtempSync(join(REPO_ROOT, ".tmp", "live-selection-"));
   try {
+    writeFileSync(join(dir, "vitest.config.mjs"), 'export default { test: { include: ["src/**/*.test.ts", "src/**/*.test.tsx"] } };\n');
     const body = 'import { expect, test } from "vitest";\ntest("x", () => expect(1).toBe(1));\n';
-    for (const path of ["a-live.test.ts", "a-live.test.tsx", `${rel}/a-live.test.ts`, "b-live.test.ts"]) {
+    for (const path of ["src/a-live.test.ts", "src/a-live.test.tsx", "src/x/src/a-live.test.ts", "src/b-live.test.ts"]) {
       mkdirSync(dirname(join(dir, path)), { recursive: true });
       writeFileSync(join(dir, path), body);
     }
-    assert.throws(() => assertExactLiveSelection([`${rel}/a-live.test.ts`]),
-      new RegExp(`Vitest would also run: ${rel}/a-live\\.test\\.tsx, ${rel}/${rel}/a-live\\.test\\.ts`));
-    assert.doesNotThrow(() => assertExactLiveSelection([`${rel}/b-live.test.ts`]));
+    const select = (paths) => vitestSelection(paths, dir);
+    assert.throws(() => assertExactLiveSelection(["src/a-live.test.ts"], select),
+      /Vitest would also run: src\/a-live\.test\.tsx, src\/x\/src\/a-live\.test\.ts/);
+    assert.doesNotThrow(() => assertExactLiveSelection(["src/b-live.test.ts"], select));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
