@@ -189,6 +189,17 @@ describe("signing out from the settings menu", () => {
     expect(said(container)).toBe(""); expect(email(container)).toBe("second@example.test"); expect(sessionStorage.length).toBe(0);
   });
 
+  it("keeps a person's own setup typing when they sign in again elsewhere, and drops it when they sign out", async () => {
+    const container = await mount(); const draft = `terroir:pilot-setup:${id(9)}:draft`;
+    sessionStorage.setItem(draft, "typed");
+    await act(async () => announcePilotSessionChange());
+    expect(sessionStorage.getItem(draft)).toBe("typed");
+    answers.signOut = () => new Response(null, { status: 503 });
+    await act(async () => signOut(container).click()); expect(sessionStorage.getItem(draft)).toBe("typed");
+    answers.signOut = () => new Response(null, { status: 204 });
+    await act(async () => signOut(container).click()); expect(sessionStorage.length).toBe(0);
+  });
+
   it("frees the button for the next person, and the earlier answer never takes their own busy state", async () => {
     const replies: ((response: Response) => void)[] = [];
     answers.signOut = () => new Promise<Response>((resolve) => { replies.push(resolve); });

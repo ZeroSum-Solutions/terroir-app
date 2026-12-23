@@ -1,3 +1,4 @@
+import { AuthApiError } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 
 import type { AuthFailure, VerifiedUser } from "@/lib/auth/session-http";
@@ -67,7 +68,8 @@ export async function setPassword(accessToken: string, password: string): Promis
   if (response.ok) return null;
   const answer = await response.json().catch(() => null) as { code?: unknown; error_code?: unknown } | null;
   const code = [answer?.code, answer?.error_code].find((value) => typeof value === "string") as string | undefined;
-  return { status: response.status, ...(code ? { code } : {}) };
+  // The client's own class, so the failure record can name it. What Auth said stays out of it.
+  return new AuthApiError("Password update refused", response.status, code);
 }
 
 /** Removes this app's sign-in cookies from the browser. Asks Auth nothing. */

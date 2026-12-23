@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
+import { safeErrorName } from "@/lib/observability/failure-report";
 import {
   PUBLIC_KEY, alice, calls, clock, jar, refusal, replies, resetFakeAuth, rewriteCookie, secondsFromNow, sent, signInAs, signedInCookie, victim, written,
 } from "@/lib/auth/fake-auth.test-helper";
@@ -39,6 +40,8 @@ beforeEach(() => {
   __resetRateLimitForTests();
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.stubEnv("NEXT_PUBLIC_APP_URL", origin);
+  // The one header whose address counts, once the server is told to trust it.
+  vi.stubEnv("TERROIR_CLIENT_ADDRESS_HEADER", "x-real-ip");
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -247,6 +250,7 @@ describe("what the change answers", () => {
     for (const reply of [refusal(504), refusal(500), unreachable]) {
       replies.clear(); await signInAs(alice); replies.set("PUT user", reply);
       expect(await change()).toMatchObject({ status: 503, body: { code: "PASSWORD_OUTCOME_UNKNOWN", message: expect.stringContaining("may or may not") } });
+      expect(safeErrorName(noteFailure.mock.calls[0][0])).toBe(reply === unreachable ? "TypeError" : "AuthApiError");
     }
   });
 

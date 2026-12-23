@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { confirmAccount } from "@/lib/pilot/page-account";
 import { signedInAccountSchema, type SignedInAccount } from "@/lib/pilot/account-contract";
+import { clearSetupStorage } from "../setup/setup-api";
 
 export type AccountState =
   /** `heldAccountId`: who was here before a mere return to the tab. A real session change holds no one. */
@@ -38,6 +39,8 @@ export function useSignedInAccount(): { state: AccountState; session: number; re
       if (controller.signal.aborted) return;
       // Someone else than before starts every screen over, through the listener above.
       if (next.kind === "ready" && !confirmAccount(next.account.accountId)) return;
+      // Setup typing another account left in this tab goes; this account's own stays.
+      if (next.kind === "ready") clearSetupStorage(next.account.accountId);
       setState(next);
     });
     return () => controller.abort();

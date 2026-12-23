@@ -5,7 +5,7 @@ import { LogOut, UserRound } from "lucide-react";
 import { useEffect, useState, type MouseEvent } from "react";
 import { workspaceHref, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
-import { signOutOfPilot } from "@/lib/pilot/sign-out";
+import { isSigningOut, signOutOfPilot } from "@/lib/pilot/sign-out";
 import { clearSetupStorage, useAnswerGuard } from "../setup/setup-api";
 import { useSignedInAccount, type AccountState } from "../account/use-signed-in-account";
 
@@ -39,12 +39,13 @@ export function useMenuSignOut(pathname: string, signedOut: boolean) {
   if (signedOut && problem !== null) setProblem(null);
 
   useEffect(() => {
-    // Someone else may be here now: the request, the message and the setup typing kept in this tab were not theirs.
+    // Someone else may be here now: the request and the message were not theirs.
     const changed = (event: Event) => {
       if (isPilotVisibilityCheck(event)) return;
       setLeaving(false);
       setProblem((said) => said?.lasting ? said : null);
-      clearSetupStorage();
+      // Signing out takes setup typing with it. The same person signing in again keeps theirs.
+      if (isSigningOut()) clearSetupStorage();
     };
     window.addEventListener("terroir:session-changed", changed);
     return () => window.removeEventListener("terroir:session-changed", changed);
