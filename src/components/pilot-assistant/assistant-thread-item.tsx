@@ -84,6 +84,8 @@ type Props = {
   onLeave?: () => void;
   /** A question is still waiting for its answer. Leaving for Today could drop it, so the link waits too. */
   asking?: boolean;
+  /** The last question failed or never finished. Only this chat can send it again, so the link waits for that too. */
+  unanswered?: boolean;
 };
 
 /** Opens this one on Today by its id, so it is reachable however old it is. */
@@ -103,7 +105,7 @@ function TodayLink({ scope, proposalId, onLeave }: { scope: AssistantScope; prop
   );
 }
 
-export function AssistantThreadItem({ entry, scope, onProposalUpdated, onLeave, asking = false }: Props) {
+export function AssistantThreadItem({ entry, scope, onProposalUpdated, onLeave, asking = false, unanswered = false }: Props) {
   const badge = entry.readStateBadge ? BADGE[entry.readStateBadge] : undefined;
   const evidence = entry.evidence && entry.evidence.length > 0 ? summarizeEvidence(entry.evidence) : null;
 
@@ -146,8 +148,10 @@ export function AssistantThreadItem({ entry, scope, onProposalUpdated, onLeave, 
             <p className={styles.reloadedProposalNote} role="status">
               {reloadedNote(entry.reloadedProposal.status)}
             </p>
-            {asking
-              ? <p className="mt-xs text-body-sm text-ink-soft">You can open it on Today once your question is answered.</p>
+            {asking || unanswered
+              ? <p className="mt-xs text-body-sm text-ink-soft">{asking
+                ? "You can open it on Today once your question is answered."
+                : "Your last question hasn’t been answered, and leaving now could lose it. Finish it first, then open this on Today."}</p>
               : <TodayLink scope={scope} proposalId={entry.reloadedProposal.id} onLeave={onLeave} />}
           </>
         ) : null}

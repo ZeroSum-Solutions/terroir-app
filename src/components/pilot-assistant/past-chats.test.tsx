@@ -231,4 +231,19 @@ describe("Past chats", () => {
     await act(async () => finish(jsonResponse(answerJson(OLD, 2, "Answered."))));
     expect(link()).toBeDefined();
   });
+
+  it("holds the link to Today while a question that failed can be asked again, and lets it go once it is answered", async () => {
+    server.held.get(OLD)!.turns = [storedTurn(1, { resultKind: "proposal", proposalId: "a0000000-0000-0000-0000-000000000009", proposalStatus: "pending" })];
+    await render();
+    await click("Past chats");
+    await open(OLD);
+    const link = () => [...container.querySelectorAll("a")].find((item) => item.textContent === "Open it on Today");
+    server.turn.mockImplementationOnce(() => jsonResponse({ message: "Down." }, 503));
+    await click("Open bottles");
+    expect(named("Retry")).toBeDefined();
+    expect(link()).toBeUndefined();
+    expect(container.textContent).toContain("Your last question hasn’t been answered, and leaving now could lose it.");
+    await click("Retry");
+    expect(link()).toBeDefined();
+  });
 });
