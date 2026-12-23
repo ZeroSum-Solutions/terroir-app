@@ -74,6 +74,12 @@ describe("undo from history", () => {
     expect(sent.at(-1)).toMatchObject({ action: "write_off", command: { kind: "undo", bottleId: sealed.bottleId } });
     expect(screen.said()).toContain("Recorded."); expect(screen.card(sealed.bottleId).textContent).toContain("750 ml leftSealed");
   });
+  it("says why a finished bottle can't be opened while stock is out of date", async () => {
+    const db = server(), screen = await mount(); await screen.quick(sealed.bottleId, "sell_bottle"); await screen.press("Record bottle sold"); await screen.press("Done");
+    await screen.press("Past bottles and their history"); db.live.failStock = true; await screen.press("Refresh stock"); await screen.press("Open in Service");
+    expect(screen.said()).toContain("the bottle can’t be opened"); expect(document.activeElement!.textContent).toContain("the bottle can’t be opened");
+    db.live.failStock = false; await screen.press("Refresh stock"); await screen.press("Open in Service"); expect(screen.card(sealed.bottleId).textContent).toContain("Finished");
+  });
 });
 
 describe("what a refusal means", () => {

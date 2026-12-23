@@ -44,3 +44,6 @@ export const NOT_CLEARED = "This device couldn’t clear the entry, so it is sti
 /** The history read doesn’t say that a later count blocks an undo, so this is said only once the server has refused one. */
 export const COUNTED_SINCE = "A later count covers this bottle, so this can no longer be undone.";
 export const UNDO_REFUSED = "The server says this entry can no longer be undone. Refresh this bottle’s history to see what was recorded since.";
+/** A finished bottle can be opened only once stock is current and the choice can be kept. */
+export const OPEN_BEHIND = "Stock isn’t up to date yet, so the bottle can’t be opened. Refresh stock above, then try again.";
+export const OPEN_UNSAVED = "This device can’t save the choice right now, so the bottle can’t be opened. Fix the saved entries above first.";

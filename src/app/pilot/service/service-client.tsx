@@ -38,7 +38,7 @@ import { bottleNamer, requestWords } from "./write-off/request-words";
 import { UnansweredEntries } from "./write-off/unanswered-entries";
 import { UnrecordedCheck } from "./write-off/unrecorded-check";
 import { sentStorage, useMarkAfterPour, useServiceSent } from "./write-off/use-service-sent";
-import { COMP_FIRST, COMP_PRESS, COMP_UNSENT, COUNTED_SINCE, UNDO_REFUSED, markWords } from "./write-off/write-off-words";
+import { COMP_FIRST, COMP_PRESS, COMP_UNSENT, COUNTED_SINCE, OPEN_BEHIND, OPEN_UNSAVED, UNDO_REFUSED, markWords } from "./write-off/write-off-words";
 
 export const SAVED = "Saved on this device. Not recorded yet.";
 export const NOT_SAVED = "This device couldn’t save the entry, so it can’t be sent yet. Try saving again.";
@@ -180,7 +180,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   }
   /** Stock lists live bottles only, so a finished one is chosen first and then loaded by name. */
   function pickFinished(id: string) {
-    if (!editor.current()) return;
+    if (!editor.current() || readBehind || storageBlocked) { setFormNotice({ message: storageBlocked ? OPEN_UNSAVED : OPEN_BEHIND, tone: "risk" }); statusRef.current?.focus(); return; }
     if (operation.pending || operation.busy) { setFormNotice({ message: "Finish or check the last entry before choosing another bottle.", tone: "risk" }); statusRef.current?.focus(); return; }
     openHistory(id); focusBottle.current = id;
     if (persist({ ...form, selectedId: id, forms: openForms() }, true)) refresh();
