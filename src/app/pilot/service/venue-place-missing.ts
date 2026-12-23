@@ -4,8 +4,6 @@ import type {VenuePlaceDraft} from "@/domains/custody/venue-place-recovery";
 type Places=readonly VenuePlace[];
 /** How far a place sits from the whole venue, or null when it or a place around it is no longer used. */
 function depth(places:Places,placeId:string){try{return venuePlacePath(places,placeId).length;}catch{return null;}}
-/** Whether a place, and every place around it, is still used. */
-export const placeInUse=(places:Places,placeId:string)=>depth(places,placeId)!==null;
 /** Where a new room or bin can go. The form offers these and the check below accepts only these. */
 export function parentChoices(places:Places,placeKind:"room"|"bin"):VenuePlace[]{
  return places.filter(place=>{const steps=depth(places,place.placeId);return steps!==null&&steps<32&&(placeKind==="bin"||place.kind!=="bin");});
@@ -16,7 +14,7 @@ export function destinationChoices(places:Places,sourcePlaceId:string|null):Venu
 }
 
 /** The record refuses spaces at either end, tabs and other hidden characters; keyboards and pasted text add them. */
-export const tidy=(text:string)=>text.replace(/[\u0000-\u001f\u007f-\u009f]+/g," ").trim();
+const tidy=(text:string)=>text.replace(/[\u0000-\u001f\u007f-\u009f]+/g," ").trim();
 /** Returns only the text that needs to change before it can be sent. */
 export function tidyVenuePlaceText(draft:VenuePlaceDraft):Partial<VenuePlaceDraft>|null{
  const field=draft.mode==="create"?"name":"reason",text=tidy(draft[field]);

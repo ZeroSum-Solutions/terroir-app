@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "generatorVersion": 1,
   "sourceRoot": "src/app/api",
-  "routeFileCount": 146,
-  "discoveredOperationCount": 175,
+  "routeFileCount": 145,
+  "discoveredOperationCount": 174,
   "discoveredOperations": [
     {
       "operationId": "api:GET:/api/assistant",
@@ -836,17 +836,6 @@
       "path": "/api/pilot/places",
       "source": {
         "file": "src/app/api/pilot/places/route.ts",
-        "exportKind": "function-declaration",
-        "localName": "POST",
-        "moduleSpecifier": null
-      }
-    },
-    {
-      "operationId": "api:POST:/api/pilot/places/batch",
-      "method": "POST",
-      "path": "/api/pilot/places/batch",
-      "source": {
-        "file": "src/app/api/pilot/places/batch/route.ts",
         "exportKind": "function-declaration",
         "localName": "POST",
         "moduleSpecifier": null

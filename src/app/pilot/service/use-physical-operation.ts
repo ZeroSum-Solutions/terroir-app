@@ -4,7 +4,6 @@ import type {StockWorkspace} from "@/domains/custody/stock-read";
 import {prepareCountDispatch,countDispatchCurrent} from "@/domains/custody/count-dispatch";
 import {canonicalPhysicalRequest,type PhysicalRequest} from "@/domains/custody/physical-request";
 import {assertPhysicalSnapshot,clearPhysicalSnapshot,freezePhysicalSnapshot,settlePhysicalSnapshot,readPhysicalJournalSnapshot,physicalRecoveryKey,type PhysicalSnapshot,type PhysicalJournal,type RecoveryStorage} from "@/domains/custody/physical-recovery";
-import {takeStockTurn} from "@/domains/custody/stock-turn";
 import {useWorkspaceAccess} from "./workspace-access";
 import {sendPhysicalRequest} from "./physical-client-api";
 export function operationStorage():RecoveryStorage|null{try{return window.localStorage;}catch{return null;}}
@@ -57,15 +56,9 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
    // Obsolete generations never read or mutate any recovery journal after ACK.
    if(!accessCurrent()||epoch!==generation.current)return;
    if(outcome.kind==="blocked")throw new Error("dispatch_blocked");
-   // Service entries share one turn with batches and place changes; the sender gave its own turn up when the request left.
-   const turn=channel==="service"?await takeStockTurn(actorUserId,{actorId,tenantId,venueId}):null;
-   let next:PhysicalSnapshot;
-   try{
-    if(turn&&(!accessCurrent()||epoch!==generation.current))return;
-    if(!guard(pendingRequest))throw new Error("review_changed");
-    next=settlePhysicalSnapshot(storage,pending,pendingRequest,outcome.kind,outcome.kind==="confirmed"?outcome.receipt:undefined);
-    restore(next,storage);
-   }finally{turn?.release();}
+   if(!guard(pendingRequest))throw new Error("review_changed");
+   const next=settlePhysicalSnapshot(storage,pending,pendingRequest,outcome.kind,outcome.kind==="confirmed"?outcome.receipt:undefined);
+   restore(next,storage);
    setNotice(next.journal?.status==="confirmed"?(request.action==="begin_count"?"Count started. Stock has not changed yet.":request.action==="materialize"?"Bottles set up. Stock has not changed.":"Recorded.")
     :next.journal?.status==="uncertain"?"We couldn’t confirm this was recorded. Check and send again: it won’t be recorded twice.":next.journal?.status==="stale"?"Not recorded: stock changed since you started. Discard it and reload to try again.":"Not recorded: this entry doesn’t match what is stored. Discard it and reload to try again.");
    if(next.journal?.status==="confirmed")callback.current(next.journal.request);

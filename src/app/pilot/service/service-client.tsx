@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { ActionIsland } from "@/components/terroir-ui/action-island";
 import type { AvailabilityReadState } from "@/domains/custody/availability";
 import { sameScope } from "@/domains/custody/contract";
-import { takeStockTurn } from "@/domains/custody/stock-turn";
 import { captureWorkflowAdmission, assertWorkflowAdmissionCurrent, verifyWorkflowAdmissionDigests } from "@/domains/custody/workflow-admission";
 import { canonicalPhysicalRequest, type PhysicalRequest } from "@/domains/custody/physical-request";
 import { createServiceCommand, type ServiceCommandInput } from "@/domains/custody/physical-command";
@@ -19,8 +18,7 @@ import type { VenueSelection } from "./physical-client-api";
 import { ServiceActionForm, ServiceBottleCard, entryOutdated, type ServiceAction } from "./service-bottle-card";
 import { ServiceBottleList } from "./service-bottle-list";
 import { ServiceKeptEntries, entryHasDetails, entryMatchesCommand, entryWords } from "./service-kept-entries";
-import { BATCH_WAITING, TAB_BUSY, bottleHeld, bottleWaits, lotHeld, lotWaits } from "./batch-move/other-work";
-import { NO_BATCH, ServiceMore, type BatchWork } from "./service-more-sections";
+import { ServiceMore } from "./service-more-sections";
 import { ServiceStorageControls, type ServiceNotice } from "./service-storage-controls";
 import { serviceNamedBottles } from "./named-bottles";
 import { StockWorkspaceLoader } from "./stock-workspace";
@@ -41,7 +39,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const ability = useVenueAbility(tenantId, venueId, "service");
   const canAct = ability.state === "allowed";
   const [query, setQuery] = useState("");
-  const [placementDirty, setPlacementDirty] = useState(true), [batchWork, setBatchWork] = useState<BatchWork>(NO_BATCH);
+  const [placementDirty, setPlacementDirty] = useState(true);
   const editor = useServiceEditor(actorUserId, data.scope);
   const form = editor.form, storageBlocked = !editor.ready;
   const selectedId = form.selectedId;
@@ -81,9 +79,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const recorded = !!selected && !!draft && entryMatchesCommand(draft, last);
   /** The chosen bottle still shows its level from before the last confirmed entry, so nothing can be based on it yet. */
   const stockBehind = !!selected && last?.bottleId === selectedId && selected.bottle.stateVersion <= last.expectedVersion;
-  const closed = baseLocked || placementDirty || batchWork.sending || !canAct || stockBehind;
-  /** An unanswered move of several bottles holds only the sealed bottles it may have moved. */
-  const held = !!selected && bottleHeld(batchWork.move, selected), locked = closed || held;
+  const locked = baseLocked || placementDirty || !canAct || stockBehind;
   /** Sent, but no answer came back: it may already be recorded, so nothing may call it unsent. */
   const awaiting = !!draft && entryMatchesCommand(draft, unanswered);
   /** A recorded entry is still on this device. Only the last request proves it was recorded, so nothing that
@@ -125,7 +121,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     const forms = openForms(), existing = forms[id];
     focusEntry.current = chosen ? id : null;
     setHistoryFor(chosen ? null : id);
-    if (!chosen || closed || bottleHeld(batchWork.move, row) || existing?.action === chosen) { if (selectedId !== id) persist({ ...form, selectedId: id, forms }, true); return; }
+    if (!chosen || locked || existing?.action === chosen) { if (selectedId !== id) persist({ ...form, selectedId: id, forms }, true); return; }
     // An entry with something filled in is opened as it was left; only a choice inside its card changes it.
     if (existing && entryHasDetails(existing)) {
       if (persist({ ...form, selectedId: id, forms }, true)) setFormNotice({ message: `This bottle already had an entry you hadn’t finished: ${entryWords(existing)}. Finish it, change it or cancel it here.`, tone: "retained" });
@@ -153,16 +149,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     if (submittingRef.current || !editor.current()) return;
     submittingRef.current = true;
     const captured = editor.editor, token = captured.snapshot;
-    // One tab at a time looks at what this device keeps, saves its entry and starts sending it.
-    const turn = await takeStockTurn(actorUserId, data.scope);
     try {
-      if (!editor.current()) return;
-      if (turn.state === "busy") { setFormNotice({ message: TAB_BUSY, tone: "risk" }); return; }
-      // Another tab may have left a batch without an answer. Checking an entry that was already sent never waits for it.
-      const command = request.action === "service" || request.action === "materialize" ? request.command : null;
-      const waits = command && ("bottleId" in command ? bottleWaits(actorUserId, data.scope, data.bottles.find(({ bottle }) => bottle.bottleId === command.bottleId))
-        : lotWaits(actorUserId, data.scope, data.lots.find(lot => lot.lotId === command.lotId)));
-      if (!operation.pending && waits) { setFormNotice({ message: BATCH_WAITING, tone: "risk" }); return; }
       if (!token) throw new Error("service_form_unavailable");
       const makeFrame = (outgoing: PhysicalRequest) => ({ workflow: "service" as const, actorUserId, scope: { actorId, tenantId, venueId },
         generation: captured.generation, editorRevision: captured.revision, request: outgoing,
@@ -173,11 +160,10 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
       await operation.submit(request, undefined, (outgoing, pending) => {
         if (!editor.current() || pending.raw === null || canonicalPhysicalRequest(outgoing) !== canonicalPhysicalRequest(request)) return false;
         assertWorkflowAdmissionCurrent(admission, operationStorage(), makeFrame(outgoing), pending.raw);
-        turn.release();
         return true;
       });
     } catch { if (editor.current()) setFormNotice({ message: "Something changed in another tab. Reload the page before sending; your entries are kept.", tone: "risk" }); }
-    finally { turn.release(); submittingRef.current = false; }
+    finally { submittingRef.current = false; }
   }
   async function submit() {
     if (submittingRef.current || !editor.current() || !selected || !action || locked || recorded || entryOutdated(selected, draft)) return;
@@ -206,9 +192,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   }
   async function prepare(lotId: string) {
     if (!editor.current() || !canAct) return;
-    const lot = data.lots.find(item => item.lotId === lotId);
-    if (lot && lotHeld(batchWork.move, batchWork.setup, lot)) { setFormNotice({ message: BATCH_WAITING, tone: "risk" }); return; }
-    if (closed || dirty || finishedEntry) { setFormNotice({ message: "Finish the current bottle entry before setting up more bottles.", tone: "risk" }); return; }
+    if (locked || dirty || finishedEntry) { setFormNotice({ message: "Finish the current bottle entry before setting up more bottles.", tone: "risk" }); return; }
     await submitScoped({ version: 1, actorUserId: data.actorUserId, scope: data.scope,
       operationKey: crypto.randomUUID(), action: "materialize", command: { version: 1, lotId } });
   }
@@ -219,7 +203,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     {canAct || ability.state === "denied" ? <ServiceKeptEntries forms={form.forms} selectedId={selectedId} denied={!canAct} confirmed={last} unanswered={unanswered} bottles={data.bottles} refText={bottleRef} disabled={frozen}
       onRemove={id => { removeEntry(id); statusRef.current?.focus(); }} /> : null}
     <OperationRecovery journal={operation.journal} summary={last && lastRow ? entrySummary(last, lastRow.identity.wineName) : ""} busy={operation.busy} blocked={operation.blocked || placementDirty || storageBlocked || readBehind} retryBlocked={!canAct}
-      notice={ability.state === "denied" && operation.pending ? "We couldn’t confirm this entry was recorded, and sending it again needs Service access. It is kept on this device." : placementDirty ? "A place change is still open under “Places and moving bottles”. Finish or clear it before recording pours." : held && !operation.pending ? BATCH_WAITING : operation.notice} retry={() => { if (canAct && editor.current() && !placementDirty && operation.journal) void submitScoped(operation.journal.request); }} abandon={() => { if (editor.current() && !placementDirty) operation.abandonRejected(); }} />
+      notice={ability.state === "denied" && operation.pending ? "We couldn’t confirm this entry was recorded, and sending it again needs Service access. It is kept on this device." : placementDirty ? "A place change is still open under “Places and moving bottles”. Finish or clear it before recording pours." : operation.notice} retry={() => { if (canAct && editor.current() && !placementDirty && operation.journal) void submitScoped(operation.journal.request); }} abandon={() => { if (editor.current() && !placementDirty) operation.abandonRejected(); }} />
     {canAct ? <ServiceBottleList bottles={data.bottles} selected={selected ?? null} hasDraft={dirty && !awaiting} query={query} onQuery={setQuery} setupWaiting={setupLots.length > 0} renderCard={(row) => <ServiceBottleCard key={row.bottle.bottleId} row={row} refText={bottleRef(row.bottle.bottleId)} selected={selectedId === row.bottle.bottleId} canAct={canAct}
       quickDisabled={frozen} undoable={!!reversible && selectedId === row.bottle.bottleId} onPick={chosen => pick(row.bottle.bottleId, chosen)}>
       {selected && selected.bottle.bottleId === row.bottle.bottleId ? <>
@@ -228,7 +212,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
       </> : null}</ServiceBottleCard>} /> : null}
     <p ref={statusRef} tabIndex={-1} role="status" className={`text-control ${formNotice.tone === "risk" ? "text-risk-ink" : "text-ink-soft"}`}>{(!formNotice.urgent && editor.recoveryNotice) || ((recorded || awaiting) && formNotice.message === SAVED ? "" : formNotice.message)}</p>
     <ServiceStorageControls editor={editor} storageBlocked={storageBlocked} disabled={readBehind} onNotice={setFormNotice} />
-    <ServiceMore data={data} canAct={canAct} viewOnly={ability.state === "denied"} setupLots={setupLots} setupDisabled={closed || dirty || finishedEntry} setupHint={dirty || finishedEntry ? "Finish or clear the bottle entry above first." : ""} onPrepare={lotId => void prepare(lotId)} onBatchWork={setBatchWork}
-      places={{ selected: selected ?? null, choices: canAct ? null : data.bottles.filter(row => row.bottle.status === "sealed"), onChoose: id => pick(id), refText: bottleRef, getServiceWork: editor.getServiceWork, locked: baseLocked || anyServiceDraft, lockedHint: anyServiceDraft ? "A bottle entry is still open above. Finish or clear it, or press Done if it’s saved, and then you can change places." : "", onCommitted: refresh, onDirty: setPlacementDirty, placementOpen: placementDirty, needsAttention: placementDirty && (operation.pending || anyServiceDraft) }} />
+    <ServiceMore data={data} canAct={canAct} viewOnly={ability.state === "denied"} setupLots={setupLots} setupDisabled={locked || dirty || finishedEntry} setupHint={dirty || finishedEntry ? "Finish or clear the bottle entry above first." : ""} onPrepare={lotId => void prepare(lotId)}
+      places={{ selected: selected ?? null, choices: canAct ? null : data.bottles.filter(row => row.bottle.status === "sealed"), onChoose: id => pick(id), refText: bottleRef, getServiceWork: editor.getServiceWork, locked: baseLocked || anyServiceDraft, lockedHint: anyServiceDraft ? "A bottle entry is still open above. Finish or clear it, or press Done if it’s saved, and then you can change places." : "", onCommitted: refresh, onDirty: setPlacementDirty, needsAttention: placementDirty && (operation.pending || anyServiceDraft) }} />
   </div>;
 }
