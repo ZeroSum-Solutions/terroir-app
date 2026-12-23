@@ -10,8 +10,8 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { ActionDialog } from "@/components/action-dialog";
-import type { WineList } from "@/lib/wine-list/types";
-import { type Template } from "@/lib/wine-list/types";
+import { publicListPath } from "@/lib/wine-list/public-path";
+import type { Template, WineList } from "@/lib/wine-list/types";
 import { SortableWineRow } from "./components/wine-row";
 import { AddWineModal } from "./components/add-wine-modal";
 import { PublishModal } from "./components/publish-modal";
@@ -304,7 +304,7 @@ export function WineListEditor({
 
   const copyUrl = useCallback(() => {
     if (!list.slug) return;
-    const url = `${window.location.origin}/list/${list.slug}`;
+    const url = `${window.location.origin}${publicListPath(list.slug)}`;
     navigator.clipboard.writeText(url).then(() => {
       showNotice("URL copied to clipboard.");
     }).catch(() => {

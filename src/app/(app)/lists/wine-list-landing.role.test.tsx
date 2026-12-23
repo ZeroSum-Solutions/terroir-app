@@ -106,6 +106,16 @@ describe("WineListLanding role affordance", () => {
     expect(container.textContent).toContain("Hide archived");
   });
 
+  it("opens and copies the whole address of a list whose name needs encoding", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    const container = await mount(<WineListLanding lists={[{ ...published(), slug: "bar/late?no 2" }]} archivedLists={[]} canManage={false} />);
+    expect(labelled(container, "Open public House List list in a new tab")!.getAttribute("href")).toBe("/list/bar%2Flate%3Fno%202");
+    await act(async () => (labelled(container, "Copy public link for House List") as HTMLElement).click());
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/list/bar%2Flate%3Fno%202`);
+    vi.unstubAllGlobals();
+  });
+
   it("does not invite a staff member to create the first list", async () => {
     const container = await mount(
       <WineListLanding lists={[]} archivedLists={[]} canManage={false} />,

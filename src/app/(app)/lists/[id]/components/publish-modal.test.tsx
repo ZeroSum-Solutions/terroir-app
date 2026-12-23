@@ -34,6 +34,15 @@ describe("PublishModal unpublish confirmation", () => {
     document.body.style.overflow = "";
   });
 
+  it("shows and links the whole address of a list whose name needs encoding", async () => {
+    const { container } = await mount(
+      <PublishModal listId="list-42" listName="Dinner List" currentSlug="bar/late?no 2" isPublished onClose={vi.fn()} />,
+    );
+    const address = `${window.location.origin}/list/bar%2Flate%3Fno%202`;
+    expect(container.textContent).toContain(address);
+    expect(container.querySelector(`a[href="${address}"]`)).not.toBeNull();
+  });
+
   it("cancels without a request and confirms the captured list exactly once", async () => {
     const pending = deferred<Response>();
     const fetchMock = vi.fn(() => pending.promise);

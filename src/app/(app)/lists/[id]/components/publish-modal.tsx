@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionDialog } from "@/components/action-dialog";
 import { useFocusTrap } from "@/lib/hooks/use-focus-trap";
+import { publicListPath } from "@/lib/wine-list/public-path";
 
 interface QrCodeProps {
   url: string;
@@ -56,7 +57,7 @@ export function PublishModal({ listId, listName, currentSlug, isPublished, onClo
   });
 
   const publicUrl = slug
-    ? `${typeof window !== "undefined" ? window.location.origin : ""}/list/${slug}`
+    ? `${typeof window !== "undefined" ? window.location.origin : ""}${publicListPath(slug)}`
     : null;
 
   const publish = useCallback(async () => {

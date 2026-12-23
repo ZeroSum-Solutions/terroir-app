@@ -11,6 +11,7 @@ import {
   type EightysixStrategy,
 } from "@/lib/wine-list/render";
 import type { WineListSectionEmbed } from "@/lib/wine-list/shapes";
+import { publicListPath } from "@/lib/wine-list/public-path";
 
 export const metadata: Metadata = { title: "Preview list" };
 
@@ -124,8 +125,8 @@ export default async function WineListPreviewPage({
         <p className="mt-2xs text-[12px] text-grey">
           This is how guests will see the list.
           {" "}
-          {list.is_published && (
-            <a href={`/list/${list.slug}`} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">
+          {list.is_published && list.slug && (
+            <a href={publicListPath(list.slug)} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">
               Open live version
             </a>
           )}
