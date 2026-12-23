@@ -1,6 +1,6 @@
 "use client";
 import { FeatureAccessBoundary } from "../service/feature-access";
-import { useWorkspaceAccess } from "../service/workspace-access";
+import { useWorkspaceAccess,useWorkspaceAllowed } from "../service/workspace-access";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { useCallback,useEffect,useRef,useState } from "react";
 import { ActionIsland } from "@/components/terroir-ui/action-island";
@@ -16,7 +16,7 @@ import { PosExceptions } from "./pos-exceptions";
 import { readableTime, refsFor, shortRef } from "../service/service-words";
 import { CONFIRM_WORD_INPUT,confirmWord } from "@/lib/pilot/confirm-word";
 import { checkSale,DIFFERENT_SALE,isSentSale,SALE_KIND_WORDS,savedVersions,withoutSent } from "./pos-sale-fields";
-import { PosSavedEdits,type UnsavedSale } from "./pos-saved-edits";
+import { MAY_BE_SENT,PosSavedEdits,type UnsavedSale } from "./pos-saved-edits";
 import { PosSaleForm,POS_INPUT as INPUT } from "./pos-sale-form";
 import { PosEndDate,PosPeriodChoice } from "./pos-period";
 import { POS_TOO_LARGE_MESSAGE } from "@/domains/pilot/pos/period";
@@ -46,14 +46,14 @@ const CONFIRM:Record<Kind,string>={observe:"RECORD",link:"LINK"};
 /** What a person ticked and typed, for one action and the exact details that were on screen. */
 type Confirmation={kind:Kind;basis:string;reviewed:boolean;word:string};
 function PosWorkspacePanel({actorUserId,scope,authority,onUntil}:{actorUserId:string;scope:CustodyScope;authority?:PosAuthority;onUntil:(value:string|null)=>void}){
- const accessCurrent=useWorkspaceAccess();
+ const accessCurrent=useWorkspaceAccess(),reachable=useWorkspaceAllowed();
  const[opened,setOpened]=useState(false);const[revision,setRevision]=useState(0);const[loaded,setLoaded]=useState<{revision:number;value:PosWorkspace}|null>(authority?.answer&&!isTooLarge(authority.answer)?{revision:0,value:authority.answer}:null);const[failed,setFailed]=useState<number|null>(null);const[period,setPeriod]=useState<Period>(LATEST);const[settled,setSettled]=useState<Period>(LATEST);const periodRef=useRef<Period>(LATEST);const shownUntil=useRef<string|null>(null);const putBack=useRef<{key:string;period:Period}|null>(null);const[state,setState]=useState<PosRecovery|null>(null);const stateRef=useRef<PosRecovery|null>(null);const[blocked,setBlocked]=useState(false);/** The person chose to leave although this device can’t save here. Nothing kept was touched. */const[released,setReleased]=useState(false);const[notice,setNotice]=useState("");const[busy,setBusy]=useState(false);const busyRef=useRef(false);const generation=useRef(0);const[confirmation,setConfirmation]=useState<Confirmation|null>(null);const[unsaved,setUnsaved]=useState<UnsavedSale|null>(null);const unsavedRef=useRef<UnsavedSale|null>(null);const[saves,setSaves]=useState(0);const keepNotice=useRef(false);
  // An access check brings its own fresh read of the same dates. Without one, the last read stays on screen as an old one.
  // One asked for before a refusal came in is older news, so it never brings the sales back.
  const[refusedAt,setRefusedAt]=useState(0);const[seenAuthority,setSeenAuthority]=useState(authority);if(authority!==seenAuthority){setSeenAuthority(authority);const answer=authority&&authority.asked>refusedAt?authority.answer:null;if(answer&&isTooLarge(answer)){setLoaded(old=>old&&{...old,revision:-1});setFailed(revision);setNotice(POS_TOO_LARGE_MESSAGE);}else if(answer){setLoaded({revision,value:answer});setNotice(settledSize);}}
  const key=`${actorUserId}:${scope.actorId}:${scope.tenantId}:${scope.venueId}:${revision}`;
  // The last read of this venue stays on screen, locked, until the next one arrives, so nothing typed below is thrown away.
- const workspace=loaded?.value??null;const stale=!!loaded&&loaded.revision!==revision;const stuck=blocked||!!unsaved;const guarded=blocked&&!released||!!unsaved;const periodLoading=!!workspace&&settled!==period;
+ const workspace=loaded?.value??null;const stale=!!loaded&&loaded.revision!==revision;const stuck=blocked||!!unsaved;/** The way out of an unreadable record is on this panel, so it holds nobody while an access check hides it. */const guarded=blocked&&!released&&reachable||!!unsaved;const periodLoading=!!workspace&&settled!==period;
  const invalidate=useCallback(()=>{generation.current++;},[]);
  /** Without permission nothing kept may stay on screen, and no reply still on its way may be used. What this device keeps is left as it is, for when access is back. */
  const forget=useCallback(()=>{setRefusedAt(nextAsk());generation.current++;busyRef.current=false;setBusy(false);keepNotice.current=false;setNotice("");stateRef.current=null;setState(null);unsavedRef.current=null;setUnsaved(null);setConfirmation(null);setBlocked(false);setReleased(false);},[]);
@@ -78,8 +78,10 @@ function PosWorkspacePanel({actorUserId,scope,authority,onUntil}:{actorUserId:st
  function change(patch:Partial<PosRecovery["draft"]>){if(!accessCurrent())return;const current=stateRef.current;if(!current||stuck||stale||busyRef.current||current.journal?.status==="uncertain")return;keep(current,{...current.draft,...patch});}
  function keepMine(){const expected=unsaved?.other??stateRef.current;if(accessCurrent()&&unsaved&&expected)keep(expected,unsaved.draft);}
  /** Lets go of the unsaved change only once what is saved could be read. */
- function takeSaved(){if(!accessCurrent()||!unsaved)return;try{const stored=readPosRecovery(actorUserId,scope);hold(null);setConfirmation(null);const before=stateRef.current;restore(stored);rereadIfSettled(before);}catch{hold({draft:unsaved.draft,other:null});}}
- function takeOther(){if(!accessCurrent()||!unsaved?.other)return;try{const stored=readPosRecovery(actorUserId,scope);if(JSON.stringify(stored)!==JSON.stringify(unsaved.other)){hold({draft:unsaved.draft,other:stored});return;}hold(null);setConfirmation(null);const before=stateRef.current;restore(stored);rereadIfSettled(before);}catch{hold({draft:unsaved.draft,other:null});}}
+ function takeSaved(){if(!accessCurrent()||!unsaved)return;try{const stored=readPosRecovery(actorUserId,scope);hold(null);setConfirmation(null);const before=stateRef.current;restore(stored);rereadIfSettled(before);}catch{hold({draft:unsaved.draft,other:null,unreadable:true});}}
+ function takeOther(){if(!accessCurrent()||!unsaved?.other)return;try{const stored=readPosRecovery(actorUserId,scope);if(JSON.stringify(stored)!==JSON.stringify(unsaved.other)){hold({draft:unsaved.draft,other:stored});return;}hold(null);setConfirmation(null);const before=stateRef.current;restore(stored);rereadIfSettled(before);}catch{hold({draft:unsaved.draft,other:null,unreadable:true});}}
+ /** Only what is on screen goes. Storage isn’t touched, and what it keeps can be read again later. */
+ function dropUnsaved(){if(!accessCurrent()||!unsaved?.unreadable)return;hold(null);setConfirmation(null);stateRef.current=null;setState(null);setBlocked(true);setReleased(true);}
  /** Whatever was confirmed is asked for again, because the details on screen may now be another tab's. */
  function refusedSend(current:PosRecovery,changed:string){setConfirmation(null);if(restoreFresh())setNotice(JSON.stringify(stateRef.current)===JSON.stringify(current)?"This device couldn’t save the sales record, so nothing was sent. Try again.":changed);rereadIfSettled(current);}
  function clear(){if(!accessCurrent()||!workspace?.permission)return;const before=stateRef.current,expected=before?.journal;if(!expected)return;const{status,request:{command}}=expected;const cleared=clearPosOperation(actorUserId,scope,expected,draft=>status==="confirmed"?withoutSent(draft,command,workspace?.observations??[]):draft);setConfirmation(null);if(!cleared){if(restoreFresh()){setNotice(JSON.stringify(stateRef.current?.journal)===JSON.stringify(expected)?"This device couldn’t clear the saved result, so it is still here. Try again.":"The saved sales record changed in another tab. Check it before clearing.");rereadIfSettled(before);}return;}restore(cleared);}
@@ -108,10 +110,11 @@ function PosWorkspacePanel({actorUserId,scope,authority,onUntil}:{actorUserId:st
 <p className="mt-xs text-control">Sales, voids and refunds are kept apart from counts and pours. They never change stock, and a void or refund never puts a bottle back.</p>
 <p className="mt-xs text-control text-grey">No till system is connected and no prices are kept. Sending the same record again doesn’t save it twice. A new version is kept as another record.</p>
 </header>
- {!workspace.permission&&<p role="status">You don’t have access to sales records here. Nothing was read.</p>}{refreshing&&<p role="status" className="text-control">Updating sales records…</p>}{notice&&<p role="alert">{notice}</p>}{stale&&!refreshing&&<div className="space-y-xs text-control"><p>The list below is from before the last change. Load it again before you enter or match another sale.</p><PressButton onClick={()=>setRevision(v=>v+1)}>Try loading sales records again</PressButton></div>}{notice===POS_TOO_LARGE_MESSAGE&&<PosEndDate disabled={busy||periodLoading} onChoose={choosePeriod}/>}{workspace.permission&&unsaved&&<PosSavedEdits unsaved={unsaved} names={names} onRetry={keepMine} onUseSaved={takeSaved} onKeepMine={keepMine} onUseOther={takeOther}/>}{workspace.permission&&blocked&&<div role="alert">
+ {!workspace.permission&&<p role="status">You don’t have access to sales records here. Nothing was read.</p>}{refreshing&&<p role="status" className="text-control">Updating sales records…</p>}{notice&&<p role="alert">{notice}</p>}{stale&&!refreshing&&<div className="space-y-xs text-control"><p>The list below is from before the last change. Load it again before you enter or match another sale.</p><PressButton onClick={()=>setRevision(v=>v+1)}>Try loading sales records again</PressButton></div>}{notice===POS_TOO_LARGE_MESSAGE&&<PosEndDate disabled={busy||periodLoading} onChoose={choosePeriod}/>}{workspace.permission&&unsaved&&<PosSavedEdits unsaved={unsaved} names={names} onRetry={keepMine} onUseSaved={takeSaved} onKeepMine={keepMine} onUseOther={takeOther} onDrop={dropUnsaved}/>}{workspace.permission&&blocked&&<div role="alert">
 <p>This device can’t save your sales edits, so nothing can be sent.</p>
+<p className="mt-xs text-control">{MAY_BE_SENT}</p>
 <PressButton onClick={()=>{if(accessCurrent()&&restoreFresh()){setNotice("");rereadIfSettled(null);}}}>Try saving sales edits again</PressButton>
-{released?<p role="status" className="mt-xs">You can leave this screen. Whatever this device kept is still there.</p>:!unsaved&&<><p className="mt-xs text-control">{pending?"A sales record may already have been sent, and its result isn’t known here. Check your sales records before you enter it again. ":""}Leaving doesn’t change or delete what this device kept.</p><PressButton tone="secondary" className="mt-xs" onClick={()=>setReleased(true)}>Leave without sales edits</PressButton></>}
+{released?<p role="status" className="mt-xs">Sales edits no longer keep you on this page. Whatever this device kept is still there.</p>:!unsaved&&<><p className="mt-xs text-control">Leaving doesn’t change or delete what this device kept.</p><PressButton tone="secondary" className="mt-xs" onClick={()=>setReleased(true)}>Leave without sales edits</PressButton></>}
 </div>}
  {workspace.permission&&state?.journal&&<div aria-live="polite" className="break-words rounded-card border border-rule p-sm">
 <h4 className="font-serif text-subheading">{pending?"Sales record not confirmed yet":state.journal.status==="confirmed"?"Sales record saved":"Sales record refused"}</h4>

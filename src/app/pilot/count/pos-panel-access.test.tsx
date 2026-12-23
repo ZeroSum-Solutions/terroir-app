@@ -8,7 +8,10 @@ import { beginPosOperation,emptyPosDraft,posKey } from "@/domains/pilot/pos/reco
 vi.mock("motion/react",()=>{const element=(tag:string)=>function MockMotion(props:Record<string,unknown>){const{children,initial:_i,layout:_l,layoutId:_id,layoutDependency:_d,animate:_a,transition:_t,whileTap:_w,...dom}=props;return createElement(tag,dom,children as ReactNode);};return{motion:{button:element("button"),section:element("section"),span:element("span")}};});
 let root:Root;let container:HTMLDivElement;
 beforeEach(()=>{localStorage.clear();(globalThis as typeof globalThis&{IS_REACT_ACT_ENVIRONMENT:boolean}).IS_REACT_ACT_ENVIRONMENT=true;vi.spyOn(window,"matchMedia").mockReturnValue({matches:false,media:"",onchange:null,addEventListener:vi.fn(),removeEventListener:vi.fn(),addListener:vi.fn(),removeListener:vi.fn(),dispatchEvent:()=>true});container=document.createElement("div");document.body.append(container);root=createRoot(container);});
-afterEach(async()=>{await act(async()=>root.unmount());document.body.innerHTML="";vi.restoreAllMocks();vi.unstubAllGlobals();});
+/** The test storage keeps a spy's behaviour after restoreAllMocks, so each is put back by hand. */
+const spied:{mockRestore():void}[]=[];
+function onStorage(method:"getItem"|"setItem"|"removeItem"){const spy=vi.spyOn(localStorage,method);spied.push(spy);return spy;}
+afterEach(async()=>{for(const spy of spied.splice(0))spy.mockRestore();await act(async()=>root.unmount());document.body.innerHTML="";vi.restoreAllMocks();vi.unstubAllGlobals();});
 const labels=()=>[...container.querySelectorAll("button")].map(b=>b.textContent?.trim());
 async function click(label:string){const b=[...container.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent?.trim()===label);if(!b)throw new Error(`Missing ${label}`);await act(async()=>b.click());}
 async function fill(label:string,value:string){const e=container.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(e,value);e.dispatchEvent(new Event("input",{bubbles:true}));});}
@@ -18,13 +21,13 @@ const denied={actorUserId,scope,permission:false,packages:[],observations:[],eve
 const allowed={...workspace,period:{from:"2026-11-07T17:00:00.000Z",to:"2026-12-22T17:00:00.000Z",latest:true,shortened:false}};
 const LABEL="Synthetic kept sale";
 const keepSend=()=>beginPosOperation({actorUserId,scope,draft:emptyPosDraft(),journal:{request:observe,label:LABEL,status:"uncertain"}},null);
-let answer:unknown;
-beforeEach(()=>{answer=allowed;vi.stubGlobal("fetch",vi.fn(async()=>Response.json(answer)));});
+let answer:unknown;let status=200;
+beforeEach(()=>{answer=allowed;status=200;vi.stubGlobal("fetch",vi.fn(async()=>Response.json(answer,{status})));});
 
 describe("saved sales details without permission for sales records",()=>{
  it("neither reads nor shows them, keeps them as they are, and shows them again once access is back",async()=>{
   keepSend();const raw=localStorage.getItem(key);expect(raw).toContain(LABEL);
-  answer=denied;const read=vi.spyOn(localStorage,"getItem");await mount();
+  answer=denied;const read=onStorage("getItem");await mount();
   expect(container.textContent).toContain("Nothing was read");
   expect(container.textContent).not.toContain(LABEL);expect(container.textContent).not.toContain(shortRef(observe.operationKey));expect(container.textContent).not.toContain("Time of the sale");
   expect(labels()).not.toContain("Check and send the sales record again");
@@ -43,35 +46,65 @@ describe("saved sales details without permission for sales records",()=>{
  });
  it("lets go of an edit that was never saved when a later read says access has ended",async()=>{
   await mount();await click("Enter a sale by hand");
-  const write=vi.spyOn(localStorage,"setItem").mockImplementation(()=>{throw new Error("full");});
+  const write=onStorage("setItem").mockImplementation(()=>{throw new Error("full");});
   await fill("Till record number","Synthetic-77");expect(labels()).toContain("Use what is saved");write.mockRestore();
   answer=denied;await click("Show older sales");
   expect(container.textContent).not.toContain("couldn’t save your last change");expect(labels()).not.toContain("Use what is saved");expect(leaves()).toBe(true);
  });
 });
 describe("saved sales edits this device can't read",()=>{
- const LEAVE="Leave without sales edits";
+ const LEAVE="Leave without sales edits",WARNING="may include a sale that was already sent. Check your sales records",DROP="Drop my last change";
+ const back=()=>act(async()=>window.dispatchEvent(new CustomEvent("terroir:session-changed",{detail:{reason:"visibility"}})));
+ const breaks=()=>{const fail=()=>{throw new Error("unavailable");};return[onStorage("getItem").mockImplementation(fail),onStorage("setItem").mockImplementation(fail)];};
  const unloads=()=>window.dispatchEvent(new Event("beforeunload",{cancelable:true}));
  it("lets the person leave after saying so, and keeps the unreadable record exactly as it is",async()=>{
   localStorage.setItem(key,"corrupt");await mount();expect(leaves()).toBe(false);expect(unloads()).toBe(false);
-  const write=vi.spyOn(localStorage,"setItem"),remove=vi.spyOn(localStorage,"removeItem");
+  const write=onStorage("setItem"),remove=onStorage("removeItem");
   await click("Try saving sales edits again");expect(leaves()).toBe(false);
   await click(LEAVE);expect(leaves()).toBe(true);expect(unloads()).toBe(true);
-  expect(container.textContent).toContain("You can leave this screen");expect(labels()).not.toContain("Enter a sale by hand");
+  expect(container.textContent).toContain("Sales edits no longer keep you on this page.");expect(container.textContent).not.toContain("You can leave");expect(labels()).not.toContain("Enter a sale by hand");
   expect(write).not.toHaveBeenCalled();expect(remove).not.toHaveBeenCalled();expect(localStorage.getItem(key)).toBe("corrupt");
  });
  it("lets the person leave when the browser's storage can't be opened, and takes edits again once it can",async()=>{
-  const read=vi.spyOn(localStorage,"getItem").mockImplementation(()=>{throw new Error("unavailable");});await mount();expect(leaves()).toBe(false);
+  const read=onStorage("getItem").mockImplementation(()=>{throw new Error("unavailable");});await mount();expect(leaves()).toBe(false);
   await click(LEAVE);expect(leaves()).toBe(true);
   read.mockRestore();await click("Try saving sales edits again");expect(labels()).toContain("Enter a sale by hand");expect(labels()).not.toContain(LEAVE);
  });
  it("warns about a send with no answer before letting the person leave",async()=>{
   keepSend();await mount();localStorage.setItem(key,"corrupt");await click("Check and send the sales record again");
-  expect(leaves()).toBe(false);expect(container.textContent).toContain("Check your sales records before you enter it again");
+  expect(leaves()).toBe(false);expect(container.textContent).toContain(WARNING);
   await click(LEAVE);expect(leaves()).toBe(true);expect(localStorage.getItem(key)).toBe("corrupt");
  });
+ it("warns about a possible send for any record it can't read, also after older sales are shown and after leaving is chosen",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();expect(container.textContent).toContain(WARNING);await click(LEAVE);expect(container.textContent).toContain(WARNING);
+ });
+ it("keeps that warning when older sales are shown after a send with no answer",async()=>{
+  keepSend();await mount();localStorage.setItem(key,"corrupt");await click("Show older sales");
+  expect(container.textContent).toContain(WARNING);expect(labels()).toContain(LEAVE);
+ });
+ it.each([["Use what is saved",false],["Use the details from the other tab",true]] as const)("offers to drop an unsaved edit once \"%s\" can't read the record, and changes nothing kept",async(choice,otherTab)=>{
+  await mount();await click("Enter a sale by hand");await fill("Till record number","Synthetic-1");
+  if(otherTab){const stored=JSON.parse(localStorage.getItem(key)!);localStorage.setItem(key,JSON.stringify({...stored,draft:{...stored.draft,sourceEventId:"Synthetic-2"}}));}
+  const raw=localStorage.getItem(key);let spies=otherTab?[]:breaks();await fill("Till record number","Synthetic-3");if(otherTab)spies=breaks();
+  expect(labels()).toContain(choice);expect(labels()).not.toContain(DROP);await click(choice);
+  expect(leaves()).toBe(false);expect(container.textContent).toContain("can’t be brought back");expect(container.textContent).toContain(WARNING);
+  spies[0].mockClear();spies[1].mockClear();const remove=onStorage("removeItem");await click(DROP);
+  expect(leaves()).toBe(true);expect(unloads()).toBe(true);expect(container.textContent).toContain(WARNING);
+  for(const spy of [...spies,remove])expect(spy).not.toHaveBeenCalled();
+  for(const spy of spies)spy.mockRestore();expect(localStorage.getItem(key)).toBe(raw);
+  await click("Try saving sales edits again");expect(labels()).toContain("Enter a sale by hand");
+ });
+ it("doesn't hold the person for an unreadable record while a failed access check hides the way out, and does again after",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();expect(leaves()).toBe(false);
+  status=503;await back();expect(labels()).toContain("Retry feature access");expect(leaves()).toBe(true);expect(unloads()).toBe(true);
+  status=200;await click("Retry feature access");expect(leaves()).toBe(false);expect(localStorage.getItem(key)).toBe("corrupt");
+ });
+ it("still holds the person for an unsaved edit while a failed access check hides it",async()=>{
+  await mount();await click("Enter a sale by hand");onStorage("setItem").mockImplementation(()=>{throw new Error("full");});await fill("Till record number","Synthetic-79");
+  status=503;await back();expect(labels()).toContain("Retry feature access");expect(leaves()).toBe(false);expect(unloads()).toBe(false);
+ });
  it("still holds the person for an edit that isn't saved",async()=>{
-  await mount();await click("Enter a sale by hand");vi.spyOn(localStorage,"setItem").mockImplementation(()=>{throw new Error("full");});
+  await mount();await click("Enter a sale by hand");onStorage("setItem").mockImplementation(()=>{throw new Error("full");});
   await fill("Till record number","Synthetic-78");expect(leaves()).toBe(false);expect(labels()).not.toContain(LEAVE);
  });
 });
