@@ -254,6 +254,12 @@ otp_expiry = 3600
 # subject = "You have been invited"
 # content_path = "./supabase/templates/invite.html"
 
+# The link opens the app's own page, which spends the token only when the person
+# presses Continue. The path is relative to the folder that holds supabase/.
+[auth.email.template.recovery]
+subject = "Set a new Terroir password"
+content_path = "./supabase/templates/recovery.html"
+
 # Uncomment to customize notification email template
 # [auth.email.notification.password_changed]
 # enabled = true

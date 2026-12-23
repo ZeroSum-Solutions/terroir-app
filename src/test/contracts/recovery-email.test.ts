@@ -1,0 +1,23 @@
+// @vitest-environment node
+// The password email: it opens the app's own page, and nothing in it spends the token.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+const read = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
+const template = read("supabase/templates/recovery.html");
+
+describe("the password recovery email", () => {
+  it("links once, to the app's reset page with the token hash", () => {
+    expect([...template.matchAll(/href="([^"]+)"/g)].map((match) => match[1])).toEqual(["{{ .SiteURL }}/login/reset?token_hash={{ .TokenHash }}"]);
+  });
+
+  it("carries no Auth link that a mail scanner could spend, no code and no outside file", () => {
+    expect(template).not.toMatch(/ConfirmationURL|RedirectTo|\{\{ \.Token \}\}|src=|@import|url\(/);
+  });
+
+  it("is the template that the local Auth settings name", () => {
+    expect(read("supabase/config.toml")).toMatch(/^\[auth\.email\.template\.recovery\]\nsubject = ".+"\ncontent_path = "\.\/supabase\/templates\/recovery\.html"$/m);
+  });
+});
