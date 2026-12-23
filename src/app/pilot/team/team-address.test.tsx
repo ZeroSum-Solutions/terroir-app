@@ -1,7 +1,7 @@
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { namedNow, openAt } from "../setup/address.test-helper";
+import { goBackTo, namedNow, openAt } from "../setup/address.test-helper";
 import { TeamClient } from "./team-client";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
@@ -138,5 +138,67 @@ describe("choosing another restaurant's team", () => {
     expect(select("Restaurant")!.value).toBe(id(1));
     expect(namedNow()).toEqual({ businessId: id(1), venueId: id(11) });
     expect(container.textContent).toContain("Give someone access to First Table");
+  });
+});
+
+describe("Back and Forward on team", () => {
+  it("follows the address when nothing is unfinished", async () => {
+    await open(at(1, 11));
+    await act(async () => goBackTo(at(2, 22)));
+    await settle();
+    expect(container.textContent).toContain("Who has access to Second Table");
+    expect(select("Venue")!.value).toBe(id(22));
+  });
+
+  it("loads the team when it goes from a wrong pair to a right one at the same restaurant", async () => {
+    await open(at(2, 11));
+    await act(async () => goBackTo(at(2, 21)));
+    await settle();
+    expect(container.textContent).toContain("second@example.test");
+  });
+
+  it.each([["another venue", at(1, 12)], ["another restaurant", at(2, 21)]])("keeps a typed invitation where it was started when the address goes to %s", async (_where, href) => {
+    await open(at(1, 11));
+    await typeEmail("new@example.test");
+    await act(async () => goBackTo(href));
+    await settle();
+    expect(email()!.value).toBe("new@example.test");
+    expect(select("Venue")!.value).toBe(id(11));
+    expect(container.textContent).toContain("Give someone access to First Table");
+    expect(container.textContent).toContain("The address changed while something here was unfinished.");
+    await act(async () => button("Give access")!.click());
+    await settle();
+    expect(posts).toEqual([]);
+    expect(container.textContent).toContain("so nothing was sent");
+    await act(async () => button("Stay here")!.click());
+    expect(namedNow()).toEqual({ businessId: id(1), venueId: id(11) });
+    expect(container.textContent).not.toContain("The address changed while");
+    await act(async () => button("Give access")!.click());
+    await settle();
+    expect(posts).toEqual([{ businessId: id(1), venueId: id(11), email: "new@example.test", role: "server" }]);
+  });
+
+  it("opens the other one once the invitation is cleared", async () => {
+    await open(at(1, 11));
+    await typeEmail("new@example.test");
+    await act(async () => goBackTo(at(2, 22)));
+    await act(async () => button("Open the other one")!.click());
+    expect(email()!.value).toBe("new@example.test");
+    await typeEmail("");
+    await act(async () => button("Open the other one")!.click());
+    await settle();
+    expect(container.textContent).toContain("Who has access to Second Table");
+    expect(namedNow()).toEqual({ businessId: id(2), venueId: id(22) });
+    expect(button("Open the other one")).toBeUndefined();
+  });
+
+  it("sends nothing when the address has changed and the page hasn't heard of it yet", async () => {
+    await open(at(1, 11));
+    await act(async () => button("Remove access")!.click());
+    goBackTo(at(2, 21), false);
+    await act(async () => button("Yes, remove access")!.click());
+    await settle();
+    expect(posts).toEqual([]);
+    expect(button("Stay here")).toBeDefined();
   });
 });

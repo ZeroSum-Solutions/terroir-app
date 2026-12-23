@@ -9,8 +9,9 @@ import { workspaceHref, workspacesSchema, type WorkspaceContext } from "@/domain
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { CreateRestaurantForm } from "./create-restaurant-form";
 import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "./held-screen";
+import { LinkNotice } from "./link-notice";
 import { NextSteps } from "./next-steps";
-import { ownedBusiness, ownedVenue, UNFINISHED, useOwnedLink } from "./owned-link";
+import { ownedBusiness, ownedVenue, useOwnedLink } from "./owned-link";
 import { CARD, INPUT, PRIMARY_LINK, clearSetupStorage, sendSetup, useSessionRevision, type Refused } from "./setup-api";
 import { AddVenueForm, VenueEditor } from "./venue-panel";
 import { WineEntry } from "./wine-entry";
@@ -82,7 +83,7 @@ export function SetupClient() {
     </div>
   );
   const { status, contexts, links } = load;
-  const page = (content: ReactNode) => <HeldScreen held={heldBy(load.confirmed, session.checks)} onRetry={checkAgain} onClear={() => setCleared((value) => value + 1)}>{content}</HeldScreen>;
+  const page = (content: ReactNode) => <HeldScreen held={heldBy(load.confirmed, session.checks)} onRetry={checkAgain} onClear={() => setCleared((value) => value + 1)}><LinkNotice link={link} />{content}</HeldScreen>;
   const account = status.accountId;
   if (status.actor === "disabled") return page(<p role="alert" className={CARD}>This account is turned off. Ask the restaurant&apos;s owner to check it.</p>);
 
@@ -142,7 +143,6 @@ export function SetupClient() {
             </SelectField>
           </label>
         ) : null}
-        {link.held ? <p role="status" className="mt-md text-control text-ink-soft">{UNFINISHED}</p> : null}
         <div className="mt-md"><VenueEditor key={venue.venueId} businessId={business.businessId} venue={venue} cleared={cleared} onSaved={refresh} /></div>
         <details className="mt-lg border-t border-rule pt-md">
           <summary className="flex min-h-11 cursor-pointer items-center text-control font-medium focus-ring">Add another venue</summary>

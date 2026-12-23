@@ -7,7 +7,8 @@ import { useEffect, useState } from "react";
 import { setupStatusViewSchema, teamListSchema, type SetupStatusView, type TeamList } from "@/domains/setup/onboarding-contract";
 import { CARD, INPUT, PRIMARY_LINK, sendSetup, useSessionRevision, type Refused } from "../setup/setup-api";
 import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "../setup/held-screen";
-import { ownedBusiness, ownedTeam, UNFINISHED, useOwnedLink } from "../setup/owned-link";
+import { LinkNotice } from "../setup/link-notice";
+import { ownedBusiness, ownedTeam, useOwnedLink } from "../setup/owned-link";
 import { TeamPanel } from "./team-panel";
 
 type Owned = SetupStatusView["owned"];
@@ -98,6 +99,7 @@ export function TeamClient() {
   const wanted = ownedTeam(load.owned, link)?.businessId ?? "";
   return (
     <HeldScreen held={heldBy(load.confirmed, session.checks)} onRetry={checkAgain} onClear={() => setCleared((value) => value + 1)}>
+      <LinkNotice link={link} />
       <div className="grid gap-xl">
         {load.owned.length > 1 || wanted === "" ? (
           <label className="block text-control">Restaurant
@@ -107,7 +109,6 @@ export function TeamClient() {
             </SelectField>
           </label>
         ) : null}
-        {link.held ? <p role="status" className="text-control text-ink-soft">{UNFINISHED}</p> : null}
         {/* From the moment another restaurant is chosen, nothing here may still change the earlier one. */}
         {load.team && load.businessId === wanted ? (
           <TeamPanel key={`${load.account}:${load.businessId}`} businessName={load.businessName} team={load.team} linkedVenue={link.venueId} version={load.version} cleared={cleared}

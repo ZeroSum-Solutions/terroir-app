@@ -1,11 +1,14 @@
-import { useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
 import type { SetupStatus } from "@/domains/setup/onboarding-contract";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { venueScopeFromParams } from "@/lib/pilot/venue-params";
+import { SETUP_SEND } from "./setup-api";
 
 type Business = SetupStatus["owned"][number];
 type Venue = Business["venues"][number];
+/** A choice was refused, or the address changed while the page was held. */
+export type LinkNotice = "unfinished" | "moved";
 
 /** Whether two ids are the same one. Addresses may carry them in either case. */
 export const sameId = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
@@ -32,28 +35,55 @@ export function ownedTeam(owned: readonly Business[], link: { businessId: string
 /**
  * The restaurant and venue in the address, which the header reads too, so the two never name different ones. Both ids
  * are null when the address names nothing; a broken link has empty ids, which match nothing.
+ * Back and Forward change the address without asking. While something here is typed or being sent the page keeps what
+ * it shows, says so, and sends nothing until the person chooses.
  */
 export function useOwnedLink() {
-  const params = useSearchParams();
-  const [held, setHeld] = useState(false);
+  const pathname = usePathname(), live = useSearchParams().toString();
+  const [shown, setShown] = useState(live);
+  const [notice, setNotice] = useState<LinkNotice | null>(null);
+  // The words were about an earlier address. If the page is still held, the effect below says so again.
+  const [noticeFor, setNoticeFor] = useState(live);
+  if (noticeFor !== live) { setNoticeFor(live); setNotice(null); }
+  const inStep = useCallback(() => window.location.pathname === pathname && addressQuery() === shown, [pathname, shown]);
+  useEffect(() => {
+    // `live` only says that the address changed. The address itself is newer when this page has just changed it.
+    let alive = true;
+    queueMicrotask(() => {
+      const now = addressQuery();
+      if (!alive || window.location.pathname !== pathname || now === shown) return;
+      if (requestWorkspaceNavigation(`${pathname}?${now}`)) { setShown(now); setNotice(null); } else setNotice("moved");
+    });
+    return () => { alive = false; };
+  }, [live, pathname, shown]);
+  useEffect(() => {
+    const sending = (event: Event) => { if (!inStep()) { event.preventDefault(); setNotice("moved"); } };
+    window.addEventListener(SETUP_SEND, sending);
+    return () => window.removeEventListener(SETUP_SEND, sending);
+  }, [inStep]);
+  const params = new URLSearchParams(shown);
   const one = (name: string) => { const all = params.getAll(name); return all.length > 1 ? all : all[0]; };
   const scope = venueScopeFromParams({ businessId: one("businessId"), venueId: one("venueId"), tenantId: one("tenantId") });
 
   /** Changes the address without a request to the server, so the page and the header follow at once on a slow connection. */
-  function open(businessId: string, venueId?: string) {
-    setHeld(false);
-    window.history.replaceState(null, "", hrefFor(businessId, venueId));
+  function show(query: string) {
+    // Another page is on its way, and its address isn't this one's to change.
+    if (window.location.pathname !== pathname) return;
+    setShown(query);
+    setNotice(null);
+    window.history.replaceState(null, "", query ? `${pathname}?${query}` : pathname);
   }
+  const open = (businessId: string, venueId?: string) => show(queryFor(businessId, venueId));
   /** The same for a choice someone made: unsaved typing or a send on its way keeps the page where it is. */
   function choose(businessId: string, venueId?: string) {
-    if (requestWorkspaceNavigation(hrefFor(businessId, venueId))) open(businessId, venueId);
-    else setHeld(true);
+    if (requestWorkspaceNavigation(`${pathname}?${queryFor(businessId, venueId)}`)) open(businessId, venueId);
+    else setNotice((value) => value ?? "unfinished");
   }
-  return { businessId: scope?.businessId ?? null, venueId: scope?.venueId ?? null, /** A choice was refused, so the page says why. */ held, open, choose };
+  /** After Back or Forward: the address returns to what the page shows, or the page follows it if nothing holds it. */
+  const stay = () => show(shown);
+  const follow = () => { const now = addressQuery(); if (requestWorkspaceNavigation(`${pathname}?${now}`)) show(now); };
+  return { businessId: scope?.businessId ?? null, venueId: scope?.venueId ?? null, /** Why the page stayed where it is. */ notice, open, choose, stay, follow };
 }
 
-function hrefFor(businessId: string, venueId?: string): string {
-  return `${window.location.pathname}?${new URLSearchParams({ businessId, ...(venueId ? { venueId } : {}) })}`;
-}
-
-export const UNFINISHED = "This page has something unfinished. Save or clear it, then choose again.";
+const addressQuery = () => new URLSearchParams(window.location.search).toString();
+const queryFor = (businessId: string, venueId?: string) => new URLSearchParams({ businessId, ...(venueId ? { venueId } : {}) }).toString();

@@ -1,7 +1,7 @@
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { namedNow, openAt } from "./address.test-helper";
+import { goBackTo, namedNow, openAt } from "./address.test-helper";
 import { SetupClient } from "./setup-client";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
@@ -177,5 +177,57 @@ describe("set up opens what its link names", () => {
     await settle();
     expect(container.querySelector("form")).toBeNull();
     expect(container.textContent).toContain("This link doesn’t name a venue you own.");
+  });
+});
+
+describe("Back and Forward on set up", () => {
+  it("follows the address when nothing is unfinished", async () => {
+    await open(at(1, 11));
+    await act(async () => goBackTo(at(2, 22)));
+    expect(heading()).toBe("Second Table");
+    expect(field("Venue")!.value).toBe(id(22));
+  });
+
+  it("keeps typed rooms at the venue they were typed for, and saves them only after someone stays", async () => {
+    await open(at(1, 11));
+    await fill("Add rooms", "Back store");
+    await act(async () => goBackTo(at(2, 21)));
+    expect(heading()).toBe("First Table");
+    expect(field("Add rooms")!.value).toBe("Back store");
+    expect(container.textContent).toContain("The address changed while something here was unfinished.");
+    await act(async () => button("Save venue changes").click());
+    await settle();
+    expect(posts).toEqual([]);
+    expect(container.textContent).toContain("so nothing was sent");
+    await act(async () => button("Stay here").click());
+    expect(namedNow()).toEqual({ businessId: id(1), venueId: id(11) });
+    await act(async () => button("Save venue changes").click());
+    await settle();
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body).toMatchObject({ businessId: id(1), venueId: id(11), places: ["Back store"] });
+  });
+
+  it("takes the words away when someone goes forward again, with the typing still there", async () => {
+    await open(at(1, 11));
+    await fill("Add rooms", "Back store");
+    await act(async () => goBackTo(at(2, 21)));
+    expect(container.textContent).toContain("The address changed while");
+    await act(async () => goBackTo(at(1, 11)));
+    expect(container.textContent).not.toContain("The address changed while");
+    expect(field("Add rooms")!.value).toBe("Back store");
+  });
+
+  it("keeps the page while a save is on its way", async () => {
+    await open(at(1, 11));
+    await fill("Add rooms", "Back store");
+    let done: (value: Response) => void = () => undefined;
+    answer = () => new Promise<Response>((resolve) => { done = resolve; });
+    await act(async () => button("Save venue changes").click());
+    await act(async () => goBackTo(at(2, 21)));
+    expect(heading()).toBe("First Table");
+    await act(async () => done(Response.json({ version: 1, kind: "update_venue", businessId: id(1), venueId: id(11), venueName: "Dining room", places: [], replayed: false })));
+    await settle();
+    await act(async () => button("Open the other one").click());
+    expect(heading()).toBe("Second Table");
   });
 });
