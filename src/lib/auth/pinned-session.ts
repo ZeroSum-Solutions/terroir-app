@@ -1,0 +1,82 @@
+import { AuthApiError } from "@supabase/supabase-js";
+import { cookies } from "next/headers";
+
+import { authAnswerCode, isSessionEnded, type AuthFailure, type VerifiedUser } from "@/lib/auth/session-http";
+import { requireSupabasePublicConfig } from "@/lib/supabase/config";
+import { createVerifiedSessionClient } from "@/lib/supabase/server";
+import { sessionCookieOptions } from "@/lib/supabase/session-cookies";
+import { createStatelessAuthClient } from "./stateless-client";
+
+/** One access token, and the person Auth says it belongs to. */
+export type PinnedSession = { user: VerifiedUser; accessToken: string };
+/** `ended`: there is no usable sign-in. Otherwise Auth could not say, and `error` is why. */
+export type NoSession = { ended: boolean; error: AuthFailure | null };
+
+/**
+ * Reads the request's session once and pins it. The cookie is not signed: its token, refresh token and expiry can
+ * belong to different people, and the Auth client decides from that expiry, on every call, whether to swap the token.
+ * So the swap happens here at most once, Auth names the owner of the exact token that came out, and every later step
+ * of the request sends that token and never looks at the cookie again. When Auth refuses that token itself, it may only
+ * have expired behind a cookie that calls it fresh, so it is swapped once more and Auth's answer to that decides.
+ *
+ * Only a swapped session is written back, at once, because its old refresh token no longer works. A failure writes
+ * nothing: the caller decides what becomes of the cookie. A cookie that can't be read holds no sign-in.
+ */
+export async function pinSession(): Promise<PinnedSession | NoSession> {
+  const { client, persistSessionCookies } = await createVerifiedSessionClient();
+  const pin = async (reading: Promise<{ data: { session: { access_token: string } | null }; error: AuthFailure | null }>): Promise<PinnedSession | (NoSession & { tokenRefused?: boolean })> => {
+    // The client returns every failure of Auth's. It throws only for a cookie it can't decode or renew from.
+    const read = await reading.catch((error: AuthFailure) => ({ unreadable: error }));
+    if ("unreadable" in read) return { ended: true, error: read.unreadable };
+    if (read.error) return { ended: isSessionEnded(read.error), error: read.error };
+    if (!read.data.session) return { ended: true, error: null };
+    persistSessionCookies();
+
+    const accessToken = read.data.session.access_token;
+    const owner = await createStatelessAuthClient().auth.getUser(accessToken);
+    if (owner.error) return { ended: isSessionEnded(owner.error), error: owner.error, tokenRefused: owner.error.code === "bad_jwt" };
+    return { user: owner.data.user, accessToken };
+  };
+  const session = await pin(client.auth.getSession());
+  return "tokenRefused" in session && session.tokenRefused ? pin(client.auth.refreshSession()) : session;
+}
+
+/**
+ * Ends sessions of the token's owner, with the owner's own token. Null only for Auth's own success: the client's
+ * `auth.signOut` also reports success for 401, 403, 404 and a missing session.
+ */
+export async function endSessions(accessToken: string, scope: "local" | "others" | "global"): Promise<AuthFailure | null> {
+  return (await createStatelessAuthClient().auth.admin.signOut(accessToken, scope)).error;
+}
+
+/**
+ * Sets the password of the token's owner. Sent directly, because the client's `updateUser` reads the session again,
+ * may swap it, and writes its cookie. The current password goes along because Auth can be set to require it here, and
+ * ignores it otherwise. Throws when no answer came.
+ */
+export async function setPassword(accessToken: string, currentPassword: string, password: string): Promise<AuthFailure | null> {
+  const { url, publishableKey } = requireSupabasePublicConfig();
+  const response = await fetch(new URL("auth/v1/user", url.endsWith("/") ? url : `${url}/`), {
+    method: "PUT", cache: "no-store", redirect: "error",
+    headers: {
+      apikey: publishableKey, Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json", "X-Supabase-Api-Version": "2024-01-01",
+    },
+    body: JSON.stringify({ password, current_password: currentPassword }),
+  });
+  if (response.ok) return null;
+  // The client's own class, so the failure record can name it. What Auth said stays out of it.
+  return new AuthApiError("Password update refused", response.status, await authAnswerCode(response));
+}
+
+/** Removes this app's sign-in cookies from the browser, with the attributes they are written with. Asks Auth nothing. */
+export async function clearSessionCookies(): Promise<void> {
+  const { url, cookieName } = requireSupabasePublicConfig();
+  // The Auth client's own default name, and the numbered pieces a long value is split into.
+  const base = cookieName ?? `sb-${new URL(url).hostname.split(".")[0]}-auth-token`;
+  const store = await cookies();
+  for (const { name } of store.getAll()) {
+    const rest = name.startsWith(base) ? name.slice(base.length) : null;
+    if (rest !== null && /^(?:-code-verifier)?(?:\.\d+)?$/.test(rest)) store.set(name, "", { ...sessionCookieOptions(), maxAge: 0 });
+  }
+}

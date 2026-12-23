@@ -1,9 +1,10 @@
 import { readPilotJson, pilotBodyResponse } from "@/lib/pilot/request-body";
 import { z } from "zod";
 
-import { getAppOrigin } from "@/lib/auth/redirects";
 import { consumeSignInAttempt, rememberSignIn } from "@/lib/auth/attempt-rate-limit";
-import { createClient, createVerifiedSessionClient } from "@/lib/supabase/server";
+import { clearSessionCookies, endSessions, pinSession } from "@/lib/auth/pinned-session";
+import { classifyAuthError, isSameOrigin, isSessionEnded } from "@/lib/auth/session-http";
+import { createVerifiedSessionClient } from "@/lib/supabase/server";
 import { noteFailure } from "@/lib/observability/note-failure";
 
 const credentialsSchema = z.object({
@@ -11,36 +12,16 @@ const credentialsSchema = z.object({
   password: z.string().min(1).max(1024),
 }).strict();
 
+const accountId = z.string().min(1).max(64);
+const signOutSchema = z.union([
+  z.object({ scope: z.undefined().optional(), account: accountId.optional() }).strict(),
+  z.object({ scope: z.literal("everywhere"), account: accountId }).strict(),
+]);
+
 const NO_STORE = { "Cache-Control": "no-store" };
 
 function json(message: string, status: number): Response {
   return Response.json({ message }, { status, headers: NO_STORE });
-}
-
-function isSameOrigin(request: Request): boolean {
-  const origin = request.headers.get("origin");
-  try { return origin !== null && origin === getAppOrigin(); } catch { return false; /* No usable app origin: refuse. */ }
-}
-
-function classifySignInError(
-  error: { status?: number; code?: string; name?: string } | null,
-): 429 | 503 | 401 {
-  if (!error) return 401;
-  if (error.status === 429 || error.code === "over_request_rate_limit") return 429;
-  if (
-    error.status === 0 ||
-    (error.status !== undefined && error.status >= 500) ||
-    error.status === 408 ||
-    error.name === "AuthRetryableFetchError" ||
-    error.name === "AuthUnknownError" ||
-    error.code === "request_timeout" ||
-    error.code === "hook_timeout" ||
-    error.code === "hook_timeout_after_retry" ||
-    error.code === "unexpected_failure"
-  ) {
-    return 503;
-  }
-  return 401;
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -66,7 +47,7 @@ export async function POST(request: Request): Promise<Response> {
     const supabase = session.client;
     const signedIn = await supabase.auth.signInWithPassword(input);
     if (signedIn.error || !signedIn.data.user) {
-      const status = classifySignInError(signedIn.error);
+      const status = classifyAuthError(signedIn.error);
       if (status === 429) return json("Too many sign-in attempts. Try again shortly.", 429);
       if (status === 503) { noteFailure(signedIn.error); return json("Sign-in is temporarily unavailable.", 503); }
       return json("Email or password was not recognized.", 401);
@@ -90,16 +71,42 @@ export async function POST(request: Request): Promise<Response> {
   }
 }
 
+/**
+ * Signs this device out. `?scope=everywhere` ends every session of the account instead, this one included.
+ * `account` is the account the screen is showing: when someone else is signed in by now, nothing is ended. The wider
+ * sign-out requires it. Anything else in the query is refused, so a mistyped scope never passes for the wider one.
+ */
 export async function DELETE(request: Request): Promise<Response> {
   if (!isSameOrigin(request)) return json("Request not allowed.", 403);
+  const query = signOutSchema.safeParse(Object.fromEntries(new URL(request.url).searchParams));
+  if (!query.success || new URL(request.url).searchParams.size !== Object.keys(query.data).length) return json("Check the sign-out request.", 400);
+  const { scope, account } = query.data;
 
   try {
-    const supabase = await createClient();
-    const { error } = await supabase.auth.signOut({ scope: "local" });
-    if (error) { noteFailure(error); return json("Sign-out is temporarily unavailable.", 503); }
-    return new Response(null, { status: 204, headers: NO_STORE });
+    const session = await pinSession();
+    if (!("user" in session)) {
+      if (!session.ended) return signOutUnavailable(session.error);
+      return scope === "everywhere" ? json("Sign in again to continue.", 401) : await signedOutHere();
+    }
+    if (account !== undefined && account !== session.user.id) return json("Someone else is signed in on this device now, so nothing was signed out.", 409);
+
+    const error = await endSessions(session.accessToken, scope === "everywhere" ? "global" : "local");
+    if (error && !isSessionEnded(error)) return signOutUnavailable(error);
+    // This sign-in ended before the others could be: only this device is known to be out.
+    if (error && scope === "everywhere") return json("Sign in again to continue.", 401);
+    return await signedOutHere();
   } catch (error) {
-    noteFailure(error);
-    return json("Sign-out is temporarily unavailable.", 503);
+    return signOutUnavailable(error);
   }
+}
+
+/** Only once Auth ended the session, or said it was already over. */
+async function signedOutHere(): Promise<Response> {
+  await clearSessionCookies();
+  return new Response(null, { status: 204, headers: NO_STORE });
+}
+
+function signOutUnavailable(error: unknown): Response {
+  noteFailure(error);
+  return json("Sign-out is temporarily unavailable.", 503);
 }
