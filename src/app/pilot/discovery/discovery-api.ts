@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { readFetch } from "@/lib/pilot/read-fetch";
+import { limitRead,readFetch } from "@/lib/pilot/read-fetch";
 import { adviceWorkspaceSchema,adviceResultSchema,recheckResultSchema,assertionReceiptSchema,adviceScopeSchema,sameAdviceScope,matchesAssertion,adviceQuery,adviceRequestSchema,recheckRequestSchema,assertionRequestSchema,type AdviceScope,type AdviceRequest,type AssertionRequest } from "@/domains/pilot/advice/contract";
 import { DISCOVER_TOO_LARGE_MESSAGE } from "@/domains/pilot/advice/limits";
 async function responseValue<T>(response:Response,schema:z.ZodType<T>,message:string):Promise<T>{
@@ -32,11 +32,15 @@ export async function requestAdvice(value:AdviceRequest){
 }
 export async function recheckWine(scope:AdviceScope,packageId:string){
   const parsed=recheckRequestSchema.safeParse({scope,packageId});if(!parsed.success)throw new Error("Choose a wine in this stock list.");
-  const request=parsed.data;const response=await fetch(`/api/pilot/discovery/recheck${adviceQuery(scope)}`,{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(request)});
+  const request=parsed.data;
+  // A POST that only reads, so it can be cut short like any other read, its body included.
+  return limitRead(async signal=>{
+  const response=await fetch(`/api/pilot/discovery/recheck${adviceQuery(scope)}`,{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(request),signal});
   if(!response.ok)throw new Error(await isTooLarge(response)?DISCOVER_TOO_LARGE_MESSAGE:"Availability cannot be confirmed. Try again.");
   const message="Availability response does not match this wine.";const result=await responseValue(response,recheckResultSchema,message);
   const expected=result.available?`/pilot/${scope.venueId===null?"collection":"service"}${adviceQuery(scope)}`:null;
   if(!sameAdviceScope(result.scope,scope)||result.packageId!==packageId||result.destination!==expected)throw new Error(message);return result;
+  });
 }
 const ackSchema=z.strictObject({scope:adviceScopeSchema,canonicalRequest:z.string(),receipt:assertionReceiptSchema});
 export async function submitAssertion(value:AssertionRequest):Promise<{status:"confirmed";receipt:z.infer<typeof assertionReceiptSchema>}|{status:"uncertain"|"rejected"}>{try{
