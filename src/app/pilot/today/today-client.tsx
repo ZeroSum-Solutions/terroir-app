@@ -5,6 +5,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CountProposalView, ProposalView } from "@/domains/agents";
 import { loadCountProposals } from "../count/variance-review";
+import { AdvisorySection } from "./advisory/advisory-section";
+import { useBrief } from "./advisory/use-brief";
 import { loadProposals, scopeQuery, type ProposalLoad, type VenueSelection } from "./today-api";
 import { useRetryOnReconnect } from "../shell/connection-notice";
 import { TodayInbox, type CountProposalItem } from "./today-inbox";
@@ -75,7 +77,13 @@ function sameVenue(a: VenueSelection, b: { businessId?: string; venueId?: string
     && a.venueId.toLowerCase() === b.venueId.toLowerCase();
 }
 
-/** Today at one venue: what needs a decision, then what happened recently. */
+/** True when a card came back decided or undone. Opening its details also returns it, with nothing changed. */
+function hasMoved(items: readonly (ProposalView | CountProposalItem)[] | undefined, next: ProposalView | CountProposalView): boolean {
+  const before = items?.find((item) => item.id === next.id);
+  return before !== undefined && (before.status !== next.status || before.undoState !== next.undoState);
+}
+
+/** Today at one venue: what needs a decision, what is worth a look, then what happened recently. */
 export function TodayClient({ initialScope }: { initialScope?: VenueSelection }) {
   const businessId = initialScope?.businessId;
   const venueId = initialScope?.venueId;
@@ -126,8 +134,14 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
   // Read alongside the proposals when the venue is in the address, so actions never appear and then vanish.
   const access = useVenueCapabilities(load?.kind === "loaded" ? load.scope : initialScope ?? null, sessionEpoch);
   const capabilities = access.kind === "known" ? access.value : null;
+  // Its own read: advice that is slow or down never holds up a decision.
+  const { brief, retry: retryBrief } = useBrief(load?.kind === "loaded" ? load.scope : initialScope ?? null, sessionEpoch, attempt);
 
+  const proposals = load?.kind === "loaded" ? load.proposals : undefined;
+  const countProposals = load?.kind === "loaded" ? load.countProposals : undefined;
+  // A decision can change what the advice rests on, so the advice is read again after one.
   const replace = useCallback((next: ProposalView) => {
+    if (hasMoved(proposals, next)) retryBrief();
     setState((current) => current?.load.kind === "loaded"
       ? {
         ...current,
@@ -137,9 +151,10 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
         },
       }
       : current);
-  }, []);
+  }, [proposals, retryBrief]);
 
   const replaceCount = useCallback((next: CountProposalView) => {
+    if (hasMoved(countProposals, next)) retryBrief();
     setState((current) => current?.load.kind === "loaded"
       ? {
         ...current,
@@ -149,7 +164,7 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
         },
       }
       : current);
-  }, []);
+  }, [countProposals, retryBrief]);
 
   const refresh = useCallback(() => setAttempt((n) => n + 1), []);
   useRetryOnReconnect(load?.kind === "unavailable", refresh);
@@ -213,6 +228,7 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
   const waitingCounts = load.countProposals.filter((item) => item.status === "pending").length;
   const countsLoaded = load.countStatus === "loaded";
   const empty = load.proposals.length + load.countProposals.length === 0;
+  const noAdvice = brief.kind === "unavailable" || (brief.kind === "loaded" && brief.brief.cards.length === 0);
 
   const partial = load.proposals.length >= LIST_LIMIT || load.countProposals.length >= LIST_LIMIT;
   return (
@@ -231,7 +247,7 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
         onAsk={openAssistant}
         onRetry={refresh}
       />
-      {empty && countsLoaded ? <TodayEmpty scope={load.scope} capabilities={capabilities} /> : null}
+      {empty && countsLoaded && noAdvice ? <TodayEmpty scope={load.scope} capabilities={capabilities} /> : null}
       <TodayInbox
         proposals={load.proposals}
         countProposals={load.countProposals}
@@ -241,6 +257,7 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
         onReplaceReceiving={replace}
         onReplaceCount={replaceCount}
         onReload={refresh}
+        advice={<AdvisorySection state={brief} scope={load.scope} onRetry={retryBrief} />}
       />
     </div>
   );

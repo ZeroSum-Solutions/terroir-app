@@ -2,8 +2,8 @@ import { vi } from "vitest";
 
 import type * as StoreModule from "@/adapters/agents/conversation-store";
 import {
-  ConversationRefusal, HISTORY_TURN_LIMIT, decideAdmission, type BeginResult, type BeginTurn, type CompleteTurn,
-  type ConversationScope, type StoredTurn, type StoredTurnStatus,
+  ConversationRefusal, HISTORY_TURN_LIMIT, chatQuestion, decideAdmission, type BeginResult, type BeginTurn, type CompleteTurn,
+  type ConversationScope, type StoredChat, type StoredTurn, type StoredTurnStatus,
 } from "@/domains/agents/conversation";
 
 type Row = { turn: number; requestHash: string; status: StoredTurnStatus; admittedAt: number; personText: string;
@@ -70,6 +70,10 @@ export function memoryConversationStore() {
       const turns = [...conversation.turns.values()].sort((a, b) => a.turn - b.turn).slice(-limit).map(view);
       return { id: conversation.id, lastTurn: conversation.lastTurn, turns };
     }),
+    list: vi.fn(async (scope: ConversationScope, limit: number): Promise<StoredChat[]> =>
+      [...held.values()].filter((chat) => chat.scope.businessId === scope.businessId && chat.scope.venueId === scope.venueId)
+        .reverse().slice(0, limit).map((chat, index) => ({ id: chat.id, startKey: chat.startKey ?? "", lastTurn: chat.lastTurn,
+          createdAt: new Date(clock.now - index).toISOString(), firstQuestion: chatQuestion(chat.turns.get(1)?.personText ?? "") }))),
     forget: vi.fn(async (scope: ConversationScope, id: string): Promise<boolean> => {
       try {
         owned(scope, id);
