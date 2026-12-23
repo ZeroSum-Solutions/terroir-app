@@ -108,7 +108,7 @@ describe("the words say what is true of the step and of what is running", () => 
     expect(await tryTab()).toBe(true);
     expect(words(page)).toContain("Undo my changes");
     await click(page, "Check changes");
-    expect(words(page)).toContain("Keep editing to undo them");
+    expect(words(page)).toContain("Keep editing and undo them there");
     expect(words(page)).not.toContain("Undo my changes");
     await click(page, "Keep editing");
     expect(words(page)).toContain("Undo my changes");

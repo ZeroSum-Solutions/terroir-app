@@ -8,7 +8,7 @@ import {AskFirst,ResultLine} from "./ask-first";
  */
 export function SetAside({sending,disabled=false,onAsk,onSetAside}:{/** A send is still waiting for its answer. */sending:boolean;disabled?:boolean;onAsk:()=>void;onSetAside:()=>void}){
  return <AskFirst ask="Set this place change aside" yes="Yes, set it aside" no="Keep it" disabled={disabled||sending} onAsk={onAsk} onYes={onSetAside}>
-  <p>A place change is still kept on this device, and it holds up pours. It can’t be sent from here now. Setting it aside leaves any room or move that was already recorded as it is. If it can’t be read, a copy stays in this browser.</p>
+  <p>A place change is still kept on this device, and it holds up pours. It can’t be sent from here now. Setting it aside leaves any room or move that was already recorded as it is. If it can’t be read, or came from another tab, a copy stays in this browser.</p>
   {sending&&<p>It is still being sent. Wait for the answer first.</p>}
  </AskFirst>;
 }

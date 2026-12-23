@@ -28,8 +28,8 @@ function VenuePlacesAccess(props:Props){
  const[discard,setDiscard]=useState<(()=>void)|null>(null),onUnsaved=useCallback((next:(()=>void)|null)=>setDiscard(()=>next),[setDiscard]),[sending,setSending]=useState(false);
  const[denied,setDenied]=useState<{raw:string|null;damaged:boolean;held:boolean;result?:SetAsideResult;at:number}|null>(null);
  // Denied access unmounts the workspace. Pours stay held while this device still keeps something that stops them, until that is set aside.
- // It stands for what the screen last read, so another tab's newer work is noticed, not cleared.
- const check=useCallback((result?:SetAsideResult)=>{const now=keptVenuePlace(actorUserId,{actorId,tenantId,venueId}),held=!!now?.held,shown=!result&&read.current||{raw:now?.raw??null,damaged:false};setDenied(old=>({...(result==="failed"&&old||shown),held,result,at:(old?.at??0)+1}));onDirty?.(held);},[actorUserId,actorId,tenantId,venueId,onDirty]);
+ // It stands for what the screen last read, so another tab's newer work is noticed, not cleared. This screen can't show that work, so if the person then sets it aside too, a copy is kept.
+ const check=useCallback((result?:SetAsideResult)=>{const now=keptVenuePlace(actorUserId,{actorId,tenantId,venueId}),held=!!now?.held,shown=!result&&read.current||{raw:now?.raw??null,damaged:result==="changed"};setDenied(old=>({...(result==="failed"&&old||shown),held,result,at:(old?.at??0)+1}));onDirty?.(held);},[actorUserId,actorId,tenantId,venueId,onDirty]);
  function setAside(){if(!denied||sending)return;const result=setAsideVenuePlace(actorUserId,{actorId,tenantId,venueId},denied.raw,denied.damaged);check(result);if(result==="done")onCommitted();}
  return <FeatureAccessBoundary verify={verify} admitted={placesGranted} onDenied={check}
   whenDenied={denied&&<>{denied.result&&<SetAsideOutcome key={denied.at} result={denied.result}/>}{denied.held&&<SetAside sending={sending} onAsk={()=>setDenied(old=>old&&{...old,result:undefined})} onSetAside={setAside}/>}</>}

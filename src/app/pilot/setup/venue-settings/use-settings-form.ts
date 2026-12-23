@@ -77,7 +77,7 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
   const kept = mayArrive ? "You still have changes on this page." : "Your changes to these settings aren’t saved.";
   const held = useLeaveGuardWithWords(unfinished, doing === "saving" ? "Your settings are still being saved. Wait for the result, then leave."
     : doing === "reading" ? "What is saved now is still being read. Wait for it, then leave."
-    : step === "check" ? `${kept} Press Save these settings and wait for the result, or press Keep editing to undo them, then leave.`
+    : step === "check" ? `${kept} Press Save these settings and wait for the result, or press Keep editing and undo them there, then leave.`
     : `${kept} Save them, or press Undo my changes, then leave.`);
 
   /** Ends what was said about the last save, except that it can still arrive. */

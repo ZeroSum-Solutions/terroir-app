@@ -64,7 +64,7 @@ describe("an unanswered place change that can't be sent",()=>{
   await click("Yes, set it aside");
   expect(readVenuePlaceRecovery(user,scope).draft.name).toBe("Other tab work");expect(committed).not.toHaveBeenCalled();expect(container.textContent).toContain("Nothing was set aside");
   // The next press stands for what is kept now, which this page has read again.
-  await click("Set this place change aside");await click("Yes, set it aside");expect(readVenuePlaceRecovery(user,scope).draft.name).toBe("");expect(lastDirty()).toBe(false);
+  await click("Set this place change aside");await click("Yes, set it aside");expect(readVenuePlaceRecovery(user,scope).draft.name).toBe("");expect(lastDirty()).toBe(false);expect(copies().map(k=>localStorage.getItem(k))).toEqual([JSON.stringify(other)]);
  });
  it("can be set aside when what is kept is an unsent draft, with no change on its way",async()=>{
   seen=asManager;vi.stubGlobal("fetch",vi.fn(async()=>Response.json(seen)));
@@ -142,11 +142,11 @@ describe("an unanswered place change that can't be sent",()=>{
   await until(()=>container.textContent?.includes("Places couldn’t load")===true);const again=find("Refresh places")??find("Load places again");expect(again?.disabled).toBe(false);
   stubReads();await click(again!.textContent!.trim());await until(()=>!container.textContent?.includes("Places couldn’t load"));expect(lastDirty()).toBe(false);
  });
- it("says what came of it and moves the focus there, once the stock check that follows shows the screen again",async()=>{
+ it.each([["in the open panel",asReceiver],["once access is gone",asNobody]] as const)("says what came of it and moves the focus there, once the stock check that follows shows the screen again, %s",async(_where,after)=>{
   const stock={actorUserId:user,scope,context:{businessName:"Business",venueName:"Venue"},bottles:[],lots:[]};let gate:Promise<void>|null=null,release=()=>{};
   seen=asManager;vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{if(url.startsWith("/api/pilot/stock")){await gate;return Response.json(stock);}return init?.method==="POST"?Response.json({code:"venue_places_denied"},{status:403}):Response.json(seen);}));
   await act(async()=>root.render(<StockWorkspaceLoader preserveOnRefresh>{(_data,refresh)=><VenuePlacesPanel actorUserId={user} scope={scope} selected={selected} locked={false} onCommitted={refresh} onDirty={dirty}/>}</StockWorkspaceLoader>));
-  await until(()=>!!find("Places and moving bottles"));await sendNewBin();seen=asReceiver;await recheck();await until(()=>!!find("Set this place change aside")&&!find("Set this place change aside")!.closest("[hidden]"));
+  await until(()=>!!find("Places and moving bottles"));await sendNewBin();seen=after;await recheck();await until(()=>!!find("Set this place change aside")&&!find("Set this place change aside")!.closest("[hidden]"));
   await click("Set this place change aside");gate=new Promise(done=>{release=done;});
   const hiddenFocus:boolean[]=[];document.addEventListener("focusin",event=>hiddenFocus.push(!!(event.target as Element).closest("[hidden]")));
   await click("Yes, set it aside");await act(async()=>release());
