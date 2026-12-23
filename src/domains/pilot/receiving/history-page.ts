@@ -15,6 +15,8 @@ import type { PilotScope } from "./types";
 export const HISTORY_PAGE_RECEIPTS = 50;
 export const HISTORY_SEARCH_MAX = 60;
 export const HISTORY_SEARCH_WORDS = 8;
+/** The most wines one request may name. A caller with more asks in parts. */
+export const HISTORY_WINES_MAX = 20;
 
 const timestamp = z.string().max(40).datetime({ offset: true });
 
@@ -30,8 +32,10 @@ export type HistoryFilter = {
   before: string | null;
   /** One receipt only. */
   receiptId: string | null;
+  /** Receipts that hold at least one of these packages. Empty means any wine. */
+  packageIds: readonly string[];
 };
-export const ALL_RECEIPTS: HistoryFilter = { search: "", from: null, before: null, receiptId: null };
+export const ALL_RECEIPTS: HistoryFilter = { search: "", from: null, before: null, receiptId: null, packageIds: [] };
 
 /** What is wrong with a filter, in words for the person who typed it, or null. */
 export function historyFilterProblem(filter: HistoryFilter): string | null {
@@ -60,19 +64,24 @@ export function decodeHistoryCursor(scope: PilotScope, text: string): HistoryPos
 
 export type HistoryRequest = { filter: HistoryFilter; after: HistoryPosition | null };
 
+/** The wines asked for, each once. A list that can’t be read as it was meant is refused: dropping a bad entry would hide that wine’s receipts. */
+const wineListSchema = z.array(receivingId.transform((id) => id.toLowerCase())).min(1).max(HISTORY_WINES_MAX)
+  .refine((ids) => new Set(ids).size === ids.length);
+
 /** Reads a page request from the address, or says why it is refused. A parameter given twice is refused, never guessed at. */
 export function parseHistoryRequest(params: URLSearchParams, scope: PilotScope): HistoryRequest | { refused: string } {
   const unreadable = { refused: "That search can’t be read. Clear it and try again." };
   const one: Record<string, string | null> = {};
-  for (const name of ["q", "from", "before", "receiptId", "cursor"]) {
+  for (const name of ["q", "from", "before", "receiptId", "packageIds", "cursor"]) {
     const values = params.getAll(name);
     if (values.length > 1) return unreadable;
     one[name] = values[0] ?? null;
   }
-  const parsed = z.object({ from: timestamp.nullable(), before: timestamp.nullable(), receiptId: receivingId.nullable() })
-    .safeParse({ from: one.from, before: one.before, receiptId: one.receiptId });
+  const parsed = z.object({ from: timestamp.nullable(), before: timestamp.nullable(), receiptId: receivingId.nullable(), packageIds: wineListSchema.nullable() })
+    .safeParse({ from: one.from, before: one.before, receiptId: one.receiptId, packageIds: one.packageIds?.split(",") ?? null });
   if (!parsed.success) return unreadable;
-  const filter = { search: (one.q ?? "").trim(), from: parsed.data.from, before: parsed.data.before, receiptId: parsed.data.receiptId?.toLowerCase() ?? null };
+  const filter = { search: (one.q ?? "").trim(), from: parsed.data.from, before: parsed.data.before, receiptId: parsed.data.receiptId?.toLowerCase() ?? null,
+    packageIds: parsed.data.packageIds ?? [] };
   const problem = historyFilterProblem(filter);
   if (problem) return { refused: problem };
   if (one.cursor === null) return { filter, after: null };
@@ -87,6 +96,7 @@ export function historyRequestParams(filter: HistoryFilter, cursor: string | nul
   if (filter.from) params.set("from", filter.from);
   if (filter.before) params.set("before", filter.before);
   if (filter.receiptId) params.set("receiptId", filter.receiptId);
+  if (filter.packageIds.length) params.set("packageIds", filter.packageIds.join(","));
   if (cursor) params.set("cursor", cursor);
   return params;
 }

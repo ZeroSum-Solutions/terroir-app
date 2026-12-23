@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
-import { ALL_RECEIPTS, decodeHistoryCursor, HISTORY_PAGE_RECEIPTS, type HistoryFilter } from "@/domains/pilot/receiving/history-page";
+import { ALL_RECEIPTS, decodeHistoryCursor, HISTORY_PAGE_RECEIPTS, HISTORY_WINES_MAX, type HistoryFilter } from "@/domains/pilot/receiving/history-page";
 import { fakePostgrest, historyLine, longHistory, packageId, receiptId, VENUE } from "./postgrest-fake.test-helper";
 import { readReceiptHistory, readReceiptPage, receiptLinePages } from "./receiving-history";
 
@@ -70,7 +70,7 @@ describe("one page of receipts", () => {
     const client = createClient("http://localhost:1", "synthetic-key", { global: { fetch: async (address) => { asked.push(String(address)); return Response.json([]); } } });
     const after = { receivedAt: "2026-12-20T09:00:00.123456+00:00", receiptId: receiptId(1) };
     for (const search of ["o".repeat(60), "ő".repeat(60), "2019 2020 2021 2022 2023 2024 aeiouaeiou aeiouaeiouaeioua", "Weingut Groß Weißburgunder Sacré-Cœur Moët Noé Œuvre Größe", "\\\\".repeat(15), "ж".repeat(60)]) {
-      await readReceiptPage(client, VENUE, { filter: { ...find(search), from: after.receivedAt, before: after.receivedAt }, after });
+      await readReceiptPage(client, VENUE, { filter: { ...find(search), from: after.receivedAt, before: after.receivedAt, packageIds: Array.from({ length: HISTORY_WINES_MAX }, (_, n) => packageId(n)) }, after });
     }
     expect(asked).toHaveLength(6); for (const address of asked) expect(address.length).toBeLessThan(6_500);
     await expect(readReceiptPage(client, VENUE, { filter: find("ώ".repeat(60)), after: null })).rejects.toThrow("receipt_history_search_too_long");
@@ -83,6 +83,20 @@ describe("one page of receipts", () => {
     const days = await readReceiptPage(client, VENUE, { filter: { ...ALL_RECEIPTS, from: "2026-12-10T00:00:00Z", before: "2026-12-12T00:00:00Z" }, after: null });
     expect(new Set(days.rows.map((row) => row.receivedAt.slice(0, 10)))).toEqual(new Set(["2026-12-10", "2026-12-11"]));
     expect(ids(days.rows)).toHaveLength(10);
+  });
+
+  it("lets the database pick the receipts of some wines, and pages through them to the oldest", async () => {
+    // Wine 7 is on 120 of 1,120 receipts, always beside wine 8, and the oldest of all has wine 9.
+    const rows = [historyLine(1, 9, { received_at: "2020-01-01T00:00:00+00:00" }), ...Array.from({ length: 1120 }, (_, n) => n % 28 < 3 ? [historyLine(n + 2, 7), historyLine(n + 2, 8)] : [historyLine(n + 2, 1)]).flat()];
+    for (const rowCap of [undefined, 7]) {
+      const { client, calls } = over(rows, { rowCap }), pages = await walk(client, { ...ALL_RECEIPTS, packageIds: [packageId(7), packageId(9)] });
+      expect(pages.map((page) => ids(page.rows).length)).toEqual([50, 50, 21]); const seen = pages.flatMap((page) => ids(page.rows)); expect(new Set(seen).size).toBe(121); expect(seen.at(-1)).toBe(receiptId(1));
+      // The other wine of a receipt stays with it: a cost is only shown on a receipt known to hold one wine.
+      expect(pages[0].rows.slice(0, 2).map((row) => row.packageId)).toEqual([packageId(7), packageId(8)]);
+      const heads = calls.filter((call) => !call.filters.some((filter) => /receipt_id\.in/.test(filter)));
+      expect(heads.length).toBeGreaterThan(2); for (const { filters } of heads) expect(filters).toEqual(expect.arrayContaining([`owner_tenant_id.eq.${VENUE.businessId}`, `venue_id.eq.${VENUE.venueId}`, `package_id.in.${packageId(7)},${packageId(9)}`]));
+    }
+    expect((await walk(over(rows).client, { ...ALL_RECEIPTS, packageIds: [packageId(5)] }))[0]).toEqual({ rows: [], replacements: [], nextCursor: null });
   });
 
   it("names the receipt that replaced one on the page, even when that receipt is on another page", async () => {

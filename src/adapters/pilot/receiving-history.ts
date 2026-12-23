@@ -77,6 +77,7 @@ async function readHeads(client: ReceivingDb, scope: PilotScope, filter: History
     let query = client.from(VIEW).select("receipt_id,owner_tenant_id,venue_id,received_at")
       .eq("owner_tenant_id", scope.businessId).eq("venue_id", scope.venueId);
     if (filter.receiptId) query = query.eq("receipt_id", filter.receiptId);
+    if (filter.packageIds.length) query = query.in("package_id", [...filter.packageIds]);
     if (filter.from) query = query.gte("received_at", filter.from);
     if (filter.before) query = query.lt("received_at", filter.before);
     for (const word of words) query = query.or(wordFilter(word));

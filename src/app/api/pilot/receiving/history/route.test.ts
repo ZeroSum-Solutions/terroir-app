@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fakePostgrest, historyLine, longHistory, receiptId, VENUE } from "@/adapters/pilot/postgrest-fake.test-helper";
+import { fakePostgrest, historyLine, longHistory, packageId, receiptId, VENUE } from "@/adapters/pilot/postgrest-fake.test-helper";
 import { id } from "@/domains/custody/fixtures.test-helper";
-import { encodeHistoryCursor, receiptHistoryPageSchema } from "@/domains/pilot/receiving/history-page";
+import { encodeHistoryCursor, HISTORY_WINES_MAX, receiptHistoryPageSchema } from "@/domains/pilot/receiving/history-page";
 import { GET as history } from "./route";
 import { GET as exportHistory } from "../export/route";
 
@@ -60,6 +60,19 @@ describe("receipt history route", () => {
     const foreign = encodeHistoryCursor({ ...VENUE, venueId: id(77) }, { receivedAt: "2026-10-11T00:00:00+00:00", receiptId: receiptId(1) });
     for (const query of [`?cursor=${encodeURIComponent(foreign)}`, "?cursor=nonsense", "?receiptId=1", "?from=yesterday", "?q=a&q=b"]) {
       const response = await ask(query); expect(response.status).toBe(400); expect((await response.json()).message).toMatch(/\.$/);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("gives only this venue's receipts of the wines asked for, also when another venue has the same wine", async () => {
+    serve([historyLine(1, 7), historyLine(2, 8), historyLine(3, 7, { venue_id: id(77) }), historyLine(4, 7, { owner_tenant_id: id(78) })]);
+    const page = receiptHistoryPageSchema.parse(await (await ask(`?packageIds=${packageId(7)},${packageId(9)}`)).json());
+    expect(page.rows.map((row) => [row.receiptId, row.packageId, row.venueId])).toEqual([[receiptId(1), packageId(7), VENUE.venueId]]); expect(page.nextCursor).toBeNull();
+  });
+  it("refuses a broken, repeated or oversized list of wines before reading anything", async () => {
+    const { calls } = serve([historyLine(1, 1)]), tooMany = Array.from({ length: HISTORY_WINES_MAX + 1 }, (_, n) => packageId(n)).join(",");
+    for (const list of ["", "1", `${packageId(1)},`, `${packageId(1)},${packageId(1)}`, `${packageId(1)}&packageIds=${packageId(2)}`, tooMany]) {
+      const response = await ask(`?packageIds=${list}`); expect(response.status, list).toBe(400); expect((await response.json()).message).toMatch(/\.$/);
     }
     expect(calls).toEqual([]);
   });
