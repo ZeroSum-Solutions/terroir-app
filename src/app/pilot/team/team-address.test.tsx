@@ -88,6 +88,7 @@ describe("team opens what its link names", () => {
     ["a venue and no restaurant", `/pilot/team?venueId=${id(22)}`],
     ["a personal collection", `/pilot/team?tenantId=${id(7)}`],
     ["two restaurants", `${at(2, 22)}&businessId=${id(1)}`],
+    ["two venues", `${at(2, 22)}&venueId=${id(21)}`],
   ])("shows nobody's team for %s, and lets them choose", async (_what, href) => {
     await open(href);
     expect(email()).toBeNull();
@@ -99,6 +100,13 @@ describe("team opens what its link names", () => {
     await settle();
     expect(container.textContent).toContain("Who has access to Second Table");
     expect(namedNow()).toEqual({ businessId: id(2), venueId: id(21) });
+  });
+
+  it.each([["no venue", "", true], ["two venues", `&venueId=${id(21)}&venueId=${id(22)}`, false]])("opens a restaurant with no open venue only when the link names it alone: %s", async (_what, venues, opens) => {
+    setup = () => Response.json({ ...status, owned: [first, { ...second, venues: [] }] });
+    await open(`/pilot/team?businessId=${id(2)}${venues}`);
+    expect(teamReads()).toBe(opens ? 1 : 0);
+    expect(select("Restaurant")!.value).toBe(opens ? id(2) : "");
   });
 
   it("stays put while an email is typed, and says so until it is gone", async () => {

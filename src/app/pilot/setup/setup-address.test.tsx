@@ -80,6 +80,7 @@ describe("set up opens what its link names", () => {
     ["a venue and no restaurant", `/pilot/setup?venueId=${id(22)}`],
     ["a personal collection", `/pilot/setup?tenantId=${id(7)}`],
     ["two restaurants", `${at(2, 22)}&businessId=${id(1)}`],
+    ["two venues", `${at(2, 22)}&venueId=${id(21)}`],
   ])("opens nothing for %s, and lets them choose", async (_what, href) => {
     await open(href);
     expect(container.querySelector("form")).toBeNull();
@@ -91,6 +92,14 @@ describe("set up opens what its link names", () => {
     expect(heading()).toBe("First Table");
     expect(field("Venue")!.value).toBe(id(12));
     expect(namedNow()).toEqual({ businessId: id(1), venueId: id(12) });
+  });
+
+  it("asks nobody to choose when there is no venue to choose", async () => {
+    status = { ...status, owned: [{ ...first, venues: [] }, { ...second, venues: [] }] };
+    await open(at(7, 71));
+    expect(container.textContent).toContain("This link doesn’t name a venue you own.");
+    expect(container.textContent).not.toMatch(/choose/i);
+    expect(field("Venue")).toBeUndefined();
   });
 
   it("moves the address with the pickers, and gives the team link the same ids", async () => {

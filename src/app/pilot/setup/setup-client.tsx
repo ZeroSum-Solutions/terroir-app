@@ -124,7 +124,7 @@ export function SetupClient() {
     const choices = status.owned.flatMap((item) => item.venues.map((place) => ({ ...place, business: item })));
     return page(
       <div className="grid gap-md">
-        <p role="alert" className={CARD}>{business?.venues.length === 0 ? "This restaurant has no venue this page can show. Reload the page to try again." : "This link doesn’t name a venue you own. Choose the one to set up."}</p>
+        <p role="alert" className={CARD}>{business?.venues.length === 0 ? "This restaurant has no venue this page can show. Reload the page to try again." : choices.length === 0 ? "This link doesn’t name a venue you own. None of your restaurants has one this page can show. Reload the page to try again." : "This link doesn’t name a venue you own. Choose the one to set up."}</p>
         {choices.length > 0 ? (
           <label className="block text-control">Venue
             <SelectField className={INPUT} value="" onChange={(event) => { const next = choices.find((item) => item.venueId === event.target.value); if (next) link.choose(next.business.businessId, next.venueId); }}>

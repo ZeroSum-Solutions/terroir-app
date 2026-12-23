@@ -45,7 +45,8 @@ export function useOwnedLink(person: string, owns: (link: { businessId: string |
   const params = new URLSearchParams(shown);
   const one = (name: string) => { const all = params.getAll(name); return all.length > 1 ? all : all[0]; };
   const scope = venueScopeFromParams({ businessId: one("businessId"), venueId: one("venueId"), tenantId: one("tenantId") });
-  const ids = { businessId: scope?.businessId ?? null, venueId: scope?.venueId ?? null };
+  // A venue left out is empty. One named twice isn't left out, so it may not pass for a restaurant named alone.
+  const ids = { businessId: scope?.businessId ?? null, venueId: params.getAll("venueId").length > 1 ? "named twice" : scope?.venueId ?? null };
   const owned = owns(ids);
   // The words were about an earlier address. If the page is still held, the effect below says so again. What was kept
   // for an earlier person, or at a place that stopped being theirs, goes: the page starts from the address.
