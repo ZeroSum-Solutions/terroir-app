@@ -87,7 +87,7 @@ function hasMoved(items: readonly (ProposalView | CountProposalItem)[] | undefin
 export function TodayClient({ initialScope }: { initialScope?: VenueSelection }) {
   const businessId = initialScope?.businessId;
   const venueId = initialScope?.venueId;
-  const scopeKey = businessId && venueId ? `${businessId}:${venueId}` : "";
+  const scopeKey = businessId !== undefined && venueId !== undefined ? `${businessId}:${venueId}` : "";
 
   const [sessionEpoch, setSessionEpoch] = useState(0);
   const [attempt, setAttempt] = useState(0);
@@ -113,7 +113,8 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
 
   useEffect(() => {
     const controller = new AbortController();
-    const selection = businessId && venueId ? { businessId, venueId } : undefined;
+    // An empty id is a broken link, not "no venue chosen": it goes to the server, which refuses it.
+    const selection = businessId !== undefined && venueId !== undefined ? { businessId, venueId } : undefined;
     loadToday(selection, controller.signal).then(
       (next) => {
         if (controller.signal.aborted) return;

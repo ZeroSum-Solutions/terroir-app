@@ -1,17 +1,15 @@
 import styles from "../service/pilot-flow.module.css";
 import type { Metadata } from "next";
 
+import { venueScopeFromParams, type VenueParams } from "@/lib/pilot/venue-params";
 import { ReceivingClient } from "./receiving-client";
 
 export const metadata: Metadata = { title: "Receive stock" };
 
 export default async function ReceivingPage({ searchParams }: {
-  searchParams: Promise<{ businessId?: string | string[]; venueId?: string | string[] }>;
+  searchParams: Promise<VenueParams>;
 }) {
-  const params = await searchParams;
-  const initialScope = typeof params.businessId === "string" && typeof params.venueId === "string"
-    ? { businessId: params.businessId, venueId: params.venueId }
-    : undefined;
+  const initialScope = venueScopeFromParams(await searchParams);
   return (
     <main className={styles.flow}>
       <div className={`${styles.content} ${styles.prose}`}>

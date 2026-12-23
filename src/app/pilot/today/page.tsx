@@ -1,13 +1,12 @@
 import styles from "../service/pilot-flow.module.css";
 import type { Metadata } from "next";
+import { venueScopeFromParams, type VenueParams } from "@/lib/pilot/venue-params";
 import { TodayClient } from "./today-client";
 
 export const metadata: Metadata = { title: "Today" };
 
-export default async function TodayPage({ searchParams }: { searchParams: Promise<{ businessId?: string | string[]; venueId?: string | string[] }> }) {
-  const params = await searchParams;
-  const initialScope = typeof params.businessId === "string" && typeof params.venueId === "string"
-    ? { businessId: params.businessId, venueId: params.venueId } : undefined;
+export default async function TodayPage({ searchParams }: { searchParams: Promise<VenueParams> }) {
+  const initialScope = venueScopeFromParams(await searchParams);
   return (
     <main className={styles.flow}>
       <div className={`${styles.content} ${styles.prose}`}>
