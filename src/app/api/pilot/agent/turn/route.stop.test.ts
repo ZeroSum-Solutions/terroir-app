@@ -141,6 +141,28 @@ describe("POST /api/pilot/agent/turn: a turn run again after its first attempt w
     expect(TURN_UNSURE_TEXT).not.toContain("Nothing was prepared");
   });
 
+  // The first attempt's proposal may still land, whatever became of the second one.
+  it.each([
+    ["turned down for now", { code: "40001", message: "not now" }], ["refused", { code: "P0001", message: "STOCK_OPERATION_CONFLICT" }],
+  ])("points to Today when the second try is %s and the first one can't be looked up", async (_name, error) => {
+    await loseFirstAttempt();
+    view.mockReturnValueOnce({ data: null, error: { code: "42501", message: "STOCK_PERMISSION_DENIED" } });
+    view.mockReturnValue({ data: null, error: { code: "57014", message: "timeout" } });
+    rpc.mockImplementation((async () => ({ data: null, error })) as never);
+    assistant([LOOKUP, PROPOSE]);
+    expect((await (await ask(FIRST_TURN)).json()).message).toBe(TURN_UNSURE_TEXT);
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(stored()).toMatchObject({ status: "failed", replyText: TURN_UNSURE_TEXT, proposalId: null });
+  });
+
+  it("still says why the second try was refused when no first proposal exists", async () => {
+    await loseFirstAttempt();
+    view.mockReturnValue({ data: null, error: { code: "42501", message: "STOCK_PERMISSION_DENIED" } });
+    rpc.mockImplementation((async () => ({ data: null, error: { code: "P0001", message: "STOCK_OPERATION_CONFLICT" } })) as never);
+    assistant([LOOKUP, PROPOSE]);
+    expect(await (await ask(FIRST_TURN)).json()).toMatchObject({ result: { kind: "refused", reason: "STOCK_OPERATION_CONFLICT" } });
+  });
+
   it("points to Today, and asks the model nothing, when it couldn't be looked up and the model would only have answered", async () => {
     await loseFirstAttempt();
     view.mockReturnValue({ data: null, error: { code: "57014", message: "timeout" } });
@@ -172,10 +194,40 @@ describe("POST /api/pilot/agent/turn: a proposal whose reply was lost", () => {
     expect(stored()).toMatchObject({ status: "answered", resultKind: "proposal", proposalId });
   });
 
-  it("asks for the same message again only when the database has no such proposal", async () => {
+  // The write may still be saved after the lookup, so finding nothing proves nothing.
+  it.each([
+    ["the connection was lost", () => Promise.reject(new Error("connection lost"))],
+    ["the socket broke while sending", () => Promise.reject(Object.assign(new Error("write EPIPE"), { code: "EPIPE" }))],
+    ["the broken socket is handed back as an answer", async () => ({ data: null, error: { code: "EPIPE", message: "write EPIPE" } })],
+    ["an operator stepped in", async () => ({ data: null, error: { code: "57000", message: "operator intervention" } })],
+    ["the server was shut down", async () => ({ data: null, error: { code: "57P01", message: "terminating connection" } })],
+    ["the code names no error", async () => ({ data: null, error: { code: "01000", message: "warning" } })],
+    ["the client says the request failed", async () => ({ data: null, error: { code: "", message: "TypeError: fetch failed" } })],
+    ["a gateway answered for the database", async () => ({ data: null, error: { message: "Bad gateway" } })],
+    ["the database lost its own connection", async () => ({ data: null, error: { code: "08006", message: "connection failure" } })],
+    ["the database couldn't say how it ended", async () => ({ data: null, error: { code: "40003", message: "statement completion unknown" } })],
+    ["the answer couldn't be read", async () => ({ data: { id: 1 }, error: null })],
+    ["a gateway made up a code of five digits", async () => ({ data: null, error: { code: "50400", message: "Gateway timeout" } })],
+    ["the code is one nobody checked", async () => ({ data: null, error: { code: "03000", message: "statement not complete" } })],
+    ["the code is a number", async () => ({ data: null, error: { code: 40001, message: "not now" } })],
+  ])("points to Today when %s and no such proposal is found yet", async (_name, answer) => {
+    rpc.mockImplementation(answer as never);
+    view.mockReturnValue({ data: null, error: { code: "42501", message: "STOCK_PERMISSION_DENIED" } });
+    expect((await (await ask(FIRST_TURN)).json()).message).toBe(TURN_UNSURE_TEXT);
+    expect(stored()).toMatchObject({ status: "failed", replyText: TURN_UNSURE_TEXT, proposalId: null });
+  });
+
+  it.each(["40001", "40P01", "55P03", "57014", "P0001", "42501", "22023", "23505"])("asks for the same message again when the database itself turned the write down (%s)", async (code) => {
+    rpc.mockImplementation((async () => ({ data: null, error: { code, message: "not now" } })) as never);
     view.mockReturnValue({ data: null, error: { code: "42501", message: "STOCK_PERMISSION_DENIED" } });
     expect((await (await ask(FIRST_TURN)).json()).message).toContain("Send the same message again");
     expect(stored()).toMatchObject({ status: "failed", proposalId: null });
+  });
+
+  it.each(["40001", "57014"])("keeps to that (%s) when the look-up afterwards can't be read", async (code) => {
+    rpc.mockImplementation((async () => ({ data: null, error: { code, message: "not now" } })) as never);
+    view.mockReturnValue({ data: null, error: { code: "57014", message: "timeout" } });
+    expect((await (await ask(FIRST_TURN)).json()).message).toContain("Send the same message again");
   });
 
   it("points to Today when it can't be looked up", async () => {

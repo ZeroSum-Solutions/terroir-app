@@ -1,16 +1,18 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { carryCountItems, countItemKey, countItemLabel, heldBecause } from "@/app/pilot/count/variance-review/count-items";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import {
-  COUNT_PROPOSAL_KIND, countBasisItemSchema, countDifference, countItemCode, countedThings, mlWords, proposalFailureMessage,
+  COUNT_PROPOSAL_KIND, countBasisItemSchema, countDifference, countedThings, mlWords, proposalFailureMessage,
   type AnyProposalSummary, type AnyProposalView, type CountProposalView,
 } from "@/domains/agents";
 import {
   createAssistantUuid, decideProposal, loadProposalDetail,
   type AssistantScope, type ProposalDecisionAction,
 } from "./assistant-api";
+import { CARD_DEADLINE_MS, TOOK_TOO_LONG, withinDeadline } from "./deadline";
 import { moment, standingOf } from "./decision-order";
 import styles from "./pilot-assistant.module.css";
 
@@ -82,6 +84,9 @@ type Props = {
 export function AssistantProposalInline({ proposal: current, asOf, scope, onUpdated }: Props) {
   const [busyAction, setBusyAction] = useState<ProposalDecisionAction | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  /** The proposal whose wines were looked up to an end. A look that was stopped or left says nothing. */
+  const [lookedFor, setLookedFor] = useState<string | null>(null);
+  const looked = lookedFor === current.id;
   const [reason, setReason] = useState("");
   // Holds until the proposal stands differently, or was asked for since: an older read says nothing about how this ended.
   const [problem, setProblem] = useState<{ at: number; standing: string | null; message: string } | null>(null);
@@ -108,31 +113,47 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
   const fail = (message: string) => setProblem({ at: moment(), standing, message });
   const isCount = current.kind === COUNT_PROPOSAL_KIND;
   const countItems = hasCountItems(current) ? current.items : null;
-  const detailsReady = !isCount || countItems !== null;
+  const held = hasCountItems(current) ? heldBecause(current) : null;
+  /** A count is confirmed or undone only once it lists all of it and says which wines they are, as on Today. */
+  const detailsReady = !isCount || (countItems !== null && held === null);
   const pending = current.status === "pending";
   const canUndo = current.canUndo && current.status === "executed" && current.undoState === "not_undone";
   const receivingMeta = current.kind === COUNT_PROPOSAL_KIND ? null : formatReceivingMeta(current);
 
-  async function handleLoadDetails() {
+  function handleLoadDetails() {
+    setLoadingDetail(true);
+    return readDetails();
+  }
+
+  async function readDetails() {
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
-    setLoadingDetail(true);
     const readAt = moment();
     try {
-      const outcome = await loadProposalDetail({ scope, proposalId: current.id, signal: controller.signal });
+      const outcome = await withinDeadline(controller.signal, CARD_DEADLINE_MS, TOOK_TOO_LONG, (signal) => loadProposalDetail({ scope, proposalId: current.id, signal }));
       if (!mountedRef.current || controller.signal.aborted) return;
-      setLoadingDetail(false);
       if (outcome.kind === "ok" && outcome.data.proposal.id === current.id) return onUpdated(outcome.data.proposal, readAt);
       // A decision whose end isn't known matters more than details that didn't load.
       if (!errorMessage) fail(outcome.kind === "ok" ? "The details that loaded were for something else. Try again." : outcome.message);
     } catch {
-      if (mountedRef.current && controllerRef.current === controller) setLoadingDetail(false);
+      // Stopped: whoever stopped it says what comes next.
+    } finally {
+      // A newer look or a decision has its own end.
+      if (mountedRef.current && (controllerRef.current === controller || controllerRef.current === null)) setLoadingDetail(false);
+      if (controllerRef.current === controller && !controller.signal.aborted) setLookedFor(current.id);
     }
   }
 
+  // An answer lists the wines by name alone, so a card that can be decided looks up the rest once by itself.
+  // Never while a decision is being sent, which it would end, nor over what became of one.
+  const namesMissing = held !== null && (pending || canUndo);
+  const lookUpWines = useEffectEvent(async () => { if (namesMissing && busyAction === null && !errorMessage) await readDetails(); });
+  const failed = errorMessage !== null;
+  useEffect(() => void lookUpWines(), [current.id, namesMissing, busyAction, failed]);
+
   async function handleAction(action: ProposalDecisionAction) {
-    if (action === "confirm" && !detailsReady) return;
+    if (action !== "reject" && !detailsReady) return;
     if (action === "undo") undoKeyRef.current ??= createAssistantUuid();
     controllerRef.current?.abort();
     const controller = new AbortController();
@@ -154,7 +175,8 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
       setBusyAction(null);
       if (outcome.kind === "ok") {
         setReason("");
-        onUpdated(outcome.data.proposal);
+        const { proposal } = outcome.data;
+        onUpdated(isCount && proposal.kind === COUNT_PROPOSAL_KIND ? carryCountItems(current, proposal) : proposal);
         return;
       }
       fail(outcome.message);
@@ -183,31 +205,30 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
       {isCount ? (
         countItems ? (
           <ul className={styles.countItemList} aria-label="Counted items">
-            {countItems.map((item) => {
-              const key = item.kind === "bottle" ? `b:${item.bottleId}` : `s:${item.lotId}:${item.custodyLocationId}`;
-              const wine = item.wineName?.trim() || "Unknown wine";
-              const place = item.locationLabel?.trim() || "Place not named";
-              const code = countItemCode(item, countItems);
-              const tag = `${item.kind === "bottle" ? "open bottle" : "sealed bottles"}${code ? ` ${code}` : ""}`;
-              return (
-                <li key={key} className={styles.countItem}>
-                  <div className={styles.countItemHead}>
-                    <span className={styles.countItemWine}>{wine}</span>
-                    <span className={styles.countItemPlace}>{place} · {tag}</span>
-                  </div>
-                  <p className={styles.countItemQty}>{formatCountQuantities(item)}</p>
-                </li>
-              );
-            })}
+            {countItems.map((item) => (
+              <li key={countItemKey(item)} className={styles.countItem}>
+                <span className={styles.countItemWine}>{countItemLabel(item, countItems)}</span>
+                <p className={styles.countItemQty}>{formatCountQuantities(item)}</p>
+              </li>
+            ))}
           </ul>
         ) : (
           <div className={styles.countReviewBox}>
-            <p className={styles.proposalMeta}>Check the wines, places and amounts before you confirm.</p>
+            {pending || canUndo ? <p className={styles.proposalMeta}>Check the wines, places and amounts before you {canUndo ? "undo" : "confirm"}.</p> : null}
             <PressButton tone="secondary" className={styles.glassActionBtn} busy={loadingDetail} disabled={busyAction !== null || loadingDetail} onClick={() => void handleLoadDetails()}>
               Check the amounts
             </PressButton>
           </div>
         )
+      ) : null}
+
+      {namesMissing ? (
+        <div className={styles.countReviewBox} role="status">
+          <p className={styles.proposalMeta}>{looked || errorMessage ? `${held}, so this can’t be ${pending ? "confirmed" : "undone"} yet.` : "Looking up which wines these are."}</p>
+          <PressButton tone="secondary" className={styles.glassActionBtn} busy={loadingDetail} disabled={busyAction !== null || loadingDetail} onClick={() => void handleLoadDetails()}>
+            Check the wines again
+          </PressButton>
+        </div>
       ) : null}
 
       {current.failureCode ? (
@@ -242,7 +263,7 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
             </>
           ) : null}
           {canUndo ? (
-            <PressButton tone="danger" className={styles.compactActionBtn} busy={busyAction === "undo"} disabled={busyAction !== null} onClick={() => void handleAction("undo")}>
+            <PressButton tone="danger" className={styles.compactActionBtn} busy={busyAction === "undo"} disabled={busyAction !== null || !detailsReady} onClick={() => void handleAction("undo")}>
               Undo
             </PressButton>
           ) : null}

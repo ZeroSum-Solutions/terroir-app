@@ -2,6 +2,7 @@
  * Deterministic intent parser for the keyless guided demo model.
  * Classifies a user message into a wine search, a stock read, a count proposal, or help.
  */
+import { readFood } from "@/domains/agents/tools";
 import { alsoAWineQuestion, parseWineQuestion, type FindWinesIntent } from "./wine-finder/parse-wine-question";
 
 export type StockIntent = {
@@ -49,6 +50,8 @@ const STOCK_SIGNAL = /\b(?:stock|inventory|on\s+hand|how\s+many|how\s+much|what(
 const OPEN_ONLY = /\bopen\b/i;
 const NOT_OPEN_ONLY = /\b(?:sealed|unopened|closed)\b/i;
 const THIS_REF = /\b(?:this|selected|current)\b/i;
+/** "Which bins have", "the racks": places in general. After any other word they can be part of a wine's name: Seven Bins. */
+const PLACES = /\b(which|what|the|any)\s+(?:bins|racks|shelves)\b(?:\s+(?:and|or)\s+(?:bins|racks|shelves)\b)*/gi;
 const PLACE_CLAUSE = /\b(?:in|at)\s+(?!the\s+bottle\b|this\s+bottle\b|bottle\b|stock\b|hand\b|total\b)([^?,.;!]+)$/i;
 
 export function normalizeText(text: string): string {
@@ -117,12 +120,12 @@ export function parseGuidedIntent(raw: string): GuidedIntent {
   if (wineQuestion) return wineQuestion;
 
   const { winePart, placePart } = splitPlace(trimmed.replace(/^no\s*,\s*/i, "")), byKind = alsoAWineQuestion(trimmed);
-  // "Which Syrah is in the garage": a place makes it about stock.
-  if (STOCK_SIGNAL.test(trimmed) || (byKind && placePart)) {
+  // "Which Syrah is in the garage": a place makes it about stock. So does a wine's name: "which bins have Oyster Bay".
+  if (STOCK_SIGNAL.test(trimmed) || (byKind && placePart) || readFood(trimmed) === "name") {
     return {
       kind: "stock",
       rawQuery: trimmed,
-      wineTokens: tokenize(winePart),
+      wineTokens: tokenize(winePart.replace(PLACES, "$1")),
       placeTokens: tokenizePlace(placePart),
       isThisRef: THIS_REF.test(trimmed),
       openOnly: OPEN_ONLY.test(trimmed) && !NOT_OPEN_ONLY.test(trimmed),

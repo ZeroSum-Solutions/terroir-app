@@ -207,6 +207,87 @@ describe("stock_list over the paged stock route", () => {
     }
   });
 
+  it("takes open, sealed, closed and nv for what they say about a bottle, not for letters in a name", async () => {
+    for (const [index, wine_name] of ["Open Road", "Copenhagen Canvas", "Closed Gate"].entries()) venue.lots[index].identity = { ...venue.lots[index].identity, wine_name };
+    const { run } = agent();
+    const all = (await readAll(run, { ...ids })).rows, find = async (query: string) => (await readAll(run, { ...ids, query })).rows.map(keyOf);
+    for (const status of ["open", "sealed", "closed"]) expect(await find(status), status).toEqual(all.filter((row) => row.status === status).map(keyOf));
+    expect(await find("nv")).toEqual([]);
+    // A person who types the name still finds the wine, whatever its bottles are.
+    const road = all.filter((row) => row.wine.includes("Open Road"));
+    expect(new Set(road.map((row) => row.status)).size).toBeGreaterThan(1);
+    expect(await find("open road")).toEqual(road.map(keyOf));
+    expect(await find("open road sealed")).toEqual(road.filter((row) => row.status === "sealed").map(keyOf));
+  });
+
+  it("compares a status word and nv with the whole words beside them, across producer, wine and place", async () => {
+    const named = [["Villa Openheimer", "Reopen Reserve"], ["Quinta", "Unsealed Reserve"], ["Sandbar", "Open-Road"], ["Open", "Road"], ["Estate", "Bin NV"], ["Quinta", "NV Reserve"]];
+    for (const [index, [producer_name, wine_name]] of named.entries()) venue.lots[index].identity = { ...venue.lots[index].identity, producer_name, wine_name };
+    venue.lots[6].identity = { ...venue.lots[6].identity, producer_name: "Maison", wine_name: "Brut", vintage_kind: "non_vintage", vintage_year: null };
+    const closed = { ...venue.bottles[0], id: `c${venue.bottles[0].id.slice(1)}`, lotId: venue.lots[7].id, status: "closed" as const, remainingMl: 0 };
+    venue.bottles.push(closed);
+    const { run } = agent();
+    const all = (await readAll(run, { ...ids })).rows, find = async (query: string) => (await readAll(run, { ...ids, query })).rows.map(keyOf);
+    const lots = (...indexes: number[]) => all.filter((row) => indexes.some((index) => row.lotId === venue.lots[index].id));
+    const keys = (rows: typeof all) => rows.map(keyOf);
+    const only = (status: string, ...indexes: number[]) => keys(lots(...indexes).filter((row) => row.status === status));
+    // The status alone: no name has these words side by side.
+    expect(await find("villa open")).toEqual(only("open", 0));
+    expect(await find("open reserve")).toEqual(only("open", 0, 1, 5));
+    expect(await find("sealed reserve")).toEqual(only("sealed", 0, 1, 5));
+    expect(await find("bar open")).toEqual(keys(all.filter((row) => row.status === "open" && (row.place === "Bar B" || row.wine.includes("Sandbar")))));
+    // A name, whatever its bottles are.
+    for (const typed of ["open road", "open-road", "Open-Road"]) expect(await find(typed), typed).toEqual(keys(lots(2, 3)));
+    // "nv" alone is a wine without a vintage, and beside its own neighbour it is a name.
+    expect(await find("nv")).toEqual(keys(lots(6)));
+    expect(await find("brut nv")).toEqual(keys(lots(6)));
+    expect(await find("bin nv")).toEqual(keys(lots(4)));
+    expect(await find("nv reserve")).toEqual(keys(lots(5)));
+    expect(await find("closed")).toEqual(only("closed", 7));
+    expect(await find("closed")).toHaveLength(1);
+    expect(await find("-")).toEqual([]);
+  });
+
+  it("looks for neighbours inside the wine's name or inside the place, never across the two", async () => {
+    const named = [["Sample", "Wide Open"], ["Quinta", "Reserve"], ["Alpha", "Chablis"]];
+    for (const [index, lot] of venue.lots.entries()) {
+      const [producer_name, wine_name] = named[index] ?? ["Estate", "Cuvee"];
+      lot.identity = { ...lot.identity, producer_name, wine_name, vintage_kind: "year", vintage_year: 2020 };
+    }
+    const { run } = agent(), find = async (query: string) => (await readAll(run, { ...ids, query })).rows;
+    const label = (text: string) => { for (const place of venue.places) place.label = text; };
+    label("Bar B");
+    expect((await find("open bar")).length).toBeGreaterThan(0);
+    expect((await find("open bar")).filter((row) => row.status !== "open")).toEqual([]);
+    label("Open Bar");
+    expect((await find("reserve open")).filter((row) => row.status !== "open")).toEqual([]);
+    expect((await find("open bar")).some((row) => row.status === "sealed")).toBe(true);
+    label("NV Rack");
+    expect(await find("chablis nv")).toEqual([]);
+    expect((await find("nv rack")).length).toBeGreaterThan(0);
+  });
+
+  it("finds a place called NV by its whole name", async () => {
+    venue.places[0].label = "Rack NV";
+    const { run } = agent();
+    const all = (await readAll(run, { ...ids })).rows;
+    expect((await readAll(run, { ...ids, query: "rack nv" })).rows.map(keyOf)).toEqual(all.filter((row) => row.placeId === venue.places[0].id).map(keyOf));
+  });
+
+  it("takes a number whole, so 1 isn't found in Bin 10", async () => {
+    const [ten, one] = venue.places;
+    [ten.label, one.label] = ["Bin 10", "Bin 1"];
+    for (const lot of venue.lots) lot.identity = { ...lot.identity, producer_name: "Estate", wine_name: "Cuvee B12" };
+    const { run } = agent();
+    const all = (await readAll(run, { ...ids })).rows, find = async (query: string) => (await readAll(run, { ...ids, query })).rows.map(keyOf);
+    const at = (place: { id: string }) => all.filter((row) => row.placeId === place.id).map(keyOf);
+    expect(await find("bin 1")).toEqual(at(one));
+    expect(await find("1")).toEqual(at(one));
+    expect(await find("10")).toEqual(at(ten));
+    expect(await find("b1")).toEqual([]);
+    for (const whole of ["b12", "12", "est"]) expect(await find(whole), whole).toHaveLength(all.length);
+  });
+
   it("says stock changed, never an empty list, when the fingerprint is stale", async () => {
     const { run } = agent();
     const first = dataOf(await run("stock_list", { ...ids, limit: 10 }));
@@ -326,6 +407,17 @@ describe("bottle_history over the history route", () => {
     for (const hidden of [historyScope.actorId, history.actorUserId, history.events[0].operationKey]) expect(text).not.toContain(hidden);
     expect(text).not.toMatch(/actor|operationKey|canService/i);
     expect(urls.at(-1)?.searchParams.get("bottleId")).toBe(input.bottleId);
+  });
+
+  it("reads a bottle that was written off, and one whose write-off was undone", async () => {
+    const [first] = history.events, start = { ...history.bottle, remainingMl: 750, stateVersion: 1 };
+    const ended = { ...start, status: "closed" as const, remainingMl: 0, stateVersion: 2 }, back = { ...start, stateVersion: 3 };
+    const off = { ...first, kind: "write_off" as const, before: start, after: ended };
+    const undo = { ...history.events[1], kind: "undo" as const, before: ended, after: back, reversesEventId: off.eventId };
+    mock.history.mockResolvedValueOnce(historyFixture({ bottle: ended, events: [off] }));
+    expect(dataOf(await agent().run("bottle_history", input))).toMatchObject({ bottle: { status: "closed" }, events: [{ kind: "write_off", after: { status: "closed", remainingMl: 0 } }] });
+    mock.history.mockResolvedValueOnce(historyFixture({ bottle: back, events: [off, undo] }));
+    expect(dataOf(await agent().run("bottle_history", input))).toMatchObject({ events: [{ kind: "write_off" }, { kind: "undo", reversesEventId: off.eventId }] });
   });
 
   it("names the likely cause when the bottle cannot be read, and refuses an answer for another bottle", async () => {

@@ -30,7 +30,7 @@ describe("the wine knowledge port", () => {
   it("reads the caller's stock once a turn, however many questions it answers", async () => {
     const { db, reads } = client([lot()]);
     const tools = registry(db);
-    expect(await tools.run(context(), FIND_WINES_TOOL, { query: "lamb" })).toMatchObject({ data: { asOf: NOW.toISOString(), winesInStock: 1, winesWithFacts: 0, wines: [], leftOut: [{ reason: "facts_not_recorded", count: 1 }] } });
+    expect(await tools.run(context(), FIND_WINES_TOOL, { query: "wine for lamb" })).toMatchObject({ data: { asOf: NOW.toISOString(), winesInStock: 1, winesWithFacts: 0, wines: [], leftOut: [{ reason: "facts_not_recorded", count: 1 }] } });
     const once = reads();
     expect(await tools.run(context(), FIND_WINES_TOOL, { query: "Hill" })).toMatchObject({ data: { matched: 1 } });
     expect(reads()).toBe(once);

@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { ModelInput, ModelStep } from "@/domains/agents/model";
-import { asksAboutHealthOrDiet, FIND_WINES_MAX_QUERY, FIND_WINES_TOOL, type FindWinesOutput } from "@/domains/agents/tools";
+import { asksAboutHealthOrDiet, asksWhatIsInAWine, CONTENTS_NOTICE, FIND_WINES_MAX_QUERY, FIND_WINES_TOOL, type FindWinesOutput } from "@/domains/agents/tools";
 import { listWords } from "@/domains/wine-knowledge/plain-words";
 import { fitEntries, fitReply } from "../fit-reply";
 import { isOffered, MAX_LOOKUP_REPLY_CHARS, runLookup, say } from "../lookups/run-lookup";
@@ -14,7 +14,7 @@ const source = z.object({ assertionId: z.string(), sourceKind: z.enum(["owner_la
 const statement = z.object({ basis: z.enum(["recorded", "pairing_guide", "label"]), text: z.string(), sources: z.array(source) });
 const field = z.enum(["style", "sweetness", "body", "grapes"]);
 const dataSchema: z.ZodType<FindWinesOutput> = z.object({
-  asOf: z.string(), notAnswered: z.enum(["health_or_diet", "not_understood"]).nullable(), winesInStock: z.number(), winesWithFacts: z.number(),
+  mustSay: z.literal(CONTENTS_NOTICE), asOf: z.string(), notAnswered: z.enum(["health_or_diet", "not_understood"]).nullable(), winesInStock: z.number().nullable(), winesWithFacts: z.number().nullable(),
   understood: z.array(z.string()), notUsed: z.array(z.string()), unclear: z.array(z.string()), didYouMean: z.array(z.string()),
   guide: z.object({ label: z.string(), version: z.number() }).nullable(), missing: z.array(z.string()), matched: z.number(),
   labelOnly: z.number(), notConfirmed: z.number(), againstGuide: z.number(), fullyFits: z.number(), matchedNotOpen: z.number().nullable(),
@@ -159,9 +159,13 @@ function header(data: FindWinesOutput): string {
 export const NO_HEALTH_ANSWER = "Terroir doesn’t record allergens, ingredients or what is safe for a health condition, a pregnancy or a diet, so I can’t suggest a wine for that. "
   + "Check the label or ask the producer before you serve one.";
 
+/** For a food that is neither plainly on the plate nor in a wine's name. Each form it teaches is one that works. */
+export const NO_INGREDIENTS_ANSWER = "Terroir can’t say what is in a wine: it records no ingredients or allergens. Check the label or ask the producer before you serve one. "
+  + "To find a wine with a food in its name, ask for it by name: “Show stock for Oyster Bay”. To find a wine for a dish, ask “What goes with oysters?”";
+
 export function formatFoundWines(data: FindWinesOutput, timeZone: string): string {
   if (data.notAnswered === "health_or_diet") return NO_HEALTH_ANSWER;
-  if (data.notAnswered === "not_understood" && data.winesInStock > 0) return notUnderstood(data);
+  if (data.notAnswered === "not_understood" && data.winesInStock !== 0) return notUnderstood(data);
   if (data.wines.length === 0) return noWine(data);
   const unread = data.matched - data.wines.length;
   const guide = data.guide && data.wines.some((wine) => [...wine.reasons, ...wine.cautions].some((said) => said.basis === "pairing_guide"))
@@ -174,7 +178,7 @@ export function formatFoundWines(data: FindWinesOutput, timeZone: string): strin
 /** Finds wines for a dish, style or grape. It only reads: nothing is prepared or changed. */
 export function handleFindWinesStep(input: ModelInput, { query }: FindWinesIntent): ModelStep {
   // No lookup can answer this one, so it is refused even where the tool isn't offered. The tool refuses it too.
-  if (asksAboutHealthOrDiet(query)) return say(NO_HEALTH_ANSWER);
+  if (asksAboutHealthOrDiet(query)) return say(asksWhatIsInAWine(query) ? NO_INGREDIENTS_ANSWER : NO_HEALTH_ANSWER);
   if (query.length > FIND_WINES_MAX_QUERY) return say("That is too long to look up in one go. Ask with just the dish, style or grape.");
   // Stock can be read but wine facts can't: nothing is missing from this person's access.
   if (!isOffered(input, FIND_WINES_TOOL) && isOffered(input, "stock_on_hand")) return say("Finding a wine for a dish, style or grape isn’t set up here. Ask what is in stock instead.");

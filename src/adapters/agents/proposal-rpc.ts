@@ -21,9 +21,12 @@ import {
 
 /** A transport or projection fault: never a refusal, never shown as a denial. */
 export class ProposalAdapterError extends Error {
-  constructor(reason: string, options?: { cause?: unknown }) {
+  /** The database's own code, set only from an answer it gave. A thrown error's code, such as `EPIPE`, is not one. */
+  readonly sqlstate: string | null;
+  constructor(reason: string, options?: { cause?: unknown; sqlstate?: string | null }) {
     super(reason, options);
     this.name = "ProposalAdapterError";
+    this.sqlstate = options?.sqlstate ?? null;
   }
 }
 
@@ -41,7 +44,27 @@ const KNOWN = new Set<string>(PROPOSAL_ERROR_CODES);
 export function mapProposalError(error: RpcError): Error {
   const message = (error.message ?? "").trim();
   if (KNOWN.has(message)) return new ProposalError(message as ProposalErrorCode, { cause: error });
-  return new ProposalAdapterError("proposal_unavailable", { cause: error });
+  return new ProposalAdapterError("proposal_unavailable", { cause: error, sqlstate: error.code });
+}
+
+/**
+ * Codes PostgreSQL gives only when it has undone the work: a write goes through one function call in one transaction,
+ * and each of these ends it. Serialization, deadlock, lock and cancel, a raised refusal, no permission, then bad data
+ * and broken constraints. Not a lost connection (08), a shutdown (57P) or 40003, after which it may have been saved.
+ */
+const UNDONE_SQLSTATES: ReadonlySet<unknown> = new Set([
+  "40001", "40P01", "55P03", "57014", "P0001", "42501",
+  "22000", "22001", "22003", "22004", "22007", "22008", "22012", "22021", "22023", "22P02", "22P05",
+  "23000", "23001", "23502", "23503", "23505", "23514", "23P01",
+]);
+
+/**
+ * Whether the database itself turned a write down, so nothing was saved. A lost connection, a gateway's
+ * error, an unreadable answer or anything else proves nothing: the write may have been saved, or may be yet.
+ */
+export function wroteNothing(error: unknown): boolean {
+  if (error instanceof ProposalError) return true;
+  return error instanceof ProposalAdapterError && UNDONE_SQLSTATES.has(error.sqlstate);
 }
 
 const rawJson = z.unknown();

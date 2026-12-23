@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  BUSINESS, PROPOSAL, VENUE, countProposalSummary, countProposalView, countResult, executedResult, proposalView,
+  BUSINESS, PROPOSAL, VENUE, countProposalRead, countProposalSummary, countResult, executedResult, proposalView,
 } from "@/domains/agents/proposal-view.test-helper";
 import { jsonResponse, splitChatList } from "./chat-fetch.test-helper";
 import { PilotAssistantSheet, type PilotAssistantSheetProps } from "./pilot-assistant-sheet";
@@ -304,8 +304,8 @@ describe("PilotAssistantSheet", () => {
 
   it("disables Confirm on a summary-only count proposal until quantities are loaded via GET, while keeping Reject enabled", async () => {
     const summaryCount = countProposalSummary();
-    const fullCount = countProposalView();
-    const confirmedCount = countProposalView({ status: "executed", result: countResult(), undoEligible: true, canUndo: true });
+    const fullCount = countProposalRead();
+    const confirmedCount = countProposalRead({ status: "executed", result: countResult(), undoEligible: true, canUndo: true });
     const onProposalChanged = vi.fn();
 
     fetchMock
@@ -346,7 +346,7 @@ describe("PilotAssistantSheet", () => {
   });
 
   it("displays wine, place, expected, and counted quantities immediately when full count details are present", async () => {
-    const fullCount = countProposalView();
+    const fullCount = countProposalRead();
     fetchMock.mockResolvedValueOnce(jsonResponse({
       scope: { businessId: BUSINESS, venueId: VENUE },
       conversation: { id: CONV_A, turn: 1 },

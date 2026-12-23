@@ -313,6 +313,10 @@ describe("stripReadLabels", () => {
     const wines = read({ tool: "find_wines" });
     expect(readNotice(answer([wines]))).toBe(WINE_FACTS_NOTICE);
     expect(readNotice(answer([{ ...wines, truncated: true }]))).toBe(`${READ_NOTICES.cut} ${WINE_FACTS_NOTICE}`);
+    // A question about health is refused before a wine is read, so no fact was looked at.
+    const refused = turnRead("c1", "find_wines", { data: { notAnswered: "health_or_diet", winesInStock: null }, truncated: false, read: "rows" });
+    expect(readNotice(answer([refused]))).toBeNull();
+    expect(readNotice(answer([refused, wines]))).toBe(WINE_FACTS_NOTICE);
     const clip = (text: string) => text.slice(0, 5);
     for (const reads of [[wines], [{ ...wines, truncated: true }], [{ ...wines, read: "empty" as const }]]) {
       const stored = turnResultMessage(answer(reads));

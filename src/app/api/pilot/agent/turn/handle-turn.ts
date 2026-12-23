@@ -171,10 +171,13 @@ async function runAdmitted(turn: Turn, readmitted: boolean): Promise<{ response:
       await failQuietly(store, expected.scope, key);
       return { response: ran, outcome: "no_context" };
     }
-    // The database may have saved a proposal whose reply was lost. Asking again would prepare a second one.
-    const lost = ran.kind === "failed" && ran.reason === "proposal_unavailable" && writer.sent()
-      ? preparedBy(turn.assistant.model, await madeBy(turn)) ?? (writer.gaveUp() ? "unknown" as const : null) : null;
-    result = lost && lost !== "unknown" ? lost : ran;
+    // The database may have saved a proposal whose reply was lost, or may be about to. Asking again would prepare a second one.
+    // Being turned down says nothing of an earlier attempt, so after one a refusal is looked into too.
+    const unheard = ran.kind === "failed" && ran.reason === "proposal_unavailable" || readmitted && ran.kind === "refused";
+    const found = unheard && writer.sent() ? preparedBy(turn.assistant.model, await madeBy(turn)) : undefined;
+    // Once the database turned the only write down, a look-up that can't be read changes nothing.
+    const lost = found === undefined || found && found !== "unknown" ? found : writer.mayStillBeSaved() || readmitted && found === "unknown" ? "unknown" as const : null;
+    result = lost === "unknown" ? { kind: "failed", reason: "proposal_unavailable" } : lost ?? ran;
     outcome = outcomeOf(result);
     message = lost === "unknown" ? TURN_UNSURE_TEXT : turnResultMessage(result);
   } catch (error) {

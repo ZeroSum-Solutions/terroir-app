@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { PROPOSAL, proposalView } from "@/domains/agents/proposal-view.test-helper";
+import { countProposalRead, countProposalView, PROPOSAL, proposalView } from "@/domains/agents/proposal-view.test-helper";
+import type { AssistantThreadEntry } from "./assistant-thread-item";
 import { jsonResponse, scopeOf, storedTurn } from "./chat-fetch.test-helper";
+import { inOrder } from "./decision-order";
 import { CHAT, openSheet } from "./sheet-harness.test-helper";
 
 const MADE = { replyText: "Here’s a delivery to check.", resultKind: "proposal", proposalId: PROPOSAL } as const;
@@ -137,4 +139,28 @@ it("looks again at a card that arrives after the sheet was reopened, since it ma
   expect(sheet.text()).toContain("Receipt confirmed");
   expect(sheet.button("Confirm")).toBeUndefined();
   expect(held.filter((item) => item.url.includes(CHAT))).toHaveLength(0);
+});
+
+describe("a look-up of a count's wines that ends after a newer read", () => {
+  const entry = (proposal: unknown, asOf: number) => ({ id: "t1", proposal, asOf }) as AssistantThreadEntry;
+  const winesIn = ([shown]: AssistantThreadEntry[]) => (shown.proposal as ReturnType<typeof countProposalRead>).items.map((item) => item.identity !== undefined);
+
+  it("still names them, and changes nothing else", () => {
+    const merged = inOrder([entry(countProposalView({ status: "executed", undoEligible: true, canUndo: true }), 6)], [entry(countProposalRead(), 5)]);
+    expect(winesIn(merged)).toEqual([true, true]);
+    expect(merged[0]).toMatchObject({ asOf: 6, proposal: { status: "executed", canUndo: true } });
+  });
+
+  it("keeps the names on a newer answer for the same count that has none", () => {
+    const executed = { status: "executed", undoEligible: true, canUndo: true };
+    const merged = inOrder([entry(countProposalRead(), 5)], [entry(countProposalView(executed), 6)]);
+    expect(winesIn(merged)).toEqual([true, true]);
+    expect(merged[0]).toMatchObject({ asOf: 6, proposal: { status: "executed", canUndo: true } });
+    expect(winesIn(inOrder([entry(countProposalRead(), 5)], [entry(countProposalView({ ...executed, digest: `sha256:${"9".repeat(64)}` }), 6)]))).toEqual([false, false]);
+  });
+
+  it("names nothing on another count", () => {
+    const digest = `sha256:${"9".repeat(64)}`;
+    expect(winesIn(inOrder([entry(countProposalView({ digest }), 6)], [entry(countProposalRead(), 5)]))).toEqual([false, false]);
+  });
 });

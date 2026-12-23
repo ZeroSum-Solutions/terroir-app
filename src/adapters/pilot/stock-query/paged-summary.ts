@@ -109,22 +109,38 @@ function projectSummaryItem(row: SummaryRow, scope: CustodyScope): PagedStockIte
   });
 }
 
-/** Only what a person can read on the row: an id holds digits, so matching one would answer a vintage with the wrong wine. */
-function matchesSearch(item: PagedStockItem, tokens: readonly string[]): boolean {
-  if (tokens.length === 0) return true;
-  const vintage = item.identity.vintageKind === "non_vintage"
-    ? "nv"
-    : item.identity.vintageYear !== null
-      ? String(item.identity.vintageYear)
-      : "";
-  const haystack = [
-    item.identity.producerName,
-    item.identity.wineName,
-    vintage,
-    item.locationLabel,
-    item.status,
-  ].join(" ").toLowerCase();
-  return tokens.every((token) => haystack.includes(token));
+const STATUS_WORDS = new Set<string>(["sealed", "open", "closed"]);
+
+/** `token` in `text`, but never as part of a longer number: "1" isn't in "Bin 10". */
+function holds(text: string, token: string): boolean {
+  for (let at = text.indexOf(token); at >= 0; at = text.indexOf(token, at + 1)) {
+    const end = at + token.length;
+    if (!/\d\d/.test(text.slice(Math.max(at - 1, 0), at + 1)) && !/\d\d/.test(text.slice(end - 1, end + 1))) return true;
+  }
+  return false;
+}
+
+/** Words as a person sees them: a space, a line break or a hyphen ends one. */
+const wordsOf = (text: string) => text.toLowerCase().split(/[\s\p{Pd}]+/u).filter(Boolean);
+
+/**
+ * Only what a person can read on the row: an id holds digits, so matching one would answer a vintage with the wrong wine.
+ * A status word means the status, and "nv" a wine without a vintage, unless it stands beside another whole word just as
+ * the wine's name, producer first, or the place has them: "open road" finds Open Road and Open-Road, "villa open" not Villa Openheimer.
+ */
+function matchesSearch(item: PagedStockItem, search: readonly string[]): boolean {
+  if (search.length === 0) return true;
+  const { producerName, wineName, vintageKind, vintageYear } = item.identity;
+  const vintage = vintageKind === "non_vintage" ? "nv" : vintageYear !== null ? String(vintageYear) : "";
+  // The empty word keeps the wine's last word and the place's first from standing beside each other.
+  const words = [...wordsOf(`${producerName} ${wineName}`), "", ...wordsOf(item.locationLabel)], names = words.join("\n");
+  const beside = (first: string | undefined, second: string | undefined) => words.some((word, at) => word === first && words[at + 1] === second);
+  const tokens = wordsOf(search.join(" "));
+  return tokens.length > 0 && tokens.every((token, index) => {
+    if (token !== "nv" && !STATUS_WORDS.has(token)) return holds(names, token) || holds(vintage, token);
+    if (token === vintage || token === item.status) return true;
+    return index > 0 && beside(tokens[index - 1], token) || index + 1 < tokens.length && beside(token, tokens[index + 1]);
+  });
 }
 
 /**
