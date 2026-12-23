@@ -8,7 +8,7 @@ import { StartClient } from "./start-client";
 const route = vi.hoisted(() => ({ query: "", push: vi.fn() }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(route.query), useRouter: () => ({ push: route.push }) }));
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
-vi.mock("@/components/terroir-ui/persona-onboarding", () => ({ PersonaOnboarding: ({ onComplete }: { onComplete: (choice: PersonaPreference) => void }) => <button onClick={() => onComplete({ version: 1, mode: "collector", goal: "browse" })}>Choose collection</button> }));
+vi.mock("@/components/terroir-ui/persona-onboarding", () => ({ PersonaOnboarding: ({ onComplete, modes }: { onComplete: (choice: PersonaPreference) => void; modes: string[] }) => <button data-modes={modes?.join(" ")} onClick={() => onComplete({ version: 1, mode: "collector", goal: "browse" })}>Choose collection</button> }));
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
 const venue: WorkspaceContext = { kind: "business", tenantId: id(1), tenantName: "Venue owner", venueId: id(2), venueName: "Dining room", capabilities: { receive: false, correct: false, service: true, count: false, collection: false } };
 const personal: WorkspaceContext = { kind: "personal", tenantId: id(3), tenantName: "Private owner", venueId: null, capabilities: { receive: false, correct: false, service: false, count: false, collection: true } };
@@ -38,6 +38,13 @@ describe("real workspace onboarding", () => {
     expect(route.push).not.toHaveBeenCalled();
     route.query = `tenantId=${personal.tenantId}`; await act(async () => root.render(<StartClient />));
     expect(container.querySelector("a")).toBeNull(); expect(container.textContent).toBe("Choose collection");
+  });
+  it("offers a wine collection only where one can be opened", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ contexts: [venue, personal] })));
+    const { container, root } = await mount();
+    expect(container.querySelector("button")!.dataset.modes).toBe("service discovery");
+    route.query = `tenantId=${personal.tenantId}`; await act(async () => root.render(<StartClient />));
+    expect(container.querySelector("button")!.dataset.modes).toBe("service collector discovery");
   });
   it("removes choices on a session change before the next authentication response", async () => {
     let resolve!: (response: Response) => void;
