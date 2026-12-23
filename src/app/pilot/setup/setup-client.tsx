@@ -9,7 +9,8 @@ import { workspaceHref, workspacesSchema, type WorkspaceContext } from "@/domain
 import { CreateRestaurantForm } from "./create-restaurant-form";
 import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "./held-screen";
 import { guarded, NextSteps } from "./next-steps";
-import { CARD, INPUT, PRIMARY_LINK, clearSetupStorage, sendSetup, useSessionRevision, type Refused } from "./setup-api";
+import { ChooseCard } from "./choose-card";
+import { CARD, INPUT, PRIMARY_LINK, clearSetupStorage, sendSetup, useLinkedPlace, useSessionRevision, type Refused } from "./setup-api";
 import { AddVenueForm, VenueEditor } from "./venue-panel";
 import { WineEntry } from "./wine-entry";
 
@@ -29,8 +30,9 @@ export function SetupClient() {
   const session = useSessionRevision();
   const [reload, setReload] = useState(0);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
-  const [businessId, setBusinessId] = useState<string | null>(null);
-  const [venueId, setVenueId] = useState<string | null>(null);
+  const link = useLinkedPlace();
+  const [businessId, setBusinessId] = useState<string | null>(link.businessId);
+  const [venueId, setVenueId] = useState<string | null>(link.venueId);
   const [again, setAgain] = useState(0);
   /** Grows when the person asks to drop what they typed. */
   const [cleared, setCleared] = useState(0);
@@ -83,7 +85,19 @@ export function SetupClient() {
   const account = status.accountId;
   if (status.actor === "disabled") return page(<p role="alert" className={CARD}>This account is turned off. Ask the restaurant&apos;s owner to check it.</p>, false);
 
-  const business = status.owned.find((item) => item.businessId === businessId) ?? status.owned[0];
+  const business = status.owned.find((item) => item.businessId === businessId) ?? (businessId !== null && businessId === link.businessId ? undefined : status.owned[0]);
+  if (!business && status.owned.length > 0) {
+    // The link names a restaurant this account doesn't own: open none until one is picked.
+    return page(
+      <ChooseCard label="Restaurant" noun="restaurant">
+        <SelectField className={INPUT} value="" onChange={(event) => { setBusinessId(event.target.value); setVenueId(null); }}>
+          <option value="" disabled>Choose a restaurant</option>
+          {status.owned.map((item) => <option key={item.businessId} value={item.businessId}>{item.businessName}</option>)}
+        </SelectField>
+      </ChooseCard>,
+      false,
+    );
+  }
   if (!business) {
     return page(
       <div key={account} className="grid gap-lg">
@@ -101,7 +115,18 @@ export function SetupClient() {
     );
   }
 
-  const venue = business.venues.find((item) => item.venueId === venueId) ?? business.venues[0];
+  const venue = business.venues.find((item) => item.venueId === venueId) ?? (venueId !== null && venueId === link.venueId ? undefined : business.venues[0]);
+  if (!venue && business.venues.length > 0 && venueId !== null) {
+    return page(
+      <ChooseCard label="Venue" noun="venue">
+        <SelectField className={INPUT} value="" onChange={(event) => setVenueId(event.target.value)}>
+          <option value="" disabled>Choose a venue</option>
+          {business.venues.map((item) => <option key={item.venueId} value={item.venueId}>{item.venueName}</option>)}
+        </SelectField>
+      </ChooseCard>,
+      false,
+    );
+  }
   if (!venue) return page(<p role="alert" className="text-control text-risk-ink">This restaurant has no venue this page can show. Reload the page to try again.</p>, false);
   const context = contexts.find((item) => item.kind === "business" && item.tenantId === business.businessId && item.venueId === venue.venueId);
   return page(

@@ -1,5 +1,6 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { z } from "zod";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
@@ -228,4 +229,11 @@ export function useOnClear(cleared: number, clear: () => void): void {
 /** One place name per line; blank lines are ignored. */
 export function placeLines(text: string): string[] {
   return text.split(/\r\n|\n|\r/).map((line) => line.trim()).filter((line) => line !== "");
+}
+
+/** The restaurant and venue a link names, read once when the page opens. Whether the person owns them is checked against the server. */
+export function useLinkedPlace(): { businessId: string | null; venueId: string | null } {
+  const params = useSearchParams();
+  const [named] = useState(() => ({ businessId: params?.get("businessId") || null, venueId: params?.get("venueId") || null }));
+  return named;
 }
