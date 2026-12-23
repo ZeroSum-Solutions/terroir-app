@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { revokeResultSchema, setAccessResultSchema, type AccessRole, type TeamList } from "@/domains/setup/onboarding-contract";
-import { CARD, INPUT, sendSetup, useAnswerGuard, useLeaveGuard } from "../setup/setup-api";
+import { CARD, INPUT, sendSetup, useAnswerGuard, useLeaveGuardWithWords } from "../setup/setup-api";
 import { AccessFields } from "./access-fields";
 import { MemberRow, type MemberAction } from "./member-row";
 
@@ -29,7 +29,12 @@ export function TeamPanel({ businessName, team, version, cleared, onBusy, onChan
   useLayoutEffect(() => { latestVersion.current = version; }, [version]);
   const answerGuard = useAnswerGuard();
   const busy = sending || waitingFor === version;
-  useLeaveGuard(busy || email.trim() !== "");
+  const held = useLeaveGuardWithWords(busy || email.trim() !== "", () => busy
+    ? "A change to who has access is still being made. Wait for the result, then leave."
+    : "This email address hasn’t been sent. Press Give access, or clear the address, then leave.");
+  // A refusal comes from a button that may be far down a long list, so it is brought into view.
+  const noticeLine = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (notice?.tone === "risk") noticeLine.current?.scrollIntoView?.({ block: "nearest" }); }, [notice]);
   useLayoutEffect(() => { onBusy(busy); return () => onBusy(false); }, [busy, onBusy]);
   // A chosen venue that has closed has to be chosen again, never swapped for another one.
   const chosenVenue = team.venues.some((venue) => venue.venueId === venueId) ? venueId : "";
@@ -92,9 +97,10 @@ export function TeamPanel({ businessName, team, version, cleared, onBusy, onChan
         </label>
         <AccessFields idPrefix="new-access" role={role} venueId={chosenVenue} venues={team.venues} disabled={busy}
           onChange={(change) => { if (change.role) setRole(change.role); if (change.venueId) setVenueId(change.venueId); }} />
+        {held.text ? <p ref={held.ref} role="alert" className="text-control text-risk-ink">{held.text}</p> : null}
         <div><PressButton type="submit" tone="primary" busy={busy}>Give access</PressButton></div>
       </form>
-      {notice ? <p role={notice.tone === "risk" ? "alert" : "status"} className={`text-control ${notice.tone === "risk" ? "text-risk-ink" : "text-ready-ink"}`}>{notice.text}</p> : null}
+      {notice ? <p ref={noticeLine} role={notice.tone === "risk" ? "alert" : "status"} className={`text-control ${notice.tone === "risk" ? "text-risk-ink" : "text-ready-ink"}`}>{notice.text}</p> : null}
       <section aria-labelledby="team-list">
         <h2 id="team-list" ref={listHeading} tabIndex={-1} className="focus-ring font-serif text-subheading break-words">Who has access to {businessName}</h2>
         <ul className="mt-sm border-t border-rule">

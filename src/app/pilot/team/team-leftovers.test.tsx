@@ -16,6 +16,7 @@ const roots: Root[] = [];
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   sessionStorage.clear();
+  Element.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const route = routes[`${init?.method ?? "GET"} ${input.split("?")[0]}`];
     return route ? route(init?.body ? JSON.parse(String(init.body)) : undefined) : Response.json({ message: "missing" }, { status: 500 });
@@ -54,5 +55,44 @@ describe("a list read before an access change", () => {
     await settle();
     expect(button(container, "Give access")!.disabled).toBe(false);
     expect(container.textContent).not.toContain("server@example.test");
+  });
+});
+
+const team = () => ({ "GET /api/pilot/setup": () => Response.json(status), "GET /api/pilot/team": () => Response.json(listed([me, server])) });
+async function open() {
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container); roots.push(root);
+  await act(async () => root.render(<TeamClient />)); await settle(); await settle();
+  return container;
+}
+
+describe("an email that has not been sent", () => {
+  it("turns a tab away with the reason in view", async () => {
+    routes = team();
+    const container = await open();
+    const attempt = () => { const event = new CustomEvent("terroir:workspace-navigation", { cancelable: true, detail: { destination: "/pilot/count" } }); window.dispatchEvent(event); return event.defaultPrevented; };
+    expect(attempt()).toBe(false);
+    const input = container.querySelector("input[type=email]") as HTMLInputElement;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "half@typed"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+    let held = false;
+    await act(async () => { held = attempt(); });
+    expect(held).toBe(true);
+    const words = container.querySelector("[role=alert]");
+    expect(words?.textContent).toContain("Give access");
+    expect(words?.textContent).toContain("then leave");
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+  });
+});
+
+describe("a change that is refused", () => {
+  it("brings the refusal into view, since the button that was pressed is further down the page", async () => {
+    routes = { ...team(), "POST /api/pilot/team": () => Response.json({ code: "REFUSED", message: "Not saved." }, { status: 409 }) };
+    const container = await open();
+    await act(async () => { button(container, "Change access")!.click(); });
+    await act(async () => { button(container, "Save access")!.click(); });
+    await settle();
+    const alert = container.querySelector("[role=alert]");
+    expect(alert?.textContent).toContain("Not saved.");
+    expect((Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>).mock.contexts).toContain(alert);
   });
 });
