@@ -6,39 +6,64 @@ import { id, scope } from "@/domains/pilot/advice/fixtures.test-helper";
 
 type Row = Record<string, unknown>;
 const identity = (n: number, extra: Row = {}) => ({ package_id: id(n), producer_name: "Producer", wine_name: `Wine ${n}`, vintage_kind: "year", vintage_year: 2020, volume_ml: 750, package_kind: "bottle", ...extra });
-const lot = (n: number, count: number, wine: Row = identity(5), version = 1) => ({ lot_id: id(n), custody_location_id: id(30), owner_tenant_id: scope.tenantId, venue_id: scope.venueId, package_count: count, posting_version: version, identity_snapshot: wine });
+const lot = (n: number, count: number, wine: Row = identity(5), version = 1) => ({ lot_id: id(n), custody_location_id: id(30), owner_tenant_id: scope.tenantId, venue_id: scope.venueId, package_id: wine.package_id, package_count: count, posting_version: version, identity_snapshot: wine });
 const open = (n: number) => ({ bottle_id: id(n), owner_tenant_id: scope.tenantId, venue_id: scope.venueId, package_id: id(5), status: "open", remaining_ml: 750, identity_snapshot: identity(5) });
 
 const fact = (n: number, packageId = id(5)) => ({ id: id(n), owner_tenant_id: scope.tenantId, venue_id: scope.venueId, package_id: packageId, source_kind: "owner_label", source_ref: "Label", observed_at: "2026-10-10T12:00:00Z", recorded_at: "2026-10-11T12:00:00Z", rights: "owner-provided", consent: true, facts: { grapes: [], style: "red", sweetness: null, body: null } });
 
-/** The ledger keeps a version for each lot's sealed count and for its opened wine, and never drops one. */
-const versions = (place: Place): Row[] => [...place.lots.map(l => ({ lot_id: l.lot_id, account_id: id(70), posting_version: l.posting_version })), ...place.volume ? [{ lot_id: id(29), account_id: id(71), posting_version: place.volume }] : []];
+const access = (n: number): Row => ({ id: id(n), actor_id: scope.actorId, tenant_id: scope.tenantId, revoked_at: null });
+/** What is left of one lot in one account, as the ledger keeps it: also when nothing is left. */
+const balance = (lotId: unknown, account: number, kind: string, version: unknown, wine: unknown = id(5), venue: unknown = scope.venueId, tenant: unknown = scope.tenantId): Row =>
+  ({ owner_tenant_id: tenant, lot_id: lotId, account_id: id(account), posting_version: version, account: { kind, location: { venue_id: venue } }, lot: { package_id: wine } });
 
 /** One read of a table, such as "lots 2" for the second time the sealed counts are read, or "bottles 1 page 2". */
 type Hooks = { before?: Record<string, () => unknown>; after?: Record<string, () => unknown> };
-/** `lots` keeps a lot with none left, as the ledger does. `volume` counts the changes to how much wine is in the open bottles. */
-type Place = { lots: Row[]; bottles?: Row[]; facts?: Row[]; volume?: number };
-/** One place with one stock at a time. A hook changes it just before or just after a named read, as another person would. */
-function db(place: Place, { before = {}, after: afterwards = {} }: Hooks = {}, pageSize = 1000) {
+/** `lots` keeps a lot with none left, as the ledger does. `volume` counts the changes to how much wine is in the first lot's open bottles. */
+type Place = { lots: Row[]; bottles?: Row[]; facts?: Row[]; volume?: number; /** More balances of the ledger. */ ledger?: () => Row[]; /** The member's access. Without any, every other table looks empty to them. */ grants?: Row[] };
+const NAMES: Record<string, string> = { stock_cellar: "lots", pilot_stock_bottles: "bottles", stock_balances: "versions" };
+function table(place: Place, name: string): Row[] {
+  const grants = place.grants ?? [access(80)];
+  if (name === "scope_grants") return grants;
+  if (grants.every(grant => grant.revoked_at !== null)) return [];
+  if (name === "stock_cellar") return place.lots.filter(l => l.package_count !== 0); // Like the view, a lot with none left is not there.
+  if (name === "pilot_stock_bottles") return place.bottles ?? [];
+  if (name === "pilot_wine_fact_assertions") return place.facts ?? [];
+  if (name !== "stock_balances") throw new Error(`Nothing reads ${name}`);
+  return [...place.lots.map(l => balance(l.lot_id, 70, "available_sealed", l.posting_version, l.package_id)),
+    ...place.volume ? [balance(place.lots[0].lot_id, 71, "opened_volume", place.volume)] : [], ...place.ledger?.() ?? []];
+}
+/**
+ * One place with one stock at a time. A hook changes it just before or just after a named read, as another person would.
+ * It answers as the database does: every filter, join, order and cursor it is sent decides which rows come back.
+ */
+function db(place: Place, { before = {}, after = {} }: Hooks = {}, pageSize = 1000) {
   const reads: Record<string, number> = {}, rowsRead: Record<string, number> = {}, asked: string[][] = [];
-  const client = { from: (table: string) => {
-    let after: string | null = null, only: string[] | null = null, page = 1;
+  const client = { from: (name: string) => {
+    let columns = "", first = true; const keys: string[] = [], filters: ((row: Row) => boolean)[] = [];
+    /** A filter on a joined table drops the row only through inner joins. Without them the row stays, and only the joined part is empty. */
+    const where = (column: string, test: (value: unknown) => boolean) => {
+      const path = column.split("."), field = path.pop()!, inner = path.every(part => columns.includes(`${part}:`) && new RegExp(`\\b${part}:\\w+!inner`).test(columns));
+      filters.push(row => { const holder = path.reduce<Row | undefined>((r, part) => r?.[part] as Row | undefined, row); return !inner || holder !== undefined && test(holder[field]); });
+      return q;
+    };
+    const beyond = (key: string, value: string) => { first = false; return where(key, v => String(v) > value); };
     const q = {
-      select: () => q, eq: () => q, is: () => q, order: () => q, range: () => q,
-      in: (column: string, values: string[]) => { if (column === "package_id") only = values; return q; },
-      gt: (column: string, value: string) => { if (column !== "remaining_ml") after = value; return q; },
-      or: (filter: string) => { after = filter.split(".gt.")[1].split(",")[0]; return q; },
+      select: (value: string) => { columns = value; return q; }, range: () => q, order: (key: string) => { keys.push(key); return q; },
+      eq: (column: string, value: unknown) => where(column, v => v === value), is: (column: string, value: null) => where(column, v => v === value),
+      in: (column: string, values: string[]) => { if (column === "package_id") asked.push(values); return where(column, v => values.includes(String(v))); },
+      gt: (column: string, value: string | number) => typeof value === "number" ? where(column, v => Number(v) > value) : beyond(column, value),
+      or: (filter: string) => {
+        const [, key, value, second, secondValue] = /^(\w+)\.gt\.([\w-]+),and\(\1\.eq\.\2,(\w+)\.gt\.([\w-]+)\)$/.exec(filter)!;
+        first = false; filters.push(row => String(row[key]) > value || row[key] === value && String(row[second]) > secondValue); return q;
+      },
       then: (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) => (async () => {
-        const key = table === "stock_cellar" || table === "stock_balances" ? "lot_id" : table === "pilot_stock_bottles" ? "bottle_id" : "id", first = after === null;
-        if (first) { reads[table] = (reads[table] ?? 0) + 1; if (only) asked.push(only); }
-        const name = `${({ stock_cellar: "lots", pilot_stock_bottles: "bottles", stock_balances: "versions" } as Row)[table] ?? table} ${reads[table]}${first ? "" : ` page ${page += 1}`}`;
-        await before[name]?.();
-        // Like the view, a lot with none left is not there.
-        const all = table === "stock_cellar" ? place.lots.filter(l => l.package_count !== 0) : table === "pilot_stock_bottles" ? (place.bottles ?? []).filter(b => b.remaining_ml !== 0) : table === "stock_balances" ? versions(place) : place.facts ?? [];
-        const rows = all.filter(r => (after === null || String(r[key]) > after) && (!only || only.includes(String(r.package_id))));
-        const data = rows.slice(0, pageSize);
-        afterwards[name]?.();
-        rowsRead[table] = (rowsRead[table] ?? 0) + data.length;
+        if (first) reads[name] = (reads[name] ?? 0) + 1; else if (name === "pilot_wine_fact_assertions") asked.pop();
+        const read = `${NAMES[name] ?? name} ${reads[name]}${first ? "" : " page 2"}`;
+        await before[read]?.();
+        const order = (a: Row, b: Row) => { for (const key of keys) if (a[key] !== b[key]) return String(a[key]) < String(b[key]) ? -1 : 1; return 0; };
+        const data = table(place, name).filter(row => filters.every(passes => passes(row))).sort(order).slice(0, pageSize);
+        after[read]?.();
+        rowsRead[name] = (rowsRead[name] ?? 0) + data.length;
         return { data, error: null };
       })().then(resolve, reject),
     };
@@ -118,11 +143,45 @@ describe("a count that lands between the reads", () => {
     const { client } = db(place, { before: { "bottles 1 page 2": () => { place.bottles = [holding(21, 0), holding(22, 100)]; place.volume = 3; } } }, 1);
     expect(await readAdviceCandidates(client, scope, only)).toMatchObject([{ sealedPackages: 0, openBottles: 1 }]);
   });
+  it.each([["the whole list", undefined], ["one wine", id(5)]])("does not call the stock empty when access was away while it was read, for %s", async (_name, only) => {
+    // One open bottle. The member's access is removed before the bottles are read and given back after. Nobody touched the stock.
+    const place: Place = { lots: sealed(0, 2), bottles: [holding(21, 100)], volume: 1 };
+    const { client } = db(place, { after: { "lots 1": () => { place.grants = [{ ...access(80), revoked_at: "2026-10-12T12:00:00Z" }]; }, "bottles 1": () => { place.grants = [{ ...access(80), revoked_at: "2026-10-12T12:00:00Z" }, access(81)]; } } });
+    expect(await readAdviceCandidates(client, scope, only)).toMatchObject([{ sealedPackages: 0, openBottles: 1 }]);
+  });
   it("gives up instead of showing open bottles that never settle", async () => {
     const place: Place = { lots: sealed(1, 1), bottles: [holding(21, 700)], volume: 1 };
     const pour = () => { place.volume! += 1; };
     const { client } = db(place, { after: { "bottles 1": pour, "bottles 2": pour, "bottles 3": pour } });
     await expect(readAdviceCandidates(client, scope)).rejects.toThrow("advice_stock_changing");
+  });
+});
+
+describe("which versions are compared", () => {
+  const still: Place = { lots: [lot(20, 1)] };
+  // Each of these moves at every read, so one that is compared never settles.
+  it.each([
+    ["wine already poured", (n: number) => balance(id(20), 72, "consumption", n), scope, undefined],
+    ["another venue", (n: number) => balance(id(20), 73, "opened_volume", n, id(5), id(98)), scope, undefined],
+    ["a personal collection", (n: number) => balance(id(20), 73, "opened_volume", n, id(5), null), scope, undefined],
+    ["another business", (n: number) => balance(id(20), 73, "opened_volume", n, id(5), scope.venueId, id(99)), scope, undefined],
+    ["another wine, when one wine is checked", (n: number) => balance(id(24), 71, "opened_volume", n, id(6)), scope, id(5)],
+    ["a venue, when a personal collection is read", (n: number) => balance(id(20), 73, "opened_volume", n), { ...scope, venueId: null }, undefined],
+  ] as const)("does not wait for %s", async (_name, busy, where, only) => {
+    let n = 0;
+    const { client } = db({ lots: [{ ...lot(20, 1), venue_id: where.venueId }], ledger: () => [busy(n += 1)] }, {}, 1);
+    expect(await readAdviceCandidates(client, where, only)).toMatchObject([{ sealedPackages: 1 }]);
+  });
+  it("waits for a personal collection's own changes", async () => {
+    let n = 0;
+    const { client } = db({ lots: [], ledger: () => [balance(id(20), 71, "opened_volume", n += 1, id(5), null)] });
+    await expect(readAdviceCandidates(client, { ...scope, venueId: null })).rejects.toThrow("advice_stock_changing");
+  });
+  it("has a limit of its own for lots that ever held stock, which finished ones use up too", async () => {
+    // A known limit: the ledger keeps a balance for good, so a venue with a very long history is told it has too much to read.
+    const past = (count: number) => () => Array.from({ length: count }, (_, i) => balance(id(100_000 + i), 70, "available_sealed", 2));
+    expect(await readAdviceCandidates(db({ ...still, ledger: past(29_999) }).client, scope)).toMatchObject([{ sealedPackages: 1 }]);
+    await expect(readAdviceCandidates(db({ ...still, ledger: past(30_000) }).client, scope)).rejects.toBeInstanceOf(DiscoverTooLargeError);
   });
 });
 

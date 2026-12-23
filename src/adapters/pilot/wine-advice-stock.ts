@@ -39,6 +39,8 @@ const MAX_READS = 3;
 const COUNTED = ["available_sealed", "opened_packages", "opened_volume"] as const;
 /** One row for each lot, place and kind that ever held stock. An empty one stays, so this has a limit of its own. */
 const MAX_VERSIONS = MAX_ROWS * COUNTED.length;
+/** The access every other row is seen through. Access given back is a new grant. */
+const grantsSchema = z.array(z.object({ id: adviceId }));
 const versionSchema = z.object({ lot_id: adviceId, account_id: adviceId, posting_version: z.union([z.number().int().positive(), z.string().regex(/^[1-9][0-9]{0,18}$/)]) });
 
 /**
@@ -48,14 +50,21 @@ const versionSchema = z.object({ lot_id: adviceId, account_id: adviceId, posting
  * Every receipt, opening, pour, count, move and write-off that changes what is counted here moves the version of the
  * balance it changes, in the same transaction. A balance is never removed, also when nothing is left, so a lot that
  * filled and emptied in between still shows. A stock that keeps moving is refused, never guessed.
+ *
+ * The member's own grants are read with the versions: while access is away every table looks empty, which is no count.
  */
 export async function readSettledStock(client: ReceivingDb, scope: AdviceScope, packageId: string | null): Promise<StockRows> {
   const onlyIn: Filter[] = packageId === null ? [] : [["package_id", packageId]];
   const readVersions = async () => {
-    const rows = await pages(client, "stock_balances", "lot_id,account_id,posting_version,account:stock_accounts!inner(kind,location:custody_locations!inner(venue_id)),lot:stock_lots!inner(package_id)", "lot_id", scope, {
-      secondaryKey: "account_id", venueColumn: "account.location.venue_id", oneOf: ["account.kind", COUNTED], filters: packageId === null ? [] : [["lot.package_id", packageId]], maxRows: MAX_VERSIONS,
-    });
-    return JSON.stringify(rows.map(row => { const r = versionSchema.parse(row); return [r.lot_id, r.account_id, String(r.posting_version)]; }));
+    const [grants, rows] = await Promise.all([
+      client.from("scope_grants").select("id").eq("actor_id", scope.actorId).eq("tenant_id", scope.tenantId).is("revoked_at", null).order("id"),
+      pages(client, "stock_balances", "lot_id,account_id,posting_version,account:stock_accounts!inner(kind,location:custody_locations!inner(venue_id)),lot:stock_lots!inner(package_id)", "lot_id", scope, {
+        secondaryKey: "account_id", venueColumn: "account.location.venue_id", oneOf: ["account.kind", COUNTED], filters: packageId === null ? [] : [["lot.package_id", packageId]], maxRows: MAX_VERSIONS,
+      }),
+    ]);
+    const held = grantsSchema.safeParse(grants.data);
+    if (grants.error || !held.success) throw new Error("advice_read_unavailable");
+    return JSON.stringify([held.data.map(grant => grant.id), rows.map(row => { const r = versionSchema.parse(row); return [r.lot_id, r.account_id, String(r.posting_version)]; })]);
   };
   let before = await readVersions();
   for (let reads = 0; reads < MAX_READS; reads++) {
