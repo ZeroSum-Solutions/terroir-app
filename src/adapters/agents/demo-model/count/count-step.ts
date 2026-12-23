@@ -15,7 +15,10 @@ const MAX_SEALED_COUNT = 1000;
 const MAX_ML_COUNT = 999_999_999;
 const MAX_OPTIONS = 6;
 
-const PACKED_TEXT = "Cases and packs aren’t counted here, so no count was prepared. Say how many single sealed bottles there are, for example “I counted 24 bottles of Nebbiolo”.";
+const REFUSALS = {
+  packed: "Cases, packs and sizes aren’t counted here, so no count was prepared. Say how many single sealed bottles there are, for example “I counted 24 bottles of Nebbiolo”.",
+  open: "An open bottle is counted by the ml left in it, not by number, so no count was prepared. Say it for one bottle, for example “I counted 450 ml of Nebbiolo”.",
+} as const;
 
 export type CountRequest = Extract<ResolvedRequest, { kind: "count" }>;
 
@@ -102,6 +105,13 @@ function renamed({ intent, followUp }: CountRequest, groups: readonly StockGroup
   return extractCountCandidates(groups, intent.unit).filter((item) => fitsWords(item.group.wine, phraseWords(said)));
 }
 
+/** What stops a count before any stock is read: a missing right, or an amount that isn't single bottles. */
+export function countRefusal(context: AgentContext, { intent }: CountRequest): ModelStep | undefined {
+  const missing = missingCountCapabilities(context.actor.capabilities);
+  if (missing.length > 0) return { kind: "say", text: missingCountText(missing) };
+  return intent.refuse ? { kind: "say", text: REFUSALS[intent.refuse] } : undefined;
+}
+
 /**
  * Turns a count and this turn's stock read into one proposal, or into a
  * question. Every id comes from `stock`. `stray` is what to say when the
@@ -109,9 +119,6 @@ function renamed({ intent, followUp }: CountRequest, groups: readonly StockGroup
  */
 export function resolveCountStep(context: AgentContext, request: CountRequest, stock: Exclude<StockTurnResult, { status: "none" }>, stray: ModelStep): ModelStep {
   const { intent, followUp } = request;
-  const missing = missingCountCapabilities(context.actor.capabilities);
-  if (missing.length > 0) return { kind: "say", text: missingCountText(missing) };
-  if (intent.packed) return { kind: "say", text: PACKED_TEXT };
   if (stock.status === "refused") return { kind: "say", text: "Stock couldn’t be read, so no count was prepared." };
   if (stock.status === "error") {
     return { kind: "say", text: "Stock couldn’t be read just now, so no count was prepared. Try again in a moment." };
@@ -127,6 +134,16 @@ export function resolveCountStep(context: AgentContext, request: CountRequest, s
   const choice: Choice<CountCandidate> = swapped ? { kind: "confirm", row: chosen.row, why: "elsewhere" } : chosen;
   const open = choice.kind === "which" ? choice.rows : choice.kind === "none" ? [] : [choice.row];
 
+  const screen = context.screen.entity;
+  if (!followUp && intent.isThisRef) {
+    // Before anything is listed: a bad amount must not name a wine that "this" is not.
+    const away = (item: CountCandidate) => !screen || !groupMatchesEntity(item.group, screen);
+    if (screen ? (choice.kind === "which" ? open.every(away) : open.some(away)) : intent.wineTokens.length === 0) {
+      const shown = screen ? stock.output.groups.find((group) => groupMatchesEntity(group, screen))?.wine : undefined;
+      const text = !screen ? "“This” is the wine on screen, and none is open" : `“This” is the wine on screen${shown ? ` (${shown})` : ""}, and no ${intent.unit === "sealed" ? "sealed stock" : "open bottle"} of it matches that`;
+      return { kind: "say", text: `${text}, so no count was prepared. Name the wine, vintage and place you counted.` };
+    }
+  }
   const maxAllowed = intent.unit === "sealed" ? MAX_SEALED_COUNT : MAX_ML_COUNT;
   if (!Number.isInteger(intent.quantity) || intent.quantity < 0 || intent.quantity > maxAllowed) {
     const unitLabel = intent.unit === "sealed" ? `sealed bottles, from 0 to ${MAX_SEALED_COUNT.toLocaleString("en-US")}` : "the ml left in the bottle";
@@ -143,12 +160,6 @@ export function resolveCountStep(context: AgentContext, request: CountRequest, s
   if (stock.truncated || stock.output.groups.some((group) => group.coverage !== "complete")) {
     const besides = open.length === 1 ? ` besides ${describeCandidate(open[0])}` : "";
     return { kind: "say", text: `Not all stock could be read, so there may be another match${besides}. No count was prepared. Record this one on the Count page.` };
-  }
-  const screen = context.screen.entity;
-  if (!followUp && intent.isThisRef && screen && (choice.kind === "which" ? open.every((item) => !groupMatchesEntity(item.group, screen)) : open.some((item) => !groupMatchesEntity(item.group, screen)))) {
-    const shown = stock.output.groups.find((group) => groupMatchesEntity(group, screen))?.wine;
-    const of = shown ? ` (${shown})` : "";
-    return { kind: "say", text: `“This” is the wine on screen${of}, and no ${intent.unit === "sealed" ? "sealed stock" : "open bottle"} of it matches that, so no count was prepared. Name the wine, vintage and place you counted.` };
   }
   if (choice.kind === "none") return { kind: "say", text: "Nothing else here matches that, so no count was prepared. Ask what’s in stock to see the names and places." };
   if (choice.kind === "which") return which(choice.lead, choice.rows);

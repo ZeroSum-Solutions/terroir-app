@@ -49,3 +49,91 @@ describe("a count in cases, or of open bottles", () => {
     expect(last).toContain("single sealed bottles");
   });
 });
+
+const PLAIN = { stock: { lots: [lot(3, 1, 24, NEBBIOLO)], bottles: [] } } satisfies FakeData;
+const NEBBIOLO_TWO = wine(4, "Beta", "Nebbiolo", 2020);
+const PAGE_2020 = { kind: "package" as const, id: NEW.packageId };
+
+describe("every way of saying a case, a pack or a size is refused", () => {
+  it.each([
+    "I counted 2 sealed cases of Nebbiolo", "I counted 2 Nebbiolo cases", "I counted 2 full cases of Nebbiolo", "I counted 2 dozen of Nebbiolo",
+    "I counted 2 x 12 of Nebbiolo", "I counted 6-pack of Nebbiolo", "I counted 2 twelve-packs of Nebbiolo", "I counted 2 magnums of Nebbiolo",
+    "I counted 2 half bottles of Nebbiolo", "I counted 2\ncases of Nebbiolo", "I counted 2 boxes of Nebbiolo", "I counted 2 bottles of Nebbiolo, a case each",
+  ])("never counts %j as bottles", async (message) => {
+    const { last, counts } = await converse([message], PLAIN);
+    expect(counts).toEqual([]);
+    expect(last).toContain("single sealed bottles");
+  });
+
+  it("never counts 2 sealed cases of this on the page as 2 bottles", async () => {
+    const { counts } = await converse(["I counted 2 sealed cases of this in the bar"], service(), { entity: PAGE_2020 });
+    expect(counts).toEqual([]);
+  });
+
+  it("refuses before any stock is read", async () => {
+    const { reads } = await converse(["I counted 2 cases of Nebbiolo"], PLAIN);
+    expect(reads).toEqual([[]]);
+  });
+
+  it("does not count open bottles as sealed ones", async () => {
+    const { last, counts } = await converse(["I counted 2 open bottles of Alpha"], service());
+    expect(counts).toEqual([]);
+    expect(last).toContain("ml");
+  });
+
+  it("still counts bottles of a wine whose name starts with a pack word", async () => {
+    const data = { stock: { lots: [lot(5, 1, 12, wine(5, "Beta", "Case Study Nebbiolo", 2021))], bottles: [] } };
+    const { counts } = await converse(["I counted 4 bottles of Case Study Nebbiolo"], data);
+    expect(counts).toHaveLength(1);
+  });
+});
+
+describe("\u201cthis\u201d is only the wine on screen", () => {
+  it("refuses 'this' with nothing on screen, even with one wine in stock", async () => {
+    const { last, counts } = await converse(["I counted 4 bottles of this in the bar"], service());
+    expect(counts).toEqual([]);
+    expect(last).toContain("no count was prepared");
+  });
+
+  it.each(["I counted 4 of it left in the bar", "I counted 4 bottles of that in the bar", "I counted 4 bottles of it in the bar"])("never counts the 2020 for %j with the 2019 on screen", async (message) => {
+    const { last, counts } = await converse([message], service(), { entity: OLD_BOTTLE });
+    expect(counts).toEqual([]);
+    expect(last).not.toContain("2020");
+  });
+
+  it("keeps a vintage said before 'of this wine'", async () => {
+    const stock = { stock: { lots: [lot(1, 1, 0, OLD, at("Bar")), lot(2, 1, 6, NEW, at("Bar"))], bottles: [] } };
+    const counted = await converse(["I counted 4 bottles of the 2020 release of this wine in the bar"], stock, { entity: PAGE_2020 });
+    expect(counted.counts).toHaveLength(1);
+    const refused = await converse(["I counted 4 bottles of the 2020 release of this wine in the bar"], stock, { entity: { kind: "package", id: OLD.packageId } });
+    expect(refused.counts).toEqual([]);
+  });
+
+  it("never counts the 2020 when a bad amount is corrected on the next turn", async () => {
+    const { counts, texts } = await converse(["I counted 4.5 bottles of this in the bar", "4"], service(), { entity: OLD_BOTTLE });
+    expect(counts).toEqual([]);
+    expect(texts[0]).not.toContain("2020");
+  });
+
+  it("counts the release said before 'of this wine' when the wine on screen has two", async () => {
+    const both = { stock: { lots: [lot(1, 1, 3, OLD, at("Bar")), lot(2, 1, 6, { ...NEW, wineId: OLD.wineId }, at("Bar"))], bottles: [] } };
+    const { counts } = await converse(["I counted 4 bottles of the 2020 release of this wine in the bar"], both, { entity: { kind: "wine", id: OLD.wineId } });
+    expect(counts).toEqual([[expect.objectContaining({ kind: "sealed", lotId: id(302), countedPackages: 4 })]]);
+  });
+
+  it("asks which release when the wine on screen has two", async () => {
+    const both = { stock: { lots: [lot(1, 1, 3, OLD, at("Bar")), lot(2, 1, 6, { ...NEW, wineId: OLD.wineId }, at("Bar"))], bottles: [] } };
+    const { last, counts } = await converse(["I counted 4 bottles of this in the bar"], both, { entity: { kind: "wine", id: OLD.wineId } });
+    expect(counts).toEqual([]);
+    expect(last).toContain("Which one");
+  });
+});
+
+describe("the same wine in two vintages, one of them without a vintage", () => {
+  it("asks which when a wine said by name has two vintages", async () => {
+    const data = { stock: { lots: [lot(3, 1, 6, NEBBIOLO), lot(4, 1, 6, NEBBIOLO_TWO)], bottles: [] } };
+    const { counts, last } = await converse(["I counted 4 bottles of Nebbiolo"], data);
+    expect(counts).toEqual([]);
+    expect(last).toContain("Which one");
+  });
+});
