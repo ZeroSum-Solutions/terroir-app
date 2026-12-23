@@ -1,6 +1,6 @@
 "use client";
-import { useState, type ReactNode } from "react";
-import { ChevronDown, Search } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
+import { ChevronDown, Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import type { WineSearch } from "@/domains/wine-knowledge/find-wines";
@@ -36,17 +36,19 @@ export function StockList({ children, ...p }: Props) {
   /** The wine a person opened or closed, for one search. Until they do, the best match of a search is the open one. */
   const [picked, setPicked] = useState<{ query: string; id: string | null } | null>(null);
   const openId = picked?.query === p.query ? picked.id : p.search ? p.visible[0]?.packageId ?? null : null;
+  const field = useRef<HTMLInputElement>(null);
   const row = (c: AdviceCandidate) => <WineRow key={c.packageId} c={c} match={matches.get(c.packageId)} open={c.packageId === openId} onOpen={open => setPicked({ query: p.query, id: open ? c.packageId : null })} {...p} />;
   return <section aria-labelledby="discovery-stock-heading">
-    <label className="relative block">
+    <div className="relative">
       <Search size={22} strokeWidth={2} aria-hidden="true" className="pointer-events-none absolute left-md top-1/2 -translate-y-1/2 text-ink-soft" />
-      <input type="search" aria-label="Search wines in stock" aria-describedby="discovery-search-help" placeholder="Dish, taste or wine name" autoComplete="off" enterKeyHint="search" maxLength={200} value={p.query} disabled={p.busy} onChange={e => p.onQuery(e.target.value)}
-        className="h-14 w-full min-w-0 rounded-pill border border-edge bg-surface pl-12 pr-md text-body-lg font-medium text-ink focus-ring placeholder:text-ink-soft placeholder:opacity-100 disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-ink-disabled" />
-    </label>
+      <input ref={field} type="search" aria-label="Search wines in stock" aria-describedby="discovery-search-help" placeholder="Dish, taste or wine name" autoComplete="off" enterKeyHint="search" maxLength={200} value={p.query} disabled={p.busy} onChange={e => p.onQuery(e.target.value)}
+        className={cn("h-14 w-full min-w-0 rounded-pill border border-edge bg-surface pl-12 text-body-lg font-medium text-ink focus-ring placeholder:text-ink-soft placeholder:opacity-100 disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-ink-disabled [&::-webkit-search-cancel-button]:hidden", p.query ? "pr-14" : "pr-md")} />
+      {p.query ? <button type="button" aria-label="Clear search" disabled={p.busy} onClick={() => { p.onQuery(""); field.current?.focus(); }} className="absolute right-xs top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-pill text-ink focus-ring disabled:cursor-not-allowed disabled:text-ink-disabled"><X size={22} strokeWidth={2} aria-hidden="true" /></button> : null}
+    </div>
     <p id="discovery-search-help" className="sr-only">A wine, vintage, grape, style or dish, such as “dry white” or “grilled lamb”.</p>
     {p.canFilter || p.adviceOn ? <div className="mt-xs flex flex-wrap gap-xs">
-      {p.canFilter ? <span className="relative">
-        <select aria-label="Filter by wine facts" className={cn("peer w-36 appearance-none truncate pr-9", chip(p.filter !== "all"))} value={p.filter} disabled={p.busy} onChange={e => p.onFilter(e.target.value as EvidenceFilter)}>
+      {p.canFilter ? <span className="relative min-w-0 max-w-full">
+        <select aria-label="Filter by wine facts" className={cn("peer field-sizing-content max-w-full appearance-none pr-9", chip(p.filter !== "all"))} value={p.filter} disabled={p.busy} onChange={e => p.onFilter(e.target.value as EvidenceFilter)}>
           {FILTER_OPTIONS.map(([value, label]) => <option key={value} value={value}>{value === "ready" && !p.adviceOn ? "Facts complete" : label}</option>)}
         </select>
         <ChevronDown size={18} aria-hidden="true" className={cn("pointer-events-none absolute right-sm top-1/2 -translate-y-1/2 peer-disabled:text-ink-disabled", p.filter === "all" ? "text-ink-soft" : "text-on-inverse")} />
@@ -58,7 +60,7 @@ export function StockList({ children, ...p }: Props) {
       <div className="min-w-0">
         <h2 id="discovery-stock-heading" className="text-control font-semibold">In stock · {plural(p.stock.length, "wine", "wines")}</h2>
         {/* The app header names the place. Without one, this line does. */}
-        <p className="text-ledger text-ink-soft"><span className="[.app-shell:has([data-has-venue=true])_&]:sr-only">{p.venue}. </span>{p.stockTime ? `Stock as of ${p.stockTime}.` : null}</p>
+        <p className="text-ledger text-ink-soft"><span className="[.app-shell:has([data-has-venue=true])_&]:sr-only">{p.venue}. </span>{p.stockTime ? `Stock as of ${p.stockTime}. ` : null}{p.stock.length ? "Looking here doesn’t reserve a bottle." : null}</p>
       </div>
       <button type="button" disabled={p.busy || p.blocked} onClick={p.onRefresh} className="min-h-11 shrink-0 rounded-pill px-xs text-body-sm font-medium underline underline-offset-4 focus-ring disabled:cursor-not-allowed disabled:text-ink-disabled disabled:no-underline">Refresh stock</button>
     </div>
@@ -74,6 +76,6 @@ export function StockList({ children, ...p }: Props) {
       <div className="mt-3xs">{p.nearest.map(row)}</div>
     </section> : null}
     {p.search ? <SearchLimits search={p.search} stock={p.stock} /> : null}
-    {p.stock.length ? <p className="mt-md text-ledger text-ink-soft">Looking here doesn’t reserve a bottle. Wine facts are what your team recorded from a label, tasting or producer document, with the date they noted it.{p.search ? "" : " Wines are listed A to Z until you search."}</p> : null}
+    {p.stock.length ? <p className="mt-md text-ledger text-ink-soft">Wine facts are what your team recorded from a label, tasting or producer document, with the date they noted it.{p.search ? "" : " Wines are listed A to Z until you search."}</p> : null}
   </section>;
 }

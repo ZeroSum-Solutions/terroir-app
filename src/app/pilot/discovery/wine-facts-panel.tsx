@@ -13,15 +13,16 @@ type Journal = NonNullable<AdviceDraft["journal"]>;
 type Assertion = AdviceDraft["assertion"];
 
 /** The last wine facts sent from this browser, and whether the server confirmed them. */
-export function FactsOutcome({ journal, busy, blocked, canAssert, onRetry, onClear }: { journal: Journal; busy: boolean; blocked: boolean; canAssert: boolean; onRetry: () => void; onClear: () => void }) {
+export function FactsOutcome({ journal, sending, busy, blocked, canAssert, onRetry, onClear }: { journal: Journal; /** The facts are on their way, so no answer is missing yet. */ sending: boolean; busy: boolean; blocked: boolean; canAssert: boolean; onRetry: () => void; onClear: () => void }) {
   const pending = journal.status === "uncertain";
   const command = journal.request.command;
   return <section id="discovery-facts-outcome" tabIndex={-1} aria-live="polite" className="rounded-card bg-surface p-md focus-ring">
-    <h2 className="font-serif text-subheading">{pending ? "Not sure the wine facts were saved" : journal.status === "confirmed" ? "Wine facts saved" : "Wine facts not saved"}</h2>
+    <h2 className="font-serif text-subheading">{sending ? "Sending wine facts" : pending ? "Not sure the wine facts were saved" : journal.status === "confirmed" ? "Wine facts saved" : "Wine facts not saved"}</h2>
     <p className="mt-xs break-words">{journal.label}</p>
     <p className="mt-xs break-words text-control">{sourceKindLabel(command.sourceKind)} · {command.sourceRef} · noted {notedWords(command.observedAt) ?? "on an unknown date"}</p>
     <p className="mt-xs break-words text-control">{factsLine(command.facts)}</p>
-    {pending && <>
+    {sending && <p className="mt-xs text-control">Waiting for an answer. Keep this page open.</p>}
+    {pending && !sending && <>
       <p className="mt-xs text-control">The last send got no clear answer. Sending again sends exactly the same request.</p>
       <PressButton className="mt-sm" disabled={busy || blocked || !canAssert} onClick={onRetry}>Send the same facts again</PressButton>
     </>}

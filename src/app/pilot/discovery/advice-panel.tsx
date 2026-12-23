@@ -13,7 +13,7 @@ import { GuideNote, SourceLines, WhyMatch } from "./why-match";
 type Props = {
   open: boolean; /** What is typed in the search, so a dish needs typing once. */ search: string;
   draft: AdviceDraft | null; shortlist: AdviceCandidate[] | null; selectionIds: string[];
-  hasConsent: boolean; busy: boolean; blocked: boolean;
+  hasConsent: boolean; busy: boolean; /** This request is on its way. */ asking: boolean; blocked: boolean;
   onChange: (patch: Partial<AdviceDraft>) => void; onConsent: (checked: boolean) => void; onEvaluate: () => void;
 };
 
@@ -54,9 +54,9 @@ export function AdvicePanel(p: Props) {
     {chosen > 0 && <PressButton className="mt-sm" disabled={p.blocked || p.busy} onClick={() => p.onChange({ selectedPackageIds: [] })}>Clear chosen wines</PressButton>}
     <label className="mt-sm flex min-h-11 items-start gap-sm">
       <input type="checkbox" aria-label="Consent to share this request with Typesafe JEV" className="mt-xs size-5 shrink-0" checked={p.hasConsent} disabled={p.blocked || p.busy || !canAsk} onChange={e => p.onConsent(e.target.checked)} />
-      <span>For this request only, share my request text, the names of the chosen wines and their dated wine facts with Typesafe JEV. No costs, photos or locations are sent.</span>
+      <span>For this request only, share my request text exactly as typed, the names, vintages and sizes of the chosen wines, and their dated wine facts with Typesafe JEV. Terroir adds no costs, photos or locations.</span>
     </label>
-    <PressButton tone="primary" size="lg" className="mt-sm w-full sm:w-auto" disabled={!p.hasConsent || !canAsk || !p.draft?.query.trim() || p.blocked || p.busy} onClick={p.onEvaluate}>{p.busy ? "Asking…" : "Get advice"}</PressButton>
+    <PressButton tone="primary" size="lg" className="mt-sm w-full sm:w-auto" disabled={!p.hasConsent || !canAsk || !p.draft?.query.trim() || p.blocked || p.busy} onClick={p.onEvaluate}>{p.asking ? "Asking…" : "Get advice"}</PressButton>
     <p className="mt-sm text-control text-grey">You tick again for each request. If advice fails, the stock list still works.</p>
   </section>;
 }
