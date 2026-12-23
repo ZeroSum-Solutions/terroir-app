@@ -163,6 +163,14 @@ describe("advice on Today", () => {
       expect(checkAgain()).toBeUndefined();
     });
 
+  it("says a comparison may have missed wines or a delivery, even with no card", async () => {
+    const { brief: read, ...rest } = await brief([]).json();
+    answer = async () => json(200, { ...rest, brief: { ...read, comparisonLeftOut: ["wines", "delivery"] } });
+    await render();
+    expect(container.textContent).toContain("some wines may be missing from it");
+    expect(container.textContent).toContain("That delivery isn't part of its comparison.");
+  });
+
   it.each([
     ["the server answers 503", () => Promise.resolve(json(503, { message: "down" }))],
     ["the request fails", () => Promise.reject(new Error("offline"))],

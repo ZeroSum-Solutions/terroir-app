@@ -135,6 +135,34 @@ describe("one receipt or count opened by its link", () => {
     expect(container.querySelectorAll("[data-count-proposal-id]")).toHaveLength(1);
   });
 
+  it("asks for a sign-in when that is why it can't be read", async () => {
+    single = () => json(401, {});
+    await render();
+    expect(container.textContent).toContain("Sign in to see what needs a decision.");
+  });
+
+  it("drops a count this account may no longer see, even while the count list is down", async () => {
+    single = () => json(200, { scope, proposal: countProposalRead({ id: OLD }) });
+    await render();
+    countStatus = 503;
+    single = () => json(403, {});
+    await refresh();
+    expect(opened()).toBeNull();
+    expect(container.textContent).toContain("The one you opened isn’t at this venue, or this account can’t see it.");
+  });
+
+  it("keeps a half-typed reason when opening it moves its card", async () => {
+    receipts = [proposalView({ id: OLD })];
+    await render(null);
+    await act(async () => {
+      const input = container.querySelector<HTMLInputElement>("article input")!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Short two bottles");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await render();
+    expect(opened()?.querySelector("input")?.value).toBe("Short two bottles");
+  });
+
   it("passes on only a well-formed id from the address", async () => {
     const page = async (proposalId: string | string[]) => JSON.stringify(await TodayPage({ searchParams: Promise.resolve({ ...scope, proposalId }) }));
     expect(await page(OLD)).toContain(`"openedId":"${OLD}"`);

@@ -20,6 +20,11 @@ const notComparedText = (count: number) => (count === 1
   ? "1 wine couldn't be compared with the records, so any difference in it isn't known."
   : `${count} wines couldn't be compared with the records, so any differences in them aren't known.`);
 
+const LEFT_OUT = {
+  wines: "The comparison couldn't look back far enough, so some wines may be missing from it.",
+  delivery: "At least one wine had a delivery after its last count. That delivery isn't part of its comparison.",
+} as const;
+
 /**
  * Advice, directly below what is waiting and never counted among the decisions. A card has no confirm button: it links
  * to the screen where a person can act. A source that failed says so in its own line, so its
@@ -33,7 +38,8 @@ export function AdvisorySection({ state, scope, onRetry }: { state: BriefState; 
     : ["Suggestions can't load right now. Your decisions are unaffected."];
   const inconclusive = state.kind === "loaded" && state.brief.sources.variance === "inconclusive";
   const notCompared = state.kind === "loaded" ? state.brief.winesNotCompared : undefined;
-  if (cards.length === 0 && failed.length === 0 && !inconclusive && notCompared === undefined) return null;
+  const leftOut = state.kind === "loaded" ? state.brief.comparisonLeftOut ?? [] : [];
+  if (cards.length === 0 && failed.length === 0 && !inconclusive && notCompared === undefined && leftOut.length === 0) return null;
   return (
     <section aria-labelledby="today-advisory-heading" className="flex min-w-0 flex-col gap-md">
       <h2 id="today-advisory-heading" className="font-serif text-subheading text-ink">Worth a look</h2>
@@ -48,6 +54,7 @@ export function AdvisorySection({ state, scope, onRetry }: { state: BriefState; 
       ) : null}
       {inconclusive ? <p className="text-body-sm text-ink-soft">{INCONCLUSIVE}</p> : null}
       {notCompared === undefined ? null : <p className="text-body-sm text-ink-soft">{notComparedText(notCompared)}</p>}
+      {leftOut.map((what) => <p key={what} className="text-body-sm text-ink-soft">{LEFT_OUT[what]}</p>)}
     </section>
   );
 }

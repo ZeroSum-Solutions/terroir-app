@@ -216,4 +216,19 @@ describe("Past chats", () => {
     await press(link);
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
+
+  it("holds the link to Today while a question is waiting, because leaving could drop it", async () => {
+    server.held.get(OLD)!.turns = [storedTurn(1, { resultKind: "proposal", proposalId: "a0000000-0000-0000-0000-000000000009", proposalStatus: "pending" })];
+    await render();
+    await click("Past chats");
+    await open(OLD);
+    const link = () => [...container.querySelectorAll("a")].find((item) => item.textContent === "Open it on Today");
+    let finish: (response: Response) => void = () => undefined;
+    server.turn.mockImplementation(() => new Promise<Response>((resolve) => { finish = resolve; }) as never);
+    await click("Open bottles");
+    expect(link()).toBeUndefined();
+    expect(container.textContent).toContain("You can open it on Today once your question is answered.");
+    await act(async () => finish(jsonResponse(answerJson(OLD, 2, "Answered."))));
+    expect(link()).toBeDefined();
+  });
 });

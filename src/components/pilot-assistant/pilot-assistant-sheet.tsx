@@ -307,6 +307,7 @@ export function PilotAssistantSheet({
                 scope={scope}
                 onProposalUpdated={state.updateProposal}
                 onLeave={() => onOpenChange?.(false)}
+                asking={state.busy}
               />
             ))}
             {pending ? <AssistantPendingItem question={pending} stopping={state.stopping} /> : null}

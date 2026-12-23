@@ -14,6 +14,7 @@ import type { CustodyScope } from "@/domains/custody/contract";
 import { readBottleOpenings, readVenueStock } from "../open-bottle-age";
 import type { ReceivingDb } from "../receiving-catalog";
 import { readLiveReconciliationWindow, type LiveReconciliationView } from "../reconciliation";
+import { REPORT_CUT_SHORT } from "../reconciliation/live-window-sessions";
 import type { StockSummaryRead } from "../stock-query";
 import { readLastCount } from "./last-count";
 
@@ -43,8 +44,16 @@ export function varianceInput(view: LiveReconciliationView, scope: CustodyScope)
   };
 }
 
-/** What one source gave: a card or none, and for the comparison how many wines it had to leave out. */
-type SourceRead = { card: BriefCard | null; winesNotCompared?: number };
+/** What one source gave: a card or none, and for the comparison what it had to leave out. */
+type SourceRead = { card: BriefCard | null } & Pick<Brief, "winesNotCompared" | "comparisonLeftOut">;
+
+/** What a comparison marked partial left out beyond the wines its own rows refuse. A cause not known here still counts as wines missing. */
+function leftOut(view: LiveReconciliationView, refused: number): NonNullable<Brief["comparisonLeftOut"]> {
+  if (view.status !== "partial") return [];
+  const delivery = view.packages.some((pkg) => "note" in pkg && pkg.note);
+  const wines = view.unavailableReason?.includes(REPORT_CUT_SHORT) || (refused === 0 && !delivery);
+  return [...(wines ? ["wines" as const] : []), ...(delivery ? ["delivery" as const] : [])];
+}
 
 async function readVariance(client: ReceivingDb, scope: CustodyScope, now: () => Date): Promise<SourceRead | "inconclusive"> {
   const view = await readLiveReconciliationWindow(client, scope, { includePos: true }, now);
@@ -52,8 +61,13 @@ async function readVariance(client: ReceivingDb, scope: CustodyScope, now: () =>
   if (input === "inconclusive") return input;
   if (input === null) return { card: null };
   // Nothing is known about these, so they are reported beside the card, or without one.
-  const left = view.packages.filter((pkg) => pkg.status !== "available").length;
-  return { card: varianceCard(input), ...(left > 0 ? { winesNotCompared: left } : {}) };
+  const refused = view.packages.filter((pkg) => pkg.status !== "available").length;
+  const comparisonLeftOut = leftOut(view, refused);
+  return {
+    card: varianceCard(input),
+    ...(refused > 0 ? { winesNotCompared: refused } : {}),
+    ...(comparisonLeftOut.length > 0 ? { comparisonLeftOut } : {}),
+  };
 }
 
 async function readOpenTooLong(client: ReceivingDb, scope: CustodyScope, stock: () => Promise<StockSummaryRead>, now: () => Date): Promise<BriefCard | null> {
@@ -108,6 +122,7 @@ export async function readBrief(
   // Two kinds may need the stock list. It is read at most once, and only if one of them asks.
   let stockRead: Promise<StockSummaryRead> | undefined;
   const stock = () => (stockRead ??= readVenueStock(client, scope, now));
+  let partial: Omit<SourceRead, "card"> = {};
   const readers: Record<BriefKind, { allowed: boolean; read: () => Promise<SourceRead | "inconclusive"> }> = {
     variance: { allowed: access.reconcilePos, read: () => readVariance(client, scope, now) },
     open_too_long: { allowed: access.service, read: async () => ({ card: await readOpenTooLong(client, scope, stock, now) }) },
@@ -118,17 +133,19 @@ export async function readBrief(
     if (!allowed) return { kind, state: "not_permitted" as const, card: null };
     try {
       const found = await withinLimit(read());
-      return found === "inconclusive" ? { kind, state: found, card: null } : { kind, state: "ready" as const, ...found };
+      if (found === "inconclusive") return { kind, state: found, card: null };
+      const { card, ...rest } = found;
+      if (kind === "variance") partial = rest;
+      return { kind, state: "ready" as const, card };
     } catch (error) {
       onSourceFailure(error);
       return { kind, state: "unavailable" as const, card: null };
     }
   }));
-  const winesNotCompared = results.map((result) => ("winesNotCompared" in result ? result.winesNotCompared : undefined)).find((count) => count !== undefined);
   return briefSchema.parse({
     asOf: now().toISOString(),
     sources: Object.fromEntries(results.map(({ kind, state }) => [kind, state])),
-    ...(winesNotCompared === undefined ? {} : { winesNotCompared }),
+    ...partial,
     cards: results.flatMap(({ card }) => (card ? [card] : [])),
   });
 }

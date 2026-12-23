@@ -1,4 +1,4 @@
-import type { ProposalView } from "@/domains/agents";
+import type { CountProposalView, ProposalView } from "@/domains/agents";
 import { carryCountItems, loadCountProposals } from "../count/variance-review";
 import { loadOpened, sameId, type OpenedState } from "./opened-proposal";
 import { loadProposals, type ProposalLoad, type VenueSelection } from "./today-api";
@@ -59,6 +59,9 @@ export function keepShownCards(shown: TodayLoad | null, next: TodayLoad): TodayL
   const counts = next.countStatus === "loaded" ? next.countProposals : merged(shown.countProposals, next.countProposals);
   const partial = next.partial || (next.countStatus !== "loaded" && shown.partial);
   const kept = { ...next, partial, countProposals: keepOpenedItems(shown.countProposals, counts) };
+  const { opened } = next;
+  // Refused is an answer about this one, so a card kept from before goes, whatever else couldn't load.
+  if (opened?.state === "refused") return { ...kept, countProposals: kept.countProposals.filter((item) => !sameId(item.id, opened.id)) };
   return next.opened?.state === "unavailable" ? keepOpened(shown, kept, next.opened.id) : kept;
 }
 
@@ -78,11 +81,46 @@ function keepOpened(shown: LoadedToday, next: LoadedToday, id: string): LoadedTo
   };
 }
 
+/** The list with one receipt as a decision left it. */
+export const withReceipt = (load: LoadedToday, next: ProposalView): LoadedToday => (
+  { ...load, proposals: load.proposals.map((item) => (item.id === next.id ? next : item)) });
+
+/** The list with one count as a decision left it. Amounts already opened stay. */
+export const withCount = (load: LoadedToday, next: CountProposalItem): LoadedToday => (
+  { ...load, countProposals: load.countProposals.map((item) => (item.id === next.id ? carryCountItems(item, next) : item)) });
+
+/** What a single read made of the list. `moved`: it differs from what was listed, in its decision or in who may undo it. */
+export type TakenRead = { load: LoadedToday; moved: boolean };
+
+const moved = (from: ProposalView | CountProposalItem, to: ProposalView | CountProposalItem) => (
+  from.status !== to.status || from.undoState !== to.undoState || from.undoEligible !== to.undoEligible || from.canUndo !== to.canUndo);
+
+/**
+ * One receipt read on its own. `asked` is the row that was on screen when the read began: once that row has been
+ * replaced, by a decision or a refresh, this answer is the older one and is dropped.
+ */
+export function takeReceiptRead(load: LoadedToday | null, read: ProposalView, asked: ProposalView): TakenRead | null {
+  if (!load || read.id !== asked.id || !load.proposals.includes(asked)) return null;
+  return { load: withReceipt(load, read), moved: moved(asked, read) };
+}
+
+/**
+ * One count read on its own. Its amounts never change, so they are always kept. Its decision counts only while the
+ * row it was `asked` about is still the one listed. A search asks for amounts alone and names no row.
+ */
+export function takeCountRead(load: LoadedToday | null, read: CountProposalView, asked?: CountProposalItem): TakenRead | null {
+  const row = load?.countProposals.find((item) => item.id === read.id);
+  if (!load || !row) return null;
+  const next = row === asked ? carryCountItems(row, read) : carryCountItems(read, row);
+  return { load: { ...load, countProposals: load.countProposals.map((item) => (item === row ? next : item)) }, moved: moved(row, next) };
+}
+
 /** Adds the one a link named when neither list holds it. */
 async function withOpened(load: TodayLoad, openedId: string | undefined, signal: AbortSignal): Promise<TodayLoad> {
   if (!openedId || load.kind !== "loaded") return load;
   if ([...load.proposals, ...load.countProposals].some((item) => sameId(item.id, openedId))) return load;
   const read = await loadOpened(load.scope, openedId, signal);
+  if (read.kind === "signed-out") return read;
   if (read.kind !== "loaded") return { ...load, opened: { id: openedId, state: read.kind } };
   const { proposal } = read, opened: OpenedState = { id: openedId, state: "read" };
   return proposal.kind === "count.commit"

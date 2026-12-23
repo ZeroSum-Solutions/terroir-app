@@ -37,7 +37,7 @@ const button = (name: string) => [...container.querySelectorAll("button")].find(
 const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
 async function render(proposal = proposalView(), onChange = vi.fn(), canDecide?: boolean) {
-  await act(async () => root.render(<ProposalCard proposal={proposal} scope={scope} onChange={onChange} canDecide={canDecide} />));
+  await act(async () => root.render(<ProposalCard proposal={proposal} scope={scope} onChange={onChange} onRead={onChange} canDecide={canDecide} />));
   return onChange;
 }
 
@@ -167,7 +167,7 @@ describe("ProposalCard", () => {
     expect(container.querySelector("[role=alert]")?.textContent).toContain("this may already have been saved");
     await act(async () => button("Show the latest")!.click());
     expect(fetchMock.mock.calls[1][0]).toBe(`/api/pilot/agent/proposals?businessId=${BUSINESS}&venueId=${VENUE}&proposalId=${PROPOSAL}`);
-    expect(onChange).toHaveBeenCalledWith(executed);
+    expect(onChange).toHaveBeenCalledWith(executed, proposalView());
     expect(container.querySelector("[role=alert]")).toBeNull();
   });
 
@@ -209,7 +209,7 @@ describe("ProposalCard", () => {
     });
     await act(async () => button("Undo receipt")!.click());
     await act(async () => button("Show the latest")!.click());
-    expect(onChange).toHaveBeenCalledWith(blocked);
+    expect(onChange).toHaveBeenCalledWith(blocked, executed);
     expect(container.textContent).not.toContain("this has not been undone");
   });
 });

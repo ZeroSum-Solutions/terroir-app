@@ -6,7 +6,7 @@ import { anyProposalViewSchema, type AnyProposalView } from "@/domains/agents";
 import { readFetch } from "@/lib/pilot/read-fetch";
 import { scopeQuery, type VenueSelection } from "./today-api";
 
-export type OpenedLoad = { kind: "loaded"; proposal: AnyProposalView } | { kind: "refused" } | { kind: "unavailable" };
+export type OpenedLoad = { kind: "loaded"; proposal: AnyProposalView } | { kind: "signed-out" } | { kind: "refused" } | { kind: "unavailable" };
 
 export const sameId = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -17,6 +17,7 @@ export const sameId = (a: string, b: string) => a.toLowerCase() === b.toLowerCas
 export async function loadOpened(scope: VenueSelection, proposalId: string, signal?: AbortSignal): Promise<OpenedLoad> {
   try {
     const response = await readFetch(`/api/pilot/agent/proposals${scopeQuery(scope)}&proposalId=${encodeURIComponent(proposalId)}`, { signal, cache: "no-store" });
+    if (response.status === 401) return { kind: "signed-out" };
     if (response.status === 403 || response.status === 404) return { kind: "refused" };
     if (!response.ok) return { kind: "unavailable" };
     const parsed = z.object({ proposal: anyProposalViewSchema }).safeParse(await response.json());

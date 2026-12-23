@@ -54,9 +54,9 @@ const button = (name: string) => [...container.querySelectorAll("button")].find(
 const viewFixture = (overrides?: Record<string, unknown>) => countProposalRead(overrides);
 const summaryFixture = (overrides?: Record<string, unknown>) => countProposalSummary(overrides) as CountProposalSummary;
 
-async function renderCard(proposal: CountProposalView | CountProposalSummary = viewFixture(), onChange = vi.fn(), onReload?: () => void) {
+async function renderCard(proposal: CountProposalView | CountProposalSummary = viewFixture(), onChange = vi.fn(), onRead = onChange) {
   await act(async () => {
-    root.render(<CountProposalCard proposal={proposal} scope={scope} onChange={onChange} onReload={onReload} />);
+    root.render(<CountProposalCard proposal={proposal} scope={scope} onChange={onChange} onRead={onRead} />);
   });
   return onChange;
 }
@@ -166,14 +166,14 @@ describe("CountProposalCard", () => {
   });
 
   it("offers no decision to someone without count access, and keeps undo separate", async () => {
-    await act(async () => root.render(<CountProposalCard proposal={summaryFixture({ status: "pending" })} scope={scope} onChange={vi.fn()} canDecide={false} />));
+    await act(async () => root.render(<CountProposalCard proposal={summaryFixture({ status: "pending" })} scope={scope} onChange={vi.fn()} onRead={vi.fn()} canDecide={false} />));
     expect(button("Confirm count")).toBeUndefined();
     expect(button("Reject")).toBeUndefined();
     expect(container.querySelector("input")).toBeNull();
     expect(container.textContent).not.toContain("Look at the amounts before you confirm.");
     expect(container.textContent).toContain("Someone with count access confirms or rejects this.");
     const executed = viewFixture({ status: "executed", undoEligible: true, canUndo: true, result: countResult() });
-    await act(async () => root.render(<CountProposalCard proposal={executed} scope={scope} onChange={vi.fn()} canDecide={false} />));
+    await act(async () => root.render(<CountProposalCard proposal={executed} scope={scope} onChange={vi.fn()} onRead={vi.fn()} canDecide={false} />));
     expect(button("Undo count")).toBeDefined();
     expect(container.textContent).not.toContain("Someone with count access");
   });
@@ -208,7 +208,7 @@ describe("CountProposalCard", () => {
     expect(fetchMock.mock.calls[1][0]).toBe(
       `/api/pilot/agent/proposals?proposalId=${PROPOSAL}&businessId=${BUSINESS}&venueId=${VENUE}`,
     );
-    expect(onChange).toHaveBeenCalledWith(fresh);
+    expect(onChange).toHaveBeenCalledWith(fresh, viewFixture());
     expect(countStatusText(fresh)).toBe("Out of date: stock changed");
   });
 
@@ -221,7 +221,7 @@ describe("CountProposalCard", () => {
     if (sealed.kind !== "sealed") throw new Error("fixture order changed");
     const other = "52000000-0000-0000-0000-000000abcdef";
     await renderCard(viewFixture({ items: [sealed, { ...sealed, lotId: "51000000-0000-0000-0000-000000000009", identity: { ...WINE_IDENTITY, vintageYear: 2020 } }] }));
-    expect(names()).toEqual(["Sample Estate · Sample Reserve · 2019 · 750 ml · Synthetic shelf · sealed bottles", "Sample Estate · Sample Reserve · 2020 · 750 ml · Synthetic shelf · sealed bottles"]);
+    expect(names()).toEqual(["Sample Estate · Sample Reserve · 2019 · 750 ml · Synthetic shelf · sealed bottles · delivery 000001", "Sample Estate · Sample Reserve · 2020 · 750 ml · Synthetic shelf · sealed bottles · delivery 000009"]);
     await renderCard(viewFixture({ items: [sealed, { ...sealed, custodyLocationId: other }] }));
     expect(names()).toEqual([expect.stringContaining(`place ${PLACE.slice(-6)}`), expect.stringContaining("place abcdef")]);
   });
@@ -250,8 +250,8 @@ describe("CountProposalCard", () => {
     expect(button("Undo count")!.disabled).toBe(false);
     const effects = [...container.querySelectorAll("[aria-label='What undoing changes'] li")].map((item) => item.textContent);
     expect(effects).toEqual([
-      expect.stringMatching(/2019 · 750 ml · Synthetic shelf · open bottle: puts back 100 ml, from 400 ml to 500 ml$/),
-      expect.stringMatching(/sealed bottles: puts back 1 sealed, from 3 sealed to 4 sealed$/),
+      expect.stringMatching(/2019 · 750 ml · Synthetic shelf · open bottle 000001: puts back 100 ml, from 400 ml to 500 ml$/),
+      expect.stringMatching(/sealed bottles · delivery 000001: puts back 1 sealed, from 3 sealed to 4 sealed$/),
     ]);
   });
 
@@ -260,15 +260,17 @@ describe("CountProposalCard", () => {
     vi.stubGlobal("fetch", vi.fn((url: string) => (url.includes("/reject")
       ? Promise.resolve(answer(200, { scope, proposal: viewFixture({ status: "rejected" }) }))
       : new Promise<Response>((resolve) => { arrive = resolve; }))));
-    const onChange = vi.fn((next: CountProposalView) => root.render(<CountProposalCard proposal={next} scope={scope} onChange={onChange} />));
-    await renderCard(summaryFixture(), onChange);
+    const onRead = vi.fn();
+    const onChange = vi.fn((next: CountProposalView | CountProposalSummary) => root.render(<CountProposalCard proposal={next} scope={scope} onChange={onChange} onRead={onRead} />));
+    await renderCard(summaryFixture(), onChange, onRead);
     await act(async () => button("Check the amounts")!.click());
     await typeReason("Recount needed");
     await act(async () => button("Reject")!.click());
     expect(text()).toContain("Rejected");
     await act(async () => arrive(answer(200, { scope, proposal: viewFixture() })));
-    expect(onChange).toHaveBeenCalledTimes(2);
-    expect(onChange.mock.lastCall![0].status).toBe("rejected");
+    expect(onChange).toHaveBeenCalledTimes(1);
+    // The page is told which row the read was about, so it can tell the answer came too late.
+    expect(onRead).toHaveBeenCalledWith(viewFixture(), summaryFixture());
     expect(text()).toContain("Rejected");
     expect(button("Confirm count")).toBeUndefined();
   });
@@ -283,9 +285,41 @@ describe("CountProposalCard", () => {
     expect(names()).toHaveLength(2);
   });
 
-  it("doesn't blame a count or a move when undo is blocked by any later change", async () => {
+  it("names no cause when undo is blocked, because any later change to the stock blocks it", async () => {
     await renderCard(viewFixture({ ...executed, undoEligible: false, canUndo: false }));
-    expect(text()).toContain("this stock changed after the count. A bottle was poured, wasted, counted or moved.");
+    expect(text()).toContain("This can’t be undone, because this stock changed after the count.");
+    expect(text()).not.toMatch(/poured|wasted|moved/);
+  });
+
+  it("names the one bottle or delivery a count changes, since stock can hold another that reads the same", async () => {
+    const [bottle, sealed] = viewFixture().items;
+    await renderCard(viewFixture({ items: [bottle] }));
+    expect(names()).toEqual(["Sample Estate · Sample Reserve · 2019 · 750 ml · Synthetic shelf · open bottle 000001"]);
+    await renderCard(viewFixture({ items: [sealed] }));
+    expect(names()).toEqual([expect.stringMatching(/sealed bottles · delivery 000001$/)]);
+  });
+
+  it("keeps the warning and the way to check until a fresh answer comes", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(answer(503, {}))
+      .mockResolvedValueOnce(answer(503, {}))
+      .mockResolvedValueOnce(answer(200, { scope, proposal: viewFixture() })));
+    await renderCard();
+    await act(async () => button("Confirm count")!.click());
+    await act(async () => button("Show the latest")!.click());
+    expect(text()).toContain("The latest couldn’t load. This may already have been saved or changed. Try again.");
+    await act(async () => button("Show the latest")!.click());
+    expect(text()).toContain("Checked just now: this is still waiting for a decision.");
+  });
+
+  it("drops a message once the right to undo has changed", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer(503, {})));
+    await renderCard(viewFixture(executed));
+    await typeReason("Recount needed");
+    await act(async () => button("Undo count")!.click());
+    expect(container.querySelector("[role=alert]")).not.toBeNull();
+    await renderCard(viewFixture({ ...executed, canUndo: false }));
+    expect(container.querySelector("[role=alert]")).toBeNull();
   });
 
   it.each(["AGENT_COUNT_UNDO_UNAVAILABLE", "AGENT_PROPOSAL_ALREADY_UNDONE"])("offers the latest when an undo is refused with %s", async (code) => {

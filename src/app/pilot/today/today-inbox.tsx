@@ -4,7 +4,7 @@ import { useId, useMemo, useState, type ReactNode } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CountProposalSummary, CountProposalView, ProposalView } from "@/domains/agents";
 import { wineLabel } from "@/domains/agents/tools/labels";
-import { CountProposalCard, countStatusText, hasCountItems } from "../count/variance-review";
+import { CountProposalCard, countStatusText, everyWineKnown, hasCountItems } from "../count/variance-review";
 import { ProposalCard, formatProposalWine, statusText } from "./proposal-card";
 import { sameId } from "./opened-proposal";
 import type { VenueSelection } from "./today-api";
@@ -104,12 +104,12 @@ export function matchesInboxSearch(entry: InboxEntry, rawQuery: string): boolean
   return terms.every((term) => haystack.includes(term));
 }
 
-/** Counts a search could not look inside: the list doesn't say which wines a count holds until its amounts are read. */
+/** Counts a search could not look inside: only a count read on its own says exactly which wines it holds. */
 export function countsNotSearched(
   countProposals: readonly CountProposalItem[], filters: { kind: InboxKindFilter; status: InboxStatusFilter; search: string },
 ): CountProposalItem[] {
   if (filters.search.trim() === "" || filters.kind === "receiving") return [];
-  return countProposals.filter((proposal) => !hasCountItems(proposal) && matchesStatusFilter(proposal, filters.status)
+  return countProposals.filter((proposal) => !(hasCountItems(proposal) && everyWineKnown(proposal.items)) && matchesStatusFilter(proposal, filters.status)
     && !matchesInboxSearch({ kind: "count", proposal }, filters.search));
 }
 
@@ -139,11 +139,11 @@ type TodayInboxProps = {
   canDecideReceiving: boolean;
   /** False only when this person is known to lack the count grant. */
   canDecideCounts: boolean;
-  onReplaceReceiving: (next: ProposalView) => void;
-  onReplaceCount: (next: CountProposalView) => void;
-  /** A count's amounts were read for a search. Its decision stays as listed. */
-  onCountRead: (read: CountProposalView) => void;
-  onReload: () => void;
+  onReceiptDecided: (next: ProposalView) => void;
+  onReceiptRead: (read: ProposalView, asked: ProposalView) => void;
+  onCountDecided: (next: CountProposalItem) => void;
+  /** Without `asked`, the amounts were read for a search and the decision stays as listed. */
+  onCountRead: (read: CountProposalView, asked?: CountProposalItem) => void;
   /** Shown between what is waiting and what is already decided, whatever the filters say. */
   advice?: ReactNode;
 };
@@ -159,16 +159,18 @@ export function TodayInbox({
   scope,
   canDecideReceiving,
   canDecideCounts,
-  onReplaceReceiving,
-  onReplaceCount,
+  onReceiptDecided,
+  onReceiptRead,
+  onCountDecided,
   onCountRead,
-  onReload,
   advice,
 }: TodayInboxProps) {
   const searchId = useId();
   const [kindFilter, setKindFilter] = useState<InboxKindFilter>("all");
   const [statusFilter, setStatusFilter] = useState<InboxStatusFilter>("all");
   const [search, setSearch] = useState("");
+  /** Reasons typed and not sent yet, so a card that moves to another section keeps its own. */
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
 
   const isOpened = (item: { id: string }) => openedId !== undefined && sameId(item.id, openedId);
   const opened: InboxEntry[] = buildUnifiedInbox(allProposals.filter(isOpened), allCounts.filter(isOpened), { kind: "all", status: "all", search: "" });
@@ -195,22 +197,29 @@ export function TodayInbox({
     setSearch("");
   }
 
+  const draftFor = ({ proposal }: InboxEntry) => {
+    const key = `${proposal.id}:${proposal.status === "pending" ? "reject" : "undo"}`;
+    return { draft: drafts[key], onDraft: (reason: string) => setDrafts((kept) => ({ ...kept, [key]: reason })) };
+  };
   const card = (entry: InboxEntry) => (entry.kind === "count" ? (
     <CountProposalCard
       key={`count:${entry.proposal.id}`}
       proposal={entry.proposal}
       scope={scope}
-      onChange={onReplaceCount}
-      onReload={onReload}
+      onChange={onCountDecided}
+      onRead={onCountRead}
       canDecide={canDecideCounts}
+      {...draftFor(entry)}
     />
   ) : (
     <ProposalCard
       key={`receiving:${entry.proposal.id}`}
       proposal={entry.proposal}
       scope={scope}
-      onChange={onReplaceReceiving}
+      onChange={onReceiptDecided}
+      onRead={onReceiptRead}
       canDecide={canDecideReceiving}
+      {...draftFor(entry)}
     />
   ));
 

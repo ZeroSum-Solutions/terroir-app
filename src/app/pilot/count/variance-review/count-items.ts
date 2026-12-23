@@ -22,6 +22,17 @@ export function carryCountItems<T extends AnyCountProposal>(known: AnyCountPropo
 /** True when every item says exactly which wine it is, so a person can tell two vintages apart before deciding. */
 export const everyWineKnown = (items: readonly CountItem[]) => items.every((item) => item.identity !== undefined);
 
+/**
+ * A count as a decision left it. The answer lists amounts but not which wines they are, so they stay only when the
+ * amounts were already open. Otherwise the count goes back to a summary, and its amounts can be opened with their wines.
+ */
+export function withDecision(shown: AnyCountProposal, answer: CountProposalView): AnyCountProposal {
+  const next = carryCountItems(shown, answer);
+  if (!hasCountItems(next) || hasCountItems(shown) || everyWineKnown(next.items)) return next;
+  const { items: _items, ...summary } = next;
+  return summary;
+}
+
 export const countItemKey = (item: CountItem) => (item.kind === "bottle" ? `b:${item.bottleId}` : `s:${item.lotId}:${item.custodyLocationId}`);
 
 const reading = (item: CountItem) => [
@@ -34,17 +45,18 @@ const reading = (item: CountItem) => [
 const shortCode = (id: string, others: readonly string[]) => (
   others.some((other) => other !== id && other.slice(-6) === id.slice(-6)) ? id : id.slice(-6));
 
-/** Producer, wine, vintage, size and place. Codes are added only when two counted things would read the same. */
+/**
+ * Producer, wine, vintage, size and place, then the end of the bottle's or delivery's own id. That is always shown,
+ * because stock can hold another that reads the same. The place gets one only when two counted places share a name.
+ */
 export function countItemLabel(item: CountItem, items: readonly CountItem[]): string {
   const label = reading(item);
-  const alike = items.filter((other) => reading(other) === label);
-  if (alike.length < 2) return label;
-  if (item.kind === "bottle") return `${label} ${shortCode(item.bottleId, alike.flatMap((other) => (other.kind === "bottle" ? [other.bottleId] : [])))}`;
-  const sealed = alike.flatMap((other) => (other.kind === "sealed" ? [other] : []));
-  const lots = new Set(sealed.map((other) => other.lotId)), places = new Set(sealed.map((other) => other.custodyLocationId));
+  if (item.kind === "bottle") return `${label} ${shortCode(item.bottleId, items.flatMap((other) => (other.kind === "bottle" ? [other.bottleId] : [])))}`;
+  const sealed = items.flatMap((other) => (other.kind === "sealed" ? [other] : []));
+  const places = new Set(sealed.filter((other) => reading(other) === label).map((other) => other.custodyLocationId));
   return [
     label,
-    ...(lots.size > 1 ? [`delivery ${shortCode(item.lotId, [...lots])}`] : []),
+    `delivery ${shortCode(item.lotId, sealed.map((other) => other.lotId))}`,
     ...(places.size > 1 ? [`place ${shortCode(item.custodyLocationId, [...places])}`] : []),
   ].join(" · ");
 }

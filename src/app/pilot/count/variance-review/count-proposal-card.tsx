@@ -26,6 +26,8 @@ import {
   hasCountItems,
   recordedAmount,
   undoEffect,
+  withDecision,
+  type AnyCountProposal,
 } from "./count-items";
 
 const COUNT_STATUS_TEXT: Record<CountProposalSummary["status"], string> = {
@@ -43,19 +45,25 @@ export function countStatusText(proposal: CountProposalSummary): string {
 type Props = {
   proposal: CountProposalView | CountProposalSummary;
   scope: VenueSelection;
-  onChange: (proposal: CountProposalView) => void;
-  onReload?: () => void;
+  /** A decision was saved. This is how it left the count. */
+  onChange: (proposal: AnyCountProposal) => void;
+  /** The count was read on its own. `asked` is the one shown when the read began, so an answer that comes too late can be told. */
+  onRead: (read: CountProposalView, asked: AnyCountProposal) => void;
   /** False only when this person is known to lack the count grant the server checks on confirm and reject. */
   canDecide?: boolean;
+  /** A reason typed here before and not sent, kept by the page because this card can move between its sections. */
+  draft?: string;
+  onDraft?: (reason: string) => void;
 };
 
 /** Review card for one exact-count proposal with Confirm, Reject, Undo, and stale-version handling. */
-export function CountProposalCard({ proposal, scope, onChange, onReload, canDecide = true }: Props) {
+export function CountProposalCard({ proposal, scope, onChange, onRead, canDecide = true, draft = "", onDraft }: Props) {
   const scopeKey = `${scope.businessId}:${scope.venueId}`;
   const [busy, setBusy] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [loadedDetail, setLoadedDetail] = useState<{ scopeKey: string; proposal: CountProposalView } | null>(null);
-  const [reason, setReason] = useState("");
+  const [reason, setTyped] = useState(draft);
+  const setReason = (text: string) => { setTyped(text); onDraft?.(text); };
   const [said, setNotice] = useState<{ about: string; text: string; isStale: boolean } | null>(null);
   const undoKey = useRef<string | null>(null);
   const newest = useRef(proposal);
@@ -68,7 +76,7 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
   const winesKnown = items !== null && everyWineKnown(items);
   const { summary } = current;
   // A message is about the state it was said in. Once a refresh shows another state, it no longer applies.
-  const about = `${current.status}:${current.undoState}`;
+  const about = `${current.status}:${current.undoState}:${current.undoEligible}:${current.canUndo}`;
   const notice = said?.about === about ? said : null;
   const created = formatVenueTime(current.createdAt);
   const waiting = current.status === "pending";
@@ -97,7 +105,7 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
 
     if (outcome.kind === "done") {
       setReason("");
-      onChange(carryCountItems(current, outcome.proposal));
+      onChange(withDecision(current, outcome.proposal));
       return;
     }
     if (outcome.kind === "refused") {
@@ -108,33 +116,29 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
     setNotice({ about, text: "There was no clear answer, so this may already have gone through. Show the latest to check.", isStale: true });
   }
 
-  async function fetchProposalDetail(errorText: string) {
+  /** Reads the count on its own: for its amounts, or to see how it stands after an answer that wasn't clear. */
+  async function readAgain(wanted: "amounts" | "latest") {
     const asked = proposal, decided = decisions.current;
     setLoadingDetail(true);
     const result = await loadCountProposal(scope, current.id);
     setLoadingDetail(false);
     if (result.kind === "loaded") {
-      setLoadedDetail({ scopeKey, proposal: result.proposal });
-      // A decision or a refresh since this was asked for is newer, so only the items are taken from this answer.
-      const overtaken = newest.current !== asked || decisions.current !== decided;
-      if (!overtaken) setNotice(null);
-      onChange(overtaken ? carryCountItems(result.proposal, newest.current) as CountProposalView : result.proposal);
-    } else if (decisions.current === decided) {
-      setNotice({ about, text: errorText, isStale: false });
-    }
-  }
-
-  async function inspectCountItems() {
-    await fetchProposalDetail("The amounts couldn’t load. Try again.");
-  }
-
-  async function reloadStaleProposal() {
-    if (onReload) {
-      setNotice(null);
-      onReload();
+      const read = result.proposal;
+      setLoadedDetail({ scopeKey, proposal: read });
+      onRead(read, asked);
+      // A decision or a refresh since this was asked for is newer, so this answer has nothing to say about it.
+      if (newest.current !== asked || decisions.current !== decided) return;
+      const unchanged = read.status === asked.status && read.undoState === asked.undoState
+        && read.undoEligible === asked.undoEligible && read.canUndo === asked.canUndo;
+      setNotice(unchanged && (wanted === "latest" || notice?.isStale)
+        ? { about, text: read.status === "pending" ? "Checked just now: this is still waiting for a decision." : "Checked just now: this has not been undone.", isStale: true }
+        : null);
       return;
     }
-    await fetchProposalDetail("The latest version couldn’t load. Try again.");
+    if (decisions.current !== decided) return;
+    if (wanted === "latest") setNotice({ about, text: "The latest couldn’t load. This may already have been saved or changed. Try again.", isStale: true });
+    // A warning that a decision may have gone through still holds, so it isn't replaced by this one.
+    else setNotice((shown) => (shown?.about === about && shown.isStale ? shown : { about, text: "The amounts couldn’t load. Try again.", isStale: false }));
   }
 
   return (
@@ -169,14 +173,14 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
         </ul>
       ) : (
         <div className="flex flex-wrap items-center gap-sm rounded-lg border border-rule bg-surface-raised p-sm">
-          <PressButton size="sm" busy={loadingDetail} onClick={inspectCountItems}>Check the amounts</PressButton>
+          <PressButton size="sm" busy={loadingDetail} onClick={() => readAgain("amounts")}>Check the amounts</PressButton>
           {pending || undoable ? <span className="text-xs text-ink-soft">Look at the amounts before you {pending ? "confirm" : "undo"}.</span> : null}
         </div>
       )}
-      {items && !winesKnown ? (
+      {items && !winesKnown && (pending || undoable) ? (
         <div role="status" className="flex flex-wrap items-center gap-sm rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-body-sm text-risk-ink">
-          <p>The producer, vintage and size of these wines aren’t shown{pending || undoable ? `, so this can’t be ${pending ? "confirmed" : "undone"} yet` : ""}.</p>
-          <PressButton size="sm" busy={loadingDetail} onClick={inspectCountItems}>Check the wines again</PressButton>
+          <p>The producer, vintage and size of these wines aren’t shown, so this can’t be {pending ? "confirmed" : "undone"} yet.</p>
+          <PressButton size="sm" busy={loadingDetail} onClick={() => readAgain("amounts")}>Check the wines again</PressButton>
         </div>
       ) : null}
 
@@ -203,7 +207,7 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
       ) : null}
       {undoStockBlocked ? (
         <p role="status" className="rounded-lg border border-rule bg-surface-raised p-sm text-sm text-ink-soft">
-          This can’t be undone, because this stock changed after the count. A bottle was poured, wasted, counted or moved.
+          This can’t be undone, because this stock changed after the count.
         </p>
       ) : null}
       {undoPermissionBlocked ? (
@@ -237,7 +241,7 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
           <p>{notice.text}</p>
           {notice.isStale ? (
             <div className="mt-xs">
-              <PressButton size="sm" busy={loadingDetail} onClick={reloadStaleProposal}>Show the latest</PressButton>
+              <PressButton size="sm" busy={loadingDetail} onClick={() => readAgain("latest")}>Show the latest</PressButton>
             </div>
           ) : null}
         </div>

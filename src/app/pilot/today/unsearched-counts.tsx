@@ -3,7 +3,7 @@ import { useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CountProposalView } from "@/domains/agents";
-import { loadCountProposal } from "../count/variance-review";
+import { everyWineKnown, loadCountProposal } from "../count/variance-review";
 import type { VenueSelection } from "./today-api";
 
 /** This many counts are read at once, so a long list never floods the server. */
@@ -23,7 +23,10 @@ export function UnsearchedCounts({ counts, scope, onRead }: {
     setBusy(true); setFailed(false);
     for (let start = 0; start < ids.length; start += AT_ONCE) {
       const reads = await Promise.all(ids.slice(start, start + AT_ONCE).map((id) => loadCountProposal(scope, id)));
-      for (const read of reads) if (read.kind === "loaded") onRead(read.proposal); else missed = true;
+      for (const read of reads) {
+        if (read.kind === "loaded") onRead(read.proposal);
+        if (read.kind !== "loaded" || !everyWineKnown(read.proposal.items)) missed = true;
+      }
     }
     setBusy(false); setFailed(missed);
   }
@@ -31,7 +34,7 @@ export function UnsearchedCounts({ counts, scope, onRead }: {
   return (
     <div role="status" className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface p-lg shadow-card">
       <p className="text-control text-ink-soft">
-        {counts.length} {one ? "count wasn’t" : "counts weren’t"} searched for wines, because {one ? "its" : "their"} amounts haven’t been opened.
+        {counts.length} {one ? "count wasn’t" : "counts weren’t"} searched for wines, because {one ? "its" : "their"} wines haven’t been looked up.
         {failed ? " Some couldn’t load. Try again." : ""}
       </p>
       <PressButton size="sm" busy={busy} onClick={searchThem}>{one ? "Search it too" : "Search them too"}</PressButton>

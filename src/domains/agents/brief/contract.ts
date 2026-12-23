@@ -56,8 +56,13 @@ export const briefSchema = z.strictObject({
   sources: z.strictObject({ variance: briefSourceSchema, open_too_long: briefSourceSchema, count_overdue: briefSourceSchema }),
   /** How many wines, counted or not yet counted, could not be compared beside those that could. Left out when there are none, so silence is a whole answer. */
   winesNotCompared: z.number().int().min(1).optional(),
+  /**
+   * What the comparison may have left out and cannot put a number on. "wines": it could not read back far enough, so
+   * wines may be missing. "delivery": a delivery came after a wine's last count, so only the stock before it was compared.
+   */
+  comparisonLeftOut: z.array(z.enum(["wines", "delivery"])).min(1).max(2).optional(),
   cards: z.array(briefCardSchema).max(BRIEF_KINDS.length),
-}).refine((brief) => (brief.winesNotCompared === undefined || brief.sources.variance === "ready")
+}).refine((brief) => ((brief.winesNotCompared === undefined && brief.comparisonLeftOut === undefined) || brief.sources.variance === "ready")
   && brief.cards.every((card) => brief.sources[card.kind] === "ready")
   && new Set(brief.cards.map((card) => card.kind)).size === brief.cards.length);
 export type Brief = z.infer<typeof briefSchema>;

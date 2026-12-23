@@ -82,6 +82,8 @@ type Props = {
   onProposalUpdated: (entryId: string, proposal: AnyProposalView) => void;
   /** The link to Today was followed, so a panel over the page can step aside. */
   onLeave?: () => void;
+  /** A question is still waiting for its answer. Leaving for Today could drop it, so the link waits too. */
+  asking?: boolean;
 };
 
 /** Opens this one on Today by its id, so it is reachable however old it is. */
@@ -101,7 +103,7 @@ function TodayLink({ scope, proposalId, onLeave }: { scope: AssistantScope; prop
   );
 }
 
-export function AssistantThreadItem({ entry, scope, onProposalUpdated, onLeave }: Props) {
+export function AssistantThreadItem({ entry, scope, onProposalUpdated, onLeave, asking = false }: Props) {
   const badge = entry.readStateBadge ? BADGE[entry.readStateBadge] : undefined;
   const evidence = entry.evidence && entry.evidence.length > 0 ? summarizeEvidence(entry.evidence) : null;
 
@@ -144,7 +146,9 @@ export function AssistantThreadItem({ entry, scope, onProposalUpdated, onLeave }
             <p className={styles.reloadedProposalNote} role="status">
               {reloadedNote(entry.reloadedProposal.status)}
             </p>
-            <TodayLink scope={scope} proposalId={entry.reloadedProposal.id} onLeave={onLeave} />
+            {asking
+              ? <p className="mt-xs text-body-sm text-ink-soft">You can open it on Today once your question is answered.</p>
+              : <TodayLink scope={scope} proposalId={entry.reloadedProposal.id} onLeave={onLeave} />}
           </>
         ) : null}
       </div>

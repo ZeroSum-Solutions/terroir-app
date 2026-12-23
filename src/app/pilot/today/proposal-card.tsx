@@ -50,15 +50,27 @@ export function formatCost(cost: unknown): string | null {
 }
 
 /** `canDecide` is false only when this person is known to lack the receive grant the server checks on confirm and reject. */
-type Props = { proposal: ProposalView; scope: VenueSelection; onChange: (proposal: ProposalView) => void; canDecide?: boolean };
+type Props = {
+  proposal: ProposalView;
+  scope: VenueSelection;
+  /** A decision was saved. This is how it left the receipt. */
+  onChange: (proposal: ProposalView) => void;
+  /** The receipt was read again. `asked` is the one shown when the read began, so an answer that comes too late can be told. */
+  onRead: (read: ProposalView, asked: ProposalView) => void;
+  canDecide?: boolean;
+  /** A reason typed here before and not sent, kept by the page because this card can move between its sections. */
+  draft?: string;
+  onDraft?: (reason: string) => void;
+};
 
 /** One proposal and the decisions a person can take on it. */
-export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Props) {
+export function ProposalCard({ proposal, scope, onChange, onRead, canDecide = true, draft = "", onDraft }: Props) {
   const [busy, setBusy] = useState(false);
   const [loadingCost, setLoadingCost] = useState(false);
   const [said, setNotice] = useState<{ about: string; text: string; canCheck: boolean } | null>(null);
   const [checking, setChecking] = useState(false);
-  const [reason, setReason] = useState("");
+  const [reason, setTyped] = useState(draft);
+  const setReason = (text: string) => { setTyped(text); onDraft?.(text); };
   const [cost, setCost] = useState<string | null>(null);
   const [costFailed, setCostFailed] = useState(false);
   // Retained across retries: a repeated undo with this key replays, never doubles.
@@ -68,7 +80,7 @@ export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Pr
   useEffect(() => { newest.current = proposal; }, [proposal]);
   const { summary } = proposal;
   // A message is about the state it was said in. Once a refresh shows another state, it no longer applies.
-  const about = `${proposal.status}:${proposal.undoState}`;
+  const about = `${proposal.status}:${proposal.undoState}:${proposal.undoEligible}:${proposal.canUndo}`;
   const notice = said?.about === about ? said : null;
   const waiting = proposal.status === "pending";
   // A prepared-cost proposal is decided by its creator under the private grant, not the receive grant (0172, agent_internal.authorize).
@@ -110,7 +122,7 @@ export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Pr
     const unchanged = latest.status === proposal.status && latest.undoState === proposal.undoState
       && latest.undoEligible === proposal.undoEligible && latest.canUndo === proposal.canUndo;
     setNotice(unchanged ? { about, text: latest.status === "pending" ? "Checked just now: this is still waiting for a decision." : "Checked just now: this has not been undone.", canCheck: true } : null);
-    onChange(latest);
+    onRead(latest, proposal);
   }
 
   async function showCost() {
