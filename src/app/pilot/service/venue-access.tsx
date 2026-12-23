@@ -6,6 +6,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { readFetch } from "@/lib/pilot/read-fetch";
+import { useRetryOnReconnect } from "../shell/connection-notice";
 import { scopeQuery } from "./physical-client-api";
 
 /**
@@ -37,6 +38,8 @@ export function VenueAccessProvider({ children }: { children: ReactNode }) {
   }, [epoch]);
   // A session change hides the previous answer at once instead of showing it until the new read lands.
   const read: AccessRead = result?.epoch === epoch ? result.read : { state: "checking" };
+  // Safe beside an open entry: the screens inside stay mounted while this reads again.
+  useRetryOnReconnect(read.state === "unavailable", retry);
   return <VenueAccessContext.Provider value={{ read, retry }}>{children}</VenueAccessContext.Provider>;
 }
 

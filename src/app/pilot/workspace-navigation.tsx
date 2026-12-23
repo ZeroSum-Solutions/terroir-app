@@ -58,6 +58,9 @@ export function WorkspaceNavigation() {
   useEffect(() => {
     if (pathname === "/pilot/design" || pathname.startsWith("/pilot/design/")) return;
     const controller = new AbortController();
+    // A repeat read that fails must not take away a good answer for the same session: that would close
+    // Ask Terroir, stop a question on its way and lose the one being typed.
+    const failed = () => setState((shown) => shown.kind === "ready" && shown.sessionRevision === sessionRevision ? shown : { kind: "unavailable" });
     void readFetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal }).then(async (response) => {
       if (controller.signal.aborted) return;
       if (response.status === 401) { setState({ kind: "signed-out" }); return; }
@@ -65,8 +68,8 @@ export function WorkspaceNavigation() {
       if (response.status === 403) { setState({ kind: "ready", sessionRevision, contexts: [] }); return; }
       const parsed = workspacesSchema.safeParse(await response.json().catch(() => null));
       if (controller.signal.aborted) return;
-      setState(response.ok && parsed.success ? { kind: "ready", sessionRevision, contexts: parsed.data.contexts } : { kind: "unavailable" });
-    }).catch(() => { if (!controller.signal.aborted) setState({ kind: "unavailable" }); });
+      if (response.ok && parsed.success) setState({ kind: "ready", sessionRevision, contexts: parsed.data.contexts }); else failed();
+    }).catch(() => { if (!controller.signal.aborted) failed(); });
     return () => controller.abort();
   }, [pathname, sessionRevision]);
 

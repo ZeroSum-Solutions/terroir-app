@@ -58,7 +58,7 @@
 .lit-rack-skip:focus { transform: none; }
 html:has(.lit-rack-tabs) { scroll-padding-block-end: calc(var(--chrome-tabbar-total) + 24px); }
 /* The offline notice stays at the top while scrolling, so a focused field stops below it. */
-html:has(.lit-rack-content > [data-offline]) { scroll-padding-block-start: 112px; }
+html:has(.lit-rack-content > [data-offline]) { scroll-padding-block-start: calc(112px + var(--safe-top)); }
 .lit-rack-shell input, .lit-rack-shell textarea, .lit-rack-shell select { scroll-margin-block-end: calc(var(--chrome-tabbar-total) + 24px); }
 @supports (backdrop-filter: blur(24px)) or (-webkit-backdrop-filter: blur(24px)) {
   .lit-rack-workspace::before, .lit-rack-tabs { background: var(--t-glass); -webkit-backdrop-filter: blur(24px) saturate(1.3); backdrop-filter: blur(24px) saturate(1.3); }
