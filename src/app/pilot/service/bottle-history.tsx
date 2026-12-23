@@ -5,6 +5,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { bottleHistorySchema, createHistoryUndoRequest, historyUndoEligibility, type BottleHistory as History, type BottleHistoryEvent } from "@/domains/custody/bottle-history";
 import { sameScope, type CustodyScope } from "@/domains/custody/contract";
 import type { PhysicalRequest } from "@/domains/custody/physical-request";
+import { readFetch } from "@/lib/pilot/read-fetch";
 import { scopeQuery } from "./physical-client-api";
 import { bottleStatusWord, readableTime, refsFor, shortRef, timeInSentence } from "./service-words";
 
@@ -43,7 +44,7 @@ export function BottleHistory({ actorUserId, scope, bottleId, stateVersion, lock
     const controller = new AbortController();
     void (async () => {
       try {
-        const response = await fetch(`/api/pilot/physical/history${scopeQuery({ businessId: tenantId, venueId })}&bottleId=${encodeURIComponent(bottleId)}`, { cache: "no-store", signal: controller.signal });
+        const response = await readFetch(`/api/pilot/physical/history${scopeQuery({ businessId: tenantId, venueId })}&bottleId=${encodeURIComponent(bottleId)}`, { cache: "no-store", signal: controller.signal });
         if (controller.signal.aborted) return;
         if (response.status === 401 || response.status === 403) { setResolved({ identity: requestIdentity, kind: "denied" }); return; }
         const parsed = bottleHistorySchema.safeParse(await response.json());
