@@ -99,7 +99,7 @@ export const cookieBreakers = (): (() => void)[] => {
   // The client reads the cookie a second time on its own, to announce it, and nobody catches that. The server only logs it.
   vi.spyOn(GoTrueClient.prototype as unknown as { _emitInitialSession(): Promise<void> }, "_emitInitialSession").mockResolvedValue();
   return [
-    () => { cookieValues.set(COOKIE, "base64-%%%"); },
+    () => { cookieValues.set(COOKIE, "base64-!!!"); },
     ...["", null, 7].map((refresh) => () => rewriteCookie({ refresh_token: refresh as string, expires_at: secondsFromNow(30) })),
   ];
 };
