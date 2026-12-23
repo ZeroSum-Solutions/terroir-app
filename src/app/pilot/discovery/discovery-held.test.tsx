@@ -175,9 +175,9 @@ describe("work in memory and answers that come late", () => {
     localStorage.setItem(key, JSON.stringify(draft("Label B"))); await changedElsewhere();
     answer = refuse(413, scope); await comeBack(); await press(CHECK); expect(container.textContent).toContain("Two versions");
   }
-  it.each([["different", "stock", JSON.stringify(draft("Label C")), stockOf(otherPerson)], ["cleared", "stock", null, stockOf(otherPerson)], ["cleared", "a list that is too large", null, refuse(413, otherPerson)]])("never reaches someone else when what its owner saved is %s and they get %s", async (_saved, _what, saved, theirs) => {
+  it.each([["different", "stock", JSON.stringify(draft("Label C")), stockOf(otherPerson), candidate.wineName], ["cleared", "stock", null, stockOf(otherPerson), candidate.wineName], ["cleared", "a list that is too large", null, refuse(413, otherPerson), DISCOVER_TOO_LARGE_MESSAGE]])("never reaches someone else when what its owner saved is %s and they get %s", async (_saved, _what, saved, theirs, onScreen) => {
     await ownerOnTooLarge(); if (saved) localStorage.setItem(key, saved); else localStorage.removeItem(key);
-    answer = theirs; await press(CHECK);
+    answer = theirs; await press(CHECK); expect(container.textContent).toContain(onScreen);
     nothingShown(); expect(localStorage.getItem(key)).toBe(saved); expect(find(CHECK)).toBeUndefined(); expect(mayLeave()).toBe(false); expect(container.textContent).not.toContain("saved in this browser");
   });
 
