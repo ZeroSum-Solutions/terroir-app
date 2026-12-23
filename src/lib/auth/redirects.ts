@@ -6,7 +6,7 @@ export const AUTH_LINK_ERROR = "link";
 
 export const AUTH_ERROR_MESSAGES = {
   invalid_email: "Enter a valid email address.",
-  invalid_password: "Password must be at least 6 characters.",
+  invalid_password: "Password must be at least 8 characters.",
   password_mismatch: "Passwords do not match.",
   invalid_credentials: "Email or password is incorrect.",
   rate_limited: "Too many attempts. Try again shortly.",
