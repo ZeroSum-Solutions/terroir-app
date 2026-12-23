@@ -483,6 +483,15 @@ describe("a device with little room", () => {
     expect(bottles(b)).toEqual(EMPTY); expect(stored()).toMatchObject({ producer: "Mine", packageId: "" });
     await press(b, add); expect(adds()).toHaveLength(1);
   });
+
+  it("gives a changed number in a window that is behind an id that was never used", async () => {
+    const a = await openWindow(); await enterBottles(a); const b = await openWindow(); let room = bare(); formFits(() => room);
+    await press(a, add); await enterBottles(a, "3"); await press(a, add); await type(field(a, "Place name"), "Bin"); await press(a, "Add this place"); await type(field(a, "Place name"), "Shelf");
+    expect(stored()).toMatchObject({ locationName: "Shelf", recorded: [] }); room = Infinity;
+    await type(field(b, "Whole bottles"), "5"); await press(b, KEEP_MINE); await press(b, add);
+    expect(sent).toHaveLength(3); expect(b.textContent).toContain("Another window made a change first."); await press(b, add); expect(sent).toHaveLength(4);
+    expect(adds().map(value => JSON.parse(value).command.packageCount)).toEqual([2, 3, 5]); expect(bottles(b)).toEqual(EMPTY);
+  });
 });
 
 describe("choosing a version", () => {
