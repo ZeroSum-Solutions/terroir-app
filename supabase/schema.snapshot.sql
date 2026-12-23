@@ -23035,6 +23035,12 @@ language sql immutable set search_path='' as $$
   else p->'state' in ('"listed"'::jsonb,'"removed"'::jsonb) and jsonb_typeof(p->'approvalId')='string'
    and p->>'approvalId' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' end $$;
 
+-- A name for "the same wine": case, how an accent is stored and every kind of white space do not count. The spaces become one
+-- before the ends are cut off. sameWine in src/domains/pilot/list/answers.ts is the same rule.
+create function list_internal.same_name(p text) returns text
+language sql immutable set search_path='' as $$
+ select lower(btrim(regexp_replace(normalize(p,NFC),'[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+',' ','g'))) $$;
+
 -- A wine as Receiving finds it (src/domains/pilot/receiving/lookup.ts): producer, name, vintage and size in one line, without
 -- case or accents, digits apart from letters, and a space for every other character: punctuation, symbols, full-width forms of
 -- them, ª, º and raised letters. Two that read the same here cannot be told apart there. Letters that do not reduce to a to z
@@ -23086,10 +23092,9 @@ begin
  a:=list_internal.lock_listed_on(p_business_id,p_venue_id,p_approval_id,at_time::date);
  old:=list_internal.wine(a.package_id);
  if old->>'packageKind'<>'bottle' then raise exception using errcode='55000',message='LIST_BOTTLE_ONLY';end if;
- -- An imported wine is not one 0175 would find again, so its name is compared here. Another way to store the same accent is
- -- no correction: it would leave the price behind on a wine that looks the same. Another accent is one, and goes on.
- if setup_internal.norm(normalize(old->>'producer',NFC))=setup_internal.norm(normalize(p_wine->>'producer',NFC))
- and setup_internal.norm(normalize(old->>'wine',NFC))=setup_internal.norm(normalize(p_wine->>'wine',NFC))
+ -- An imported wine is not one 0175 would find again, so its name is compared here. Another way to store the same accent or
+ -- space is no correction: it would leave the price behind on a wine that looks the same. Another accent is one, and goes on.
+ if list_internal.same_name(old->>'producer')=list_internal.same_name(p_wine->>'producer') and list_internal.same_name(old->>'wine')=list_internal.same_name(p_wine->>'wine')
  and old->>'vintageKind'=p_wine->>'vintageKind' and old->>'vintageYear' is not distinct from p_wine->>'vintageYear' and old->>'volumeMl'=p_wine->>'volumeMl' then
   raise exception using errcode='22023',message='LIST_SAME_WINE';end if;
  -- Everything this venue lists or ever listed, from every source and of every kind. One that is here is never replaced into: the person

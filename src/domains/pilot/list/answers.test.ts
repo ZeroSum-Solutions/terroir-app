@@ -16,6 +16,13 @@ describe("the same wine", () => {
     expect(sameWine(typed, { ...wine, packageKind: "keg" })).toBe(false);
   });
 
+  it("takes every kind of white space for one space, and none at the ends", () => {
+    for (const space of ["\t", "\n", "\u0085", "\u00a0", "\u1680", "\u2003", "\u2028", "\u202f", "\u205f", "\u3000", "\ufeff"]) {
+      expect(sameWine(typed, { ...wine, producer: `${space}Domaine ${space}Test`, wine: `Rouge${space}` }), escape(space)).toBe(true);
+    }
+    expect(sameWine(typed, { ...wine, producer: "DomaineTest" })).toBe(false);
+  });
+
   it("reads both ways to store an accent as one name, and another accent as another", () => {
     const accented = { producer: "Ch\u00e2teau Test", wine: "Cuv\u00e9e" }, taken = { producer: "Cha\u0302teau Test", wine: "Cuve\u0301e" };
     expect(sameWine({ ...typed, ...taken }, { ...wine, ...accented })).toBe(true);

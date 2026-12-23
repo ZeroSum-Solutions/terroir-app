@@ -16,6 +16,7 @@ drop function public.pilot_set_wine_prices(uuid,uuid,uuid,text,text,jsonb);
 drop function public.pilot_list_replace(uuid,uuid,uuid,uuid,jsonb,jsonb);
 drop function list_internal.targets(uuid,uuid,jsonb,date);
 drop function list_internal.bottle_key(text,text,text,integer,integer);
+drop function list_internal.same_name(text);
 drop function list_internal.lock_listed_on(uuid,uuid,uuid,date);
 drop function list_internal.target_valid(jsonb);
 

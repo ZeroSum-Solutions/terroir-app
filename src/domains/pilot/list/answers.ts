@@ -3,7 +3,7 @@ import type { WineLine } from "@/domains/setup/onboarding-contract";
 import type { ListChange, ListChangeAnswer, ListedWine } from "./contract";
 
 /** Case, spacing and how an accent is stored are not part of a wine's name: the rule by which 0185 says "the same wine". */
-const norm = (text: string) => text.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+const norm = (text: string) => text.normalize("NFC").replace(/[\s\u0085]+/g, " ").trim().toLowerCase();
 
 /** Whether a typed bottle is this wine: in one place for the page and its answers. */
 export function sameWine(line: WineLine, wine: ListedWine): boolean {

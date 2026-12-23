@@ -171,10 +171,10 @@ select is(pg_temp.save(38,null,pg_temp.r('line38')),pg_temp.r('save38')||'{"repl
 
 -- Bottles only. An imported catalog has kegs, and wines nobody here typed.
 reset role;
-create function pg_temp.imported(p_name text,p_wine text,p_kind text,p_ml integer) returns void language plpgsql as $$
+create function pg_temp.imported(p_name text,p_wine text,p_kind text,p_ml integer,p_producer text default 'Guard  Estate') returns void language plpgsql as $$
 declare source text:=pg_temp.id('business')::text||':'||p_name;p uuid;w uuid;r uuid;k uuid;a uuid;
 begin
- insert into public.pilot_producers(canonical_key,source_system,source_id,name) values('import/'||source,'synthetic_import',source,'Guard  Estate') returning id into p;
+ insert into public.pilot_producers(canonical_key,source_system,source_id,name) values('import/'||source,'synthetic_import',source,p_producer) returning id into p;
  insert into public.pilot_wines(producer_id,canonical_key,source_system,source_id,name) values(p,'import/'||source,'synthetic_import',source,p_wine) returning id into w;
  insert into public.pilot_releases(wine_id,canonical_key,source_system,source_id,vintage_kind,vintage_year) values(w,'import/'||source,'synthetic_import',source,'year',2020) returning id into r;
  insert into public.pilot_packages(release_id,canonical_key,source_system,source_id,package_kind,volume_ml) values(r,'import/'||source,'synthetic_import',source,p_kind,p_ml) returning id into k;
@@ -192,6 +192,22 @@ select pg_temp.imported('dashed-off','L’Été','bottle',750);
 select pg_temp.imported('plain','Chateau Vieux','bottle',750);
 select pg_temp.imported('apart',normalize('Épine Dorée',NFD),'bottle',750);
 select pg_temp.imported('joined',normalize('Rosé Pâle',NFC),'bottle',750);
+select pg_temp.imported('tabbed',chr(9)||'Tabbed','bottle',750);
+select pg_temp.imported('wide',chr(12288)||'Wide'||chr(8239)||'Name'||chr(160),'bottle',750);
+select pg_temp.imported('house-apart','Blanc','bottle',750,normalize('Château Été',NFD));
+select pg_temp.imported('house-joined','Gris','bottle',750,normalize('Château Été',NFC));
+select pg_temp.imported('house-tabbed','Clairet','bottle',750,chr(9)||'Guard'||chr(160)||'House ');
+create temporary table s_same(n integer,name text,wine jsonb,label text);
+insert into s_same values
+ (1,'apart',pg_temp.wine(normalize('Épine Dorée',NFC)),'a name with its accents in two pieces is not corrected into itself'),
+ (2,'joined',pg_temp.wine(normalize('Rosé Pâle',NFD)),'nor the other way round'),
+ (3,'house-apart',pg_temp.wine('Blanc')||jsonb_build_object('producer',normalize('Château Été',NFC)),'nor is a producer with its accents in two pieces'),
+ (4,'house-joined',pg_temp.wine('Gris')||jsonb_build_object('producer',normalize('Château Été',NFD)),'nor one with them in one'),
+ (5,'tabbed',pg_temp.wine('Tabbed'),'a tab in front of a name is no other name'),
+ (6,'spaced',pg_temp.wine('Two Words'),'nor is a space that does not break'),
+ (7,'wide',pg_temp.wine('wide name'),'nor any other kind, at either end'),
+ (8,'house-tabbed',pg_temp.wine('Clairet')||'{"producer":"Guard House"}','and the same in the name of the producer');
+grant select on s_same to authenticated;
 create temporary table s_catalog as select (select count(*) from public.pilot_packages) packages,(select count(*) from public.pilot_catalog_approvals) approvals;
 set local role authenticated;
 select throws_ok($$select pg_temp.save(40,null,pg_temp.line('keg',null,null,null,'9000',null))$$,'55000','LIST_BOTTLE_ONLY','a keg has no bottle price');
@@ -231,10 +247,10 @@ select throws_ok($$select pg_temp.replace_with(51,'gamma',pg_temp.wine('Never He
 select throws_ok($$select pg_temp.replace_with(51,'keg',pg_temp.wine('Never Here'),'{"state":"new"}')$$,'55000','LIST_BOTTLE_ONLY','a keg is not corrected into a bottle');
 select throws_ok($$select pg_temp.replace_with(51,'import',pg_temp.wine('imported rouge'),'{"state":"new"}')$$,'22023','LIST_SAME_WINE','an imported wine is not replaced by itself');
 -- An accent stored in one piece or in two is the same name. Taking it for another wine would leave the price behind.
-select pg_temp.save(56,null,pg_temp.line('apart',null,null,null,'6100',null)),pg_temp.save(57,null,pg_temp.line('joined',null,null,null,'6200',null));
-select throws_ok($$select pg_temp.replace_with(51,'apart',pg_temp.wine(normalize('Épine Dorée',NFC)),'{"state":"new"}')$$,'22023','LIST_SAME_WINE','a name with its accents in two pieces is not corrected into itself');
-select throws_ok($$select pg_temp.replace_with(51,'joined',pg_temp.wine(normalize('Rosé Pâle',NFD)),'{"state":"new"}')$$,'22023','LIST_SAME_WINE','nor the other way round');
-select is(array[pg_temp.price_of('apart'),pg_temp.price_of('joined')],array['6100','6200'],'and both keep their price');
+-- So is another kind of space, or one at an end.
+select pg_temp.save(70+n,null,pg_temp.line(name,null,null,null,(6000+n)::text,null)) from s_same order by n;
+select throws_ok(format($$select pg_temp.replace_with(51,%L,%L,'{"state":"new"}')$$,name,wine),'22023','LIST_SAME_WINE',label) from s_same order by n;
+select is(pg_temp.price_of(name),(6000+n)::text,name||' keeps its price') from s_same order by n;
 select is((select count(*)::integer from jsonb_array_elements(pg_temp.page('listed',null)->'wines') w where w.value->>'wine'='Imported Rouge'),1,'the imported wine is listed once');
 reset role;
 select ok((select count(*) from public.pilot_packages)=c.packages and (select count(*) from public.pilot_catalog_approvals)=c.approvals,'no refused replacement left a wine or an approval') from s_catalog c;
@@ -321,7 +337,7 @@ select ok(pg_temp.source('public.pilot_read_wine_prices(uuid,uuid,uuid[],boolean
  'one read of prices has one moment, as a stable function must');
 select ok(coalesce(p.proconfig,'{}')@>array['search_path=""'] and not has_function_privilege('anon',p.oid,'EXECUTE') and not has_function_privilege('authenticated',p.oid,'EXECUTE')
   and not has_function_privilege('service_role',p.oid,'EXECUTE'),f||' has an empty search path and no caller from outside')
- from unnest(array['list_internal.target_valid(jsonb)','list_internal.bottle_key(text,text,text,integer,integer)','list_internal.targets(uuid,uuid,jsonb,date)','list_internal.lock_listed_on(uuid,uuid,uuid,date)']) f join pg_proc p on p.oid=f::regprocedure;
+ from unnest(array['list_internal.target_valid(jsonb)','list_internal.same_name(text)','list_internal.bottle_key(text,text,text,integer,integer)','list_internal.targets(uuid,uuid,jsonb,date)','list_internal.lock_listed_on(uuid,uuid,uuid,date)']) f join pg_proc p on p.oid=f::regprocedure;
 
 -- The row guard of supabase/migrations/down/0185_wine_list_guards.down.sql, word for word (compared in scripts/db/sql-suites.test.mjs).
 select throws_ok($down$
