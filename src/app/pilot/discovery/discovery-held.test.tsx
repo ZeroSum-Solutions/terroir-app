@@ -182,6 +182,11 @@ describe("held work beside another place or person", () => {
     answer = refuse(413, scope); await comeBack(); expect(find("Go back to where it was typed")).toBeUndefined(); expect(find(CHECK)).toBeDefined();
   });
 
+  it("offers someone else at another venue no way back to it", async () => {
+    await holdUnsaved(); answer = stockOf({ ...otherPerson, venueId: id(77) }); await comeBack();
+    expect(find(DISCARD)).toBeDefined(); expect(find("Go back to where it was typed")).toBeUndefined(); expect(find(CHECK)).toBeUndefined();
+  });
+
   it("leaves someone else's forms open when stock can't be read again", async () => {
     await holdUnsaved(); answer = stockOf(otherPerson); await comeBack(); answer = refuse(500); await proposal();
     expect(find(CHECK)).toBeUndefined(); expect(container.querySelector("textarea")!.disabled).toBe(false); expect(container.textContent).not.toContain("couldn't be saved in this browser");
