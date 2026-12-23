@@ -41,6 +41,28 @@ describe("a pour taken back explains nothing", () => {
   });
 });
 
+describe("a pour taken back only after the count", () => {
+  const night = () => counted(counted(bar(), 10, 19, 750).service("pour", at(20, "20:00"), 1, BOTTLE, 750, 600), 11, 20, 600);
+
+  it("still stood at the count, for a matched sale", async () => {
+    const week = night().sale(at(20, "20:01"), WINE, 150, "till-1").match(at(20, "20:05"), "till-1", BOTTLE).takeBack(at(21, "09:00"), BOTTLE);
+    expect(await compared(week)).toMatchObject({ expected: 600, counted: 600, variance: 0, unexplained: 0, linkedCount: 1 });
+  });
+
+  it("still stood at the count, for an unmatched pour while other wines were counted later", async () => {
+    const before = await compared(night());
+    const week = night().takeBack(at(21, "09:00"), BOTTLE);
+    week.lot(2, OTHER, at(1, "10:00"), 3);
+    week.count(12, at(19, "22:00"), [{ lot: 2, after: 3 }]).count(13, at(21, "10:00"), [{ lot: 2, after: 3 }]);
+    const after = await compared(week);
+    expect(after.window).toMatchObject({ openingAt: at(19, "23:00"), cutoff: at(20, "23:00") });
+    const figures = ({ expected, counted: found, variance, unexplained, linkedCount }: typeof after) => ({ expected, found, variance, unexplained, linkedCount });
+    expect(figures(after)).toEqual(figures(before));
+    expect(causes(after)).toEqual(causes(before));
+    expect(before).toMatchObject({ expected: 750, counted: 600, variance: -150, unexplained: 0 });
+  });
+});
+
 describe("a refund gives back only a sale whose wine stayed", () => {
   const poured = () => bar().service("pour", at(18, "20:00"), 1, BOTTLE, 750, 600).sale(at(18, "20:01"), WINE, 150, "till-1");
   const refunded = (week: Week) => counted(counted(week, 10, 19, 600).refund(at(20, "20:00"), WINE, 150), 11, 20, 750);
