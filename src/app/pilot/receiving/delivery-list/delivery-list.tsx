@@ -94,7 +94,7 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
   return <div className="mt-md space-y-md">
     {running ? <p role="status" className="text-control">Saving one wine at a time: {settled} of {batch.length} done. Keep this page open.</p> : null}
     {result ? <p ref={outcome} tabIndex={-1} role={result.stopped ? "alert" : "status"} data-delivery-outcome className={`break-words text-control focus-ring ${result.stopped ? "text-risk-ink" : "text-ink"}`}>
-      {summary}{result.stopped ? ` Stopped at row ${result.stopped.sourceRow}: ${result.stopped.message} ${result.stopped.sent ? "It may already be in stock, and sending it again won’t add it twice." : ""} Nothing after it was sent.` : ""}
+      {summary}{result.stopped ? ` Stopped at row ${result.stopped.sourceRow}: ${result.stopped.message} Nothing after it was sent.` : ""}
     </p> : null}
     {waiting && !running ? <PressButton tone="primary" size="lg" disabled={locked || delivery.blocked} onClick={() => send([waiting.id, ...rest.map((row) => row.id)])}>
       Send row {waiting.sourceRow} again{rest.length ? `, then save the other ${rest.length}` : ""}</PressButton> : null}

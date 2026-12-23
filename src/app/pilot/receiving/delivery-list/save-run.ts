@@ -11,8 +11,6 @@ import type { ContextState, LookupCandidateView, ReceiptSubmission, ReceiptView,
  */
 export type SaveStop = {
   sourceRow: number; message: string;
-  /** The row was sent, now or earlier, and may already be in stock. */
-  sent: boolean;
   /** This browser failed to keep something, so nothing more may be sent until that is settled. */
   unkept: boolean;
 };
@@ -46,32 +44,32 @@ function request(row: DeliveryRow, actorUserId: string): { candidate: LookupCand
 /** Sends a waiting row first, then the others in list order. Returns null when the run stopped being this person's. */
 export async function saveRows(rows: readonly DeliveryRow[], actorUserId: string, ports: SavePorts): Promise<SaveResult | null> {
   let saved = 0, none = 0;
-  const stop = (row: DeliveryRow, message: string, how: Partial<SaveStop> = {}): SaveResult =>
-    ({ saved, none, stopped: { sourceRow: row.sourceRow, message, sent: isWaiting(row), unkept: false, ...how } });
+  const stop = (row: DeliveryRow, message: string, unkept = false): SaveResult =>
+    ({ saved, none, stopped: { sourceRow: row.sourceRow, message, unkept } });
   for (const row of [...rows.filter(isWaiting), ...rows.filter((item) => !isWaiting(item))]) {
     if (!ports.live()) return null;
     if (!isWaiting(row) && row.accepted === "0") {
-      if (!ports.none(row)) return stop(row, "This browser couldn’t keep the row with none accepted. Nothing was added to stock for it.", { unkept: true });
+      if (!ports.none(row)) return stop(row, "This browser couldn’t keep the row with none accepted. Nothing was added to stock for it.", true);
       none += 1;
       continue;
     }
     const asked = request(row, actorUserId);
     if (!asked) return stop(row, "This row has no wine yet, so it wasn’t sent. Choose its wine and check it again.");
-    if (!isWaiting(row) && !ports.open(row)) return stop(row, "This browser couldn’t keep a copy of this receipt, so it wasn’t sent.", { unkept: true });
+    if (!isWaiting(row) && !ports.open(row)) return stop(row, "This browser couldn’t keep a copy of this receipt, so it wasn’t sent.", true);
     if (!ports.prepare(asked.submission)) return stop(row, "This row changed or couldn’t be kept in this browser, so it wasn’t sent. Check it again.");
     const kept = ports.keep(asked.candidate, asked.submission);
     if (!kept) return stop(row, isWaiting(row) ? "This browser couldn’t check its copy of this receipt, so it wasn’t sent again. An earlier try may already be in stock."
-      : "This browser couldn’t keep a copy of this receipt, so it wasn’t sent.", { unkept: true });
+      : "This browser couldn’t keep a copy of this receipt, so it wasn’t sent.", true);
     if (!ports.live()) return null;
     const outcome = await ports.send(kept.submission);
     if (!ports.live()) return null;
     if (outcome.kind === "context") { ports.access(outcome.state); return null; }
-    if (outcome.kind !== "recorded") return stop(row, outcome.message, { sent: true });
+    if (outcome.kind !== "recorded") return stop(row, outcome.kind === "conflict" ? outcome.message : `${outcome.message} This receipt may already be in stock, and sending it again won’t add it twice.`);
     if (!ports.acknowledge(kept.submission, outcome.receipt)) {
-      return stop(row, "This receipt is in stock, but this browser couldn’t mark its row as saved. Sending it again won’t add it twice.", { sent: true, unkept: true });
+      return stop(row, "This receipt is in stock, but this browser couldn’t mark its row as saved. Sending it again won’t add it twice.", true);
     }
     saved += 1;
-    if (!ports.complete(kept)) return stop(row, "This receipt is in stock, but this browser couldn’t clear its own copy. Reload this page before saving more.", { unkept: true });
+    if (!ports.complete(kept)) return stop(row, "This receipt is in stock, but this browser couldn’t clear its own copy. Reload this page before saving more.", true);
   }
   return { saved, none, stopped: null };
 }

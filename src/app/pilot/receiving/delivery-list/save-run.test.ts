@@ -50,7 +50,7 @@ describe("saving a delivery row by row", () => {
       const outcome = await answer(submission); return submission.operationKey === id(203) && lossy.mock.calls.length === 2 ? { kind: "error", message: "No answer." } : outcome;
     });
     const ports = { ...world.ports, send: lossy };
-    expect(await run([row(2), row(3), row(4)], ports)).toEqual({ saved: 1, none: 0, stopped: { sourceRow: 3, message: "No answer.", sent: true, unkept: false } });
+    expect(await run([row(2), row(3), row(4)], ports)).toEqual({ saved: 1, none: 0, stopped: { sourceRow: 3, message: "No answer. This receipt may already be in stock, and sending it again won’t add it twice.", unkept: false } });
     expect(world.sent.map((item) => item.operationKey)).toEqual([id(202), id(203)]);
     // Row 4 comes first in the list handed over; the waiting row still goes first.
     expect(await run([row(4), waiting(3)], ports)).toEqual({ saved: 2, none: 0, stopped: null });
@@ -65,21 +65,21 @@ describe("saving a delivery row by row", () => {
   });
   it("stops on a refusal too, and leaves the rest unsent", async () => {
     const { ports, sent } = setup({ send: async () => ({ kind: "conflict", message: "Already used." }) });
-    expect(await run([row(2), row(3)], ports)).toMatchObject({ saved: 0, stopped: { sourceRow: 2, message: "Already used.", sent: true } });
+    expect(await run([row(2), row(3)], ports)).toMatchObject({ saved: 0, stopped: { sourceRow: 2, message: "Already used." } });
     expect(sent).toEqual([]);
   });
   it.each([["open", { open: () => false }], ["keep", { keep: () => null }]])("sends nothing when the browser fails to %s the receipt", async (_step, broken) => {
     const { ports, sent } = setup(broken);
-    expect(await run([row(2), row(3)], ports)).toMatchObject({ saved: 0, stopped: { sourceRow: 2, sent: false, unkept: true } });
+    expect(await run([row(2), row(3)], ports)).toMatchObject({ saved: 0, stopped: { sourceRow: 2, unkept: true } });
     expect(sent).toEqual([]);
   });
   it("sends nothing for a row that changed since it was checked", async () => {
     const { ports, sent } = setup({ prepare: () => false });
-    expect(await run([row(2)], ports)).toMatchObject({ stopped: { sent: false, unkept: false } }); expect(sent).toEqual([]);
+    expect(await run([row(2)], ports)).toMatchObject({ stopped: { unkept: false } }); expect(sent).toEqual([]);
   });
   it("stops when a saved row can't be marked or its copy can't be cleared", async () => {
     const marked = setup({ acknowledge: () => false });
-    expect(await run([row(2), row(3)], marked.ports)).toMatchObject({ saved: 0, stopped: { sent: true, unkept: true } }); expect(marked.sent).toHaveLength(1);
+    expect(await run([row(2), row(3)], marked.ports)).toMatchObject({ saved: 0, stopped: { unkept: true } }); expect(marked.sent).toHaveLength(1);
     const cleared = setup({ complete: () => false });
     expect(await run([row(2), row(3)], cleared.ports)).toMatchObject({ saved: 1, stopped: { sourceRow: 2, unkept: true } }); expect(cleared.sent).toHaveLength(1);
   });
