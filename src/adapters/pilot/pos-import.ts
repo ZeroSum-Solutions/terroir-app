@@ -2,13 +2,14 @@ import {z} from "zod";
 import {custodyId,type CustodyScope} from "@/domains/custody/contract";
 import {posImportCatalogSchema} from "@/domains/pilot/pos/import-contract";
 import type {ReceivingDb} from "./receiving-catalog";
+import { ReceiptMismatchError } from "./receipt-mismatch";
 import {validatePosImportRequest,matchesPosImportReceipt,posImportReceiptSchema,type PosImportRequest} from "@/domains/pilot/pos/import-contract";
 /** Caller-authenticated client only. SQL independently validates original bytes/rows. */
 export async function commitPosImport(client:ReceivingDb,value:PosImportRequest){
  const request=await validatePosImportRequest(value);
  const{data,error}=await client.rpc("pilot_commit_pos_import",{p_tenant_id:request.scope.tenantId,p_venue_id:request.scope.venueId,p_operation_key:request.operationKey,p_command:request.command});
  if(error)throw new Error(error.code==="42501"?"pos_import_denied":error.code==="22023"||error.code==="23505"||error.code==="PT409"?"pos_import_rejected":"pos_import_uncertain");
- if(!matchesPosImportReceipt(request,data))throw new Error("pos_import_uncertain");return posImportReceiptSchema.parse(data);
+ if(!matchesPosImportReceipt(request,data))throw new ReceiptMismatchError("pos_import_uncertain");return posImportReceiptSchema.parse(data);
 }
 
 /** Canonical approval view supplies current approval rules even for sold-out lots. */
@@ -30,7 +31,7 @@ export async function commitPosImportV2(client:ReceivingDb,value:import("@/domai
  const request=await validatePosImportV2Request(value),{data,error}=await client.rpc("pilot_commit_pos_import",{p_tenant_id:request.scope.tenantId,p_venue_id:request.scope.venueId,p_operation_key:request.operationKey,p_command:request.command});
  if(error){if(error.code==="23505"&&error.message==="PHYSICAL_OPERATION_CONFLICT"){const ordinal=await alreadyImportedMappingOrdinal(client,request);if(ordinal!==null)throw new PosImportAlreadyMapped(ordinal);}
   throw new Error(error.code==="42501"?"pos_import_denied":["22023","23505","PT409"].includes(error.code??"")?"pos_import_rejected":"pos_import_uncertain");}
- if(!matchesPosImportV2Receipt(request,data))throw new Error("pos_import_uncertain");return posImportV2ReceiptSchema.parse(data);
+ if(!matchesPosImportV2Receipt(request,data))throw new ReceiptMismatchError("pos_import_uncertain");return posImportV2ReceiptSchema.parse(data);
 }
 
 /** Final refusal that names the mapping version an event/revision was already imported under. */

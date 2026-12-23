@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import * as Sentry from "@sentry/nextjs";
 import { requireRole } from "@/lib/api/auth";
 import { Errors } from "@/lib/api/errors";
+import { slugProblem } from "@/lib/wine-list/public-path";
 
 export const runtime = "nodejs";
 
@@ -52,18 +53,27 @@ export async function PATCH(
   if (typeof body.archived === "boolean") allowed.archived = body.archived;
   if (typeof body.slug === "string") {
     const trimmed = body.slug.trim().toLowerCase();
-    if (!trimmed) {
-      return Errors.unprocessable("invalid_slug", "Slug must not be empty.");
+    const problem = slugProblem(trimmed);
+    // The address the list already has is not a new choice, so it stays as it is.
+    let kept = false;
+    if (problem || trimmed !== body.slug) {
+      const { data: own, error: ownError } = await supabase
+        .from("wine_lists")
+        .select("slug")
+        .eq("id", id)
+        .eq("restaurant_id", restaurantId)
+        .maybeSingle();
+      if (ownError) {
+        console.error("wine_lists slug read failed:", ownError);
+        Sentry.captureException(ownError, {
+          tags: { surface: "wine-list", phase: "update-read" },
+          extra: { restaurantId, list_id: id },
+        });
+        return Errors.internal("Update failed.");
+      }
+      kept = own?.slug === body.slug;
     }
-    if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(trimmed)) {
-      return Errors.unprocessable(
-          "invalid_slug",
-          "Slug must contain only lowercase letters, numbers, and hyphens.",
-        );
-    }
-    if (trimmed.length > 50) {
-      return Errors.unprocessable("invalid_slug", "Slug must be 50 characters or fewer.");
-    }
+    if (problem && !kept) return Errors.unprocessable("invalid_slug", problem);
     // Check slug uniqueness within the same restaurant (BND-156: slugs are
     // scoped per-restaurant; two restaurants can each have "dinner").
     const { data: existing } = await supabase
@@ -73,13 +83,13 @@ export async function PATCH(
       .eq("restaurant_id", restaurantId)
       .neq("id", id)
       .maybeSingle();
-    if (existing) {
+    if (existing && !kept) {
       return Errors.conflict(
           "slug_collision",
           "This slug is already in use by another list in your restaurant.",
         );
     }
-    allowed.slug = trimmed;
+    allowed.slug = kept ? body.slug : trimmed;
   }
 
   if (Object.keys(allowed).length === 0) {

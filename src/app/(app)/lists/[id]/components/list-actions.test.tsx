@@ -69,7 +69,7 @@ describe("ListActions", () => {
    * wrapped onto two lines at 390px (three when Copy URL joins them).
    */
   it("keeps only Preview and Publish in the row when touchSized", async () => {
-    const { container } = await mount({ touchSized: true, isPublished: true, slug: "d" });
+    const { container } = await mount({ touchSized: true, isPublished: true, slug: "dinner" });
     const row = container.querySelector<HTMLElement>("[data-list-control-row]")!;
     const inRow = [...row.children].flatMap((child) =>
       child.matches("button,a") ? [child.textContent?.trim()] : [],
@@ -77,6 +77,14 @@ describe("ListActions", () => {
     expect(inRow).toEqual(["Preview", "Publish"]);
     expect(row.className ?? "").not.toContain("flex-wrap");
     expect(row.querySelector('[aria-label="More list actions"]')).not.toBeNull();
+  });
+
+  it("offers no link to copy when guests could not open it", async () => {
+    for (const slug of ["d", ".."]) for (const touchSized of [false, true]) {
+      const { container } = await mount({ touchSized, isPublished: true, slug });
+      if (touchSized) await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="More list actions"]')!.click());
+      expect(document.body.textContent).toContain("Print"); expect(document.body.textContent, slug).not.toContain("Copy URL");
+    }
   });
 
   it("keeps every demoted action reachable from the overflow menu", async () => {

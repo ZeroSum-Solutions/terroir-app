@@ -2,6 +2,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { announcePilotSessionChange, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { READ_LIMIT_MS, READ_TIMEOUT_MESSAGE } from "@/lib/pilot/read-fetch";
 import { TeamClient } from "./team-client";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
@@ -58,7 +59,157 @@ function type(element: Element | null, value: string) {
 }
 const button = (container: Element, text: string) => [...container.querySelectorAll("button")].find((item) => item.textContent === text);
 
+/** What someone looking at the page can see and use: nothing inside a hidden part. */
+const visible = (container: Element) => { const copy = container.cloneNode(true) as Element; copy.querySelectorAll("[hidden]").forEach((part) => part.remove()); return copy; };
+const never = () => new Promise<Response>(() => undefined);
+
+describe("a return to the tab", () => {
+  const other = { ...status, accountId: id(91), owned: [{ businessId: id(7), businessName: "Second account's place", venues: [] }] };
+  const working = () => ({ "GET /api/pilot/setup": () => Response.json(status), "GET /api/pilot/team": () => Response.json(listed([me, server])) });
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const comeBack = () => act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+  async function openTyping() {
+    routes = working();
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container); roots.push(root);
+    await act(async () => root.render(<TeamClient />));
+    await advance(1);
+    await act(async () => type(container.querySelector("input[type=email]"), "half@typed"));
+    return container;
+  }
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each([
+    ["the account check never answers", "GET /api/pilot/setup", never, READ_TIMEOUT_MESSAGE],
+    ["the account check fails", "GET /api/pilot/setup", () => Response.json({ message: "Setup is busy." }, { status: 503 }), "Setup is busy."],
+    ["the list never answers", "GET /api/pilot/team", never, READ_TIMEOUT_MESSAGE],
+  ])("hides the list when %s, and gives the same account its typing back", async (_what, route, answer, words) => {
+    const container = await openTyping();
+    const typed = container.querySelector("input[type=email]") as HTMLInputElement;
+    routes[route] = answer;
+    await comeBack();
+    await advance(READ_LIMIT_MS);
+    expect(visible(container).textContent).not.toContain("example.test");
+    expect(visible(container).querySelector("[role=alert]")?.textContent).toBe(`${words} Anything you typed is still here.`);
+    expect(typed.closest("[hidden][inert]")).not.toBeNull();
+    routes = working();
+    await act(async () => button(container, "Try again")!.click());
+    await advance(1);
+    expect(container.querySelector("input[type=email]")).toBe(typed);
+    expect(typed.value).toBe("half@typed");
+    expect(typed.closest("[hidden], [inert]")).toBeNull();
+    expect(visible(container).textContent).toContain("server@example.test");
+  });
+
+  it("hides the list the moment someone comes back, before the check answers, and gives the typing and focus back", async () => {
+    const container = await openTyping();
+    const typed = container.querySelector("input[type=email]") as HTMLInputElement;
+    typed.focus();
+    let answer: (value: Response) => void = () => undefined;
+    routes["GET /api/pilot/setup"] = () => new Promise<Response>((done) => { answer = done; });
+    let atOnce: Element | null = null;
+    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); atOnce = typed.closest("[hidden][inert]"); });
+    expect(atOnce).not.toBeNull();
+    expect(visible(container).textContent).not.toContain("example.test");
+    expect(visible(container).querySelector("[role=status]")?.textContent).toBe("Checking your account…");
+    typed.blur(); // a browser takes the focus off what it hides
+    // The account alone is not enough: the list has to be read again too.
+    let list: (value: Response) => void = () => undefined;
+    routes["GET /api/pilot/team"] = () => new Promise<Response>((done) => { list = done; });
+    await act(async () => answer(Response.json(status))); await advance(1);
+    expect(visible(container).textContent).not.toContain("example.test");
+    await act(async () => list(Response.json(listed([me, server])))); await advance(1);
+    expect(visible(container).textContent).toContain("server@example.test");
+    expect(typed.value).toBe("half@typed");
+    expect(document.activeElement).toBe(typed);
+  });
+
+  it("lets someone clear what they typed and leave when the check fails, but never while a change is being sent", async () => {
+    const leave = () => window.dispatchEvent(new Event("terroir:workspace-navigation", { cancelable: true }));
+    const container = await openTyping();
+    routes["GET /api/pilot/setup"] = () => Response.json({ message: "Setup is busy." }, { status: 503 });
+    await comeBack(); await advance(1);
+    expect(leave()).toBe(false);
+    await act(async () => button(container, "Clear what I typed")!.click());
+    expect(leave()).toBe(true);
+    expect(visible(container).textContent).not.toContain("Anything you typed is still here.");
+    routes = working(); await act(async () => button(container, "Try again")!.click()); await advance(1);
+    const email = container.querySelector("input[type=email]") as HTMLInputElement;
+    expect(email.value).toBe("");
+    await act(async () => type(email, "new@example.test"));
+    routes["POST /api/pilot/team"] = never;
+    await act(async () => button(container, "Give access")!.click());
+    routes["GET /api/pilot/setup"] = () => Response.json({ message: "Setup is busy." }, { status: 503 });
+    await comeBack(); await advance(1);
+    await act(async () => button(container, "Clear what I typed")!.click());
+    expect(leave()).toBe(false);
+  });
+
+  it.each([
+    ["another account", other],
+    ["the same account with another restaurant", { ...other, accountId: id(90) }],
+  ])("drops the earlier list as soon as the server names %s, and when the new list never answers", async (_what, next) => {
+    const container = await openTyping();
+    routes = { "GET /api/pilot/setup": () => Response.json(next), "GET /api/pilot/team": never };
+    await comeBack();
+    await advance(1);
+    expect(container.textContent).toBe("Loading your team…");
+    await advance(READ_LIMIT_MS);
+    expect(container.querySelector("[role=alert]")?.textContent).toBe(READ_TIMEOUT_MESSAGE);
+    expect(container.textContent).not.toContain("example.test");
+    expect(container.querySelector("input")).toBeNull();
+  });
+
+  it("keeps the restaurant picker while another of the owner's restaurants loads, without the earlier list", async () => {
+    const second = { businessId: id(4), businessName: "Second Table", venues: [] };
+    routes = { ...working(), "GET /api/pilot/setup": () => Response.json({ ...status, owned: [...status.owned, second] }) };
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container); roots.push(root);
+    await act(async () => root.render(<TeamClient />));
+    await advance(1);
+    const picker = container.querySelector("select")!;
+    routes["GET /api/pilot/team"] = never;
+    await act(async () => { picker.value = id(4); picker.dispatchEvent(new Event("change", { bubbles: true })); });
+    await advance(1);
+    expect(container.querySelector("select")).toBe(picker);
+    expect(picker.value).toBe(id(4));
+    expect(container.textContent).toContain("Loading your team…");
+    expect(container.textContent).not.toContain("example.test");
+  });
+
+  it("shows nothing of the earlier account when the account check times out and then names another", async () => {
+    const container = await openTyping();
+    routes = { "GET /api/pilot/setup": never };
+    await comeBack();
+    await advance(READ_LIMIT_MS);
+    expect(visible(container).textContent).not.toContain("example.test");
+    routes = { "GET /api/pilot/setup": () => Response.json(other), "GET /api/pilot/team": () => Response.json({ ...listed([{ ...me, email: "second@example.test" }]), businessId: id(7) }) };
+    await act(async () => button(container, "Try again")!.click());
+    await advance(1);
+    expect(container.textContent).toContain("second@example.test (you)");
+    expect(container.textContent).not.toContain("server@example.test");
+    expect((container.querySelector("input[type=email]") as HTMLInputElement).value).toBe("");
+  });
+});
+
 describe("team access", () => {
+  it("says a list that never answers is taking too long, and tries again when asked", async () => {
+    vi.useFakeTimers();
+    try {
+      routes = { "GET /api/pilot/setup": () => new Promise<Response>(() => undefined) };
+      const container = document.createElement("div"); document.body.append(container);
+      const root = createRoot(container); roots.push(root);
+      await act(async () => root.render(<TeamClient />));
+      await act(async () => { await vi.advanceTimersByTimeAsync(READ_LIMIT_MS); });
+      expect(container.querySelector("[role=alert]")?.textContent).toBe(READ_TIMEOUT_MESSAGE);
+      routes = { "GET /api/pilot/setup": () => Response.json(status), "GET /api/pilot/team": () => Response.json(listed([me, server])) };
+      await act(async () => button(container, "Try again")!.click());
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(container.textContent).toContain("owner@example.test (you)");
+    } finally { vi.useRealTimers(); }
+  });
+
   it("lists access with venue-style dates and never offers to change your own", async () => {
     routes = { "GET /api/pilot/setup": () => Response.json(status), "GET /api/pilot/team": () => Response.json(listed([me, server])) };
     const container = await mount();

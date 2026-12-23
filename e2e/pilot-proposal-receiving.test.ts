@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { submitSignIn } from "./sign-in";
 import { createPilotFreshFixture, type PilotFreshFixture } from "../src/test/fixtures/pilot-fresh";
 
 /**
@@ -66,14 +67,7 @@ async function api(page: Page, path: string, body?: unknown): Promise<Answer> {
 }
 
 async function signIn(page: Page): Promise<void> {
-  const actor = live().actors.a1Cost;
-  await page.goto("/pilot");
-  await page.getByLabel("Email", { exact: true }).fill(actor.email);
-  await page.getByLabel("Password", { exact: true }).fill(actor.password);
-  const session = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === "/api/pilot/session" && response.request().method() === "POST");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  expect((await session).status()).toBe(200);
+  await submitSignIn(page, live().actors.a1Cost);
   await page.waitForURL("**/pilot/start**");
 }
 
@@ -82,8 +76,9 @@ function receiveIntent(sourceRef: string) {
   return { kind: "receive.commit", proposalId: randomUUID(), operationKey: randomUUID(), approvalId, packageId, packageCount: "2", sourceRef };
 }
 
+/** The card is named after its wine, which both proposals share, so its delivery reference tells them apart. */
 function card(page: Page, sourceRef: string) {
-  return page.getByRole("article", { name: `Proposal ${sourceRef}` });
+  return page.getByRole("article", { name: /^Receipt: / }).filter({ hasText: `Reference: ${sourceRef}.` });
 }
 
 test.describe("pilot receiving proposal", () => {
@@ -114,7 +109,7 @@ test.describe("pilot receiving proposal", () => {
   test("a proposal is confirmed once, undone once, and a second one is rejected", async ({ page }) => {
     await signIn(page);
     await page.goto(`/pilot/today${scopeQuery()}`);
-    await expect(page.getByText("Nothing is waiting for you.")).toBeVisible();
+    await expect(page.getByText("Nothing needs a decision.")).toBeVisible();
 
     // The role proposes. A retry with the same body returns the same proposal.
     const intent = receiveIntent(`AGENT-${live().runId}`);
@@ -135,7 +130,7 @@ test.describe("pilot receiving proposal", () => {
     const pending = card(page, intent.sourceRef);
     await expect(pending).toContainText("Receive 2 bottles");
     await expect(pending).toContainText("Waiting for a decision");
-    await expect(page.getByText("1 waiting for you.")).toBeVisible();
+    await expect(page.getByText("1 item needs a decision.")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     for (const name of ["Confirm receipt", "Reject"]) {
       const box = await pending.getByRole("button", { name }).boundingBox();

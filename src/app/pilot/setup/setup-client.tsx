@@ -1,20 +1,24 @@
 "use client";
 
 import Link from "next/link";
+import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { setupStatusViewSchema, type SetupStatusView } from "@/domains/setup/onboarding-contract";
 import { workspaceHref, workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { CreateRestaurantForm } from "./create-restaurant-form";
+import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "./held-screen";
 import { NextSteps } from "./next-steps";
-import { CARD, INPUT, PRIMARY_LINK, clearSetupStorage, sendSetup, useSessionRevision } from "./setup-api";
+import { CARD, INPUT, PRIMARY_LINK, clearSetupStorage, sendSetup, useSessionRevision, type Refused } from "./setup-api";
 import { AddVenueForm, VenueEditor } from "./venue-panel";
 import { WineEntry } from "./wine-entry";
 
+/** The workspaces read behind the next steps: under way, answered, or failed with these words. */
+type Links = { kind: "reading"; again: boolean } | { kind: "read" } | { kind: "failed"; message: string };
 type Load =
   | { kind: "loading" } | { kind: "signed-out" }
   | { kind: "unavailable"; message: string }
-  | { kind: "ready"; status: SetupStatusView; contexts: WorkspaceContext[]; session: number };
+  | { kind: "ready"; status: SetupStatusView; contexts: WorkspaceContext[]; links: Links; confirmed: Confirmed; session: number; asked: number };
 
 /**
  * The page follows what the server says the account has, so a reload, another tab or a lost answer resumes at the
@@ -27,38 +31,59 @@ export function SetupClient() {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [businessId, setBusinessId] = useState<string | null>(null);
   const [venueId, setVenueId] = useState<string | null>(null);
+  const [again, setAgain] = useState(0);
   useEffect(() => {
+    // Coming back to the tab only reads again. Until that says whose page this is, the page is held out of sight.
+    const failed = (sent: Refused) => setLoad((shown) => mayPass(sent) && shown.kind === "ready" && shown.session === session.changes && shown.asked === reload
+      ? { ...shown, confirmed: failedAt(session.checks, sent.message) }
+      : sent.status === 401 ? { kind: "signed-out" } : { kind: "unavailable", message: sent.message });
     const controller = new AbortController();
     void (async () => {
       const status = await sendSetup("/api/pilot/setup", setupStatusViewSchema, { signal: controller.signal });
       if (controller.signal.aborted) return;
       if (status.ok) clearSetupStorage(status.data.accountId);
-      if (!status.ok) {
-        setLoad(status.status === 401 ? { kind: "signed-out" } : { kind: "unavailable", message: status.message });
-        return;
-      }
-      let contexts: WorkspaceContext[] = [];
-      if (status.data.owned.length > 0) {
-        const workspaces = await sendSetup("/api/pilot/workspaces", workspacesSchema, { signal: controller.signal });
-        if (controller.signal.aborted) return;
-        if (workspaces.ok) contexts = workspaces.data.contexts;
-      }
-      setLoad({ kind: "ready", status: status.data, contexts, session: session.changes });
+      if (!status.ok) { failed(status); return; }
+      const { accountId, owned } = status.data;
+      // Shown before the next read: another account's page goes now, and the same account's comes back.
+      setLoad((shown) => {
+        const same = shown.kind === "ready" && shown.session === session.changes && shown.status.accountId === accountId ? shown : null;
+        return { kind: "ready", status: status.data, contexts: same?.contexts ?? [], confirmed: confirmedAt(session.checks), session: session.changes, asked: reload,
+          links: owned.length > 0 ? { kind: "reading", again: same !== null && (same.links.kind === "failed" || same.links.kind === "reading" && same.links.again) } : { kind: "read" } };
+      });
+      if (owned.length === 0) return;
+      const workspaces = await sendSetup("/api/pilot/workspaces", workspacesSchema, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (!workspaces.ok && workspaces.status === 401) { setLoad({ kind: "signed-out" }); return; }
+      // When only the workspaces are slow to answer, the next steps already on the page stay as they were.
+      setLoad((shown) => shown.kind !== "ready" ? shown : workspaces.ok
+        ? { ...shown, contexts: workspaces.data.contexts, links: { kind: "read" } }
+        : { ...shown, contexts: workspaces.code === "TIMEOUT" ? shown.contexts : [], links: { kind: "failed", message: workspaces.message } });
     })();
     return () => controller.abort();
-  }, [session.checks, session.changes, reload]);
+  }, [session.checks, session.changes, reload, again]);
   const refresh = () => setReload((value) => value + 1);
+  // Unlike `refresh`, this follows no change, so what was typed is kept if it fails too.
+  const checkAgain = () => {
+    setLoad((shown) => shown.kind !== "ready" ? shown : { ...shown, confirmed: { ...shown.confirmed, failed: null }, links: { kind: "reading", again: true } });
+    setAgain((value) => value + 1);
+  };
 
   if (load.kind === "loading" || (load.kind === "ready" && load.session !== session.changes)) return <p role="status" className="text-control text-ink-soft">Loading your setup…</p>;
   if (load.kind === "signed-out") return <p className="text-control">Sign in to set up your restaurant. <Link href="/login" className="underline focus-ring">Sign in</Link></p>;
-  if (load.kind === "unavailable") return <p role="alert" className="text-control text-risk-ink">{load.message} Reload the page to try again.</p>;
-  const { status, contexts } = load;
+  if (load.kind === "unavailable") return (
+    <div className="grid justify-items-start gap-md">
+      <p role="alert" className="text-control text-risk-ink">{load.message}</p>
+      <PressButton onClick={() => { setLoad({ kind: "loading" }); refresh(); }}>Try again</PressButton>
+    </div>
+  );
+  const { status, contexts, links } = load;
+  const page = (content: ReactNode) => <HeldScreen held={heldBy(load.confirmed, session.checks)} onRetry={checkAgain}>{content}</HeldScreen>;
   const account = status.accountId;
-  if (status.actor === "disabled") return <p role="alert" className={CARD}>This account is turned off. Ask the restaurant&apos;s owner to check it.</p>;
+  if (status.actor === "disabled") return page(<p role="alert" className={CARD}>This account is turned off. Ask the restaurant&apos;s owner to check it.</p>);
 
   const business = status.owned.find((item) => item.businessId === businessId) ?? status.owned[0];
   if (!business) {
-    return (
+    return page(
       <div key={account} className="grid gap-lg">
         {status.otherAccess ? (
           <section className={CARD}>
@@ -70,14 +95,14 @@ export function SetupClient() {
           <p className="text-control text-ink-soft">Joining a restaurant that already uses Terroir? Ask its owner to give your email address access, then reload this page. Only create one here if it&apos;s yours.</p>
         )}
         <CreateRestaurantForm account={account} onCreated={refresh} />
-      </div>
+      </div>,
     );
   }
 
   const venue = business.venues.find((item) => item.venueId === venueId) ?? business.venues[0];
-  if (!venue) return <p role="alert" className="text-control text-risk-ink">This restaurant has no venue this page can show. Reload the page to try again.</p>;
+  if (!venue) return page(<p role="alert" className="text-control text-risk-ink">This restaurant has no venue this page can show. Reload the page to try again.</p>);
   const context = contexts.find((item) => item.kind === "business" && item.tenantId === business.businessId && item.venueId === venue.venueId);
-  return (
+  return page(
     <div key={account} className="grid gap-xl">
       <section className={CARD} aria-labelledby="setup-restaurant">
         <p className="text-micro uppercase tracking-wide text-accent">Step 1 of 3 · Done</p>
@@ -119,10 +144,17 @@ export function SetupClient() {
         <h2 id="setup-next" className="font-serif text-subheading">Start using Terroir</h2>
         {context
           ? <NextSteps context={context} listedWines={venue.listedWines} />
-          : <p role="alert" className="text-control text-risk-ink">Your new venue isn&apos;t showing yet. Reload the page in a moment.</p>}
+          : (
+            <div className="grid justify-items-start gap-md">
+              {links.kind === "reading"
+                ? <p role="status" className="text-control text-ink-soft">Loading your next steps…</p>
+                : <p role="alert" className="text-control text-risk-ink">{links.kind === "failed" ? links.message : "Your new venue isn't showing yet. Try again in a moment."}</p>}
+              {links.kind !== "reading" || links.again ? <PressButton onClick={checkAgain}>Try again</PressButton> : null}
+            </div>
+          )}
         {context ? <Link href={workspaceHref("/pilot/setup/venue", context)} className="inline-flex min-h-11 items-center text-control underline focus-ring">Set this venue&apos;s time zone and currency</Link> : null}
         <Link href="/pilot/team" className="inline-flex min-h-11 items-center text-control underline focus-ring">Give your team access</Link>
       </section>
-    </div>
+    </div>,
   );
 }

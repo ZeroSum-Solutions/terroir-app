@@ -41,10 +41,24 @@ export function venueTime(iso: string, timeZone?: string): string | null {
   try { return new Intl.DateTimeFormat("en-US", { ...show, timeZone }).format(at); } catch { return null; }
 }
 
-/** The reader's own reason, without the part every reason ends in. */
-export const plainReason = (message: string): string => message
+const NO_EARLIER_COUNT = "There’s no earlier count to compare it with.";
+/** Said when no count can be read at all. The count screen leaves these out, because it says what to do instead. */
+export const NO_COUNT_NOTES = ["No count has been recorded here.", "No count was recorded at that time.", "The last count had no wines in it."] as const;
+/** Reasons written in the comparison's own terms, and what to say instead. */
+const REASONS: readonly (readonly [string, string])[] = [
+  ["No committed closing count session was found for this venue, so closing-shift reconciliation is unavailable.", NO_COUNT_NOTES[0]],
+  ["No committed closing count session matched the requested cutoff.", NO_COUNT_NOTES[1]],
+  ["The closing count session has no counted packages in scope.", NO_COUNT_NOTES[2]],
+  ["Opening count is missing for this package.", NO_EARLIER_COUNT],
+  ["Opening count is missing for every package in the closing count.", NO_EARLIER_COUNT],
+  ["Opening count is missing for this package, and too much has changed since to check whether its earlier deliveries were used up by then.",
+    "There’s no earlier count of this wine, and too much has changed to check whether its earlier deliveries were used up."],
+];
+
+/** The reader's own reason in staff words, without the part every reason ends in. */
+export const plainReason = (message: string): string => REASONS.reduce((text, [said, words]) => text.replace(said, words), message
   .replace(/,? so expected stock and variance are unavailable(?: for it)?\./gi, ".")
-  .replace(/ ?Expected stock and variance are unavailable\./gi, "").trim();
+  .replace(/ ?Expected stock and variance are unavailable\./gi, "").trim());
 
 /** What a report says about itself, beyond the reasons its wines already give. */
 export function reportNotes(reason: string | undefined, rows: readonly { message: string }[]): string[] {

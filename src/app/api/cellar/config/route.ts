@@ -143,12 +143,22 @@ export async function PATCH(request: NextRequest) {
   }
 
   // Fetch existing config to read the current labels.
-  const { data: existing } = await supabase
+  const { data: existing, error: readError } = await supabase
     .from("cellar_config")
     .select("id, labels")
     .eq("restaurant_id", restaurantId)
     .limit(1)
-    .single();
+    .maybeSingle();
+
+  // A failed read is not "no configuration": creating one here would hide the saved sections.
+  if (readError) {
+    console.error("cellar_config read before patch failed:", readError);
+    Sentry.captureException(readError, {
+      tags: { surface: "cellar-config", phase: "patch-read" },
+      extra: { restaurantId },
+    });
+    return Errors.internal("Your cellar setup couldn't be read, so nothing was saved. Try again.");
+  }
 
   if (!existing) {
     // No config yet — create one with the provided data.
