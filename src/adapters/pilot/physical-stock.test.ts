@@ -65,6 +65,17 @@ describe("location-composite stock pagination", () => {
     expect(filters).toContainEqual(["stock_balances", "eq", "account.location.venue_id", scope.venueId]);
     expect(filters).toContainEqual(["stock_balances", "eq", "lot.disposition.line.receipt.venue_id", scope.venueId]);
   });
+  it("carries when each delivery arrived, and leaves it out when a row has none", async () => {
+    const dated = balanceRow(lotRow(id(5), id(30)));
+    const receipt = { ...dated.lot.disposition.line.receipt, received_at: "2026-12-01T09:00:00.123456+00:00" };
+    dated.lot.disposition.line = { ...dated.lot.disposition.line, receipt };
+    const fixture = pagedClient([[dated, lotRow(id(6), id(30))]]);
+    const { lots } = await readPhysicalStock(fixture.client, scope);
+    expect(lots.map(lot => lot.receivedAt)).toEqual(["2026-12-01T09:00:00.123456+00:00", undefined]);
+    expect("receivedAt" in lots[1]).toBe(false);
+    const columns = fixture.calls.find(call => call[0] === "stock_balances" && call[1] === "select")![2];
+    expect(columns).toMatch(/receipt:receipts![a-z_]+!inner\(id,owner_tenant_id,venue_id,received_at\)/);
+  });
   it("refuses an invalid cursor before interpolating any filter", async () => {
     const first = Array.from({ length: 1000 }, () => lotRow(id(599), id(31)));
     first[999] = { ...first[999], custody_location_id: "bad),tenant.eq.other" };
