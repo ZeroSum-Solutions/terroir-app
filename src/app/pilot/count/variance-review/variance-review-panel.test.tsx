@@ -1,122 +1,116 @@
-import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-import {
-  DEMO_CLOSING_SHIFT_IDS,
-  DEMO_CUTOFF_AT,
-  buildDemoClosingShiftInput,
-  buildDemoClosingShiftWindow,
-  buildIncompleteHistoryDemoWindow,
-  runScopedReconciliation,
-} from "@/adapters/pilot/reconciliation";
+import { buildDemoClosingShiftInput, buildDemoClosingShiftWindow, buildIncompleteHistoryDemoWindow, runScopedReconciliation } from "@/adapters/pilot/reconciliation";
+import { NO_SALES_ACCESS, TWO_COUNTS_NEEDED } from "@/domains/pilot/reconciliation/plain-words";
+import { cleanup, click, mount } from "@/test/render";
 import { VarianceReviewPanel } from "./variance-review-panel";
+import type { ComparedWine, UncomparedWine, VarianceReviewView } from "./variance-review-view";
 
-let root: Root;
-let container: HTMLDivElement;
+vi.mock("motion/react", () => ({ motion: { button: ({ children, whileTap: _tap, transition: _transition, ...dom }: Record<string, unknown>) => createElement("button", dom, children as ReactNode) } }));
+beforeEach(() => { vi.spyOn(window, "matchMedia").mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as MediaQueryList); });
+afterEach(async () => { await cleanup(); vi.restoreAllMocks(); });
 
-beforeEach(() => {
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
+const window_ = { openingAt: "2026-12-19T23:00:00.000000Z", cutoff: "2026-12-20T23:00:00.000000Z", openingBasis: "count", closingSessionIds: ["b"] };
+const compared = (label: string, expected: number, counted: number, extra: Partial<ComparedWine> = {}): ComparedWine => ({
+  status: "available", packageId: label, label, citations: [], linkedCount: 0, candidates: [], window: window_,
+  expected, counted, variance: counted - expected, unexplained: counted - expected, ...extra,
 });
-
-afterEach(async () => {
-  await act(async () => root.unmount());
-  document.body.innerHTML = "";
-  vi.restoreAllMocks();
+const uncompared = (label: string, extra: Partial<UncomparedWine> = {}): UncomparedWine => ({
+  status: "unavailable", packageId: label, label, citations: [], window: window_, counted: 750, reason: "incomplete_history",
+  message: "Two counts of this wine carry the same time, so expected stock and variance are unavailable.", ...extra,
 });
+const view = (packages: VarianceReviewView["packages"], extra: Partial<VarianceReviewView> = {}): VarianceReviewView => ({
+  isSyntheticDemo: false, openingAt: window_.openingAt, cutoff: window_.cutoff, posIncluded: true, packages, ...extra,
+});
+const text = (node: Element | null | undefined) => node?.textContent?.replace(/\s/g, " ") ?? "";
+const summary = (container: Element) => text(container.querySelector("[data-variance-summary]"));
+const row = (container: Element, id: string) => container.querySelector(`[data-package-id="${id}"]`)!;
+const figures = (item: Element) => [...item.querySelectorAll("dl > div")].map(figure => text(figure));
+/** "375 ml short" → 375; "2,250 ml" → 2250. */
+const amount = (node: Element) => Number(/([\d,]+) ml/.exec(text(node))![1].replace(/,/g, ""));
 
 describe("VarianceReviewPanel", () => {
-  it("renders live closing-shift cutoff, amounts, invariant note, and clickable evidence citations", async () => {
-    const view = buildDemoClosingShiftWindow();
-    const onSelectCitation = vi.fn();
-
-    await act(async () => {
-      root.render(<VarianceReviewPanel view={view} onSelectCitation={onSelectCitation} />);
-    });
-
-    const text = container.textContent ?? "";
-    expect(text).toContain("Exact count records observed quantity; reconciliation explains movements separately.");
-    expect(text).toContain(DEMO_CUTOFF_AT);
-    expect(text).toContain("1,350 ml");
-    expect(text).toContain("975 ml");
-    expect(text).toContain("-300 ml");
-    expect(text).toContain("-75 ml");
-    expect(text).toContain("Unlinked pour");
-    expect(text).toContain("Void or refund");
-    expect(text).toContain("1 linked sale+pour pair counted once.");
-    expect(text).toContain("Synthetic closing shift (demo)");
-
-    const evidenceButton = container.querySelector<HTMLButtonElement>(
-      `button[data-evidence-id="${DEMO_CLOSING_SHIFT_IDS.unlinkedPourId}"]`,
-    );
-    expect(evidenceButton).not.toBeNull();
-    await act(async () => evidenceButton!.click());
-
-    expect(onSelectCitation).toHaveBeenCalledWith(
-      expect.objectContaining({ id: DEMO_CLOSING_SHIFT_IDS.unlinkedPourId, kind: "event" }),
-    );
-    const region = container.querySelector('[role="region"][aria-label="Selected evidence"]');
-    expect(region?.textContent).toContain(DEMO_CLOSING_SHIFT_IDS.unlinkedPourId);
+  it("lists short, then over, then what couldn’t be compared with why, then matching", async () => {
+    const container = await mount(<VarianceReviewPanel timeZone="UTC" view={view([
+      compared("Match", 750, 750), uncompared("Unknown"), compared("Over", 750, 770), compared("Little short", 750, 700), compared("Very short", 1500, 100),
+    ])} />);
+    expect([...container.querySelectorAll("[data-package-id]")].map(item => item.getAttribute("data-package-id"))).toEqual(["Very short", "Little short", "Over", "Unknown", "Match"]);
+    expect(summary(container)).toBe("2 wines short, 1 over, 1 couldn’t be compared, 1 matches.");
+    expect(text(container.querySelector("[data-variance-window]"))).toBe("From Dec 19, 11:00 PM to Dec 20, 11:00 PM. Each wine is compared between its own two counts.");
+    expect(figures(row(container, "Very short"))).toEqual(["Expected1,500 ml", "Counted100 ml", "Gap1,400 ml short"]);
+    expect(figures(row(container, "Over"))).toEqual(["Expected750 ml", "Counted770 ml", "Gap20 ml over"]);
+    expect(figures(row(container, "Unknown"))).toEqual(["ExpectedNot known", "Counted750 ml", "GapNot known"]);
+    expect(text(row(container, "Unknown").querySelector("[data-variance-reason]"))).toBe("Two counts of this wine carry the same time.");
+    expect(figures(row(container, "Match"))).toEqual(["Expected750 ml", "Counted750 ml", "GapNone"]);
+    expect(row(container, "Match").closest("details")!.open).toBe(false);
   });
 
-  it("renders an explicit unavailable state when history is incomplete without fabricating zero variance", async () => {
-    const ambiguous = buildIncompleteHistoryDemoWindow();
-    await act(async () => {
-      root.render(<VarianceReviewPanel view={ambiguous} />);
-    });
-
-    const pkgCard = container.querySelector('[data-reconciliation-status="unavailable"]');
-    expect(pkgCard).not.toBeNull();
-    expect(container.textContent).toContain("Reconciliation unavailable");
-    expect(container.textContent).toContain("975 ml");
-    expect(container.textContent).toContain("Conflicting POS source revisions");
-    expect(container.textContent).not.toContain("1,350 ml");
-
-    const incomplete = runScopedReconciliation(buildDemoClosingShiftInput(), {
-      historyIncomplete: true,
-      historyReason: "Opening stock count is missing for this shift.",
-    });
-    await act(async () => {
-      root.render(<VarianceReviewPanel view={incomplete} />);
-    });
-
-    expect(container.textContent).toContain("Opening stock count is missing for this shift.");
-    expect(container.querySelector('[data-reconciliation-status="unavailable"]')).not.toBeNull();
-    expect(container.textContent).toContain("Unavailable");
-    expect(container.textContent).toContain("975 ml");
+  it("shows explained parts and the rest adding up to the gap, from the worked example", async () => {
+    const container = await mount(<VarianceReviewPanel view={buildDemoClosingShiftWindow()} timeZone="UTC" />);
+    const wine = container.querySelector("[data-package-id]")!;
+    expect(figures(wine)).toEqual(["Expected1,350 ml", "Counted975 ml", "Gap375 ml short"]);
+    const causes = [...wine.querySelectorAll("[data-variance-cause]")];
+    expect(causes.map(text)).toEqual(["May be a pour with no matching sale150 ml", "May be a voided or refunded sale150 ml"]);
+    const rest = wine.querySelector("[data-variance-unexplained]")!;
+    expect(text(rest)).toBe("Not explained yet75 ml");
+    expect(causes.reduce((sum, item) => sum + amount(item), 0) + amount(rest)).toBe(amount(wine.querySelector("dl > div:last-child dd")!));
+    expect(text(container)).toContain("This is an invented example, not your stock.");
+    expect(text(container)).toContain("1 sale is matched to a pour, so each is counted once.");
+    expect(text(container)).toContain("Pour · 150 ml · Dec 20,");
   });
 
-  it("shows each wine's own count times, a wine nobody counted, and why a partial report may be short", async () => {
-    const view = buildDemoClosingShiftWindow();
-    const [compared] = view.packages;
-    const { packages: [refused] } = buildIncompleteHistoryDemoWindow();
-    if (refused.status !== "unavailable") throw new Error("expected an unavailable row");
-    const window = { openingBasis: "count" as const, openingSessionIds: ["a"], closingSessionIds: ["b"] };
-    await act(async () => {
-      root.render(<VarianceReviewPanel view={{
-        ...view, status: "partial", unavailableReason: "Wines counted earlier may be missing.",
-        packages: [
-          { ...compared, packageId: "p1", note: "A later delivery is not counted yet.", window: { ...window, openingAt: "2026-12-19T23:00:00.000000Z", cutoff: "2026-12-20T23:00:00.000000Z" } },
-          { ...compared, packageId: "p2", window: { ...window, openingBasis: "first_delivery", openingAt: "2026-12-18T12:00:00.000000Z", cutoff: "2026-12-20T23:30:00.000000Z" } },
-          { ...refused, packageId: "p3", window: { ...window, openingBasis: "none", openingAt: null, cutoff: "2026-12-17T10:15:00.000000Z" } },
-          { ...refused, packageId: "p4", counted: null, count: null, window: { openingBasis: "none", openingAt: null, cutoff: "2026-12-20T23:30:00.000000Z", openingSessionIds: [], closingSessionIds: [] } },
-        ],
-      }} />);
-    });
+  it("shows no ID, raw time or system word anywhere, in text or labels", async () => {
+    const nameless = runScopedReconciliation(buildDemoClosingShiftInput());
+    const incomplete = runScopedReconciliation(buildDemoClosingShiftInput(), { historyIncomplete: true });
+    for (const shown of [buildDemoClosingShiftWindow(), buildIncompleteHistoryDemoWindow(), nameless, incomplete]) {
+      const container = await mount(<VarianceReviewPanel view={shown} timeZone="UTC" />);
+      const read = [text(container), ...[...container.querySelectorAll("*")].flatMap(node => ["aria-label", "title", "datetime", "href", "alt"].flatMap(name => node.getAttribute(name) ?? []))].join("\n");
+      expect(read).not.toMatch(/[0-9a-f]{8}|\d{4}-\d{2}-\d{2}|\d{2}:\d{2}:\d{2}|_|\bUTC\b/i);
+      expect(read).not.toMatch(/reconcil|variance|attributed|unavailable|evidence|cutoff|\bPOS\b|\bpackage\b|\brev\b|synthetic closing|linked/i);
+      expect(container.querySelector("svg, canvas, img")).toBeNull();
+      await cleanup();
+    }
+  });
 
-    const card = (packageId: string) => container.querySelector(`[data-package-id="${packageId}"]`)!;
-    const shown = (packageId: string) => card(packageId).querySelector("[data-package-window]")?.textContent;
-    expect(shown("p1")).toBe("Counted 2026-12-19 23:00 UTC to 2026-12-20 23:00 UTC");
-    expect(shown("p2")).toBe("No stock at 2026-12-18 12:00 UTC, then counted 2026-12-20 23:30 UTC");
-    expect(card("p1").querySelector('[role="note"]')?.textContent).toBe("A later delivery is not counted yet.");
-    expect(card("p2").querySelector('[role="note"]')).toBeNull();
-    expect(shown("p3")).toBe("Counted 2026-12-17 10:15 UTC, with no earlier count to compare");
-    expect(shown("p4")).toBe("Not counted by 2026-12-20 23:30 UTC");
-    expect(card("p4").querySelector("dd")?.textContent).toBe("Not counted");
-    expect(container.querySelector("header")?.textContent).toContain("Wines counted earlier may be missing.");
-    expect(container.querySelector("header")?.textContent).toContain("Each wine is compared between its own two counts.");
+  it("says when nothing explains a gap, and names competing records without giving them an amount", async () => {
+    const container = await mount(<VarianceReviewPanel view={view([
+      compared("Bare", 750, 700), compared("Full", 750, 600, { unexplained: 0, candidates: [{ kind: "unmatched_pour", attributedMl: -150 }, { kind: "late_receipt", attributedMl: 0 }] }),
+    ])} />);
+    expect(text(row(container, "Bare"))).toContain("Nothing on record explains it.Not explained yet50 ml");
+    expect(text(row(container, "Full"))).toContain("Not explained yet0 ml");
+    expect(text(row(container, "Full"))).toContain("Also on record, but none of the gap is put down to it: a delivery recorded late.");
+    expect(row(container, "Full").querySelectorAll("[data-variance-cause]")).toHaveLength(1);
+    expect(text(container)).toContain("on this device’s clock");
+  });
+
+  it("covers everything matching, no earlier count, no counts at all and no access to sales", async () => {
+    const shown = async (value: VarianceReviewView) => { const container = await mount(<VarianceReviewPanel view={value} />); const said = { summary: summary(container), all: text(container), rows: container.querySelectorAll("[data-package-id]").length }; await cleanup(); return said; };
+    expect((await shown(view([compared("A", 5, 5), compared("B", 0, 0)]))).summary).toBe("Everything matches: 2 wines.");
+    expect((await shown(view([compared("A", 5, 5), uncompared("B")]))).summary).toBe("Everything that could be compared matches: 1 wine.");
+    const first = await shown(view([uncompared("A", { window: { ...window_, openingAt: null, openingBasis: "none" }, message: "Opening count is missing for every package in the closing count, so expected stock and variance are unavailable." })],
+      { unavailableReason: "Opening count is missing for every package in the closing count, so expected stock and variance are unavailable." }));
+    expect(first.summary).toBe("There’s nothing to compare yet."); expect(first.all).toContain("There’s no earlier count to compare it with."); expect(first.all).not.toContain("Some records couldn’t");
+    const none = await shown(view([], { unavailableReason: "No committed closing count session was found for this venue, so closing-shift reconciliation is unavailable." }));
+    expect(none.summary).toBe("There’s nothing to compare yet."); expect(none.all).toContain(TWO_COUNTS_NEEDED);
+    const denied = await shown(view([uncompared("A", { message: "POS reconciliation access is not assigned." })], { posIncluded: false, unavailableReason: "POS reconciliation access is not assigned." }));
+    expect(denied.summary).toBe(NO_SALES_ACCESS); expect(denied.rows).toBe(0); expect(denied.all).not.toContain("nothing to compare");
+  });
+
+  it("says what the report leaves out: unmatched sales, a later delivery and a wine nobody counted", async () => {
+    const container = await mount(<VarianceReviewPanel timeZone="UTC" view={view([
+      compared("A", 750, 700, { note: "A delivery of this wine arrived after this count and has not been counted yet." }),
+      uncompared("B", { counted: null, message: "A delivery of this wine arrived and no count has covered the wine since, so expected stock and variance are unavailable.", window: { ...window_, openingAt: null, openingBasis: "none", closingSessionIds: [] } }),
+    ], { unmappedPos: { status: "unavailable" } })} />);
+    expect(text(container)).toContain("Sales that aren’t matched to a wine couldn’t be checked.");
+    expect(text(row(container, "A").querySelector('[role="note"]'))).toBe("A delivery of this wine arrived after this count and has not been counted yet.");
+    expect(figures(row(container, "B"))).toEqual(["ExpectedNot known", "CountedNot counted", "GapNot known"]);
+    expect(text(row(container, "B"))).toContain("Not counted by Dec 20, 11:00 PM");
+  });
+
+  it("shows a long group eight at a time", async () => {
+    const container = await mount(<VarianceReviewPanel view={view(Array.from({ length: 11 }, (_, index) => compared(`W${index}`, 750, 700 - index)))} />);
+    expect(container.querySelectorAll("[data-package-id]")).toHaveLength(8);
+    const more = container.querySelector("button")!; expect(more.textContent).toBe("Show 3 more");
+    await click(more); expect(container.querySelectorAll("[data-package-id]")).toHaveLength(11); expect(more.textContent).toBe("Show fewer");
   });
 });
