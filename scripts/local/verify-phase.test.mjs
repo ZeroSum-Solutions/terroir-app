@@ -335,7 +335,8 @@ test("the repository's live suites: the shared-fixture ones run, the legacy ones
 
 /** The live suites admitted on main. */
 const ADMITTED_LIVE_SUITES = ["src/adapters/agents/context/agent-context-live.test.ts", "src/adapters/agents/context/agent-context-entities-live.test.ts",
-  "src/adapters/agents/tools/agent-tools-live.test.ts", "src/adapters/pilot/agent/agent-viewer-live.test.ts",
+  "src/adapters/agents/tools/agent-tools-live.test.ts", "src/adapters/agents/tools/stock-summary-live.test.ts",
+  "src/adapters/pilot/agent/agent-viewer-live.test.ts",
   "src/lib/pilot/scope-context-bounds-live.test.ts", "src/test/fixtures/pilot-fresh-live.test.ts", "src/test/fixtures/live-journal-live.test.ts"];
 
 /** Admission over in-memory probes read beside the real repository; returns the refusal message or "admitted". */
