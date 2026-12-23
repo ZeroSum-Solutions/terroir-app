@@ -122,7 +122,7 @@ export async function readSessionReconciliations(
 /** Every row of a venue table whose `column` holds one of `values`. Each list is read to its end. */
 export async function readScopedByValues<T extends Record<string, unknown>>(
   client: ReceivingDb, table: string, columns: string, schema: z.ZodType<T>, scope: CustodyScope,
-  column: keyof T & string, values: readonly string[],
+  column: string, values: readonly string[],
 ): Promise<T[]> {
   const allowed = new Set(values);
   const rows = await inTurns(chunked([...allowed].sort()).map((chunk) => () =>
