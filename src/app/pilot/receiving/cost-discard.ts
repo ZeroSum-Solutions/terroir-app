@@ -17,7 +17,7 @@ function unchanged(scope: ReceivingScope, believed: Believed) {
   const now = readCostPointer(scope); return believed ? now?.id === believed.id && now.revision === believed.revision : now === null;
 }
 /**
- * Points at a recovered or saved record, unless the stored reference is no longer the one believed. What is believed comes from the cost being kept, never from what happens to be stored.
+ * Points at a recovered or saved record, unless the stored reference is no longer the one believed. A save or prepare believes what its own window holds; a recovery or retry believes the reference it read before asking the server, and a later change to it is what this catches.
  * An empty reference can't tell "never set" from "set, discarded and cleared", so once it is stored the server is asked whether
  * the cost was discarded meanwhile. A discard marks the server first and clears the reference after, so this can't miss one.
  */
@@ -25,7 +25,9 @@ export async function keepRecoveredPointer(record: PrivateCostRecord, believed: 
   if (!unchanged(record.scope, believed)) throw new CostChangedElsewhere();
   if (!saveCostPointer(record)) return false;
   if (believed) return true;
-  if ((await readPrivateCost(record.scope, record.id))?.state === "abandoned") { clearCostPointer(record.scope, record); throw new CostChangedElsewhere(); }
+  // Without an answer the reference is taken back, so the window is where a lost answer leaves it: nothing kept yet, and trying again settles it.
+  let seen: PrivateCostRecord | null; try { seen = await readPrivateCost(record.scope, record.id); } catch (error) { clearCostPointer(record.scope, record); throw error; }
+  if (seen?.state === "abandoned") { clearCostPointer(record.scope, record); throw new CostChangedElsewhere(); }
   return true;
 }
 /**

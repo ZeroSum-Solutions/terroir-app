@@ -8,7 +8,6 @@ import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { ReceivingCostReview } from "./receiving-cost-review";
 import { privateCostRecordSchema, type PrivateCostRecord } from "@/domains/pilot/receiving/cost-contract";
 import { receiptSubmissionSchema } from "@/domains/pilot/receiving/review-draft";
-import { saveCostPointer } from "./cost-api";
 const access = vi.hoisted(() => ({ read: async () => ({ canReceive: true, canCorrect: true }) }));
 vi.mock("./receive-access-api", async (original) => ({ ...await original<typeof import("./receive-access-api")>(), loadReceiveAccess: () => access.read() }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/pilot/receiving", useSearchParams: () => new URLSearchParams(), useRouter: () => ({ push: vi.fn() }) }));
@@ -215,8 +214,6 @@ async function replaceActor(next: string, amount = "9.00") {
   const prior = record!; actor = next;
   const partition = identity(); record = privateCostRecordSchema.parse({ ...prior, id: id(next === id(99) ? 200 : 201), revision: 1, state: "draft", scope: partition,
     draft: { ...prior.draft, scope: partition, sourceRef: "Replacement", costAmount: amount }, submission: null });
-  // The device keeps a reference to the cost that this actor's server now holds.
-  saveCostPointer(record);
   await act(async () => window.dispatchEvent(new Event("terroir:session-changed")));
   expect(value.cost.draft?.costAmount).toBe(amount);
 }

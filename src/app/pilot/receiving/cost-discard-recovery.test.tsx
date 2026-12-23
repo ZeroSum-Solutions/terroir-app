@@ -42,6 +42,8 @@ async function server(raw: string | URL | Request, init?: RequestInit): Promise<
     if (!body) { const wanted = new URL(String(raw), "http://localhost").searchParams.get("id");
       return response({ scope: partition, record: (wanted ? records.get(wanted) : [...records.values()].find(item => ["draft", "prepared"].includes(item.state))) ?? null }); }
     const saved = records.get(body.id), revision = (saved?.revision ?? 0) + 1;
+    // The real route answers a discard that was already made with the same record, as long as the revision asked about is the one before it or after it.
+    if (body.action === "abandon" && saved?.state === "abandoned" && [body.expectedRevision, body.expectedRevision + 1].includes(saved.revision)) return response({ scope: partition, record: saved });
     if (body.expectedRevision !== revision - 1 || saved?.state === "abandoned") return response({ code: "conflict", message: "Conflict" }, 409);
     if (body.action === "save") keep({ version: 1, id: body.id, revision, state: "draft", scope: partition, draft: body.draft, submission: null });
     if (body.action === "prepare") keep({ ...saved, revision, state: "prepared", submission: body.submission });
@@ -407,6 +409,19 @@ describe("trying to keep a cost again while another window moved on", () => {
     expect(value.notice).toBe(CHANGED); expect(value.cost.draft).toBeNull();
     await act(async () => requestPilotVisibilityCheck()); await settle(); expect(value.notice).toBe(CHANGED);
     await act(async () => { expect(value.cost.canLeave()).toBe(false); }); expect(value.notice).toBe(CHANGED);
+  });
+});
+
+describe("a first save whose check of the server can't be answered", () => {
+  it("lets the person try again and keeps the change made meanwhile, without calling it another window", async () => {
+    await mount(); await act(async () => value.setQuery("Wine")); await act(async () => value.search(event));
+    let refused = false, answer = () => {}; const held = new Promise<void>(resolve => { answer = resolve; });
+    vi.mocked(fetch).mockImplementation(async (raw, init) => { if (!refused && String(raw).includes("/cost-draft?") && !init?.body && record) { refused = true; await held; return response({}, 503); } return server(raw, init); });
+    await act(async () => { void value.cost.enable(); await new Promise(resolve => setTimeout(resolve, 0)); });
+    await act(async () => { value.setPackageCount("7"); answer(); }); await settle();
+    expect(refused).toBe(true); expect(value.cost.blocked).toBe(true); expect(value.notice).not.toBe(CHANGED);
+    vi.mocked(fetch).mockImplementation(server);
+    expect(await tryAgain()).toBe(true); expect(value.cost.blocked).toBe(false); expect(record?.draft.packageCount).toBe("7"); expect(JSON.parse(pointer()!).revision).toBe(record!.revision);
   });
 });
 
