@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACTOR, BUSINESS, costRow, daysAgo, grant, id, lotRow, NOW, OTHER_VENUE, PACKAGE, reversalRow, USER, VENUE, venueClient, type VenueOptions } from "@/adapters/pilot/purchasing/venue.fixtures.test-helper";
+import { MAX_RECEIPT_ROWS } from "@/adapters/pilot/purchasing/ledger-rows";
 import { listGet, listPost, marginsGet, pricesGet, pricesPost } from "./list-http";
 
 const mock = vi.hoisted(() => ({ create: vi.fn() }));
@@ -19,11 +20,17 @@ const price = (serving: "bottle" | "glass", pourMl: number | null, amountMinor: 
 const prices = { version: 1, businessId: BUSINESS, venueId: VENUE, currency: "USD", timeZone: "Europe/Paris", canEdit: true, readAt: daysAgo(0), prices: [price("bottle", null, "5000"), price("glass", 150, "1200")] };
 const refused = (code: string, message: string) => ({ data: null, error: { code, message } });
 
-type Rpc = Record<string, { data: unknown; error: unknown }>;
-function session(rpc: Rpc = {}, options: VenueOptions = {}) {
-  const venue = venueClient(options);
-  const answers: Rpc = { pilot_read_wine_list: { data: list, error: null }, pilot_read_wine_prices: { data: prices, error: null }, ...rpc };
-  const call = vi.fn(async (name: string, args: unknown) => { void args; return answers[name] ?? refused("42883", "missing"); });
+/** The wine as the view of listed wines shows it. */
+const onList = (more: Record<string, unknown> = {}) => ({ id: id(70), approval_id: APPROVAL, business_id: BUSINESS, venue_id: VENUE, package_id: PACKAGE, package_kind: "bottle", volume_ml: 750,
+  vintage_kind: "year", vintage_year: 2020, wine_name: "Cuvee", producer_name: "Producer", ...more });
+type Answers = Record<string, { data: unknown; error: unknown } | ((args: Record<string, unknown>, calls: number) => unknown)>;
+function session(rpc: Answers = {}, options: VenueOptions = {}) {
+  const venue = venueClient({ ...options, tables: { pilot_v1_approved_catalog: [onList()], ...options.tables } });
+  const answers: Answers = { pilot_read_wine_list: { data: list, error: null }, pilot_read_wine_prices: { data: prices, error: null }, ...rpc };
+  const call = vi.fn(async (name: string, args: Record<string, unknown>) => {
+    const answer = answers[name] ?? refused("42883", "missing");
+    return typeof answer === "function" ? { data: answer(args, call.mock.calls.filter(([other]) => other === name).length), error: null } : answer;
+  });
   mock.create.mockResolvedValue({ from: (venue.client as unknown as { from: unknown }).from, auth: venue.client.auth, rpc: call });
   return { venue, call };
 }
@@ -87,6 +94,50 @@ describe("reading the list and its prices", () => {
   });
 });
 
+describe("what only an owner may read", () => {
+  const LISTED = `&packageIds=${PACKAGE}`;
+  const planned = { ...prices, prices: [{ ...price("bottle", null, "5000"), newestPriceId: id(60), next: { ...price("bottle", null, "7777").current, priceId: id(60), from: "2027-01-01T00:00:00.000Z" } }] };
+
+  it("is asked for once more, last, and withheld when the caller is no longer an owner", async () => {
+    for (const [handler, path, more] of [[listGet, "", ""], [listGet, "", "&view=removed"], [pricesGet, "/prices", LISTED]] as const) {
+      const { call } = session({ pilot_read_wine_prices: (args) => (args.p_package_ids as string[]).length === 0 ? { ...planned, canEdit: false, prices: [] } : planned,
+        pilot_read_wine_list: (args) => ({ ...list, view: args.p_view }) });
+      const response = await handler(get(path, more));
+      expect(response.status).toBe(403);
+      expect(JSON.stringify(await response.json())).not.toMatch(/7777|Cuvee/);
+      expect(call.mock.calls.at(-1)).toEqual(["pilot_read_wine_prices", { p_business_id: BUSINESS, p_venue_id: VENUE, p_package_ids: [] }]);
+    }
+  });
+
+  it("goes to an owner with planned prices", async () => {
+    session({ pilot_read_wine_prices: { data: planned, error: null } });
+    const response = await pricesGet(get("/prices", LISTED));
+    expect([response.status, await response.json()]).toEqual([200, { accountId: USER, ...planned }]);
+  });
+
+  it("does not include prices of a wine off the list for anyone else, and asks no owner question", async () => {
+    const other = { ...price("bottle", null, "4000"), packageId: id(201) }, reader = { ...prices, canEdit: false, prices: [price("bottle", null, "5000"), other] };
+    const { call } = session({ pilot_read_wine_prices: { data: reader, error: null } });
+    const response = await pricesGet(get("/prices", `&packageIds=${PACKAGE},${id(201)}`));
+    expect((await response.json()).prices).toEqual([price("bottle", null, "5000")]);
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it("is never answered for another venue than the one asked for", async () => {
+    session({ pilot_read_wine_prices: { data: { ...prices, venueId: OTHER_VENUE }, error: null } });
+    expect((await pricesGet(get("/prices", LISTED))).status).toBe(503);
+    session({ pilot_read_wine_list: { data: { ...list, venueId: OTHER_VENUE }, error: null } });
+    expect((await listGet(get(""))).status).toBe(503);
+  });
+
+  it("reads an address in capitals as the same venue and wine", async () => {
+    const { call } = session();
+    const response = await pricesGet(new Request(`http://localhost/api/pilot/list/prices?${SELECTED}&packageIds=${"ABCDEF00-0000-4000-8000-000000000001"}`));
+    expect(response.status).toBe(200);
+    expect(call.mock.calls[0][1]).toMatchObject({ p_package_ids: ["abcdef00-0000-4000-8000-000000000001"] });
+  });
+});
+
 describe("margins", () => {
   const ask = () => marginsGet(get("/margins", `&packageIds=${PACKAGE}`));
 
@@ -95,8 +146,8 @@ describe("margins", () => {
     const response = await ask();
     expect(response.status).toBe(200);
     expect((await response.json()).rows).toEqual([
-      expect.objectContaining({ serving: "bottle", priceFrom: daysAgo(3), cost: { amountMinor: "1500", currency: "USD", receivedAt: daysAgo(60) }, margin: { state: "known", profitMinor: "3500", marginPercent: "70.0%", costPercent: "30.0%" } }),
-      expect.objectContaining({ serving: "glass", pourMl: 150, margin: { state: "known", profitMinor: "900", marginPercent: "75.0%", costPercent: "25.0%" } }),
+      expect.objectContaining({ serving: "bottle", priceId: id(50), priceFrom: daysAgo(3), cost: { amountMinor: "1500", currency: "USD", receivedAt: daysAgo(60) }, margin: { state: "known", profitMinor: "3500", marginPercent: "70.0%", costPercent: "30.0%" } }),
+      expect.objectContaining({ serving: "glass", priceId: id(200), pourMl: 150, margin: { state: "known", profitMinor: "900", marginPercent: "75.0%", costPercent: "25.0%" } }),
     ]);
   });
 
@@ -113,9 +164,45 @@ describe("margins", () => {
     expect((await (await ask()).json()).rows.map((row: { pourMl: number | null }) => row.pourMl)).toEqual([90, null, 150]);
   });
 
-  it("asks again instead of mixing two moments when a delivery is taken back during the read", async () => {
-    session({}, { onRead: (table, tables) => { if (table === "stock_receipt_costs") tables.stock_movements = [reversalRow(0)]; } });
-    expect((await ask()).status).toBe(503);
+  it("reads once more when a delivery is taken back or added during the read, and then answers from one moment", async () => {
+    let reads = 0;
+    session({}, { tables: { stock_lots: [lotRow(0, daysAgo(60)), lotRow(1, daysAgo(30))], stock_receipt_costs: [costRow(0, "1000"), costRow(1, "2000")] },
+      onRead: (table, tables) => { if (table === "stock_receipt_costs" && (reads += 1) === 1) tables.stock_movements = [reversalRow(1)]; } });
+    expect((await (await ask()).json()).rows[0].cost).toEqual({ amountMinor: "1000", currency: "USD", receivedAt: daysAgo(60) });
+    let added = 0;
+    session({}, { onRead: (table, tables) => { if (table === "stock_receipt_costs" && (added += 1) === 1) { tables.stock_lots.push(lotRow(1, daysAgo(1))); tables.stock_receipt_costs.push(costRow(1, "2500")); } } });
+    expect((await (await ask()).json()).rows[0].cost).toEqual({ amountMinor: "2500", currency: "USD", receivedAt: daysAgo(1) });
+  });
+
+  it("says so when records keep changing, and when there are too many", async () => {
+    let next = 1;
+    session({}, { onRead: (table, tables) => { if (table === "stock_receipt_costs") tables.stock_lots.push(lotRow(next += 1, daysAgo(1))); } });
+    const moving = await ask();
+    expect([moving.status, (await moving.json()).code]).toEqual([409, "LIST_MARGIN_MOVING"]);
+    session({}, { tables: { stock_movements: Array.from({ length: MAX_RECEIPT_ROWS + 1 }, (_, n) => ({ ...reversalRow(0), id: id(100_000 + n) })) } });
+    const large = await ask();
+    expect([large.status, (await large.json()).code]).toEqual([409, "LIST_MARGIN_LIMIT"]);
+  });
+
+  it("works margins out on the price in effect after the costs were read, or not at all", async () => {
+    const changed = { ...prices, prices: [{ ...price("bottle", null, "6000"), current: { ...price("bottle", null, "6000").current, priceId: id(60) } }] };
+    session({ pilot_read_wine_prices: (_, calls) => calls === 1 ? prices : changed });
+    expect((await (await ask()).json()).rows).toEqual([expect.objectContaining({ priceId: id(60), priceMinor: "6000", margin: expect.objectContaining({ profitMinor: "4500" }) })]);
+    session({ pilot_read_wine_prices: (_, calls) => calls % 2 ? prices : changed });
+    expect((await (await ask()).json()).code).toBe("LIST_MARGIN_MOVING");
+  });
+
+  it("asks for cost access again before a second read", async () => {
+    let reads = 0;
+    const { venue } = session({}, { onRead: (table, tables) => { if (table === "stock_receipt_costs" && (reads += 1) === 1) { tables.stock_movements = [reversalRow(5)]; tables.scope_grants = [grant({ view_cost: false })]; } } });
+    const response = await ask();
+    expect([response.status, (await response.json()).code]).toEqual([403, "LIST_COST_DENIED"]);
+    expect(venue.reads.filter((read) => read.table === "stock_receipt_costs" && !read.countOnly && !read.filters.some(([name]) => name === "gt"))).toHaveLength(1);
+  });
+
+  it("gives no margin when one moment has costs in two currencies", async () => {
+    session({}, { tables: { stock_lots: [lotRow(0, daysAgo(30)), lotRow(1, daysAgo(30))], stock_receipt_costs: [costRow(0, "1500"), costRow(1, "90000", "JPY")] } });
+    expect((await (await ask()).json()).rows[0]).toMatchObject({ cost: null, margin: { state: "unavailable", reason: "costs_differ" } });
   });
 
   it("says no cost when the only delivery has none", async () => {
@@ -140,14 +227,15 @@ describe("margins", () => {
 });
 
 describe("changing the list and prices", () => {
-  const remove = { action: "remove", requestKey: id(9), businessId: BUSINESS, venueId: VENUE, approvalId: APPROVAL };
+  const remove = { action: "remove", requestKey: id(9), accountId: USER, businessId: BUSINESS, venueId: VENUE, approvalId: APPROVAL };
   const removed = { version: 1, kind: "remove", businessId: BUSINESS, venueId: VENUE, approvalId: APPROVAL, wine, replayed: false };
-  const save = { requestKey: id(9), businessId: BUSINESS, venueId: VENUE, currency: "USD", lines: [{ approvalId: APPROVAL, serving: "bottle", pourMl: null, expectedPriceId: id(50), amountMinor: "5500", taxBasis: "before_tax", startsAt: null }] };
+  const line = { approvalId: APPROVAL, serving: "bottle", pourMl: null, expectedPriceId: id(50), amountMinor: "5500", taxBasis: "before_tax", startsAt: null };
+  const save = { requestKey: id(9), accountId: USER, businessId: BUSINESS, venueId: VENUE, currency: "USD", timeZone: "Europe/Paris", lines: [{ approvalId: APPROVAL, serving: "bottle", pourMl: null, expectedPriceId: id(50), expectedCurrentPriceId: id(50), amountMinor: "5500", taxBasis: "before_tax", startsAt: null }] };
 
   it("sends exactly what was confirmed, with the wine the person saw", async () => {
     const { call } = session({ pilot_list_remove: { data: removed, error: null } });
     const response = await listPost(post("", remove));
-    expect([response.status, await response.json()]).toEqual([200, removed]);
+    expect([response.status, await response.json()]).toEqual([200, { ...removed, accountId: USER }]);
     expect(call.mock.calls).toEqual([["pilot_list_remove", { p_request_key: id(9), p_business_id: BUSINESS, p_venue_id: VENUE, p_approval_id: APPROVAL }]]);
   });
 
@@ -164,11 +252,88 @@ describe("changing the list and prices", () => {
     const { call } = session({ pilot_set_wine_prices: refused("PT409", "LIST_PRICE_STALE") });
     const response = await pricesPost(post("/prices", save));
     expect([response.status, (await response.json()).code]).toEqual([409, "LIST_PRICE_STALE"]);
-    expect(call.mock.calls).toEqual([["pilot_set_wine_prices", { p_request_key: id(9), p_business_id: BUSINESS, p_venue_id: VENUE, p_currency: "USD", p_lines: save.lines }]]);
+    // Migration 0181 takes seven fields per line: what it does not know stays here.
+    expect(call.mock.calls.filter(([name]) => name === "pilot_set_wine_prices")).toEqual([["pilot_set_wine_prices", { p_request_key: id(9), p_business_id: BUSINESS, p_venue_id: VENUE, p_currency: "USD", p_lines: [line] }]]);
+  });
+
+  describe("checks before a price save", () => {
+    const owned = (more: object, answer: object = {}) => ({ ...prices, ...answer, prices: [{ ...price("bottle", null, "5000"), newestPriceId: id(50), ...more }] });
+    const next = { ...price("bottle", null, "6000").current, priceId: id(60), from: "2027-01-10T00:00:00.000Z" };
+    const tried = async (answer: object, change: object, more: object = {}, options: VenueOptions = {}) => {
+      const { call } = session({ pilot_read_wine_prices: { data: answer, error: null }, pilot_set_wine_prices: refused("55000", "LIST_TILL_ITEM") }, options);
+      const body = await (await pricesPost(post("/prices", { ...save, ...more, lines: [{ ...save.lines[0], ...change }] }))).json();
+      return [body.code, call.mock.calls.some(([name]) => name === "pilot_set_wine_prices")];
+    };
+    const LEFT_TO_DATABASE = ["LIST_TILL_ITEM", true];
+
+    it("refuse when a planned price started after the person looked", async () => {
+      expect(await tried(owned({}), {})).toEqual(LEFT_TO_DATABASE);
+      expect(await tried(owned({ newestPriceId: id(60), current: next }), { expectedPriceId: id(60) })).toEqual(["LIST_PRICE_STALE", false]);
+    });
+
+    it("leave a newer price to the database, because this request may be the one that saved it", async () => {
+      expect(await tried(owned({ newestPriceId: id(61), current: { ...next, priceId: id(61) } }), {})).toEqual(LEFT_TO_DATABASE);
+    });
+
+    it("keep one planned change per price", async () => {
+      const waiting = owned({ newestPriceId: id(60), next });
+      expect(await tried(waiting, { expectedPriceId: id(60), startsAt: "2027-02-01T08:00" })).toEqual(["LIST_PLAN_WAITING", false]);
+      expect(await tried(waiting, { expectedPriceId: id(60), startsAt: "2027-01-05T08:00" })).toEqual(LEFT_TO_DATABASE);
+      expect(await tried(waiting, { expectedPriceId: id(60) })).toEqual(LEFT_TO_DATABASE);
+    });
+
+    it("refuse a start in another time zone than the person saw, or in an hour that happens twice", async () => {
+      expect(await tried(owned({}, { timeZone: "America/New_York" }), { startsAt: "2027-01-05T08:00" })).toEqual(["LIST_TIME_ZONE_CHANGED", false]);
+      expect(await tried(owned({}, { timeZone: "America/New_York" }), {})).toEqual(LEFT_TO_DATABASE);
+      expect(await tried(owned({}), { startsAt: "2027-10-31T02:30" })).toEqual(["LIST_START_REPEATED", false]);
+      expect(await tried(owned({}), { startsAt: "2027-03-28T02:30" })).toEqual(["LIST_START_INVALID", false]);
+    });
+
+    it("give a bottle price to a bottle only, but let one end", async () => {
+      const keg = { tables: { pilot_v1_approved_catalog: [onList({ package_kind: "keg", volume_ml: 20000 })] } };
+      expect(await tried(owned({}), {}, {}, keg)).toEqual(["LIST_BOTTLE_ONLY", false]);
+      expect(await tried(owned({}), { amountMinor: null, taxBasis: null }, {}, keg)).toEqual(LEFT_TO_DATABASE);
+    });
+  });
+
+  describe("replacing a wine", () => {
+    const corrected = { producer: "Producer", wine: "Cuvée Neuve", vintageKind: "year", vintageYear: 2020, volumeMl: 750 };
+    const other = { ...wine, packageId: id(201), wine: "Cuvée neuve", approvalId: id(42), removedAt: null, replacedBy: null, replaces: null };
+    const replace = (target: object, more: object = {}) => ({ ...remove, action: "replace", wine: corrected, target, ...more });
+    const tried = async (body: object, where: "listed" | "removed" | null, options: VenueOptions = {}) => {
+      const { call } = session({ pilot_list_replace: refused("55000", "LIST_TILL_ITEM"),
+        pilot_read_wine_list: (args) => ({ ...list, view: args.p_view, wines: args.p_view === where ? [other] : [], total: 0 }) }, options);
+      const answer = await (await listPost(post("", body))).json();
+      return [answer.code, call.mock.calls.filter(([name]) => name === "pilot_list_replace").map(([, args]) => args)];
+    };
+    const sent = [{ p_request_key: id(9), p_business_id: BUSINESS, p_venue_id: VENUE, p_approval_id: APPROVAL, p_wine: corrected }];
+
+    it("goes on only when the corrected wine is what the person confirmed", async () => {
+      expect(await tried(replace({ state: "new" }), null)).toEqual(["LIST_TILL_ITEM", sent]);
+      expect(await tried(replace({ state: "removed", approvalId: id(42) }), "removed")).toEqual(["LIST_TILL_ITEM", sent]);
+      for (const [target, where] of [[{ state: "listed", approvalId: id(42) }, "removed"], [{ state: "listed", approvalId: id(42) }, null], [{ state: "new" }, "removed"],
+        [{ state: "removed", approvalId: id(43) }, "removed"]] as const) expect(await tried(replace(target), where)).toEqual(["LIST_TARGET_CHANGED", []]);
+    });
+
+    it("refuses the same wine and another package, and leaves a wine off the list to the database", async () => {
+      expect(await tried(replace({ state: "new" }, { wine: { ...corrected, wine: " CUVEE" } }), null)).toEqual(["LIST_SAME_WINE", []]);
+      expect(await tried(replace({ state: "new" }), null, { tables: { pilot_v1_approved_catalog: [onList({ package_kind: "can" })] } })).toEqual(["LIST_BOTTLE_ONLY", []]);
+      expect(await tried(replace({ state: "new" }), "listed", { tables: { pilot_v1_approved_catalog: [] } })).toEqual(["LIST_TILL_ITEM", sent]);
+    });
+  });
+
+  it("refuses a change made on a page of another account before the database is asked", async () => {
+    for (const [handler, body, path] of [[listPost, remove, ""], [pricesPost, save, "/prices"]] as const) {
+      const { call, venue } = session();
+      const response = await handler(post(path, { ...body, accountId: id(91) }));
+      expect([response.status, (await response.json()).code]).toEqual([403, "LIST_OTHER_ACCOUNT"]);
+      expect(call).not.toHaveBeenCalled();
+      expect(venue.reads).toEqual([]);
+    }
   });
 
   it("refuses a malformed body or a query string before the database", async () => {
-    for (const [handler, body, path] of [[listPost, { ...remove, actorId: ACTOR }, ""], [listPost, { ...remove, action: "rename" }, ""], [pricesPost, { ...save, lines: [] }, "/prices"], [pricesPost, save, "/prices?x=1"]] as const) {
+    for (const [handler, body, path] of [[listPost, { ...remove, actorId: ACTOR }, ""], [listPost, { ...remove, action: "rename" }, ""], [pricesPost, { ...save, lines: [] }, "/prices"], [pricesPost, { ...save, timeZone: null, lines: [{ ...save.lines[0], startsAt: "2027-01-05T08:00" }] }, "/prices"], [pricesPost, save, "/prices?x=1"]] as const) {
       const { call } = session();
       expect((await handler(post(path, body))).status).toBe(400);
       expect(call).not.toHaveBeenCalled();

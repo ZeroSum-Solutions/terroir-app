@@ -41,8 +41,8 @@ describe.skipIf(!runLive).sequential("selling prices against the live schema, RL
       await setTeamAccess(owner, { ...scope, email: seeded.actors.b1.email, role: "server" });
       const partner = await signIn(seeded, "a2"), server = await signIn(seeded, "b1");
       const save = (client: typeof owner, amountMinor: string, expectedPriceId: string | null) => setWinePrices(client, {
-        requestKey: randomUUID(), ...scope, currency: "EUR",
-        lines: [{ approvalId: wine.approvalId, serving: "bottle", pourMl: null, expectedPriceId, amountMinor, taxBasis: "before_tax", startsAt: null }],
+        requestKey: randomUUID(), accountId: seeded.actors.noGrant.id, ...scope, currency: "EUR", timeZone: null,
+        lines: [{ approvalId: wine.approvalId, serving: "bottle", pourMl: null, expectedPriceId, expectedCurrentPriceId: expectedPriceId, amountMinor, taxBasis: "before_tax", startsAt: null }],
       });
       const refusal = async (work: Promise<unknown>) => work.then(() => "saved", (error: unknown) => {
         if (error instanceof ListRefusal || error instanceof VenueSettingsRefusal) return error.code;

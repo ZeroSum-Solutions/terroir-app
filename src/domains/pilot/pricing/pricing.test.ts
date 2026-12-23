@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { priceSeriesSchema, setPricesRequestSchema } from "./contract";
 import { compareByLowestMargin, marginLine, marginOf, roundedMargin, type Margin } from "./margin";
 import { formatMinor, minorDigits, parsePrice, priceProblemWords, type PriceCurrency } from "./money";
-import { pricesInEffect, priceWords, servingWords, venueTime } from "./words";
+import { venueInstants } from "./venue-instant";
+import { pricesInEffect, priceWithTax, priceWords, servingWords, venueTime } from "./words";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const known = (margin: Margin) => {
@@ -62,19 +63,28 @@ describe("margin on list price", () => {
     expect(marginLine(words, "USD")).toBe("USD -5.00, -50.0% of the price");
   });
 
-  it("keeps amounts past the safe range of a number exact", () => {
-    expect(known(marginOf(price("999999999999"), 10, cost("999999999999", { packageMl: 15000 }))).profit).toBe(BigInt("999999999999") * BigInt(14990));
+  it("keeps an odd amount past the safe range of a number exact", () => {
+    // 9007199254740993 is 2^53 + 1: a number would turn it into ...992.
+    expect(roundedMargin(known(marginOf(price("9007199254740994"), null, cost("9007199254740993"))))).toMatchObject({ profitMinor: "1" });
+    expect(known(marginOf(price("999999999999"), 11, cost("999999999997", { packageMl: 15000 }))).profit).toBe(BigInt("999999999999") * BigInt(15000) - BigInt("999999999997") * BigInt(11));
   });
 
   it("says why there is no margin and never guesses", () => {
-    expect([marginOf(null, null, cost("1")), marginOf(price("0"), null, cost("1")), marginOf(price("100"), null, null), marginOf(price("100"), null, cost("1", { currency: "EUR" })),
+    expect([marginOf(null, null, cost("1")), marginOf(price("0"), null, cost("1")), marginOf(price("100"), null, null), marginOf(price("100"), null, "differs"), marginOf(price("100"), null, cost("1", { currency: "EUR" })),
       marginOf(price("100", { taxBasis: "includes_tax" }), null, cost("1")), marginOf(price("100"), 800, cost("1"))].map((item) => item.state === "unavailable" && item.reason))
-      .toEqual(["no_price", "no_price", "no_cost", "currency_mismatch", "tax_included", "invalid_size"]);
+      .toEqual(["no_price", "no_price", "no_cost", "costs_differ", "currency_mismatch", "tax_included", "invalid_size"]);
   });
 
   it("sorts the lowest margin first and unknown ones last", () => {
     const low = marginOf(price("1000"), null, cost("900")), high = marginOf(price("1000"), null, cost("100")), none = marginOf(price("1000"), null, null);
     expect([none, high, low].sort(compareByLowestMargin)).toEqual([low, high, none]);
+    expect([high, none, low].sort(compareByLowestMargin)).toEqual([low, high, none]);
+  });
+
+  it("orders two margins that round to the same share by their exact values", () => {
+    const lower = marginOf(price("999999999999"), null, cost("500000000001")), higher = marginOf(price("999999999999"), null, cost("500000000000"));
+    expect(roundedMargin(known(lower)).marginPercent).toBe(roundedMargin(known(higher)).marginPercent);
+    expect([higher, lower].sort(compareByLowestMargin)).toEqual([lower, higher]);
   });
 });
 
@@ -91,22 +101,58 @@ describe("price contract and words", () => {
   });
 
   it("refuses a number as an amount, a zero and an unknown field in a save", () => {
-    const line = { approvalId: id(2), serving: "bottle", pourMl: null, expectedPriceId: null, amountMinor: "1250", taxBasis: "before_tax", startsAt: null };
-    const request = (more: object) => ({ requestKey: id(3), businessId: id(4), venueId: id(5), currency: "USD", lines: [{ ...line, ...more }] });
+    const line = { approvalId: id(2), serving: "bottle", pourMl: null, expectedPriceId: null, expectedCurrentPriceId: null, amountMinor: "1250", taxBasis: "before_tax", startsAt: null };
+    const request = (more: object, timeZone: string | null = "Europe/Paris") => ({ requestKey: id(3), accountId: id(6), businessId: id(4), venueId: id(5), currency: "USD", timeZone, lines: [{ ...line, ...more }] });
     expect(setPricesRequestSchema.safeParse(request({})).success).toBe(true);
-    for (const bad of [{ amountMinor: 1250 }, { amountMinor: "0" }, { amountMinor: "-1" }, { taxBasis: null }, { cost: "1" }, { startsAt: "2026-12-24" }]) expect(setPricesRequestSchema.safeParse(request(bad)).success).toBe(false);
+    for (const bad of [{ amountMinor: 1250 }, { amountMinor: "0" }, { amountMinor: "-1" }, { taxBasis: null }, { cost: "1" }, { startsAt: "2026-12-24" }, { expectedCurrentPriceId: undefined }]) expect(setPricesRequestSchema.safeParse(request(bad)).success).toBe(false);
+    expect(setPricesRequestSchema.safeParse(request({}, null)).success).toBe(true);
+    // A later start always names the time zone the person saw.
+    expect(setPricesRequestSchema.safeParse(request({ startsAt: "2026-12-24T18:00" })).success).toBe(true);
+    expect(setPricesRequestSchema.safeParse(request({ startsAt: "2026-12-24T18:00" }, null)).success).toBe(false);
   });
 
   it("says no price yet when there is none, and not sold when it ended", () => {
     expect(priceWords(null)).toBe("No price yet");
     expect(priceWords({ ...version, amountMinor: null, currency: null, taxBasis: null })).toBe("Not sold this way");
-    expect(pricesInEffect([series], id(1))).toEqual([{ serving: "Glass 150 ml", price: "USD 12.50", tax: "tax included" }]);
+    expect(pricesInEffect([series], id(1))).toEqual([{ priceId: id(9), serving: "Glass 150 ml", price: "USD 12.50", tax: "tax included" }]);
     expect(pricesInEffect([series], id(2))).toEqual([]);
-    expect(servingWords({ serving: "bottle", pourMl: null })).toBe("Bottle");
+    expect(priceWithTax(version)).toBe("USD 12.50 tax included");
+    expect(priceWithTax(null)).toBe("No price yet");
+  });
+
+  it("names a package as what it is", () => {
+    const whole = { serving: "bottle" as const, pourMl: null };
+    expect(["bottle", "can", "bag_in_box", "keg", "crate"].map((kind) => servingWords(whole, kind))).toEqual(["Bottle", "Can", "Bag in box", "Keg", "Package"]);
+    expect(servingWords(whole)).toBe("Bottle");
+    expect(servingWords({ serving: "glass", pourMl: 150 }, "keg")).toBe("Glass 150 ml");
   });
 
   it("shows a moment at the venue's own time", () => {
     expect(venueTime("2026-12-01T23:30:00.000Z", "Europe/Paris")).toContain("2 Dec 2026");
     expect(venueTime("2026-12-01T23:30:00.000Z", null)).toMatch(/1 Dec 2026.*UTC$/);
+  });
+});
+
+describe("a wall-clock time at the venue", () => {
+  const moments = (local: string, zone: string) => venueInstants(local, zone)?.map((moment) => moment.toISOString());
+
+  it("finds the one moment on an ordinary day", () => {
+    expect(moments("2026-12-24T18:00", "Europe/Paris")).toEqual(["2026-12-24T17:00:00.000Z"]);
+    expect(moments("2026-07-01T00:00", "America/Los_Angeles")).toEqual(["2026-07-01T07:00:00.000Z"]);
+  });
+
+  it("finds two for an hour that happens twice, and only for that hour", () => {
+    expect(moments("2026-10-25T02:30", "Europe/Paris")).toEqual(["2026-10-25T00:30:00.000Z", "2026-10-25T01:30:00.000Z"]);
+    expect(moments("2026-11-01T01:00", "America/New_York")).toEqual(["2026-11-01T05:00:00.000Z", "2026-11-01T06:00:00.000Z"]);
+    expect(moments("2027-04-04T01:45", "Australia/Lord_Howe")).toHaveLength(2);
+    expect(moments("2026-10-25T01:59", "Europe/Paris")).toHaveLength(1);
+    expect(moments("2026-10-25T03:00", "Europe/Paris")).toHaveLength(1);
+  });
+
+  it("finds none for an hour the clocks skip or a day that does not exist, and says when it does not know the zone", () => {
+    expect(moments("2026-03-29T02:30", "Europe/Paris")).toEqual([]);
+    expect(moments("2026-02-30T12:00", "Europe/Paris")).toEqual([]);
+    expect(moments("soon", "Europe/Paris")).toEqual([]);
+    expect(venueInstants("2026-12-24T18:00", "Nowhere/Else")).toBeNull();
   });
 });

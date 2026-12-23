@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { CARD, PRIMARY_LINK, sendSetup, useSessionRevision } from "../setup/setup-api";
 import type { VenueChoice } from "./list-api";
@@ -10,8 +10,11 @@ import { ListWorkspace } from "./list-workspace";
 /** The wine list of one venue. Without a venue in the address the person picks one of their own. */
 export function ListClient({ initialScope }: { initialScope?: VenueChoice }) {
   const session = useSessionRevision();
-  if (!initialScope) return <VenuePicker key={session.changes} />;
-  return <ListWorkspace key={`${session.changes}:${initialScope.businessId}:${initialScope.venueId}`} venue={initialScope} checks={session.checks} />;
+  // An address may be typed in capitals; every answer names the venue in small letters.
+  const businessId = initialScope?.businessId.toLowerCase(), venueId = initialScope?.venueId.toLowerCase();
+  const venue = useMemo(() => businessId && venueId ? { businessId, venueId } : null, [businessId, venueId]);
+  if (!venue) return <VenuePicker key={session.changes} />;
+  return <ListWorkspace key={`${session.changes}:${venue.businessId}:${venue.venueId}`} venue={venue} checks={session.checks} />;
 }
 
 type Venue = Extract<WorkspaceContext, { kind: "business" }>;

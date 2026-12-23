@@ -1,41 +1,64 @@
 import { z } from "zod";
-import { listPageSchema, type ListView } from "@/domains/pilot/list/contract";
-import { marginsSchema, winePricesSchema, type MarginRow, type PriceSeries } from "@/domains/pilot/pricing/contract";
+import { sameWine } from "@/domains/pilot/list/answers";
+import { LIST_SEARCH_LIMIT, listPageSchema, type ListPage, type ListView, type ReplaceTarget } from "@/domains/pilot/list/contract";
+import { marginsSchema, pricesAnswerSchema, type MarginRow, type PriceSeries } from "@/domains/pilot/pricing/contract";
+import type { WineLine } from "@/domains/setup/onboarding-contract";
 import { sendSetup, type Sent } from "../setup/setup-api";
 
 export type VenueChoice = { businessId: string; venueId: string };
+/** The venue asked for and the account the page was opened with. An answer for any other pair is treated as lost access. */
+export type Asked = VenueChoice & { accountId: string };
 export const LIST_URL = "/api/pilot/list";
 export const PRICES_URL = "/api/pilot/list/prices";
 const BATCH = 50;
 
 const address = (path: string, venue: VenueChoice, more: Record<string, string>) =>
   `${path}?${new URLSearchParams({ businessId: venue.businessId, venueId: venue.venueId, ...more })}`;
+const sameVenue = (venue: VenueChoice, answer: VenueChoice) => answer.businessId === venue.businessId && answer.venueId === venue.venueId;
+const otherAnswer = { ok: false, status: 403, code: "LIST_OTHER_ANSWER", message: "Your access changed. Open the wine list again." } as const;
 
-export function readListPage(venue: VenueChoice, page: { view: ListView; search: string; after?: string }, signal?: AbortSignal) {
+/** Whether an answer means the caller may no longer see this page: everything read earlier leaves the screen. */
+export const accessLost = (sent: { status: number }) => sent.status === 401 || sent.status === 403;
+
+export async function readListPage(venue: VenueChoice, page: { view: ListView; search: string; after?: string }, signal?: AbortSignal): Promise<Sent<ListPage>> {
   const more: Record<string, string> = { view: page.view };
   if (page.search) more.search = page.search;
   if (page.after) more.after = page.after;
-  return sendSetup(address(LIST_URL, venue, more), listPageSchema, { signal });
+  const sent = await sendSetup(address(LIST_URL, venue, more), listPageSchema, { signal });
+  if (sent.ok && !(sameVenue(venue, sent.data.list) && sameVenue(venue, sent.data.prices) && sent.data.list.view === page.view)) return otherAnswer;
+  return sent;
 }
 
-async function inBatches<T, R>(venue: VenueChoice, path: string, ids: readonly string[], schema: z.ZodType<T>, rows: (value: T) => R[]): Promise<Sent<R[]>> {
+async function inBatches<T extends Asked, R>(asked: Asked, path: string, ids: readonly string[], schema: z.ZodType<T>, rows: (value: T) => R[]): Promise<Sent<R[]>> {
   const all: R[] = [];
   for (let index = 0; index < ids.length; index += BATCH) {
-    const sent = await sendSetup(address(path, venue, { packageIds: ids.slice(index, index + BATCH).join(",") }), schema);
+    const sent = await sendSetup(address(path, asked, { packageIds: ids.slice(index, index + BATCH).join(",") }), schema);
     if (!sent.ok) return sent;
+    if (!sameVenue(asked, sent.data) || sent.data.accountId !== asked.accountId) return otherAnswer;
     all.push(...rows(sent.data));
   }
   return { ok: true, data: all };
 }
-export function readPrices(venue: VenueChoice, ids: readonly string[]): Promise<Sent<PriceSeries[]>> {
-  return inBatches(venue, PRICES_URL, ids, winePricesSchema, (value) => value.prices);
+export function readPrices(asked: Asked, ids: readonly string[]): Promise<Sent<PriceSeries[]>> {
+  return inBatches(asked, PRICES_URL, ids, pricesAnswerSchema, (value) => value.prices);
 }
-export function readMargins(venue: VenueChoice, ids: readonly string[]): Promise<Sent<MarginRow[]>> {
-  return inBatches(venue, "/api/pilot/list/margins", ids, marginsSchema, (value) => value.rows);
+export function readMargins(asked: Asked, ids: readonly string[]): Promise<Sent<MarginRow[]>> {
+  return inBatches(asked, "/api/pilot/list/margins", ids, marginsSchema, (value) => value.rows);
 }
 
-/** Whether the change may have been saved although no clear answer came. Sending the same thing again is safe. */
-export function outcomeUnknown(sent: Sent<unknown>): boolean {
-  return !sent.ok && (sent.status === 0 || sent.status === 408 || sent.status === 429 || sent.status >= 500);
+/** What a corrected wine is on this list right now, so the person confirms what will really happen. */
+export async function findTarget(asked: Asked, wine: WineLine): Promise<Sent<ReplaceTarget>> {
+  const search = `${wine.producer} ${wine.wine}`.slice(0, LIST_SEARCH_LIMIT).trim();
+  for (const view of ["listed", "removed"] as const) {
+    let after: string | undefined;
+    do {
+      const sent = await readListPage(asked, { view, search, after });
+      if (!sent.ok) return sent;
+      if (sent.data.accountId !== asked.accountId) return otherAnswer;
+      const found = sent.data.list.wines.find((row) => sameWine(wine, row));
+      if (found) return { ok: true, data: { state: view, approvalId: found.approvalId } };
+      after = sent.data.list.nextCursor ?? undefined;
+    } while (after !== undefined);
+  }
+  return { ok: true, data: { state: "new" } };
 }
-export const UNKNOWN_WORDS = "We couldn't confirm whether that was saved. Send it again: nothing is saved twice.";

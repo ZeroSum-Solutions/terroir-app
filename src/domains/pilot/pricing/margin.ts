@@ -5,8 +5,9 @@ import { minorDigits, type PriceCurrency } from "./money";
  * Everything is a fraction of whole numbers and is rounded once, for the screen.
  */
 export type MarginPrice = { amountMinor: string; currency: string; taxBasis: "before_tax" | "includes_tax" };
-export type PackageCost = { amountMinor: string; currency: string; packageMl: number };
-export type MarginUnavailable = "no_price" | "no_cost" | "currency_mismatch" | "tax_included" | "invalid_size";
+/** "differs": the latest delivery moment has costs in two currencies, and amounts are never compared across currencies. */
+export type PackageCost = { amountMinor: string; currency: string; packageMl: number } | "differs";
+export type MarginUnavailable = "no_price" | "no_cost" | "costs_differ" | "currency_mismatch" | "tax_included" | "invalid_size";
 
 /** `profit` and `cost` are minor units times `parts`, so a glass of 150 ml from 750 ml stays exact. */
 export type Margin =
@@ -21,6 +22,7 @@ const wholeSize = (ml: number) => Number.isSafeInteger(ml) && ml > 0;
 export function marginOf(price: MarginPrice | null, pourMl: number | null, cost: PackageCost | null): Margin {
   if (!price || BigInt(price.amountMinor) <= ZERO) return unavailable("no_price");
   if (!cost) return unavailable("no_cost");
+  if (cost === "differs") return unavailable("costs_differ");
   if (price.currency !== cost.currency) return unavailable("currency_mismatch");
   if (price.taxBasis !== "before_tax") return unavailable("tax_included");
   if (!wholeSize(cost.packageMl) || (pourMl !== null && (!wholeSize(pourMl) || pourMl > cost.packageMl))) return unavailable("invalid_size");
@@ -55,9 +57,13 @@ export function marginLine(words: MarginWords, currency: PriceCurrency): string 
   return `${currency} ${minorDigits(BigInt(words.profitMinor), currency)}, ${words.marginPercent} of the price`;
 }
 
+/** Receiving does not record whether a cost includes tax, so the page says what a margin assumes. */
+export const COST_TAX_WORDS = "Margins assume the recorded cost is before tax.";
+
 export const MARGIN_UNAVAILABLE_WORDS: Record<MarginUnavailable, string> = {
   no_price: "No price yet",
   no_cost: "No cost recorded yet",
+  costs_differ: "The latest delivery has costs in two currencies",
   currency_mismatch: "The cost is in another currency",
   tax_included: "The price includes tax, so the margin can't be worked out",
   invalid_size: "The glass and bottle sizes don't fit together",

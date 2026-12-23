@@ -1,0 +1,72 @@
+import { describe, expect, it } from "vitest";
+import type { SavedPrices, SetPricesRequest } from "@/domains/pilot/pricing/contract";
+import { changeAnswered, pricesAnswered, sameWine } from "./answers";
+import type { ListChange, ListChangeAnswer, ListedWine } from "./contract";
+
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const who = { accountId: id(90), businessId: id(1), venueId: id(2) };
+const wine: ListedWine = { packageId: id(101), producer: "Domaine Test", wine: "Rouge", vintageKind: "year", vintageYear: 2020, packageKind: "bottle", volumeMl: 750 };
+const typed = { producer: "Domaine Test", wine: "Rouge", vintageKind: "year" as const, vintageYear: 2020, volumeMl: 750 };
+
+describe("the same wine", () => {
+  it("ignores capitals and spaces, and nothing else", () => {
+    expect(sameWine({ ...typed, producer: "  domaine   TEST ", wine: "ROUGE" }, wine)).toBe(true);
+    for (const other of [{ wine: "Rosé" }, { vintageYear: 2021 }, { volumeMl: 375 }, { vintageKind: "unknown" as const, vintageYear: undefined }]) expect(sameWine({ ...typed, ...other }, wine)).toBe(false);
+    expect(sameWine(typed, { ...wine, packageKind: "keg" })).toBe(false);
+  });
+});
+
+describe("an answer to a list change", () => {
+  const remove: ListChange = { action: "remove", requestKey: id(9), ...who, approvalId: id(201) };
+  const removed: ListChangeAnswer = { version: 1, kind: "remove", ...who, approvalId: id(201), wine, replayed: false };
+
+  it("counts only when it is about this change, wine, venue and person", () => {
+    expect(changeAnswered(remove, id(101), removed)).toBe(true);
+    for (const wrong of [{ approvalId: id(202) }, { accountId: id(91) }, { businessId: id(3) }, { venueId: id(4) }, { wine: { ...wine, packageId: id(102) } }, { kind: "put_back" as const }]) {
+      expect(changeAnswered(remove, id(101), { ...removed, ...wrong } as ListChangeAnswer)).toBe(false);
+    }
+    expect(changeAnswered({ ...remove, action: "put_back" }, id(101), removed)).toBe(false);
+  });
+
+  it("asks a wine put back for a new approval", () => {
+    const back: ListChange = { ...remove, action: "put_back" };
+    expect(changeAnswered(back, id(101), { ...removed, kind: "put_back", approvalId: id(202) })).toBe(true);
+    expect(changeAnswered(back, id(101), { ...removed, kind: "put_back" })).toBe(false);
+  });
+
+  it("holds a replacement to the corrected wine and to what the person confirmed about it", () => {
+    const rose = { ...typed, wine: "Rosé" };
+    const replace = (target: Extract<ListChange, { action: "replace" }>["target"]): ListChange => ({ action: "replace", requestKey: id(9), ...who, approvalId: id(201), wine: rose, target });
+    const answer = (more: object) => ({ version: 1, kind: "replace", ...who, approvalId: id(202), wine: { ...wine, packageId: id(102), wine: "Rosé" }, replaced: wine, outcome: "added", replayed: false, ...more }) as ListChangeAnswer;
+    expect(changeAnswered(replace({ state: "new" }), id(101), answer({}))).toBe(true);
+    expect(changeAnswered(replace({ state: "new" }), id(101), answer({ outcome: "already_listed" }))).toBe(false);
+    expect(changeAnswered(replace({ state: "listed", approvalId: id(202) }), id(101), answer({ outcome: "already_listed" }))).toBe(true);
+    expect(changeAnswered(replace({ state: "listed", approvalId: id(203) }), id(101), answer({ outcome: "already_listed" }))).toBe(false);
+    expect(changeAnswered(replace({ state: "removed", approvalId: id(203) }), id(101), answer({ outcome: "listed_again" }))).toBe(true);
+    expect(changeAnswered(replace({ state: "new" }), id(101), answer({ wine }))).toBe(false);
+    expect(changeAnswered(replace({ state: "new" }), id(105), answer({}))).toBe(false);
+  });
+});
+
+describe("an answer to a price save", () => {
+  const line = { approvalId: id(201), serving: "bottle" as const, pourMl: null, expectedPriceId: id(301), expectedCurrentPriceId: id(301), amountMinor: "5250", taxBasis: "before_tax" as const, startsAt: null };
+  const request: SetPricesRequest = { requestKey: id(9), ...who, currency: "USD", timeZone: null, lines: [line, { ...line, approvalId: id(202), serving: "glass", pourMl: 150, expectedPriceId: null, expectedCurrentPriceId: null }] };
+  const first = { packageId: id(101), serving: "bottle" as const, pourMl: null, priceId: id(401), outcome: "saved" as const };
+  const second = { packageId: id(102), serving: "glass" as const, pourMl: 150, priceId: id(402), outcome: "saved" as const };
+  const answer = (lines: SavedPrices["lines"], more = {}): SavedPrices => ({ version: 1, kind: "set_prices", ...who, currency: "USD", replayed: false, lines, ...more });
+  const packages = [id(101), id(102)];
+
+  it("counts only when every line is answered, in order", () => {
+    expect(pricesAnswered(request, packages, answer([first, second]))).toBe(true);
+    for (const lines of [[], [first], [first, first], [second, first], [first, second, second], [first, { ...second, pourMl: 125 }], [{ ...first, packageId: id(105) }, second]]) {
+      expect(pricesAnswered(request, packages, answer(lines))).toBe(false);
+    }
+    for (const more of [{ currency: "EUR" }, { venueId: id(4) }, { accountId: id(91) }]) expect(pricesAnswered(request, packages, answer([first, second], more))).toBe(false);
+  });
+
+  it("takes a saved line only with a new price, and an unchanged one only with the price that was named", () => {
+    expect(pricesAnswered(request, packages, answer([{ ...first, priceId: id(301) }, second]))).toBe(false);
+    expect(pricesAnswered(request, packages, answer([{ ...first, priceId: id(301), outcome: "unchanged" }, second]))).toBe(true);
+    expect(pricesAnswered(request, packages, answer([{ ...first, priceId: id(302), outcome: "unchanged" }, second]))).toBe(false);
+  });
+});

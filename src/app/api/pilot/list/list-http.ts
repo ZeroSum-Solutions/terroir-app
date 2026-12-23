@@ -1,15 +1,18 @@
+import type { z } from "zod";
+
 import { ListRefusal } from "@/adapters/pilot/list/rpc";
 import { changeWineList, readWineList, type VenueRef } from "@/adapters/pilot/list/wine-list";
 import { physicalContext } from "@/adapters/pilot/physical-api";
-import { marginRows, readLatestCosts } from "@/adapters/pilot/pricing/margins";
-import { readWinePrices, setWinePrices } from "@/adapters/pilot/pricing/prices";
+import { readMarginRows } from "@/adapters/pilot/pricing/margins";
+import { readListedPrices, readWinePrices, setWinePrices } from "@/adapters/pilot/pricing/prices";
 import { readCostAccess } from "@/adapters/pilot/purchasing";
+import { PurchasingReadError } from "@/adapters/pilot/purchasing/pages";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { sameScope } from "@/domains/custody/contract";
 import {
   LIST_REFUSALS, LIST_SEARCH_LIMIT, listChangeSchema, listPageSchema, listViewSchema, type ListPage, type ListRefusalCode,
 } from "@/domains/pilot/list/contract";
-import { marginsSchema, PRICE_READ_LIMIT, setPricesRequestSchema, type Margins, type WinePrices } from "@/domains/pilot/pricing/contract";
+import { marginsSchema, PRICE_READ_LIMIT, setPricesRequestSchema, type Margins, type PricesAnswer } from "@/domains/pilot/pricing/contract";
 import { NO_STORE, PILOT_UUID, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
 import { noteFailure } from "@/lib/observability/note-failure";
 import { noQuery, setupBody, setupErrorResponse, SetupInputError, setupRoute } from "../setup/setup-http";
@@ -32,6 +35,8 @@ function failure(error: unknown): Response {
   if (error instanceof SetupInputError) return refusalResponse("SETUP_REQUEST_INVALID");
   noteFailure(error);
   if (error instanceof ListRefusal) return refusalResponse(error.code);
+  if (error instanceof PurchasingReadError && error.code === "row_limit") return refusalResponse("LIST_MARGIN_LIMIT");
+  if (error instanceof PurchasingReadError && error.code === "records_changed") return refusalResponse("LIST_MARGIN_MOVING");
   return pilotJson("The wine list is unavailable right now. Try again in a moment.", 503);
 }
 
@@ -71,6 +76,14 @@ function packageIdsOf(request: Request): string[] {
   return ids.map((id) => id.toLowerCase());
 }
 
+/**
+ * An answer with something only an owner may read (removed wines, planned prices, the newest price id) goes back only
+ * while the caller is still an owner. Asked last, after the reads.
+ */
+async function stillOwner(context: Context, ownerRead: boolean): Promise<boolean> {
+  return !ownerRead || (await readWinePrices(context.client, venueOf(context), [])).canEdit;
+}
+
 export function listGet(request: Request): Promise<Response> {
   return readRoute<ListPage>(request, async (context) => {
     const params = query(request, ["view", "search", "after"]);
@@ -78,33 +91,39 @@ export function listGet(request: Request): Promise<Response> {
     if (!view.success || search.length > LIST_SEARCH_LIMIT || (after !== null && !PILOT_UUID.safeParse(after).success)) throw new SetupInputError();
     const list = await readWineList(context.client, venueOf(context), { view: view.data, search, after });
     const [prices, canSeeMargin] = await Promise.all([
-      readWinePrices(context.client, venueOf(context), list.wines.map((wine) => wine.packageId)),
+      readListedPrices(context.client, venueOf(context), list.wines.map((wine) => wine.packageId)),
       readCostAccess(context.client, context.scope),
     ]);
     return listPageSchema.parse({ accountId: context.actorUserId, businessName: context.context.businessName, venueName: context.context.venueName, canSeeMargin, list, prices });
-  });
+  }, (context, value) => stillOwner(context, value.list.canEdit || value.prices.canEdit));
 }
 
 export function pricesGet(request: Request): Promise<Response> {
-  return readRoute<WinePrices>(request, (context) => readWinePrices(context.client, venueOf(context), packageIdsOf(request)));
+  return readRoute<PricesAnswer>(request, async (context) => ({ accountId: context.actorUserId, ...await readListedPrices(context.client, venueOf(context), packageIdsOf(request)) }),
+    (context, value) => stillOwner(context, value.canEdit));
 }
 
 /** No cost query is sent without view_cost, and the figures are dropped when that access ended during the read. */
 export async function marginsGet(request: Request): Promise<Response> {
   return readRoute<Margins>(request, async (context) => {
     const packageIds = packageIdsOf(request);
-    if (!await readCostAccess(context.client, context.scope)) throw new ListRefusal("LIST_COST_DENIED");
-    const prices = await readWinePrices(context.client, venueOf(context), packageIds);
-    const costs = await readLatestCosts(context.client, context.scope);
-    return marginsSchema.parse({ version: 1, ...venueOf(context), readAt: prices.readAt, rows: marginRows(prices, costs) });
+    const read = await readMarginRows(context.client, context.scope, () => readListedPrices(context.client, venueOf(context), packageIds));
+    if (!read) throw new ListRefusal("LIST_COST_DENIED");
+    return marginsSchema.parse({ version: 1, accountId: context.actorUserId, ...venueOf(context), ...read });
   }, (context) => readCostAccess(context.client, context.scope));
 }
 
-/** A refusal is an answer: it goes back only after the session was checked again, like a saved change. */
-async function writeRoute<T>(work: (client: ReceivingDb) => Promise<T>): Promise<Response> {
-  return setupRoute<{ value: T } | { refused: ListRefusalCode }>(async ({ client }) => {
+/**
+ * One change by the account the page was opened with. Another account signed in since then is refused before the
+ * database is asked. A refusal is an answer: it goes back only after the session was checked again, like a saved change.
+ */
+async function writeRoute<B extends { accountId: string }, T extends object>(request: Request, schema: z.ZodType<B>, work: (client: ReceivingDb, body: B) => Promise<T>): Promise<Response> {
+  if (!noQuery(request)) return setupErrorResponse(new SetupInputError());
+  return setupRoute<{ value: T & { accountId: string } } | { refused: ListRefusalCode }>(async ({ client, userId }) => {
+    const body = await setupBody(request, schema);
     try {
-      return { value: await work(client) };
+      if (body.accountId !== userId) throw new ListRefusal("LIST_OTHER_ACCOUNT");
+      return { value: { ...await work(client, body), accountId: userId } };
     } catch (error) {
       if (!(error instanceof ListRefusal)) throw error;
       noteFailure(error);
@@ -114,11 +133,9 @@ async function writeRoute<T>(work: (client: ReceivingDb) => Promise<T>): Promise
 }
 
 export async function listPost(request: Request): Promise<Response> {
-  if (!noQuery(request)) return setupErrorResponse(new SetupInputError());
-  return writeRoute(async (client) => changeWineList(client, await setupBody(request, listChangeSchema)));
+  return writeRoute(request, listChangeSchema, changeWineList);
 }
 
 export async function pricesPost(request: Request): Promise<Response> {
-  if (!noQuery(request)) return setupErrorResponse(new SetupInputError());
-  return writeRoute(async (client) => setWinePrices(client, await setupBody(request, setPricesRequestSchema)));
+  return writeRoute(request, setPricesRequestSchema, setWinePrices);
 }

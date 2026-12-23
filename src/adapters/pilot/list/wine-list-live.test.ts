@@ -69,8 +69,8 @@ describe.skipIf(!runLive).sequential("the wine list against the live schema, RLS
     // Two accounts: one account's own requests wait for each other before they reach the list.
     await setTeamAccess(owner, { businessId: scope.businessId, venueId: null, email: fixture.actors.a2.email, role: "owner" });
     const partner = await signIn(fixture, "a2");
-    const remove = (client: typeof owner) => changeWineList(client, { action: "remove", requestKey: randomUUID(), ...scope, approvalId: wine.approvalId });
-    const outcomes = await Promise.allSettled([remove(owner), remove(partner)]);
+    const remove = (client: typeof owner, name: "noGrant" | "a2") => changeWineList(client, { action: "remove", requestKey: randomUUID(), accountId: fixture.actors[name].id, ...scope, approvalId: wine.approvalId });
+    const outcomes = await Promise.allSettled([remove(owner, "noGrant"), remove(partner, "a2")]);
     expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
     const lost = outcomes.find((outcome) => outcome.status === "rejected");
     expect(lost?.status === "rejected" && lost.reason instanceof ListRefusal ? lost.reason.code : lost).toBe("LIST_CHANGED");
@@ -78,7 +78,7 @@ describe.skipIf(!runLive).sequential("the wine list against the live schema, RLS
     const removed = await page("removed");
     expect(removed.wines).toHaveLength(1);
 
-    const body = { action: "put_back" as const, requestKey: randomUUID(), ...scope, approvalId: removed.wines[0].approvalId };
+    const body = { action: "put_back" as const, requestKey: randomUUID(), accountId: fixture.actors.noGrant.id, ...scope, approvalId: removed.wines[0].approvalId };
     const [first, second] = await Promise.all([changeWineList(owner, body), changeWineList(owner, body)]);
     expect(second.approvalId).toBe(first.approvalId);
     expect([first.replayed, second.replayed].sort()).toEqual([false, true]);

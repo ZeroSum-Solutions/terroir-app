@@ -35,36 +35,48 @@ export const winePricesSchema = z.object({
 }).strict();
 export type WinePrices = z.infer<typeof winePricesSchema>;
 
+/** What this page's own person and venue were, on every answer the browser gets. */
+export const pricesAnswerSchema = winePricesSchema.extend({ accountId: UUID }).strict();
+export type PricesAnswer = z.infer<typeof pricesAnswerSchema>;
+
+/** Both ids the person saw: the newest row, and the one in effect. A planned price that starts meanwhile changes only the second. */
 export const priceLineSchema = z.object({
-  approvalId: UUID, serving: servingSchema, pourMl: pourSchema, expectedPriceId: UUID.nullable(),
+  approvalId: UUID, serving: servingSchema, pourMl: pourSchema, expectedPriceId: UUID.nullable(), expectedCurrentPriceId: UUID.nullable(),
   amountMinor: amountSchema.nullable(), taxBasis: taxBasisSchema.nullable(),
   startsAt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/).nullable(),
 }).strict().refine(servingFits).refine((line) => (line.amountMinor === null) === (line.taxBasis === null));
 export type PriceLine = z.infer<typeof priceLineSchema>;
 
 export const setPricesRequestSchema = z.object({
-  requestKey: UUID, businessId: UUID, venueId: UUID, currency: priceCurrencySchema,
+  requestKey: UUID, accountId: UUID, businessId: UUID, venueId: UUID, currency: priceCurrencySchema,
+  /** The time zone the person saw next to a later start. */
+  timeZone: z.string().min(1).max(64).nullable(),
   lines: z.array(priceLineSchema).min(1).max(PRICE_SAVE_LIMIT),
-}).strict();
+}).strict().refine((request) => request.timeZone !== null || request.lines.every((line) => line.startsAt === null));
 export type SetPricesRequest = z.infer<typeof setPricesRequestSchema>;
 
 export const setPricesResultSchema = z.object({
   version: z.literal(1), kind: z.literal("set_prices"), businessId: UUID, venueId: UUID, currency: priceCurrencySchema,
-  lines: z.array(z.object({ packageId: UUID, serving: servingSchema, pourMl: pourSchema, priceId: UUID.nullable(), outcome: z.enum(["saved", "unchanged"]) }).strict()),
+  lines: z.array(z.object({ packageId: UUID, serving: servingSchema, pourMl: pourSchema, priceId: UUID.nullable(), outcome: z.enum(["saved", "unchanged"]) }).strict()
+    .refine(servingFits).refine((line) => line.outcome === "unchanged" || line.priceId !== null)).min(1),
   replayed: z.boolean(),
 }).strict();
+export const savedPricesSchema = setPricesResultSchema.extend({ accountId: UUID }).strict();
+export type SavedPrices = z.infer<typeof savedPricesSchema>;
 
 const rounded = z.object({ profitMinor: z.string().regex(/^-?[0-9]+$/), marginPercent: z.string(), costPercent: z.string() }).strict();
 export const marginRowSchema = z.object({
   packageId: UUID, serving: servingSchema, pourMl: pourSchema,
+  /** The price this margin was worked out on. It is shown only beside that same price. */
+  priceId: UUID,
   priceMinor: amountSchema, currency: priceCurrencySchema, priceFrom: instant,
   cost: z.object({ amountMinor: z.string().regex(/^[0-9]+$/), currency: z.string().regex(/^[A-Z]{3}$/), receivedAt: instant }).strict().nullable(),
   margin: z.discriminatedUnion("state", [
     rounded.extend({ state: z.literal("known") }).strict(),
-    z.object({ state: z.literal("unavailable"), reason: z.enum(["no_price", "no_cost", "currency_mismatch", "tax_included", "invalid_size"]) }).strict(),
+    z.object({ state: z.literal("unavailable"), reason: z.enum(["no_price", "no_cost", "costs_differ", "currency_mismatch", "tax_included", "invalid_size"]) }).strict(),
   ]),
 }).strict();
 export type MarginRow = z.infer<typeof marginRowSchema>;
 /** Only ever built for someone with view_cost. */
-export const marginsSchema = z.object({ version: z.literal(1), businessId: UUID, venueId: UUID, readAt: instant, rows: z.array(marginRowSchema) }).strict();
+export const marginsSchema = z.object({ version: z.literal(1), accountId: UUID, businessId: UUID, venueId: UUID, readAt: instant, rows: z.array(marginRowSchema) }).strict();
 export type Margins = z.infer<typeof marginsSchema>;
