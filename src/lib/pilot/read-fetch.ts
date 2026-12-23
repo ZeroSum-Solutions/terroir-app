@@ -54,7 +54,7 @@ export function pauseReads(): () => void {
   };
 }
 
-async function fetchUnlessPaused(url: string, init: Omit<ReadInit, "signal">, signal: AbortSignal): Promise<Response> {
+async function fetchUnlessPaused(url: string, init: Omit<RequestInit, "signal">, signal: AbortSignal): Promise<Response> {
   for (;;) {
     while (held) await held.over;
     signal.throwIfAborted();
@@ -71,6 +71,14 @@ async function fetchUnlessPaused(url: string, init: Omit<ReadInit, "signal">, si
       unanswered.delete(read);
     }
   }
+}
+
+/**
+ * A read whose question is too long for an address, so its route takes it as a POST. It waits while someone signs out and is
+ * then sent again, so never give it a route that changes anything. The limit is the caller's: use it inside `limitRead`.
+ */
+export function readByPost(url: string, question: unknown, signal: AbortSignal): Promise<Response> {
+  return fetchUnlessPaused(url, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(question) }, signal);
 }
 
 /** The same limit for a loader that makes its own request. Give it a loader that only reads. */

@@ -43,3 +43,4 @@ it("keeps a wine the person chose, and does not bring back one that a refused sa
 });
 it("leaves the row in the entry form alone", async () => { active = id(2); await answered(); expect(chosen()).toEqual([null, wine]); });
 it("still fills in the others when one row can't change any more", async () => { kept = [{ ...kept[0], status: "zero" }, kept[1]]; await answered(); expect(chosen()).toEqual([null, wine]); });
+it("stops the request when the list goes away", async () => { expect(requests[0].aborted).toBe(false); await act(async () => root.unmount()); expect(requests[0].aborted).toBe(true); root = createRoot(document.createElement("div")); });

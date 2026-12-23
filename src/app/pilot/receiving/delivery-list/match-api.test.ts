@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { deliveryCandidate, deliveryId as id, deliveryScope } from "@/domains/pilot/receiving/delivery.fixtures.test-helper";
 import { FAKE_BUSINESS_A, FAKE_USER, FAKE_VENUE_A1, fakeScopeClient } from "@/test/fixtures/pilot-scope-client";
 import { matchDelivery } from "@/app/api/pilot/receiving/match/match-http";
-import { READ_LIMIT_MS } from "@/lib/pilot/read-fetch";
+import { pauseReads, READ_LIMIT_MS } from "@/lib/pilot/read-fetch";
 import { loadMatches } from "./match-api";
 
 const listApproved = vi.hoisted(() => vi.fn());
@@ -37,6 +37,19 @@ describe("loading suggestions", () => {
       await vi.advanceTimersByTimeAsync(READ_LIMIT_MS - 1); expect(result).toBe("waiting");
       await vi.advanceTimersByTimeAsync(1); expect(result).toBeNull(); expect(fetcher.mock.calls[0][1].signal?.aborted).toBe(true);
     } finally { vi.useRealTimers(); }
+  });
+  /** Fails when stopped, as a browser does. */
+  const network = () => { const sent: { init: RequestInit; answer: () => void }[] = []; vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => new Promise<Response>((resolve, reject) => { init.signal!.addEventListener("abort", () => reject(init.signal!.reason)); sent.push({ init, answer: () => resolve(answer()) }); }))); return sent; };
+  const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
+  it("stops the request when the caller does", async () => {
+    const sent = network(), caller = new AbortController(), result = loadMatches(scope, [{ id: id(10), text: "Same label" }], caller.signal); await turn();
+    caller.abort(); expect(sent[0].init.signal!.aborted).toBe(true); expect(await result).toBeNull(); expect(sent).toHaveLength(1);
+  });
+  it("stops and waits while someone signs out, then asks the same again", async () => {
+    const sent = network(), result = loadMatches(scope, [{ id: id(10), text: "Same label" }]); await turn();
+    const resume = pauseReads(), later = loadMatches(scope, [{ id: id(10), text: "Same label" }]); await turn();
+    try { expect(sent).toHaveLength(1); expect(sent[0].init.signal!.aborted).toBe(true); } finally { resume(); }
+    await turn(); expect(sent).toHaveLength(3); expect(sent[1].init).toMatchObject({ method: "POST", body: sent[0].init.body }); sent[1].answer(); sent[2].answer(); expect((await result)?.size).toBe(1); expect((await later)?.size).toBe(1);
   });
   it("reads what the real handler answers", async () => {
     listApproved.mockResolvedValue([{ ...deliveryCandidate, vintageKind: "year", vintageYear: 2019, businessId: FAKE_BUSINESS_A, venueId: FAKE_VENUE_A1, releaseId: id(20), wineId: id(21), producerId: id(22) }]);

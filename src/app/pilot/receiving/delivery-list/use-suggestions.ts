@@ -35,10 +35,10 @@ export function useSuggestions(scope: PilotScopeView, delivery: Delivery): Sugge
   const deliveryRef = useRef(delivery), scopeRef = useRef(scope);
   useEffect(() => { deliveryRef.current = delivery; scopeRef.current = scope; });
   useEffect(() => {
-    let live = true;
+    const leaving = new AbortController();
     const asked = questions(deliveryRef.current), revisions = new Map((deliveryRef.current.draft?.rows ?? []).map((row) => [row.id, row.revision]));
-    void (asked.length ? loadMatches(scopeRef.current, asked) : Promise.resolve(new Map<string, RowMatchView>())).then((matches) => {
-      if (!live) return;
+    void (asked.length ? loadMatches(scopeRef.current, asked, leaving.signal) : Promise.resolve(new Map<string, RowMatchView>())).then((matches) => {
+      if (leaving.signal.aborted) return;
       const { keptRow, changeRows } = deliveryRef.current, inForm = keptRow()?.id;
       const sure = (row: DeliveryRow) => { const match = matches?.get(row.id); return match?.preselected ? match.suggestions[0].candidate : null; };
       // Decided on each row as it is kept now, which the screen may not show yet. A row that changed since the question is the person's.
@@ -46,7 +46,7 @@ export function useSuggestions(scope: PilotScopeView, delivery: Delivery): Sugge
         && row.disposition !== "substitution" && row.product === row.sourceProduct && sure(row) ? editDeliveryRow(row, { candidate: sure(row), operationKey: crypto.randomUUID() }) : row);
       setAnswer({ matches });
     });
-    return () => { live = false; };
+    return () => { leaving.abort(); };
   }, [round]);
   const of = useCallback((row: DeliveryRow) => answer?.matches?.get(row.id) ?? null, [answer]);
   return { state: answer === null ? "loading" : answer.matches === null ? "unavailable" : "ready", of, retry: () => { setAnswer(null); setRound((value) => value + 1); } };
