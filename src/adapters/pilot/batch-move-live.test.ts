@@ -85,9 +85,9 @@ describe.skipIf(!runLive).sequential("batch set-up and move against the live sch
       expect([at(home), at(bin)]).toEqual([102, 12]);
 
       // The largest batch fits in one request.
-      const started = performance.now();
+      const started = Date.now();
       expect(await commitBatch(client, move(home, bin, 100, 102))).toMatchObject({ movedCount: 100, replayed: false });
-      console.info(`100 bottles moved in ${Math.round(performance.now() - started)} ms`);
+      console.info(`100 bottles moved in ${Date.now() - started} ms`);
       expect([at(home), at(bin)]).toEqual([2, 112]);
       expect(total()).toBe(stockBefore);
 
