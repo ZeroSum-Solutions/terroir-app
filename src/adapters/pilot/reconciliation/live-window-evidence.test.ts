@@ -153,7 +153,7 @@ describe("a venue with many sales", () => {
     expect(view.packages).toHaveLength(24);
     expect(view.packages.map((row) => row.status)).toEqual(Array(24).fill("available"));
     // The seven days before the opening count were still used, so each refund found its sale.
-    expect(view.packages.every((row) => row.candidates.some((item) => item.kind === "void_or_refund" && item.attributedMl === 150))).toBe(true);
+    expect(view.packages.every((row) => row.status === "available" && row.candidates.some((item) => item.kind === "void_or_refund" && item.attributedMl === 150))).toBe(true);
   }, 30_000);
 
   it("asks for matches and other versions only for the days compared, not for every day read", async () => {
