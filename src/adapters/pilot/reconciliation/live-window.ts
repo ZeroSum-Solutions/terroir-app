@@ -21,11 +21,14 @@ import { pinnedWineWindows, selectWineWindows, stockActivity, type WineWindow } 
 import {
   buildIncompletePackages,
   HISTORY_TOO_LONG,
+  MAX_COUNT_LINES,
   MISSING_OPENING_ALL,
   MISSING_OPENING_ONE,
   NO_POS_ACCESS,
+  REPORT_CUT_SHORT,
   resolveCommittedSessions,
   SAME_CUTOFF,
+  TOO_MANY_LINES,
   toPackageInput,
   unavailableView,
   UNDONE_CLOSING,
@@ -35,6 +38,7 @@ import {
   type LiveReconciliationView,
   type UnmappedPosCompleteness,
 } from "./live-window-sessions";
+import { uncountedDeliveries } from "./live-window-uncounted";
 import { readUndoneCounts, type UndoneCounts } from "./live-window-undone";
 import type { PackageWindow, ScopedPackageReconciliation } from "./scoped-reconciliation";
 
@@ -59,6 +63,9 @@ export type LiveReconciliationParams = {
 
 const byMicros = (a: bigint, b: bigint) => (a < b ? -1 : a > b ? 1 : 0);
 
+const earliest = (instants: readonly string[]): string | undefined =>
+  [...instants].sort((a, b) => byMicros(micros(a), micros(b)))[0];
+
 function describeWindow(wine: WineWindow): PackageWindow {
   const opening = wine.opening?.cutoff ?? wine.emptyAt;
   return {
@@ -82,13 +89,15 @@ function refusalFor(
   const opening = wine.opening?.cutoff ?? wine.emptyAt;
   if (!opening) return MISSING_OPENING_ONE;
   if (opening.cutoffMicros >= wine.closing.cutoff.cutoffMicros) return SAME_CUTOFF;
+  // Parts with a change between them describe two moments. Comparing them would show a window of
+  // minutes and hide what went missing since the count before, even when their numbers agree.
+  if (wine.closing.endedBy === "activity" || wine.opening?.endedBy === "activity") return SPLIT_COUNT_MESSAGE;
+  if (wine.closing.count.eventIds.length > MAX_COUNT_LINES) return TOO_MANY_LINES;
   const problem = findCoverageProblem({
     opening: wine.opening?.count ?? null, closing: wine.closing.count, lots, events,
     openingMicros: opening.cutoffMicros, cutoffMicros: wine.closing.cutoff.cutoffMicros,
   });
-  if (!problem) return null;
-  const split = wine.closing.endedBy === "activity" || wine.opening?.endedBy === "activity";
-  return split ? SPLIT_COUNT_MESSAGE : COVERAGE_MESSAGES[problem];
+  return problem && COVERAGE_MESSAGES[problem];
 }
 
 /** Groups events by wine, so each wine's coverage check reads only its own rows. */
@@ -197,11 +206,12 @@ export async function readLiveReconciliationWindow(
     throw new ReconciliationReadError("reconciliation_limit_exceeded");
   }
   const wines = select(history);
-  if (wines.length === 0 || (packageFilter && !wines.some((wine) => wine.packageId === packageFilter))) {
-    return refuse(pinnedOpening?.cutoff ?? requestedOpening ?? previous?.cutoff ?? closing.cutoff, closing.cutoff,
-      packageFilter
-        ? "No closing count was found for the requested package in this window."
-        : "The closing count session has no counted packages in scope.");
+  const cutShort = !requestedOpening && !history.exhausted
+    && closing.cutoffMicros - history.examined.at(-1)!.cutoffMicros <= reportSpanMicros;
+  const refuseRead = (reason: string) =>
+    refuse(pinnedOpening?.cutoff ?? requestedOpening ?? previous?.cutoff ?? closing.cutoff, closing.cutoff, reason);
+  if (wines.length === 0) {
+    return refuseRead(cutShort ? HISTORY_TOO_LONG : "The closing count session has no counted packages in scope.");
   }
 
   const raw: RawLiveWindowData = { ...venue, events: history.events };
@@ -238,23 +248,41 @@ export async function readLiveReconciliationWindow(
   for (const run of runs) rows.push(...run.packages);
 
   const windows = new Map(wines.map((wine) => [wine.packageId, describeWindow(wine)]));
-  const allPackages = rows
-    .map((row) => ({ ...row, window: windows.get(row.packageId) }))
+  // Counted wines stay listed for the whole report span, so a missed delivery does too, not only
+  // until the next night's count. Counts older than the oldest one read cannot vouch for anything.
+  const starts = wines.flatMap((wine) => (wine.opening?.cutoff ?? wine.emptyAt)?.cutoffMicros ?? []);
+  if (!requestedOpening) {
+    const spanStart = closing.cutoffMicros - reportSpanMicros;
+    const oldestRead = history.examined.at(-1)!.cutoffMicros;
+    starts.push(oldestRead > spanStart ? oldestRead : spanStart);
+  }
+  const uncounted = starts.length === 0 ? [] : uncountedDeliveries({
+    examined: history.examined, lots, eventsByPackage: wineEvents, lotMeta, labels,
+    reported: new Set(windows.keys()), afterMicros: starts.sort(byMicros)[0], cutoff: closing.cutoff,
+  });
+  const allPackages = [...rows.map((row) => ({ ...row, window: windows.get(row.packageId) })), ...uncounted]
     .sort((a, b) => a.packageId.localeCompare(b.packageId));
   const allExceptions = mergeExceptions(runs);
   const packages = packageFilter ? allPackages.filter((p) => p.packageId === packageFilter) : allPackages;
+  if (packages.length === 0) {
+    return refuseRead(cutShort ? HISTORY_TOO_LONG : "No closing count was found for the requested package in this window.");
+  }
   const exceptions = packageFilter ? allExceptions.filter((ex) => ex.packageIds.includes(packageFilter)) : allExceptions;
 
   // The view's own window spans every wine shown; each row carries the exact pair it was compared between.
   const shown = packages.map((row) => row.window!);
-  const first = shown.flatMap((w) => (w.openingAt ? [w.openingAt] : [])).sort((a, b) => byMicros(micros(a), micros(b)))[0];
+  const first = earliest(shown.flatMap((w) => w.openingAt ?? []));
   const last = shown.map((w) => w.cutoff).sort((a, b) => byMicros(micros(a), micros(b))).at(-1)!;
+  // A wine with no opening of its own falls back to the count before the closing one, never to a later time.
+  const fallback = [requestedOpening, previous?.cutoff].find((value) => value && micros(value) < micros(last)) ?? last;
   const summary = summarizePackageStatus(packages);
+  if (cutShort && !packageFilter && summary.status === "available") summary.status = "partial";
+  if (cutShort && !packageFilter) summary.unavailableReason ??= REPORT_CUT_SHORT;
   const reconciledShown = !packageFilter || runs.some((run) => run.result?.rows.some((row) => row.packageId === packageFilter));
 
   return {
     status: summary.status, isSyntheticDemo: false, posIncluded: includePos, windowSource, unmappedPos, scope,
-    openingAt: first ?? requestedOpening ?? previous?.cutoff ?? last, cutoff: last,
+    openingAt: first ?? fallback, cutoff: last,
     inputSha256: reconciledShown ? hashRuns(runs, allPackages) : null,
     ...(summary.unavailableReason ? { unavailableReason: summary.unavailableReason } : {}),
     packages, unmappedCount: 0, exceptions,

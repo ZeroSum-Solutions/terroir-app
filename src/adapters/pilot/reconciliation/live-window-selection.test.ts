@@ -64,7 +64,7 @@ describe("each wine's own two counts", () => {
       status: "available", openingMl: 8100, expected: 8100, counted: 7950, variance: -150, unexplained: 0, // the recorded pour explains it
       window: { openingAt: at(19, "23:30"), cutoff: at(20, "23:30"), openingSessionIds: [id(10), id(11)], closingSessionIds: [id(12), id(13)] },
     });
-    expect(row?.count.eventIds).toHaveLength(2);
+    expect(row?.count?.eventIds).toHaveLength(2);
   });
 
   it("does not add two parts when the wine was poured between them, and says why", async () => {

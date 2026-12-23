@@ -88,4 +88,33 @@ describe("VarianceReviewPanel", () => {
     expect(container.textContent).toContain("Unavailable");
     expect(container.textContent).toContain("975 ml");
   });
+
+  it("shows each wine's own count times, a wine nobody counted, and why a partial report may be short", async () => {
+    const view = buildDemoClosingShiftWindow();
+    const [compared] = view.packages;
+    const { packages: [refused] } = buildIncompleteHistoryDemoWindow();
+    if (refused.status !== "unavailable") throw new Error("expected an unavailable row");
+    const window = { openingBasis: "count" as const, openingSessionIds: ["a"], closingSessionIds: ["b"] };
+    await act(async () => {
+      root.render(<VarianceReviewPanel view={{
+        ...view, status: "partial", unavailableReason: "Wines counted earlier may be missing.",
+        packages: [
+          { ...compared, packageId: "p1", window: { ...window, openingAt: "2026-12-19T23:00:00.000000Z", cutoff: "2026-12-20T23:00:00.000000Z" } },
+          { ...compared, packageId: "p2", window: { ...window, openingBasis: "first_delivery", openingAt: "2026-12-18T12:00:00.000000Z", cutoff: "2026-12-20T23:30:00.000000Z" } },
+          { ...refused, packageId: "p3", window: { ...window, openingBasis: "none", openingAt: null, cutoff: "2026-12-17T10:15:00.000000Z" } },
+          { ...refused, packageId: "p4", counted: null, count: null, window: { openingBasis: "none", openingAt: null, cutoff: "2026-12-20T23:30:00.000000Z", openingSessionIds: [], closingSessionIds: [] } },
+        ],
+      }} />);
+    });
+
+    const card = (packageId: string) => container.querySelector(`[data-package-id="${packageId}"]`)!;
+    const shown = (packageId: string) => card(packageId).querySelector("[data-package-window]")?.textContent;
+    expect(shown("p1")).toBe("Counted 2026-12-19 23:00 UTC to 2026-12-20 23:00 UTC");
+    expect(shown("p2")).toBe("No stock at 2026-12-18 12:00 UTC, then counted 2026-12-20 23:30 UTC");
+    expect(shown("p3")).toBe("Counted 2026-12-17 10:15 UTC, with no earlier count to compare");
+    expect(shown("p4")).toBe("Not counted by 2026-12-20 23:30 UTC");
+    expect(card("p4").querySelector("dd")?.textContent).toBe("Not counted");
+    expect(container.querySelector("header")?.textContent).toContain("Wines counted earlier may be missing.");
+    expect(container.querySelector("header")?.textContent).toContain("Each wine is compared between its own two counts.");
+  });
 });

@@ -68,7 +68,7 @@ const varianceEnvelopeSchema = z.object({
         vintageYear: z.number().int().nullable(),
         packageVolumeMl: z.number().int(),
         expectedMl: z.null(),
-        countedMl: z.number().int(),
+        countedMl: z.number().int().nullable(),
         varianceMl: z.null(),
         attributedMl: z.null(),
         unexplainedMl: z.null(),

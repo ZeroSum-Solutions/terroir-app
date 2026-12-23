@@ -5,23 +5,27 @@ import { parseInstant, type PackageCount } from "./live-window-assemble";
 import type { LotReceipt } from "./live-window-receipts";
 import type { PhysicalEventRow } from "./live-window-schemas";
 
-export type CoverageProblem = "missing_at_closing" | "missing_at_opening" | "received_not_counted" | "receipt_unclear";
+export type CoverageProblem = "missing_at_closing" | "missing_at_opening" | "empty_not_closed" | "received_not_counted" | "receipt_unclear";
 
 const UNAVAILABLE = "so expected stock and variance are unavailable.";
 export const COVERAGE_MESSAGES: Record<CoverageProblem, string> = {
   missing_at_closing:
     `Opening and closing counts covered different bottles/lots: stock that should still be here was not in the closing count, ${UNAVAILABLE}`,
   missing_at_opening:
-    `Opening and closing counts covered different bottles/lots: the closing count found stock that the opening count did not cover and that no delivery or move explains, ${UNAVAILABLE}`,
+    `Opening and closing counts covered different bottles/lots: some stock was here that the opening count did not cover and that no delivery or move explains, ${UNAVAILABLE}`,
+  empty_not_closed:
+    `An open bottle of this wine is recorded as empty but was neither closed nor in the closing count, ${UNAVAILABLE}`,
   received_not_counted:
     `A delivery of this wine arrived between the two counts but was not fully counted at closing, ${UNAVAILABLE}`,
   receipt_unclear:
-    `A delivery of this wine arrived between the two counts, but its receiving record does not state one clear quantity, ${UNAVAILABLE}`,
+    `A delivery of this wine arrived or was taken back between the two counts, but its receiving record does not state one clear quantity, ${UNAVAILABLE}`,
 };
 export const SPLIT_COUNT_MESSAGE =
   `This wine was counted in more than one part, and its stock or sales changed between the parts, ${UNAVAILABLE}`;
 
 const remaining = z.object({ remainingMl: z.number() });
+const SERVICE_KINDS = new Set(["open", "pour", "waste", "undo", "close"]);
+const lotOf = (key: string) => key.split(":")[0];
 const place = z.object({ custodyLocationId: z.string().min(1) });
 
 export type CoverageInput = {
@@ -66,10 +70,23 @@ export function findCoverageProblem(input: CoverageInput): CoverageProblem | nul
   for (const [key, count] of openingKeys) balance.set(key, count.counted);
   const add = (key: string, delta: number) => balance.set(key, (balance.get(key) ?? 0) + delta);
 
+  // A delivery taken back leaves whole, wherever its bottles stood. The calculation subtracts all
+  // of it, which is right only when the opening count covered all of it.
+  const reversed = new Set<string>();
+  for (const lot of input.lots) {
+    if (lot.reversedMicros === null || !inWindow(lot.reversedMicros)) continue;
+    reversed.add(lot.lotId);
+    if (lot.receivedMicros > openingMicros) continue;
+    if (!lot.recorded) return "receipt_unclear";
+    let covered = 0;
+    for (const [key, count] of openingKeys) if (lotOf(key) === lot.lotId) covered += count.recordedBefore ?? count.counted;
+    if (covered < lot.packages) return "missing_at_opening";
+  }
+
   const received = new Set<string>();
   for (const lot of input.lots) {
     if (!inWindow(lot.receivedMicros)) continue;
-    if (lot.reversedMicros !== null && lot.reversedMicros <= cutoffMicros) continue;
+    if (reversed.has(lot.lotId)) continue;
     if (!lot.recorded) return "receipt_unclear";
     received.add(lot.lotId);
     // A delivery lands in one place: the one its first bottle left, or the one it was counted in.
@@ -81,43 +98,44 @@ export function findCoverageProblem(input: CoverageInput): CoverageProblem | nul
     add(landed, lot.packages);
   }
 
-  const opened = new Set<string>();
+  // Service from a bottle the opening count missed would move sales and pours with no stock behind them.
+  const opened = new Set(events.flatMap((row) => (row.event_kind === "open" && row.bottle_id ? [row.bottle_id] : [])));
   const closed = new Set<string>();
   const lastMl = new Map<string, number | null>();
   for (const row of events) {
-    if (row.event_kind === "open" || row.event_kind === "move") {
+    if ((row.event_kind === "open" || row.event_kind === "move") && !reversed.has(row.lot_id)) {
       const from = sourceOf(row);
       if (from === null) return "missing_at_opening";
       if (!openingKeys.has(from) && (balance.get(from) ?? 0) < 1) return "missing_at_opening";
       add(from, -1);
       if (row.event_kind === "move") add(keyOf(row.lot_id, row.custody_location_id), 1);
-      else if (row.bottle_id) opened.add(row.bottle_id);
     }
     if (row.event_kind === "close" && row.bottle_id) closed.add(row.bottle_id);
-    if (row.bottle_id && ["open", "pour", "waste", "undo", "close"].includes(row.event_kind)) {
+    if (row.bottle_id && SERVICE_KINDS.has(row.event_kind)) {
+      if (!opened.has(row.bottle_id) && !opening?.countedBottleIds.has(row.bottle_id)) return "missing_at_opening";
       const after = remaining.safeParse(row.after_state);
       lastMl.set(row.bottle_id, after.success ? after.data.remainingMl : null);
     }
   }
 
-  // A reversed delivery takes the whole lot out of stock, wherever its bottles stood.
-  const reversed = new Set(input.lots.filter((lot) => lot.reversedMicros !== null && inWindow(lot.reversedMicros)).map((lot) => lot.lotId));
-  for (const key of balance.keys()) if (reversed.has(key.split(":")[0])) balance.set(key, 0);
+  for (const key of balance.keys()) if (reversed.has(lotOf(key))) balance.set(key, 0);
 
   for (const [key, packages] of balance) {
     if (packages > 0 && !closing.sealedByKey.has(key)) {
-      return received.has(key.split(":")[0]) ? "received_not_counted" : "missing_at_closing";
+      return received.has(lotOf(key)) ? "received_not_counted" : "missing_at_closing";
     }
   }
   for (const [key, count] of closing.sealedByKey) {
-    if (openingKeys.has(key) || received.has(key.split(":")[0])) continue;
+    if (openingKeys.has(key) || received.has(lotOf(key))) continue;
     // Records just before the count must hold only what moved here, or the opening count missed stock.
     if (count.recordedBefore !== (balance.get(key) ?? 0)) return "missing_at_opening";
   }
 
-  const mayStillHoldWine = (bottleId: string) => !closed.has(bottleId) && lastMl.get(bottleId) !== 0;
+  // Every open bottle is a line on the count sheet, so only a closed one may be left out. A bottle
+  // recorded as empty is not proof: that record is what the count checks.
   for (const bottleId of new Set([...opening?.countedBottleIds ?? [], ...opened])) {
-    if (!closing.countedBottleIds.has(bottleId) && mayStillHoldWine(bottleId)) return "missing_at_closing";
+    if (closing.countedBottleIds.has(bottleId) || closed.has(bottleId)) continue;
+    return lastMl.get(bottleId) === 0 ? "empty_not_closed" : "missing_at_closing";
   }
   for (const bottleId of closing.countedBottleIds) {
     if (!opening?.countedBottleIds.has(bottleId) && !opened.has(bottleId)) return "missing_at_opening";

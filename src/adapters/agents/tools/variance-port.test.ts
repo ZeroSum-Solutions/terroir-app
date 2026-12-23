@@ -110,6 +110,18 @@ describe("variance-port & agent registry wiring", () => {
     ]);
   });
 
+  it("passes a wine nobody has counted through as null, not zero", async () => {
+    const { packageId, wineId, label, vintageYear, packageVolumeMl } = sampleView().packages[0];
+    vi.mocked(readLiveReconciliationWindow).mockResolvedValue(sampleView({ status: "partial", packages: [{
+      status: "unavailable", packageId, wineId, label, vintageYear, packageVolumeMl,
+      expected: null, counted: null, variance: null, attributed: null, unexplained: null, reason: "incomplete_history",
+      message: "No count has covered it.", evidenceIds: [], citations: [], count: null,
+      window: { openingAt: null, cutoff: CLOSE_AT, openingBasis: "none", openingSessionIds: [], closingSessionIds: [] },
+    }] }));
+    const result = await createAgentReadToolRegistry(FAKE_CLIENT, NOW).run(makeContext(), EXPLAIN_VARIANCE_TOOL, {});
+    expect(result.data).toMatchObject({ status: "partial", packages: [{ status: "unavailable", label, countedMl: null, varianceMl: null }] });
+  });
+
   it("caches repeated identical scope+query calls within one turn", async () => {
     vi.mocked(readLiveReconciliationWindow).mockResolvedValue(sampleView());
     const ports = createAgentToolPorts(FAKE_CLIENT, NOW);

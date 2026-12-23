@@ -67,7 +67,8 @@ export type ScopedPackageUnavailable = {
   vintageYear: number | null;
   packageVolumeMl: number;
   expected: null;
-  counted: number;
+  /** Null when no count has covered this wine. Never shown as zero. */
+  counted: number | null;
   variance: null;
   attributed: null;
   unexplained: null;
@@ -75,7 +76,7 @@ export type ScopedPackageUnavailable = {
   message: string;
   evidenceIds: string[];
   citations: EvidenceCitation[];
-  count: Unavailable["count"];
+  count: Unavailable["count"] | null;
   window?: PackageWindow;
 };
 
@@ -109,7 +110,7 @@ export type ScopedReconciliationView = {
   result: ReconciliationResult | null;
 };
 
-function packageLabel(
+export function packageLabel(
   item: { packageId: string; vintageYear: number | null; packageVolumeMl: number },
   override?: PackageLabelOverride,
 ): string {

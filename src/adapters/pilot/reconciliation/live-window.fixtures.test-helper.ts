@@ -108,7 +108,7 @@ export function lotRow(lotId: string, packageId: string, wineId: string, wineNam
 export function threeBottleShortageTables(): TableMap {
   const openSession = id(10); const closeSession = id(11);
   const openOp = id(20); const closeOp = id(21);
-  const pkg = id(100); const wine = id(101); const lot = id(102); const bottle = id(103);
+  const pkg = id(100); const wine = id(101); const lot = id(102); const bottle = id(103); const nextBottle = id(104);
   const linkedSale = id(201); const voidObs = id(202);
   const linkedPour = id(301); const unlinkedPour = id(302); const linkId = id(401);
   return {
@@ -132,9 +132,13 @@ export function threeBottleShortageTables(): TableMap {
     physical_stock_events: {
       data: [
         { id: id(310), operation_id: openOp, owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, bottle_id: null, lot_id: lot, event_kind: "sealed_count", before_state: { packageCount: 10 }, after_state: { packageCount: 10 }, occurred_at: OPEN_AT, reverses_event_id: null },
-        { id: id(311), operation_id: closeOp, owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, bottle_id: null, lot_id: lot, event_kind: "sealed_count", before_state: { packageCount: 9 }, after_state: { packageCount: 6 }, occurred_at: CLOSE_AT, reverses_event_id: null },
+        { id: id(311), operation_id: closeOp, owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, bottle_id: null, lot_id: lot, event_kind: "sealed_count", before_state: { packageCount: 8 }, after_state: { packageCount: 6 }, occurred_at: CLOSE_AT, reverses_event_id: null },
+        { id: id(312), operation_id: id(25), owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, bottle_id: bottle, lot_id: lot, event_kind: "open", before_state: { remainingMl: 750 }, after_state: { remainingMl: 750 }, occurred_at: "2026-12-20T18:05:00.000000Z", reverses_event_id: null },
         { id: linkedPour, operation_id: id(22), owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, bottle_id: bottle, lot_id: lot, event_kind: "pour", before_state: { remainingMl: 750 }, after_state: { remainingMl: 0 }, occurred_at: "2026-12-20T18:10:00.000000Z", reverses_event_id: null },
-        { id: unlinkedPour, operation_id: id(23), owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, bottle_id: bottle, lot_id: lot, event_kind: "pour", before_state: { remainingMl: 750 }, after_state: { remainingMl: 0 }, occurred_at: "2026-12-20T19:30:00.000000Z", reverses_event_id: null },
+        { id: id(313), operation_id: id(26), owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, bottle_id: bottle, lot_id: lot, event_kind: "close", before_state: { remainingMl: 0 }, after_state: { remainingMl: 0 }, occurred_at: "2026-12-20T18:15:00.000000Z", reverses_event_id: null },
+        { id: id(314), operation_id: id(27), owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, bottle_id: nextBottle, lot_id: lot, event_kind: "open", before_state: { remainingMl: 750 }, after_state: { remainingMl: 750 }, occurred_at: "2026-12-20T19:25:00.000000Z", reverses_event_id: null },
+        { id: unlinkedPour, operation_id: id(23), owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, bottle_id: nextBottle, lot_id: lot, event_kind: "pour", before_state: { remainingMl: 750 }, after_state: { remainingMl: 0 }, occurred_at: "2026-12-20T19:30:00.000000Z", reverses_event_id: null },
+        { id: id(315), operation_id: id(28), owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, bottle_id: nextBottle, lot_id: lot, event_kind: "close", before_state: { remainingMl: 0 }, after_state: { remainingMl: 0 }, occurred_at: "2026-12-20T19:35:00.000000Z", reverses_event_id: null },
       ],
       error: null,
     },
