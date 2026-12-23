@@ -50,6 +50,12 @@ async function mount() { container = document.createElement("div"); document.bod
 async function reload() { await act(async () => root.unmount()); container.remove(); await mount(); }
 async function check() { await act(async () => [...container.querySelectorAll("button")].find((button) => button.textContent === "These numbers are right")!.click()); }
 const find = () => press("[data-pilot-receiving-search]"), send = () => press("[data-pilot-receiving-confirm]");
+/** The retry is off, and neither a second click nor the form itself sends anything. */
+async function expectNothingMoreSent() {
+  const sent = posts.length, button = container.querySelector<HTMLButtonElement>("[data-pilot-receiving-confirm]"); if (!button) return;
+  expect(button.disabled).toBe(true); await send();
+  await act(async () => button.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))); await settle(); expect(posts).toHaveLength(sent);
+}
 /** Eight ordered, seven arrived, one turned away: six accepted, with a reason. */
 async function enter() {
   await mount(); await type("receiving-query", "River Red"); await find();
@@ -104,7 +110,7 @@ describe("a manual receipt whose wine left the list before it was saved", () => 
     await enter(); approval = REAPPROVED;
     const stuck = vi.spyOn(localStorage, "removeItem").mockImplementation(() => { throw new Error("storage unavailable"); });
     await send(); expect(copies()).toBe(1); expect(input("receiving-query").disabled).toBe(true); expect(notice()).toContain("Reload this page");
-    stuck.mockRestore(); await reload(); await send(); expectReleased();
+    await expectNothingMoreSent(); stuck.mockRestore(); await reload(); await send(); expectReleased();
   });
   /** A browser that keeps `writes` more changes once the refusal is in, and then none. */
   function failingAfter(writes: number) {
@@ -116,7 +122,7 @@ describe("a manual receipt whose wine left the list before it was saved", () => 
   // The steps are: the copy goes, the delivery row opens, the entry form is kept. Later numbers are there so that an added write is tested too.
   it.each([[0, "sent"], [1, "sent"], [2, "edited"], [3, "edited"], [4, "edited"], [5, "edited"]] as const)("keeps every number when the browser stops keeping changes after %i writes, and after a reload the receipt can only be %s", async (writes, next) => {
     await enter(); approval = REAPPROVED; const works = failingAfter(writes); await send();
-    if (writes < 3) { expect(notice()).toContain("Reload this page"); expect(notice()).not.toContain("Nothing was added to stock"); expect(input("receiving-query").disabled).toBe(true); }
+    if (writes < 3) { expect(notice()).toContain("Reload this page"); expect(notice()).not.toContain("Nothing was added to stock"); expect(input("receiving-query").disabled).toBe(true); await expectNothingMoreSent(); }
     works(); await reload();
     expect(["receiving-count", "receiving-source"].map((name) => input(name)?.value)).toEqual(next === "sent" ? ["6", "INV-42"] : [undefined, undefined]);
     expect(input("receiving-query").disabled).toBe(next === "sent"); expect(container.querySelector("[data-pilot-receiving-confirm]") !== null).toBe(next === "sent");
@@ -162,5 +168,13 @@ describe("a manual receipt whose wine left the list before it was saved", () => 
     });
     await send(); expect(stock.size).toBe(1); expect(notice()).toContain("Reload this page"); expect(notice()).not.toContain("Nothing was added to stock");
     await reload(); expect(copies()).toBe(0); expect(input("receiving-query").disabled).toBe(false);
+  });
+  it("keeps a receipt from before the delivery list as it was sent, and says nothing about the stock", async () => {
+    answers = ["never arrived"]; await enter(); await send(); await act(async () => root.unmount()); container.remove();
+    Object.keys(localStorage).filter((key) => !key.startsWith("terroir:pending-receipt:")).forEach((key) => localStorage.removeItem(key));
+    approval = REAPPROVED; await mount(); await send(); expect(posts).toHaveLength(2); expect(posts[1]).toEqual(posts[0]);
+    const row = JSON.parse(localStorage.getItem(Object.keys(localStorage).find((key) => key.includes(":delivery:v1:"))!)!).rows[0]; expect(row).toMatchObject({ status: "legacy_pending", submission: posts[0] });
+    expect(copies()).toBe(1); expect(notice()).not.toBe(""); expect(notice()).not.toContain("Nothing was added to stock");
+    const retry = container.querySelector<HTMLButtonElement>("[data-pilot-receiving-confirm]")!; expect(retry.textContent).toBe("Retry saved receipt"); expect(retry.disabled).toBe(false);
   });
 });
