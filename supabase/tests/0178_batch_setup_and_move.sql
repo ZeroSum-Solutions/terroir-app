@@ -81,6 +81,10 @@ create function pg_temp.history(b uuid) returns text language sql as $$select st
 update public.scope_grants set can_manage_places=true,can_place_sealed=true where id='f1536000-0000-4000-8000-000000000001';
 update public.scope_grants set can_service=false,can_count=true,can_place_sealed=true where id='f1536000-0000-4000-8000-000000000002';
 
+-- 0184 closed both commands until the batch screens ship. This suite opens them for its own rolled-back transaction, so
+-- 0178's behaviour stays tested; supabase/tests/0184_close_batch_stock_commands.sql tests that they are closed.
+grant execute on function public.pilot_materialize_bottles_batch(uuid,uuid,uuid,jsonb),public.pilot_commit_batch_move(uuid,uuid,uuid,jsonb) to authenticated;
+
 set local role authenticated;
 select pg_temp.person(2);
 insert into batch_results select 'lot-'||n,to_jsonb(pg_temp.receive(n,1,8)) from generate_series(1,2) n;
