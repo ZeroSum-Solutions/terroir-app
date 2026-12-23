@@ -6,11 +6,13 @@ import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { createWorkspaceAccess, useWorkspaceAccess, useWorkspaceAllowed, WorkspaceAccessContext } from "./workspace-access";
 
 /** Recheck a feature grant without reloading or discarding its entered drafts. */
-export function FeatureAccessBoundary<T>({ verify, admitted, children, deniedMessage, onDenied, whenUnavailable }: {
+export function FeatureAccessBoundary<T>({ verify, admitted, children, deniedMessage, onDenied, whenUnavailable, whenDenied }: {
   verify: (signal: AbortSignal) => Promise<T>; admitted: (value: T) => boolean;
   children: (authority: T | undefined) => ReactNode; deniedMessage?: string; onDenied?: () => void;
   /** Drawn beside the retry while the check can't be made. It sits outside the hidden part, so it must show nothing the check guards. */
   whenUnavailable?: ReactNode;
+  /** Drawn under the refusal for something this device still keeps that the person can no longer reach. */
+  whenDenied?: ReactNode;
 }) {
   const parentCurrent = useWorkspaceAccess(), parentAllowed = useWorkspaceAllowed();
   const access = useMemo(() => createWorkspaceAccess(verify), [verify]);
@@ -41,7 +43,7 @@ export function FeatureAccessBoundary<T>({ verify, admitted, children, deniedMes
   const allowed = result.state === "current", generation = access.generation;
   useLayoutEffect(() => { access.grant(allowed); }, [access, allowed, generation]);
   const lease = useMemo(() => ({ access, generation, allowed, parentCurrent, parentAllowed }), [access, generation, allowed, parentCurrent, parentAllowed]);
-  if (result.state === "denied") return <p role="status">{deniedMessage ?? "You no longer have access to this. Anything entered before can’t be reopened here."}</p>;
+  if (result.state === "denied") return <><p role="status">{deniedMessage ?? "You no longer have access to this. Anything entered before can’t be reopened here."}</p>{whenDenied}</>;
   const status = result.state === "unavailable" ? "Your access couldn’t be checked." : result.purged ? "Checking your access…" : "Checking your access again.";
   return <><p role="status" hidden={allowed}>{result.purged ? status : `${status} Anything you haven’t sent is still here.`}</p>
     {result.state === "unavailable" ? <><PressButton onClick={() => recheck()}>Retry feature access</PressButton>{whenUnavailable}</> : null}

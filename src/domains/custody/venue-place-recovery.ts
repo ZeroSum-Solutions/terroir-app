@@ -27,6 +27,8 @@ export async function retainVenuePlace(expected:VenuePlaceRecovery,request:Venue
  return write({...expected,journal:{request:parsed,requestSha256:digest,status:"uncertain"}},storage);}catch{return null;}}
 export function settleVenuePlace(request:VenuePlaceRequest,outcome:{status:"uncertain"|"confirmed"|"rejected";receipt?:VenuePlaceReceipt},storage=venuePlaceStorage()){try{const current=readVenuePlaceRecovery(request.actorUserId,request.scope,storage);if(!current.journal||canonicalVenuePlaceRequest(current.journal.request)!==canonicalVenuePlaceRequest(request))return null;if(current.journal.status!=="uncertain")return current;return write({...current,journal:{...current.journal,...outcome}},storage);}catch{return null;}}
 export function clearVenuePlace(expected:VenuePlaceRecovery,storage=venuePlaceStorage()){try{return expected.journal?.status!=="uncertain"&&currentMatches(expected,storage)?write({...expected,journal:null,draft:emptyVenuePlaceDraft()},storage):null;}catch{return null;}}
+/** For a person who can no longer send the change: sets aside even one with no answer, which `clearVenuePlace` keeps. */
+export function setAsideVenuePlace(expected:VenuePlaceRecovery,storage=venuePlaceStorage()){try{return currentMatches(expected,storage)?write({...expected,journal:null,draft:emptyVenuePlaceDraft()},storage):null;}catch{return null;}}
 export function venuePlaceDraftDirty(d:VenuePlaceDraft){return JSON.stringify(d)!==JSON.stringify(emptyVenuePlaceDraft());}
 
 export type VenuePlaceSnapshot=RetainedSnapshot<VenuePlaceRecovery>;
