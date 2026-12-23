@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { receivingId, receivingScopeSchema, receiptSubmissionSchema } from "./review-draft";
+import { receivingId, receiptSubmissionSchema } from "./review-draft";
 import { escapeCsvField } from "./export";
 import { isLedgerText } from "./text-rules";
 
@@ -9,8 +9,6 @@ export const historyRowSchema = z.strictObject({ receiptId: receivingId, busines
   producerName: z.string().max(1000), wineName: z.string().max(1000), vintageKind: z.enum(["year", "non_vintage", "unknown"]), vintageYear: z.number().int().nullable(),
   reversed: z.boolean(), reversedAt: z.string().datetime({ offset: true }).nullable(), correctionEventId: receivingId.nullable() });
 export type ReceiptHistoryRow = z.infer<typeof historyRowSchema>;
-export const receiptHistorySchema = z.strictObject({ scope: receivingScopeSchema,
-  permissions: z.strictObject({ canReceive: z.boolean(), canCorrect: z.boolean(), canReplace: z.boolean() }), rows: z.array(historyRowSchema).max(5000) });
 const base = { operationKey: receivingId, expectedActorUserId: receivingId, receiptId: receivingId,
   reason: z.string().refine((value) => isLedgerText(value, 1000)), sourceRef: z.string().refine((value) => isLedgerText(value, 400)) };
 export const correctionSubmissionSchema = z.discriminatedUnion("mode", [
@@ -27,10 +25,15 @@ export function matchingCorrection(submission: CorrectionSubmission, result: unk
     && new Set(value.eventIds).size === value.eventIds.length
     && (submission.mode === "reverse" ? value.receiptId === null && value.eventIds.length === 1 : value.receiptId !== null && value.receiptId !== submission.receiptId && value.eventIds.length === 2);
 }
-export function receiptHistoryCsv(rows: ReceiptHistoryRow[]): string {
-  const columns = ["receipt_id", "source_ref", "received_at", "corrects_receipt_id", "package_id", "package_count", "package_volume_ml", "producer", "wine", "vintage", "reversed", "reversed_at", "correction_event_id"];
-  return [columns.join(","), ...rows.map((row) => [row.receiptId, row.sourceRef, row.receivedAt, row.correctsReceiptId ?? "", row.packageId,
+export const RECEIPT_HISTORY_CSV_HEADER = ["receipt_id", "source_ref", "received_at", "corrects_receipt_id", "package_id", "package_count",
+  "package_volume_ml", "producer", "wine", "vintage", "reversed", "reversed_at", "correction_event_id"].join(",") + "\r\n";
+/** The lines for some receipts, without the header, so a long history can be sent a page at a time. */
+export function receiptHistoryCsvLines(rows: readonly ReceiptHistoryRow[]): string {
+  return rows.map((row) => [row.receiptId, row.sourceRef, row.receivedAt, row.correctsReceiptId ?? "", row.packageId,
     String(row.packageCount), String(row.packageVolumeMl), row.producerName, row.wineName,
     row.vintageKind === "year" ? String(row.vintageYear) : row.vintageKind, String(row.reversed), row.reversedAt ?? "", row.correctionEventId ?? ""]
-    .map((value) => escapeCsvField(value, true)).join(","))].join("\r\n") + "\r\n";
+    .map((value) => escapeCsvField(value, true)).join(",") + "\r\n").join("");
+}
+export function receiptHistoryCsv(rows: readonly ReceiptHistoryRow[]): string {
+  return RECEIPT_HISTORY_CSV_HEADER + receiptHistoryCsvLines(rows);
 }

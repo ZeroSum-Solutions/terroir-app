@@ -8,6 +8,7 @@ import { loadCountProposals } from "../count/variance-review";
 import { AdvisorySection } from "./advisory/advisory-section";
 import { useBrief } from "./advisory/use-brief";
 import { loadProposals, scopeQuery, type ProposalLoad, type VenueSelection } from "./today-api";
+import { useRetryOnReconnect } from "../shell/connection-notice";
 import { TodayInbox, type CountProposalItem } from "./today-inbox";
 import { useVenueCapabilities } from "./today-access";
 import { LIST_LIMIT, TodayEmpty, TodaySummary, summaryText } from "./today-summary";
@@ -18,6 +19,8 @@ type LoadedToday = {
   proposals: ProposalView[];
   countStatus: "loaded" | "unavailable";
   countProposals: CountProposalItem[];
+  /** The last refresh failed, so this is the list from before it. */
+  stale?: boolean;
 };
 
 type TodayLoad = Exclude<ProposalLoad, { kind: "loaded" }> | LoadedToday;
@@ -38,6 +41,19 @@ function combineTodayLoad(
     countStatus: countsOk ? "loaded" : "unavailable",
     countProposals: countsOk ? counts.proposals : [],
   };
+}
+
+/**
+ * A refresh that fails keeps the cards already shown, because a reason may be half typed in one.
+ * A lost sign-in or lost access is an answer, so it still replaces the list.
+ */
+function keepShownCards(shown: TodayLoad | null, next: TodayLoad): TodayLoad {
+  if (shown?.kind !== "loaded") return next;
+  if (next.kind === "unavailable") {
+    return shown.proposals.length + shown.countProposals.length > 0 ? { ...shown, stale: true } : next;
+  }
+  if (next.kind !== "loaded" || next.countStatus === "loaded" || !sameVenue(shown.scope, next.scope)) return next;
+  return { ...next, countProposals: shown.countProposals };
 }
 
 async function loadToday(selection: VenueSelection | undefined, signal: AbortSignal): Promise<TodayLoad> {
@@ -101,8 +117,10 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
     loadToday(selection, controller.signal).then(
       (next) => {
         if (controller.signal.aborted) return;
-        activeScopeRef.current = next.kind === "loaded" ? next.scope : selection ?? null;
-        setState({ scopeKey, sessionEpoch, load: next });
+        setState((shown) => ({
+          scopeKey, sessionEpoch,
+          load: keepShownCards(shown?.scopeKey === scopeKey && shown.sessionEpoch === sessionEpoch ? shown.load : null, next),
+        }));
       },
       () => undefined,
     );
@@ -110,6 +128,9 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
   }, [businessId, venueId, scopeKey, sessionEpoch, attempt]);
 
   const load = state && state.scopeKey === scopeKey && state.sessionEpoch === sessionEpoch ? state.load : null;
+  useEffect(() => {
+    activeScopeRef.current = load?.kind === "loaded" ? load.scope : businessId && venueId ? { businessId, venueId } : null;
+  }, [load, businessId, venueId]);
   // Read alongside the proposals when the venue is in the address, so actions never appear and then vanish.
   const access = useVenueCapabilities(load?.kind === "loaded" ? load.scope : initialScope ?? null, sessionEpoch);
   const capabilities = access.kind === "known" ? access.value : null;
@@ -146,6 +167,7 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
   }, [countProposals, retryBrief]);
 
   const refresh = useCallback(() => setAttempt((n) => n + 1), []);
+  useRetryOnReconnect(load?.kind === "unavailable", refresh);
   const openAssistant = useCallback(() => {
     window.dispatchEvent(new CustomEvent("terroir:open-assistant"));
   }, []);
@@ -211,11 +233,17 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
   const partial = load.proposals.length >= LIST_LIMIT || load.countProposals.length >= LIST_LIMIT;
   return (
     <div className="flex min-w-0 flex-col gap-lg">
+      {load.stale ? (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface p-lg shadow-card">
+          <p className="text-control text-ink">Today couldn&apos;t refresh. This is the list from before, and anything you typed is still here.</p>
+          <PressButton size="sm" onClick={refresh}>Retry</PressButton>
+        </div>
+      ) : null}
       <TodaySummary
-        text={summaryText(waitingReceiving, waitingCounts, countsLoaded, partial)}
+        text={load.stale ? "This list may be out of date." : summaryText(waitingReceiving, waitingCounts, countsLoaded, partial)}
         partial={partial}
-        waiting={waitingReceiving + waitingCounts > 0}
-        countsLoaded={countsLoaded}
+        waiting={load.stale || waitingReceiving + waitingCounts > 0}
+        countsLoaded={countsLoaded || load.stale === true}
         onAsk={openAssistant}
         onRetry={refresh}
       />

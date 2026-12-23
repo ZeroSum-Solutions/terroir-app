@@ -74,14 +74,24 @@ describe("capability-aware pilot home", () => {
     const login = deferred(); const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 })).mockReturnValueOnce(login.promise).mockResolvedValueOnce(new Response(null, { status: 401 })).mockResolvedValueOnce(ready([personal])); vi.stubGlobal("fetch", fetch);
     const container = await mount(); container.querySelector<HTMLInputElement>("#pilot-email")!.value = "synthetic@example.com"; container.querySelector<HTMLInputElement>("#pilot-password")!.value = "test";
     await act(async () => container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-    await act(async () => announcePilotSessionChange()); await act(async () => login.resolve(Response.json({})));
+    await act(async () => announcePilotSessionChange()); await act(async () => login.resolve(Response.json({ authenticated: true })));
     expect(fetch).toHaveBeenCalledTimes(4); expect(container.textContent).toContain("Private cellar"); expect(push).not.toHaveBeenCalled();
   });
   it("keeps the existing sign-in and onboarding entry", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 })).mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(ready([personal]))); const container = await mount();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 })).mockResolvedValueOnce(Response.json({ authenticated: true })).mockResolvedValueOnce(ready([personal]))); const container = await mount();
     const email = container.querySelector<HTMLInputElement>("#pilot-email")!; const password = container.querySelector<HTMLInputElement>("#pilot-password")!; email.value = "synthetic@example.com"; password.value = "test";
     await act(async () => container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     expect(push).toHaveBeenCalledWith("/pilot/start"); expect(password.value).toBe("");
+  });
+  it("posts the form and refuses redirects, caches and an answer that does not confirm sign-in", async () => {
+    for (const answer of [{}, { authenticated: "true" }, null]) {
+      const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 })).mockResolvedValueOnce(Response.json(answer)); vi.stubGlobal("fetch", fetch);
+      const container = await mount(); const form = container.querySelector("form")!; expect(form.getAttribute("method")).toBe("post");
+      container.querySelector<HTMLInputElement>("#pilot-email")!.value = "synthetic@example.com"; container.querySelector<HTMLInputElement>("#pilot-password")!.value = "test";
+      await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+      expect(fetch.mock.calls[1][1]).toMatchObject({ method: "POST", cache: "no-store", redirect: "error" });
+      expect(fetch).toHaveBeenCalledTimes(2); expect(push).not.toHaveBeenCalled();
+    }
   });
   it("does not render malformed, revoked or absent workspace data", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ contexts: [{ ...personal, tenantId: "bad" }] })).mockResolvedValueOnce(ready([]))); const container = await mount();

@@ -1,6 +1,6 @@
 # Pilot action map
 
-Assistant can propose: 2 of 27 write actions.
+Assistant can propose: 2 of 28 write actions.
 
 Each row of the table below is marked "assistant can propose: yes" or "no". This file is generated from
 `src/test/contracts/agent-action-map.data.ts` by `src/test/contracts/agent-action-map.render.ts`,
@@ -25,7 +25,7 @@ dynamic and catch-all segments, parallel-route slots and `node_modules` folders 
   (a comment counts); `export`, optional white space and `*`; `export`, optional white space, an optional `type`, a
   `{ ... }` list and `from`; a backslash and `u` followed by a hex digit or `{` (`\u`); or `module.exports`, `exports`
   followed by `.` or `[`, or `require(`, with optional white space around the `.` of `module.exports` and before the `.`, the `[` or the `(` of the others.
-  Two `POST` routes (`advice` and `recheck`) are read in effect but are listed, because method alone cannot tell.
+  Three `POST` routes (`match`, `advice` and `recheck`) are read in effect but are listed, because method alone cannot tell.
 - Server actions: a file under `src/`, of any extension, is a server action file when its text holds the words
   use server, with one space between them and a quote character directly on each side: a double quote, a single quote
   or a backtick, and the two need not match. A comment or a string counts, not only a directive.
@@ -40,7 +40,7 @@ The answer is declared in the data, with the proposal kinds the action creates, 
 A yes row must name at least one kind, a no row none, and every kind in `PROPOSAL_KINDS` (`receive.commit`, `receive.commit_prepared_cost`) must be named by some yes row.
 
 Today 2 routes create a proposal: `agent/proposals` (the direct channel) and `agent/turn` (a conversation turn that ends in at most one proposal).
-`agent/turn` is not in the route policy on main (`src/lib/pilot/route-policy.ts`), so it answers 404 until that policy entry lands.
+`agent/turn` is in the route policy (`src/lib/pilot/route-policy.ts`), so people reach it from Ask Terroir.
 The receiving route is a person's direct commit, so it is `no`. `confirm`, `reject` and `undo` are person actions on a proposal and are `no`.
 
 ## Write actions
@@ -49,6 +49,7 @@ The receiving route is a person's direct commit, so it is `no`. `confirm`, `reje
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Receive a delivery | `src/app/api/pilot/receiving/route.ts` | POST | stock, money | `receive`, `createStockLedgerAdapter` (`pilot_commit_receipt`); `commitPreparedCost` (`pilot_commit_prepared_receiving_cost`) | `/pilot/receiving` | no |  | A person's direct commit. The assistant proposes the same two kinds through `agent/proposals`. |
 | Correct or replace a receipt | `src/app/api/pilot/receiving/correction/route.ts` | POST | stock | `correct`, `replaceReceipt` | `/pilot/receiving` | no |  |  |
+| Suggest wines for a delivery list | `src/app/api/pilot/receiving/match/route.ts` | POST | other | `matchDeliveryRows` | `/pilot/receiving` | no |  | Read in effect; no database write seen. |
 | Save a private cost draft | `src/app/api/pilot/receiving/cost-draft/route.ts` | POST | money | `writeCostRecord` (`pilot_write_receiving_cost_draft`) | `/pilot/receiving` | no |  |  |
 | Begin or commit a count | `src/app/api/pilot/count/route.ts` | POST | stock | `physicalPost`, `commitPhysicalRequest` | `/pilot/count`, `/pilot/service` | no |  |  |
 | Record service or materialize | `src/app/api/pilot/service/route.ts` | POST | stock | `physicalPost`, `commitPhysicalRequest` | `/pilot/service` | no |  |  |
@@ -68,12 +69,12 @@ The receiving route is a person's direct commit, so it is `no`. `confirm`, `reje
 | Add wines to the list | `src/app/api/pilot/setup/wines/route.ts` | POST | catalog | `addWines` (`pilot_setup_add_wines`) | `/pilot/setup` | no |  | Owner only; up to 200 wines, approved at one venue. |
 | Give or change access | `src/app/api/pilot/team/route.ts` | POST | permissions | `setTeamAccess` (`pilot_team_set_access`) | `/pilot/team` | no |  | Owner only; existing accounts by email. |
 | Remove access | `src/app/api/pilot/team/revoke/route.ts` | POST | permissions | `revokeTeamAccess` (`pilot_team_revoke`) | `/pilot/team` | no |  | Owner only; never the last owner. |
-| Run an assistant turn | `src/app/api/pilot/agent/turn/route.ts` | POST | other | `createProposalOnlyWriter` | `/pilot/today`, `/pilot/count` | yes | `receive.commit`, `receive.commit_prepared_cost`, `count.commit` | Creates at most one proposal row through the propose-only writer, a receive or an exact count (`count.commit`, outside `PROPOSAL_KINDS`). No stock change. |
-| Forget a conversation | `src/app/api/pilot/agent/conversations/[id]/route.ts` | DELETE | other | `createConversationStore` (`pilot_agent_conversation_forget`) | `/pilot/today`, `/pilot/count` | no |  | Person action; deletes the caller's own conversation and its turns. Proposals and stock are untouched. |
+| Run an assistant turn | `src/app/api/pilot/agent/turn/route.ts` | POST | other | `createProposalOnlyWriter` | any `/pilot` page where Ask Terroir opens (`isAskAvailable`) | yes | `receive.commit`, `receive.commit_prepared_cost`, `count.commit` | Creates at most one proposal row through the propose-only writer, a receive or an exact count (`count.commit`, outside `PROPOSAL_KINDS`). No stock change. |
+| Forget a conversation | `src/app/api/pilot/agent/conversations/[id]/route.ts` | DELETE | other | `createConversationStore` (`pilot_agent_conversation_forget`) | any `/pilot` page where Ask Terroir opens (`isAskAvailable`) | no |  | Person action; deletes the caller's own conversation and its turns. Proposals and stock are untouched. |
 | Create a proposal | `src/app/api/pilot/agent/proposals/route.ts` | POST | other | `proposeReceiving`, `proposeCount`, `createProposalDesk` | none on main | yes | `receive.commit`, `receive.commit_prepared_cost`, `count.commit` | Creates one proposal row through the propose-only writer, a receive or an exact count (`count.commit`, outside `PROPOSAL_KINDS`). No stock change. |
-| Confirm a proposal | `src/app/api/pilot/agent/proposals/confirm/route.ts` | POST | stock, money | `createAnyProposalDesk` | `/pilot/today` | no |  | Person action; executes a receiving proposal, or a count proposal through the exact count writers. |
-| Reject a proposal | `src/app/api/pilot/agent/proposals/reject/route.ts` | POST | other | `createAnyProposalDesk` | `/pilot/today` | no |  | Person action; sets proposal state. |
-| Undo a proposal | `src/app/api/pilot/agent/proposals/undo/route.ts` | POST | stock | `createAnyProposalDesk` | `/pilot/today` | no |  | Person action; undoes an executed receiving proposal, or a count proposal through a compensating exact count. |
+| Confirm a proposal | `src/app/api/pilot/agent/proposals/confirm/route.ts` | POST | stock, money | `createAnyProposalDesk` | `/pilot/today`, and any `/pilot` page where Ask Terroir opens (`isAskAvailable`) | no |  | Person action; executes a receiving proposal, or a count proposal through the exact count writers. |
+| Reject a proposal | `src/app/api/pilot/agent/proposals/reject/route.ts` | POST | other | `createAnyProposalDesk` | `/pilot/today`, and any `/pilot` page where Ask Terroir opens (`isAskAvailable`) | no |  | Person action; sets proposal state. |
+| Undo a proposal | `src/app/api/pilot/agent/proposals/undo/route.ts` | POST | stock | `createAnyProposalDesk` | `/pilot/today`, and any `/pilot` page where Ask Terroir opens (`isAskAvailable`) | no |  | Person action; undoes an executed receiving proposal, or a count proposal through a compensating exact count. |
 
 ## Outside the map
 

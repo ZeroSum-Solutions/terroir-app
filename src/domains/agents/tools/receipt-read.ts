@@ -1,6 +1,6 @@
 import type { ToolScope } from "./context";
 import { ToolRefusal } from "./contract";
-import { assertScoped, type ReceiptLineRow, type ToolPorts } from "./ports";
+import { assertScoped, type ReceiptBound, type ReceiptLineRow, type ToolPorts } from "./ports";
 
 const ATTEMPTS = 2;
 
@@ -25,16 +25,16 @@ function coherent(rows: readonly ReceiptLineRow[]): boolean {
 }
 
 /**
- * The venue's receipt lines, read twice and compared (reversal state included)
+ * The venue's receipt lines in `bound`, read twice and compared (reversal state included)
  * the way the physical-stock read is: a pair that differs, or a read that is
  * not coherent, is discarded and read again once. A second failure refuses
  * with `unavailable` rather than count an original and its replacement both.
  */
-export async function readReceiptsConsistently(ports: ToolPorts, scope: ToolScope) {
+export async function readReceiptsConsistently(ports: ToolPorts, scope: ToolScope, bound: ReceiptBound) {
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-    const first = await ports.receiving.readReceiptLines(scope);
+    const first = await ports.receiving.readReceiptLines(scope, bound);
     assertScoped(scope, first.rows);
-    const second = await ports.receiving.readReceiptLines(scope);
+    const second = await ports.receiving.readReceiptLines(scope, bound);
     assertScoped(scope, second.rows);
     if (fingerprint(first.rows) === fingerprint(second.rows) && coherent(second.rows)) return second;
   }

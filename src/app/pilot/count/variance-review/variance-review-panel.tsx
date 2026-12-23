@@ -1,241 +1,127 @@
 "use client";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { PressButton } from "@/components/terroir-ui/press-button";
+import {
+  causeWords, gapWords, mlWords, NO_SALES_ACCESS, SALES_UNCHECKED, TWO_COUNTS_NEEDED, venueTime, wineCount,
+} from "@/domains/pilot/reconciliation/plain-words";
+import { groupWines, type ComparedWine, type UncomparedWine, type VarianceGroups, type VarianceReviewView, type VarianceWine } from "./variance-review-view";
+import { recordWords, reviewNote, uncomparedReason, windowWords, wineLabel, wineNote } from "./variance-review-words";
 
-import type {
-  EvidenceCitation,
-  ScopedPackageReconciliation,
-  ScopedReconciliationView,
-} from "@/adapters/pilot/reconciliation";
-import styles from "../../service/pilot-flow.module.css";
+export const VARIANCE_CARD = "rounded-card border border-rule bg-surface p-md shadow-card";
+export const VARIANCE_HEADING = "How your last counts compare";
+const SUMMARY = "min-h-11 cursor-pointer py-sm text-control focus-ring";
+/** Wines shown in a group before the rest are asked for. */
+const GROUP_LIMIT = 8;
 
-const formatMl = (value: number) => `${value.toLocaleString("en-US")} ml`;
-const formatSignedMl = (value: number) => `${value > 0 ? "+" : ""}${value.toLocaleString("en-US")} ml`;
+function Figure({ name, children }: { name: string; children: ReactNode }) {
+  return <div className="min-w-0"><dt className="text-body-sm text-ink-soft">{name}</dt><dd className="mt-2xs break-words text-control font-medium tabular-nums text-ink">{children}</dd></div>;
+}
 
-/** "2026-12-20 23:30 UTC": wines in one report can be compared between different counts. */
-const minute = (instant: string) => `${instant.slice(0, 10)} ${instant.slice(11, 16)} UTC`;
+function Causes({ wine }: { wine: ComparedWine }) {
+  const part = wine.candidates.filter(item => item.attributedMl !== 0);
+  const given = new Set(part.map(item => causeWords(item.kind)));
+  // A second record of a kind that already has an amount is "another" one, so the two lines never contradict.
+  const rest = [...new Set(wine.candidates.filter(item => item.attributedMl === 0).map(item => causeWords(item.kind)))]
+    .map(words => given.has(words) ? words.replace(/^an? /, "another ") : words);
+  return <div className="mt-sm text-control">
+    {part.length === 0 ? <p>Nothing on record explains it.</p> : null}
+    <ul aria-label={`What may explain the gap for ${wineLabel(wine.label)}`} className="divide-y divide-rule">
+      {part.map((item, index) => <li key={index} data-variance-cause className="flex items-baseline justify-between gap-md py-xs">
+        <span className="min-w-0 break-words">May be {causeWords(item.kind)}</span><span className="shrink-0 tabular-nums">{mlWords(Math.abs(item.attributedMl))}</span></li>)}
+      <li data-variance-unexplained className="flex items-baseline justify-between gap-md py-xs font-medium">
+        <span>Not explained yet</span><span className="shrink-0 tabular-nums">{mlWords(Math.abs(wine.unexplained))}</span></li>
+    </ul>
+    {rest.length > 0 ? <p className="mt-xs text-body-sm text-ink-soft">Also on record, but none of the gap is put down to it: {rest.join(", ")}.</p> : null}
+  </div>;
+}
 
-const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card";
-const PILL = "inline-flex w-fit max-w-full items-center rounded-pill border border-rule-strong/70 bg-surface-raised px-3 py-1 font-mono text-xs font-medium text-ink-soft";
-const KPI_TILE = "rounded-lg border border-rule bg-surface-raised/90 p-sm";
-const KPI_LABEL = "text-xs font-medium text-ink-soft";
-const KPI_VALUE = "mt-2xs block font-mono text-xl font-medium tabular-nums text-ink";
+function Records({ wine, timeZone }: { wine: VarianceWine; timeZone?: string }) {
+  if (wine.citations.length === 0) return null;
+  return <details className="mt-xs"><summary className={SUMMARY}>Records used ({wine.citations.length})<span className="sr-only"> for {wineLabel(wine.label)}</span></summary>
+    {wine.status === "available" && wine.linkedCount > 0 ? <p className="text-body-sm text-ink-soft">{wine.linkedCount === 1 ? "1 sale is" : `${wine.linkedCount} sales are`} matched to a pour, so each is counted once.</p> : null}
+    <ul className="space-y-2xs text-body-sm text-ink-soft">{wine.citations.map(record => <li key={record.id}>{recordWords(record, timeZone)}</li>)}</ul>
+  </details>;
+}
 
-const VIEW_STATUS_LABEL: Record<ScopedReconciliationView["status"], string> = {
-  available: "Reconciliation available",
-  partial: "Partially unavailable",
-  unavailable: "Reconciliation unavailable",
-};
+function WineRow({ wine, timeZone }: { wine: VarianceWine; timeZone?: string }) {
+  const compared = wine.status === "available";
+  const when = windowWords(wine.window, timeZone), note = wineNote(wine);
+  return <li data-package-id={wine.packageId} data-variance-wine={compared ? "compared" : "uncompared"} className="py-md first:pt-sm last:pb-0">
+    <h5 className="break-words text-control font-medium text-ink">{wineLabel(wine.label)}</h5>
+    {when ? <p data-package-window className="mt-2xs text-body-sm text-ink-soft">{when}</p> : null}
+    <dl className="mt-sm grid grid-cols-2 gap-sm sm:grid-cols-3">
+      <Figure name="Expected">{compared ? mlWords(wine.expected) : "Not known"}</Figure>
+      <Figure name="Counted">{wine.counted === null ? "Not counted" : mlWords(wine.counted)}</Figure>
+      <Figure name="Gap">{!compared ? "Not known" : wine.variance === 0 ? "None" : gapWords(wine.variance)}</Figure>
+    </dl>
+    {!compared ? <p data-variance-reason className="mt-sm text-control">{uncomparedReason(wine)}</p> : wine.variance !== 0 ? <Causes wine={wine} /> : null}
+    {note ? <p role="note" className="mt-sm text-control text-ink-soft">{note}</p> : null}
+    <Records wine={wine} timeZone={timeZone} />
+  </li>;
+}
 
-function EvidenceList({
-  citations,
-  selectedId,
-  onPick,
-}: {
-  citations: EvidenceCitation[];
-  selectedId: string | null;
-  onPick: (citation: EvidenceCitation) => void;
-}) {
-  const selected = citations.find((item) => item.id === selectedId) ?? null;
-  if (citations.length === 0) {
-    return <p className="text-sm text-ink-soft">No evidence rows in this window.</p>;
+function WineList({ wines, timeZone }: { wines: readonly VarianceWine[]; timeZone?: string }) {
+  const [all, setAll] = useState(false);
+  const left = wines.length - GROUP_LIMIT;
+  return <><ul className="divide-y divide-rule">{(all ? wines : wines.slice(0, GROUP_LIMIT)).map(wine => <WineRow key={wine.packageId} wine={wine} timeZone={timeZone} />)}</ul>
+    {left > 0 ? <PressButton className="mt-sm" aria-expanded={all} onClick={() => setAll(value => !value)}>{all ? "Show fewer" : `Show ${left} more`}</PressButton> : null}</>;
+}
+
+const awaitsSecondCount = (wine: UncomparedWine) => wine.window?.openingBasis === "none" && wine.reason !== "ambiguous_revision";
+
+/** "2 wines short, 1 over, 3 couldn’t be compared, 12 match." */
+function headline({ short, over, uncompared, matching }: VarianceGroups): string {
+  const compared = short.length + over.length + matching.length;
+  // "Yet" is only true while the wines wait for a second count.
+  if (compared === 0 && uncompared.every(awaitsSecondCount)) return "There’s nothing to compare yet.";
+  if (compared === 0) return uncompared.length === 1 ? "1 wine couldn’t be compared." : `None of the ${wineCount(uncompared.length)} could be compared.`;
+  if (short.length + over.length === 0) {
+    return uncompared.length === 0 ? `Everything matches: ${wineCount(compared)}.`
+      : `Everything that could be compared matches: ${wineCount(compared)}. ${uncompared.length} couldn’t be compared.`;
   }
-  return (
-    <div className="mt-sm flex flex-col gap-xs">
-      <ul className="flex flex-col gap-xs">
-        {citations.map((citation) => {
-          const active = citation.id === selectedId;
-          return (
-            <li key={citation.id}>
-              <button
-                type="button"
-                aria-pressed={active}
-                data-evidence-id={citation.id}
-                onClick={() => onPick(citation)}
-                className={`flex min-h-11 w-full flex-col items-start rounded-lg border px-sm py-xs text-left text-sm transition-[background,background-color,border-color,color,box-shadow] duration-150 focus-ring ${
-                  active
-                    ? "border-white/15 [background:var(--t-merlot-gradient)] text-white [box-shadow:var(--t-shadow-merlot)]"
-                    : "border-rule bg-surface text-ink hover:border-mark/50 hover:bg-surface-raised"
-                }`}
-              >
-                <span className="font-medium">{citation.label}</span>
-                <span className={`${styles.mono} text-xs ${active ? "text-white/80" : "text-ink-soft"}`}>
-                  {citation.detail}
-                  {citation.occurredAt ? ` · ${citation.occurredAt}` : ""}
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      {selected ? (
-        <div role="region" aria-label="Selected evidence" className="rounded-lg border border-rule bg-surface-raised p-sm text-sm">
-          <p className="font-medium text-ink">{selected.label}</p>
-          <p className="text-ink-soft">{selected.detail}</p>
-          <p className={`${styles.mono} text-xs text-ink-soft`}>
-            ID {selected.id}{selected.occurredAt ? ` · ${selected.occurredAt}` : ""}
-          </p>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function PackageWindowLine({ window }: { window: ScopedPackageReconciliation["window"] }) {
-  if (!window) return null;
-  const closing = <time dateTime={window.cutoff}>{minute(window.cutoff)}</time>;
-  return (
-    <p data-package-window className={`${styles.mono} mt-xs text-xs text-ink-soft`}>
-      {window.openingAt ? (
-        <>
-          {window.openingBasis === "first_delivery" ? "No stock at " : "Counted "}
-          <time dateTime={window.openingAt}>{minute(window.openingAt)}</time>
-          {window.openingBasis === "first_delivery" ? ", then counted " : " to "}{closing}
-        </>
-      ) : window.closingSessionIds.length > 0 ? (
-        <>Counted {closing}, with no earlier count to compare</>
-      ) : (
-        <>Not counted by {closing}</>
-      )}
-    </p>
-  );
-}
-
-function PackageNote({ note }: { note?: string }) {
-  return note ? <p role="note" className={`${styles.riskNote} mt-sm`}>{note}</p> : null;
-}
-
-function PackageReconciliationCard({
-  pkg,
-  selectedId,
-  onPick,
-}: {
-  pkg: ScopedPackageReconciliation;
-  selectedId: string | null;
-  onPick: (citation: EvidenceCitation) => void;
-}) {
-  if (pkg.status === "unavailable") {
-    return (
-      <article className={CARD} data-package-id={pkg.packageId} data-reconciliation-status="unavailable">
-        <p className={PILL}>Unavailable · {pkg.reason === "ambiguous_revision" ? "Ambiguous history" : "Incomplete history"}</p>
-        <h3 className="mt-sm font-serif text-xl text-ink">{pkg.label}</h3>
-        <PackageWindowLine window={pkg.window} />
-        <p role="status" className={`${styles.riskNote} mt-sm`}>{pkg.message}</p>
-        <PackageNote note={pkg.note} />
-        <dl className="my-md grid grid-cols-2 gap-sm sm:grid-cols-4">
-          <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Observed count</span></dt><dd className={KPI_VALUE}><strong>{pkg.counted === null ? "Not counted" : formatMl(pkg.counted)}</strong></dd></div>
-          <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Expected</span></dt><dd className={KPI_VALUE}><strong>Unavailable</strong></dd></div>
-          <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Attributed</span></dt><dd className={KPI_VALUE}><strong>Unavailable</strong></dd></div>
-          <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Unexplained</span></dt><dd className={KPI_VALUE}><strong>Unavailable</strong></dd></div>
-        </dl>
-        <details>
-          <summary className="font-medium">Evidence rows ({pkg.citations.length})</summary>
-          <EvidenceList citations={pkg.citations} selectedId={selectedId} onPick={onPick} />
-        </details>
-      </article>
-    );
-  }
-
-  return (
-    <article className={CARD} data-package-id={pkg.packageId} data-reconciliation-status="available">
-      <p className={PILL}>Available · Opening {formatMl(pkg.openingMl)}</p>
-      <h3 className="mt-sm font-serif text-xl text-ink">{pkg.label}</h3>
-      <PackageWindowLine window={pkg.window} />
-      <PackageNote note={pkg.note} />
-      <dl className="my-md grid grid-cols-2 gap-sm sm:grid-cols-4">
-        <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Expected</span></dt><dd className={KPI_VALUE}><strong>{formatMl(pkg.expected)}</strong></dd></div>
-        <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Counted</span></dt><dd className={KPI_VALUE}><strong>{formatMl(pkg.counted)}</strong></dd></div>
-        <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Attributed</span></dt><dd className={KPI_VALUE}><strong>{formatSignedMl(pkg.attributed)}</strong></dd></div>
-        <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Unexplained</span></dt><dd className={KPI_VALUE}><strong>{formatSignedMl(pkg.unexplained)}</strong></dd></div>
-      </dl>
-      <p className="text-sm text-ink-soft">
-        Variance <span className={styles.mono}>{formatSignedMl(pkg.variance)}</span>
-        {pkg.linkedCount > 0 ? ` · ${pkg.linkedCount} linked sale+pour ${pkg.linkedCount === 1 ? "pair" : "pairs"} counted once.` : "."}
-      </p>
-      {pkg.candidates.length > 0 ? (
-        <ul className="mt-sm flex flex-col gap-xs" aria-label="Movement explanations">
-          {pkg.candidates.map((candidate, idx) => (
-            <li key={`${candidate.kind}-${idx}`} className="rounded-lg border border-rule bg-surface-raised p-sm text-sm">
-              <div className="flex flex-wrap items-baseline justify-between gap-xs">
-                <span className="font-medium text-ink">{candidate.label}</span>
-                <span className={styles.mono}>{formatSignedMl(candidate.attributedMl)}</span>
-              </div>
-              <div className="mt-xs flex flex-wrap gap-xs">
-                {candidate.citations.map((citation) => (
-                  <button
-                    key={citation.id}
-                    type="button"
-                    onClick={() => onPick(citation)}
-                    className={`${styles.mono} min-h-11 rounded-pill border border-rule-strong [background:var(--t-btn-glass-bg)] px-3.5 text-body-sm font-medium text-ink [box-shadow:var(--t-btn-glass-shadow)] backdrop-blur-md transition-[background-color,border-color,box-shadow] duration-150 hover:border-mark/50 hover:bg-surface focus-ring`}
-                  >
-                    {citation.label}
-                  </button>
-                ))}
-              </div>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="mt-sm text-sm text-ink-soft">No candidate variance explanations in this window.</p>
-      )}
-      <details className="mt-md">
-        <summary className="font-medium">Evidence rows ({pkg.citations.length})</summary>
-        <EvidenceList citations={pkg.citations} selectedId={selectedId} onPick={onPick} />
-      </details>
-    </article>
-  );
+  const parts = [
+    ...(short.length ? [`${wineCount(short.length)} short`] : []),
+    ...(over.length ? [`${short.length ? over.length : wineCount(over.length)} over`] : []),
+    ...(uncompared.length ? [`${uncompared.length} couldn’t be compared`] : []),
+    ...(matching.length ? [`${matching.length} ${matching.length === 1 ? "matches" : "match"}`] : []),
+  ];
+  return `${parts.join(", ")}.`;
 }
 
 export type VarianceReviewPanelProps = {
-  view: ScopedReconciliationView;
-  onSelectCitation?: (citation: EvidenceCitation) => void;
-  heading?: string;
+  view: VarianceReviewView;
+  /** The venue's zone. Left out, times are on the reader's own clock. */
+  timeZone?: string;
+  /** Said while a newer comparison is on its way. */
+  status?: string;
+  action?: ReactNode;
 };
 
-/** Closing-shift reconciliation explanation panel with expandable evidence rows. */
-export function VarianceReviewPanel({
-  view,
-  onSelectCitation,
-  heading = "Closing-shift reconciliation",
-}: VarianceReviewPanelProps) {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-
-  function handlePick(citation: EvidenceCitation) {
-    setSelectedId((current) => (current === citation.id ? null : citation.id));
-    onSelectCitation?.(citation);
-  }
-
-  return (
-    <section aria-label={heading} className="flex flex-col gap-md">
-      <header className={CARD}>
-        <p className={PILL}>{VIEW_STATUS_LABEL[view.status]}</p>
-        <h2 className="mt-sm font-serif text-xl text-ink">{heading}</h2>
-        <p className="mt-xs text-sm text-ink">
-          Exact count records observed quantity; reconciliation explains movements separately.
-        </p>
-        <p className={`${styles.mono} mt-xs text-xs text-ink-soft`}>
-          Window: <time dateTime={view.openingAt}>{view.openingAt}</time> to{" "}
-          Cutoff <time dateTime={view.cutoff}>{view.cutoff}</time>
-        </p>
-        {view.packages.some((pkg) => pkg.window) ? (
-          <p className="mt-xs text-sm text-ink-soft">Each wine is compared between its own two counts. Their times are on its card.</p>
-        ) : null}
-        {view.isSyntheticDemo ? (
-          <p role="note" className="mt-sm rounded-lg border border-rule bg-surface-raised px-sm py-xs text-sm text-ink-soft">
-            <strong>{view.scenarioLabel ?? "Synthetic demo"}:</strong>{" "}
-            {view.scenarioNotice ?? "Synthetic scenario computed live through reconcile()."}
-          </p>
-        ) : null}
-        {view.status === "unavailable" ? (
-          <p role="status" className={`${styles.riskNote} mt-sm`}>
-            Reconciliation unavailable: {view.unavailableReason ?? "History is incomplete for this shift window."}
-          </p>
-        ) : view.status === "partial" && view.unavailableReason ? (
-          <p role="status" className={`${styles.riskNote} mt-sm`}>{view.unavailableReason}</p>
-        ) : null}
-      </header>
-      {view.packages.map((pkg) => (
-        <PackageReconciliationCard key={pkg.packageId} pkg={pkg} selectedId={selectedId} onPick={handlePick} />
-      ))}
-    </section>
-  );
+/** What each wine should have held at the last count, what was counted, and what may explain the gap. It only reads. */
+export function VarianceReviewPanel({ view, timeZone, status, action }: VarianceReviewPanelProps) {
+  const groups = groupWines(view.packages);
+  const compared = groups.short.length + groups.over.length + groups.matching.length;
+  const noSales = view.posIncluded === false && compared === 0;
+  const from = venueTime(view.openingAt, timeZone), to = venueTime(view.cutoff, timeZone);
+  const showsWindow = !noSales && compared > 0 && from !== null && to !== null;
+  // Every time on the panel is on the reader's clock unless the venue's zone is known.
+  const showsOtherTimes = !noSales && view.packages.some(wine => windowWords(wine.window) || wine.citations.some(record => record.occurredAt && venueTime(record.occurredAt)));
+  const note = noSales ? null : reviewNote(view);
+  const sections = [["Short", groups.short], ["Over", groups.over], ["Couldn’t be compared", groups.uncompared]] as const;
+  return <section aria-label={VARIANCE_HEADING} aria-busy={status ? true : undefined} className={VARIANCE_CARD}>
+    <h3 className="font-serif text-subheading">{VARIANCE_HEADING}</h3>
+    <p className="mt-xs text-control text-ink-soft">What each wine should have held at its last count, and what was counted. Looking at this changes nothing.</p>
+    {view.isSyntheticDemo ? <p role="note" className="mt-xs text-control text-ink-soft">This is an invented example, not your stock.</p> : null}
+    {status ? <p role="status" className="mt-xs text-control text-ink-soft">{status}</p> : null}
+    <p data-variance-summary className="mt-sm text-control font-medium">{noSales ? NO_SALES_ACCESS : headline(groups)}</p>
+    {showsWindow ? <p data-variance-window className="mt-2xs text-body-sm text-ink-soft">From {from} to {to}{timeZone ? "" : ", on this device’s clock"}. Each wine is compared between its own two counts.</p>
+      : showsOtherTimes && !timeZone ? <p data-variance-clock className="mt-2xs text-body-sm text-ink-soft">Times are on this device’s clock.</p> : null}
+    {!noSales && view.packages.length === 0 && !note ? <p className="mt-2xs text-control">{TWO_COUNTS_NEEDED}</p> : null}
+    {note ? <p role="note" className="mt-xs text-control">{note}</p> : null}
+    {!noSales && view.packages.length > 0 && view.unmappedPos?.status === "unavailable" ? <p className="mt-xs text-control text-ink-soft">{SALES_UNCHECKED}</p> : null}
+    {noSales ? null : sections.map(([name, wines]) => wines.length > 0 ? <section key={name} aria-label={name} className="mt-lg border-t border-rule pt-md">
+      <h4 className="text-control font-medium">{name} ({wines.length})</h4><WineList wines={wines} timeZone={timeZone} /></section> : null)}
+    {groups.matching.length > 0 ? <details className="mt-lg border-t border-rule pt-xs"><summary className={SUMMARY}><h4 className="inline font-medium">Matching ({groups.matching.length})</h4></summary><WineList wines={groups.matching} timeZone={timeZone} /></details> : null}
+    {action ? <div className="mt-lg">{action}</div> : null}
+  </section>;
 }

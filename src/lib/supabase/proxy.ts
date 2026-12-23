@@ -5,6 +5,7 @@ import {
   getSupabasePublicConfig,
   isProductionRuntime,
 } from "@/lib/supabase/config";
+import { sessionCookieOptions } from "@/lib/supabase/session-cookies";
 
 const PUBLIC_PATHS = [
   "/login",
@@ -53,7 +54,7 @@ export async function updateSession(request: NextRequest) {
     config.url,
     config.publishableKey,
     {
-      ...(config.cookieName ? { cookieOptions: { name: config.cookieName } } : {}),
+      cookieOptions: sessionCookieOptions(config.cookieName),
       cookies: {
         getAll() {
           return request.cookies.getAll();

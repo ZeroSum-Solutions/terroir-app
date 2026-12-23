@@ -4,6 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WeightPourReviewCard, type WeightPourReviewCardProps } from "./index";
 
+// The calculator hashes with crypto.subtle, which finishes on its own thread, so a fixed number of ticks is a guess.
+const running = vi.hoisted(() => [] as Promise<unknown>[]);
+vi.mock("@/domains/custody/weight/proposal", async (original) => {
+  const real = await original<typeof import("@/domains/custody/weight/proposal")>();
+  return { ...real, proposeWeightPour: (...args: Parameters<typeof real.proposeWeightPour>) => {
+    const result = real.proposeWeightPour(...args);
+    running.push(result);
+    return result;
+  } };
+});
+
 vi.mock("motion/react", () => {
   const element = (tag: string) => function MockMotion(props: Record<string, unknown>) {
     const { children, whileTap: _w, transition: _t, ...dom } = props;
@@ -80,9 +91,7 @@ async function typeGrams(value: string) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await act(async () => {
-    await Promise.resolve();
-  });
+  await act(async () => { await Promise.allSettled(running.splice(0)); });
 }
 
 const findButton = (match: RegExp) => [...container.querySelectorAll("button")].find((btn) => match.test(btn.textContent ?? ""));

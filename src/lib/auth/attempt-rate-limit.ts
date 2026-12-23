@@ -1,39 +1,75 @@
-import { isIP } from "node:net";
-import { rateLimit, type RateLimitResult } from "@/lib/api/rate-limit";
+import { createHash } from "node:crypto";
+import { MAX_BUCKETS, rateLimit, type RateLimitResult } from "@/lib/api/rate-limit";
+import { trustedClientAddress } from "./client-address";
 
 export const AUTH_ATTEMPT_LIMIT = 5;
 export const AUTH_ATTEMPT_WINDOW_MS = 60_000;
+/** Above the limit for one address, so one address alone can never use up someone's email. */
+export const EMAIL_ATTEMPT_LIMIT = 10;
 
-function validIp(raw: string | undefined): string | null {
-  const candidate = raw?.trim();
-  if (!candidate || candidate.length > 128 || isIP(candidate) === 0) return null;
-  return candidate.toLowerCase();
+/** One address may try this many different emails a minute, so emails never run out of room before addresses do. */
+const MAX_EMAILS = MAX_BUCKETS * AUTH_ATTEMPT_LIMIT;
+
+export const FAMILIAR_MS = 30 * 24 * 60 * 60 * 1000;
+export const MAX_FAMILIAR = 10_000;
+/** `email-hash address` pairs that have signed in, oldest first, with when each is forgotten. */
+const familiar = new Map<string, number>();
+
+/** Hashed, so the key has a fixed size and no list of who tried is kept in memory. */
+function emailKey(email: string): string {
+  return createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
 }
 
-function clientAddress(headers: Headers): string {
-  // Prefer single-value headers overwritten by the deployment ingress/edge proxy.
-  for (const header of ["x-vercel-forwarded-for", "cf-connecting-ip", "x-real-ip"]) {
-    const ip = validIp(headers.get(header) ?? undefined);
-    if (ip) return ip;
-  }
-  const forwarded = headers.get("x-forwarded-for");
-  if (forwarded) {
-    // Take the rightmost valid entry (appended by the trusted edge proxy),
-    // without skipping legitimate private client addresses into untrusted entries.
-    const tail = forwarded.length > 2048 ? forwarded.slice(-2048) : forwarded;
-    const entries = tail.split(",").slice(-16);
-    for (let i = entries.length - 1; i >= 0; i -= 1) {
-      const ip = validIp(entries[i]);
-      if (ip) return ip;
-    }
-  }
-  return "unknown";
+function isFamiliar(pair: string): boolean {
+  return (familiar.get(pair) ?? 0) > Date.now();
 }
 
-export function consumeAuthAttempt(headers: Headers): RateLimitResult {
-  return rateLimit(
-    `auth-attempt:${clientAddress(headers)}`,
-    AUTH_ATTEMPT_LIMIT,
-    AUTH_ATTEMPT_WINDOW_MS,
-  );
+function byAddress(scope: string, address: string | null): RateLimitResult {
+  return rateLimit(address ?? "unknown", AUTH_ATTEMPT_LIMIT, AUTH_ATTEMPT_WINDOW_MS, Date.now(), scope);
+}
+
+/**
+ * Callers whose address is unknown share one allowance: strict, and no header
+ * can move them out of it. Each scope is a fixed name with its own allowances.
+ */
+export function consumeAuthAttempt(headers: Headers, scope = "auth-attempt"): RateLimitResult {
+  return byAddress(scope, trustedClientAddress(headers));
+}
+
+/**
+ * The address limit, then a limit for the email across all addresses, so that
+ * many addresses cannot guess one person's password together.
+ *
+ * Someone with many addresses could use up the email's limit, or fill the
+ * limiter until every new caller shares one allowance. Where an email has signed
+ * in before, its tries are therefore counted apart from strangers: still five a
+ * minute for the address, but neither of those can take them away. An address
+ * can thus make ten tries a minute, five of them only for emails that signed in there.
+ *
+ * The email is counted as typed, before Auth sees it, so an address that no one
+ * has signed in from gets the same answer with or without an account. On a shared
+ * address, someone who first uses up an email's limit from elsewhere can tell
+ * whether that email signed in there lately: it is still let through to Auth.
+ */
+export function consumeSignInAttempt(headers: Headers, email: string): RateLimitResult {
+  const address = trustedClientAddress(headers);
+  const hashed = emailKey(email);
+  if (address && isFamiliar(`${hashed} ${address}`)) return byAddress("auth-attempt-familiar", address);
+  const attempt = byAddress("auth-attempt", address);
+  return attempt.ok ? rateLimit(hashed, EMAIL_ATTEMPT_LIMIT, AUTH_ATTEMPT_WINDOW_MS, Date.now(), "sign-in-email", MAX_EMAILS) : attempt;
+}
+
+/** Call only after Auth has confirmed the sign-in. Held in memory: a restart forgets it. */
+export function rememberSignIn(headers: Headers, email: string): void {
+  const address = trustedClientAddress(headers);
+  if (!address) return;
+  const pair = `${emailKey(email)} ${address}`;
+  familiar.delete(pair);
+  familiar.set(pair, Date.now() + FAMILIAR_MS);
+  if (familiar.size > MAX_FAMILIAR) familiar.delete(familiar.keys().next().value ?? pair);
+}
+
+/** For tests only. */
+export function __forgetSignInsForTests(): void {
+  familiar.clear();
 }
