@@ -401,7 +401,7 @@ const BOUNDED_HELPERS: Record<string, string[]> = {
   "scripts/db/types.mjs": ["assertPinnedImage", "runGenerator"],
   "scripts/generate-supabase-types.mjs": ["runLocalGenerator"],
   "scripts/local/live-verification.mjs": ["processStartTime"],
-  "scripts/local/process-tree.mjs": ["portListeners", "processCommands", "processTable", "workingDirectory"],
+  "scripts/local/process-tree.mjs": ["listeningPorts", "portListeners", "processCommands", "processTable", "workingDirectory"],
   "scripts/local/verify-phase.mjs": ["run"],
   "scripts/restore-drill.mjs": ["run", "stopScratchContainer", "waitForPostgres"],
   "scripts/run-vwp-evals.mjs": ["runPlaywrightList", "runVitestFiles"],
