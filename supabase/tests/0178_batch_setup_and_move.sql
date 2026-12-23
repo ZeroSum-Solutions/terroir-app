@@ -181,7 +181,7 @@ insert into batch_results values('left',(select to_jsonb(bottle_id) from public.
 create function pg_temp.left_bottle() returns uuid language sql as $$select (pg_temp.r('left')#>>'{}')::uuid$$;
 insert into batch_results values('left-lot',(select to_jsonb(lot_id) from public.pilot_stock_bottles where bottle_id=pg_temp.left_bottle()));
 insert into batch_results values('left-count',(select to_jsonb(count(*)) from public.pilot_stock_bottles where custody_location_id=pg_temp.k(900) and status='sealed' and to_jsonb(lot_id)=pg_temp.r('left-lot')));
-insert into batch_results values('lost',pg_temp.dispose(40,pg_temp.command(40,pg_temp.left_bottle(),'write_off','{X,"note":null}')));
+insert into batch_results values('lost',pg_temp.dispose(40,pg_temp.command(40,pg_temp.left_bottle(),'write_off','{"reason":"broken","note":null}')));
 insert into batch_results values('found',pg_temp.recount_at(41,pg_temp.r('left-lot'),pg_temp.k(900),(pg_temp.r('left-count')#>>'{}')::integer));
 select throws_ok($$select pg_temp.dispose(43,pg_temp.command(43,pg_temp.left_bottle(),'undo',pg_temp.undo_extra(40)))$$,'22023','PHYSICAL_REVERSAL_INVALID','a write-off is not undone after a count found the bottle again');
 insert into batch_results values('after-count',pg_temp.move_many(44,pg_temp.batch(pg_temp.k(900),pg_temp.home(),6,6)));
@@ -194,7 +194,7 @@ create function pg_temp.corrupt() returns trigger language plpgsql as $$declare 
  elsif tg_table_name='stock_movements' and mode='movement-reason' then new.source_ref:='Another reason';
  elsif tg_table_name='physical_stock_events' and mode='event-time' then new.occurred_at:=new.occurred_at-interval '1 hour';
  elsif tg_table_name='physical_stock_events' and mode='event-state' then new.after_state:=new.after_state||'{"remainingMl":1}';
- elsif tg_table_name='physical_stock_events' and mode='event-missing' and new.entry_ordinal=1 then return null;
+ elsif tg_table_name='physical_stock_events' and mode='event-missing' then if new.entry_ordinal=1 then return null;end if;
  end if;return new;end $$;
 create trigger a_batch_corrupt before insert on public.stock_movements for each row execute function pg_temp.corrupt();
 create trigger a_batch_corrupt before insert on public.physical_stock_events for each row execute function pg_temp.corrupt();
