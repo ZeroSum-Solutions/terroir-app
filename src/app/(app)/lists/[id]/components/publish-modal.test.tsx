@@ -34,6 +34,15 @@ describe("PublishModal unpublish confirmation", () => {
     document.body.style.overflow = "";
   });
 
+  it("shows and links the whole address of a list whose name needs encoding", async () => {
+    const { container } = await mount(
+      <PublishModal listId="list-42" listName="Dinner List" currentSlug="bar/late?no 2" isPublished onClose={vi.fn()} />,
+    );
+    const address = `${window.location.origin}/list/bar%2Flate%3Fno%202`;
+    expect(container.textContent).toContain(address);
+    expect(container.querySelector(`a[href="${address}"]`)).not.toBeNull();
+  });
+
   it("cancels without a request and confirms the captured list exactly once", async () => {
     const pending = deferred<Response>();
     const fetchMock = vi.fn(() => pending.promise);
@@ -86,11 +95,54 @@ describe("PublishModal unpublish confirmation", () => {
   it("keeps the public link on the list path, whatever the slug holds", async () => {
     const linkFor = async (slug: string) => {
       const { container } = await mount(<PublishModal listId="list-42" listName="Dinner List" currentSlug={slug} isPublished onClose={vi.fn()} />);
-      return [...container.querySelectorAll("a")].find((node) => node.textContent?.trim() === "Open in new tab")!.getAttribute("href");
+      return [...container.querySelectorAll("a")].find((node) => node.textContent?.trim() === "Open in new tab")?.getAttribute("href");
     };
     expect(await linkFor("dinner-list")).toBe(`${window.location.origin}/list/dinner-list`);
     expect(await linkFor('../x?y="><b>#z')).toBe(`${window.location.origin}/list/..%2Fx%3Fy%3D%22%3E%3Cb%3E%23z`);
-    for (const dots of [".", ".."]) expect(await linkFor(dots)).toBe("#");
+    // No link at all where guests would find no list.
+    for (const unusable of [".", "..", "d"]) expect(await linkFor(unusable), unusable).toBeUndefined();
+  });
+
+  it("says why a slug was refused, in the words the server gives", async () => {
+    const refusal = () => jsonResponse({ error: { code: "invalid_slug", message: "Slug must be at least 3 characters." } }, 422);
+    for (const [isPublished, press] of [[false, "Publish"], [true, "Save"]] as const) {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(refusal()));
+      const { container } = await mount(<PublishModal listId="list-42" listName="Dinner List" currentSlug="dinner" isPublished={isPublished} onClose={vi.fn()} />);
+      const input = container.querySelector<HTMLInputElement>("input")!;
+      await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "ab"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+      await act(async () => [...container.querySelectorAll("button")].find((node) => node.textContent?.trim() === press)!.click());
+      expect(container.querySelector('[role="alert"]')?.textContent, press).toBe("Slug must be at least 3 characters.");
+    }
+  });
+
+  it("publishes again under the stored address without sending it as a new one", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ slug: "-abc" }, 200)); vi.stubGlobal("fetch", fetchMock);
+    const { container } = await mount(<PublishModal listId="list-42" listName="Dinner List" currentSlug="-abc" isPublished={false} onClose={vi.fn()} />);
+    await click(button(container, "Publish"));
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({});
+    expect(container.textContent).toContain("Your wine list is live");
+  });
+
+  it("keeps showing the address after unpublishing, and publishes at it again", async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => init?.method === "DELETE" ? okResponse() : jsonResponse({ slug: "-abc" }, 200)); vi.stubGlobal("fetch", fetchMock);
+    const { container } = await mount(<PublishModal listId="list-42" listName="Dinner List" currentSlug={null} isPublished={false} onClose={vi.fn()} />);
+    await click(button(container, "Publish"));
+    await click(button(container, "Unpublish")); await click(button(dialogByTitle(container, "Unpublish list")!, "Unpublish list"));
+    expect(container.querySelector<HTMLInputElement>("#publish-slug")!.value).toBe("-abc"); expect(container.textContent).not.toContain("Leave blank");
+    await click(button(container, "Publish"));
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)![1]!.body))).toEqual({}); expect(container.textContent).toContain("Your wine list is live");
+  });
+
+  it("never calls a list live while guests have no address to open it at", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ slug: null }, 200)));
+    const fresh = await mount(<PublishModal listId="list-42" listName="Dinner List" currentSlug={null} isPublished={false} onClose={vi.fn()} />);
+    await click(button(fresh.container, "Publish"));
+    const stored = await mount(<PublishModal listId="list-42" listName="Dinner List" currentSlug="ab" isPublished onClose={vi.fn()} />);
+    for (const { container } of [fresh, stored]) {
+      expect(container.textContent).not.toContain("is live");
+      expect(container.textContent).toContain("Guests can’t open this list yet");
+      expect(container.querySelector("#edit-slug")).not.toBeNull();
+    }
   });
 
   it("retains the failed unpublish target, reports the error, and retries", async () => {

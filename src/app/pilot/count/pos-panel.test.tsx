@@ -60,6 +60,16 @@ it("purges old POS evidence when only reconciliation permission is revoked while
  expect(container.textContent).not.toContain(observation.sourceEventId);expect(container.textContent).toContain("You no longer have access to sales records here");expect(container.querySelector("article")).toBeNull();
 });
 
+it.each([413,503])("says the access check failed, and offers a retry, when returning to the tab gets a %i that doesn't confirm access",async status=>{
+ let checking=false;
+ vi.stubGlobal("fetch",vi.fn(async()=>checking?Response.json({error:"refused"},{status}):Response.json(workspace)));
+ await mount();checking=true;
+ await act(async()=>window.dispatchEvent(new CustomEvent("terroir:session-changed",{detail:{reason:"visibility"}})));
+ const shown=[...container.querySelectorAll("[role=status]")].filter(item=>!item.closest("[hidden]")).map(item=>item.textContent).join(" ");
+ expect(shown).toContain("Your access couldn’t be checked. Anything you haven’t sent is still here.");expect(shown).not.toContain("Checking your access");
+ expect([...container.querySelectorAll("button")].some(item=>item.textContent==="Retry feature access")).toBe(true);
+});
+
 it("keeps POS evidence hidden on a failed feature check even after stock succeeds, then restores its exact node on retry",async()=>{
  let checking=false,fail=true;
  const stock={actorUserId,scope,context:{businessName:"Business",venueName:"Venue"},bottles:[],lots:[]};

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { OverflowMenu, type OverflowMenuItem } from "@/components/overflow-menu";
 import { cn } from "@/lib/utils";
+import { publicListPath } from "@/lib/wine-list/public-path";
 
 /**
  * GLOBAL-01 on the wine-list editor — the same rule the cellar is held to.
@@ -108,7 +109,7 @@ export function ListActions({
         href: `/lists/${listId}/print`,
         external: true,
       },
-      ...(isPublished && slug
+      ...(isPublished && publicListPath(slug)
         ? [{ label: "Copy URL", Icon: Copy, onSelect: onCopyUrl }]
         : []),
     ];
@@ -184,7 +185,7 @@ export function ListActions({
         <Printer className="h-3.5 w-3.5" strokeWidth={2} />
         <span>Print</span>
       </a>
-      {isPublished && slug && (
+      {isPublished && publicListPath(slug) && (
         <button type="button" onClick={onCopyUrl} className={secondaryClassName}>
           <Copy className="h-3.5 w-3.5" strokeWidth={2} />
           <span>Copy URL</span>

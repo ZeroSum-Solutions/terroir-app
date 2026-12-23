@@ -1,17 +1,19 @@
 "use client";
 
 import Link from "next/link";
+import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import { useEffect, useState } from "react";
 import { setupStatusViewSchema, teamListSchema, type SetupStatusView, type TeamList } from "@/domains/setup/onboarding-contract";
-import { CARD, INPUT, PRIMARY_LINK, sendSetup, useSessionRevision } from "../setup/setup-api";
+import { CARD, INPUT, PRIMARY_LINK, sendSetup, useSessionRevision, type Refused } from "../setup/setup-api";
+import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "../setup/held-screen";
 import { TeamPanel } from "./team-panel";
 
 type Owned = SetupStatusView["owned"];
 type Load =
   | { kind: "loading" } | { kind: "signed-out" } | { kind: "no-restaurant"; works: boolean } | { kind: "disabled" }
   | { kind: "unavailable"; message: string }
-  | { kind: "ready"; account: string; owned: Owned; businessName: string; team: TeamList; session: number; version: number };
+  | { kind: "ready"; account: string; owned: Owned; businessId: string; businessName: string; team: TeamList | null; confirmed: Confirmed; session: number; version: number; asked: string };
 
 /**
  * Reads who has access to the owner's restaurant. Everything typed or in flight lives in the panel, which starts over
@@ -21,32 +23,50 @@ export function TeamClient() {
   const session = useSessionRevision();
   const [reload, setReload] = useState(0);
   const [businessId, setBusinessId] = useState<string | null>(null);
+  const [again, setAgain] = useState(0);
+  const [cleared, setCleared] = useState(0);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
 
+  const asked = `${reload}:${businessId ?? ""}`;
+
   useEffect(() => {
+    // Coming back to the tab only reads again. Until that says whose list this is, the list is held out of sight.
+    const failed = (sent: Refused) => setLoad((shown) => mayPass(sent) && shown.kind === "ready" && shown.team && shown.session === session.changes && shown.asked === asked
+      ? { ...shown, confirmed: failedAt(session.checks, sent.message) }
+      : sent.status === 401 ? { kind: "signed-out" } : { kind: "unavailable", message: sent.message });
     const controller = new AbortController();
     void (async () => {
       const status = await sendSetup("/api/pilot/setup", setupStatusViewSchema, { signal: controller.signal });
       if (controller.signal.aborted) return;
-      if (!status.ok) { setLoad(status.status === 401 ? { kind: "signed-out" } : { kind: "unavailable", message: status.message }); return; }
+      if (!status.ok) { failed(status); return; }
       if (status.data.actor === "disabled") { setLoad({ kind: "disabled" }); return; }
       const owned = status.data.owned;
       const business = owned.find((item) => item.businessId === businessId) ?? owned[0];
       if (!business) { setLoad({ kind: "no-restaurant", works: status.data.otherAccess }); return; }
+      const { accountId } = status.data, { businessName } = business;
+      // Before the next read: another account's page goes now, and so does the list of another restaurant.
+      setLoad((shown) => shown.kind !== "ready" ? shown : shown.account !== accountId ? { kind: "loading" }
+        : shown.businessId === business.businessId ? shown
+        : { ...shown, owned, businessId: business.businessId, businessName, team: null, confirmed: confirmedAt(session.checks) });
       const team = await sendSetup(`/api/pilot/team?businessId=${encodeURIComponent(business.businessId)}`, teamListSchema, { signal: controller.signal });
       if (controller.signal.aborted) return;
-      if (!team.ok) { setLoad(team.status === 401 ? { kind: "signed-out" } : { kind: "unavailable", message: team.message }); return; }
+      if (!team.ok) { failed(team); return; }
       setLoad((previous) => ({
-        kind: "ready", account: status.data.accountId, owned, businessName: business.businessName, team: team.data,
-        session: session.changes, version: previous.kind === "ready" ? previous.version + 1 : 0,
+        kind: "ready", account: accountId, owned, businessId: business.businessId, businessName, team: team.data, confirmed: confirmedAt(session.checks),
+        session: session.changes, version: previous.kind === "ready" ? previous.version + 1 : 0, asked,
       }));
     })();
     return () => controller.abort();
-  }, [session.checks, session.changes, reload, businessId]);
+  }, [session.checks, session.changes, asked, businessId, again]);
 
   if (load.kind === "loading" || (load.kind === "ready" && load.session !== session.changes)) return <p role="status" className="text-control text-ink-soft">Loading your team…</p>;
   if (load.kind === "signed-out") return <p className="text-control">Sign in to manage your team. <Link href="/login" className="underline focus-ring">Sign in</Link></p>;
-  if (load.kind === "unavailable") return <p role="alert" className="text-control text-risk-ink">{load.message} Reload the page to try again.</p>;
+  if (load.kind === "unavailable") return (
+    <div className="grid justify-items-start gap-md">
+      <p role="alert" className="text-control text-risk-ink">{load.message}</p>
+      <PressButton onClick={() => { setLoad({ kind: "loading" }); setReload((value) => value + 1); }}>Try again</PressButton>
+    </div>
+  );
   if (load.kind === "disabled") return <p role="alert" className={CARD}>This account is turned off. Ask the restaurant&apos;s owner to check it.</p>;
   if (load.kind === "no-restaurant") {
     return load.works ? (
@@ -61,17 +81,26 @@ export function TeamClient() {
       </section>
     );
   }
+  // Unlike a change, this keeps what was typed if it fails too.
+  const checkAgain = () => {
+    setLoad((shown) => shown.kind === "ready" ? { ...shown, confirmed: { ...shown.confirmed, failed: null } } : shown);
+    setAgain((value) => value + 1);
+  };
   return (
-    <div className="grid gap-xl">
-      {load.owned.length > 1 ? (
-        <label className="block text-control">Restaurant
-          <SelectField className={INPUT} value={load.owned.some((item) => item.businessId === businessId) ? businessId! : load.team.businessId} onChange={(event) => setBusinessId(event.target.value)}>
-            {load.owned.map((item) => <option key={item.businessId} value={item.businessId}>{item.businessName}</option>)}
-          </SelectField>
-        </label>
-      ) : null}
-      <TeamPanel key={`${load.account}:${load.team.businessId}`} businessName={load.businessName} team={load.team} version={load.version}
-        onChanged={() => setReload((value) => value + 1)} />
-    </div>
+    <HeldScreen held={heldBy(load.confirmed, session.checks)} onRetry={checkAgain} onClear={() => setCleared((value) => value + 1)}>
+      <div className="grid gap-xl">
+        {load.owned.length > 1 ? (
+          <label className="block text-control">Restaurant
+            <SelectField className={INPUT} value={load.owned.some((item) => item.businessId === businessId) ? businessId! : load.businessId} onChange={(event) => setBusinessId(event.target.value)}>
+              {load.owned.map((item) => <option key={item.businessId} value={item.businessId}>{item.businessName}</option>)}
+            </SelectField>
+          </label>
+        ) : null}
+        {load.team ? (
+          <TeamPanel key={`${load.account}:${load.businessId}`} businessName={load.businessName} team={load.team} version={load.version} cleared={cleared}
+            onChanged={() => setReload((value) => value + 1)} />
+        ) : <p role="status" className="text-control text-ink-soft">Loading your team…</p>}
+      </div>
+    </HeldScreen>
   );
 }
