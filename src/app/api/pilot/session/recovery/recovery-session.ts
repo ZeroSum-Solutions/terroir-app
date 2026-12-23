@@ -1,13 +1,14 @@
 import { getAppOrigin } from "@/lib/auth/redirects";
 
+import { RECOVERY_SECONDS } from "./recovery-messages";
+
 /**
  * The recovery session between "Continue" and "Save password". It has its own cookie, which
- * only the recovery routes receive and no script can read, so opening a link signs nobody in
- * and an ordinary signed-in session never stands in for one.
+ * no script can read, so opening a link signs nobody in and an ordinary signed-in session
+ * never stands in for one. Sign-in and sign-out receive it too, only to end it.
  */
 export const RECOVERY_COOKIE = "terroir-recovery";
-export const RECOVERY_PATH = "/api/pilot/session/recovery";
-export const RECOVERY_SECONDS = 15 * 60;
+export const RECOVERY_PATH = "/api/pilot/session";
 const CLOCK_SKEW_SECONDS = 60;
 /** The Auth client renews a session this close to its end (90 seconds) by itself; this route must never renew one. */
 const MIN_LIFE_SECONDS = 120;
@@ -72,10 +73,20 @@ function claims(accessToken: string): Record<string, unknown> | null {
   }
 }
 
+export const readsAsToken = (value: string): boolean => claims(value) !== null;
+
 /** For display only. */
 export function recoveryEmail(accessToken: string): string | null {
   const email = claims(accessToken)?.email;
   return typeof email === "string" && email ? email : null;
+}
+
+/** How long the page may still offer the form. For display only: the cookie and `isFreshRecoveryToken` are the limits. */
+export function recoverySecondsLeft(accessToken: string, now: number = Date.now()): number {
+  const methods = claims(accessToken)?.amr;
+  const begun = Array.isArray(methods) ? Math.min(...methods.map((entry: { timestamp?: unknown }) => Number(entry?.timestamp))) : NaN;
+  const left = Math.floor(begun + RECOVERY_SECONDS - now / 1000);
+  return Number.isFinite(left) ? Math.min(Math.max(left, 0), RECOVERY_SECONDS) : 0;
 }
 
 /**

@@ -31,6 +31,12 @@ async function open(address = LINK) {
   window.history.replaceState(null, "", `/login/reset${address}`);
   await act(async () => root.render(<ResetView />));
 }
+const END_OTHERS = "open Account and choose “Sign out on every device”";
+/** Past Continue, with the form for the new password open. */
+async function atPassword() {
+  await open();
+  await submit(Response.json({ ready: true, email: null }));
+}
 const address = () => window.location.pathname + window.location.search + window.location.hash;
 async function submit(answer: Response) {
   fetch.mockResolvedValueOnce(answer);
@@ -102,7 +108,7 @@ describe("the page an emailed link opens", () => {
     expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/pilot/session/recovery", expect.not.objectContaining({ method: "POST" }));
     expect(heading()).toBe("Choose a new password");
     expect(container.textContent).toContain("guest@example.test");
-    expect(container.querySelector('a[href="/login"]')!.textContent).toBe("Back to sign in");
+    expect(container.querySelector('button[type="button"]')!.textContent).toBe("Back to sign in");
   });
 
   it("says when it could not check, rather than that the link is gone", async () => {
@@ -162,6 +168,12 @@ describe("the page an emailed link opens", () => {
     expect(heading()).toBe("Choose a new password");
   });
 
+  it("says a request was not allowed, not that Auth is away, when something in between refused it", async () => {
+    await open();
+    await submit(Response.json({ message: "Request not allowed." }, { status: 403 }));
+    expect(container.querySelector('[role="alert"]')!.textContent).toBe("Request not allowed.");
+  });
+
   it("does not claim either way when the answer to a save is lost", async () => {
     await open();
     await submit(Response.json({ ready: true, email: null }));
@@ -176,13 +188,31 @@ describe("the page an emailed link opens", () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it("says when other devices may still be signed in", async () => {
-    await open();
-    await submit(Response.json({ ready: true, email: null }));
+  it("says when other devices may still be signed in, and where to end them", async () => {
+    await atPassword();
     type(PASSWORD, PASSWORD);
     await submit(Response.json({ changed: true, signedOut: false }));
     expect(heading()).toBe("Your password is changed");
     expect(container.textContent).toContain("couldn't confirm that other devices were signed out");
+    expect(container.textContent).toContain(END_OTHERS);
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it.each([["PASSWORD_UNCONFIRMED", 503], ["PASSWORD_SAME", 422]])("says after %s that other devices may still be signed in, and where to end them", async (code, status) => {
+    await atPassword();
+    type(PASSWORD, PASSWORD);
+    await submit(refusal(code, status));
+    expect(container.querySelector('[role="alert"]')!.textContent).toContain("Other devices may still be signed in");
+    expect(container.querySelector('[role="alert"]')!.textContent).toContain(END_OTHERS);
+  });
+
+  it("stays busy while it leaves for sign-in, so nothing is sent twice", async () => {
+    await atPassword();
+    type(PASSWORD, PASSWORD);
+    await submit(Response.json({ changed: true, signedOut: true }));
+    expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+    await act(async () => { container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(navigate).toHaveBeenCalledOnce();
   });
 });

@@ -3,7 +3,7 @@
   "generatorVersion": 1,
   "sourceRoot": "src/app/api",
   "routeFileCount": 149,
-  "discoveredOperationCount": 180,
+  "discoveredOperationCount": 181,
   "discoveredOperations": [
     {
       "operationId": "api:GET:/api/assistant",
@@ -1080,6 +1080,17 @@
         "file": "src/app/api/pilot/session/recovery/route.ts",
         "exportKind": "function-declaration",
         "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:DELETE:/api/pilot/session/recovery",
+      "method": "DELETE",
+      "path": "/api/pilot/session/recovery",
+      "source": {
+        "file": "src/app/api/pilot/session/recovery/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "DELETE",
         "moduleSpecifier": null
       }
     },

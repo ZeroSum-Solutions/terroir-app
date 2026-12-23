@@ -20,7 +20,7 @@ describe("spending a reset link", () => {
     expect(text).not.toContain(session.access_token);
     const cookies = response.headers.getSetCookie();
     expect(cookies).toHaveLength(1);
-    expect(cookies[0]).toMatch(/^terroir-recovery=[A-Za-z0-9._-]+; Path=\/api\/pilot\/session\/recovery; Max-Age=900; HttpOnly; SameSite=Strict$/);
+    expect(cookies[0]).toMatch(/^terroir-recovery=[A-Za-z0-9._-]+; Path=\/api\/pilot\/session; Max-Age=300; HttpOnly; SameSite=Strict$/);
     expect(readRecoveryToken(post("/password", {}, { cookie: cookies[0].split(";")[0] })))
       .toBe(session.access_token);
     expect(cookies[0]).not.toContain(session.refresh_token);

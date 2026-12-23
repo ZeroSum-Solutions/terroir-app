@@ -101,7 +101,7 @@ describe("candidate proxy containment", () => {
     const all = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
     for (const [path, kind, allowed] of [
       ["/login/forgot", "candidate-page", ["GET"]], ["/login/reset", "candidate-page", ["GET"]],
-      ["/api/pilot/session/recovery", "candidate-api", ["GET", "POST"]],
+      ["/api/pilot/session/recovery", "candidate-api", ["GET", "POST", "DELETE"]],
       ["/api/pilot/session/recovery/verify", "candidate-api", ["POST"]], ["/api/pilot/session/recovery/password", "candidate-api", ["POST"]],
     ] as const) {
       for (const method of all) expect(classifyPilotRoute(path, method), `${method} ${path}`).toBe(allowed.some((one) => one === method) ? kind : "denied");

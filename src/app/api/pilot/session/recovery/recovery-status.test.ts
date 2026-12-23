@@ -21,15 +21,15 @@ const ask = async (cookie?: string) => {
 
 describe("whether a reset is open in this browser", () => {
   it("says so, with the address the password is for and no token", async () => {
-    expect(await ask(recoveryCookieHeader(accessToken("otp")))).toEqual({ cache: "no-store", cookies: [], body: { ready: true, email: EMAIL } });
+    expect(await ask(recoveryCookieHeader(accessToken("otp")))).toEqual({ cache: "no-store", cookies: [], body: { ready: true, email: EMAIL, secondsLeft: expect.toSatisfy((seconds: number) => seconds > 293 && seconds <= 295) } });
   });
 
   it.each([
     ["no cookie", undefined], ["an ordinary session", "sb-127-auth-token=x"],
-    ["an old reset", recoveryCookieHeader(accessToken("otp", 20 * 60))], ["an expired token", recoveryCookieHeader(accessToken("otp", 5, -1))],
+    ["a reset older than five minutes and the clock allowance", recoveryCookieHeader(accessToken("otp", 6 * 60 + 5))], ["an expired token", recoveryCookieHeader(accessToken("otp", 5, -1))],
     ["a password session", recoveryCookieHeader(accessToken("password"))], ["an unreadable cookie", "terroir-recovery=%%%"],
   ])("says no for %s", async (_name, cookie) => {
-    expect((await ask(cookie)).body).toEqual({ ready: false, email: null });
+    expect((await ask(cookie)).body).toEqual({ ready: false, email: null, secondsLeft: 0 });
   });
 });
 

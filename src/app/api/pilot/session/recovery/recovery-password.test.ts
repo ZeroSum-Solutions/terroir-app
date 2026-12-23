@@ -37,14 +37,14 @@ describe("setting the new password", () => {
     expect(await response.json()).toEqual({ changed: true, signedOut: true });
     expect(sent()).toEqual([["GET user", token], ["PUT user", token], [GLOBAL, token]]);
     expect(changes()[0].body).toEqual({ password: PASSWORD });
-    expect(response.headers.getSetCookie()).toEqual(["terroir-recovery=; Path=/api/pilot/session/recovery; Max-Age=0; HttpOnly; SameSite=Strict; Expires=Thu, 01 Jan 1970 00:00:00 GMT"]);
+    expect(response.headers.getSetCookie()).toEqual(["terroir-recovery=; Path=/api/pilot/session; Max-Age=0; HttpOnly; SameSite=Strict; Expires=Thu, 01 Jan 1970 00:00:00 GMT"]);
   });
 
   it("still removes the recovery cookie after Next has written the headers again beside another cookie", async () => {
     const merged = new NextResponse(null, { headers: (await save()).headers });
     merged.cookies.set("another", "one");
     const line = merged.headers.getSetCookie().find((cookie) => cookie.startsWith("terroir-recovery="));
-    expect(line).toContain("Path=/api/pilot/session/recovery");
+    expect(line).toContain("Path=/api/pilot/session;");
     expect(Date.parse(/Expires=([^;]+)/.exec(line ?? "")?.[1] ?? "")).toBe(0);
   });
 
