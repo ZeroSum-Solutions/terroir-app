@@ -166,6 +166,41 @@ describe("whose Ask Terroir this is", () => {
       await press("Ask Terroir");
       await keepsNewWords(slow);
     });
+
+    it("keeps its words after “Change venue” replaced a kept conversation", async () => {
+      venues = [venue, other];
+      await show("/pilot/account");
+      await press("Ask Terroir"); await press(venue.venueName); await type("How many are left?"); await press("Close Ask Terroir");
+      const slow = held(); account = slow.answer;
+      await press("Try again");
+      await press("Ask Terroir");
+      expect(box().value).toBe("How many are left?");
+      await press("Change venue"); await press(other.venueName);
+      await keepsNewWords(slow);
+    });
+
+    it.each([["another page", "/pilot/today", "/pilot/account"], ["the page it was picked on", "/pilot/account", "/pilot/account"]])("keeps its words after Back or Forward to %s dropped the venue while it was open", async (_, first, last) => {
+      venues = [venue, other];
+      await show(first);
+      await press("Ask Terroir"); await press(venue.venueName); await type("How many are left?");
+      if (first === last) await show("/pilot/today");
+      const slow = held(); account = slow.answer;
+      await show(last);
+      expect(container.querySelector('[data-testid="global-ask-venue-picker"]')).not.toBeNull();
+      await press(venue.venueName);
+      await keepsNewWords(slow);
+    });
+  });
+
+  it("starts over when a kept conversation was only reopened while the check was running", async () => {
+    venues = [venue, other];
+    await show("/pilot/account");
+    await press("Ask Terroir"); await press(venue.venueName); await type("How many are left?"); await press("Close Ask Terroir");
+    const slow = held(); account = slow.answer;
+    await press("Try again"); await press("Ask Terroir");
+    await slow.reply(person(SECOND)());
+    await press("Ask Terroir"); await press(venue.venueName);
+    expect(box().value).toBe("");
   });
 });
 
