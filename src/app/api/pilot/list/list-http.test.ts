@@ -325,6 +325,14 @@ describe("changing the list and prices", () => {
       expect(await tried(waiting, { ...same, expectedPriceId: id(50) })).toEqual(LEFT_TO_DATABASE);
     });
 
+    it("refuse the end of a price that is already planned the same way: it has no amount, tax or currency", async () => {
+      const ending = owned({ newestPriceId: id(60), next: { ...next, amountMinor: null, currency: null, taxBasis: null } });
+      const same = { expectedPriceId: id(60), startsAt: "2027-01-10T01:00", amountMinor: null, taxBasis: null };
+      expect(await tried(ending, same)).toEqual(["LIST_PLAN_SAME", false]);
+      expect(await tried(ending, { ...same, startsAt: "2027-01-09T01:00" })).toEqual(LEFT_TO_DATABASE);
+      expect(await tried(ending, { ...same, amountMinor: "6000", taxBasis: "before_tax" })).toEqual(LEFT_TO_DATABASE);
+    });
+
     it("refuse a start in another time zone than the person saw, or in an hour that happens twice", async () => {
       expect(await tried(owned({}, { timeZone: "America/New_York" }), { startsAt: "2027-01-05T08:00" })).toEqual(["LIST_TIME_ZONE_CHANGED", false]);
       expect(await tried(owned({}, { timeZone: "America/New_York" }), {})).toEqual(LEFT_TO_DATABASE);

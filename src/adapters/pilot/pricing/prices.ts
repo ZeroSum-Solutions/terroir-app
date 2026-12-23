@@ -54,7 +54,9 @@ async function checkPrices(client: ReceivingDb, request: SetPricesRequest, optio
     if (!series?.next) continue;
     const order = compareInstants(start, series.next.from);
     if (order > 0) throw new ListRefusal("LIST_PLAN_WAITING");
-    if (order === 0 && series.next.amountMinor === line.amountMinor && series.next.taxBasis === line.taxBasis && series.next.currency === request.currency) throw new ListRefusal("LIST_PLAN_SAME");
+    // The end of a price has no currency.
+    const currency = line.amountMinor === null ? null : request.currency;
+    if (order === 0 && series.next.amountMinor === line.amountMinor && series.next.taxBasis === line.taxBasis && series.next.currency === currency) throw new ListRefusal("LIST_PLAN_SAME");
   }
 }
 
