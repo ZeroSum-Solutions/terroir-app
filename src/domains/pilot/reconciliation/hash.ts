@@ -30,7 +30,7 @@ function citedIds(result: Omit<ReconciliationResult, "inputSha256">, extra: Set<
  * The acting person, source references, provenance and recording times are not.
  */
 export function inputSha256(evidence: Evidence, result: Omit<ReconciliationResult, "inputSha256">,
-  extra: Set<string>) {
+  extra: Set<string>, withheldSwaps: string[]) {
   const { input } = evidence;
   const ids = citedIds(result, extra);
   const cited = <T extends { id: string }>(rows: T[]) => rows.filter(row => ids.has(row.id));
@@ -44,11 +44,15 @@ export function inputSha256(evidence: Evidence, result: Omit<ReconciliationResul
       sourceEventId: row.sourceEventId, sourceRevision: row.sourceRevision,
       quantityMl: row.quantityMl, financialStatus: row.financialStatus,
       occurredAt: row.occurredAt, possibleDuplicateOf: row.possibleDuplicateOf,
+      // Kept only where it withheld a pairing, so it never changes any other hash.
+      ...(row.returnable === false && extra.has(row.id) ? { returnable: false } : {}),
     })),
     // Echoed in full in the result.
     unmapped: cited(input.unmapped),
     events: cited(input.events).map(({ bottleId: _bottle, ...row }) => row),
     links: cited(input.links),
+    // Present only when a row left out of this window withheld a swap.
+    ...(withheldSwaps.length > 0 ? { withheldSwaps } : {}),
   };
   return createHash("sha256").update(JSON.stringify(pinned)).digest("hex");
 }

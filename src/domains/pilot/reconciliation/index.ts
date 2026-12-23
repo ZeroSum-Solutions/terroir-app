@@ -2,10 +2,11 @@ import {
   ReconciliationError, reconciliationResultSchema,
   type Balance, type ReconciliationInput, type ReconciliationResult, type Unavailable,
 } from "./contract";
-import { applyConsumption, applyMovements, type Cited } from "./balances";
+import { applyConsumption, applyMovements } from "./balances";
 import { inWindow, prepareEvidence, type Evidence } from "./evidence";
 import { countGroup, explain, suggest } from "./explain";
 import { inputSha256 } from "./hash";
+import type { Cited } from "./returns";
 
 type Package = ReconciliationInput["packages"][number];
 
@@ -79,7 +80,10 @@ export function reconcile(raw: unknown): ReconciliationResult {
     }
   }
   for (const row of rows.values()) totals(row);
-  explain([...rows.values()], new Set(input.packages.filter(item => blocked.has(item.packageId)).map(countGroup)));
+  const leftOut = (input.unavailableCounts ?? []).map(item => countGroup(item.wineId, item.sessionId));
+  const withheld = explain([...rows.values()], new Set([...leftOut,
+    ...input.packages.filter(item => blocked.has(item.packageId)).map(item => countGroup(item.wineId, item.count.sessionId))]));
+  const withheldSwaps = [...new Set(leftOut)].filter(group => withheld.has(group)).sort();
   const body = {
     scope: input.scope, openingAt: input.openingAt, cutoff: input.cutoff,
     rows: input.packages.map(item => rows.get(item.packageId)
@@ -88,7 +92,7 @@ export function reconcile(raw: unknown): ReconciliationResult {
     exceptions: evidence.ambiguous,
   };
   const parsed = reconciliationResultSchema.safeParse({
-    ...body, inputSha256: inputSha256(evidence, body, cited),
+    ...body, inputSha256: inputSha256(evidence, body, cited, withheldSwaps),
   });
   if (!parsed.success) throw new ReconciliationError("inconsistent_result");
   return parsed.data;

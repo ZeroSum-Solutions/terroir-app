@@ -68,6 +68,9 @@ const observationSchema = posObservationSchema.extend({
   occurredAt: instant, recordedAt: instant,
   // A reviewed suspicion about two distinct accepted sales, never a replay.
   possibleDuplicateOf: custodyId.nullable(),
+  // False for a sale no void or refund may be paired with, because the adapter
+  // knows its records are incomplete or disputed in rows it cannot pass here.
+  returnable: z.literal(false).optional(),
 });
 const abstentionSchema = posObservationSchema.pick({
   id: true, sourceSystem: true, sourceEventId: true, sourceRevision: true, financialStatus: true,
@@ -97,6 +100,10 @@ export const reconciliationInputSchema = z.strictObject({
   unmapped: z.array(abstentionSchema).max(10000),
   events: z.array(eventSchema).max(10000),
   links: z.array(posLinkSchema.extend({ linkedAt: instant })).max(10000),
+  // Wines of a count session with a package this window leaves out: refused,
+  // never counted, or compared over other dates. It could be the other half of
+  // a swap, so none is offered in that wine and session.
+  unavailableCounts: z.array(z.strictObject({ wineId: custodyId, sessionId: custodyId })).max(1000).optional(),
 });
 export type ReconciliationInput = z.infer<typeof reconciliationInputSchema>;
 

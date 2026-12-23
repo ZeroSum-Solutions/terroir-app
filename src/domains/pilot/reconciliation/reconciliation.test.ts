@@ -140,6 +140,16 @@ describe("a count swap next to an unavailable row of the same wine and session",
     expect(result.rows.slice(0, 2).map(row => row.status === "available" && row.unexplainedMl)).toEqual([-750, 750]);
   });
 
+  it("offers no swap when the reader left a third row of the wine and session out", () => {
+    const leftOut = (wineId: string, sessionId: string) => ({ ...pair(), unavailableCounts: [{ wineId, sessionId }] });
+    expect(swaps(leftOut(id(5), id(6)))).toEqual([]);
+    expect(reconcile(leftOut(id(5), id(6))).inputSha256).not.toBe(reconcile(pair()).inputSha256);
+    for (const other of [leftOut(id(50), id(6)), leftOut(id(5), id(8))]) {
+      expect(swaps(other)).toHaveLength(2);
+      expect(reconcile(other).inputSha256).toBe(reconcile(pair()).inputSha256);
+    }
+  });
+
   it("still offers the swap when the unavailable row counts in another session", () => {
     expect(swaps(trio(["a", "b"], id(8)))).toEqual(["wrong_package_or_vintage", "wrong_package_or_vintage"]);
   });
