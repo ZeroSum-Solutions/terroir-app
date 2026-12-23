@@ -69,6 +69,27 @@ describe("a semicolon file with decimal commas and no line id", () => {
   });
 });
 
+describe("a file that starts by naming its separator", () => {
+  it.each(["sep=;\r\n", "\uFEFFSEP=;\n", '"sep=;"\r', "sep=;;;;\r\n"])("skips that line and keeps the line numbers: %j", async (first) => {
+    const file = bytes(`${first}${SEMICOLON_HEADINGS}\r\nRosé;1;22.06.2026 19:30;9,50;x\r\nRosé;none;22.06.2026 19:30;9,50;x\r\n`);
+    expect(readSalesHeadings(file)).toEqual({ ok: true, separator: ";", headings: SEMICOLON_HEADINGS.split(";") });
+    const { problems, summary } = await reading(file, semicolonProfile, BERLIN);
+    expect(problems.map((problem) => problem.row)).toEqual([4]);
+    expect(summary).toEqual({ rows: 2, readRows: 1, problemRows: 1, blankRows: 0, servings: 1 });
+  });
+
+  it("settles a tie, and the person's own choice still wins", () => {
+    expect(readSalesHeadings(lines("sep=;", "a,b;c"))).toMatchObject({ ok: true, separator: ";", headings: ["a,b", "c"] });
+    expect(readSalesHeadings(lines("sep=;", "a,b;c"), ",")).toMatchObject({ ok: true, separator: ",", headings: ["a", "b;c"] });
+  });
+
+  it("is only that whole first line, and never stands in for headings", () => {
+    expect(readSalesHeadings(lines("sep=;"))).toMatchObject({ ok: false, problems: [expect.stringContaining("column headings")] });
+    expect(readSalesHeadings(lines("sep=a;b"))).toMatchObject({ ok: true, headings: ["sep=a", "b"] });
+    expect(readSalesHeadings(lines("a;b", "sep=;"))).toMatchObject({ ok: true, headings: ["a", "b"] });
+  });
+});
+
 describe("clock changes", () => {
   it.each([
     [BERLIN, "29.03.2026 02:30", "did not exist"],
@@ -272,6 +293,21 @@ describe("files that are refused whole", () => {
     expect(await refusal(bytes("\uFEFF\r\n"), semicolonProfile)).toContain("empty");
     expect(await refusal(lines(SEMICOLON_HEADINGS), semicolonProfile)).toContain("no sales");
     expect(await refusal(Uint8Array.from([0x52, 0x6f, 0x73, 0xe9]), semicolonProfile)).toContain("CSV UTF-8");
+  });
+
+  it("when it is UTF-16, with or without its mark", async () => {
+    const utf16 = (text: string) => Uint8Array.from([...text].flatMap((char) => [char.charCodeAt(0) & 255, char.charCodeAt(0) >> 8]));
+    for (const mark of ["\uFEFF", ""]) {
+      const file = utf16(`${mark}${SEMICOLON_HEADINGS}\r\n${good}\r\n`);
+      expect(readSalesHeadings(file)).toEqual({ ok: false, problems: [expect.stringContaining("CSV UTF-8")] });
+      expect(await refusal(file, semicolonProfile)).toContain("CSV UTF-8");
+    }
+  });
+
+  it("but not for one bad character in one sale", async () => {
+    const { problems, summary } = await german(good, good.replace("Rosé", "Ro\u0000sé"));
+    expect(problems).toMatchObject([{ row: 3, issues: [{ field: "itemLabel" }] }]);
+    expect(summary).toMatchObject({ rows: 2, readRows: 1, problemRows: 1 });
   });
 
   it("when the separator can't be told, unless the person says", () => {

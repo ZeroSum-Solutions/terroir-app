@@ -1,5 +1,5 @@
 import type { SalesLine, SalesServing } from "./contract";
-import { csvRecords, isBlankRecord, type CsvRecord, type Separator } from "./csv-records";
+import { csvRecords, isBlankRecord, separatorLine, type CsvRecord, type Separator } from "./csv-records";
 import { derivedLineIds, sourceLineId, type DerivedIdFields } from "./ids";
 import { venueClock } from "./local-time";
 import { profileColumns, salesFileProfileSchema, tidyText, type SalesFileProfile } from "./profile";
@@ -19,7 +19,7 @@ export type SalesFileReading = {
   /** One per serving, in file order. */
   servings: SalesServing[];
   problems: SalesRowProblem[];
-  /** Counted in lines of the file. rows = readRows + problemRows, always. Blank rows are counted apart; the heading row is not counted. */
+  /** Counted in lines of the file. rows = readRows + problemRows, always. Blank rows are counted apart; the heading row and a "sep=;" line above it are not counted. */
   summary: { rows: number; readRows: number; problemRows: number; blankRows: number; servings: number };
 };
 
@@ -30,14 +30,18 @@ const SPLIT_BY_DAY = "Split it by day and add the files one at a time. If one da
 const HEADINGS_FIRST = "The first row should hold the column headings. If there is a title above them, delete it.";
 const unreadableHeadings = (record?: CsvRecord | null) => refuse(`The column headings can't be read. ${record?.broken ?? HEADINGS_FIRST}`);
 
+const UNREADABLE_LETTERS = "The letters in this file can't be read. Save it again as CSV UTF-8 and add it once more.";
+
 function decode(file: Uint8Array): string | SalesFileRefusal {
   if (file.byteLength > SALES_FILE_MAX_BYTES) return refuse(`This file is larger than 1 MB. ${SPLIT_BY_DAY}`);
   try {
     // Drops a leading byte order mark. Bytes that are not UTF-8 are refused, because accents would be read wrongly.
     const text = new TextDecoder("utf-8", { fatal: true }).decode(file);
+    // UTF-16 without its mark passes as UTF-8 with a NUL beside every plain letter. A stray NUL further down is that row's own problem.
+    if (/^[^\n]*\u0000/.test(text)) return refuse(UNREADABLE_LETTERS);
     return text.trim() === "" ? refuse("This file is empty.") : text;
   } catch {
-    return refuse("The letters in this file can't be read. Save it again as CSV UTF-8 and add it once more.");
+    return refuse(UNREADABLE_LETTERS);
   }
 }
 
@@ -50,7 +54,9 @@ function headingRecord(text: string, separator: Separator): CsvRecord | null {
 export function readSalesHeadings(file: Uint8Array, separator?: Separator): SalesFileHeadings | SalesFileRefusal {
   const text = decode(file);
   if (typeof text !== "string") return text;
-  const found = (separator ? [separator] : [",", ";"] as const).map((mark) => ({ mark, record: headingRecord(text, mark) }));
+  // The person's choice first, then what the file says, then whichever splits the headings into more columns.
+  const stated = ([",", ";"] as const).find((mark) => mark === (separator ?? separatorLine(text)?.mark));
+  const found = (stated ? [stated] : [",", ";"] as const).map((mark) => ({ mark, record: headingRecord(text, mark) }));
   const options = found.filter((option) => option.record && !option.record.broken)
     .sort((a, b) => (b.record?.cells.length ?? 0) - (a.record?.cells.length ?? 0));
   const [best, other] = options;
