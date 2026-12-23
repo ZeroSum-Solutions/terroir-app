@@ -10,12 +10,12 @@ import type { ApprovedCatalogRow } from "@/domains/pilot/receiving/types";
 import { matchDeliveryRows } from "@/domains/pilot/receiving/match-rows";
 import { receiptSubmissionSchema, reviewedPackageSchema } from "@/domains/pilot/receiving/review-draft";
 import { ReceivingClient } from "../receiving-client";
+import { answerHistory, type Past } from "./past-receipts.test-helper";
 
 const scope = { actorUserId: id(90), businessId: id(1), venueId: id(2), businessName: "Business", venueName: "Venue", role: "staff" };
 const wine = (n: number, wineName: string, vintageYear: number | null = 2019): ApprovedCatalogRow => ({ approvalId: id(300 + n), businessId: scope.businessId, venueId: scope.venueId, packageId: id(400 + n), packageKind: "bottle", volumeMl: 750,
   releaseId: id(500 + n), vintageKind: vintageYear === null ? "non_vintage" : "year", vintageYear, wineId: id(600 + n), wineName, producerId: id(700 + n), producerName: "Example Estate", countryCode: null });
 type Body = ReturnType<typeof receiptSubmissionSchema.parse>;
-type Past = { packageId: string; sourceRef: string; reversed?: boolean };
 let root: Root, container: HTMLDivElement, catalog: ApprovedCatalogRow[], past: Past[] | null, posts: Body[], stock: Map<string, Body>, answers: ("lost" | "never arrived" | "invalid" | "conflict" | "not approved" | null)[], matchStatus: number;
 
 /** The server as this screen sees it. The ledger adds stock once per operation key. */
@@ -26,9 +26,7 @@ async function server(raw: string | URL | Request, init?: RequestInit): Promise<
     const matches = await matchDeliveryRows({ scope, rows: body.rows }, { catalog: { listApproved: async () => catalog } });
     return Response.json({ scope, matches: matches.map((match) => ({ ...match, suggestions: match.suggestions.map((suggestion) => ({ ...suggestion, candidate: reviewedPackageSchema.strip().parse(suggestion.candidate) })) })) });
   }
-  if (url.includes("/receiving/history")) return past === null ? Response.json({}, { status: 503 }) : Response.json({ scope: { actorUserId: scope.actorUserId, businessId: scope.businessId, venueId: scope.venueId }, permissions: { canReceive: true, canCorrect: true, canReplace: true },
-    rows: past.map((row, index) => ({ receiptId: id(800 + index), businessId: scope.businessId, venueId: scope.venueId, sourceRef: row.sourceRef, receivedAt: "2025-03-03T10:00:00Z", correctsReceiptId: null, packageId: row.packageId, packageCount: 6, packageVolumeMl: 750,
-      producerName: "Example Estate", wineName: "Wine", vintageKind: "year", vintageYear: 2019, reversed: row.reversed ?? false, reversedAt: row.reversed ? "2025-03-04T10:00:00Z" : null, correctionEventId: row.reversed ? id(900 + index) : null })) });
+  if (url.includes("/receiving/history")) return past === null ? Response.json({}, { status: 503 }) : answerHistory(url, scope, past);
   if (init?.method === "POST") {
     const submission = receiptSubmissionSchema.parse(body); posts.push(submission); const answer = answers.shift();
     if (answer === "invalid") return Response.json({ message: "Check the product, quantity and reference, then try again." }, { status: 400 });
@@ -98,6 +96,10 @@ describe("going on after a lost answer", () => {
   it("asks again before the others when past receipts can't be read", async () => {
     await stopAtFirst(); past = null; await click("Send row 2 again, then save the other 2");
     expect(posts).toHaveLength(2); expect(container.querySelector("[data-delivery-check]")!.textContent).toContain("Past receipts can’t be read right now"); expect(outcome()).toContain("1 wine saved to stock.");
+  });
+  it("asks again before the others when the receipt that came in meanwhile is beyond the newest page", async () => {
+    await stopAtFirst(); past = [{ packageId: id(402), sourceRef: "INV-7" }, ...Array.from({ length: 70 }, () => ({ packageId: id(403), sourceRef: "OTHER" }))]; await click("Send row 2 again, then save the other 2");
+    expect(posts).toHaveLength(2); expect(container.querySelectorAll("[data-delivery-check] [data-repeat-invoice]")).toHaveLength(1);
   });
   it("does not ask twice about a warning the person already accepted", async () => {
     past = [{ packageId: id(402), sourceRef: "INV-7" }]; await stopAtFirst(); await click("Send row 2 again, then save the other 2"); expect(stock.size).toBe(3);

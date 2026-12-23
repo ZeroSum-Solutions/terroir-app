@@ -132,9 +132,15 @@ export type ReceiptLineRow = Scoped & {
   correctionEventId: string | null;
 };
 
+/** The receipts a tool needs: those received since a moment, or one receipt. */
+export type ReceiptBound = { since: string } | { receiptId: string };
+
 export interface ReceivingReadPort {
-  /** The whole venue's receipt lines, one read. Tools read twice and compare before they count. */
-  readReceiptLines(scope: ToolScope): Promise<{ rows: ReceiptLineRow[]; observedAt: string }>;
+  /**
+   * Every receipt line in the bound, one read, with no line limit. Without a bound it is the whole venue, which
+   * no tool asks for. Tools read twice and compare before they count.
+   */
+  readReceiptLines(scope: ToolScope, bound?: ReceiptBound): Promise<{ rows: ReceiptLineRow[]; observedAt: string }>;
 }
 
 export type CostComponentKind = "product" | "tax" | "freight" | "discount" | "deposit" | "duty" | "other";
