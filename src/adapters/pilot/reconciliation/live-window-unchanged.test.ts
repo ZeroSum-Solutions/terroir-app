@@ -69,4 +69,19 @@ describe("records saved for dates that were already read", () => {
     });
     expect(row?.window).toMatchObject({ openingAt: at(18, "23:00"), cutoff: at(20, "23:00") });
   });
+
+  it("no longer trusts a count that newer ones pushed off the full undo list during the read", async () => {
+    const week = venueWeek();
+    week.lot(1, WINE, at(1, "10:00"), 5);
+    week.count(10, at(19, "23:00"), [{ lot: 1, after: 5 }]).count(11, at(20, "23:00"), [{ lot: 1, before: 5, after: 3 }]).proposal(11);
+    for (let n = 0; n < 98; n += 1) week.proposal(7_000 + n);
+    week.proposal(10);
+    // Begun and committed during the read: the list now ends before the opening count, whose undo it can't show.
+    const row = await readDuring(week, (query) => query.table === "stock_lots", (_late, now) => {
+      const list = now[UNDONE_LIST_RPC].data as Row[];
+      list.unshift({ ...list[0], result: { sessionId: id(7_099) } });
+      list.pop();
+    });
+    expect(row).toMatchObject({ status: "unavailable", variance: null, message: expect.stringMatching(/cannot be confirmed that these counts still stand/) });
+  });
 });

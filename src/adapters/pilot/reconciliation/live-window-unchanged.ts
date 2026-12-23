@@ -30,12 +30,15 @@ export async function assertSameHistory(
   if (events !== history.events.length || observations !== history.observations.length) throw refuseRead("changed");
 }
 
-/** Refuses the read when a count that a wine is compared by was undone since the undone counts were read. */
+/**
+ * Refuses the read when a count that a wine is compared by was undone since the undone counts were
+ * read, or when newer counts pushed it off a full list, which then no longer says that it stands.
+ */
 export async function assertCountsStand(
   client: ReceivingDb, scope: CustodyScope, before: UndoneCounts, wines: readonly WineWindow[],
 ): Promise<void> {
-  const { excluded } = await readUndoneCounts(client, scope);
-  if (wines.some((wine) => countsUsed(wine).some(({ sessionId }) => excluded.has(sessionId) && !before.excluded.has(sessionId)))) {
-    throw refuseRead("changed");
-  }
+  const now = await readUndoneCounts(client, scope);
+  const inDoubt = (id: string) => (now.excluded.has(id) && !before.excluded.has(id))
+    || (!now.complete && before.standing.has(id) && !now.standing.has(id));
+  if (wines.some((wine) => countsUsed(wine).some(({ sessionId }) => inDoubt(sessionId)))) throw refuseRead("changed");
 }
