@@ -1,12 +1,10 @@
 "use client";
 
-import Link from "next/link";
-
 import type { AnyProposalSummary, AnyProposalView } from "@/domains/agents";
 import type { EvidenceGroup, ReadLabels, TurnResult } from "@/domains/agents/conversation";
-import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import type { AssistantScope } from "./assistant-api";
 import { AssistantProposalInline } from "./assistant-proposal-inline";
+import { LeaveLink } from "./leave-link";
 import styles from "./pilot-assistant.module.css";
 
 export type ReadStateBadge = "complete" | "lower_bound" | "unavailable" | "no_read";
@@ -21,6 +19,8 @@ export type AssistantThreadEntry = {
   readStateBadge?: ReadStateBadge;
   evidence?: EvidenceGroup[];
   proposal?: AnyProposalView | AnyProposalSummary;
+  /** Answered just now, not read back from the server. */
+  fresh?: boolean;
   /** The server hasn't stored how this turn ended yet. */
   pending?: boolean;
   /** Unfinished for so long that the server takes its first attempt as lost. */
@@ -93,26 +93,29 @@ type Props = {
   asking?: boolean;
   /** The last question failed or never finished. Only this chat can send it again, so the link waits for that too. */
   unanswered?: boolean;
+  /** Words are typed and not sent, so the link asks first. */
+  unsent?: boolean;
+  shown?: boolean;
 };
 
 /** Opens this one on Today by its id, so it is reachable however old it is. */
-function TodayLink({ scope, proposalId, onLeave }: { scope: AssistantScope; proposalId: string; onLeave?: () => void }) {
+function TodayLink({ scope, proposalId, unsent, shown, onLeave }: { scope: AssistantScope; proposalId: string; unsent: boolean; shown: boolean; onLeave?: () => void }) {
   const href = `/pilot/today?${new URLSearchParams({ businessId: scope.businessId, venueId: scope.venueId, proposalId })}`;
   return (
-    <Link
+    <LeaveLink
       href={href}
+      screen="Today"
       className="mt-xs inline-flex min-h-11 items-center text-body-sm font-medium text-ink underline underline-offset-4 focus-ring"
-      onClick={(event) => {
-        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        if (requestWorkspaceNavigation(href)) onLeave?.(); else event.preventDefault();
-      }}
+      hold={unsent ? "unsent" : null}
+      shown={shown}
+      onLeave={onLeave}
     >
       Open it on Today
-    </Link>
+    </LeaveLink>
   );
 }
 
-export function AssistantThreadItem({ entry, scope, onProposalUpdated, onLeave, asking = false, unanswered = false }: Props) {
+export function AssistantThreadItem({ entry, scope, onProposalUpdated, onLeave, asking = false, unanswered = false, unsent = false, shown = true }: Props) {
   const badge = entry.readStateBadge ? BADGE[entry.readStateBadge] : undefined;
   const evidence = entry.evidence && entry.evidence.length > 0 ? summarizeEvidence(entry.evidence) : null;
 
@@ -126,7 +129,6 @@ export function AssistantThreadItem({ entry, scope, onProposalUpdated, onLeave, 
       <div className={styles.assistantBubble} data-bubble="assistant" aria-label="Ask Terroir replied">
         <div className={styles.assistantMetaRow}>
           <span className={styles.assistantRoleWrap}>
-            <span className={styles.orbMini} aria-hidden="true" />
             <span className={styles.turnRole}>Ask Terroir</span>
           </span>
           {badge ? <span className={styles.statusChip} data-tone={badge.tone}>{badge.label}</span> : null}
@@ -160,7 +162,7 @@ export function AssistantThreadItem({ entry, scope, onProposalUpdated, onLeave, 
               ? <p className="mt-xs text-body-sm text-ink-soft">{asking
                 ? "You can open it on Today once your question is answered."
                 : "Your last question hasn’t been answered, and leaving now could lose it. Finish it first, then open this on Today."}</p>
-              : <TodayLink scope={scope} proposalId={entry.reloadedProposal.id} onLeave={onLeave} />}
+              : <TodayLink scope={scope} proposalId={entry.reloadedProposal.id} unsent={unsent} shown={shown} onLeave={onLeave} />}
           </>
         ) : null}
       </div>

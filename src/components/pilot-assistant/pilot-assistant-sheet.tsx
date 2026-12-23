@@ -1,10 +1,9 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
-import Link from "next/link";
+import { flushSync } from "react-dom";
 import { ArrowUp, History, Plus, RotateCcw, Sparkles, Square, X } from "lucide-react";
 import { BrandMark } from "@/components/terroir-ui/brand/brand-mark";
-import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 
 import type { AssistantEntityContext, AssistantScope, PastChat } from "./assistant-api";
 import { AssistantMessages } from "./assistant-messages";
@@ -12,6 +11,7 @@ import { AssistantThreadItem } from "./assistant-thread-item";
 import { AssistantPendingItem } from "./assistant-pending-item";
 import { ContextChip, ResendContext, resendAbout } from "./context-chip";
 import { EarlierTurns } from "./earlier-turns";
+import { LeaveLink } from "./leave-link";
 import { PastChats } from "./past-chats";
 import type { RemovedEntity } from "./turn-attempt";
 import { useAssistantConversation } from "./use-assistant-conversation";
@@ -103,10 +103,13 @@ export function PilotAssistantSheet({
   }
 
   function startNewChat(event: MouseEvent) {
-    setPastOpen(false);
-    chats.clearProblem();
-    setStartedAfreshIn(scope.venueId);
-    state.newChat();
+    // The message box may be behind Past chats, where it can't take focus, so it is shown first.
+    flushSync(() => {
+      setPastOpen(false);
+      chats.clearProblem();
+      setStartedAfreshIn(scope.venueId);
+      state.newChat();
+    });
     // The button leaves with the old chat. A tap must not bring up a phone's keyboard.
     if (event.detail === 0) inputRef.current?.focus();
   }
@@ -149,6 +152,11 @@ export function PilotAssistantSheet({
     placedAt.current = thread.scrollTop;
   }, [latestTurn, threadShown]);
 
+  // The mark settles once for an answer that arrives in sight, never for a chat read back or a sheet opened again.
+  const freshId = state.entries.findLast((entry) => entry.fresh)?.id ?? null, [settledId, setSettledId] = useState<string | null>(null);
+  if (freshId !== settledId && !(visible && isOpen)) setSettledId(freshId);
+  const settling = !pending && freshId !== null && freshId !== settledId && freshId === state.entries.at(-1)?.id;
+
   function send(text: string) {
     chats.clearProblem();
     state.sendText(text);
@@ -189,6 +197,13 @@ export function PilotAssistantSheet({
   const isEmpty = state.entries.length === 0 && !pending;
   const lastChat = isEmpty && !state.conversationId && startedAfreshIn !== scope.venueId ? chats.chats[0] : undefined;
 
+  // Ask can't pour, open or close a bottle, so it leads to the screen that can.
+  const handOff = serviceHref ? (
+    <LeaveLink href={serviceHref} screen="Service" className={styles.handOff} hold={state.unsent ? "unsent" : state.unanswered ? "unanswered" : null} shown={threadShown} onLeave={() => onOpenChange?.(false)}>
+      Pour, open or close on Service
+    </LeaveLink>
+  ) : null;
+
   return (
     <section
       className={styles.sheet}
@@ -197,8 +212,8 @@ export function PilotAssistantSheet({
     >
       <header className={styles.header}>
         <div className={styles.headerTop}>
-          <div className={styles.statusPill}>
-            <BrandMark className={styles.headerMark} />
+          <div className={styles.statusPill} onAnimationEnd={() => setSettledId(freshId)}>
+            <BrandMark state={settling ? "done" : "still"} className={styles.headerMark} />
             <h2 id={headingId} className={styles.title}>Ask Terroir</h2>
           </div>
 
@@ -253,11 +268,8 @@ export function PilotAssistantSheet({
                 <button key={prompt} type="button" className={styles.starterRow} aria-label={title} aria-describedby={noteId} disabled={locked} onClick={() => send(prompt)}>{title}</button>
               ))}
             </div>
-            {/* Ask can't pour, open or close a bottle, so it leads to the screen that can. */}
-            {serviceHref ? (
-              <Link href={serviceHref} className={styles.handOff} onClick={(event) => { if (requestWorkspaceNavigation(serviceHref)) onOpenChange?.(false); else event.preventDefault(); }}>Pour, open or close on Service</Link>
-            ) : null}
-            <p className={styles.emptyState}>Stock only changes when you confirm.</p>
+            {handOff}
+            <p className={styles.emptyState}>Stock only changes after someone confirms.</p>
           </div>
         ) : (
           <>
@@ -272,10 +284,14 @@ export function PilotAssistantSheet({
                 onLeave={() => onOpenChange?.(false)}
                 asking={state.busy}
                 unanswered={state.unanswered}
+                unsent={state.unsent}
+                shown={threadShown}
               />
             ))}
             {pending ? <AssistantPendingItem question={pending} stopping={state.stopping} /> : null}
           </ol>
+          {/* A question on its way could be lost, so the link waits for its answer. */}
+          {state.busy ? null : handOff}
           </>
         )}
       </div>

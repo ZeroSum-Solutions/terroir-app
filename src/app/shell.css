@@ -9,18 +9,18 @@
 .shell-bar-spacer { flex: 1; }
 .shell-brand { display: inline-flex; align-items: center; gap: 10px; min-block-size: 44px; min-inline-size: 44px; flex-shrink: 0; border-radius: 12px; color: var(--t-ink); font-family: var(--font-serif); font-size: 24px; font-weight: 800; letter-spacing: -.035em; text-decoration: none; }
 
-/* Current venue: the name wraps rather than being cut off. */
+/* Current venue: on a phone the name wraps to two lines, and the settings menu says it in full. */
 .shell-venue { position: relative; display: flex; align-items: center; gap: 8px; min-inline-size: 0; min-block-size: 44px; flex: 1; padding: 4px 12px; border: 1px solid var(--t-edge); border-radius: 16px; background: var(--t-surface); transition: border-color var(--motion-fast) var(--ease-standard); }
 .shell-venue[data-single="true"] { border-color: transparent; background: none; box-shadow: none; padding-inline: 4px; }
 .shell-venue:has(select:focus-visible) { outline: 2px solid var(--t-focus); outline-offset: 2px; }
 .shell-venue-text { display: grid; min-inline-size: 0; flex: 1; }
-.shell-venue-name { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow-wrap: anywhere; font-size: 15px; font-weight: 600; line-height: 1.25; }
+.shell-venue-name { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; font-size: 15px; font-weight: 600; line-height: 1.25; }
 .shell-venue-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t-ink-soft); font-size: 12px; line-height: 1.35; }
 .shell-venue-chevron { flex-shrink: 0; color: var(--t-ink-soft); }
 .shell-venue-select { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; opacity: 0; cursor: pointer; font-size: 16px; appearance: none; }
 
-/* Ask: the mark itself, in the chrome, never floating over content. */
-.shell-ask { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-inline-size: 44px; min-block-size: 44px; flex-shrink: 0; padding: 0 12px; border: 1px solid transparent; border-radius: 999px; background: var(--t-surface); color: var(--t-ink); font-size: 14px; font-weight: 600; cursor: pointer; touch-action: manipulation; transition: background var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard); }
+/* Ask, in the chrome, never floating over content. */
+.shell-ask { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-inline-size: 44px; min-block-size: 44px; flex-shrink: 0; padding: 0 12px; border: 1px solid transparent; border-radius: 999px; background: var(--t-surface); color: var(--t-ink); font-size: 14px; font-weight: 600; cursor: pointer; touch-action: manipulation; transition: background var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard); }
 .shell-ask-label { white-space: nowrap; }
 .shell-settings-toggle { display: inline-flex; align-items: center; justify-content: center; inline-size: 44px; block-size: 44px; flex-shrink: 0; border: 1px solid transparent; border-radius: 999px; background: none; color: var(--t-ink-soft); cursor: pointer; transition: background var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard); }
 .shell-settings-toggle[aria-expanded="true"] { border-color: var(--t-rule); background: var(--t-wash); color: var(--t-ink); }
@@ -55,13 +55,13 @@ html:has(.shell-tabs) { scroll-padding-block-end: calc(var(--chrome-tabbar-total
 html:has(.shell-content > [data-offline]) { scroll-padding-block-start: calc(112px + var(--safe-top)); }
 .app-shell input, .app-shell textarea, .app-shell select { scroll-margin-block-end: calc(var(--chrome-tabbar-total) + 24px); }
 
-/* Phones: with a venue showing, the mark alone names the brand; Ask keeps its icon. */
+/* Phones: with a venue showing, the mark alone names the brand, so Ask is the word and not a second mark. */
 @media (max-width: 479px) {
   .shell-workspace[data-has-venue="true"] .shell-wordmark { display: none; }
-  .shell-ask { padding: 0; inline-size: 44px; }
-  .shell-ask-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .shell-ask [data-brand-mark] { display: none; }
+  .shell-ask-more { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
-@media (max-width: 359px) { .shell-tabs a { font-size: 11px; padding-inline: 2px; } .shell-wordmark { display: none; } }
+@media (max-width: 359px) { .shell-tabs { inset-inline: 8px; gap: 0; } .shell-tabs a { padding-inline: 0; } .shell-wordmark { display: none; } }
 
 @media (min-width: 1024px) {
   .app-shell:has(> .shell-workspace) { display: grid; grid-template-columns: 272px minmax(0, 1fr); }
@@ -80,6 +80,7 @@ html:has(.shell-content > [data-offline]) { scroll-padding-block-start: calc(112
   .shell-venue { flex: none; min-block-size: 56px; padding: 8px 12px; }
   .shell-venue-name { display: block; -webkit-line-clamp: unset; line-clamp: none; }
   .shell-venue-detail { overflow-wrap: anywhere; white-space: normal; }
+  .shell-current { display: none; }
   .shell-tabs { position: static; flex-direction: column; justify-content: flex-start; gap: 2px; max-inline-size: none; margin: 0; padding: 0; border: none; border-radius: 0; background: none; box-shadow: none; }
   .shell-tabs a { flex: none; flex-direction: row; justify-content: flex-start; min-block-size: 44px; gap: 12px; padding: 8px 16px; font-size: 15px; }
   .shell-ask { inline-size: 100%; justify-content: flex-start; gap: 12px; padding: 0 14px; min-block-size: 48px; }

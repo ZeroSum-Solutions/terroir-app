@@ -18,7 +18,7 @@ export function AskTerroirButton({ className }: { className?: string }) {
       data-testid="global-ask-trigger"
     >
       <BrandMark />
-      <span className="shell-ask-label">Ask Terroir</span>
+      <span className="shell-ask-label">Ask<span className="shell-ask-more"> Terroir</span></span>
     </button>
   );
 }

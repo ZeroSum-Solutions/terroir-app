@@ -36,13 +36,28 @@ describe("pilot shell chrome", () => {
     const container = await mount([longVenue, second]);
     expect(container.querySelector(".shell-venue-name")?.textContent).toBe("The Long Dining Room on the Upper Terrace");
     expect(container.querySelector(".shell-venue-detail")?.textContent).toBe("Maison Example Restaurant Group");
-    expect(container.querySelector("label.shell-venue select")).not.toBeNull();
+    // Straight inside the card it covers, with one arrow.
+    expect(container.querySelector("label.shell-venue > select.shell-venue-select")).not.toBeNull();
+    expect(container.querySelectorAll(".shell-venue svg")).toHaveLength(1);
   });
 
   it("shows a single workspace as plain text rather than a one-option picker", async () => {
     const container = await mount([longVenue]);
     expect(container.querySelector("select")).toBeNull();
     expect(container.querySelector(".shell-venue")?.textContent).toContain("The Long Dining Room on the Upper Terrace");
+    // The phone bar may cut both names, so the settings menu says them in full.
+    expect(container.querySelector(".shell-settings .shell-current")?.textContent).toContain("The Long Dining Room on the Upper Terrace · Maison Example Restaurant Group");
+  });
+
+  it("puts Ask between the work and the settings in the sidebar, and in the bar on a phone, always by name", async () => {
+    const inOrder = (container: HTMLElement) => [...container.querySelectorAll('nav[aria-label="Workspace sections"], [data-testid="global-ask-trigger"], .shell-settings')].map((node) => node.className.split(" ")[0]);
+    const width = (wide: boolean) => vi.stubGlobal("matchMedia", (media: string) => ({ media, matches: wide, addEventListener: () => {}, removeEventListener: () => {} }));
+    width(false);
+    const phone = await mount([longVenue]);
+    expect(inOrder(phone)).toEqual(["shell-ask", "shell-tabs", "shell-settings"]);
+    expect(phone.querySelector('[data-testid="global-ask-trigger"]')?.textContent?.trim()).toBe("Ask Terroir");
+    width(true);
+    expect(inOrder(await mount([longVenue]))).toEqual(["shell-tabs", "shell-ask", "shell-settings"]);
   });
 
   it("puts the work before Ask and Ask before the settings, which end with the theme", async () => {

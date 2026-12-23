@@ -15,6 +15,22 @@ function mediaBlock(query: string): string {
 }
 const desktop = mediaBlock("(min-width: 1024px)");
 
+describe("the phone bar", () => {
+  const phone = mediaBlock("(max-width: 479px)"), narrow = mediaBlock("(max-width: 359px)");
+  it("shows Ask as a word and not as a second copy of the home mark", () => {
+    expect(phone).toMatch(/\.shell-ask \[data-brand-mark\]\s*\{[^}]*display:\s*none/);
+    expect(phone).toMatch(/\.shell-ask-more\s*\{[^}]*clip-path/);
+    expect(css).not.toMatch(/\.shell-ask-label\s*\{[^}]*clip-path/);
+  });
+  it("lets a venue name take two lines, and the sidebar all of them", () => {
+    expect(css).toMatch(/\.shell-venue-name\s*\{[^}]*[^-]line-clamp:\s*2/);
+    expect(desktop).toMatch(/\.shell-venue-name\s*\{[^}]*[^-]line-clamp:\s*none/);
+  });
+  it("keeps the tab words at 12px on the narrowest phone", () => {
+    expect(narrow).not.toContain("font-size");
+  });
+});
+
 describe("the desktop sidebar", () => {
   it("scrolls when its entries are taller than the window, and never squeezes them over each other", () => {
     expect(desktop).toMatch(/\.shell-rail\s*\{[^}]*max-block-size:\s*100dvh;[^}]*overflow-y:\s*auto/);

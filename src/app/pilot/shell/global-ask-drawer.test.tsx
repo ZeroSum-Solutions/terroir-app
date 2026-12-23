@@ -117,6 +117,19 @@ describe("GlobalAskDrawer", () => {
     expect(container.querySelector('[data-testid="assistant-venue-badge"]')).toBeNull();
   });
 
+  it("links to the picked venue's Service from an unscoped Service page, and not from that venue's own", async () => {
+    const service = () => container.querySelector('a[href^="/pilot/service"]')?.getAttribute("href");
+    renderDrawer({ pathname: "/pilot/service", current: null });
+    await clickButton("Ask Terroir");
+    const pick = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((btn) => btn.textContent?.includes("Tasting Room South"))!;
+    await act(async () => { pick.click(); });
+    expect(service()).toBe(`/pilot/service?businessId=${BUSINESS}&venueId=${VENUE_B}`);
+    renderDrawer({ pathname: "/pilot/service", current: VENUE_B_CTX });
+    await clickButton("Ask Terroir");
+    expect(container.querySelector('[data-testid="assistant-venue-badge"]')?.textContent).toBe("Tasting Room South");
+    expect(service()).toBeUndefined();
+  });
+
   it("closes immediately and clears state on terroir:session-changed", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({
       scope: { businessId: BUSINESS, venueId: VENUE },
