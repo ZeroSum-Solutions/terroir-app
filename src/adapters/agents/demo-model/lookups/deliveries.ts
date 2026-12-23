@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { ModelInput, ModelStep } from "@/domains/agents/model";
 import { fitEntries, fitReply, replyLength } from "../fit-reply";
 import { foldWords } from "../follow-up/options";
-import { fitsName } from "../receiving/same-name";
+import { fitsName, isMisplaced } from "../receiving/same-name";
 import { namedVenueTime } from "../venue-time";
 import { calendarRange, holdsWholeDay, venueDate } from "./calendar";
 import type { DeliveriesRequest } from "./parse-lookup";
@@ -49,7 +49,7 @@ function fitsAsked(wine: string, { wineTokens, sizeMl }: Asked, close = false): 
   if (sizeMl !== undefined && Number(SIZE_PART.exec(wine)?.[1]) !== sizeMl) return false;
   const name = wine.replace(SIZE_PART, ""), starts = foldWords(name);
   return wineTokens.length === 0 || fitsName(name, wineTokens.join(" "))
-    || (close && wineTokens.every((token) => fitsName(name, token) || foldWords(token).every((word) => word.length >= CLOSE_LETTERS && starts.some((held) => held.startsWith(word)))));
+    || (close && !isMisplaced(name, wineTokens.join(" ")) && wineTokens.every((token) => fitsName(name, token) || foldWords(token).every((word) => word.length >= CLOSE_LETTERS && starts.some((held) => held.startsWith(word)))));
 }
 
 function answer(read: Period, asked: Asked, timeZone: string, limit = MAX_LOOKUP_REPLY_CHARS): string {

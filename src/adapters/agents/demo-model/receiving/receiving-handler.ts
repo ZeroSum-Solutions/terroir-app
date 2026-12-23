@@ -11,7 +11,7 @@ import { CASES, CONFIRM_WHY, RECEIVE_AMOUNT, UNUSED, type ConfirmWhy } from "../
 import type { ReceivingIntentDraft } from "./parse-receiving";
 import { dayRefused, otherDay, placeIn, placeRefused, unreadPlace } from "./place";
 import { isPartNote, SEVERAL } from "./said-amount";
-import { fitsWhole, yearForNumber } from "./same-name";
+import { fitsName, yearForNumber } from "./same-name";
 
 export * from "./parse-receiving";
 
@@ -97,12 +97,12 @@ function fieldDisagrees(intent: ReceivingIntentDraft, wine: Wine): boolean {
 function givesName(answer: Answer, wine: Wine): boolean {
   if (answer.label !== undefined) return true;
   const own = wine.wine.split(" · ").slice(1).filter((part) => !/^(?:\d{4}|NV|vintage unknown|\d+ ml)$/.test(part)).join(" ");
-  return fitsWhole(phraseWords(answer), own);
+  return fitsName(phraseWords(answer), own);
 }
 
 /** The producer and the wine, without the vintage and size: those never make up for a number in the name. */
 const nameOf = (wine: Wine) => parseOption(wine.wine).name.join(" ");
-const fitsWine = (wine: Wine, said: string) => fitsWhole(nameOf(wine), said);
+const fitsWine = (wine: Wine, said: string) => fitsName(nameOf(wine), said);
 
 /** Whether the name that was said is not in the wine's own. A close match may be a spelling slip or another wine ("Pinot", Pinotage), so it counts only once its line was shown and picked by its whole name. */
 function isPartial({ wineQuery, vintage, rawQuery }: ReceivingIntentDraft, wine: Wine, match: CatalogSearchOutput["match"], followUp?: FollowUp): boolean {

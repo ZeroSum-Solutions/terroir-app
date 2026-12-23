@@ -1,11 +1,26 @@
-import { fitsWords } from "../follow-up/words";
-import { normalizeText } from "../parse-intent";
+import { hasOtherNumber, readLetter } from "../count/read-fit";
+import { isYear } from "../follow-up/amounts";
+import { fitsWords, saysNothing, wordsIn } from "../follow-up/words";
 
-const wordsIn = (text: string) => normalizeText(text).split(" ").filter(Boolean);
 const LONGEST = 3;
 
 /** Whether the words name anything at all: "--" and "the wine" don't. */
 export const namesNothing = (words: string) => fitsWords("", words);
+
+/**
+ * Whether a letter or a number that was said stands beside another word in the
+ * label, read as a count reads it: "Cuvée A" is not "A Mano, Cuvée B", and
+ * "Cuvée 2" is not "Block 2, Cuvée 1".
+ */
+export function isMisplaced(label: string, said: string): boolean {
+  const held = wordsIn(label), words = wordsIn(said), empty = saysNothing(words);
+  return words.some((word, at) => {
+    const before = empty[at - 1] ? undefined : words[at - 1];
+    if (/^\d+$/.test(word)) return !isYear(word) && hasOtherNumber(held, before, word);
+    if (!/^[a-z]$/.test(word) || !(empty[at] || held.includes(word))) return false;
+    return readLetter(held, { word, before, after: words[at + 1], ...(empty[at] ? { article: true as const } : {}) }) !== "fits";
+  });
+}
 
 /**
  * Whether every word that was said is in the label, however it is spaced:
@@ -13,29 +28,17 @@ export const namesNothing = (words: string) => fitsWords("", words);
  * Pinotage. Words that name nothing fit nothing.
  */
 export function fitsName(label: string, said: string): boolean {
-  if (namesNothing(said)) return false;
+  if (namesNothing(said) || isMisplaced(label, said)) return false;
   if (fitsWords(label, said)) return true;
-  const held = wordsIn(label), words = wordsIn(said);
+  const held = wordsIn(label), words = wordsIn(said), empty = saysNothing(words);
   const joined = new Set(held.flatMap((_, start) => Array.from({ length: Math.min(LONGEST, held.length - start) }, (__, more) => held.slice(start, start + more + 1).join(""))));
   const covered = words.reduce<boolean[]>((done, _, index) => {
     const end = index + 1;
     const fits = Array.from({ length: Math.min(LONGEST, end) }, (__, more) => end - more - 1)
-      .some((start) => done[start] && (joined.has(words.slice(start, end).join("")) || (end - start === 1 && fitsWords("", words[start]))));
+      .some((start) => done[start] && (joined.has(words.slice(start, end).join("")) || (end - start === 1 && empty[start])));
     return [...done, fits];
   }, [true]);
   return covered[words.length];
-}
-
-/**
- * `fitsName` for the one wine a delivery is prepared for. "A" opens "a Chablis"
- * and says nothing there, but after a name it is part of it: "Cuvée A" is not
- * Cuvée B.
- */
-export function fitsWhole(name: string, said: string): boolean {
-  if (!fitsName(name, said)) return false;
-  const held = new Set(wordsIn(name)), words = wordsIn(said);
-  const first = words.findIndex((word) => !namesNothing(word));
-  return words.slice(first + 1).every((word) => (word !== "a" && word !== "an") || held.has(word));
 }
 
 /**

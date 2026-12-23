@@ -85,6 +85,11 @@ describe("the wine a delivery question names", () => {
     expect(await ask("How much Bin 375 arrived?", { receipts: [line(1, 2, at, bin), line(2, 5, at, half)] })).toMatch(/^1 delivery of “bin 375” .* with 2 received in all\./);
   });
 
+  it.each([["Cuvée A", "A Mano", "Cuvée B"], ["Cuvée 2", "Block 2", "Cuvée 1"]])("never takes a letter or number from elsewhere in the name, not even as the closest match: %s, %s %s", async (words, producerName, name) => {
+    const receipts = [line(1, 6, at, wine(7, name, { producerName }))];
+    expect(await ask(`How much ${words} did we receive?`, { receipts })).toMatch(/^No delivery on record/);
+  });
+
   it("offers the closest match for the start of a word, and says that it is one", async () => {
     const said = await ask("How much Cab did we receive?", { receipts: [line(1, 6, at, cab), line(2, 3, at, PROSECCO)] });
     expect(said).toMatch(/^1 delivery close to “cab” in the last 30 days, with 6 received in all\./);

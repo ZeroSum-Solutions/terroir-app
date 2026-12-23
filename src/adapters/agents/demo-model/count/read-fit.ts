@@ -20,7 +20,7 @@ export const saysOpen = (words: readonly string[]) => words.some(isOpen);
 export const withoutOpen = (words: readonly string[]) => words.filter((word) => !isOpen(word));
 
 /** "Cuvée A" is not "A Mano, Cuvée B": a letter stands beside the word it was said with. Null when it is another wine's. */
-function readLetter(name: readonly string[], { word, before, after, article }: SaidLetter): Doubt | "fits" | null {
+export function readLetter(name: readonly string[], { word, before, after, article }: SaidLetter): Doubt | "fits" | null {
   if ((before !== undefined && holdsPhrase(name, [before, word])) || (after !== undefined && holdsPhrase(name, [word, after]))) return "fits";
   const otherBefore = after !== undefined && name.some((held, at) => held === after && isLetter(name[at - 1]));
   // "A Barbera" is any Barbera, d'Alba too. Only "B Cuvée" has a letter of its own where the article stands.
@@ -31,7 +31,7 @@ function readLetter(name: readonly string[], { word, before, after, article }: S
 }
 
 /** Whether the name has another number after the word this one was said after: "Bin 750" is not Bin 389, whatever its size. */
-const hasOtherNumber = (name: readonly string[], before: string | undefined, word: string) =>
+export const hasOtherNumber = (name: readonly string[], before: string | undefined, word: string) =>
   before !== undefined && !holdsPhrase(name, [before, word]) && name.some((held, at) => name[at - 1] === before && isNumber(held) && !isYear(held));
 
 /**
