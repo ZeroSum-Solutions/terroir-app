@@ -15,6 +15,9 @@ describe("migration 0190", () => {
     const kinds = [...rights.matchAll(/'([a-z_0-9]+)'/g)].map((match) => match[1]);
     expect(kinds.toSorted()).toEqual([...OPERATION_KINDS].toSorted());
   });
+  it("takes the three arguments by the names the adapter sends", () => {
+    expect(up).toContain("create function public.pilot_read_operation(p_business_id uuid,p_venue_id uuid,p_operation_key uuid)");
+  });
   it("adds one read-only function for signed-in people and nothing else", () => {
     expect(up).toContain("returns jsonb language plpgsql stable security definer set search_path=''");
     expect(up.match(/\bcreate\b/g)).toHaveLength(1);

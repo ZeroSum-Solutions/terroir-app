@@ -165,5 +165,8 @@ create function pg_temp.second_grant(change text) returns text language sql as $
  pg_temp.uid('f1906000',9),pg_temp.uid('f1532000',1),pg_temp.biz(1),change,pg_temp.uid('f1536000',1)) $$;
 select is(pg_temp.told(pg_temp.second_grant(format('revoked_at=now(),revoked_by_actor_id=%L',pg_temp.uid('f1532000',1)))),'reverse','only what the grant that is left allows');
 select is(pg_temp.lost(pg_temp.second_grant('can_correct=false')),'replace','a replacement needs both rights in one grant');
+select is(pg_temp.lost(format('update public.scope_grants set can_receive=false where id=%L; insert into public.scope_grants(id,actor_id,tenant_id,tenant_kind,scope_kind,
+ role_label,can_view_catalog,view_cost,can_receive,can_correct,enter_cost,granted_by_actor_id) values(%L,%L,%L,''business'',''business_all'',''staff'',true,true,true,true,true,%3$L)',
+ pg_temp.uid('f1536000',1),pg_temp.uid('f1906000',9),pg_temp.uid('f1532000',1),pg_temp.biz(2))),'receive receive+cost replace','rights over the whole of another business do not count here');
 select is(pg_temp.told('select 1'),kinds,'and with everything back, all of them again') from s9_all;
 select * from finish();
