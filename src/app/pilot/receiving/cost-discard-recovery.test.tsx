@@ -1,6 +1,8 @@
 import { act, useEffect, type FormEvent } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { preparePendingReceipt } from "./pending-receipt";
+import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { useReceiving } from "./use-receiving";
 import { privateCostRecordSchema, type PrivateCostRecord } from "@/domains/pilot/receiving/cost-contract";
 import { receiptSubmissionSchema } from "@/domains/pilot/receiving/review-draft";
@@ -16,7 +18,8 @@ let record: PrivateCostRecord | null, allowed: boolean, stock: Record<string, un
 /** What the network does to the next stock request, and to the answer of the next discard. */
 let stockRequest: "arrives" | "lost" | "answer lost", discardAnswer: "arrives" | "lost";
 
-function Harness() { const receiving = useReceiving({ businessId: scope.businessId, venueId: scope.venueId }); useEffect(() => { value = receiving; }); return null; }
+const show = (next: ReturnType<typeof useReceiving>) => { value = next; };
+function Harness({ onValue = show }: { onValue?: typeof show }) { const receiving = useReceiving({ businessId: scope.businessId, venueId: scope.venueId }); useEffect(() => { onValue(receiving); }); return null; }
 async function mount() { const host = document.createElement("div"); document.body.append(host); root = createRoot(host); await act(async () => root!.render(<Harness />)); await settle(); }
 async function unmount() { if (root) await act(async () => root!.unmount()); root = null; }
 async function reload() { await unmount(); await mount(); }
@@ -45,6 +48,8 @@ async function server(raw: string | URL | Request, init?: RequestInit): Promise<
   }
   if (path === "/api/pilot/receiving") {
     if (stockRequest === "lost") throw new Error("never arrived");
+    const reserved = record && ["prepared", "recorded"].includes(record.state) && record.submission?.operationKey === body.operationKey;
+    if (Boolean(body.costRecord) !== Boolean(reserved)) return response({ code: "stock_operation_conflict", message: "Conflict" }, 409);
     if (!stock.some(item => item.operationKey === body.operationKey)) stock.push(body);
     if (body.costRecord) record = { ...record!, state: "recorded" };
     if (stockRequest === "answer lost") throw new Error("lost answer");
@@ -79,11 +84,14 @@ async function expectFreshReview() {
   await act(async () => value.confirm(event)); expect(stock).toHaveLength(1); expect(stock[0]).toMatchObject({ packageCount: 6, cost: { costMinor: "2000", currency: "USD" } });
   expect(value.recorded?.receipt.receiptId).toBe(id(20)); expect(pointer()).toBeNull();
 }
+/** Undone after each test too: a storage spy left by a failed test would fail every test after it. */
+let spies: { mockRestore(): void }[] = [];
+const restoreStorage = () => { spies.forEach(spy => spy.mockRestore()); spies = []; };
 /** The browser refuses one kind of write until the returned function runs. */
 function refuse(method: "setItem" | "removeItem", part: string) {
   const real = localStorage[method].bind(localStorage) as (...args: string[]) => void;
-  const spy = vi.spyOn(localStorage, method).mockImplementation((...args: string[]) => { if (args[0].includes(part)) throw new Error("quota"); real(...args); });
-  return () => spy.mockRestore();
+  spies.push(vi.spyOn(localStorage, method).mockImplementation((...args: string[]) => { if (args[0].includes(part)) throw new Error("quota"); real(...args); }));
+  return restoreStorage;
 }
 const ways = [["a reload", reload], ["trying again", tryAgain]] as const;
 
@@ -92,10 +100,68 @@ beforeEach(() => {
   localStorage.clear(); sessionStorage.clear(); record = null; allowed = true; stock = []; stockRequest = "arrives"; discardAnswer = "arrives"; key = 30;
   vi.stubGlobal("crypto", { randomUUID: () => id(key++) }); vi.stubGlobal("fetch", vi.fn(server));
 });
-afterEach(async () => { await unmount(); document.body.innerHTML = ""; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(async () => { restoreStorage(); await unmount(); document.body.innerHTML = ""; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("a cost discard whose answer was lost", () => {
   it.each(ways)("asks for the numbers again after %s, and sends nothing without them", async (_name, recover) => {
     await loseDiscardAnswer(); await recover(); await expectFreshReview();
+  });
+  it("asks for the numbers again when the first check after a reload was cut short by leaving the tab", async () => {
+    await loseDiscardAnswer(); await unmount();
+    let answer: () => void = () => {}, held = false;
+    vi.mocked(fetch).mockImplementation(async (raw, init) => { if (!held && String(raw).includes("/cost-draft")) { held = true; await new Promise<void>(resolve => { answer = resolve; }); } return server(raw, init); });
+    await mount(); expect(held).toBe(true); expect(keptRow().status).toBe("prepared");
+    await act(async () => requestPilotVisibilityCheck());
+    await settle(); await act(async () => answer()); await settle(); await expectFreshReview();
+  });
+  it.each(ways)("comes back to the review when the page dies between the two saves of %s", async (_name, recover) => {
+    await loseDiscardAnswer();
+    // The first of the two saves is the last thing this page does: every later write is lost with it.
+    let writes = 0; const set = localStorage.setItem.bind(localStorage), remove = localStorage.removeItem.bind(localStorage);
+    const dies = (write: () => void, before: () => string | null) => { if (writes) return; const old = before(); write(); if (before() !== old) writes++; };
+    spies = [vi.spyOn(localStorage, "setItem").mockImplementation((name, data) => dies(() => set(name, data), () => localStorage.getItem(name))),
+      vi.spyOn(localStorage, "removeItem").mockImplementation(name => dies(() => remove(name), () => localStorage.getItem(name)))];
+    await recover(); await unmount(); restoreStorage();
+    expect(writes).toBe(1); expect(keptRow().status).toBe("review"); expect(pointer()).not.toBeNull();
+    await mount(); await expectFreshReview();
+  });
+  it.each(ways.flatMap(([name, recover]) => [["row", name, recover, "setItem", ":delivery:"], ["pointer", name, recover, "removeItem", "private-record"]] as const))("sends nothing while the browser can’t keep the %s change of %s", async (what, _name, recover, method, part) => {
+    await loseDiscardAnswer(); const allow = refuse(method, part);
+    await recover(); expect(pointer()).not.toBeNull(); expect(keptRow().status).toBe(what === "row" ? "prepared" : "review");
+    expect(value.recoveryBlocked).toBe(true); await act(async () => value.confirm(event)); expect(stock).toEqual([]);
+    allow(); await reload(); await expectFreshReview();
+  });
+  it.each([["row", "setItem", ":delivery:"], ["pointer", "removeItem", "private-record"]] as const)("goes on without a reload once the browser keeps the %s change", async (_what, method, part) => {
+    await loseDiscardAnswer(); const allow = refuse(method, part); expect(await tryAgain()).toBe(false); allow();
+    if (value.delivery.blocked) await act(async () => { value.delivery.retryRetention(); });
+    await settle(); expect(await tryAgain()).toBe(true); await expectFreshReview();
+  });
+  it("leaves the row alone when another tab already opened it, and sends nothing from the old tab", async () => {
+    await loseDiscardAnswer(); const oldTab = root!; let old = value;
+    await act(async () => oldTab.render(<Harness onValue={next => { old = next; }} />));
+    await mount(); expect(keptRow().status).toBe("review"); await act(async () => value.delivery.confirm()); const kept = stored(":delivery:");
+    await act(async () => { expect(await old.cost.retryRetention()).toBe(false); }); await settle();
+    expect(stored(":delivery:")).toBe(kept); expect(old.recoveryBlocked).toBe(true);
+    await act(async () => old.confirm(event)); expect(stock).toEqual([]); expect(stored(":delivery:")).toBe(kept);
+    await act(async () => oldTab.unmount());
+  });
+  it.each(ways)("still settles a receipt that did reach stock as recorded after %s", async (_name, recover) => {
+    await prepareSix("answer lost"); await act(async () => { expect(await value.cost.abandon()).toBe(false); });
+    expect(record?.state).toBe("recorded"); await recover();
+    expect(keptRow().status).toBe("prepared"); expect(value.pending?.submission).toMatchObject({ costRecord: { id: record!.id } }); expect(pointer()).not.toBeNull();
+    await act(async () => value.confirm(event));
+    expect(stock).toHaveLength(1); expect(stock[0]).toMatchObject({ packageCount: 6, cost: { costMinor: "2000" } });
+    expect(value.recorded?.receipt.receiptId).toBe(id(20)); expect(keptRow().status).toBe("recorded"); expect(pointer()).toBeNull();
+  });
+  it("keeps a row as it was sent when a copy without a cost already went out under its key", async () => {
+    await loseDiscardAnswer(); const submission = keptRow().submission; await unmount();
+    expect(preparePendingReceipt(scope, candidate, submission)).not.toBeNull(); stock.push(submission);
+    await mount(); expect(keptRow().status).toBe("prepared"); expect(value.recoveryBlocked).toBe(false);
+    await act(async () => value.confirm(event)); expect(stock).toHaveLength(1); expect(keptRow().status).toBe("recorded");
+  });
+  it.each(ways)("sends nothing after %s without access to costs, and asks for the numbers once access is back", async (_name, recover) => {
+    await loseDiscardAnswer(); allowed = false; await recover();
+    await act(async () => value.confirm(event)); expect(stock).toEqual([]); expect(keptRow().status).toBe("prepared"); expect(pointer()).not.toBeNull();
+    allowed = true; await reload(); await expectFreshReview();
   });
 });

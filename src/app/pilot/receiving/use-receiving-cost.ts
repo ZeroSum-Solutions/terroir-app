@@ -10,19 +10,25 @@ import { clearCostPointer, CostAccessError, loadCostPermission, readCostPointer,
 type Verification = "checking" | "verified" | "unavailable" | "denied";
 const partitionKey = (scope: ReceivingScope) => `${scope.actorUserId}:${scope.businessId}:${scope.venueId}`;
 function gate() { let release = () => {}; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; }
-export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => ReceivingDraft | null, restore: (draft: ReceivingDraft) => void, legacyPending = false, onAccessLost: () => void = () => {}) {
+export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => ReceivingDraft | null, restore: (draft: ReceivingDraft) => void, legacyPending = false, onAccessLost: () => void = () => {}, releaseRow: (operationKey: string) => boolean = () => false) {
   const actorUserId = scope?.actorUserId, businessId = scope?.businessId, venueId = scope?.venueId;
   const identity = actorUserId ? `${actorUserId}:${businessId}:${venueId}` : null;
   const [state, setState] = useState<{ identity: string | null; verification: Verification; checking: boolean; allowed: boolean; blocked: boolean; record: PrivateCostRecord | null; draft: CostDraft | null; notice: string | null; outstanding: number; retentionUncertain: boolean; boundPending: boolean; phase: "idle" | "preparing" | "recovering" | "abandoning" }>(
     { identity: null, verification: "checking", checking: true, allowed: false, blocked: false, record: null, draft: null, notice: null, outstanding: 0, retentionUncertain: false, boundPending: false, phase: "idle" });
   const generation = useRef(0), validation = useRef(0), authorization = useRef(gate());
-  const current = useRef(state), restoreRef = useRef(restore), getDraftRef = useRef(getDraft), lostRef = useRef(onAccessLost), legacyRef = useRef(legacyPending);
+  const current = useRef(state), restoreRef = useRef(restore), getDraftRef = useRef(getDraft), lostRef = useRef(onAccessLost), legacyRef = useRef(legacyPending), releaseRef = useRef(releaseRow);
   const initialRecoveryComplete = useRef(false);
   const serial = useRef<Promise<unknown>>(Promise.resolve()), localVersion = useRef(0), savedVersion = useRef(0), recordId = useRef<string | null>(null);
-  useEffect(() => { restoreRef.current = restore; getDraftRef.current = getDraft; lostRef.current = onAccessLost; legacyRef.current = legacyPending; });
+  useEffect(() => { restoreRef.current = restore; getDraftRef.current = getDraft; lostRef.current = onAccessLost; legacyRef.current = legacyPending; releaseRef.current = releaseRow; });
   const update = useCallback((patch: Partial<typeof state>) => { current.current = { ...current.current, ...patch }; setState(current.current); }, []);
   const cancelIdentity = useCallback(() => { ++generation.current; ++validation.current; authorization.current.release(); authorization.current = gate(); }, []);
   const purge = useCallback(() => { cancelIdentity(); lostRef.current(); recordId.current = null; update({ identity: null, verification: "denied", checking: false, allowed: false, blocked: true, record: null, draft: null, notice: "Your access to costs changed.", outstanding: 0, retentionUncertain: false, boundPending: false, phase: "idle" }); }, [cancelIdentity, update]);
+  /** Finishes a discard whose answer was lost. The row goes back to review first: once the pointer is gone, nothing else would stop it from being sent without its cost. */
+  const finishDiscard = useCallback((partition: ReceivingScope, record: PrivateCostRecord) => {
+    const operationKey = record.draft.attempt?.operationKey;
+    if (operationKey && !releaseRef.current(operationKey)) throw new Error("cost_row_not_released");
+    const pointer = readCostPointer(partition); if (pointer && !clearCostPointer(partition, { id: record.id, revision: pointer.revision })) throw new Error("cost_pointer_unavailable");
+  }, []);
   const suspendAccess = useCallback(() => {
     ++validation.current;
     if (current.current.verification === "verified") authorization.current = gate();
@@ -53,7 +59,7 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
           recordId.current = record.id; restoreRef.current(costFreeDraft(record.draft));
           update({ verification: "verified", checking: false, allowed: true, record, draft: record.draft, boundPending: record.state !== "draft", notice: NOTE.costBack });
         } else {
-          if (record?.state === "abandoned" && pointer && !clearCostPointer(partition, pointer)) throw new Error("cost_pointer_unavailable");
+          if (record) finishDiscard(partition, record);
           update({ verification: "verified", checking: false, allowed: true });
         }
         initialRecoveryComplete.current = true; authorization.current.release();
@@ -63,7 +69,7 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
       }
     });
     return cancelIdentity;
-  }, [identity, actorUserId, businessId, venueId, update, cancelIdentity]);
+  }, [identity, actorUserId, businessId, venueId, update, cancelIdentity, finishDiscard]);
   // Revalidate authorization without awaiting the parked save queue or reading an
   // older server draft over newer memory. The parent first verifies fresh context.
   async function verifyAccess(partition: ReceivingScope) {
@@ -82,7 +88,7 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
           if (legacyRef.current || !saveCostPointer(recovered)) throw new Error("cost_recovery_conflict");
           recordId.current = recovered.id; restoreRef.current(costFreeDraft(recovered.draft));
           update({ record: recovered, draft: recovered.draft, boundPending: recovered.state !== "draft" });
-        }
+        } else if (recovered) finishDiscard(partition, recovered);
         initialRecoveryComplete.current = true;
       }
       update({ verification: "verified", checking: false, allowed: true, notice: current.current.blocked ? "The latest cost isn’t kept yet. Try keeping it again." : null });
@@ -203,7 +209,7 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
       if (remote && remote.state !== "draft") {
         if (JSON.stringify(remote.draft) !== JSON.stringify(desired)) throw new Error("cost_prepared_review_conflict");
         if (remote.state === "abandoned") {
-          const pointer = readCostPointer(intent.partition); if (pointer && !clearCostPointer(intent.partition, pointer)) throw new Error("cost_pointer_unavailable");
+          update({ record: remote }); finishDiscard(intent.partition, remote);
           recordId.current = null; localVersion.current = 0; savedVersion.current = 0; update({ record: null, draft: null, blocked: false, boundPending: false, notice: NOTE.costDiscarded });
         } else { if (!saveCostPointer(remote)) throw new Error("cost_pointer_unavailable"); update({ record: remote, draft: remote.draft, blocked: false, boundPending: true, notice: NOTE.sendingBack }); }
         savedVersion.current = localVersion.current; return true;
