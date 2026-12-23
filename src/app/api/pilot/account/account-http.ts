@@ -2,9 +2,9 @@ import { rateLimit } from "@/lib/api/rate-limit";
 import {
   ACCOUNT_CHANGED, CURRENT_PASSWORD_WRONG, PASSWORD_OUTCOME_UNKNOWN, changePasswordRequestSchema, passwordProblem, type ChangePasswordRequest,
 } from "@/lib/pilot/account-contract";
-import { consumeAuthAttempt } from "@/lib/auth/attempt-rate-limit";
-import { endSessions, isSessionEnded, pinSession, setPassword, type PinnedSession } from "@/lib/auth/pinned-session";
-import { classifyAuthError, isSameOrigin, type AuthFailure } from "@/lib/auth/session-http";
+import { AUTH_ATTEMPT_LIMIT, AUTH_ATTEMPT_WINDOW_MS } from "@/lib/auth/attempt-rate-limit";
+import { endSessions, pinSession, setPassword, type PinnedSession } from "@/lib/auth/pinned-session";
+import { classifyAuthError, isSameOrigin, isSessionEnded, type AuthFailure } from "@/lib/auth/session-http";
 import { createStatelessAuthClient } from "@/lib/auth/stateless-client";
 import { reportFailure } from "@/lib/observability/failure-report";
 import { noteFailure } from "@/lib/observability/note-failure";
@@ -12,7 +12,7 @@ import { PilotBodyError, readPilotJson } from "@/lib/pilot/request-body";
 import { NO_STORE, pilotJson } from "@/lib/pilot/scope-context";
 
 const PASSWORD_BODY_LIMIT = 16384;
-/** Guesses at one account's current password, from any address. Kept by this server process, like the address limit. */
+/** Guesses at one account's current password, from any address. Kept by this server process, like the sign-in limits. */
 export const PASSWORD_GUESS_LIMIT = 10;
 export const PASSWORD_GUESS_WINDOW_MS = 15 * 60_000;
 
@@ -76,8 +76,10 @@ export async function changePasswordResponse(request: Request): Promise<Response
     if (user.id !== input.accountId) return someoneElse();
     if (!user.email) return refuse("NO_EMAIL", "This account has no email address, so its password can't be changed here.", 409);
 
-    const address = consumeAuthAttempt(request.headers);
-    if (!address.ok) return tooMany(address.retryAfterSeconds);
+    // Counted for the account Auth just named and apart from sign-ins: a stranger's tries from the same network can't use
+    // it up, and changes here can't stop anyone signing in.
+    const burst = rateLimit(user.id, AUTH_ATTEMPT_LIMIT, AUTH_ATTEMPT_WINDOW_MS, Date.now(), "password-burst");
+    if (!burst.ok) return tooMany(burst.retryAfterSeconds);
     const guess = rateLimit(user.id, PASSWORD_GUESS_LIMIT, PASSWORD_GUESS_WINDOW_MS, Date.now(), "password-guess");
     if (!guess.ok) return tooMany(guess.retryAfterSeconds);
 

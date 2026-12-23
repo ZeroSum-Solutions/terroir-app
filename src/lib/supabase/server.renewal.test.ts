@@ -31,9 +31,23 @@ describe.each(Object.entries(clients))("a sign-in that is due for renewal, read 
     }
   });
 
+  it("keeps the cookie for any refusal that is not Auth's own word that the sign-in is over", async () => {
+    const page = (status: number) => () => new Response("<html>blocked</html>", { status });
+    for (const reply of [
+      refusal(400), refusal(401), refusal(403), refusal(404), page(400), page(401), page(403), page(404), refusal(400, "request_timeout"), refusal(400, "over_request_rate_limit"),
+      refusal(400, "user_banned"), refusal(400, "validation_failed"), refusal(403, "bad_jwt"), refusal(429, "refresh_token_not_found"), refusal(500, "session_not_found"),
+    ]) {
+      expect((await read(reply)).user).toBeNull();
+      expect(written).toEqual([]); expect(signedInCookie()).toBe(true);
+    }
+  });
+
   it("still removes the cookie when Auth says the sign-in is over", async () => {
-    expect((await read(refusal(400, "refresh_token_not_found"))).user).toBeNull();
-    expect(signedInCookie()).toBe(false);
+    const older = () => Response.json({ code: 400, error_code: "refresh_token_not_found", msg: "refused" }, { status: 400 });
+    for (const reply of [older, ...["refresh_token_not_found", "refresh_token_already_used", "session_not_found", "session_expired"].map((code) => refusal(400, code))]) {
+      expect((await read(reply)).user).toBeNull();
+      expect(signedInCookie()).toBe(false);
+    }
   });
 
   it("still writes a renewed sign-in", async () => {

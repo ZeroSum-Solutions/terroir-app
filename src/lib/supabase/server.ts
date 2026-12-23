@@ -1,6 +1,7 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import type { Database } from "@/types/database";
+import { authAnswerCode, isSessionEnded } from "@/lib/auth/session-http";
 import { requireSupabasePublicConfig } from "@/lib/supabase/config";
 import { sessionCookieOptions } from "@/lib/supabase/session-cookies";
 
@@ -15,16 +16,17 @@ import { sessionCookieOptions } from "@/lib/supabase/session-cookies";
 type SessionCookie = { name: string; value: string; options: CookieOptions };
 
 /**
- * The Auth client drops its session for any renewal Auth refuses, a throttled or failing Auth included, and would then
- * delete the sign-in cookie of someone who is still signed in. This notes whether the last renewal ended that way.
+ * The Auth client drops its session for almost any renewal that fails, whoever answered it, and would then delete the
+ * sign-in cookie of someone who is still signed in. This notes whether the last renewal failed without Auth's own word
+ * that the sign-in is over.
  */
 function watchRenewals(send: typeof fetch) {
   let undecided = false;
   const transport: typeof fetch = async (input, init) => {
+    if (!/\/auth\/v1\/token\?grant_type=refresh_token$/.test(input instanceof Request ? input.url : String(input))) return send(input, init);
+    undecided = true;
     const response = await send(input, init);
-    if (/\/auth\/v1\/token\?grant_type=refresh_token$/.test(input instanceof Request ? input.url : String(input))) {
-      undecided = response.status === 408 || response.status === 429 || response.status >= 500;
-    }
+    undecided = !response.ok && !isSessionEnded({ status: response.status, code: await authAnswerCode(response.clone()) });
     return response;
   };
   return { transport, undecided: () => undecided };

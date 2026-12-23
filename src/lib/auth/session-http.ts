@@ -37,5 +37,25 @@ export function classifyAuthError(error: AuthFailure | null): 429 | 503 | 401 {
   return 401;
 }
 
+const ENDED_CODES = new Set([
+  "session_not_found", "session_expired", "user_not_found", "refresh_token_not_found", "refresh_token_already_used",
+]);
+
+/**
+ * Auth's own word that a sign-in is over, and the only thing that may remove its cookie or count as signed out. A status
+ * alone proves nothing, because anything in between can send one, and a refused access token may only have expired.
+ */
+export function isSessionEnded(error: AuthFailure): boolean {
+  if (error.name === "AuthSessionMissingError") return true;
+  const { status = 400, code } = error;
+  return code !== undefined && ENDED_CODES.has(code) && status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+/** The code in an answer read without the Auth client. Older servers call it `error_code`, beside a number in `code`. */
+export async function authAnswerCode(response: Response): Promise<string | undefined> {
+  const answer = await response.json().catch(() => null) as { code?: unknown; error_code?: unknown } | null;
+  return [answer?.code, answer?.error_code].find((value) => typeof value === "string") as string | undefined;
+}
+
 /** The signed-in person as Auth confirms them now, never as a cookie claims. */
 export type VerifiedUser = { id: string; email?: string };

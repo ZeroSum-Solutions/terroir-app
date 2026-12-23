@@ -1,7 +1,7 @@
 import { AuthApiError } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 
-import type { AuthFailure, VerifiedUser } from "@/lib/auth/session-http";
+import { authAnswerCode, isSessionEnded, type AuthFailure, type VerifiedUser } from "@/lib/auth/session-http";
 import { requireSupabasePublicConfig } from "@/lib/supabase/config";
 import { createVerifiedSessionClient } from "@/lib/supabase/server";
 import { sessionCookieOptions } from "@/lib/supabase/session-cookies";
@@ -12,39 +12,33 @@ export type PinnedSession = { user: VerifiedUser; accessToken: string };
 /** `ended`: there is no usable sign-in. Otherwise Auth could not say, and `error` is why. */
 export type NoSession = { ended: boolean; error: AuthFailure | null };
 
-const ENDED_CODES = new Set([
-  "bad_jwt", "session_not_found", "session_expired", "user_not_found", "refresh_token_not_found", "refresh_token_already_used",
-]);
-
-/** Auth's own word that a sign-in is over. A bare 403 or 404 can come from anything in between, so it proves nothing. */
-export function isSessionEnded(error: AuthFailure): boolean {
-  return error.status === 401 || error.name === "AuthSessionMissingError" || (error.code !== undefined && ENDED_CODES.has(error.code));
-}
-
 /**
  * Reads the request's session once and pins it. The cookie is not signed: its token, refresh token and expiry can
  * belong to different people, and the Auth client decides from that expiry, on every call, whether to swap the token.
  * So the swap happens here at most once, Auth names the owner of the exact token that came out, and every later step
- * of the request sends that token and never looks at the cookie again.
+ * of the request sends that token and never looks at the cookie again. When Auth refuses that token itself, it may only
+ * have expired behind a cookie that calls it fresh, so it is swapped once more and Auth's answer to that decides.
  *
  * Only a swapped session is written back, at once, because its old refresh token no longer works. A failure writes
  * nothing: the caller decides what becomes of the cookie. A cookie that can't be read holds no sign-in.
  */
 export async function pinSession(): Promise<PinnedSession | NoSession> {
   const { client, persistSessionCookies } = await createVerifiedSessionClient();
-  // The client returns every failure of Auth's. It throws only for a cookie it can't decode or renew from.
-  const read = await client.auth.getSession().catch((error: AuthFailure) => ({ unreadable: error }));
-  if ("unreadable" in read) return { ended: true, error: read.unreadable };
-  const { data, error } = read;
-  // 400 is how Auth refuses a refresh token it doesn't accept.
-  if (error) return { ended: isSessionEnded(error) || error.status === 400, error };
-  if (!data.session) return { ended: true, error: null };
-  persistSessionCookies();
+  const pin = async (reading: Promise<{ data: { session: { access_token: string } | null }; error: AuthFailure | null }>): Promise<PinnedSession | NoSession> => {
+    // The client returns every failure of Auth's. It throws only for a cookie it can't decode or renew from.
+    const read = await reading.catch((error: AuthFailure) => ({ unreadable: error }));
+    if ("unreadable" in read) return { ended: true, error: read.unreadable };
+    if (read.error) return { ended: isSessionEnded(read.error), error: read.error };
+    if (!read.data.session) return { ended: true, error: null };
+    persistSessionCookies();
 
-  const accessToken = data.session.access_token;
-  const owner = await createStatelessAuthClient().auth.getUser(accessToken);
-  if (owner.error) return { ended: isSessionEnded(owner.error), error: owner.error };
-  return { user: owner.data.user, accessToken };
+    const accessToken = read.data.session.access_token;
+    const owner = await createStatelessAuthClient().auth.getUser(accessToken);
+    if (owner.error) return { ended: isSessionEnded(owner.error), error: owner.error };
+    return { user: owner.data.user, accessToken };
+  };
+  const session = await pin(client.auth.getSession());
+  return "user" in session || session.error?.code !== "bad_jwt" ? session : pin(client.auth.refreshSession());
 }
 
 /**
@@ -71,10 +65,8 @@ export async function setPassword(accessToken: string, currentPassword: string, 
     body: JSON.stringify({ password, current_password: currentPassword }),
   });
   if (response.ok) return null;
-  const answer = await response.json().catch(() => null) as { code?: unknown; error_code?: unknown } | null;
-  const code = [answer?.code, answer?.error_code].find((value) => typeof value === "string") as string | undefined;
   // The client's own class, so the failure record can name it. What Auth said stays out of it.
-  return new AuthApiError("Password update refused", response.status, code);
+  return new AuthApiError("Password update refused", response.status, await authAnswerCode(response));
 }
 
 /** Removes this app's sign-in cookies from the browser, with the attributes they are written with. Asks Auth nothing. */

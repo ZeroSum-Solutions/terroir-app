@@ -2,8 +2,8 @@ import { readPilotJson, pilotBodyResponse } from "@/lib/pilot/request-body";
 import { z } from "zod";
 
 import { consumeSignInAttempt, rememberSignIn } from "@/lib/auth/attempt-rate-limit";
-import { clearSessionCookies, endSessions, isSessionEnded, pinSession } from "@/lib/auth/pinned-session";
-import { classifyAuthError, isSameOrigin } from "@/lib/auth/session-http";
+import { clearSessionCookies, endSessions, pinSession } from "@/lib/auth/pinned-session";
+import { classifyAuthError, isSameOrigin, isSessionEnded } from "@/lib/auth/session-http";
 import { createVerifiedSessionClient } from "@/lib/supabase/server";
 import { noteFailure } from "@/lib/observability/note-failure";
 

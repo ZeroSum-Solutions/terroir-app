@@ -67,7 +67,7 @@ describe("who is signed in", () => {
 
   it("separates signed out from an Auth that cannot say", async () => {
     expect((await accountResponse()).status).toBe(401);
-    for (const [reply, status] of [[refusal(403, "session_not_found"), 401], [refusal(401), 401], [refusal(502), 503], [refusal(429), 503], [unreachable, 503]] as const) {
+    for (const [reply, status] of [[refusal(403, "session_not_found"), 401], [refusal(401), 503], [page(401), 503], [refusal(502), 503], [refusal(429), 503], [unreachable, 503]] as const) {
       await signInAs(alice); replies.set("GET user", reply);
       const response = await accountResponse();
       expect(response.status).toBe(status); expect(await response.text()).not.toContain("transport detail");
@@ -75,13 +75,33 @@ describe("who is signed in", () => {
   });
 
   it("keeps the person signed in when Auth throttles or fails a renewal, and names the failure", async () => {
-    for (const reply of [refusal(429), refusal(500)]) {
+    for (const reply of [refusal(429), refusal(500), refusal(400), page(400), page(401), refusal(403), page(404), refusal(400, "request_timeout"), refusal(400, "user_banned")]) {
       noteFailure.mockClear(); await signInAs(alice); rewriteCookie({ expires_at: secondsFromNow(30) }); replies.set(RENEW, reply);
       expect((await accountResponse()).status).toBe(503);
       expect(signedInCookie()).toBe(true); expect(written).toEqual([]); expect(noteFailure).toHaveBeenCalledOnce();
     }
     replies.clear();
     expect((await accountResponse()).status).toBe(200); expect(written).toHaveLength(1);
+  });
+
+  it("says signed out for a renewal only in Auth's own words for it", async () => {
+    for (const code of ["refresh_token_not_found", "refresh_token_already_used", "session_not_found", "session_expired"]) {
+      await signInAs(alice); rewriteCookie({ expires_at: secondsFromNow(30) }); replies.set(RENEW, refusal(400, code));
+      expect((await accountResponse()).status, code).toBe(401); expect(written).toEqual([]);
+    }
+  });
+
+  it("renews once when Auth no longer accepts a token the cookie calls fresh, and lets that answer decide", async () => {
+    await signInAs(alice); rewriteCookie({ access_token: "expired" });
+    expect(await (await accountResponse()).json()).toEqual({ accountId: alice.id, email: alice.email });
+    expect(sent().map(([what]) => what)).toEqual(["GET user", RENEW, "GET user"]); expect(written).toHaveLength(1);
+    for (const [reply, status] of [[refusal(400, "refresh_token_not_found"), 401], [refusal(500), 503], [refusal(400), 503]] as const) {
+      await signInAs(alice); rewriteCookie({ access_token: "expired" }); replies.set(RENEW, reply);
+      expect((await accountResponse()).status).toBe(status); expect(signedInCookie()).toBe(true); expect(written).toEqual([]);
+    }
+    // A renewed token refused in turn says something is wrong with Auth, not that the sign-in is over.
+    replies.clear(); await signInAs(alice); replies.set("GET user", refusal(403, "bad_jwt"));
+    expect((await accountResponse()).status).toBe(503); expect(asked("GET user")).toBe(2);
   });
 });
 
@@ -257,34 +277,41 @@ describe("checking the current password", () => {
 describe("limits on guessing", () => {
   const guess = { ...typed, currentPassword: "a-wrong-guess" };
 
-  it("shares the sign-in limiter: the sixth attempt in a minute from one address reaches no check", async () => {
+  it("lets one account try five times a minute, from whichever addresses", async () => {
     await signInAs(alice);
-    for (let n = 0; n < 5; n++) expect((await change(guess)).status).toBe(400);
-    const limited = await change(guess);
+    for (let n = 0; n < 5; n++) expect((await change(guess, origin, `192.0.2.${n + 1}`)).status).toBe(400);
+    const limited = await change(guess, origin, "192.0.2.9");
     expect(limited).toMatchObject({ status: 429, body: { code: "TOO_MANY_ATTEMPTS", message: expect.stringContaining("Wait a minute") } });
     expect(limited.headers.get("Retry-After")).toBe("60");
     expect(asked(CHECK)).toBe(5);
+    clock.now += 60_000;
+    expect((await change()).status).toBe(200);
   });
 
-  it("counts sign-in tries and password changes from one address together", async () => {
-    const tryToSignIn = async (password: string) => (await signInRoute(new Request(`${origin}/api/pilot/session`, {
-      method: "POST", headers: { Origin: origin, "Content-Type": "application/json", "x-real-ip": "192.0.2.1" }, body: JSON.stringify({ email: alice.email, password }),
+  it("never lets sign-in tries from the same address use up a change, or changes use up sign-ins", async () => {
+    const tryToSignIn = async (email: string, password: string) => (await signInRoute(new Request(`${origin}/api/pilot/session`, {
+      method: "POST", headers: { Origin: origin, "Content-Type": "application/json", "x-real-ip": "192.0.2.1" }, body: JSON.stringify({ email, password }),
     }))).status;
-    for (let n = 0; n < 4; n++) expect(await tryToSignIn("a-wrong-guess")).toBe(401);
-    expect(await tryToSignIn(alice.password)).toBe(200); expect(signedInCookie()).toBe(true);
-    calls.length = 0;
-    expect((await change()).status).toBe(429); expect(asked(CHECK)).toBe(0);
-    // Alice has signed in from here, so the guesses don't stop her signing in again; another address may still change it.
-    expect(await tryToSignIn(alice.password)).toBe(200);
-    expect((await change(typed, origin, "192.0.2.2")).status).toBe(200);
+    await signInAs(alice);
+    for (let n = 0; n < 5; n++) expect(await tryToSignIn("nobody@example.test", "a-wrong-guess")).toBe(401);
+    expect(await tryToSignIn(victim.email, victim.password)).toBe(429);
+    expect((await change()).status).toBe(200);
+    __resetRateLimitForTests();
+    for (let n = 0; n < 5; n++) expect((await change(guess)).status).toBe(400);
+    expect((await change(guess)).status).toBe(429);
+    expect(await tryToSignIn(victim.email, victim.password)).toBe(200);
   });
 
   it("limits guesses at one account across addresses, and leaves other accounts alone", async () => {
     await signInAs(alice);
-    for (let n = 0; n < PASSWORD_GUESS_LIMIT; n++) expect((await change(guess, origin, `192.0.2.${n + 1}`)).status).toBe(400);
+    for (let n = 0; n < PASSWORD_GUESS_LIMIT; n++) {
+      if (n === 5) clock.now += 60_000;
+      expect((await change(guess, origin, `192.0.2.${n + 1}`)).status).toBe(400);
+    }
+    clock.now += 60_000;
     const limited = await change(typed, origin, "198.51.100.1");
-    expect(limited).toMatchObject({ status: 429, body: { code: "TOO_MANY_ATTEMPTS", message: expect.stringContaining("Wait 15 minutes") } });
-    expect(limited.headers.get("Retry-After")).toBe("900");
+    expect(limited).toMatchObject({ status: 429, body: { code: "TOO_MANY_ATTEMPTS", message: expect.stringContaining("Wait 13 minutes") } });
+    expect(limited.headers.get("Retry-After")).toBe("780");
     expect(asked(CHECK)).toBe(PASSWORD_GUESS_LIMIT); expect(asked("PUT user")).toBe(0);
     await signInAs(victim);
     expect((await change({ ...typed, accountId: victim.id, currentPassword: victim.password }, origin, "198.51.100.2")).status).toBe(200);

@@ -12,6 +12,7 @@ import { DELETE } from "./route";
 const origin = "http://127.0.0.1:3100";
 const HERE = "POST logout?scope=local";
 const EVERYWHERE = "POST logout?scope=global";
+const RENEW = "POST token?grant_type=refresh_token";
 const unreachable = () => { throw new TypeError("transport detail"); };
 async function leave(query = "", from = origin) {
   noteFailure.mockClear();
@@ -67,7 +68,7 @@ describe("DELETE /api/pilot/session", () => {
   });
 
   it("never reports every device signed out unless Auth said so", async () => {
-    for (const [reply, status] of [[refusal(401), 401], [refusal(403, "session_not_found"), 401], [refusal(404, "user_not_found"), 401], [refusal(403), 503], [refusal(404), 503], [refusal(503), 503], [refusal(429), 503], [unreachable, 503]] as const) {
+    for (const [reply, status] of [[refusal(403, "session_not_found"), 401], [refusal(404, "user_not_found"), 401], [refusal(401), 503], [refusal(403, "bad_jwt"), 503], [refusal(403), 503], [refusal(404), 503], [refusal(503), 503], [refusal(429), 503], [unreachable, 503]] as const) {
       await signInAs(alice); replies.set(EVERYWHERE, reply);
       const response = await everywhere();
       expect(response.status).toBe(status); expect(await response.text()).not.toContain("transport detail");
@@ -83,7 +84,7 @@ describe("DELETE /api/pilot/session", () => {
 
   it("counts a sign-in that is already over as signed out here, once its cookies are gone", async () => {
     expect((await leave()).status).toBe(204);
-    for (const [what, reply] of [["GET user", refusal(403, "session_not_found")], ["GET user", refusal(401)], [HERE, refusal(401)], [HERE, refusal(403, "session_not_found")], [HERE, refusal(404, "user_not_found")]] as const) {
+    for (const [what, reply] of [["GET user", refusal(403, "session_not_found")], [HERE, refusal(403, "session_not_found")], [HERE, refusal(404, "user_not_found")]] as const) {
       replies.clear(); await signInAs(alice); replies.set(what, reply);
       expect((await leave()).status).toBe(204); expect(signedInCookie()).toBe(false);
     }
@@ -101,12 +102,20 @@ describe("DELETE /api/pilot/session", () => {
   });
 
   it("says any other failure and keeps the cookies, so \"still signed in\" is true", async () => {
-    for (const [what, reply] of [["GET user", refusal(403)], ["GET user", refusal(502)], [HERE, refusal(403)], [HERE, refusal(404)], [HERE, refusal(503)], [HERE, unreachable]] as const) {
+    for (const [what, reply] of [["GET user", refusal(401)], ["GET user", refusal(403)], ["GET user", refusal(502)], [HERE, refusal(401)], [HERE, refusal(403, "bad_jwt")], [HERE, refusal(403)], [HERE, refusal(404)], [HERE, refusal(503)], [HERE, unreachable]] as const) {
       replies.clear(); await signInAs(alice); replies.set(what, reply);
       expect((await leave()).status).toBe(503); expect(signedInCookie()).toBe(true); expect(written).toEqual([]);
     }
     // The Auth client drops its session when a renewal is throttled. That must not reach the browser.
-    replies.clear(); await signInAs(alice); rewriteCookie({ expires_at: secondsFromNow(30) }); replies.set("POST token?grant_type=refresh_token", refusal(429));
-    expect((await leave()).status).toBe(503); expect(signedInCookie()).toBe(true); expect(written).toEqual([]);
+    for (const reply of [refusal(429), refusal(400), refusal(401), () => new Response("<html>blocked</html>", { status: 400 })]) {
+      replies.clear(); await signInAs(alice); rewriteCookie({ expires_at: secondsFromNow(30) }); replies.set(RENEW, reply);
+      expect((await leave()).status).toBe(503); expect(signedInCookie()).toBe(true); expect(written).toEqual([]);
+    }
+  });
+
+  it("ends the session behind an expired token that the cookie calls fresh", async () => {
+    await signInAs(alice); rewriteCookie({ access_token: "expired" });
+    expect((await leave(`?account=${alice.id}`)).status).toBe(204);
+    expect(sent()).toEqual([["GET user", "expired"], [RENEW, null], ["GET user", "renewed-access-2"], [HERE, "renewed-access-2"]]); expect(signedInCookie()).toBe(false);
   });
 });
