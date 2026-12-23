@@ -13,9 +13,7 @@ const ACCOUNT_PATH = "/pilot/account";
 
 /** Keeps the chosen venue in the address, so the tabs still point at it from the account page. */
 export function accountHref(current: WorkspaceContext | null): string {
-  if (!current) return ACCOUNT_PATH;
-  const scoped = workspaceHref("/pilot/start", current);
-  return `${ACCOUNT_PATH}${scoped.slice(scoped.indexOf("?"))}`;
+  return current ? workspaceHref(ACCOUNT_PATH, current) : ACCOUNT_PATH;
 }
 
 function whoText(state: AccountState): string {
