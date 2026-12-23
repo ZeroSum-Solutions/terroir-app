@@ -57,7 +57,7 @@ describe("receipt history route", () => {
 
   it("asks for a shorter search when too many names look alike", async () => {
     serve(Array.from({ length: 30 }, (_, n) => historyLine(n + 1, 1, { identity_snapshot: { producer_name: "Més", wine_name: "Cabernet Sauvignon Réserve", vintage_kind: "unknown", vintage_year: null } })), { rowCap: 1 });
-    const response = await ask(`?search=${encodeURIComponent("Mas Cabernet Sauvignon Reserve")}`);
+    const response = await ask(`?q=${encodeURIComponent("Mas Cabernet Sauvignon Reserve")}`);
     expect(response.status).toBe(400); expect(await response.json()).toEqual({ message: "That search is too long. Shorten it." });
   });
 

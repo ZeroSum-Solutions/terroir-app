@@ -73,7 +73,7 @@ describe("one page of receipts", () => {
       await readReceiptPage(client, VENUE, { filter: { ...find(search), from: after.receivedAt, before: after.receivedAt, packageIds: Array.from({ length: HISTORY_WINES_MAX }, (_, n) => packageId(n)) }, after });
     }
     expect(asked).toHaveLength(6); for (const address of asked) expect(address.length).toBeLessThan(6_500);
-    await expect(readReceiptPage(client, VENUE, { filter: find("2019 2020 2021 2022 2023 2024 aeiouaeiou aeiouaeiouaeioua"), after: null })).rejects.toThrow("receipt_history_search_too_long");
+    await expect(readReceiptPage(client, VENUE, { filter: find("a b c d e f g hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh"), after: null })).rejects.toThrow("receipt_history_search_too_long");
   });
 
   const named = (receipt: number, wine: number, producer_name: string, wine_name: string, patch = {}) =>

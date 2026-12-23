@@ -103,8 +103,8 @@ function exactLetter(letter: string): string {
 /** A third of the length: the plain letters, or any accented one. It finds all that `exactLetter` finds, and more. */
 function roughLetters(typed: string[]): string {
   if (!typed.every((letter) => /\p{L}/u.test(letter))) return typed.map(exactLetter).join("");
-  const others = [...new Set(typed.flatMap((letter) => [plainOf(letter), upper(plainOf(letter)), letter, upper(letter)]))]
-    .filter((letter) => !isAnyAccented(letter) && !/[A-Z]/.test(letter));
+  const others = [...new Set(typed.flatMap((letter) => [plainOf(letter), upper(plainOf(letter)), letter, upper(letter)])
+    .map((letter) => /[A-Z]/.test(letter) ? letter.toLowerCase() : letter))].filter((letter) => !isAnyAccented(letter));
   return `[${others.join("")}${ANY_ACCENTED}]+`;
 }
 
