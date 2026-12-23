@@ -53,8 +53,8 @@ const SINGLES = new Set(["", "b", "bt", "bts", "btl", "btls", "bot", "bottle", "
 /** Column names that receiving does not read, but that say what the number counts. */
 const UNIT_HEADING = /\b(?:units?|unite|unidad|unita|einheit|uom|u o m|u m|um|packs?|packaging|packing|packages?|sold by)\b/;
 const PRICE_HEADING = /\b(?:price|cost|rate|amount|value|prix|precio|prezzo|preis|eur|usd|gbp)\b/;
-/** Words for more than one bottle, in any column that is not a price. "CS" alone can be Cabernet Sauvignon. */
-const PACK_WORDS = /(?<![\p{L}\d])(?:cases?|cartons?|box(?:es)?|packs?|dozens?|caisses?|cajas?|kisten?|kartons?|cs\d+)(?![\p{L}\d])/iu;
+/** Words for more than one bottle, in any column that is not a price. "CS" alone can be Cabernet Sauvignon, and a name can start with "Box" or "Case". */
+const PACK_WORDS = /(?<![\p{L}\d])(?:cases?|cartons?|box(?:es)?|packs?|dozens?|caisses?|cajas?|kisten?|kartons?|cs\d+)(?:\s*(?:of\s*)?\d.*)?\s*$/iu;
 /** "12x750", "6 x 75cl", "750ml x 12": how a supplier says bottles per case. It is not a number of bottles that came. */
 const PACK_BEFORE = /(?<![\d.,])\d{1,2}\s*[x×]\s*(?=\d)/gi;
 const PACK_AFTER = /\s*[x×]\s*\d{1,2}(?![\d.,])/gi;

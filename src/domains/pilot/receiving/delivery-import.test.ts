@@ -79,7 +79,7 @@ describe("readDeliveryList", () => {
     const list = (unit: string) => readDeliveryList(`wine,qty,unit,Packaging\nRiver Red,2,${unit},case of 12`);
     expect(list("750 ml").problems).toHaveLength(1); expect(list("bottle")).toMatchObject({ problems: [], rows: [{ planned: "2" }] });
   });
-  it.each([["Unit price", "15"], ["Price per case", "$90/case"], ["Case cost", "90.00"], ["Variety", "CS"], ["Region", "Casetta"], ["Unit", "bottle"], ["U.O.M.", "btl"], ["Unité", "bouteille"], ["Pack size", "750 ml"], ["Pack", ""]])("does not ask about the column %s that says %s", (header, value) => {
+  it.each([["Unit price", "15"], ["Price per case", "$90/case"], ["Case cost", "90.00"], ["Variety", "CS"], ["Region", "Casetta"], ["Importer", "Box Hill"], ["Grower", "Case Basse"], ["Unit", "bottle"], ["U.O.M.", "btl"], ["Unité", "bouteille"], ["Pack size", "750 ml"], ["Pack", ""]])("does not ask about the column %s that says %s", (header, value) => {
     expect(readDeliveryList(sheet(["wine", "qty", header], ["River Red", "6", value]))).toMatchObject({ problems: [], rows: [{ planned: "6" }] });
   });
   it("does not ask when the number's own column says bottles", () => {
