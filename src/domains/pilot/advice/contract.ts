@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ADVICE_RECORD_LIMIT, DISCOVER_FACT_LIMIT, DISCOVER_WINE_LIMIT } from "./limits";
 export const adviceId = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 export const adviceScopeSchema = z.strictObject({ actorUserId: adviceId, actorId: adviceId, tenantId: adviceId, venueId: adviceId.nullable() });
 export type AdviceScope = z.infer<typeof adviceScopeSchema>;
@@ -11,13 +12,13 @@ export type AssertionRequest = z.infer<typeof assertionRequestSchema>;
 export const assertionReceiptSchema = z.strictObject({ version: z.literal(1), kind: z.literal("wine_fact_assertion"), operationKey: adviceId, tenantId: adviceId, venueId: adviceId.nullable(), actorId: adviceId, assertionId: adviceId, recordedAt: z.string().datetime({ offset: true }), replayed: z.boolean() });
 export function matchesAssertion(r: AssertionRequest, value: unknown): boolean { const p = assertionReceiptSchema.safeParse(value); return p.success && p.data.operationKey === r.operationKey && p.data.tenantId === r.scope.tenantId && p.data.venueId === r.scope.venueId && p.data.actorId === r.scope.actorId && Date.parse(p.data.recordedAt) >= Date.parse(r.command.observedAt); }
 export const evidenceSchema = z.strictObject({ assertionId: adviceId, packageId: adviceId, sourceKind: factAssertionCommandSchema.shape.sourceKind, sourceRef: z.string().min(1).max(1000), observedAt: z.string().datetime({ offset: true }), recordedAt: z.string().datetime({ offset: true }), facts: wineFactsSchema });
-export const adviceCandidateSchema = z.strictObject({ packageId: adviceId, producerName: z.string().max(1000), wineName: z.string().max(1000), vintageKind: z.enum(["unknown", "non_vintage", "year"]), vintageYear: z.number().int().nullable(), volumeMl: z.number().int().min(50).max(30000), sealedPackages: z.number().int().nonnegative(), openBottles: z.number().int().nonnegative(), evidence: z.array(evidenceSchema).max(100) });
+export const adviceCandidateSchema = z.strictObject({ packageId: adviceId, producerName: z.string().max(1000), wineName: z.string().max(1000), vintageKind: z.enum(["unknown", "non_vintage", "year"]), vintageYear: z.number().int().nullable(), volumeMl: z.number().int().min(50).max(30000), sealedPackages: z.number().int().nonnegative(), openBottles: z.number().int().nonnegative(), evidence: z.array(evidenceSchema).max(DISCOVER_FACT_LIMIT) });
 export type AdviceCandidate = z.infer<typeof adviceCandidateSchema>;
 /** Exact labels previewed for consent; not a security hash or a provider field. */
 export function adviceLabelBinding(c:AdviceCandidate):string {return JSON.stringify([c.producerName,c.wineName,c.vintageKind,c.vintageYear,c.volumeMl]);}
-export const adviceWorkspaceSchema = z.strictObject({ scope: adviceScopeSchema, title: z.string().max(1000), observedAt: z.string().datetime(), canAssertFacts: z.boolean(), providerStatus:z.enum(["not_configured","configured"]), candidates: z.array(adviceCandidateSchema).max(1000) });
+export const adviceWorkspaceSchema = z.strictObject({ scope: adviceScopeSchema, title: z.string().max(1000), observedAt: z.string().datetime(), canAssertFacts: z.boolean(), providerStatus:z.enum(["not_configured","configured"]), candidates: z.array(adviceCandidateSchema).max(DISCOVER_WINE_LIMIT) });
 export type AdviceWorkspace = z.infer<typeof adviceWorkspaceSchema>;
-export const adviceRequestSchema = z.strictObject({ scope: adviceScopeSchema, requestId: adviceId, task: z.enum(["pairing", "occasion"]), query: z.string().trim().min(1).max(500), consent: z.literal(true), consentVersion: z.literal("wine-advice-private-v1"), context:z.array(z.strictObject({packageId:adviceId,assertionIds:z.array(adviceId).max(100),labelBinding:z.string().max(12300).optional()})).max(8) }).refine(r => new Set(r.context.map(c=>c.packageId)).size === r.context.length && r.context.every(c=>new Set(c.assertionIds).size===c.assertionIds.length));
+export const adviceRequestSchema = z.strictObject({ scope: adviceScopeSchema, requestId: adviceId, task: z.enum(["pairing", "occasion"]), query: z.string().trim().min(1).max(500), consent: z.literal(true), consentVersion: z.literal("wine-advice-private-v1"), context:z.array(z.strictObject({packageId:adviceId,assertionIds:z.array(adviceId).max(ADVICE_RECORD_LIMIT),labelBinding:z.string().max(12300).optional()})).max(8) }).refine(r => new Set(r.context.map(c=>c.packageId)).size === r.context.length && r.context.every(c=>new Set(c.assertionIds).size===c.assertionIds.length));
 export type AdviceRequest = z.infer<typeof adviceRequestSchema>;
 /** Why a chosen wine was not ranked. The others are still ranked without it. */
 export const adviceExclusionReasonSchema = z.enum(["missing_evidence", "conflicting_evidence"]);
@@ -35,7 +36,7 @@ export const adviceResultSchema = z.strictObject({
   excluded: z.array(z.strictObject({ packageId: adviceId, reason: adviceExclusionReasonSchema })).max(8),
   notes: z.array(z.strictObject({ packageId: adviceId, reason: adviceNoteReasonSchema })).max(16),
   /** The recorded facts behind the recommended wine. Empty when nothing is recommended. */
-  supportingAssertionIds: z.array(adviceId).max(100),
+  supportingAssertionIds: z.array(adviceId).max(ADVICE_RECORD_LIMIT),
   seller: z.literal("unavailable"),
 }).refine(r => unique([...r.candidatePackageIds, ...r.excluded.map(e => e.packageId)]) && unique(r.supportingAssertionIds)
   && r.notes.every(n => r.candidatePackageIds.includes(n.packageId))

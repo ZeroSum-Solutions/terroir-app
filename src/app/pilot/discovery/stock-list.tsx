@@ -7,7 +7,7 @@ import { evidenceStatus } from "@/domains/pilot/advice/evaluate";
 import { venueTimeInSentence } from "../today/venue-time";
 import type { WineMatch, WineSearch } from "@/domains/wine-knowledge/find-wines";
 import { listWords } from "@/domains/wine-knowledge/plain-words";
-import { SHORTLIST_LIMIT, type EvidenceFilter } from "./shortlist";
+import { SHORTLIST_LIMIT, hasTooManyFacts, type EvidenceFilter } from "./shortlist";
 import { ReadAs, SearchLimits } from "./search-summary";
 import { WhyMatch } from "./why-match";
 import { FILTER_OPTIONS, INPUT, evidenceWords, factsLine, plural, sourceKindLabel, wineLabel } from "./discovery-words";
@@ -83,7 +83,7 @@ function WineCard({ c, match, ...p }: Props & { c: AdviceCandidate; match: WineM
     </div>
     {p.adviceOn && <>
       <label className="mt-sm flex min-h-11 items-center gap-sm text-control">
-        <input type="checkbox" aria-label={`Ask about ${wineLabel(c)}`} aria-disabled={!included && p.selectionIds.length >= SHORTLIST_LIMIT} className="size-5 shrink-0" checked={included} disabled={p.busy || p.blocked} onChange={() => p.onToggle(c)} />
+        <input type="checkbox" aria-label={`Ask about ${wineLabel(c)}`} aria-disabled={!included && (p.selectionIds.length >= SHORTLIST_LIMIT || hasTooManyFacts(c))} className="size-5 shrink-0" checked={included} disabled={p.busy || p.blocked} onChange={() => p.onToggle(c)} />
         <span>Ask about this wine</span>
       </label>
       <p className={`mt-xs text-control ${status !== "ready" ? styles.riskNote : ""}`}>Wine facts: {evidenceWords(status)}{status !== "ready" ? ". Advice can't rank this wine for this request." : ""}</p>

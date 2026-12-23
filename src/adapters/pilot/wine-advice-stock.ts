@@ -1,10 +1,12 @@
 import { z } from "zod";
 import type { ReceivingDb } from "./receiving-catalog";
 import { adviceId, type AdviceScope } from "@/domains/pilot/advice/contract";
+import { DiscoverTooLargeError } from "@/domains/pilot/advice/limits";
 
 export type Filter = readonly [column: string, value: string];
 type PageOptions = { secondaryKey?: string; filters?: readonly Filter[]; /** Reads only these packages. */ packageIds?: readonly string[]; /** A column that must be above zero. */ above0?: string };
 
+const MAX_ROWS = 10_000;
 /** Every row of one table in this scope, a page at a time. */
 export async function pages(client: ReceivingDb, table: string, columns: string, key: string, scope: AdviceScope, options: PageOptions = {}): Promise<unknown[]> {
   const { secondaryKey, filters = [], packageIds, above0 } = options;
@@ -18,7 +20,8 @@ export async function pages(client: ReceivingDb, table: string, columns: string,
     q = q.order(key); if (secondaryKey) q = q.order(secondaryKey); q = q.range(0, 999);
     if (cursor) q = secondaryKey ? q.or(`${key}.gt.${cursor},and(${key}.eq.${cursor},${secondaryKey}.gt.${secondaryCursor})`) : q.gt(key, cursor);
     const { data, error } = await q;
-    if (error || !Array.isArray(data) || rows.length + data.length > 10000) throw new Error("advice_read_unavailable");
+    if (error || !Array.isArray(data)) throw new Error("advice_read_unavailable");
+    if (rows.length + data.length > MAX_ROWS) throw new DiscoverTooLargeError();
     rows.push(...data); if (data.length === 0) return rows; // a short page is not an end marker under a hosted row cap
     const last = z.record(z.string(), z.unknown()).parse(data[data.length - 1]); const next = adviceId.parse(last[key]); const nextSecondary = secondaryKey ? adviceId.parse(last[secondaryKey]) : undefined;
     if (cursor && (next < cursor || next === cursor && (!secondaryKey || nextSecondary! <= secondaryCursor!))) throw new Error("advice_cursor_invalid");

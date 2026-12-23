@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { ReceivingDb } from "./receiving-catalog";
 import { readAdviceCandidates } from "./wine-advice-read";
+import { DiscoverTooLargeError } from "@/domains/pilot/advice/limits";
 import { id, scope } from "@/domains/pilot/advice/fixtures.test-helper";
 
 type Row = Record<string, unknown>;
 const identity = (n: number, extra: Row = {}) => ({ package_id: id(n), producer_name: "Producer", wine_name: `Wine ${n}`, vintage_kind: "year", vintage_year: 2020, volume_ml: 750, package_kind: "bottle", ...extra });
 const lot = (n: number, count: number, wine: Row = identity(5)) => ({ lot_id: id(n), custody_location_id: id(30), owner_tenant_id: scope.tenantId, venue_id: scope.venueId, package_count: count, identity_snapshot: wine });
 const open = (n: number) => ({ bottle_id: id(n), owner_tenant_id: scope.tenantId, venue_id: scope.venueId, package_id: id(5), status: "open", remaining_ml: 750, identity_snapshot: identity(5) });
+
+const fact = (n: number, packageId = id(5)) => ({ id: id(n), owner_tenant_id: scope.tenantId, venue_id: scope.venueId, package_id: packageId, source_kind: "owner_label", source_ref: "Label", observed_at: "2026-10-10T12:00:00Z", recorded_at: "2026-10-11T12:00:00Z", rights: "owner-provided", consent: true, facts: { grapes: [], style: "red", sweetness: null, body: null } });
 
 /** Each fresh read of a table gets that table's next state, and later pages of it stay on the same state. The last state repeats. */
 function db(states: { lots: Row[][]; bottles?: Row[][]; facts?: Row[] }) {
@@ -50,5 +53,26 @@ describe("one consistent stock count", () => {
     const { client, reads } = db({ lots: [[lot(20, 2)]] });
     await readAdviceCandidates(client, scope);
     expect(reads).toMatchObject({ pilot_stock_lots: 2, pilot_stock_bottles: 2 });
+  });
+});
+
+describe("how much Discover can read", () => {
+  it("keeps the stock list when a wine has more than 100 recorded facts, and leaves none out", async () => {
+    const { client } = db({ lots: [[lot(20, 2)]], facts: Array.from({ length: 101 }, (_, i) => fact(1000 + i)) });
+    expect((await readAdviceCandidates(client, scope))[0].evidence).toHaveLength(101);
+  });
+  it("reads facts only for wines in stock, so facts about finished wines never use up the limit", async () => {
+    const finished = Array.from({ length: 10_001 }, (_, i) => fact(10_000 + i, id(900)));
+    const stock = Array.from({ length: 150 }, (_, i) => lot(2000 + i, 1, identity(3000 + i)));
+    const { client, asked } = db({ lots: [stock], facts: [...finished, fact(1, id(3000)), fact(2, id(3149))].sort((a, b) => a.id.localeCompare(b.id)) });
+    const wines = await readAdviceCandidates(client, scope);
+    expect(wines.filter(w => w.evidence.length).map(w => w.packageId)).toEqual([id(3000), id(3149)]);
+    expect(asked.map(ids => ids.length)).toEqual([100, 50]);
+  });
+  it("says so when there are too many wines or facts, instead of failing without a reason", async () => {
+    const many = Array.from({ length: 1001 }, (_, i) => lot(2000 + i, 1, identity(5000 + i)));
+    await expect(readAdviceCandidates(db({ lots: [many] }).client, scope)).rejects.toBeInstanceOf(DiscoverTooLargeError);
+    const facts = Array.from({ length: 10_001 }, (_, i) => fact(10_000 + i));
+    await expect(readAdviceCandidates(db({ lots: [[lot(20, 1)]], facts }).client, scope)).rejects.toBeInstanceOf(DiscoverTooLargeError);
   });
 });

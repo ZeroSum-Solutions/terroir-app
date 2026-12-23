@@ -1,4 +1,5 @@
 import type { AdviceCandidate, AdviceExclusionReason, AdviceNoteReason } from "@/domains/pilot/advice/contract";
+import { ADVICE_RECORD_LIMIT } from "@/domains/pilot/advice/limits";
 import type { EvidenceFilter } from "./shortlist";
 
 /** Plain words for Discover. Kept apart from the views so every screen says the same thing. */
@@ -8,6 +9,9 @@ export function wineLabel(c: AdviceCandidate) {
   const vintage = c.vintageYear ?? (c.vintageKind === "non_vintage" ? "NV" : "vintage unknown");
   return `${c.producerName} · ${c.wineName} · ${vintage} · ${c.volumeMl} ml`;
 }
+
+/** Why a wine with a very long record can't be asked about. */
+export const tooManyFactsWords = (c: AdviceCandidate) => `${wineLabel(c)} has ${c.evidence.length} records of wine facts. Advice takes up to ${ADVICE_RECORD_LIMIT} for one wine, so it can’t be asked about.`;
 
 export function plural(n: number, one: string, many: string) { return `${n} ${n === 1 ? one : many}`; }
 

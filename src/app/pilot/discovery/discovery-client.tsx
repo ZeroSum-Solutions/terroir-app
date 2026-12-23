@@ -5,12 +5,12 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { adviceResultSchema,type AdviceWorkspace,type AdviceCandidate,type AdviceRequest,assertionRequestSchema,sameAdviceScope } from "@/domains/pilot/advice/contract";
 import { readAdviceDraft,readAdviceDraftSnapshot,saveAdviceDraft,beginAdviceJournal,settleAdviceJournal,clearAdviceJournal,adviceStorageKey,adviceStorage,retryHeldAdviceDraft,sameAdviceJournalIdentity,type AdviceDraft } from "@/domains/pilot/advice/recovery";
-import { availableCandidates, searchStock, selectedCandidates, shortlistContext, consentBinding, SHORTLIST_LIMIT, type EvidenceFilter } from "./shortlist";
+import { availableCandidates, searchStock, selectedCandidates, shortlistContext, consentBinding, SHORTLIST_LIMIT, hasTooManyFacts, type EvidenceFilter } from "./shortlist";
 import { DiscoveryRefusedError,loadDiscovery,requestAdvice,recheckWine,submitAssertion } from "./discovery-api";
 import type { z } from "zod";
 import { venueTimeInSentence } from "../today/venue-time";
 import { useRetryOnReconnect } from "../shell/connection-notice";
-import { wineLabel } from "./discovery-words";
+import { wineLabel, tooManyFactsWords } from "./discovery-words";
 import { StockList } from "./stock-list";
 import { AdvicePanel, AdviceResult } from "./advice-panel";
 import { FactsOutcome, FactsForm, CONFIRM_WORD } from "./wine-facts-panel";
@@ -45,6 +45,7 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
  };window.addEventListener("storage",changed);return()=>window.removeEventListener("storage",changed);},[workspace,invalidateGeneration,resetAdvice,holdDraft]);
  function change(patch:Partial<AdviceDraft>){if(busyRef.current||blocked)return;const d=draftRef.current;if(d)persist({...d,...patch});resetAdvice();}
  function toggleWine(c:AdviceCandidate){const d=draftRef.current;if(!d||blocked||busyRef.current)return;const ids=d.selectedPackageIds??[];
+   if(!ids.includes(c.packageId)&&hasTooManyFacts(c)){setSelectionNotice(tooManyFactsWords(c));return;}
    if(!ids.includes(c.packageId)&&ids.length>=SHORTLIST_LIMIT){setSelectionNotice("Eight wines are chosen. Remove one before adding another.");return;}
    change({selectedPackageIds:ids.includes(c.packageId)?ids.filter(id=>id!==c.packageId):[...ids,c.packageId]});setSelectionNotice("");
  }

@@ -27,5 +27,6 @@ describe("discovery client strict receipts and handoff",()=>{
   vi.stubGlobal("fetch",vi.fn(async()=>Response.json({message:"x"},{status:503})));const failed=await loadDiscovery("").catch((e:Error)=>e) as Error;
   expect(failed.message).toBe("The stock list can't be read right now. Nothing has changed. Try again in a moment.");expect(failed).not.toBeInstanceOf(DiscoveryRefusedError);
   vi.stubGlobal("fetch",vi.fn(async()=>Response.json({message:"x"},{status:400})));await expect(loadDiscovery("")).rejects.toThrow("Choose where to look");
+  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({message:"x"},{status:413})));await expect(loadDiscovery("")).rejects.toThrow("more wines or recorded facts than Discover can show");
  });
 });

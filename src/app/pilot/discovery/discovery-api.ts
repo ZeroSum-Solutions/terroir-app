@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { readFetch } from "@/lib/pilot/read-fetch";
 import { adviceWorkspaceSchema,adviceResultSchema,recheckResultSchema,assertionReceiptSchema,adviceScopeSchema,sameAdviceScope,matchesAssertion,adviceQuery,adviceRequestSchema,recheckRequestSchema,assertionRequestSchema,type AdviceScope,type AdviceRequest,type AssertionRequest } from "@/domains/pilot/advice/contract";
+import { DISCOVER_TOO_LARGE_MESSAGE } from "@/domains/pilot/advice/limits";
 async function responseValue<T>(response:Response,schema:z.ZodType<T>,message:string):Promise<T>{
   const parsed=schema.safeParse(await response.json().catch(()=>null));
   if(!parsed.success)throw new Error(message);return parsed.data;
@@ -9,7 +10,7 @@ async function responseValue<T>(response:Response,schema:z.ZodType<T>,message:st
 export class DiscoveryRefusedError extends Error {}
 export async function loadDiscovery(query:string,signal?:AbortSignal){
   const response=await readFetch(`/api/pilot/discovery${query}`,{cache:"no-store",signal});
-  if(!response.ok)throw new (response.status<500?DiscoveryRefusedError:Error)(response.status===401?"Sign in to see the wines in stock.":response.status===403?"This account can't see stock here. Ask an owner to check your role.":response.status>=500?"The stock list can't be read right now. Nothing has changed. Try again in a moment.":"Choose where to look in the menu, then try again.");
+  if(!response.ok)throw new (response.status<500?DiscoveryRefusedError:Error)(response.status===401?"Sign in to see the wines in stock.":response.status===403?"This account can't see stock here. Ask an owner to check your role.":response.status===413?DISCOVER_TOO_LARGE_MESSAGE:response.status>=500?"The stock list can't be read right now. Nothing has changed. Try again in a moment.":"Choose where to look in the menu, then try again.");
   const value=await responseValue(response,adviceWorkspaceSchema,"The stock list couldn't be read. Try again.");
   const params=new URLSearchParams(query);const expected=value.scope.venueId===null?{tenantId:value.scope.tenantId}:{businessId:value.scope.tenantId,venueId:value.scope.venueId};
   for(const key of ["tenantId","businessId","venueId"]){const selected=params.getAll(key);if(selected.length&&(selected.length!==1||selected[0]!==expected[key as keyof typeof expected]))throw new Error("The stock list came back for a different place. Try again.");}return value;

@@ -1,8 +1,11 @@
 import { adviceLabelBinding, type AdviceCandidate, type AdviceRequest, type AdviceScope } from "@/domains/pilot/advice/contract";
+import { ADVICE_RECORD_LIMIT } from "@/domains/pilot/advice/limits";
 import { evidenceStatus } from "@/domains/pilot/advice/evaluate";
 import { byName, findWines, inStock, type WineSearch } from "@/domains/wine-knowledge/find-wines";
 
 export const SHORTLIST_LIMIT = 8;
+/** A request for advice names every fact recorded about a wine. Past this many it can't, and none is left out quietly. */
+export const hasTooManyFacts = (c: AdviceCandidate) => c.evidence.length > ADVICE_RECORD_LIMIT;
 export type EvidenceFilter = "all" | ReturnType<typeof evidenceStatus>;
 export function availableCandidates(candidates: AdviceCandidate[]): AdviceCandidate[] {
   return candidates.filter(inStock).sort(byName);
