@@ -31,7 +31,7 @@ const VARIANCE_PKG_FIELDS = [
   "status", "label", "vintageYear", "packageVolumeMl", "openingMl", "expectedMl",
   "countedMl", "varianceMl", "attributedMl", "unexplainedMl", "linkedCount", "reason", "message",
 ];
-const VARIANCE_NULLABLE = new Set(["vintageYear", "expectedMl", "varianceMl", "attributedMl", "unexplainedMl"]);
+const VARIANCE_NULLABLE = new Set(["vintageYear", "expectedMl", "countedMl", "varianceMl", "attributedMl", "unexplainedMl"]);
 
 export function collectToolRefs(toolName: string, parsed: Obj, registry: RefRegistry, privateIds: ReadonlySet<string>): void {
   const data = isRecord(parsed.data) ? parsed.data : null;
