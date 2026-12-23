@@ -333,7 +333,7 @@ export function useReceiving(initialScope?: Selection) {
       } else if (outcome.kind === "context") {
         ++generationRef.current; applyContext(outcome.state);
       } else {
-        const refused = prepared ? null : rechooseRefused(scope, delivery, saved.submission.operationKey, outcome, () => setPending(null));
+        const refused = prepared ? null : rechooseRefused(scope, delivery, saved.submission.operationKey, outcome, copySettled);
         if (refused && !refused.opened) setRecoveryBlocked(true);
         setNotice(refused?.message ?? outcome.message);
       }
@@ -345,6 +345,8 @@ export function useReceiving(initialScope?: Selection) {
     }
   }
 
+  /** A copy sent without its cost is gone, so the discarded cost it kept a reference to can go too. */
+  function copySettled() { cost.settleLeftover(); setPending(null); }
   const costOpen = Boolean(cost.draft) && cost.record?.state !== "abandoned" || privateRecord !== null || cost.hasBoundPending;
   /** Saves checked rows of the delivery list, each as its own receipt, through the same steps as `confirm` without a cost. */
   async function saveList(ids: readonly string[], goOn?: () => Promise<boolean>) {
@@ -359,7 +361,7 @@ export function useReceiving(initialScope?: Selection) {
       result = await saveRows(rows, actor, {
         live, goOn, open: row => delivery.select(row.id), none: row => delivery.changeRows([row.id], zeroDeliveryRow), prepare: delivery.prepare,
         keep: (candidate, submission) => { const kept = preparePendingReceipt(scope, candidate, submission); if (kept) setPending(kept); return kept; },
-        send: submission => submitReceipt(scope, submission), release: (row, rechoose) => releaseRow(scope, delivery, row, () => setPending(null), rechoose), acknowledge: delivery.acknowledge,
+        send: submission => submitReceipt(scope, submission), release: (row, rechoose) => releaseRow(scope, delivery, row, copySettled, rechoose), acknowledge: delivery.acknowledge,
         complete: kept => { if (!cost.settleLeftover() || !completePendingReceipt(scope, kept)) return false; setPending(null); setAttempt(null); return clearEntry("The receipt is in stock, but this browser couldn’t clear its entry. Reload this page before saving more."); },
         access: state => { ++generationRef.current; workingRef.current = null; applyContext(state); },
       });
@@ -375,7 +377,7 @@ export function useReceiving(initialScope?: Selection) {
     const row = delivery.draft?.rows.find(item => item.id === id);
     if (!scope || row?.status !== "prepared" || recoveryBlocked || costBlocked || costOpen || selectingRef.current || workingRef.current !== null) return false;
     setListSave(null);
-    if (reopenRow(scope, delivery, row, () => setPending(null))) return true;
+    if (reopenRow(scope, delivery, row, copySettled)) return true;
     setRecoveryBlocked(true); setNotice("This browser couldn’t open that row for changes. Reload this page before saving more."); return false;
   }
 

@@ -22,7 +22,10 @@ function unchanged(scope: ReceivingScope, believed: Believed) {
  * the cost was discarded meanwhile. A discard marks the server first and clears the reference after, so this can't miss one.
  */
 export async function keepRecoveredPointer(record: PrivateCostRecord, believed: Believed): Promise<boolean> {
-  if (!unchanged(record.scope, believed)) throw new CostChangedElsewhere();
+  if (!unchanged(record.scope, believed)) {
+    // Another window that only opened the receipt may have stored this very record first. That is this save, not a change.
+    const now = readCostPointer(record.scope); if (now?.id !== record.id || now.revision !== record.revision || now.state !== record.state) throw new CostChangedElsewhere();
+  }
   if (!saveCostPointer(record)) return false;
   if (believed) return true;
   // Without an answer the reference is taken back, so the window is where a lost answer leaves it: nothing kept yet, and trying again settles it.

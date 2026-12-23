@@ -222,7 +222,7 @@ describe("a cost discard whose answer arrives", () => {
     allow(); await reload(); await expectFreshReview();
   });
   it("goes on without a reload once the browser keeps the opened row", async () => {
-    await prepareSix("lost"); const allow = refuse("setItem", ":delivery:"); expect(await discard()).toBe(false); 
+    await prepareSix("lost"); const allow = refuse("setItem", ":delivery:"); expect(await discard()).toBe(false);
     expect(value.cost).toMatchObject({ record: { state: "abandoned" }, boundPending: false, hasBoundPending: false }); expect(value.pending).toBeNull(); expect(value.costOpen).toBe(false);
     await act(async () => requestPilotVisibilityCheck()); await settle(); expect(value.accessSuspended).toBe(false); expect(value.notice).toBe(UNFINISHED);
     allow(); expect(await tryAgain()).toBe(true); expect(value.notice).toBe("The unsent cost was discarded."); await expectFreshReview();
@@ -409,6 +409,22 @@ describe("trying to keep a cost again while another window moved on", () => {
     expect(value.notice).toBe(CHANGED); expect(value.cost.draft).toBeNull();
     await act(async () => requestPilotVisibilityCheck()); await settle(); expect(value.notice).toBe(CHANGED);
     await act(async () => { expect(value.cost.canLeave()).toBe(false); }); expect(value.notice).toBe(CHANGED);
+  });
+});
+
+describe("a second window that opens the receipt while a save's answer is out", () => {
+  it("keeps what was typed after that save, because both windows hold the same record", async () => {
+    await mount(); await act(async () => value.setQuery("Wine")); await act(async () => value.search(event));
+    await act(async () => value.cost.enable()); await act(async () => value.cost.setAmount("20")); await settle();
+    let arrive = () => {}, held = false; const wait = new Promise<void>(resolve => { arrive = resolve; });
+    vi.mocked(fetch).mockImplementation(async (raw, init) => { const answer = await server(raw, init); if (!held && String(raw).includes("/cost-draft") && init?.body) { held = true; await wait; } return answer; });
+    await act(async () => value.cost.setAmount("2")); await settle(); expect(held).toBe(true);
+    await act(async () => value.cost.setAmount("22"));
+    // The other window read the record the server has just saved and stored its reference.
+    localStorage.setItem(scopeStorageKey(partition, "private-record"), JSON.stringify({ version: 1, scope: partition, id: record!.id, revision: record!.revision, state: record!.state }));
+    await act(async () => arrive()); await settle();
+    expect(value.notice).not.toBe(CHANGED); expect(value.cost.blocked).toBe(false);
+    expect(JSON.stringify(record!.draft)).toContain("22"); expect(JSON.parse(pointer()!).revision).toBe(record!.revision);
   });
 });
 
