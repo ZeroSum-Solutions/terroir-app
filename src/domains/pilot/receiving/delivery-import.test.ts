@@ -69,6 +69,23 @@ describe("readDeliveryList", () => {
     expect(list.problems.map((item) => item.reason)).toEqual(["Case", "CS12"].map((unit) => `The unit is "${unit}", so the number may not count single bottles. Write how many bottles came and make the unit bottle, then load the list again.`));
     expect(list.unread).toEqual([]);
   });
+  it.each([["U.O.M.", "case"], ["U/M (cases)", "2"], ["Unité", "colis"], ["Unidad", "caja"], ["Einheit", "Karton"], ["Sold by", "full case"], ["Packaging", "12 bottle case"], ["Packaging", "case of 12 @ $90"], ["Pack size", "12x750ml"],
+    ["Pack", "12"], ["Container", "wooden case"], ["Verpackung", "Kiste"], ["Format type", "6-pack"], ["Ships as", "CS12"]])("asks what is counted when the column %s says %s", (header, unit) => {
+    const list = readDeliveryList(sheet(["wine", "qty", header], ["River Red", "2", unit], ["Hill White", "12", "bottle"], ["Stone Red", "", unit]));
+    expect(list.rows.map((row) => row.product)).toEqual(["Hill White", "Stone Red"]);
+    expect(list.problems).toMatchObject([{ sourceRow: 2, reason: `The column "${header}" says "${unit}", so the number may not count single bottles. Write how many bottles came, add a unit column that says bottle, then load the list again.` }]);
+  });
+  it("still asks when the unit column gives only a size, and stops asking once it says bottle", () => {
+    const list = (unit: string) => readDeliveryList(`wine,qty,unit,Packaging\nRiver Red,2,${unit},case of 12`);
+    expect(list("750 ml").problems).toHaveLength(1); expect(list("bottle")).toMatchObject({ problems: [], rows: [{ planned: "2" }] });
+  });
+  it.each([["Unit price", "15"], ["Price per case", "$90/case"], ["Case cost", "90.00"], ["Variety", "CS"], ["Region", "Casetta"], ["Unit", "bottle"], ["U.O.M.", "btl"], ["Unité", "bouteille"], ["Pack size", "750 ml"], ["Pack", ""]])("does not ask about the column %s that says %s", (header, value) => {
+    expect(readDeliveryList(sheet(["wine", "qty", header], ["River Red", "6", value]))).toMatchObject({ problems: [], rows: [{ planned: "6" }] });
+  });
+  it("does not ask when the number's own column says bottles", () => {
+    expect(readDeliveryList("wine,bottles,pack size\nRiver Red,24,12x750ml")).toMatchObject({ problems: [], rows: [{ planned: "24" }] });
+    expect(readDeliveryList("wine,bottles,received,pack size\nRiver Red,24,2,12x750ml").problems).toHaveLength(1);
+  });
   it("uses a size or a can that the unit column gives, and takes a bare number there as unclear", () => {
     const list = readDeliveryList("wine,qty,unit\nRiver Red,6,1.5L\nHill White,6,can\nValley Rose,6,12\nStone Red,,case");
     expect(list.rows.map((row) => row.product)).toEqual(["River Red 1.5 L", "Hill White can", "Stone Red"]); expect(list.problems.map((item) => item.sourceRow)).toEqual([4]);
