@@ -44,6 +44,8 @@ export type ModelInput = {
 export interface ModelPort {
   /** `signal` aborts when the person stops the turn; a model that can cancel its work should then do so. */
   next(input: ModelInput, signal?: AbortSignal): Promise<ModelStep>;
+  /** `false` only for a model whose answers never say again what an earlier answer said. Left out, they may. */
+  readonly repeatsHistory?: boolean;
 }
 
 /** Validates a step a model returned before the caller acts on it. */

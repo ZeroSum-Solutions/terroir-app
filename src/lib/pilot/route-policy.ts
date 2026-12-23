@@ -7,13 +7,16 @@ export type PilotRouteKind =
 const CANDIDATE_PAGES = new Set([
   "/pilot", "/pilot/receiving", "/pilot/design", "/pilot/start",
   "/pilot/service", "/pilot/count", "/pilot/collection", "/pilot/discovery",
-  "/pilot/today", "/pilot/tour", "/pilot/setup", "/pilot/setup/venue", "/pilot/team", "/pilot/purchasing",
+  "/pilot/today", "/pilot/tour", "/pilot/setup", "/pilot/setup/venue", "/pilot/team", "/pilot/purchasing", "/pilot/account",
 ]);
 
 const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
   ["/api/health", new Set(["GET", "HEAD"])],
   ["/api/pilot/catalog", new Set(["GET", "HEAD"])],
   ["/api/pilot/session", new Set(["POST", "DELETE"])],
+  // The signed-in person's own account: who they are, and their own password.
+  ["/api/pilot/account", new Set(["GET"])],
+  ["/api/pilot/account/password", new Set(["POST"])],
   // Receiving. Each entry lists only the methods its handler exports: the
   // lookup route exports GET and the commit route exports POST, so a HEAD or a
   // GET against the commit path stays denied rather than reaching a handler

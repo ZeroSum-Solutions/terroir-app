@@ -28,8 +28,8 @@ export {
 } from "./redact-payload";
 export {
   executeProviderStep,
-  PROPOSE_TOOL_NAME,
   ProviderTransportError,
   type ExecuteProviderStepInput,
   type ProviderTransportErrorCode,
 } from "./transports";
+export { PROPOSE_TOOL_NAME } from "./offered-tools";

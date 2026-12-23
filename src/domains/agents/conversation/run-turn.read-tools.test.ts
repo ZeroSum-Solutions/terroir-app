@@ -8,6 +8,9 @@ import {
 import type { ModelStep, TurnContext, TurnModel, TurnResult } from "./ports";
 import { TURN_EVIDENCE_LIMIT } from "./evidence";
 import { MAX_SIZE } from "./json-value";
+import { historyFromTurns, turnCompletion } from "./conversation-state";
+import { turnResultMessage } from "./messages";
+import { WINE_FACTS_NOTICE, usedWineFacts } from "./read-labels";
 import { runTurn } from "./run-turn";
 import { BUSINESS, CONVERSATION, MEMBER, memoryProposals, OTHER_VENUE, scriptedModel, USER, VENUE } from "./turn-fakes.test-helper";
 
@@ -200,5 +203,25 @@ describe("runTurn over the real read tools", () => {
     const empty = answer(await run([call("c1", "catalog_search", { query: "sancerre" }), say], context(), { ...world, catalog: [] }).result);
     expect(empty).toMatchObject({ grounded: true });
     expect(empty.evidence.flatMap((group) => group.refs).map((ref) => ref.kind)).toEqual(["catalog_read"]);
+  });
+});
+
+describe("an answer given after one that used wine facts", () => {
+  const talk = async (repeatsHistory: boolean | undefined) => {
+    const model = { ...scriptedModel(Array.from({ length: 12 }, () => ({ kind: "say", text: "It is the big one." }))), ...(repeatsHistory === undefined ? {} : { repeatsHistory }) };
+    const turns = [{ turn: 1, personText: "Which wine is full?", ...turnCompletion({ kind: "answer", text: "", evidence: [], toolCalls: [] } as never, `Hill Syrah.\n\n${WINE_FACTS_NOTICE}`) }];
+    for (let turn = 2; turn <= 13; turn += 1) {
+      const result = await runTurn({ context: context(), model, tools: createReadToolRegistry(fakePorts(world).ports), writer: memoryProposals(), history: historyFromTurns(turns, turn), message: "And?" } as never);
+      turns.push({ turn, personText: "And?", ...turnCompletion(result, turnResultMessage(result)) });
+    }
+    return turns.slice(1).map((turn) => usedWineFacts(turn.replyText!));
+  };
+
+  it("is marked too, long after the first one has left the history", async () => {
+    expect(await talk(undefined)).toEqual(Array(12).fill(true));
+  });
+
+  it("is not marked for a model that never repeats what was said", async () => {
+    expect(await talk(false)).toEqual(Array(12).fill(false));
   });
 });

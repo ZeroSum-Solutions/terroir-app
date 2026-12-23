@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { z } from "zod";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
+import { readFetch } from "@/lib/pilot/read-fetch";
 
 export const INPUT = "mt-xs min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
 export const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card";
@@ -26,9 +27,9 @@ export const UNREADABLE = {
 export async function sendSetup<T>(url: string, schema: z.ZodType<T>, options: { body?: unknown; signal?: AbortSignal } = {}): Promise<Sent<T>> {
   const kind = options.body === undefined ? "read" : "send";
   try {
-    const response = await fetch(url, options.body === undefined
-      ? { cache: "no-store", signal: options.signal }
-      : { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(options.body), signal: options.signal });
+    const response = await (options.body === undefined
+      ? readFetch(url, { cache: "no-store", signal: options.signal })
+      : fetch(url, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(options.body), signal: options.signal }));
     const payload: unknown = await response.json().catch(() => null);
     if (response.ok) {
       const parsed = schema.safeParse(payload);
