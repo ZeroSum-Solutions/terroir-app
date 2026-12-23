@@ -43,6 +43,11 @@ export function outsideShown(lines: readonly CountGroupLine[]): OutsideSeen {
 export function outsideChangedSince(lines: readonly CountGroupLine[]): CountGroupLine[] {
   return lines.filter(line => line.outsideWas !== null);
 }
+/** The same for a count that was sent. Null when a line has no saved amount, or stock no longer names its delivery, so nothing can be compared. */
+export function outsideSinceSent(lines: readonly CountGroupLine[], { lots }: Pick<StockFacts, "lots">, seen: OutsideSeen): CountGroupLine[] | null {
+  const sealed = lines.filter(line => line.kind === "lot").flatMap(line => line.members);
+  return sealed.every(member => seen[member.key] !== undefined && lots.has(member.id)) ? outsideChangedSince(lines) : null;
+}
 /** While a sent count waits for its answer, a line keeps its tick and still says that bottles outside the count changed. */
 export function showOutsideChanges(lines: readonly CountGroupLine[], checked: readonly CountGroupLine[]): CountGroupLine[] {
   const was = new Map(checked.map(line => [line.key, line.outsideWas]));
@@ -74,7 +79,8 @@ export function sentCountStanding({ command }: Extract<PhysicalRequest, { action
 }
 /**
  * What to say before the same sent count goes out again. Null when nothing stands in the way: asking is then safe, or
- * changes nothing. `fresh` is null when stock couldn't be read, `changed` when the sent numbers are no longer the ones on this device.
+ * changes nothing. `fresh` is null when stock couldn't be read, `changed` when the sent numbers are no longer
+ * the ones on this device, or nothing says what they were entered against.
  * With `about` null nothing is sent however often the person asks; otherwise the same `about` asked again sends it.
  */
 export function resendWarning(request: Extract<PhysicalRequest, { action: "count" }>, fresh: StockFacts | null, changed: readonly CountGroupLine[] | null): { about: string | null; message: string } | null {

@@ -13,7 +13,7 @@ import { AccessNote } from "../service/venue-access";
 import { CountRecentStrip } from "./count-fast-entry-controls";
 import type { CountGroupLine } from "./count-groups";
 import { CountLineCard } from "./count-lines";
-import { ArchiveBlockedPanel, ConflictingObservations, FrozenAttemptPanel, SentCountPanel } from "./count-recovery-panels";
+import { ArchiveBlockedPanel, ConflictingObservations, FrozenAttemptPanel, RefusedNumbers, SentCountPanel } from "./count-recovery-panels";
 import { COUNT_HEADING_ID, CountProgressPanel, CountSessionCard, CountSteps } from "./count-session-view";
 import { CountSlicePlanner } from "./count-slice-planner";
 import { CountEndSummary, CountPlaceGroup, CountWalkControls } from "./count-walk-summary";
@@ -24,7 +24,7 @@ import { useCountWorkspace } from "./use-count-workspace";
 export function CountWorkspace({ data, refresh, readState, panels }: { data: StockWorkspace; refresh: () => void; readState: AvailabilityReadState; panels: (scope: CustodyScope) => ReactNode }) {
   const count = useCountWorkspace(data, refresh, readState);
   const { scope, form, formReady, retired, storageBlocked, unsupportedForm, recorded, checking, locked, reviewLocked, ability, canAct, operation, countAttempt,
-    attemptMismatch, archiveBlocked, conflictingForm, refusedForm, olderCount, notice, setNotice, step, status, lines, progress, visibleLines, visibleKeys, walkGroups, walkPlaces,
+    attemptMismatch, archiveBlocked, conflictingForm, refusedCount, olderCount, notice, setNotice, step, status, lines, progress, visibleLines, visibleKeys, walkGroups, walkPlaces,
     tails, recentEntries, query, setQuery, place, setPlace, view, setView, currentFormRetained, review, update } = count;
   const lineSection = (line: CountGroupLine) => <CountLineCard key={line.key} line={line} tail={tails.get(line.key)!}
     sameName={lines.some(other => other.key !== line.key && other.wine === line.wine && other.location === line.location)} stockAt={data.observation?.completedAt} inputDisabled={locked || recorded}
@@ -44,8 +44,8 @@ export function CountWorkspace({ data, refresh, readState, panels }: { data: Sto
     {attemptMismatch&&countAttempt&&<FrozenAttemptPanel attempt={countAttempt} disabled={!canAct||operation.busy||operation.blocked||storageBlocked||retired||archiveBlocked} onRecover={count.recoverFrozenAttempt} />}
     {conflictingForm&&<ConflictingObservations form={conflictingForm} />}
     {!form&&countAttempt&&(operation.journal?.status==="uncertain"||operation.journal?.status==="prepared")&&<SentCountPanel attempt={countAttempt} />}
-    {refusedForm&&<ConflictingObservations form={refusedForm} title="Numbers from the count that wasn’t recorded" label="Numbers not recorded" />}
-    {!form ? (canAct ? <CountSlicePlanner data={data} disabled={locked} begin={(selector, key, raw) => void count.begin(selector, key, raw)} /> : null) : <section aria-label="This count"><CountSessionCard form={form} retired={retired} unsupported={unsupportedForm} recorded={recorded} />
+    {refusedCount&&<RefusedNumbers refused={refusedCount} />}
+    {!form ? (canAct ? <CountSlicePlanner data={data} stockCurrent={readState === "current"} disabled={locked} begin={(selector, key, raw) => void count.begin(selector, key, raw)} /> : null) : <section aria-label="This count"><CountSessionCard form={form} retired={retired} unsupported={unsupportedForm} recorded={recorded} />
     <CountProgressPanel lines={lines} progress={progress} shown={visibleLines.length} query={query} place={place} view={view} onQuery={setQuery} onPlace={setPlace} onView={setView}>
       <CountWalkControls key={form.session.sessionId} lines={lines} visibleKeys={visibleKeys} query={query} place={place} view={view} disabled={locked || recorded} onView={setView} onClearFilters={() => { setQuery(""); setPlace(""); setView("all"); }} />
     </CountProgressPanel><CountRecentStrip key={form.session.sessionId} entries={recentEntries} visibleKeys={visibleKeys} disabled={locked || recorded} />

@@ -1,6 +1,7 @@
 import {assertCountActiveFormToken,assertCountConflictToken,countConflictSnapshotCurrent,formForFrozenCountAttempt,observeCountActiveForm,readCountConflictSnapshot,type CountActiveFormSnapshot,type CountConflictSnapshot} from "@/domains/custody/count-attempt";
 import {assertPhysicalSnapshot,assertPhysicalSnapshotToken,freezePhysicalValue,type PhysicalSnapshot,type RecoveryStorage} from "@/domains/custody/physical-recovery";
 import {canonicalPhysicalRequest,physicalRequestSchema} from "@/domains/custody/physical-request";
+import {countOutsideKey} from "./count-outside";
 import {assertCountReviewToken,clearCountReviewsAgainst,countReviewSnapshotCurrent,type CountReviewSnapshot} from "./count-progress";
 
 type Context=Readonly<{identity:string;generation:number}>;
@@ -48,6 +49,8 @@ function clearOriginalReviews(storage:RecoveryStorage,archived:Archived,current:
  const expected=archived.prepared;generation(expected,current,guard);assertPhysicalSnapshot(storage,expected.journal);archiveCurrent(storage,archived.archive);
  formCurrent(storage,expected);
  const empty=clearCountReviewsAgainst(storage,expected.active.form,expected.review,()=>{generation(expected,current,guard);return true;});
+ // The saved amounts outside the count belong to the newer numbers. Nothing says what the sent ones were entered against.
+ const outside=countOutsideKey(expected.active.form);storage.removeItem(outside);if(storage.getItem(outside)!==null)throw new Error("count_outside_not_cleared");
  const result=Object.freeze({archived,empty});clearedTokens.add(result);return result;
 }
 function publishRestored(storage:RecoveryStorage,cleared:Cleared,current:Context,guard:()=>boolean){

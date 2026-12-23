@@ -3,7 +3,7 @@ import { countLotTargetKey } from "@/domains/custody/count-form";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import { physicalRequestSchema, type PhysicalRequest } from "@/domains/custody/physical-request";
 import { stockFacts, type CountGroupLine, type StockFacts } from "./count-groups";
-import { resendWarning, sentCountStanding } from "./count-outside";
+import { outsideSinceSent, resendWarning, sentCountStanding } from "./count-outside";
 
 const LOT = id(30), RACK = id(31), OTHER = id(32);
 type Sent = Extract<PhysicalRequest, { action: "count" }>;
@@ -43,5 +43,14 @@ describe("before a sent count goes out again", () => {
   });
   it("asks when the numbers are gone from this device, because nothing says what they were entered against", () => {
     expect(resendWarning(sent([[LOT, 4, 3]]), stock({ [LOT]: 5 }), null)?.message).toContain("can’t tell whether bottles outside this count changed");
+  });
+});
+
+describe("whether the bottles outside a sent count changed", () => {
+  const lines = [{ key: `lot:${LOT}`, kind: "lot", members: [{ key: `lot:${LOT}`, id: LOT }, { key: `lot:${OTHER}`, id: OTHER }], outsideWas: null }] as unknown as CountGroupLine[];
+  const lots = new Map([LOT, OTHER].map(lotId => [lotId, { packageId: id(16), receivedAt: undefined }])), seen = { [`lot:${LOT}`]: 0, [`lot:${OTHER}`]: 0 };
+  it("is known only with a saved amount for every delivery, and with every delivery still in stock", () => {
+    expect(outsideSinceSent(lines, { lots }, seen)).toEqual([]); expect(outsideSinceSent(lines, { lots }, {})).toBeNull();
+    expect(outsideSinceSent(lines, { lots }, { [`lot:${LOT}`]: 0 })).toBeNull(); expect(outsideSinceSent(lines, { lots: new Map([[LOT, lots.get(LOT)!]]) }, seen)).toBeNull();
   });
 });

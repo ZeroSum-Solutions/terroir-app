@@ -1,6 +1,7 @@
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CountForm } from "@/domains/custody/count-form";
 import type { PhysicalRequest } from "@/domains/custody/physical-request";
+import type { RefusedCount } from "./count-close";
 import { countLines } from "./count-progress";
 import { plural, shortRef } from "../service/service-words";
 
@@ -28,4 +29,11 @@ export function FrozenAttemptPanel({ attempt, disabled, onRecover }: { attempt: 
 /** Read-only view of a different set of numbers kept on this device. */
 export function ConflictingObservations({ form, title = "Other numbers saved on this device", label = "Other saved numbers" }: { form: CountForm; title?: string; label?: string }) {
   return <details aria-label={label} className="rounded-card border border-rule p-md text-control"><summary className="min-h-11 focus-ring">{title}</summary>{countLines(form,{}).map(line=><p key={line.key} className="break-words">{line.wine} at {line.location}, ref {shortRef(line.id)}: {line.value} {line.kind==="bottle"?"ml":"sealed"}</p>)}</details>;
+}
+
+/** The last refused count that was discarded. Only that one is kept, so the words say which it is. */
+export function RefusedNumbers({ refused }: { refused: RefusedCount }) {
+  const title = "Numbers from the last count that wasn’t recorded", label = "Numbers not recorded";
+  if ("form" in refused) return <ConflictingObservations form={refused.form} title={title} label={label} />;
+  return <details aria-label={label} className="rounded-card border border-rule p-md text-control"><summary className="min-h-11 focus-ring">{title}</summary><SentNumbers attempt={refused.sent} /></details>;
 }

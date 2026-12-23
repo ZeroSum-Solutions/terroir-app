@@ -16,36 +16,54 @@ const originSchema = z.object({ id: custodyId, owner_tenant_id: custodyId,
 const hiddenBalanceSchema = z.object({ owner_tenant_id: custodyId, lot_id: custodyId, account_id: custodyId, quantity: z.number().int().positive(), account: z.null(),
   lot: z.object({ disposition: z.object({ line: z.object({ venue_id: custodyId }) }) }) });
 
-async function inChunks<T>(ids: readonly string[], read: (chunk: string[]) => Promise<T[]>): Promise<T[]> {
-  const rows: T[] = [];
-  for (let from = 0; from < ids.length; from += IDS_PER_READ) rows.push(...await read(ids.slice(from, from + IDS_PER_READ)));
-  return rows;
+/** Stock waits for these checks, and a screen gives up on stock after 15 seconds, so they stop well before that. */
+const CHECK_LIMIT_MS = 5_000;
+/** Requests one check sends at the same time. */
+const READS_AT_ONCE = 4;
+type Check = { /** Throws once the time is up, so nothing more is asked for an answer nobody waits for. */ goOn: () => void };
+
+/** Reads every batch, a few at once. One that fails doesn't stop the others; the first failure is thrown when all are done. */
+async function inBatches<T>(items: readonly T[], check: Check, read: (batch: T[], from: number) => Promise<void>): Promise<void> {
+  let next = 0; const failed: unknown[] = [];
+  const work = async () => {
+    while (next < items.length) {
+      const from = next; next += IDS_PER_READ;
+      try { check.goOn(); await read(items.slice(from, from + IDS_PER_READ), from); } catch (error) { failed.push(error); }
+    }
+  };
+  await Promise.all(Array.from({ length: READS_AT_ONCE }, work));
+  if (failed.length > 0) throw failed[0];
 }
 
 /**
  * Deliveries that were set up once and are now counted down to nothing. Their bottles were retired by a count, so no
  * live bottle says they were set up, but the database still accepts a count of them. Taking a receipt back retires its
- * bottles too: that delivery is no longer the venue's, so it is left out.
+ * bottles too: that delivery is no longer the venue's, so it is left out. What each batch finds is added to `found` as
+ * soon as it is known for certain, so a batch that fails or comes late costs only its own deliveries.
  */
-async function readEmptiedLots(client: ReceivingDb, scope: CustodyScope, lots: readonly StockLot[]): Promise<Set<string>> {
+async function readEmptiedLots(client: ReceivingDb, scope: CustodyScope, lots: readonly StockLot[], found: Set<string>, check: Check): Promise<void> {
   const holding = new Set(lots.filter(lot => lot.materializedCount > 0 || lot.packageCount > 0).map(lot => lot.lotId));
   const empty = [...new Set(lots.map(lot => lot.lotId))].filter(lotId => !holding.has(lotId));
-  if (empty.length === 0) return new Set();
   const venue = venueRows(scope);
-  const retired = await inChunks(empty, chunk => readEveryPage({ client, table: "physical_bottles", columns: "id,owner_tenant_id,venue_id,lot_id",
-    schema: trackedSchema, maxRows: MAX_ROWS, inScope: venue.inScope, narrow: query => venue.narrow(query).eq("retired", true).in("lot_id", chunk) }));
-  const once = [...new Set(retired.map(row => row.lot_id))];
-  if (once.length === 0) return new Set();
-  const origins = await inChunks(once, chunk => readEveryPage({ client, table: "stock_lots",
-    columns: "id,owner_tenant_id,disposition:receipt_line_dispositions!stock_lots_origin_disposition_id_owner_tenant_id_fkey!inner("
-      + "line:receipt_lines!receipt_line_dispositions_receipt_line_id_owner_tenant_id_fkey!inner(venue_id,receipt_id))",
-    schema: originSchema, maxRows: MAX_ROWS, narrow: query => query.eq("owner_tenant_id", scope.tenantId).in("id", chunk),
-    inScope: row => row.owner_tenant_id === scope.tenantId && row.disposition.line.venue_id === scope.venueId }));
-  const receiptOf = new Map(origins.map(row => [row.id, row.disposition.line.receipt_id]));
-  const takenBack = new Set((await inChunks([...new Set(receiptOf.values())], chunk => readEveryPage({ client, table: "stock_movements",
-    columns: "id,owner_tenant_id,venue_id,receipt_id", schema: reversalSchema, maxRows: MAX_ROWS, inScope: venue.inScope,
-    narrow: query => venue.narrow(query).eq("kind", "reverse").in("receipt_id", chunk) }))).map(row => row.receipt_id));
-  return new Set(once.filter(lotId => receiptOf.has(lotId) && !takenBack.has(receiptOf.get(lotId)!)));
+  await inBatches(empty, check, async chunk => {
+    const retired = await readEveryPage({ client, table: "physical_bottles", columns: "id,owner_tenant_id,venue_id,lot_id",
+      schema: trackedSchema, maxRows: MAX_ROWS, inScope: venue.inScope, narrow: query => venue.narrow(query).eq("retired", true).in("lot_id", chunk) });
+    const once = [...new Set(retired.map(row => row.lot_id))];
+    if (once.length === 0) return;
+    check.goOn();
+    const origins = await readEveryPage({ client, table: "stock_lots",
+      columns: "id,owner_tenant_id,disposition:receipt_line_dispositions!stock_lots_origin_disposition_id_owner_tenant_id_fkey!inner("
+        + "line:receipt_lines!receipt_line_dispositions_receipt_line_id_owner_tenant_id_fkey!inner(venue_id,receipt_id))",
+      schema: originSchema, maxRows: MAX_ROWS, narrow: query => query.eq("owner_tenant_id", scope.tenantId).in("id", once),
+      inScope: row => row.owner_tenant_id === scope.tenantId && row.disposition.line.venue_id === scope.venueId });
+    if (origins.length === 0) return;
+    check.goOn();
+    const receipts = [...new Set(origins.map(row => row.disposition.line.receipt_id))];
+    const takenBack = new Set((await readEveryPage({ client, table: "stock_movements",
+      columns: "id,owner_tenant_id,venue_id,receipt_id", schema: reversalSchema, maxRows: MAX_ROWS, inScope: venue.inScope,
+      narrow: query => venue.narrow(query).eq("kind", "reverse").in("receipt_id", receipts) })).map(row => row.receipt_id));
+    for (const row of origins) if (!takenBack.has(row.disposition.line.receipt_id)) found.add(row.id);
+  });
 }
 
 /**
@@ -53,19 +71,20 @@ async function readEmptiedLots(client: ReceivingDb, scope: CustodyScope, lots: r
  * bottles does not look at the place, so they still count here. The place ids are cut into ranges that together
  * cover every id, and each request leaves out only the seen places of its own range.
  */
-async function countUnlistedBottles(client: ReceivingDb, scope: CustodyScope, seenPlaceIds: readonly string[]): Promise<number> {
+async function countUnlistedBottles(client: ReceivingDb, scope: CustodyScope, seenPlaceIds: readonly string[], check: Check): Promise<number> {
   const seen = [...new Set(seenPlaceIds.map(id => custodyId.parse(id)))].sort();
   let total = 0;
-  for (let from = 0; from === 0 || from < seen.length; from += IDS_PER_READ) {
-    const places = seen.slice(from, from + IDS_PER_READ), after = seen[from - 1];
-    const last = from + IDS_PER_READ < seen.length ? places[places.length - 1] : undefined;
-    total += await countRows(client, { table: "physical_bottles", columns: "id", narrow: query => {
+  const read = async (places: readonly string[], from: number) => {
+    const after = seen[from - 1], last = from + IDS_PER_READ < seen.length ? places[places.length - 1] : undefined;
+    const rows = await countRows(client, { table: "physical_bottles", columns: "id", narrow: query => {
       let narrowed = venueRows(scope).narrow(query).eq("retired", false).in("status", ["sealed", "open"]);
       if (places.length > 0) narrowed = narrowed.not("custody_location_id", "in", `(${places.join(",")})`);
       if (after !== undefined) narrowed = narrowed.gt("custody_location_id", after);
       return last === undefined ? narrowed : narrowed.lt("custody_location_id", last);
     } });
-  }
+    total += rows;
+  };
+  if (seen.length === 0) await read([], 0); else await inBatches(seen, check, read);
   return total;
 }
 
@@ -73,9 +92,10 @@ async function countUnlistedBottles(client: ReceivingDb, scope: CustodyScope, se
  * Bottles that were received but never set up, where the read has no total for them because the place or its account
  * was switched off. A delivery that was set up has a row for each bottle, and those are found by their own reads.
  */
-async function countUnlistedPackages(client: ReceivingDb, scope: CustodyScope): Promise<number> {
+async function countUnlistedPackages(client: ReceivingDb, scope: CustodyScope, check: Check): Promise<number> {
   const rows: z.infer<typeof hiddenBalanceSchema>[] = [];
   for (let cursor: [string, string] | undefined; ;) {
+    check.goOn();
     let query = client.from("stock_balances").select("owner_tenant_id,lot_id,account_id,quantity,account:stock_accounts(id),"
       + "lot:stock_lots!inner(disposition:receipt_line_dispositions!inner(line:receipt_lines!inner(venue_id)))")
       .eq("owner_tenant_id", scope.tenantId).eq("unit_kind", "package").gt("quantity", 0).is("account", null)
@@ -91,25 +111,32 @@ async function countUnlistedPackages(client: ReceivingDb, scope: CustodyScope): 
   }
   if (rows.length === 0) return 0;
   const venue = venueRows(scope);
-  const setUp = new Set((await inChunks([...new Set(rows.map(row => row.lot_id))], chunk => readEveryPage({ client, table: "physical_bottles", columns: "id,owner_tenant_id,venue_id,lot_id",
-    schema: trackedSchema, maxRows: MAX_ROWS, inScope: venue.inScope, narrow: query => venue.narrow(query).in("lot_id", chunk) }))).map(row => row.lot_id));
+  const setUp = new Set<string>();
+  await inBatches([...new Set(rows.map(row => row.lot_id))], check, async chunk => {
+    for (const row of await readEveryPage({ client, table: "physical_bottles", columns: "id,owner_tenant_id,venue_id,lot_id", schema: trackedSchema,
+      maxRows: MAX_ROWS, inScope: venue.inScope, narrow: query => venue.narrow(query).in("lot_id", chunk) })) setUp.add(row.lot_id);
+  });
   return rows.filter(row => !setUp.has(row.lot_id)).reduce((sum, row) => sum + row.quantity, 0);
 }
 
 /**
  * What Count needs to know beyond live stock: which empty deliveries can still be counted, and how many bottles the
- * read could not list. A failure costs only that knowledge, never the stock itself, and neither check costs the other:
- * `unlistedBottles` is null whenever something wasn't checked, so full coverage is never claimed on a guess.
+ * read could not list. A failure or a slow answer costs only that knowledge, never the stock itself, and neither check
+ * costs the other: `unlistedBottles` is null whenever something wasn't checked, so full coverage is never claimed on a guess.
  */
 export async function withCountEvidence<T extends { lots: StockLot[]; bottles: LocatedBottle[] }>(client: ReceivingDb, scope: CustodyScope,
   stock: T): Promise<T & { unlistedBottles: number | null }> {
-  const orNull = <V>(read: Promise<V>, what: string): Promise<V | null> => read.catch(() => {
+  let over = false, timer: ReturnType<typeof setTimeout> | undefined;
+  const check: Check = { goOn: () => { if (over) throw new Error("count_evidence_too_slow"); } };
+  const timeUp = new Promise<never>((_, reject) => { timer = setTimeout(() => { over = true; reject(new Error("count_evidence_too_slow")); }, CHECK_LIMIT_MS); });
+  const inTime = <V>(read: Promise<V>, what: string): Promise<V | null> => Promise.race([read, timeUp]).catch(() => {
     console.error(`[pilot/stock] ${what} could not be checked for Count; full coverage can't be claimed`);
     return null;
   });
-  const places = [...stock.lots, ...stock.bottles].map(row => row.custodyLocationId);
-  const [emptied, unlisted] = await Promise.all([orNull(readEmptiedLots(client, scope, stock.lots), "emptied deliveries"),
-    orNull(Promise.all([countUnlistedBottles(client, scope, places), countUnlistedPackages(client, scope)]), "unlisted bottles")]);
-  return { ...stock, unlistedBottles: emptied && unlisted ? unlisted[0] + unlisted[1] : null,
-    lots: stock.lots.map(lot => emptied?.has(lot.lotId) ? { ...lot, setUpBefore: true as const } : lot) };
+  const places = [...stock.lots, ...stock.bottles].map(row => row.custodyLocationId), emptied = new Set<string>();
+  const [emptiedRead, unlisted] = await Promise.all([inTime(readEmptiedLots(client, scope, stock.lots, emptied, check).then(() => true), "emptied deliveries"),
+    inTime(Promise.all([countUnlistedBottles(client, scope, places, check), countUnlistedPackages(client, scope, check)]), "unlisted bottles")]);
+  clearTimeout(timer);
+  return { ...stock, unlistedBottles: emptiedRead && unlisted ? unlisted[0] + unlisted[1] : null,
+    lots: stock.lots.map(lot => emptied.has(lot.lotId) ? { ...lot, setUpBefore: true as const } : lot) };
 }

@@ -2,14 +2,15 @@ import { createHash, randomUUID } from "node:crypto";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { countFormKey, freshCountForm, readCountForm } from "@/domains/custody/count-form";
-import { readCountPlan } from "@/domains/custody/count-plan-recovery";
+import { countFormKey, countLotTargetKey, freshCountForm, readCountForm, saveCountForm } from "@/domains/custody/count-form";
+import { countPlanKey, readCountPlan } from "@/domains/custody/count-plan-recovery";
 import { canonicalCountSessionPayload } from "@/domains/custody/count-session";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import { freezePhysicalRequest, readPhysicalJournal, retainPhysicalOutcome } from "@/domains/custody/physical-recovery";
 import { canonicalPhysicalRequest, physicalRequestSchema, type PhysicalRequest } from "@/domains/custody/physical-request";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { CountClient } from "./count-client";
+import { countOutsideKey } from "./count-outside";
 
 vi.mock("motion/react", () => {
   const element = (tag: string) => function MockMotionElement(props: Record<string, unknown>) {
@@ -120,6 +121,23 @@ describe("sending an unanswered count again", () => {
     const page = await unanswered(); await page.close(); now = stock(1); const back = await tab();
     expect(back.container.querySelector("[data-count-outside-changed]")).not.toBeNull(); await back.press(AGAIN); expect(counts()).toHaveLength(1);
   });
+  it("can’t tell whether they changed when nothing says what the number was entered against", async () => {
+    const page = await unanswered(); await page.close(); localStorage.removeItem(countOutsideKey(readCountForm(localStorage, user, scope)!)); now = stock(1); const back = await tab();
+    await back.press(AGAIN); expect(counts()).toHaveLength(1); expect(back.asked()).toContain("can’t tell whether bottles outside this count changed");
+    await back.press(AGAIN); expect(counts()).toHaveLength(2); expect(counts()[1]).toEqual(counts()[0]);
+  });
+  it("can’t tell either when stock no longer lists what was counted", async () => {
+    now = stock(0); const page = await unanswered(); now = { ...stock(0), lots: [] }; await page.press(AGAIN);
+    expect(counts()).toHaveLength(1); expect(page.asked()).toContain("can’t tell whether bottles outside this count changed");
+  });
+  it("doesn’t compare brought-back numbers with what newer ones were entered against", async () => {
+    const page = await unanswered(), form = readCountForm(localStorage, user, scope)!; await page.close();
+    // A tab of an earlier version typed another number after the count went out, when two bottles more stood outside it.
+    saveCountForm(localStorage, { ...form, sealedTargets: Object.fromEntries(Object.keys(form.sealedTargets).map(key => [key, "4"])) });
+    localStorage.setItem(countOutsideKey(form), localStorage.getItem(countOutsideKey(form))!.replaceAll(":2}", ":4}")); now = stock(4);
+    const back = await tab(); await back.press("Bring back the sent numbers to check"); expect(back.container.querySelector<HTMLInputElement>(`input[aria-label^="${SEALED}"]`)?.value).toBe("3");
+    await back.tick(); await back.press(AGAIN); expect(counts()).toHaveLength(1); expect(back.asked()).toContain("can’t tell whether bottles outside this count changed");
+  });
 });
 
 describe("two tabs with one count", () => {
@@ -130,6 +148,18 @@ describe("two tabs with one count", () => {
     await second.press("Discard this count and start over");
     expect(second.said()).toContain("This count was sent or changed in another tab"); expect(readCountForm(localStorage, user, scope)).not.toBeNull(); expect(plan().slices[0].status).toBe("active");
     await act(async () => release()); expect(first.said()).toContain(RECORDED); expect(journal()?.status).toBe("confirmed");
+  });
+  it("takes no number and no tick for a count the other tab has sent", async () => {
+    const first = await tab(); await first.start(); const second = await tab(), third = await tab(); await first.tick(); answers = ["lost"]; await first.press("Record count");
+    const form = localStorage.getItem(countFormKey(user, scope));
+    await second.type(SEALED, "1"); expect(second.said()).toContain("This count was sent or changed in another tab"); expect(localStorage.getItem(countFormKey(user, scope))).toBe(form);
+    await act(async () => third.container.querySelector<HTMLInputElement>("input[data-count-review-key]")!.click()); expect(third.said()).toContain("This count was sent or changed in another tab");
+  });
+  it("counts a part as done when its count was recorded, also when the numbers on screen are newer ones", async () => {
+    const page = await tab(); await page.start(); await page.type(SEALED, "3"); await page.tick(); const form = readCountForm(localStorage, user, scope)!; await page.press("Record count"); await page.close();
+    saveCountForm(localStorage, { ...form, sealedTargets: Object.fromEntries(Object.keys(form.sealedTargets).map(key => [key, "1"])) });
+    const back = await tab(); expect(back.said()).not.toContain(RECORDED); await back.press("Discard this count and start over");
+    expect(plan().slices[0].status).toBe("complete"); expect(back.said()).toContain("That count was recorded with the numbers that were sent"); expect(back.said()).toContain("weren’t recorded and are cleared");
   });
   it("finds out what became of a sent count whose numbers are gone, from the request itself", async () => {
     const page = await tab(); await page.start(); await page.type(SEALED, "3"); await page.tick(); answers = ["lost"]; await page.press("Record count"); await page.close();
@@ -162,6 +192,43 @@ describe("closing a count", () => {
     await page.press("Discard this count and start over");
     expect(page.said()).toContain("This count is closed and its numbers are kept for reading"); expect(page.said()).not.toContain("stay open");
     full = false; await page.press("Clear this closed count"); expect(readCountForm(backing, user, scope)).toBeNull(); expect(plan().slices[0].status).toBe("planned");
+  });
+  /** This device, with a rule for what it refuses to write or remove. */
+  function device(refuse: (key: string, writing: boolean) => Error | null) {
+    const backing = window.localStorage, ask = (key: string, writing: boolean) => { const error = refuse(key, writing); if (error) throw error; };
+    vi.spyOn(window, "localStorage", "get").mockReturnValue({ getItem: backing.getItem.bind(backing), get length() { return backing.length; }, key: backing.key.bind(backing),
+      removeItem: (key: string) => { ask(key, false); backing.removeItem(key); }, setItem: (key: string, value: string) => { ask(key, true); backing.setItem(key, value); } } as unknown as Storage);
+    return backing;
+  }
+  async function refused(value = "3") { const page = await tab(); await page.start(); await page.type(SEALED, value); await page.tick(); answers = ["stale"]; await page.press("Record count"); return page; }
+  const kept = (page: Awaited<ReturnType<typeof tab>>) => page.container.querySelector('[aria-label="Numbers not recorded"]');
+  it("closes a refused count whose numbers are gone, keeps what was sent, and starts its part again", async () => {
+    const page = await tab(); await page.start(); await page.type(SEALED, "3"); await page.tick(); answers = ["lost", "stale"]; await page.press("Record count"); await page.close();
+    localStorage.removeItem(countFormKey(user, scope)); const back = await tab(); await back.press(AGAIN); await back.press(AGAIN); expect(journal()?.status).toBe("stale"); expect(plan().slices[0].status).toBe("active");
+    await back.press("Discard and reload stock"); expect(journal()).toBeNull(); expect(kept(back)?.textContent).toContain("3 bottles (expected 4)");
+    expect(back.said()).toContain("The count was closed without recording"); expect(back.said()).toContain("Part 1 of 1 · 2 lines · ready to start");
+    await back.start(); expect(sent.at(-1)?.operationKey).not.toBe(sent[0].operationKey); await back.tick(); await back.press("Record count"); expect(back.said()).toContain(RECORDED);
+  });
+  it("closes a refused count on a full device by letting go of finished plans", async () => {
+    const page = await refused(), archive = `${countPlanKey(user, scope)}:archive:${id(1)}`; localStorage.setItem(archive, "finished");
+    const backing = device((key, writing) => writing && localStorage.getItem(archive) !== null ? new DOMException("full", "QuotaExceededError") : null);
+    await page.press("Discard and reload stock"); expect(backing.getItem(archive)).toBeNull(); expect(journal()).toBeNull(); expect(kept(page)?.textContent).toContain("3 sealed"); expect(plan().slices[0].status).toBe("planned");
+  });
+  it("names the button that finishes closing a refused count, and says it is closed only once it is", async () => {
+    const page = await refused(); let stop: "plan" | "entry" | null = "plan";
+    device((key, writing) => stop === "plan" && writing && key.startsWith("terroir:count-plan:") || stop === "entry" && !writing && key.includes("physical") ? new Error("refused") : null);
+    await page.press("Discard and reload stock"); expect(page.said()).toContain("Press “Discard and reload stock” to try again."); expect(page.said()).not.toContain("Press “Clear this closed count”");
+    stop = "entry"; await page.press("Discard and reload stock"); expect(journal()?.status).toBe("stale"); expect(page.said()).toContain("The entry is still saved"); expect(page.said()).not.toContain("The count was closed without recording");
+    await page.close(); stop = null; const back = await tab(); await back.press("Discard and reload stock");
+    expect(journal()).toBeNull(); expect(back.said()).toContain("The count was closed without recording"); expect(kept(back)?.textContent).toContain("3 sealed"); expect(plan().slices[0].status).toBe("planned");
+  });
+  it("keeps the refused numbers until a recorded count covers all of them", async () => {
+    const page = await refused(); await page.press("Discard and reload stock"); await page.close();
+    const key = `${countFormKey(user, scope)}:refused`, copy = JSON.parse(localStorage.getItem(key)!), other = { lotId: id(34), custodyLocationId: RACK };
+    copy.session.sessionId = id(44); copy.session.lots.push({ ...other, packageCount: 1, postingVersion: 1 }); copy.session.selector.lotLocations.push(other); copy.session.display.lots.push({ ...other, locationLabel: "Rack", wineName: "Wine" });
+    copy.sealedTargets[countLotTargetKey(other)] = "1"; localStorage.setItem(key, JSON.stringify(copy));
+    const back = await tab(); expect(kept(back)?.textContent).toContain("Numbers from the last count that wasn’t recorded");
+    await back.start(); await back.tick(); await back.press("Record count"); await back.press("Start another count"); expect(kept(back)).not.toBeNull(); expect(localStorage.getItem(key)).not.toBeNull();
   });
   it("leaves no ticks or outside amounts behind for closed counts", async () => {
     const page = await tab();

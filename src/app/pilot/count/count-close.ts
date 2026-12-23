@@ -1,21 +1,38 @@
-import { clearCountForm, countFormKey, readCountForm, readCountFormSnapshot, readCountRetiredSessions, readLegacyAmbiguousForm, retireCountSession, type CountForm } from "@/domains/custody/count-form";
-import { completeCountPlanSession, completeSentCountSlice, restartCountPlanSession } from "@/domains/custody/count-plan-recovery";
-import { storedKeys } from "@/domains/custody/count-plan-storage";
-import type { CustodyScope } from "@/domains/custody/contract";
+import { clearCountForm, countFormKey, countLotTargetKey, readCountForm, readCountFormSnapshot, readCountRetiredSessions, readLegacyAmbiguousForm, retireCountSession, type CountForm } from "@/domains/custody/count-form";
+import { completeCountPlanSession, completeSentCountSlice, countPlanKey, restartCountPlanSession, restartSentCountSlice } from "@/domains/custody/count-plan-recovery";
+import { isDeviceFull, pruneCountPlanArchives, savingRoom, storedKeys } from "@/domains/custody/count-plan-storage";
+import { sameScope, type CustodyScope } from "@/domains/custody/contract";
 import { readPhysicalJournalSnapshot, type RecoveryStorage } from "@/domains/custody/physical-recovery";
-import type { PhysicalRequest } from "@/domains/custody/physical-request";
+import { physicalRequestSchema, type PhysicalRequest } from "@/domains/custody/physical-request";
 import { countOutsideKey } from "./count-outside";
 import { countReviewKey } from "./count-progress";
 
+type CountRequest = Extract<PhysicalRequest, { action: "count" }>;
 const uuid = () => crypto.randomUUID();
 const refusedKey = (user: string, scope: CustodyScope) => `${countFormKey(user, scope)}:refused`;
 
-/** The numbers of the last count that was refused and then discarded, for reading only. Null when there are none to show. */
-export function readRefusedCount(storage: RecoveryStorage | null, user: string, scope: CustodyScope): CountForm | null {
+/** The last count that was refused and then discarded: its numbers, or the request when only that was left on the device. */
+export type RefusedCount = { sessionId: string } & ({ form: CountForm } | { sent: CountRequest });
+/** For reading only. Null when there is none to show. */
+export function readRefusedCount(storage: RecoveryStorage | null, user: string, scope: CustodyScope): RefusedCount | null {
   try {
     const raw = storage?.getItem(refusedKey(user, scope)) ?? null;
-    return raw === null ? null : readCountFormSnapshot({ getItem: () => raw, setItem: () => {}, removeItem: () => {} }, user, scope).form;
+    if (raw === null) return null;
+    const { sent } = JSON.parse(raw) as { sent?: unknown };
+    if (sent === undefined) {
+      const { form } = readCountFormSnapshot({ getItem: () => raw, setItem: () => {}, removeItem: () => {} }, user, scope);
+      return form && { sessionId: form.session.sessionId, form };
+    }
+    const request = physicalRequestSchema.parse(sent);
+    return request.action === "count" && request.actorUserId === user && sameScope(request.scope, scope) ? { sessionId: request.command.sessionId, sent: request } : null;
   } catch { return null; }
+}
+/** Every line of the refused count was counted again by this one, so there is nothing left to look back at. */
+function covers({ session }: CountForm, refused: RefusedCount): boolean {
+  const mine = new Set([...session.bottles.map(row => row.bottleId), ...session.lots.map(countLotTargetKey)]);
+  const theirs = "form" in refused ? [...refused.form.session.bottles.map(row => row.bottleId), ...refused.form.session.lots.map(countLotTargetKey)]
+    : [...refused.sent.command.entries.map(row => row.bottleId), ...refused.sent.command.sealedEntries.map(countLotTargetKey)];
+  return theirs.every(key => mine.has(key));
 }
 /**
  * Ticks and outside amounts of counts that are closed for good. Nothing reads them again, and left behind they slowly
@@ -33,7 +50,27 @@ export function clearClosedCountRecords(storage: RecoveryStorage | null, user: s
 }
 
 export type CloseResult = { ok: true } | { ok: false; closed: boolean; message: string };
-const AGAIN = "Press “Clear this closed count” to try again.";
+const AGAIN = "Press “Clear this closed count” to try again.", AGAIN_REFUSED = "Press “Discard and reload stock” to try again.";
+const CHANGED = "This count was sent or changed in another tab, so nothing more was cleared. Reload the page to see what became of it.";
+const NOT_KEPT = "This device couldn’t keep a copy of your numbers, so nothing was discarded.";
+const NOT_CLOSED = "The count couldn’t be closed. Your numbers are still saved.";
+
+/** Keeps the numbers of a refused count to look back at. On a full device, what is only left over from closed counts goes first. */
+function keepRefused(storage: RecoveryStorage, user: string, scope: CustodyScope, raw: string): boolean {
+  const key = refusedKey(user, scope), write = () => storage.setItem(key, raw);
+  try {
+    try { write(); }
+    catch (error) { if (!isDeviceFull(error)) throw error; clearClosedCountRecords(storage, user, scope); savingRoom(storage, countPlanKey(user, scope), write); }
+    return storage.getItem(key) === raw;
+  } catch { return false; }
+}
+/** Closing needs a little space itself, so it is tried once more after making room. */
+function retire(storage: RecoveryStorage | null, user: string, scope: CustodyScope, sessionId: string): boolean {
+  if (retireCountSession(storage, user, scope, sessionId)) return true;
+  if (!storage) return false;
+  try { clearClosedCountRecords(storage, user, scope); pruneCountPlanArchives(storage, countPlanKey(user, scope), 0); } catch { return false; }
+  return retireCountSession(storage, user, scope, sessionId);
+}
 /**
  * Closes the count on this device in steps that can each be repeated, so a failure half way, or a closed tab, is
  * finished by asking again: first it can never be recorded any more, then the plan moves on (recorded) or gets the same
@@ -42,25 +79,43 @@ const AGAIN = "Press “Clear this closed count” to try again.";
  */
 export function closeCount(storage: RecoveryStorage | null, form: CountForm, outcome: "recorded" | "discarded" | "refused", current: () => boolean): CloseResult {
   const user = form.actorUserId, scope = form.session.scope;
-  const changed = (closed: boolean): CloseResult => ({ ok: false, closed, message: "This count was sent or changed in another tab, so nothing more was cleared. Reload the page to see what became of it." });
+  const changed = (closed: boolean): CloseResult => ({ ok: false, closed, message: CHANGED });
+  const again = outcome === "refused" ? AGAIN_REFUSED : AGAIN;
   if (!current()) return changed(false);
-  if (outcome === "refused") {
-    try {
-      const raw = JSON.stringify(form), key = refusedKey(user, scope);
-      storage!.setItem(key, raw); if (storage!.getItem(key) !== raw) throw new Error("not_retained");
-    } catch { return { ok: false, closed: false, message: "This device couldn’t keep a copy of your numbers, so nothing was discarded." }; }
-  }
-  if (!retireCountSession(storage, user, scope, form.session.sessionId)) return { ok: false, closed: false, message: "The count couldn’t be closed. Your numbers are still saved." };
+  if (outcome === "refused" && !(storage && keepRefused(storage, user, scope, JSON.stringify(form)))) return { ok: false, closed: false, message: NOT_KEPT };
+  if (!retire(storage, user, scope, form.session.sessionId)) return { ok: false, closed: false, message: NOT_CLOSED };
   if (!current()) return changed(true);
   try {
     if (outcome === "recorded") completeCountPlanSession(storage, user, scope, form.session);
     else restartCountPlanSession(storage, user, scope, form.session, uuid);
-  } catch { return { ok: false, closed: true, message: `This count is closed and its numbers are kept for reading, but the count plan couldn’t be updated yet. ${AGAIN}` }; }
-  if (!clearCountForm(storage, user, scope)) return { ok: false, closed: true, message: `This count is closed, but its numbers couldn’t be cleared from this device yet. ${AGAIN}` };
+  } catch { return { ok: false, closed: true, message: `This count is closed and its numbers are kept for reading, but the count plan couldn’t be updated yet. ${again}` }; }
+  if (!clearCountForm(storage, user, scope)) return { ok: false, closed: true, message: `This count is closed, but its numbers couldn’t be cleared from this device yet. ${again}` };
   try {
     storage!.removeItem(countReviewKey(form)); storage!.removeItem(countOutsideKey(form));
-    if (outcome === "recorded") storage!.removeItem(refusedKey(user, scope));
+    const refused = outcome === "recorded" ? readRefusedCount(storage, user, scope) : null;
+    if (refused && covers(form, refused)) storage!.removeItem(refusedKey(user, scope));
   } catch { /* Only space is lost. */ }
+  clearClosedCountRecords(storage, user, scope);
+  return { ok: true };
+}
+
+/**
+ * The same for a refused count whose numbers are gone from this device, for example because another tab closed it. What
+ * was sent is kept to look back at, and its part of the plan starts again. Null when other numbers are saved here, also
+ * ones that can't be read: they are not this count's to close.
+ */
+export function closeSentCount(storage: RecoveryStorage | null, request: CountRequest, current: () => boolean): CloseResult | null {
+  const user = request.actorUserId, scope = request.scope, sessionId = request.command.sessionId;
+  try {
+    if (!storage) return { ok: false, closed: false, message: NOT_KEPT };
+    if (storage.getItem(countFormKey(user, scope)) !== null) return null;
+  } catch { return { ok: false, closed: false, message: NOT_KEPT }; }
+  if (!current()) return { ok: false, closed: false, message: CHANGED };
+  // A close that stopped half way may have kept more than the request holds.
+  if (readRefusedCount(storage, user, scope)?.sessionId !== sessionId && !keepRefused(storage, user, scope, JSON.stringify({ sent: request }))) return { ok: false, closed: false, message: NOT_KEPT };
+  if (!retire(storage, user, scope, sessionId)) return { ok: false, closed: false, message: "The count couldn’t be closed. What was sent is still saved. " + AGAIN_REFUSED };
+  try { restartSentCountSlice(storage, user, scope, request.operationKey, sessionId, uuid); }
+  catch { return { ok: false, closed: true, message: `This count is closed and its numbers are kept for reading, but the count plan couldn’t be updated yet. ${AGAIN_REFUSED}` }; }
   clearClosedCountRecords(storage, user, scope);
   return { ok: true };
 }

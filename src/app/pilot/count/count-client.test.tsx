@@ -464,7 +464,9 @@ describe("C10 complete frozen attempt review and recovery",()=>{
   expect(view.container.textContent).not.toContain("Count recorded. Stock was updated to match your count at the time");await click(button(view.container,"Check and send again"));expect(sent).toHaveLength(1);expect(localStorage.getItem(key)).toBe(raw);
   await click(button(view.container,"Bring back the sent numbers to check"));expect(sent).toHaveLength(1);expect(view.container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("350");expect(view.container.querySelector('[aria-label="Other saved numbers"]')?.textContent).toContain("300 ml");expect(button(view.container,"Check and send again").disabled).toBe(true);
   const pending=readPhysicalJournal(localStorage,workspace.actorUserId,scope,"count");if(!pending.ok||!pending.journal)throw new Error("fixture");expect(JSON.parse(localStorage.getItem(countConflictArchiveKey(different,pending.journal.request))!).conflictingFormRaw).toBe(raw);
-  await reviewAll(view.container);await click(button(view.container,"Check and send again"));expect(sent).toHaveLength(2);expect(sent[1]).toBe(sent[0]);expect(view.container.textContent).toContain("Count recorded. Stock was updated to match your count at the time");
+  // Nothing says what the brought-back numbers were entered against, so the first press only warns.
+  await reviewAll(view.container);await click(button(view.container,"Check and send again"));expect(sent).toHaveLength(1);expect(view.container.textContent).toContain("can’t tell whether bottles outside this count changed");
+  await click(button(view.container,"Check and send again"));expect(sent).toHaveLength(2);expect(sent[1]).toBe(sent[0]);expect(view.container.textContent).toContain("Count recorded. Stock was updated to match your count at the time");
   await act(async()=>view.root.unmount());roots.splice(roots.indexOf(view.root),1);const reloaded=await mount();expect(reloaded.container.querySelector('[aria-label="Other saved numbers"]')?.textContent).toContain("300 ml");expect(reloaded.container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("350");
  });
  it("does not label a300 form recorded by a350 receipt, keeping both until explicit recovery",async()=>{
@@ -529,10 +531,10 @@ describe("C10 durable frozen recovery ordering",()=>{
 describe("C10 fourth recovery original displayed prestate",()=>{
  it("stale A preserves editable B's250 and fresh reviews without archive poisoning or a POST",async()=>{
   const setup=await retained350Attempt(2,true),backing=window.localStorage,formKey=countFormKey(workspace.actorUserId,scope),reviewKey=countReviewKey(setup.different),journalKey=physicalRecoveryKey(workspace.actorUserId,scope,"count"),pending=backing.getItem(journalKey)!;
-  // B opened the same cutoff before this journal was available to it. Do not
+  // B opened and edited the same cutoff before this journal was available to it (afterwards it couldn't). Do not
   // deliver a storage event to A until its recovery click has been tested.
-  backing.removeItem(journalKey);const b=await mount();backing.setItem(journalKey,pending);
-  await type(b.container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!,"250");await reviewAll(b.container);
+  backing.removeItem(journalKey);const b=await mount();
+  await type(b.container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!,"250");await reviewAll(b.container);backing.setItem(journalKey,pending);
   const bForm=backing.getItem(formKey),bReviews=backing.getItem(reviewKey),saved=readPhysicalJournal(backing,workspace.actorUserId,scope,"count");if(!saved.ok||!saved.journal)throw new Error("fixture");const archiveKey=countConflictArchiveKey(setup.different,saved.journal.request);let writes=0;
   const adapter=vi.spyOn(window,"localStorage","get").mockReturnValue({getItem:backing.getItem.bind(backing),setItem:(key:string,raw:string)=>{writes++;backing.setItem(key,raw);},removeItem:(key:string)=>{writes++;backing.removeItem(key);}} as Storage);
   await click(button(setup.view.container,"Bring back the sent numbers to check"));expect(writes).toBe(0);expect(backing.getItem(formKey)).toBe(bForm);expect(backing.getItem(reviewKey)).toBe(bReviews);expect(backing.getItem(archiveKey)).toBeNull();expect(backing.getItem(journalKey)).toBe(pending);expect(setup.sent).toHaveLength(1);expect(b.container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("250");adapter.mockRestore();

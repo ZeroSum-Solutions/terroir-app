@@ -41,6 +41,8 @@ function compareWalk(a: WalkPosition, b: WalkPosition): number {
     || collator.compare(x.producerName, y.producerName) || collator.compare(x.wineName, y.wineName)
     || (x.vintageYear ?? 0) - (y.vintageYear ?? 0) || exact(x.vintageKind, y.vintageKind) || x.volumeMl - y.volumeMl || exact(x.packageId, y.packageId);
 }
+/** Such bottles are on record, but no line of the plan can stand for them. */
+const UNTOTALLED = "Sealed bottles without a sealed lot/location balance";
 type Unit = { id: string; position: WalkPosition; targets: CountPlan["targets"] };
 /**
  * What is counted as one: an open bottle, or every lot of one package at one place. Names are captured per delivery and
@@ -93,7 +95,7 @@ function stockUnits(data: StockWorkspace): Unit[] {
     if (target) { target.quantity += 1; continue; }
     position.set(key, row);
     untotalled.set(key, { key, kind: "lot", bottleId: null, lotId: row.bottle.lotId, custodyLocationId: row.custodyLocationId,
-      label: `${row.locationLabel} · ${row.identity.wineName}`, quantity: 1, disposition: "unsupported", reason: "Sealed bottles without a sealed lot/location balance" });
+      label: `${row.locationLabel} · ${row.identity.wineName}`, quantity: 1, disposition: "unsupported", reason: UNTOTALLED });
   }
   return walkUnits([...targets, ...untotalled.values()], position);
 }
@@ -124,6 +126,6 @@ export function countPlanCoverage(plan: CountPlan) {
   const unsupported = plan.targets.filter(target => target.disposition === "unsupported").length;
   const excluded = plan.targets.filter(target => target.disposition === "excluded").length;
   const counted = plan.slices.filter(slice => slice.status === "complete").reduce((sum, slice) => sum + countSelectorKeys(slice.selector).length, 0);
-  return { observed: plan.targets.length, planned, unsupported, excluded, counted, completeEligibleCoverage: planned > 0 && counted === planned,
+  return { observed: plan.targets.length, planned, unsupported, excluded, counted, completeEligibleCoverage: planned > 0 && counted === planned && !plan.targets.some(target => target.reason === UNTOTALLED),
     fullVenueCompletion: false as const };
 }

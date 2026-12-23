@@ -73,7 +73,8 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
    restore(token,storage);setNotice(stored.status==="confirmed"?"Recorded.":"");if(stored.status==="confirmed")callback.current(stored.request);return true;
   }catch{return false;}
  }
- function abandonRejected(){if(!accessCurrent()||busyRef.current||!snapshot.current)return;try{const next=clearPhysicalSnapshot(operationStorage(),snapshot.current);restore(next,operationStorage());setNotice("Discarded. Stock is reloading; enter it again once it shows.");callback.current();}catch{setBlocked(true);setNotice("The entry is still saved; this device couldn’t remove it. Reload the page.");}}
+ /** True only when the refused entry is gone from this device. */
+ function abandonRejected():boolean{if(!accessCurrent()||busyRef.current||!snapshot.current)return false;try{const next=clearPhysicalSnapshot(operationStorage(),snapshot.current);restore(next,operationStorage());setNotice("Discarded. Stock is reloading; enter it again once it shows.");callback.current();return true;}catch{setBlocked(true);setNotice("The entry is still saved; this device couldn’t remove it. Reload the page.");return false;}}
  function isRetainedCurrent(){try{if(!accessCurrent()||!snapshot.current)return false;assertPhysicalSnapshot(operationStorage(),snapshot.current);return true;}catch{return false;}}
  return {journal,snapshot:displayedSnapshot,notice,blocked,busy,submit,abandonRejected,isRetainedCurrent,pending:journal!==null&&journal.status!=="confirmed"};
 }

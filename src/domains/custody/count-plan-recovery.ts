@@ -1,5 +1,5 @@
 import { countPlanSchema, type CountPlan } from "./count-plan";
-import { parseCountPlan, pruneCountPlanArchives, serializeCountPlan } from "./count-plan-storage";
+import { isDeviceFull, parseCountPlan, pruneCountPlanArchives, savingRoom, serializeCountPlan } from "./count-plan-storage";
 import { countSessionSchema, type CountSession } from "./count-session";
 import { custodyId, custodyScopeSchema, sameScope, type CustodyScope } from "./contract";
 import { readPhysicalJournalSnapshot, type RecoveryStorage } from "./physical-recovery";
@@ -18,7 +18,7 @@ export function readCountPlan(storage: RecoveryStorage | null, user: string, sco
 export function saveCountPlan(storage: RecoveryStorage | null, plan: CountPlan, expectedRaw: string | null): string {
   const parsed = countPlanSchema.parse(plan); const current = readCountPlan(storage, plan.actorUserId, plan.scope);
   if (current.raw !== expectedRaw) throw new Error("count_plan_changed");
-  const raw = serializeCountPlan(parsed); storage!.setItem(current.key, raw);
+  const raw = serializeCountPlan(parsed); savingRoom(storage!, current.key, () => storage!.setItem(current.key, raw));
   if (storage!.getItem(current.key) !== raw) throw new Error("count_plan_readback_failed");
   return raw;
 }
@@ -27,12 +27,9 @@ export function saveCountPlan(storage: RecoveryStorage | null, plan: CountPlan, 
  * has no count here yet, from this tab or another: the answer has to find the plan it was sent with.
  */
 export function editCountPlan(storage: RecoveryStorage | null, plan: CountPlan, expectedRaw: string | null): string {
-  const journal = readPhysicalJournalSnapshot(storage, plan.actorUserId, plan.scope, "count").journal, request = journal?.request;
+  const request = readPhysicalJournalSnapshot(storage, plan.actorUserId, plan.scope, "count").journal?.request;
   const saved = readCountPlan(storage, plan.actorUserId, plan.scope).plan;
-  const started = journal?.status === "confirmed" ? countSessionSchema.safeParse(journal.receipt) : null;
-  // A started count this screen can't show never opens, so nothing waits for it.
-  const unusable = started?.success && started.data.lots.some(lot => lot.packageCount > 1000);
-  if (!unusable && request?.action === "begin_count" && saved?.slices.some(slice => slice.beginOperationKey === request.operationKey && slice.status === "planned")) {
+  if (request?.action === "begin_count" && saved?.slices.some(slice => slice.beginOperationKey === request.operationKey && slice.status === "planned")) {
     throw new Error("count_begin_pending");
   }
   return saveCountPlan(storage, plan, expectedRaw);
@@ -74,22 +71,34 @@ export function completeSentCountSlice(storage: RecoveryStorage | null, user: st
   const slice = current.plan?.slices.find(row => row.countOperationKey === countOperationKey && row.sessionId === sessionId);
   if (slice) completeSlice(storage, current, slice.index, sessionId);
 }
+/** The same part is ready to count again, with new keys and a new review. */
+function restartSlice(storage: RecoveryStorage | null, current: ReturnType<typeof readCountPlan>, index: number, uuid: () => string) {
+  const plan = current.plan!;
+  if (index < plan.currentIndex) return;
+  if (index !== plan.currentIndex) throw new Error("count_plan_changed");
+  saveCountPlan(storage, { ...plan, slices: plan.slices.map(row => row.index === index
+    ? { ...row, beginOperationKey: uuid(), countOperationKey: uuid(), status: "planned", sessionId: null, reviewed: false } : row) }, current.raw);
+}
 /**
- * The person closed the part without recording it: the same part is ready to count again, with new keys and a new
- * review. A plan that no longer names this session's start was already changed this way, so repeating it does nothing;
- * so does a part that an earlier version of the app set aside.
+ * The person closed the part without recording it, so it starts again. A plan that no longer names this session's
+ * start was already changed this way, so repeating it does nothing; so does a part that an earlier version set aside.
  */
 export function restartCountPlanSession(storage: RecoveryStorage | null, user: string, scope: CustodyScope, session: CountSession, uuid: () => string) {
   if (session.version === 1) return;
   const current = readCountPlan(storage, user, scope);
   if (!current.plan?.slices.some(row => row.beginOperationKey === session.operationKey)) return;
-  const slice = matchingCountSlice(current.plan, session);
-  if (slice.index < current.plan.currentIndex) return;
-  if (slice.index !== current.plan.currentIndex) throw new Error("count_plan_changed");
-  saveCountPlan(storage, { ...current.plan, slices: current.plan.slices.map(row => row.index === slice.index
-    ? { ...row, beginOperationKey: uuid(), countOperationKey: uuid(), status: "planned", sessionId: null, reviewed: false } : row) }, current.raw);
+  restartSlice(storage, current, matchingCountSlice(current.plan, session).index, uuid);
 }
-/** The person leaves the part that comes next out of this count, so the plan can go on without it. */
+/** A sent count whose numbers are no longer on this device was refused: its part starts again. Repeating it does nothing. */
+export function restartSentCountSlice(storage: RecoveryStorage | null, user: string, scope: CustodyScope, countOperationKey: string, sessionId: string, uuid: () => string) {
+  const current = readCountPlan(storage, user, scope);
+  const slice = current.plan?.slices.find(row => row.countOperationKey === countOperationKey && row.sessionId === sessionId);
+  if (slice) restartSlice(storage, current, slice.index, uuid);
+}
+/**
+ * The person leaves the part that comes next out of this count, so the plan can go on without it. It is saved as
+ * "rejected", like a part whose start was refused: earlier versions of the app read that word, and both stay uncounted.
+ */
 export function skipCountSlice(storage: RecoveryStorage | null, plan: CountPlan, expectedRaw: string | null): { plan: CountPlan; raw: string } {
   const slice = plan.slices[plan.currentIndex];
   if (slice?.status !== "planned") throw new Error("count_plan_changed");
@@ -99,16 +108,7 @@ export function skipCountSlice(storage: RecoveryStorage | null, plan: CountPlan,
 }
 /** Finished plans kept beside the current one. */
 const ARCHIVES_KEPT = 2;
-/** Finished plans are only kept for reference, so on a full device they go before a new count is refused. */
-function makingRoom<T>(storage: RecoveryStorage, planKey: string, write: () => T): T {
-  try { return write(); }
-  catch (error) {
-    // A refusal of this file's own isn't about space, and making room wouldn't change it.
-    if (error instanceof Error && error.message.startsWith("count_")) throw error;
-    pruneCountPlanArchives(storage, planKey, 0); return write();
-  }
-}
-/** Explicit replan only after every previous slice is resolved; archive exact bytes. */
+/** Explicit replan only after every previous slice is resolved; archive exact bytes, unless the device has no room for that. */
 export function replaceResolvedCountPlan(storage: RecoveryStorage | null, next: CountPlan, expectedRaw: string | null) {
   const current = readCountPlan(storage, next.actorUserId, next.scope);
   if (current.raw !== expectedRaw || current.plan && current.plan.currentIndex !== current.plan.slices.length) throw new Error("count_plan_unresolved");
@@ -117,10 +117,12 @@ export function replaceResolvedCountPlan(storage: RecoveryStorage | null, next: 
     pruneCountPlanArchives(storage!, current.key, ARCHIVES_KEPT - 1);
     const existing = storage!.getItem(archive);
     if (existing !== null && existing !== current.raw) throw new Error("count_plan_archive_collision");
-    makingRoom(storage!, current.key, () => storage!.setItem(archive, current.raw!));
-    if (storage!.getItem(archive) !== current.raw) throw new Error("count_plan_archive_failed");
+    try {
+      savingRoom(storage!, current.key, () => storage!.setItem(archive, current.raw!));
+      if (storage!.getItem(archive) !== current.raw) throw new Error("count_plan_archive_failed");
+    } catch (error) { if (!isDeviceFull(error)) throw error; /* The copy is for reference only: the new count goes on without it. */ }
   }
-  return makingRoom(storage!, current.key, () => editCountPlan(storage, next, current.raw));
+  return editCountPlan(storage, next, current.raw);
 }
 
 /** Only an explicitly cleared, named begin rejection resolves an unstarted slice. */

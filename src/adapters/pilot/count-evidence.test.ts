@@ -2,38 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import type { LocatedBottle, StockLot } from "@/domains/custody/stock-read";
 import { withCountEvidence } from "./count-evidence";
+import { fakeEvidenceDb as fake, type Row } from "./count-evidence.test-helper";
 import { readDeliveryDates, type StockReceipt } from "./physical-stock-dates";
 import type { ReceivingDb } from "./receiving-catalog";
 
-type Row = Record<string, unknown>;
-type Call = [string, ...unknown[]];
-/** Answers the filters these readers send, over plain rows. */
-function fake(tables: Record<string, Row[]>, failing: string[] = []) {
-  const asked: { table: string; calls: Call[] }[] = [];
-  const client = { from(table: string) {
-    const calls: Call[] = []; asked.push({ table, calls });
-    const query: Row = {};
-    for (const method of ["select", "eq", "in", "is", "or", "not", "gt", "lt", "order", "range"]) query[method] = (...args: unknown[]) => { calls.push([method, ...args]); return query; };
-    query.then = (resolve: (value: unknown) => unknown) => {
-      if (failing.includes(table)) return Promise.resolve({ data: null, count: null, error: { message: "refused" } }).then(resolve);
-      const rows = (tables[table] ?? []).filter(row => calls.every(([method, column, value, list]) => {
-        // A second page is asked for with a cursor over both ids; these tables fit in one.
-        if (method === "or") return false;
-        const at = String(column).split(".").reduce<unknown>((value, key) => (value as Row)?.[key], row) as string;
-        if (method === "is") return at === value;
-        if (method === "eq") return at === value;
-        if (method === "in") return (value as unknown[]).includes(at);
-        if (method === "gt") return at > (value as string);
-        if (method === "lt") return at < (value as string);
-        return method !== "not" || !String(list).slice(1, -1).split(",").includes(at);
-      }));
-      const head = (calls.find(call => call[0] === "select")?.[2] as { head?: boolean } | undefined)?.head;
-      return Promise.resolve(head ? { data: null, count: rows.length, error: null } : { data: rows, error: null }).then(resolve);
-    };
-    return query;
-  } } as unknown as ReceivingDb;
-  return { client, asked };
-}
 const owner = { owner_tenant_id: scope.tenantId, venue_id: scope.venueId };
 const identity = { wineId: bottle.wineId, packageId: id(16), producerName: "Grower", wineName: "Wine", vintageKind: "unknown" as const, vintageYear: null, volumeMl: 750 };
 const lot = (n: number, change: Partial<StockLot> = {}): StockLot => ({ lotId: id(n), tenantId: scope.tenantId, venueId: scope.venueId, custodyLocationId: id(15),
@@ -90,15 +62,47 @@ describe("what a count needs beyond live stock", () => {
   });
   it("keeps an emptied delivery countable when only the check for unlisted bottles fails", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    const { client } = fake({ physical_bottles: [tracked(100, 1)], stock_lots: [origin(1, 201)] }, ["stock_balances"]);
+    const { client } = fake({ physical_bottles: [tracked(100, 1)], stock_lots: [origin(1, 201)] }, { failing: ["stock_balances"] });
     const { lots, unlistedBottles } = await withCountEvidence(client, scope, { lots: [lot(1)], bottles: [] });
     expect(lots[0].setUpBefore).toBe(true); expect(unlistedBottles).toBeNull(); log.mockRestore();
   });
   it("keeps the stock and says nothing was checked when the evidence can't be read", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const stock = { lots: [lot(1)], bottles: [] as LocatedBottle[] };
-    expect(await withCountEvidence(fake({}, ["physical_bottles"]).client, scope, stock)).toEqual({ ...stock, unlistedBottles: null });
+    expect(await withCountEvidence(fake({}, { failing: ["physical_bottles"] }).client, scope, stock)).toEqual({ ...stock, unlistedBottles: null });
     log.mockRestore();
+  });
+  it("reads unlisted totals past the first page, on a cursor over both ids", async () => {
+    const balance = (lotN: number, accountN: number): Row => ({ owner_tenant_id: scope.tenantId, unit_kind: "package", lot_id: id(lotN), account_id: id(accountN), quantity: 1, account: null, lot: { disposition: { line: { venue_id: scope.venueId } } } });
+    // Two totals of one delivery fall on either side of a page, and the lower account id comes with the later delivery.
+    const { client, asked } = fake({ stock_balances: [balance(1, 905), balance(1, 906), balance(1, 907), balance(2, 901), balance(3, 902)] }, { pageLimit: 2 });
+    expect((await withCountEvidence(client, scope, { lots: [], bottles: [] })).unlistedBottles).toBe(5);
+    expect(asked.filter(read => read.table === "stock_balances")).toHaveLength(4);
+  });
+  const emptied = (count: number) => ({ lots: Array.from({ length: count }, (_, n) => lot(1000 + n)), bottles: [] as LocatedBottle[] });
+  const emptiedRows = (count: number) => ({ physical_bottles: Array.from({ length: count }, (_, n) => tracked(5000 + n, 1000 + n)), stock_lots: Array.from({ length: count }, (_, n) => origin(1000 + n, 9000 + n)) });
+  it("keeps what the other batches found when one batch is refused", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client } = fake(emptiedRows(120)), refusing = { from: (table: string) => { const query = client.from(table) as unknown as Row & { in: (column: string, ids: string[]) => unknown };
+      const named = query.in; query.in = (column, ids) => { if (table === "stock_lots" && ids.includes(id(1060))) query.then = (resolve: (value: unknown) => unknown) => Promise.resolve({ data: null, error: { message: "too long" } }).then(resolve); return named(column, ids); };
+      return query; } } as unknown as ReceivingDb;
+    const { lots, unlistedBottles } = await withCountEvidence(refusing, scope, emptied(120));
+    expect(lots.map(row => row.setUpBefore === true)).toEqual(lots.map((_, n) => n < 50 || n >= 100)); expect(unlistedBottles).toBeNull(); log.mockRestore();
+  });
+  it("gives stock back within seconds when a check never answers, with what the other found, and asks for nothing more", async () => {
+    vi.useFakeTimers(); const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { client, asked } = fake(emptiedRows(1), { silent: ["stock_balances"] }); const got: { answer?: Awaited<ReturnType<typeof withCountEvidence>> } = {};
+      void withCountEvidence(client, scope, emptied(1)).then(value => { got.answer = value; });
+      await vi.advanceTimersByTimeAsync(4_000); expect(got.answer).toBeUndefined(); await vi.advanceTimersByTimeAsync(2_000);
+      expect(got.answer?.unlistedBottles).toBeNull(); expect(got.answer?.lots[0].setUpBefore).toBe(true);
+      // Every request of the first batches hangs: the later batches are never asked for.
+      const stuck = fake(emptiedRows(500), { silent: ["physical_bottles"] }), late: typeof got = {};
+      void withCountEvidence(stuck.client, scope, emptied(500)).then(value => { late.answer = value; });
+      await vi.advanceTimersByTimeAsync(6_000); expect(late.answer).toMatchObject({ unlistedBottles: null }); expect(late.answer?.lots).toHaveLength(500);
+      const sentBy = stuck.asked.length; expect(sentBy).toBeLessThan(10); await vi.advanceTimersByTimeAsync(60_000); expect(stuck.asked).toHaveLength(sentBy); expect(asked.length).toBeGreaterThan(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); log.mockRestore(); }
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compareCountPlan, countPlanCoverage, createCountPlan, type CountPlan } from "./count-plan";
-import { bindCountPlanSession, completeCountPlanSession, completeSentCountSlice, countPlanKey, editCountPlan, readCountPlan, replaceResolvedCountPlan, resolveRejectedCountSlice, restartCountPlanSession, saveCountPlan, skipCountSlice } from "./count-plan-recovery";
+import { bindCountPlanSession, completeCountPlanSession, completeSentCountSlice, countPlanKey, editCountPlan, readCountPlan, replaceResolvedCountPlan, resolveRejectedCountSlice, restartCountPlanSession, restartSentCountSlice, saveCountPlan, skipCountSlice } from "./count-plan-recovery";
 import { parseCountPlan, serializeCountPlan } from "./count-plan-storage";
 import type { CountSession } from "./count-session";
 import { bottle, id, scope, TestStorage } from "./fixtures.test-helper";
@@ -35,6 +35,9 @@ describe("what a plan names", () => {
     const made = plan(data);
     expect(made.targets.filter(target => target.disposition === "unsupported")).toEqual([expect.objectContaining({ key: `lot:${id(30000)}:${RACK}`, quantity: 2, reason: "Sealed bottles without a sealed lot/location balance" })]);
     expect(countPlanCoverage(made)).toMatchObject({ planned: 2, unsupported: 1 });
+    const done: CountPlan = { ...made, currentIndex: 1, slices: [{ ...made.slices[0], status: "complete", sessionId: id(1) }] };
+    expect(countPlanCoverage(done)).toMatchObject({ planned: 2, counted: 2, completeEligibleCoverage: false });
+    const whole = plan(stock(2, 1)); expect(countPlanCoverage({ ...whole, currentIndex: 1, slices: [{ ...whole.slices[0], status: "complete", sessionId: id(1) }] }).completeEligibleCoverage).toBe(true);
   });
   it("plans a delivery that was set up and counted down to none, and leaves one never set up out", () => {
     const data = stock(2); data.bottles = []; data.lots = data.lots.map((row, i) => ({ ...row, packageCount: 0, materializedCount: 0, ...(i === 0 ? { setUpBefore: true } : {}) }));
@@ -55,6 +58,12 @@ describe("a plan fits the device", () => {
     const made = plan(stock(10000)), raw = serializeCountPlan(made);
     expect(made.slices).toHaveLength(100); expect(raw.length).toBeLessThan(1_500_000); expect(JSON.stringify(made).length).toBeGreaterThan(4_000_000);
     expect(parseCountPlan(raw)).toEqual(made);
+  });
+  it("still fits when no two of the 10,000 deliveries share a wine or a place", () => {
+    const data = stock(10000); data.bottles = [];
+    data.lots = data.lots.map((row, i) => ({ ...row, custodyLocationId: id(500000 + i), locationLabel: `Cellar aisle and shelf number ${i}`, identity: { ...row.identity, wineName: `Wine with an ordinary name ${i}` } }));
+    const made = plan(data), raw = serializeCountPlan(made);
+    expect(raw.length).toBeLessThan(2_000_000); expect(parseCountPlan(raw)).toEqual(made);
   });
   it("plans every line of a full workspace that also holds a finished bottle", () => {
     const data = stock(10000); data.bottles.push({ ...data.bottles[0], bottle: { ...bottle, bottleId: id(1), status: "closed", remainingMl: 0 } });
@@ -102,6 +111,33 @@ describe("a plan fits the device", () => {
   });
 });
 
+describe("a plan on a full device", () => {
+  /** A device with a finished plan to spare and no room beyond what it holds now. */
+  function full() {
+    const storage = new TestStorage(), at = countPlanKey(user, scope); let room = Infinity;
+    Object.defineProperty(storage, "length", { get: () => storage.values.size }); Object.assign(storage, { key: (index: number) => [...storage.values.keys()][index] ?? null });
+    const write = storage.setItem.bind(storage), used = (but?: string) => [...storage.values].reduce((sum, [name, text]) => sum + (name === but ? 0 : text.length), 0);
+    storage.setItem = (key: string, value: string) => { if (used(key) + value.length > room) throw new DOMException("full", "QuotaExceededError"); write(key, value); };
+    const first = plan(stock(0, 1)), done = saveCountPlan(storage, { ...first, currentIndex: 1, slices: [{ ...first.slices[0], status: "complete", sessionId: id(1) }] }, saveCountPlan(storage, first, null));
+    const made = plan(stock(0, 101)), raw = replaceResolvedCountPlan(storage, made, done); storage.setItem("unanswered", "kept");
+    return { storage, made, raw, fill: () => { room = used(); }, archives: () => [...storage.values.keys()].filter(key => key.startsWith(`${at}:archive:`)).length };
+  }
+  it("makes room for every change of a plan, not only for a new one", () => {
+    const steps: ((storage: TestStorage, made: CountPlan, raw: string) => unknown)[] = [
+      (storage, made, raw) => editCountPlan(storage, plan(stock(0, 102)), raw), (storage, made, raw) => skipCountSlice(storage, made, raw),
+      (storage, made) => bindCountPlanSession(storage, user, scope, sessionFor(made))];
+    for (const step of steps) {
+      const { storage, made, raw, fill, archives } = full(); expect(archives()).toBe(1); fill();
+      step(storage, made, raw); expect(saved(storage).raw).not.toBe(raw); expect(archives()).toBe(0); expect(storage.getItem("unanswered")).toBe("kept");
+    }
+  });
+  it("gives up no finished plan for a refusal that isn’t about space", () => {
+    const { storage, made, raw, archives } = full();
+    const write = storage.setItem.bind(storage); storage.setItem = (key: string, value: string) => { if (key === countPlanKey(user, scope)) throw new Error("refused"); write(key, value); };
+    expect(() => editCountPlan(storage, { ...made, slices: made.slices.map((slice, i) => i ? slice : { ...slice, reviewed: true }) }, raw)).toThrow("refused"); expect(archives()).toBe(1);
+  });
+});
+
 describe("a part and its answers", () => {
   function started(count = 1) {
     const storage = new TestStorage(), made = plan(stock(0, count)); made.slices[0].reviewed = true;
@@ -134,6 +170,13 @@ describe("a part and its answers", () => {
     const closed = saveCountPlan(storage, { ...skipped.plan, slices: [{ ...skipped.plan.slices[0], status: "retired", sessionId: id(9000) }, skipped.plan.slices[1]] }, skipped.raw);
     completeSentCountSlice(storage, user, scope, id(1), id(9000)); expect(saved(storage).raw).toBe(closed);
     completeSentCountSlice(storage, user, scope, made.slices[0].countOperationKey, id(9000)); expect(saved(storage).plan).toMatchObject({ currentIndex: 1, slices: [{ status: "complete" }, { status: "planned" }] });
+  });
+  it("makes the part of a refused count ready again from the request alone, once", () => {
+    const { storage, made } = started(101); bindCountPlanSession(storage, user, scope, sessionFor(made)); const key = made.slices[0].countOperationKey;
+    restartSentCountSlice(storage, user, scope, id(1), id(9000), uuid); expect(saved(storage).plan?.slices[0].status).toBe("active");
+    restartSentCountSlice(storage, user, scope, key, id(9000), uuid); const again = saved(storage);
+    expect(again.plan).toMatchObject({ currentIndex: 0, slices: [{ status: "planned", sessionId: null, reviewed: false }, { status: "planned" }] }); expect(again.plan?.slices[0].countOperationKey).not.toBe(key);
+    restartSentCountSlice(storage, user, scope, key, id(9000), uuid); expect(saved(storage).raw).toBe(again.raw);
   });
   it("lets a refused start be cleared when the plan it came from was replaced", () => {
     const { storage, made, raw } = started();

@@ -48,7 +48,7 @@ function namesake(target: Target, facts: StockFacts): ReactNode {
 }
 const expected = (line: PlanLine) => line.targets[0].kind === "bottle" ? `${line.quantity} ml expected` : `${plural(line.quantity, "sealed bottle")} expected`;
 
-export function CountSlicePlanner({ data, disabled, begin }: { data: StockWorkspace; disabled: boolean;
+export function CountSlicePlanner({ data, stockCurrent, disabled, begin }: { data: StockWorkspace; stockCurrent: boolean; disabled: boolean;
   begin: (selector: ExactCountSelector, operationKey: string, expectedRaw: string) => void }) {
   const accessCurrent = useWorkspaceAccess();
   const [state, setState] = useState<{ plan: CountPlan; raw: string | null } | null>(null);
@@ -96,7 +96,7 @@ export function CountSlicePlanner({ data, disabled, begin }: { data: StockWorksp
   const lines = planLines(plan, facts), countable = lines.filter(line => line.part !== null);
   const included = countable.filter(line => line.part === slice?.index).length, skipped = lines.length - countable.length;
   const counted = countable.filter(line => plan.slices[line.part!].status === "complete").length;
-  const coverage = coverageWords(plan, data, skipped);
+  const coverage = coverageWords(plan, data, skipped, stockCurrent);
   return <section aria-label="Count plan" className="space-y-md rounded-card border border-rule bg-surface p-md shadow-card">
     <h3 className="font-serif text-subheading">Start a count</h3>
     {slice ? <p className="text-body-lg">Part {slice.index + 1} of {plan.slices.length} · {plural(included, "line")} · {STATUS[slice.status] ?? slice.status}</p>

@@ -74,3 +74,16 @@ export function pruneCountPlanArchives(storage: RecoveryStorage, planKey: string
   });
   for (const { name } of archives.sort((a, b) => b.at - a.at).slice(keep)) storage.removeItem(name);
 }
+
+/** The browser has no room left on this device, whatever the page wanted to save. */
+export function isDeviceFull(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "name" in error && (error.name === "QuotaExceededError" || error.name === "NS_ERROR_DOM_QUOTA_REACHED");
+}
+/** Finished plans are only kept for reference, so on a full device they go before something a count needs is refused. */
+export function savingRoom<T>(storage: RecoveryStorage, planKey: string, write: () => T): T {
+  try { return write(); }
+  catch (error) {
+    if (!isDeviceFull(error)) throw error;
+    pruneCountPlanArchives(storage, planKey, 0); return write();
+  }
+}
