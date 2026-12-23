@@ -39,7 +39,7 @@ describe("an answer to a list change", () => {
     const replace = (target: Extract<ListChange, { action: "replace" }>["target"]): ListChange => ({ action: "replace", requestKey: id(9), ...who, approvalId: id(201), wine: rose, target });
     const answer = (more: object) => ({ version: 1, kind: "replace", ...who, approvalId: id(202), wine: { ...wine, packageId: id(102), wine: "Rosé" }, replaced: wine, outcome: "added", replayed: false, ...more }) as ListChangeAnswer;
     expect(changeAnswered(replace({ state: "new" }), id(101), answer({}))).toBe(true);
-    expect(changeAnswered(replace({ state: "new" }), id(101), answer({ outcome: "already_listed" }))).toBe(false);
+    expect(changeAnswered(replace({ state: "new" }), id(101), answer({ outcome: "already_listed" }))).toBe(true);
     expect(changeAnswered(replace({ state: "listed", approvalId: id(202) }), id(101), answer({ outcome: "already_listed" }))).toBe(true);
     expect(changeAnswered(replace({ state: "listed", approvalId: id(203) }), id(101), answer({ outcome: "already_listed" }))).toBe(false);
     expect(changeAnswered(replace({ state: "removed", approvalId: id(203) }), id(101), answer({ outcome: "listed_again" }))).toBe(true);

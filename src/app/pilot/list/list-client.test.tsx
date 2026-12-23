@@ -187,6 +187,16 @@ describe("correcting a wine", () => {
     expect(text()).not.toContain("Correct a wine");
   });
 
+  it("settles a correction the database answered with a wine listed meanwhile, and holds nothing back", async () => {
+    site.routes = { [`GET ${LIST}`]: target(null), [`POST ${LIST}`]: () => ({ ...done(), outcome: "already_listed" }) };
+    await correct("Village Rosé");
+    await press("Replace");
+    expect(text()).toContain("Replaced. Domaine Test Village Rosé is on the list.");
+    expect(text()).not.toContain("We couldn't confirm");
+    expect(sessionStorage.length).toBe(0);
+    expect(button("Set prices for Domaine")?.disabled).toBe(false);
+  });
+
   it("refuses the same wine here, and corrects only bottles", async () => {
     site.routes = { [`GET ${LIST}`]: () => page([row(1), row(2, "House Cider", { packageKind: "keg", volumeMl: 20000 })]) };
     await correct("  village  ROUGE");
