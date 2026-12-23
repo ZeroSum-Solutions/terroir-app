@@ -12,6 +12,8 @@ import { changeBottleForm, serviceFormMeaningful, type BottleForm, type ServiceF
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { clearUnreadableSent, closeMark, dropRefusedSent, keepSent, markFrom, markRequest, mayMark, takeBackSent, type SentMark } from "@/domains/custody/service-sent";
 import { createDisposalCommand } from "@/domains/custody/write-off";
+import { usePublishAssistantEntity } from "@/lib/pilot/assistant-entity";
+import { bottleToAskAbout } from "./ask-bottle";
 import { AvailabilityPanel } from "./availability-panel";
 import { BottleHistory } from "./bottle-history";
 import { LossesPanel } from "./losses/losses-panel";
@@ -29,7 +31,7 @@ import { useServiceEditor } from "./use-service-editor";
 import { operationStorage, usePhysicalOperation } from "./use-physical-operation";
 import { entrySummary, refsFor } from "./service-words";
 import { AccessNote, useVenueAbility } from "./venue-access";
-import { useWorkspaceAccess } from "./workspace-access";
+import { useWorkspaceAccess, useWorkspaceHidden } from "./workspace-access";
 import { bottleCommand, entryAwaiting, entryComplete, entryIsRecord, entryMarked, entryMatchesCommand, entryRecorded } from "./write-off/entry-state";
 import { markBlocker } from "./write-off/mark-blocker";
 import { MarkPanel } from "./write-off/mark-panel";
@@ -73,6 +75,11 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   // visible window may have added a different form while its ACK was pending.
   const operation = usePhysicalOperation(data, "service", () => refresh());
   const selected = data.bottles.find(({ bottle }) => bottle.bottleId === selectedId);
+  const bottleRef = refsFor(data.bottles.map(row => row.bottle.bottleId));
+  // Ask Terroir can be asked about the chosen bottle while it is on screen: on its card, or picked here to be moved by someone who can't pour.
+  const askable = canAct || historyFor === selectedId && selected?.bottle.status === "sealed";
+  const hidden = useWorkspaceHidden();
+  usePublishAssistantEntity(selected && askable && !hidden ? bottleToAskAbout(data.scope, selected, data.bottles, bottleRef) : null);
   const anyServiceDraft = Object.values(form.forms).some(serviceFormMeaningful);
   /** Entries can't be saved, removed or sent while stock is refreshing or out of date, so no button offers it. */
   const readBehind = readState !== "current";
@@ -115,7 +122,6 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const refusedRequest = operation.refusal?.code === "PHYSICAL_REVERSAL_INVALID" && operation.refusal.operationKey === operation.journal?.request.operationKey ? sent : null;
   const undoRefusal = refusedRequest?.kind === "undo" ? { key: refusedRequest.reversalOfOperationKey, words: "restoreStatus" in refusedRequest && refusedRequest.restoreStatus === "sealed" ? COUNTED_SINCE : UNDO_REFUSED } : null;
   if (undoRefusal && refusedUndos[undoRefusal.key] !== undoRefusal.words) setRefusedUndos({ ...refusedUndos, [undoRefusal.key]: undoRefusal.words });
-  const bottleRef = refsFor(data.bottles.map(row => row.bottle.bottleId));
   /** Undo last only works while that entry is the bottle's latest change; anything older is undone from its history. */
   const reversible = last && (last.kind === "pour" || last.kind === "waste") && last.bottleId === selectedId
     && selected?.bottle.stateVersion === last.expectedVersion + 1 ? last : null;

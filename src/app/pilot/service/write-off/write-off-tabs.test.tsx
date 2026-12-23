@@ -60,17 +60,24 @@ describe.each([["with", true], ["without", false]])("two tabs, %s the browser's 
     const { db, a, b, answer } = await pouring(), stock = db.hold("stock"); answer(); await tick();
     expect(a.text()).toContain("Stock is reloading. Then it’s marked"); expect(a.find("Mark as on the house")!.disabled).toBe(true); expect(a.find("Leave as an ordinary pour")!.disabled).toBe(true);
     // Only B hears of it, and its own stock read isn't held.
-    await tell(); await b.settle.call(null).catch(() => undefined);
+    await tell();
     await b.press("Leave as an ordinary pour"); expect(records()[0].outcome).toBe("left");
     stock(); await a.settle(); await tick(); expect(db.actions()).toEqual(["service"]); expect(db.comps).toHaveLength(0);
     await tell(); expect(a.text()).not.toContain("Marking it as on the house"); expect(a.text()).not.toContain(NOT_MARKED); expect(a.find("Mark as on the house")).toBeUndefined();
   });
   it("can't leave it as an ordinary pour once the other tab has started marking it", async () => {
-    const { db, a, b, answer } = await pouring(), mark = db.hold("comp"); answer(); await a.settle.call(null).catch(() => undefined); await vi.waitFor(() => expect(db.actions()).toEqual(["service", "comp"]));
+    const { db, a, b, answer } = await pouring(), mark = db.hold("comp"); answer(); await vi.waitFor(() => expect(db.actions()).toEqual(["service", "comp"]));
     expect(a.text()).toContain("Marking it as on the house (Guest)…"); expect(a.find("Leave as an ordinary pour")).toBeUndefined();
     await tell(); expect(b.text()).toContain("We couldn’t confirm it was marked"); expect(b.find("Leave as an ordinary pour")).toBeUndefined();
     await b.press("Check and send again"); expect(db.bodies[2]).toBe(db.bodies[1]); mark(); await a.settle(); await tell(); await a.settle(); await b.settle();
     expect(db.comps).toHaveLength(1); expect(records()[0].outcome).toBe("marked"); for (const tab of [a, b]) expect(tab.said()).toContain("The pour is recorded and marked as on the house.");
+  });
+  it("doesn't bring the pour's form back in the other tab once a refused mark is cleared", async () => {
+    const { db, a, b, answer } = await pouring(["ok", { code: "POUR_COMP_EXISTS" }]); answer(); await a.settle(); await tell(); await a.settle(); await b.settle();
+    expect(db.actions()).toEqual(["service", "comp"]); await a.press("Discard and reload stock"); await tell(); await a.settle(); await b.settle();
+    if (b.find("Load the other window’s entries")) await b.press("Load the other window’s entries");
+    for (const tab of [a, b]) { expect(tab.find("Record pour on the house")).toBeUndefined(); expect(tab.find("Mark as on the house")).toBeUndefined(); expect(tab.card(bottle.bottleId).textContent).not.toContain("changed since you started"); }
+    expect(records()[0].outcome).toBe("refused"); expect(db.sent).toHaveLength(2);
   });
   it("never sends two entries that were confirmed in two tabs at the same moment", async () => {
     const db = server(), a = await mount(), b = await mount(); const one = db.hold("service"), two = db.hold("write_off");

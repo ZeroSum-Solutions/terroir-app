@@ -62,6 +62,7 @@ it("shows loading, then denied, offline and failed as themselves and never as no
   let answer!: (response: Response) => void;
   vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(done => { answer = done; }))); await press("Today");
   expect(status()).toContain("Loading losses"); await act(async () => answer(Response.json({}, { status: 403 }))); expect(status()).toContain("so they are hidden");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({}, { status: 401 }))); await press("Load again"); expect(status()).toContain("so they are hidden");
   vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("network"); }));
   const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false); await press("Load again"); expect(status()).toContain("You’re offline"); online.mockRestore();
   for (const response of [() => new Response("<html>", { status: 404 }), () => new Response("<html>"), () => Response.json({}, { status: 503 }), () => Response.json({ version: 1 })]) {

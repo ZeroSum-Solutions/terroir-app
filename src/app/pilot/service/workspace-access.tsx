@@ -9,12 +9,17 @@ export function createWorkspaceAccess(owner: object) {
     grant(value: boolean) { active = value; },
     current(expected: number) { return active && generation === expected; } };
 }
-export const WorkspaceAccessContext = createContext<{ access: ReturnType<typeof createWorkspaceAccess>; generation: number; allowed: boolean; parentCurrent?: () => boolean; parentAllowed?: boolean } | null>(null);
+export const WorkspaceAccessContext = createContext<{ access: ReturnType<typeof createWorkspaceAccess>; generation: number; allowed: boolean; hidden?: boolean; parentCurrent?: () => boolean; parentAllowed?: boolean } | null>(null);
 
 /** For what the screen shows: false while access is being checked, so a control that would do nothing isn't offered. */
 export function useWorkspaceAllowed(): boolean {
   const lease = useContext(WorkspaceAccessContext);
   return !lease || lease.allowed && lease.parentAllowed !== false;
+}
+
+/** True while the whole screen is hidden for an access check. Nothing on it may be named elsewhere until that ends. */
+export function useWorkspaceHidden(): boolean {
+  return useContext(WorkspaceAccessContext)?.hidden === true;
 }
 
 /** A captured callback never regains permission after a revalidation boundary. */

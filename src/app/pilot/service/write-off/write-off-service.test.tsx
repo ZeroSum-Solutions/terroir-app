@@ -93,6 +93,20 @@ describe("what a refusal means", () => {
   });
 });
 
+describe("the exact entry", () => {
+  it("sends a note with any reason, and never one written for waste", async () => {
+    const { sent } = server(), screen = await mount(); await screen.quick(bottle.bottleId, "waste"); await screen.type("Amount wasted", "20"); await screen.type("Why", "Dropped glass");
+    await screen.pressIn(bottle.bottleId, "Broken or bad"); await screen.press("Other"); expect(screen.text()).not.toContain("Dropped glass"); expect([...screen.container.querySelectorAll("input")].map(item => item.value)).not.toContain("Dropped glass");
+    expect(screen.find("Take this bottle out of stock")!.disabled).toBe(true); await screen.press("Broken"); await screen.type("Note", "Fell off the rail"); await screen.press("Take this bottle out of stock");
+    expect(sent.map(request => request.command)).toEqual([expect.objectContaining({ kind: "write_off", reason: "broken", note: "Fell off the rail" })]);
+  });
+  it("names a sale whose answer was lost, after a reload too, and checks that same one", async () => {
+    const { bodies, events } = server(["lost"]); let screen = await mount(); await screen.quick(sealed.bottleId, "sell_bottle"); await screen.press("Record bottle sold"); await leave(); screen = await mount(); await screen.settle();
+    expect(screen.text()).toMatch(/whole bottle[^|]*Wine, bottle 000007/i); await screen.press("Check and send again");
+    expect(bodies[1]).toBe(bodies[0]); expect(events).toHaveLength(1); expect(screen.said()).toContain("Recorded."); expect(screen.card(sealed.bottleId).textContent).toContain("0 ml left");
+  });
+});
+
 describe("losses after stock changes", () => {
   it("says the list is behind after a write-off and an undo, and leaves the undone entry out once loaded again", async () => {
     server(); const screen = await mount(); await choose(screen, "First day", "2026-10-13"); await choose(screen, "Last day", "2026-10-15"); await screen.press("Show these days"); expect(lossesOf(screen)).toContain("Nothing was recorded");

@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { id, scope } from "@/domains/custody/fixtures.test-helper";
 import { bottle } from "@/domains/custody/fixtures.test-helper";
-import { createDisposalCommand, createPourCompCommand } from "@/domains/custody/write-off";
+import { canonicalPhysicalRequest, physicalRequestSchema } from "@/domains/custody/physical-request";
+import { canonicalDisposalPayload, canonicalPourCompPayload, createDisposalCommand, createPourCompCommand, previewDisposalCommand } from "@/domains/custody/write-off";
 import { POST } from "./route";
 
 const mocks = vi.hoisted(() => ({ resolve: vi.fn(), rpc: vi.fn() }));
@@ -35,15 +36,36 @@ describe("authenticated physical service route", () => {
     expect((await POST(request({ action: "begin_count", command: { version: 1, bottleIds: [id(31)], lotIds: [] } }))).status).toBe(400);
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
-  it("sends a write-off and a comp to their own database functions, and nothing else", async () => {
-    const writeOff = createDisposalCommand(bottle, scope, { operationKey: id(20), kind: "write_off", reason: "corked", note: null });
-    const comp = createPourCompCommand({ eventId: id(21), bottleId: bottle.bottleId, kind: "pour", before: bottle, after: { ...bottle, remainingMl: bottle.remainingMl - 100, stateVersion: bottle.stateVersion + 1 } }, scope,
-      { operationKey: id(20), reason: "guest", note: null });
-    for (const [action, command, name] of [["write_off", writeOff, "pilot_commit_write_off"], ["comp", comp, "pilot_commit_pour_comp"]] as const) {
-      mocks.rpc.mockClear(); await POST(request({ action, command }));
-      expect(mocks.rpc).toHaveBeenCalledOnce(); expect(mocks.rpc.mock.calls[0][0]).toBe(name);
-      expect(mocks.rpc.mock.calls[0][1]).toMatchObject({ p_tenant_id: scope.tenantId, p_venue_id: scope.venueId, p_operation_key: id(20), p_command: command });
+  const sealed = { ...bottle, status: "sealed" as const, remainingMl: bottle.capturedCapacityMl };
+  const pour = { eventId: id(21), bottleId: bottle.bottleId, kind: "pour" as const, before: bottle, after: { ...bottle, remainingMl: bottle.remainingMl - 100, stateVersion: bottle.stateVersion + 1 } };
+  const disposals = [
+    ["a write-off", bottle, createDisposalCommand(bottle, scope, { operationKey: id(20), kind: "write_off", reason: "corked", note: null })],
+    ["a whole-bottle sale", sealed, createDisposalCommand(sealed, scope, { operationKey: id(20), kind: "sell_bottle" })],
+    ["an undone write-off", { ...bottle, status: "closed" as const, remainingMl: 0 }, createDisposalCommand({ ...bottle, status: "closed", remainingMl: 0 }, scope,
+      { operationKey: id(20), kind: "undo", reversalOfOperationKey: id(22), restoreMl: 400, restoreStatus: "open", confirmsSameBottlePresent: true })],
+  ] as const;
+  const comp = createPourCompCommand(pour, scope, { operationKey: id(20), reason: "guest", note: null });
+  const cases = [
+    ...disposals.map(([name, before, command]) => ({ name, action: "write_off", rpc: "pilot_commit_write_off", command, receipt: { version: 1, kind: "bottle_disposal", ...scope, operationKey: id(20),
+      canonicalPayload: canonicalDisposalPayload(command), eventId: id(23), postState: previewDisposalCommand(command, before, scope), replayed: false } })),
+    { name: "a mark", action: "comp", rpc: "pilot_commit_pour_comp", command: comp, receipt: { version: 1, kind: "pour_comp", ...scope, operationKey: id(20),
+      canonicalPayload: canonicalPourCompPayload(comp), compId: id(23), pourEventId: id(21), stockEffect: "none", replayed: false } },
+  ];
+  it.each(cases)("sends $name to its own database function and answers with its receipt", async ({ action, command, rpc, receipt }) => {
+    mocks.rpc.mockResolvedValue({ data: receipt, error: null }); const response = await POST(request({ action, command })); expect(response.status).toBe(200);
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith(rpc, { p_tenant_id: scope.tenantId, p_venue_id: scope.venueId, p_operation_key: id(20), p_command: command });
+    const body = await response.json(); expect(body).toMatchObject({ actorUserId: id(90), scope, operationKey: id(20), receipt });
+    expect(body.canonicalRequest).toBe(canonicalPhysicalRequest(physicalRequestSchema.parse({ version: 1, actorUserId: id(90), scope, operationKey: id(20), action, command })));
+  });
+  it.each(cases)("doesn't call $name recorded when the receipt is for something else", async ({ action, command, receipt }) => {
+    for (const wrong of [{ operationKey: id(99) }, { venueId: id(99) }, { canonicalPayload: "[]" }, receipt.kind === "pour_comp" ? { pourEventId: id(99) } : { postState: { ...bottle, stateVersion: 99 } }]) {
+      mocks.rpc.mockResolvedValue({ data: { ...receipt, ...wrong }, error: null }); const response = await POST(request({ action, command }));
+      expect(response.status).toBe(503); expect((await response.json()).code).toBe("PHYSICAL_RECEIPT_MISMATCH");
     }
+  });
+  it.each([["write_off", "PHYSICAL_REVERSAL_INVALID"], ["write_off", "PHYSICAL_STALE_STATE"], ["comp", "POUR_COMP_EXISTS"], ["comp", "POUR_COMP_UNDONE"], ["comp", "POUR_COMP_UNAVAILABLE"]])("passes on why %s was refused: %s", async (action, code) => {
+    mocks.rpc.mockResolvedValue({ data: null, error: { message: code } }); const response = await POST(request({ action, command: action === "comp" ? comp : disposals[0][2] }));
+    expect(response.status).toBe(409); expect((await response.json()).code).toBe(code);
   });
   it("does not report a mismatched receipt as a successful stock effect", async () => {
     mocks.rpc.mockResolvedValue({ data: { version: 1, kind: "physical_materialize", ...scope,
