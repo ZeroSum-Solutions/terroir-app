@@ -100,7 +100,7 @@ function PosWorkspacePanel({actorUserId,scope,authority,onUntil}:{actorUserId:st
 </header>
  {!workspace.permission&&<p role="status">You don’t have access to sales records here. Nothing was read.</p>}{refreshing&&<p role="status" className="text-control">Updating sales records…</p>}{notice&&<p role="alert">{notice}</p>}{stale&&!refreshing&&<div className="space-y-xs text-control"><p>The list below is from before the last change. Load it again before you enter or match another sale.</p><PressButton onClick={()=>setRevision(v=>v+1)}>Try loading sales records again</PressButton></div>}{notice===POS_TOO_LARGE_MESSAGE&&<PosEndDate disabled={busy||periodLoading} onChoose={choosePeriod}/>}{unsaved&&<PosSavedEdits unsaved={unsaved} names={names} onRetry={keepMine} onKeepMine={keepMine} onUseOther={takeOther}/>}{blocked&&<div role="alert">
 <p>This device can’t save your sales edits, so nothing can be sent.</p>
-<PressButton onClick={()=>{if(accessCurrent()&&restoreFresh())setNotice("");}}>Try saving sales edits again</PressButton>
+<PressButton onClick={()=>{if(accessCurrent()&&restoreFresh()){setNotice("");rereadIfSettled(null);}}}>Try saving sales edits again</PressButton>
 </div>}
  {state?.journal&&<div aria-live="polite" className="break-words rounded-card border border-rule p-sm">
 <h4 className="font-serif text-subheading">{pending?"Sales record not confirmed yet":state.journal.status==="confirmed"?"Sales record saved":"Sales record refused"}</h4>

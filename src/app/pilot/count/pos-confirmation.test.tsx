@@ -198,6 +198,12 @@ describe("after a send", () => {
     expect(has(status === "rejected" ? "Sales record refused" : "Sales record saved")).toBe(true);
   });
 
+  it("reads the lists again when a settled result turns up once the device can be read", async () => {
+    localStorage.setItem(posKey(actorUserId, scope), "corrupt"); serve(); await open(); const before = reads.length;
+    otherTab({}, { request: link, label: "Match", status: "rejected" }); await click("Try saving sales edits again");
+    expect(reads.length).toBe(before + 1); expect(has("Sales record refused")).toBe(true); expect(has("can’t save your sales edits")).toBe(false);
+  });
+
   it("says the device couldn't clear a result, not that another tab changed it", async () => {
     otherTab({}, { request: observe, label: "Till 42", status: "confirmed", receipt }); serve(); await open();
     const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new Error("full"); });
