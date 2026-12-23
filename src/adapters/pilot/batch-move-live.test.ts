@@ -18,7 +18,7 @@ import { randomUUID } from "node:crypto";
 
 import { describe, expect, test } from "vitest";
 
-import { actorIdOf, insertBusinessGrant, ownerQuery, raiseGrantFlags, runLive, signIn, withLedgerFixture } from "@/adapters/agents/context/live.test-helper";
+import { actorIdOf, ownerQuery, raiseGrantFlags, runLive, signIn, withLedgerFixture } from "@/adapters/agents/context/live.test-helper";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { batchRequestSchema, type BatchRequest } from "@/domains/custody/batch-move";
 import { venuePlaceRequestSchema } from "@/domains/custody/venue-place-contract";
@@ -32,7 +32,7 @@ import { commitVenuePlace } from "./venue-places";
 const CLOSED = { setup: "pilot_materialize_bottles_batch", move: "pilot_commit_batch_move" } as const;
 
 describe.skipIf(!runLive).sequential("batch set-up and move are closed on the live schema and Auth", () => {
-  test("an owner and a manager with every stock permission are refused, and the single commands still work", async () => {
+  test("two people with every stock permission and a signed-out caller are refused, and the single commands still work", async () => {
     await withLedgerFixture(createPilotFreshFixture, async (seeded, markCommitted) => {
       const business = seeded.ids.businesses.a, { a1 } = seeded.ids.venues;
       const packageId = seeded.ids.catalog.packageId.toLowerCase();
@@ -42,12 +42,13 @@ describe.skipIf(!runLive).sequential("batch set-up and move are closed on the li
         return { session, client: session as unknown as ReceivingDb, actorUserId: seeded.actors[name].id,
           scope: { actorId: actorIdOf(seeded, name), tenantId: business.toLowerCase(), venueId: a1.toLowerCase() } };
       };
-      // The fixture has no manager by name: a1 is staff at this venue, here with every permission these commands ask for.
-      const owner = await signedIn("a1Cost"), manager = await signedIn("a1");
+      // Neither has the exact access of an owner or a manager. Each holds one grant for this venue, raised to every
+      // permission the batch commands ask for. a1Cost can also see and enter costs, and a1 cannot.
+      const costPerson = await signedIn("a1Cost"), stockPerson = await signedIn("a1");
 
       const lotIds: string[] = [];
       for (const count of ["3", "2"]) {
-        const receipt = await owner.session.rpc("pilot_commit_receipt", { p_business_id: business, p_venue_id: a1, p_operation_key: randomUUID(),
+        const receipt = await costPerson.session.rpc("pilot_commit_receipt", { p_business_id: business, p_venue_id: a1, p_operation_key: randomUUID(),
           p_command: { version: 1, kind: "receive", source_ref: "closed batch live", approval_id: seeded.ids.catalog.approvalId, package_id: seeded.ids.catalog.packageId, package_count: count } });
         expect(receipt.error).toBeNull();
         markCommitted();
@@ -57,13 +58,12 @@ describe.skipIf(!runLive).sequential("batch set-up and move are closed on the li
       expect(lotIds).toHaveLength(2);
 
       // The single commands: one delivery is set up and a bin is made.
-      await commitPhysicalRequest(owner.client, { version: 1, actorUserId: owner.actorUserId, scope: owner.scope, operationKey: randomUUID(),
+      await commitPhysicalRequest(costPerson.client, { version: 1, actorUserId: costPerson.actorUserId, scope: costPerson.scope, operationKey: randomUUID(),
         action: "materialize", command: { version: 1, lotId: lotIds[0] } });
       const [home] = ownerQuery(`select distinct custody_location_id from public.physical_bottles where lot_id = ${sqlLiteral(lotIds[0])}`);
       const bin = randomUUID();
-      await commitVenuePlace(manager.client, venuePlaceRequestSchema.parse({ actorUserId: manager.actorUserId, scope: manager.scope, operationKey: randomUUID(),
+      await commitVenuePlace(stockPerson.client, venuePlaceRequestSchema.parse({ actorUserId: stockPerson.actorUserId, scope: stockPerson.scope, operationKey: randomUUID(),
         command: { version: 1, kind: "create", placeId: bin, parentId: home, placeKind: "bin", name: "Closed batch bin" } }));
-      insertBusinessGrant(seeded, { actor: "a1Cost", businessId: business, role: "owner", viewCost: true, canCount: true, canReceive: true, canService: true, grantedBy: "a1Cost" });
 
       const stock = () => ownerQuery(["stock_operations", "stock_movements", "stock_postings", "stock_balances", "physical_bottles", "physical_stock_events"]
         .map((table) => `select '${table} ' || count(*) || ' ' || coalesce(md5(string_agg(t::text, '|' order by t::text)), '-')
@@ -73,7 +73,13 @@ describe.skipIf(!runLive).sequential("batch set-up and move are closed on the li
         setup: { version: 1, lotIds: [lotIds[1]] },
         move: { version: 1, kind: "batch_move", packageId, sourcePlaceId: home, destinationPlaceId: bin, quantity: 2, expectedSourceCount: 3, confirmsBottlesPresent: true },
       };
-      for (const person of [owner, manager]) {
+      const signedOut = seeded.createAnonymousClient();
+      for (const action of ["setup", "move"] as const) {
+        const refused = await signedOut.rpc(CLOSED[action], { p_tenant_id: business, p_venue_id: a1, p_operation_key: randomUUID(), p_command: commands[action] });
+        expect(refused.data).toBeNull();
+        expect(refused.error).toMatchObject({ code: "42501", message: `permission denied for function ${CLOSED[action]}` });
+      }
+      for (const person of [costPerson, stockPerson]) {
         for (const action of ["setup", "move"] as const) {
           const request = batchRequestSchema.parse({ version: 1, actorUserId: person.actorUserId, scope: person.scope, operationKey: randomUUID(), action, command: commands[action] });
           const refused = await person.session.rpc(CLOSED[action], { p_tenant_id: request.scope.tenantId, p_venue_id: request.scope.venueId,

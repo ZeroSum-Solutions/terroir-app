@@ -230,6 +230,7 @@ select ok(not has_function_privilege('anon','public.pilot_commit_batch_move(uuid
  and not has_function_privilege('anon','public.pilot_materialize_bottles_batch(uuid,uuid,uuid,jsonb)','execute')
  and not has_function_privilege('service_role','public.pilot_commit_batch_move(uuid,uuid,uuid,jsonb)','execute')
  and not has_function_privilege('service_role','public.pilot_materialize_bottles_batch(uuid,uuid,uuid,jsonb)','execute')
+ -- For authenticated, the next two lines see this suite's own grant above, made inside this transaction, not the migrated state.
  and has_function_privilege('authenticated','public.pilot_commit_batch_move(uuid,uuid,uuid,jsonb)','execute')
  and has_function_privilege('authenticated','public.pilot_materialize_bottles_batch(uuid,uuid,uuid,jsonb)','execute')
  and not has_function_privilege('authenticated','stock_internal.check_batch_move(public.stock_operations)','execute'),'only signed-in people reach the two commands');
