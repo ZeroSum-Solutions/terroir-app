@@ -148,6 +148,15 @@ describe("a bottle's history", () => {
     expect(lines[3]).toBe("- Jun 10, 1:00 AM UTC: Opened");
   });
 
+  it("says a bottle was written off, and that it was undone", async () => {
+    const off = event(3, "write_off", 600, 0), history = [event(1, "open", 750, 750), event(2, "pour", 750, 600), off];
+    const written = await ask("What happened to this bottle?", { bottles: [bottleRecord({ remainingMl: 0, events: history })] }, { entity: BOTTLE });
+    expect(written.text).toContain("Written off (600 ml), 0 ml left");
+    expect(written.text).not.toContain("undone later");
+    const undone = await ask("What happened to this bottle?", { bottles: [bottleRecord({ remainingMl: 600, events: [...history, event(4, "undo", 0, 600, off.eventId)] })] }, { entity: BOTTLE });
+    expect(undone.text).toContain("Written off (600 ml), 0 ml left (undone later)");
+  });
+
   it("says when nothing is recorded, when the bottle isn't on record, and when entries were cut", async () => {
     expect((await ask("What happened to this bottle?", { bottles: [bottleRecord()] }, { entity: BOTTLE })).text).toContain("Nothing has been recorded for it yet.");
     expect((await ask("What happened to this bottle?", {}, { entity: BOTTLE })).text).toContain("That bottle isn’t on record here.");

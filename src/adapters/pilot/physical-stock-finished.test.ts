@@ -58,7 +58,9 @@ describe("tracked bottles per lot", () => {
       const venue = generateVenue(seed);
       const before = materializedBefore(venue), stock = await read(venue);
       const live = new Set(stock.bottles.map((row) => row.bottle.lotId));
-      expect(stock.lots.map((lot) => [lot.lotId, lot.materializedCount])).toEqual(balanceRows(venue).map((row) => [row.lot_id, before.get(row.lot_id) ?? 0]));
+      expect(stock.lots.map((lot) => [lot.lotId, lot.materializedCount])).toEqual(balanceRows(venue).map((row) => [row.lot_id,
+        // A lot at zero whose every bottle retired is still a set-up one.
+        before.get(row.lot_id) ?? (row.quantity === 0 && venue.bottles.some((b) => b.lotId === row.lot_id) ? 1 : 0)]));
       lots += stock.lots.length;
       finishedOnly += stock.lots.filter((lot) => lot.materializedCount > 0 && !live.has(lot.lotId)).length;
     }

@@ -40,7 +40,7 @@ export function ServiceBottleList({ bottles, selected, hasDraft, query, onQuery,
       <h3 className="font-serif text-subheading">Finished bottle</h3>
       <ul aria-label="Finished bottle" className="mt-sm grid gap-sm sm:grid-cols-2">{renderCard(selected)}</ul>
     </div> : null}
-    <MoreSection title={`Sealed bottles ready to open (${sealed.length})`} hint="Open a new bottle when the last one runs out." forceOpen={!!term || selected?.bottle.status === "sealed"}>
+    <MoreSection title={`Sealed bottles ready to open (${sealed.length})`} hint="Open the next one, or record one as written off or sold whole." forceOpen={!!term || selected?.bottle.status === "sealed"}>
       {sealed.length ? <ul aria-label="Sealed bottles" className="grid gap-sm sm:grid-cols-2">{sealed.map(renderCard)}</ul>
         : <p className="text-control text-ink-soft">{term ? "No sealed bottles match." : `No sealed bottles here.${setupHint}`}</p>}
     </MoreSection>
