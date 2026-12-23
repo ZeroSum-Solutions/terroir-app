@@ -109,7 +109,7 @@ function runWindow(
     const view = runScopedReconciliation({
       scope, openingAt, cutoff, packages: ready,
       movements, observations, unmapped: [], events, links,
-      unavailableCounts: winesWithUnseenPackages(ready, wines, opening, closing),
+      unavailableCounts: winesWithUnseenPackages(ready, raw, wines, opening, closing),
     }, { labels, countLines: buildCountLines(raw.events) });
     return {
       packages: [...packages, ...view.packages],

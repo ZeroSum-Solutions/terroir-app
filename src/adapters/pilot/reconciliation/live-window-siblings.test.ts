@@ -113,4 +113,38 @@ describe("two vintages that mirror each other", () => {
     week.lot(4, 303, at(21, "10:00"), 6);
     expect(await swapOffered(week)).toEqual([true, true]);
   });
+
+  describe("with a third vintage that held nothing at either count", () => {
+    /** One bottle of C, sold long before the first count. */
+    const withEmptyC = () => {
+      const week = cellar();
+      week.lot(3, C, at(1, "10:00"), 1);
+      return week.service("open", at(3, "12:00"), 3, 60, 750, 750).service("pour", at(3, "13:00"), 3, 60, 750, 0).service("close", at(3, "14:00"), 3, 60, 0, 0);
+    };
+    const between = [{ closingSessionId: id(11) }, { openingAt: at(13, "23:00"), cutoff: at(20, "23:00") }];
+
+    it("are not, when a bottle of it was found and used up between the counts", async () => {
+      const week = withEmptyC().count(10, at(13, "23:00"), lines(5, 5)).count(12, at(15, "23:00"), [{ lot: 3, before: 0, after: 1 }]);
+      week.service("open", at(16, "12:00"), 3, 61, 750, 750).service("pour", at(16, "13:00"), 3, 61, 750, 0).service("close", at(16, "14:00"), 3, 61, 0, 0)
+        .count(11, at(20, "23:00"), lines(4, 6));
+      for (const params of between) expect(await swapOffered(week, params)).toEqual([false, false]);
+    });
+
+    it("are not, when a glass of it was rung up between the counts", async () => {
+      const week = withEmptyC().count(10, at(13, "23:00"), lines(5, 5)).sale(at(16, "20:00"), C, 750).count(11, at(20, "23:00"), lines(4, 6));
+      for (const params of [{}, ...between]) expect(await swapOffered(week, params)).toEqual([false, false]);
+    });
+
+    it("are not, when it was in both counts and then counted twice more on its own", async () => {
+      const none = { lot: 3, before: 0, after: 0 };
+      const week = withEmptyC().count(9, at(12, "23:00"), [none]).count(10, at(18, "23:00"), [...lines(5, 5), none]).sale(at(19, "20:00"), C, 750).count(11, at(19, "23:00"), [...lines(4, 6), none]);
+      week.count(12, at(20, "23:00"), [none]).count(13, at(21, "23:00"), [none]);
+      for (const params of [{}, { closingSessionId: id(11) }]) expect(await swapOffered(week, params)).toEqual([false, false]);
+    });
+
+    it("are offered, however the counts are named, when the first count was the first ever of it and found none", async () => {
+      const week = withEmptyC().count(10, at(19, "23:00"), [...lines(5, 5), { lot: 3, before: 0, after: 0 }]).count(11, at(20, "23:00"), lines(4, 6));
+      for (const params of [{}, { closingSessionId: id(11) }]) expect(await swapOffered(week, params)).toEqual([true, true]);
+    });
+  });
 });
