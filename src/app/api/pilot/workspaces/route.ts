@@ -69,7 +69,7 @@ export async function GET(request: Request): Promise<Response> {
     ];
     const parsed = z.array(workspaceContextSchema).safeParse(contexts);
     if (!parsed.success) { noteFailure(parsed.error); return pilotJson("Workspaces are temporarily unavailable.", 503); }
-    return Response.json({ contexts: parsed.data }, { headers: NO_STORE });
+    return Response.json({ accountId: personal.actorUserId, contexts: parsed.data }, { headers: NO_STORE });
   } catch (error) {
     noteFailure(error);
     return pilotJson("Workspaces are temporarily unavailable.", 503);
