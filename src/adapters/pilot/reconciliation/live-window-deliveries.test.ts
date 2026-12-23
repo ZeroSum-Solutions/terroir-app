@@ -168,3 +168,35 @@ describe("variance after a move", () => {
     expect(rowFor(await read(week), WINE)).toMatchObject({ status: "unavailable", message: expect.stringMatching(/not in the closing count/i) });
   });
 });
+
+describe("a delivery recorded after several counts of its wine", () => {
+  const nights = { first: { openingAt: at(17, "23:00"), cutoff: at(18, "23:00") }, second: { openingAt: at(18, "23:00"), cutoff: at(19, "23:00") } };
+  /** Five, six, then seven bottles, and only one delivered, after all three counts. */
+  const growing = () => {
+    const week = venueWeek();
+    week.lot(1, WINE, at(1, "10:00"), 5);
+    week.count(10, at(17, "23:00"), [{ lot: 1, after: 5 }]).count(11, at(18, "23:00"), [{ lot: 1, before: 5, after: 6 }])
+      .count(12, at(19, "23:00"), [{ lot: 1, before: 6, after: 7 }]);
+    week.lot(2, WINE, at(20, "10:00"), 1);
+    return week;
+  };
+
+  it("explains only the last count before it", async () => {
+    expect(rowFor(await read(growing(), nights.first), WINE)).toMatchObject({ variance: 750, unexplained: 750 });
+    expect(rowFor(await read(growing(), nights.second), WINE)).toMatchObject({ variance: 750, unexplained: 0 });
+  });
+
+  it("explains nothing when a later count was not read and may have covered the wine", async () => {
+    expect(rowFor(await read(growing(), { closingSessionId: id(11) }), WINE)).toMatchObject({ variance: 750, unexplained: 750 });
+  });
+
+  it("still explains the count of its own wine when only other wines were counted since", async () => {
+    const week = venueWeek();
+    week.lot(1, WINE, at(1, "10:00"), 5);
+    week.lot(3, 400, at(1, "10:00"), 2);
+    week.count(10, at(17, "23:00"), [{ lot: 1, after: 5 }]).count(11, at(18, "23:00"), [{ lot: 1, before: 5, after: 6 }])
+      .count(12, at(19, "23:00"), [{ lot: 3, after: 2 }]);
+    week.lot(2, WINE, at(20, "10:00"), 1);
+    expect(rowFor(await read(week), WINE)).toMatchObject({ variance: 750, unexplained: 0 });
+  });
+});

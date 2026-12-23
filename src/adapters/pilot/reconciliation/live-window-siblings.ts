@@ -11,6 +11,8 @@ export type VenueWines = {
   stock: StockRecord | null;
   /** When each package was counted, in every count that still stands, also those no wine is compared by. */
   countedAt: ReadonlyMap<string, readonly CountedTime[]>;
+  /** The first count after those read. What it covered is not known. */
+  firstUnread: bigint | null;
 };
 /** `foundNone`: the count found none and the records agreed. */
 type CountedTime = { at: bigint; foundNone: boolean };

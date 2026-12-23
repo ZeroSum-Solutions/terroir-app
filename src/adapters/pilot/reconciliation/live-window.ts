@@ -295,7 +295,8 @@ async function readWindow(
     pair.packages.push(toPackageInput(wine.closing.count, wine.closing.cutoff, wine.opening?.count));
     pairs.set(`${openingAt} ${cutoff}`, pair);
   }
-  const venueWines = { lotMeta, lots, stock, countedAt: countedTimes(history.examined) };
+  const venueWines = { lotMeta, lots, stock, countedAt: countedTimes(history.examined),
+    firstUnread: standing.find((s) => s.cutoffMicros > closing.cutoffMicros)?.cutoffMicros ?? null };
   const everyOpeningMissing = refused.length === wines.length && refused.every((item) => item.reason === MISSING_OPENING_ONE);
   const countLines = buildCountLines(history.events);
   for (const { wine, reason } of refused) {

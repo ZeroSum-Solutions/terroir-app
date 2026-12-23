@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { ReconciliationInput } from "./contract";
+import { micros, type ReconciliationInput } from "./contract";
+import { beforeNextCount } from "./deliveries";
 import { prepareEvidence } from "./evidence";
 import { reconcile } from "./index";
 import { pairReturns } from "./returns";
-import { chain, early, id, link, only, pour, refund, sale, shift, undo } from "./fixtures.test-helper";
+import { chain, early, id, link, only, pour, receipt, refund, reverse, sale, shift, undo } from "./fixtures.test-helper";
 
 type Observation = ReconciliationInput["observations"][number];
 const onDay = (day: number, time: string) => `2026-01-0${day}T${time}:00.000000Z`;
@@ -90,7 +91,9 @@ describe("a sale poured only after the count that a refund came before", () => {
 function nights(pool: Partial<ReconciliationInput>, counts: [at: string, ml: number][]) {
   return counts.slice(1).map(([cutoff, ml], n) => {
     const [openingAt, start] = counts[n];
-    const input = shift(ml, pool, { openingAt, cutoff }, { sealedPackageCount: Math.floor(start / 750), openMl: start % 750 });
+    const following = counts[n + 2];
+    const movements = beforeNextCount(pool.movements ?? [], () => (following ? micros(following[0]) : null));
+    const input = shift(ml, { ...pool, movements }, { openingAt, cutoff }, { sealedPackageCount: Math.floor(start / 750), openMl: start % 750 });
     input.packages[0].count.sessionId = id(500 + n);
     return only(reconcile(input));
   });
@@ -132,7 +135,7 @@ describe("three counts in a row", () => {
     expect(next).toMatchObject({ varianceMl: 150, unexplainedMl: 150 });
   });
 
-  it("never explains more than its own volume with one sale, pour or refund, over all counts together", () => {
+  it("never explains more than its own volume with one sale, pour, refund or delivery, over all counts together", () => {
     let seed = 7, busy = 0;
     const next = (n: number) => (seed = (seed * 48_271) % 2_147_483_647) % n;
     const minute = (n: number) => `${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`;
@@ -157,11 +160,18 @@ describe("three counts in a row", () => {
         observations.push(refunded(70 + n, when(next(4_600) - 200), { quantityMl }));
         volumes.set(id(70 + n), quantityMl);
       }
+      const movements: ReconciliationInput["movements"] = [];
+      for (let n = 0; n < 2; n += 1) {
+        const at = next(5_500);
+        movements.push({ ...receipt, id: id(110 + n), occurredAt: when(at) });
+        volumes.set(id(110 + n), 750);
+        if (next(4) === 0) movements.push({ ...reverse, id: id(120 + n), reversesMovementId: id(110 + n), occurredAt: when(at + next(1_500)) });
+      }
       const cutoffs = [0, 100 + next(500), 800 + next(1_000), 2_000 + next(1_000), 3_100 + next(1_400)];
       let stock = 3_000;
-      const counts = cutoffs.map((at): [string, number] => [when(at), stock += 150 * (next(6) - 1)]);
+      const counts = cutoffs.map((at): [string, number] => [when(at), stock += next(4) === 0 ? 750 : 150 * (next(6) - 1)]);
       const explained = new Map<string, number>();
-      const results = nights({ observations, events, links }, counts);
+      const results = nights({ observations, events, links, movements }, counts);
       for (const { kind, attributedMl, evidenceIds } of results.flatMap(row => row.candidates)) {
         for (const one of evidenceIds) {
           const key = `${one} ${Math.sign(attributedMl)}`, sum = (explained.get(key) ?? 0) + Math.abs(attributedMl);

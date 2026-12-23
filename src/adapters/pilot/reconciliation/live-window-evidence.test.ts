@@ -187,6 +187,26 @@ describe("a venue with many sales", () => {
     expect(rowFor(view, OTHER)).toMatchObject({ status: "available", variance: 0 });
     expect(rowFor(view, WINE)).toMatchObject({ status: "unavailable", message: expect.stringMatching(/more sales or stock changes between these two counts/) });
   }, 30_000);
+
+  it("cites every part of a refused count with its own time and quantity, and keeps the other vintage's dispute", async () => {
+    const week = venueWeek();
+    week.lot(1, WINE, at(1, "10:00"), 5);
+    week.lot(2, WINE, at(1, "10:00"), 2);
+    week.lot(3, OTHER, at(1, "10:00"), 5);
+    week.count(10, at(19, "23:00"), [{ lot: 1, after: 5 }, { lot: 2, after: 2 }, { lot: 3, after: 5 }]);
+    for (let n = 0; n < 10_001; n += 1) week.sale(at(20, "20:00"), WINE, 150);
+    week.sale(at(20, "20:00"), OTHER, 150, "till-x").sale(at(20, "20:00"), 400, 150, "till-x", "r2");
+    week.count(11, at(20, "22:00"), [{ lot: 1, after: 5 }]).count(12, at(20, "23:00"), [{ lot: 2, after: 2 }, { lot: 3, after: 5 }]);
+    const tables = week.tables();
+    // Two vintages of one wine are calculated together.
+    for (const lot of tables.stock_lots.data as { disposition: { line: { identity_snapshot: { wine_id: string } } } }[]) lot.disposition.line.identity_snapshot.wine_id = id(5300);
+    const view = await readLiveReconciliationWindow(stubDb(tables).client, SCOPE, {}, NOW);
+    const row = rowFor(view, WINE)!;
+    expect(row).toMatchObject({ status: "unavailable", message: expect.stringMatching(/more sales or stock changes/) });
+    expect(row.citations.map(({ occurredAt, detail }) => [occurredAt, detail]).sort()).toEqual([[at(20, "22:00"), "5 sealed"], [at(20, "23:00"), "2 sealed"]]);
+    expect(rowFor(view, OTHER)).toMatchObject({ status: "unavailable", reason: "ambiguous_revision" });
+    expect(view.exceptions).toHaveLength(1);
+  }, 30_000);
 });
 
 describe("counts far apart at a busy venue", () => {

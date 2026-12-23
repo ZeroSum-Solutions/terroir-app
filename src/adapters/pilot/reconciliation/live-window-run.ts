@@ -6,6 +6,7 @@ import {
   type ReconciliationResult,
   type VenueException,
 } from "@/domains/pilot/reconciliation/contract";
+import { beforeNextCount } from "@/domains/pilot/reconciliation/deliveries";
 import {
   buildCountLines,
   buildMovements,
@@ -64,16 +65,19 @@ export function reconcileWindow(
       ...window, packages: window.packages.filter((pkg) => firstHalf.has(pkg.wineId) === first),
     }));
   }
-  return [runWindow(scope, venue, wines, labels, window, opening) ?? {
-    packages: buildIncompletePackages(scope, window.openingAt, window.cutoff, window.packages, labels, TOO_MANY_RECORDS),
-    exceptions: [], result: null,
-  }];
+  return [runWindow(scope, venue, wines, labels, window, opening, true)!];
 }
 
-/** Null when the rows from `floor` on are more than one calculation takes. */
+/** The first count of a package after this comparison, or one that was not read and may be it. */
+function nextCountOf({ countedAt, firstUnread }: VenueWines, closing: bigint) {
+  return (packageId: string) => (countedAt.get(packageId) ?? []).map(({ at }) => at).filter((at) => at > closing)
+    .reduce((a, b) => (a === null || b < a ? b : a), firstUnread);
+}
+
+/** Null when the rows from `floor` on are more than one calculation takes, and `refuse` does not ask to say so for each wine. */
 function runWindow(
   scope: CustodyScope, venue: RawLiveWindowData, wines: VenueWines, labels: Record<string, PackageLabelOverride>,
-  window: WindowInput, floor: bigint,
+  window: WindowInput, floor: bigint, refuse = false,
 ): WindowRun | null {
   const { openingAt, cutoff } = window;
   const opening = micros(openingAt);
@@ -101,8 +105,14 @@ function runWindow(
     .map((l) => ({
       id: l.id, observationId: l.observation_id, physicalEventId: l.physical_event_id, linkedAt: parseInstant(l.linked_at),
     }));
-  const movements = [...buildMovements(raw, readyIds), ...buildLossMovements(raw, events, opening, closing)];
-  if ([events, observations, links, movements].some((rows) => rows.length > MAX_INPUT_ROWS)) return null;
+  const movements = [...beforeNextCount(buildMovements(raw, readyIds), nextCountOf(wines, closing)), ...buildLossMovements(raw, events, opening, closing)];
+  const countLines = buildCountLines(raw.events);
+  if ([events, observations, links, movements].some((rows) => rows.length > MAX_INPUT_ROWS)) {
+    return refuse ? {
+      packages: [...packages, ...buildIncompletePackages(scope, openingAt, cutoff, ready, labels, TOO_MANY_RECORDS, countLines)],
+      exceptions: external.exceptions, result: null,
+    } : null;
+  }
   try {
     // Unmapped POS import rows withhold source_record/occurred_at from authenticated SELECT (0163/0166);
     // unmapped completeness is explicitly surfaced via `unmappedPos.status = "unavailable"`.
@@ -110,7 +120,7 @@ function runWindow(
       scope, openingAt, cutoff, packages: ready,
       movements, observations, unmapped: [], events, links,
       unavailableCounts: winesWithUnseenPackages(ready, raw, wines, opening, closing),
-    }, { labels, countLines: buildCountLines(raw.events) });
+    }, { labels, countLines });
     return {
       packages: [...packages, ...view.packages],
       exceptions: [...view.exceptions, ...external.exceptions],
