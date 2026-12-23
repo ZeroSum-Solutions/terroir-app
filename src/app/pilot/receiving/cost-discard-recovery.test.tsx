@@ -5,6 +5,8 @@ import { preparePendingReceipt } from "./pending-receipt";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { useReceiving } from "./use-receiving";
 import { privateCostRecordSchema, type PrivateCostRecord } from "@/domains/pilot/receiving/cost-contract";
+import { saveDeliveryDraft } from "@/domains/pilot/receiving/delivery-storage";
+import { importDeliveryList } from "@/domains/pilot/receiving/delivery-import";
 import { receiptSubmissionSchema, scopeStorageKey } from "@/domains/pilot/receiving/review-draft";
 
 const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -379,5 +381,16 @@ describe("a discard on a device that never saw the row", () => {
     expect(record?.state).toBe("abandoned"); expect(pointer()).toBeNull();
     expect(keptRow()).toMatchObject({ status: "review", submission: null, confirmedRevision: null, accepted: "6" });
     expect(value.delivery.blocked).toBe(false); await act(async () => { expect(value.delivery.clear()).toBe(true); }); expect(value.delivery.draft?.rows).toEqual([]);
+  });
+  it("opens the row restored as the 101st of a full list, so Finish discarding ends and the list can be cleared", async () => {
+    await prepareSix("lost"); await unmount(); localStorage.clear(); sessionStorage.clear();
+    const text = `product,package_count,source_ref\n${Array.from({ length: 100 }, (_, index) => `Wine ${index},1,INV-${index}`).join("\n")}`;
+    saveDeliveryDraft(importDeliveryList(partition, text, () => crypto.randomUUID())); await mount();
+    expect(value.delivery.draft?.rows).toHaveLength(101); expect(value.cost.record?.state).toBe("prepared");
+    await act(async () => { expect(await value.cost.abandon()).toBe(true); }); await settle();
+    expect(record?.state).toBe("abandoned"); expect(pointer()).toBeNull(); expect(value.cost.blocked).toBe(false); expect(value.delivery.blocked).toBe(false);
+    expect(value.delivery.draft?.rows).toHaveLength(100); expect(value.delivery.draft?.activeRowId).toBeNull();
+    await act(async () => { expect(value.delivery.clear()).toBe(true); }); expect(value.delivery.draft?.rows).toEqual([]);
+    await reload(); expect(value.delivery.blocked).toBe(false); expect(value.delivery.draft?.rows).toEqual([]);
   });
 });
