@@ -1,5 +1,6 @@
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { MotionGlobalConfig } from "motion/react";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import type { StockLot, StockWorkspace } from "@/domains/custody/stock-read";
 import { emitProposalChanged } from "@/lib/pilot/assistant-events";
@@ -23,6 +24,8 @@ const may = (service: boolean, count: boolean) => transport.read.mockResolvedVal
 const total = (from: Element) => from.querySelector("h1 .sr-only")?.textContent;
 const links = (from: Element) => [...from.querySelectorAll("a")].map((item) => item.textContent);
 
+// happy-dom reports a cancelled animation as an unhandled error, which a browser does not.
+MotionGlobalConfig.skipAnimations = true;
 beforeEach(() => {
   transport.load.mockReset(); transport.leave.mockReset().mockReturnValue(false); may(true, true);
   vi.spyOn(window, "matchMedia").mockImplementation((media) => ({ media, matches: true, onchange: null, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: () => true }));

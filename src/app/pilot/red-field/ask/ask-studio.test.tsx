@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MotionGlobalConfig } from "motion/react";
 import { act } from "react";
 import { cleanup, click, mount } from "@/test/render";
 import type { AskPersona } from "./ask-model";
@@ -10,6 +11,8 @@ vi.mock("next/image", () => ({ default: ({ src, alt, className }: { src: string;
   <img src={src} alt={alt} className={className} />
 ) }));
 
+// happy-dom reports a cancelled animation as an unhandled error, which a browser does not.
+MotionGlobalConfig.skipAnimations = true;
 beforeEach(() => {
   vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
   vi.spyOn(window, "matchMedia").mockImplementation((media) => ({
