@@ -2,6 +2,7 @@ import { readOpenBottleOpenings } from "@/adapters/pilot/open-bottle-age";
 import { physicalContext } from "@/adapters/pilot/physical-api";
 import { sameScope } from "@/domains/custody/contract";
 import { openBottleAges, openBottleAgesSchema } from "@/domains/custody/open-bottle-age";
+import { noteFailure } from "@/lib/observability/note-failure";
 import { NO_STORE, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
 
 /**
@@ -23,7 +24,8 @@ export async function openAgeRoute(request: Request): Promise<Response> {
       return pilotJson("Venue access changed. Request open bottles again.", 403);
     }
     return Response.json(body, { headers: NO_STORE });
-  } catch {
+  } catch (error) {
+    noteFailure(error);
     return pilotJson("How long bottles have been open can't be read right now.", 503);
   }
 }

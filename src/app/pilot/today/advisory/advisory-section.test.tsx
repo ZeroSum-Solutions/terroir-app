@@ -145,6 +145,14 @@ describe("advice on Today", () => {
     expect(container.textContent).not.toContain("last count");
   });
 
+  it("says that counts can't be compared yet, without offering a retry that can't help", async () => {
+    answer = async () => brief([], { variance: "inconclusive" });
+    await render();
+    expect(container.textContent).toContain("Worth a look");
+    expect(container.textContent).toContain("Counts can't be compared with the records yet, so differences aren't known.");
+    expect(checkAgain()).toBeUndefined();
+  });
+
   it.each([
     ["the server answers 503", () => Promise.resolve(json(503, { message: "down" }))],
     ["the request fails", () => Promise.reject(new Error("offline"))],

@@ -2,6 +2,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { accessTables, id, located, openEvent, SCOPE, venueClient } from "@/adapters/pilot/brief/venue-rows.test-helper";
 import { openBottleAgesSchema } from "@/domains/custody/open-bottle-age";
+import { observePilotFailures } from "@/lib/observability/failure-observer";
+import { memorySink } from "@/lib/observability/failure-report";
+import { serve } from "@/lib/observability/observed-server.test-helper";
 import { openAgeRoute } from "./open-age-http";
 
 const mock = vi.hoisted(() => ({ create: vi.fn(), summary: vi.fn() }));
@@ -41,5 +44,16 @@ describe("GET /api/pilot/stock/open-age", () => {
     const response = await openAgeRoute(request());
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ message: "How long bottles have been open can't be read right now." });
+  });
+
+  it("puts the error behind a 503 in the failure record", async () => {
+    const sink = memorySink();
+    const stop = observePilotFailures(sink);
+    const server = await serve(() => openAgeRoute(request()));
+    signIn(["physical_stock_events"]);
+    expect((await fetch(`${server.origin}/api/pilot/stock/open-age`)).status).toBe(503);
+    stop();
+    await server.close();
+    expect(sink.records).toMatchObject([{ errorName: "OpenBottleAgeError" }]);
   });
 });

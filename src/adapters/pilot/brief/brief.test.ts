@@ -86,15 +86,15 @@ describe("readBrief", () => {
   });
 
   it.each([
-    ["the comparison is unavailable", { status: "unavailable" }],
-    ["there is no count yet", { windowSource: "empty", inputSha256: null, packages: [] }],
-    ["sales were left out", { posIncluded: false }],
-    ["nothing was compared", { inputSha256: null }],
-    ["the only wine is unavailable", { status: "partial", packages: [{ status: "unavailable", packageId: id(50), counted: null, unexplained: null, count: null }] }],
-  ])("gives no variance card, and no zero gap, when %s", async (_name, overrides) => {
+    ["the comparison is unavailable", "inconclusive", { status: "unavailable", inputSha256: null, packages: [] }],
+    ["there is no count yet", "ready", { windowSource: "empty", inputSha256: null, packages: [] }],
+    ["sales were left out", "inconclusive", { posIncluded: false }],
+    ["nothing was compared", "inconclusive", { inputSha256: null }],
+    ["the only wine is unavailable", "inconclusive", { status: "partial", packages: [{ status: "unavailable", packageId: id(50), counted: null, unexplained: null, count: null }] }],
+  ])("gives no variance card, and no zero gap, when %s", async (_name, state, overrides) => {
     mock.variance.mockResolvedValue(view(overrides));
     const brief = await readBrief(venue().client, SCOPE, ALL, NOW);
-    expect(brief.sources.variance).toBe("ready");
+    expect(brief.sources.variance).toBe(state);
     expect(brief.cards.some((card) => card.kind === "variance")).toBe(false);
   });
 
@@ -108,11 +108,13 @@ describe("readBrief", () => {
   it("gives up on a source that hangs and still answers with the others", async () => {
     vi.useFakeTimers();
     mock.variance.mockReturnValue(new Promise(() => undefined));
-    const reading = readBrief(venue().client, SCOPE, ALL, NOW);
+    const failures: unknown[] = [];
+    const reading = readBrief(venue().client, SCOPE, ALL, NOW, (error) => failures.push(error));
     await vi.advanceTimersByTimeAsync(SOURCE_READ_MS);
     const brief = await reading;
     expect(brief.sources).toEqual({ variance: "unavailable", open_too_long: "ready", count_overdue: "ready" });
     expect(brief.cards.map((card) => card.kind)).toEqual(["open_too_long", "count_overdue"]);
+    expect(failures).toMatchObject([{ name: "TimeoutError" }]);
     expect(vi.getTimerCount()).toBe(0);
   });
 

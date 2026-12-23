@@ -2,6 +2,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { accessTables, countSession, id, located, openEvent, SCOPE, sealedLot, venueClient, type Row } from "@/adapters/pilot/brief/venue-rows.test-helper";
 import { briefResponseSchema } from "@/domains/agents/brief";
+import { observePilotFailures } from "@/lib/observability/failure-observer";
+import { memorySink } from "@/lib/observability/failure-report";
+import { serve } from "@/lib/observability/observed-server.test-helper";
 import { FAKE_BUSINESS_B, FAKE_USER, FAKE_VENUE_B1 } from "@/test/fixtures/pilot-scope-client";
 import { briefRoute } from "./brief-http";
 
@@ -59,12 +62,16 @@ describe("GET /api/pilot/brief", () => {
   });
 
   it("answers 200 with a named gap when one source fails", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     signIn({ can_service: true, can_count: true }, ["physical_stock_events"]);
     const response = await briefRoute(request());
     expect(response.status).toBe(200);
     const { brief } = briefResponseSchema.parse(await response.json());
     expect(brief.sources.open_too_long).toBe("unavailable");
     expect(brief.cards.map((card) => card.kind)).toEqual(["count_overdue"]);
+    // The answer is a 200, so without this line a source that always fails would leave no trace.
+    expect(log.mock.calls.map(([line]) => JSON.parse(String(line)))).toMatchObject([{ route: "/api/pilot/brief", operation: "GET", errorName: "OpenBottleAgeError" }]);
+    log.mockRestore();
   });
 
   it.each([
@@ -86,5 +93,17 @@ describe("GET /api/pilot/brief", () => {
     const response = await briefRoute(request());
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ message: "Suggestions can't be checked right now." });
+  });
+
+  it("puts the error behind a 503 in the failure record, once and without its text", async () => {
+    const sink = memorySink();
+    const stop = observePilotFailures(sink);
+    const server = await serve(() => briefRoute(request()));
+    mock.create.mockRejectedValue(Object.assign(new Error("SECRET_TEXT"), { name: "AuthRetryableFetchError" }));
+    expect((await fetch(`${server.origin}/api/pilot/brief`)).status).toBe(503);
+    stop();
+    await server.close();
+    expect(sink.records).toMatchObject([{ errorName: "AuthRetryableFetchError" }]);
+    expect(JSON.stringify(sink.records)).not.toContain("SECRET_TEXT");
   });
 });

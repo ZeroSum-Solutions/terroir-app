@@ -24,14 +24,15 @@ export type BriefAccess = { reconcilePos: boolean; service: boolean; count: bool
 export const SOURCE_READ_MS = 10_000;
 
 /**
- * The parts of the comparison one card needs, or null when it gave no answer to build on. A
- * difference is used only when its row names the two counts it was measured between. Without them
+ * The parts of the comparison one card needs. Null when the venue has nothing to compare, and
+ * "inconclusive" when it has counts and not one of them could be compared. A difference is used only when its row names the two counts it was measured between. Without them
  * it may span an undone count, an uncounted delivery or an uncounted bottle, so the whole source is
  * refused: a gap that is not real is worse than none.
  */
-export function varianceInput(view: LiveReconciliationView, scope: CustodyScope): VarianceInput | null {
+export function varianceInput(view: LiveReconciliationView, scope: CustodyScope): VarianceInput | "inconclusive" | null {
   // Without sales the gap would be every glass sold, so a comparison that left them out is not evidence.
-  if (view.status === "unavailable" || view.windowSource === "empty" || !view.posIncluded) return null;
+  if (view.windowSource === "empty") return null;
+  if (view.inputSha256 === null || !view.posIncluded || view.packages.every((pkg) => pkg.status !== "available")) return "inconclusive";
   return {
     venueId: scope.venueId, cutoff: view.cutoff, inputSha256: view.inputSha256,
     gaps: view.packages.flatMap((pkg) => {
@@ -42,9 +43,9 @@ export function varianceInput(view: LiveReconciliationView, scope: CustodyScope)
   };
 }
 
-async function readVariance(client: ReceivingDb, scope: CustodyScope, now: () => Date): Promise<BriefCard | null> {
+async function readVariance(client: ReceivingDb, scope: CustodyScope, now: () => Date): Promise<BriefCard | "inconclusive" | null> {
   const input = varianceInput(await readLiveReconciliationWindow(client, scope, { includePos: true }, now), scope);
-  return input && varianceCard(input);
+  return input === null || input === "inconclusive" ? input : varianceCard(input);
 }
 
 async function readOpenTooLong(client: ReceivingDb, scope: CustodyScope, stock: () => Promise<StockSummaryRead>, now: () => Date): Promise<BriefCard | null> {
@@ -78,7 +79,7 @@ async function readCountOverdue(client: ReceivingDb, scope: CustodyScope, stock:
 async function withinLimit<T>(read: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error("brief_source_timeout")), SOURCE_READ_MS);
+    timer = setTimeout(() => reject(Object.assign(new Error("brief_source_timeout"), { name: "TimeoutError" })), SOURCE_READ_MS);
   });
   try {
     return await Promise.race([read, limit]);
@@ -90,12 +91,16 @@ async function withinLimit<T>(read: Promise<T>): Promise<T> {
 /**
  * Every card for one venue, read on the caller's own session. The sources are read apart from each
  * other: one that fails or takes too long is reported "unavailable" and the others still answer.
+ * `onSourceFailure` hears why, because the answer itself is a success and says nothing to a log.
  */
-export async function readBrief(client: ReceivingDb, scope: CustodyScope, access: BriefAccess, now: () => Date = () => new Date()): Promise<Brief> {
+export async function readBrief(
+  client: ReceivingDb, scope: CustodyScope, access: BriefAccess,
+  now: () => Date = () => new Date(), onSourceFailure: (error: unknown) => void = () => undefined,
+): Promise<Brief> {
   // Two kinds may need the stock list. It is read at most once, and only if one of them asks.
   let stockRead: Promise<StockSummaryRead> | undefined;
   const stock = () => (stockRead ??= readVenueStock(client, scope, now));
-  const readers: Record<BriefKind, { allowed: boolean; read: () => Promise<BriefCard | null> }> = {
+  const readers: Record<BriefKind, { allowed: boolean; read: () => Promise<BriefCard | "inconclusive" | null> }> = {
     variance: { allowed: access.reconcilePos, read: () => readVariance(client, scope, now) },
     open_too_long: { allowed: access.service, read: () => readOpenTooLong(client, scope, stock, now) },
     count_overdue: { allowed: access.count, read: () => readCountOverdue(client, scope, stock, now) },
@@ -104,8 +109,10 @@ export async function readBrief(client: ReceivingDb, scope: CustodyScope, access
     const { allowed, read } = readers[kind];
     if (!allowed) return { kind, state: "not_permitted" as const, card: null };
     try {
-      return { kind, state: "ready" as const, card: await withinLimit(read()) };
-    } catch {
+      const card = await withinLimit(read());
+      return card === "inconclusive" ? { kind, state: card, card: null } : { kind, state: "ready" as const, card };
+    } catch (error) {
+      onSourceFailure(error);
       return { kind, state: "unavailable" as const, card: null };
     }
   }));
