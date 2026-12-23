@@ -4,6 +4,8 @@ import { timeZoneLabel } from "@/domains/pilot/venue-settings/time-zones";
 
 /** The words on the venue settings screen. "Not set" is always said, never left blank or filled in. */
 export const NOT_SET = "Not set";
+/** Said once when an owner's form is taken away. It is true for anyone, so nobody keeps count of what was typed. */
+export const CLEARED = "Anything that wasn’t saved here was cleared.";
 export const CURRENCY_NAMES: Record<CostCurrency, string> = {
   USD: "US dollar (USD)", EUR: "Euro (EUR)", GBP: "British pound (GBP)", CAD: "Canadian dollar (CAD)",
   AUD: "Australian dollar (AUD)", JPY: "Japanese yen (JPY)", KWD: "Kuwaiti dinar (KWD)",

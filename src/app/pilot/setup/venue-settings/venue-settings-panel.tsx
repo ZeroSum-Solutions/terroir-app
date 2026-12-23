@@ -5,7 +5,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import type { VenueSettingsValues } from "@/domains/pilot/venue-settings/save-request";
 import { CARD } from "../setup-api";
 import { currencyFits, SettingsFields } from "./settings-fields";
-import { changedFields, FIELD_NAMES, FIELDS, valueWords } from "./settings-words";
+import { changedFields, CLEARED, FIELD_NAMES, FIELDS, valueWords } from "./settings-words";
 import { useSettingsForm, type FormProps } from "./use-settings-form";
 
 /**
@@ -42,6 +42,7 @@ export function VenueSettingsPanel({ venueName, hidden, onFinished, ...props }: 
     return card(venueName, <>
       <Stored settings={settings} />
       <p className="mt-md text-control text-ink-soft">Only the restaurant’s owner can change these.</p>
+      {form.demoted ? <p role="status" className="mt-sm text-control text-ink-soft">{CLEARED}</p> : null}
     </>);
   }
   if (step === "check") {

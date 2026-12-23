@@ -12,15 +12,20 @@ import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "../held-screen";
 import { CARD, clearSetupStorage, INPUT, PRIMARY_LINK, sendSetup, useSessionRevision, type Refused } from "../setup-api";
 import { readSettings, sameWhose } from "./settings-api";
+import { CLEARED } from "./settings-words";
 import { VenueSettingsPanel } from "./venue-settings-panel";
 
 /** The venues, always with the account they were listed for. */
 const listSchema = workspacesSchema.required({ accountId: true });
 type Venue = Extract<WorkspaceContext, { kind: "business" }>;
 type Load =
-  | { kind: "loading" } | { kind: "signed-out"; why: string } | { kind: "no-venue" } | { kind: "unavailable"; message: string }
-  | { kind: "choose"; venues: Venue[]; confirmed: Confirmed; session: number; query: string }
+  | { kind: "loading" } | { kind: "signed-out"; why: string } | { kind: "no-venue"; note: string } | { kind: "unavailable"; message: string }
+  | { kind: "choose"; note: string; venues: Venue[]; confirmed: Confirmed; session: number; query: string }
   | { kind: "ready"; venues: Venue[]; venue: Venue; settings: VenueSettingsView; confirmed: Confirmed; session: number; query: string };
+
+const staffView = (settings: VenueSettingsView): VenueSettingsView => ({ ...settings, canEdit: false, recordedCurrencies: null });
+/** What to add when `last` is taken off the page: only an owner had a form there. */
+const noteFor = (last: { settings: VenueSettingsView } | null) => last?.settings.canEdit ? ` ${CLEARED}` : "";
 
 /**
  * One venue's settings for anyone who works there; only an owner can change them. The venue comes from the address, or
@@ -43,37 +48,57 @@ export function VenueSettingsClient() {
   const query = params.toString();
   const page = `${session.changes}|${query}`;
   const asked = useRef(0);
-  /** The one copy of what is stored. Set back to null as soon as the page is for someone else, or another venue. */
-  const shown = useRef<{ order: number; settings: VenueSettingsView } | null>(null);
+  /**
+   * The one copy of what is stored. Set back to null as soon as the page is for someone else, or another venue. `heard`
+   * is the last question asked by the time an answer bore out what it says about who may edit.
+   */
+  const shown = useRef<{ order: number; heard: number; settings: VenueSettingsView } | null>(null);
   const current = useRef({ page, check: session.checks });
   const reading = useRef<AbortController | null>(null);
+  /** Grows when the page is closed or refused. A read after a save counts only in the opening it was asked in. */
+  const opening = useRef(0);
 
   /**
    * Takes an answer for what the page shows, and gives back what it shows now. A higher version is newer, whatever was
    * asked first; at the same version the later question is. An answer about anyone or anything else is dropped.
+   *
+   * Two reads that were on their way at once can disagree about who may edit, and their order doesn't say which is true
+   * now. Then the page shows only what staff may see, until one more check, started after both, says otherwise.
    */
   function take(order: number, settings: VenueSettingsView): VenueSettingsView | null {
     const last = shown.current;
     if (!last || !sameWhose(last.settings, settings)) return null;
     const ahead = settings.settingsVersion - last.settings.settingsVersion;
-    if (ahead > 0 || (ahead === 0 && order > last.order)) shown.current = { order, settings };
-    const now = shown.current!.settings;
+    if (ahead < 0) return last.settings;
+    const newer = ahead > 0 || (ahead === 0 && order > last.order);
+    const unsure = ahead === 0 && order <= last.heard && settings.canEdit !== last.settings.canEdit;
+    const now = unsure ? staffView(settings) : newer ? settings : last.settings;
+    shown.current = { order: newer ? order : last.order, heard: settings.canEdit === now.canEdit ? asked.current : last.heard, settings: now };
     setLoad((previous) => previous.kind === "ready" ? { ...previous, settings: now } : previous);
+    if (unsure) setAgain((value) => value + 1);
     return now;
   }
 
+  const close = useCallback((to: Load) => {
+    shown.current = null;
+    opening.current += 1;
+    setLoad(to);
+  }, []);
+
   useEffect(() => {
+    // Another address or session: the earlier page is already off the screen.
+    if (current.current.page !== page) shown.current = null;
     current.current = { page, check: session.checks };
     const controller = reading.current = new AbortController();
     const { signal } = controller;
-    const close = (to: Load) => { shown.current = null; setLoad(to); };
     void (async () => {
+      let note = "";
       // A check that got no answer (offline, busy) keeps the page, still hidden, so nobody's choices are lost to it.
       const fail = (sent: Refused) => {
         if (sent.status === 401) close({ kind: "signed-out", why: "to see venue settings" });
         else if (mayPass(sent)) setLoad((previous) => (previous.kind === "ready" || previous.kind === "choose") && `${previous.session}|${previous.query}` === page
-          ? { ...previous, confirmed: failedAt(session.checks, sent.message) } : { kind: "unavailable", message: sent.message });
-        else close({ kind: "unavailable", message: sent.message });
+          ? { ...previous, confirmed: failedAt(session.checks, sent.message) } : { kind: "unavailable", message: sent.message + note });
+        else close({ kind: "unavailable", message: sent.message + (sent.status === 403 ? note || noteFor(shown.current) : "") });
       };
       // Accounts can change between the two reads. So a refusal counts only once the list names the same account again.
       let refused = null as Refused & { accountId: string } | null;
@@ -83,10 +108,12 @@ export function VenueSettingsClient() {
         if (!listed.ok) { fail(listed); return; }
         const { accountId, contexts } = listed.data;
         if (refused?.accountId === accountId) { fail(refused); return; }
+        note = "";
         const venues = contexts.filter((context): context is Venue => context.kind === "business");
-        if (venues.length === 0) { close({ kind: "no-venue" }); return; }
+        if (shown.current && shown.current.settings.accountId !== accountId) close({ kind: "loading" });
+        if (venues.length === 0) { close({ kind: "no-venue", note: noteFor(shown.current) }); return; }
         const venue = selectedWorkspace(venues, new URLSearchParams(query));
-        if (!venue || venue.kind !== "business") { close({ kind: "choose", venues, confirmed: confirmedAt(session.checks), session: session.changes, query }); return; }
+        if (!venue || venue.kind !== "business") { close({ kind: "choose", note: noteFor(shown.current), venues, confirmed: confirmedAt(session.checks), session: session.changes, query }); return; }
         const whose = { accountId, businessId: venue.tenantId, venueId: venue.venueId };
         if (shown.current && !sameWhose(shown.current.settings, whose)) close({ kind: "loading" });
         const order = asked.current += 1;
@@ -95,40 +122,47 @@ export function VenueSettingsClient() {
         if (settings.ok) {
           // What another account left in this tab goes before anything of this one is shown.
           clearSetupStorage(accountId);
-          shown.current ??= { order, settings: settings.data };
+          shown.current ??= { order, heard: order, settings: settings.data };
           setLoad({ kind: "ready", venues, venue, settings: take(order, settings.data)!, confirmed: confirmedAt(session.checks), session: session.changes, query });
           return;
         }
         if (refused || settings.status === 401 || mayPass(settings)) { fail(settings); return; }
-        if (settings.code === ACCOUNT_CHANGED) close({ kind: "loading" });
+        if (settings.status === 403) note = noteFor(shown.current);
+        if (settings.code === ACCOUNT_CHANGED || settings.status === 403) close({ kind: "loading" });
         refused = { ...settings, accountId };
       }
     })();
     return () => controller.abort();
-  }, [session.checks, session.changes, query, page, again]);
+  }, [session.checks, session.changes, query, page, again, close]);
 
+  /** Whether the page is still open for what a save or a read was sent for. A closed one is no longer theirs to change. */
+  const isOpen = (before: VenueSettingsView) => shown.current !== null && sameWhose(shown.current.settings, before);
   async function refresh(before: VenueSettingsView): Promise<VenueSettingsView | null> {
-    const order = asked.current += 1;
+    const order = asked.current += 1, from = opening.current;
     const sent = await readSettings(before);
-    if (current.current.page !== page || !shown.current || !sameWhose(shown.current.settings, before)) return null;
+    if (from !== opening.current || current.current.page !== page || !isOpen(before)) return null;
     if (sent.ok) return take(order, sent.data);
     if (sent.status === 401) gone({ kind: "signed-out", why: "to see what is saved now" });
-    else if (!mayPass(sent)) gone({ kind: "unavailable", message: sent.message });
+    else if (!mayPass(sent)) gone({ kind: "unavailable", message: sent.message + (sent.status === 403 ? noteFor(shown.current) : "") });
     return null;
   }
+  /** Closes the page. No check that is still running can open it again; only one asked from now on. */
   function gone(to: Load) {
-    shown.current = null;
-    setLoad(to);
-  }
-  /** A save was refused for who is asking. The page is hidden until a read asked from now on says it can be shown. */
-  function refuse(message: string) {
     reading.current?.abort();
-    setLoad((previous) => previous.kind === "ready" ? { ...previous, confirmed: failedAt(current.current.check, message) } : previous);
+    close(to);
   }
-  /** A save found another account signed in. This one's page closes, and no read asked before now can open it again. */
-  function someoneElse(message: string) {
+  /**
+   * A save was refused for who is asking. The page is hidden until a read asked from now on says it can be shown. A 403
+   * also closes the form behind it: this person is not an owner.
+   */
+  function refuse(before: VenueSettingsView, message: string, status: number) {
+    if (!isOpen(before)) return;
     reading.current?.abort();
-    gone({ kind: "unavailable", message });
+    opening.current += 1;
+    const staff = status === 403;
+    const words = staff ? message + noteFor(shown.current) : message;
+    if (staff && shown.current) shown.current = { ...shown.current, settings: staffView(shown.current.settings) };
+    setLoad((previous) => previous.kind === "ready" ? { ...previous, settings: staff ? staffView(previous.settings) : previous.settings, confirmed: failedAt(current.current.check, words) } : previous);
   }
   function checkAgain() {
     setLoad((previous) => previous.kind === "ready" || previous.kind === "choose" ? { ...previous, confirmed: { ...previous.confirmed, failed: null } } : { kind: "loading" });
@@ -148,7 +182,7 @@ export function VenueSettingsClient() {
   if (load.kind === "no-venue") {
     return (
       <section className={CARD}>
-        <p className="text-control">Venue settings appear here once you work at a venue.</p>
+        <p className="text-control">Venue settings appear here once you work at a venue.{load.note}</p>
         <Link href="/pilot/setup" className={`mt-md ${PRIMARY_LINK}`}>Set up your restaurant</Link>
       </section>
     );
@@ -167,8 +201,9 @@ export function VenueSettingsClient() {
   const editing = load.kind === "ready" && load.settings.canEdit;
   const held = heldBy(load.confirmed, session.checks);
   return (
-    <HeldScreen held={held} onRetry={checkAgain} onClear={editing ? () => setCleared((value) => value + 1) : undefined}>
+    <HeldScreen held={held} onRetry={checkAgain} onClear={editing ? () => setCleared((value) => value + 1) : undefined} kept={editing ? undefined : ""}>
       <div className="grid gap-xl">
+        {load.kind === "choose" && load.note ? <p role="status" className="text-control text-ink-soft">{load.note}</p> : null}
         {load.venues.length > 1 || !chosen ? (
           <label className="block text-control">Venue
             <SelectField className={INPUT} value={chosen?.venueId ?? ""} onChange={(event) => choose(event.target.value)}>
@@ -180,7 +215,7 @@ export function VenueSettingsClient() {
         {unfinished ? <p role="status" className="text-control text-ink-soft">This page has something unfinished. Save or undo it, then switch venues.</p> : null}
         {load.kind === "ready" ? (
           <VenueSettingsPanel key={`${load.settings.accountId}:${load.venue.venueId}`} venueName={load.venue.venueName} settings={load.settings}
-            hidden={held !== null} cleared={cleared} refresh={() => refresh(load.settings)} onSomeoneElse={someoneElse} onRefused={refuse} onFinished={letGo} />
+            hidden={held !== null} cleared={cleared} refresh={() => refresh(load.settings)} onSomeoneElse={(message) => { if (isOpen(load.settings)) gone({ kind: "unavailable", message }); }} onRefused={(...why) => refuse(load.settings, ...why)} onFinished={letGo} />
         ) : null}
       </div>
     </HeldScreen>

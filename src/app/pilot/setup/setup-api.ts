@@ -22,32 +22,43 @@ export const UNREADABLE = {
   read: "Terroir sent an answer this page can't read.",
 };
 
+/** For a refusal or failure that came without words of its own. */
+const wordsFor = (status: number) => status === 401 ? "Sign in again to continue."
+  : status === 403 ? "You don’t have access to this. Check which account is signed in." : "Setup is unavailable right now. Try again in a moment.";
+
 type Answer = { response: Response; payload: unknown };
-async function answerOf(sent: Promise<Response>): Promise<Answer> {
-  const response = await sent;
-  return { response, payload: await response.json().catch(() => null) };
+async function answerOf(sent: Promise<Response>, refusalWait: number | undefined, onDenied: () => void): Promise<Answer> {
+  const response = await sent, body = response.json().catch(() => null);
+  if (response.status !== 403 || refusalWait === undefined) return { response, payload: await body };
+  onDenied();
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<null>((done) => { timer = setTimeout(done, refusalWait, null); });
+  return { response, payload: await Promise.race([body, late]).finally(() => clearTimeout(timer)) };
 }
 
 /**
  * Sends one request and reads the route's `{ code, message }` refusal shape. Never throws. Without a body it is a
  * read, which ends at the shared time limit and waits while someone signs out. A send does neither: it may already
- * be saved.
+ * be saved. With `refusalWait`, a 403 counts after that many milliseconds, or at the limit, even if its words never arrive.
  */
-export async function sendSetup<T>(url: string, schema: z.ZodType<T>, options: { body?: unknown; signal?: AbortSignal } = {}): Promise<Sent<T>> {
+export async function sendSetup<T>(url: string, schema: z.ZodType<T>, options: { body?: unknown; signal?: AbortSignal; refusalWait?: number } = {}): Promise<Sent<T>> {
   const kind = options.body === undefined ? "read" : "send";
+  let denied = false;
+  const onDenied = () => { denied = true; };
   try {
     const { response, payload } = options.body === undefined
-      ? await limitRead((signal) => answerOf(readFetch(url, { cache: "no-store", signal })), options.signal)
-      : await answerOf(fetch(url, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(options.body), signal: options.signal }));
+      ? await limitRead((signal) => answerOf(readFetch(url, { cache: "no-store", signal }), options.refusalWait, onDenied), options.signal)
+      : await answerOf(fetch(url, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(options.body), signal: options.signal }), options.refusalWait, onDenied);
     if (response.ok) {
       const parsed = schema.safeParse(payload);
       return parsed.success ? { ok: true, data: parsed.data } : { ok: false, status: 502, code: "SETUP_UNREADABLE", message: UNREADABLE[kind] };
     }
     const body = (payload && typeof payload === "object" ? payload : {}) as { code?: unknown; message?: unknown; error?: unknown };
-    const message = typeof body.message === "string" ? body.message : typeof body.error === "string" ? body.error : response.status === 401 ? "Sign in again to continue." : "Setup is unavailable right now. Try again in a moment.";
+    const message = typeof body.message === "string" ? body.message : typeof body.error === "string" ? body.error : wordsFor(response.status);
     return { ok: false, status: response.status, code: typeof body.code === "string" ? body.code : `HTTP_${response.status}`, message };
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") return { ok: false, status: 0, code: "ABORTED", message: "" };
+    if (error instanceof ReadTimeoutError && denied) return { ok: false, status: 403, code: "HTTP_403", message: wordsFor(403) };
     if (error instanceof ReadTimeoutError) return { ok: false, status: 0, code: "TIMEOUT", message: error.message };
     return { ok: false, status: 0, code: "OFFLINE", message: NO_ANSWER[kind] };
   }

@@ -16,18 +16,21 @@ export type FormProps = {
   /** Another account is signed in now, so this one's page has to go. */
   onSomeoneElse: (message: string) => void;
   /** This account may not save here now, so the page is hidden until the server says what it may see. */
-  onRefused: (message: string) => void;
+  onRefused: (message: string, status: number) => void;
   /** Grows when the person asks to drop their choices while the page is hidden. A save on its way still holds the page. */
   cleared: number;
 };
-/** What the person has chosen, and the stored settings they chose it from. A save names that version. */
-type Draft = { from: VenueSettingsView; values: VenueSettingsValues };
+/**
+ * What the person has chosen, and the stored settings they chose it from. A save names that version. `sent` are the
+ * settings that saves still in doubt changed; it goes with the choices, so one that was given up never comes back.
+ */
+type Draft = { from: VenueSettingsView; values: VenueSettingsValues; sent: Field[] };
 /**
  * What became of the saves made from `version`. `refusal` is the server's words for the last one, if it said no. With
  * `unknown`, one of them got no clear answer: it can still arrive while that version is the stored one. Once a newer
  * one is stored it was made or never will be, and any other save from the same version is refused, so two can never both be made.
  */
-type Problem = { refusal: string | null; unknown: boolean; version: number; /** The settings those saves changed. */ sent: Field[]; unread: boolean };
+type Problem = { refusal: string | null; unknown: boolean; version: number; unread: boolean };
 export type Notice = { tone: "ok" | "risk"; text: string; /** Also shows what is saved now. */ stored: boolean; canCheck: boolean };
 
 const UNKNOWN = "We don’t know if this was saved";
@@ -51,6 +54,11 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
   const [problem, setProblem] = useState<Problem | null>(null);
   /** The version the last save was confirmed as. */
   const [saved, setSaved] = useState<number | null>(null);
+  /** The highest version any save was confirmed as. It outlives the note: nothing older is ever shown as what is stored. */
+  const [confirmed, setConfirmed] = useState(0);
+  const [owner, setOwner] = useState(settings.canEdit);
+  /** The answer that turned an owner's page into a staff page. Right after a confirmed save there was nothing to clear. */
+  const [takenBy, setTakenBy] = useState<VenueSettingsView | null>(null);
   const [clearedAt, setClearedAt] = useState(cleared);
   const working = useRef(false);
   const answerGuard = useAnswerGuard();
@@ -58,9 +66,19 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
   // After a save, the person's own choices move on top of each newer version, whichever read brought it. A setting they
   // sent and then put back is their choice too, so a save that arrives after all can't quietly undo that.
   if (problem && draft && settings.settingsVersion > draft.from.settingsVersion) {
-    const next = { ...valuesOf(settings), ...Object.fromEntries([...problem.sent, ...changedFields(draft.from, draft.values)].map((field) => [field, draft.values[field]])) };
-    setDraft(changedFields(settings, next).length > 0 ? { from: settings, values: next } : null);
+    const next = { ...valuesOf(settings), ...Object.fromEntries([...draft.sent, ...changedFields(draft.from, draft.values)].map((field) => [field, draft.values[field]])) };
+    setDraft(changedFields(settings, next).length > 0 ? { ...draft, from: settings, values: next } : null);
     setStep("edit");
+  }
+  // Someone who is no longer an owner has given up their choices. If they are one again, they start from what is stored
+  // by then. Only a save that may have been made is still worth telling them.
+  if (owner !== settings.canEdit) {
+    setOwner(settings.canEdit);
+    setTakenBy(owner && saved === null ? settings : null);
+    setDraft(null);
+    setStep("edit");
+    setSaved(null);
+    setProblem(problem?.unknown ? { ...problem, refusal: null } : null);
   }
 
   const from = draft?.from ?? settings;
@@ -80,7 +98,7 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
   }
   function edit(change: Partial<VenueSettingsValues>) {
     const next = { ...values, ...change };
-    setDraft(changedFields(from, next).length > 0 || mayArrive ? { from, values: next } : null);
+    setDraft(changedFields(from, next).length > 0 || mayArrive ? { from, values: next, sent: mayArrive && draft ? draft.sent : [] } : null);
     moveOn("edit");
   }
   function startOver() {
@@ -118,18 +136,22 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
       setProblem(null);
       setStep("edit");
       setSaved(sent.data.settingsVersion);
+      setConfirmed(sent.data.settingsVersion);
+      setTakenBy(null);
       // An answer to a save doesn't say what this person may see or change by now. Only a read does.
       void refresh();
     } else if (sent.code === ACCOUNT_CHANGED) onSomeoneElse(sent.message);
     else {
       const unknown = outcomeUnknown(sent);
-      const earlier = problem?.unknown && problem.version === settingsVersion ? problem.sent : null;
+      const earlier = problem !== null && problem.unknown && problem.version === settingsVersion;
       // "Nothing you entered was saved" is about this save only, and the earlier one may be what is stored.
       const silent = unknown || (earlier && sent.code === "VENUE_SETTINGS_STALE");
-      const after = { refusal: silent ? null : sent.message, unknown: unknown || earlier !== null, version: settingsVersion, sent: [...earlier ?? [], ...changes], unread: false };
+      const after = { refusal: silent ? null : sent.message, unknown: unknown || earlier, version: settingsVersion, unread: false };
+      // Choices cleared while the save was on its way stay cleared.
+      setDraft((mine) => mine ? { ...mine, sent: [...earlier ? mine.sent : [], ...changes] } : null);
       if (sent.status === 401 || sent.status === 403) {
         setProblem(after.unknown ? { ...after, refusal: null } : null);
-        onRefused(sent.message);
+        onRefused(sent.message, sent.status);
       } else await look(after, here);
       if (here()) setStep("edit");
     }
@@ -137,7 +159,8 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
   const checkStored = () => work(async (here) => { if (problem) await look(problem, here); else await refresh(); });
 
   /** The last save is newer than anything read so far, so there is nothing true to show yet. */
-  const unread = saved !== null && saved > settings.settingsVersion;
-  const notice = problem ? problemNotice(problem, settings) : saved === null ? null : savedNotice(saved, settings);
-  return { step, moveOn, from, values, changes, busy, notice, unfinished, unread, edit, startOver, save, checkStored };
+  const unread = confirmed > settings.settingsVersion;
+  const notice = problem ? problemNotice(problem, settings) : saved !== null ? savedNotice(saved, settings)
+    : unread ? { tone: "ok" as const, text: "These settings have changed since they were last read here.", stored: false, canCheck: true } : null;
+  return { step, moveOn, from, values, changes, busy, notice, unfinished, unread, demoted: takenBy === settings, edit, startOver, save, checkStored };
 }
