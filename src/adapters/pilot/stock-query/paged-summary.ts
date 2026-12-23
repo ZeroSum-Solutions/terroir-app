@@ -109,22 +109,33 @@ function projectSummaryItem(row: SummaryRow, scope: CustodyScope): PagedStockIte
   });
 }
 
-/** Only what a person can read on the row: an id holds digits, so matching one would answer a vintage with the wrong wine. */
+const STATUS_WORDS = new Set<string>(["sealed", "open", "closed"]);
+
+/** `token` in `text`, but never as part of a longer number: "1" isn't in "Bin 10". */
+function holds(text: string, token: string): boolean {
+  for (let at = text.indexOf(token); at >= 0; at = text.indexOf(token, at + 1)) {
+    const end = at + token.length;
+    if (!/\d\d/.test(text.slice(Math.max(at - 1, 0), at + 1)) && !/\d\d/.test(text.slice(end - 1, end + 1))) return true;
+  }
+  return false;
+}
+
+/**
+ * Only what a person can read on the row: an id holds digits, so matching one would answer a vintage with the wrong wine.
+ * A status word means the status, unless it stands beside another word just as a name has them: "open road" finds Open Road.
+ */
 function matchesSearch(item: PagedStockItem, tokens: readonly string[]): boolean {
   if (tokens.length === 0) return true;
-  const vintage = item.identity.vintageKind === "non_vintage"
-    ? "nv"
-    : item.identity.vintageYear !== null
-      ? String(item.identity.vintageYear)
-      : "";
-  const haystack = [
-    item.identity.producerName,
-    item.identity.wineName,
-    vintage,
-    item.locationLabel,
-    item.status,
-  ].join(" ").toLowerCase();
-  return tokens.every((token) => haystack.includes(token));
+  const { producerName, wineName, vintageKind, vintageYear } = item.identity;
+  const vintage = vintageKind === "non_vintage" ? "nv" : vintageYear !== null ? String(vintageYear) : "";
+  const names = [producerName, wineName, item.locationLabel].join("\n").toLowerCase().replace(/[^\S\n]+/g, " ");
+  return tokens.every((token, index) => {
+    if (token === "nv") return vintage === "nv";
+    if (!STATUS_WORDS.has(token)) return holds(names, token) || holds(vintage, token);
+    if (item.status === token) return true;
+    const before = tokens[index - 1], after = tokens[index + 1];
+    return before !== undefined && holds(names, `${before} ${token}`) || after !== undefined && holds(names, `${token} ${after}`);
+  });
 }
 
 /**

@@ -207,6 +207,33 @@ describe("stock_list over the paged stock route", () => {
     }
   });
 
+  it("takes open, sealed, closed and nv for what they say about a bottle, not for letters in a name", async () => {
+    for (const [index, wine_name] of ["Open Road", "Copenhagen Canvas", "Closed Gate"].entries()) venue.lots[index].identity = { ...venue.lots[index].identity, wine_name };
+    const { run } = agent();
+    const all = (await readAll(run, { ...ids })).rows, find = async (query: string) => (await readAll(run, { ...ids, query })).rows.map(keyOf);
+    for (const status of ["open", "sealed", "closed"]) expect(await find(status), status).toEqual(all.filter((row) => row.status === status).map(keyOf));
+    expect(await find("nv")).toEqual([]);
+    // A person who types the name still finds the wine, whatever its bottles are.
+    const road = all.filter((row) => row.wine.includes("Open Road"));
+    expect(new Set(road.map((row) => row.status)).size).toBeGreaterThan(1);
+    expect(await find("open road")).toEqual(road.map(keyOf));
+    expect(await find("open road sealed")).toEqual(road.filter((row) => row.status === "sealed").map(keyOf));
+  });
+
+  it("takes a number whole, so 1 isn't found in Bin 10", async () => {
+    const [ten, one] = venue.places;
+    [ten.label, one.label] = ["Bin 10", "Bin 1"];
+    for (const lot of venue.lots) lot.identity = { ...lot.identity, producer_name: "Estate", wine_name: "Cuvee B12" };
+    const { run } = agent();
+    const all = (await readAll(run, { ...ids })).rows, find = async (query: string) => (await readAll(run, { ...ids, query })).rows.map(keyOf);
+    const at = (place: { id: string }) => all.filter((row) => row.placeId === place.id).map(keyOf);
+    expect(await find("bin 1")).toEqual(at(one));
+    expect(await find("1")).toEqual(at(one));
+    expect(await find("10")).toEqual(at(ten));
+    expect(await find("b1")).toEqual([]);
+    for (const whole of ["b12", "12", "est"]) expect(await find(whole), whole).toHaveLength(all.length);
+  });
+
   it("says stock changed, never an empty list, when the fingerprint is stale", async () => {
     const { run } = agent();
     const first = dataOf(await run("stock_list", { ...ids, limit: 10 }));
