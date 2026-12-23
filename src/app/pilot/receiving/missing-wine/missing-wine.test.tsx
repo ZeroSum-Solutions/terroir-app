@@ -155,6 +155,12 @@ describe("an owner and a wine that is not on the list", () => {
     await click("Use Example Estate River Red · 2019 · 750 ml bottle for row 2"); const before = storedRows(); held!(); await settle();
     expect(row(2).textContent).toContain("Goes in as Example Estate River Red · 2019"); expect(storedRows()).toBe(before); expect(text()).toContain("Example Estate River Red is on the wine list now, but it was not chosen for row 2, because row 2 changed first.");
   });
+  it("leaves the row alone when its wine was searched under other words while the answer was on its way", async () => {
+    addAnswers = ["never"]; await load(); await count(); await click(ADD); await fill("2015", "750"); await click("Add to the wine list"); expect(adds).toHaveLength(1);
+    await click("Match row 3 to a wine"); await put(container.querySelector<HTMLElement>("#receiving-query"), "Third House Another Wine"); const before = storedRows(); held!(); await settle();
+    expect(row(3).textContent).not.toContain("Goes in as"); expect(storedRows()).toBe(before); expect(container.querySelector<HTMLInputElement>("#receiving-query")!.value).toBe("Third House Another Wine");
+    expect(text()).toContain("Other House Unknown Wine is on the wine list now, but it was not chosen for row 3, because row 3 changed first.");
+  });
   it("does not fill in the ordered wine when another one came instead", async () => {
     await load(); await click("Something differs in row 3"); await put(row(3).querySelector<HTMLElement>('[name="disposition"]'), "substitution"); await settle(); await click(ADD);
     expect(field("Producer")!.value).toBe(""); expect(row(3).textContent).toContain("Type the wine that came");
