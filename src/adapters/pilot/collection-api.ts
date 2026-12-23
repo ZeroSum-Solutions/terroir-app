@@ -21,7 +21,11 @@ export function checkCollectionRequest(context: Extract<Awaited<ReturnType<typeo
         return { kind: "response", response: pilotJson("Return to the original collection account to retry.", 403) } as const;
     return { kind: "request", request: r } as const;
 }
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f]/;
 export async function commitCollection(client: ReceivingDb, request: CollectionRequest) {
+    // The ledger refuses control characters in a reference. Say so for good, so a kept request can be discarded.
+    if ("sourceRef" in request.command && CONTROL_CHARACTER.test(request.command.sourceRef))
+        return Response.json({ code: "operation_rejected", message: "Review this operation against its original details." }, { status: 409, headers: NO_STORE });
     const { data, error } = await client.rpc("pilot_commit_collection", { p_tenant_id: request.scope.tenantId, p_venue_id: null, p_operation_key: request.operationKey, p_command: request.command });
     if (error) {
         noteFailure(error);
