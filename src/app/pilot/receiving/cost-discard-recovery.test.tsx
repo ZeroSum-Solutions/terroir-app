@@ -406,6 +406,7 @@ describe("trying to keep a cost again while another window moved on", () => {
     await act(async () => { value.cost.setAmount("1.00"); value.cost.setAmount("2.00"); }); await settle();
     expect(value.notice).toBe(CHANGED); expect(value.cost.draft).toBeNull();
     await act(async () => requestPilotVisibilityCheck()); await settle(); expect(value.notice).toBe(CHANGED);
+    await act(async () => { expect(value.cost.canLeave()).toBe(false); }); expect(value.notice).toBe(CHANGED);
   });
 });
 
