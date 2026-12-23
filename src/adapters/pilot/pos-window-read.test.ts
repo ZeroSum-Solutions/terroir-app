@@ -153,11 +153,12 @@ describe("sales and pours read in a window of dates", () => {
 
   it("still opens the newest dates when this computer's clock is ahead, by reading up to a little earlier", async () => {
     for (const pageRows of [1000, 20]) {
-      const tables: Tables = { pilot_pos_observations: [saleRow(100, recent)], physical_stock_events: many(45, 200, n => pourRow(n, recent)), pilot_pos_links: [] };
+      const tables: Tables = { pilot_pos_observations: [saleRow(100, recent)], physical_stock_events: many(45, 5_000, n => pourRow(n, recent)), pilot_pos_links: [] };
       let next = 0;
-      const service = () => { next += 1; tables.physical_stock_events.push(pourRow(1_000 + next, new Date(now.getTime() - 3_000 + next).toISOString())); };
+      // Behind the cursor, as half of all new ids are.
+      const service = () => { next += 1; tables.physical_stock_events.push(pourRow(5_000 - next, new Date(now.getTime() - 3_000 + next).toISOString())); };
       const read = await readPosWorkspace(database(tables, { pageRows, beforeAnswer: service }).client, actorUserId, scope, null, now);
-      expect(ids(read.events)).toEqual(many(45, 200, n => ({ id: id(n) })).map(row => row.id));
+      expect(ids(read.events)).toEqual(many(45, 5_000, n => ({ id: id(n) })).map(row => row.id));
       expect(read.period).toMatchObject({ to: "2026-12-22T11:59:50.000Z", latest: true });
     }
   });
