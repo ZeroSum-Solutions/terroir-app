@@ -86,6 +86,9 @@ const REQUIRED_ASSETS = new Set([
   "/icons/icon-512.png",
   "/icons/icon-maskable-512.png",
   "/manifest.webmanifest",
+  // The offline worker and the one public page it stores.
+  "/sw.js",
+  "/offline.html",
 ]);
 
 const AGENT_CONVERSATION_PATH =
