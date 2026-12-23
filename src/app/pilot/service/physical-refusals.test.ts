@@ -4,7 +4,7 @@ import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import { createServiceCommand } from "@/domains/custody/physical-command";
 import type { PhysicalRequest } from "@/domains/custody/physical-request";
 import { sendPhysicalRequest } from "./physical-client-api";
-import { refusalKind } from "./physical-refusals";
+import { refusalKind, refusalNotice } from "./physical-refusals";
 
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
 
@@ -14,7 +14,7 @@ const EXPECTED: Record<(typeof PHYSICAL_ERRORS)[number], "stale" | "conflict" | 
   PHYSICAL_COMMAND_INVALID: null, PHYSICAL_PERMISSION_DENIED: null,
   PHYSICAL_OPERATION_CONFLICT: "conflict", PHYSICAL_IDENTITY_MISMATCH: "conflict",
   PHYSICAL_STALE_STATE: "stale", PHYSICAL_INSUFFICIENT_VOLUME: "stale", PHYSICAL_EXPLICIT_WASTE_REQUIRED: "stale",
-  PHYSICAL_REVERSAL_INVALID: "stale", PHYSICAL_COUNT_STALE_CUTOFF: "stale",
+  PHYSICAL_REVERSAL_INVALID: "stale", PHYSICAL_COUNT_STALE_CUTOFF: "stale", PHYSICAL_COUNT_DELIVERY_REVERSED: "stale",
   WRITE_OFF_UNAVAILABLE: "stale", POUR_COMP_UNAVAILABLE: "stale", POUR_COMP_UNDONE: "stale",
   POUR_COMP_EXISTS: "stale", POUR_COMP_LINKED: "stale",
 };
@@ -27,7 +27,12 @@ describe("what a refusal means for the entry", () => {
   it.each(PHYSICAL_ERRORS.map((code) => [code, EXPECTED[code]] as const))("%s is %s", async (code, kind) => {
     expect(refusalKind(code)).toBe(kind);
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code, message: "x" }, { status: 409 })));
-    expect(await sendPhysicalRequest(request)).toEqual({ kind: kind ?? "uncertain" });
+    expect(await sendPhysicalRequest(request)).toMatchObject({ kind: kind ?? "uncertain" });
+  });
+  it("says why when reloading alone would not help", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code: "PHYSICAL_COUNT_DELIVERY_REVERSED", message: "x" }, { status: 409 })));
+    expect(await sendPhysicalRequest(request)).toEqual({ kind: "stale", notice: expect.stringContaining("count that delivery as zero") });
+    expect(refusalNotice("PHYSICAL_COUNT_STALE_CUTOFF")).toBeUndefined(); expect(refusalNotice("toString")).toBeUndefined();
   });
   it("never guesses about a code it does not know", () => {
     for (const code of ["PHYSICAL_UNAVAILABLE", "toString", ""]) expect(refusalKind(code)).toBeNull();

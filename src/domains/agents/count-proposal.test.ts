@@ -87,6 +87,7 @@ describe("count intent", () => {
   it("names the count refusals in plain words", () => {
     expect(proposalFailureMessage("AGENT_COUNT_UNDO_UNAVAILABLE")).toMatch(/stock changed after the count/);
     expect(proposalFailureMessage("AGENT_COUNT_ITEM_UNAVAILABLE")).toMatch(/can’t be counted/);
+    expect(proposalFailureMessage("PHYSICAL_COUNT_DELIVERY_REVERSED")).toBe("This delivery was taken back out of stock. Count it as zero, or receive the bottles as a new delivery.");
     expect(proposalFailureMessage("AGENT_COUNT_NOT_EXECUTED")).toBe("Only a confirmed count can be undone.");
     expect(proposalFailureMessage("AGENT_PROPOSAL_NOT_EXECUTED")).toBe("Only a confirmed delivery can be undone.");
   });

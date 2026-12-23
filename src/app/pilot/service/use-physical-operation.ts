@@ -60,7 +60,8 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
    const next=settlePhysicalSnapshot(storage,pending,pendingRequest,outcome.kind,outcome.kind==="confirmed"?outcome.receipt:undefined);
    restore(next,storage);
    setNotice(next.journal?.status==="confirmed"?(request.action==="begin_count"?"Count started. Stock has not changed yet.":request.action==="materialize"?"Bottles set up. Stock has not changed.":"Recorded.")
-    :next.journal?.status==="uncertain"?"We couldn’t confirm this was recorded. Check and send again: it won’t be recorded twice.":next.journal?.status==="stale"?"Not recorded: stock changed since you started. Discard it and reload to try again.":"Not recorded: this entry doesn’t match what is stored. Discard it and reload to try again.");
+    :next.journal?.status==="uncertain"?"We couldn’t confirm this was recorded. Check and send again: it won’t be recorded twice."
+    :outcome.kind!=="confirmed"&&outcome.notice?outcome.notice:next.journal?.status==="stale"?"Not recorded: stock changed since you started. Discard it and reload to try again.":"Not recorded: this entry doesn’t match what is stored. Discard it and reload to try again.");
    if(next.journal?.status==="confirmed")callback.current(next.journal.request);
   }catch{if(accessCurrent()&&epoch===generation.current&&!settledElsewhere(request)){setBlocked(true);setNotice(channel==="count"?"The saved count changed in another tab or couldn’t be checked. Nothing more can be sent; reload the page to get it back.":"This device couldn’t keep track of the entry. It is still saved; reload the page, then check and send again.");}}
   finally{if(accessCurrent()&&epoch===generation.current){busyRef.current=false;setBusy(false);}}

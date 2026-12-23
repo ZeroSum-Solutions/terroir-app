@@ -73,6 +73,11 @@ function CountHarness({data=workspace,onConfirmed=()=>{}}:{data?:StockWorkspace;
  const op=usePhysicalOperation(data,"count",onConfirmed),request:PhysicalRequest={version:1,actorUserId:data.actorUserId,scope:data.scope,operationKey:id(91),action:"begin_count",command:{version:1,bottleIds:[bottle.bottleId],lotIds:[]}};
  return <><button onClick={()=>void op.submit(request)}>Count</button><p>{op.notice}</p><output>{op.journal?.status} busy:{String(op.busy)}</output></>;
 }
+it("shows a refusal's own words, and the general ones when it has none",async()=>{
+ const mounted=async()=>{const container=document.createElement("div");document.body.append(container);const root=createRoot(container);roots.push(root);await act(async()=>root.render(<CountHarness/>));await click(container,"Count");for(let n=0;n<100&&!container.textContent!.includes("stale busy:false");n++)await act(async()=>{await new Promise(resolve=>setTimeout(resolve,2));});return container.textContent;};
+ send.mockResolvedValueOnce({kind:"stale",notice:"Its own words."});expect(await mounted()).toContain("Its own words.");
+ localStorage.clear();send.mockResolvedValueOnce({kind:"stale"});expect(await mounted()).toContain("stock changed since you started");
+});
 it("checks count generation before any old journal read or settlement after ACK",async()=>{
  let settle!:(value:TransportOutcome)=>void;send.mockImplementation(()=>new Promise<TransportOutcome>(resolve=>{settle=resolve;}));
  const backing=window.localStorage,oldKey=`terroir:physical:v1:count:${workspace.actorUserId}:${scope.actorId}:${scope.tenantId}:${scope.venueId}`;let armed=false,oldReads=0,oldWrites=0;
