@@ -40,14 +40,20 @@ const runLive = liveRunRequested();
  */
 const PILOT_WRITERS = [
   "pilot_agent_confirm", "pilot_agent_propose", "pilot_agent_read_proposal_cost", "pilot_agent_reject",
-  "pilot_agent_undo", "pilot_assert_wine_facts", "pilot_begin_count", "pilot_commit_batch_move", "pilot_commit_collection", "pilot_commit_count",
+  "pilot_agent_undo", "pilot_assert_wine_facts", "pilot_begin_count", "pilot_commit_collection", "pilot_commit_count",
   "pilot_commit_physical_service", "pilot_commit_pos", "pilot_commit_pos_import", "pilot_commit_pos_mapping",
   "pilot_commit_pour_comp", "pilot_commit_prepared_receiving_cost", "pilot_commit_receipt", "pilot_commit_venue_place",
   "pilot_commit_write_off",
-  "pilot_materialize_bottles", "pilot_materialize_bottles_batch", "pilot_read_receiving_cost_draft", "pilot_setup_add_venue", "pilot_setup_add_wines",
+  "pilot_materialize_bottles", "pilot_read_receiving_cost_draft", "pilot_setup_add_venue", "pilot_setup_add_wines",
   "pilot_setup_save_venue_settings",
   "pilot_setup_update_venue", "pilot_team_list", "pilot_team_revoke", "pilot_team_set_access", "pilot_write_receiving_cost_draft",
 ] as const;
+
+/**
+ * 0178's batch commands, which 0184 closed until the batch screens ship, so the pin below must not find them. The
+ * 0184 SQL suite checks every caller role. When a migration opens them again, move them back to PILOT_WRITERS.
+ */
+const CLOSED_FUNCTIONS = ["pilot_commit_batch_move", "pilot_materialize_bottles_batch"] as const;
 
 /**
  * 0175 lets any signed-in account open one restaurant of its own. It names no
@@ -207,15 +213,6 @@ function writerCall(name: (typeof PILOT_WRITERS)[number]): Record<string, unknow
       return { ...physical, p_command: {
         version: 1, kind: "create", placeId: randomUUID(), parentId: randomUUID(), placeKind: "room", name: "Agent denial room",
       } };
-    // The batch commands check their input before the grant, so an empty command would be refused as bad input.
-    case "pilot_materialize_bottles_batch":
-      return { ...physical, p_command: { version: 1, lotIds: [randomUUID()] } };
-    case "pilot_commit_batch_move":
-      return { ...physical, p_command: {
-        version: 1, kind: "batch_move", packageId: fixture.ids.catalog.packageId,
-        sourcePlaceId: randomUUID(), destinationPlaceId: randomUUID(), quantity: 1, expectedSourceCount: 1,
-        reason: "Agent denial move", confirmsBottlesPresent: true,
-      } };
     case "pilot_setup_add_venue":
       return { p_request_key: randomUUID(), p_business_id: business, p_venue_name: "Agent denial venue", p_places: [] };
     case "pilot_setup_update_venue":
@@ -289,6 +286,15 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
     const migrationFunctions = createdPilotFunctions(readFileSync(CONVERSATION_MIGRATION, "utf8"));
     expect(writerPinProblems(executable, PILOT_WRITERS, ALLOWED_CONVERSATION_FUNCTIONS, migrationFunctions)).toEqual([]);
     expect(executable).toEqual([...PILOT_WRITERS, ...ALLOWED_CONVERSATION_FUNCTIONS].sort());
+  });
+
+  test("the closed batch commands still exist, and nobody signed in or out can execute them", () => {
+    expect(ownerQuery(`
+      select p.proname || ' ' || pg_get_function_identity_arguments(p.oid) || ' ' || (select count(*)
+          from unnest(array['public', 'anon', 'authenticated']) r where has_function_privilege(r, p.oid, 'EXECUTE'))
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname in (${CLOSED_FUNCTIONS.map((name) => sqlLiteral(name)).join(", ")})
+      order by 1`)).toEqual(CLOSED_FUNCTIONS.map((name) => `${name} p_tenant_id uuid, p_venue_id uuid, p_operation_key uuid, p_command jsonb 0`));
   });
 
   // stock_adjustments (0063) is the legacy restaurant-scoped table, outside the
@@ -401,54 +407,41 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
     expect(mutableRowCounts()).toEqual(before);
   });
 
-  test("the agent cannot set up or move real bottles in a batch (positive control: a permitted person runs the same request)", async () => {
+  test("the agent cannot set up or move real bottles in a batch: the commands are closed", async () => {
     await withLedgerFixture(createPilotFreshFixture, async (seeded, markCommitted) => {
       const viewer = (await seeded.createJwtClient("agent")).client;
       const person = (await seeded.createJwtClient("a1Cost")).client;
-      const business = seeded.ids.businesses.a, venue = seeded.ids.venues.a1;
+      const at = { business: seeded.ids.businesses.a, venue: seeded.ids.venues.a1,
+        approvalId: seeded.ids.catalog.approvalId, packageId: seeded.ids.catalog.packageId };
       const request = (command: Record<string, unknown>) => ({
-        p_tenant_id: business, p_venue_id: venue, p_operation_key: randomUUID(), p_command: command,
+        p_tenant_id: at.business, p_venue_id: at.venue, p_operation_key: randomUUID(), p_command: command,
       });
-      const snapshot = () => mutableRowSnapshot(seeded, LEDGER_TABLES);
-      // The refused request itself then succeeds for a permitted person, so only the permission was missing.
-      const refusedThenRun = async (name: "pilot_materialize_bottles_batch" | "pilot_commit_batch_move", args: ReturnType<typeof request>) => {
-        const before = snapshot();
-        const refused = await viewer.rpc(name, args);
-        expect(refused.data ?? null, name).toBeNull();
-        expect(refused.error?.code, name).toBe("42501");
-        expect(refused.error?.message, name).toMatch(/_DENIED$/);
-        expect(snapshot(), name).toEqual(before);
-        const allowed = await person.rpc(name, args);
-        expect(allowed.error, name).toBeNull();
-        expect(snapshot(), name).not.toEqual(before);
-        return allowed.data;
-      };
-
-      const receipt = await person.rpc("pilot_commit_receipt", {
-        p_business_id: business, p_venue_id: venue, p_operation_key: randomUUID(),
-        p_command: {
-          version: 1, kind: "receive", approval_id: seeded.ids.catalog.approvalId,
-          package_id: seeded.ids.catalog.packageId, package_count: "3", source_ref: "batch denial",
-        },
-      });
-      expect(receipt.error).toBeNull();
+      raiseGrantFlags(seeded, "a1Cost", at.venue, ["can_service", "can_manage_places"]);
+      const receiptId = await receiveTwo(person, at);
       markCommitted();
-      const [lotId] = ownerQuery(`select id from public.stock_lots where owner_tenant_id = ${sqlLiteral(business)}`);
-      raiseGrantFlags(seeded, "a1Cost", venue, ["can_count"]);
-      expect(await refusedThenRun("pilot_materialize_bottles_batch", request({ version: 1, lotIds: [lotId] })))
-        .toMatchObject({ createdBottles: 3, replayed: false });
-
-      raiseGrantFlags(seeded, "a1Cost", venue, ["can_manage_places", "can_place_sealed"]);
+      const { lotId } = await trackBottles(person, { ...at, receiptId });
       const [home] = ownerQuery(`select distinct custody_location_id from public.physical_bottles where lot_id = ${sqlLiteral(lotId)}`);
       const bin = randomUUID();
       const place = await person.rpc("pilot_commit_venue_place", request({
         version: 1, kind: "create", placeId: bin, parentId: home, placeKind: "bin", name: "Batch denial bin",
       }));
       expect(place.error).toBeNull();
-      expect(await refusedThenRun("pilot_commit_batch_move", request({
-        version: 1, kind: "batch_move", packageId: seeded.ids.catalog.packageId.toLowerCase(), sourcePlaceId: home, destinationPlaceId: bin,
-        quantity: 2, expectedSourceCount: 3, reason: "Put away", confirmsBottlesPresent: true,
-      }))).toMatchObject({ movedCount: 2, replayed: false });
+
+      const commands: Record<(typeof CLOSED_FUNCTIONS)[number], Record<string, unknown>> = {
+        pilot_materialize_bottles_batch: { version: 1, lotIds: [lotId] },
+        pilot_commit_batch_move: {
+          version: 1, kind: "batch_move", packageId: at.packageId.toLowerCase(), sourcePlaceId: home, destinationPlaceId: bin,
+          quantity: 1, expectedSourceCount: 2, reason: "Put away", confirmsBottlesPresent: true,
+        },
+      };
+      const before = mutableRowSnapshot(seeded, LEDGER_TABLES);
+      for (const name of CLOSED_FUNCTIONS) {
+        const refused = await viewer.rpc(name, request(commands[name]));
+        expect(refused.data ?? null, name).toBeNull();
+        // The commands' own refusal has the same code. This text means the command never started.
+        expect(refused.error, name).toMatchObject({ code: "42501", message: `permission denied for function ${name}` });
+      }
+      expect(mutableRowSnapshot(seeded, LEDGER_TABLES)).toEqual(before);
     });
   }, 60_000);
 
