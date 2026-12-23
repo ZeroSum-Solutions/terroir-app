@@ -1,5 +1,6 @@
 import {matchesPosImportAcknowledgement,posImportAcknowledgementSchema,validatePosImportRequest,posImportCatalogSchema,preparePosImport,assertPreparedPosImport,type PreparedPosImport,type PosImportRequest,type PosImportReceipt} from "@/domains/pilot/pos/import-contract";
 import {sameScope,type CustodyScope} from "@/domains/custody/contract";
+import {readFetch} from "@/lib/pilot/read-fetch";
 import {posQuery} from "./pos-api";
 export async function submitPreparedPosImport(prepared:PreparedPosImport,beforeSend:(body:string,digest:string)=>boolean):Promise<{status:"confirmed";receipt:PosImportReceipt;requestSha256:string}|{status:"uncertain"|"rejected"}|{status:"blocked"}>{
  try{
@@ -23,6 +24,6 @@ export async function submitPosImport(input:PosImportRequest,beforeSend:(body:st
 }
 
 export async function loadPosImportCatalog(user:string,scope:CustodyScope,signal?:AbortSignal){
- const response=await fetch(`/api/pilot/pos/import${posQuery(scope)}`,{cache:"no-store",signal});if(!response.ok)throw new Error("Import access or approved package choices are unavailable.");
+ const response=await readFetch(`/api/pilot/pos/import${posQuery(scope)}`,{cache:"no-store",signal});if(!response.ok)throw new Error("Import access or approved package choices are unavailable.");
  const catalog=posImportCatalogSchema.parse(await response.json());if(catalog.actorUserId!==user||!sameScope(catalog.scope,scope))throw new Error("Import choices belong to another account or venue.");return catalog;
 }

@@ -3,6 +3,7 @@ import { workspaceHref } from "@/domains/personas/workspace-context";
 import { collectionWorkspaceSchema } from "@/domains/pilot/collection/contract";
 import { receivingScopeSchema } from "@/domains/pilot/receiving/review-draft";
 import { adviceWorkspaceSchema } from "@/domains/pilot/advice/contract";
+import { limitRead, readFetch } from "@/lib/pilot/read-fetch";
 import { loadStock } from "../service/physical-client-api";
 import { loadReceivingContext } from "../receiving/receiving-api";
 import { readPendingReceipt } from "../receiving/pending-receipt";
@@ -17,7 +18,7 @@ export async function loadRecoveryOverview(context: WorkspaceContext, signal: Ab
   const query = workspaceHref("/pilot/discovery", context).split("?")[1];
   const storage = () => { try { return readOnlyStorage(globalThis.localStorage); } catch { return null; } };
   const work: Promise<Group>[] = [];
-  async function readJson(path: string) { const response = await fetch(`${path}?${query}`, { cache: "no-store", signal }); if (!response.ok) throw new Error("recovery_access_unavailable"); return response.json(); }
+  async function readJson(path: string) { const response = await readFetch(`${path}?${query}`, { cache: "no-store", signal }); if (!response.ok) throw new Error("recovery_access_unavailable"); return response.json(); }
   if (context.kind === "business" && (context.capabilities.service || context.capabilities.count)) {
     work.push((async () => {
       const defaults = [ ...(context.capabilities.service ? [row("Service", "/pilot/service")] : []), ...(context.capabilities.count ? [row("Count", "/pilot/count"), row("Sales records", "/pilot/count")] : []) ];
@@ -26,7 +27,7 @@ export async function loadRecoveryOverview(context: WorkspaceContext, signal: Ab
         if (fresh.kind !== "loaded" || signal.aborted) return { rows: defaults };
         const { data } = fresh; const target = storage();
         const rows = [ ...(context.capabilities.service ? [row("Service", "/pilot/service", physicalSummary(target, data, "service"))] : []), ...(context.capabilities.count ? [row("Count", "/pilot/count", physicalSummary(target, data, "count"))] : []) ];
-        if (context.capabilities.count) { try { const pos = await loadPos(data.actorUserId, data.scope, signal); rows.push(row("Sales records", "/pilot/count", pos.permission ? posSummary(target, pos.actorUserId, pos.scope) : UNKNOWN_RECOVERY)); } catch { rows.push(row("Sales records", "/pilot/count")); } }
+        if (context.capabilities.count) { try { const pos = await limitRead((limited) => loadPos(data.actorUserId, data.scope, limited), signal); rows.push(row("Sales records", "/pilot/count", pos.permission ? posSummary(target, pos.actorUserId, pos.scope) : UNKNOWN_RECOVERY)); } catch { rows.push(row("Sales records", "/pilot/count")); } }
         return { identity: { actorUserId: data.actorUserId, actorId: data.scope.actorId }, rows };
       } catch { return { rows: defaults }; }
     })());
