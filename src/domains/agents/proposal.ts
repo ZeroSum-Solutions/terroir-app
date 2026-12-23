@@ -149,7 +149,7 @@ const FAILURE_MESSAGES: Partial<Record<ProposalErrorCode, string>> = {
   AGENT_PROPOSAL_ALREADY_UNDONE: "This was already undone.",
   AGENT_PROPOSAL_NOT_EXECUTED: "Only a confirmed delivery can be undone.",
   STOCK_APPROVAL_UNAVAILABLE: "This product is no longer approved for this venue.",
-  STOCK_CURRENCY_MISMATCH: "Not saved, and stock didn’t change: the cost isn’t in the currency this venue uses. Record the delivery again in Receiving, with the cost in the venue’s currency.",
+  STOCK_CURRENCY_MISMATCH: "Not saved, and stock didn’t change: the cost isn’t in the currency this venue uses. Look in Receiving and its past receipts first, because the delivery may have been recorded since. If it isn’t there, discard the cost waiting in Receiving, then enter the delivery again with the cost in the venue’s currency.",
   STOCK_OPERATION_CONFLICT: "Something different was already recorded for this, so it wasn’t saved.",
   STOCK_ALREADY_REVERSED: "This receipt was already reversed.",
   STOCK_RECEIPT_UNAVAILABLE: "The delivery this recorded is no longer available here.",
