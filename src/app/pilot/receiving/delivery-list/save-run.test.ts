@@ -1,0 +1,93 @@
+import { describe, expect, it, vi } from "vitest";
+import { confirmDeliveryRow, prepareDeliveryRow, type DeliveryRow } from "@/domains/pilot/receiving/delivery-review";
+import { deliveryCandidate, deliveryId as id, deliveryRow, deliveryScope, deliverySubmission } from "@/domains/pilot/receiving/delivery.fixtures.test-helper";
+import type { PendingReceipt } from "../pending-receipt";
+import type { ReceiptSubmission, ReceiptView, SubmitOutcome } from "../receiving-api";
+import { saveRows, type SavePorts } from "./save-run";
+
+const full = { planned: "6", arrived: "6", accepted: "6", excluded: "0", disposition: "none" as const, note: "" };
+const none = { planned: "6", arrived: "6", accepted: "0", excluded: "6", disposition: "excluded" as const, note: "Corked" };
+const row = (n: number, patch: Partial<DeliveryRow> = {}) => confirmDeliveryRow(deliveryRow({ id: id(100 + n), sourceRow: n, operationKey: id(200 + n), ...full, ...patch }));
+const waiting = (n: number) => prepareDeliveryRow(row(n), deliverySubmission(row(n)));
+const receipt = (submission: ReceiptSubmission) => ({ receipt: { operationKey: submission.operationKey } }) as unknown as ReceiptView;
+
+/** A ledger that adds stock once per key, and ports that log every step. */
+function setup(overrides: Partial<SavePorts> = {}) {
+  const stock = new Map<string, ReceiptSubmission>(), sent: ReceiptSubmission[] = [], steps: string[] = [];
+  const ports: SavePorts = {
+    live: () => true,
+    open: (item) => { steps.push(`open ${item.sourceRow}`); return true; },
+    none: (item) => { steps.push(`none ${item.sourceRow}`); return true; },
+    prepare: () => { steps.push("prepare"); return true; },
+    keep: (candidate, submission) => { steps.push("keep"); return { version: 1, scope: deliveryScope, candidate, submission } as PendingReceipt; },
+    send: async (submission): Promise<SubmitOutcome> => { steps.push("send"); sent.push(submission); stock.set(submission.operationKey, submission); return { kind: "recorded", receipt: receipt(submission) }; },
+    acknowledge: () => { steps.push("acknowledge"); return true; },
+    complete: () => { steps.push("complete"); return true; },
+    access: () => { steps.push("access"); },
+    ...overrides,
+  };
+  return { ports, stock, sent, steps };
+}
+const run = (rows: DeliveryRow[], ports: SavePorts) => saveRows(rows, deliveryScope.actorUserId, ports);
+
+describe("saving a delivery row by row", () => {
+  it("saves three rows with three keys, each kept in the browser before it is sent", async () => {
+    const { ports, sent, steps } = setup();
+    expect(await run([row(2), row(3), row(4)], ports)).toEqual({ saved: 3, none: 0, stopped: null });
+    expect(sent.map((item) => item.operationKey)).toEqual([id(202), id(203), id(204)]);
+    expect(sent[0]).toEqual({ operationKey: id(202), approvalId: deliveryCandidate.approvalId, packageId: deliveryCandidate.packageId, packageCount: 6, packageVolumeMl: 750, sourceRef: "Invoice", expectedActorUserId: deliveryScope.actorUserId });
+    expect(steps.slice(0, 6)).toEqual(["open 2", "prepare", "keep", "send", "acknowledge", "complete"]);
+  });
+  it("sends nothing for a row with none accepted", async () => {
+    const { ports, sent, steps } = setup();
+    expect(await run([row(2, none), row(3, none)], ports)).toEqual({ saved: 0, none: 2, stopped: null });
+    expect(sent).toEqual([]); expect(steps).toEqual(["none 2", "none 3"]);
+  });
+  it("stops at a lost answer, then sends that same request first and adds the stock once", async () => {
+    const world = setup(), answer = world.ports.send;
+    // The ledger recorded row 3, but its answer never came back.
+    const lossy = vi.fn(async (submission: ReceiptSubmission): Promise<SubmitOutcome> => {
+      const outcome = await answer(submission); return submission.operationKey === id(203) && lossy.mock.calls.length === 2 ? { kind: "error", message: "No answer." } : outcome;
+    });
+    const ports = { ...world.ports, send: lossy };
+    expect(await run([row(2), row(3), row(4)], ports)).toEqual({ saved: 1, none: 0, stopped: { sourceRow: 3, message: "No answer.", sent: true, unkept: false } });
+    expect(world.sent.map((item) => item.operationKey)).toEqual([id(202), id(203)]);
+    // Row 4 comes first in the list handed over; the waiting row still goes first.
+    expect(await run([row(4), waiting(3)], ports)).toEqual({ saved: 2, none: 0, stopped: null });
+    expect(world.sent.map((item) => item.operationKey)).toEqual([id(202), id(203), id(203), id(204)]);
+    expect(world.sent[2]).toEqual(world.sent[1]);
+    expect([...world.stock.keys()]).toEqual([id(202), id(203), id(204)]);
+  });
+  it("sends a waiting row as it was kept, even if the row shows something else", async () => {
+    const { ports, sent } = setup(), kept = waiting(3);
+    await run([{ ...kept, accepted: "9", sourceRef: "Changed" }], ports);
+    expect(sent).toEqual([kept.submission]);
+  });
+  it("stops on a refusal too, and leaves the rest unsent", async () => {
+    const { ports, sent } = setup({ send: async () => ({ kind: "conflict", message: "Already used." }) });
+    expect(await run([row(2), row(3)], ports)).toMatchObject({ saved: 0, stopped: { sourceRow: 2, message: "Already used.", sent: true } });
+    expect(sent).toEqual([]);
+  });
+  it.each([["open", { open: () => false }], ["keep", { keep: () => null }]])("sends nothing when the browser fails to %s the receipt", async (_step, broken) => {
+    const { ports, sent } = setup(broken);
+    expect(await run([row(2), row(3)], ports)).toMatchObject({ saved: 0, stopped: { sourceRow: 2, sent: false, unkept: true } });
+    expect(sent).toEqual([]);
+  });
+  it("sends nothing for a row that changed since it was checked", async () => {
+    const { ports, sent } = setup({ prepare: () => false });
+    expect(await run([row(2)], ports)).toMatchObject({ stopped: { sent: false, unkept: false } }); expect(sent).toEqual([]);
+  });
+  it("stops when a saved row can't be marked or its copy can't be cleared", async () => {
+    const marked = setup({ acknowledge: () => false });
+    expect(await run([row(2), row(3)], marked.ports)).toMatchObject({ saved: 0, stopped: { sent: true, unkept: true } }); expect(marked.sent).toHaveLength(1);
+    const cleared = setup({ complete: () => false });
+    expect(await run([row(2), row(3)], cleared.ports)).toMatchObject({ saved: 1, stopped: { sourceRow: 2, unkept: true } }); expect(cleared.sent).toHaveLength(1);
+  });
+  it("ends without another step when access or the session changes", async () => {
+    const lost = setup({ send: async () => ({ kind: "context", state: { kind: "denied" } }) });
+    expect(await run([row(2), row(3)], lost.ports)).toBeNull(); expect(lost.steps).toEqual(["open 2", "prepare", "keep", "access"]);
+    let live = true; const left = setup({ live: () => live });
+    const send = left.ports.send; left.ports.send = async (submission) => { live = false; return send(submission); };
+    expect(await run([row(2), row(3)], left.ports)).toBeNull(); expect(left.steps).not.toContain("acknowledge"); expect(left.sent).toHaveLength(1);
+  });
+});

@@ -2,12 +2,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { receivingScopeSchema, type ReceivingDraft } from "@/domains/pilot/receiving/review-draft";
-import { confirmDeliveryRow, deliveryDraftSchema, editDeliveryRow, emptyDelivery, importDeliveryCsv, newDeliveryRow, prepareDeliveryRow, recordDeliveryRow, releaseDeliveryRow, zeroDeliveryRow,
+import { confirmDeliveryRow, deliveryDraftSchema, editDeliveryRow, emptyDelivery, newDeliveryRow, prepareDeliveryRow, recordDeliveryRow, releaseDeliveryRow, zeroDeliveryRow,
   type DeliveryDraft, type DeliveryPatch, type DeliveryRow } from "@/domains/pilot/receiving/delivery-review";
+import { importDeliveryList } from "@/domains/pilot/receiving/delivery-import";
 import { adoptLegacyPending, readDeliveryDraftSnapshot, safeDeliverySubmission, saveDeliveryDraftAgainst, type DeliveryDraftSnapshot } from "@/domains/pilot/receiving/delivery-storage";
 import type { LookupCandidateView, PilotScopeView, ReceiptSubmission, ReceiptView } from "./receiving-api";
 type Pending = { candidate: LookupCandidateView; submission: ReceiptSubmission } | null;
-export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending, restore: (row: DeliveryRow) => void, getBase: () => ReceivingDraft | null) {
+/** `restore` shows a row in the entry form, or empties the form for null. It answers false when the browser didn't keep that. */
+export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending, restore: (row: DeliveryRow | null) => boolean | void, getBase: () => ReceivingDraft | null) {
   const actor = scope?.actorUserId, business = scope?.businessId, venue = scope?.venueId;
   const identity = actor ? `${actor}:${business}:${venue}` : null;
   const [state, setState] = useState<{ identity: string | null; draft: DeliveryDraft | null; snapshot: DeliveryDraftSnapshot | null; blocked: boolean; notice: string }>({ identity: null, draft: null, snapshot: null, blocked: true, notice: "" });
@@ -90,7 +92,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
     try { const draft = current(); if (draft.rows.some(row => row.status === "prepared" || row.status === "legacy_pending")) return false;
       const row = draft.rows.find(item => item.id === id); if (!row || row.status !== "review") return false;
       if (!retain({ ...draft, activeRowId: id })) { update({ ...ref.current, draft }); return false; }
-      restoreRef.current(row); return true;
+      return restoreRef.current(row) !== false;
     } catch { return false; }
   }
   function prepare(submission: ReceiptSubmission) { try { const row = current().rows.find(item => item.operationKey === submission.operationKey); return row ? changeRow(prepareDeliveryRow(row, safeDeliverySubmission(submission))) : false; } catch { return false; } }
@@ -103,6 +105,16 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
       return retain({ ...draft, rows: draft.rows.map(item => item.id === row.id ? recordDeliveryRow(row, safeDeliverySubmission(submission), receipt.receipt) : item), activeRowId: null });
     } catch { return false; }
   }
+  /** Changes many rows at once and keeps them in one write. A row changed here leaves the entry form, so it has one editor at a time. */
+  function changeRows(ids: readonly string[], change: (row: DeliveryRow) => DeliveryRow) {
+    try {
+      const draft = current(), wanted = new Set(ids), rows = draft.rows.map(row => wanted.has(row.id) ? change(row) : row);
+      if (rows.every((row, index) => row === draft.rows[index])) return true;
+      const closes = rows.some((row, index) => row.id === draft.activeRowId && row !== draft.rows[index]);
+      if (!retain({ ...draft, rows, activeRowId: closes ? null : draft.activeRowId })) return false;
+      return !closes || restoreRef.current(null) !== false;
+    } catch { return false; }
+  }
   function resumeAccess() {
     const saved = hidden.current;
     if (!suspended.current) return;
@@ -112,10 +124,10 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
   function purgeAccess() { ++generation.current; suspended.current = false; hidden.current = null; update({ identity: null, draft: null, snapshot: null, blocked: true, notice: "" }); }
   return { ...live, resumeAccess, purgeAccess, canLeave: () => !(ref.current.draft && (suspended.current || ref.current.blocked)), row: live.draft?.rows.find(row => row.id === live.draft?.activeRowId) ?? null,
     /** A pasted list is open but no row is chosen, so a wine has nowhere to go. */
-    needsRow: live.draft?.kind === "csv" && !live.draft.rows.some(row => row.id === live.draft?.activeRowId), bind, edit, select, prepare, release, acknowledge,
+    needsRow: live.draft?.kind === "csv" && !live.draft.rows.some(row => row.id === live.draft?.activeRowId), bind, edit, select, changeRows, prepare, release, acknowledge,
     confirm: () => { try { const row = active(); return row ? changeRow(confirmDeliveryRow(row)) : false; } catch { return false; } },
     zero: () => { try { const draft = current(), row = active(); return row ? retain({ ...draft, activeRowId: null, rows: draft.rows.map(item => item.id === row.id ? zeroDeliveryRow(row) : item) }) : false; } catch { return false; } },
-    importText: (text: string) => { try { const draft = current(); if (draft.rows.length) return false; return retain(importDeliveryCsv(draft.scope, text, () => crypto.randomUUID())); } catch { if (!suspended.current) update({ ...ref.current, notice: "Check the column names and row values, then load the list again." }); return false; } },
+    importText: (text: string) => { try { const draft = current(); if (draft.rows.length) return false; return retain(importDeliveryList(draft.scope, text, () => crypto.randomUUID())); } catch { if (!suspended.current) update({ ...ref.current, notice: "Check the column names and row values, then load the list again." }); return false; } },
     clear: () => { try { const draft = current(); if (draft.rows.some(row => ["prepared", "legacy_pending"].includes(row.status))) return false;
       if (!retain(emptyDelivery(draft.scope), true)) { update({ ...ref.current, draft }); return false; } return true;
     } catch { return false; } },

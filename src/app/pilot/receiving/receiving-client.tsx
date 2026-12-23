@@ -37,11 +37,13 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
   const receiving = useReceiving(initialScope);
   const {
     context, query, setQuery, lookup, attempt, cost, delivery, notice, recorded, busy, pending, recoveryBlocked, interacted, selectingKey,
-    selectContext, reloadContext, retryCheckingAccess, accessSuspended, search, confirm, chooseCandidate, receiveAnother,
+    selectContext, reloadContext, retryCheckingAccess, accessSuspended, search, confirm, chooseCandidate, receiveAnother, listSave, saveList,
   } = receiving;
   const access = useReceiveAccess(context.kind === "ready" && !accessSuspended ? context.scope : null);
   const resultHeadingRef = useRef<HTMLHeadingElement>(null);
-  const resultKey = recorded ? "recorded" : attempt ? "attempt" : lookup?.kind === "ambiguous" ? "ambiguous" : null;
+  // While the list saves, and while it waits to send a row again, the person is working in the list: the form must not pull focus away.
+  const savingList = listSave?.running === true, inList = savingList || pending !== null && listSave !== null;
+  const resultKey = inList ? null : recorded ? "recorded" : attempt ? "attempt" : lookup?.kind === "ambiguous" ? "ambiguous" : null;
   useEffect(() => { if (resultKey) resultHeadingRef.current?.focus(); }, [resultKey]);
 
   if (accessSuspended) return <section aria-label="Checking receiving access" className={PANEL}>
@@ -59,6 +61,7 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
   const scope = context.scope;
   const rowLocked = Boolean(delivery.row && delivery.row.status !== "review");
   const denied = access.kind === "known" && !access.canReceive;
+  const listLocked = busy || recoveryBlocked || denied || Boolean(cost.draft);
   const searchLocked = busy || pending !== null || recoveryBlocked || rowLocked || denied;
   const guarded = cost.retentionUncertain || cost.outstanding > 0 || cost.phase !== "idle" || Boolean(delivery.blocked && delivery.draft);
   // A save without an answer, or work this browser could not keep, stays reachable whatever the access says.
@@ -91,13 +94,13 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
       </form>
 
       {notice ? <p className={`break-words text-body-sm ${isNote(notice) ? "text-ink-soft" : "text-risk-ink"}`} data-pilot-receiving-notice role={isNote(notice) ? "status" : "alert"}>{notice}</p> : null}
-      {pending || recoveryBlocked ? (
+      {(pending || recoveryBlocked) && !savingList ? (
         <p role="status" className="text-body-sm text-grey">
           {recoveryBlocked ? "This browser couldn’t keep or check your receiving entries, so nothing more can be sent yet."
             : "The receipt below isn’t confirmed as recorded. Send it again before starting another."}
         </p>
       ) : null}
-      {pending ? <PendingReceipt pending={pending} venueName={scope.venueName} /> : null}
+      {pending && !savingList ? <PendingReceipt pending={pending} venueName={scope.venueName} /> : null}
       {lookup?.kind === "ambiguous" ? <MatchList lookup={lookup} disabled={searchLocked} headingRef={resultHeadingRef} onChoose={chooseCandidate} /> : null}
       {lookup?.kind === "not_found" ? (
         <p className="text-body text-grey" role="status">No wine in this venue’s catalog matches that search. Try the producer’s name alone.</p>
@@ -105,7 +108,7 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
       {denied ? <p role="status" className="text-body-sm text-grey">Your receiving access at this venue has ended. {pending || rowLocked || cost.boundPending
         ? "The save below may already be in stock. Ask an owner to restore your access, then send it again."
         : "Keep this page open until your entries below are kept."}</p> : null}
-      <ReceiptForm receiving={receiving} scope={scope} rowLocked={rowLocked} ended={denied} headingRef={resultHeadingRef} onConfirm={confirm} />
+      {savingList ? null : <ReceiptForm receiving={receiving} scope={scope} rowLocked={rowLocked} ended={denied} headingRef={resultHeadingRef} onConfirm={confirm} />}
       <RecordedReceipt receiving={receiving} scope={scope} headingRef={resultHeadingRef}
         onAnother={() => { receiveAnother(); document.getElementById("receiving-query")?.focus(); }} />
 
@@ -113,7 +116,7 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
         <h2 className="text-control font-medium text-ink-soft" id="receiving-more-heading">Whole delivery or past receipts</h2>
         <div className={styles.csvReview}>
           <CsvReview delivery={delivery} onClear={receiveAnother} canClose={() => cost.canLeave() && delivery.canLeave()} guarded={guarded}
-            locked={busy || recoveryBlocked || denied || Boolean(cost.draft)} />
+            locked={listLocked} list={{ scope, progress: listSave, save: saveList }} />
         </div>
         {history}
         {access.kind === "known" && access.canReceive ? null : <button type="button" className="inline-flex min-h-11 items-center text-control text-ink-soft underline focus-ring disabled:text-ink-disabled" disabled={busy || guarded} onClick={() => void reloadContext()}>Check my access again</button>}
