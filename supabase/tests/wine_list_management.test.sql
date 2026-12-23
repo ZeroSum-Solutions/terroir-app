@@ -206,4 +206,12 @@ select ok(not has_function_privilege('anon','public.pilot_list_remove(uuid,uuid,
 select ok(strpos(d,'setup_internal.lock_business')>strpos(d,'list_internal.replay') and strpos(d,'list_internal.replay')>strpos(d,'setup_internal.owner_actor'),
  'owner, then replay, then the business lock') from pg_get_functiondef('list_internal.begin_write(text,uuid,uuid,uuid,jsonb)'::regprocedure) d;
 
+-- The guard of supabase/migrations/down/0180_wine_list_management.down.sql, word for word.
+select throws_ok($down$
+do $$begin
+ if exists(select 1 from public.pilot_list_replacements) then
+ raise exception using errcode='55000',message='WINE_LIST_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;
+$down$,'55000','WINE_LIST_DOWN_REQUIRES_NO_ROWS','the down migration never deletes the record of a replacement');
+
 select * from finish();

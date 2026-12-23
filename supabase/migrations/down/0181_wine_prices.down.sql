@@ -1,6 +1,11 @@
--- Down 0181: remove selling prices. DESTRUCTIVE for prices: every recorded price and its history is dropped with the
--- table, and so are the stored answers of price saves. Back the table up first if any price is real.
+-- Down 0181: refuse while any price was ever saved. Price history is never deleted. On a database without prices the
+-- table and its functions go, with the stored answers of saves that changed nothing.
 -- The list (0180), costs, stock and venue settings (0179) are not touched; 0179's currency rule counts costs only again.
+lock table public.pilot_wine_prices,public.pilot_list_requests in access exclusive mode;
+do $$begin
+ if exists(select 1 from public.pilot_wine_prices) then
+ raise exception using errcode='55000',message='WINE_PRICES_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;
 drop function public.pilot_read_wine_prices(uuid,uuid,uuid[]);
 drop function public.pilot_set_wine_prices(uuid,uuid,uuid,text,jsonb);
 drop function list_internal.price_json(uuid,bigint,text,text,timestamptz);

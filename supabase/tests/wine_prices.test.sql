@@ -162,4 +162,12 @@ select ok(not has_function_privilege('anon','public.pilot_read_wine_prices(uuid,
 select is(setup_internal.venue_money_currencies(pg_temp.id('business'),pg_temp.id('venue')),array['EUR'],'a price counts as recorded money');
 select is(setup_internal.venue_cost_currencies(pg_temp.id('business'),pg_temp.id('venue')),array[]::text[],'without counting as a cost');
 
+-- The guard of supabase/migrations/down/0181_wine_prices.down.sql, word for word.
+select throws_ok($down$
+do $$begin
+ if exists(select 1 from public.pilot_wine_prices) then
+ raise exception using errcode='55000',message='WINE_PRICES_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;
+$down$,'55000','WINE_PRICES_DOWN_REQUIRES_NO_ROWS','the down migration never deletes price history');
+
 select * from finish();
