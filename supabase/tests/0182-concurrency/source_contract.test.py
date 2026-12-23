@@ -41,6 +41,17 @@ class AccountConcurrencySource(unittest.TestCase):
             self.assertIn('RACE_0182_ACCOUNT_NOT_DELETED',schedule(name))
         self.assertIn('RACE_0182_ACTOR_LEFT',schedule('check-refused.sql'))
         for name in ['check-turned-off.sql','check-stays-off.sql']:self.assertIn('RACE_0182_ACTOR_ON',schedule(name))
+    def test_the_clean_up_deletes_only_what_the_fixture_recorded(self):
+        fixture,code=(re.sub(r'--[^\n]*','',schedule(name)) for name in ['fixture.sql','teardown.sql'])
+        # Restaurants come from the record the fixture wrote, businesses from the two fixed setup keys.
+        self.assertIn("'race_0182_restaurant'",fixture)
+        self.assertIn("'race_0182_restaurant'",code)
+        self.assertNotRegex(code,r'select (distinct )?(restaurant_id|tenant_id)( id)? from public\.(memberships|scope_grants)')
+        for key in ['0000000000aa','0000000000ab']:self.assertIn(f'f1829000-0000-4000-8000-{key}',code)
+        # Every refusal and the look at all foreign keys come before the first row is deleted.
+        first=code.index('delete from ')
+        self.assertLess(code.rindex('raise exception'),first)
+        self.assertLess(code.index('pg_constraint'),first)
     def test_every_file_uses_only_its_own_synthetic_ids(self):
         for path in HERE.glob('*.sql'):
             text=path.read_text()

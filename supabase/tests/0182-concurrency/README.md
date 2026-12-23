@@ -4,8 +4,11 @@
 `db:test:concurrency` runs only `source_contract.test.py`, which checks the text of the migration and of these files.
 It does not run the schedules.
 
-`fixture.sql` commits three synthetic Auth accounts and one restaurant. `teardown.sql` deletes them and everything the
-schedules made, and prints `left_behind` (it must be 0). The runner tears down before the first schedule and after each
+`fixture.sql` commits three synthetic Auth accounts and one restaurant, and records on each account the id of the
+restaurant the sign-up trigger made for it. `teardown.sql` deletes only the recorded restaurants and the businesses made
+under the two fixed setup keys, and prints `left_behind` (it must be 0). If any other row points at an account, an
+actor, a restaurant or a business of the fixture, it stops with `RACE_0182_LINKED_ELSEWHERE` and deletes nothing. Look at
+that row and remove the link by hand. The runner first proves this with `link-restaurant.sql` and `link-business.sql`. The runner tears down before the first schedule and after each
 one. If it is killed, run it again: it starts with the teardown. The held files deliberately omit COMMIT or ROLLBACK,
 so the runner can keep the transaction open. Never send them through a runner that commits when the file ends.
 

@@ -4,7 +4,8 @@
 //
 // Local candidate stack only, under the stack lock. The schedules are in supabase/tests/0182-concurrency
 // (README.md there). They commit synthetic rows, so teardown.sql runs before the first schedule and after each one.
-// Nothing is written before the checks pass, and they refuse a stack without 0182.
+// Before the schedules it proves that teardown.sql refuses, and deletes nothing, when a fixture account is linked to
+// anything else. Nothing is written before the checks pass, and they refuse a stack without 0182.
 import { spawn } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
@@ -33,6 +34,9 @@ export const SCHEDULES = [
   { name: "deletion, then turned on", first: ["D", "delete-account.sql", "deleted"], second: ["C", "turn-on.sql", "stays off"], check: ["check-stays-off.sql", "off"] },
   { name: "turned on, then deletion", first: ["C", "turn-on.sql", "on"], second: ["D", "delete-account.sql", "deleted"], check: ["check-stays-off.sql", "off"] },
 ];
+
+/** What teardown.sql must refuse: the file that makes the link, and the table the refusal names. */
+export const LINKS = [["link-restaurant.sql", "memberships"], ["link-business.sql", "(pilot_setup_requests|scope_grants)"]];
 
 /** One psql session that stays open. `send` resolves with the lines its SQL printed. */
 export function openSession(name, container, guard, start = spawn) {
@@ -128,6 +132,39 @@ async function teardown(open, file) {
   }
 }
 
+/** The link and teardown.sql share one transaction, so the refusal, which ends the session, undoes both. */
+async function proveRefusal([linkFile, table], open, file) {
+  const linked = open("L");
+  try {
+    await linked.ready;
+    expectAnswer(linkFile, await linked.send(file(linkFile)), "linked");
+    let refusal = null;
+    try { await linked.send(file("teardown.sql")); } catch (error) { refusal = error; }
+    if (!refusal) throw new Error(`teardown.sql did not refuse ${linkFile}`);
+    if (!new RegExp(`RACE_0182_LINKED_ELSEWHERE: .*${table}`).test(refusal.message)) throw refusal;
+  } finally {
+    await linked.close();
+  }
+}
+
+/** The clean-up refuses every foreign link and leaves the fixture whole; then it removes the fixture itself. */
+export async function proveRefusals(open, file, log = console.log) {
+  await teardown(open, file);
+  const observer = open("O");
+  try {
+    await observer.ready;
+    await observer.send(file("fixture.sql"));
+    for (const link of LINKS) {
+      await proveRefusal(link, open, file);
+      expectAnswer("check-whole.sql", await observer.send(file("check-whole.sql")), "fixture whole");
+      log(`ok: the clean-up refuses ${link[0]} and deletes nothing`);
+    }
+  } finally {
+    await observer.close();
+    await teardown(open, file);
+  }
+}
+
 /** Every schedule. A failure is reported after its rows are gone; the others still run. */
 export async function runSchedules(open, file, log = console.log, schedules = SCHEDULES) {
   await teardown(open, file);
@@ -158,7 +195,9 @@ export async function main(argv = process.argv.slice(2)) {
     const systemIdentifier = confirmCluster({ read: stackReaders(owned) });
     assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")), pinnedQuery(owned));
     const file = (name) => readFileSync(resolve(REPO_ROOT, SCHEDULE_DIR, name), "utf8");
-    await runSchedules((name) => openSession(name, owned.containers[DB_CONTAINER].id, clusterGuardSql(systemIdentifier)), file);
+    const open = (name) => openSession(name, owned.containers[DB_CONTAINER].id, clusterGuardSql(systemIdentifier));
+    await proveRefusals(open, file);
+    await runSchedules(open, file);
   } finally {
     release();
   }

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { REPO_ROOT } from "../local/candidate-target.mjs";
-import { SCHEDULES, SCHEDULE_DIR, runSchedules } from "./account-race.mjs";
+import { LINKS, SCHEDULES, SCHEDULE_DIR, proveRefusals, runSchedules } from "./account-race.mjs";
 
 const quiet = () => {};
 const file = (name) => name;
@@ -58,4 +58,33 @@ test("a wrong answer or a row left behind fails the run", async () => {
   await assert.rejects(runSchedules(wrong.open, file, quiet, [SCHEDULES[0]]), /account race FAILED/);
   const left = stand(SCHEDULES[0], { answers: { "teardown.sql": "left_behind 2" } });
   await assert.rejects(runSchedules(left.open, file, quiet, [SCHEDULES[0]]), /left_behind 2/);
+});
+
+/** Sessions for the refusal check: teardown.sql fails with `error` in session L, and answers in session T. */
+function linkStand({ error = "ERROR:  RACE_0182_LINKED_ELSEWHERE: 1 row(s) of memberships.user_id, scope_grants.actor_id", whole = "fixture whole" } = {}) {
+  const calls = [];
+  const open = (name) => ({
+    ready: Promise.resolve([]),
+    close: async () => { calls.push(`close ${name}`); },
+    send: async (sql) => {
+      calls.push(`${name} ${sql}`);
+      if (sql === "teardown.sql" && name === "L" && error) throw new Error(error);
+      return [{ "teardown.sql": "left_behind 0", "check-whole.sql": whole }[sql] ?? "linked"];
+    },
+  });
+  return { open, calls };
+}
+
+test("the clean-up must refuse each foreign link and leave the fixture whole", async () => {
+  for (const [name] of LINKS) assert.ok(existsSync(join(REPO_ROOT, SCHEDULE_DIR, name)), name);
+  const { open, calls } = linkStand();
+  await proveRefusals(open, file, quiet);
+  assert.deepEqual([calls[0], calls.at(-2)], ["T teardown.sql", "T teardown.sql"]);
+  assert.equal(calls.filter((call) => call === "O check-whole.sql").length, LINKS.length);
+});
+
+test("a clean-up that accepts a foreign link, stops for another reason or deletes something fails the run", async () => {
+  await assert.rejects(proveRefusals(linkStand({ error: null }).open, file, quiet), /did not refuse/);
+  await assert.rejects(proveRefusals(linkStand({ error: "ERROR:  permission denied" }).open, file, quiet), /permission denied/);
+  await assert.rejects(proveRefusals(linkStand({ whole: "gone" }).open, file, quiet), /check-whole\.sql answered "gone"/);
 });
