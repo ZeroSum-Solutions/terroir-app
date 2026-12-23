@@ -3,7 +3,7 @@ import { createRoot,type Root } from "react-dom/client";
 import { beforeEach,afterEach,describe,it,expect,vi } from "vitest";
 import { PosPanel } from "./pos-panel";
 import { shortRef } from "../service/service-words";
-import { actorUserId,scope,workspace,observe } from "@/domains/pilot/pos/fixtures.test-helper";
+import { actorUserId,scope,workspace,observe,observation } from "@/domains/pilot/pos/fixtures.test-helper";
 import { beginPosOperation,emptyPosDraft,posKey } from "@/domains/pilot/pos/recovery";
 vi.mock("motion/react",()=>{const element=(tag:string)=>function MockMotion(props:Record<string,unknown>){const{children,initial:_i,layout:_l,layoutId:_id,layoutDependency:_d,animate:_a,transition:_t,whileTap:_w,...dom}=props;return createElement(tag,dom,children as ReactNode);};return{motion:{button:element("button"),section:element("section"),span:element("span")}};});
 let root:Root;let container:HTMLDivElement;
@@ -50,6 +50,17 @@ describe("saved sales details without permission for sales records",()=>{
   await fill("Till record number","Synthetic-77");expect(labels()).toContain("Use what is saved");write.mockRestore();
   answer=denied;await click("Show older sales");
   expect(container.textContent).not.toContain("couldn’t save your last change");expect(labels()).not.toContain("Use what is saved");expect(leaves()).toBe(true);
+ });
+});
+describe("an access check that passes before the panel has read anything itself",()=>{
+ it.each(["visibility","signed-in"])("shows and reads nothing on opening until the panel's own read answers (%s)",async reason=>{
+  keepSend();await act(async()=>root.render(<PosPanel actorUserId={actorUserId} scope={scope}/>));
+  await act(async()=>window.dispatchEvent(new CustomEvent("terroir:session-changed",{detail:{reason}})));
+  let reply!:(response:Response)=>void;vi.stubGlobal("fetch",vi.fn(()=>new Promise<Response>(done=>{reply=done;})));
+  const read=onStorage("getItem"),kept=()=>read.mock.calls.filter(([name])=>name.startsWith("terroir:pos"));
+  const nothing=()=>{expect(container.textContent).not.toContain(observation.sourceEventId);expect(container.textContent).not.toContain(LABEL);expect(kept()).toEqual([]);};
+  await click("Sales records");nothing();
+  await act(async()=>reply(Response.json({},{status:503})));nothing();expect(labels()).toContain("Try loading sales records again");
  });
 });
 describe("saved sales edits this device can't read",()=>{
