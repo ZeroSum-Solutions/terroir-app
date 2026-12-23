@@ -5,7 +5,7 @@ import {
   isoTime, rowCap, STOCK_ADVISORY_NOTE, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, toolUuid, TRUNCATED_NOTE, type AgentTool, type EvidenceRef,
 } from "./contract";
 import { evidenceRef, wineLabel } from "./labels";
-import { assertScoped, type BottleRecord, type ToolPorts } from "./ports";
+import { assertScoped, TOOL_BOTTLE_EVENT_KINDS, type BottleRecord, type ToolPorts } from "./ports";
 
 const inputSchema = z.strictObject({ bottleId: toolUuid.describe("The tracked bottle to look up.") });
 export type BottleHistoryInput = z.infer<typeof inputSchema>;
@@ -14,7 +14,7 @@ const ml = z.number().int().min(0);
 const status = z.enum(["sealed", "open", "closed"]);
 const eventSchema = z.strictObject({
   eventId: toolUuid,
-  kind: z.enum(["open", "pour", "waste", "close", "undo", "count", "move", "write_off"]),
+  kind: z.enum(TOOL_BOTTLE_EVENT_KINDS),
   occurredAt: isoTime,
   /** Signed change in ml: negative when wine left the bottle. */
   changeMl: z.number().int(),
