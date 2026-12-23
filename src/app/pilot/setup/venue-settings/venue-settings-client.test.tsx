@@ -253,6 +253,31 @@ describe("a save answered after a newer read", () => {
   });
 });
 
+describe("someone else signs in between the page's reads", () => {
+  it("never shows one account's venues beside another's settings", async () => {
+    put({ currency: "GBP" }, 3);
+    const answered: string[] = [];
+    onList = (list) => {
+      const answer = list();
+      answered.push(account);
+      if (answered.length === 1) { account = id(people + 1); contexts = [place(3, "Terrace"), place(2, "Shared room")]; }
+      return answer;
+    };
+    const page = await mount();
+    expect(answered).toEqual([id(people), id(people + 1)]);
+    expect(page.textContent).not.toContain("Dining room");
+    expect(page.textContent).toContain("Terrace");
+  });
+
+  it("says so when it never gets both from one account", async () => {
+    let turn = 0;
+    onRead = (read) => { account = id(people + (turn += 1) % 9); return read(); };
+    const page = await mount();
+    expect(alert(page)).toContain("Someone else signed in while this page was loading.");
+    expect(page.textContent).not.toContain("Dining room");
+  });
+});
+
 describe("the only venue changes under the same address", () => {
   it("shows the new venue's own settings, also when its version is lower", async () => {
     put({ currency: "EUR", settingsVersion: 4 });

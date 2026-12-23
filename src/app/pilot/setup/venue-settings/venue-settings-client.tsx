@@ -7,11 +7,14 @@ import { SelectField } from "@/components/terroir-ui/select-field";
 import { selectedWorkspace, workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import type { VenueSettingsView } from "@/domains/pilot/venue-settings/contract";
 import { sameScope } from "@/domains/pilot/venue-settings/save-request";
+import { signedInAccountSchema } from "@/lib/pilot/account-contract";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { CARD, clearSetupStorage, INPUT, PRIMARY_LINK, sendSetup, useSessionRevision } from "../setup-api";
 import { readSettings } from "./settings-api";
 import { VenueSettingsPanel } from "./venue-settings-panel";
 
+/** How often the venues and settings are read while the account keeps changing between them. */
+const MAX_TRIES = 3;
 type Venue = Extract<WorkspaceContext, { kind: "business" }>;
 type Load =
   | { kind: "loading" } | { kind: "signed-out" } | { kind: "no-venue" } | { kind: "unavailable"; message: string }
@@ -63,20 +66,36 @@ export function VenueSettingsClient() {
         const same = previous.kind === "ready" && `${previous.session}|${previous.query}` === page;
         return same && (sent.status === 0 || sent.status >= 500) ? previous : { kind: "unavailable", message: sent.message };
       });
-      const listed = await sendSetup("/api/pilot/workspaces", workspacesSchema, { signal: controller.signal });
-      if (controller.signal.aborted) return;
-      if (!listed.ok) { fail(listed); return; }
-      const venues = listed.data.contexts.filter((context): context is Venue => context.kind === "business");
-      if (venues.length === 0) { setLoad({ kind: "no-venue" }); return; }
-      const venue = selectedWorkspace(venues, new URLSearchParams(query));
-      if (!venue || venue.kind !== "business") { setLoad({ kind: "choose", venues, session: session.changes }); return; }
-      const order = asked.current += 1;
-      const settings = await readSettings({ businessId: venue.tenantId, venueId: venue.venueId }, null, controller.signal);
-      if (controller.signal.aborted) return;
-      if (!settings.ok) { fail(settings); return; }
-      // What another account left in this tab goes before anything of this one is shown.
-      clearSetupStorage(settings.data.accountId);
-      setLoad({ kind: "ready", venues, venue, settings: take(page, order, settings.data, true), session: session.changes, query });
+      // The list of venues doesn't say whose it is. It is used only between two answers that name the same account.
+      let account = shown.current?.page === page ? shown.current.settings.accountId : null;
+      if (account === null) {
+        const signedIn = await sendSetup("/api/pilot/account", signedInAccountSchema, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (!signedIn.ok) { fail(signedIn); return; }
+        account = signedIn.data.accountId;
+      }
+      for (let tries = 0; tries < MAX_TRIES; tries += 1) {
+        const listed = await sendSetup("/api/pilot/workspaces", workspacesSchema, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (!listed.ok) { fail(listed); return; }
+        const venues = listed.data.contexts.filter((context): context is Venue => context.kind === "business");
+        if (venues.length === 0) { setLoad({ kind: "no-venue" }); return; }
+        const venue = selectedWorkspace(venues, new URLSearchParams(query));
+        if (!venue || venue.kind !== "business") { setLoad({ kind: "choose", venues, session: session.changes }); return; }
+        const order = asked.current += 1;
+        const settings = await readSettings({ businessId: venue.tenantId, venueId: venue.venueId }, null, controller.signal);
+        if (controller.signal.aborted) return;
+        // A refusal may be about the earlier account's venue, so it is said as it is: nothing of either is shown.
+        if (!settings.ok) { fail(settings); return; }
+        if (settings.data.accountId === account) {
+          // What another account left in this tab goes before anything of this one is shown.
+          clearSetupStorage(account);
+          setLoad({ kind: "ready", venues, venue, settings: take(page, order, settings.data, true), session: session.changes, query });
+          return;
+        }
+        account = settings.data.accountId;
+      }
+      fail({ status: 409, message: "Someone else signed in while this page was loading." });
     })();
     return () => controller.abort();
   }, [session.checks, session.changes, query, page]);
