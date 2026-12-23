@@ -203,3 +203,14 @@ it("retains unparsed CSV nodes through composed stock visibility checks and bloc
  await act(async()=>resolve(Response.json(stock)));
  expect(field("Synthetic CSV content")).toBe(node);expect(node.value).toBe(csv);expect(field("Import file name")).toBe(name);expect(name.value).toBe("unsaved-private.csv");expect(node.closest("[hidden]")).toBeNull();expect(write).not.toHaveBeenCalled();
 });
+it("keeps guarding an unconfirmed batch when the reload after a stock refresh fails",async()=>{
+ const stock={actorUserId,scope,context:{businessName:"Business",venueName:"Venue"},bottles:[],lots:[]};let fail=false,posts=0;
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{if(init?.method==="POST"){posts++;return new Promise<Response>(()=>{});}if(url.startsWith("/api/pilot/stock"))return Response.json(stock);return fail?Response.json({},{status:503}):Response.json(catalog);}));
+ await act(async()=>root.render(<StockWorkspaceLoader preserveOnRefresh>{(_data,refresh)=><><button onClick={refresh}>Count recorded</button><PosImportPanel actorUserId={actorUserId} scope={scope} onConfirmed={confirmed}/></>}</StockWorkspaceLoader>));
+ await click("Import sales evidence");await until(()=>!!container.querySelector('[aria-label="Synthetic CSV content"]'));await parse();await reviewAll();await confirm();await click("Retain and commit reviewed batch");await until(()=>posts===1);
+ fail=true;await click("Count recorded");await until(()=>container.textContent!.includes("package choices are unavailable"));
+ const stays=()=>["beforeunload","terroir:workspace-navigation"].every(name=>{const e=new Event(name,{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented;});
+ expect(readPosImportRecovery(actorUserId,scope).journal?.status).toBe("uncertain");expect(container.textContent).toContain("A send that isn’t confirmed yet is still kept on this device");expect(stays()).toBe(true);
+ await act(async()=>container.querySelector<HTMLButtonElement>('[aria-label="Close action panel"]')!.click());expect(container.textContent).toContain("Retry import access and recovery");
+ fail=false;await click("Retry import access and recovery");await until(()=>container.textContent!.includes("Batch confirmation uncertain"));expect(stays()).toBe(true);
+});

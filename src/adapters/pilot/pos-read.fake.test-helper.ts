@@ -10,11 +10,12 @@ export function fakeDatabase(tables: Record<string, Row[]>, { pageRows = 1000, u
   const asked: Asked[] = [], selects: string[] = [], calls: Record<string, number> = {};
   const from = (table: string) => {
     const tests: ((row: Row) => boolean)[] = [], filters: string[] = [];
-    let key: string | undefined;
+    let key: string | undefined, most = Infinity;
     const add = (name: string, test: (row: Row) => boolean) => { filters.push(name); tests.push(test); return query; };
     const query = {
       select: (columns: string) => { selects.push(columns); return query; },
       eq: (column: string, value: unknown) => add(`${column} eq ${String(value)}`, row => cell(row, column) === value),
+      neq: (column: string, value: unknown) => add(`${column} neq ${String(value)}`, row => cell(row, column) !== value),
       is: (column: string, value: unknown) => add(`${column} is`, row => cell(row, column) === value),
       gt: (column: string, value: string) => add(`${column} gt`, row => String(cell(row, column)) > value),
       gte: (column: string, value: string) => add(`${column} gte`, row => Date.parse(String(cell(row, column))) >= Date.parse(value)),
@@ -27,6 +28,7 @@ export function fakeDatabase(tables: Record<string, Row[]>, { pageRows = 1000, u
       },
       order: (column: string) => { key = column; return query; },
       range: () => query,
+      limit: (count: number) => { most = count; return query; },
       then: (resolve: (value: unknown) => unknown) => {
         calls[table] = (calls[table] ?? 0) + 1;
         asked.push({ table, filters });
@@ -34,7 +36,7 @@ export function fakeDatabase(tables: Record<string, Row[]>, { pageRows = 1000, u
         const owned = unfiltered.includes(table) ? tests.filter((_, n) => !/ eq /.test(filters[n])) : tests;
         const rows = (tables[table] ?? []).filter(row => owned.every(test => test(row)));
         if (key) rows.sort((a, b) => String(a[key!]) < String(b[key!]) ? -1 : 1);
-        return Promise.resolve({ data: key ? rows.slice(0, pageRows) : rows, error: null }).then(resolve);
+        return Promise.resolve({ data: (key || most < Infinity ? rows.slice(0, pageRows) : rows).slice(0, most), error: null }).then(resolve);
       },
     };
     return query;

@@ -16,6 +16,8 @@ function section(text: string, from: string, to: string): string {
 }
 const kinds = (text: string) => quoted(section(text, "add constraint stock_operations_kind_check check", ";"));
 
+const created = [...up.matchAll(/create\s+(?:or\s+replace\s+)?function\s+((?:public|stock_internal)\.\w+)\s*\(/gi)].map((match) => match[1]);
+
 describe("migration 0178 against its sources", () => {
   it("keeps every earlier operation kind, adds two, and the down file puts the old list back", () => {
     const before = kinds(sql("migrations", "0176_service_write_offs.sql"));
@@ -40,14 +42,16 @@ describe("migration 0178 against its sources", () => {
     expect(up).not.toMatch(/function public\.(pilot_materialize_bottles|pilot_commit_venue_place|pilot_commit_physical_service)\(/);
     expect(up).toContain("alter function stock_internal.check_operation(uuid) rename to check_operation_before_batches");
     expect(down).toContain("alter function stock_internal.check_operation_before_batches(uuid) rename to check_operation");
-    for (const [, name] of up.matchAll(/create function ((?:public|stock_internal)\.\w+)\(/g)) expect(down).toContain(`drop function ${name}(`);
+    expect(up).toContain("perform stock_internal.check_operation_before_batches(p_id);");
+    expect(created).toHaveLength([...up.matchAll(/\bfunction\s+[\w.]+\([^;]*?\breturns\b/gi)].length);
+    for (const name of created) expect(down).toContain(`drop function ${name}(`);
   });
   it("lets only signed-in people run the two commands", () => {
-    const grants = [...up.matchAll(/^grant [\s\S]*?;/gm)].map((match) => match[0]);
+    const grants = [...up.matchAll(/^\s*grant\b[\s\S]*?;/gim)].map((match) => match[0]);
     expect(grants).toHaveLength(1);
     expect(grants[0]).toMatch(/pilot_materialize_bottles_batch\([^)]*\),public\.pilot_commit_batch_move\([^)]*\) to authenticated;$/);
     const revoked = section(up, "revoke all on function", ";");
     expect(revoked).toContain("from public,anon,authenticated,service_role");
-    for (const [, name] of up.matchAll(/create function ((?:public|stock_internal)\.\w+)\(/g)) expect(revoked).toContain(`${name}(`);
+    for (const name of created) expect(revoked).toContain(`${name}(`);
   });
 });

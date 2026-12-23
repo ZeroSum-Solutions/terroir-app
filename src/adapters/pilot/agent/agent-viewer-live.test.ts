@@ -500,10 +500,7 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
       expect(await refusedThenRun("pilot_materialize_bottles_batch", request({ version: 1, lotIds: [lotId] })))
         .toMatchObject({ createdBottles: 3, replayed: false });
 
-      // The shared helper cannot raise the place flags. They are set on this run's own grant and put back.
-      const grant = sqlLiteral(venueGrantIdOf(seeded, "a1Cost", venue));
-      onTestFinished(() => ownerSql(`update public.scope_grants set can_manage_places = false, can_place_sealed = false where id = ${grant};`));
-      ownerSql(`update public.scope_grants set can_manage_places = true, can_place_sealed = true where id = ${grant};`);
+      raiseGrantFlags(seeded, "a1Cost", venue, ["can_manage_places", "can_place_sealed"]);
       const [home] = ownerQuery(`select distinct custody_location_id from public.physical_bottles where lot_id = ${sqlLiteral(lotId)}`);
       const bin = randomUUID();
       const place = await person.rpc("pilot_commit_venue_place", request({
