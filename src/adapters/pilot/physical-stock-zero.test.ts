@@ -53,7 +53,7 @@ const plan = async (given: Tables, asked?: { table: string; ids: number }[]) => 
   const workspace = { ...stock, actorUserId: id(90), scope, context: { businessName: "Business", venueName: "Venue" } };
   return { stock, plan: createCountPlan(workspace, () => crypto.randomUUID(), "2026-12-11T10:00:00Z") };
 };
-const other = { owner_tenant_id: id(99), venue_id: id(98) };
+const otherTenant = { owner_tenant_id: id(99) }, otherVenue = { venue_id: id(98) };
 describe("a lot counted down to zero", () => {
   it("is still a set-up delivery, so Count can take a bottle found later", async () => {
     const { stock, plan: result } = await plan(tables({ bottles: [first()] }));
@@ -74,9 +74,9 @@ describe("a lot counted down to zero", () => {
     expect(stock.lots.map(lot => lot.materializedCount)).toEqual([1]);
   });
   it("counts only this venue's first bottle, and only a delivery taken back here", async () => {
-    const notFirst = await plan(tables({ bottles: [{ ...first(), lot_ordinal: 2 }, { ...first(), ...other }] }));
+    const notFirst = await plan(tables({ bottles: [{ ...first(), lot_ordinal: 2 }, { ...first(), ...otherTenant }, { ...first(), ...otherVenue }] }));
     expect(notFirst.stock.lots[0].materializedCount).toBe(0);
-    const elsewhere = await plan(tables({ bottles: [first()], history: [{ ...taken(), ...other }, { ...taken(), reversed: false }] }));
+    const elsewhere = await plan(tables({ bottles: [first()], history: [{ ...taken(), ...otherTenant }, { ...taken(), ...otherVenue }, { ...taken(), reversed: false }] }));
     expect(elsewhere.stock.lots[0].materializedCount).toBeGreaterThan(0);
   });
   it("asks about 100 lots at a time", async () => {
