@@ -1,5 +1,6 @@
 import { readInventoryExport } from "@/adapters/pilot/inventory-export";
 import { NO_STORE, pilotJson } from "@/lib/pilot/scope-context";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 export async function GET(request: Request) {
   try {
@@ -11,5 +12,5 @@ export async function GET(request: Request) {
       "X-Terroir-Export-Tenant": result.scope.tenantId, "X-Terroir-Export-Venue": result.scope.venueId,
       "X-Terroir-Export-Started": result.observation.startedAt, "X-Terroir-Export-Completed": result.observation.completedAt,
       "X-Terroir-Export-Consistency": result.observation.consistency, "X-Terroir-Export-Rows": String(result.rowCount) } });
-  } catch { return pilotJson("The fresh inventory export is unavailable. No file was created.", 503); }
+  } catch (error) { noteFailure(error); return pilotJson("The fresh inventory export is unavailable. No file was created.", 503); }
 }

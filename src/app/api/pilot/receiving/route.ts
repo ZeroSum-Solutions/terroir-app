@@ -8,6 +8,7 @@ import { preparedCostSubmissionSchema } from "@/domains/pilot/receiving/cost-con
 import { receiptSubmissionSchema } from "@/domains/pilot/receiving/review-draft";
 import { createClient } from "@/lib/supabase/server";
 import { NO_STORE, PILOT_UUID, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 /**
  * Acceptance cases 2 and 3: confirm one reviewed receipt, at most once.
@@ -125,6 +126,7 @@ export async function POST(request: Request): Promise<Response> {
       balance,
     }, { status: 200, headers: NO_STORE });
   } catch (error) {
+    noteFailure(error);
     if (error instanceof PilotBodyError && error.reason === "invalid") return rejection("STOCK_COMMAND_INVALID");
     const bodyResponse = pilotBodyResponse(error); if (bodyResponse) return bodyResponse;
     if (isReceivingError(error)) return rejection(error.code);

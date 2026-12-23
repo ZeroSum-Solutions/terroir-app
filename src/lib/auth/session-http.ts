@@ -32,8 +32,8 @@ type VerifiedUser = { id: string; email?: string };
 type UserReader = { auth: { getUser(): Promise<{ data: { user: VerifiedUser | null }; error: AuthFailure | null }> } };
 
 /** The signed-in person as Auth confirms them now, never as a cookie claims. 401: signed out. 503: Auth could not say. */
-export async function readVerifiedUser(client: UserReader): Promise<{ user: VerifiedUser } | { status: 401 | 503 }> {
+export async function readVerifiedUser(client: UserReader): Promise<{ user: VerifiedUser } | { status: 401 | 503; error: AuthFailure | null }> {
   const { data, error } = await client.auth.getUser();
   if (!error && data.user) return { user: data.user };
-  return { status: classifyAuthError(error) === 401 ? 401 : 503 };
+  return { status: classifyAuthError(error) === 401 ? 401 : 503, error };
 }
