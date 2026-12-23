@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ReconciliationInput } from "./contract";
+import { prepareEvidence } from "./evidence";
 import { reconcile } from "./index";
+import { pairReturns } from "./returns";
 import { chain, early, id, link, only, pour, refund, sale, shift, undo } from "./fixtures.test-helper";
 
 type Observation = ReconciliationInput["observations"][number];
@@ -82,32 +84,94 @@ describe("a sale poured only after the count that a refund came before", () => {
     const [, next] = chain({ observations: [older, newer, third, first, second], events: [nextDay], links: [match] }, 1500, 1500);
     expect(pairs(next)).toEqual([[third.id, second.id]]);
   });
+});
 
-  it("never explains two counts with one sale, whatever was poured, matched and taken back", () => {
-    let seed = 7, both = 0;
+/** Adjacent comparisons over one set of records: each count opens the next. `counts` start with the opening one. */
+function nights(pool: Partial<ReconciliationInput>, counts: [at: string, ml: number][]) {
+  return counts.slice(1).map(([cutoff, ml], n) => {
+    const [openingAt, start] = counts[n];
+    const input = shift(ml, pool, { openingAt, cutoff }, { sealedPackageCount: Math.floor(start / 750), openMl: start % 750 });
+    input.packages[0].count.sessionId = id(500 + n);
+    return only(reconcile(input));
+  });
+}
+
+describe("three counts in a row", () => {
+  const a = sold(60, onDay(1, "10:00")), b = sold(61, onDay(1, "11:00"));
+  const first = refunded(70, onDay(1, "14:00")), second = refunded(71, onDay(2, "14:00"));
+
+  it("does not give two refunds one sale when the newest sale was poured between the opening and the first refund", () => {
+    const pool = {
+      observations: [a, b, first, second], events: [{ ...pour, occurredAt: onDay(1, "13:00") }],
+      links: [{ ...link, observationId: b.id, linkedAt: onDay(1, "19:00") }],
+    };
+    const [day, next] = nights(pool, [[onDay(1, "12:00"), 450], [onDay(1, "18:00"), 600], [onDay(2, "18:00"), 750]]);
+    expect(day).toMatchObject({ varianceMl: 150, unexplainedMl: 0 });
+    expect(next).toMatchObject({ varianceMl: 150, unexplainedMl: 150 });
+  });
+
+  it("does not let a refund use a sale whose later pour explained the first count", () => {
+    const pool = {
+      observations: [b, second], events: [{ ...pour, occurredAt: onDay(1, "13:00") }],
+      links: [{ ...link, observationId: b.id, linkedAt: onDay(2, "19:00") }],
+    };
+    const [morning, , last] = nights(pool,
+      [[onDay(1, "09:00"), 1500], [onDay(1, "12:00"), 1500], [onDay(1, "18:00"), 1350], [onDay(2, "18:00"), 1500]]);
+    expect(morning).toMatchObject({ varianceMl: 150, unexplainedMl: 0 });
+    expect(last).toMatchObject({ varianceMl: 150, unexplainedMl: 150 });
+  });
+
+  it("does not let a refund use a sale whose earlier pour explained the count before, once that pour is undone", () => {
+    const pool = {
+      observations: [{ ...b, occurredAt: onDay(1, "13:00"), recordedAt: onDay(1, "13:00") }, second],
+      events: [{ ...pour, occurredAt: onDay(1, "11:00") }, { ...undo, occurredAt: onDay(2, "10:00") }],
+      links: [{ ...link, observationId: b.id, linkedAt: onDay(1, "14:00") }],
+    };
+    const [day, next] = nights(pool, [[onDay(1, "12:00"), 1350], [onDay(1, "18:00"), 1350], [onDay(2, "18:00"), 1500]]);
+    expect(day).toMatchObject({ varianceMl: 150, unexplainedMl: 0 });
+    expect(next).toMatchObject({ varianceMl: 150, unexplainedMl: 150 });
+  });
+
+  it("never explains more than its own volume with one sale, pour or refund, over all counts together", () => {
+    let seed = 7, busy = 0;
     const next = (n: number) => (seed = (seed * 48_271) % 2_147_483_647) % n;
     const minute = (n: number) => `${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`;
-    // Minutes since the first opening: the first count is 6 hours later, the second 30.
+    // Minutes since the first opening, at noon. Records start 6 hours before it.
     const when = (minutes: number) => { const total = 720 + minutes; return onDay(1 + Math.floor(total / 1440), minute(total % 1440)); };
-    for (let round = 0; round < 1_000; round += 1) {
-      const sales = Array.from({ length: 4 }, (_, n) => ({ n, at: 1 + next(350) }));
-      const refunds = [refunded(70, when(100 + next(259))), refunded(71, when(361 + next(1_400)))];
-      const events: ReconciliationInput["events"] = [], links: ReconciliationInput["links"] = [];
-      for (const { n, at } of sales) {
+    for (let round = 0; round < 4_000; round += 1) {
+      const volumes = new Map<string, number>();
+      const observations: Observation[] = [], events: ReconciliationInput["events"] = [], links: ReconciliationInput["links"] = [];
+      for (let n = 0; n < 5; n += 1) {
+        const at = next(1_500) - 360;
+        observations.push(sold(60 + n, when(at)));
+        volumes.set(id(60 + n), 150);
         if (next(3) === 0) continue;
-        const poured = at + next(1_200), linked = poured + next(400);
+        const poured = Math.max(-360, at + next(2_400) - 600), linked = Math.max(at, poured) + next(900);
         events.push({ ...pour, id: id(80 + n), occurredAt: when(poured) });
+        volumes.set(id(80 + n), 150);
         links.push({ ...link, id: id(90 + n), observationId: id(60 + n), physicalEventId: id(80 + n), linkedAt: when(linked) });
-        if (next(3) === 0) events.push({ ...undo, id: id(100 + n), occurredAt: when(linked + next(300)), reversesEventId: id(80 + n) });
+        if (next(3) === 0) events.push({ ...undo, id: id(100 + n), occurredAt: when(linked + next(1_500)), reversesEventId: id(80 + n) });
       }
-      const windows = chain({ observations: [...sales.map(({ n, at }) => sold(60 + n, when(at))), ...refunds], events, links }, 1500, 1500);
-      const used = windows.map(window => only(reconcile(window)).candidates
-        .filter(item => item.kind === "void_or_refund" || item.kind === "pour_after_cutoff")
-        .flatMap(item => item.evidenceIds).filter(one => sales.some(({ n }) => id(60 + n) === one)));
-      expect(used[1].filter(one => used[0].includes(one)), `round ${round}`).toEqual([]);
-      if (used[0].length > 0 && used[1].length > 0) both += 1;
+      for (let n = 0; n < 4; n += 1) {
+        const quantityMl = next(4) === 0 ? 100 : 150;
+        observations.push(refunded(70 + n, when(next(4_600) - 200), { quantityMl }));
+        volumes.set(id(70 + n), quantityMl);
+      }
+      const cutoffs = [0, 100 + next(500), 800 + next(1_000), 2_000 + next(1_000), 3_100 + next(1_400)];
+      let stock = 3_000;
+      const counts = cutoffs.map((at): [string, number] => [when(at), stock += 150 * (next(6) - 1)]);
+      const explained = new Map<string, number>();
+      const results = nights({ observations, events, links }, counts);
+      for (const { kind, attributedMl, evidenceIds } of results.flatMap(row => row.candidates)) {
+        for (const one of evidenceIds) {
+          const key = `${one} ${Math.sign(attributedMl)}`, sum = (explained.get(key) ?? 0) + Math.abs(attributedMl);
+          explained.set(key, sum);
+          if (volumes.has(one)) expect(sum, `round ${round}, ${kind}, ${one}`).toBeLessThanOrEqual(volumes.get(one)!);
+        }
+      }
+      if (results.filter(row => row.candidates.some(item => item.attributedMl > 0)).length > 1) busy += 1;
     }
-    expect(both).toBeGreaterThan(100);
+    expect(busy).toBeGreaterThan(500);
   });
 });
 
@@ -122,6 +186,18 @@ describe("a sale whose own record is disputed or incomplete", () => {
     const single = reconcile(shift(1800, { observations: [revision(60, "a"), ...refunds] }));
     expect(only(single)).toMatchObject({ varianceMl: 300, unexplainedMl: 150 });
     expect(single.inputSha256).not.toBe(result.inputSha256);
+  });
+
+  it("names the versions of a till record once, however many refunds look at them", () => {
+    class Counted extends Set<string> {
+      added = 0;
+      override add(value: string) { this.added += 1; return super.add(value); }
+    }
+    const versions = Array.from({ length: 20 }, (_, n) => revision(200 + n, `v${n}`));
+    const many = Array.from({ length: 10 }, (_, n) => refunded(300 + n, onDay(1, "13:00")));
+    const cited = new Counted();
+    pairReturns(prepareEvidence(shift(1800, { observations: [...versions, ...many] })), cited);
+    expect([cited.size, cited.added]).toEqual([20, 20]);
   });
 
   it("still lets a refund use an older sale with one version", () => {
