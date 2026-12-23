@@ -12,8 +12,14 @@ import type { WineLine } from "@/domains/setup/onboarding-contract";
  * row of one that shows up in the other's answer is recognised by its text too.
  */
 export type TenantName = "large" | "small";
+/** So many deliveries of one line each, with so many packages in the line. */
+export type Deliveries = { receipts: number; packages: number };
 export type TenantSize = {
-  wines: number; receipts: number; bottlesPerReceipt: number;
+  wines: number;
+  /** Deliveries whose bottles are tracked one by one, which opening a bottle needs. */
+  tracked: Deliveries;
+  /** Deliveries kept as sealed packages, as most of a venue's are. A line of another size than the tracked ones, which is how the seed tells them apart. */
+  sealed: Deliveries;
   /** Bottles finished by a pour, which the sales screen reads. */
   poured: number;
   /** Bottles finished by recorded waste. See `serviceCommands`. */
@@ -25,19 +31,34 @@ export type TenantSize = {
 };
 export type SizeName = "full" | "trial";
 
-const SMALL: TenantSize = { wines: 8, receipts: 40, bottlesPerReceipt: 2, poured: 30, wasted: 0, open: 4, sales: 20, matched: 10 };
+const SMALL: TenantSize = { wines: 8, tracked: { receipts: 40, packages: 2 }, sealed: { receipts: 0, packages: 0 }, poured: 30, wasted: 0, open: 4, sales: 20, matched: 10 };
 export const SIZES: Readonly<Record<SizeName, Readonly<Record<TenantName, TenantSize>>>> = {
-  full: { small: SMALL, large: { wines: 120, receipts: 6_200, bottlesPerReceipt: 2, poured: 4_000, wasted: 6_400, open: 40, sales: 2_000, matched: 1_000 } },
+  full: { small: SMALL, large: {
+    wines: 120, tracked: { receipts: 250, packages: 50 }, sealed: { receipts: 5_950, packages: 2 },
+    poured: 4_000, wasted: 6_400, open: 40, sales: 2_000, matched: 1_000,
+  } },
   /** Proves the script end to end in a short time. Never recorded as thresholds. */
-  trial: { small: SMALL, large: { wines: 20, receipts: 120, bottlesPerReceipt: 2, poured: 80, wasted: 120, open: 5, sales: 40, matched: 20 } },
+  trial: { small: SMALL, large: {
+    wines: 20, tracked: { receipts: 20, packages: 12 }, sealed: { receipts: 100, packages: 2 }, poured: 80, wasted: 120, open: 5, sales: 40, matched: 20,
+  } },
 };
 
-export type Totals = { receiptLines: number; bottles: number; finishedBottles: number; events: number; sales: number; matches: number };
+export const receiptCount = ({ tracked, sealed }: TenantSize) => tracked.receipts + sealed.receipts;
+/**
+ * The most rows the assistant's stock summary can have: one for each lot and
+ * its place (a delivery line makes one lot, and an empty lot keeps its row), one
+ * for each open bottle, and for each tracked lot one for its sealed and one for
+ * its finished bottles. The assistant refuses more than `SUMMARY_MAX_ROWS`.
+ */
+export const mostSummaryRows = (size: TenantSize) => receiptCount(size) + size.open + 2 * size.tracked.receipts;
+
+/** `bottles` are the tracked ones; `packages` is everything received. */
+export type Totals = { receiptLines: number; packages: number; bottles: number; finishedBottles: number; events: number; sales: number; matches: number };
 /** What a finished seed must hold: three events for a finished bottle (open, pour or waste, close) and two for an open one. */
 export function plannedTotals(size: TenantSize): Totals {
-  const finishedBottles = size.poured + size.wasted;
+  const finishedBottles = size.poured + size.wasted, bottles = size.tracked.receipts * size.tracked.packages;
   return {
-    receiptLines: size.receipts, bottles: size.receipts * size.bottlesPerReceipt, finishedBottles,
+    receiptLines: receiptCount(size), packages: bottles + size.sealed.receipts * size.sealed.packages, bottles, finishedBottles,
     events: finishedBottles * 3 + size.open * 2, sales: size.sales, matches: size.matched,
   };
 }
@@ -67,14 +88,14 @@ export type Listed = { packageId: string; approvalId: string };
 export type SeedItem = { key: string; command: Record<string, unknown> };
 const pick = <T>(list: readonly T[], n: number): T => list[n % list.length];
 
-/** One receipt line per receipt, spread over the wine list; every third carries a cost. */
+/** One receipt line per receipt, spread over the wine list, the tracked ones first; every third carries a cost. */
 export function receiptItems(run: string, tenant: TenantName, size: TenantSize, listed: readonly Listed[]): SeedItem[] {
   if (listed.length === 0) throw new Error("the load business has no wines to receive");
-  return Array.from({ length: size.receipts }, (_, n) => ({
+  return Array.from({ length: receiptCount(size) }, (_, n) => ({
     key: loadId(run, tenant, "receipt", n),
     command: {
       version: 1, kind: "receive", approval_id: pick(listed, n).approvalId, package_id: pick(listed, n).packageId,
-      package_count: String(size.bottlesPerReceipt), source_ref: `${MARKERS[tenant]} delivery ${n + 1}`,
+      package_count: String((n < size.tracked.receipts ? size.tracked : size.sealed).packages), source_ref: `${MARKERS[tenant]} delivery ${n + 1}`,
       cost: n % 3 === 0 ? { cost_minor: String(1_500 + (n % 40) * 100), currency: "USD" } : null,
     },
   }));
@@ -106,9 +127,10 @@ function bottleItems(run: string, tenant: TenantName, scope: Scope, bottle: Seed
 /**
  * Opens and finishes bottles, then leaves a few open. One group per bottle, so
  * a batch never splits a bottle. The product stamps an event with the moment it
- * is saved, so every event of a load lands on one day. The sales screen refuses
- * a day with more than 5,000 pours, which no real venue has: most bottles are
- * therefore finished as recorded waste, which it does not read as a sale.
+ * is saved, so every event of a load lands on one day. A sales read that covers a
+ * window of days refuses a single day with more than 5,000 pours, which no real
+ * venue has: most bottles are therefore finished as recorded waste, which is not
+ * a pour. A sales read that takes every event of the venue refuses the full size.
  */
 export function serviceGroups(run: string, tenant: TenantName, size: TenantSize, scope: Scope, bottles: readonly SeededBottle[]): SeedItem[][] {
   const { poured, wasted, open } = size;

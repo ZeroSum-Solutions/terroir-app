@@ -54,8 +54,16 @@ export function readRows<T extends { id: string }>(db: LoadDb, select: string, f
 }
 
 const owned = (scope: Scope, alias: string) => `${alias}.owner_tenant_id = ${uuid(scope.tenantId)}`;
-const readLots = (db: LoadDb, scope: Scope) =>
-  readRows<{ id: string }>(db, "json_build_object('id', l.id)", "public.stock_lots l", owned(scope, "l"), "l.id").map((lot) => lot.id);
+/** The lots whose bottles are tracked one by one, known by the size of their delivery line. */
+function readTrackedLots(db: LoadDb, scope: Scope, { tracked }: TenantSize): string[] {
+  const lots = readRows<{ id: string }>(db, "json_build_object('id', l.id)",
+    "public.stock_lots l JOIN public.receipt_line_dispositions d ON d.id = l.origin_disposition_id JOIN public.receipt_lines r ON r.id = d.receipt_line_id",
+    `${owned(scope, "l")} AND r.received_packages = ${Math.trunc(tracked.packages)}`, "l.id");
+  if (lots.length !== tracked.receipts) throw new Error(`the load planned ${tracked.receipts} tracked deliveries and the database holds ${lots.length}`);
+  return lots.map((lot) => lot.id);
+}
+/** Giving a lot its bottles writes a row for each one, so a batch is held to about this many bottles. */
+const BOTTLES_PER_BATCH = 1_000;
 
 type BottleRow = { id: string; lot: string; wine: string; package: string; capacity: number; remaining: number; version: number; status: "sealed" | "open" | "closed" };
 export const readBottles = (db: LoadDb, scope: Scope): SeededBottle[] => readRows<BottleRow>(db,
@@ -80,7 +88,8 @@ function readMatches(db: LoadDb, scope: Scope, run: string, tenant: TenantName, 
 
 export function countsSql(scope: Scope): string {
   const of = (table: string, more = "") => `(SELECT count(*) FROM public.${table} t WHERE ${owned(scope, "t")}${more})`;
-  return `SELECT json_build_object('receiptLines', ${of("receipt_lines")}, 'bottles', ${of("physical_bottles")}, `
+  return `SELECT json_build_object('receiptLines', ${of("receipt_lines")}, `
+    + `'packages', (SELECT COALESCE(sum(t.received_packages), 0) FROM public.receipt_lines t WHERE ${owned(scope, "t")}), 'bottles', ${of("physical_bottles")}, `
     + `'finishedBottles', ${of("physical_bottles", " AND t.status = 'closed'")}, 'events', ${of("physical_stock_events")}, `
     + `'sales', ${of("pilot_pos_observations")}, 'matches', ${of("pilot_pos_links")})::text`;
 }
@@ -97,7 +106,7 @@ export function seedTenant({ db, run, tenant, size, userId, scope, listed, now =
     log(`${tenant}: ${groups.reduce((sum, group) => sum + group.length, 0)} ${what} in ${Math.round((performance.now() - started) / 1000)} s`);
   };
   send("receipts", "receipt", batches(receiptItems(run, tenant, size, listed), 250));
-  send("lots given bottles", "materialize", batches(materializeItems(run, tenant, readLots(db, scope)), 500));
+  send("lots given bottles", "materialize", batches(materializeItems(run, tenant, readTrackedLots(db, scope, size)), Math.max(1, Math.floor(BOTTLES_PER_BATCH / size.tracked.packages))));
   const bottles = readBottles(db, scope);
   send("bottle events", "service", batches(serviceGroups(run, tenant, size, scope, bottles), 150).map((group) => group.flat()));
   send("sales", "pos", batches(saleItems(run, tenant, size, bottles, now()), 500));

@@ -4,8 +4,8 @@ import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { WRITTEN_TABLES, cleanUp, cleanupLine, loadEmail, openLoadAccounts, type Account } from "./load-accounts";
-import { SIZES, loadId, plannedTotals, type Scope } from "./load-plan";
+import { WRITTEN_TABLES, assertFirstLoad, cleanUp, cleanupLine, loadEmail, openLoadAccounts, type Account } from "./load-accounts";
+import { SIZES, loadId, plannedTotals, receiptCount, type Scope } from "./load-plan";
 import { WRITES, asPersonSql, countsSql, readRows, readTenantIds, seedTenant, type LoadDb } from "./load-seed";
 
 const RUN = "0123456789ab";
@@ -20,16 +20,21 @@ const sentBy = (sql: string): Sent => ({
 });
 
 /** Just enough of the database for the seed: what it was sent, as the rows it would then read. */
-function fakeDb(patch: { missing?: "sales"; counts?: object } = {}) {
+function fakeDb(patch: { missing?: "sales" | "lot"; counts?: object } = {}) {
   const sent: Sent[] = [];
   const of = (write: string, kind?: string) => sent.filter((batch) => batch.write === write).flatMap((batch) => batch.items).filter((item) => !kind || item.command.kind === kind);
   const size = SIZES.trial.large;
   const rowsFor = (sql: string): Record<string, unknown>[] => {
-    const lots = of(WRITES.receipt).map((item, n) => ({ id: id("lot", n), package: item.command.package_id }));
+    const lots = of(WRITES.receipt).map((item, n) => ({ id: id("lot", n), package: item.command.package_id, packages: Number(item.command.package_count) }));
     if (sql.includes("public.physical_bottles b")) {
-      return lots.flatMap((lot, n) => [0, 1].map((at) => ({ id: id("bottle", n * 2 + at), lot: lot.id, wine: id("wine"), package: lot.package, capacity: 750, remaining: 750, version: 0, status: "sealed" })));
+      // Only a lot that was asked to has bottles.
+      const tracked = new Set(of(WRITES.materialize).map((item) => item.command.lotId));
+      return lots.flatMap((lot, n) => Array.from({ length: tracked.has(lot.id) ? lot.packages : 0 }, (_, at) => ({ id: id("bottle", n * 1_000 + at), lot: lot.id, wine: id("wine"), package: lot.package, capacity: 750, remaining: 750, version: 0, status: "sealed" })));
     }
-    if (sql.includes("public.stock_lots l")) return lots.map((lot) => ({ id: lot.id }));
+    if (sql.includes("public.stock_lots l")) {
+      const packages = Number(/r\.received_packages = (\d+)/.exec(sql)![1]);
+      return lots.filter((lot) => lot.packages === packages).slice(patch.missing === "lot" ? 1 : 0).map((lot) => ({ id: lot.id }));
+    }
     if (sql.includes("public.physical_stock_events e")) return of(WRITES.service, "pour").map((item) => ({ id: item.key, bottle: item.command.bottleId }));
     return patch.missing === "sales" ? [] : of(WRITES.pos, "observe").map((item) => ({ id: item.key, till: item.command.sourceEventId }));
   };
@@ -77,8 +82,8 @@ describe("the seed", () => {
     const { db, sent, of } = fakeDb(), log = vi.fn();
     expect(seedTenant({ db, ...input, log })).toEqual(plannedTotals(input.size));
     expect([...new Set(sent.map((batch) => batch.write))]).toEqual([WRITES.receipt, WRITES.materialize, WRITES.service, WRITES.pos]);
-    expect(of(WRITES.receipt)).toHaveLength(input.size.receipts);
-    expect(of(WRITES.materialize)).toHaveLength(input.size.receipts);
+    expect(of(WRITES.receipt)).toHaveLength(receiptCount(input.size));
+    expect(of(WRITES.materialize)).toHaveLength(input.size.tracked.receipts);
     expect(of(WRITES.service)).toHaveLength(plannedTotals(input.size).events);
     for (const batch of sent.filter((one) => one.write === WRITES.service)) expect(batch.items[0].command.kind).toBe("open");
     const pours = new Map(of(WRITES.service, "pour").map((item) => [item.key, item.command.bottleId]));
@@ -88,7 +93,8 @@ describe("the seed", () => {
     expect(log).toHaveBeenCalledWith(expect.stringMatching(/^large: 120 receipts in \d+ s$/));
   });
 
-  it("stops when a sale was not saved, or when the database holds something other than the plan", () => {
+  it("stops when a tracked delivery is missing, a sale was not saved, or when the database holds something other than the plan", () => {
+    expect(() => seedTenant({ db: fakeDb({ missing: "lot" }).db, ...input })).toThrow("the load planned 20 tracked deliveries and the database holds 19");
     expect(() => seedTenant({ db: fakeDb({ missing: "sales" }).db, ...input })).toThrow("load sale 1 or its pour was not saved");
     expect(() => seedTenant({ db: fakeDb({ counts: { events: 7 } }).db, ...input })).toThrow("the large load business is not what was planned: events 7, planned 610");
   });
@@ -111,6 +117,9 @@ describe("the seed", () => {
       expect(tableSql(table), table).toMatch(/\bid uuid[\s\S]*owner_tenant_id uuid/);
     }
     for (const column of ["lot_id", "wine_id", "captured_capacity_ml", "remaining_ml", "state_version", "status"]) expect(tableSql("physical_bottles")).toContain(column);
+    expect(tableSql("stock_lots")).toContain("origin_disposition_id uuid");
+    expect(tableSql("receipt_line_dispositions")).toContain("receipt_line_id uuid");
+    expect(tableSql("receipt_lines")).toContain("received_packages ");
     expect(tableSql("physical_stock_events")).toMatch(/bottle_id uuid[\s\S]*event_kind text/);
     expect(tableSql("pilot_pos_observations")).toContain("source_event_id text");
   });
@@ -118,22 +127,28 @@ describe("the seed", () => {
 
 describe("the cleanup", () => {
   const people: Account[] = [{ id: id("one"), email: loadEmail(RUN, "large") }, { id: id("two"), email: loadEmail(RUN, "small") }];
-  function accounts(open: Account[], extra: string[] = []) {
+  /** `open` can still sign in; `blocked` are left from earlier runs. */
+  function accounts(open: Account[], extra: string[] = [], blocked: Account[] = []) {
     const asked: string[] = [];
     const db: LoadDb = {
       owner: () => { throw new Error("the cleanup deletes nothing"); },
-      ownerQuery: (sql) => { asked.push(sql); return sql.includes("auth.users u") && sql.startsWith("SELECT u.id") ? [...open.map((one) => `${one.id} ${one.email}`), ...extra] : ["tenants 2", "receipts 6240", "stock_postings 0"]; },
+      ownerQuery: (sql) => {
+        asked.push(sql);
+        if (!sql.startsWith("SELECT u.id")) return ["tenants 2", "receipts 6240", "stock_postings 0"];
+        return [...open, ...(sql.includes("banned_until") ? [] : blocked)].map((one) => `${one.id} ${one.email}`).concat(extra);
+      },
     };
     return { db, asked, open };
   }
 
   it("blocks every open load sign-in, another run's too, and says which rows stay", async () => {
-    const { db, open, asked } = accounts([...people]);
-    const block = vi.fn(async () => { open.length = 0; });
+    const blocked: Account[] = [], { db, open, asked } = accounts([...people], [], blocked);
+    const block = vi.fn(async () => { blocked.push(...open.splice(0)); });
     const result = await cleanUp(db, block);
-    expect(block).toHaveBeenCalledWith(people);
+    expect(block).toHaveBeenCalledTimes(1);
+    expect(blocked).toEqual(people);
     expect(result).toEqual({ blocked: 2, retained: [{ table: "tenants", rows: 2 }, { table: "receipts", rows: 6240 }] });
-    expect(cleanupLine(result)).toBe("cleanup: retained. 2 sign-in(s) blocked; at least 6242 rows stay in the local database, because stock history cannot be deleted by any role: tenants 2, receipts 6240");
+    expect(cleanupLine(result)).toBe("cleanup: retained. 2 sign-in(s) blocked; at least 6242 rows of this and earlier loads stay in the local database, because stock history cannot be deleted by any role: tenants 2, receipts 6240");
     expect(asked.at(-1)).toContain(`a.auth_user_id IN ('${id("one")}'::uuid, '${id("two")}'::uuid)`);
   });
 
@@ -147,6 +162,17 @@ describe("the cleanup", () => {
     const block = vi.fn();
     const result = await cleanUp(accounts([]).db, block);
     expect(block).not.toHaveBeenCalled();
-    expect(cleanupLine(result)).toBe("cleanup: 0 sign-in(s) blocked, no business rows of theirs in the database");
+    expect(cleanupLine(result)).toBe("cleanup: 0 sign-in(s) blocked, no business rows of any load in the database");
+  });
+
+  it("still says which rows stay when it runs again with every sign-in blocked", async () => {
+    const result = await cleanUp(accounts([], [], people).db, vi.fn());
+    expect(result).toMatchObject({ blocked: 0, retained: [{ table: "tenants", rows: 2 }, { table: "receipts", rows: 6240 }] });
+    expect(cleanupLine(result)).toMatch(/^cleanup: retained\. 0 sign-in\(s\) blocked; at least 6242 rows/);
+  });
+
+  it("lets limits be recorded only where no load ran before", () => {
+    expect(() => assertFirstLoad(accounts([]).db)).not.toThrow();
+    expect(() => assertFirstLoad(accounts([], [], people).db)).toThrow("limits are recorded only in a fresh local database: 2 load account(s) of earlier runs are here");
   });
 });

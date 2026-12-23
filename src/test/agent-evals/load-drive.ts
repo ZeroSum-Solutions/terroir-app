@@ -5,58 +5,83 @@ import { OPERATIONS, summarise, type LoadReport, type Operation, type Sample } f
 
 /** One business's four reads. Each call is one screen load or one assistant turn, `n` numbers the calls. */
 export type Reads = Record<Operation, (n: number) => Promise<unknown>>;
-export type Driven = { reads: Reads; other: Fingerprint };
+export type Driven = {
+  reads: Reads; other: Fingerprint;
+  /** How many questions the assistant is asked in turn. */
+  questions: number;
+  /** What an answer lacks of the seeded records, or null. For the assistant, `n` is the question. */
+  short: (operation: Operation, n: number, answer: unknown) => string | null;
+};
 export type DriveInput = { small: Driven; large: Driven; workers: number; rounds: number; clock?: () => number };
-export type DriveResult = Pick<LoadReport, "small" | "large" | "eventLoopDelayMs"> & { answersChecked: number; found: string[] };
+export type DriveResult = Pick<LoadReport, "small" | "large" | "eventLoopDelayMs"> & { answersChecked: number; found: string[]; unchecked: string[] };
 
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 200);
 const milliseconds = (nanoseconds: number) => Math.round(nanoseconds / 1e5) / 10;
+type Asked = { operation: Operation; n: number };
+/** Each read once, and the assistant once per question. */
+const everyRead = ({ questions }: Driven): Asked[] =>
+  OPERATIONS.flatMap((operation) => Array.from({ length: operation === "assistant" ? questions : 1 }, (_, n) => ({ operation, n })));
+const nameOf = ({ operation, n }: Asked) => (operation === "assistant" ? `assistant question ${n + 1}` : operation);
 
 /**
  * Times the small business alone, then again while `workers` people of the large
- * one repeat all four reads without a pause. Every answer of the small business
- * is checked for a row of the large one, after its time was taken. The large
- * answers are big, and checking each one would itself slow the small reads, so
- * each large read is checked once, after the timing.
+ * one repeat all four reads without a pause. An answer that lacks seeded records
+ * is an error, never a fast time. Every answer of the small business is checked
+ * for a row of the large one, after its time was taken. The large answers are
+ * big, and checking each one would itself slow the small reads: the last answer
+ * of each read and question taken under load is kept and checked after the
+ * timing, and each is then read and checked once more. One of those last reads
+ * that fails is named in `unchecked`.
  */
 export async function drive({ small, large, workers, rounds, clock = () => performance.now() }: DriveInput): Promise<DriveResult> {
-  const found: string[] = [];
+  const found: string[] = [], unchecked: string[] = [];
   let answersChecked = 0;
-  const check = (who: string, operation: Operation, answer: unknown, other: Fingerprint) => {
+  const check = (who: string, asked: Asked, answer: unknown, other: Fingerprint) => {
     answersChecked += 1;
-    for (const path of foreignPaths(answer, other)) found.push(`${who} ${operation}, ${path}`);
+    for (const path of foreignPaths(answer, other)) found.push(`${who} ${nameOf(asked)}, ${path}`);
   };
-  const take = async (reads: Reads, operation: Operation, n: number): Promise<{ sample: Sample; answer: unknown }> => {
+  const take = async (driven: Driven, { operation, n }: Asked): Promise<{ sample: Sample; answer: unknown }> => {
     const started = clock();
+    let answer: unknown;
     try {
-      const answer = await reads[operation](n);
-      return { sample: { operation, ms: clock() - started, error: null }, answer };
+      answer = await driven.reads[operation](n);
     } catch (error) {
       return { sample: { operation, ms: clock() - started, error: reason(error) }, answer: null };
     }
+    const ms = clock() - started;
+    // The time is taken by now, so looking into the answer is not part of it.
+    const short = driven.short(operation, n, answer);
+    return { sample: { operation, ms, error: short === null ? null : `incomplete answer: ${short}` }, answer };
   };
+  const roundOf = ({ questions }: Driven, operation: Operation, round: number): Asked => ({ operation, n: operation === "assistant" ? round % questions : 0 });
+  const checkedSmall = new Set<string>();
   const smallRounds = async () => {
     const samples: Sample[] = [];
-    for (let n = 0; n < rounds; n += 1) {
+    for (let round = 0; round < rounds; round += 1) {
       for (const operation of OPERATIONS) {
-        const { sample, answer } = await take(small.reads, operation, n);
+        const asked = roundOf(small, operation, round);
+        const { sample, answer } = await take(small, asked);
         samples.push(sample);
-        if (sample.error === null) check("small business", operation, answer, small.other);
+        // An answer that is only too short can still carry a row of the other business.
+        if (answer !== null) check("small business", asked, answer, small.other);
+        if (sample.error === null) checkedSmall.add(nameOf(asked));
       }
     }
     return summarise(samples);
   };
 
   const alone = await smallRounds();
-  const largeSamples: Sample[] = [];
+  const largeSamples: Sample[] = [], kept = new Map<string, { asked: Asked; answer: unknown }>();
   let driving = true;
   const delay = monitorEventLoopDelay({ resolution: 10 });
   delay.enable();
   // Each worker starts at another read, and goes on until every read was made at least once after the small rounds end.
   const people = Array.from({ length: workers }, async (_, worker) => {
     for (let n = 0; driving || n < OPERATIONS.length; n += 1) {
-      const { sample } = await take(large.reads, OPERATIONS[(worker + n) % OPERATIONS.length], n);
+      const asked = roundOf(large, OPERATIONS[(worker + n) % OPERATIONS.length], worker + Math.floor(n / OPERATIONS.length));
+      const { sample, answer } = await take(large, asked);
       largeSamples.push(sample);
+      if (answer !== null) kept.set(nameOf(asked), { asked, answer });
       // A read that fails at once must not keep the small business from running.
       await new Promise<void>((resolve) => { setImmediate(resolve); });
     }
@@ -69,12 +94,16 @@ export async function drive({ small, large, workers, rounds, clock = () => perfo
     await Promise.all(people);
     delay.disable();
   }
-  for (const operation of OPERATIONS) {
-    const { sample, answer } = await take(large.reads, operation, 0);
-    if (sample.error === null) check("large business", operation, answer, large.other);
+  for (const { asked, answer } of kept.values()) check("large business", asked, answer, large.other);
+  kept.clear();
+  for (const asked of everyRead(large)) {
+    const { sample, answer } = await take(large, asked);
+    if (answer !== null) check("large business", asked, answer, large.other);
+    if (sample.error !== null) unchecked.push(`large business ${nameOf(asked)} (${sample.error})`);
   }
+  for (const asked of everyRead(small)) if (!checkedSmall.has(nameOf(asked))) unchecked.push(`small business ${nameOf(asked)}`);
   return {
-    small: { alone, underLoad }, large: summarise(largeSamples), answersChecked, found,
+    small: { alone, underLoad }, large: summarise(largeSamples), answersChecked, found, unchecked,
     eventLoopDelayMs: { p50: milliseconds(delay.percentile(50)), p95: milliseconds(delay.percentile(95)) },
   };
 }

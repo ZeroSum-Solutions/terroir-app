@@ -1,7 +1,7 @@
 // @vitest-environment node
 // scripts/local/load-large-venue.ts with no database: its arguments, what it refuses
 // and its cleanup. The run itself needs the local stack.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -11,7 +11,7 @@ import { runBounded } from "../bounded-child";
 import { loadFreshRuntimeEnv, ownerTargetFor } from "../fixtures/pilot-fresh-env";
 import { acquireStackLock } from "../../../scripts/db/lock.mjs";
 import { CANDIDATE, REPO_ROOT } from "../../../scripts/local/candidate-target.mjs";
-import { assertLoadTarget, parseLoadArgs, thenCleanUp } from "../../../scripts/local/load-large-venue";
+import { assertLoadTarget, assertNewFile, parseLoadArgs, thenCleanUp } from "../../../scripts/local/load-large-venue";
 import { issueVerification } from "../../../scripts/local/live-verification.mjs";
 import { e2eEnvironment } from "../../../scripts/local/verify-phase.mjs";
 
@@ -23,6 +23,19 @@ describe("the arguments", () => {
     for (const argv of [[], ["seed"], ["run", "cleanup"], ["run", "--workers", "0"], ["run", "--workers", "17"], ["run", "--rounds", "4"], ["run", "--rounds", "1e2"],
       ["run", "--size", "huge"], ["run", "--record", "a", "--compare", "b"], ["run", "--url", "http://127.0.0.1:58321"], ["cleanup", "--size", "full"]]) expect(() => parseLoadArgs(argv), argv.join(" ")).toThrow(/^usage/);
     expect(() => parseLoadArgs(["run", "--size", "trial", "--record", "a"])).toThrow("only a full-size run");
+  });
+
+  it("never write the report over the recorded limits", () => {
+    for (const option of ["--record", "--compare"]) expect(() => parseLoadArgs(["run", option, "limits.json", "--out", "./x/../limits.json"])).toThrow("cannot be the same file");
+  });
+
+  it("refuse a limits file that is already there", () => {
+    const home = mkdtempSync(join(tmpdir(), "load-large-venue-")), path = join(home, "limits.json");
+    try {
+      expect(() => assertNewFile(path)).not.toThrow();
+      writeFileSync(path, "{}");
+      expect(() => assertNewFile(path)).toThrow("limits are never overwritten");
+    } finally { rmSync(home, { recursive: true, force: true }); }
   });
 });
 

@@ -10,8 +10,9 @@ import { runTurn, type TurnResult } from "@/domains/agents/conversation";
 
 import { assertCandidateApiUrl } from "../../../scripts/local/candidate-target.mjs";
 
-import type { Reads } from "./load-drive";
-import { type Scope, type TenantName, wineLines } from "./load-plan";
+import type { Driven } from "./load-drive";
+import { shortAnswer } from "./load-answers";
+import { type Scope, type TenantName, type TenantSize, wineLines } from "./load-plan";
 import { hasBehaviour } from "./turn-lanes";
 
 /** The database functions a measured read may call. Each of them only reads. */
@@ -82,13 +83,16 @@ async function assistantTurn(client: SupabaseClient, scope: Scope, message: stri
   }));
 }
 
-/** The four reads of one signed-in person, through the adapters the routes call. */
-export function tenantReads(client: SupabaseClient, tenant: TenantName, userId: string, scope: Scope): Reads {
+/** The four reads of one signed-in person, through the adapters the routes call, and what their answers must hold. */
+export function tenantReads(client: SupabaseClient, tenant: TenantName, userId: string, scope: Scope, size: TenantSize): Omit<Driven, "other"> {
   const receipts = screenReceiptRead(), asked = questions(tenant);
   return {
-    stock: () => readPhysicalStock(client, scope),
-    sales: () => readPosWorkspace(client, userId, scope),
-    receipts: () => receipts.read(client, { businessId: scope.tenantId, venueId: scope.venueId }),
-    assistant: (n) => assistantTurn(client, scope, asked[n % asked.length]),
+    questions: asked.length, short: shortAnswer(tenant, size),
+    reads: {
+      stock: () => readPhysicalStock(client, scope),
+      sales: () => readPosWorkspace(client, userId, scope),
+      receipts: () => receipts.read(client, { businessId: scope.tenantId, venueId: scope.venueId }),
+      assistant: (n) => assistantTurn(client, scope, asked[n % asked.length]),
+    },
   };
 }

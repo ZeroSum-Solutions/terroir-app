@@ -38,7 +38,8 @@ export type LoadReport = RunShape & {
   large: OperationStats;
   /** How late timers ran while the large business was driven: the reads and the load share one process. */
   eventLoopDelayMs: { p50: number; p95: number };
-  crossTenant: { answersChecked: number; probes: number; found: string[] };
+  /** `unchecked` names each read or assistant question of which no answer was checked, or whose last check failed. */
+  crossTenant: { answersChecked: number; probes: number; found: string[]; unchecked: string[] };
 };
 
 const limit = z.strictObject({ p50: z.number().positive(), p95: z.number().positive() });
@@ -74,6 +75,7 @@ export function thresholdsFrom(report: LoadReport, recordedAt: Date): Thresholds
 export function problemsOf(report: LoadReport, thresholds: Thresholds | null): string[] {
   const problems = report.crossTenant.found.map((found) => `a row of the other business was returned: ${found}`);
   if (report.crossTenant.answersChecked === 0 || report.crossTenant.probes === 0) problems.push("no answer was checked for rows of the other business");
+  problems.push(...report.crossTenant.unchecked.map((unchecked) => `not checked for rows of the other business: ${unchecked}`));
   const parts: [string, OperationStats][] = [["small business alone", report.small.alone], ["small business under load", report.small.underLoad], ["large business", report.large]];
   for (const [who, stats] of parts) {
     for (const operation of OPERATIONS) {

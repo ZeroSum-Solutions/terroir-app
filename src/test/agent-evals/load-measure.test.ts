@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { TurnResult } from "@/domains/agents/conversation";
 import { catalogEntry, lot } from "@/domains/agents/tools/fixtures.test-helper";
 
-import { drive, type Reads } from "./load-drive";
+import { drive, type Driven, type Reads } from "./load-drive";
 import { PROBES, fingerprint, foreignPaths, probeOtherTenant } from "./load-isolation";
 import { MARKERS, SIZES, loadId, wineLines } from "./load-plan";
 import { READ_FUNCTIONS, answered, isLocalRead, questions, readOnlyClient, readOnlyFetch, screenReceiptRead } from "./load-reads";
@@ -25,7 +25,7 @@ const stats = (p50: number, p95: number, patch: Partial<OperationStats["stock"]>
   Object.fromEntries(OPERATIONS.map((operation) => [operation, { samples: 30, p50, p95, errors: 0, reasons: [], ...patch }])) as OperationStats;
 const report = (patch: Partial<LoadReport> = {}): LoadReport => ({
   version: 1, size: "full", workers: 4, rounds: 30, seeded: { large: {}, small: {} }, receiptRead: "readReceiptPage", small: { alone: stats(10, 20), underLoad: stats(20, 40) },
-  large: stats(100, 200), eventLoopDelayMs: { p50: 10, p95: 12 }, crossTenant: { answersChecked: 240, probes: 16, found: [] }, ...patch,
+  large: stats(100, 200), eventLoopDelayMs: { p50: 10, p95: 12 }, crossTenant: { answersChecked: 240, probes: 16, found: [], unchecked: [] }, ...patch,
 });
 
 describe("the statistics", () => {
@@ -61,8 +61,9 @@ describe("the thresholds", () => {
 
   it("are not needed to fail a run with an error, an unread screen or a row of the other business", () => {
     expect(problemsOf(report(), null)).toEqual([]);
-    expect(problemsOf(report({ crossTenant: { answersChecked: 1, probes: 1, found: ["small business stock, answer.lots[0]"] } }), null)).toEqual(["a row of the other business was returned: small business stock, answer.lots[0]"]);
-    expect(problemsOf(report({ crossTenant: { answersChecked: 0, probes: 16, found: [] } }), null)).toEqual(["no answer was checked for rows of the other business"]);
+    expect(problemsOf(report({ crossTenant: { answersChecked: 1, probes: 1, found: ["small business stock, answer.lots[0]"], unchecked: [] } }), null)).toEqual(["a row of the other business was returned: small business stock, answer.lots[0]"]);
+    expect(problemsOf(report({ crossTenant: { answersChecked: 0, probes: 16, found: [], unchecked: [] } }), null)).toEqual(["no answer was checked for rows of the other business"]);
+    expect(problemsOf(report({ crossTenant: { answersChecked: 9, probes: 16, found: [], unchecked: ["large business stock (timed out)"] } }), null)).toEqual(["not checked for rows of the other business: large business stock (timed out)"]);
     expect(problemsOf(report({ large: stats(1, 1, { samples: 0 }) }), null)[0]).toBe("large business: stock was never read");
     expect(reportLines(report())).toHaveLength(14);
   });
@@ -95,28 +96,59 @@ describe("the check for the other business", () => {
 describe("the driver", () => {
   const reads = (answer: (operation: string) => unknown): Reads => Object.fromEntries(OPERATIONS.map((operation) => [operation, vi.fn(async () => answer(operation))])) as unknown as Reads;
 
+  const complete: Pick<Driven, "questions" | "short"> = { questions: 3, short: () => null };
+  const ownPrint = fingerprint([OWN], MARKERS.small);
+
   it("times the small business alone and while the large one is read", async () => {
     const small = reads(() => ({ id: OWN })), large = reads(() => ({ id: FOREIGN }));
     let active = 0, overlap = 0;
     large.stock = vi.fn(async () => { active += 1; await new Promise((resolve) => { setTimeout(resolve, 2); }); active -= 1; return {}; });
     small.stock = vi.fn(async () => { await new Promise((resolve) => { setTimeout(resolve, 1); }); overlap = Math.max(overlap, active); return {}; });
-    const result = await drive({ small: { reads: small, other }, large: { reads: large, other: fingerprint([OWN], MARKERS.small) }, workers: 3, rounds: 5 });
+    const result = await drive({ small: { ...complete, reads: small, other }, large: { ...complete, reads: large, other: ownPrint }, workers: 3, rounds: 5 });
     for (const operation of OPERATIONS) {
       expect(result.small.alone[operation]).toMatchObject({ samples: 5, errors: 0 });
       expect(result.small.underLoad[operation]).toMatchObject({ samples: 5, errors: 0 });
       expect(result.large[operation].samples).toBeGreaterThanOrEqual(3);
     }
     expect(overlap).toBeGreaterThan(0);
-    expect(result).toMatchObject({ answersChecked: 5 * 4 * 2 + 4, found: [] });
+    // Every small answer; then of the large ones the last of each read and question under load, and one more of each.
+    expect(result).toMatchObject({ answersChecked: 5 * 4 * 2 + 6 + 6, found: [], unchecked: [] });
+    expect(new Set(vi.mocked(large.assistant).mock.calls.map(([n]) => n))).toEqual(new Set([0, 1, 2]));
   });
 
   it("goes on through a failing read, and names a foreign row in either business", async () => {
     const small = reads((operation) => (operation === "sales" ? { id: FOREIGN } : {}));
     const large = reads((operation) => (operation === "receipts" ? { id: OWN } : {}));
     large.stock = async () => { throw new Error("receiving_read_truncated"); };
-    const result = await drive({ small: { reads: small, other }, large: { reads: large, other: fingerprint([OWN], MARKERS.small) }, workers: 1, rounds: 1 });
+    const result = await drive({ small: { ...complete, questions: 1, reads: small, other }, large: { ...complete, questions: 1, reads: large, other: ownPrint }, workers: 1, rounds: 1 });
     expect(result.large.stock).toMatchObject({ p50: null, reasons: ["receiving_read_truncated"] });
-    expect(result.found).toEqual(["small business sales, answer.id", "small business sales, answer.id", "large business receipts, answer.id"]);
+    expect(result.found).toEqual(["small business sales, answer.id", "small business sales, answer.id", "large business receipts, answer.id", "large business receipts, answer.id"]);
+    // A read that never gave an answer was never checked, and that is said.
+    expect(result.unchecked).toEqual(["large business stock (receiving_read_truncated)"]);
+  });
+
+  it("finds a row that leaks only under load, and one in a single question's answer", async () => {
+    let calls = 0;
+    const small = reads(() => ({})), large = reads(() => ({}));
+    const underLoad = { ...large, sales: async () => { calls += 1; return calls === 1 ? { id: OWN } : {}; }, assistant: async (n: number) => (n === 2 ? { text: MARKERS.small } : {}) };
+    // The small rounds end at once, so the one worker reads each operation once, and then once more after the timing.
+    const result = await drive({ small: { ...complete, questions: 1, reads: small, other }, large: { ...complete, reads: underLoad, other: ownPrint }, workers: 1, rounds: 1 });
+    expect(result.found).toContain("large business sales, answer.id");
+    expect(result.found).toContain("large business assistant question 3, answer.text");
+  });
+
+  it("counts an answer without the seeded records as a failure, not as a fast time", async () => {
+    const short: Driven["short"] = (operation, _n, answer) => (operation === "stock" && (answer as { lots: unknown[] }).lots.length === 0 ? "0 lots, expected at least 6200" : null);
+    const large = reads(() => ({ lots: [] })), small = reads(() => ({ lots: [1] }));
+    const result = await drive({ small: { questions: 1, short, reads: small, other }, large: { questions: 1, short, reads: large, other: ownPrint }, workers: 1, rounds: 1 });
+    expect(result.small.alone.stock).toMatchObject({ samples: 1, errors: 0 });
+    expect(result.large.stock).toMatchObject({ p50: null, reasons: ["incomplete answer: 0 lots, expected at least 6200"] });
+    expect(result.unchecked).toEqual(["large business stock (incomplete answer: 0 lots, expected at least 6200)"]);
+  });
+
+  it("names a question of the small business that was never asked", async () => {
+    const result = await drive({ small: { ...complete, reads: reads(() => ({})), other }, large: { ...complete, reads: reads(() => ({})), other: ownPrint }, workers: 1, rounds: 2 });
+    expect(result.unchecked).toEqual(["small business assistant question 3"]);
   });
 });
 

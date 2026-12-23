@@ -11,7 +11,7 @@
 // first request, and refuses any other target. No provider is called. Everything is
 // written by a signed-in person through the product's own functions.
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -19,7 +19,8 @@ import { parseArgs } from "node:util";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { addWines, createRestaurant } from "../../src/adapters/pilot/setup/onboarding";
-import { cleanUp, cleanupLine, loadEmail, type Account } from "../../src/test/agent-evals/load-accounts";
+import { assertFirstLoad, cleanUp, cleanupLine, loadEmail, type Account } from "../../src/test/agent-evals/load-accounts";
+import { sameFile } from "../../src/test/agent-evals/assistant-evals-args";
 import { drive } from "../../src/test/agent-evals/load-drive";
 import { fingerprint, probeOtherTenant } from "../../src/test/agent-evals/load-isolation";
 import { MARKERS, SIZES, businessName, wineLines, type Listed, type Scope, type SizeName, type TenantName } from "../../src/test/agent-evals/load-plan";
@@ -57,10 +58,17 @@ export function parseLoadArgs(argv: readonly string[]): LoadArgs {
   const size = values.size ?? "full";
   if (positionals[0] !== "run" || (size !== "full" && size !== "trial") || (values.record !== undefined && values.compare !== undefined)) throw new Error(USAGE);
   if (values.record !== undefined && size !== "full") throw new Error("only a full-size run is recorded as thresholds");
+  const out = values.out ?? "test-results/load-large-venue.json", limits = values.record ?? values.compare;
+  if (limits !== undefined && sameFile(out, limits)) throw new Error(`the report and the limits cannot be the same file: ${out}`);
   return {
     action: "run", size, workers: whole(values.workers ?? "4", 1, 16), rounds: whole(values.rounds ?? "30", 5, 500),
-    out: values.out ?? "test-results/load-large-venue.json", record: values.record ?? null, compare: values.compare ?? null,
+    out, record: values.record ?? null, compare: values.compare ?? null,
   };
+}
+
+/** Limits are never overwritten. Asked before the long run, so a name already taken costs nothing. */
+export function assertNewFile(path: string): void {
+  if (existsSync(resolve(path))) throw new Error(`${path} is already there: limits are never overwritten, so name a new file for --record`);
 }
 
 /** The exact local API and database, or a refusal: checked again right before anything is written. */
@@ -116,14 +124,14 @@ async function measure(ops: GuardedOps, args: Extract<LoadArgs, { action: "run" 
   // Before the long timing, so a table that cannot be asked stops the run early.
   const ids = { large: people.large.scope.tenantId, small: people.small.scope.tenantId };
   const direct = [await probeOtherTenant(clients.small, ids.small, ids.large), await probeOtherTenant(clients.large, ids.large, ids.small)];
-  const reads = (tenant: TenantName) => tenantReads(clients[tenant], tenant, people[tenant].userId, people[tenant].scope);
+  const reads = (tenant: TenantName) => tenantReads(clients[tenant], tenant, people[tenant].userId, people[tenant].scope, SIZES[args.size][tenant]);
   log(`timing ${args.rounds} rounds, then again with ${args.workers} people at the large business`);
-  const { answersChecked, found, ...times } = await drive({
-    small: { reads: reads("small"), other: prints.large }, large: { reads: reads("large"), other: prints.small }, workers: args.workers, rounds: args.rounds,
+  const { answersChecked, found, unchecked, ...times } = await drive({
+    small: { ...reads("small"), other: prints.large }, large: { ...reads("large"), other: prints.small }, workers: args.workers, rounds: args.rounds,
   });
   return {
     version: 1, size: args.size, workers: args.workers, rounds: args.rounds, seeded, receiptRead: screenReceiptRead().name, ...times,
-    crossTenant: { answersChecked, probes: direct.reduce((sum, item) => sum + item.probes, 0), found: [...found, ...direct.flatMap((item) => item.found)] },
+    crossTenant: { answersChecked, unchecked, probes: direct.reduce((sum, item) => sum + item.probes, 0), found: [...found, ...direct.flatMap((item) => item.found)] },
   };
 }
 
@@ -177,8 +185,10 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
   // Read before the long run, so a wrong file is refused at once.
   const thresholds = args.compare === null ? null : parseThresholds(readFileSync(resolve(args.compare), "utf8"));
+  if (args.record !== null) assertNewFile(args.record);
   const report = await withStack("load:large-venue run", (ops) => thenCleanUp(
     async () => {
+      if (args.record !== null) assertFirstLoad(ops);
       const measured = await measure(ops, args);
       // Saved before the cleanup, so a cleanup that fails never loses the timings.
       save(args.out, measured);

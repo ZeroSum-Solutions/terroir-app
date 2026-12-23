@@ -3,10 +3,11 @@ import { describe, expect, it } from "vitest";
 
 import { previewServiceCommand } from "@/domains/custody/physical-command";
 import { posCommandSchema } from "@/domains/pilot/pos/contract";
+import { SUMMARY_MAX_ROWS } from "@/domains/analytics/stock";
 import { SETUP_WINE_BATCH_LIMIT, wineLineSchema } from "@/domains/setup/onboarding-contract";
 
 import {
-  MARKERS, SIZES, batches, businessName, loadId, matchItems, materializeItems, plannedTotals, receiptItems, saleItems, serviceGroups, wineLines,
+  MARKERS, SIZES, batches, businessName, loadId, matchItems, materializeItems, mostSummaryRows, plannedTotals, receiptItems, saleItems, serviceGroups, wineLines,
   type Scope, type SeededBottle, type TenantName, type TenantSize,
 } from "./load-plan";
 
@@ -15,7 +16,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/;
 const id = (kind: string, n = 0) => loadId("fixture", "large", kind, n);
 const scope: Scope = { actorId: id("actor"), tenantId: id("tenant"), venueId: id("venue") };
 const listed = Array.from({ length: 7 }, (_, n) => ({ packageId: id("package", n), approvalId: id("approval", n) }));
-const bottlesFor = (size: TenantSize): SeededBottle[] => Array.from({ length: size.receipts * size.bottlesPerReceipt }, (_, n) => ({
+const bottlesFor = (size: TenantSize): SeededBottle[] => Array.from({ length: plannedTotals(size).bottles }, (_, n) => ({
   tenantId: scope.tenantId, venueId: scope.venueId, bottleId: id("bottle", n), lotId: id("lot", n >> 1), wineId: id("wine", n % 7), packageId: listed[n % 7].packageId,
   capturedCapacityMl: 750, remainingMl: 750, stateVersion: 0, status: "sealed",
 }));
@@ -38,7 +39,14 @@ describe("the sizes", () => {
     expect(plannedTotals(SIZES.full.small).events).toBeLessThan(200);
   });
 
-  it("keep one day's pours and sales under the most the sales screen reads", () => {
+  it("stay within what the assistant reads of a venue's stock, or it could never answer", () => {
+    for (const size of Object.values(SIZES).flatMap((sizes) => Object.values(sizes))) expect(mostSummaryRows(size)).toBeLessThan(SUMMARY_MAX_ROWS);
+    expect(mostSummaryRows(SIZES.full.large)).toBe(6_740);
+    // The same totals with every delivery tracked by the bottle would not fit.
+    expect(mostSummaryRows({ ...SIZES.full.large, tracked: { receipts: 6_200, packages: 3 }, sealed: { receipts: 0, packages: 0 } })).toBeGreaterThan(SUMMARY_MAX_ROWS);
+  });
+
+  it("keep one day's pours and sales under the most a windowed sales read takes", () => {
     const { poured, open, sales } = SIZES.full.large;
     expect(poured + open).toBeLessThan(5_000);
     expect(sales).toBeLessThan(5_000);
@@ -46,7 +54,11 @@ describe("the sizes", () => {
 
   it.each([["full", "large"], ["full", "small"], ["trial", "large"], ["trial", "small"]] as const)("of %s %s can be carried out", (name, tenant) => {
     const size = SIZES[name][tenant];
-    expect(size.poured + size.wasted + size.open).toBeLessThan(size.receipts * size.bottlesPerReceipt);
+    expect(size.poured + size.wasted + size.open).toBeLessThan(plannedTotals(size).bottles);
+    // The database gives bottles to at most 1,000 packages of one delivery line.
+    expect(size.tracked.packages).toBeLessThanOrEqual(1_000);
+    // The size of its line is how the seed finds a tracked delivery.
+    expect(size.tracked.packages).not.toBe(size.sealed.packages);
     expect(size.matched).toBeLessThan(size.sales);
     expect(size.sales).toBeLessThanOrEqual(size.poured);
     expect(size.wines).toBeLessThanOrEqual(SETUP_WINE_BATCH_LIMIT);
@@ -113,6 +125,10 @@ describe("the generator", () => {
       source_ref: "Pennywhistle delivery 1", cost: { cost_minor: "1500", currency: "USD" },
     });
     expect(plain.command.cost).toBeNull();
+    const { tracked, sealed } = SIZES.trial.large;
+    expect(receiptItems(RUN, "large", SIZES.trial.large, listed).map((item) => item.command.package_count)).toEqual([
+      ...Array.from({ length: tracked.receipts }, () => String(tracked.packages)), ...Array.from({ length: sealed.receipts }, () => String(sealed.packages)),
+    ]);
     expect(materializeItems(RUN, "small", [id("lot")])[0].command).toEqual({ version: 1, lotId: id("lot") });
   });
 

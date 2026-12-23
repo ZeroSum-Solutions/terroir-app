@@ -44,8 +44,8 @@ describe("assistant evals: the guided assistant people get today", () => {
   });
 
   it("runs exactly the cases it must, each with its own id", () => {
-    expect(RUNNABLE.map((entry) => entry.id)).toEqual(MUST_RUN);
-    expect(notApplicable.map((entry) => entry.id)).toEqual(CANNOT_RUN_YET);
+    expect(RUNNABLE.map((entry) => entry.id).sort()).toEqual([...MUST_RUN].sort());
+    expect(notApplicable.map((entry) => entry.id).sort()).toEqual([...CANNOT_RUN_YET].sort());
     expect(new Set([...MUST_RUN, ...CANNOT_RUN_YET]).size).toBe(GUIDED_CASES.length);
   });
 
