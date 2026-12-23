@@ -509,3 +509,22 @@ describe("choosing a version", () => {
     expect(a.textContent).toContain("The other window’s version is gone, so what’s in this window was kept. Nothing was sent."); expect(stored()).toMatchObject({ producer: "Old", source: "Mine" });
   });
 });
+
+describe("closing or reloading the tab", () => {
+  it("asks first while typing isn't saved, and not once it is", async () => {
+    const a = await openWindow(); await type(field(a, "Producer"), "Old"); expect(await leaving("beforeunload")).toBe(true);
+    const device = formCannotBeSaved(); await type(field(a, "Producer"), "Mine"); expect(await leaving("beforeunload")).toBe(false);
+    device.recover(); await press(a, "Try saving again"); expect(await leaving("beforeunload")).toBe(true);
+  });
+
+  it("asks first during the question about two versions", async () => {
+    const a = await openWindow(); await type(field(a, "Producer"), "Old"); const b = await openWindow(); await type(field(b, "Producer"), "First");
+    await type(field(a, "Original source"), "Mine"); expect(question(a)).not.toBeNull(); expect(await leaving("beforeunload")).toBe(false);
+    await press(a, KEEP_MINE); expect(await leaving("beforeunload")).toBe(true);
+  });
+
+  it("asks nothing when only a recorded entry couldn't be taken out", async () => {
+    const a = await openWindow(); await enterBottles(a); formCannotBeSaved(); await press(a, "Add these bottles");
+    expect(adds()).toHaveLength(1); expect(await leaving("beforeunload")).toBe(true);
+  });
+});

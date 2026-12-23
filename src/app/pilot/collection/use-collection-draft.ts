@@ -138,6 +138,7 @@ export function useCollectionDraft({ data, confirmed, rejected, repairLocked, ac
     event.preventDefault();
     setNotice(other ? "Choose which version of the form to keep before you leave." : "This device can’t save your form yet. Stay on this page until it can.");
   } }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [dirty, other]);
+  useEffect(() => { if (!dirty) return; const guard = (event: BeforeUnloadEvent) => event.preventDefault(); window.addEventListener("beforeunload", guard); return () => window.removeEventListener("beforeunload", guard); }, [dirty]);
   useEffect(() => { const cancel = () => { repairController.current?.abort(); repairController.current = null; setRepairBusy(false); }; window.addEventListener("terroir:session-changed", cancel); return () => { cancel(); window.removeEventListener("terroir:session-changed", cancel); }; }, []);
 
   /** Answers the question about two versions. A choice counts only for the version that was shown: if storage changed since, it is asked again. */
