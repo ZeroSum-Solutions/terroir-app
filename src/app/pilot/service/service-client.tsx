@@ -162,7 +162,12 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
         assertWorkflowAdmissionCurrent(admission, operationStorage(), makeFrame(outgoing), pending.raw);
         return true;
       });
-    } catch { if (editor.current()) setFormNotice({ message: "Something changed in another tab. Reload the page before sending; your entries are kept.", tone: "risk" }); }
+    } catch {
+      if (!editor.current()) return;
+      setFormNotice({ message: "Something changed in another tab. Reload the page before sending; your entries are kept.", tone: "risk" });
+      // “Set up received bottles” is far below the chosen bottle, where this is said.
+      if (request.action === "materialize") statusRef.current?.focus();
+    }
     finally { submittingRef.current = false; }
   }
   async function submit() {
@@ -197,6 +202,11 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
       operationKey: crypto.randomUUID(), action: "materialize", command: { version: 1, lotId } });
   }
   const setupLots = data.lots.filter((lot) => lot.materializedCount === 0 && lot.packageCount > 0);
+  /** Said by the buttons of the chosen bottle's entry, or below the list when no entry is open. */
+  const entryNotice = <div className="space-y-sm">
+    <p ref={statusRef} tabIndex={-1} role="status" className={`text-control ${formNotice.tone === "risk" ? "text-risk-ink" : "text-ink-soft"}`}>{(!formNotice.urgent && editor.recoveryNotice) || ((recorded || awaiting) && formNotice.message === SAVED ? "" : formNotice.message)}</p>
+    <ServiceStorageControls editor={editor} storageBlocked={storageBlocked} disabled={readBehind} onNotice={setFormNotice} />
+  </div>;
   return <div className="space-y-lg">
     <header><AvailabilityPanel data={data} refresh={refresh} readState={readState}><h2 className="break-words text-control text-grey">At <span className="font-medium text-ink">{data.context.venueName}</span> · {data.context.businessName}</h2></AvailabilityPanel></header>
     <AccessNote ability={ability} task="service" viewOnly selection={selection} />
@@ -207,11 +217,10 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     {canAct ? <ServiceBottleList bottles={data.bottles} selected={selected ?? null} hasDraft={dirty && !awaiting} query={query} onQuery={setQuery} setupWaiting={setupLots.length > 0} renderCard={(row) => <ServiceBottleCard key={row.bottle.bottleId} row={row} refText={bottleRef(row.bottle.bottleId)} selected={selectedId === row.bottle.bottleId} canAct={canAct}
       quickDisabled={frozen} undoable={!!reversible && selectedId === row.bottle.bottleId} onPick={chosen => pick(row.bottle.bottleId, chosen)}>
       {selected && selected.bottle.bottleId === row.bottle.bottleId ? <>
-        <ServiceActionForm key={selectedId} row={selected} draft={draft} recorded={recorded} awaiting={awaiting} stockBehind={stockBehind} locked={locked} busy={operation.busy && !readBehind} undoable={!!reversible} clearDisabled={frozen} onChange={update} onSubmit={() => void submit()} onClear={() => removeEntry(selected.bottle.bottleId)} />
+        <ServiceActionForm key={selectedId} notice={entryNotice} row={selected} draft={draft} recorded={recorded} awaiting={awaiting} stockBehind={stockBehind} locked={locked} busy={operation.busy && !readBehind} undoable={!!reversible} clearDisabled={frozen} onChange={update} onSubmit={() => void submit()} onClear={() => removeEntry(selected.bottle.bottleId)} />
         <div className="mt-sm"><ActionIsland key={`${selectedId}:${historyFor === selectedId}`} defaultOpen={historyFor === selectedId} label="Bottle history" title="This bottle’s history" dirty={operation.pending}><BottleHistory actorUserId={actorUserId} scope={data.scope} bottleId={selected.bottle.bottleId} stateVersion={selected.bottle.stateVersion} locked={locked || dirty || finishedEntry} onUndo={undoHistory} /></ActionIsland></div>
       </> : null}</ServiceBottleCard>} /> : null}
-    <p ref={statusRef} tabIndex={-1} role="status" className={`text-control ${formNotice.tone === "risk" ? "text-risk-ink" : "text-ink-soft"}`}>{(!formNotice.urgent && editor.recoveryNotice) || ((recorded || awaiting) && formNotice.message === SAVED ? "" : formNotice.message)}</p>
-    <ServiceStorageControls editor={editor} storageBlocked={storageBlocked} disabled={readBehind} onNotice={setFormNotice} />
+    {selected && canAct ? null : entryNotice}
     <ServiceMore data={data} canAct={canAct} viewOnly={ability.state === "denied"} setupLots={setupLots} setupDisabled={locked || dirty || finishedEntry} setupHint={dirty || finishedEntry ? "Finish or clear the bottle entry above first." : ""} onPrepare={lotId => void prepare(lotId)}
       places={{ selected: selected ?? null, choices: canAct ? null : data.bottles.filter(row => row.bottle.status === "sealed"), onChoose: id => pick(id), refText: bottleRef, getServiceWork: editor.getServiceWork, locked: baseLocked || anyServiceDraft, lockedHint: anyServiceDraft ? "A bottle entry is still open above. Finish or clear it, or press Done if it’s saved, and then you can change places." : "", onCommitted: refresh, onDirty: setPlacementDirty, needsAttention: placementDirty && (operation.pending || anyServiceDraft) }} />
   </div>;

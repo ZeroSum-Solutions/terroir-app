@@ -138,7 +138,21 @@ describe("real-data service workflow", () => {
     await click(button(container, "Record pour"));
     expect(notice().textContent).toContain("Check the entry");
     expect(notice().className).toContain("text-risk-ink");
+    // Said in the entry itself, just before its buttons, and nowhere else on the page.
+    const form = card(container).querySelector("form")!;
+    expect(form.contains(notice())).toBe(true);
+    expect(notice().compareDocumentPosition(button(form, "Record pour")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(container.textContent!.split("Check the entry").length).toBe(2);
     expect(transport.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  });
+  it("moves to the reason when setting up received bottles can't be sent while a bottle is chosen above", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...workspace, lots: [{ lotId: id(40), tenantId: scope.tenantId, venueId: scope.venueId, packageVolumeMl: bottle.capturedCapacityMl, custodyLocationId: id(15), locationLabel: "Bin A5", identity: workspace.bottles[0].identity, packageCount: 2, materializedCount: 0 }] })));
+    const { container } = await mount(); await click(quick(container, "history"));
+    // Another window changed the saved entries, and this one hasn't heard yet.
+    localStorage.removeItem(serviceFormKey(id(90), scope));
+    await click(button(container, "Set up 2 bottles"));
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toContain("Something changed in another tab"));
+    expect(card(container).contains(document.activeElement)).toBe(true);
   });
   it("shows recorded volume gauges and real location cues without inventing a wine style", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(workspace)));
