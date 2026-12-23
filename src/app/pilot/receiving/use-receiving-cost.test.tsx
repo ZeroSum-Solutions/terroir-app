@@ -310,7 +310,8 @@ describe("C8/C9 actual visibility bridge continuity", () => {
 describe("C8 abandoning a prepared private request that can no longer commit", () => {
   it("releases the prepared server draft, clears the pending binding and lets a new cost review start", async () => {
     await mount(); await startCost(); await act(async () => value.cost.setConfirmed(true));
-    await act(async () => { await value.cost.prepare(retainedSubmission()); });
+    const submission = { ...retainedSubmission(), sourceRef: "Invoice" };
+    await act(async () => { value.delivery.prepare(submission); }); await act(async () => { await value.cost.prepare(submission); });
     expect(record?.state).toBe("prepared"); expect(value.pending).not.toBeNull();
     let ok = false; await act(async () => { ok = await value.cost.abandon(); });
     expect(ok).toBe(true); expect(writes.at(-1)).toMatchObject({ action: "abandon" });

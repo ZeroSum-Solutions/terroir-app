@@ -1,8 +1,8 @@
 import { parseReceiptCost } from "@/domains/pilot/receiving/cost";
 import { costDraftSchema, type CostDraft, type PrivateCostRecord } from "@/domains/pilot/receiving/cost-contract";
-import type { ReceivingDraft } from "@/domains/pilot/receiving/review-draft";
-import type { CostPointer } from "./cost-api";
-import type { ReceiptSubmission } from "./receiving-api";
+import { receivingScopeSchema, type ReceivingDraft } from "@/domains/pilot/receiving/review-draft";
+import { readCostPointer, readPrivateCost, type CostPointer } from "./cost-api";
+import type { PilotScopeView, ReceiptSubmission } from "./receiving-api";
 
 const text = (draft: CostDraft) => JSON.stringify(costDraftSchema.parse(draft));
 const price = (draft: CostDraft | null | undefined) => draft && draft.costAmount.trim() ? `${draft.costAmount.trim()} ${draft.costCurrency}` : "";
@@ -46,12 +46,26 @@ export function costFits(draft: CostDraft, submission: ReceiptSubmission): boole
  * Whose copy the server has. `ours` is the last one this window knows, or one it sent without hearing back; only that may be
  * replaced without asking. `theirs` was written by another window since. `bound` belongs to a receipt that is being saved.
  */
-export type RemoteCost = { kind: "missing" } | { kind: "gone" } | { kind: "bound" | "ours" | "theirs"; record: PrivateCostRecord };
+export type RemoteCost = { kind: "missing" } | { kind: "gone" | "bound" | "ours" | "theirs"; record: PrivateCostRecord };
 export function readRemote(remote: PrivateCostRecord | null, mine: { id: string; known: PrivateCostRecord | null; sent: CostDraft | null; draft: CostDraft }): RemoteCost {
   if (!remote) return { kind: "missing" };
-  if (remote.state === "abandoned") return { kind: "gone" };
+  if (remote.state === "abandoned") return { kind: "gone", record: remote };
   if (remote.state !== "draft") return { kind: "bound", record: remote };
   const ours = remote.id === mine.id && (mine.known !== null && remote.revision === mine.known.revision
     || text(remote.draft) === text(mine.draft) || mine.sent !== null && text(remote.draft) === text(mine.sent));
   return { kind: ours ? "ours" : "theirs", record: remote };
+}
+
+/**
+ * Why a receipt must not go out without a cost, or null when it may. Another tab can add a cost to the same receipt, and
+ * this tab only learns of it from the note that tab left in the browser. Asked right before a first send without a cost.
+ */
+export async function costElsewhere(scope: PilotScopeView, operationKey: string): Promise<string | null> {
+  try {
+    const partition = receivingScopeSchema.parse({ actorUserId: scope.actorUserId, businessId: scope.businessId, venueId: scope.venueId });
+    const pointer = readCostPointer(partition); if (!pointer) return null;
+    const record = await readPrivateCost(partition, pointer.id); if (!record) throw new Error("cost_record_missing");
+    return record.state !== "abandoned" && record.draft.attempt?.operationKey === operationKey
+      ? "A cost was added to this receipt in another tab, so it wasn’t saved without it. Reload this page to see that cost." : null;
+  } catch { return "We couldn’t check whether this receipt has a cost from another tab, so nothing was sent. Try again."; }
 }

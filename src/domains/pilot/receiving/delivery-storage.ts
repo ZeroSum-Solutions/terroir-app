@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { receivingId, receivingScopeSchema, receivingStorage, scopeStorageKey, type ReceivingScope, type DraftStorage } from "./review-draft";
-import { deliveryDraftSchema, deliveryRowSchema, emptyDelivery, newDeliveryRow, releaseDeliveryRow, type DeliveryDraft, type DeliverySubmission } from "./delivery-review";
+import { deliveryDraftSchema, deliveryRowSchema, emptyDelivery, newDeliveryRow, prepareDeliveryRow, releaseDeliveryRow, type DeliveryDraft, type DeliverySubmission } from "./delivery-review";
 import { parseReceivingCsvTable } from "./reviewed-csv";
 import type { LookupCandidateView } from "@/app/pilot/receiving/receiving-api";
 const legacySchema = z.strictObject({ version: z.literal(1), scope: receivingScopeSchema, text: z.string().max(65536), activeRow: z.number().int().min(2).max(101).nullable(),
@@ -53,7 +53,12 @@ export function adoptLegacyPending(draft: DeliveryDraft, pending: DeliveryPendin
   const existing = draft.rows.find(row => row.operationKey === pending.submission.operationKey);
   if (existing) {
     if (existing.submission && JSON.stringify(existing.submission) === JSON.stringify(pending.submission)) return draft;
-    throw new Error("delivery_pending_conflict");
+    // The page closed between keeping this receipt and locking its row, so the row was rebuilt open. It is the same receipt only if every detail agrees.
+    const { submission, candidate } = pending;
+    if (existing.status !== "review" || JSON.stringify(existing.candidate) !== JSON.stringify(candidate) || existing.accepted !== String(submission.packageCount) || existing.sourceRef.trim() !== submission.sourceRef
+      || draft.rows.some(row => row.status === "prepared" || row.status === "legacy_pending")) throw new Error("delivery_pending_conflict");
+    const locked = existing.confirmedRevision === existing.revision ? prepareDeliveryRow(existing, submission) : { ...existing, status: "legacy_pending" as const, submission };
+    return deliveryDraftSchema.parse({ ...draft, rows: draft.rows.map(row => row === existing ? locked : row), activeRowId: existing.id });
   }
   if (draft.rows.length >= 101 || draft.rows.some(row => row.status === "prepared" || row.status === "legacy_pending")) throw new Error("delivery_pending_conflict");
   const sourceRow = Array.from({ length: 101 }, (_, index) => index + 1).find(index => !draft.rows.some(row => row.sourceRow === index));
@@ -124,8 +129,8 @@ function writeDeliveryDraft(draft: DeliveryDraft, target: DraftStorage | null, a
       if (allowReset && !previous.rows.some(row => ["prepared", "legacy_pending"].includes(row.status)) && value.rows.length === 0) { /* Explicit new-delivery action. */ }
       else for (const old of previous.rows.filter(row => row.status !== "review")) {
         const next = value.rows.find(row => row.id === old.id); if (!next) return false;
-        // Safety of this arm rests on its callers. Three have proof that no ledger operation exists for the key: the post-discard release in
-        // useReceiving, and in the list's save run a server refusal that proves it or a request that was never sent. The fourth, `reopenRow`, has
+        // Safety of this arm rests on its callers. Four have proof that no ledger operation exists for the key: the post-discard release in
+        // useReceiving, a cost that comes back never tied to its receipt while no request is kept (`adoptReview`), and in the list's save run a server refusal that proves it or a request that was never sent. The fifth, `reopenRow`, has
         // no proof: a person looked at the past receipts first, and the row gets a new key. Do not add a caller without one of these.
         if (old.status === "prepared" && next.status === "review") { if (JSON.stringify(next) !== JSON.stringify(releaseDeliveryRow(old))) return false; } // only the exact release
         else if (["prepared", "legacy_pending"].includes(old.status)) {

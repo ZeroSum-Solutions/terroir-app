@@ -53,6 +53,6 @@ export function receivingTabs() {
       return () => { localStorage.clear(); for (const [name, value] of Object.entries(kept)) localStorage.setItem(name, value); };
     },
     /** The receipts in stock: the ledger takes one operation key once, however often it is sent. */
-    inStock: () => new Set(server.submissions.map((sent) => sent.operationKey)).size,
+    inStock: () => server.ledger.size,
   };
 }

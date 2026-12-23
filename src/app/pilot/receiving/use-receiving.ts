@@ -10,6 +10,7 @@ import { useDeliveryReview } from "./use-delivery-review";
 import { deliveryIssues, zeroDeliveryRow } from "@/domains/pilot/receiving/delivery-review";
 import { isNote, NOTE } from "./receiving-notes";
 import { useReceivingCost } from "./use-receiving-cost";
+import { costElsewhere } from "./cost-retention";
 import type { ReceiptSubmission } from "./receiving-api";
 import { saveRows, type SaveResult } from "./delivery-list/save-run";
 import { releaseRow, reopenRow } from "./delivery-list/release-row";
@@ -170,7 +171,14 @@ export function useReceiving(initialScope?: Selection) {
   }, legacyPending !== null, () => setRecorded(previous => {
     if (!previous) return null;
     try { return Object.prototype.hasOwnProperty.call(JSON.parse(previous.canonicalSubmission), "cost") ? null : previous; } catch { return null; }
-  }));
+  }), (key, elsewhere) => {
+    const delivery = accessActions.current?.delivery; if (legacyPending) return true; if (!delivery) return false;
+    delivery.resumeAccess(); // Costs are asked about first on a return to the tab, and this only comes after a yes.
+    const locked = delivery.keptRows().some(row => row.operationKey === key && row.status === "prepared"), open = delivery.release(key);
+    if (open && locked && elsewhere) setNotice("The cost on this receipt was discarded, in another tab or on another device. Look at past receipts first: it may have been saved there. If not, check it and add its cost again.");
+    if (!open && !elsewhere) { setRecoveryBlocked(true); setNotice("The unsent cost was discarded, but this browser couldn’t open its row for changes again."); }
+    return open;
+  });
   const privateRecord = cost.record && (cost.record.state === "prepared" || cost.record.state === "recorded") ? cost.record : null;
   const privateSubmission = privateRecord?.submission && privateRecord.draft.attempt ? { version: 1 as const, scope: privateRecord.scope,
     candidate: privateRecord.draft.attempt.candidate,
@@ -343,7 +351,7 @@ export function useReceiving(initialScope?: Selection) {
     let result: SaveResult | null = null;
     try {
       result = await saveRows(rows, actor, {
-        live, goOn, open: row => delivery.select(row.id), none: row => delivery.changeRows([row.id], zeroDeliveryRow), prepare: delivery.prepare,
+        live, goOn, costElsewhere: key => costElsewhere(scope, key), open: row => delivery.select(row.id), none: row => delivery.changeRows([row.id], zeroDeliveryRow), prepare: delivery.prepare,
         keep: (candidate, submission) => { const kept = preparePendingReceipt(scope, candidate, submission); if (kept) setPending(kept); return kept; },
         send: submission => submitReceipt(scope, submission), release: (row, rechoose) => releaseRow(scope, delivery, row, () => setPending(null), rechoose), acknowledge: (submission, receipt) => { setStockChanges(count => count + 1); return delivery.acknowledge(submission, receipt); },
         complete: kept => { if (!completePendingReceipt(scope, kept)) return false; setPending(null); setAttempt(null); return clearEntry("The receipt is in stock, but this browser couldn’t clear its entry. Reload this page before saving more."); },

@@ -14,16 +14,17 @@ const partitionKey = (scope: ReceivingScope) => `${scope.actorUserId}:${scope.bu
 /** A price that is ticked but not kept is said in its own words: it is waiting, not forgotten. */
 const onlyTyped = (cost: { draft: CostDraft | null; record: PrivateCostRecord | null }) => cost.draft?.costConfirmed === false && hasUnsavedPrice(cost.draft, cost.record);
 function gate() { let release = () => {}; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; }
-export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => ReceivingDraft | null, restore: (draft: ReceivingDraft, open: boolean) => void, legacyPending = false, onAccessLost: () => void = () => {}) {
+export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => ReceivingDraft | null, restore: (draft: ReceivingDraft, open: boolean) => void, legacyPending = false, onAccessLost: () => void = () => {},
+  /** Opens the row that was locked for a discarded cost. False while the kept list still has it locked. */ reopen: (operationKey: string, elsewhere: boolean) => boolean = () => true) {
   const actorUserId = scope?.actorUserId, businessId = scope?.businessId, venueId = scope?.venueId;
   const identity = actorUserId ? `${actorUserId}:${businessId}:${venueId}` : null;
   const [state, setState] = useState<{ identity: string | null; verification: Verification; checking: boolean; allowed: boolean; blocked: boolean; record: PrivateCostRecord | null; draft: CostDraft | null; notice: string | null; /** What another window saved over this cost, until the person chose. */ conflict: PrivateCostRecord | null; outstanding: number; retentionUncertain: boolean; boundPending: boolean; phase: "idle" | "preparing" | "recovering" | "abandoning" }>(
     { identity: null, verification: "checking", checking: true, allowed: false, blocked: false, record: null, draft: null, notice: null, conflict: null, outstanding: 0, retentionUncertain: false, boundPending: false, phase: "idle" });
   const generation = useRef(0), validation = useRef(0), authorization = useRef(gate());
-  const current = useRef(state), restoreRef = useRef(restore), getDraftRef = useRef(getDraft), lostRef = useRef(onAccessLost), legacyRef = useRef(legacyPending);
+  const current = useRef(state), restoreRef = useRef(restore), getDraftRef = useRef(getDraft), lostRef = useRef(onAccessLost), legacyRef = useRef(legacyPending), reopenRef = useRef(reopen);
   const initialRecoveryComplete = useRef(false);
   const serial = useRef<Promise<unknown>>(Promise.resolve()), localVersion = useRef(0), savedVersion = useRef(0), recordId = useRef<string | null>(null), sent = useRef<CostDraft | null>(null);
-  useEffect(() => { restoreRef.current = restore; getDraftRef.current = getDraft; lostRef.current = onAccessLost; legacyRef.current = legacyPending; });
+  useEffect(() => { restoreRef.current = restore; getDraftRef.current = getDraft; lostRef.current = onAccessLost; legacyRef.current = legacyPending; reopenRef.current = reopen; });
   const update = useCallback((patch: Partial<typeof state>) => { current.current = { ...current.current, ...patch }; setState(current.current); }, []);
   const cancelIdentity = useCallback(() => { ++generation.current; ++validation.current; authorization.current.release(); authorization.current = gate(); }, []);
   const purge = useCallback(() => { cancelIdentity(); lostRef.current(); recordId.current = null; sent.current = null; update({ identity: null, verification: "denied", checking: false, allowed: false, blocked: true, record: null, draft: null, notice: "Your access to costs changed.", conflict: null, outstanding: 0, retentionUncertain: false, boundPending: false, phase: "idle" }); }, [cancelIdentity, update]);
@@ -38,6 +39,11 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
     const listener = (event: Event) => { if (isPilotVisibilityCheck(event)) suspendAccess(); else purge(); };
     window.addEventListener("terroir:session-changed", listener); return () => window.removeEventListener("terroir:session-changed", listener);
   }, [purge, suspendAccess]);
+  /** Forgets a discarded cost in this browser. Its row opens first: a row left locked would be sent later without the cost, and nothing here would know. */
+  const letGo = useCallback((partition: ReceivingScope, known: { id: string; revision: number } | null, operationKey: string | undefined, elsewhere: boolean) => {
+    if (operationKey && !reopenRef.current(operationKey, elsewhere)) throw new Error("cost_row_locked");
+    if (known && !clearCostPointer(partition, known)) throw new Error("cost_pointer_unavailable");
+  }, []);
   /** Brings back the cost this person left at the venue, if there is one. Null when the answer came too late to belong to them. */
   const recover = useCallback(async (partition: ReceivingScope, current: () => boolean): Promise<Partial<typeof state> | null> => {
     const pointer = readCostPointer(partition), record = await readPrivateCost(partition, pointer?.id); if (!current()) return null;
@@ -48,9 +54,9 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
       recordId.current = record.id; sent.current = null; restoreRef.current(costFreeDraft(draft), open);
       return { record, draft, boundPending: !open, notice: NOTE.costBack };
     }
-    if (record && pointer && !clearCostPointer(partition, pointer)) throw new Error("cost_pointer_unavailable");
+    if (record && pointer) letGo(partition, pointer, record.draft.attempt?.operationKey, true);
     return {};
-  }, []);
+  }, [letGo]);
   useEffect(() => {
     cancelIdentity(); const token = generation.current, epoch = validation.current;
     initialRecoveryComplete.current = false; serial.current = Promise.resolve(); localVersion.current = 0; savedVersion.current = 0; recordId.current = null; sent.current = null;
@@ -106,6 +112,7 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
     if (token !== generation.current || epoch !== undefined && epoch !== validation.current) return;
     if (error instanceof CostAccessError) purge();
     else if (error instanceof Error && error.message === "cost_prepared_review_conflict") update({ blocked: true, retentionUncertain: true, notice: "Another window is already saving this receipt with a different cost. Discard the cost here to see that receipt." });
+    else if (error instanceof Error && error.message === "cost_row_locked") update({ blocked: true, retentionUncertain: true, notice: "The cost was discarded, but its receipt was changed in another tab. Reload this page to go on with it." });
     else update({ blocked: true, retentionUncertain: true, notice: "The latest cost is only on this page. Keep it open and try keeping the cost again." });
   }
   function settle(token: number) {
@@ -189,6 +196,11 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
     return readRemote(relevant, { id: intent.id, known: record, sent: sent.current, draft: draft! });
   }
   const askWhich = (record: PrivateCostRecord) => update({ conflict: record, blocked: true, notice: "Another window saved a different cost. Choose which one is right." });
+  /** Waits for the ticked price to reach the server. A receipt is locked only after that, so a lost save can't leave it locked without its cost. */
+  async function kept() {
+    await serial.current; const now = current.current;
+    return !now.blocked && now.record !== null && now.record.id === recordId.current && savedVersion.current === localVersion.current;
+  }
   async function prepare(submission: ReceiptSubmission) {
     if (current.current.verification !== "verified" || current.current.identity !== identity || !scope || !live.allowed || live.checking || live.blocked || current.current.phase !== "idle") throw new Error("cost_not_ready");
     const intent = capture(submission.operationKey); update({ phase: "preparing", retentionUncertain: true });
@@ -229,7 +241,7 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
       const remote = await findRemote(intent);
       if (remote.kind === "theirs") { askWhich(remote.record); return false; }
       if (remote.kind === "gone") {
-        const pointer = readCostPointer(intent.partition); if (pointer && !clearCostPointer(intent.partition, pointer)) throw new Error("cost_pointer_unavailable");
+        letGo(intent.partition, readCostPointer(intent.partition), remote.record.draft.attempt?.operationKey, true);
         // Discarded in another window: a price typed here since then is still this person's, as a new one to check.
         if (hasUnsavedPrice(desired, current.current.record)) forget({ draft: { ...desired, costConfirmed: false }, blocked: false, notice: "This cost was discarded in another window. The cost you typed here is still on this page: check it again." });
         else forget({ blocked: false, notice: NOTE.costDiscarded });
@@ -275,12 +287,12 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
         if (remote.kind === "bound") { if (!saveCostPointer(remote.record)) throw new Error("cost_pointer_unavailable"); restoreRef.current(costFreeDraft(remote.record.draft), false); update({ record: remote.record, draft: remote.record.draft, blocked: false, boundPending: true, conflict: null, notice: NOTE.sendingBack }); return false; }
         record = remote.kind === "ours" ? remote.record : null;
         const pointer = readCostPointer(intent.partition);
-        if (!record) { if (pointer && !clearCostPointer(intent.partition, pointer)) throw new Error("cost_pointer_unavailable"); forget({ blocked: false }); return true; }
+        if (!record) { letGo(intent.partition, pointer, current.current.draft?.attempt?.operationKey, false); forget({ blocked: false }); return true; }
         if (!saveCostPointer(record)) throw new Error("cost_pointer_unavailable");
       }
       if (record.id !== intent.id || (record.state !== "draft" && record.state !== "prepared")) throw new Error("cost_attempt_frozen");
       intent.check(); await writePrivateCost(intent.partition, { action: "abandon", id: intent.id, expectedRevision: record.revision }); intent.check();
-      if (!clearCostPointer(intent.partition, record)) throw new Error("cost_pointer_unavailable");
+      letGo(intent.partition, record, record.draft.attempt?.operationKey, false);
       forget({ blocked: false }); return true;
     } catch (error) { fail(error, intent.token, intent.epoch); return false; }
     finally { if (intent.sameLifetime()) update({ phase: "idle", retentionUncertain: current.current.blocked || current.current.outstanding > 0 || savedVersion.current !== localVersion.current }); }
@@ -297,6 +309,6 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
     fits: (submission: ReceiptSubmission) => current.current.draft === null || current.current.boundPending || costFits(current.current.draft, submission),
     /** True once the server was asked to tie this cost to its receipt, whatever became of the answer. */
     isBound: () => current.current.boundPending || current.current.record?.state === "prepared" || current.current.record?.state === "recorded",
-    resolveConflict, enable, edit, syncBase, prepare, complete, abandon, retryRetention, canLeave, setAmount: (costAmount: string) => edit({ costAmount }), setCurrency: (costCurrency: CostCurrency) => edit({ costCurrency }), setConfirmed: (costConfirmed: boolean) => edit({ costConfirmed }) };
+    resolveConflict, enable, edit, syncBase, kept, prepare, complete, abandon, retryRetention, canLeave, setAmount: (costAmount: string) => edit({ costAmount }), setCurrency: (costCurrency: CostCurrency) => edit({ costCurrency }), setConfirmed: (costConfirmed: boolean) => edit({ costConfirmed }) };
 }
 function scopeIdentity(scope: PilotScopeView) { return { actorUserId: scope.actorUserId, businessId: scope.businessId, venueId: scope.venueId }; }

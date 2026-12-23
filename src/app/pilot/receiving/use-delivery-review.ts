@@ -109,9 +109,11 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
     } catch { return false; }
   }
   function prepare(submission: ReceiptSubmission) { try { const row = current().rows.find(item => item.operationKey === submission.operationKey); return row ? changeRow(prepareDeliveryRow(row, safeDeliverySubmission(submission))) : false; } catch { return false; } }
-  /** True when nothing needed releasing or the released row was retained; false when retention failed. */
+  /** True once the kept list has this row open, or not at all; false when that could not be kept, or another tab still has it locked. */
   function release(operationKey: string) {
-    try { const row = current().rows.find(item => item.operationKey === operationKey); if (!row || row.status !== "prepared") return true; return changeRow(releaseDeliveryRow(row)); } catch { return false; }
+    try { const draft = current(), locked = (row: DeliveryRow) => row.operationKey === operationKey && row.status === "prepared", row = draft.rows.find(locked);
+      return row ? changeRow(releaseDeliveryRow(row)) : !readDeliveryDraftSnapshot(draft.scope, () => crypto.randomUUID()).value.rows.some(locked);
+    } catch { return false; }
   }
   function acknowledge(submission: ReceiptSubmission, receipt: ReceiptView) {
     try { const draft = current(), row = draft.rows.find(item => item.operationKey === submission.operationKey); if (!row) return false;
@@ -131,13 +133,16 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
   /**
    * Gives a receipt that came back from the server its row, so that it can be checked and saved here. The row for it is
    * opened when the list has one; otherwise a new, unchecked row is added and every other row stays as it is.
+   * It comes with a cost the server never tied to a receipt, so a row locked for it was never sent and opens again.
    * "later" means the list isn't on the screen yet.
    */
   function adoptReview(receipt: ReceivingDraft): "open" | "later" | "refused" {
     if (!receipt.attempt) return "open";
     let draft: DeliveryDraft; try { draft = current(); } catch { return "later"; }
     try {
-      const { candidate, operationKey } = receipt.attempt, existing = draft.rows.find(row => row.operationKey === operationKey);
+      const { candidate, operationKey } = receipt.attempt;
+      if (!release(operationKey)) return "refused";
+      draft = current(); const existing = draft.rows.find(row => row.operationKey === operationKey);
       if (draft.rows.some(row => row.status === "prepared" || row.status === "legacy_pending") || existing && existing.status !== "review"
         || !existing && (draft.kind === "csv" || draft.rows.length >= MAX_ROWS)) { if (draft.activeRowId && draft.activeRowId !== existing?.id) retain({ ...draft, activeRowId: null }); return "refused"; }
       const sourceRow = Math.max(0, ...draft.rows.map(row => row.sourceRow)) + 1;

@@ -10,16 +10,19 @@ export const testWine = (n: number, wineName: string): LookupCandidateView => ({
   vintageKind: "unknown", vintageYear: null, packageKind: "bottle", volumeMl: 750, countryCode: null, canonicalIdentity: wineName.toLowerCase() });
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
+const key = (submission: unknown) => String((submission as { operationKey?: unknown } | undefined)?.operationKey);
 export type CostWrite = { action: "save" | "prepare" | "abandon"; id: string; expectedRevision: number; draft?: unknown; submission?: unknown };
 
 /**
  * A stand-in for the receiving routes that keeps to the rules of the cost tables: one open cost per person and venue,
- * and no write over a revision the caller hasn't seen. `write` is also how a test plays the other window.
+ * and no write over a revision the caller hasn't seen. Its ledger takes one key once: a cost can't be tied to a used key or
+ * dropped after its receipt went in, and a receipt without the cost is refused once a cost is tied to its key. `write` is also how a test plays the other window.
  */
 export function receivingServer() {
-  const records = new Map<string, PrivateCostRecord>();
+  const records = new Map<string, PrivateCostRecord>(), ledger = new Map<string, { receiptId: string; canonical: string }>();
+  const reserved = (key: unknown) => [...records.values()].find((record) => ["prepared", "recorded"].includes(record.state) && record.submission?.operationKey === key);
   const server = {
-    records, writes: [] as CostWrite[], submissions: [] as Record<string, unknown>[], costAllowed: true,
+    records, ledger, writes: [] as CostWrite[], submissions: [] as Record<string, unknown>[], costAllowed: true,
     /** Called before a request is answered. A returned response is sent instead, and nothing happens on the server. */
     before: null as null | ((path: string, body: Record<string, unknown> | null) => Response | undefined | Promise<Response | undefined>),
     wines: { red: testWine(1, "Red"), white: testWine(2, "White") },
@@ -30,6 +33,8 @@ export function receivingServer() {
       if (!old) { if (command.action !== "save" || command.expectedRevision !== 0 || server.open()) return null; next = { version: 1, id: command.id, revision: 1, state: "draft", scope: testPartition, draft: command.draft, submission: null }; }
       else if (command.action === "save" && old.state === "draft" && JSON.stringify(old.draft) === JSON.stringify(command.draft)) return old;
       else if (!seen || old.state !== "draft" && !(command.action === "abandon" && old.state === "prepared")) return null;
+      else if (command.action === "prepare" && (ledger.has(key(command.submission)) || reserved(key(command.submission)))) return null;
+      else if (command.action === "abandon" && old.submission && ledger.has(old.submission.operationKey)) return null;
       else next = { ...old, revision: old.revision + 1, ...(command.action === "save" ? { draft: command.draft } : command.action === "prepare" ? { state: "prepared", submission: command.submission } : { state: "abandoned", submission: null }) };
       const record = privateCostRecordSchema.parse(next); records.set(record.id, record); return record;
     },
@@ -53,9 +58,12 @@ export function receivingServer() {
       }
       if (path === "" && body) {
         const reference = body.costRecord as { id: string } | undefined, record = reference ? records.get(reference.id) : null;
+        const canonical = JSON.stringify(receiptSubmissionSchema.parse(body)), operationKey = String(body.operationKey), taken = ledger.get(operationKey);
+        if (taken ? taken.canonical !== canonical : reserved(operationKey)?.id !== reference?.id) return answer({ code: "stock_operation_conflict", message: "This receipt was already used for other details." }, 409);
+        if (!taken) ledger.set(operationKey, { receiptId: testId(900 + server.submissions.length), canonical });
         if (record) records.set(record.id, { ...record, state: "recorded" });
-        return answer({ scope: testScope, status: "committed", canonicalSubmission: JSON.stringify(receiptSubmissionSchema.parse(body)),
-          receipt: { operationKey: body.operationKey, receiptId: testId(900 + server.submissions.length), committedAt: "2026-10-14T00:00:00Z" }, balance: null });
+        return answer({ scope: testScope, status: "committed", canonicalSubmission: canonical,
+          receipt: { operationKey, receiptId: ledger.get(operationKey)!.receiptId, committedAt: "2026-10-14T00:00:00Z" }, balance: null });
       }
       return answer({}, 503);
     },

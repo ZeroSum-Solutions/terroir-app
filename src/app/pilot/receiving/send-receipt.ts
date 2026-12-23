@@ -2,6 +2,7 @@ import type { PrivateCostRecord } from "@/domains/pilot/receiving/cost-contract"
 import { completePendingReceipt, preparePendingReceipt, type PendingReceipt } from "./pending-receipt";
 import { submitReceipt, type ContextState, type LookupCandidateView, type PilotScopeView, type ReceiptSubmission, type ReceiptView } from "./receiving-api";
 import { isWaiting, refusal } from "./delivery-list/save-run";
+import { costElsewhere } from "./cost-retention";
 import { releaseRow } from "./delivery-list/release-row";
 import type { useDeliveryReview } from "./use-delivery-review";
 import type { useReceivingCost } from "./use-receiving-cost";
@@ -12,7 +13,7 @@ export type ReceiptToSend = {
   /** The private record of a receipt with a cost, once it is prepared. */ privateRecord: PrivateCostRecord | null;
 };
 export type SendPorts = {
-  cost: Pick<ReturnType<typeof useReceivingCost>, "draft" | "prepare" | "complete" | "abandon">;
+  cost: Pick<ReturnType<typeof useReceivingCost>, "draft" | "kept" | "prepare" | "complete" | "abandon">;
   delivery: Pick<ReturnType<typeof useDeliveryReview>, "prepare" | "acknowledge" | "release" | "changeRows" | "select" | "keptRows">;
   /** True once the server was asked to tie the cost to this receipt. Until then nothing can be in stock with it. */ bound: () => boolean;
   /** Called for every yes from the ledger, also when this browser then fails to mark the row. */ sent: () => void; unkeep: () => void;
@@ -38,13 +39,20 @@ async function reopen(scope: PilotScopeView, operationKey: string, no: NonNullab
   say(withCost ? `${none} Its cost was discarded too, so add it again.` : none);
 }
 
-/** Sends one receipt from the entry form: freeze its row, keep a copy, send it, mark the row, clear the copy. */
+/** Sends one receipt from the entry form: check its cost is kept, freeze its row, keep a copy, send it, mark the row, clear the copy. */
 export async function sendReceipt({ scope, candidate, submission, pending, privateRecord }: ReceiptToSend, ports: SendPorts): Promise<void> {
   const { cost, delivery, say, block } = ports;
   const before = delivery.keptRows().find((row) => row.operationKey === submission.operationKey), sentBefore = pending !== null || before !== undefined && isWaiting(before);
-  if (!delivery.prepare(submission)) { say("Check the numbers, the wine and any reason again before saving."); return; }
   ports.start();
   try {
+    if (cost.draft && !privateRecord) {
+      const kept = await cost.kept(); if (!ports.current()) return;
+      if (!kept) { say("The cost on this receipt isn’t kept and checked yet, so nothing was saved to stock."); return; }
+    } else if (!privateRecord && !sentBefore) {
+      const waiting = await costElsewhere(scope, submission.operationKey); if (!ports.current()) return;
+      if (waiting) { say(waiting); return; }
+    }
+    if (!delivery.prepare(submission)) { say("Check the numbers, the wine and any reason again before saving."); return; }
     let saved: { submission: ReceiptSubmission }, prepared = privateRecord;
     if (cost.draft || privateRecord) {
       try {

@@ -25,6 +25,8 @@ export type SavePorts = {
   /** Makes the row the current receipt, so an interrupted save comes back as exactly that receipt. */
   open: (row: DeliveryRow) => boolean;
   none: (row: DeliveryRow) => boolean;
+  /** Why a row that was never sent has to wait for a cost another tab added to it, or null. */
+  costElsewhere?: (operationKey: string) => Promise<string | null>;
   prepare: (submission: ReceiptSubmission) => boolean;
   keep: (candidate: LookupCandidateView, submission: ReceiptSubmission) => PendingReceipt | null;
   send: (submission: ReceiptSubmission) => Promise<SubmitOutcome>;
@@ -81,6 +83,11 @@ export async function saveRows(rows: readonly DeliveryRow[], actorUserId: string
     }
     const asked = request(row, actorUserId);
     if (!asked) return stop(row, "This row has no wine yet, so it wasn’t sent. Choose its wine and check it again.");
+    if (!isWaiting(row) && ports.costElsewhere) {
+      const waiting = await ports.costElsewhere(asked.submission.operationKey);
+      if (!ports.live()) return null;
+      if (waiting) return stop(row, waiting);
+    }
     if (!isWaiting(row) && !ports.open(row)) return stop(row, "This browser couldn’t keep a copy of this receipt, so it wasn’t sent.", true);
     if (!ports.prepare(asked.submission)) return stop(row, "This row changed or couldn’t be kept in this browser, so it wasn’t sent. Check it again.");
     const kept = ports.keep(asked.candidate, asked.submission);
