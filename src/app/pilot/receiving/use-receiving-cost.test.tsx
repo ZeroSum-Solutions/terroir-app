@@ -327,6 +327,14 @@ describe("C8 discarding a prepared request also releases its delivery row", () =
     await act(async () => value.confirm(event)); expect(submissions).toHaveLength(1);
     await act(async () => value.delivery.confirm()); expect(value.delivery.row?.confirmedRevision).toBe(value.delivery.row?.revision);
   });
+  it("keeps a receipt with a cost locked when its wine is no longer approved, until the person discards the cost", async () => {
+    await mount(); await startCost();
+    vi.mocked(fetch).mockImplementation(async (raw, init) => new URL(String(raw), "http://localhost").pathname === "/api/pilot/receiving" ? response({ code: "stock_approval_unavailable", message: "Unavailable" }, 503) : fetcher(raw, init));
+    await act(async () => value.confirm(event));
+    expect(record?.state).toBe("prepared"); expect(value.pending).not.toBeNull(); expect(value.delivery.row?.status).toBe("prepared"); expect(value.recoveryBlocked).toBe(false);
+    await act(async () => { await value.cost.abandon(); });
+    expect(value.pending).toBeNull(); expect(value.delivery.row?.status).toBe("review"); expect(value.sourceRef).toBe("Invoice");
+  });
 });
 describe("C8 discard when the delivery row cannot be released", () => {
   it("still abandons the server request but blocks receiving with a notice instead of leaving a silent frozen row", async () => {

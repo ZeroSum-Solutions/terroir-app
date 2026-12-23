@@ -1,0 +1,109 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("./receive-access-api", async (original) => ({ ...await original<typeof import("./receive-access-api")>(), loadReceiveAccess: async () => ({ canReceive: true, canCorrect: true }) }));
+vi.mock("./cost-api", async (original) => ({ ...await original<typeof import("./cost-api")>(), loadCostPermission: async () => false }));
+import { deliveryCandidate, deliveryId as id, deliveryScope } from "@/domains/pilot/receiving/delivery.fixtures.test-helper";
+import { receiptSubmissionSchema } from "@/domains/pilot/receiving/review-draft";
+import { ReceivingClient } from "./receiving-client";
+
+const scope = { ...deliveryScope, businessName: "Business", venueName: "Venue", role: "staff" };
+const REAPPROVED = id(801);
+type Body = ReturnType<typeof receiptSubmissionSchema.parse>;
+let root: Root, container: HTMLDivElement, approval: string, posts: Body[], stock: Map<string, Body>;
+let answers: ("lost" | "never arrived" | "invalid" | "conflict" | "unavailable")[];
+
+/** Like the ledger, it looks for the operation key before it looks at the approval. */
+async function server(raw: string | URL | Request, init?: RequestInit): Promise<Response> {
+  const url = String(raw);
+  if (url.includes("/receiving/lookup")) return Response.json({ scope, result: { kind: "exact", confirmable: true, candidate: { ...deliveryCandidate, approvalId: approval } } });
+  if (init?.method !== "POST") return Response.json({ scope });
+  const submission = receiptSubmissionSchema.parse(JSON.parse(String(init.body))), answer = answers.shift(); posts.push(submission);
+  if (answer === "never arrived") throw new Error("No answer");
+  if (answer === "invalid") return Response.json({ message: "Check the product, quantity and reference, then try again." }, { status: 400 });
+  if (answer === "conflict") return Response.json({ code: "stock_operation_conflict", message: "This request was already submitted with different details." }, { status: 409 });
+  if (answer === "unavailable") return Response.json({ message: "Pilot data is temporarily unavailable." }, { status: 503 });
+  if (!stock.has(submission.operationKey)) {
+    if (submission.approvalId !== approval) return Response.json({ code: "stock_approval_unavailable", message: "Pilot data is temporarily unavailable." }, { status: 503 });
+    stock.set(submission.operationKey, submission);
+  }
+  if (answer === "lost") throw new Error("No answer");
+  return Response.json({ scope, status: "committed", canonicalSubmission: JSON.stringify(submission), receipt: { operationKey: submission.operationKey, receiptId: id(900), committedAt: "2026-12-22T00:00:00Z" }, balance: null });
+}
+beforeEach(() => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  localStorage.clear(); sessionStorage.clear(); approval = deliveryCandidate.approvalId; posts = []; stock = new Map(); answers = [];
+  vi.stubGlobal("fetch", vi.fn(server));
+});
+afterEach(async () => { await act(async () => root.unmount()); document.body.innerHTML = ""; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+const input = (name: string) => container.querySelector<HTMLInputElement>(`#${name}`)!;
+const notice = () => container.querySelector("[data-pilot-receiving-notice]")?.textContent ?? "";
+const copies = () => Object.keys(localStorage).filter((key) => key.startsWith("terroir:pending-receipt:")).length;
+async function settle() { for (let turn = 0; turn < 3; turn += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); }
+async function press(selector: string) { await act(async () => container.querySelector<HTMLButtonElement>(selector)!.click()); await settle(); }
+async function type(name: string, value: string) {
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input(name), value); input(name).dispatchEvent(new Event("input", { bubbles: true })); });
+}
+async function mount() { container = document.createElement("div"); document.body.append(container); root = createRoot(container); await act(async () => root.render(<ReceivingClient initialScope={scope} />)); await settle(); }
+async function reload() { await act(async () => root.unmount()); container.remove(); await mount(); }
+async function check() { await act(async () => [...container.querySelectorAll("button")].find((button) => button.textContent === "These numbers are right")!.click()); }
+const find = () => press("[data-pilot-receiving-search]"), send = () => press("[data-pilot-receiving-confirm]");
+/** Eight ordered, seven arrived, one turned away: six accepted, with a reason. */
+async function enter() {
+  await mount(); await type("receiving-query", "River Red"); await find();
+  for (const [name, value] of [["receiving-count", "6"], ["receiving-source", "INV-42"], ["delivery-planned", "8"], ["delivery-arrived", "7"], ["delivery-excluded", "1"], ["delivery-note", "one broken"]]) await type(name, value);
+  await act(async () => { const select = container.querySelector<HTMLSelectElement>("#delivery-disposition")!; select.value = "damage"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  await check();
+}
+function expectReleased() {
+  expect(notice()).toContain("Nothing was added to stock"); expect(notice()).toContain("Choose its wine again");
+  expect(copies()).toBe(0); expect(stock.size).toBe(0);
+  expect(input("receiving-query").disabled).toBe(false); expect(input("receiving-query").value).toBe("River Red");
+  expect(container.querySelector("[data-pilot-receiving-confirm]")).toBeNull();
+}
+async function expectSavedOnceAfterChoosingAgain() {
+  const refused = posts.at(-1)!; await find();
+  expect(["receiving-count", "receiving-source", "delivery-planned", "delivery-arrived", "delivery-excluded", "delivery-note"].map((name) => input(name).value)).toEqual(["6", "INV-42", "8", "7", "1", "one broken"]);
+  await check(); await send();
+  expect([...stock.values()]).toEqual([{ ...refused, approvalId: REAPPROVED, operationKey: posts.at(-1)!.operationKey }]);
+  expect(posts.at(-1)!.operationKey).not.toBe(refused.operationKey);
+  expect(container.querySelector("[data-pilot-receiving-recorded]")).not.toBeNull();
+}
+
+describe("a manual receipt whose wine left the list before it was saved", () => {
+  it("opens again with its numbers, says nothing went into stock and is saved once after the wine is chosen again", async () => {
+    await enter(); approval = REAPPROVED; await send();
+    expectReleased(); await expectSavedOnceAfterChoosingAgain();
+  });
+  it("stays open after a reload", async () => {
+    await enter(); approval = REAPPROVED; await send(); await reload();
+    expect(copies()).toBe(0); expect(input("receiving-query").disabled).toBe(false); expect(input("receiving-query").value).toBe("River Red");
+    await expectSavedOnceAfterChoosingAgain();
+  });
+  it("opens after a reload and a retry, when the first try got no answer and never arrived", async () => {
+    answers = ["never arrived"]; await enter(); await send(); expect(copies()).toBe(1);
+    approval = REAPPROVED; await reload(); expect(input("receiving-query").disabled).toBe(true); await send();
+    expect(posts[1]).toEqual(posts[0]); expectReleased(); await expectSavedOnceAfterChoosingAgain();
+  });
+  it("is confirmed, not opened, when the first try got no answer but is in stock", async () => {
+    answers = ["lost"]; await enter(); await send(); approval = REAPPROVED; await send();
+    expect(posts[1]).toEqual(posts[0]); expect(stock.size).toBe(1); expect(copies()).toBe(0);
+    expect(container.querySelector("[data-pilot-receiving-recorded]")).not.toBeNull();
+  });
+  it.each(["invalid", "conflict", "unavailable", "lost"] as const)("keeps the receipt locked on any other answer: %s", async (answer) => {
+    answers = [answer]; await enter(); await send();
+    for (const again of [async () => {}, reload]) {
+      await again(); expect(copies()).toBe(1); expect(input("receiving-query").disabled).toBe(true); expect(input("receiving-count").disabled).toBe(true);
+      expect(container.querySelector("[data-pilot-receiving-confirm]")!.textContent).toBe("Retry saved receipt");
+    }
+    await send(); expect(posts[1]).toEqual(posts[0]); expect(stock.size).toBe(1);
+  });
+  it("sends nothing more when the browser can't clear its copy, and opens after a reload and a retry", async () => {
+    await enter(); approval = REAPPROVED;
+    const stuck = vi.spyOn(localStorage, "removeItem").mockImplementation(() => { throw new Error("storage unavailable"); });
+    await send(); expect(copies()).toBe(1); expect(input("receiving-query").disabled).toBe(true); expect(notice()).toContain("Reload this page");
+    stuck.mockRestore(); await reload(); await send(); expectReleased();
+  });
+});

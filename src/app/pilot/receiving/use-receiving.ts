@@ -13,7 +13,7 @@ import { isNote, NOTE } from "./receiving-notes";
 import { useReceivingCost } from "./use-receiving-cost";
 import type { ReceiptSubmission } from "./receiving-api";
 import { saveRows, type SaveResult } from "./delivery-list/save-run";
-import { releaseRow, reopenRow } from "./delivery-list/release-row";
+import { rechooseRefused, releaseRow, reopenRow } from "./delivery-list/release-row";
 import { clearSetupStorage } from "../setup/setup-api";
 import { completePendingReceipt, preparePendingReceipt, readPendingReceipt, type PendingReceipt } from "./pending-receipt";
 
@@ -331,7 +331,11 @@ export function useReceiving(initialScope?: Selection) {
         clearEntry("The receipt is in stock, but this browser couldn’t clear its entry. Reload this page before starting another.");
       } else if (outcome.kind === "context") {
         ++generationRef.current; applyContext(outcome.state);
-      } else setNotice(outcome.message);
+      } else {
+        const refused = prepared ? null : rechooseRefused(scope, delivery, saved.submission.operationKey, outcome, () => setPending(null));
+        if (refused && !refused.opened) setRecoveryBlocked(true);
+        setNotice(refused?.message ?? outcome.message);
+      }
     } finally {
       if (generation === generationRef.current) {
         if (workingRef.current === generation) workingRef.current = null;
