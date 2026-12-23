@@ -112,7 +112,7 @@ end $$;
 -- Letters as people type them in a search: no case, no accents, single spaces.
 create function list_internal.fold(p text) returns text
 language sql immutable set search_path='' as $$
- select setup_internal.norm(regexp_replace(normalize(coalesce(p,''),NFKD),'[\u0300-\u036f]','g')) $$;
+ select setup_internal.norm(regexp_replace(normalize(coalesce(p,''),NFKD),'[\u0300-\u036f]','','g')) $$;
 
 create function list_internal.wine(p_package uuid) returns jsonb
 language sql stable security definer set search_path='' as $$

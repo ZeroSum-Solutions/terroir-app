@@ -56,6 +56,7 @@ select pg_temp.as_user(3);
 select is(pg_temp.names(pg_temp.page('listed',null)),array['Alpha','Beta','Delta','Gamma'],'a server reads the list in order');
 select is(pg_temp.page('listed',null)->>'canEdit','false','a server is told the list is read only');
 select is(pg_temp.names(pg_temp.page('listed','synthetique 2019')),array['Alpha'],'a search ignores accents and matches the vintage');
+select is(pg_temp.names(pg_temp.page('listed','SYNTHÉTIQUE alpha')),array['Alpha'],'an accent typed in the search matches too');
 select is(pg_temp.names(pg_temp.page('listed','1500 gamma')),array['Gamma'],'a search matches the size in any order');
 select is(pg_temp.page('listed','nothing here')->>'total','0','a search without a match is empty');
 select is(pg_temp.names(pg_temp.page('listed','%')),array[]::text[],'a percent sign is only a character');
