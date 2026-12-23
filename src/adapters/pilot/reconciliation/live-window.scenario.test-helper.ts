@@ -14,6 +14,7 @@ export function venueWeek() {
   const rows: Record<string, Row[]> = {
     pilot_count_sessions: [], pilot_count_reconciliations: [], stock_lots: [], stock_movements: [],
     physical_stock_events: [], pilot_pos_observations: [], pilot_pos_links: [], pilot_v1_approved_catalog: [],
+    pilot_pour_comps: [],
     [UNDONE_LIST_RPC]: [],
   };
   const scoped = { owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId };
@@ -61,6 +62,34 @@ export function venueWeek() {
         id: fresh(), ...scoped, operation_id: fresh(), bottle_id: id(bottle), lot_id: id(lot), custody_location_id: id(place),
         event_kind: kind, before_state: { remainingMl: before }, after_state: { remainingMl: after }, occurred_at: when, reverses_event_id: null,
       });
+      return week;
+    },
+    /** Writes off all that is left of a bottle, or (`pour`) sells a sealed one whole. Both end it in one event. */
+    dispose(kind: "write_off" | "pour", when: string, lot: number, bottle: number, from: "sealed" | "open", ml = 750, place = CELLAR) {
+      const movement = fresh();
+      rows.physical_stock_events.push({
+        id: fresh(), ...scoped, operation_id: fresh(), bottle_id: id(bottle), lot_id: id(lot), custody_location_id: id(place), event_kind: kind,
+        before_state: { status: from, remainingMl: ml }, after_state: { status: "closed", remainingMl: 0 },
+        occurred_at: when, reverses_event_id: null, movement_id: movement,
+      });
+      if (kind === "write_off") {
+        rows.stock_movements.push({ id: movement, ...scoped, kind, reason_code: "corked", occurred_at: when });
+      }
+      return week;
+    },
+    /** Takes back the last disposal of a bottle, which returns as it was. `original` names another event instead. */
+    takeBack(when: string, bottle: number, original?: unknown) {
+      const last = rows.physical_stock_events.filter((row) => row.bottle_id === id(bottle)).at(-1)!;
+      rows.physical_stock_events.push({
+        ...last, id: fresh(), operation_id: fresh(), event_kind: "undo", before_state: last.after_state, after_state: last.before_state,
+        occurred_at: when, reverses_event_id: original ?? last.id, movement_id: fresh(),
+      });
+      return week;
+    },
+    /** Gives away the last pour of a bottle. */
+    comp(when: string, bottle: number) {
+      const pour = rows.physical_stock_events.filter((row) => row.bottle_id === id(bottle) && row.event_kind === "pour").at(-1)!;
+      rows.pilot_pour_comps.push({ id: fresh(), ...scoped, pour_event_id: pour.id, recorded_at: when });
       return week;
     },
     /** Moves one sealed bottle, as the placement command records it. */

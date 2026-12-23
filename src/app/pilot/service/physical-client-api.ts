@@ -5,6 +5,8 @@ import { custodyId, custodyScopeSchema, sameScope, type CustodyScope } from "@/d
 import { canonicalPhysicalRequest, matchesPhysicalReceipt, type PhysicalRequest } from "@/domains/custody/physical-request";
 import { FINISHED_BOTTLES_MAX, stockTooLargeSchema, stockWorkspaceSchema, type StockWorkspace } from "@/domains/custody/stock-read";
 
+import { refusalKind } from "./physical-refusals";
+
 export type VenueSelection = { businessId: string; venueId: string };
 const contextSchema = z.object({ businessId: custodyId, venueId: custodyId, businessName: z.string(), venueName: z.string() });
 const choicesSchema = z.object({ code: z.literal("pilot_context_required"), contexts: z.array(contextSchema).min(1) });
@@ -93,8 +95,8 @@ export async function sendPhysicalRequest(request: PhysicalRequest, count?: { to
     const body: unknown = await response.json();
     if (response.status === 409) {
       const code = z.object({ code: z.string() }).safeParse(body);
-      if (code.success && ["PHYSICAL_STALE_STATE", "PHYSICAL_COUNT_STALE_CUTOFF", "PHYSICAL_INSUFFICIENT_VOLUME", "PHYSICAL_EXPLICIT_WASTE_REQUIRED", "PHYSICAL_REVERSAL_INVALID"].includes(code.data.code)) return { kind: "stale" };
-      if (code.success && ["PHYSICAL_OPERATION_CONFLICT","PHYSICAL_IDENTITY_MISMATCH"].includes(code.data.code)) return { kind: "conflict" };
+      const kind = code.success ? refusalKind(code.data.code) : null;
+      if (kind) return { kind };
     }
     const result = replySchema.safeParse(body);
     if (!response.ok || !result.success) return { kind: "uncertain" };

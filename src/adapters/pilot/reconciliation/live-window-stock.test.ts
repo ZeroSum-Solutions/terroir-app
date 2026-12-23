@@ -96,6 +96,36 @@ describe("stock that both counts left out", () => {
     expect(rowFor(await read(week), WINE)).toMatchObject({ status: "available", variance: 0 });
   });
 
+  describe("while service goes on during the read", () => {
+    /** Lot 2 stands at the cellar and the bar, and both counts miss the bar. `during` runs after each read of today's stock. */
+    function busy(during: (week: Week, readings: number) => void) {
+      const week = venueWeek();
+      week.lot(1, WINE, at(1, "10:00"), 5);
+      week.lot(2, WINE, at(1, "10:00"), 3);
+      week.move(at(2, "10:00"), 2, 70, CELLAR, BAR);
+      for (const [n, day] of [[10, 19], [11, 20]]) week.count(n, at(day, "23:00"), [{ lot: 1, after: 5 }, { lot: 2, after: 2 }]);
+      let readings = 0, reading = false;
+      // Every query sees the venue as it is when that query begins. The change lands once today's stock has been read.
+      const from = (table: string) => {
+        if (reading && table === "physical_stock_events") { reading = false; during(week, readings += 1); }
+        if (table === "stock_cellar") reading = true;
+        return stubDb(week.tables()).client.from(table);
+      };
+      const client = new Proxy(stubDb(week.tables()).client, { get: (target, key) => (key === "from" ? from : Reflect.get(target, key)) });
+      return readLiveReconciliationWindow(client, SCOPE, {}, NOW).then((view) => rowFor(view, WINE));
+    }
+
+    it("still sees a missed place when a bottle is moved there in between", async () => {
+      const row = await busy((week, n) => { if (n === 1) week.move(at(21, "10:00"), 2, 71, CELLAR, BAR); });
+      expect(row).toMatchObject(MISSED);
+    });
+
+    it("says it cannot tell when stock never stands still", async () => {
+      const row = await busy((week, n) => { week.move(at(21, `10:${10 + n}`), 2, 71, n % 2 ? CELLAR : BAR, n % 2 ? BAR : CELLAR); });
+      expect(row).toMatchObject({ status: "unavailable", variance: null, message: expect.stringMatching(/Too much has changed/) });
+    });
+  });
+
   it("says it cannot tell, instead of zero, when today's stock cannot be read whole", async () => {
     const week = venueWeek();
     week.lot(1, WINE, at(1, "10:00"), 5);

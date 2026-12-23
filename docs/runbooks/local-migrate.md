@@ -298,3 +298,10 @@ A lane that carries a migration not yet on `main`:
 While a lane's migration is applied, other lanes' `verify:phase` runs refuse the
 history. Treat that like a busy lock: wait and retry. Never revert another lane's
 migration.
+
+Some down files refuse to run once their own ledger rows exist, because stock history
+is never deleted (0176 answers `WRITE_OFFS_DOWN_REQUIRES_NO_ROWS`). A live suite commits
+such rows, so it closes the way back: step 3 and `pnpm db:test:rollback` then fail until
+the stack is rebuilt. The dry run does not run the down file, so it does not show this.
+Run the forward and rollback suites, and settle any change to the migration, before the
+migration's own live suite.

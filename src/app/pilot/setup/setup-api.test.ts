@@ -57,6 +57,14 @@ describe("request keys after an answer", () => {
     expect(requestKeyFor(ACCOUNT, "create", body)).not.toBe(first);
   });
 
+  it("leaves the key of a newer request in the same place alone", () => {
+    const first = requestKeyFor(ACCOUNT, "create", body), newer = { ...body, venueName: "Cellar" }, second = requestKeyFor(ACCOUNT, "create", newer);
+    settleRequestKey(ACCOUNT, "create", { ok: true, data: {} }, first);
+    expect(requestKeyFor(ACCOUNT, "create", newer)).toBe(second);
+    settleRequestKey(ACCOUNT, "create", { ok: true, data: {} }, second);
+    expect(requestKeyFor(ACCOUNT, "create", newer)).not.toBe(second);
+  });
+
   it("drops the key after a success", () => {
     const first = requestKeyFor(ACCOUNT, "create", body);
     settleRequestKey(ACCOUNT, "create", { ok: true, data: {} });
