@@ -5,6 +5,7 @@ import type { PosWorkspace } from "@/domains/pilot/pos/contract";
 import { catalog } from "@/domains/pilot/pos/import.fixtures.test-helper";
 import { actorUserId, event, id, link, linkReceipt, observation, observe, receipt, scope, workspace } from "@/domains/pilot/pos/fixtures.test-helper";
 import { emptyPosDraft, posKey, readPosRecovery } from "@/domains/pilot/pos/recovery";
+import { readableTime } from "../service/service-words";
 import { StockWorkspaceLoader } from "../service/stock-workspace";
 import { PosPanel } from "./pos-panel";
 vi.mock("motion/react", () => { const element = (tag: string) => function MockMotion(props: Record<string, unknown>) { const { children, initial: _i, layout: _l, layoutId: _id, layoutDependency: _d, animate: _a, transition: _t, whileTap: _w, ...dom } = props; return createElement(tag, dom, children as ReactNode); }; return { motion: { button: element("button"), section: element("section"), span: element("span") } }; });
@@ -77,6 +78,25 @@ describe("confirming exactly what is on screen", () => {
   });
 });
 
+describe("details a closed section would hide", () => {
+  it("says which version and source will be saved when they aren't the usual ones", async () => {
+    otherTab({ ...sale("41", "150"), sourceRevision: "3", sourceRef: "Bar till" }); serve(); await open(); await click("Enter a sale by hand");
+    expect(field("Till record version").closest("details")!.open).toBe(false);
+    expect(has("This saves as version 3, from: Bar till.")).toBe(true);
+    await confirmSale(); await click("Save sales record"); expect(sent[0].command).toMatchObject({ sourceRevision: "3", sourceRef: "Bar till" });
+  });
+
+  it("says what an emptied field is saved as, and nothing when both are left alone", async () => {
+    otherTab(sale("41", "150")); serve(); await open(); await click("Enter a sale by hand"); expect(has("This saves as version")).toBe(false);
+    await fill("Till record version", ""); expect(has("This saves as version 1, from: Entered by hand.")).toBe(true);
+  });
+
+  it("names the time of the sale in the kept result", async () => {
+    otherTab(sale("41", "150")); serve(); await open(); await click("Enter a sale by hand"); await confirmSale(); await click("Save sales record");
+    expect(stored().journal?.label).toContain(readableTime("2026-12-20T19:30:00Z"));
+  });
+});
+
 describe("keeping typed sales details", () => {
   it("shows both versions when two tabs edit the same sale, and replaces neither until one is chosen", async () => {
     for (const choice of ["Keep the details here", "Use the details from the other tab"]) {
@@ -138,7 +158,7 @@ describe("after a send", () => {
     otherTab({ observationId: observation.id, physicalEventId: event.id });
     serve(() => Response.json({ ...workspace, events: [{ ...event, undone }] }), () => { undone = true; return Response.json({ code: "pos_rejected" }, { status: 409 }); });
     await open(); await click("Match a sale to a pour"); await confirmMatch(); const before = reads.length; await click("Match sale to pour");
-    expect(reads.length).toBe(before + 1); expect(has("Sales record refused")).toBe(true); expect(has("matched or undone now, or the sale may have another version")).toBe(true);
+    expect(reads.length).toBe(before + 1); expect(has("Sales record refused")).toBe(true); expect(has("matched now, the pour may be undone or given away, or the sale may have another version")).toBe(true);
     await click("Clear the refused sales record");
     expect([...(field("Pour that matches") as HTMLSelectElement).options].map(o => o.textContent)).toEqual(["Choose a pour", expect.stringContaining("Saved choice needs checking")]);
   });

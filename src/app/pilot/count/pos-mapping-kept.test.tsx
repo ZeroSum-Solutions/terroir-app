@@ -1,6 +1,6 @@
 import {act,createElement,type ReactNode} from "react";
 import {createRoot,type Root} from "react-dom/client";
-import {beforeEach,afterEach,describe,it,expect,vi} from "vitest";
+import {beforeEach,afterEach,it,expect,vi} from "vitest";
 import {PosMappingPanel} from "./pos-mapping-panel";
 import {PosMappingImportPanel} from "./pos-mapping-import-panel";
 import {mappingCatalog,mappingReceipt,actorUserId,scope,v2Csv,v2Receipt,id} from "@/domains/pilot/pos/mapping.fixtures.test-helper";

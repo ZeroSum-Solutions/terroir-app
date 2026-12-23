@@ -54,6 +54,9 @@ export function PosSaleForm({ draft, packages, names, observations, locked, revi
     <input aria-label={label} {...shared(field)} type="text" inputMode={field === "quantityMl" ? "numeric" : undefined} maxLength={max} value={value} onChange={e => { onEdit?.(); change(field, e.target.value); }} />);
 
   const already = savedVersions(observations, draft.sourceEventId);
+  const version = draft.sourceRevision.trim() || DEFAULT_VERSION, source = draft.sourceRef.trim() || DEFAULT_SOURCE;
+  // "More details" may be closed, or a field in it emptied, so anything but the two values it starts with is said by the tick.
+  const unusual = version !== DEFAULT_VERSION || source !== DEFAULT_SOURCE || !!edited.sourceRevision && !draft.sourceRevision.trim() || !!edited.sourceRef && !draft.sourceRef.trim();
   const hour = repeatedHour(draft.occurredAt);
   const side = !hour || localTimeProblem(draft.occurredAt) ? "" : readInstant(draft.occurredAt) === readInstant(hour.after) ? "after" : "before";
 
@@ -88,6 +91,7 @@ export function PosSaleForm({ draft, packages, names, observations, locked, revi
         {text("sourceRef", "Where it came from", 200, edited.sourceRef ? draft.sourceRef : draft.sourceRef || DEFAULT_SOURCE, () => setEdited(current => ({ ...current, sourceRef: true })))}
       </div>
     </details>
+    <div aria-live="polite">{unusual && <p className="break-words text-control">This saves as version {version}, from: {source}.</p>}</div>
     <label className="flex min-h-11 items-start gap-sm text-control">
       <input type="checkbox" className="mt-xs size-5 shrink-0" checked={reviewed} disabled={locked} onChange={e => onReviewed(e.target.checked)} />
       <span>I checked the till record, its type and the ml. This doesn’t change stock.</span>
