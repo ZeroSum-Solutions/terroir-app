@@ -6,6 +6,7 @@ import type {StockLoad} from "./physical-client-api";
 import {usePhysicalOperation} from "./use-physical-operation";
 import {bottle,id,scope} from "@/domains/custody/fixtures.test-helper";
 import {createServiceCommand,canonicalServicePayload,previewServiceCommand} from "@/domains/custody/physical-command";
+import {createDisposalCommand} from "@/domains/custody/write-off";
 import {assertPhysicalSnapshot,readPhysicalJournal} from "@/domains/custody/physical-recovery";
 import type {StockWorkspace} from "@/domains/custody/stock-read";
 import type {PhysicalRequest} from "@/domains/custody/physical-request";
@@ -48,6 +49,42 @@ describe("identity-bound operation lifecycle across stock refresh", () => {
     await act(async () => settle({ kind: "confirmed", receipt: receipt(first) }));
     expect(view.container.textContent).toContain("busy:false"); expect(view.container.textContent).toContain("Recorded.");
     expect(confirmed).toHaveBeenCalledExactlyOnceWith(first);
+  });
+  const stock = (status: "open" | "sealed" | "closed"): StockWorkspace => ({ ...workspace, bottles: [{ bottle: { ...bottle, status }, custodyLocationId: id(15), locationLabel: "Bin A5",
+    identity: { wineId: bottle.wineId, packageId: id(16), producerName: "Producer", wineName: "Wine", vintageKind: "year", vintageYear: 2021, volumeMl: 750 } }] });
+  const undo: PhysicalRequest = { ...first, operationKey: id(26), command: createServiceCommand(after, scope, { kind: "undo", operationKey: id(26),
+    reversalOfOperationKey: first.operationKey, restoreMl: 125, confirmsSameBottlePresent: true }) };
+  const undoWriteOff: PhysicalRequest = { version: 1, actorUserId: id(90), scope, operationKey: id(27), action: "write_off", command: createDisposalCommand({ ...bottle, status: "closed", remainingMl: 0 }, scope,
+    { kind: "undo", operationKey: id(27), reversalOfOperationKey: id(81), restoreMl: 750, restoreStatus: "sealed", confirmsSameBottlePresent: true }) };
+  const COUNT_AGAIN = "If the amount left is wrong, count the bottle again.";
+  it("tells someone whose undo was refused to count an open bottle again, also after a reload and once discarded", async () => {
+    send.mockResolvedValue({ kind: "stale" });
+    const view = await mount(); await act(async () => view.root.render(<Harness data={stock("open")} request={undo} />));
+    const refused = `Not recorded: this bottle was counted or changed after that entry. Discard it and reload. ${COUNT_AGAIN}`;
+    await click(view.container, "First"); expect(view.container.textContent).toContain(refused);
+    await act(async () => view.root.unmount()); roots.splice(roots.indexOf(view.root), 1);
+    const again = await mount(); await act(async () => again.root.render(<Harness data={stock("open")} />)); expect(again.container.textContent).toContain(refused);
+    await click(again.container, "Clear");
+    expect(again.container.textContent).toContain(`Discarded. Stock is reloading. ${COUNT_AGAIN}`); expect(again.container.textContent).not.toContain("enter it again");
+    // The reloaded stock shows the bottle is finished, so there is no level left to count.
+    await act(async () => again.root.render(<Harness data={stock("closed")} />)); expect(again.container.textContent).toContain("Discarded. Stock is reloading."); expect(again.container.textContent).not.toContain("count the bottle");
+  });
+  it.each([["a pour", undo], ["a write-off", undoWriteOff]])("never sends anyone to count a bottle that is not open after a refused undo of %s", async (_name, request) => {
+    for (const kind of ["stale", "conflict"] as const) {
+      send.mockResolvedValue({ kind });
+      const view = await mount(); await act(async () => view.root.render(<Harness data={stock("closed")} request={request} />));
+      await click(view.container, "First"); expect(view.container.textContent).toContain("Not recorded: "); expect(view.container.textContent).toContain("Discard it and reload.");
+      expect(view.container.textContent).not.toMatch(/count the bottle|try again/);
+      await click(view.container, "Clear"); expect(view.container.textContent).toContain("Discarded. Stock is reloading.");
+      expect(view.container.textContent).not.toMatch(/enter it again|count the bottle/);
+    }
+  });
+  it("keeps the words for any other refused entry, also after a reload", async () => {
+    send.mockResolvedValue({ kind: "stale" });
+    const view = await mount(); await click(view.container, "First"); expect(view.container.textContent).toContain("Not recorded: stock changed since you started. Discard it and reload to try again.");
+    await act(async () => view.root.unmount()); roots.splice(roots.indexOf(view.root), 1);
+    const again = await mount(); expect(again.container.textContent).toContain("Not recorded: stock changed since you started. Discard it and reload to try again.");
+    await click(again.container, "Clear"); expect(again.container.textContent).toContain("Discarded. Stock is reloading; enter it again once it shows.");
   });
   it("keeps a late old-identity acknowledgement out of the new UI and its busy state", async () => {
     const settles: Array<(value: TransportOutcome) => void> = [];
