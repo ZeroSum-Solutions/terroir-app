@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import type { ReceivingDb } from "./receiving-catalog";
 import { readPhysicalStock, projectPhysicalStockRow } from "./physical-stock";
@@ -75,16 +75,36 @@ describe("location-composite stock pagination", () => {
     const columns = fixture.calls.find(call => call[0] === "stock_balances" && call[1] === "select")![2];
     expect(columns).toMatch(/receipt:receipts![a-z_]+!inner\(id,owner_tenant_id,venue_id,received_at,corrects_receipt_id\)/);
   });
-  it("dates a corrected delivery from the receipt it corrects, not from the correction", async () => {
+  /** One delivery whose receipt is a correction, and what each request for the receipt it corrects gets back. */
+  function correctedDelivery(answer: (request: number) => Promise<{ data: unknown; error: unknown }>) {
     const source = balanceRow(), { disposition } = source.lot;
     const corrected = { ...source, lot: { ...source.lot, disposition: { ...disposition, line: { ...disposition.line,
       receipt: { ...disposition.line.receipt, received_at: "2026-12-05T09:00:00+00:00", corrects_receipt_id: id(710) } } } } };
-    const fixture = pagedClient([[corrected]]); const from = fixture.client.from.bind(fixture.client);
-    const original = { id: id(710), owner_tenant_id: scope.tenantId, venue_id: scope.venueId, received_at: "2026-12-01T09:00:00+00:00", corrects_receipt_id: null };
+    const fixture = pagedClient([[corrected]]), from = fixture.client.from.bind(fixture.client); let requests = 0;
     const query: Record<string, unknown> = {}; for (const method of ["select", "eq", "in", "order"]) query[method] = () => query;
-    query.then = (resolve: (value: unknown) => unknown) => Promise.resolve({ data: [original], error: null }).then(resolve);
-    const client = { from: (table: string) => table === "receipts" ? query : from(table as never) } as unknown as ReceivingDb;
+    query.then = (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) => answer(++requests).then(resolve, reject);
+    return { from: (table: string) => table === "receipts" ? query : from(table as never) } as unknown as ReceivingDb;
+  }
+  const original = { id: id(710), owner_tenant_id: scope.tenantId, venue_id: scope.venueId, received_at: "2026-12-01T09:00:00+00:00", corrects_receipt_id: null };
+  it("dates a corrected delivery from the receipt it corrects, not from the correction", async () => {
+    const client = correctedDelivery(async () => ({ data: [original], error: null }));
     expect((await readPhysicalStock(client, scope)).lots[0].receivedAt).toBe("2026-12-01T09:00:00+00:00");
+  });
+  it.each([["every", Infinity], ["the first", 1]])("keeps the stock, with no date, when %s request for the corrected receipt fails", async (_which, failing) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const client = correctedDelivery(async request => request <= failing ? { data: null, error: { message: "unavailable" } } : { data: [original], error: null });
+    const { lots } = await readPhysicalStock(client, scope); expect(lots).toHaveLength(1); expect(lots[0]).not.toHaveProperty("receivedAt"); log.mockRestore();
+  });
+  it("keeps the stock, with no date, when the corrected receipt never comes", async () => {
+    vi.useFakeTimers(); const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      let lots: unknown[] | undefined; void readPhysicalStock(correctedDelivery(() => new Promise(() => {})), scope).then(stock => { lots = stock.lots; });
+      await vi.advanceTimersByTimeAsync(3_000); expect(lots).toHaveLength(1); expect(lots![0]).not.toHaveProperty("receivedAt");
+    } finally { vi.useRealTimers(); log.mockRestore(); }
+  });
+  it("still refuses a corrected receipt of another venue", async () => {
+    const client = correctedDelivery(async () => ({ data: [{ ...original, venue_id: id(99) }], error: null }));
+    await expect(readPhysicalStock(client, scope)).rejects.toThrow("stock_scope_mismatch");
   });
   it("refuses an invalid cursor before interpolating any filter", async () => {
     const first = Array.from({ length: 1000 }, () => lotRow(id(599), id(31)));
