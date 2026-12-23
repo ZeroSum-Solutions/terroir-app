@@ -33,8 +33,15 @@ export function TeamPanel({ businessName, team, version, cleared, onBusy, onChan
     ? "A change to who has access is still being made. Wait for the result, then leave."
     : "This email address hasn’t been sent. Press Give access, or clear the address, then leave.");
   // A refusal comes from a button that may be far down a long list, so it is brought into view.
-  const noticeLine = useRef<HTMLParagraphElement>(null);
-  useEffect(() => { if (notice?.tone === "risk") noticeLine.current?.scrollIntoView?.({ block: "nearest" }); }, [notice]);
+  // The page can be hidden for an account check when it lands, and scrolling a hidden line does nothing, so it waits to be seen.
+  const noticeLine = useRef<HTMLParagraphElement>(null), toShow = useRef(false);
+  useEffect(() => { toShow.current = notice?.tone === "risk"; }, [notice]);
+  useEffect(() => {
+    const line = noticeLine.current;
+    if (!toShow.current || !line || line.closest("[hidden]")) return;
+    toShow.current = false;
+    line.scrollIntoView?.({ block: "nearest" });
+  });
   useLayoutEffect(() => { onBusy(busy); return () => onBusy(false); }, [busy, onBusy]);
   // A chosen venue that has closed has to be chosen again, never swapped for another one.
   const chosenVenue = team.venues.some((venue) => venue.venueId === venueId) ? venueId : "";

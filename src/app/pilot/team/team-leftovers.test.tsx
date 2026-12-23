@@ -96,3 +96,24 @@ describe("a change that is refused", () => {
     expect((Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>).mock.contexts).toContain(alert);
   });
 });
+
+describe("a refusal that arrives while the page is hidden for an account check", () => {
+  it("is brought into view once the page is shown again, not while it can't be seen", async () => {
+    let answer!: (response: Response) => void, release!: () => void;
+    routes = { ...team(), "POST /api/pilot/team": () => new Promise<Response>((done) => { answer = done; }) };
+    const container = await open();
+    await act(async () => { button(container, "Change access")!.click(); });
+    await act(async () => { button(container, "Save access")!.click(); });
+    const seen: boolean[] = [];
+    Element.prototype.scrollIntoView = vi.fn(function (this: Element) { if (this.getAttribute("role") === "alert") seen.push(!this.closest("[hidden]")); });
+    const gate = new Promise<void>((done) => { release = done; });
+    routes["GET /api/pilot/team"] = async () => { await gate; return Response.json(listed([me, server])); };
+    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+    await act(async () => { answer(Response.json({ code: "REFUSED", message: "Not saved." }, { status: 409 })); });
+    await settle();
+    await act(async () => { release(); });
+    await settle(); await settle();
+    expect(container.textContent).toContain("Not saved.");
+    expect(seen).toContain(true);
+  });
+});
