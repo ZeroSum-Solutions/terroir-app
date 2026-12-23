@@ -40,7 +40,8 @@ export function FeatureAccessBoundary<T>({ verify, admitted, children, deniedMes
   useLayoutEffect(() => { access.grant(allowed); }, [access, allowed, generation]);
   const lease = useMemo(() => ({ access, generation, allowed, parentCurrent, parentAllowed }), [access, generation, allowed, parentCurrent, parentAllowed]);
   if (result.state === "denied") return <p role="status">{deniedMessage ?? "You no longer have access to this. Anything entered before can’t be reopened here."}</p>;
-  return <><p role="status" hidden={allowed}>{result.purged ? "Checking your access…" : "Checking your access again. Anything you haven’t sent is still here."}</p>
+  const status = result.state === "unavailable" ? "Your access couldn’t be checked." : result.purged ? "Checking your access…" : "Checking your access again.";
+  return <><p role="status" hidden={allowed}>{result.purged ? status : `${status} Anything you haven’t sent is still here.`}</p>
     {result.state === "unavailable" ? <PressButton onClick={() => recheck()}>Retry feature access</PressButton> : null}
     <div ref={surface} hidden={!allowed} inert={!allowed} aria-hidden={!allowed || undefined}>
       <WorkspaceAccessContext.Provider value={lease}>{result.purged ? null : children(result.authority)}</WorkspaceAccessContext.Provider>

@@ -131,6 +131,17 @@ describe("WineListPreviewPage 86'd handling", () => {
     ).toHaveLength(1);
   });
 
+  it("links the live version by its whole address when the name needs encoding", async () => {
+    mocks.requireMembership.mockResolvedValue({
+      user: { id: "user-1" },
+      role: "owner",
+      restaurantId: "restaurant-1",
+      supabase: makeSupabase({ data: { ...listFixture("mark"), slug: "bar/late?no 2" }, error: null }),
+    });
+    const container = renderPage(await WineListPreviewPage({ params: Promise.resolve({ id: "list-1" }) }) as ReactElement);
+    expect(container.querySelector('a[target="_blank"]')?.getAttribute("href")).toBe("/list/bar%2Flate%3Fno%202");
+  });
+
   it("drops 86'd wines when the restaurant's strategy is 'hide'", async () => {
     const container = await render("hide");
 

@@ -1,9 +1,8 @@
-import { mlWords, plainReason, reportNotes, venueTime } from "@/domains/pilot/reconciliation/plain-words";
+import { mlWords, NO_COUNT_NOTES, plainReason, reportNotes, venueTime } from "@/domains/pilot/reconciliation/plain-words";
 import type { UncomparedWine, VarianceRecord, VarianceReviewView, VarianceWine } from "./variance-review-view";
 
 /** Staff words for the terms the comparison is written in. Longest first. */
 const TERMS: readonly (readonly [RegExp, string])[] = [
-  [/^Opening count is missing for this package, and too much has changed\b.*$/, "There’s no earlier count of this wine, and too much has changed to check whether its earlier deliveries were used up"],
   [/^Opening and closing counts\b/, "The first and last counts"],
   [/\bopening and closing counts\b/gi, "first and last counts"],
   [/\bbottles\/lots\b/gi, "bottles"],
@@ -43,13 +42,13 @@ export const wineNote = (wine: VarianceWine): string | null =>
   wine.note ? plainText(wine.note) || "Something recorded after this count isn’t part of this comparison." : null;
 
 /** No count has been recorded, or none of these wines was in it. The panel says how to get a comparison instead. */
-const NO_COUNT_YET = /^(?:No committed closing count session (?:was found|matched)|The closing count session has no counted packages)\b/;
+const NO_COUNT_YET: ReadonlySet<string> = new Set(NO_COUNT_NOTES);
 
 /** What the whole report leaves out, beyond the reasons its wines already give. */
 export function reviewNote(view: VarianceReviewView): string | null {
   const rows = view.packages.flatMap(item => item.status === "unavailable" ? [item] : []);
   const left = reportNotes(view.unavailableReason, rows).flatMap(sentences)
-    .filter(item => view.packages.length > 0 || !NO_COUNT_YET.test(item));
+    .filter(item => view.packages.length > 0 || !NO_COUNT_YET.has(item));
   const plain = left.flatMap(item => plainSentence(item) ?? []);
   if (plain.length < left.length) plain.push(view.packages.length > 0 ? "Some records couldn’t be compared." : "The counts couldn’t be compared this time.");
   return plain.join(" ") || null;

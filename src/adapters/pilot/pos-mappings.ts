@@ -2,6 +2,7 @@ import {z} from "zod";
 import {custodyId,custodyScopeSchema,type CustodyScope} from "@/domains/custody/contract";
 import {mappingCatalogSchema,mappingRequestSchema,mappingReceiptSchema,matchesMappingReceipt,type PosMappingRequest} from "@/domains/pilot/pos/mapping-contract";
 import type {ReceivingDb} from "./receiving-catalog";
+import { ReceiptMismatchError } from "./receipt-mismatch";
 const seriesSchema=z.object({id:custodyId,owner_tenant_id:custodyId,venue_id:custodyId,source_namespace:z.literal("synthetic_csv"),source_item_id:z.string(),source_unit:z.string()});
 const term=z.union([z.number().int().min(1).max(2147483647),z.string()]).transform(String);
 const versionSchema=z.object({id:custodyId,series_id:custodyId,owner_tenant_id:custodyId,venue_id:custodyId,ordinal:z.number().int().min(1).max(10000),package_id:custodyId,
@@ -17,4 +18,4 @@ export async function readPosMappings(client:ReceivingDb,actorUserId:string,rawS
  return mappingCatalogSchema.parse({actorUserId,scope,versions:versions.sort((a,b)=>a.sourceItemId.localeCompare(b.sourceItemId)||a.sourceUnit.localeCompare(b.sourceUnit)||a.ordinal-b.ordinal)});
 }
 function wholeUtc(value:string){if(/[.](\d+)/.exec(value)?.[1]?.match(/[1-9]/))throw new Error("pos_mapping_read_unavailable");return new Date(value).toISOString().replace(".000Z","Z");}
-export async function commitPosMapping(client:ReceivingDb,value:PosMappingRequest){const request=mappingRequestSchema.parse(value),{data,error}=await client.rpc("pilot_commit_pos_mapping",{p_tenant_id:request.scope.tenantId,p_venue_id:request.scope.venueId,p_operation_key:request.operationKey,p_command:request.command});if(error)throw new Error(error.code==="42501"?"pos_mapping_denied":["22023","23505","PT409"].includes(error.code??"")?"pos_mapping_rejected":"pos_mapping_uncertain");if(!matchesMappingReceipt(request,data))throw new Error("pos_mapping_uncertain");return mappingReceiptSchema.parse(data);}
+export async function commitPosMapping(client:ReceivingDb,value:PosMappingRequest){const request=mappingRequestSchema.parse(value),{data,error}=await client.rpc("pilot_commit_pos_mapping",{p_tenant_id:request.scope.tenantId,p_venue_id:request.scope.venueId,p_operation_key:request.operationKey,p_command:request.command});if(error)throw new Error(error.code==="42501"?"pos_mapping_denied":["22023","23505","PT409"].includes(error.code??"")?"pos_mapping_rejected":"pos_mapping_uncertain");if(!matchesMappingReceipt(request,data))throw new ReceiptMismatchError("pos_mapping_uncertain");return mappingReceiptSchema.parse(data);}
