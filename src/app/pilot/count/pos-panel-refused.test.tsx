@@ -81,6 +81,11 @@ describe("an access answer asked for before a refusal",()=>{
   await reply(reload,refusal());await reply(check,Response.json(allowed));expect(container.textContent).not.toContain(SALE);
   holding=false;await back();expect(container.textContent).toContain(SALE);
  });
+ it("brings the sales back only together with the kept record when just the access check succeeds",async()=>{
+  keepSend();await mount();await click(RETRY);await reply(sends[0],Response.json({},{status:403}));gone();
+  holding=true;await back();const[check,reload]=reads;await reply(reload,Response.json({},{status:503}));await reply(check,Response.json({},{status:503}));
+  holding=false;await click("Retry feature access");gone();await click(AGAIN);expect(container.textContent).toContain(SALE);expect(labels()).toContain(RETRY);
+ });
  it("doesn't bring them back after a send is refused during the check",async()=>{
   keepSend();const raw=localStorage.getItem(key);await mount();await click(RETRY);holding=true;await back();
   await reply(sends[0],Response.json({},{status:403}));await reply(reads.at(-1),Response.json(allowed));gone();expect(localStorage.getItem(key)).toBe(raw);
