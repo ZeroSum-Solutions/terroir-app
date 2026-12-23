@@ -1,25 +1,17 @@
 "use client";
 
-import { useEffect } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { MarginRow } from "@/domains/pilot/pricing/contract";
 import { COST_TAX_WORDS, MARGIN_UNAVAILABLE_WORDS, marginLine } from "@/domains/pilot/pricing/margin";
 import { inServingOrder, NO_PRICE, servingWords } from "@/domains/pilot/pricing/words";
-import { accessLost, readMargins } from "../list/list-api";
-import { useWineAnswer } from "../list/use-wine-answer";
 import { moneyWords, timeInSentence } from "./purchasing-words";
+import type { CostCheck } from "./use-cost-check";
 
-type Props = { actorUserId: string; scope: { tenantId: string; venueId: string }; packageId: string; onRefused: () => void };
-
-/** Mounted only for a wine that came with its cost. Each margin stands beside the one price it was worked out on. */
-export function PurchasingMargins({ actorUserId, scope, packageId, onRefused }: Props) {
-  const { sent, retry } = useWineAnswer(readMargins, { businessId: scope.tenantId, venueId: scope.venueId, accountId: actorUserId }, packageId, true);
-  const refused = sent !== null && !sent.ok && accessLost(sent);
-  useEffect(() => { if (refused) onRefused(); }, [refused, onRefused]);
-  if (refused) return null;
+/** Shown only for a wine that came with its cost. Each margin stands beside the one price it was worked out on. */
+export function PurchasingMargins({ packageId, check: { sent, again } }: { packageId: string; check: CostCheck }) {
   if (!sent) return <p role="status" className="text-control text-ink-soft">Working out the margin…</p>;
   if (!sent.ok) return <div className="flex flex-wrap items-center gap-sm text-control text-ink">
-    <p role="alert">The margin couldn’t be shown. {sent.message}</p><PressButton size="sm" onClick={retry}>Read the margin again</PressButton>
+    <p role="alert">The margin couldn’t be shown. {sent.message}</p><PressButton size="sm" onClick={again}>Read the margin again</PressButton>
   </div>;
   const rows = inServingOrder(sent.data.filter((item) => item.packageId === packageId));
   return <div className="space-y-xs">

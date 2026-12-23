@@ -9,6 +9,7 @@ import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { loadPurchasing, purchasingHref, type PurchasingFigures, type PurchasingLoad, type VenueSelection } from "./purchasing-api";
 import { PurchasingList, type ListView } from "./purchasing-list";
 import { timeInSentence } from "./purchasing-words";
+import { useCostCheck } from "./use-cost-check";
 
 const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card";
 const PERIODS: readonly WindowDays[] = [7, 28, 90];
@@ -108,6 +109,16 @@ export function PurchasingClient({ initialScope }: { initialScope?: VenueSelecti
   /** The server stopped giving costs to this person: every cost in the answer on screen goes, not only the margin. */
   const dropCosts = useCallback(() => setAnswer((now) => now?.load.kind === "loaded"
     ? { ...now, costsRefused: true, load: { ...now.load, data: withoutCosts(now.load.data) } } : now), []);
+  /** More than cost is gone, or someone else is signed in: the screen clears and asks again, with nothing open. */
+  const recheckAccess = useCallback(() => {
+    setKept((now) => now && { ...now, view: { ...now.view, open: null } });
+    setSession((value) => value + 1);
+  }, []);
+  const figures = load?.kind === "loaded" ? load.data : null;
+  // Typing belongs to one account at one venue. Another account or venue starts clean.
+  const owner = figures && `${figures.actorUserId}:${figures.scope.tenantId}:${figures.scope.venueId}`;
+  const view = kept && kept.owner === owner ? kept.view : EMPTY_VIEW;
+  const check = useCostCheck(asked, figures, view.open, dropCosts, recheckAccess);
   /** Set by a press on a control above the list, until its answer arrives. */
   const pressed = useRef(false);
   const notice = useRef<HTMLDivElement>(null);
@@ -128,12 +139,10 @@ export function PurchasingClient({ initialScope }: { initialScope?: VenueSelecti
   let stamp: string | null = null;
   let failed = false;
   if (load === null) body = <div className={CARD}><p role="status" className="text-control text-ink-soft">Adding up the last {days} days…</p></div>;
-  else if (load.kind === "loaded") {
+  else if (load.kind === "loaded" && owner) {
     const { data } = load;
-    // Typing belongs to one account at one venue. Another account or venue starts clean.
-    const owner = `${data.actorUserId}:${data.scope.tenantId}:${data.scope.venueId}`;
     stamp = `${data.context.venueName}, as of ${timeInSentence(data.asOf)}`;
-    body = <PurchasingList data={data} onCostRefused={dropCosts} view={kept?.owner === owner ? kept.view : EMPTY_VIEW} onView={(view) => setKept({ owner, view })} />;
+    body = <PurchasingList data={data} check={check} view={view} onView={(view) => setKept({ owner, view })} />;
   } else {
     // Asking again does not help with too much history, so that answer does not suggest it.
     failed = load.kind !== "withheld" || load.canRetry;

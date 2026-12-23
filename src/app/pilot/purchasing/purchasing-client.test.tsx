@@ -71,6 +71,8 @@ describe("PurchasingClient", () => {
     expect(container.textContent).not.toMatch(/cost|price|currency|USD/i);
     await press("Refresh");
     await last().answer(200, figures([row(1, { cost: { state: "compared", latest: point("1650", 1), previous: point("1500", 2), changeMinor: "150", changePercent: "10.0" } })]));
+    expect(container.textContent).not.toContain("USD");
+    await last().answer(200, { version: 1, accountId: USER, businessId: BUSINESS, venueId: VENUE, readAt: "2026-12-01T12:00:00.000Z", rows: [] });
     expect(container.textContent).toContain("Latest costUSD 16.50Up USD 1.50 (10.0%)");
     expect(container.textContent).toContain("USD 15.00 per package, delivered ");
   });
