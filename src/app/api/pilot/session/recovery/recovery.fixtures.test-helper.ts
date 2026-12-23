@@ -21,14 +21,15 @@ export function post(step: string, body: unknown, { origin = APP, cookie, addres
   return new Request(`${APP}/api/pilot/session/recovery${step}`, { method: "POST", headers, body: typeof body === "string" ? body : JSON.stringify(body) });
 }
 
-/** An unsigned stand-in for Auth's access token, with how and when its session began. */
-export function accessToken(method: string, ageSeconds = 5): string {
+/** An unsigned stand-in for Auth's access token: how and when its session began, and the seconds it has left. */
+export function accessToken(method: string, ageSeconds = 5, lifeSeconds: number | null = 3600): string {
+  const now = Math.floor(Date.now() / 1000);
   const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
-  return `${part({ alg: "none" })}.${part({ amr: [{ method, timestamp: Math.floor(Date.now() / 1000) - ageSeconds }] })}.synthetic`;
+  return `${part({ alg: "none" })}.${part({ email: EMAIL, ...(lifeSeconds === null ? {} : { exp: now + lifeSeconds }), amr: [{ method, timestamp: now - ageSeconds }] })}.c2ln`;
 }
 
 export function recoveryCookieHeader(token: string): string {
-  return `${RECOVERY_COOKIE}=${Buffer.from(JSON.stringify([token, "synthetic-refresh"])).toString("base64url")}`;
+  return `${RECOVERY_COOKIE}=${token}`;
 }
 
 /** An Auth client whose every call succeeds unless the test says otherwise. */
@@ -37,7 +38,7 @@ export function fakeAuth() {
   const calls = {
     resetPasswordForEmail: vi.fn().mockResolvedValue({ data: {}, error: null }),
     verifyOtp: vi.fn().mockResolvedValue({ data: { session, user: { email: EMAIL } }, error: null }),
-    setSession: vi.fn().mockResolvedValue({ data: { session, user: {} }, error: null }),
+    setSession: vi.fn().mockImplementation(async (given: { access_token: string }) => ({ data: { session: given, user: {} }, error: null })),
     updateUser: vi.fn().mockResolvedValue({ data: { user: {} }, error: null }),
     signOut: vi.fn().mockResolvedValue({ error: null }),
   };

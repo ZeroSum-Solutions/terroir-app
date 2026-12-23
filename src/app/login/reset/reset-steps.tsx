@@ -4,9 +4,10 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { newPasswordProblem, PASSWORD_MIN, RECOVERY_REFUSALS, type RecoveryRefusal } from "@/app/api/pilot/session/recovery/recovery-messages";
 import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
 import { FormError, inputClassName, labelClassName, linkClassName, primaryClassName, SubmitButton } from "../auth-ui";
-import { postRecovery } from "../recovery-client";
+import { postRecovery, readRecovery } from "../recovery-client";
 
 type Step =
+  | { name: "checking" }
   | { name: "continue"; tokenHash: string }
   | { name: "password"; email: string }
   | { name: "ended"; message: string }
@@ -14,18 +15,29 @@ type Step =
 
 const SIGN_IN_AGAIN = "/login?reset_done=1";
 const NO_LINK = "This page opens from the link in your password email.";
+const NOT_READ = "We couldn't check whether a reset is open in this browser. Refresh this page to try again, or ask for a new link.";
 /** Refusals after which only a new link helps. */
 const ENDED: ReadonlySet<RecoveryRefusal> = new Set(["LINK_INVALID", "LINK_REQUIRED"]);
 const headingClassName = "font-serif text-heading-sm tracking-tight text-ink outline-none";
 const bodyClassName = "mt-xs text-body-sm text-ink-soft";
 
 export function ResetSteps({ tokenHash }: { tokenHash: string | null }) {
-  const [step, setStep] = useState<Step>(tokenHash ? { name: "continue", tokenHash } : { name: "ended", message: NO_LINK });
+  const [step, setStep] = useState<Step>(tokenHash ? { name: "continue", tokenHash } : { name: "checking" });
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const inFlight = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const opened = useRef(step.name);
+
+  // Continue takes the used token out of the address, so a refresh lands here without one.
+  useEffect(() => {
+    if (tokenHash) return;
+    let current = true;
+    void readRecovery().then((open) => {
+      if (current) setStep(open?.ready ? { name: "password", email: open.email } : { name: "ended", message: open ? NO_LINK : NOT_READ });
+    });
+    return () => { current = false; };
+  }, [tokenHash]);
 
   // A new step replaces the control that had focus, so focus moves to what it says.
   useEffect(() => {
@@ -83,6 +95,15 @@ export function ResetSteps({ tokenHash }: { tokenHash: string | null }) {
     });
   }
 
+  if (step.name === "checking") {
+    return (
+      <>
+        <h1 ref={heading} tabIndex={-1} className={headingClassName}>Set a new password</h1>
+        <p role="status" className={bodyClassName}>Checking for an open reset…</p>
+      </>
+    );
+  }
+
   if (step.name === "continue") {
     return (
       <>
@@ -122,6 +143,9 @@ export function ResetSteps({ tokenHash }: { tokenHash: string | null }) {
           {error && <FormError id="reset-error">{error}</FormError>}
           <SubmitButton pending={pending} pendingLabel="Saving…">Save password</SubmitButton>
         </form>
+        <div className="mt-lg border-t border-rule pt-md">
+          <a href="/login" className={linkClassName}>Back to sign in</a>
+        </div>
       </>
     );
   }

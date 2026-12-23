@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
 
 import { EMAIL, fakeAuth, post, stubAppEnvironment, TOKEN_HASH } from "./recovery.fixtures.test-helper";
-import { readRecoverySession } from "./recovery-session";
+import { readRecoveryToken } from "./recovery-session";
 import { recoveryVerifyRoute } from "./recovery-verify";
 
 beforeEach(() => { stubAppEnvironment(); __resetRateLimitForTests(); });
@@ -20,9 +20,10 @@ describe("spending a reset link", () => {
     expect(text).not.toContain(session.access_token);
     const cookies = response.headers.getSetCookie();
     expect(cookies).toHaveLength(1);
-    expect(cookies[0]).toMatch(/^terroir-recovery=[A-Za-z0-9_-]+; Path=\/api\/pilot\/session\/recovery; Max-Age=900; HttpOnly; SameSite=Strict$/);
-    expect(readRecoverySession(post("/password", {}, { cookie: cookies[0].split(";")[0] })))
-      .toEqual({ accessToken: session.access_token, refreshToken: session.refresh_token });
+    expect(cookies[0]).toMatch(/^terroir-recovery=[A-Za-z0-9._-]+; Path=\/api\/pilot\/session\/recovery; Max-Age=900; HttpOnly; SameSite=Strict$/);
+    expect(readRecoveryToken(post("/password", {}, { cookie: cookies[0].split(";")[0] })))
+      .toBe(session.access_token);
+    expect(cookies[0]).not.toContain(session.refresh_token);
   });
 
   it("marks the cookie Secure on an HTTPS app", async () => {

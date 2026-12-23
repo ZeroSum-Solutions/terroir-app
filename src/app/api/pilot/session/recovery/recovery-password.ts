@@ -1,19 +1,13 @@
 import { z } from "zod";
 
-import { createClient } from "@/lib/supabase/server";
-
+import { endBrowserSession, expiredSessionCookies } from "./browser-session";
 import { createRecoveryAuth, isAuthOutage, isAuthThrottle, isSameOrigin, NO_STORE, overLimit, readRecoveryBody, refuse, type AuthFailure, type RecoveryAuth } from "./recovery-http";
 import { newPasswordProblem, type RecoveryRefusal } from "./recovery-messages";
-import { clearedRecoveryCookie, isFreshRecoveryToken, readRecoverySession } from "./recovery-session";
+import { clearedRecoveryCookie, isFreshRecoveryToken, readRecoveryToken } from "./recovery-session";
 
 const passwordSchema = z.object({ password: z.string().max(1024), confirm: z.string().max(1024) }).strict();
 
 type Deps = { auth: () => RecoveryAuth; signOutHere: () => Promise<void> };
-
-/** Drops whatever ordinary session this browser holds; the person signs in again with the new password. */
-async function signOutThisBrowser(): Promise<void> {
-  await (await createClient()).auth.signOut({ scope: "local" });
-}
 
 function changeRefusal(error: AuthFailure): RecoveryRefusal {
   if (isAuthThrottle(error)) return "TOO_MANY";
@@ -28,34 +22,42 @@ function refuseChange(code: RecoveryRefusal): Response {
   return refuse(code, code === "LINK_INVALID" || code === "LINK_REQUIRED" ? { "Set-Cookie": clearedRecoveryCookie() } : {});
 }
 
+/** Handed to the Auth client where it wants a refresh token. It is not one, so no renewal can ever succeed. */
+const NO_REFRESH_TOKEN = "none";
+
 /**
  * Sets a new password without the old one. The only way in is the recovery cookie written by
  * the verify route; the ordinary session cookies on the request are never read for it.
  */
-export async function recoveryPasswordRoute(request: Request, deps: Deps = { auth: createRecoveryAuth, signOutHere: signOutThisBrowser }): Promise<Response> {
+export async function recoveryPasswordRoute(request: Request, deps: Deps = { auth: createRecoveryAuth, signOutHere: endBrowserSession }): Promise<Response> {
+  let sent = false;
   try {
     if (!isSameOrigin(request)) return refuse("NOT_ALLOWED");
-    const recovery = readRecoverySession(request);
-    if (!recovery || !isFreshRecoveryToken(recovery.accessToken)) return refuseChange("LINK_REQUIRED");
+    const token = readRecoveryToken(request);
+    if (!token || !isFreshRecoveryToken(token)) return refuseChange("LINK_REQUIRED");
     const body = await readRecoveryBody(request, passwordSchema, "REQUEST_INVALID");
     if ("response" in body) return body.response;
     const problem = newPasswordProblem(body.data.password, body.data.confirm);
     if (problem) return refuse(problem);
-    const limited = overLimit(request);
+    const limited = overLimit(request, "password");
     if (limited) return limited;
 
+    // Auth checks this exact token here. Any other session, however it came about, is refused.
     const auth = deps.auth();
-    const opened = await auth.setSession({ access_token: recovery.accessToken, refresh_token: recovery.refreshToken });
-    if (opened.error || !opened.data.session) return refuseChange(opened.error ? changeRefusal(opened.error) : "LINK_INVALID");
+    const opened = await auth.setSession({ access_token: token, refresh_token: NO_REFRESH_TOKEN });
+    if (opened.error) return refuseChange(isAuthOutage(opened.error) ? "UNAVAILABLE" : changeRefusal(opened.error));
+    if (opened.data.session?.access_token !== token) return refuseChange("LINK_INVALID");
+    sent = true;
     const changed = await auth.updateUser({ password: body.data.password });
     if (changed.error) return refuseChange(changeRefusal(changed.error));
 
     // The password is changed from here on, so nothing below may answer that it was not.
     const signedOut = await auth.signOut({ scope: "global" }).then(({ error }) => !error, () => false);
-    // Best effort: a session left in this browser is replaced by the sign-in that follows.
     await deps.signOutHere().catch(() => undefined);
-    return Response.json({ changed: true, signedOut }, { headers: { ...NO_STORE, "Set-Cookie": clearedRecoveryCookie() } });
+    const response = Response.json({ changed: true, signedOut }, { headers: NO_STORE });
+    for (const cookie of [clearedRecoveryCookie(), ...expiredSessionCookies(request)]) response.headers.append("Set-Cookie", cookie);
+    return response;
   } catch {
-    return refuse("PASSWORD_UNCONFIRMED");
+    return refuse(sent ? "PASSWORD_UNCONFIRMED" : "UNAVAILABLE");
   }
 }

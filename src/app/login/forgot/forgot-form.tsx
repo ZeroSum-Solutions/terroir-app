@@ -33,7 +33,7 @@ export function ForgotForm() {
       <div role="status">
         <h1 ref={sentHeading} tabIndex={-1} className="font-serif text-heading-sm tracking-tight text-ink outline-none">Check your email</h1>
         <p className="mt-xs text-body-sm text-ink-soft">
-          If <span className="font-medium text-ink [overflow-wrap:anywhere]">{sentTo}</span> has a Terroir account, a link to set a new password is on its way. It works once, for one hour.
+          If <span className="font-medium text-ink [overflow-wrap:anywhere]">{sentTo}</span> has a Terroir account, we&apos;ll email it a link to set a new password. The link works once, for one hour.
         </p>
         <p className="mt-sm text-body-sm text-ink-soft">
           Nothing after a few minutes? Check your spam folder and the spelling above, or ask the owner of your venue&apos;s account.

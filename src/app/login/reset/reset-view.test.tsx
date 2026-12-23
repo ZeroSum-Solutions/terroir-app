@@ -49,11 +49,28 @@ describe("the page an emailed link opens", () => {
     expect(resetMetadata.referrer).toBe("no-referrer");
   });
 
-  it.each([[{}], [{ token_hash: "short" }], [{ token_hash: [TOKEN, TOKEN] }], [{ token_hash: "<script>alert(1)</script>" }]])("offers a new link when the address has no usable token: %j", async (params) => {
+  it.each([[{}], [{ token_hash: "short" }], [{ token_hash: [TOKEN, TOKEN] }], [{ token_hash: "<script>alert(1)</script>" }]])("offers a new link when the address has no usable token and no reset is open: %j", async (params) => {
+    fetch.mockResolvedValueOnce(Response.json({ ready: false, email: null }));
     await open(params as Record<string, string>);
     expect(heading()).toBe("You need a new link");
     expect(container.querySelector('a[href="/login/forgot"]')!.textContent).toBe("Ask for a new link");
     expect(container.querySelector("form")).toBeNull();
+  });
+
+  it("returns to the password step after a refresh while the reset is open", async () => {
+    fetch.mockResolvedValueOnce(Response.json({ ready: true, email: "guest@example.test" }));
+    await open({});
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/pilot/session/recovery", expect.not.objectContaining({ method: "POST" }));
+    expect(heading()).toBe("Choose a new password");
+    expect(container.textContent).toContain("guest@example.test");
+    expect(container.querySelector('a[href="/login"]')!.textContent).toBe("Back to sign in");
+  });
+
+  it("says when it could not check, rather than that the link is gone", async () => {
+    fetch.mockRejectedValueOnce(new Error("offline"));
+    await open({});
+    expect(container.textContent).toContain("Refresh this page to try again");
+    expect(container.querySelector('a[href="/login/forgot"]')).not.toBeNull();
   });
 
   it("goes from Continue to the new password to sign-in", async () => {

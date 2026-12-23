@@ -14,13 +14,13 @@ export async function recoveryVerifyRoute(request: Request, deps: { auth: () => 
     if (!isSameOrigin(request)) return refuse("NOT_ALLOWED");
     const body = await readRecoveryBody(request, verifySchema, "LINK_INVALID");
     if ("response" in body) return body.response;
-    const limited = overLimit(request);
+    const limited = overLimit(request, "verify");
     if (limited) return limited;
     const { data, error } = await deps.auth().verifyOtp({ type: "recovery", token_hash: body.data.tokenHash });
     if (error) return refuse(isAuthThrottle(error) ? "TOO_MANY" : isAuthOutage(error) ? "UNAVAILABLE" : "LINK_INVALID");
     if (!data.session || !data.user) return refuse("LINK_INVALID");
     return Response.json({ ready: true, email: data.user.email ?? null }, {
-      headers: { ...NO_STORE, "Set-Cookie": recoveryCookie({ accessToken: data.session.access_token, refreshToken: data.session.refresh_token }) },
+      headers: { ...NO_STORE, "Set-Cookie": recoveryCookie(data.session.access_token) },
     });
   } catch {
     return refuse("UNAVAILABLE");

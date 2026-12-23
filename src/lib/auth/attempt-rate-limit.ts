@@ -30,9 +30,10 @@ function clientAddress(headers: Headers): string {
   return "unknown";
 }
 
-export function consumeAuthAttempt(headers: Headers): RateLimitResult {
+/** Each `scope` has its own allowance for an address; sign-in uses the default one. */
+export function consumeAuthAttempt(headers: Headers, scope = "auth-attempt"): RateLimitResult {
   return rateLimit(
-    `auth-attempt:${clientAddress(headers)}`,
+    `${scope}:${clientAddress(headers)}`,
     AUTH_ATTEMPT_LIMIT,
     AUTH_ATTEMPT_WINDOW_MS,
   );

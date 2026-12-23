@@ -71,7 +71,7 @@ describe("asking for a reset link", () => {
     expect(later).toHaveLength(0);
   });
 
-  it("shares the sign-in limit and says when to come back", async () => {
+  it("limits requests from one address and says when to come back", async () => {
     const { later, deps } = setUp();
     for (let attempt = 0; attempt < 5; attempt += 1) expect((await recoveryRequestRoute(post("", { email: EMAIL }), deps)).status).toBe(200);
     const limited = await recoveryRequestRoute(post("", { email: EMAIL }), deps);

@@ -4,6 +4,18 @@ export type RecoveryAnswer = { ok: true; body: Record<string, unknown> } | { ok:
 
 const RECOVERY_API = "/api/pilot/session/recovery";
 
+/** Whether a reset is open in this browser, for a refreshed page. Null when that could not be read. */
+export async function readRecovery(): Promise<{ ready: boolean; email: string } | null> {
+  try {
+    const response = await fetch(RECOVERY_API, { credentials: "same-origin", cache: "no-store", redirect: "error" });
+    const body: unknown = await response.json();
+    if (!response.ok || !body || typeof body !== "object" || !("ready" in body) || typeof body.ready !== "boolean") return null;
+    return { ready: body.ready, email: "email" in body && typeof body.email === "string" ? body.email : "" };
+  } catch {
+    return null;
+  }
+}
+
 /** Posts one recovery step. Anything but a clear yes or a listed refusal is `unclear`. */
 export async function postRecovery(step: "" | "/verify" | "/password", payload: Record<string, string>, unclear: RecoveryRefusal = "UNAVAILABLE"): Promise<RecoveryAnswer> {
   try {

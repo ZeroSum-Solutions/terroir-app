@@ -27,7 +27,7 @@ export async function recoveryRequestRoute(request: Request, deps: Deps = { auth
     if (!isSameOrigin(request)) return refuse("NOT_ALLOWED");
     const body = await readRecoveryBody(request, requestSchema, "EMAIL_INVALID");
     if ("response" in body) return body.response;
-    const limited = overLimit(request);
+    const limited = overLimit(request, "request");
     if (limited) return limited;
     const auth = deps.auth();
     deps.later(() => sendRecoveryEmail(auth, body.data.email));

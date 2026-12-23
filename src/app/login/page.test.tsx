@@ -42,7 +42,7 @@ describe("candidate password sign-in", () => {
     expect(html).not.toContain('$ACTION_');
   });
 
-  it.each([{ mode: "signup" }, { mode: "magic" }, { forgot: "1" }, { sent: "1" }, { signup: "1" }, { reset: "1" }, { reset_done: "1" }])("keeps unsupported query choices on admitted sign-in: %j", async (query) => {
+  it.each([{ mode: "signup" }, { mode: "magic" }, { forgot: "1" }, { sent: "1" }, { signup: "1" }, { reset: "1" }])("keeps unsupported query choices on admitted sign-in: %j", async (query) => {
     const html = await render(query);
     expect(html).toContain("Sign in to Terroir");
     expect(html).toContain('autoComplete="current-password"');

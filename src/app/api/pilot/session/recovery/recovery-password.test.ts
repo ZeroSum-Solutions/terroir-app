@@ -38,6 +38,9 @@ describe("setting the new password", () => {
     ["an ordinary signed-in session", "sb-terroir-auth-token=base64-synthetic"],
     ["a password session copied into the recovery cookie", recovery("password")],
     ["a recovery session older than its time", recovery("otp", 20 * 60)],
+    ["a token that has expired", recoveryCookieHeader(accessToken("otp", 5, -1))],
+    ["a token about to expire", recoveryCookieHeader(accessToken("otp", 5, 60))],
+    ["a token with no expiry", recoveryCookieHeader(accessToken("otp", 5, null))],
     ["a token with no sign-in record", recoveryCookieHeader("a.e30.c")],
     ["an unreadable recovery cookie", "terroir-recovery=%%%"],
     ["no cookie", undefined],
@@ -88,6 +91,40 @@ describe("setting the new password", () => {
     calls.setSession.mockResolvedValue({ data: { session: null, user: null }, error: { status: 403, code: "bad_jwt" } });
     expect((await recoveryPasswordRoute(post("/password", good, { cookie: recovery() }), deps)).status).toBe(410);
     expect(calls.updateUser).not.toHaveBeenCalled();
+  });
+
+  it("changes nothing when the session that opens is not the one in the cookie", async () => {
+    const { calls, deps } = setUp();
+    calls.setSession.mockResolvedValue({ data: { session: { access_token: accessToken("otp", 1) }, user: {} }, error: null });
+    expect((await recoveryPasswordRoute(post("/password", good, { cookie: recovery() }), deps)).status).toBe(410);
+    expect(calls.updateUser).not.toHaveBeenCalled();
+  });
+
+  it("says the reset isn't available, not that it may have worked, when nothing was sent", async () => {
+    for (const fail of ["answers", "throws"]) {
+      const { calls, deps } = setUp();
+      if (fail === "answers") calls.setSession.mockResolvedValue({ data: { session: null, user: null }, error: { status: 503 } });
+      else calls.setSession.mockRejectedValue(new Error("offline"));
+      const response = await recoveryPasswordRoute(post("/password", good, { cookie: recovery() }), deps);
+      expect(await response.json()).toMatchObject({ code: "UNAVAILABLE" });
+      expect(response.headers.has("set-cookie")).toBe(false);
+    }
+    const { calls, deps } = setUp();
+    calls.updateUser.mockRejectedValue(new Error("offline"));
+    expect(await (await recoveryPasswordRoute(post("/password", good, { cookie: recovery() }), deps)).json()).toMatchObject({ code: "PASSWORD_UNCONFIRMED" });
+  });
+
+  it.each([
+    ["the default name", undefined, "sb-127-auth-token"],
+    ["a configured name", "sb-terroir-auth-token", "sb-terroir-auth-token"],
+  ])("removes this browser's own session under %s even when Auth cannot end it", async (_name, configured, name) => {
+    if (configured) vi.stubEnv("NEXT_PUBLIC_SUPABASE_AUTH_COOKIE_NAME", configured);
+    const { signOutHere, deps } = setUp();
+    signOutHere.mockRejectedValue(new Error("offline"));
+    const cookie = [recovery(), `${name}=x`, `${name}.0=x`, `${name}.1=x`, `${name}.x=1`, "other=1"].join("; ");
+    const response = await recoveryPasswordRoute(post("/password", good, { cookie }), deps);
+    expect(await response.json()).toEqual({ changed: true, signedOut: true });
+    expect(response.headers.getSetCookie().slice(1)).toEqual([name, `${name}.0`, `${name}.1`].map((part) => `${part}=; Path=/; Max-Age=0; SameSite=Lax`));
   });
 
   it("never says the change failed once Auth made it", async () => {
