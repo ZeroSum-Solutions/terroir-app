@@ -36,7 +36,7 @@ type Bucket = {
  */
 const groups = new Map<string, Map<string, Bucket>>();
 
-/** The most entries one group holds. Callers choose part of a key, so there must be a ceiling. */
+/** The most entries one group holds, unless its caller needs another number. Callers choose part of a key, so there must be a ceiling. */
 export const MAX_BUCKETS = 50_000;
 
 function dropExpired(now: number): void {
@@ -72,6 +72,7 @@ export type RateLimitResult =
  * @param now       Injected clock for tests; defaults to `Date.now()`.
  * @param group     Fixed name from the code, never from a request. A flood that
  *                  fills one group leaves the others alone.
+ * @param maxBuckets  The most entries this group holds.
  *
  * A full group never evicts a live bucket, because that would hand its caller
  * a fresh allowance. Its new callers share one bucket until an entry expires.
@@ -82,10 +83,11 @@ export function rateLimit(
   windowMs: number,
   now: number = Date.now(),
   group = "default",
+  maxBuckets = MAX_BUCKETS,
 ): RateLimitResult {
   dropExpired(now);
   const buckets = groupFor(group, windowMs);
-  const counted = buckets.size < MAX_BUCKETS || buckets.has(key) ? key : `overflow:${limit}`;
+  const counted = buckets.size < maxBuckets || buckets.has(key) ? key : `overflow:${limit}`;
   let bucket = buckets.get(counted);
   if (!bucket || bucket.resetAt <= now) {
     bucket = { count: 0, resetAt: now + windowMs };

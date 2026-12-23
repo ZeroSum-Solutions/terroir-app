@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
-import { rateLimit, type RateLimitResult } from "@/lib/api/rate-limit";
+import { MAX_BUCKETS, rateLimit, type RateLimitResult } from "@/lib/api/rate-limit";
 import { trustedClientAddress } from "./client-address";
 
 export const AUTH_ATTEMPT_LIMIT = 5;
 export const AUTH_ATTEMPT_WINDOW_MS = 60_000;
 /** Above the limit for one address, so one address alone can never use up someone's email. */
 export const EMAIL_ATTEMPT_LIMIT = 10;
+
+/** One address may try this many different emails a minute, so emails never run out of room before addresses do. */
+const MAX_EMAILS = MAX_BUCKETS * AUTH_ATTEMPT_LIMIT;
 
 export const FAMILIAR_MS = 30 * 24 * 60 * 60 * 1000;
 export const MAX_FAMILIAR = 10_000;
@@ -53,7 +56,7 @@ export function consumeSignInAttempt(headers: Headers, email: string): RateLimit
   const hashed = emailKey(email);
   if (address && isFamiliar(`${hashed} ${address}`)) return byAddress("auth-attempt-familiar", address);
   const attempt = byAddress("auth-attempt", address);
-  return attempt.ok ? rateLimit(hashed, EMAIL_ATTEMPT_LIMIT, AUTH_ATTEMPT_WINDOW_MS, Date.now(), "sign-in-email") : attempt;
+  return attempt.ok ? rateLimit(hashed, EMAIL_ATTEMPT_LIMIT, AUTH_ATTEMPT_WINDOW_MS, Date.now(), "sign-in-email", MAX_EMAILS) : attempt;
 }
 
 /** Call only after Auth has confirmed the sign-in. Held in memory: a restart forgets it. */

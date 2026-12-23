@@ -130,7 +130,10 @@ describe("a flood that fills the limiter", () => {
   });
 
   it("needs a full map of addresses: emails take no room from them", () => {
-    flood(MAX_BUCKETS / 2 + 100);
-    for (let n = 0; n < 6; n++) expect(consumeSignInAttempt(from(`203.0.113.${n}`), `person-${n}@example.test`).ok).toBe(true);
+    // Every address uses its whole allowance, each time for another email.
+    for (let n = 0; n < MAX_BUCKETS / 4; n++) {
+      for (let m = 0; m < AUTH_ATTEMPT_LIMIT; m++) consumeSignInAttempt(network(n), `guess-${n}-${m}@example.test`);
+    }
+    for (let n = 0; n < EMAIL_ATTEMPT_LIMIT + 5; n++) expect(consumeSignInAttempt(from(`203.0.113.${n}`), `person-${n}@example.test`).ok).toBe(true);
   });
 });

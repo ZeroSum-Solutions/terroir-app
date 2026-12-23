@@ -175,9 +175,13 @@ environment variable shapes (`NEXT_PUBLIC_SUPABASE_URL`,
 
 ### Sign-in settings on a hosted project
 
-- Set `TERROIR_CLIENT_ADDRESS_HEADER=x-real-ip` on Railway. Then send a request with a
-  forged `X-Real-IP` through the public address and confirm that the forged value is not
-  the one counted. Without this setting every visitor shares five sign-in tries a minute.
+- Before the first deployment, set `TERROIR_CLIENT_ADDRESS_HEADER=x-real-ip` on Railway.
+  Without it every visitor shares five sign-in tries a minute.
+- Then check that the host overwrites that header. Use a made-up email and two networks.
+  From network A, send five sign-ins, each with a different forged `X-Real-IP`. Within the
+  same minute, send one without a forged header from A: it must be refused with 429. Send
+  one from network B: it must not be. If A is not refused, forged values are counted. If B is
+  refused too, the header arrives doubled or unreadable and all visitors share one allowance.
 - Keep one replica. The sign-in limits are held in memory, so each replica counts alone.
 - In Supabase Auth, turn on secure password change and set the minimum password length to 8.
   `supabase/config.toml` sets them for the local stack only.
