@@ -235,9 +235,11 @@ secure_password_change = true
 # Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
 max_frequency = "1s"
 # Number of characters used in the email OTP.
-otp_length = 6
-# Number of seconds before the email OTP expires (defaults to 1 hour).
-otp_expiry = 3600
+# 10 is the most Auth takes; it silently uses 6 for anything outside 6 to 10. Nobody types it: every email
+# this app sends carries a link, and the link's token is a hash of the address and this code.
+otp_length = 10
+# Number of seconds before the email OTP expires (defaults to 1 hour). The reset page and email say 15 minutes.
+otp_expiry = 900
 
 # Use a production-ready SMTP server
 # [auth.email.smtp]

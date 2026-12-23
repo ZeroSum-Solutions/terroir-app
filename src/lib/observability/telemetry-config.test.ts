@@ -43,6 +43,41 @@ describe("telemetry configuration", () => {
     expect(beforeSend(event(), {})).toMatchObject({ transaction: "GET /login/reset", request: { query_string: "token_hash=[removed]&next=1" } });
   });
 
+  it("finds a token in every form a log or an address can carry it", async () => {
+    await import("../../../sentry.server.config");
+    const { beforeSend } = sentry.init.mock.calls[0][0];
+    const json = JSON.stringify({ tokenHash: TOKEN, next: 1 });
+    const forms = [
+      json, JSON.stringify({ body: json }), JSON.stringify([JSON.stringify({ body: json })]), JSON.stringify({ tokenHash: TOKEN }, null, 2),
+      `{ tokenHash: '${TOKEN}', next: 1 }`, `tokenHash=${TOKEN}`, `accessToken: ${TOKEN}`, `"refreshToken" : "${TOKEN}"`,
+      ...["token_hash=", "tokenHash=", '"access_token":"'].flatMap((start) => {
+        const once = encodeURIComponent(`${start}${TOKEN}`);
+        return [once, encodeURIComponent(once), encodeURIComponent(encodeURIComponent(once))];
+      }),
+    ];
+    for (const text of forms) {
+      const { message } = beforeSend({ message: text }, {});
+      expect(message, text).not.toContain(TOKEN);
+      expect(message, text).toContain("[removed]");
+      expect(beforeSend({ message }, {}).message, "a second pass changes nothing").toBe(message);
+    }
+    expect(JSON.parse(beforeSend({ message: JSON.stringify({ body: json }) }, {}).message)).toEqual({ body: '{"tokenHash":"[removed]","next":1}' });
+    expect(beforeSend({ extra: { tokenHash: TOKEN, note: "the token hash is wrong" } }, {})).toEqual({ extra: { tokenHash: "[removed]", note: "the token hash is wrong" } });
+  });
+
+  it.each(["instrumentation-client", "sentry.server.config", "sentry.edge.config"])("cleans spans and breadcrumbs before %s keeps them", async (file) => {
+    await import(`../../../${file}`);
+    const { beforeSendSpan, beforeBreadcrumb } = sentry.init.mock.calls[0][0];
+    // Only what a breadcrumb says itself: a logged page element is live, large and may throw when read.
+    const live = Object.defineProperty({}, "read", { enumerable: true, get() { throw new Error("read"); } });
+    const crumb = beforeBreadcrumb({ message: `tokenHash: ${TOKEN}`, data: { to: `/login/reset#token_hash=${TOKEN}`, tokenHash: TOKEN, status: 200, arguments: [live] } });
+    expect(crumb).toEqual({ message: "tokenHash: [removed]", data: { to: "/login/reset#token_hash=[removed]", tokenHash: "[removed]", status: 200, arguments: [live] } });
+    expect(crumb.data.arguments[0]).toBe(live);
+    expect(beforeBreadcrumb({ category: "ui.click" })).toEqual({ category: "ui.click" });
+    expect(beforeSendSpan({ description: `GET /?token_hash%253D${TOKEN}`, data: { "url.full": `https://app.example.test/#token_hash=${TOKEN}` } }))
+      .toEqual({ description: "GET /?token_hash%253D[removed]", data: { "url.full": "https://app.example.test/#token_hash=[removed]" } });
+  });
+
   it("finds a token beside its name, and copies what it may not change", async () => {
     await import("../../../sentry.server.config");
     const { beforeSend, beforeSendLog } = sentry.init.mock.calls[0][0];

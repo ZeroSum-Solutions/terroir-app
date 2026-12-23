@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
-import { RECOVERY_REFUSALS } from "@/app/api/pilot/session/recovery/recovery-messages";
+import { flushSync } from "react-dom";
+import { RECOVERY_REFUSALS, RESET_LINK_MINUTES } from "@/app/api/pilot/session/recovery/recovery-messages";
 import { FormError, inputClassName, labelClassName, linkClassName, SubmitButton } from "../auth-ui";
 import { postRecovery } from "../recovery-client";
 
@@ -23,6 +24,27 @@ export function ForgotForm() {
   const sentHeading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const again = useRef(false);
+  /** Counts how often the page was left, so an answer that comes later cannot put an address back on it. */
+  const visit = useRef(0);
+
+  useEffect(() => {
+    // The next person at a shared tablet can press Back and get this page as it was left, so it is left empty. Drawn at
+    // once, because the browser may freeze the page right after.
+    const clear = () => {
+      visit.current += 1;
+      inFlight.current = false;
+      again.current = false;
+      field.current?.form?.reset();
+      flushSync(() => { setSentTo(undefined); setError(undefined); setPending(false); });
+    };
+    const restored = (event: PageTransitionEvent) => { if (event.persisted) clear(); };
+    window.addEventListener("pagehide", clear);
+    window.addEventListener("pageshow", restored);
+    return () => {
+      window.removeEventListener("pagehide", clear);
+      window.removeEventListener("pageshow", restored);
+    };
+  }, []);
 
   useEffect(() => { if (sentTo) sentHeading.current?.focus(); else if (again.current) field.current?.focus(); }, [sentTo]);
 
@@ -33,7 +55,9 @@ export function ForgotForm() {
     const email = String(new FormData(event.currentTarget).get("email") ?? "").trim();
     setPending(true);
     setError(undefined);
+    const started = visit.current;
     const answer = await postRecovery("", { email });
+    if (visit.current !== started) return;
     inFlight.current = false;
     setPending(false);
     if (answer.ok && answer.body.accepted === true) setSentTo(maskEmail(email));
@@ -45,10 +69,10 @@ export function ForgotForm() {
       <div role="status">
         <h1 ref={sentHeading} tabIndex={-1} className="font-serif text-heading-sm tracking-tight text-ink outline-none">Check your email</h1>
         <p className="mt-xs text-body-sm text-ink-soft">
-          If <span className="font-medium text-ink [overflow-wrap:anywhere]">{sentTo}</span> has a Terroir account, we&apos;ll email it a link to set a new password. The link works once, for one hour.
+          If <span className="font-medium text-ink [overflow-wrap:anywhere]">{sentTo}</span> has a Terroir account, we&apos;ll email it a link to set a new password. The link works once, for {RESET_LINK_MINUTES} minutes.
         </p>
         <p className="mt-sm text-body-sm text-ink-soft">
-          Nothing after a few minutes? Check your spam folder, or ask the owner of your venue&apos;s account.
+          We limit how many links we send, so if you asked more than once, use the newest email. Nothing after a few minutes? Check your spam folder, or ask the owner of your venue&apos;s account.
         </p>
         <button type="button" onClick={() => { again.current = true; setSentTo(undefined); }} className={`mt-sm ${linkClassName}`}>Use another email</button>
       </div>

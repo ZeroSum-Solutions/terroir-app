@@ -35,10 +35,11 @@ describe("asking for a reset link", () => {
   });
 
   it.each([
-    ["an address Auth does not know", { data: null, error: { status: 400, code: "user_not_found" } }],
-    ["an address Auth just mailed", { data: null, error: { status: 429, code: "over_email_send_rate_limit" } }],
-    ["a mail outage", { data: null, error: { status: 500, code: "unexpected_failure" } }],
-  ])("gives %s the same answer as a known one, and logs no address", async (_name, result) => {
+    ["an address Auth does not know", { data: null, error: { status: 400, code: "user_not_found" } }, "HTTP_400"],
+    ["an address Auth just mailed", { data: null, error: { status: 429, code: "over_email_send_rate_limit" } }, "OVER_EMAIL_SEND_RATE_LIMIT"],
+    ["a sender Auth may not mail for", { data: null, error: { status: 400, code: "email_address_not_authorized" } }, "EMAIL_ADDRESS_NOT_AUTHORIZED"],
+    ["a mail outage", { data: null, error: { status: 500, code: "unexpected_failure" } }, "UNEXPECTED_FAILURE"],
+  ])("gives %s the same answer as a known one, and records the failure without the address", async (_name, result, recorded) => {
     const known = setUp();
     const other = setUp();
     other.calls.resetPasswordForEmail.mockResolvedValue(result);
@@ -48,7 +49,7 @@ describe("asking for a reset link", () => {
     await other.later[0]();
     expect(log).toHaveBeenCalledOnce();
     expect(JSON.stringify(log.mock.calls)).not.toContain("example.test");
-    expect(JSON.stringify(log.mock.calls)).toContain(result.error.code);
+    expect(JSON.parse(String(log.mock.calls[0][0]))).toMatchObject({ route: "/api/pilot/session/recovery", operation: "POST", errorCode: recorded });
   });
 
   it("survives a request to Auth that throws after the answer", async () => {
@@ -74,11 +75,35 @@ describe("asking for a reset link", () => {
 
   it("limits requests from one address and says when to come back", async () => {
     const { later, deps } = setUp();
-    for (let attempt = 0; attempt < 5; attempt += 1) expect((await recoveryRequestRoute(post("", { email: EMAIL }), deps)).status).toBe(200);
+    for (let attempt = 0; attempt < 5; attempt += 1) expect((await recoveryRequestRoute(post("", { email: `guest${attempt}@example.test` }), deps)).status).toBe(200);
     const limited = await recoveryRequestRoute(post("", { email: EMAIL }), deps);
     expect(limited.status).toBe(429);
     expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
     expect(later).toHaveLength(5);
+  });
+
+  it("mails one address once a minute and three times in 15 minutes, from any network, and never says so", async () => {
+    let now = Date.parse("2030-01-01T00:00:00Z");
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const { later, deps } = setUp();
+    let network = 0;
+    const ask = async (email = EMAIL) => seen(await recoveryRequestRoute(post("", { email }, { address: `192.0.2.${network += 1}` }), deps));
+    const first = await ask();
+    expect(first.status).toBe(200);
+    // Refused by the cooldown, however it is typed, and not counted against the longer allowance.
+    for (const email of [EMAIL, ` ${EMAIL.toUpperCase()} `, EMAIL]) expect(await ask(email)).toEqual(first);
+    expect(later).toHaveLength(1);
+    await ask("someone-else@example.test");
+    expect(later).toHaveLength(2);
+    for (const sent of [3, 4, 4, 4]) {
+      now += 60_000;
+      expect(await ask()).toEqual(first);
+      expect(later).toHaveLength(sent);
+    }
+    now += 15 * 60_000;
+    expect(await ask()).toEqual(first);
+    expect(later).toHaveLength(5);
+    expect(log).not.toHaveBeenCalled();
   });
 
   it("sends Auth the address and nothing that ties the link to this browser or to another page", async () => {

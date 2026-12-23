@@ -50,6 +50,19 @@ export async function endSessions(accessToken: string, scope: "local" | "others"
 }
 
 /**
+ * Ends a session that this request opened for itself and nobody holds once it is over. It is asked to end twice at most.
+ * Null when it is over, otherwise why it may still be open.
+ */
+export async function endOwnSession(accessToken: string): Promise<AuthFailure | null> {
+  let error: AuthFailure | null = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    error = await endSessions(accessToken, "local").catch((thrown: AuthFailure) => thrown);
+    if (error === null || isSessionEnded(error)) return null;
+  }
+  return error;
+}
+
+/**
  * Sets the password of the token's owner. Sent directly, because the client's `updateUser` reads the session again,
  * may swap it, and writes its cookie. The current password goes along because Auth can be set to require it here, and
  * ignores it otherwise. It is null only for a session that began with an emailed link, which Auth exempts. Throws when

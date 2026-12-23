@@ -1,5 +1,8 @@
 import { ACCESS_LINGERS, NEW_PASSWORD_MAX_BYTES, NEW_PASSWORD_MIN } from "@/lib/pilot/account-contract";
 
+/** How long an emailed link works. `otp_expiry` in Auth's settings and the email's own words must say the same. */
+export const RESET_LINK_MINUTES = 15;
+
 /** Where to end sessions that a reset may have left. The words are the button's own, on `/pilot/account`. */
 export const END_OTHER_SESSIONS = "sign in, open Account and choose “Sign out on every device”";
 

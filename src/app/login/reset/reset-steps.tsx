@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { END_OTHER_SESSIONS, newPasswordProblem, OTHER_SIGN_INS, RECOVERY_REFUSALS, type RecoveryRefusal } from "@/app/api/pilot/session/recovery/recovery-messages";
 import { ACCESS_LINGERS, NEW_PASSWORD_MIN } from "@/lib/pilot/account-contract";
 import { announcePilotSessionChange, askOtherTabsToRecheck } from "@/lib/pilot/navigation-events";
@@ -19,7 +20,7 @@ const NO_LINK = { name: "ended", heading: "Open the link in your email", message
 const ENDED: ReadonlySet<RecoveryRefusal> = new Set(["LINK_INVALID", "ACCOUNT_BLOCKED", "PASSWORD_WEAK", "PASSWORD_SAME", "PASSWORD_UNCONFIRMED"]);
 /** What to do first differs: after these two, signing in may already work, so it comes before a new link. */
 const ENDED_HEADING: Partial<Record<RecoveryRefusal, string>> = {
-  PASSWORD_SAME: "That's already your password", PASSWORD_UNCONFIRMED: "Try signing in", ACCOUNT_BLOCKED: "This account can't be used",
+  PASSWORD_SAME: "Sign in with that password", PASSWORD_UNCONFIRMED: "Try signing in", ACCOUNT_BLOCKED: "This account can't be used",
 };
 const SIGN_IN_FIRST: ReadonlySet<RecoveryRefusal> = new Set(["PASSWORD_SAME", "PASSWORD_UNCONFIRMED", "ACCOUNT_BLOCKED"]);
 const headingClassName = "font-serif text-heading-sm tracking-tight text-ink outline-none";
@@ -29,6 +30,9 @@ export function ResetSteps() {
   const [step, setStep] = useState<Step>({ name: "checking" });
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
+  /** The refusal does not say whether the link still works, so a new one is offered too. */
+  const [offerLink, setOfferLink] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
   const inFlight = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const opened = useRef(step.name);
@@ -43,8 +47,12 @@ export function ResetSteps() {
 
   useEffect(() => {
     // Whoever picks up the device can press Back, and the browser may show this page as it was left. The server holds
-    // nothing, so the page forgets the link when it is left and loads again when it comes back.
-    const left = () => { link.current = null; };
+    // nothing, so the page forgets the link and what was typed when it is left and loads again when it comes back.
+    const left = () => {
+      link.current = null;
+      form.current?.reset();
+      flushSync(() => setError(undefined));
+    };
     const restored = (event: PageTransitionEvent) => {
       if (!event.persisted) return;
       left();
@@ -73,10 +81,10 @@ export function ResetSteps() {
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (inFlight.current) return;
-    const form = event.currentTarget;
-    const values = new FormData(form);
+    const values = new FormData(event.currentTarget);
     const password = String(values.get("password") ?? "");
     const confirm = String(values.get("confirm") ?? "");
+    setOfferLink(false);
     const problem = newPasswordProblem(password, confirm);
     if (problem) { setError(RECOVERY_REFUSALS[problem].message); return; }
     if (!link.current) { setStep(NO_LINK); return; }
@@ -84,7 +92,7 @@ export function ResetSteps() {
     setPending(true);
     setError(undefined);
     const answer = await postRecovery("/password", { tokenHash: link.current, password, confirm }, "PASSWORD_UNCONFIRMED");
-    form.reset();
+    form.current?.reset();
     inFlight.current = false;
     setPending(false);
     if (answer.ok && answer.body.changed === true) {
@@ -95,7 +103,7 @@ export function ResetSteps() {
       return;
     }
     const refusal = answer.ok ? "PASSWORD_UNCONFIRMED" : answer.code;
-    if (!ENDED.has(refusal)) { setError(RECOVERY_REFUSALS[refusal].message); return; }
+    if (!ENDED.has(refusal)) { setError(RECOVERY_REFUSALS[refusal].message); setOfferLink(refusal === "UNAVAILABLE"); return; }
     // The change may have been made and this browser signed out, so other tabs ask the server.
     if (refusal === "PASSWORD_UNCONFIRMED") askOtherTabsToRecheck();
     link.current = null;
@@ -118,7 +126,7 @@ export function ResetSteps() {
       <>
         <h1 ref={heading} tabIndex={-1} className={headingClassName}>Choose a new password</h1>
         <p className={bodyClassName}>The link works once, so finish on this device. {OTHER_SIGN_INS}</p>
-        <form action="/login/reset" method="post" onSubmit={save} aria-busy={pending} className="mt-lg flex flex-col gap-md">
+        <form ref={form} action="/login/reset" method="post" onSubmit={save} aria-busy={pending} className="mt-lg flex flex-col gap-md">
           <div className="flex flex-col gap-xs">
             <label htmlFor="reset-password" className={labelClassName}>New password</label>
             <input id="reset-password" type="password" name="password" autoComplete="new-password" required minLength={NEW_PASSWORD_MIN} maxLength={256}
@@ -133,7 +141,8 @@ export function ResetSteps() {
           {error && <FormError id="reset-error">{error}</FormError>}
           <SubmitButton pending={pending} pendingLabel="Saving…">Save password</SubmitButton>
         </form>
-        <div className="mt-lg border-t border-rule pt-md">
+        <div className="mt-lg flex flex-wrap gap-x-md border-t border-rule pt-md">
+          {error && offerLink && <a href="/login/forgot" className={linkClassName}>Ask for a new link</a>}
           <a href="/login" className={linkClassName}>Back to sign in</a>
         </div>
       </>

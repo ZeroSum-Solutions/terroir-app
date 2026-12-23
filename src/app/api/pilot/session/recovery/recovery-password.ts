@@ -1,7 +1,9 @@
 import { z } from "zod";
 
-import { clearSessionCookies, endSessions, pinSession, setPassword } from "@/lib/auth/pinned-session";
+import { clearSessionCookies, endOwnSession, endSessions, pinSession, setPassword } from "@/lib/auth/pinned-session";
 import { classifyAuthError, isSameOrigin, isSessionEnded, type AuthFailure } from "@/lib/auth/session-http";
+import type { FailureCode } from "@/lib/observability/failure-codes";
+import { reportFailure } from "@/lib/observability/failure-report";
 import { noteFailure } from "@/lib/observability/note-failure";
 
 import { createRecoveryAuth, NO_STORE, overLimit, readRecoveryBody, refuse, type RecoveryAuth } from "./recovery-http";
@@ -21,6 +23,29 @@ function refusalAfterLink(error: AuthFailure): RecoveryRefusal {
   if (error.code === "same_password") return "PASSWORD_SAME";
   if (error.code === "user_banned") return "ACCOUNT_BLOCKED";
   return error.code === "weak_password" ? "PASSWORD_WEAK" : "PASSWORD_UNCONFIRMED";
+}
+
+/** Written here, because the answer it comes with may be a success, which leaves no failure record. */
+function recordLeftOpen(code: FailureCode, cause: AuthFailure): void {
+  reportFailure({
+    route: "/api/pilot/session/recovery/password", operation: "POST", status: 500,
+    error: Object.assign(new Error("sessions left open", { cause }), { code }),
+  });
+}
+
+/** Ends the link's own session after a save that did not work. */
+async function closeLinkSession(token: string): Promise<void> {
+  const leftOpen = await endOwnSession(token);
+  if (leftOpen) recordLeftOpen("RECOVERY_SESSION_LEFT_OPEN", leftOpen);
+}
+
+/** Ends every session of the account. When Auth won't, the link's own is still ended by itself. */
+async function signOutEverywhere(token: string): Promise<boolean> {
+  const failure = await endSessions(token, "global").catch((thrown: AuthFailure) => thrown);
+  if (failure === null) return true;
+  const leftOpen = isSessionEnded(failure) ? null : await endOwnSession(token);
+  recordLeftOpen(leftOpen ? "RECOVERY_SESSION_LEFT_OPEN" : "OTHER_SESSIONS_LEFT_OPEN", leftOpen ?? failure);
+  return false;
 }
 
 /**
@@ -65,17 +90,17 @@ export async function recoveryPasswordRoute(request: Request, deps: { auth: () =
     const failure = await setPassword(token, null, body.data.password);
     if (failure) {
       noteFailure(failure);
-      await endSessions(token, "local").catch(() => undefined);
+      await closeLinkSession(token);
       return refuse(refusalAfterLink(failure));
     }
 
     // The password is changed from here on, so nothing below may answer that it was not.
-    const signedOut = await endSessions(token, "global").then((error) => error === null, () => false);
+    const signedOut = await signOutEverywhere(token);
     const clearedHere = await signOutHere().then(() => true, (error: unknown) => { noteFailure(error); return false; });
     return Response.json({ changed: true, signedOut: signedOut && clearedHere }, { headers: NO_STORE });
   } catch (error) {
     noteFailure(error);
-    if (token) await endSessions(token, "local").catch(() => undefined);
+    if (token) await closeLinkSession(token);
     return refuse(token ? "PASSWORD_UNCONFIRMED" : "UNAVAILABLE");
   }
 }

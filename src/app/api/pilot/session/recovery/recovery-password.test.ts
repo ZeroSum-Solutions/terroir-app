@@ -90,10 +90,49 @@ describe("saving the new password", () => {
   });
 
   it.each([refusal(503), refusal(403, "session_not_found"), refusal(404), () => Promise.reject(new Error("offline"))])("says the password changed but not that the other devices are out, unless Auth says so (%#)", async (reply) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     replies.set(GLOBAL, reply);
     const response = await save();
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ changed: true, signedOut: false });
+  });
+
+  describe("when Auth will not end sessions", () => {
+    const LOCALS = () => calls.filter(({ what, token }) => what === LOCAL && token === TOKEN).length;
+    let log: ReturnType<typeof vi.spyOn>;
+    /** The Auth client writes a line of its own when no answer comes; a record is a line of JSON. */
+    const recorded = () => log.mock.calls.map(([line]: unknown[]) => String(line)).filter((line: string) => line.startsWith("{")).map((line: string) => JSON.parse(line) as Record<string, unknown>);
+    beforeEach(() => { log = vi.spyOn(console, "error").mockImplementation(() => {}); });
+    afterEach(() => { expect(JSON.stringify(log.mock.calls)).not.toMatch(/synthetic|example\.test|00000000-/); });
+
+    it.each([
+      ["ends the link's own session by itself", refusal(503), null, 1, "OTHER_SESSIONS_LEFT_OPEN"],
+      ["does not end a session that is over already", refusal(403, "session_not_found"), null, 0, "OTHER_SESSIONS_LEFT_OPEN"],
+      ["tries the link's own session twice, then says it is open", refusal(503), refusal(500), 2, "RECOVERY_SESSION_LEFT_OPEN"],
+      ["does the same when no answer comes", () => Promise.reject(new Error("offline")), () => Promise.reject(new Error("offline")), 2, "RECOVERY_SESSION_LEFT_OPEN"],
+    ] as const)("after a change, %s, and records it once", async (_name, global, local, tries, errorCode) => {
+      replies.set(GLOBAL, global);
+      if (local) replies.set(LOCAL, local);
+      expect(await (await save()).json()).toEqual({ changed: true, signedOut: false });
+      expect(LOCALS()).toBe(tries);
+      expect(recorded()).toEqual([expect.objectContaining({ route: "/api/pilot/session/recovery/password", operation: "POST", errorCode })]);
+    });
+
+    it.each([["refuses", refusal(422, "weak_password")], ["does not answer", () => Promise.reject(new Error("offline"))]])("records a link's session that stays open after Auth %s the password", async (_name, reply) => {
+      replies.set("PUT user", reply);
+      replies.set(LOCAL, refusal(500));
+      expect((await save()).status).toBeGreaterThan(400);
+      expect(LOCALS()).toBe(2);
+      expect(recorded()).toEqual([expect.objectContaining({ errorCode: "RECOVERY_SESSION_LEFT_OPEN" })]);
+    });
+
+    it("records nothing when the second try ends it", async () => {
+      replies.set("PUT user", refusal(422, "weak_password"));
+      replies.set(LOCAL, [refusal(503)]);
+      await save();
+      expect(LOCALS()).toBe(2);
+      expect(log).not.toHaveBeenCalled();
+    });
   });
 
   it("refuses another site, and stops at the limit before Auth is asked", async () => {

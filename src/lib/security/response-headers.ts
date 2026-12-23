@@ -51,4 +51,4 @@ export const STATIC_SECURITY_HEADERS: { key: string; value: string }[] = [
  * value, so next.config.ts sets the stricter one for them; the later entry wins.
  */
 export const NO_REFERRER = { key: "Referrer-Policy", value: "no-referrer" };
-export const NO_REFERRER_PATHS = ["/auth/:path*", "/api/dev-login", "/login/reset"];
+export const NO_REFERRER_PATHS = ["/auth/:path*", "/api/dev-login", "/login/reset/:path*"];

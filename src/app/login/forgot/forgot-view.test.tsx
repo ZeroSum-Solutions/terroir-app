@@ -59,6 +59,35 @@ describe("the forgotten-password page", () => {
     expect(document.activeElement).toBe(field);
   });
 
+  it("is empty after it is left, also when the browser brings it back from its memory", async () => {
+    const leave = (type: string, persisted: boolean) => act(async () => { window.dispatchEvent(Object.assign(new Event(type), { persisted })); });
+    const field = () => container.querySelector<HTMLInputElement>('[name="email"]')!;
+    for (const [type, persisted] of [["pagehide", true], ["pagehide", false], ["pageshow", true]] as const) {
+      await send("someone@example.test", () => Response.json({ accepted: true }));
+      expect(container.textContent).toContain("Check your email");
+      await leave(type, persisted);
+      expect(container.textContent).not.toMatch(/Check your email|example\.test/);
+      expect(field().value).toBe("");
+
+      await send("someone@example.test", () => new Response("", { status: 502 }));
+      await leave(type, persisted);
+      expect(field().value).toBe("");
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+    }
+    field().value = "typing@example.test";
+    await leave("pageshow", false);
+    expect(field().value).toBe("typing@example.test");
+  });
+
+  it("does not show an address when the answer comes after the page was left", async () => {
+    let answer: (response: Response) => void = () => {};
+    await send("someone@example.test", () => new Promise<Response>((resolve) => { answer = resolve; }));
+    await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+    await act(async () => { answer(Response.json({ accepted: true })); });
+    expect(container.textContent).not.toContain("Check your email");
+    expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(false);
+  });
+
   it("offers no form where reset is off, and says who to ask", () => {
     const html = renderToStaticMarkup(<ForgotView offered={false} />);
     expect(html).not.toContain("<form");

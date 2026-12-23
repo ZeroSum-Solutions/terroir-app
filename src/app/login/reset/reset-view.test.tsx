@@ -132,6 +132,24 @@ describe("saving", () => {
     expect(container.querySelector("a")!.getAttribute("href")).toBe("/login");
   });
 
+  it("tells someone who typed the password they already have to sign in with it", async () => {
+    await open();
+    await save(refusal("PASSWORD_SAME", 422));
+    expect(heading()).toBe("Sign in with that password");
+    expect([...container.querySelectorAll("a")].map((link) => link.textContent)).toEqual(["Sign in", "Ask for a new link"]);
+    expect(container.querySelector("a")!.className).toContain("bg-primary");
+  });
+
+  it("offers a new link beside the form when it can't tell whether this one still works, and not after a typing slip", async () => {
+    await open();
+    const newLink = () => container.querySelector('form ~ div a[href="/login/forgot"]');
+    await save(refusal("UNAVAILABLE", 503));
+    expect(container.querySelector("form")).not.toBeNull();
+    expect(newLink()).not.toBeNull();
+    await save(undefined, "short");
+    expect(newLink()).toBeNull();
+  });
+
   it("asks other windows to look again when it could not tell whether the password changed", async () => {
     const recheck = vi.spyOn(navigation, "askOtherTabsToRecheck");
     await open();
@@ -149,6 +167,15 @@ describe("a page that is left", () => {
     await save();
     expect(fetch).not.toHaveBeenCalled();
     expect(heading()).toBe("Open the link in your email");
+  });
+
+  it("clears what was typed and what was said when it is left", async () => {
+    await open();
+    await save(undefined, PASSWORD, "another-password");
+    expect(alert()).toContain("don't match");
+    await pageEvent("pagehide", true);
+    expect([...container.querySelectorAll("input")].map((input) => input.value)).toEqual(["", ""]);
+    expect(alert()).toBeUndefined();
   });
 
   it("loads again, with nothing on it, when the browser brings it back from its memory", async () => {
