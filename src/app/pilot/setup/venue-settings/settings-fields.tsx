@@ -1,22 +1,34 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import { costCurrencySchema } from "@/domains/pilot/receiving/cost";
-import { currencyCanBeCleared, currencyChoices, type VenueSettingsView } from "@/domains/pilot/venue-settings/contract";
+import { currencyCanBeCleared, currencyChoices } from "@/domains/pilot/venue-settings/contract";
 import type { VenueSettingsValues } from "@/domains/pilot/venue-settings/save-request";
 import { deviceTimeZone, timeInZone, timeZoneLabel, venueTimeZones } from "@/domains/pilot/venue-settings/time-zones";
 import { INPUT } from "../setup-api";
-import { CURRENCY_NAMES, FIELD_NAMES, hourLabel, listWords, NOT_SET } from "./settings-words";
+import { CURRENCY_NAMES, FIELD_NAMES, listWords, NOT_SET } from "./settings-words";
 
-const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 const HINT = "mt-2xs block text-caption text-ink-soft";
 
-type Props = { stored: VenueSettingsView; values: VenueSettingsValues; disabled: boolean; onEdit: (change: Partial<VenueSettingsValues>) => void };
+type Props = {
+  /** The stored settings the person is changing. */
+  stored: VenueSettingsValues;
+  /** Currencies of the amounts recorded at the venue, as last read. */
+  recorded: readonly string[];
+  values: VenueSettingsValues; disabled: boolean; onEdit: (change: Partial<VenueSettingsValues>) => void;
+};
 
-/** The three choices. Each can be "Not set"; the device's own time zone is only offered, never filled in. */
-export function SettingsFields({ stored, values, disabled, onEdit }: Props) {
+/** Whether the chosen currency is one the server would take. What is already stored is never in the way. */
+export function currencyFits(stored: VenueSettingsValues, recorded: readonly string[], chosen: VenueSettingsValues["currency"]): boolean {
+  if (chosen === stored.currency) return true;
+  return chosen === null ? currencyCanBeCleared(stored.currency, recorded) : currencyChoices(stored.currency, recorded).includes(chosen);
+}
+
+/** The choices. Each can be "Not set"; the device's own time zone is only offered, never filled in. */
+export function SettingsFields({ stored, recorded, values, disabled, onEdit }: Props) {
+  const now = useMinute();
   const device = useMemo(() => deviceTimeZone(), []);
   const regions = useMemo(() => {
     const groups = new Map<string, string[]>();
@@ -26,9 +38,9 @@ export function SettingsFields({ stored, values, disabled, onEdit }: Props) {
     }
     return [...groups];
   }, [stored.timeZone]);
-  const recorded = stored.recordedCurrencies ?? [];
   const allowed = currencyChoices(stored.currency, recorded);
-  const there = values.timeZone === null ? null : timeInZone(values.timeZone, new Date());
+  const there = values.timeZone === null ? null : timeInZone(values.timeZone, now);
+  const fits = currencyFits(stored, recorded, values.currency);
 
   return (
     <>
@@ -39,7 +51,7 @@ export function SettingsFields({ stored, values, disabled, onEdit }: Props) {
             {regions.map(([region, zones]) => <optgroup key={region} label={region}>{zones.map((zone) => <option key={zone} value={zone}>{timeZoneLabel(zone)}</option>)}</optgroup>)}
           </SelectField>
         </label>
-        <p id="venue-time-zone-hint" className={HINT}>{there ? `It is ${there} there now.` : "Choose the place whose clock the venue follows."}</p>
+        <p id="venue-time-zone-hint" className={HINT}>{values.timeZone === null ? "Choose the place whose clock the venue follows." : there ? `It is ${there} there now.` : "This device can’t show the time there."}</p>
         {values.timeZone === null && device ? (
           <div className="mt-sm flex flex-wrap items-center gap-sm">
             <p className="text-control">This device is set to {timeZoneLabel(device)}. Is the venue there too?</p>
@@ -48,28 +60,43 @@ export function SettingsFields({ stored, values, disabled, onEdit }: Props) {
         ) : null}
       </div>
       <div>
-        <label className="block text-control">{FIELD_NAMES.dayStartHour}
-        <SelectField className={INPUT} value={values.dayStartHour ?? ""} disabled={disabled} aria-describedby="venue-day-start-hint" onChange={(event) => onEdit({ dayStartHour: event.target.value === "" ? null : Number(event.target.value) })}>
-          <option value="">{NOT_SET}</option>
-          {HOURS.map((hour) => <option key={hour} value={hour}>{hourLabel(hour)}</option>)}
-        </SelectField></label>
-        <p id="venue-day-start-hint" className={HINT}>If service runs past midnight, choose a morning hour, so the late part stays with the evening before.</p>
-      </div>
-      <div>
         <label className="block text-control">{FIELD_NAMES.currency}
-        <SelectField className={INPUT} value={values.currency ?? ""} disabled={disabled} aria-describedby="venue-currency-hint"
+        <SelectField className={INPUT} value={values.currency ?? ""} disabled={disabled} aria-describedby="venue-currency-hint" aria-invalid={!fits}
           onChange={(event) => onEdit({ currency: costCurrencySchema.nullable().parse(event.target.value || null) })}>
           <option value="" disabled={!currencyCanBeCleared(stored.currency, recorded)}>{NOT_SET}</option>
           {costCurrencySchema.options.map((code) => <option key={code} value={code} disabled={!allowed.includes(code)}>{CURRENCY_NAMES[code]}</option>)}
         </SelectField></label>
-        <p id="venue-currency-hint" className={HINT}>{currencyHint(recorded, allowed)}</p>
+        <p id="venue-currency-hint" className={HINT}>{currencyHint(stored.currency, recorded, allowed)}</p>
+        {fits ? null : <p className="mt-2xs text-control text-risk-ink">{values.currency ? `${values.currency} can’t be chosen here.` : "The currency can’t go back to not set."} Choose another currency or undo your changes.</p>}
       </div>
     </>
   );
 }
 
-function currencyHint(recorded: readonly string[], allowed: readonly string[]): string {
-  if (recorded.length === 0) return "Once a price or cost is recorded, the currency can’t be changed to another one.";
-  const start = `Prices or costs at this venue are already recorded in ${listWords(recorded)}`;
+function currencyHint(current: string | null, recorded: readonly string[], allowed: readonly string[]): string {
+  if (recorded.length === 0) return "Once a price or cost is recorded or ready to be recorded here, the currency can’t be changed to a different one.";
+  const inUse = listWords(recorded);
+  if (current !== null && !recorded.every((code) => code === current)) {
+    // The one correction there is: a venue set to the wrong currency can move to the one its amounts are all in.
+    const start = `Prices or costs here are recorded in ${inUse}, but the venue is set to ${current}.`;
+    const match = recorded.length === 1 ? allowed.find((code) => code === recorded[0]) : undefined;
+    return match ? `${start} You can change it to ${match} to match. No amount is converted.` : `${start} It can’t be changed here.`;
+  }
+  const start = `Prices or costs here are recorded in ${inUse} or ready to be`;
   return allowed.length === 0 ? `${start}, which can’t be chosen here.` : `${start}, so only ${listWords(allowed)} can be chosen.`;
+}
+
+/** The time now, renewed as each minute starts and when the person comes back to the page. */
+function useMinute(): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    let timer = 0;
+    const wait = () => { timer = window.setTimeout(tick, 60_000 - Date.now() % 60_000); };
+    const tick = () => { window.clearTimeout(timer); setNow(new Date()); wait(); };
+    const back = () => { if (document.visibilityState === "visible") tick(); };
+    wait();
+    document.addEventListener("visibilitychange", back);
+    return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", back); };
+  }, []);
+  return now;
 }
