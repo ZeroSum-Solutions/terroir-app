@@ -147,6 +147,12 @@ insert into undo_results values('other-count',pg_temp.recount(63,1,220));
 insert into undo_results values('other-undo',pg_temp.send(65,pg_temp.undo_command(65,4,62,100)));
 select is(pg_temp.left_ml(4),300,'an earlier count and a count of another bottle leave the undo open');
 
+-- A count that found the bottle empty covers the pour too.
+insert into undo_results values('empty-pour',pg_temp.serve(66,4,'pour','{"amountMl":150}'));
+insert into undo_results values('empty-count',pg_temp.recount(67,4,0));
+select throws_ok($$select pg_temp.send(69,pg_temp.undo_command(69,4,66,150))$$,'22023','PHYSICAL_REVERSAL_INVALID','a pour is not undone after a count that found the bottle empty');
+select is(pg_temp.left_ml(4),0,'the bottle counted empty stays empty');
+
 -- A count that went up still set the level: 375, two pours of 100, counted up from 175 to 200.
 insert into undo_results values('up-pour',pg_temp.serve(110,8,'pour','{"amountMl":100}'));
 insert into undo_results values('up-pour-2',pg_temp.serve(111,8,'pour','{"amountMl":100}'));

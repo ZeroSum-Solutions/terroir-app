@@ -42,6 +42,8 @@ describe("migration 0187 against 0155", () => {
     for (const path of [["migrations", `${NAME}.sql`], ["migrations", "down", `${NAME}.down.sql`]]) {
       const text = sql(...path), start = text.indexOf(`create or replace function ${inner}(`), end = text.indexOf("end $$;", start) + "end $$;".length;
       expect(start).toBeGreaterThan(0);
+      // Postgres ends a comment at a carriage return, and this test at a line feed: with one, a condition could hide in a comment.
+      expect(text).not.toContain("\r");
       expect((text.slice(0, start) + text.slice(end)).split("\n").filter(line => line.trim() && !line.startsWith("--"))).toEqual([]);
     }
   });
