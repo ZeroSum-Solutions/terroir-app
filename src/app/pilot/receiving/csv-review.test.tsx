@@ -80,6 +80,16 @@ describe("saying what the numbers of a list count", () => {
     await type(area(), LIST); await tick(); await click("Load the list"); expect(container.textContent).toContain("Row 2:"); expect(box()).toBeNull();
     await click("Clear this list"); await type(area(), LIST); expect(state()).toEqual({ ticked: false, canLoad: false });
   });
+  it("asks again when the same file is chosen again, as a browser reports it, and after a clear", async () => {
+    // A browser fires no change event when the chosen file is the one the field already holds.
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!; let held = ""; Object.defineProperty(input, "value", { get: () => held, set: (value: string) => { held = value; }, configurable: true });
+    const pick = async () => { if (held === "list.csv") return; held = "list.csv"; await choose({ name: "list.csv", size: 60, text: async () => LIST }); };
+    await pick(); await type(area(), "wine,qty\nRiver Red,12"); await tick(); await pick(); expect(area().value).toBe(LIST); expect(state()).toEqual({ ticked: false, canLoad: false });
+    await tick(); await click("Load the list"); await click("Clear this list"); await pick(); expect(area().value).toBe(LIST); expect(state()).toEqual({ ticked: false, canLoad: false });
+  });
+  it("asks again after a load that was refused", async () => {
+    await type(area(), "wine,qty,unit\nRiver Red,2,箱"); await tick(); await click("Load the list"); expect(container.textContent).toContain("No row of this list could be read."); expect(state()).toEqual({ ticked: false, canLoad: false });
+  });
   it("names the columns that are not read beside the box, before anything is loaded", async () => {
     await type(area(), "wine,qty\nRiver Red,2"); expect(box()!.getAttribute("aria-describedby")).toBeNull();
     await type(area(), LIST); expect(document.getElementById(box()!.getAttribute("aria-describedby")!)!.textContent).toContain("Ships as, Pack size");
