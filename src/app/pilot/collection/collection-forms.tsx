@@ -24,7 +24,7 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
     const place = resolveCollectionPlaces(data);
     const placeName = useMemo(() => { const resolve = resolveCollectionPlaces(data); return choiceNames(data.locations.map(l => ({ id: l.id, name: resolve(l.id).label }))); }, [data]);
     const wineName = useMemo(() => choiceNames(data.identities.map(i => ({ id: i.package_id, name: `${i.producer_name} · ${i.wine_name} · ${vintageWords(i)} · ${i.volume_ml} ml` }))), [data]);
-    const { draft, notice, setNotice, ready, blocked, unreadable, hasUnreadableRaw, other, repairBusy, save, choose, recheck, repair } = useCollectionDraft({ data, confirmed, rejected, repairLocked, accessCurrent });
+    const { draft, notice, setNotice, ready, blocked, dirty, unreadable, hasUnreadableRaw, other, repairBusy, save, choose, recheck, repair } = useCollectionDraft({ data, confirmed, rejected, repairLocked, accessCurrent });
     // Field problems are only for this visit. They are never part of the saved form.
     const [problems, setProblems] = useState<FieldProblems>({});
     const formId = useId();
@@ -68,7 +68,7 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
     const problem = (name: CheckedField) => problems[name] ? <p id={`${fieldId(name)}-problem`} className="text-control text-risk-ink">{problems[name]}</p> : null;
     const field = (label: string, property: "producer" | "wine" | "vintage" | "volume" | "source" | "locationName" | "count", inputMode?: "numeric") => <div className="grid gap-xs"><label className="grid gap-xs">{label}<input {...checks(property)} className={COLLECTION_INPUT} inputMode={inputMode} value={draft[property]} disabled={disabled} onChange={e => update({ [property]: e.target.value })}/></label>{problem(property)}</div>;
     const placeOptions = data.locations.map(l => <option key={l.id} value={l.id} disabled={!place(l.id).available}>{placeName(l.id)}</option>);
-    return <ActionIsland label="Grow your collection" hint="Add a wine, a place to keep it, or bottles you own." title="Wines, places and bottles" dirty={repairLocked || blocked && !unreadable} blockedMessage={other ? "Choose which version of the form to keep before closing this." : "Confirm the last change, or let this device save the form, before closing this."}>
+    return <ActionIsland label="Grow your collection" hint="Add a wine, a place to keep it, or bottles you own." title="Wines, places and bottles" dirty={repairLocked || dirty} blockedMessage={other ? "Choose which version of the form to keep before closing this." : "Confirm the last change, or let this device save the form, before closing this."}>
       <div className="grid gap-lg">
         <p role="status" aria-atomic="true">{notice}</p>
         {unreadable && <section className="grid gap-sm rounded-card border border-edge p-md"><PressButton disabled={repairBusy} onClick={recheck}>Check again</PressButton><PressButton disabled={repairLocked || repairBusy || !hasUnreadableRaw} busy={repairBusy} onClick={() => void repair()}>Keep a copy and start fresh</PressButton><p className="text-control text-ink-soft">A copy is kept on this device first. Only this form starts over; recorded changes stay as they are.</p></section>}

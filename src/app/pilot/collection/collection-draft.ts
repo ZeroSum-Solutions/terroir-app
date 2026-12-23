@@ -46,6 +46,9 @@ function commandValues(command: CollectionCommand): string | null {
   if (command.kind === "location") return JSON.stringify([command.name, command.locationKind, command.parentLocationId]);
   return command.kind === "add" ? JSON.stringify([command.packageId, command.packageCount, command.locationId]) : null;
 }
+const isBlank = (step: CollectionStep, form: CollectionFormDraft) => stepValues(step, form) === stepValues(step, { ...form, ...STEP_BLANK[step] });
+/** Nothing is typed that leaving would lose. */
+export const isEmpty = (form: CollectionFormDraft) => sameValues(form, BLANK);
 export function recordedEntry(request: CollectionRequest): RecordedEntry | null {
   const values = commandValues(request.command);
   return values === null ? null : { id: request.operationKey, values };
@@ -93,15 +96,44 @@ export function readSavedForm(storage: Pick<Storage, "getItem" | "setItem">, key
 export function withoutRecorded(form: CollectionForm, recorded: RecordedEntry[], refused: string[] = []): { form: CollectionForm; cleared: boolean; kept: boolean } {
   let next: CollectionForm = { ...form, recorded }, cleared = false, kept = false;
   for (const step of STEPS) {
-    const values = stepValues(step, form), blank = values === stepValues(step, { ...form, ...STEP_BLANK[step] });
+    const values = stepValues(step, form);
     let id = form.entries[step], met = false, same = false;
     for (let entry; (entry = recorded.find(item => item.id === id)) || refused.includes(id); id = nextEntryId(id)) {
       if (entry) { met = true; same ||= entry.values === values; }
     }
-    if (same) cleared = true; else if (met && !blank) kept = true;
+    if (same) cleared = true; else if (met && !isBlank(step, form)) kept = true;
     next = { ...next, ...(same ? STEP_BLANK[step] : {}), entries: { ...next.entries, [step]: id } };
   }
   return { form: next, cleared, kept };
+}
+/** True when `id` follows from `earlier`: the entry under `earlier` was recorded or refused. */
+const isLater = (id: string, earlier: string) => id.slice(0, 24) === earlier.slice(0, 24) && id > earlier;
+/**
+ * Entries this window still shows that the saved form has gone past, even when the list of recorded ones no longer says so.
+ * A refused entry keeps its values in the saved form, so it isn't one of them unless they were changed there.
+ */
+export function passedEntries(before: CollectionForm, saved: CollectionForm): RecordedEntry[] {
+  return STEPS.filter(step => isLater(saved.entries[step], before.entries[step]) && stepValues(step, saved) !== stepValues(step, before))
+    .map(step => ({ id: before.entries[step], values: stepValues(step, before) }));
+}
+/** Moves this window's entries on to the saved form's ids where those follow from its own. */
+export function catchUpEntries(mine: CollectionForm, saved: CollectionForm): CollectionForm {
+  const entries = { ...mine.entries };
+  for (const step of STEPS) if (isLater(saved.entries[step], entries[step])) entries[step] = saved.entries[step];
+  return { ...mine, entries };
+}
+/**
+ * Saves a form over `raw`. Recorded entries only help windows that are behind, so when the device is short of room fewer
+ * are kept, down to the newest one and then none: the ids still tell which entries are past. Gives null when it isn't saved.
+ */
+export function writeSavedForm(storage: Pick<Storage, "getItem" | "setItem">, key: string, raw: string | null, form: CollectionForm): { raw: string; form: CollectionForm } | null {
+  for (let count = form.recorded.length; ; count = Math.floor(count / 2)) {
+    const smaller = { ...form, recorded: count ? form.recorded.slice(-count) : [] }, next = JSON.stringify(smaller);
+    try {
+      if (next !== raw) { storage.setItem(key, next); if (storage.getItem(key) !== next) return null; }
+      return { raw: next, form: smaller };
+    } catch { if (!count) return null; }
+  }
 }
 /** This window's form on top of a saved one with the same values: an entry only this window started keeps its id. */
 export function takeEntries(mine: CollectionForm, before: CollectionForm, saved: CollectionForm): CollectionForm {

@@ -79,6 +79,15 @@ function formCannotBeSaved() {
     setItem: (key, value) => { if (full && key === formKey) throw new DOMException("full", "QuotaExceededError"); real.setItem(key, value); } });
   return { recover: () => { full = false; } };
 }
+/** The device has room for a saved form of this many characters, and no more. */
+function formFits(limit: () => number) {
+  const real = window.localStorage;
+  vi.spyOn(window, "localStorage", "get").mockReturnValue({ getItem: key => real.getItem(key), removeItem: key => real.removeItem(key), clear: () => real.clear(), key: index => real.key(index), get length() { return real.length; },
+    setItem: (key, value) => { if (key === formKey && value.length > limit()) throw new DOMException("full", "QuotaExceededError"); real.setItem(key, value); } });
+}
+const leaving = async (name: "terroir:workspace-navigation" | "beforeunload" = "terroir:workspace-navigation") => { const event = new Event(name, { cancelable: true }); await act(async () => window.dispatchEvent(event)); return !event.defaultPrevented; };
+const closePanel = (container: ParentNode) => act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close action panel"]')!.click());
+const panelOpen = (container: ParentNode) => button(container, "Grow your collection").getAttribute("aria-expanded") === "true";
 function answerLater() { let answer!: () => void; hold = new Promise(resolve => { answer = resolve; }); return () => act(async () => { hold = null; answer(); }); }
 const KEEP_MINE = "Keep what’s in this window", USE_OTHER = "Use the other window’s version";
 const question = (container: ParentNode) => container.querySelector('section[aria-label="Two versions of this form"]');
@@ -414,5 +423,49 @@ describe("the id after a recorded entry", () => {
     await press(a, "Got it, reload my collection"); expect(button(a, add).disabled).toBe(false);
     await press(a, add); expect(adds()).toHaveLength(1); expect(bottles(a)).toEqual(EMPTY);
     await press(b, add); await press(b, add); expect(adds()).toHaveLength(1); expect(bottles(b)).toEqual(EMPTY);
+  });
+});
+
+describe("a device with little room", () => {
+  const add = "Add these bottles", bare = () => JSON.stringify({ ...stored(), recorded: [] }).length;
+
+  it("keeps fewer recorded entries, the newest one last", async () => {
+    const a = await openWindow();
+    for (const count of ["2", "3", "4"]) { await enterBottles(a, count); await press(a, add); }
+    const one = JSON.stringify(stored().recorded[0]).length; expect(stored().recorded).toHaveLength(3);
+    await enterBottles(a, "5"); const room = bare() + one + 5; formFits(() => room);
+    await press(a, add);
+    expect(bottles(a)).toEqual(EMPTY); expect(stored().recorded.map((entry: { id: string }) => entry.id)).toEqual([sent[3].operationKey]); expect(button(a, add).disabled).toBe(false);
+  });
+
+  it("keeps none when not even one fits, and a reload still doesn't offer what was recorded", async () => {
+    const a = await openWindow(); await type(field(a, "Place name"), "Rack"); const room = bare(); formFits(() => room);
+    await press(a, "Add this place");
+    expect(field(a, "Place name").value).toBe(""); expect(stored()).toMatchObject({ locationName: "", recorded: [] }); expect(button(a, "Add this place").disabled).toBe(false);
+    const again = await reload(); expect(field(again, "Place name").value).toBe(""); expect(sent).toHaveLength(1);
+    await type(field(again, "Place name"), "Bin"); expect(stored().locationName).toBe("Bin"); await press(again, "Add this place"); expect(recorded.size).toBe(2);
+  });
+
+  it("lets a person close the panel and leave when only the recorded entry couldn't be taken out", async () => {
+    const a = await openWindow(); await enterBottles(a); const device = formCannotBeSaved();
+    await press(a, add); expect(button(a, add).disabled).toBe(true);
+    expect(await leaving()).toBe(true); await closePanel(a); expect(panelOpen(a)).toBe(false);
+    device.recover(); expect(bottles(await reload())).toEqual(EMPTY);
+  });
+
+  it("lets a person leave after clearing a form that can't be saved, but not with typing in it", async () => {
+    const a = await openWindow(); await enterBottles(a); formCannotBeSaved();
+    await type(field(a, "Producer"), "Mine"); expect(await leaving()).toBe(false); await closePanel(a); expect(panelOpen(a)).toBe(true);
+    await press(a, "Clear edited form"); expect(await leaving()).toBe(true); await closePanel(a); expect(panelOpen(a)).toBe(false);
+  });
+
+  it("never offers recorded bottles in a window that is behind when their record had to go", async () => {
+    const a = await openWindow(); await enterBottles(a); const b = await openWindow();
+    let room = bare(); formFits(() => room);
+    await press(a, add); await type(field(a, "Place name"), "Theirs");
+    expect(stored()).toMatchObject({ locationName: "Theirs", recorded: [] }); room = Infinity;
+    await type(field(b, "Producer"), "Mine"); await press(b, KEEP_MINE);
+    expect(bottles(b)).toEqual(EMPTY); expect(stored()).toMatchObject({ producer: "Mine", packageId: "" });
+    await press(b, add); expect(adds()).toHaveLength(1);
   });
 });
