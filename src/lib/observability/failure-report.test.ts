@@ -12,7 +12,8 @@ const ID = "3f2b8c1e-5a4d-4e6f-8a9b-0c1d2e3f4a5b";
 
 /** Values shaped like a code: capitals, underscores, a code prefix, or five digits. */
 const LOOKALIKES = ["SECRETTOKENVALUE", "PRIVATE_GUEST_NAME", "EPRIVATEGUEST", "ERR_PRIVATE_GUEST", "UND_ERR_PRIVATE_GUEST",
-  "PGRST_PRIVATE", "HTTP_PRIVATE", "STOCK_PRIVATE_GUEST", "123456", "90210"];
+  "PGRST_PRIVATE", "HTTP_PRIVATE", "STOCK_PRIVATE_GUEST", "123456", "90210",
+  "PrivateGuestError", "HVKEY", "20123"];
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
@@ -96,7 +97,7 @@ describe("safe fields", () => {
   });
 
   it("accepts known codes only", () => {
-    for (const code of ["ECONNREFUSED", "UND_ERR_SOCKET", "STOCK_PERMISSION_DENIED", "PGRST301", "CATALOG_TOO_LARGE", "PGRSTX00", "42501", "P0001", "HTTP_502"]) {
+    for (const code of ["ECONNREFUSED", "UND_ERR_SOCKET", "STOCK_PERMISSION_DENIED", "PGRST301", "CATALOG_TOO_LARGE", "PGRSTX00", "42501", "57014", "P0001", "PT409", "HTTP_502"]) {
       expect(safeCode(code)).toBe(code);
     }
     expect(safeCode("reconciliation_read_unavailable")).toBe("RECONCILIATION_READ_UNAVAILABLE");

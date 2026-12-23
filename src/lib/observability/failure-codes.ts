@@ -39,8 +39,26 @@ const NODE_CODES = [
 
 const KNOWN: ReadonlySet<string> = new Set([...FAILURE_CODES, ...DOMAIN_CODES, ...NODE_CODES]);
 
-/** PostgreSQL error classes, so an arbitrary five-digit number is not taken for a code. */
-const SQLSTATE = /^(?:0[0-389ABFLPZ]|10|2[0-8BDF]|3[489BDF]|4[024]|5[34578]|72|F0|HV|P0|XX)[0-9A-Z]{3}$/;
+/**
+ * PostgreSQL codes by exact value: the ones the pilot's functions raise and the
+ * ones a query, a lock or a failing server produces. `PT409` is PostgREST's.
+ */
+const SQLSTATES: ReadonlySet<string> = new Set([
+  // Connection and transaction state.
+  "08000", "08001", "08003", "08004", "08006", "08007", "08P01", "0A000", "25000", "25001", "25006", "25P01", "25P02", "25P03",
+  "28000", "28P01", "3D000", "3F000",
+  // Data and constraints.
+  "21000", "22000", "22001", "22003", "22004", "22007", "22008", "22012", "22021", "22023", "22P02", "22P05",
+  "23000", "23001", "23502", "23503", "23505", "23514", "23P01",
+  // Concurrency, then syntax, access and missing objects.
+  "40000", "40001", "40002", "40003", "40P01", "55000", "55006", "55P03",
+  "42501", "42601", "42602", "42702", "42703", "42704", "42725", "42803", "42804", "42809", "42846", "42883", "42P01", "42P02", "42P10", "42P17",
+  // Limits, shutdown, system and internal faults.
+  "53000", "53100", "53200", "53300", "53400", "54000", "54001", "54011", "54023",
+  "57000", "57014", "57P01", "57P02", "57P03", "57P04", "57P05", "58000", "58030", "58P01", "XX000", "XX001", "XX002",
+  // Raised by functions.
+  "P0001", "P0002", "P0003", "P0004", "P0005", "P0006", "P0007", "PT409",
+]);
 
 /**
  * A code that is safe to log: one from the lists above, or a PostgREST,
@@ -51,5 +69,5 @@ export function safeCode(code: unknown): string | null {
   // Some pilot error classes spell their codes in lower case.
   const listed = code.toUpperCase();
   if (KNOWN.has(listed)) return listed;
-  return /^PGRST(?:\d{1,3}|X\d{2})$/.test(code) || /^HTTP_[45]\d{2}$/.test(code) || SQLSTATE.test(code) ? code : null;
+  return /^PGRST(?:\d{1,3}|X\d{2})$/.test(code) || /^HTTP_[45]\d{2}$/.test(code) || SQLSTATES.has(code) ? code : null;
 }

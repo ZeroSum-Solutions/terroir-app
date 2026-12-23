@@ -1,6 +1,7 @@
 import { randomInt } from "node:crypto";
 
 import { safeCode, type FailureCode } from "./failure-codes";
+import { knownErrorName } from "./failure-names";
 
 /**
  * The local failure reporter: one JSON line per server failure, with a
@@ -92,12 +93,11 @@ function describeError(error: unknown, fallbackCode: string | null = null): Pick
   }
 }
 
-/** Only names shaped like an error class; anything else could be a value. */
+/** Only names from the known list; anything else could be a value. */
 export function safeErrorName(error: unknown): string {
   // The database client returns its error as a plain object, not as an Error.
   if (!(error instanceof Error)) return isRecord(error) && typeof error.code === "string" && typeof error.message === "string" ? "DatabaseError" : "UnknownError";
-  const name: unknown = error.name;
-  return typeof name === "string" && /^[A-Z][A-Za-z]{0,32}(?:Error|Exception|Fault|Refusal|Unavailable)$/.test(name) ? name : "Error";
+  return knownErrorName(error.name);
 }
 
 /** Errors that are named by class and carry no usable code of their own. An aborted fetch has a numeric one. */

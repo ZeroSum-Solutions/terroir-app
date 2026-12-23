@@ -10,7 +10,7 @@ import { serve } from "./observed-server.test-helper";
 /** Every pilot route handler, forced to fail where it opens its session, through a real HTTP server. */
 const SECRETS = ["guest@example.test", "sk-synthetic-token", "1234.56"];
 const fail = vi.hoisted(() => () => Promise.reject(Object.assign(new Error("guest@example.test sk-synthetic-token 1234.56"),
-  { name: "ForcedSessionError", code: "sk-synthetic-token" })));
+  { name: "AuthRetryableFetchError", code: "sk-synthetic-token" })));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: fail, createVerifiedSessionClient: fail, createClientWithTransport: fail,
 }));
@@ -69,7 +69,7 @@ describe("every pilot route", () => {
         { method, ...(method === "POST" ? { body: SESSION } : {}) });
       expect(response.status, key).toBe(503);
       expect(sink.records, key).toHaveLength(1);
-      expect(sink.records[0].errorName, `${key}: call noteFailure(error) in the catch that answers 503`).toBe("ForcedSessionError");
+      expect(sink.records[0].errorName, `${key}: call noteFailure(error) in the catch that answers 503`).toBe("AuthRetryableFetchError");
       expect(sink.records[0]).toMatchObject({ reference: response.headers.get(REFERENCE_HEADER),
         route: `/api/pilot/${route}`, operation: method });
       const output = JSON.stringify(sink.records) + JSON.stringify([...response.headers]) + await response.text();
