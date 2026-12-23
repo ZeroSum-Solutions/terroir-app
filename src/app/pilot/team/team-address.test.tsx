@@ -47,6 +47,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+const teamReads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("/api/pilot/team?")).length;
 const settle = async () => { for (let turn = 0; turn < 3; turn += 1) await act(async () => { await new Promise((done) => setTimeout(done, 0)); }); };
 async function open(href: string) {
   openAt(href);
@@ -80,14 +81,17 @@ describe("team opens what its link names", () => {
 
   it.each([
     ["a restaurant they don't own", at(7, 71)],
+    ["an owned restaurant with another one's venue", at(2, 11)],
+    ["an owned restaurant and no venue", `/pilot/team?businessId=${id(2)}`],
     ["a venue and no restaurant", `/pilot/team?venueId=${id(22)}`],
     ["a personal collection", `/pilot/team?tenantId=${id(7)}`],
     ["two restaurants", `${at(2, 22)}&businessId=${id(1)}`],
   ])("shows nobody's team for %s, and lets them choose", async (_what, href) => {
     await open(href);
     expect(email()).toBeNull();
+    expect(teamReads()).toBe(0);
     expect(container.textContent).not.toContain("example.test");
-    expect(container.textContent).toContain("This link doesn’t name a restaurant you own.");
+    expect(container.textContent).toContain("This link doesn’t name a restaurant and venue you own.");
     expect(select("Restaurant")!.value).toBe("");
     await pick("Restaurant", id(2));
     await settle();
@@ -117,7 +121,7 @@ describe("team opens what its link names", () => {
     await settle();
     expect(email()).toBeNull();
     expect(container.textContent).not.toContain("example.test");
-    expect(container.textContent).toContain("This link doesn’t name a restaurant you own.");
+    expect(container.textContent).toContain("This link doesn’t name a restaurant and venue you own.");
   });
 });
 

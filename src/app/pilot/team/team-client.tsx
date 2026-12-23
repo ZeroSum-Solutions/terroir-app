@@ -7,14 +7,14 @@ import { useEffect, useState } from "react";
 import { setupStatusViewSchema, teamListSchema, type SetupStatusView, type TeamList } from "@/domains/setup/onboarding-contract";
 import { CARD, INPUT, PRIMARY_LINK, sendSetup, useSessionRevision, type Refused } from "../setup/setup-api";
 import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "../setup/held-screen";
-import { ownedBusiness, UNFINISHED, useOwnedLink } from "../setup/owned-link";
+import { ownedBusiness, ownedTeam, UNFINISHED, useOwnedLink } from "../setup/owned-link";
 import { TeamPanel } from "./team-panel";
 
 type Owned = SetupStatusView["owned"];
 type Load =
   | { kind: "loading" } | { kind: "signed-out" } | { kind: "no-restaurant"; works: boolean } | { kind: "disabled" }
   | { kind: "unavailable"; message: string }
-  /** `businessId` is empty when the link names a restaurant that isn't theirs. */
+  /** `businessId` is empty when the link names a restaurant that isn't theirs, or a venue that isn't that restaurant's. */
   | { kind: "ready"; account: string; owned: Owned; businessId: string; businessName: string; team: TeamList | null; confirmed: Confirmed; session: number; version: number; asked: string };
 
 /**
@@ -25,12 +25,12 @@ export function TeamClient() {
   const session = useSessionRevision();
   const [reload, setReload] = useState(0);
   const link = useOwnedLink();
-  const { businessId } = link;
+  const { businessId, venueId } = link;
   const [again, setAgain] = useState(0);
   const [cleared, setCleared] = useState(0);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
 
-  const asked = `${reload}:${businessId ?? "none"}`;
+  const asked = `${reload}:${businessId ?? "none"}:${venueId ?? "none"}`;
 
   useEffect(() => {
     // Coming back to the tab only reads again. Until that says whose list this is, the list is held out of sight.
@@ -46,7 +46,7 @@ export function TeamClient() {
       const owned = status.data.owned;
       if (owned.length === 0) { setLoad({ kind: "no-restaurant", works: status.data.otherAccess }); return; }
       const { accountId } = status.data;
-      const business = ownedBusiness(owned, businessId);
+      const business = ownedTeam(owned, { businessId, venueId });
       if (!business) {
         // The header may name that other restaurant, so no team is shown in its place until someone chooses.
         setLoad({ kind: "ready", account: accountId, owned, businessId: "", businessName: "", team: null, confirmed: confirmedAt(session.checks), session: session.changes, version: 0, asked });
@@ -66,7 +66,7 @@ export function TeamClient() {
       }));
     })();
     return () => controller.abort();
-  }, [session.checks, session.changes, asked, businessId, again]);
+  }, [session.checks, session.changes, asked, businessId, venueId, again]);
 
   if (load.kind === "loading" || (load.kind === "ready" && load.session !== session.changes)) return <p role="status" className="text-control text-ink-soft">Loading your team…</p>;
   if (load.kind === "signed-out") return <p className="text-control">Sign in to manage your team. <Link href="/login" className="underline focus-ring">Sign in</Link></p>;
@@ -95,7 +95,7 @@ export function TeamClient() {
     setLoad((shown) => shown.kind === "ready" ? { ...shown, confirmed: { ...shown.confirmed, failed: null } } : shown);
     setAgain((value) => value + 1);
   };
-  const wanted = ownedBusiness(load.owned, businessId)?.businessId ?? "";
+  const wanted = ownedTeam(load.owned, link)?.businessId ?? "";
   return (
     <HeldScreen held={heldBy(load.confirmed, session.checks)} onRetry={checkAgain} onClear={() => setCleared((value) => value + 1)}>
       <div className="grid gap-xl">
@@ -112,7 +112,7 @@ export function TeamClient() {
         {load.team && load.businessId === wanted ? (
           <TeamPanel key={`${load.account}:${load.businessId}`} businessName={load.businessName} team={load.team} linkedVenue={link.venueId} version={load.version} cleared={cleared}
             onChanged={() => setReload((value) => value + 1)} />
-        ) : wanted === "" ? <p role="alert" className={CARD}>This link doesn’t name a restaurant you own. Choose whose team to manage.</p>
+        ) : wanted === "" ? <p role="alert" className={CARD}>This link doesn’t name a restaurant and venue you own. Choose whose team to manage.</p>
           : <p role="status" className="text-control text-ink-soft">Loading your team…</p>}
       </div>
     </HeldScreen>

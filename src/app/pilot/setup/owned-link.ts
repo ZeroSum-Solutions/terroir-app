@@ -21,6 +21,15 @@ export function ownedVenue(business: Business | undefined, venueId: string | nul
 }
 
 /**
+ * The restaurant whose team an address may open: the venue has to be one of its own too, or the header would name
+ * nothing. One with no open venue can only be named without one.
+ */
+export function ownedTeam(owned: readonly Business[], link: { businessId: string | null; venueId: string | null }): Business | undefined {
+  const business = ownedBusiness(owned, link.businessId);
+  return ownedVenue(business, link.venueId) || (business?.venues.length === 0 && !link.venueId) ? business : undefined;
+}
+
+/**
  * The restaurant and venue in the address, which the header reads too, so the two never name different ones. Both ids
  * are null when the address names nothing; a broken link has empty ids, which match nothing.
  */
