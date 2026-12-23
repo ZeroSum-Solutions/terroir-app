@@ -8,30 +8,54 @@ import { FORWARD_SQL_SUITES, ROLLBACK_ROUNDTRIP_MIGRATIONS } from "../../../scri
 const sql = (...path: string[]) => readFileSync(join(process.cwd(), "supabase", ...path), "utf8");
 const NAME = "0189_count_reversed_delivery";
 
+const COMMIT = "public.pilot_commit_count", RULE = "agent_internal.count_undo_eligible", VIEW = "agent_internal.count_view";
+const LOT = "stock_internal.lot_delivery_reversed", UNDO = "agent_internal.count_undo_reversed";
+
 /** From the argument list to the end of the body. */
-function definition(text: string): string {
-  const start = text.indexOf("function public.pilot_commit_count(p_tenant_id"), open = text.indexOf("$$", start), close = text.indexOf("$$;", open + 2);
-  if (start < 0 || open < 0 || close < 0) throw new Error("function not found");
+function definition(text: string, name: string): string {
+  const start = text.indexOf(`function ${name}(p`), open = text.indexOf("$$", start), close = text.indexOf("$$;", open + 2);
+  if (start < 0 || open < 0 || close < 0) throw new Error(`${name} not found`);
   return text.slice(start, close);
 }
+const without = (text: string, ...added: string[]) => added.reduce((left, part) => {
+  expect(left.split(part)).toHaveLength(2);
+  return left.replace(part, "");
+}, text);
 
 describe("migration 0189", () => {
   const up = sql("migrations", `${NAME}.sql`), down = sql("migrations", "down", `${NAME}.down.sql`);
-  const before = definition(sql("migrations", "0168_exact_count_slices.sql"));
+  const count = sql("migrations", "0168_exact_count_slices.sql"), agent = sql("migrations", "0172_agent_count_proposals.sql");
+  const before: Array<[string, string]> = [[COMMIT, definition(count, COMMIT)], [RULE, definition(agent, RULE)], [VIEW, definition(agent, VIEW)]];
 
-  it("adds one check to the 0168 count command, after its locks", () => {
-    const after = definition(up), start = after.indexOf(" -- 0189:"), end = after.indexOf(" return stock_internal.pilot_commit_count_before_exact_slices(");
-    expect(start).toBeGreaterThan(after.indexOf("stock_internal.lock_exact_count_scope("));
-    const guard = after.slice(start, end);
-    expect(guard).toContain("errcode='22023',message='PHYSICAL_COUNT_DELIVERY_REVERSED'");
-    expect(after.replace(guard, "")).toBe(before);
+  it("checks what the 0168 count command wrote, after its writer returns", () => {
+    const after = definition(up, COMMIT), writer = "stock_internal.pilot_commit_count_before_exact_slices(";
+    const check = after.slice(after.indexOf(" -- 0189:"), after.indexOf(" return res;\n"));
+    expect(after.indexOf(writer)).toBeLessThan(after.indexOf(check));
+    expect(check).toContain("res->'replayed' is distinct from 'true'::jsonb");
+    expect(check).toContain("errcode='22023',message='PHYSICAL_COUNT_DELIVERY_REVERSED'");
+    // The command is never read again here: a bad value in it keeps the writer's own answer.
+    expect(check).not.toContain("p_command");
+    expect(without(after, check, "res jsonb;", " return res;\n").replace(`res:=${writer}`, `return ${writer}`)).toBe(before[0]![1]);
   });
-  it("puts the 0168 body back in the down file, and neither file touches rights", () => {
-    expect(definition(down)).toBe(before);
-    for (const text of [up, down]) {
-      expect(text).not.toMatch(/^(grant|revoke|drop|alter) /m);
-      expect(text.match(/^create .*function /gm)).toEqual(["create or replace function "]);
-    }
+  it("adds one condition to the 0172 undo rule and one key to its view", () => {
+    expect(without(definition(up, RULE), `  and not ${UNDO}(p)\n`)).toBe(before[1]![1]);
+    const view = definition(up, VIEW), start = view.indexOf(" ||case when p.status='executed'"), end = view.indexOf(" ||case when not detailed");
+    const key = view.slice(start, end);
+    expect(key).toContain(`${UNDO}(p)`);
+    expect(key).toContain(`'{"undoBlock":"delivery_reversed"}'::jsonb else '{}'::jsonb end`);
+    expect(without(view, key)).toBe(before[2]![1]);
+  });
+  it("puts all three bodies back in the down file and drops the two checks", () => {
+    for (const [name, body] of before) expect(definition(down, name)).toBe(body);
+    expect(down.match(/^drop .*$/gm)).toEqual([`drop function ${UNDO}(public.agent_proposals);`, `drop function ${LOT}(uuid);`]);
+    expect(down.match(/^create .*?\(/gm)).toEqual(before.map(([name]) => `create or replace function ${name}(`));
+  });
+  it("gives nobody new rights: only the two new checks are touched, and only to close them", () => {
+    expect(up.match(/^create function .*?\(/gm)).toEqual([`create function ${LOT}(`, `create function ${UNDO}(`]);
+    expect(up.match(/^create or replace function .*?\(/gm)).toEqual(before.map(([name]) => `create or replace function ${name}(`));
+    expect(up.match(/^(grant|revoke|drop|alter) .*$/gm)).toEqual([`${LOT}(uuid)`, `${UNDO}(public.agent_proposals)`].map((name) =>
+      `revoke execute on function ${name} from public,anon,authenticated,service_role;`));
+    expect(down).not.toMatch(/^(grant|revoke|alter) /m);
   });
   it("is covered by the forward and rollback suites", () => {
     expect(FORWARD_SQL_SUITES).toContain(`supabase/tests/${NAME}.sql`);
