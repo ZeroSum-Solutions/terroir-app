@@ -61,7 +61,7 @@ export async function postDecision(action: "confirm" | "reject" | "undo", scope:
 
 export async function loadCost(scope: VenueSelection, proposalId: string): Promise<ProposalCost | null> {
   try {
-    const response = await fetch(`${BASE}/cost${scopeQuery(scope)}&proposalId=${encodeURIComponent(proposalId)}`, { cache: "no-store" });
+    const response = await readFetch(`${BASE}/cost${scopeQuery(scope)}&proposalId=${encodeURIComponent(proposalId)}`, { cache: "no-store" });
     if (!response.ok) return null;
     const parsed = z.object({ cost: proposalCostSchema }).safeParse(await response.json());
     return parsed.success ? parsed.data.cost : null;

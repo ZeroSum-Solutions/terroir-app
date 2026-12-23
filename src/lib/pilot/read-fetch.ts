@@ -25,6 +25,11 @@ export type ReadInit = Omit<RequestInit, "method" | "body"> & { method?: "GET"; 
 export async function readFetch(url: string, init: ReadInit = {}, limitMs = READ_LIMIT_MS): Promise<Response> {
   const { signal: caller, ...rest } = init;
   if ((rest.method ?? "GET") !== "GET" || rest.body !== undefined) throw new TypeError("readFetch only reads; send writes with fetch");
+  return limitRead((signal) => fetch(url, { ...rest, signal }), caller, limitMs);
+}
+
+/** The same limit for a loader that makes its own request. Give it a loader that only reads. */
+export async function limitRead<T>(read: (signal: AbortSignal) => Promise<T>, caller?: AbortSignal | null, limitMs = READ_LIMIT_MS): Promise<T> {
   if (caller?.aborted) throw caller.reason;
   const controller = new AbortController();
   const stopped = new Promise<never>((_resolve, reject) => {
@@ -38,5 +43,5 @@ export async function readFetch(url: string, init: ReadInit = {}, limitMs = READ
     const timer = setTimeout(() => stop(new ReadTimeoutError()), limitMs);
     caller?.addEventListener("abort", byCaller);
   });
-  return Promise.race([fetch(url, { ...rest, signal: controller.signal }), stopped]);
+  return Promise.race([read(controller.signal), stopped]);
 }

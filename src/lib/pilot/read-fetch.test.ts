@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { READ_LIMIT_MS, READ_TIMEOUT_MESSAGE, readFetch, ReadTimeoutError, type ReadInit } from "./read-fetch";
+import { limitRead, READ_LIMIT_MS, READ_TIMEOUT_MESSAGE, readFetch, ReadTimeoutError, type ReadInit } from "./read-fetch";
 
 const URL_PATH = "/api/pilot/workspaces";
 /** Settles to what happened, so a pending promise can be told apart from a finished one. */
@@ -86,5 +86,19 @@ describe("time-limited read", () => {
     }
     await expect(readFetch(URL_PATH, { body: "{}" } as unknown as ReadInit)).rejects.toBeInstanceOf(TypeError);
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("time limit around a loader with its own request", () => {
+  it("fails a loader that never answers at the limit and stops the request it was given", async () => {
+    let given: AbortSignal | undefined;
+    const seen = watch(limitRead((signal) => { given = signal; return new Promise<string>(() => undefined); }));
+    await vi.advanceTimersByTimeAsync(READ_LIMIT_MS - 1); expect(seen.state).toBe("pending");
+    await vi.advanceTimersByTimeAsync(1); expect(seen.value).toBeInstanceOf(ReadTimeoutError); expect(given?.aborted).toBe(true);
+  });
+  it("returns the loader's answer, and never starts it once the caller has left", async () => {
+    await expect(limitRead(async () => "answer")).resolves.toBe("answer");
+    const loader = vi.fn(async () => "answer"), left = new AbortController(); left.abort();
+    await expect(limitRead(loader, left.signal)).rejects.toMatchObject({ name: "AbortError" }); expect(loader).not.toHaveBeenCalled();
   });
 });

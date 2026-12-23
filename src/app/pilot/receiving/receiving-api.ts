@@ -162,7 +162,7 @@ export async function lookupProduct(
 ): Promise<LookupOutcome> {
   try {
     const query = `${scopeQuery(scope)}&q=${encodeURIComponent(text)}`;
-    const response = await fetch(`/api/pilot/receiving/lookup${query}`, {
+    const response = await readFetch(`/api/pilot/receiving/lookup${query}`, {
       method: "GET",
       cache: "no-store",
     });
