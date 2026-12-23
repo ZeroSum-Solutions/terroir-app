@@ -53,13 +53,13 @@ export function TeamClient() {
       const team = await sendSetup(`/api/pilot/team?businessId=${encodeURIComponent(business.businessId)}`, teamListSchema, { signal: controller.signal });
       if (controller.signal.aborted) return;
       if (!team.ok) { failed(team); return; }
-      setLoad((previous) => ({
+      setLoad(() => ({
         kind: "ready", account: accountId, owned, businessId: business.businessId, businessName, team: team.data, confirmed: confirmedAt(session.checks),
-        session: session.changes, version: previous.kind === "ready" ? previous.version + 1 : 0, asked,
+        session: session.changes, version: reload, asked,
       }));
     })();
     return () => controller.abort();
-  }, [session.checks, session.changes, asked, businessId, again]);
+  }, [session.checks, session.changes, asked, reload, businessId, again]);
 
   if (load.kind === "loading" || (load.kind === "ready" && load.session !== session.changes)) return <p role="status" className="text-control text-ink-soft">Loading your team…</p>;
   if (load.kind === "signed-out") return <p className="text-control">Sign in to manage your team. <Link href="/login" className="underline focus-ring">Sign in</Link></p>;

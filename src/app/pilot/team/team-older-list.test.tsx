@@ -1,0 +1,58 @@
+import { act, createElement, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TeamClient } from "./team-client";
+
+vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+
+const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
+const status = { version: 1, actor: "active", owned: [{ businessId: id(1), businessName: "Synthetic Bistro", venues: [] }], otherAccess: false, accountId: id(90) };
+const me = { grantId: id(5), email: "owner@example.test", role: "owner", scope: "business", venueId: null, venueName: null, self: true, disabled: false, grantedAt: "2026-12-22T18:42:00Z" };
+const server = { grantId: id(6), email: "server@example.test", role: "server", scope: "venue", venueId: id(2), venueName: "Dining room", self: false, disabled: false, grantedAt: "2026-12-20T18:42:00Z" };
+const listed = (members: unknown[]) => ({ version: 1, businessId: id(1), venues: [{ venueId: id(2), venueName: "Dining room" }], members });
+
+let routes: Record<string, (body: unknown) => Response | Promise<Response>> = {};
+const roots: Root[] = [];
+beforeEach(() => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  sessionStorage.clear();
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    const route = routes[`${init?.method ?? "GET"} ${input.split("?")[0]}`];
+    return route ? route(init?.body ? JSON.parse(String(init.body)) : undefined) : Response.json({ message: "missing" }, { status: 500 });
+  }));
+});
+afterEach(async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
+async function settle() { await act(async () => { await new Promise((done) => setTimeout(done, 0)); }); }
+const button = (container: Element, text: string) => [...container.querySelectorAll("button")].find((item) => item.textContent === text);
+
+describe("a list read before an access change", () => {
+  it("does not free the buttons when it arrives together with the change's answer", async () => {
+    let answer!: (response: Response) => void, older!: () => void, newer!: () => void;
+    routes = {
+      "GET /api/pilot/setup": () => Response.json(status),
+      "GET /api/pilot/team": () => Response.json(listed([me, server])),
+      "POST /api/pilot/team/revoke": () => new Promise<Response>((done) => { answer = done; }),
+    };
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container); roots.push(root);
+    await act(async () => root.render(<TeamClient />)); await settle(); await settle();
+    await act(async () => { button(container, "Remove access")!.click(); });
+    await act(async () => { button(container, "Yes, remove access")!.click(); });
+    // The window comes back into view while the change is on its way: that read starts before the change is known.
+    const first = new Promise<void>((done) => { older = done; });
+    routes["GET /api/pilot/team"] = async () => { await first; return Response.json(listed([me, server])); };
+    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+    await settle();
+    // The change is answered and that older list arrives in the same moment, before the new read has started.
+    const second = new Promise<void>((done) => { newer = done; });
+    routes["GET /api/pilot/team"] = async () => { await second; return Response.json(listed([me])); };
+    await act(async () => { answer(Response.json({ version: 1, kind: "team_revoke", businessId: id(1), grantId: id(6), outcome: "revoked" })); older(); });
+    await settle();
+    expect(container.textContent).toContain("Access removed.");
+    expect(button(container, "Give access")!.disabled).toBe(true);
+    await act(async () => { newer(); });
+    await settle();
+    expect(button(container, "Give access")!.disabled).toBe(false);
+    expect(container.textContent).not.toContain("server@example.test");
+  });
+});
