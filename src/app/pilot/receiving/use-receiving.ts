@@ -22,6 +22,7 @@ type Selection = { businessId: string; venueId: string };
 type Attempt = { candidate: LookupCandidateView; operationKey: string };
 
 const CHOOSE_ROW = "Choose this wine’s row in the delivery list first, or clear the list.";
+const FULL = "This delivery already has 100 wines, the most one delivery can hold. Finish its open rows, then start a new delivery for this wine.";
 
 /** Every async response belongs to one context generation; storage owns the exact uncertain attempt. */
 export function useReceiving(initialScope?: Selection) {
@@ -40,7 +41,9 @@ export function useReceiving(initialScope?: Selection) {
   const [selectingKey, setSelectingKey] = useState<string | null>(null);
   const [access, setAccess] = useState<"verified" | "checking" | "unavailable">("verified");
   const [listSave, setListSave] = useState<{ run: number; running: boolean; result: SaveResult | null } | null>(null);
-  const listRun = useRef(0);
+  /** Goes up with every receipt the ledger took, so past receipts are read again. */
+  const [stockChanges, setStockChanges] = useState(0);
+  const listRun = useRef(0), toAdopt = useRef<ReceivingDraft | null>(null);
   const retainedScope = useRef<PilotScopeView | null>(null);
   const accessActions = useRef<{ cost: ReturnType<typeof useReceivingCost>; delivery: ReturnType<typeof useDeliveryReview> } | null>(null);
   const draftRef = useRef<ReceivingDraft | null>(null);
@@ -50,7 +53,7 @@ export function useReceiving(initialScope?: Selection) {
   const retentionGuardRef = useRef<() => boolean>(() => true);
 
   const resetDisplay = useCallback(() => {
-    draftRef.current = null;
+    draftRef.current = null; toAdopt.current = null;
     setQuery(""); setLookup(null); setAttempt(null); setPending(null); setRecorded(null);
     setPackageCount("1"); setSourceRef(""); setNotice(null); setRecoveryBlocked(false); setBusy(false); setListSave(null);
   }, []);
@@ -98,7 +101,7 @@ export function useReceiving(initialScope?: Selection) {
   }, [initialBusiness, initialVenue, resetDisplay, applyContext]);
 
   const loadContext = useCallback(async (selection?: Selection, chosen = false, forceSessionRefresh = false) => {
-    if (!forceSessionRefresh && !retentionGuardRef.current()) { setNotice("Keep this page open until your latest entries are kept."); return; }
+    if (!forceSessionRefresh && !retentionGuardRef.current()) { setNotice(accessActions.current?.cost.unsaved ? null : "Keep this page open until your latest entries are kept."); return; }
     if (selectingRef.current) return;
     selectingRef.current = true;
     const generation = ++generationRef.current;
@@ -112,6 +115,13 @@ export function useReceiving(initialScope?: Selection) {
     selectingRef.current = false; setSelectingKey(null);
   }, [applyContext, resetDisplay]);
 
+  /** A receipt that came back with its cost needs a row to be checked in. It waits until the list is on the screen. */
+  const adoptRecovered = useCallback(() => {
+    const receipt = toAdopt.current; if (!receipt || !accessActions.current) return;
+    const result = accessActions.current.delivery.adoptReview(receipt); if (result === "later") return;
+    toAdopt.current = null;
+    if (result === "refused") setNotice("A cost you were entering is back, but its wine has no open row in this delivery list. Discard the cost to go on with the list.");
+  }, []);
   const verifyReceivingAccess = useCallback(async () => {
     const previous = retainedScope.current;
     if (!previous || !accessActions.current) return;
@@ -131,9 +141,9 @@ export function useReceiving(initialScope?: Selection) {
       else setAccess("unavailable");
       return;
     }
-    retainedScope.current = next.scope; accessActions.current.delivery.resumeAccess();
+    retainedScope.current = next.scope; accessActions.current.delivery.resumeAccess(); adoptRecovered();
     setContext(next); setAccess("verified"); workingRef.current = null;
-  }, [applyContext]);
+  }, [applyContext, adoptRecovered]);
   useEffect(() => {
     const handler = (event: Event) => {
       if (isPilotVisibilityCheck(event) && retainedScope.current) { void verifyReceivingAccess(); return; }
@@ -151,10 +161,11 @@ export function useReceiving(initialScope?: Selection) {
     window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard);
   }, [recoveryBlocked]);
   const scope = context.kind === "ready" ? context.scope : null;
-  const cost = useReceivingCost(scope, () => draftRef.current, (draft) => {
+  const cost = useReceivingCost(scope, () => draftRef.current, (draft, open) => {
     // This projection deliberately contains only v1 cost-free fields.
     draftRef.current = draft; setQuery(draft.query); setPackageCount(draft.packageCount); setSourceRef(draft.sourceRef); setAttempt(draft.attempt);
     if (!saveReceivingDraft(draft)) setRecoveryBlocked(true);
+    if (open) { toAdopt.current = draft; adoptRecovered(); }
   }, legacyPending !== null, () => setRecorded(previous => {
     if (!previous) return null;
     try { return Object.prototype.hasOwnProperty.call(JSON.parse(previous.canonicalSubmission), "cost") ? null : previous; } catch { return null; }
@@ -170,7 +181,8 @@ export function useReceiving(initialScope?: Selection) {
       query: row?.product ?? "", packageCount: row ? row.accepted : "1", sourceRef: row?.sourceRef ?? "",
       attempt: row?.candidate && row.operationKey ? { candidate: row.candidate, operationKey: row.operationKey } : null };
     draftRef.current = draft; setQuery(draft.query); setPackageCount(draft.packageCount); setSourceRef(draft.sourceRef); setAttempt(draft.attempt); setLookup(null);
-    if (row && !draft.attempt) { cost.syncBase(draft); if (row.disposition === "substitution") setNotice(NOTE.substituted); }
+    // The last saved receipt is not this row's: its success card would stand over other numbers.
+    if (row) { setRecorded(null); cost.syncBase(draft); if (!draft.attempt && row.disposition === "substitution") setNotice(NOTE.substituted); }
     const kept = saveReceivingDraft(draft); if (!kept) setRecoveryBlocked(true); return kept;
   }, () => draftRef.current);
   useEffect(() => { retentionGuardRef.current = () => cost.canLeave() && delivery.canLeave(); }, [cost, delivery]);
@@ -183,7 +195,7 @@ export function useReceiving(initialScope?: Selection) {
     const retained = patch.attempt ? delivery.bind(patch.attempt.candidate, patch.attempt.operationKey, next.query, next.packageCount, next.sourceRef)
       : delivery.row ? delivery.edit({ ...(patch.query !== undefined ? { product: patch.query, candidate: null, operationKey: null } : {}),
         ...(patch.packageCount !== undefined ? { accepted: patch.packageCount } : {}), ...(patch.sourceRef !== undefined ? { sourceRef: patch.sourceRef } : {}) }) : true;
-    if (!retained) { setNotice(patch.attempt && delivery.needsRow ? CHOOSE_ROW : "This browser couldn’t keep that change, so nothing can be sent yet."); return; }
+    if (!retained) { setNotice(delivery.changedElsewhere() ? null : patch.attempt && delivery.full ? FULL : patch.attempt && delivery.needsRow ? CHOOSE_ROW : "This browser couldn’t keep that change, so nothing can be sent yet."); return; }
     const saved = saveReceivingDraft(next); draftRef.current = next; cost.syncBase(next);
     if (patch.query !== undefined) { setQuery(patch.query); setLookup(null); } if (patch.packageCount !== undefined) setPackageCount(patch.packageCount);
     if (patch.sourceRef !== undefined) setSourceRef(patch.sourceRef); if (patch.attempt !== undefined) setAttempt(patch.attempt);
@@ -219,7 +231,7 @@ export function useReceiving(initialScope?: Selection) {
   async function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!scope || pending || recoveryBlocked || costBlocked || selectingRef.current || workingRef.current !== null) return;
-    if (delivery.needsRow) { setNotice(CHOOSE_ROW); return; }
+    if (delivery.needsRow || delivery.full) { setNotice(delivery.full ? FULL : CHOOSE_ROW); return; }
     const generation = generationRef.current;
     workingRef.current = generation;
     setInteracted(true); setBusy(true); setNotice(null); setRecorded(null); setAttempt(null); setLookup(null);
@@ -235,7 +247,8 @@ export function useReceiving(initialScope?: Selection) {
       if (draftRef.current) {
         const draft = { ...draftRef.current, attempt: nextAttempt }; draftRef.current = draft;
         if (nextAttempt && !delivery.bind(nextAttempt.candidate, nextAttempt.operationKey, draft.query, draft.packageCount, draft.sourceRef)) {
-          setRecoveryBlocked(true); setNotice("This browser couldn’t keep the wine you found, so nothing can be sent yet.");
+          // Another tab's change is asked about on its own; only a browser that can't keep the wine stops everything.
+          if (!delivery.changedElsewhere()) { setRecoveryBlocked(true); setNotice("This browser couldn’t keep the wine you found, so nothing can be sent yet."); }
         }
         cost.syncBase(draft);
         if (!saveReceivingDraft(draft)) { setRecoveryBlocked(true); setNotice("This browser couldn’t keep the wine you found, so nothing can be sent yet."); }
@@ -275,9 +288,14 @@ export function useReceiving(initialScope?: Selection) {
       packageId: attempt.candidate.packageId, packageCount: count, packageVolumeMl: attempt.candidate.volumeMl,
       sourceRef: reference, expectedActorUserId: scope.actorUserId,
     };
+    if (!pending && !cost.fits(submission)) {
+      if (draftRef.current) cost.syncBase(draftRef.current);
+      setNotice("The cost was checked for other details than this receipt has now, so nothing was sent. Check the cost again, then save."); return;
+    }
     const generation = generationRef.current;
     await sendReceipt({ scope, candidate: attempt.candidate, submission, pending, privateRecord }, {
-      cost, delivery,
+      cost: { ...cost, abandon: abandonCost }, delivery, bound: () => accessActions.current?.cost.isBound() !== false,
+      sent: () => setStockChanges(count => count + 1), unkeep: () => setPending(null),
       start: () => { workingRef.current = generation; setInteracted(true); setBusy(true); setNotice(null); setListSave(null); },
       current: () => generation === generationRef.current,
       mayDispatch: (sent, prepared) => workingRef.current === generation
@@ -295,6 +313,23 @@ export function useReceiving(initialScope?: Selection) {
     });
   }
 
+  /** Discards the cost of a receipt that is not in stock, and opens its row again when it was already frozen for sending. */
+  async function abandonCost() {
+    const key = cost.record?.state === "prepared" ? cost.record.submission?.operationKey : cost.draft?.attempt?.operationKey, freed = Boolean(key) && legacyPending === null;
+    const ok = await cost.abandon();
+    if (ok && freed && !delivery.release(key!)) { setRecoveryBlocked(true); setNotice("The unsent cost was discarded, but this browser couldn’t open its row for changes again."); }
+    return ok;
+  }
+  /** A cost that is open for changes again needs its row open too: nothing was sent with it, so nothing is in stock under it. */
+  function openCostRow() {
+    const key = draftRef.current?.attempt?.operationKey;
+    if (key && legacyPending === null && accessActions.current?.cost.isBound() === false && !delivery.release(key)) { setRecoveryBlocked(true); setNotice("This browser couldn’t open the row of this receipt for changes again."); }
+  }
+  /** Empties the entry form, whatever row it belonged to. Used when its row is gone with the list. */
+  function emptyEntry() {
+    setAttempt(null); setLookup(null); setRecorded(null); setNotice(null);
+    clearEntry("The list is cleared, but this browser couldn’t clear the receipt form. Reload this page before starting another.");
+  }
   const costOpen = Boolean(cost.draft) || privateRecord !== null || cost.hasBoundPending;
   /** Saves checked rows of the delivery list, each as its own receipt, through the same steps as `confirm` without a cost. */
   async function saveList(ids: readonly string[], goOn?: () => Promise<boolean>) {
@@ -309,7 +344,7 @@ export function useReceiving(initialScope?: Selection) {
       result = await saveRows(rows, actor, {
         live, goOn, open: row => delivery.select(row.id), none: row => delivery.changeRows([row.id], zeroDeliveryRow), prepare: delivery.prepare,
         keep: (candidate, submission) => { const kept = preparePendingReceipt(scope, candidate, submission); if (kept) setPending(kept); return kept; },
-        send: submission => submitReceipt(scope, submission), release: (row, rechoose) => releaseRow(scope, delivery, row, () => setPending(null), rechoose), acknowledge: delivery.acknowledge,
+        send: submission => submitReceipt(scope, submission), release: (row, rechoose) => releaseRow(scope, delivery, row, () => setPending(null), rechoose), acknowledge: (submission, receipt) => { setStockChanges(count => count + 1); return delivery.acknowledge(submission, receipt); },
         complete: kept => { if (!completePendingReceipt(scope, kept)) return false; setPending(null); setAttempt(null); return clearEntry("The receipt is in stock, but this browser couldn’t clear its entry. Reload this page before saving more."); },
         access: state => { ++generationRef.current; workingRef.current = null; applyContext(state); },
       });
@@ -336,15 +371,15 @@ export function useReceiving(initialScope?: Selection) {
     getCurrentReview: () => ({ product: draftRef.current?.query ?? "", packageCount: draftRef.current?.packageCount ?? "", sourceRef: draftRef.current?.sourceRef ?? "" }),
     canReviewRow: () => draftRef.current !== null && !pending && !recoveryBlocked && !costBlocked && !selectingRef.current && workingRef.current === null,
     reviewRow: (row: { product: string; packageCount: string; sourceRef: string }) => { edit({ query: row.product, packageCount: row.packageCount, sourceRef: row.sourceRef, attempt: null }); setLookup(null); setRecorded(null); },
-    receiveAnother: () => { edit({ query: "", packageCount: "1", sourceRef: "", attempt: null }); setLookup(null); setRecorded(null); },
-    cost: { ...cost, abandon: async () => {
-      const prepared = cost.record?.state === "prepared" ? cost.record.submission?.operationKey ?? null : null;
-      const ok = await cost.abandon();
-      if (ok && prepared && !delivery.release(prepared)) { setRecoveryBlocked(true); setNotice("The unsent cost was discarded, but this browser couldn’t open its row for changes again."); }
-      return ok;
-    }, retryRetention: async () => { const generation = generationRef.current; const saved = await cost.retryRetention(); if (saved && generation === generationRef.current && draftRef.current && saveReceivingDraft(draftRef.current)) { setRecoveryBlocked(false); setNotice(null); } return saved; } },
+    /** Closes the card of the saved receipt. Its entry is already empty, so anything in the form now belongs to the next wine. */
+    receiveAnother: () => { setRecorded(null); setNotice(null); },
+    clearedList: emptyEntry, stockChanges,
+    resolveList: (keep: "saved" | "mine") => { if (workingRef.current !== null || !delivery.resolveOther(keep)) return; setNotice(null); adoptRecovered(); },
+    /** Every row of a full list is finished, so the next wine starts a new list. The receipts themselves stay in stock. */
+    startNewDelivery: () => { if (workingRef.current === null && !pending && !costBlocked && delivery.clear()) emptyEntry(); },
+    cost: { ...cost, abandon: abandonCost, resolveConflict: (keep: "mine" | "theirs") => { const ok = cost.resolveConflict(keep); if (ok) { openCostRow(); setNotice(null); } return ok; }, retryRetention: async () => { const generation = generationRef.current; const saved = await cost.retryRetention(); if (saved && generation === generationRef.current && !cost.isConfirmed()) openCostRow(); if (saved && generation === generationRef.current && draftRef.current && saveReceivingDraft(draftRef.current)) { setRecoveryBlocked(false); setNotice(null); } return saved; } },
     // A search from before the list was loaded belongs to no row of it.
-    delivery: { ...delivery, importText: (text: string) => { const loaded = delivery.importText(text); if (loaded) setLookup(null); return loaded; } }, notice: notice ?? cost.notice ?? delivery.notice, recorded: access !== "verified" || recorded && (() => { try { return "cost" in JSON.parse(recorded.canonicalSubmission) && !cost.canExposePrivate; } catch { return true; } })() ? null : recorded, busy, pending: access === "verified" && (!cost.hasBoundPending || cost.canExposePrivate) ? pending : null, hasBoundPending: cost.hasBoundPending || legacyPending !== null, recoveryBlocked: recoveryBlocked || costBlocked, interacted, selectingKey, search, confirm,
+    delivery: { ...delivery, select: (id: string) => workingRef.current === null && delivery.select(id), importText: (text: string) => { const loaded = delivery.importText(text); if (loaded) setLookup(null); return loaded; } }, notice: notice ?? cost.notice ?? delivery.notice, recorded: access !== "verified" || recorded && (() => { try { return "cost" in JSON.parse(recorded.canonicalSubmission) && !cost.canExposePrivate; } catch { return true; } })() ? null : recorded, busy, pending: access === "verified" && (!cost.hasBoundPending || cost.canExposePrivate) ? pending : null, hasBoundPending: cost.hasBoundPending || legacyPending !== null, recoveryBlocked: recoveryBlocked || costBlocked, interacted, selectingKey, search, confirm,
     selectContext: (chosen: PilotScopeView) => loadContext(chosen, true),
     reloadContext: () => loadContext(initialScope),
   };

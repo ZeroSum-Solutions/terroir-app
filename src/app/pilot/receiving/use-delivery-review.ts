@@ -5,14 +5,17 @@ import { receivingScopeSchema, type ReceivingDraft } from "@/domains/pilot/recei
 import { confirmDeliveryRow, deliveryDraftSchema, editDeliveryRow, emptyDelivery, newDeliveryRow, prepareDeliveryRow, recordDeliveryRow, releaseDeliveryRow, zeroDeliveryRow,
   type DeliveryDraft, type DeliveryPatch, type DeliveryRow } from "@/domains/pilot/receiving/delivery-review";
 import { importDeliveryList } from "@/domains/pilot/receiving/delivery-import";
-import { adoptLegacyPending, readDeliveryDraftSnapshot, safeDeliverySubmission, saveDeliveryDraftAgainst, type DeliveryDraftSnapshot } from "@/domains/pilot/receiving/delivery-storage";
+import { adoptLegacyPending, deliveryChangedElsewhere, readDeliveryDraftSnapshot, safeDeliverySubmission, saveDeliveryDraftAgainst, type DeliveryDraftSnapshot } from "@/domains/pilot/receiving/delivery-storage";
 import type { LookupCandidateView, PilotScopeView, ReceiptSubmission, ReceiptView } from "./receiving-api";
+/** The most rows one list can hold. */
+const MAX_ROWS = 100;
+const CHANGED = "This delivery list was changed in another tab, so your last change isn’t kept yet. Choose which list to keep.";
 type Pending = { candidate: LookupCandidateView; submission: ReceiptSubmission } | null;
 /** `restore` shows a row in the entry form, or empties the form for null. It answers false when the browser didn't keep that. */
 export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending, restore: (row: DeliveryRow | null) => boolean | void, getBase: () => ReceivingDraft | null) {
   const actor = scope?.actorUserId, business = scope?.businessId, venue = scope?.venueId;
   const identity = actor ? `${actor}:${business}:${venue}` : null;
-  const [state, setState] = useState<{ identity: string | null; draft: DeliveryDraft | null; snapshot: DeliveryDraftSnapshot | null; blocked: boolean; notice: string }>({ identity: null, draft: null, snapshot: null, blocked: true, notice: "" });
+  const [state, setState] = useState<{ identity: string | null; draft: DeliveryDraft | null; snapshot: DeliveryDraftSnapshot | null; blocked: boolean; notice: string; /** The list another tab saved meanwhile, until the person chose one. */ other?: DeliveryDraftSnapshot | null }>({ identity: null, draft: null, snapshot: null, blocked: true, notice: "" });
   const ref = useRef(state), restoreRef = useRef(restore), pendingRef = useRef(pending), baseRef = useRef(getBase), generation = useRef(0);
   useEffect(() => { restoreRef.current = restore; pendingRef.current = pending; baseRef.current = getBase; });
   const suspended = useRef(false), hidden = useRef<typeof state | null>(null);
@@ -21,7 +24,9 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
   const retain = useCallback((draft: DeliveryDraft, allowReset = false, basis = ref.current.snapshot) => {
     if (suspended.current) return false;
     const saved = basis ? saveDeliveryDraftAgainst(basis, draft, undefined, allowReset) : null;
-    update({ ...ref.current, draft, snapshot: saved ?? basis, blocked: !saved, notice: saved ? "" : "This browser couldn’t keep your delivery entries, so nothing can be saved or changed yet." }); return saved !== null;
+    let other: DeliveryDraftSnapshot | null = null;
+    if (!saved && basis && deliveryChangedElsewhere(basis)) try { other = readDeliveryDraftSnapshot(draft.scope, () => crypto.randomUUID()); } catch { /* Unreadable: said as a browser that can't keep the list. */ }
+    update({ ...ref.current, draft, snapshot: saved ?? basis, blocked: !saved, other, notice: saved ? "" : other ? CHANGED : "This browser couldn’t keep your delivery entries, so nothing can be saved or changed yet." }); return saved !== null;
   }, [update]);
   useEffect(() => {
     const epoch = ++generation.current; suspended.current = false; hidden.current = null;
@@ -72,7 +77,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
     window.addEventListener("beforeunload", unload); window.addEventListener("terroir:workspace-navigation", guard); window.addEventListener("terroir:session-changed", clear);
     return () => { window.removeEventListener("beforeunload", unload); window.removeEventListener("terroir:workspace-navigation", guard); window.removeEventListener("terroir:session-changed", clear); };
   }, [update]);
-  const live = state.identity === identity && identity !== null ? state : { ...state, draft: null, blocked: true };
+  const live = state.identity === identity && identity !== null ? state : { ...state, draft: null, other: null, blocked: true };
   function current() { const value = ref.current; if (suspended.current || value.identity !== identity || value.blocked || !value.draft) throw new Error("delivery_unavailable"); return value.draft; }
   function changeRow(row: DeliveryRow) { const draft = current(); return retain({ ...draft, rows: draft.rows.map(item => item.id === row.id ? row : item) }); }
   function active() { const draft = current(); return draft.rows.find(row => row.id === draft.activeRowId) ?? null; }
@@ -80,7 +85,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
     try {
       let draft = current(), row = draft.rows.find(item => item.id === draft.activeRowId);
       if (!row) {
-        if (draft.rows.length >= 100 || draft.kind === "csv") throw new Error("delivery_select_source_row");
+        if (draft.rows.length >= MAX_ROWS || draft.kind === "csv") throw new Error("delivery_select_source_row");
         row = newDeliveryRow(operationKey, draft.rows.length + 1, product, sourceRef); draft = { ...draft, activeRowId: row.id, rows: [...draft.rows, row] };
       }
       const next = editDeliveryRow(row, { candidate, operationKey, product, accepted: row.accepted || accepted, sourceRef });
@@ -122,6 +127,43 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
       return !closes || restoreRef.current(null) !== false;
     } catch { return false; }
   }
+  /**
+   * Gives a receipt that came back from the server its row, so that it can be checked and saved here. The row for it is
+   * opened when the list has one; otherwise a new, unchecked row is added and every other row stays as it is.
+   * "later" means the list isn't on the screen yet.
+   */
+  function adoptReview(receipt: ReceivingDraft): "open" | "later" | "refused" {
+    if (!receipt.attempt) return "open";
+    let draft: DeliveryDraft; try { draft = current(); } catch { return "later"; }
+    try {
+      const { candidate, operationKey } = receipt.attempt, existing = draft.rows.find(row => row.operationKey === operationKey);
+      if (draft.rows.some(row => row.status === "prepared" || row.status === "legacy_pending") || existing && existing.status !== "review"
+        || !existing && (draft.kind === "csv" || draft.rows.length >= MAX_ROWS)) { if (draft.activeRowId && draft.activeRowId !== existing?.id) retain({ ...draft, activeRowId: null }); return "refused"; }
+      const sourceRow = Math.max(0, ...draft.rows.map(row => row.sourceRow)) + 1;
+      const row = editDeliveryRow(existing ?? newDeliveryRow(operationKey, sourceRow, receipt.query, receipt.sourceRef),
+        { product: receipt.query, accepted: receipt.packageCount, sourceRef: receipt.sourceRef, candidate, operationKey });
+      return retain({ ...draft, activeRowId: row.id, rows: existing ? draft.rows.map(item => item.id === row.id ? row : item) : [...draft.rows, row] }) ? "open" : "refused";
+    } catch { return "refused"; }
+  }
+  /** The person's answer when another tab changed the list too. False when the stored list changed once more, or holds saved receipts that these changes would undo. */
+  function resolveOther(keep: "saved" | "mine") {
+    const { other, draft: mine } = ref.current;
+    if (suspended.current || ref.current.identity !== identity || !other || !mine) return false;
+    if (deliveryChangedElsewhere(other)) {
+      try { update({ ...ref.current, other: readDeliveryDraftSnapshot(mine.scope, () => crypto.randomUUID()), notice: "The list was changed in the other tab again. Look at both lists once more." }); } catch { /* The choice stays open. */ }
+      return false;
+    }
+    let next = mine;
+    if (keep === "saved") {
+      next = other.value;
+      // A receipt this tab is still sending must stay in the list, whatever the other tab saved.
+      if (pendingRef.current) try { next = adoptLegacyPending(next, { ...pendingRef.current, submission: safeDeliverySubmission(pendingRef.current.submission) }); } catch { return false; }
+    }
+    const kept = next === other.value ? other : saveDeliveryDraftAgainst(other, next);
+    if (!kept) { update({ ...ref.current, notice: "The other tab already saved receipts of this list, so your list can’t replace it. Use the saved list." }); return false; }
+    update({ ...ref.current, draft: next, snapshot: kept, blocked: false, other: null, notice: "" });
+    return restoreRef.current(next.rows.find(row => row.id === next.activeRowId) ?? null) !== false;
+  }
   function resumeAccess() {
     const saved = hidden.current;
     if (!suspended.current) return;
@@ -131,7 +173,11 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
   function purgeAccess() { ++generation.current; suspended.current = false; hidden.current = null; update({ identity: null, draft: null, snapshot: null, blocked: true, notice: "" }); }
   return { ...live, resumeAccess, purgeAccess, canLeave: () => !(ref.current.draft && (suspended.current || ref.current.blocked)), row: live.draft?.rows.find(row => row.id === live.draft?.activeRowId) ?? null,
     /** A pasted list is open but no row is chosen, so a wine has nowhere to go. */
-    needsRow: live.draft?.kind === "csv" && !live.draft.rows.some(row => row.id === live.draft?.activeRowId), bind, edit, select, changeRows, prepare, release, acknowledge,
+    needsRow: live.draft?.kind === "csv" && !live.draft.rows.some(row => row.id === live.draft?.activeRowId), bind, edit, select, adoptReview, resolveOther,
+    /** Every row a hand-made list can hold is used, so another wine has no place in it. */
+    full: live.draft?.kind === "manual" && live.draft.rows.length >= MAX_ROWS && live.draft.activeRowId === null,
+    /** True while the last change is held up by another tab's, not by a browser that can't keep it. */
+    changedElsewhere: () => Boolean(ref.current.other), changeRows, prepare, release, acknowledge,
     /** The rows as they were last kept, also while a save is running and the screen has not caught up. */
     keptRows: () => ref.current.draft?.rows ?? [],
     confirm: () => { try { const row = active(); return row ? changeRow(confirmDeliveryRow(row)) : false; } catch { return false; } },

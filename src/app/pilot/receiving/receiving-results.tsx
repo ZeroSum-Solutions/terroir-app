@@ -6,7 +6,7 @@ import type { FormEvent, RefObject } from "react";
 import { receiptSubmissionSchema } from "@/domains/pilot/receiving/review-draft";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { DeliveryRowReview } from "./delivery-row-review";
-import { CostRetentionRetry, ReceivingCostReview, ReceivingCostAcknowledgement } from "./receiving-cost-review";
+import { OpenCost, ReceivingCostReview, ReceivingCostAcknowledgement } from "./receiving-cost-review";
 import { INPUT, PANEL, PRIMARY } from "./receiving-styles";
 import { canChoose, isListedTwice, isTruncatedLookup, LISTED_TWICE, type LookupCandidateView, type PilotScopeView } from "./receiving-api";
 import type { useReceiving } from "./use-receiving";
@@ -102,7 +102,9 @@ type AttemptProps = {
     With `ended` (receiving access gone) it only recovers: nothing new can be entered or saved. */
 export function ReceiptForm({ receiving, scope, rowLocked, ended = false, headingRef, onConfirm }: AttemptProps) {
   const { attempt, packageCount, setPackageCount, sourceRef, setSourceRef, cost, delivery, busy, pending, recoveryBlocked } = receiving;
-  if (!attempt) return <CostRetentionRetry cost={cost} />;
+  // Dropping a cost that was never sent stays possible while it isn't kept, or once access ended: the page can't be left with it.
+  const canDrop = !busy && !delivery.blocked;
+  if (!attempt) return <OpenCost cost={cost} canDiscard={canDrop} alone />;
   const kind = attempt.candidate.packageKind;
   const fieldLocked = pending !== null || recoveryBlocked || rowLocked || ended;
   const canSend = !ended || pending !== null || rowLocked;
@@ -131,7 +133,7 @@ export function ReceiptForm({ receiving, scope, rowLocked, ended = false, headin
             onChange={(event) => setSourceRef(event.target.value)} value={sourceRef} />
         </label>
         <DeliveryRowReview delivery={delivery} disabled={busy || fieldLocked} />
-        <ReceivingCostReview cost={cost} canDiscard={!busy && !recoveryBlocked} disabled={busy || fieldLocked} />
+        <ReceivingCostReview cost={cost} canDiscard={!busy && !recoveryBlocked} canDrop={canDrop} disabled={busy || fieldLocked} />
         {packageCount === "0" && cost.draft ? <p className="text-body-sm text-grey">Keeping a row with none accepted drops its unsent cost. The cost already saved stays on the server.</p> : null}
         {canSend ? <button aria-busy={busy} className={`${PRIMARY} w-full sm:w-auto`} data-pilot-receiving-confirm
           disabled={busy || recoveryBlocked || Boolean(packageCount !== "0" && cost.draft && !cost.draft.costConfirmed) || Boolean(!pending && (!delivery.row || delivery.row.confirmedRevision !== delivery.row.revision))}

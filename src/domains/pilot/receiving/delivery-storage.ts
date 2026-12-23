@@ -39,6 +39,11 @@ export function saveDeliveryDraftAgainst(snapshot: DeliveryDraftSnapshot, draft:
     return mintSnapshot(target, owner.key, JSON.stringify(value), value);
   } catch { return null; }
 }
+/** True when the stored list is no longer the one this editor started from, so a refused save is another tab's change and not a browser that can't keep anything. */
+export function deliveryChangedElsewhere(snapshot: DeliveryDraftSnapshot): boolean {
+  const owner = snapshots.get(snapshot);
+  try { return owner !== undefined && owner.target.getItem(owner.key) !== snapshot.raw; } catch { return false; }
+}
 export function safeDeliverySubmission(value: { operationKey: string; approvalId: string; packageId: string; packageCount: number; packageVolumeMl: number; sourceRef: string; expectedActorUserId?: string }): DeliverySubmission {
   // Explicit projection. Never serialize private cost, currency, private request or digest.
   return { operationKey: value.operationKey, approvalId: value.approvalId, packageId: value.packageId, packageCount: value.packageCount,
