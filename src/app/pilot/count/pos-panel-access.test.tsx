@@ -78,6 +78,10 @@ describe("saved sales edits this device can't read",()=>{
  it("warns about a possible send for any record it can't read, also after older sales are shown and after leaving is chosen",async()=>{
   localStorage.setItem(key,"corrupt");await mount();expect(container.textContent).toContain(WARNING);await click(LEAVE);expect(container.textContent).toContain(WARNING);
  });
+ it("treats a kept send that became empty as unreadable, and offers no new sale",async()=>{
+  keepSend();await mount();localStorage.setItem(key,"");await click("Show older sales");
+  expect(container.textContent).toContain(WARNING);expect(labels()).toContain(LEAVE);expect(labels()).not.toContain("Enter a sale by hand");expect(localStorage.getItem(key)).toBe("");
+ });
  it("keeps that warning when older sales are shown after a send with no answer",async()=>{
   keepSend();await mount();localStorage.setItem(key,"corrupt");await click("Show older sales");
   expect(container.textContent).toContain(WARNING);expect(labels()).toContain(LEAVE);
