@@ -96,6 +96,20 @@ describe("variance-port & agent registry wiring", () => {
     });
   });
 
+  it("labels a wine compared between other counts than the stated window, and only that wine", async () => {
+    const [pkg] = sampleView().packages;
+    const window = { openingBasis: "count" as const, openingSessionIds: [], closingSessionIds: [id(401)] };
+    vi.mocked(readLiveReconciliationWindow).mockResolvedValue(sampleView({ packages: [
+      { ...pkg, window: { ...window, openingAt: OPEN_AT, cutoff: CLOSE_AT } },
+      { ...pkg, packageId: id(202), window: { ...window, openingAt: OPEN_AT, cutoff: "2026-12-20T22:45:00.000000Z" } },
+    ] }));
+    const ports = createAgentToolPorts(FAKE_CLIENT, NOW);
+    const read = await ports.variance!.readVariance({ businessId: id(1), venueId: id(2), actorId: id(11), actorUserId: id(10) }, { includePos: true });
+    expect(read.packages.map((row) => row.label)).toEqual([
+      pkg.label, `${pkg.label} (counted 2026-12-20 16:00 UTC to 2026-12-20 22:45 UTC)`,
+    ]);
+  });
+
   it("caches repeated identical scope+query calls within one turn", async () => {
     vi.mocked(readLiveReconciliationWindow).mockResolvedValue(sampleView());
     const ports = createAgentToolPorts(FAKE_CLIENT, NOW);

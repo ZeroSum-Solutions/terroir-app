@@ -25,12 +25,25 @@ function mapCitation(citation: EvidenceCitation): VarianceCitation {
   };
 }
 
+const minute = (instant: string) => `${instant.slice(0, 10)} ${instant.slice(11, 16)} UTC`;
+
+/** The snapshot states one window. A wine compared between other counts says so in its label. */
+function labelWithWindow(pkg: ScopedPackageReconciliation, view: LiveReconciliationView): string {
+  const own = pkg.window;
+  if (!own || (own.cutoff === view.cutoff && (own.openingAt === null || own.openingAt === view.openingAt))) return pkg.label;
+  return own.openingAt
+    ? `${pkg.label} (counted ${minute(own.openingAt)} to ${minute(own.cutoff)})`
+    : `${pkg.label} (counted ${minute(own.cutoff)})`;
+}
+
 function mapPackage(
   pkg: ScopedPackageReconciliation,
+  view: LiveReconciliationView,
   businessId: string,
   venueId: string,
 ): VariancePackageRow {
   const citations = pkg.citations.map(mapCitation);
+  const label = labelWithWindow(pkg, view);
   if (pkg.status === "unavailable") {
     return {
       status: "unavailable",
@@ -38,7 +51,7 @@ function mapPackage(
       venueId,
       packageId: pkg.packageId,
       wineId: pkg.wineId,
-      label: pkg.label,
+      label,
       vintageYear: pkg.vintageYear,
       packageVolumeMl: pkg.packageVolumeMl,
       countedMl: pkg.counted,
@@ -53,7 +66,7 @@ function mapPackage(
     venueId,
     packageId: pkg.packageId,
     wineId: pkg.wineId,
-    label: pkg.label,
+    label,
     vintageYear: pkg.vintageYear,
     packageVolumeMl: pkg.packageVolumeMl,
     openingMl: pkg.openingMl,
@@ -85,7 +98,7 @@ function toSnapshot(view: LiveReconciliationView, observedAt: string): VarianceS
     cutoff: view.cutoff,
     observedAt,
     ...(view.unavailableReason ? { unavailableReason: view.unavailableReason } : {}),
-    packages: view.packages.map((pkg) => mapPackage(pkg, businessId, venueId)),
+    packages: view.packages.map((pkg) => mapPackage(pkg, view, businessId, venueId)),
     unmappedCount: view.unmappedPos?.status === "unavailable" ? null : view.unmappedCount,
     ...(view.unmappedPos ? { unmappedPosStatus: view.unmappedPos.status } : {}),
   };
