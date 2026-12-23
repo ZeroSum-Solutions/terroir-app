@@ -1,6 +1,7 @@
 import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import { EXACT, NO_MATCH, WORD_START, asTyped, firmKind, matchName, nameIndex, type NameIndex } from "./name-match";
 import { parseQuery, spellingHint, type NameTerm, type Term } from "./parse-query";
+import { plainWords, uncheckedWords } from "./plain-question";
 import { listWords, valueWord } from "./plain-words";
 import { grapeKeys } from "./recorded-facts";
 import { firmWords, labelCautions } from "./label-cautions";
@@ -39,6 +40,7 @@ export type WineSearch = {
   /** Words that match no label in stock and say nothing the recorded facts can answer. */ notUsed: string[];
   /** Words that may be wanted or refused. */ unclear: string[];
   /** A dish, grape or style that a word in `notUsed` may have been meant as. */ didYouMean: string[];
+  /** Only for a `question`: every word that was not used and does more than ask. With one, no wine answers the whole question. */ unchecked: string[];
   usesGuide: boolean;
 };
 /** Optional closeness scores by package. They only settle ties between wines the facts rank the same. */
@@ -58,10 +60,12 @@ const LEFT_OUT_ORDER: readonly LeftOutWine["reason"][] = ["facts_not_recorded", 
  * Finds wines in stock by name, by recorded style, sweetness, body and grape, and by dish.
  * Works only on the wines it is given: it reads nothing, asks no provider and invents no fact.
  */
-export function findWines(candidates: readonly AdviceCandidate[], query: string, options: { similarity?: Similarity } = {}): WineSearch {
+export function findWines(candidates: readonly AdviceCandidate[], query: string, options: { similarity?: Similarity; /** The request is a whole question someone typed, not words for a search box. */ question?: boolean } = {}): WineSearch {
   const stock: Indexed[] = candidates.filter(inStock).sort(byName).map(wine => ({ wine, index: nameIndex(wine) }));
-  const parsed = readRequest(stock, query);
-  if (!parsed.words.length) return literalSearch(stock, query);
+  let plain: ReadonlySet<string> = options.question ? plainWords(query, false) : new Set();
+  let parsed = readRequest(stock, query, plain);
+  if (options.question && parsed.terms.some(t => t.kind === "dish")) parsed = readRequest(stock, query, plain = plainWords(query, true));
+  if (!parsed.words.length) return literalSearch(stock, query, options.question);
 
   const wantedNames = parsed.terms.filter((t): t is NameTerm => t.kind === "name" && !t.ruledOut);
   const firm = wantedNames.filter(t => firmKind(t.target) !== null);
@@ -85,7 +89,7 @@ export function findWines(candidates: readonly AdviceCandidate[], query: string,
     const mayBeFirm = !isFirm && index.vintageUnknown && meetsFirm(index, firm.filter(t => firmKind(t.target) !== "vintage"));
     // A year or size nobody has leaves the rest of the request to find the closest wines.
     if (!isFirm && terms.length === firm.length) { if (mayBeFirm) leftOut.push({ packageId: wine.packageId, reason: "vintage_unknown", fields: [] }); continue; }
-    const verdict = judge(wine, index, weighWine(wine, terms, index), {
+    const verdict = judge(wine, index, weighWine(wine, terms, index, options.question), {
       wholeLabel: isWholeLabel(index, parsed.words, terms), hasName: required.length > 0, onlyNames, isFirm,
       // A slip only counts when nothing in stock matches the word as typed.
       hasRequired: required.every(t => matchName(index, t.target) >= Math.min(quality.get(t)!, WORD_START)),
@@ -100,17 +104,21 @@ export function findWines(candidates: readonly AdviceCandidate[], query: string,
   if (!noneFits) leftOut.push(...undated);
   const closeness = (wine: AdviceCandidate) => { const value = options.similarity?.get(wine.packageId); return value !== undefined && Number.isFinite(value) ? value : 0; };
   const inOrder = (list: Ranked[]) => list.sort((a, b) => a.tier - b.tier || b.nameQuality - a.nameQuality || b.score - a.score || closeness(b.wine) - closeness(a.wine) || byName(a.wine, b.wine)).map(r => r.match);
-  const notAnswered = missing.map(t => t.said[0]);
+  const notAnswered = missing.map(t => t.said[0]), refusedInVain = unanswered.map(t => `not ${t.said[0]}`);
+  // "Old Cellar Red": the small word belongs to the name that was found.
+  const inTheName = (word: string) => required.length > 0 && stock.some(s => s.index.words.has(word) && required.every(t => matchName(s.index, t.target) === EXACT));
+  const unchecked = options.question ? uncheckedWords(query, { ...parsed, skipped: parsed.skipped.filter(word => !inTheName(word)) },
+    [...notAnswered, ...refusedInVain, ...found.filter(t => !required.includes(t)).map(t => t.said[0])], plain) : [];
   return {
     matches: inOrder(ranked), leftOut: leftOut.sort((a, b) => LEFT_OUT_ORDER.indexOf(a.reason) - LEFT_OUT_ORDER.indexOf(b.reason)),
     nearest: noneFits ? { missing: missingFirm(firm, nearest.length ? nearest.map(r => nameIndex(r.wine)) : stock.map(s => s.index)), matches: inOrder(nearest) } : null,
-    understood: terms.map(describe), notUsed: [...notAnswered, ...unanswered.map(t => `not ${t.said[0]}`), ...parsed.ignored], unclear: parsed.unclear,
-    didYouMean: [...new Set(notAnswered.map(spellingHint).filter(word => word !== null))], usesGuide: terms.some(t => t.kind === "dish"),
+    understood: terms.map(describe), notUsed: [...notAnswered, ...refusedInVain, ...parsed.ignored], unclear: parsed.unclear,
+    didYouMean: [...new Set(notAnswered.map(spellingHint).filter(word => word !== null))], unchecked, usesGuide: terms.some(t => t.kind === "dish"),
   };
 }
 
-const readRequest = (stock: readonly Indexed[], query: string) =>
-  parseQuery(query, grapeKeys(stock.map(s => s.wine)), word => stock.some(s => matchName(s.index, { word }) >= WORD_START));
+const readRequest = (stock: readonly Indexed[], query: string, plain?: ReadonlySet<string>) =>
+  parseQuery(query, grapeKeys(stock.map(s => s.wine)), word => stock.some(s => matchName(s.index, { word }) >= WORD_START), plain);
 
 export type Explained = { match: WineMatch; usesGuide: boolean; /** Words of the request that nothing recorded answers. */ notUsed: string[]; /** Words that may be wanted or refused. */ unclear: string[] };
 /**
@@ -205,11 +213,11 @@ function describe(term: Term): string {
 }
 
 /** Signs that hold no letter or number at all are still looked for on the label as typed. */
-function literalSearch(stock: readonly Indexed[], query: string): WineSearch {
+function literalSearch(stock: readonly Indexed[], query: string, question = false): WineSearch {
   const typed = asTyped(query);
   const matches = typed ? stock.filter(s => s.index.label.includes(typed)) : [];
   return {
     matches: matches.map(({ wine }) => ({ packageId: wine.packageId, kind: "named", matchedName: [query.trim()], reasons: [], cautions: [], disagreements: [], unknown: [], grapesUnclear: false })),
-    leftOut: [], nearest: null, understood: [], notUsed: typed && !matches.length ? [query.trim()] : [], unclear: [], didYouMean: [], usesGuide: false,
+    leftOut: [], nearest: null, understood: [], notUsed: typed && !matches.length ? [query.trim()] : [], unclear: [], didYouMean: [], unchecked: question && !matches.length ? [query.trim()] : [], usesGuide: false,
   };
 }

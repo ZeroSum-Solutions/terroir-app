@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { limitRead, READ_LIMIT_MS, READ_TIMEOUT_MESSAGE, readFetch, ReadTimeoutError, type ReadInit } from "./read-fetch";
+import { limitRead, pauseReads, READ_LIMIT_MS, READ_TIMEOUT_MESSAGE, readFetch, ReadTimeoutError, type ReadInit } from "./read-fetch";
 
 const URL_PATH = "/api/pilot/workspaces";
 /** Settles to what happened, so a pending promise can be told apart from a finished one. */
@@ -86,6 +86,54 @@ describe("time-limited read", () => {
     }
     await expect(readFetch(URL_PATH, { body: "{}" } as unknown as ReadInit)).rejects.toBeInstanceOf(TypeError);
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("reads held while signing out", () => {
+  /** Answers when told to, and fails when stopped, as a browser does. */
+  function network() {
+    const sent: { signal: AbortSignal; answer: () => void }[] = [];
+    vi.stubGlobal("fetch", vi.fn((_url: string, { signal }: { signal: AbortSignal }) => new Promise<Response>((resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason));
+      sent.push({ signal, answer: () => resolve(new Response(new ReadableStream({ start(stream) { signal.addEventListener("abort", () => stream.error(signal.reason)); setTimeout(() => { if (!signal.aborted) { stream.enqueue(new TextEncoder().encode("{}")); stream.close(); } }, 100); } }))) });
+    })));
+    return sent;
+  }
+  const settle = () => vi.advanceTimersByTimeAsync(0);
+
+  it("stops a read that has no answer yet, sends nothing meanwhile, and sends it again afterwards", async () => {
+    const sent = network();
+    const seen = watch(readFetch(URL_PATH)); await settle();
+    const resume = pauseReads(); const later = watch(readFetch(URL_PATH)); await settle();
+    expect(sent).toHaveLength(1); expect(sent[0].signal.aborted).toBe(true); expect([seen.state, later.state]).toEqual(["pending", "pending"]);
+    resume(); await settle();
+    expect(sent).toHaveLength(3); sent[1].answer(); sent[2].answer(); await settle();
+    expect([seen.state, later.state]).toEqual(["resolved", "resolved"]);
+  });
+
+  it("leaves an answer that has begun to arrive alone", async () => {
+    const sent = network();
+    const reading = readFetch(URL_PATH); await settle(); sent[0].answer();
+    const response = await reading;
+    const resume = pauseReads(); const seen = watch(response.json());
+    await vi.advanceTimersByTimeAsync(100);
+    expect(seen).toEqual({ state: "resolved", value: {} }); resume();
+  });
+
+  it("waits for every pause to end, and ending one twice counts once", async () => {
+    const sent = network();
+    const [first, second] = [pauseReads(), pauseReads()]; void watch(readFetch(URL_PATH));
+    first(); first(); await settle(); expect(sent).toHaveLength(0);
+    second(); await settle(); expect(sent).toHaveLength(1); sent[0].answer(); await settle();
+  });
+
+  it("still ends at the time limit or when the caller stops, and then never sends", async () => {
+    const sent = network(); const caller = new AbortController();
+    const resume = pauseReads();
+    const slow = watch(readFetch(URL_PATH)); const left = watch(readFetch(URL_PATH, { signal: caller.signal }));
+    caller.abort(); await settle(); expect(left.value).toBe(caller.signal.reason);
+    await vi.advanceTimersByTimeAsync(READ_LIMIT_MS); expect(slow.value).toBeInstanceOf(ReadTimeoutError);
+    resume(); await settle(); expect(sent).toHaveLength(0);
   });
 });
 
