@@ -15,6 +15,7 @@ function onStorage(method:"getItem"|"setItem"|"removeItem"){const spy=vi.spyOn(l
 afterEach(async()=>{await act(async()=>{for(const answer of [...sends,...reads])answer(Response.json({},{status:503}));});for(const spy of spied.splice(0))spy.mockRestore();await act(async()=>root.unmount());document.body.innerHTML="";vi.restoreAllMocks();vi.unstubAllGlobals();});
 const labels=()=>[...container.querySelectorAll("button")].map(b=>b.textContent?.trim());
 async function click(label:string){const b=[...container.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent?.trim()===label);if(!b)throw new Error(`Missing ${label}`);await act(async()=>b.click());}
+async function fill(label:string,value:string){const e=container.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(e,value);e.dispatchEvent(new Event("input",{bubbles:true}));});}
 async function mount(){await act(async()=>root.render(<PosPanel actorUserId={actorUserId} scope={scope}/>));await click("Sales records");}
 const key=posKey(actorUserId,scope);
 const denied={actorUserId,scope,permission:false,packages:[],observations:[],events:[],links:[]};
@@ -105,6 +106,28 @@ describe("a sale whose request is still running",()=>{
   await click(RETRY);expect(sends).toHaveLength(1);expect(container.textContent).toContain("still being sent");expect(leaves()).toBe(true);expect(unloads()).toBe(true);
   await reply(sends[0],acknowledged());expect(localStorage.getItem(key)).toBe(raw);
   await click(RETRY);expect(sends).toHaveLength(2);expect(container.textContent).not.toContain("still being sent");await reply(sends[1],acknowledged());expect(container.textContent).toContain("Sales record saved");
+ });
+});
+describe("work still running when the person leaves or drops an edit",()=>{
+ const LEAVE="Leave without sales edits",enabled=(label:string)=>[...container.querySelectorAll("button")].find(b=>b.textContent===label)?.disabled===false;
+ it("ends a send: its answer writes and shows nothing, and the kept record stays not confirmed",async()=>{
+  keepSend();const raw=localStorage.getItem(key);await mount();holding=true;await click("Test file saved");await click(RETRY);
+  const broken=onStorage("getItem").mockImplementation(()=>{throw new Error("unavailable");});await reply(reads[0],Response.json(allowed));
+  await click(LEAVE);broken.mockRestore();const touched=watch();await reply(sends[0],acknowledged());
+  expect(touched()).toEqual([]);expect(localStorage.getItem(key)).toBe(raw);expect(container.textContent).not.toContain("Sales record saved");expect(leaves()).toBe(true);
+ });
+ it.each(["Show older sales","Test file saved"])("ends a read on leaving (%s), and leaves nothing waiting for it",async start=>{
+  localStorage.setItem(key,"corrupt");await mount();holding=true;await click(start);await click(LEAVE);
+  localStorage.removeItem(key);keepSend();const touched=watch();await reply(reads[0],Response.json(allowed));
+  expect(touched()).toEqual([]);expect(container.textContent).not.toContain(LABEL);expect(leaves()).toBe(true);
+  expect(container.textContent).not.toContain("Updating sales records");expect(enabled("Show older sales")).toBe(true);
+  holding=false;await click(start==="Show older sales"?start:AGAIN);expect(container.textContent).toContain(LABEL);
+ });
+ it("ends a read on dropping an unsaved edit",async()=>{
+  await mount();await click("Enter a sale by hand");const broken=[onStorage("getItem"),onStorage("setItem")];for(const spy of broken)spy.mockImplementation(()=>{throw new Error("unavailable");});
+  await fill("Till record number","Synthetic-5");await click("Use what is saved");holding=true;await click("Show older sales");await click("Drop my last change");
+  for(const spy of broken)spy.mockRestore();const touched=watch();await reply(reads[0],Response.json(allowed));
+  expect(touched()).toEqual([]);expect(labels()).not.toContain("Enter a sale by hand");expect(leaves()).toBe(true);expect(enabled("Show older sales")).toBe(true);
  });
 });
 /** Whether the workspace menu, or closing the page, may leave this screen. */
