@@ -42,6 +42,26 @@ describe("a slow connection", () => {
     expect(settled).toHaveBeenCalledWith({ ok: false, status: 0, code: "TIMEOUT", message: READ_TIMEOUT_MESSAGE });
   });
 
+  const NO_ACCESS = "You don’t have access to this. Check which account is signed in.";
+
+  it.each([
+    ["never come", never],
+    ["can't be read", async () => { throw new SyntaxError("not JSON"); }],
+  ])("says that access was refused when the words of a 403 %s", async (_how, json) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 403, json })));
+    const sent = sendSetup(URL, z.object({}), { body: {}, refusalWait: 1_000 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await sent).toEqual({ ok: false, status: 403, code: "HTTP_403", message: NO_ACCESS });
+  });
+
+  it("leaves no timer behind once the words of a 403 are read", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code: "SETUP_NOT_OWNER", message: "Only an owner can." }, { status: 403 })));
+    expect(await sendSetup(URL, z.object({}), { body: {}, refusalWait: 1_000 })).toMatchObject({ status: 403, message: "Only an owner can." });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   const refusedLate = () => new Promise((done) => setTimeout(done, READ_LIMIT_MS - 500, { ok: false, status: 403, json: never }));
 
   it("counts a 403 whose words are still missing at the limit as a refusal, not as a timeout", async () => {
@@ -50,7 +70,7 @@ describe("a slow connection", () => {
     const settled = vi.fn();
     void sendSetup(URL, z.object({}), { refusalWait: 1_000 }).then(settled);
     await vi.advanceTimersByTimeAsync(READ_LIMIT_MS);
-    expect(settled).toHaveBeenCalledWith(expect.objectContaining({ ok: false, status: 403, code: "HTTP_403" }));
+    expect(settled).toHaveBeenCalledWith(expect.objectContaining({ ok: false, status: 403, code: "HTTP_403", message: NO_ACCESS }));
   });
 
   it("stays quiet when the page stops a read after its 403 arrived", async () => {

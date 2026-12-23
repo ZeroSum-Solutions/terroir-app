@@ -22,14 +22,18 @@ export const UNREADABLE = {
   read: "Terroir sent an answer this page can't read.",
 };
 
-const NO_WORDS = "Setup is unavailable right now. Try again in a moment.";
+/** For a refusal or failure that came without words of its own. */
+const wordsFor = (status: number) => status === 401 ? "Sign in again to continue."
+  : status === 403 ? "You don’t have access to this. Check which account is signed in." : "Setup is unavailable right now. Try again in a moment.";
 
 type Answer = { response: Response; payload: unknown };
 async function answerOf(sent: Promise<Response>, refusalWait: number | undefined, onDenied: () => void): Promise<Answer> {
   const response = await sent, body = response.json().catch(() => null);
   if (response.status !== 403 || refusalWait === undefined) return { response, payload: await body };
   onDenied();
-  return { response, payload: await Promise.race([body, new Promise<null>((done) => setTimeout(done, refusalWait, null))]) };
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<null>((done) => { timer = setTimeout(done, refusalWait, null); });
+  return { response, payload: await Promise.race([body, late]).finally(() => clearTimeout(timer)) };
 }
 
 /**
@@ -50,11 +54,11 @@ export async function sendSetup<T>(url: string, schema: z.ZodType<T>, options: {
       return parsed.success ? { ok: true, data: parsed.data } : { ok: false, status: 502, code: "SETUP_UNREADABLE", message: UNREADABLE[kind] };
     }
     const body = (payload && typeof payload === "object" ? payload : {}) as { code?: unknown; message?: unknown; error?: unknown };
-    const message = typeof body.message === "string" ? body.message : typeof body.error === "string" ? body.error : response.status === 401 ? "Sign in again to continue." : NO_WORDS;
+    const message = typeof body.message === "string" ? body.message : typeof body.error === "string" ? body.error : wordsFor(response.status);
     return { ok: false, status: response.status, code: typeof body.code === "string" ? body.code : `HTTP_${response.status}`, message };
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") return { ok: false, status: 0, code: "ABORTED", message: "" };
-    if (error instanceof ReadTimeoutError && denied) return { ok: false, status: 403, code: "HTTP_403", message: NO_WORDS };
+    if (error instanceof ReadTimeoutError && denied) return { ok: false, status: 403, code: "HTTP_403", message: wordsFor(403) };
     if (error instanceof ReadTimeoutError) return { ok: false, status: 0, code: "TIMEOUT", message: error.message };
     return { ok: false, status: 0, code: "OFFLINE", message: NO_ANSWER[kind] };
   }
