@@ -1,3 +1,4 @@
+import { GoTrueClient } from "@supabase/supabase-js";
 import { vi } from "vitest";
 
 /**
@@ -93,6 +94,15 @@ export function rewriteCookie(changes: { access_token?: string; refresh_token?: 
   const stored = JSON.parse(Buffer.from(cookieValues.get(COOKIE)!.replace("base64-", ""), "base64url").toString()) as object;
   cookieValues.set(COOKIE, `base64-${Buffer.from(JSON.stringify({ ...stored, ...changes })).toString("base64url")}`);
 }
+/** Each leaves a cookie the Auth client throws on: one it can't decode, or one due for renewal with nothing to renew from. */
+export const cookieBreakers = (): (() => void)[] => {
+  // The client reads the cookie a second time on its own, to announce it, and nobody catches that. The server only logs it.
+  vi.spyOn(GoTrueClient.prototype as unknown as { _emitInitialSession(): Promise<void> }, "_emitInitialSession").mockResolvedValue();
+  return [
+    () => { cookieValues.set(COOKIE, "base64-%%%"); },
+    ...["", null, 7].map((refresh) => () => rewriteCookie({ refresh_token: refresh as string, expires_at: secondsFromNow(30) })),
+  ];
+};
 export const secondsFromNow = (seconds: number): number => Math.floor(clock.now / 1000) + seconds;
 export const signedInCookie = (): boolean => cookieValues.has(COOKIE);
 /** Tokens each request carried, in order, without the password check's own sign-in. */

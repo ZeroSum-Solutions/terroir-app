@@ -15,6 +15,9 @@ export type ChangePasswordRequest = z.infer<typeof changePasswordRequestSchema>;
 
 export const passwordChangedSchema = z.object({ changed: z.literal(true), otherDevicesSignedOut: z.boolean() }).strict();
 export const passwordRefusalSchema = z.object({ code: z.string(), message: z.string().min(1) });
+/** What the app's request gate answers before a route runs. */
+export const gateRefusalSchema = z.object({ message: z.literal("Request not allowed.") }).strict();
+export const NOT_ALLOWED = "The app refused this request, so nothing was changed. Reload the page, then try again.";
 
 export const NEW_PASSWORD_MIN = 8;
 /** Auth stores no more than this many bytes of a password and refuses a longer one. */

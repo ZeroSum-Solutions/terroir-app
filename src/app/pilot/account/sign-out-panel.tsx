@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { isSigningOut, onSigningOutChange, signOutOfPilot, type SignOutScope } from "@/lib/pilot/sign-out";
+import { isSigningOutHere, onSigningOutChange, signOutOfPilot, type SignOutScope } from "@/lib/pilot/sign-out";
 import { ACCESS_LINGERS } from "@/lib/pilot/account-contract";
 import { CARD, useAnswerGuard } from "../setup/setup-api";
 
@@ -17,7 +17,7 @@ export function SignOutPanel({ accountKnown, onSessionEnded, onSomeoneElse }: {
 }) {
   const [busy, setBusy] = useState<SignOutScope | null>(null);
   // The menu may be signing this device out, and that can't be widened once it is sent.
-  const underway = useSyncExternalStore(onSigningOutChange, isSigningOut, () => false);
+  const underway = useSyncExternalStore(onSigningOutChange, isSigningOutHere, () => false);
   const held = underway && busy === null;
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -64,7 +64,7 @@ export function SignOutPanel({ accountKnown, onSessionEnded, onSomeoneElse }: {
         </div>
       ) : (
         <div className="mt-md flex flex-wrap gap-sm">
-          <PressButton busy={busy === "this-device"} disabled={held} onClick={() => void leave("this-device")}>{busy ? "Signing out…" : "Sign out on this device"}</PressButton>
+          <PressButton busy={busy !== null} disabled={held} onClick={() => void leave("this-device")}>{busy ? "Signing out…" : "Sign out on this device"}</PressButton>
           {accountKnown ? <PressButton ref={open} disabled={busy !== null || held} onClick={() => { setProblem(null); setAsking(true); }}>Sign out on every device</PressButton> : null}
         </div>
       )}

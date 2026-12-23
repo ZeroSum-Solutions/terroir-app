@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
+import { confirmedAccountId } from "@/lib/pilot/page-account";
 import { AccountScreen } from "./account-screen";
 
 type Answer = () => Response | Promise<Response>;
@@ -65,6 +66,10 @@ describe("the account page", () => {
     answers.account = person("a1", null);
     const container = await mount();
     expect(container.querySelector("form")).toBeNull(); expect(container.textContent).toContain("no email address");
+    // Nor while a return to the tab reads the account again.
+    answers.account = () => new Promise<Response>(() => {});
+    await cameBack();
+    expect(container.querySelector("form")).toBeNull(); expect(container.textContent).toContain("no email address");
   });
 });
 
@@ -106,8 +111,14 @@ describe("changing the password", () => {
     expect(document.activeElement).toBe(field(container, "currentPassword")); expect(field(container, "currentPassword").value).toBe(""); expect(field(container, "newPassword").value).toBe("a-new-password");
   });
 
+  it("says nothing was changed when the app's own gate refused the request", async () => {
+    answers.password = status(403, { message: "Request not allowed." });
+    const container = await mount(); type(container); await submit(container);
+    expect(alertText(container)).toContain("so nothing was changed");
+  });
+
   it("claims neither outcome when the answer is lost or unreadable", async () => {
-    for (const lost of [() => Promise.reject(new TypeError("offline")), status(200, { ok: true }), () => new Response("<html>wifi</html>"), status(502, { error: "bad gateway" })]) {
+    for (const lost of [() => Promise.reject(new TypeError("offline")), status(200, { ok: true }), () => new Response("<html>wifi</html>"), status(502, { error: "bad gateway" }), status(403, { error: "blocked" })]) {
       answers.password = lost;
       const container = await mount(); type(container); await submit(container);
       expect(alertText(container)).toContain("may or may not be the new one");
@@ -154,6 +165,69 @@ describe("another person on the same device", () => {
     answers.account = () => new Promise<Response>(() => {});
     await act(async () => announcePilotSessionChange());
     expect(container.querySelector("form")).toBeNull(); expect(container.textContent).not.toContain("second@example.test");
+  });
+});
+
+describe("answers that arrive after the person changed", () => {
+  const second = person("b2", "second@example.test");
+  const held = () => { let done!: (response: Response) => void; return { answer: () => new Promise<Response>((resolve) => { done = resolve; }), reply: (code: number, body: unknown = null) => act(async () => done(status(code, body)() as Response)) }; };
+
+  it("ignores the earlier person's account when it lands before the page has drawn the change", async () => {
+    let done!: (response: Response) => void;
+    answers.account = () => new Promise<Response>((resolve) => { done = resolve; });
+    const container = await mount();
+    const draft = "terroir:pilot-setup:b2:draft"; sessionStorage.setItem(draft, "typed");
+    answers.account = second;
+    await act(async () => {
+      // The change is known at once; React stops the first read only when this block ends.
+      announcePilotSessionChange(); done(Response.json({ accountId: "a1", email: "first@example.test" }));
+      await new Promise((settled) => setTimeout(settled));
+      expect(confirmedAccountId()).toBeNull();
+    });
+    expect(sessionStorage.getItem(draft)).toBe("typed"); sessionStorage.clear();
+    expect(container.querySelector('[data-testid="account-email"]')?.textContent).toBe("second@example.test");
+  });
+
+  it("says nothing to the next person about an earlier one's password change", async () => {
+    const change = held(); answers.password = change.answer;
+    const container = await mount(); type(container); await submit(container);
+    answers.account = second;
+    await act(async () => announcePilotSessionChange());
+    await change.reply(409, { code: "ACCOUNT_CHANGED", message: "Someone else is signed in on this device now, so nothing was changed." });
+    expect(alertText(container)).toBeNull();
+  });
+
+  it("drops the \"someone else\" notice when a third person signs in", async () => {
+    answers.signOut = status(409);
+    const container = await mount();
+    answers.account = second;
+    await act(async () => button(container, "Sign out on this device").click());
+    expect(alertText(container)).toContain("Someone else is signed in");
+    answers.account = person("c3", "third@example.test");
+    await act(async () => announcePilotSessionChange());
+    expect(alertText(container)).toBeNull();
+  });
+
+  it("leaves the next person's sign-out buttons usable while an earlier request hangs", async () => {
+    answers.signOut = held().answer;
+    const container = await mount();
+    await act(async () => button(container, "Sign out on this device").click());
+    answers.account = second;
+    await act(async () => announcePilotSessionChange());
+    expect(button(container, "Sign out on this device").disabled).toBe(false);
+    answers.signOut = status(204);
+    await act(async () => button(container, "Sign out on this device").click());
+    expect(sent.at(-1)?.url).toBe("/api/pilot/session?account=b2"); expect(leave).toHaveBeenCalledExactlyOnceWith("/login");
+  });
+
+  it("keeps the button busy when the account can't be read while every device is being signed out", async () => {
+    const wide = held(); answers.signOut = wide.answer;
+    const container = await mount();
+    await act(async () => button(container, "Sign out on every device").click());
+    await act(async () => button(container, "Yes, sign out everywhere").click());
+    answers.account = status(503); await cameBack();
+    expect(button(container, "Signing out…").getAttribute("aria-busy")).toBe("true");
+    await wide.reply(503);
   });
 });
 

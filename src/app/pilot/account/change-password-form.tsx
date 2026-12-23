@@ -4,7 +4,7 @@ import { useId, useRef, useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { recheckAccount } from "@/lib/pilot/page-account";
 import {
-  ACCESS_LINGERS, ACCOUNT_CHANGED, CURRENT_PASSWORD_WRONG, NEW_PASSWORD_MIN, PASSWORD_OUTCOME_UNKNOWN,
+  ACCESS_LINGERS, ACCOUNT_CHANGED, CURRENT_PASSWORD_WRONG, NEW_PASSWORD_MIN, NOT_ALLOWED, PASSWORD_OUTCOME_UNKNOWN, gateRefusalSchema,
   passwordChangedSchema, passwordProblem, passwordRefusalSchema, type ChangePasswordRequest,
 } from "@/lib/pilot/account-contract";
 import { CARD, INPUT, useAnswerGuard, useLeaveGuard } from "../setup/setup-api";
@@ -26,7 +26,10 @@ async function sendChange(body: ChangePasswordRequest): Promise<Outcome> {
       return changed.success ? { kind: "changed", otherDevicesSignedOut: changed.data.otherDevicesSignedOut } : unknown;
     }
     const refusal = passwordRefusalSchema.safeParse(payload);
-    return refusal.success ? { kind: "refused", ...refusal.data, signedOut: response.status === 401 } : unknown;
+    if (refusal.success) return { kind: "refused", ...refusal.data, signedOut: response.status === 401 };
+    // The app's own gate refuses with a message and no code, before anything is sent to Auth.
+    return response.status === 403 && gateRefusalSchema.safeParse(payload).success
+      ? { kind: "refused", code: "NOT_ALLOWED", message: NOT_ALLOWED, signedOut: false } : unknown;
   } catch {
     return unknown;
   }
@@ -74,11 +77,11 @@ export function ChangePasswordForm({ accountId, email, checking, onSignedOut, on
     inFlight.current = true; setSending(true); setNotice(null); setVisible(false); onSomeoneElse(null);
     const current = answerGuard();
     const outcome = await sendChange(body);
-    // Who is here now: the typed passwords go with the form when the page finds out.
-    if (outcome.kind === "refused" && outcome.code === ACCOUNT_CHANGED) { onSomeoneElse(outcome.message); if (current()) { inFlight.current = false; setSending(false); recheckAccount(); } return; }
     // Someone else may be here now, and the answer is not about them. It can carry a renewed sign-in, so ask who is.
     if (!current()) { recheckAccount(); return; }
     inFlight.current = false; setSending(false);
+    // The page has yet to notice who is here now. The typed passwords go with the form when it does.
+    if (outcome.kind === "refused" && outcome.code === ACCOUNT_CHANGED) { onSomeoneElse(outcome.message); recheckAccount(); return; }
     if (outcome.kind === "changed") {
       formRef.current?.reset();
       setNotice(outcome.otherDevicesSignedOut

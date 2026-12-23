@@ -27,11 +27,14 @@ export function isSessionEnded(error: AuthFailure): boolean {
  * of the request sends that token and never looks at the cookie again.
  *
  * Only a swapped session is written back, at once, because its old refresh token no longer works. A failure writes
- * nothing: the caller decides what becomes of the cookie.
+ * nothing: the caller decides what becomes of the cookie. A cookie that can't be read holds no sign-in.
  */
 export async function pinSession(): Promise<PinnedSession | NoSession> {
   const { client, persistSessionCookies } = await createVerifiedSessionClient();
-  const { data, error } = await client.auth.getSession();
+  // The client returns every failure of Auth's. It throws only for a cookie it can't decode or renew from.
+  const read = await client.auth.getSession().catch((error: AuthFailure) => ({ unreadable: error }));
+  if ("unreadable" in read) return { ended: true, error: read.unreadable };
+  const { data, error } = read;
   // 400 is how Auth refuses a refresh token it doesn't accept.
   if (error) return { ended: isSessionEnded(error) || error.status === 400, error };
   if (!data.session) return { ended: true, error: null };

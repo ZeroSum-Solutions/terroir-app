@@ -30,7 +30,7 @@ function whoText(state: AccountState): string {
  */
 export function useMenuSignOut(pathname: string, signedOut: boolean) {
   const [leaving, setLeaving] = useState(false);
-  // `lasting` stays through the session change it is about: it tells the person here now why nothing happened.
+  // `lasting` stays through the one session change it is about: it tells the person here now why nothing happened.
   const [problem, setProblem] = useState<{ text: string; lasting: boolean } | null>(null);
   const [shownOn, setShownOn] = useState(pathname);
   const answerGuard = useAnswerGuard();
@@ -43,7 +43,7 @@ export function useMenuSignOut(pathname: string, signedOut: boolean) {
     const changed = (event: Event) => {
       if (isPilotVisibilityCheck(event)) return;
       setLeaving(false);
-      setProblem((said) => said?.lasting ? said : null);
+      setProblem((said) => said?.lasting ? { ...said, lasting: false } : null);
       // Signing out takes setup typing with it. The same person signing in again keeps theirs.
       if (isSigningOut()) clearSetupStorage();
     };

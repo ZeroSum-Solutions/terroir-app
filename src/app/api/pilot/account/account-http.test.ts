@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
 import { safeErrorName } from "@/lib/observability/failure-report";
 import {
-  PUBLIC_KEY, alice, calls, clock, jar, refusal, replies, resetFakeAuth, rewriteCookie, secondsFromNow, sent, signInAs, signedInCookie, victim, written,
+  PUBLIC_KEY, alice, calls, clock, cookieBreakers, jar, refusal, replies, resetFakeAuth, rewriteCookie, secondsFromNow, sent, signInAs, signedInCookie, victim, written,
 } from "@/lib/auth/fake-auth.test-helper";
 
 const noteFailure = vi.hoisted(() => vi.fn());
@@ -15,6 +15,8 @@ const origin = "http://127.0.0.1:3100";
 const typed = { accountId: alice.id, currentPassword: alice.password, newPassword: "brand-new-Secret-2", confirmation: "brand-new-Secret-2" };
 const CHECK = "POST token?grant_type=password";
 const RENEW = "POST token?grant_type=refresh_token";
+/** What a gateway in between answers: no word of Auth's own. */
+const page = (status: number) => () => new Response("<html>blocked</html>", { status });
 const unreachable = () => { throw new TypeError("transport detail"); };
 
 function request(body: unknown = typed, requestOrigin: string | null = origin, address = "192.0.2.1") {
@@ -33,6 +35,8 @@ async function change(...args: Parameters<typeof request>) {
   expect(noteFailure.mock.calls.length > 0).toBe(response.status === 503);
   return { status: response.status, body: JSON.parse(text) as Record<string, unknown>, headers: response.headers };
 }
+/** Failure records written to stderr. */
+const records = () => vi.mocked(console.error).mock.calls.filter(([line]) => String(line).startsWith("{")).map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
 const asked = (what: string) => calls.filter((call) => call.what === what).length;
 
 beforeEach(() => {
@@ -66,6 +70,16 @@ describe("who is signed in", () => {
       const response = await accountResponse();
       expect(response.status).toBe(status); expect(await response.text()).not.toContain("transport detail");
     }
+  });
+
+  it("keeps the person signed in when Auth throttles or fails a renewal, and names the failure", async () => {
+    for (const reply of [refusal(429), refusal(500)]) {
+      noteFailure.mockClear(); await signInAs(alice); rewriteCookie({ expires_at: secondsFromNow(30) }); replies.set(RENEW, reply);
+      expect((await accountResponse()).status).toBe(503);
+      expect(signedInCookie()).toBe(true); expect(written).toEqual([]); expect(noteFailure).toHaveBeenCalledOnce();
+    }
+    replies.clear();
+    expect((await accountResponse()).status).toBe(200); expect(written).toHaveLength(1);
   });
 });
 
@@ -158,6 +172,14 @@ describe("whose password", () => {
     }
   });
 
+  it("treats a cookie that can't be read or renewed from as signed out, not as a failure", async () => {
+    for (const broken of cookieBreakers()) {
+      await signInAs(alice); broken();
+      expect(await change()).toMatchObject({ status: 401, body: { code: "SIGNED_OUT" } }); expect((await accountResponse()).status).toBe(401);
+      expect(calls).toEqual([]);
+    }
+  });
+
   it("points an account without an email away from this form", async () => {
     await signInAs(alice); replies.set("GET user", () => Response.json({ id: alice.id }));
     expect(await change()).toMatchObject({ status: 409, body: { code: "NO_EMAIL" } });
@@ -190,12 +212,15 @@ describe("checking the current password", () => {
     for (const first of [refusal(500), refusal(404), unreachable]) {
       __resetRateLimitForTests(); replies.clear(); await signInAs(alice); replies.set(END, [first]);
       expect((await change()).status).toBe(200);
-      expect(asked(END)).toBe(2);
+      expect(asked(END)).toBe(2); expect(records()).toEqual([]);
     }
     __resetRateLimitForTests(); replies.clear(); await signInAs(alice); replies.set(END, refusal(500));
     expect((await change()).status).toBe(200); expect(asked(END)).toBe(2);
+    // The answer is a success, so the session left open is recorded by itself, with nothing about whose it is.
+    expect(records()).toEqual([expect.objectContaining({ route: "/api/pilot/account/password", operation: "POST", errorCode: "CHECK_SESSION_LEFT_OPEN" })]);
+    vi.mocked(console.error).mockClear();
     __resetRateLimitForTests(); replies.clear(); await signInAs(alice); replies.set(END, refusal(403, "session_not_found"));
-    expect((await change()).status).toBe(200); expect(asked(END)).toBe(1);
+    expect((await change()).status).toBe(200); expect(asked(END)).toBe(1); expect(records()).toEqual([]);
   });
 
   it("refuses unusable input in plain words before any password is checked", async () => {
@@ -263,9 +288,16 @@ describe("what the change answers", () => {
     }
   });
 
-  it("claims neither outcome when the change was sent and no usable answer came back", async () => {
-    for (const reply of [refusal(504), refusal(500), unreachable]) {
+  it("keeps a refusal of the person apart from an ended sign-in and from a bad password", async () => {
+    for (const reply of [refusal(403, "user_banned"), refusal(404, "some_new_code")]) {
       replies.clear(); await signInAs(alice); replies.set("PUT user", reply);
+      expect(await change()).toMatchObject({ status: 503, body: { code: "PASSWORD_UNAVAILABLE", message: expect.stringContaining("Nothing was changed") } });
+    }
+  });
+
+  it("claims neither outcome when the change was sent and no usable answer came back", async () => {
+    for (const reply of [refusal(504), refusal(500), page(400), page(403), page(404), page(422), unreachable]) {
+      __resetRateLimitForTests(); replies.clear(); await signInAs(alice); replies.set("PUT user", reply);
       expect(await change()).toMatchObject({ status: 503, body: { code: "PASSWORD_OUTCOME_UNKNOWN", message: expect.stringContaining("may or may not") } });
       expect(safeErrorName(noteFailure.mock.calls[0][0])).toBe(reply === unreachable ? "TypeError" : "AuthApiError");
     }

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authErrorMessage } from "@/lib/auth/redirects";
 import { isPilotVisibilityCheck } from "./navigation-events";
 import { confirmAccount } from "./page-account";
-import { isSigningOut, signOutOfPilot } from "./sign-out";
+import { isSigningOut, isSigningOutHere, signOutOfPilot } from "./sign-out";
 
 let steps: string[];
 const changed = (event: Event) => { steps.push(isPilotVisibilityCheck(event) ? "recheck" : "announce"); };
@@ -160,18 +160,22 @@ describe("only the person on screen", () => {
     }
   });
 
-  it("gives the next person's own press its own request, after the earlier one ends", async () => {
+  it("gives the next person's own press its own request at once, however long the earlier one hangs", async () => {
     const replies: ((response: Response) => void)[] = [];
     answer(() => new Promise<Response>((resolve) => { replies.push(resolve); }));
     const earlier = signOutOfPilot();
+    expect(isSigningOutHere()).toBe(true);
     signedInAsSomeoneElse();
+    // Theirs to press, though the earlier person's request is still out.
+    expect(isSigningOutHere()).toBe(false); expect(isSigningOut()).toBe(true);
     const own = signOutOfPilot();
-    expect(own).not.toBe(earlier);
-    replies[0](new Response(null, { status: 204 }));
-    expect(await earlier).toMatchObject({ kind: "failed" });
-    await vi.waitFor(() => expect(steps.at(-1)).toBe("DELETE:/api/pilot/session?account=b2"));
+    expect(own).not.toBe(earlier); expect(isSigningOutHere()).toBe(true);
+    expect(steps.at(-1)).toBe("DELETE:/api/pilot/session?account=b2");
     replies[1](new Response(null, { status: 204 }));
     expect(await own).toEqual({ kind: "signed-out" });
     expect(steps.slice(-2)).toEqual(["announce", "go:/login"]);
+    replies[0](new Response(null, { status: 204 }));
+    expect(await earlier).toMatchObject({ kind: "failed" });
+    expect(steps.at(-1)).toBe("recheck"); expect(isSigningOut()).toBe(false);
   });
 });

@@ -4,12 +4,12 @@ import {
 } from "@/lib/pilot/account-contract";
 import { consumeAuthAttempt } from "@/lib/auth/attempt-rate-limit";
 import { endSessions, isSessionEnded, pinSession, setPassword, type PinnedSession } from "@/lib/auth/pinned-session";
-import { classifyAuthError, isSameOrigin, readVerifiedUser, type AuthFailure } from "@/lib/auth/session-http";
+import { classifyAuthError, isSameOrigin, type AuthFailure } from "@/lib/auth/session-http";
 import { createStatelessAuthClient } from "@/lib/auth/stateless-client";
+import { reportFailure } from "@/lib/observability/failure-report";
 import { noteFailure } from "@/lib/observability/note-failure";
 import { PilotBodyError, readPilotJson } from "@/lib/pilot/request-body";
 import { NO_STORE, pilotJson } from "@/lib/pilot/scope-context";
-import { createClient } from "@/lib/supabase/server";
 
 const PASSWORD_BODY_LIMIT = 16384;
 /** Guesses at one account's current password, from any address. Kept by this server process, like the address limit. */
@@ -39,16 +39,19 @@ function tooMany(retryAfterSeconds?: number): Response {
   );
 }
 
-/** GET /api/pilot/account: the signed-in account's id and email, and nothing else about it. */
+/**
+ * GET /api/pilot/account: the signed-in account's id and email, and nothing else about it. Every pilot page asks this,
+ * so a failed renewal must not cost the person their sign-in: the pinned read leaves the cookie alone.
+ */
 export async function accountResponse(): Promise<Response> {
   try {
-    const verified = await readVerifiedUser(await createClient());
-    if ("status" in verified) {
-      if (verified.status === 401) return pilotJson("Sign in again to continue.", 401);
-      noteFailure(verified.error);
+    const session = await pinSession();
+    if (!("user" in session)) {
+      if (session.ended) return pilotJson("Sign in again to continue.", 401);
+      noteFailure(session.error);
       return pilotJson("We can't show who is signed in right now.", 503);
     }
-    return Response.json({ accountId: verified.user.id, email: verified.user.email || null }, { headers: NO_STORE });
+    return Response.json({ accountId: session.user.id, email: session.user.email || null }, { headers: NO_STORE });
   } catch (error) {
     noteFailure(error);
     return pilotJson("We can't show who is signed in right now.", 503);
@@ -122,12 +125,18 @@ async function checkCurrentPassword(user: { id: string; email: string }, passwor
 /**
  * The check opened a session of its own, which nobody holds once this request is over. It is asked to end twice at
  * most. If both fail it stays open at Auth, unless signing out the other devices, after a change that worked, ends it.
+ * That is recorded here, because the answer can still be a success and those leave no failure record.
  */
 async function endCheckSession(accessToken: string): Promise<void> {
+  let error: AuthFailure | null = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const error = await endSessions(accessToken, "local").catch((thrown: AuthFailure) => thrown);
+    error = await endSessions(accessToken, "local").catch((thrown: AuthFailure) => thrown);
     if (error === null || isSessionEnded(error)) return;
   }
+  reportFailure({
+    route: "/api/pilot/account/password", operation: "POST", status: 500,
+    error: Object.assign(new Error("check session left open", { cause: error }), { code: "CHECK_SESSION_LEFT_OPEN" }),
+  });
 }
 
 async function replacePassword({ accessToken }: PinnedSession, input: ChangePasswordRequest): Promise<Response> {
@@ -152,6 +161,10 @@ function updateRefusal(error: AuthFailure): Response {
   // The password was right a moment ago, so it changed in between.
   if (error.code === "current_password_invalid" || error.code === "current_password_required") return currentPasswordWrong();
   if (error.code === "reauthentication_needed") return refuse("SIGN_IN_AGAIN", "You signed in too long ago to change your password, so nothing was changed. Sign out, sign in again, then try once more.", 409);
-  if (error.status === 401 || error.status === 403 || error.status === 404) return signedOut();
+  if (isSessionEnded(error)) return signedOut();
+  // Without a code it isn't Auth's own refusal: something in between answered, and Auth may have made the change.
+  if (error.code === undefined) return outcomeUnknown(error);
+  // Auth refused the person or the request, not the new password.
+  if (error.status !== 400 && error.status !== 422) return nothingChanged(error);
   return refuse("NEW_PASSWORD_REFUSED", "That new password wasn't accepted, so nothing was changed. Choose a different one.", 400);
 }

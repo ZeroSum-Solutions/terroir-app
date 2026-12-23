@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  COOKIE, PUBLIC_KEY, alice, calls, jar, refusal, replies, resetFakeAuth, rewriteCookie, secondsFromNow, sent, signInAs, signedInCookie, victim, written,
+  COOKIE, PUBLIC_KEY, alice, calls, cookieBreakers, jar, refusal, replies, resetFakeAuth, rewriteCookie, secondsFromNow, sent, signInAs, signedInCookie, victim, written,
 } from "@/lib/auth/fake-auth.test-helper";
 
 const noteFailure = vi.hoisted(() => vi.fn());
@@ -90,6 +90,14 @@ describe("DELETE /api/pilot/session", () => {
     // Due for renewal, and Auth no longer accepts its refresh token.
     replies.clear(); await signInAs(alice); rewriteCookie({ refresh_token: "ended", expires_at: secondsFromNow(30) });
     expect((await leave()).status).toBe(204); expect(signedInCookie()).toBe(false);
+  });
+
+  it("lets a person leave when their cookie can't be read or renewed from", async () => {
+    for (const broken of cookieBreakers()) {
+      await signInAs(alice); broken();
+      expect((await everywhere()).status).toBe(401); expect(signedInCookie()).toBe(true);
+      expect((await leave()).status).toBe(204); expect(signedInCookie()).toBe(false);
+    }
   });
 
   it("says any other failure and keeps the cookies, so \"still signed in\" is true", async () => {

@@ -33,21 +33,22 @@ const OTHERS_UNCONFIRMED = "other_devices_unconfirmed" satisfies AuthErrorCode;
 
 /** `session` is when it was pressed: a later press after a session change is someone else's and never shares its answer. */
 type Attempt = { scope: SignOutScope; session: number; result: Promise<SignOutResult> };
-/** In the order they were pressed. Each waits for the one before it. */
+/** In the order they were pressed. Each waits for the same person's one before it, never for someone else's. */
 const attempts: Attempt[] = [];
 const listeners = new Set<() => void>();
 const tell = () => { for (const listener of listeners) listener(); };
 
-/** For a screen that must hold its own sign-out buttons while another part of the page is signing out. */
 export const isSigningOut = (): boolean => attempts.length > 0;
+/** For a screen that must hold its own sign-out buttons while another part of the page signs the same person out. */
+export const isSigningOutHere = (): boolean => attempts.some((attempt) => attempt.session === sessionCount());
 export function onSigningOutChange(listener: () => void): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
 
 /**
- * The one way out of the pilot. Open screens are asked first and may refuse. Only one request runs at a time: the same
- * press again shares its answer, and a press for the other scope waits for it. The request names the account this page
+ * The one way out of the pilot. Open screens are asked first and may refuse. Only one request per person runs at a time: the
+ * same press again shares its answer, and a press for the other scope waits for it. The request names the account this page
  * showed, and the server ends nothing when someone else is signed in. Every other screen and tab is told only after
  * the server confirms, and the page is then loaded fresh at /login so nothing of this person stays in memory.
  */
@@ -55,7 +56,7 @@ export function signOutOfPilot(scope: SignOutScope = "this-device"): Promise<Sig
   const press = { scope, session: sessionCount(), accountId: confirmedAccountId() };
   const already = attempts.find((attempt) => attempt.scope === scope && attempt.session === press.session);
   if (already) return already.result;
-  const running = attempts.at(-1);
+  const running = attempts.findLast((attempt) => attempt.session === press.session);
   const attempt: Attempt = {
     ...press,
     result: (running ? sendAfter(running, press) : send(press)).finally(() => { attempts.splice(attempts.indexOf(attempt), 1); tell(); }),
@@ -75,7 +76,7 @@ async function sendAfter(running: Attempt, press: Press): Promise<SignOutResult>
   }
   // The press was the earlier person's: it must not sign out whoever is here now.
   if (press.session !== sessionCount()) return { kind: "failed", message: CHANGED, sessionEnded: false };
-  return send(press, first.kind === "failed" && running.session === press.session);
+  return send(press, first.kind === "failed");
 }
 
 function address({ scope, accountId }: Press): string {

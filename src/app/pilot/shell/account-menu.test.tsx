@@ -209,8 +209,9 @@ describe("signing out from the settings menu", () => {
     await act(async () => announcePilotSessionChange());
     expect(signOut(container).textContent).toBe("Sign out");
     await act(async () => signOut(container).click());
+    expect(sent.at(-1)).toBe(`/api/pilot/session?account=${id(8)}`);
     await act(async () => replies[0](new Response(null, { status: 503 })));
-    expect(signOut(container).textContent).toBe("Signing out…"); expect(sent.at(-1)).toBe(`/api/pilot/session?account=${id(8)}`);
+    expect(signOut(container).textContent).toBe("Signing out…");
     await act(async () => replies[1](new Response(null, { status: 503 })));
     expect(signOut(container).textContent).toBe("Sign out"); expect(said(container)).toContain("still signed in");
   });
@@ -222,6 +223,9 @@ describe("signing out from the settings menu", () => {
     await act(async () => signOut(container).click());
     expect(said(container)).toContain("Someone else is signed in on this device now, so nothing was signed out");
     expect(email(container)).toBe("second@example.test"); expect(leave).not.toHaveBeenCalled();
+    // It was said to them, not to whoever comes after.
+    await act(async () => announcePilotSessionChange());
+    expect(said(container)).toBe("");
   });
 
   it("waits for a sign-out on every device, and the account page waits for this one", async () => {

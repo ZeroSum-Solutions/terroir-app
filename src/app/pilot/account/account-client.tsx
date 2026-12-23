@@ -5,7 +5,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { CARD, PRIMARY_LINK } from "../setup/setup-api";
 import { ChangePasswordForm } from "./change-password-form";
 import { SignOutPanel } from "./sign-out-panel";
-import { useSignedInAccount } from "./use-signed-in-account";
+import { heldAccount, useSignedInAccount } from "./use-signed-in-account";
 
 /**
  * The signed-in person's own account. It belongs to the account the server names: another account starts the forms
@@ -14,11 +14,13 @@ import { useSignedInAccount } from "./use-signed-in-account";
 export function AccountClient() {
   const { state, session, reload } = useSignedInAccount();
   const [ended, setEnded] = useState<string | null>(null);
-  // Said to whoever is here now, so it stays while the page starts over for them.
-  const [someoneElse, setSomeoneElse] = useState<string | null>(null);
+  // Said to whoever is here now, so it stays while the page starts over for them, and goes with the next person.
+  const [said, setSaid] = useState<{ text: string; session: number } | null>(null);
+  const someoneElse = said !== null && session <= said.session + 1 ? said.text : null;
+  const setSomeoneElse = (text: string | null) => setSaid(text === null ? null : { text, session });
   // The reason belongs to the sign-in that ended, not to a later one.
   if (ended !== null && state.kind === "ready") setEnded(null);
-  const accountId = state.kind === "ready" ? state.account.accountId : state.kind === "loading" ? state.heldAccountId : null;
+  const known = heldAccount(state);
 
   function sessionEnded(message: string) {
     setSomeoneElse(null);
@@ -41,7 +43,7 @@ export function AccountClient() {
   return (
     <div className="grid gap-lg">
       {someoneElse ? <p role="alert" className="rounded-md border border-risk-ink/30 bg-risk-wash px-sm py-xs text-control text-risk-ink">{someoneElse}</p> : null}
-      {state.kind === "loading" && accountId === null ? (
+      {state.kind === "loading" && known === null ? (
         <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>
       ) : state.kind === "unavailable" ? (
         <section className={CARD}>
@@ -57,11 +59,11 @@ export function AccountClient() {
           <p className="mt-xs text-control text-ink-soft">Pours, counts and deliveries saved on this device are recorded under this account.</p>
         </section>
       )}
-      {accountId === null ? null : state.kind === "ready" && email === null
+      {known === null ? null : !known.hasEmail
         ? <p className={CARD}>This account has no email address, so its password can&apos;t be changed here.</p>
-        : <ChangePasswordForm key={accountId} accountId={accountId} email={email} checking={state.kind === "loading"} onSignedOut={sessionEnded} onSomeoneElse={setSomeoneElse} />}
+        : <ChangePasswordForm key={known.accountId} accountId={known.accountId} email={email} checking={state.kind === "loading"} onSignedOut={sessionEnded} onSomeoneElse={setSomeoneElse} />}
       {/* Always here while someone may be signed in: signing out never waits for the read above, and its answer needs a place. */}
-      <SignOutPanel key={session} accountKnown={accountId !== null} onSessionEnded={sessionEnded} onSomeoneElse={setSomeoneElse} />
+      <SignOutPanel key={session} accountKnown={known !== null} onSessionEnded={sessionEnded} onSomeoneElse={setSomeoneElse} />
     </div>
   );
 }

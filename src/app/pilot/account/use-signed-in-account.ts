@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
-import { confirmAccount } from "@/lib/pilot/page-account";
+import { confirmAccount, sessionCount } from "@/lib/pilot/page-account";
 import { signedInAccountSchema, type SignedInAccount } from "@/lib/pilot/account-contract";
 import { clearSetupStorage } from "../setup/setup-api";
 
+export type HeldAccount = { accountId: string; hasEmail: boolean };
 export type AccountState =
-  /** `heldAccountId`: who was here before a mere return to the tab. A real session change holds no one. */
-  | { kind: "loading"; heldAccountId: string | null }
+  /** `held`: who was here before a mere return to the tab, without the email. A real session change holds no one. */
+  | { kind: "loading"; held: HeldAccount | null }
   | { kind: "signed-out" | "unavailable" }
   | { kind: "ready"; account: SignedInAccount };
 
@@ -17,7 +18,7 @@ export type AccountState =
  * late answer to an earlier read is ignored, so the previous person's email is never on screen.
  */
 export function useSignedInAccount(): { state: AccountState; session: number; reload: () => void } {
-  const [state, setState] = useState<AccountState>({ kind: "loading", heldAccountId: null });
+  const [state, setState] = useState<AccountState>({ kind: "loading", held: null });
   const [revision, setRevision] = useState(0);
   // Counts real session changes, so a screen can start over what belonged to the person before.
   const [session, setSession] = useState(0);
@@ -25,7 +26,7 @@ export function useSignedInAccount(): { state: AccountState; session: number; re
   useEffect(() => {
     const changed = (event: Event) => {
       const sameSession = isPilotVisibilityCheck(event);
-      setState((previous) => ({ kind: "loading", heldAccountId: sameSession ? accountIdOf(previous) : null }));
+      setState((previous) => ({ kind: "loading", held: sameSession ? heldAccount(previous) : null }));
       setRevision((value) => value + 1);
       if (!sameSession) setSession((value) => value + 1);
     };
@@ -35,8 +36,10 @@ export function useSignedInAccount(): { state: AccountState; session: number; re
 
   useEffect(() => {
     const controller = new AbortController();
+    const started = sessionCount();
     void readAccount(controller.signal).then((next) => {
-      if (controller.signal.aborted) return;
+      // A session change counts at once, and aborts this read only when the page draws again.
+      if (controller.signal.aborted || started !== sessionCount()) return;
       // Someone else than before starts every screen over, through the listener above.
       if (next.kind === "ready" && !confirmAccount(next.account.accountId)) return;
       // Setup typing another account left in this tab goes; this account's own stays.
@@ -47,15 +50,16 @@ export function useSignedInAccount(): { state: AccountState; session: number; re
   }, [revision]);
 
   const reload = useCallback(() => {
-    setState({ kind: "loading", heldAccountId: null });
+    setState({ kind: "loading", held: null });
     setRevision((value) => value + 1);
   }, []);
   return { state, session, reload };
 }
 
-function accountIdOf(state: AccountState): string | null {
-  if (state.kind === "ready") return state.account.accountId;
-  return state.kind === "loading" ? state.heldAccountId : null;
+/** The account a screen is about, if it is known. */
+export function heldAccount(state: AccountState): HeldAccount | null {
+  if (state.kind === "ready") return { accountId: state.account.accountId, hasEmail: state.account.email !== null };
+  return state.kind === "loading" ? state.held : null;
 }
 
 async function readAccount(signal: AbortSignal): Promise<AccountState> {
