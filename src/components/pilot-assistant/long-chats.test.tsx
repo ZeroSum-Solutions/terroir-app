@@ -81,7 +81,8 @@ describe("words not sent yet", () => {
     await sheet.type("Receive two");
     await sheet.openPast(OTHER);
     expect(sheet.input().value).toBe("");
-    await sheet.click("New chat");
+    // From the keyboard, so focus has to go somewhere.
+    await act(async () => sheet.button("New chat")!.click());
     expect(sheet.input().value).toBe("Receive two");
     // An empty chat has no New chat button, and focus has moved to the question.
     expect(document.querySelector('[aria-label="New chat"]')).toBeNull();
