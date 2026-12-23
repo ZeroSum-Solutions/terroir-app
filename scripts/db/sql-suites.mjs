@@ -94,6 +94,9 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0178_batch_setup_and_move", up: "supabase/migrations/0178_batch_setup_and_move.sql",
   down: "supabase/migrations/down/0178_batch_setup_and_move.down.sql",
+}, {
+  name: "0184_batch_integrity", up: "supabase/migrations/0184_batch_integrity.sql",
+  down: "supabase/migrations/down/0184_batch_integrity.down.sql",
 }];
 
 /** Python source-contract suites governing multi-session concurrency folders. */

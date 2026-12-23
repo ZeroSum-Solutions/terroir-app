@@ -9,7 +9,8 @@
 // one write it may make is its own chat state through the three 0171
 // conversation functions (see ALLOWED_CONVERSATION_FUNCTIONS), and only for
 // its own conversation in its own venue. Like any signed-in account it may also
-// open a restaurant of its own (see OWN_RESTAURANT_FUNCTION), never change this one.
+// open a restaurant of its own (see OWN_RESTAURANT_FUNCTION), never change this one,
+// and with 0184 it may give up its own unused batch keys (see SETTLE_FUNCTION).
 //
 // Runs only through `pnpm verify:phase <this file>`, which verifies the local
 // stack and hands over the live variables with its marker; live variables
@@ -54,6 +55,15 @@ const PILOT_WRITERS = [
  * restaurant is never deleted. The onboarding live suite covers it.
  */
 const OWN_RESTAURANT_FUNCTION = "pilot_setup_create_restaurant";
+
+/**
+ * 0184 lets anyone with an active grant settle a batch request of their own, so it
+ * does not refuse the agent at the venue it views and is no PILOT_WRITERS entry.
+ * There it can only give up its own unused keys. The case below proves the refusal
+ * where it has no grant; the 0184 SQL suite covers the rest. Never settle at the
+ * agent's own venue here: a given-up key stays for good and blocks the down file.
+ */
+const SETTLE_FUNCTION = "pilot_settle_batch";
 
 /**
  * The 0171 conversation functions, the only non-read-only pilot functions the
@@ -280,7 +290,8 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
         and has_function_privilege('authenticated', p.oid, 'EXECUTE')
       order by 1`);
     expect(all).toContain(OWN_RESTAURANT_FUNCTION);
-    const executable = all.filter((name) => name !== OWN_RESTAURANT_FUNCTION);
+    expect(all).toContain(SETTLE_FUNCTION);
+    const executable = all.filter((name) => name !== OWN_RESTAURANT_FUNCTION && name !== SETTLE_FUNCTION);
     const migrationFunctions = createdPilotFunctions(readFileSync(CONVERSATION_MIGRATION, "utf8"));
     expect(writerPinProblems(executable, PILOT_WRITERS, ALLOWED_CONVERSATION_FUNCTIONS, migrationFunctions)).toEqual([]);
     expect(executable).toEqual([...PILOT_WRITERS, ...ALLOWED_CONVERSATION_FUNCTIONS].sort());
@@ -354,6 +365,24 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
     expect(result.data ?? null).toBeNull();
     expect(result.error?.code).toBe("42501");
     expect(result.error?.message).toMatch(/^pilot_(setup|team)_/.test(name) ? /^SETUP_NOT_OWNER$/ : /_DENIED$/);
+    expect(mutableRowCounts()).toEqual(before);
+  });
+
+  test("the agent cannot settle a batch request where it has no grant", async () => {
+    const givenUp = () => ownerQuery(`select count(*) from public.pilot_given_up_keys where actor_id = ${sqlLiteral(actorIdOf(fixture, "agent"))}`);
+    const before = mutableRowCounts(), keysBefore = givenUp();
+    for (const [business, venue] of [
+      [fixture.ids.businesses.a, fixture.ids.venues.a2],
+      [fixture.ids.businesses.b, fixture.ids.venues.b1],
+    ]) {
+      for (const name of ["pilot_commit_batch_move", "pilot_materialize_bottles_batch"] as const) {
+        const settled = await agent.rpc(SETTLE_FUNCTION, { ...writerCall(name), p_tenant_id: business, p_venue_id: venue });
+        expect(settled.data ?? null, name).toBeNull();
+        expect(settled.error?.code, name).toBe("42501");
+        expect(settled.error?.message, name).toBe("PHYSICAL_PERMISSION_DENIED");
+      }
+    }
+    expect(givenUp()).toEqual(keysBefore);
     expect(mutableRowCounts()).toEqual(before);
   });
 
