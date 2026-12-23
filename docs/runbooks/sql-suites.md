@@ -9,7 +9,7 @@ listed file is missing.
 | Command | What it runs | Database | Rows left behind |
 |---|---|---|---|
 | `pnpm db:test:forward` | The pgTAP suites in `FORWARD_SQL_SUITES`, one psql session per suite | Yes, under the host lock | None from a run that passes, unless a suite does something on the [Limits](#limits) list. A run whose marker check fires fails, and keeps the rows written before the suite's commit (see [Scope](#scope)) |
-| `pnpm db:test:rollback` | `downs:check`, then each down -> up pair in `ROLLBACK_ROUNDTRIP_MIGRATIONS` inside one `BEGIN ... ROLLBACK` | Yes, under the host lock | None by design (unchanged by this runbook and not rerun for it) |
+| `pnpm db:test:rollback` | `downs:check`, then every migration in `ROLLBACK_ROUNDTRIP_MIGRATIONS` down, newest first, and up again, oldest first, inside one `BEGIN ... ROLLBACK`. A down file that refuses because of kept rows stops the run and is named | Yes, under the host lock | None by design (unchanged by this runbook and not rerun for it) |
 | `pnpm db:test:concurrency` | The Python source contracts in `CONCURRENCY_CONTRACT_SUITES` | No | None: they only read files |
 | `node scripts/db/sql-suites.mjs inventory` | The classification check alone | No | None |
 

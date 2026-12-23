@@ -29,6 +29,8 @@ create function pg_temp.read() returns jsonb language sql as $$
 create function pg_temp.series(p_serving text,p_pour integer) returns jsonb language sql as $$
  select x.value from jsonb_array_elements(pg_temp.read()->'prices') x where x.value->>'packageId'=pg_temp.id('alpha-package')::text and x.value->>'serving'=p_serving
   and (x.value->>'pourMl')::integer is not distinct from p_pour $$;
+create function pg_temp.beta(p_pour integer) returns jsonb language sql as $$ select x.value from jsonb_array_elements(pg_temp.read()->'prices') x
+ where x.value->>'packageId'=pg_temp.id('beta-package')::text and (x.value->>'pourMl')::integer=p_pour $$;
 create function pg_temp.local_time(p interval) returns text language sql as $$ select to_char((clock_timestamp()+p) at time zone 'Europe/Paris','YYYY-MM-DD"T"HH24:MI') $$;
 
 set local role authenticated;
@@ -51,10 +53,7 @@ select pg_temp.as_user(1);
 select is(pg_temp.read()->'currency','null'::jsonb,'a venue without settings has no currency');
 select is(pg_temp.read()->'prices','[]'::jsonb,'a wine without a price has no row, never a zero');
 select throws_ok($$select pg_temp.bottle(10,null,'4800')$$,'55000','LIST_CURRENCY_NOT_SET','no price before the venue has a currency');
-reset role;
-insert into public.pilot_venue_settings(venue_id,owner_tenant_id,currency,version,updated_at,updated_by_actor_id)
- select pg_temp.id('venue'),pg_temp.id('business'),'EUR',1,now(),a.id from public.actors a where a.auth_user_id=pg_temp.user_id(1);
-set local role authenticated;
+select public.pilot_setup_save_venue_settings(pg_temp.key(5),pg_temp.id('business'),pg_temp.id('venue'),0,'{"timeZone":null,"dayStartHour":null,"currency":"EUR"}');
 
 -- Who may save.
 select pg_temp.as_user(2);
@@ -67,6 +66,9 @@ select throws_ok($$select pg_temp.read()$$,'42501','LIST_DENIED','another busine
 select pg_temp.as_user(1);
 select throws_ok($$select public.pilot_set_wine_prices(pg_temp.key(10),pg_temp.id('business'),pg_temp.id('terrace'),'EUR',jsonb_build_array(pg_temp.line(pg_temp.id('alpha'),'bottle',null,null,'4800','before_tax',null)))$$,
  '55000','LIST_CURRENCY_NOT_SET','the other venue has its own settings');
+select public.pilot_setup_save_venue_settings(pg_temp.key(6),pg_temp.id('business'),pg_temp.id('terrace'),0,'{"timeZone":null,"dayStartHour":null,"currency":"EUR"}');
+select throws_ok($$select public.pilot_set_wine_prices(pg_temp.key(10),pg_temp.id('business'),pg_temp.id('terrace'),'EUR',jsonb_build_array(pg_temp.line(pg_temp.id('alpha'),'bottle',null,null,'4800','before_tax',null)))$$,
+ 'PT409','LIST_CHANGED','with a currency there too, a wine listed at one venue takes no price at the other');
 
 -- What a line may say.
 select throws_ok(format($$select pg_temp.bottle(10,null,%L)$$,amount),'22023','SETUP_REQUEST_INVALID','an amount of '||amount||' is refused')
@@ -95,6 +97,7 @@ insert into s_ids select 'first-bottle',(pg_temp.r('first')#>>'{lines,0,priceId}
 select is(pg_temp.save(11,'EUR',jsonb_build_array(pg_temp.line(pg_temp.id('alpha'),'bottle',null,null,'4800','before_tax',null),
  pg_temp.line(pg_temp.id('alpha'),'glass',150,null,'1100','before_tax',null),pg_temp.line(pg_temp.id('alpha'),'glass',75,null,'600','before_tax',null))),
  pg_temp.r('first')||'{"replayed":true}'::jsonb,'the same save sent twice gives the same answer');
+select throws_ok($$select pg_temp.bottle(11,null,'4900')$$,'23505','SETUP_KEY_CONFLICT','a used key with another price is refused');
 select is(pg_temp.series('bottle',null)#>>'{current,amountMinor}','4800','the bottle price is in effect at once');
 select is(pg_temp.series('glass',75)#>>'{current,amountMinor}','600','each glass size has its own price');
 select is(jsonb_array_length(pg_temp.read()->'prices'),3,'the other wine still has no price');
@@ -112,8 +115,8 @@ select is(pg_temp.series('bottle',null)->>'newestPriceId',pg_temp.id('second-bot
 -- Later prices need the venue's time zone.
 select throws_ok($$select pg_temp.save(16,'EUR',jsonb_build_array(pg_temp.line(pg_temp.id('alpha'),'bottle',null,pg_temp.id('second-bottle'),'5500','before_tax','2030-01-01T10:00')))$$,
  '55000','LIST_TIME_ZONE_NOT_SET','a later start needs a time zone');
+select public.pilot_setup_save_venue_settings(pg_temp.key(7),pg_temp.id('business'),pg_temp.id('venue'),1,'{"timeZone":"Europe/Paris","dayStartHour":null,"currency":"EUR"}');
 reset role;
-update public.pilot_venue_settings set time_zone='Europe/Paris' where venue_id=pg_temp.id('venue');
 select throws_ok($$select list_internal.venue_instant('2027-03-28T02:30','Europe/Paris')$$,'22023','LIST_START_INVALID','an hour the clocks skip is refused');
 select throws_ok($$select list_internal.venue_instant('2027-02-30T12:00','Europe/Paris')$$,'22023','LIST_START_INVALID','a day that does not exist is refused');
 select is(list_internal.venue_instant('2027-07-01T17:00','Europe/Paris'),'2027-07-01T15:00:00Z'::timestamptz,'a start is read in the venue time zone');
@@ -131,6 +134,13 @@ select is(pg_temp.series('bottle',null)->'newestPriceId','null'::jsonb,'or that 
 select ok(pg_temp.read()::text !~* 'cost|margin','no cost and no margin in the answer to a server');
 select pg_temp.as_user(1);
 select ok(pg_temp.read()::text !~* 'cost|margin','nor to an owner: margin is not made here');
+-- A wine with nothing but a planned price has no price yet for staff. The owner's own read proves that it is there.
+insert into s_results select 'beta-planned',pg_temp.save(20,'EUR',jsonb_build_array(pg_temp.line(pg_temp.id('beta'),'glass',100,null,'700','before_tax',pg_temp.local_time('2 days'))));
+select is(pg_temp.beta(100)#>>'{next,amountMinor}','700','the owner sees the planned first price');
+select is(pg_temp.beta(100)->'current','null'::jsonb,'and that none is in effect');
+select pg_temp.as_user(3);
+select ok(pg_temp.beta(100) is null,'staff are not told of it');
+select pg_temp.as_user(1);
 -- Saving today's price from now cancels the planned one. The rows stay.
 select is(pg_temp.bottle(18,pg_temp.id('planned'),'5000')#>>'{lines,0,outcome}','saved','keeping today''s price over a planned one is a save');
 select is(pg_temp.series('bottle',null)->'next','null'::jsonb,'the planned price is cancelled');
@@ -145,29 +155,71 @@ select pg_temp.as_user(1);
 -- A removed wine takes no price; put back, its prices are there again.
 insert into s_results select 'remove',public.pilot_list_remove(pg_temp.key(30),pg_temp.id('business'),pg_temp.id('venue'),pg_temp.id('alpha'));
 select throws_ok($$select pg_temp.bottle(31,pg_temp.id('off'),'5000')$$,'PT409','LIST_CHANGED','a removed wine takes no price');
-select public.pilot_list_put_back(pg_temp.key(32),pg_temp.id('business'),pg_temp.id('venue'),pg_temp.id('alpha'));
+insert into s_ids select 'alpha-again',(public.pilot_list_put_back(pg_temp.key(32),pg_temp.id('business'),pg_temp.id('venue'),pg_temp.id('alpha'))->>'approvalId')::uuid;
 select is(pg_temp.series('glass',150)#>>'{current,amountMinor}','1100','a wine put back has its last prices');
+insert into s_ids select 'glass',(pg_temp.series('glass',150)->>'newestPriceId')::uuid;
+select throws_ok($$select pg_temp.save(33,'EUR',jsonb_build_array(pg_temp.line(pg_temp.id('alpha'),'glass',150,pg_temp.id('glass'),'1150','before_tax',null)))$$,
+ 'PT409','LIST_CHANGED','the approval from before the removal takes no price');
+select is(pg_temp.save(33,'EUR',jsonb_build_array(pg_temp.line(pg_temp.id('alpha-again'),'glass',150,pg_temp.id('glass'),'1150','before_tax',null)))#>>'{lines,0,outcome}','saved','the new approval does');
+select is(pg_temp.series('glass',150)#>>'{current,amountMinor}','1150','and the wine goes on from its last price');
+
+-- Which version is in effect and which is next, for one series at a time. Each row: days from now when it was saved and when it starts.
+reset role;
+create function pg_temp.versions(p_pour integer,p_versions integer[]) returns void language plpgsql as $$
+declare n integer;prior uuid;latest uuid;
+begin
+ for n in 1..array_length(p_versions,1) loop
+  insert into public.pilot_wine_prices(owner_tenant_id,venue_id,package_id,serving,pour_ml,ordinal,previous_price_id,amount_minor,currency,tax_basis,effective_from,created_at,actor_id,request_key)
+   select pg_temp.id('business'),pg_temp.id('venue'),pg_temp.id('beta-package'),'glass',p_pour,n,prior,n*100,'EUR','before_tax',
+    now()+p_versions[n][2]*interval '1 day',now()+p_versions[n][1]*interval '1 day',a.id,gen_random_uuid() from public.actors a where a.auth_user_id=pg_temp.user_id(1) returning id into latest;
+  prior:=latest;
+ end loop;
+end $$;
+select pg_temp.versions(201,array[[-3,-3],[-2,-2]]);
+select pg_temp.versions(202,array[[-3,-3],[-2,2]]);
+select pg_temp.versions(203,array[[-3,-3],[-2,1],[-1,3]]);
+select pg_temp.versions(204,array[[-3,-3],[-2,3],[-1,1]]);
+select pg_temp.versions(205,array[[-4,-4],[-3,-1],[-2,-2]]);
+select pg_temp.versions(206,array[[-3,-3],[-2,2],[-1,-1]]);
+select pg_temp.versions(207,array[[-3,2]]);
+set local role authenticated;
+select is(coalesce(pg_temp.beta(c.pour)#>>'{current,amountMinor}','none')||'/'||coalesce(pg_temp.beta(c.pour)#>>'{next,amountMinor}','none'),c.answer,c.label)
+from (values (201,'200/none','the newest of two past prices'),(202,'100/200','a planned change'),(203,'100/200','the nearer of two planned changes'),
+ (204,'100/300','a later save that starts sooner takes the place of the planned one'),(205,'300/none','a newer save wins over one that started after it'),
+ (206,'300/none','a save from now cancels what was planned'),(207,'none/100','only a planned price')) c(pour,answer,label);
 
 -- History, reach, and the currency rule of 0179.
+select throws_ok($$select public.pilot_setup_save_venue_settings(pg_temp.key(8),pg_temp.id('business'),pg_temp.id('venue'),2,'{"timeZone":"Europe/Paris","dayStartHour":null,"currency":"USD"}')$$,
+ '55000','VENUE_CURRENCY_IN_USE','the currency cannot change once a price is recorded in it');
 reset role;
 select is((select array_agg(amount_minor order by ordinal) from public.pilot_wine_prices where package_id=pg_temp.id('alpha-package') and serving='bottle'),
  array[4800,5000,5500,5000,null]::bigint[],'every price that was ever saved is still there');
 select throws_ok($$update public.pilot_wine_prices set amount_minor=1$$,'23514','STOCK_HISTORY_IMMUTABLE','a price cannot be changed');
 select throws_ok($$delete from public.pilot_wine_prices$$,'23514','STOCK_HISTORY_IMMUTABLE','or deleted');
 select throws_ok($$truncate public.pilot_wine_prices cascade$$,'23514','STOCK_HISTORY_IMMUTABLE','or truncated');
-select ok(not has_table_privilege('authenticated','public.pilot_wine_prices','SELECT') and not has_table_privilege('anon','public.pilot_wine_prices','SELECT')
- and not has_table_privilege('service_role','public.pilot_wine_prices','SELECT'),'no API role reads the table');
-select ok(not has_function_privilege('anon','public.pilot_read_wine_prices(uuid,uuid,uuid[])','EXECUTE') and not has_function_privilege('authenticated','setup_internal.venue_money_currencies(uuid,uuid)','EXECUTE'),
- 'the functions are closed to everyone else');
+select ok((select c.relrowsecurity from pg_class c where c.oid='public.pilot_wine_prices'::regclass) and not exists(select 1 from pg_policy where polrelid='public.pilot_wine_prices'::regclass),
+ 'the table has row security and no policy');
+select ok(not has_table_privilege(who,'public.pilot_wine_prices','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),who||' has no access to the table') from unnest(array['anon','authenticated','service_role']) who;
+select ok(p.prosecdef and coalesce(p.proconfig,'{}')@>array['search_path=""'] and pg_get_userbyid(p.proowner)=current_user
+  and has_function_privilege('authenticated',p.oid,'EXECUTE') and not has_function_privilege('anon',p.oid,'EXECUTE') and not has_function_privilege('service_role',p.oid,'EXECUTE'),
+ f||' runs as its owner with an empty search path, for signed-in people only')
+ from unnest(array['public.pilot_set_wine_prices(uuid,uuid,uuid,text,jsonb)','public.pilot_read_wine_prices(uuid,uuid,uuid[])']) f join pg_proc p on p.oid=f::regprocedure;
+select ok(coalesce(p.proconfig,'{}')@>array['search_path=""'] and pg_get_userbyid(p.proowner)=current_user and not has_function_privilege('anon',p.oid,'EXECUTE')
+  and not has_function_privilege('authenticated',p.oid,'EXECUTE') and not has_function_privilege('service_role',p.oid,'EXECUTE'),f||' has an empty search path and no caller from outside')
+ from unnest(array['list_internal.venue_terms(uuid,uuid)','list_internal.price_line_valid(jsonb)','list_internal.venue_instant(text,text)','list_internal.price_json(uuid,bigint,text,text,timestamptz)',
+  'setup_internal.venue_money_currencies(uuid,uuid)','setup_internal.venue_cost_currencies(uuid,uuid)']) f join pg_proc p on p.oid=f::regprocedure;
+-- The business is locked before the currency, the time zone and the newest price are read. Comments are taken out first.
+select ok(regexp_replace(prosrc,'[-]{2}[^\n]*','','g') ~ 'list_internal\.begin_write\(.*list_internal\.venue_terms\(.*list_internal\.lock_listed\(.*from public\.pilot_wine_prices .*insert into public\.pilot_wine_prices',
+ 'the lock comes before every value the save is checked against') from pg_proc where oid='public.pilot_set_wine_prices(uuid,uuid,uuid,text,jsonb)'::regprocedure;
 select is(setup_internal.venue_money_currencies(pg_temp.id('business'),pg_temp.id('venue')),array['EUR'],'a price counts as recorded money');
 select is(setup_internal.venue_cost_currencies(pg_temp.id('business'),pg_temp.id('venue')),array[]::text[],'without counting as a cost');
 
--- The guard of supabase/migrations/down/0181_wine_prices.down.sql, word for word.
+-- The row guard of supabase/migrations/down/0181_wine_prices.down.sql, word for word (compared in scripts/db/sql-suites.test.mjs).
 select throws_ok($down$
 do $$begin
- if exists(select 1 from public.pilot_wine_prices) then
+ if exists(select 1 from public.pilot_wine_prices) or exists(select 1 from public.pilot_list_requests where kind='set_prices') then
  raise exception using errcode='55000',message='WINE_PRICES_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;
-$down$,'55000','WINE_PRICES_DOWN_REQUIRES_NO_ROWS','the down migration never deletes price history');
+$down$,'55000','WINE_PRICES_DOWN_REQUIRES_NO_ROWS','the down migration never deletes price history or a stored answer');
 
 select * from finish();

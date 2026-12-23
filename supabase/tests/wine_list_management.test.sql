@@ -27,10 +27,12 @@ create function pg_temp.put_back(k integer,a uuid) returns jsonb language sql as
 create function pg_temp.replace_with(k integer,a uuid,w jsonb) returns jsonb language sql as $$ select public.pilot_list_replace(pg_temp.key(k),pg_temp.id('business'),pg_temp.id('venue'),a,w) $$;
 create function pg_temp.page(p_view text,p_search text) returns jsonb language sql as $$ select public.pilot_read_wine_list(pg_temp.id('business'),pg_temp.id('venue'),p_view,p_search,null,50) $$;
 create function pg_temp.names(p jsonb) returns text[] language sql immutable as $$ select array(select w.value->>'wine' from jsonb_array_elements(p->'wines') with ordinality w order by w.ordinality) $$;
-create function pg_temp.map(k integer,p_series integer,p_head text,p_package uuid,p_from timestamptz) returns jsonb language sql as $$
+create function pg_temp.map_item(k integer,p_series integer,p_item text,p_head text,p_package uuid,p_from timestamptz) returns jsonb language sql as $$
  select public.pilot_commit_pos_mapping(pg_temp.id('business'),pg_temp.id('venue'),pg_temp.key(k),jsonb_build_object('version',1,'kind','mapping','sourceNamespace','synthetic_csv',
-  'seriesId',pg_temp.key(p_series),'expectedHeadVersionId',p_head,'sourceItemId','glass-alpha','sourceUnit','glass',
+  'seriesId',pg_temp.key(p_series),'expectedHeadVersionId',p_head,'sourceItemId',p_item,'sourceUnit','glass',
   'effectiveFrom',to_char(p_from at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),'packageId',p_package,'recipeNumeratorMl','150','recipeDenominatorUnits','1','evidence','Synthetic menu')) $$;
+create function pg_temp.map(k integer,p_series integer,p_head text,p_package uuid,p_from timestamptz) returns jsonb language sql as $$
+ select pg_temp.map_item(k,p_series,'glass-alpha',p_head,p_package,p_from) $$;
 
 set local role authenticated;
 select pg_temp.as_user(1);
@@ -60,6 +62,7 @@ select is(pg_temp.names(pg_temp.page('listed','SYNTHÉTIQUE alpha')),array['Alph
 select is(pg_temp.names(pg_temp.page('listed','1500 gamma')),array['Gamma'],'a search matches the size in any order');
 select is(pg_temp.page('listed','nothing here')->>'total','0','a search without a match is empty');
 select is(pg_temp.names(pg_temp.page('listed','%')),array[]::text[],'a percent sign is only a character');
+select is(pg_temp.names(pg_temp.page('listed',odd)),array[]::text[],'a search for '||odd||' finds nothing and runs nothing') from unnest(array['_','\','''; drop table public.pilot_wines; --','.*','{}']) odd;
 select is((select array_agg(k order by k) from jsonb_object_keys(pg_temp.page('listed',null)#>'{wines,0}') k),
  array['approvalId','packageId','packageKind','producer','removedAt','replacedBy','replaces','vintageKind','vintageYear','volumeMl','wine'],'a row has exactly these fields and no cost');
 insert into s_results select 'page1',public.pilot_read_wine_list(pg_temp.id('business'),pg_temp.id('venue'),'listed','',null,3);
@@ -152,7 +155,7 @@ select is(pg_temp.names(pg_temp.page('listed',null)),array['Alpha','Delta','Gamm
 select is(pg_temp.names(pg_temp.page('removed',null)),array['Beta'],'and is in the removed view');
 select ok(pg_temp.page('removed',null)#>>'{wines,0,removedAt}' is not null,'with the time it was removed');
 select throws_ok($$select public.pilot_commit_receipt(pg_temp.id('business'),pg_temp.id('venue'),pg_temp.key(22),jsonb_build_object('version',1,'kind','receive',
- 'source_ref','Synthetic delivery','approval_id',pg_temp.id('beta'),'package_id',pg_temp.id('beta-package'),'package_count','1','cost',null))$$,null,null,'a removed wine cannot be received');
+ 'source_ref','Synthetic delivery','approval_id',pg_temp.id('beta'),'package_id',pg_temp.id('beta-package'),'package_count','1','cost',null))$$,'22023','STOCK_APPROVAL_UNAVAILABLE','a removed wine cannot be received');
 reset role;
 select is(pg_temp.stock(),(select before from s_stock),'removing moves no stock');
 select is((select count(*)::integer from public.pilot_catalog_approvals where package_id=pg_temp.id('beta-package') and withdrawn_at is not null and withdrawn_by=pg_temp.user_id(1)),1,'one withdrawal, by the owner');
@@ -198,21 +201,84 @@ select is((select count(*)::integer from public.pilot_wines w join public.pilot_
 select throws_ok($$update public.pilot_list_replacements set created_at=now()$$,'23514','STOCK_HISTORY_IMMUTABLE','the record of a replacement cannot be changed');
 select throws_ok($$delete from public.pilot_list_replacements$$,'23514','STOCK_HISTORY_IMMUTABLE','or deleted');
 
--- Tables and helpers are out of reach, and the lock order is the one receiving uses.
-select ok(not has_table_privilege('authenticated','public.pilot_list_requests','SELECT') and not has_table_privilege('authenticated','public.pilot_list_replacements','SELECT')
- and not has_table_privilege('service_role','public.pilot_list_replacements','SELECT'),'no API role reads the tables');
-select ok(not has_schema_privilege('authenticated','list_internal','USAGE'),'no API role reaches the helpers');
-select ok(not has_function_privilege('anon','public.pilot_list_remove(uuid,uuid,uuid,uuid)','EXECUTE') and not has_function_privilege('service_role','public.pilot_list_remove(uuid,uuid,uuid,uuid)','EXECUTE'),
- 'only a signed-in person runs the functions');
-select ok(strpos(d,'setup_internal.lock_business')>strpos(d,'list_internal.replay') and strpos(d,'list_internal.replay')>strpos(d,'setup_internal.owner_actor'),
- 'owner, then replay, then the business lock') from pg_get_functiondef('list_internal.begin_write(text,uuid,uuid,uuid,jsonb)'::regprocedure) d;
+-- One order for wines with one name: vintage, then size. A page of one row crosses every tie.
+set local role authenticated;
+select pg_temp.as_user(1);
+insert into s_results select 'more',public.pilot_setup_add_wines(pg_temp.key(50),pg_temp.id('business'),pg_temp.id('venue'),
+ jsonb_build_array(pg_temp.wine('Epsilon',2021,750),pg_temp.wine('Epsilon',2019,1500),pg_temp.wine('Epsilon',2019,750)));
+insert into s_ids select 'epsilon',(pg_temp.r('more')#>>'{wines,0,approvalId}')::uuid;
+insert into s_results select 'tie1',public.pilot_read_wine_list(pg_temp.id('business'),pg_temp.id('venue'),'listed','epsilon',null,1);
+insert into s_results select 'tie2',public.pilot_read_wine_list(pg_temp.id('business'),pg_temp.id('venue'),'listed','epsilon',(pg_temp.r('tie1')->>'nextCursor')::uuid,1);
+insert into s_results select 'tie3',public.pilot_read_wine_list(pg_temp.id('business'),pg_temp.id('venue'),'listed','epsilon',(pg_temp.r('tie2')->>'nextCursor')::uuid,1);
+select is((select array_agg((pg_temp.r(n)#>>'{wines,0,vintageYear}')||'/'||(pg_temp.r(n)#>>'{wines,0,volumeMl}') order by n) from unnest(array['tie1','tie2','tie3']) n),
+ array['2019/750','2019/1500','2021/750'],'wines with one name are ordered by vintage and size, one page after another');
+select is(pg_temp.r('tie3')->'nextCursor','null'::jsonb,'and the last of them ends the list');
 
--- The guard of supabase/migrations/down/0180_wine_list_management.down.sql, word for word.
+-- A till item that has pointed to another wine for an hour no longer holds its first one.
+insert into s_results select 'other1',pg_temp.map_item(51,910,'glass-gamma',null,pg_temp.id('gamma-package'),now()-interval '2 hours');
+select throws_ok($$select pg_temp.remove(53,pg_temp.id('gamma'))$$,'55000','LIST_TILL_ITEM','the till item holds the wine');
+insert into s_results select 'other2',pg_temp.map_item(52,910,'glass-gamma',pg_temp.r('other1')->>'versionId',pg_temp.id('alpha-package'),now()-interval '1 hour');
+select is(pg_temp.remove(53,pg_temp.id('gamma'))#>>'{wine,wine}','Gamma','an earlier version of a till item holds nothing');
+
+-- A delivery ready to be recorded, and the proposal to record it, name the approval in the frozen submission. Capitals do not hide it.
+reset role;
+insert into public.pilot_receiving_cost_drafts(id,owner_tenant_id,venue_id,actor_id,revision,state,draft,submission,created_at,updated_at)
+ select pg_temp.key(54),pg_temp.id('business'),pg_temp.id('venue'),a.id,1,'prepared','{}',jsonb_build_object('approvalId',upper(pg_temp.id('epsilon')::text)),now(),now()
+ from public.actors a where a.auth_user_id=pg_temp.user_id(2);
+set local role authenticated;
+select throws_ok($$select pg_temp.remove(55,pg_temp.id('epsilon'))$$,'55000','LIST_DELIVERY_OPEN','a delivery ready to be recorded holds the wine');
+reset role;
+insert into public.agent_proposals(id,scope_kind,owner_tenant_id,tenant_kind,venue_id,kind,proposer,agent_role,created_by_actor_id,created_by_auth_user_id,operation_key,binding,basis,digest,cost_draft_id,cost_draft_revision,created_at)
+ select pg_temp.key(56),'venue',pg_temp.id('business'),'business',pg_temp.id('venue'),'receive.commit_prepared_cost','agent','receiving_agent',a.id,a.auth_user_id,pg_temp.key(57),
+  jsonb_build_object('submission',jsonb_build_object('approvalId',upper(pg_temp.id('epsilon')::text))),'{}',repeat('b',64),pg_temp.key(54),1,now()
+ from public.actors a where a.auth_user_id=pg_temp.user_id(2);
+set local role authenticated;
+select throws_ok($$select pg_temp.remove(55,pg_temp.id('epsilon'))$$,'55000','LIST_DELIVERY_WAITING','a proposal to record it holds the wine as well');
+reset role;
+update public.agent_proposals set status='rejected',decided_at=now() where id=pg_temp.key(56);
+update public.pilot_receiving_cost_drafts set state='abandoned',submission=null where id=pg_temp.key(54);
+set local role authenticated;
+select lives_ok($$select pg_temp.remove(55,pg_temp.id('epsilon'))$$,'once both are closed the wine can be removed');
+reset role;
+
+-- Tables and helpers are out of reach.
+select ok((select c.relrowsecurity from pg_class c where c.oid=t::regclass) and not exists(select 1 from pg_policy where polrelid=t::regclass),t||' has row security and no policy')
+ from unnest(array['public.pilot_list_requests','public.pilot_list_replacements']) t;
+select ok(not has_table_privilege(who,t,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),who||' has no access to '||t)
+ from unnest(array['anon','authenticated','service_role']) who,unnest(array['public.pilot_list_requests','public.pilot_list_replacements']) t;
+select ok(not has_schema_privilege(who,'list_internal','USAGE,CREATE'),who||' does not reach the helpers') from unnest(array['anon','authenticated','service_role']) who;
+select cmp_ok((select count(*) from pg_proc p where p.pronamespace='list_internal'::regnamespace),'>=',8::bigint,'the helpers are there to be checked');
+select is((select array_agg(p.oid::regprocedure::text) from pg_proc p where p.pronamespace='list_internal'::regnamespace
+ and (not coalesce(p.proconfig,'{}')@>array['search_path=""'] or pg_get_userbyid(p.proowner)<>current_user
+  or has_function_privilege('anon',p.oid,'EXECUTE') or has_function_privilege('authenticated',p.oid,'EXECUTE') or has_function_privilege('service_role',p.oid,'EXECUTE'))),
+ null::text[],'every helper has an empty search path, one owner and no caller from outside');
+select ok(p.prosecdef and coalesce(p.proconfig,'{}')@>array['search_path=""'] and pg_get_userbyid(p.proowner)=current_user
+  and has_function_privilege('authenticated',p.oid,'EXECUTE') and not has_function_privilege('anon',p.oid,'EXECUTE') and not has_function_privilege('service_role',p.oid,'EXECUTE'),
+ f||' runs as its owner with an empty search path, for signed-in people only')
+ from unnest(array['public.pilot_list_remove(uuid,uuid,uuid,uuid)','public.pilot_list_put_back(uuid,uuid,uuid,uuid)','public.pilot_list_replace(uuid,uuid,uuid,uuid,jsonb)',
+  'public.pilot_read_wine_list(uuid,uuid,text,text,uuid,integer)']) f join pg_proc p on p.oid=f::regprocedure;
+
+-- The lock order is the one receiving uses. Comments are taken out first, and a step that is missing fails.
+create function pg_temp.source(f text) returns text language sql stable as $$ select regexp_replace(prosrc,'[-]{2}[^\n]*','','g') from pg_proc where oid=f::regprocedure $$;
+select ok(pg_temp.source('list_internal.begin_write(text,uuid,uuid,uuid,jsonb)')
+ ~ 'setup_internal\.serialize_caller\(.*scope_internal\.grant_membership_gate\(false\).*setup_internal\.owner_actor\(.*list_internal\.replay\(.*setup_internal\.lock_business\(.*public\.venues .*for share',
+ 'the caller, the grant gate, the owner, the replay, the business and then the venue');
+select ok(pg_temp.source(f) ~ 'list_internal\.begin_write\(.*list_internal\.lock_listed\(.*list_internal\.refuse_open_use\(.*set withdrawn_at=',f||' locks the approval and checks its use before it withdraws it')
+ from unnest(array['public.pilot_list_remove(uuid,uuid,uuid,uuid)','public.pilot_list_replace(uuid,uuid,uuid,uuid,jsonb)']) f;
+
+-- The guards of supabase/migrations/down/0180_wine_list_management.down.sql, word for word: a check that needs no
+-- database (scripts/db/sql-suites.test.mjs) compares them with the file.
 select throws_ok($down$
 do $$begin
- if exists(select 1 from public.pilot_list_replacements) then
+ if to_regclass('public.pilot_wine_prices') is not null then
+ raise exception using errcode='55000',message='WINE_LIST_DOWN_REQUIRES_DOWN_0181';end if;
+end $$;
+$down$,'55000','WINE_LIST_DOWN_REQUIRES_DOWN_0181','the list does not go while prices use it');
+select throws_ok($down$
+do $$begin
+ if exists(select 1 from public.pilot_list_replacements) or exists(select 1 from public.pilot_list_requests) then
  raise exception using errcode='55000',message='WINE_LIST_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;
-$down$,'55000','WINE_LIST_DOWN_REQUIRES_NO_ROWS','the down migration never deletes the record of a replacement');
+$down$,'55000','WINE_LIST_DOWN_REQUIRES_NO_ROWS','the down migration never deletes the record of a replacement or a stored answer');
 
 select * from finish();

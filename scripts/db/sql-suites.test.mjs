@@ -368,3 +368,41 @@ test("forward and rollback refuse a history without file text before any suite, 
     assert.equal(run([mode], JSON.stringify(rows)).error, null, mode);
   }
 });
+
+test("the rollback run takes every listed migration down newest first, then up oldest first, in one transaction", () => {
+  const pairs = runner.ROLLBACK_ROUNDTRIP_MIGRATIONS;
+  const script = runner.rollbackRoundtripScript(CLUSTER);
+  const ran = [...script.matchAll(/^select '(supabase\/migrations\/\S+)' as running;$/gm)].map((match) => match[1]);
+  assert.deepEqual(ran, [...[...pairs].reverse().map((pair) => pair.down), ...pairs.map((pair) => pair.up)]);
+  assert.ok(ran.indexOf("supabase/migrations/down/0181_wine_prices.down.sql") < ran.indexOf("supabase/migrations/down/0180_wine_list_management.down.sql"));
+  assert.ok(script.startsWith("BEGIN;\nDO $cluster_guard$"), "the transaction opens before the cluster check and the files");
+  assert.deepEqual(sqlStatements(script).filter((statement) => statement.control).map((statement) => statement.keyword), ["begin", "rollback"]);
+  // The newest migrations without a gap: a missing one would still stand on what an earlier down file removes.
+  const versions = forwardMigrations(join(REPO_ROOT, "supabase/migrations")).map(({ version, name }) => `${version}_${name}`);
+  assert.deepEqual(pairs.map((pair) => pair.name), versions.slice(-pairs.length));
+});
+
+test("a stopped rollback run names the migration file it reached", () => {
+  const stdout = "supabase/migrations/down/0181_wine_prices.down.sql\n";
+  assert.throws(() => runner.runRoundtrip({ sql: () => { throw Object.assign(new Error("psql failed: X_REQUIRES_NO_ROWS"), { stdout }); } }, CLUSTER),
+    /stopped at supabase\/migrations\/down\/0181_wine_prices\.down\.sql: psql failed: X_REQUIRES_NO_ROWS/);
+});
+
+// The suites prove what each guard answers; this proves that the down files still start with those same guards.
+const DOWN_GUARDS = {
+  "0180_wine_list_management": ["wine_list_management", ["WINE_LIST_DOWN_REQUIRES_DOWN_0181", "WINE_LIST_DOWN_REQUIRES_NO_ROWS"]],
+  "0181_wine_prices": ["wine_prices", ["WINE_PRICES_DOWN_REQUIRES_NO_ROWS"]],
+};
+for (const [migration, [name, messages]] of Object.entries(DOWN_GUARDS)) {
+  test(`the down guards of ${migration} are the ones its suite proves, and come before anything is dropped`, () => {
+    const down = readFileSync(join(REPO_ROOT, `supabase/migrations/down/${migration}.down.sql`), "utf8");
+    const tested = [...readFileSync(join(REPO_ROOT, `supabase/tests/${name}.test.sql`), "utf8").matchAll(/\$down\$\n([\s\S]*?)\n\$down\$,'55000','([A-Z0-9_]+)'/g)];
+    assert.deepEqual(tested.map((match) => match[2]), messages);
+    const firstDrop = down.search(/^(drop|delete|alter)\b/m);
+    for (const [, guard] of tested) {
+      const at = down.indexOf(`\n${guard}\n`);
+      assert.ok(at > 0 && at < firstDrop, guard);
+    }
+    assert.doesNotMatch(down.replace(/^--.*$/gm, ""), /cascade/i);
+  });
+}
