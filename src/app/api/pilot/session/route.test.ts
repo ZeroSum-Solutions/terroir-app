@@ -94,6 +94,25 @@ describe("POST /api/pilot/session", () => {
     vi.unstubAllEnvs();
   });
 
+  it("remembers where a person signed in, so an attack on their email does not stop them there", async () => {
+    vi.stubEnv("TERROIR_CLIENT_ADDRESS_HEADER", "x-real-ip");
+    vi.spyOn(Date, "now").mockReturnValue(100_000);
+    const signInWithPassword = vi.fn().mockImplementation(async ({ password }: { password: string }) => password === "right"
+      ? { data: { user: { id: "actor-1" } }, error: null } : { data: { user: null }, error: { status: 400 } });
+    createClientMock.mockResolvedValue(authClient({ signInWithPassword }));
+    const attempt = async (address: string, password: string) => {
+      const sent = request("POST", { email: "owner@example.test", password });
+      sent.headers.set("x-real-ip", address);
+      return (await POST(sent)).status;
+    };
+    expect(await attempt("203.0.113.9", "right")).toBe(200);
+    for (let n = 0; n < 9; n++) expect(await attempt(`198.51.100.${n}`, "guess")).toBe(401);
+    expect(await attempt("198.51.100.0", "guess")).toBe(429);
+    expect(await attempt("203.0.113.10", "right")).toBe(429);
+    expect(await attempt("203.0.113.9", "right")).toBe(200);
+    vi.unstubAllEnvs();
+  });
+
   it("validates the body without reflecting credentials", async () => {
     const normalized = request("POST", {
       email: "not-an-email",

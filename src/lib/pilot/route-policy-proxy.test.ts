@@ -7,7 +7,7 @@ import {
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { NextRequest } from "next/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import nextConfig from "../../../next.config";
 import { config, proxy } from "../../proxy";
 import { getAppOrigin } from "@/lib/auth/redirects";
@@ -56,6 +56,14 @@ describe("candidate proxy containment", () => {
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     expect(response.headers.get("content-security-policy")).toBe(NON_PAGE_CSP);
     await expect(response.text()).resolves.toBe("Not found.");
+  });
+
+  it("refuses a sandboxed page's write when the app origin is misconfigured", () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "foo://localhost/");
+    const response = proxy(new NextRequest("http://127.0.0.1:3100/api/pilot/session", { method: "POST", headers: { Origin: "null" } }));
+    vi.unstubAllEnvs();
+    expect(response.status).toBe(403);
+    expect(response.headers.get("cache-control")).toBe("no-store");
   });
 
   it("passes the root entrance as a document and denies router transport to it", async () => {
