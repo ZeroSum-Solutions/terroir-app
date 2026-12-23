@@ -7,6 +7,7 @@ import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { physicalRecoveryKey } from "@/domains/custody/physical-recovery";
 import { countPlanKey, readCountPlan } from "@/domains/custody/count-plan-recovery";
 import { physicalRequestSchema, canonicalPhysicalRequest } from "@/domains/custody/physical-request";
+import { createCountPlan } from "@/domains/custody/count-plan";
 import { CountClient } from "./count-client";
 import { CountSlicePlanner } from "./count-slice-planner";
 
@@ -60,6 +61,22 @@ describe("C10 review and controlled asynchronous boundaries", () => {
     const { container: second } = await mount(<CountSlicePlanner data={other} disabled={false} begin={vi.fn()} retained={() => true} />);
     expect(second.textContent).toContain("1 line can’t be counted here and stays uncounted, so this isn’t a count of the whole venue.");
     expect(second.textContent).toContain("Not set up yet");
+  });
+  it("refuses to change the plan when another tab started the count", async () => {
+    const start = vi.fn(); const data = workspace(1); const { container } = await mount(<CountSlicePlanner data={data} disabled={false} begin={start} retained={() => false} />);
+    const key = countPlanKey(data.actorUserId, scope); const before = localStorage.getItem(key);
+    await review(container);
+    expect(container.textContent).toContain("A count was started from another tab"); expect(localStorage.getItem(key)).toBe(before);
+    expect(start).not.toHaveBeenCalled();
+  });
+  it("refuses to plan a new count when another tab started the count", async () => {
+    const data = workspace(1); const done = createCountPlan(data, () => randomUUID(), "2026-12-11T10:00:00Z");
+    const finished = { ...done, currentIndex: done.slices.length, slices: done.slices.map(slice => ({ ...slice, status: "complete" as const, sessionId: id(500), reviewed: true })) };
+    const key = countPlanKey(data.actorUserId, scope); localStorage.setItem(key, JSON.stringify(finished)); const before = localStorage.getItem(key);
+    const { container } = await mount(<CountSlicePlanner data={data} disabled={false} begin={vi.fn()} retained={() => false} />);
+    const plan = [...container.querySelectorAll("button")].find(button => button.textContent === "Plan a new count from current stock")!;
+    await act(async () => plan.click());
+    expect(container.textContent).toContain("A count was started from another tab"); expect(localStorage.getItem(key)).toBe(before);
   });
   it("invalidates account generation while recovery SHA is held, before any POST or journal write", async () => {
     let user = id(90); const transport = vi.fn(async () => Response.json({ ...workspace(), actorUserId: user })); vi.stubGlobal("fetch", transport);
