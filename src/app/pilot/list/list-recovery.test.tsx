@@ -235,8 +235,7 @@ describe("answers in another order", () => {
     expect(button("Set prices for")).toBeUndefined();
   });
 
-  it("reads the list again when a planned price starts", async () => {
-    const start = "2026-12-02T12:00:00.000Z";
+  it.each(["2026-12-02T12:00:00.000Z", "2026-12-02T12:00:00.000456Z"])("reads the list again when a planned price starts at %s", async (start) => {
     const next = { priceId: id(399), amountMinor: "6000", currency: "USD", taxBasis: "before_tax", from: start };
     site.routes = { [`GET ${LIST}`]: () => reads(LIST).length > 1 ? page([row(1)], [series(1, "6000", id(399))]) : page([row(1)], [series(1, "5000", id(301), { newestPriceId: id(399), next })]) };
     await mount();

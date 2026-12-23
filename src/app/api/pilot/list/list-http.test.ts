@@ -54,6 +54,13 @@ describe("reading the list and its prices", () => {
     expect(call).toHaveBeenCalledWith("pilot_read_wine_prices", { p_business_id: BUSINESS, p_venue_id: VENUE, p_package_ids: [PACKAGE] });
   });
 
+  it("passes on times to the microsecond, in prices and margins", async () => {
+    const micros = "2026-12-01T12:00:00.123456Z", exact = { ...prices, readAt: micros, prices: [{ ...price("bottle", null, "5000"), current: { ...price("bottle", null, "5000").current, from: micros } }] };
+    session({ pilot_read_wine_prices: { data: exact, error: null } });
+    expect((await (await listGet(get(""))).json()).prices).toEqual({ ...exact, accountId: undefined });
+    expect((await (await marginsGet(get("/margins", `&packageIds=${PACKAGE}`))).json()).rows[0]).toMatchObject({ priceFrom: micros, margin: { state: "known" } });
+  });
+
   it("does not offer margins without the cost grant", async () => {
     session({}, { tables: { scope_grants: [grant({ view_cost: false })] } });
     expect(await (await listGet(get(""))).json()).toMatchObject({ canSeeMargin: false });
@@ -239,7 +246,9 @@ describe("changing the list and prices", () => {
     expect(call.mock.calls).toEqual([["pilot_list_remove", { p_request_key: id(9), p_business_id: BUSINESS, p_venue_id: VENUE, p_approval_id: APPROVAL }]]);
   });
 
-  it.each([["55000", "LIST_TILL_ITEM", 409], ["55000", "LIST_DELIVERY_OPEN", 409], ["PT409", "LIST_CHANGED", 409], ["42501", "SETUP_NOT_OWNER", 403]])("answers %s %s in plain words with status %i, once", async (code, message, status) => {
+  it.each([["55000", "LIST_TILL_ITEM", 409], ["55000", "LIST_DELIVERY_OPEN", 409], ["PT409", "LIST_CHANGED", 409], ["42501", "SETUP_NOT_OWNER", 403],
+    ["PT409", "LIST_PAGE_OUTDATED", 409], ["PT409", "LIST_TARGET_CHANGED", 409], ["PT409", "LIST_TIME_ZONE_CHANGED", 409], ["55000", "LIST_BOTTLE_ONLY", 409], ["55000", "LIST_PRICE_LIMIT", 409], ["22023", "LIST_START_REPEATED", 400],
+  ])("answers %s %s in plain words with status %i, once", async (code, message, status) => {
     const { call } = session({ pilot_list_remove: refused(code, message) });
     const response = await listPost(post("", remove));
     const body = await response.json();

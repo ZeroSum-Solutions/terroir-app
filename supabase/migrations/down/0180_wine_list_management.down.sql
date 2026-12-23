@@ -7,7 +7,7 @@ do $$begin
  if to_regclass('public.pilot_wine_prices') is not null then
  raise exception using errcode='55000',message='WINE_LIST_DOWN_REQUIRES_DOWN_0181';end if;
 end $$;
-lock table public.pilot_list_replacements,public.pilot_list_requests in access exclusive mode;
+lock table public.pilot_list_requests,public.pilot_list_replacements in access exclusive mode;
 do $$begin
  if exists(select 1 from public.pilot_list_replacements) or exists(select 1 from public.pilot_list_requests) then
  raise exception using errcode='55000',message='WINE_LIST_DOWN_REQUIRES_NO_ROWS';end if;

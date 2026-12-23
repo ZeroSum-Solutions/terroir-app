@@ -5,7 +5,7 @@ do $$begin
  if exists(select 1 from pg_catalog.pg_attribute where attrelid='public.pilot_wine_prices'::regclass and attname='replaces_planned' and not attisdropped) then
  raise exception using errcode='55000',message='WINE_PRICES_DOWN_REQUIRES_DOWN_0186';end if;
 end $$;
-lock table public.pilot_wine_prices,public.pilot_list_requests in access exclusive mode;
+lock table public.pilot_list_requests,public.pilot_wine_prices in access exclusive mode;
 do $$begin
  if exists(select 1 from public.pilot_wine_prices) or exists(select 1 from public.pilot_list_requests where kind='set_prices') then
  raise exception using errcode='55000',message='WINE_PRICES_DOWN_REQUIRES_NO_ROWS';end if;
