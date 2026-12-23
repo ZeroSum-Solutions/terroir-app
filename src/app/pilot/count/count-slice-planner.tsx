@@ -45,7 +45,8 @@ function namesake(target: Target, facts: StockFacts): ReactNode {
 }
 const expected = (line: PlanLine) => line.targets[0].kind === "bottle" ? `${line.quantity} ml expected` : `${plural(line.quantity, "sealed bottle")} expected`;
 
-export function CountSlicePlanner({ data, disabled, begin }: { data: StockWorkspace; disabled: boolean;
+export function CountSlicePlanner({ data, disabled, begin, retained }: { data: StockWorkspace; disabled: boolean;
+  /** False once another tab changed the saved start request, which this tab has not heard about. */ retained: () => boolean;
   begin: (selector: ExactCountSelector, operationKey: string, expectedRaw: string) => void }) {
   const accessCurrent = useWorkspaceAccess();
   const [state, setState] = useState<{ plan: CountPlan; raw: string | null } | null>(null);
@@ -60,6 +61,7 @@ export function CountSlicePlanner({ data, disabled, begin }: { data: StockWorksp
   }, [data]);
   function review(checked: boolean) {
     if (!accessCurrent() || !state || disabled) return;
+    if (!retained()) { setError("A count was started from another tab, so its plan can’t be changed here. Reload the page."); return; }
     try {
       const plan = { ...state.plan, slices: state.plan.slices.map(slice => slice.index === state.plan.currentIndex ? { ...slice, reviewed: checked } : slice) };
       const raw = saveCountPlan(operationStorage(), plan, state.raw); setState({ plan, raw }); setError("");
@@ -67,6 +69,7 @@ export function CountSlicePlanner({ data, disabled, begin }: { data: StockWorksp
   }
   function replan() {
     if (!accessCurrent() || !state || disabled) return;
+    if (!retained()) { setError("A count was started from another tab, so its plan can’t be changed here. Reload the page."); return; }
     try {
       const plan = createCountPlan(data, () => crypto.randomUUID(), new Date().toISOString());
       const raw = replaceResolvedCountPlan(operationStorage(), plan, state.raw); setState({ plan, raw }); setError("");

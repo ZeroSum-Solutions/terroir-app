@@ -34,13 +34,13 @@ async function review(container: HTMLElement) { await act(async () => container.
 
 describe("C10 review and controlled asynchronous boundaries", () => {
   it("requires explicit review and preserves the exact101-target plan when refreshed data changes", async () => {
-    const start = vi.fn(); const data = workspace(101); const { container, root } = await mount(<CountSlicePlanner data={data} disabled={false} begin={start} />);
+    const start = vi.fn(); const data = workspace(101); const { container, root } = await mount(<CountSlicePlanner data={data} disabled={false} begin={start} retained={() => true} />);
     expect(beginButton(container).disabled).toBe(true); await act(async () => beginButton(container).click()); expect(start).not.toHaveBeenCalled();
     expect(container.textContent).toContain("Part 1 of 2"); await review(container);
     const before = localStorage.getItem(countPlanKey(data.actorUserId, scope));
     await act(async () => beginButton(container).click()); expect(start).toHaveBeenCalledOnce(); expect(start.mock.calls[0][0].bottleIds).toHaveLength(100);
     const changed = workspace(1); changed.bottles[0].bottle.bottleId = id(900);
-    await act(async () => root.render(<CountSlicePlanner data={changed} disabled={false} begin={start} />));
+    await act(async () => root.render(<CountSlicePlanner data={changed} disabled={false} begin={start} retained={() => true} />));
     expect(localStorage.getItem(countPlanKey(data.actorUserId, scope))).toBe(before); expect(container.textContent).toContain("of 101 lines counted so far");
     expect(readCountPlan(localStorage, data.actorUserId, scope).plan?.slices[1].selector.bottleIds).toHaveLength(1);
   });
@@ -50,14 +50,14 @@ describe("C10 review and controlled asynchronous boundaries", () => {
     data.bottles[2].bottle = { ...data.bottles[2].bottle, status: "closed", remainingMl: 0 };
     const lot = { lotId: bottle.lotId, tenantId: scope.tenantId, venueId: scope.venueId, custodyLocationId: id(15), locationLabel: "Repeated place", packageCount: 1, packageVolumeMl: 750, materializedCount: 3, identity };
     data.lots = [lot];
-    const { container } = await mount(<CountSlicePlanner data={data} disabled={false} begin={vi.fn()} />);
+    const { container } = await mount(<CountSlicePlanner data={data} disabled={false} begin={vi.fn()} retained={() => true} />);
     expect(container.textContent).toContain("0 of 2 lines counted so far");
     expect(container.textContent).toContain("This covers every open and sealed bottle Terroir has on record here.");
     expect(container.textContent).toContain("What’s in this count (2 lines)");
     expect(container.textContent).not.toMatch(/uncounted|Can’t be counted|parts of up to/);
     localStorage.clear();
     const other = { ...data, lots: [lot, { ...lot, lotId: id(70), materializedCount: 0 }] };
-    const { container: second } = await mount(<CountSlicePlanner data={other} disabled={false} begin={vi.fn()} />);
+    const { container: second } = await mount(<CountSlicePlanner data={other} disabled={false} begin={vi.fn()} retained={() => true} />);
     expect(second.textContent).toContain("1 line can’t be counted here and stays uncounted, so this isn’t a count of the whole venue.");
     expect(second.textContent).toContain("Not set up yet");
   });
