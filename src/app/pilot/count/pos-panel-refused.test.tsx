@@ -110,7 +110,7 @@ describe("a sale whose request is still running",()=>{
  it.each(["visibility","signed-in"])("isn't sent a second time after the panel starts again (%s), and can be once the answer is in",async reason=>{
   keepSend();const raw=localStorage.getItem(key);await mount();await click(RETRY);expect(sends).toHaveLength(1);
   await act(async()=>window.dispatchEvent(new CustomEvent("terroir:session-changed",{detail:{reason}})));if(!labels().includes(RETRY))await click("Sales records");
-  await click(RETRY);expect(sends).toHaveLength(1);expect(container.textContent).toContain("still being sent");expect(leaves()).toBe(true);expect(unloads()).toBe(true);
+  await click(RETRY);expect(sends).toHaveLength(1);expect(container.textContent).toContain("was still being sent, so it wasn’t sent again");expect(leaves()).toBe(true);expect(unloads()).toBe(true);
   await reply(sends[0],acknowledged());expect(localStorage.getItem(key)).toBe(raw);
   await click(RETRY);expect(sends).toHaveLength(2);expect(container.textContent).not.toContain("still being sent");await reply(sends[1],acknowledged());expect(container.textContent).toContain("Sales record saved");
  });
@@ -121,7 +121,7 @@ describe("work still running when the person leaves or drops an edit",()=>{
   keepSend();const raw=localStorage.getItem(key);await mount();holding=true;await click("Test file saved");await click(RETRY);
   const broken=onStorage("getItem").mockImplementation(()=>{throw new Error("unavailable");});await reply(reads[0],Response.json(allowed));
   await click(LEAVE);broken.mockRestore();const touched=watch();await reply(sends[0],acknowledged());
-  expect(touched()).toEqual([]);expect(localStorage.getItem(key)).toBe(raw);expect(container.textContent).not.toContain("Sales record saved");expect(leaves()).toBe(true);
+  expect(touched()).toEqual([]);expect(localStorage.getItem(key)).toBe(raw);expect(container.textContent).not.toContain("Sales record saved");expect(leaves()).toBe(true);expect(enabled("Show older sales")).toBe(true);
  });
  it.each(["Show older sales","Test file saved"])("ends a read on leaving (%s), and leaves nothing waiting for it",async start=>{
   localStorage.setItem(key,"corrupt");await mount();holding=true;await click(start);await click(LEAVE);
