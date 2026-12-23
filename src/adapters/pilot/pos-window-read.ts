@@ -118,8 +118,8 @@ async function readWindow(client: ReceivingDb, scope: CustodyScope, until: strin
     if (sales !== observations.length || pours !== events.length) throw new DaysChanged("pos_read_unavailable");
   };
   // The latest window also takes what is dated after the read began: service goes on, and this computer's
-  // clock can be slow. Those rows are read once and not counted again, or a busy venue could never open its
-  // newest sales. A glass rung up in these moments can so show before its pour; the next read has both.
+  // clock can be slow. Those rows are not counted again when the days are, or a busy venue could never open its
+  // newest sales. Only more than one page of them, from a very slow clock, is counted as it is read. A glass rung up in these moments can so show before its pour; the next read has both.
   // A fast clock only means that rows saved in that many seconds are counted again, and the days read again.
   const [lateSales, lateEvents] = until ? [[], []] : await readDates(query => query.gte("occurred_at", to.toISOString()));
   const period: PosPeriod = { from, to: to.toISOString(), latest: !until, shortened: days !== POS_WINDOW_DAYS };
