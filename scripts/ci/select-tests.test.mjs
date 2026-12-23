@@ -55,8 +55,8 @@ const relatedSrc = (/** @type {string} */ from) =>
   ["pnpm", "exec", "vitest", "run", `--changed=${from}`, "--passWithNoTests", ...srcArgs, ...liveExcludes];
 /** A full list is a vitest command that neither scopes by --changed nor names test files. */
 const isFullList = (/** @type {string[]} */ command) =>
-  !command.some(arg => arg.startsWith("--changed=") || /\.test\.tsx?$/u.test(arg));
-/** The explicit fs-reading run of a related selection over the real tree. */
+  !command.some(arg => arg.startsWith("--changed=") || (!arg.startsWith("-") && /\.test\.tsx?$/u.test(arg)));
+/** The explicit fs-reading run of a related selection, over the real tree unless another root is given. */
 const fsRun = (/** @type {string[]} */ changed, root = repoRoot) => {
   const commands = commandsFor("vitest", pr(changed), srcArgs, root);
   assert.equal(commands.length, 2, `${changed}: related run plus fs-reading run`);
@@ -791,6 +791,7 @@ test("an untracked scratch test under src enters neither the guard comparison no
       assert.ok(!guarded.includes(file), `${file} entered the guard comparison`);
       assert.ok(!fsSrc?.includes(file), `${file} entered the fs-reading list`);
     }
+    assert.deepEqual(fsSrc, ["src/a-live.test.ts", "src/reads.test.ts"]);
     assert.deepEqual(fsReadingTests(root, [rel, scratch[0]]), []);
     assert.deepEqual(guarded, ["src/a-live.test.ts"]);
     assert.deepEqual(guarded, liveDbSuites(root));
