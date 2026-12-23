@@ -194,6 +194,10 @@ environment variable shapes (`NEXT_PUBLIC_SUPABASE_URL`,
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
 - [ ] Frozen migrations (including `0170`–`0179`, `0184` and `0187`) applied cleanly on the isolated candidate database.
+- [ ] On a database already in use, writes stopped before applying a migration that replaces a stock command, and running ones
+  finished. This covers the app, the assistant and direct API calls. A call already waiting for the venue lock keeps the old
+  function body, so it can still write by the old rule after the migration. Start writes again once the migration is recorded.
+  - `0187`: Service entries (`pilot_commit_physical_service`).
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
 - [ ] Explicit product-owner approval recorded before promotion or enabling any live LLM provider.
