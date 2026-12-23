@@ -3,7 +3,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { NextRequest } from "next/server";
 import { describe, expect, it } from "vitest";
-import { getAppOrigin } from "@/lib/auth/redirects";
 import { proxy } from "../../proxy";
 import { classifyPilotRoute } from "./route-policy";
 
@@ -335,14 +334,6 @@ describe("exact POS mappings route", () => {
  });
 });
 
-it("admits only POST for batch places",()=>{
- expect(classifyPilotRoute("/api/pilot/places/batch","POST")).toBe("candidate-api");
- for(const method of ["GET","HEAD","PUT","PATCH","DELETE","OPTIONS"])expect(classifyPilotRoute("/api/pilot/places/batch",method)).toBe("denied");
- for(const path of ["/api/pilot/places/batch/","/api/pilot/places/batch/x","/api/pilot/places/BATCH"])expect(classifyPilotRoute(path,"POST")).toBe("denied");
- const send=(origin:string|null)=>proxy(new NextRequest("http://127.0.0.1:3120/api/pilot/places/batch",{method:"POST",headers:origin===null?{}:{origin}}));
- expect(send(getAppOrigin()).headers.get("x-middleware-next")).toBe("1");
- for(const origin of [null,"https://elsewhere.example"])expect(send(origin).status).toBe(403);
-});
 it("admits only exact venue places methods",()=>{
  for(const method of ["GET","POST"])expect(classifyPilotRoute("/api/pilot/places",method)).toBe("candidate-api");
  for(const method of ["HEAD","PUT","PATCH","DELETE","OPTIONS"])expect(classifyPilotRoute("/api/pilot/places",method)).toBe("denied");

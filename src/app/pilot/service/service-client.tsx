@@ -22,8 +22,7 @@ import type { VenueSelection } from "./physical-client-api";
 import { ServiceActionForm, ServiceBottleCard, entryOutdated, type ServiceAction } from "./service-bottle-card";
 import { ServiceBottleList } from "./service-bottle-list";
 import { ServiceKeptEntries, entryHasDetails, entryWords } from "./service-kept-entries";
-import { BATCH_WAITING, TAB_BUSY, bottleHeld, bottleWaits, lotHeld, lotWaits } from "./batch-move/other-work";
-import { NO_BATCH, ServiceMore, type BatchWork } from "./service-more-sections";
+import { ServiceMore } from "./service-more-sections";
 import { ServiceStorageControls, type ServiceNotice } from "./service-storage-controls";
 import { serviceNamedBottles } from "./named-bottles";
 import { StockWorkspaceLoader } from "./stock-workspace";
@@ -38,7 +37,7 @@ import { MarkPanel } from "./write-off/mark-panel";
 import { bottleNamer, requestWords } from "./write-off/request-words";
 import { UnansweredEntries } from "./write-off/unanswered-entries";
 import { sentStorage, useMarkAfterPour, useServiceSent } from "./write-off/use-service-sent";
-import { COMP_FIRST, COMP_LEAVE_FAILED, COMP_LEAVE_LATE, COMP_LEFT, COMP_PRESS, COMP_UNSENT, COUNTED_SINCE, NOT_KEPT, OTHER_SENT, UNDO_REFUSED, UNREADABLE_SENT, markWords } from "./write-off/write-off-words";
+import { COMP_FIRST, COMP_LEAVE_FAILED, COMP_LEAVE_LATE, COMP_LEFT, COMP_PRESS, COMP_UNSENT, COUNTED_SINCE, NOT_KEPT, OTHER_SENT, UNDO_REFUSED, TAB_BUSY, UNREADABLE_SENT, markWords } from "./write-off/write-off-words";
 
 export const SAVED = "Saved on this device. Not recorded yet.";
 export const NOT_SAVED = "This device couldn’t save the entry, so it can’t be sent yet. Try saving again.";
@@ -51,7 +50,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const ability = useVenueAbility(tenantId, venueId, "service");
   const canAct = ability.state === "allowed";
   const [query, setQuery] = useState("");
-  const [placementDirty, setPlacementDirty] = useState(true), [batchWork, setBatchWork] = useState<BatchWork>(NO_BATCH);
+  const [placementDirty, setPlacementDirty] = useState(true);
   const editor = useServiceEditor(actorUserId, data.scope);
   const form = editor.form, storageBlocked = !editor.ready;
   const selectedId = form.selectedId;
@@ -98,9 +97,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   /** The chosen bottle still shows its level from before the last confirmed entry, so nothing can be based on it yet. */
   const stockBehind = !!selected && (last?.bottleId === selectedId && selected.bottle.stateVersion <= last.expectedVersion || recorded && !!draft && selected.bottle.stateVersion <= draft.bottle.stateVersion
     || kept.records.some(({ request, receipt }) => receipt !== undefined && request.action === "service" && request.command.bottleId === selectedId && selected.bottle.stateVersion <= request.command.expectedVersion));
-  const closed = baseLocked || placementDirty || batchWork.sending || !canAct || stockBehind || !!mark || !!kept.orphans.length || kept.unreadable;
-  /** An unanswered move of several bottles holds only the sealed bottles it may have moved. */
-  const held = !!selected && bottleHeld(batchWork.move, selected), locked = closed || held;
+  const locked = baseLocked || placementDirty || !canAct || stockBehind || !!mark || !!kept.orphans.length || kept.unreadable;
   /** Sent, but no answer came back: it may already be recorded, so nothing may call it unsent. */
   const awaiting = !!draft && entryAwaiting(draft, proof);
   /** A recorded entry is still on this device. Only the last request proves it was recorded, so nothing that
@@ -108,7 +105,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const finishedEntry = Object.values(form.forms).some(entry => entryRecorded(entry, proof));
   const dirty = draft ? serviceFormMeaningful(draft) && !recorded : false;
   const activeDirty = dirty || operation.pending || !!mark || !!kept.orphans.length;
-  const blocker = markBlocker({ ability: ability.state, readState, editorConflict: !!editor.editor.conflict, storageBlocked, operationBlocked: operation.blocked, otherPending: operation.pending && operation.journal?.request.action !== "comp", placementOpen: placementDirty, batchSending: batchWork.sending });
+  const blocker = markBlocker({ ability: ability.state, readState, editorConflict: !!editor.editor.conflict, storageBlocked, operationBlocked: operation.blocked, otherPending: operation.pending && operation.journal?.request.action !== "comp", placementOpen: placementDirty });
   // A refresh that failed leaves the request it followed marked as busy, though nothing is being sent any more.
   const sending = operation.busy && readState !== "stale";
   const afterPour = useMarkAfterPour({ open: mark, stage, busy: sending, readState, blocker, send: markOnTheHouse });
@@ -173,7 +170,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     const forms = openForms(), existing = forms[id];
     focusEntry.current = chosen ? id : null;
     openHistory(chosen ? null : id);
-    if (!chosen || closed || bottleHeld(batchWork.move, row) || existing?.action === chosen) {
+    if (!chosen || locked || existing?.action === chosen) {
       if (selectedId !== id) persist({ ...form, selectedId: id, forms }, true);
       if (chosen && mark) setFormNotice({ message: COMP_FIRST, tone: "risk" });
       return;
@@ -243,11 +240,6 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     try {
       if (!editor.current()) return;
       if (turn.state === "busy") { setFormNotice({ message: TAB_BUSY, tone: "risk" }); return; }
-      // Another tab may have left a batch without an answer. Checking an entry that was already sent never waits for it.
-      const command = request.action === "service" || request.action === "write_off" || request.action === "materialize" ? request.command : null;
-      const waits = command && ("bottleId" in command ? bottleWaits(actorUserId, data.scope, data.bottles.find(({ bottle }) => bottle.bottleId === command.bottleId))
-        : lotWaits(actorUserId, data.scope, data.lots.find(lot => lot.lotId === command.lotId)));
-      if (!operation.pending && waits) { setFormNotice({ message: BATCH_WAITING, tone: "risk" }); return; }
       if (!token) throw new Error("service_form_unavailable");
       const makeFrame = (outgoing: PhysicalRequest) => ({ workflow: "service" as const, actorUserId, scope: { actorId, tenantId, venueId },
         generation: captured.generation, editorRevision: captured.revision, request: outgoing,
@@ -309,9 +301,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   }
   async function prepare(lotId: string) {
     if (!editor.current() || !canAct) return;
-    const lot = data.lots.find(item => item.lotId === lotId);
-    if (lot && lotHeld(batchWork.move, batchWork.setup, lot)) { setFormNotice({ message: BATCH_WAITING, tone: "risk" }); return; }
-    if (closed || dirty || finishedEntry) { setFormNotice({ message: "Finish the current bottle entry before setting up more bottles.", tone: "risk" }); return; }
+    if (locked || dirty || finishedEntry) { setFormNotice({ message: "Finish the current bottle entry before setting up more bottles.", tone: "risk" }); return; }
     await submitScoped({ version: 1, actorUserId: data.actorUserId, scope: data.scope,
       operationKey: crypto.randomUUID(), action: "materialize", command: { version: 1, lotId } });
   }
@@ -325,10 +315,9 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     if (undoRefusal) return `Not undone. ${undoRefusal.words}`;
     if (stage === "unsent" && !sending) return `${COMP_UNSENT} ${afterPour.armed && readState === "refreshing" ? "Stock is reloading, then it’s marked." : blocker ?? COMP_PRESS}`;
     if (placementDirty) return "A place change is still open under “Places and moving bottles”. Finish or clear it before recording pours.";
-    return held && !operation.pending ? BATCH_WAITING : notice;
+    return notice;
   }
-  const undoLocked = readBehind ? "Refresh stock above before undoing an entry." : placementDirty ? "Finish or clear the open place change before undoing an entry." : batchWork.sending ? "Several bottles are being moved or set up. You can undo an entry once that’s done." : held ? BATCH_WAITING
-    : mark ? COMP_FIRST : operation.busy ? "An entry is being sent." : operation.pending || kept.orphans.length ? "Settle the last entry above before undoing an earlier one." : "Finish or clear the entry above before undoing an earlier one.";
+  const undoLocked = readBehind ? "Refresh stock above before undoing an entry." : placementDirty ? "Finish or clear the open place change before undoing an entry."    : mark ? COMP_FIRST : operation.busy ? "An entry is being sent." : operation.pending || kept.orphans.length ? "Settle the last entry above before undoing an earlier one." : "Finish or clear the entry above before undoing an earlier one.";
   const lastRequest = operation.journal?.request;
   const confirmedMarkWords = operation.journal?.status === "confirmed" && lastRequest?.action === "comp" ? `${lastRequest.command.amountMl} ml pour from ${bottleName(lastRequest.command.bottleId)}, on the house (${markWords(lastRequest.command)})` : "";
   const setupLots = data.lots.filter((lot) => lot.materializedCount === 0 && lot.packageCount > 0);
@@ -352,8 +341,8 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
       </> : null}</ServiceBottleCard>} /> : null}
     <p ref={statusRef} tabIndex={-1} role="status" className={`text-control ${formNotice.tone === "risk" ? "text-risk-ink" : "text-ink-soft"}`}>{(!formNotice.urgent && editor.recoveryNotice) || ((recorded || awaiting) && formNotice.message === SAVED ? "" : formNotice.message)}</p>
     <ServiceStorageControls editor={editor} storageBlocked={storageBlocked} disabled={readBehind} onNotice={setFormNotice} />
-    <ServiceMore data={data} canAct={canAct} viewOnly={ability.state === "denied"} setupLots={setupLots} setupDisabled={closed || dirty || finishedEntry} setupHint={dirty || finishedEntry ? "Finish or clear the bottle entry above first." : ""} onPrepare={lotId => void prepare(lotId)} onBatchWork={setBatchWork} onChooseFinished={canAct ? pickFinished : undefined} revision={revision}
-      places={{ selected: selected ?? null, choices: canAct ? null : data.bottles.filter(row => row.bottle.status === "sealed"), onChoose: id => pick(id), refText: bottleRef, getServiceWork: editor.getServiceWork, locked: baseLocked || anyServiceDraft, lockedHint: anyServiceDraft ? "A bottle entry is still open above. Finish or clear it, or press Done if it’s saved, and then you can change places." : "", onCommitted: refresh, onDirty: setPlacementDirty, placementOpen: placementDirty, needsAttention: placementDirty && (operation.pending || anyServiceDraft) }} />
+    <ServiceMore data={data} canAct={canAct} viewOnly={ability.state === "denied"} setupLots={setupLots} setupDisabled={locked || dirty || finishedEntry} setupHint={dirty || finishedEntry ? "Finish or clear the bottle entry above first." : ""} onPrepare={lotId => void prepare(lotId)} onChooseFinished={canAct ? pickFinished : undefined} revision={revision}
+      places={{ selected: selected ?? null, choices: canAct ? null : data.bottles.filter(row => row.bottle.status === "sealed"), onChoose: id => pick(id), refText: bottleRef, getServiceWork: editor.getServiceWork, locked: baseLocked || anyServiceDraft, lockedHint: anyServiceDraft ? "A bottle entry is still open above. Finish or clear it, or press Done if it’s saved, and then you can change places." : "", onCommitted: refresh, onDirty: setPlacementDirty, needsAttention: placementDirty && (operation.pending || anyServiceDraft) }} />
     <LossesPanel revision={revision} key={`losses:${actorUserId}:${actorId}:${tenantId}:${venueId}`} actorUserId={actorUserId} scope={data.scope} />
   </div>;
 }

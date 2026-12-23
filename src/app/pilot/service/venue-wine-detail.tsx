@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { AvailabilityRow } from "@/domains/custody/availability";
-import type { StockLot, StockWorkspace } from "@/domains/custody/stock-read";
+import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { buildVenueWineDetail, type VenueWineDetailBottle, type VenueWineDetailPlace } from "@/domains/custody/venue-wine-detail";
 import { vintageText } from "@/domains/custody/venue-wines";
 import { BottleGauge } from "./bottle-gauge";
@@ -13,19 +13,13 @@ import { refsFor } from "./service-words";
 const known = (value: number | null) => value ?? "Unknown";
 const CONFLICT = "Stock changed while loading. Refresh stock.";
 
-/** `unsure` of them are in a set-up request without an answer, so they may be set up already and aren't counted as "not set up". */
-export function NotSetUp({ count, unsure }: { count: number | null; unsure: number }) {
-  return count === null ? <span className="font-mono">Unknown</span>
-    : <>{unsure && count <= unsure ? null : <span className="font-mono">{Math.max(count - unsure, 0)}</span>}{unsure ? `${count > unsure ? " · " : ""}${unsure} waiting for an answer` : ""}</>;
-}
-
 type Props = {
-  unsure?: readonly StockLot[]; data: StockWorkspace; rows: AvailabilityRow[]; packageId: string; placeId: string;
+  data: StockWorkspace; rows: AvailabilityRow[]; packageId: string; placeId: string;
   panelId: string; placeText: Map<string, string>; onClose: () => void;
 };
 
 /** Read-only breakdown of one wine and format by place. Fetches nothing until one physical bottle's history is chosen. */
-export function VenueWineDetail({ unsure = [], data, rows, packageId, placeId, panelId, placeText, onClose }: Props) {
+export function VenueWineDetail({ data, rows, packageId, placeId, panelId, placeText, onClose }: Props) {
   const detail = useMemo(() => buildVenueWineDetail(rows, data.bottles, packageId, placeId), [rows, data.bottles, packageId, placeId]);
   const [bottleId, setBottleId] = useState<string | null>(null);
   const bottleShown = bottleId !== null && !!detail?.places.some((place) => place.bottles.some((item) => item.bottleId === bottleId));
@@ -47,16 +41,15 @@ export function VenueWineDetail({ unsure = [], data, rows, packageId, placeId, p
     </div>
     <p className="mt-xs text-control text-grey">For looking only. Numbers are from the stock loaded on this page.</p>
     <ul aria-label="Places holding this wine" className="mt-sm grid gap-sm">
-      {detail.places.map((place) => <DetailPlace key={place.custodyLocationId} place={place}
-        unsure={unsure.reduce((sum, lot) => sum + (lot.identity.packageId === packageId && lot.custodyLocationId === place.custodyLocationId ? lot.packageCount : 0), 0)} panelId={panelId}
+      {detail.places.map((place) => <DetailPlace key={place.custodyLocationId} place={place} panelId={panelId}
         label={placeText.get(place.custodyLocationId) ?? place.label} data={data} bottleRef={bottleRef} bottleId={bottleShown ? bottleId : null}
         toggle={(id) => setBottleId((current) => current === id ? null : id)} />)}
     </ul>
   </section>;
 }
 
-function DetailPlace({ place, unsure, label, panelId, data, bottleRef, bottleId, toggle }: {
-  place: VenueWineDetailPlace; unsure: number; label: string; panelId: string; data: StockWorkspace; bottleRef: (id: string) => string;
+function DetailPlace({ place, label, panelId, data, bottleRef, bottleId, toggle }: {
+  place: VenueWineDetailPlace; label: string; panelId: string; data: StockWorkspace; bottleRef: (id: string) => string;
   bottleId: string | null; toggle: (bottleId: string) => void;
 }) {
   return <li data-place-id={place.custodyLocationId} className="min-w-0 rounded-card border border-rule bg-surface p-sm">
@@ -64,7 +57,7 @@ function DetailPlace({ place, unsure, label, panelId, data, bottleRef, bottleId,
     {place.conflicting ? <p role="status" className="mt-xs text-control text-risk-ink">{CONFLICT}</p> : <>
       <dl className="mt-xs grid grid-cols-2 gap-sm text-control">
         <div><dt className="text-ink-soft">Sealed bottles</dt><dd className="font-mono">{known(place.sealedPackages)}</dd></div>
-        <div><dt className="text-ink-soft">Not set up yet</dt><dd><NotSetUp count={place.unpreparedPackages} unsure={unsure} /></dd></div>
+        <div><dt className="text-ink-soft">Not set up yet</dt><dd className="font-mono">{known(place.unpreparedPackages)}</dd></div>
         <div className="col-span-2"><dt className="text-ink-soft">Open bottles</dt><dd><span className="font-mono">{place.openBottles}</span> · {place.remainingOpenMl} ml left</dd></div>
       </dl>
       {place.bottles.length === 0 ? <p className="mt-sm text-control text-ink-soft">No bottles set up one by one in this place.</p>

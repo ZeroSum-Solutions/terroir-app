@@ -44,8 +44,6 @@ export const actionRows: readonly ActionRow[] = [
     domainFunction: "`physicalPost`, `commitPhysicalRequest`", pages: "`/pilot/service`", assistantCanPropose: false, kinds: [], note: "Also records a write-off, a whole-bottle sale, a comp, and undoing them." },
   { action: "Create or move a place", handler: "src/app/api/pilot/places/route.ts", method: "POST", changes: ["catalog", "stock"],
     domainFunction: "`commitVenuePlace` (`pilot_commit_venue_place`)", pages: "`/pilot/service`", assistantCanPropose: false, kinds: [], note: "" },
-  { action: "Set up or move bottles together", handler: "src/app/api/pilot/places/batch/route.ts", method: "POST", changes: ["stock"],
-    domainFunction: "`commitBatch` (`pilot_materialize_bottles_batch`, `pilot_commit_batch_move`)", pages: "`/pilot/service`, `/pilot/count`", assistantCanPropose: false, kinds: [], note: "Up to 100 bottles moved, or 1,000 set up, in one step." },
   { action: "Add, move or identify a bottle", handler: "src/app/api/pilot/collection/route.ts", method: "POST", changes: ["catalog", "stock"],
     domainFunction: "`commitCollection` (`pilot_commit_collection`)", pages: "`/pilot/collection`", assistantCanPropose: false, kinds: [], note: "" },
   { action: "Save a bottle photo", handler: "src/app/api/pilot/collection/photo/route.ts", method: "POST", changes: ["catalog"],

@@ -9,7 +9,7 @@
     "concreteRequirementCount": 32,
     "exactDiscoveredCount": 17,
     "plannedPromiseCount": 15,
-    "extensionDiscoveredCount": 159,
+    "extensionDiscoveredCount": 158,
     "crossCuttingRequirementCount": 6,
     "ter020LeafCount": 8
   },
@@ -776,12 +776,6 @@
     },
     {
       "operationId": "api:POST:/api/pilot/places",
-      "classification": "extension",
-      "concreteRequirementId": null,
-      "semanticAliasContext": []
-    },
-    {
-      "operationId": "api:POST:/api/pilot/places/batch",
       "classification": "extension",
       "concreteRequirementId": null,
       "semanticAliasContext": []

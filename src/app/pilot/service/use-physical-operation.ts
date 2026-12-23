@@ -64,7 +64,7 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
    if(!accessCurrent()||epoch!==generation.current)return;
    if(outcome.kind==="blocked")throw new Error("dispatch_blocked");
    const refused=channel==="service"&&outcome.kind==="refused",kind=outcome.kind==="refused"?refused&&!sentBefore?"conflict":"uncertain":outcome.kind;
-   // Service entries share one turn with batches and place changes; the sender gave its own turn up when the request left.
+   // Service entries share one turn between tabs; the sender gave its own turn up when the request left.
    const turn=channel==="service"?await takeStockTurn(actorUserId,{actorId,tenantId,venueId}):null;
    let next:PhysicalSnapshot;
    try{
