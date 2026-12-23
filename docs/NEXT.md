@@ -34,7 +34,9 @@ words or fewer, large rows split by rules, phone first.
 3. **#193, the allergy sentence.** Ask Terroir must not answer allergy questions from guesswork.
    Finish this before a live language model is connected.
 4. **#198 and #188**, small fixes in Venue settings and in Ask when two people share a device.
-5. **#165, keep at least a set number of each wine.** The strongest parked feature.
+5. **#223, stuck place changes in Service.** Rebuild it smaller; do not patch it again. The review
+   on the pull request lists what it broke.
+6. **#165, keep at least a set number of each wine.** The strongest parked feature.
 
 The other open drafts are parked. Each one says why at the top of its description.
 
@@ -47,6 +49,8 @@ The other open drafts are parked. Each one says why at the top of its descriptio
 
 ## Known faults that are still open
 
+- In Service, a place change with no answer stops every pour once the person's place access is
+  gone, and a room name typed on a full device can't be saved or dropped (#223).
 - Two tabs can write a stored place change at the same moment; the later one wins
   (`src/domains/custody/venue-place-recovery.ts`).
 - Losing access while an edit lives only in memory drops that edit
