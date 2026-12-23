@@ -73,12 +73,12 @@ function HistoricalBottleList({ actorUserId, scope, onChoose }: BrowserProps) {
           <p className="break-words font-serif text-subheading">{row.identity.wineName}</p>
           <p className="break-words text-control">{row.identity.producerName} · {vintageWord(row.identity)} · {row.identity.volumeMl} ml</p>
           <p className="text-control text-ink-soft">{bottleStatusWord(row.status)}{row.retired ? " · no longer in stock" : ""} · bottle <span className="font-mono">{bottleRef(row.bottleId)}</span></p>
-          <PressButton className="mt-sm max-w-full whitespace-normal"
+          <div className="mt-sm flex flex-wrap gap-sm"><PressButton className="max-w-full whitespace-normal"
             aria-label={`Show history: ${row.identity.wineName}, bottle ${bottleRef(row.bottleId)}`}
             onClick={() => setSelected({ identity, bottle: row })}>Show history</PressButton>
-          {onChoose && row.status === "closed" && !row.retired ? <PressButton className="mt-sm ml-sm max-w-full whitespace-normal"
+          {onChoose && row.status === "closed" && !row.retired ? <PressButton className="max-w-full whitespace-normal"
             aria-label={`Open in Service to undo an entry: ${row.identity.wineName}, bottle ${bottleRef(row.bottleId)}`}
-            onClick={() => onChoose(row.bottleId)}>Open in Service to undo an entry</PressButton> : null}
+            onClick={() => onChoose(row.bottleId)}>Open in Service to undo an entry</PressButton> : null}</div>
           {chosen?.bottleId === row.bottleId ? <div className="mt-md"><BottleHistory key={`${sessionEpoch}:${row.bottleId}`} actorUserId={actorUserId} scope={scope} bottleId={row.bottleId} readOnly /></div> : null}
         </li>)}
       </ul>

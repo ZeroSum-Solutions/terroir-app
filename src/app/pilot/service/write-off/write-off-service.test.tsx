@@ -18,12 +18,15 @@ vi.mock("motion/react", () => {
   return { motion: { button: element("button"), section: element("section"), span: element("span") } };
 });
 const sealed: PhysicalBottle = { ...secondBottle, status: "sealed", remainingMl: secondBottle.capturedCapacityMl };
+/** Requests so far, so a test can wait until the screen has stopped asking instead of for a fixed time. */
+const calls = { count: 0 };
 type Reply = "ok" | "lost" | "never-arrived" | { code: string };
 /** The database's part: one stock, one record per operation key, one comp per pour. */
 function server(replies: Reply[] = []) {
   const stock = new Map<string, PhysicalBottle>([[bottle.bottleId, bottle], [sealed.bottleId, sealed]]);
   const receipts = new Map<string, unknown>(), sent: PhysicalRequest[] = [], bodies: string[] = [], events: BottleHistoryEvent[] = [], comps: string[] = [];
   const live = { failStock: false };
+  calls.count = 0;
   const identity = (row: PhysicalBottle) => ({ wineId: row.wineId, packageId: id(16), producerName: "Producer", wineName: "Wine", vintageKind: "year", vintageYear: 2021, volumeMl: row.capturedCapacityMl });
   function commit(request: PhysicalRequest) {
     const base = { version: 1, ...scope, operationKey: request.operationKey }, eventId = id(300 + receipts.size);
@@ -43,6 +46,7 @@ function server(replies: Reply[] = []) {
       : { ...base, kind: "bottle_disposal", canonicalPayload: canonicalDisposalPayload(request.command), eventId, postState, replayed: false };
   }
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    calls.count++;
     if (init?.method === "POST") {
       const request = physicalRequestSchema.parse(JSON.parse(String(init.body))), reply = replies.shift() ?? "ok";
       sent.push(request); bodies.push(String(init.body));
@@ -79,7 +83,14 @@ async function mount() {
   await act(async () => root.render(<ServiceClient initialScope={{ businessId: scope.tenantId, venueId: scope.venueId }} />));
   const buttons = () => [...container.querySelectorAll<HTMLButtonElement>("button")];
   const find = (text: string) => buttons().find(item => item.textContent?.trim() === text);
-  const settle = () => act(async () => { await new Promise(done => setTimeout(done, 20)); });
+  const settle = async () => {
+    for (let quiet = 0, seen = "", turns = 0; quiet < 5; turns++) {
+      if (turns > 400) throw new Error(`The screen never settled: ${container.textContent}`);
+      await act(async () => { await new Promise(done => setTimeout(done, 5)); });
+      const now = `${calls.count}:${container.innerHTML}`, busy = /Sending…|Refreshing stock|Marking it as on the house…|Loading/.test(container.textContent ?? "") || !!container.querySelector('[aria-busy="true"]');
+      quiet = now === seen && !busy ? quiet + 1 : 0; seen = now;
+    }
+  };
   const card = (bottleId: string) => container.querySelector<HTMLElement>(`li[data-bottle-id="${bottleId}"]`)!;
   return { container, find, card, settle, text: () => container.textContent!,
     press: async (text: string) => { const found = find(text); if (!found) throw new Error(`Missing ${text}`); await act(async () => found.click()); await settle(); },
@@ -182,7 +193,9 @@ describe("on the house", () => {
   });
   it("never marks a pour by itself on a page opened later: the card asks, and other bottles wait", async () => {
     const { sent, live } = server(); let screen = await mount(); await pourFor(screen, "Guest"); live.failStock = true; await screen.press("Record pour on the house");
-    expect(sent).toHaveLength(1); await leave(); live.failStock = false; screen = await mount(); await screen.settle();
+    // Stock couldn’t refresh, so the mark is held back; the card says so instead of claiming it is on its way.
+    expect(sent).toHaveLength(1); expect(screen.text()).toContain("It isn’t marked as on the house yet (Guest). Refresh stock above to finish."); expect(screen.find("Mark as on the house")!.disabled).toBe(true);
+    await leave(); live.failStock = false; screen = await mount(); await screen.settle();
     expect(sent).toHaveLength(1); expect(screen.text()).toContain("It isn’t marked as on the house yet (Guest).");
     await screen.quick(sealed.bottleId, "write_off"); expect(screen.text()).toContain("Finish that on its bottle first"); expect(screen.find("Mark as on the house")).toBeDefined();
     await screen.press("Mark as on the house"); expect(sent.map(request => request.action)).toEqual(["service", "comp"]);
