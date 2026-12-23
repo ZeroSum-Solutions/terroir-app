@@ -15,7 +15,7 @@ import { recoveryVerifyRoute } from "./recovery-verify";
 const PASSWORD = "synthetic-new-password";
 const PATH = "/api/pilot/session/recovery";
 const sink = memorySink();
-let answers: Record<string, () => Response>;
+const answers = new Map<string, () => Response>();
 let upstream: Awaited<ReturnType<typeof serve>>;
 let stop: () => void;
 
@@ -23,12 +23,13 @@ beforeEach(async () => {
   stubAppEnvironment();
   __resetRateLimitForTests();
   sink.records.length = 0;
-  answers = {};
+  answers.clear();
   vi.spyOn(console, "error").mockImplementation(() => {});
   stop = observePilotFailures(sink);
   upstream = await serve((incoming) => {
     const key = `${incoming.method} ${(incoming.url ?? "").split("?")[0]}`;
-    return answers[key]?.() ?? Response.json({ id: "synthetic", aud: "authenticated", email: EMAIL });
+    const answer = answers.get(key);
+    return typeof answer === "function" ? answer() : Response.json({ id: "synthetic", aud: "authenticated", email: EMAIL });
   });
 });
 afterEach(async () => { stop(); await upstream.close(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
@@ -67,14 +68,14 @@ describe("a reset step that answers 503", () => {
     ["the session check", "GET /auth/v1/user", "/password", () => recoveryPasswordRoute(save(), { auth, signOutHere })],
     ["the password change", "PUT /auth/v1/user", "/password", () => recoveryPasswordRoute(save(), { auth, signOutHere })],
   ])("names %s that Auth failed to answer", async (_name, call, step, handler) => {
-    answers[call] = down;
+    answers.set(call, down);
     expect(await run(step, handler)).toBe(503);
     expect(sink.records).toMatchObject([{ errorName: "AuthRetryableFetchError", errorCode: "HTTP_502" }]);
   });
 });
 
 it("records nothing for a link that was already used", async () => {
-  answers["POST /auth/v1/verify"] = () => Response.json({ code: "otp_expired", msg: "synthetic" }, { status: 403 });
+  answers.set("POST /auth/v1/verify", () => Response.json({ code: "otp_expired", msg: "synthetic" }, { status: 403 }));
   expect(await run("/verify", () => recoveryVerifyRoute(verify(), { auth }))).toBe(410);
   expect(sink.records).toEqual([]);
 });

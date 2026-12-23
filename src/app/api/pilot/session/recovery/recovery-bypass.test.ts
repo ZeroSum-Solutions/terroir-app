@@ -48,6 +48,10 @@ describe("the password step against the real Auth client", () => {
     ["a forged expired token", accessToken("recovery", 0, -3600)],
     ["a forged token inside the client's renewal window", accessToken("recovery", 0, 60)],
     ["the ordinary token itself", ordinary],
+    ["a token whose header is not JSON", accessToken("otp").replace(/^[^.]+/, "bm90LWpzb24")],
+    ["a token whose header is not text", accessToken("otp").replace(/^[^.]+/, "_____w")],
+    ["a token with a part missing", accessToken("otp").replace(/\.[^.]+$/, "")],
+    ["a token with a part too many", `${accessToken("otp")}.c2ln`],
   ])("refuses %s and asks Auth nothing", async (_name, cookie) => {
     expect(await attempt(cookie, [ordinary])).toEqual({ status: 403, calls: [] });
   });

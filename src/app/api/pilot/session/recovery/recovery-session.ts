@@ -45,10 +45,23 @@ export function readRecoveryToken(request: Request): string | null {
   return requestCookies(request).find(({ name }) => name === RECOVERY_COOKIE)?.value || null;
 }
 
-/** What the token says about itself. Anyone can write such a token: only Auth can say that it is real. */
+const TOKEN_PART = /^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-]{2,3})?$/;
+
+function tokenPart(part: string): unknown {
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.from(part, "base64url")));
+}
+
+/**
+ * What the token says about itself. Anyone can write such a token: only Auth can say that it is
+ * real. The whole token must read as one, header included, because the Auth client throws on
+ * one that does not, and that would look like an outage.
+ */
 function claims(accessToken: string): Record<string, unknown> | null {
   try {
-    const value: unknown = JSON.parse(Buffer.from(accessToken.split(".")[1] ?? "", "base64url").toString("utf8"));
+    const parts = accessToken.split(".");
+    if (parts.length !== 3 || !parts.every((part) => TOKEN_PART.test(part))) return null;
+    tokenPart(parts[0]);
+    const value = tokenPart(parts[1]);
     return value && typeof value === "object" ? { ...value } : null;
   } catch {
     return null;
@@ -63,7 +76,7 @@ export function recoveryEmail(accessToken: string): string | null {
 
 /**
  * True for a token that says it began with an emailed link in the last few minutes and has
- * time left. Auth writes how a session began (`amr`), so a password session copied into the
+ * time left. Auth writes how a session began (`amr`, "otp" for an emailed link), so a password session copied into the
  * recovery cookie is refused. This reads unproven claims: the password route must also have
  * Auth accept this exact token, and must change the password with no other.
  */
