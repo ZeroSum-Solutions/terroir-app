@@ -9,7 +9,7 @@ import type { CollectionCommand, CollectionWorkspace, CollectionRequest } from "
 import { collectionDraftRepairFailure, preserveAndResetCollectionDraft } from "./draft-repair";
 import { resolveCollectionPlaces } from "./inventory-export";
 import { choiceNames, vintageWords } from "./choice-names";
-import { CHECKED_FIELDS, checkCollectionStep, type CheckedField, type CollectionStep, type FieldProblems } from "./collection-form-check";
+import { CHECKED_FIELDS, checkCollectionStep, holdsRecorded, type CheckedField, type CollectionStep, type FieldProblems } from "./collection-form-check";
 import { collectionStorageKey } from "@/domains/pilot/collection/recovery";
 export const COLLECTION_INPUT = "min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
 const draftSchema = z.strictObject({ producer: z.string(), wine: z.string(), vintage: z.string(), volume: z.string(), source: z.string(), consent: z.boolean(), locationName: z.string(), parent: z.string(), locationKind: z.enum(["personal_cellar", "room", "bin"]), packageId: z.string(), count: z.string(), addLocation: z.string(), lastConfirmedKey:z.string() });
@@ -44,18 +44,22 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
     const [ready, setReady] = useState(false);
     const [blocked, setBlocked] = useState(false);
     const [unreadable, setUnreadable] = useState(false);
+    // The saved form as this window last read or wrote it. Anything else in its place is another window's.
+    const savedRaw = useRef<string | null>(null);
+    const settledKey = useRef("");
     const unreadableRaw = useRef<string | undefined>(undefined);
     const [hasUnreadableRaw, setHasUnreadableRaw] = useState(false);
     const repairController = useRef<AbortController | null>(null);
     const [repairBusy, setRepairBusy] = useState(false);
     const key = `${collectionStorageKey(data.actorUserId, data.scope.tenantId, data.scope.actorId)}:form`;
-    const recheckSavedForm = useCallback((announce = false) => {
+    const recheckSavedForm = useCallback((announce = false, words = "Checked again. Nothing was sent.") => {
       let raw: string | null = null;
       try {
         raw = localStorage.getItem(key);
         const recovered = raw !== null ? draftSchema.parse(JSON.parse(raw)) : empty;
+        savedRaw.current = raw;
         setDraft(recovered); setReady(true); setBlocked(false); setUnreadable(false); unreadableRaw.current = undefined; setHasUnreadableRaw(false);
-        if (announce) setNotice("Checked again. Nothing was sent.");
+        if (announce) setNotice(words);
       } catch {
         unreadableRaw.current = raw ?? undefined; setHasUnreadableRaw(raw !== null); setUnreadable(true); setBlocked(true); setReady(false);
         setNotice("The form saved on this device can’t be read. Check again, or keep a copy and start fresh. Nothing was sent.");
@@ -69,6 +73,7 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
       try {
         await preserveAndResetCollectionDraft(data, "form", unreadableRaw.current, JSON.stringify(draftSchema.parse(empty)), localStorage, controller.signal);
         if (controller.signal.aborted || !accessCurrent()) return;
+        savedRaw.current = JSON.stringify(draftSchema.parse(empty));
         unreadableRaw.current = undefined; setHasUnreadableRaw(false); setDraft(empty); setReady(true); setBlocked(false); setUnreadable(false);
         setNotice("Started a fresh form. A copy of the unreadable one is kept on this device. Nothing was sent.");
       } catch (error) { if (!controller.signal.aborted && accessCurrent()) setNotice(collectionDraftRepairFailure(error, "form")); }
@@ -83,16 +88,38 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
         localStorage.setItem(key, raw);
         if (localStorage.getItem(key) !== raw)
             throw new Error();
+        savedRaw.current = raw;
         setBlocked(false); setUnreadable(false); setReady(true);
     }
     catch {
         setBlocked(true);
         setNotice("This device can’t save your changes, so nothing can be sent.");
     } }
-    useEffect(()=>{if(!accessCurrent()||!ready||!confirmed||draft.lastConfirmedKey===confirmed.operationKey)return;const kind=confirmed.command.kind;if(kind!=="identity"&&kind!=="location"&&kind!=="add")return;
-      const patch=kind==="identity"?{producer:"",wine:"",vintage:"",volume:"750"}:kind==="location"?{locationName:"",parent:""}:{packageId:"",count:"1",addLocation:""};
-      queueMicrotask(()=>{if(!accessCurrent())return;const next={...draft,...patch,lastConfirmedKey:confirmed.operationKey};try{const raw=JSON.stringify(next);localStorage.setItem(key,raw);if(localStorage.getItem(key)!==raw)throw new Error();setDraft(next);setNotice("Recorded. The form is ready for the next one.");}catch{setBlocked(true);setNotice("Your change is recorded, but this device can’t save the form. Fix that before the next change.");}});
-    },[ready,confirmed,draft,key,accessCurrent]);
+    useEffect(() => {
+      if (!accessCurrent() || !ready || !confirmed || draft.lastConfirmedKey === confirmed.operationKey || settledKey.current === confirmed.operationKey) return;
+      const { command, operationKey } = confirmed;
+      if (command.kind !== "identity" && command.kind !== "location" && command.kind !== "add") return;
+      const patch = command.kind === "identity" ? { producer: "", wine: "", vintage: "", volume: "750" } : command.kind === "location" ? { locationName: "", parent: "" } : { packageId: "", count: "1", addLocation: "" };
+      queueMicrotask(() => {
+        if (!accessCurrent()) return;
+        try {
+          const stored = localStorage.getItem(key);
+          // Another window has moved on with this form: show what it saved, and write nothing.
+          if (stored !== null && stored !== savedRaw.current) {
+            settledKey.current = operationKey;
+            recheckSavedForm(true, "Recorded. This form was changed in another window, so that version is kept.");
+            return;
+          }
+          // After a reload, the saved form may already be about something newer.
+          if (!holdsRecorded(command, draft)) { settledKey.current = operationKey; return; }
+          const next = { ...draft, ...patch, lastConfirmedKey: operationKey }, raw = JSON.stringify(next);
+          localStorage.setItem(key, raw);
+          if (localStorage.getItem(key) !== raw) throw new Error();
+          savedRaw.current = raw;
+          setDraft(next); setNotice("Recorded. The form is ready for the next one.");
+        } catch { setBlocked(true); setNotice("Your change is recorded, but this device can’t save the form. Fix that before the next change."); }
+      });
+    }, [ready, confirmed, draft, key, accessCurrent, recheckSavedForm]);
     async function send(step: CollectionStep, event: FormEvent) {
         event.preventDefault();
         if (!accessCurrent() || locked || blocked || !ready || repairBusy) return;

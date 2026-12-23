@@ -125,6 +125,56 @@ describe("collection forms", () => {
   });
 });
 
+describe("a wine recorded after a late answer", () => {
+  const wine = collectionRequestSchema.parse({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey: id(60),
+    command: { version: 1, kind: "identity", producerName: "Saved grower", wineName: "Saved wine", vintageKind: "unknown", vintageYear: null, volumeMl: 750, rights: "owner-created", sourceRef: "My label", consent: true, consentVersion: "collection-v1" } });
+  const receipt = { version: 1, kind: "collection", action: "identity", operationKey: id(60), tenantId: id(3), venueId: null, actorId: id(2), eventId: id(41), replayed: false, packageId: id(18), wineId: id(19),
+    identitySnapshot: { package_id: id(18), wine_id: id(19), producer_name: "Saved grower", wine_name: "Saved wine", vintage_kind: "unknown", vintage_year: null, volume_ml: 750 } };
+  const reply = () => Response.json({ actorUserId: wine.actorUserId, scope: wine.scope, operationKey: wine.operationKey, canonicalRequest: canonicalCollectionRequest(wine), receipt });
+  const stored = () => localStorage.getItem(`${base}:form`);
+  const shown = (container: ParentNode) => ["Producer", "Wine", "Original source"].map(label => (field(container, label) as HTMLInputElement).value);
+  /** The form as it was sent, with the answer still unknown. */
+  async function openUncertain(answer?: () => Response) {
+    localStorage.setItem(`${base}:form`, JSON.stringify(savedForm));
+    beginCollectionOperation(localStorage, wine, null);
+    advanceCollectionOutcome(localStorage, wine, { status: "uncertain" });
+    const view = await open(() => data, answer); await press(view.container, "Grow your collection"); return view;
+  }
+
+  it("clears the recorded wine and keeps the rest when this window still has the saved form", async () => {
+    const { container } = await openUncertain(reply);
+    await press(container, "Check and send again");
+    expect(shown(container)).toEqual(["", "", "My label"]);
+    expect(JSON.parse(stored()!)).toEqual({ ...savedForm, producer: "", wine: "", lastConfirmedKey: id(60) });
+  });
+
+  it.each([
+    ["the answer comes from the server", reply, false],
+    ["the other window already had the answer", undefined, true],
+  ])("leaves the form another window has moved on with, when %s", async (_what, answer, settled) => {
+    const { container } = await openUncertain(answer);
+    if (settled) advanceCollectionOutcome(localStorage, wine, { status: "confirmed", receipt });
+    const next = JSON.stringify({ ...savedForm, producer: "Next grower", wine: "Next wine", source: "Next label" });
+    localStorage.setItem(`${base}:form`, next);
+    await press(container, "Check and send again");
+    expect(container.textContent).toContain("Recorded in your collection.");
+    expect(stored()).toBe(next);
+    expect(shown(container)).toEqual(["Next grower", "Next wine", "Next label"]);
+    expect(container.textContent).toContain("This form was changed in another window, so that version is kept.");
+    const again = await open(); await press(again.container, "Grow your collection");
+    expect(stored()).toBe(next);
+    expect(shown(again.container)).toEqual(["Next grower", "Next wine", "Next label"]);
+  });
+
+  it("does not write over a saved form it can't read", async () => {
+    const { container } = await openUncertain(reply);
+    localStorage.setItem(`${base}:form`, "{not a form");
+    await press(container, "Check and send again");
+    expect(stored()).toBe("{not a form");
+    expect(button(container, "Keep a copy and start fresh")).toBeTruthy();
+  });
+});
+
 describe("moving a bottle", () => {
   const moveReply = (request: CollectionRequest) => ({ actorUserId: request.actorUserId, scope: request.scope, operationKey: request.operationKey, canonicalRequest: canonicalCollectionRequest(request),
     receipt: { version: 1, kind: "collection", action: "move", operationKey: request.operationKey, tenantId: id(3), venueId: null, actorId: id(2), eventId: id(40), replayed: false,
