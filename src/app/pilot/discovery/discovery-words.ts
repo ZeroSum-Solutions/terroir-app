@@ -1,4 +1,4 @@
-import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
+import type { AdviceCandidate, AdviceExclusionReason, AdviceNoteReason } from "@/domains/pilot/advice/contract";
 import type { EvidenceFilter } from "./shortlist";
 
 /** Plain words for Discover. Kept apart from the views so every screen says the same thing. */
@@ -32,8 +32,10 @@ export function evidenceWords(status: "ready" | "missing_evidence" | "conflictin
 }
 
 const REASONS: Record<string, string> = {
-  missing_evidence: "Some chosen wines need more facts.",
-  conflicting_evidence: "Sources disagree about a chosen wine.",
+  missing_evidence: "The chosen wines need more recorded facts.",
+  conflicting_evidence: "Sources disagree about the chosen wines.",
+  no_wine_ready: "None of the chosen wines has enough agreed facts.",
+  no_wines_chosen: "No wine was chosen.",
   provisional_thresholds: "This is an early estimate.",
   missing_token: "The advice service isn't signed in, so no wine was ranked.",
   private_context_denied: "Sharing these wines wasn't allowed, so no wine was ranked.",
@@ -45,6 +47,14 @@ const REASONS: Record<string, string> = {
   deadline: "The advice service didn't answer in time.",
   caller_aborted: "The request was stopped before an answer came.",
 };
+/** Reasons that more or agreed facts would fix. */
+export const needsFacts = (reason: string) => ["missing_evidence", "conflicting_evidence", "no_wine_ready"].includes(reason);
+const EXCLUSIONS: Record<AdviceExclusionReason, string> = {
+  missing_evidence: "it needs more recorded facts", conflicting_evidence: "its sources disagree",
+};
+export const exclusionWords = (reason: AdviceExclusionReason) => EXCLUSIONS[reason];
+const NOTES: Record<AdviceNoteReason, string> = { grapes_differ: "its sources list different grapes", sweetness_differs: "its sources disagree about sweetness" };
+export const noteWords = (reason: AdviceNoteReason) => NOTES[reason];
 export function reasonWords(reason: string) { return REASONS[reason] ?? "Advice couldn't be given for this request."; }
 
 /** A saved ISO time as the value a datetime-local field shows, in this browser's time zone. */
