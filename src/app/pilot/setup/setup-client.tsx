@@ -110,7 +110,7 @@ export function SetupClient() {
         ) : (
           <p className="text-control text-ink-soft">Joining a restaurant that already uses Terroir? Ask its owner to give your email address access, then reload this page. Only create one here if it&apos;s yours.</p>
         )}
-        <CreateRestaurantForm account={account} cleared={cleared} onCreated={refresh} />
+        <CreateRestaurantForm account={account} cleared={cleared} onCreated={() => { setBusinessId(null); setVenueId(null); refresh(); }} />
       </div>,
     );
   }
@@ -128,6 +128,7 @@ export function SetupClient() {
     );
   }
   if (!venue) return page(<p role="alert" className="text-control text-risk-ink">This restaurant has no venue this page can show. Reload the page to try again.</p>, false);
+  const teamHref = `/pilot/team?businessId=${encodeURIComponent(business.businessId)}&venueId=${encodeURIComponent(venue.venueId)}`;
   const context = contexts.find((item) => item.kind === "business" && item.tenantId === business.businessId && item.venueId === venue.venueId);
   return page(
     <div key={account} className="grid gap-xl">
@@ -180,7 +181,7 @@ export function SetupClient() {
             </div>
           )}
         {context ? <Link href={workspaceHref("/pilot/setup/venue", context)} onClick={guarded(workspaceHref("/pilot/setup/venue", context))} className="inline-flex min-h-11 items-center text-control underline focus-ring">Set this venue&apos;s time zone and currency</Link> : null}
-        <Link href="/pilot/team" onClick={guarded("/pilot/team")} className="inline-flex min-h-11 items-center text-control underline focus-ring">Give your team access</Link>
+        <Link href={teamHref} onClick={guarded(teamHref)} className="inline-flex min-h-11 items-center text-control underline focus-ring">Give your team access</Link>
       </section>
     </div>,
   );
