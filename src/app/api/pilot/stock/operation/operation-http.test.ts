@@ -56,12 +56,15 @@ describe("GET /api/pilot/stock/operation", () => {
     mocks.resolve.mockResolvedValueOnce({ ...refused, response: refused.response.clone() });
     await isNoAnswer(await get(key), 403); expect(mocks.rpc).not.toHaveBeenCalled();
   });
-  it.each<[string, unknown]>([["access ended", refused], ["another person signed in", { ...resolved, actorUserId: id(91) }],
-    ["the person's record changed", { ...resolved, actorId: id(97) }],
-    ["the business changed", { ...resolved, context: { ...resolved.context, businessId: id(96) } }], ["the venue changed", { ...resolved, context: { ...resolved.context, venueId: id(98) } }]])("gives no answer when %s during the read", async (_name, later) => {
-    mocks.rpc.mockResolvedValue({ data: nothing, error: null });
-    mocks.resolve.mockResolvedValueOnce(resolved).mockResolvedValueOnce(later);
-    await isNoAnswer(await get(key), 403);
+  describe.each([recorded, nothing])("when the read says $status", (answer) => {
+    it.each<[string, () => unknown]>([["access ended", () => ({ ...refused, response: refused.response.clone() })],
+      ["another person signed in", () => ({ ...resolved, actorUserId: id(91) })], ["the person's record changed", () => ({ ...resolved, actorId: id(97) })],
+      ["the business changed", () => ({ ...resolved, context: { ...resolved.context, businessId: id(96) } })],
+      ["the venue changed", () => ({ ...resolved, context: { ...resolved.context, venueId: id(98) } })]])("gives no answer when %s meanwhile", async (_name, later) => {
+      mocks.rpc.mockResolvedValue({ data: answer, error: null });
+      mocks.resolve.mockResolvedValueOnce(resolved).mockResolvedValueOnce(later());
+      await isNoAnswer(await get(key), 403);
+    });
   });
   it.each<[string, unknown]>([["the read fails", { data: null, error: { message: "private detail" } }], ["the reply is empty", { data: null, error: null }],
     ["the reply makes no sense", { data: { version: 1, status: "missing" }, error: null }]])("answers 503 and records it when %s", async (_name, reply) => {

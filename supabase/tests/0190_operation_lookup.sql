@@ -51,21 +51,24 @@ end $$;
 create function pg_temp.receive(p_ref text,p_count text,p_cost jsonb default null) returns jsonb language sql as $$
  select jsonb_build_object('version',1,'kind','receive','source_ref',p_ref,'approval_id',pg_temp.uid('f1537400',1),
  'package_id',pg_temp.uid('f1537300',1),'package_count',p_count,'cost',p_cost) $$;
--- A delivery prepared as a private cost draft (0164), here without a price: draft d keeps key n and the account it was made with.
-create function pg_temp.prepared(d integer,n integer,p_ref text) returns jsonb language plpgsql as $$
+-- A delivery prepared as a private cost draft (0164), without a price unless one is given: draft d keeps key n and the account it was made with.
+create function pg_temp.prepared(d integer,n integer,p_ref text,p_amount text default '',p_cost jsonb default 'null') returns jsonb language plpgsql as $$
 declare v_sent jsonb;
 begin
  perform pg_temp.as_actor(1);
  v_sent:=jsonb_build_object('operationKey',pg_temp.k(n),'approvalId',pg_temp.uid('f1537400',1),'packageId',pg_temp.uid('f1537300',1),'packageCount',1,
-  'packageVolumeMl',375,'sourceRef',p_ref,'expectedActorUserId',pg_temp.uid('f1531000',1),'cost',null);
+  'packageVolumeMl',375,'sourceRef',p_ref,'expectedActorUserId',pg_temp.uid('f1531000',1),'cost',p_cost);
  perform public.pilot_write_receiving_cost_draft(pg_temp.biz(1),pg_temp.venue(1),pg_temp.uid('f1909000',d),0,'save',jsonb_build_object('version',2,
   'scope',jsonb_build_object('actorUserId',pg_temp.uid('f1531000',1),'businessId',pg_temp.biz(1),'venueId',pg_temp.venue(1)),
-  'query','synthetic','packageCount','1','sourceRef',p_ref,'costAmount','','costCurrency','EUR','costConfirmed',true,'attempt',jsonb_build_object('operationKey',pg_temp.k(n),
+  'query','synthetic','packageCount','1','sourceRef',p_ref,'costAmount',p_amount,'costCurrency','EUR','costConfirmed',true,'attempt',jsonb_build_object('operationKey',pg_temp.k(n),
   'candidate',jsonb_build_object('approvalId',pg_temp.uid('f1537400',1),'packageId',pg_temp.uid('f1537300',1),'producerName','Synthetic producer','wineName','Synthetic wine',
   'vintageKind','unknown','vintageYear',null,'packageKind','bottle','volumeMl',375,'countryCode',null,'canonicalIdentity','synthetic 375 ml'))));
  perform public.pilot_write_receiving_cost_draft(pg_temp.biz(1),pg_temp.venue(1),pg_temp.uid('f1909000',d),1,'prepare',v_sent);
  return v_sent;
 end $$;
+create function pg_temp.digest() returns text language sql security definer as $$ select digest from public.agent_proposals where id=pg_temp.uid('f1909100',1) $$;
+create function pg_temp.assistant_undo() returns jsonb language sql as $$
+ select public.pilot_agent_undo(pg_temp.biz(1),pg_temp.venue(1),pg_temp.uid('f1909100',1),pg_temp.digest(),pg_temp.k(27),'Synthetic undo') $$;
 create function pg_temp.scoped(n integer) returns jsonb language sql as $$ select jsonb_build_object('version',1,'operationKey',pg_temp.k(n),
  'actorId',pg_temp.uid('f1532000',1),'tenantId',pg_temp.biz(1),'venueId',pg_temp.venue(1)) $$;
 create function pg_temp.bottle(n integer,b integer,k text,extra jsonb default '{}') returns jsonb language sql as $$
@@ -118,6 +121,12 @@ select pg_temp.receipt(23,'replace with cost',pg_temp.receive('Synthetic deliver
 -- One private delivery through its own command (its draft ends as recorded), one through the ordinary command (its draft stays prepared).
 insert into s9_sent values(24,'private delivery','receive',pg_temp.receive('Synthetic private 1','1'),
  public.pilot_commit_prepared_receiving_cost(pg_temp.biz(1),pg_temp.venue(1),pg_temp.uid('f1909000',1),2,pg_temp.prepared(1,24,'Synthetic private 1')));
+-- A priced private delivery confirmed and undone through the assistant (0170). The undo is stored as an ordinary reversal, under its own key 27.
+select pg_temp.prepared(3,26,'Synthetic private 3','12.50','{"costMinor":"1250","currency":"EUR","basis":"per_package"}');
+select public.pilot_agent_propose(pg_temp.biz(1),pg_temp.venue(1),pg_temp.uid('f1909100',1),'receive.commit_prepared_cost',
+ jsonb_build_object('draftId',pg_temp.uid('f1909000',3),'revision',2),'agent','receiving_agent');
+select public.pilot_agent_confirm(pg_temp.biz(1),pg_temp.venue(1),pg_temp.uid('f1909100',1),pg_temp.digest());
+select pg_temp.assistant_undo();
 select pg_temp.prepared(2,25,'Synthetic private 2');
 select pg_temp.receipt(25,'private delivery sent the ordinary way',pg_temp.receive('Synthetic private 2','1'));
 select pg_temp.receipt(20,'receive by actor 2',pg_temp.receive('Synthetic delivery 4','1'),2);
@@ -215,5 +224,49 @@ insert into auth.users(id,aud,role,email,raw_app_meta_data,raw_user_meta_data,cr
 select is((select string_agg(k,' ' order by k) from s9_all,unnest(string_to_array(kinds,' ')) k where k<>all(string_to_array(pg_temp.told(
  format('update public.actors set auth_user_id=%L where id=%L',pg_temp.uid('f1531000',9),pg_temp.uid('f1532000',1)),9),' '))),
  'count_session+exact physical_count+exact receive+prepared receive+private','another account of the same person: not the private deliveries, the exact session or its count');
+-- The assistant's undo of that delivery. Its own replay asks for the cost rights and the account; the ordinary reversal, sent with the same key and
+-- the stored command, replays without them, and with another reason it says the key is used. So the lookup tells nothing that command doesn't, and
+-- neither holds the price.
+create temporary table s9_undo as select canonical_payload->4 as command,result,encode(payload_sha256,'hex') as sha from public.stock_operations where operation_key=pg_temp.k(27);
+grant select on s9_undo to authenticated;
+create function pg_temp.undo_asked(change text,i integer) returns jsonb language plpgsql as $$
+declare v_said jsonb; v_detail text; v_count bigint;
+begin
+ select count(*) into v_count from public.stock_operations;
+ execute change;
+ perform set_config('role','authenticated',true); perform pg_temp.as_actor(i);
+ begin v_said:=jsonb_build_object('assistant',pg_temp.assistant_undo()); exception when others then v_said:=jsonb_build_object('assistant',sqlstate||' '||sqlerrm); end;
+ begin v_said:=v_said||jsonb_build_object('replay',(select public.pilot_commit_receipt(pg_temp.biz(1),pg_temp.venue(1),pg_temp.k(27),command) from s9_undo));
+ exception when others then v_said:=v_said||jsonb_build_object('replay',sqlstate||' '||sqlerrm); end;
+ begin v_said:=v_said||jsonb_build_object('changed',(select public.pilot_commit_receipt(pg_temp.biz(1),pg_temp.venue(1),pg_temp.k(27),command||'{"reason":"Another"}') from s9_undo));
+ exception when others then v_said:=v_said||jsonb_build_object('changed',sqlstate||' '||sqlerrm); end;
+ v_said:=v_said||jsonb_build_object('lookup',pg_temp.look(i,27),'delivery',pg_temp.look(i,26));
+ perform set_config('role','postgres',true);
+ v_said:=v_said||jsonb_build_object('written',(select count(*) from public.stock_operations)-v_count);
+ raise exception using errcode='P0001',message='S9_UNWIND',detail=v_said::text;
+exception when sqlstate 'P0001' then
+ get stacked diagnostics v_detail = pg_exception_detail;
+ if sqlerrm <> 'S9_UNWIND' then raise; end if;
+ return v_detail::jsonb;
+end $$;
+create temporary table s9_undo_said as select what,pg_temp.undo_asked(change,i) as said from (values
+ ('nothing changed','select 1',1),
+ ('cost rights lost',format('update public.scope_grants set enter_cost=false,view_cost=false where id=%L',pg_temp.uid('f1536000',1)),1),
+ ('another account',format('update public.actors set auth_user_id=%L where id=%L',pg_temp.uid('f1531000',9),pg_temp.uid('f1532000',1)),9)) c(what,change,i);
+select is(said-'assistant',jsonb_build_object('replay',u.result,'changed','23505 STOCK_OPERATION_CONFLICT','written',0,
+ 'lookup',jsonb_build_object('version',1,'status','recorded','kind','reverse','recordedAt',u.result->>'committed_at','payloadSha256',u.sha),
+ 'delivery',case what when 'nothing changed' then s.said->'delivery' else pg_temp.nothing() end),
+ 'undo of a private delivery, '||what||': the ordinary reversal replays and the lookup says recorded') from s9_undo_said s,s9_undo u;
+select is(string_agg(what||': '||case jsonb_typeof(said->'assistant') when 'object' then 'replayed' else said->>'assistant' end,', ' order by what),
+ 'another account: 42501 STOCK_PERMISSION_DENIED, cost rights lost: 42501 STOCK_PERMISSION_DENIED, nothing changed: replayed','the assistant''s own replay is the stricter one') from s9_undo_said;
+select ok(bool_and((said->'replay')::text||(said->'lookup')::text !~* 'cost|price|currency|eur') and (select command::text !~* 'cost|price|currency|eur' from s9_undo),
+ 'neither the replay, the lookup nor the command behind the digest holds a price') from s9_undo_said;
+-- A private delivery keeps its key at its own venue only: the same key at A2 is an ordinary entry there, told without the cost rights.
+insert into public.stock_operations select gen_random_uuid(),pg_temp.biz(1),pg_temp.venue(2),pg_temp.k(24),pg_temp.uid('f1532000',1),pg_temp.uid('f1906000',2),
+ 'venue','receive',1,'[1]',sha256('x'),'{}',now();
+update public.scope_grants set enter_cost=false,view_cost=false where id=pg_temp.uid('f1906000',2);
+set local role authenticated;
+select is(pg_temp.look(1,24,2)->>'status','recorded','a key reserved at A1 does not hide an entry with that key at A2');
+reset role;
 select is(pg_temp.told('select 1'),kinds,'and with everything back, all of them again') from s9_all;
 select * from finish();
