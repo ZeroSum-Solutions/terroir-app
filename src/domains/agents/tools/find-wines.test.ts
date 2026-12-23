@@ -102,7 +102,7 @@ describe("find_wines", () => {
   });
 
   it("still answers when only how the food is cooked went unused", async () => {
-    expect(await run(findings([row(1)], { notUsed: ["medium rare"] }), { query: "steak medium rare" })).toMatchObject({ ok: true, data: { notAnswered: null, matched: 1 } });
+    expect(await run(findings([row(1)], { notUsed: ["medium rare"] }), { query: "red for steak medium rare" })).toMatchObject({ ok: true, data: { notAnswered: null, matched: 1 } });
   });
 
   it("reads “open” in the question itself, whatever the caller says", async () => {

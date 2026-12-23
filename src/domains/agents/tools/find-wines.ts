@@ -6,6 +6,7 @@ import {
   type AgentTool, type EvidenceRef,
 } from "./contract";
 import { asksAboutHealthOrDiet } from "./health-question";
+import { namesTheFood, readFood } from "./ingredient-question";
 import { evidenceRef, wineLabel } from "./labels";
 import { assertScoped, type FoundWineRow, type ToolPorts, type WineFactSource, type WineLeftOutRow } from "./ports";
 
@@ -52,9 +53,10 @@ const outputSchema = z.strictObject({
    * here records, or it holds words nothing here can check, which `notUsed` and `unclear` name.
    */
   notAnswered: z.enum(["health_or_diet", "not_understood"]).nullable(),
-  winesInStock: count,
+  /** Null, like `winesWithFacts`, when the question was refused before any wine was read. */
+  winesInStock: count.nullable(),
   /** Wines in stock with at least one recorded fact. */
-  winesWithFacts: count,
+  winesWithFacts: count.nullable(),
   understood: z.array(z.string()), notUsed: z.array(z.string()), unclear: z.array(z.string()), didYouMean: z.array(z.string()),
   guide: z.strictObject({ label: z.string(), version: count }).nullable(),
   /** A vintage or size no fitting wine has. When it is not empty, `wines` are the closest ones without it. */
@@ -157,13 +159,21 @@ export function findWinesTool(ports: ToolPorts): AgentTool<FindWinesInput, FindW
     async run(context, input) {
       if (!ports.wineKnowledge) throw new ToolRefusal("unavailable", "Finding wines is not configured.");
       const scope = scopeOf(context);
+      if (asksAboutHealthOrDiet(input.query)) {
+        const asOf = ports.now().toISOString();
+        return {
+          data: { asOf, winesInStock: null, winesWithFacts: null, ...NO_WINES, notAnswered: "health_or_diet" },
+          evidence: [evidenceRef("question_refused", scope.venueId, "No wine was read: no record here answers this", asOf)], truncated: false, read: "rows",
+        };
+      }
       const asked = readOpenOnly(input.query), openOnly = input.openOnly === true || asked.openOnly;
-      const found = await ports.wineKnowledge.findWines(scope, asked.text.trim() || input.query);
+      const read = await ports.wineKnowledge.findWines(scope, asked.text.trim() || input.query);
+      // A wine's name with a food in it finds that wine, never the wines that suit the food.
+      const found = readFood(input.query) !== "name" ? read : { ...read, leftOut: [], wines: read.wines.filter((row) => namesTheFood(input.query, wineLabel(row))) };
       assertScoped(scope, [found, ...found.wines, ...found.leftOut]);
 
       const evidence = [evidenceRef("stock_read", scope.venueId, `Stock here: ${found.winesInStock} ${found.winesInStock === 1 ? "wine" : "wines"}`, found.observedAt)];
       const about = { asOf: found.observedAt, winesInStock: found.winesInStock, winesWithFacts: found.winesWithFacts };
-      if (asksAboutHealthOrDiet(input.query)) return { data: { ...about, ...NO_WINES, notAnswered: "health_or_diet" }, evidence, truncated: false, read: "rows" };
       if (found.unchecked.length > 0) {
         const { understood, unchecked, unclear, didYouMean } = found;
         return {
