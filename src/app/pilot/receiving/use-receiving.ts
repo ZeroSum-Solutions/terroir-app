@@ -321,6 +321,7 @@ export function useReceiving(initialScope?: Selection) {
         if (!delivery.acknowledge(saved.submission, outcome.receipt)) {
           setRecoveryBlocked(true); setNotice("The receipt is in stock, but this browser couldn’t mark its row as saved. Sending it again won’t add it twice."); return;
         }
+        if (!prepared) cost.settleLeftover();
         if (!(prepared ? cost.complete(prepared) : completePendingReceipt(scope, saved as PendingReceipt))) {
           setRecoveryBlocked(true);
           setNotice("The receipt is in stock, but this browser couldn’t clear its own copy. Reload this page before starting another.");

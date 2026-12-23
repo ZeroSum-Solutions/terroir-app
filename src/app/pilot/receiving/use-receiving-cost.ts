@@ -18,7 +18,7 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
     { identity: null, verification: "checking", checking: true, allowed: false, blocked: false, record: null, draft: null, notice: null, outstanding: 0, retentionUncertain: false, boundPending: false, phase: "idle" });
   const generation = useRef(0), validation = useRef(0), authorization = useRef(gate());
   const current = useRef(state), restoreRef = useRef(restore), getDraftRef = useRef(getDraft), lostRef = useRef(onAccessLost), legacyRef = useRef(legacyPending), releaseRef = useRef(releaseRow);
-  const initialRecoveryComplete = useRef(false);
+  const initialRecoveryComplete = useRef(false), leftover = useRef<CostPointer | null>(null);
   const serial = useRef<Promise<unknown>>(Promise.resolve()), localVersion = useRef(0), savedVersion = useRef(0), recordId = useRef<string | null>(null);
   useEffect(() => { restoreRef.current = restore; getDraftRef.current = getDraft; lostRef.current = onAccessLost; legacyRef.current = legacyPending; releaseRef.current = releaseRow; });
   const update = useCallback((patch: Partial<typeof state>) => { current.current = { ...current.current, ...patch }; setState(current.current); }, []);
@@ -27,6 +27,8 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
   /** Lets go of an abandoned record once its discard is finished on this device. Until then the record stays, so the person can finish it here. */
   const finishDiscard = useCallback((record: PrivateCostRecord, asked: CostPointer | null, notice: string | null = null) => {
     const outcome = finishCostDiscard(record, asked, key => releaseRef.current(key)), finished = outcome === "finished";
+    // A copy without a cost may still be out under this key, so the reference stays until it is settled (see `settleLeftover`).
+    leftover.current = finished ? readCostPointer(record.scope) : null;
     recordId.current = finished ? null : record.id; localVersion.current = 0; savedVersion.current = 0;
     update({ record: finished ? null : record, draft: outcome === "unfinished" ? record.draft : null, blocked: !finished, boundPending: false, retentionUncertain: !finished,
       notice: finished ? notice : outcome === "changed" ? CHANGED_ELSEWHERE : DISCARD_UNFINISHED });
@@ -237,12 +239,17 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
     } catch (error) { fail(error, intent.token, intent.epoch); return false; }
     finally { if (intent.sameLifetime()) update({ phase: "idle", retentionUncertain: current.current.blocked || current.current.outstanding > 0 || savedVersion.current !== localVersion.current }); }
   }
+  /** Lets go of the reference to a discarded cost once the copy sent without it is settled. A reference that moved on is not touched. */
+  function settleLeftover() {
+    const left = leftover.current; leftover.current = null;
+    if (left && scope) clearCostPointer(receivingScopeSchema.parse(scopeIdentity(scope)), left);
+  }
   function complete(expected: PrivateCostRecord) {
     if (!canExposePrivate || current.current.verification !== "verified" || current.current.identity !== partitionKey(expected.scope) || current.current.record?.id !== expected.id || current.current.record?.revision !== expected.revision) return false;
     if (!clearCostPointer(receivingScopeSchema.parse(scopeIdentity(scope!)), expected)) { update({ blocked: true }); return false; }
     recordId.current = null; localVersion.current = 0; savedVersion.current = 0; update({ record: null, draft: null, boundPending: false, notice: null }); return true;
   }
   return { ...live, canExposePrivate, costFreeAllowed: state.identity === identity && state.verification === "denied" && !state.blocked && !state.draft && !state.record && !state.boundPending, accessStatus: () => current.current.verification, canDispatchRecord: (expected: PrivateCostRecord) => current.current.verification === "verified" && current.current.allowed && current.current.identity === partitionKey(expected.scope) && current.current.record?.id === expected.id && current.current.record?.revision === expected.revision, hasBoundPending: state.boundPending || state.record?.state === "prepared" || state.record?.state === "recorded", suspendAccess, verifyAccess, unavailableAccess, purgeAccess: purge,
-    enable, edit, syncBase, prepare, complete, abandon, retryRetention, canLeave, setAmount: (costAmount: string) => edit({ costAmount }), setCurrency: (costCurrency: CostCurrency) => edit({ costCurrency }), setConfirmed: (costConfirmed: boolean) => edit({ costConfirmed }) };
+    enable, edit, syncBase, prepare, complete, settleLeftover, abandon, retryRetention, canLeave, setAmount: (costAmount: string) => edit({ costAmount }), setCurrency: (costCurrency: CostCurrency) => edit({ costCurrency }), setConfirmed: (costConfirmed: boolean) => edit({ costConfirmed }) };
 }
 function scopeIdentity(scope: PilotScopeView) { return { actorUserId: scope.actorUserId, businessId: scope.businessId, venueId: scope.venueId }; }
