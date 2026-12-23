@@ -83,6 +83,17 @@ describe("recent deliveries", () => {
     expect(month.text).toContain("Jun 1, 10:00 AM UTC (taken back, not counted)");
   });
 
+  it.each(["Did we receive a bottle of Chablis?", "Did we receive a Chablis?", "Did a Chablis arrive?", "When did we receive a case of Chablis?", "Did we get a delivery of Chablis?", "Did we receive Chablis a week ago?"])("does not take an article for part of a name: %j", async (question) => {
+    const { text } = await ask(question, { receipts: [wineLine(1, CHABLIS, 6, "2026-06-14T10:00:00.000Z"), wineLine(2, NEBBIOLO, 2, "2026-06-14T10:00:00.000Z")] });
+    expect(text).toMatch(/^1 delivery of “chablis” in the last \d+ days, with 6 received in all\./);
+  });
+
+  it("still keeps the letter that ends a name", async () => {
+    const cuvee = (n: number, wineName: string) => wineLine(n, identity(n, { producerName: "Alpha", wineName, vintageYear: 2020 }), n, "2026-06-14T10:00:00.000Z");
+    const { text } = await ask("Did Cuvée A arrive?", { receipts: [cuvee(3, "Cuvée A"), cuvee(4, "Cuvée B")] });
+    expect(text).toContain("1 delivery of “cuvee a”"); expect(text).not.toContain("Cuvée B");
+  });
+
   it("looks for a wine named in the question", async () => {
     const found = await ask("When did we last receive Chablis?", { receipts });
     expect(found.text).toContain("1 delivery of “chablis” in the last 30 days, with 3 received in all.");

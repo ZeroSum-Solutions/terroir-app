@@ -78,7 +78,7 @@ function parseCatalog(text: string): CatalogRequest | null {
 function parseHistory(text: string): HistoryRequest | null {
   const asks = HAPPENED.test(text) || (HISTORY.test(text) && !ARRIVED.test(text)) || (WHEN_OR_WHO.test(text) && THIS_BOTTLE.test(text));
   if (!asks) return null;
-  const names = (words: string) => tokenize(words).some((word) => !HISTORY_WORDS.has(word));
+  const names = (words: string) => tokenize(words, HISTORY_WORDS).length > 0;
   const subject = SUBJECT.exec(text)?.[1];
   return { kind: "history", named: (subject !== undefined && names(subject)) || (!ON_PAGE.test(text) && names(text)) };
 }
@@ -86,7 +86,7 @@ function parseHistory(text: string): HistoryRequest | null {
 function parseDeliveries(text: string): DeliveriesRequest | null {
   if (NOT_PAST.test(text) || !(DELIVERY_NAME.test(text) || (DELIVERY_ASK.test(text) && ARRIVED.test(text)))) return null;
   const { rest, ...window } = periodOf(text);
-  return { kind: "deliveries", ...window, wineTokens: tokenize(rest).filter((word) => !DELIVERY_WORDS.has(word)) };
+  return { kind: "deliveries", ...window, wineTokens: tokenize(rest, DELIVERY_WORDS) };
 }
 
 /** Questions that one read tool answers: recent deliveries, a bottle's history, what is on the page, what can be received. */

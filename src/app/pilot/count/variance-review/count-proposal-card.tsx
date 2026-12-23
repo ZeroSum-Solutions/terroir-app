@@ -206,7 +206,7 @@ export function CountProposalCard({ proposal, scope, onChange, onRead, canDecide
         </div>
       ) : null}
       {undoable && summary.undoRestoresWithNewBottles ? (
-        <p className="text-sm text-ink-soft">Undoing puts the sealed bottles back as new entries in stock.</p>
+        <p className="text-sm text-ink-soft">Undoing puts what was sealed back as new entries in stock.</p>
       ) : null}
       {waiting && !pending ? (
         <p className="rounded-lg border border-rule bg-surface-raised p-sm text-body-sm text-ink-soft">

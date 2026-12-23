@@ -21,13 +21,13 @@ function show(proposal: CountProposalView): string {
 describe("a count in the chat", () => {
   it("always says which bottle and which delivery is counted", () => {
     const proposal = countProposalView() as CountProposalView, text = show(proposal);
-    for (const item of proposal.items) expect(text).toContain(item.kind === "bottle" ? `open bottle ${item.bottleId.slice(-6)}` : `sealed bottles ${item.lotId.slice(-6)}`);
+    for (const item of proposal.items) expect(text).toContain(item.kind === "bottle" ? `open bottle ${item.bottleId.slice(-6)}` : `· sealed ${item.lotId.slice(-6)}`);
   });
 
-  it("says beside Undo that sealed bottles come back as new entries, only when they do", () => {
+  it("says beside Undo that sealed stock comes back as new entries, only when they do", () => {
     const confirmed = countProposalView({ status: "executed", result: countResult(), undoEligible: true, canUndo: true }) as CountProposalView;
     const undo = (undoRestoresWithNewBottles: boolean) => show({ ...confirmed, summary: { ...confirmed.summary, undoRestoresWithNewBottles } });
-    expect(undo(true)).toContain("Undoing puts the sealed bottles back as new entries in stock.");
+    expect(undo(true)).toContain("Undoing puts what was sealed back as new entries in stock.");
     expect(undo(false)).not.toContain("new entries");
   });
 });

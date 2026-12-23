@@ -35,8 +35,10 @@ const UNSUPPORTED_ACTION = /^\s*(?:order|transfer|delete|remove|pour|open|close|
 const STOCK_SIGNAL = /\b(?:stock|inventory|on\s+hand|how\s+many|how\s+much|what(?:'s|s|\s+is)\s+here|what\s+do\s+we\s+have|do\s+we\s+have|any\b.+\bleft|in\s+bin|in\s+rack|in\s+cellar|in\s+bar|at\s+bin|at\s+rack|at\s+cellar|at\s+bar|bin|rack|cellar|bar|wine|wines|bottle|bottles|sealed|open|packages?|lots?|count)\b/i;
 const OPEN_ONLY = /\bopen\b/i;
 const NOT_OPEN_ONLY = /\b(?:sealed|unopened|closed)\b/i;
-const THIS_REF = /\b(?:this|selected|current)\b/i;
-const PLACE_CLAUSE = /\b(?:in|at)\s+(?!the\s+bottle\b|this\s+bottle\b|bottle\b|stock\b|hand\b|total\b)([^?,.;!]+)$/i;
+/** Points at the wine on the page. "This morning" is a time, and "the current stock" or "current wines" are the whole venue's. */
+const THIS_REF = /\bthis\b(?!\s+(?:morning|afternoon|evening|week|month|year|time)\b)|\b(?:selected|current)\s+(?:wine|bottle|package)\b(?!\s+(?:stock|lists?|counts?|inventory|levels?|totals?|selection|range|menu|cellar)\b)/i;
+/** A comma belongs to the place only before another numbered part: "Bin 1, Rack 2". */
+const PLACE_CLAUSE = /\b(?:in|at)\s+(?!the\s+bottle\b|this\s+bottle\b|bottle\b|stock\b|hand\b|total\b)([^?,.;!]+(?:,\s*[a-z]+\s+(?:\d+|[a-z])\b)*)$/i;
 
 export function normalizeText(text: string): string {
   return text
@@ -49,11 +51,17 @@ export function normalizeText(text: string): string {
     .trim();
 }
 
-export function tokenize(text: string): string[] {
+/** What an article stands before, so "Chablis a week ago" holds no "Chablis A". */
+const COUNTED_NOUN = /^(?:bottle|case|can|package|lot|wine|glass|day|week|month|year|hour|night)$/;
+
+/** The words that can name a wine. `notNames`: words the question itself uses, on top of the everyday ones. */
+export function tokenize(text: string, notNames: ReadonlySet<string> = new Set()): string[] {
   const normalized = normalizeText(text);
   if (!normalized) return [];
-  // "Cuvée A" is not "Cuvée": a letter straight after a name's word belongs to it.
-  return normalized.split(" ").filter((word, at, all) => word.length > 0 && (!STOP_WORDS.has(word) || (word === "a" && at > 0 && !STOP_WORDS.has(all[at - 1]))));
+  const isNameWord = (word: string | undefined) => word !== undefined && !STOP_WORDS.has(word) && !notNames.has(word);
+  // "Cuvée A" is not "Cuvée": a letter that ends a name belongs to it. Before a name, "a" is an article.
+  const endsName = (at: number, all: readonly string[]) => isNameWord(all[at - 1]) && !COUNTED_NOUN.test(all[at + 1] ?? "") && (!isNameWord(all[at + 1]) || /^\d+$/.test(all[at + 1]));
+  return normalized.split(" ").filter((word, at, all) => isNameWord(word) || (word === "a" && endsName(at, all)));
 }
 
 export function tokenizePlace(text: string): string[] {
@@ -96,7 +104,7 @@ export function parseGuidedIntent(raw: string): GuidedIntent {
       rawQuery: trimmed,
       wineTokens: tokenize(winePart),
       placeTokens: tokenizePlace(placePart),
-      isThisRef: THIS_REF.test(trimmed),
+      isThisRef: THIS_REF.test(winePart),
       openOnly: OPEN_ONLY.test(trimmed) && !NOT_OPEN_ONLY.test(trimmed),
     };
   }

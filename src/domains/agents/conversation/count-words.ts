@@ -25,7 +25,7 @@ export function countItemCode(item: CountItem, _items?: readonly CountItem[]): s
 }
 
 /** Said beside Undo when `undoRestoresWithNewBottles` is set. */
-export const COUNT_UNDO_NEW_ENTRIES = "Undoing puts the sealed bottles back as new entries in stock.";
+export const COUNT_UNDO_NEW_ENTRIES = "Undoing puts what was sealed back as new entries in stock.";
 
 /** "Records say 420 ml, counted 380 ml (40 ml less)". */
 export function countDifference(item: CountItem): string {

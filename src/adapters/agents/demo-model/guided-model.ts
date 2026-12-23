@@ -76,7 +76,7 @@ function handleStockStep(input: ModelInput, intent: StockIntent): ModelStep {
   if (!hasStockTool(input)) {
     return { kind: "say", text: "Looking up wines is not assigned to you here, so stock can’t be shown. Ask the restaurant’s owner if you need it." };
   }
-  return stockCall(input.context, intent.wineTokens.length === 0 && intent.placeTokens.length === 0 && intent.isThisRef);
+  return stockCall(input.context, intent.wineTokens.length === 0 && intent.isThisRef);
 }
 
 /** "How many Merlot are left": none on record is the answer. */

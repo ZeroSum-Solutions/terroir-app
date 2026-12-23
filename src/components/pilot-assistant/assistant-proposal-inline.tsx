@@ -178,7 +178,7 @@ export function AssistantProposalInline({ proposal, scope, onUpdated }: Props) {
               const wine = item.wineName?.trim() || "Unknown wine";
               const place = item.locationLabel?.trim() || "Place not named";
               const code = countItemCode(item, countItems);
-              const tag = `${item.kind === "bottle" ? "open bottle" : "sealed bottles"}${code ? ` ${code}` : ""}`;
+              const tag = `${item.kind === "bottle" ? "open bottle" : "sealed"}${code ? ` ${code}` : ""}`;
               return (
                 <li key={key} className={styles.countItem}>
                   <div className={styles.countItemHead}>

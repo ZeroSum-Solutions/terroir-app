@@ -142,7 +142,7 @@ describe("CountProposalCard", () => {
     const onChange = await renderCard(
       viewFixture({ status: "executed", undoEligible: true, canUndo: true, result: countResult() }),
     );
-    expect(container.textContent).toContain("Undoing puts the sealed bottles back as new entries in stock.");
+    expect(container.textContent).toContain("Undoing puts what was sealed back as new entries in stock.");
 
     await typeReason("Entered wrong shelf");
     await act(async () => button("Undo count")!.click());
@@ -221,7 +221,7 @@ describe("CountProposalCard", () => {
     if (sealed.kind !== "sealed") throw new Error("fixture order changed");
     const other = "52000000-0000-0000-0000-000000abcdef";
     await renderCard(viewFixture({ items: [sealed, { ...sealed, lotId: "51000000-0000-0000-0000-000000000009", identity: { ...WINE_IDENTITY, vintageYear: 2020 } }] }));
-    expect(names()).toEqual(["Sample Estate · Sample Reserve · 2019 · 750 ml · Synthetic shelf · sealed bottles · delivery 000001 · place 000001", "Sample Estate · Sample Reserve · 2020 · 750 ml · Synthetic shelf · sealed bottles · delivery 000009 · place 000001"]);
+    expect(names()).toEqual(["Sample Estate · Sample Reserve · 2019 · 750 ml · Synthetic shelf · sealed · delivery 000001 · place 000001", "Sample Estate · Sample Reserve · 2020 · 750 ml · Synthetic shelf · sealed · delivery 000009 · place 000001"]);
     await renderCard(viewFixture({ items: [sealed, { ...sealed, custodyLocationId: other }] }));
     expect(names()).toEqual([expect.stringContaining(`place ${PLACE.slice(-6)}`), expect.stringContaining("place abcdef")]);
   });
@@ -251,7 +251,7 @@ describe("CountProposalCard", () => {
     const effects = [...container.querySelectorAll("[aria-label='What undoing changes'] li")].map((item) => item.textContent);
     expect(effects).toEqual([
       expect.stringMatching(/2019 · 750 ml · Synthetic shelf · open bottle 000001: puts back 100 ml, from 400 ml to 500 ml$/),
-      expect.stringMatching(/sealed bottles · delivery 000001 · place 000001: puts back 1 sealed, from 3 sealed to 4 sealed$/),
+      expect.stringMatching(/· sealed · delivery 000001 · place 000001: puts back 1 sealed, from 3 sealed to 4 sealed$/),
     ]);
   });
 
@@ -296,7 +296,7 @@ describe("CountProposalCard", () => {
     await renderCard(viewFixture({ items: [bottle] }));
     expect(names()).toEqual(["Sample Estate · Sample Reserve · 2019 · 750 ml · Synthetic shelf · open bottle 000001"]);
     await renderCard(viewFixture({ items: [sealed] }));
-    expect(names()).toEqual([expect.stringMatching(/sealed bottles · delivery 000001 · place 000001$/)]);
+    expect(names()).toEqual([expect.stringMatching(/· sealed · delivery 000001 · place 000001$/)]);
   });
 
   it("keeps the warning and the way to check until a fresh answer comes", async () => {
