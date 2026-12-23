@@ -5,8 +5,9 @@ import type { useServiceEditor } from "./use-service-editor";
 
 /** `urgent` is what a recovery button just answered, so it is read instead of the standing explanation.
     `refused` is the bottle whose own entry couldn't be sent, so that entry says it too.
-    `unsent` says a choice here was dropped; it stops applying once any later entry is sent. */
-export type ServiceNotice = { message: string; tone: "risk" | "retained"; urgent?: true; refused?: string; unsent?: true };
+    `unsent` says a choice here was dropped, and names the journal entry (empty for none) it was dropped beside;
+    it stops applying once the journal holds a different entry, sent from any window. */
+export type ServiceNotice = { message: string; tone: "risk" | "retained"; urgent?: true; refused?: string; unsent?: { after: string } };
 
 /** Recovery buttons for when this device can't save or read entries. Hidden while storage works. */
 export function ServiceStorageControls({ editor, storageBlocked, disabled, onNotice }: {

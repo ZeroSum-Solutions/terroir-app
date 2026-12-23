@@ -13,7 +13,7 @@ const data = { actorUserId: id(90), scope, bottles: [one, two] } as unknown as S
 type Hook = ReturnType<typeof useDisposalChoice>;
 let hook: Hook, root: Root, submit: ReturnType<typeof vi.fn<() => Promise<void>>>, notify: ReturnType<typeof vi.fn<(notice: ServiceNotice) => void>>;
 const probe: { current: Hook | null } = { current: null };
-const base: { selected: LocatedBottle; sentKey: string | undefined; sent: null; confirmed: boolean; adoptions: number; locked: boolean; finished: boolean } = { selected: one, sentKey: undefined, sent: null, confirmed: false, adoptions: 0, locked: false, finished: false };
+const base: { selected: LocatedBottle; sentKey: string | undefined; sent: null; confirmed: boolean; adoptions: number; reloads: number; locked: boolean; finished: boolean } = { selected: one, sentKey: undefined, sent: null, confirmed: false, adoptions: 0, reloads: 0, locked: false, finished: false };
 
 function Probe(props: typeof base) {
   const value = useDisposalChoice({ ...props, data, current: () => true, sending: () => false, submit, notify, select: () => true });

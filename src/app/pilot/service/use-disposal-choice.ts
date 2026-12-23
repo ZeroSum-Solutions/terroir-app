@@ -11,15 +11,15 @@ const NOTHING: ServiceNotice = { message: "", tone: "retained" };
 
 /** The write-off or whole sale being confirmed on the chosen bottle. It is kept on this page only, never on the
     device: leaving before it is sent loses the choice and nothing else. Once sent, the journal is its only record. */
-export function useDisposalChoice({ data, selected, sentKey, sent, confirmed, adoptions, locked, finished, current, sending, submit, notify, select }: {
-  data: StockWorkspace; selected: LocatedBottle | undefined; /** The key of the entry in the journal. */ sentKey: string | undefined; /** What that entry says, unless it was refused. */ sent: SentCommand | null; /** It is recorded. */ confirmed: boolean; adoptions: number; locked: boolean; /** A recorded entry is still on screen. */ finished: boolean;
+export function useDisposalChoice({ data, selected, sentKey, sent, confirmed, adoptions, reloads, locked, finished, current, sending, submit, notify, select }: {
+  data: StockWorkspace; selected: LocatedBottle | undefined; /** The key of the entry in the journal. */ sentKey: string | undefined; /** What that entry says, unless it was refused. */ sent: SentCommand | null; /** It is recorded. */ confirmed: boolean; adoptions: number; /** How many of them were this window loading the stored entries. */ reloads: number; locked: boolean; /** A recorded entry is still on screen. */ finished: boolean;
   current: () => boolean; /** On its way out, before the journal says so. */ sending: () => boolean; submit: (request: PhysicalRequest, refused: string) => Promise<void>; notify: (notice: ServiceNotice) => void; /** Makes this the chosen bottle; false when that couldn't be saved. */ select: (id: string) => boolean;
 }) {
   const [choice, setChoice] = useState<DisposalChoice | null>(null);
   const recordedKey = confirmed ? sentKey : undefined;
-  const [seen, setSeen] = useState({ adoptions, recordedKey });
-  const adopted = seen.adoptions !== adoptions, overtaken = seen.recordedKey !== recordedKey && !!recordedKey;
-  if (adopted || seen.recordedKey !== recordedKey) setSeen({ adoptions, recordedKey });
+  const [seen, setSeen] = useState({ adoptions, reloads, recordedKey });
+  const adopted = seen.adoptions !== adoptions, reloaded = seen.reloads !== reloads, overtaken = seen.recordedKey !== recordedKey && !!recordedKey;
+  if (adopted || seen.recordedKey !== recordedKey) setSeen({ adoptions, reloads, recordedKey });
   if (choice) {
     const { bottleId, stateVersion } = choice.row.bottle, gone = goneCommand(sent, bottleId), hidden = bottleId !== selected?.bottle.bottleId;
     // Sent, or its bottle was written off or sold from another window: the journal says what happened, so nothing is said here.
@@ -31,7 +31,8 @@ export function useDisposalChoice({ data, selected, sentKey, sent, confirmed, ad
     else if (overtaken || adopted) {
       setChoice(null);
       notify({ message: overtaken ? "Another entry was recorded after you chose this, so the choice was cleared. It wasn’t sent. Choose again."
-        : "Entries changed in another window, so the choice here was cleared. It wasn’t sent.", tone: "retained", unsent: true });
+        : reloaded ? "The saved entries were loaded here, so the choice was cleared. It wasn’t sent. Choose again."
+        : "Entries changed in another window, so the choice here was cleared. It wasn’t sent.", tone: "retained", unsent: { after: sentKey ?? "" } });
     }
   }
   const shown = choice && choice.row.bottle.bottleId === selected?.bottle.bottleId ? choice : null;

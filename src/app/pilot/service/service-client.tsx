@@ -55,7 +55,12 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const [formNotice, setFormNotice] = useState<ServiceNotice>({ message: "", tone: "retained" });
   // A note about this window's own entry no longer applies once another window's entries replace it.
   const [adoptions, setAdoptions] = useState(editor.adoptions);
-  if (adoptions !== editor.adoptions) { setAdoptions(editor.adoptions); setFormNotice({ message: "", tone: "retained" }); }
+  const [reloads, setReloads] = useState(editor.reloads);
+  if (adoptions !== editor.adoptions || reloads !== editor.reloads) {
+    setAdoptions(editor.adoptions); setReloads(editor.reloads);
+    // Loading the entries here is answered by its own button, so only another window's takeover clears the notice.
+    if (reloads === editor.reloads) setFormNotice({ message: "", tone: "retained" });
+  }
   const submittingRef = useRef(false);
   const statusRef = useRef<HTMLParagraphElement>(null);
   const [historyFor, setHistoryFor] = useState<string | null>(null);
@@ -78,6 +83,8 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const baseLocked = frozen || operation.blocked;
   // An entry sent from any window has its own answer, so an earlier refusal no longer describes it, nor after a discard.
   if (formNotice.refused && (operation.pending || operation.blocked)) setFormNotice({ message: "", tone: "retained" });
+  // A choice dropped here was never sent; once the journal holds another entry, from any window, that no longer needs saying.
+  if (formNotice.unsent && formNotice.unsent.after !== (operation.journal?.request.operationKey ?? "")) setFormNotice({ message: "", tone: "retained" });
   const selection = { businessId: data.scope.tenantId, venueId: data.scope.venueId };
   const sent = sentCommand(operation.journal?.request);
   const last = operation.journal?.status === "confirmed" ? sent : null;
@@ -171,7 +178,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
       await verifyWorkflowAdmissionDigests(admission);
       if (!editor.current()) return;
       // This attempt is going out, so an earlier refusal no longer describes the entry.
-      setFormNotice(shown => shown.refused || shown.unsent ? { message: "", tone: "retained" } : shown);
+      setFormNotice(shown => shown.refused ? { message: "", tone: "retained" } : shown);
       await operation.submit(request, undefined, (outgoing, pending) => {
         if (!editor.current() || pending.raw === null || canonicalPhysicalRequest(outgoing) !== canonicalPhysicalRequest(request)) return false;
         assertWorkflowAdmissionCurrent(admission, operationStorage(), makeFrame(outgoing), pending.raw);
@@ -200,7 +207,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
       await submitScoped({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey, action: "service", command }, selected.bottle.bottleId);
     } catch { if (!editor.current()) return; setFormNotice({ message: "Check the entry: amounts are whole ml above zero and no more than what’s left, waste needs a reason, and only an empty bottle can be closed.", tone: "risk", refused: selected.bottle.bottleId }); }
   }
-  const disposal = useDisposalChoice({ data, selected, sentKey: operation.journal?.request.operationKey, sent: last ?? unanswered, confirmed: operation.journal?.status === "confirmed", adoptions: editor.adoptions, locked, finished: finishedEntry,
+  const disposal = useDisposalChoice({ data, selected, sentKey: operation.journal?.request.operationKey, sent: last ?? unanswered, confirmed: operation.journal?.status === "confirmed", adoptions: editor.adoptions, reloads: editor.reloads, locked, finished: finishedEntry,
     current: editor.current, sending: () => submittingRef.current, submit: submitScoped, notify: setFormNotice,
     // The bottle becomes the chosen one, as with Open. An entry already recorded is dropped here, as any next choice does.
     select: id => { setHistoryFor(null); return selectedId === id && !finishedEntry || persist({ ...form, selectedId: id, forms: openForms() }, true); } });

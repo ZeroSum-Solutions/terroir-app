@@ -126,4 +126,27 @@ describe("loading the other window's entries", () => {
     await act(async () => { card(page, empty).querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }); await vi.waitFor(() => expect(lastEntry(page)).toContain("closed. Recorded."));
     expect(page.textContent).not.toContain("wasn’t sent");
   });
+  it("drops the unsent note once a later entry is sent from another window", async () => {
+    saveServiceForm(localStorage, { version: 1, actorUserId: id(90), scope, selectedId: empty.bottleId, forms: { [empty.bottleId]: { bottle: empty, action: "close", amount: "", reason: "", sameBottlePresent: false, preservationMethod: "none" } } });
+    const a = await open(), b = await open(); await press(card(b, sealed), "Sold whole");
+    saveServiceForm(localStorage, { ...saved(), selectedId: empty.bottleId }); await tellWindows();
+    expect(b.textContent).toContain("It wasn’t sent");
+    await act(async () => { card(a, empty).querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }); await vi.waitFor(() => expect(lastEntry(a)).toContain("closed. Recorded."));
+    await tellWindows(); await vi.waitFor(() => expect(lastEntry(b)).toContain("closed. Recorded."));
+    expect(b.textContent).not.toContain("wasn’t sent");
+  });
+  it("says the saved entries were loaded after loading the other window's entries", async () => {
+    saveServiceForm(localStorage, { version: 1, actorUserId: id(90), scope, selectedId: sealed.bottleId, forms: { [sealed.bottleId]: openDraft } });
+    const page = await open();
+    saveServiceForm(localStorage, { ...saved(), selectedId: sealed.bottleId, forms: {} }); await tellWindows();
+    await press(page, "Load the other window’s entries");
+    expect(page.textContent).toContain("Loaded the entries saved on this device.");
+  });
+  it("says the choice was cleared by loading, not by another window, when a confirmation was open", async () => {
+    saveServiceForm(localStorage, { version: 1, actorUserId: id(90), scope, selectedId: sealed.bottleId, forms: { [sealed.bottleId]: openDraft } });
+    const page = await open(); await press(card(page, sealed), "Sold whole");
+    saveServiceForm(localStorage, { ...saved(), selectedId: sealed.bottleId, forms: {} }); await tellWindows();
+    await press(page, "Load the other window’s entries");
+    expect(page.textContent).toContain("loaded here"); expect(page.textContent).not.toContain("another window, so");
+  });
 });
