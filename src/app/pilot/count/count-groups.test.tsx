@@ -206,12 +206,13 @@ describe("counting by place and wine", () => {
   it("opens a count, its ticks and a plan saved before grouping without changing a byte", async () => {
     // Per-lot numbers this screen would spread differently, with one delivery ticked.
     const form = freshCountForm(user, session), edited = { ...form, sealedTargets: { ...form.sealedTargets, [target(id(201))]: "1" } };
-    saveCountForm(localStorage, edited); retainCountReview(localStorage, edited, key(id(201)), true);
+    saveCountForm(localStorage, edited); retainCountReview(localStorage, saved(), key(id(201)), true);
     const plan = createCountPlan(stock, randomUUID, "2026-12-11T06:00:00Z");
     saveCountPlan(localStorage, { ...plan, targets: [...plan.targets].sort((a, b) => a.key.localeCompare(b.key)) }, null);
     const keys = [countFormKey(user, scope), countReviewKey(edited), countPlanKey(user, scope)], before = keys.map(item => localStorage.getItem(item));
     const container = await mount();
     expect(input(container, GROUP).value).toBe("7"); expect(tick(container, GROUP).checked).toBe(false);
+    expect(tick(container, GROUP).disabled).toBe(false); expect(container.textContent).not.toContain("couldn’t be read back");
     expect(before.every(Boolean)).toBe(true); expect(keys.map(item => localStorage.getItem(item))).toEqual(before);
   });
   it("falls back to the captured name, one line per lot, when stock no longer has the lots", async () => {
