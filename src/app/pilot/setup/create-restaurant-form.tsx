@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { createRestaurantResultSchema, SETUP_PLACE_LIMIT, setupNameSchema, setupPlacesSchema } from "@/domains/setup/onboarding-contract";
-import { CARD, INPUT, placeLines, readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, useAnswerGuard, useLeaveGuard } from "./setup-api";
+import { CARD, INPUT, placeLines, readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, useAnswerGuard, useLeaveGuard, useOnClear } from "./setup-api";
 
 type Draft = { businessName: string; venueName: string; places: string };
 const EMPTY: Draft = { businessName: "", venueName: "", places: "" };
@@ -30,7 +30,7 @@ export function placesProblem(text: string): string | null {
   return null;
 }
 
-export function CreateRestaurantForm({ account, onCreated }: { account: string; onCreated: () => void }) {
+export function CreateRestaurantForm({ account, cleared, onCreated }: { account: string; cleared: number; onCreated: () => void }) {
   const [draft, setDraft] = useState<Draft>(() => storedDraft(account));
   const answerGuard = useAnswerGuard();
   const [busy, setBusy] = useState(false);
@@ -44,6 +44,8 @@ export function CreateRestaurantForm({ account, onCreated }: { account: string; 
     setDraft(next);
     saveDraft(account, "create", Object.values(next).every((value) => value === "") ? null : JSON.stringify(next));
   }
+
+  useOnClear(cleared, () => { edit(EMPTY); setTried(false); setMessage(null); });
 
   const businessBad = !setupNameSchema.safeParse(draft.businessName).success;
   const venueBad = !setupNameSchema.safeParse(draft.venueName).success;
