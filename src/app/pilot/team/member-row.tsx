@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { accessRoleSchema, ROLE_LABELS, type AccessRole, type TeamList, type TeamMember } from "@/domains/setup/onboarding-contract";
 import { readingTime } from "@/domains/setup/reading-time";
+import { useLeaveGuard, useOnClear } from "../setup/setup-api";
 import { AccessFields } from "./access-fields";
 
 export type MemberAction =
@@ -12,15 +13,18 @@ export type MemberAction =
 
 type Mode = "view" | "change" | "remove";
 
-export function MemberRow({ member, venues, busy, onAction }: {
+export function MemberRow({ member, venues, busy, cleared, onAction }: {
   member: TeamMember;
   venues: TeamList["venues"];
   busy: boolean;
+  cleared: number;
   onAction: (action: MemberAction) => Promise<boolean>;
 }) {
   const [opened, setOpened] = useState<Mode>("view");
   const [role, setRole] = useState<AccessRole>("server");
   const [venueId, setVenueId] = useState("");
+  /** What "Change access" opened with. A choice that differs is unfinished until it is saved or cancelled. */
+  const [start, setStart] = useState({ role, venueId });
   const returnTo = useRef<Mode | null>(null);
   const changeButton = useRef<HTMLButtonElement>(null);
   const removeButton = useRef<HTMLButtonElement>(null);
@@ -36,6 +40,10 @@ export function MemberRow({ member, venues, busy, onAction }: {
   if (opened === "change" && !canEdit) setOpened("view");
   const mode: Mode = opened === "change" && !canEdit ? "view" : opened;
   const chosenVenue = member.scope === "venue" ? (venueOpen ? member.venueId ?? "" : "") : venues.some((venue) => venue.venueId === venueId) ? venueId : "";
+
+  const changed = mode === "change" && (role !== start.role || venueId !== start.venueId);
+  useLeaveGuard(changed);
+  useOnClear(cleared, () => setOpened("view"));
 
   // Focus follows the inline form: into it when it opens, back to the button that opened it when it closes. After a
   // save that button stays disabled until the list is read again, so the return waits for it, and gives way to a
@@ -57,8 +65,10 @@ export function MemberRow({ member, venues, busy, onAction }: {
   /** Opens "Change access" from what the person has now, never from an earlier, unsaved choice. */
   function startChange() {
     const current = accessRoleSchema.safeParse(member.role);
-    setRole(current.success ? current.data : "server");
-    setVenueId(venues[0]?.venueId ?? "");
+    const next = { role: current.success ? current.data : "server" as const, venueId: venues[0]?.venueId ?? "" };
+    setStart(next);
+    setRole(next.role);
+    setVenueId(next.venueId);
     setMode("change");
   }
 

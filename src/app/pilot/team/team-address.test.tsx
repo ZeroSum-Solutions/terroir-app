@@ -2,6 +2,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { goBackTo, namedNow, openAt } from "../setup/address.test-helper";
+import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { TeamClient } from "./team-client";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
@@ -252,6 +253,74 @@ describe("another account found while a selection is kept", () => {
     expect(await handOver(at(2, 22))).toEqual([`/api/pilot/team?businessId=${id(2)}`]);
     expect(email()!.value).toBe("");
     expect(select("Venue")!.value).toBe(id(22));
+  });
+});
+
+describe("a choice on team that isn't sent yet", () => {
+  const choose = (scope: Element, role: string) => act(async () => scope.querySelector<HTMLInputElement>(`input[id$="-${role}"]`)!.click());
+  const checked = () => container.querySelector<HTMLInputElement>("form input[type=radio]:checked")!.id;
+  const held = () => container.textContent!.includes("The address changed while something here was unfinished.");
+  const change = async (role: string) => {
+    await act(async () => button("Change access")!.click());
+    await choose(container.querySelector("[role=group]")!, role);
+  };
+
+  it("holds the page for a role chosen before the email, until it is back as it was", async () => {
+    await open(at(1, 11));
+    await choose(container.querySelector("form")!, "manager");
+    await act(async () => goBackTo(at(2, 21)));
+    expect(held()).toBe(true);
+    expect(checked()).toBe("new-access-manager");
+    await choose(container.querySelector("form")!, "server");
+    await act(async () => button("Open the other one")!.click());
+    await settle();
+    expect(container.textContent).toContain("Who has access to Second Table");
+  });
+  it("holds the page for a venue chosen before the email", async () => {
+    await open(at(1, 11));
+    await pick("Venue", id(12));
+    await act(async () => goBackTo(at(2, 21)));
+    expect(held()).toBe(true);
+    expect(select("Venue")!.value).toBe(id(12));
+  });
+  it("holds the page for a changed member access until it is cancelled, but not for one only opened", async () => {
+    await open(at(1, 11));
+    await act(async () => button("Change access")!.click());
+    await act(async () => goBackTo(at(2, 21)));
+    await settle();
+    expect(container.textContent).toContain("Who has access to Second Table");
+    await change("manager");
+    await act(async () => goBackTo(at(1, 11)));
+    expect(held()).toBe(true);
+    expect(container.querySelector("[role=group]")).not.toBeNull();
+    await act(async () => button("Keep as it is")!.click());
+    await act(async () => button("Open the other one")!.click());
+    await settle();
+    expect(container.textContent).toContain("Who has access to First Table");
+  });
+  it("holds nothing once the access is given", async () => {
+    sent = () => Response.json({ version: 1, kind: "team_set_access", businessId: id(1), venueId: id(12), role: "manager", grantId: id(70), outcome: "granted" });
+    await open(at(1, 11));
+    await typeEmail("new@example.test");
+    await choose(container.querySelector("form")!, "manager");
+    await pick("Venue", id(12));
+    await act(async () => button("Give access")!.click());
+    await settle();
+    expect(container.textContent).toContain("Access given.");
+    expect([email()!.value, checked(), select("Venue")!.value]).toEqual(["", "new-access-server", id(11)]);
+    await act(async () => goBackTo(at(2, 21)));
+    expect(held()).toBe(false);
+  });
+  it("can be cleared when a check fails", async () => {
+    await open(at(1, 11));
+    await choose(container.querySelector("form")!, "manager");
+    await change("manager");
+    setup = () => Response.json({ message: "Setup is busy." }, { status: 503 });
+    await comeBack();
+    await settle();
+    expect(requestWorkspaceNavigation("/pilot")).toBe(false);
+    await act(async () => button("Clear what I typed")!.click());
+    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
   });
 });
 

@@ -20,20 +20,23 @@ export function TeamPanel({ businessName, team, linkedVenue, version, cleared, m
   const [waitingFor, setWaitingFor] = useState<number | null>(null);
   const [notice, setNotice] = useState<{ tone: "ok" | "risk"; text: string } | null>(null);
   const [email, setEmail] = useState("");
-  const [clearedAt, setClearedAt] = useState(cleared);
-  if (clearedAt !== cleared) { setClearedAt(cleared); setEmail(""); }
   const [role, setRole] = useState<AccessRole>("server");
   const offered = () => (linkedVenue === null ? team.venues[0] : team.venues.find((venue) => sameId(venue.venueId, linkedVenue)))?.venueId ?? "";
   const [venueId, setVenueId] = useState(offered);
+  /** The venue offered before anyone chose. Another choice, like a changed role, is unfinished until it is sent. */
+  const [start, setStart] = useState(offered);
   const [linkedAt, setLinkedAt] = useState(linkedVenue);
-  if (linkedAt !== linkedVenue) { setLinkedAt(linkedVenue); setVenueId(offered()); }
+  if (linkedAt !== linkedVenue) { setLinkedAt(linkedVenue); setVenueId(offered()); setStart(offered()); }
+  const reset = () => { setEmail(""); setRole("server"); setVenueId(start); };
+  const [clearedAt, setClearedAt] = useState(cleared);
+  if (clearedAt !== cleared) { setClearedAt(cleared); reset(); }
   const listHeading = useRef<HTMLHeadingElement>(null);
   const acted = useRef(false);
   const latestVersion = useRef(version);
   useLayoutEffect(() => { latestVersion.current = version; }, [version]);
   const answerGuard = useAnswerGuard();
   const busy = sending || waitingFor === version;
-  useLeaveGuard(busy || email.trim() !== "");
+  useLeaveGuard(busy || email.trim() !== "" || role !== "server" || venueId !== start);
   // A chosen venue that has closed has to be chosen again, never swapped for another one.
   const chosenVenue = team.venues.some((venue) => venue.venueId === venueId) ? venueId : "";
 
@@ -82,7 +85,7 @@ export function TeamPanel({ businessName, team, linkedVenue, version, cleared, m
     event.preventDefault();
     if (email.trim() === "") { setNotice({ tone: "risk", text: "Enter the email address they sign in with." }); return; }
     if (role !== "owner" && chosenVenue === "") { setNotice({ tone: "risk", text: "Choose the venue they work at." }); return; }
-    if (await setAccess(email.trim(), role, chosenVenue)) setEmail("");
+    if (await setAccess(email.trim(), role, chosenVenue)) reset();
   }
 
   return (
@@ -101,7 +104,7 @@ export function TeamPanel({ businessName, team, linkedVenue, version, cleared, m
       <section aria-labelledby="team-list">
         <h2 id="team-list" ref={listHeading} tabIndex={-1} className="focus-ring font-serif text-subheading break-words">Who has access to {businessName}</h2>
         <ul className="mt-sm border-t border-rule">
-          {team.members.map((member) => <MemberRow key={member.grantId} member={member} venues={team.venues} busy={busy} onAction={onAction} />)}
+          {team.members.map((member) => <MemberRow key={member.grantId} member={member} venues={team.venues} busy={busy} cleared={cleared} onAction={onAction} />)}
         </ul>
       </section>
     </div>
