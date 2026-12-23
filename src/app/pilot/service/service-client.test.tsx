@@ -6,6 +6,7 @@ import { canonicalServicePayload, previewServiceCommand } from "@/domains/custod
 import { canonicalPhysicalRequest, physicalRequestSchema } from "@/domains/custody/physical-request";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { saveServiceForm, serviceFormKey } from "@/domains/custody/service-form";
+import { physicalRecoveryKey } from "@/domains/custody/physical-recovery";
 import { emptyVenuePlaceDraft, venuePlaceRecoveryKey, venuePlaceSha256 } from "@/domains/custody/venue-place-recovery";
 import { canonicalVenuePlaceRequest, venuePlaceRequestSchema } from "@/domains/custody/venue-place-contract";
 import { historyFixture } from "@/domains/custody/bottle-history.test-helper";
@@ -180,6 +181,23 @@ describe("real-data service workflow", () => {
     await click(button(container, "Discard and reload stock"));
     await vi.waitFor(() => expect(container.textContent).not.toContain("this entry was refused"));
     expect(container.textContent).not.toContain("Something changed in another tab");
+  });
+  it("drops an earlier refusal when another window sends the entry and the server refuses it, and after its discard", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => init?.method === "POST" ? Response.json({ code: "PHYSICAL_IDENTITY_MISMATCH" }, { status: 409 }) : Response.json(workspace)));
+    const one = (await mount()).container; await selectPour(one);
+    const key = serviceFormKey(id(90), scope), mine = localStorage.getItem(key)!;
+    localStorage.removeItem(key); await click(button(one, "Record pour"));
+    await vi.waitFor(() => expect(card(one).textContent).toContain("Something changed in another tab"));
+    localStorage.setItem(key, mine);
+    const two = (await mount()).container; await click(button(two, "Record pour"));
+    await vi.waitFor(() => expect(two.textContent).toContain("Not recorded: this entry was refused"));
+    await tellWindows();
+    expect(one.textContent).toContain("Not recorded: this entry was refused");
+    expect(one.textContent).not.toContain("Something changed in another tab");
+    expect(one.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("125");
+    await click(button(two, "Discard and reload stock"));
+    await act(async () => { window.dispatchEvent(new StorageEvent("storage", { key: physicalRecoveryKey(id(90), scope, "service") })); });
+    expect(one.textContent).not.toMatch(/this entry was refused|Something changed in another tab/);
   });
   it.each([
     ["nothing newer to say", {}, true],

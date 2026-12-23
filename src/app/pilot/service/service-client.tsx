@@ -73,6 +73,8 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const readBehind = readState !== "current";
   const frozen = operation.pending || operation.busy || storageBlocked || readBehind;
   const baseLocked = frozen || operation.blocked;
+  // An entry sent from any window has its own answer, so an earlier refusal no longer describes it, nor after a discard.
+  if (formNotice.refused && (operation.pending || operation.blocked)) setFormNotice({ message: "", tone: "retained" });
   const selection = { businessId: data.scope.tenantId, venueId: data.scope.venueId };
   const sent = operation.journal?.request.action === "service" ? operation.journal.request.command : null;
   const last = operation.journal?.status === "confirmed" ? sent : null;
