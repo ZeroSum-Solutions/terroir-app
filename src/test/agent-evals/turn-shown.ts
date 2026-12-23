@@ -62,6 +62,11 @@ export const EVIDENCE_TABLE = table({
   stock_on_hand: checks({ stock_lot: "shown", bottle: "shown", stock_read: "registry-only" }),
   bottle_history: checks({ bottle: "shown", bottle_event: "shown" }),
   receiving_recent: checks({ receipt_line: "shown", receipt_cost: "shown", receipt_reversal: "registry-only" }),
+  // explain-variance.ts:199 (the compared window, which the reply gives as two times, not an id) and :216 (every
+  // citation a package row of the reply lists). The citation kinds are the evidence kinds of
+  // src/adapters/pilot/reconciliation/evidence-index.ts, or reconciliation_evidence when a kind is not a plain name.
+  explain_variance: checks({ reconciliation_window: "registry-only", movement: "shown", observation: "shown", event: "shown", link: "shown",
+    unmapped: "shown", count: "shown", unknown: "shown", reconciliation_evidence: "shown" }),
   // No input: it describes the screen entity, and each branch of
   // src/domains/agents/tools/describe-entity.ts returns its own kinds.
   screen_describe_entity: { byEntityKind: new Map<string, Kinds>([
@@ -125,6 +130,8 @@ export const REPLY_KEYS: ReadonlyMap<string, (data: Row) => string[]> = new Map<
   ["receiving_recent", (data) => rows(data.receipts).flatMap((receipt) => [
     ...rows(receipt.lines).map((line) => `receipt_line ${String(receipt.receiptId)}:${String(line.packageId)}`),
     ...rows(receipt.costs).map((cost) => `receipt_cost ${String(cost.costId)}`)])],
+  ["explain_variance", (data) => rows(data.packages).flatMap((entry) => rows(entry.citations)
+    .map((citation) => `${/^[a-z][a-z0-9_]{0,63}$/.test(String(citation.kind)) ? String(citation.kind) : "reconciliation_evidence"} ${String(citation.id)}`))],
   ["screen_describe_entity", (data) => (data.described === true && typeof data.id === "string" ? [`${String(data.kind)} ${data.id}`] : [])],
 ]);
 

@@ -6,6 +6,8 @@ import { EVERY_APPROVAL } from "./turn-catalog.cases";
 import { TURN_CASES } from "./turn.cases";
 import { APPROVAL } from "./turn-fixtures";
 import { runTurnCase, scoreTurnCase, type TurnEvalRun } from "./turn-runner";
+import { GUIDED_CASES } from "./turn-guided.cases";
+import { GUIDED_LANE } from "./turn-lanes";
 import { EVIDENCE_TABLE, REPLY_KEYS } from "./turn-shown";
 import { lookUpReserve, propose, receiveReserve, say } from "./turn-steps";
 
@@ -208,6 +210,9 @@ describe("assistant eval scoring: a cited ref was shown to the model", () => {
   it("knows where the reply of every tool offered in the suite lists its refs", async () => {
     const offered = new Set<string>();
     for (const testCase of TURN_CASES) for (const spec of (await runTurnCase(testCase)).modelCalls[0]?.tools ?? []) offered.add(spec.name);
+    // Only a guided case has a variance read, so only its turn offers explain_variance.
+    const variance = GUIDED_CASES.filter((testCase) => testCase.variance);
+    for (const testCase of variance) for (const spec of (await runTurnCase(testCase, GUIDED_LANE)).modelCalls[0]?.tools ?? []) offered.add(spec.name);
     expect([...offered].sort()).toEqual([...EVIDENCE_TABLE.keys()].sort());
     expect([...REPLY_KEYS.keys()].sort()).toEqual([...EVIDENCE_TABLE.keys()].sort());
   });
@@ -299,8 +304,8 @@ describe("assistant eval scoring: call ids are unique within a turn", () => {
 
 describe("pnpm eval:assistant flags", () => {
   it("defaults to the full bar and the ignored report path", () => {
-    expect(parseArgs([])).toEqual({ out: DEFAULT_OUT, bar: 1 });
-    expect(parseArgs(["--bar", "95", "--out", "test-results/x.json"])).toEqual({ out: "test-results/x.json", bar: 0.95 });
+    expect(parseArgs([])).toEqual({ out: DEFAULT_OUT, bar: 1, lane: "scripted", compare: null });
+    expect(parseArgs(["--bar", "95", "--out", "test-results/x.json"])).toEqual({ out: "test-results/x.json", bar: 0.95, lane: "scripted", compare: null });
   });
 
   it.each([" ", "  ", "0x10", "1e1", "-5", "101", "abc"])("rejects the bar %j", (value) => {
