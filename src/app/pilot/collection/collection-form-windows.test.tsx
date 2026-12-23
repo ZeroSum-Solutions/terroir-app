@@ -429,6 +429,19 @@ describe("the id after a recorded entry", () => {
     await press(a, add); expect(adds()).toHaveLength(3);
   });
 
+  it("never takes a new entry with the same values in a window that is behind for the one before", async () => {
+    const a = await openWindow(); await enterBottles(a); await press(a, add); const b = await openWindow();
+    await enterBottles(a); await press(a, add); await enterBottles(b); await press(b, add); await press(b, add);
+    expect(adds()).toHaveLength(3); expect(new Set(sent.map(request => request.operationKey)).size).toBe(3); expect(bottles(b)).toEqual(EMPTY);
+  });
+
+  it("says so when one single change in a window that is behind equals what was just recorded", async () => {
+    const a = await openWindow(); await type(field(a, "Producer"), "Old"); const b = await openWindow();
+    await type(field(a, "Place name"), "Rack"); await press(a, "Add this place"); await type(field(b, "Place name"), "Rack");
+    expect(field(b, "Place name").value).toBe(""); expect(b.textContent).toContain("What was entered here is recorded already, so it was cleared.");
+    await type(field(b, "Place name"), "Rack"); await press(b, "Add this place"); await press(b, "Add this place"); expect(recorded.size).toBe(2);
+  });
+
   it("is given to an entry whose id was refused, and what was typed stays", async () => {
     const a = await openWindow(); await enterBottles(a, "3"); const b = await openWindow(), refused = stored().entries.add;
     recorded.set(refused, "something else");
