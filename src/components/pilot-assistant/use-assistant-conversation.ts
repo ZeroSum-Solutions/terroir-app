@@ -291,10 +291,9 @@ export function useAssistantConversation(params: {
       if (gone && conversationId && target.id === conversationId) {
         // Nothing asked in it can be found out any more.
         const asked = open.map((item) => goneFrom(item.attempt)).filter((item) => item.chat === conversationId);
-        if (outcome.status === 403) {
-          // The chat is still there, only not for this person now, so words typed in it wait for it and never start another one.
-          drafts.move(conversationId, null, asked);
-        } else {
+        // A refused chat still exists, so words typed in it wait for it and never start another one.
+        if (outcome.status === 403) drafts.move(conversationId, null, asked);
+        else {
           drafts.clear(conversationId, asked);
           drafts.drop(conversationId);
         }
