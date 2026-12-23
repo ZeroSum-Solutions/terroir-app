@@ -72,7 +72,7 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
   const strayCopy = pending !== null && !costOpen && !delivery.draft?.rows.some(isWaiting);
   const listLocked = busy || recoveryBlocked || denied || strayCopy || Boolean(cost.draft);
   const searchLocked = busy || pending !== null || recoveryBlocked || rowLocked || denied;
-  const guarded = cost.retentionUncertain || cost.outstanding > 0 || cost.phase !== "idle" || Boolean(delivery.blocked && delivery.draft);
+  const guarded = cost.retentionUncertain || cost.outstanding > 0 || cost.phase !== "idle" || Boolean(delivery.blocked && delivery.draft?.rows.length);
   // A save without an answer, or work this browser could not keep, stays reachable whatever the access says.
   const unanswered = pending !== null || recoveryBlocked || guarded || cost.boundPending
     || Boolean(delivery.draft?.rows.some((row) => row.status === "prepared" || row.status === "legacy_pending"));
