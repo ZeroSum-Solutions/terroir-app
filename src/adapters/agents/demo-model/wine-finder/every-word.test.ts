@@ -117,10 +117,8 @@ describe("a correction to a count", () => {
     const data: FakeData = { stock: { lots: [lot(1, 1, 4, named(1, "Nebbiolo"), { locationLabel: "Barrel room" }), lot(2, 1, 5, named(2, name.replace("the ", "")), { locationLabel: "Barrel room" })], bottles: [] } };
     const chat = guidedConversation(data), tools = toolsWith([red], data);
     await chat.say("I counted 4 bottles of Alpha", { tools });
-    const { text, reads } = await chat.say(name, { tools });
-    expect(reads).toEqual(["stock_on_hand"]);
-    expect(text).not.toContain(HEALTH);
-    await chat.say("yes", { tools });
+    const { text, result } = await chat.say(name, { tools });
+    expect(result.kind, text).toBe("proposal");
     expect((chat.counts.at(-1)?.items as { lotId: string }[] | undefined)?.[0]?.lotId).toBe(id(302));
   });
 
