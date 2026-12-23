@@ -22,7 +22,7 @@ function Causes({ wine }: { wine: ComparedWine }) {
   const given = new Set(part.map(item => causeWords(item.kind)));
   // A second record of a kind that already has an amount is "another" one, so the two lines never contradict.
   const rest = [...new Set(wine.candidates.filter(item => item.attributedMl === 0).map(item => causeWords(item.kind)))]
-    .map(words => given.has(words) ? words.replace(/^a /, "another ") : words);
+    .map(words => given.has(words) ? words.replace(/^an? /, "another ") : words);
   return <div className="mt-sm text-control">
     {part.length === 0 ? <p>Nothing on record explains it.</p> : null}
     <ul aria-label={`What may explain the gap for ${wineLabel(wine.label)}`} className="divide-y divide-rule">

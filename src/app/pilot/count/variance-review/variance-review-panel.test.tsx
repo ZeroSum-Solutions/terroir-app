@@ -86,8 +86,10 @@ describe("VarianceReviewPanel", () => {
   it("calls a second record of a kind already given an amount another one", async () => {
     const container = await mount(<VarianceReviewPanel view={view([
       compared("A", 750, 600, { unexplained: 0, candidates: [{ kind: "unmatched_pour", attributedMl: -150 }, { kind: "unmatched_pour", attributedMl: 0 }] }),
+      compared("B", 750, 600, { unexplained: 0, candidates: [{ kind: "reversal_of_earlier_window", attributedMl: -150 }, { kind: "reversal_of_earlier_window", attributedMl: 0 }] }),
     ])} />);
     expect(text(row(container, "A"))).toContain("May be a pour with no matching sale150 ml");
+    expect(text(row(container, "B"))).toContain("put down to it: another entry undone from before the first count.");
     expect(text(row(container, "A"))).toContain("none of the gap is put down to it: another pour with no matching sale.");
   });
 
