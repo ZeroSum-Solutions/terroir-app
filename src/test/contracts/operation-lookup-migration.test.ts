@@ -29,6 +29,8 @@ describe("migration 0190", () => {
     const comment = up.slice(up.indexOf("comment on function")).replaceAll(/'\n\s*'/g, "");
     expect(comment).toContain("true only at this moment: the request may still be on its way");
     expect(comment).toContain("No caller may take a new key or call the entry lost on it; only send the same entry again under the same key.");
+    expect(comment).toContain("If that is refused, the entry stays unresolved, never lost.");
+    expect(comment).toContain("also the answer for an entry the caller can no longer see");
   });
   it("is removed by its down file", () => {
     expect(down.match(/^drop .*$/gm)).toEqual([`drop function ${signature};`]);

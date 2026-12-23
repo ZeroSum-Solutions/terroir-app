@@ -51,6 +51,21 @@ end $$;
 create function pg_temp.receive(p_ref text,p_count text,p_cost jsonb default null) returns jsonb language sql as $$
  select jsonb_build_object('version',1,'kind','receive','source_ref',p_ref,'approval_id',pg_temp.uid('f1537400',1),
  'package_id',pg_temp.uid('f1537300',1),'package_count',p_count,'cost',p_cost) $$;
+-- A delivery prepared as a private cost draft (0164), here without a price: draft d keeps key n and the account it was made with.
+create function pg_temp.prepared(d integer,n integer,p_ref text) returns jsonb language plpgsql as $$
+declare v_sent jsonb;
+begin
+ perform pg_temp.as_actor(1);
+ v_sent:=jsonb_build_object('operationKey',pg_temp.k(n),'approvalId',pg_temp.uid('f1537400',1),'packageId',pg_temp.uid('f1537300',1),'packageCount',1,
+  'packageVolumeMl',375,'sourceRef',p_ref,'expectedActorUserId',pg_temp.uid('f1531000',1),'cost',null);
+ perform public.pilot_write_receiving_cost_draft(pg_temp.biz(1),pg_temp.venue(1),pg_temp.uid('f1909000',d),0,'save',jsonb_build_object('version',2,
+  'scope',jsonb_build_object('actorUserId',pg_temp.uid('f1531000',1),'businessId',pg_temp.biz(1),'venueId',pg_temp.venue(1)),
+  'query','synthetic','packageCount','1','sourceRef',p_ref,'costAmount','','costCurrency','EUR','costConfirmed',true,'attempt',jsonb_build_object('operationKey',pg_temp.k(n),
+  'candidate',jsonb_build_object('approvalId',pg_temp.uid('f1537400',1),'packageId',pg_temp.uid('f1537300',1),'producerName','Synthetic producer','wineName','Synthetic wine',
+  'vintageKind','unknown','vintageYear',null,'packageKind','bottle','volumeMl',375,'countryCode',null,'canonicalIdentity','synthetic 375 ml'))));
+ perform public.pilot_write_receiving_cost_draft(pg_temp.biz(1),pg_temp.venue(1),pg_temp.uid('f1909000',d),1,'prepare',v_sent);
+ return v_sent;
+end $$;
 create function pg_temp.scoped(n integer) returns jsonb language sql as $$ select jsonb_build_object('version',1,'operationKey',pg_temp.k(n),
  'actorId',pg_temp.uid('f1532000',1),'tenantId',pg_temp.biz(1),'venueId',pg_temp.venue(1)) $$;
 create function pg_temp.bottle(n integer,b integer,k text,extra jsonb default '{}') returns jsonb language sql as $$
@@ -91,9 +106,25 @@ select pg_temp.send(19,'count','physical_count','pilot_commit_count',pg_temp.sco
  'sessionId',pg_temp.r('start a count')->'sessionId','sealedEntries','[]'::jsonb,'entries',jsonb_build_array(jsonb_build_object('bottleId',s.bottle_id,'lotId',s.lot_id,
  'wineId',s.wine_id,'capturedCapacityMl',s.captured_capacity_ml,'expectedVersion',s.state_version,'expectedRemainingMl',s.remaining_ml,'expectedStatus',s.status,
  'targetRemainingMl',s.remaining_ml-25,'note',null)))) from public.pilot_stock_bottles s where s.bottle_id=(pg_temp.r('set up')#>>'{bottleIds,0}')::uuid;
+-- An exact count (0168) keeps the account it was started with.
+select pg_temp.send(21,'start an exact count','count_session','pilot_begin_count',jsonb_build_object('version',2,'lotLocations','[]'::jsonb,
+ 'bottleIds',jsonb_build_array(pg_temp.r('set up')#>'{bottleIds,0}')));
+select pg_temp.send(22,'exact count','physical_count','pilot_commit_count',pg_temp.scoped(22)||jsonb_build_object('version',2,'kind','physical_count',
+ 'sessionId',pg_temp.r('start an exact count')->'sessionId','sealedEntries','[]'::jsonb,'entries',jsonb_build_array(jsonb_build_object('bottleId',s.bottle_id,'lotId',s.lot_id,
+ 'wineId',s.wine_id,'capturedCapacityMl',s.captured_capacity_ml,'expectedVersion',s.state_version,'expectedRemainingMl',s.remaining_ml,'expectedStatus',s.status,
+ 'targetRemainingMl',s.remaining_ml-25,'note',null)))) from public.pilot_stock_bottles s where s.bottle_id=(pg_temp.r('set up')#>>'{bottleIds,0}')::uuid;
+select pg_temp.receipt(23,'replace with cost',pg_temp.receive('Synthetic delivery 3, once more','2','{"cost_minor":"990","currency":"EUR"}')||jsonb_build_object('kind','replace',
+ 'receipt_id',pg_temp.r('replace')->>'receipt_id','reason','The price was missing'));
+-- One private delivery through its own command (its draft ends as recorded), one through the ordinary command (its draft stays prepared).
+insert into s9_sent values(24,'private delivery','receive',pg_temp.receive('Synthetic private 1','1'),
+ public.pilot_commit_prepared_receiving_cost(pg_temp.biz(1),pg_temp.venue(1),pg_temp.uid('f1909000',1),2,pg_temp.prepared(1,24,'Synthetic private 1')));
+select pg_temp.prepared(2,25,'Synthetic private 2');
+select pg_temp.receipt(25,'private delivery sent the ordinary way',pg_temp.receive('Synthetic private 2','1'));
 select pg_temp.receipt(20,'receive by actor 2',pg_temp.receive('Synthetic delivery 4','1'),2);
 
 reset role;
+select is((select string_agg(state,' ' order by id) from public.pilot_receiving_cost_drafts where id in (pg_temp.uid('f1909000',1),pg_temp.uid('f1909000',2))),
+ 'recorded prepared','one private delivery in each state that keeps its key');
 update s9_sent s set at=to_char(o.committed_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') from public.stock_operations o where o.operation_key=pg_temp.k(s.n);
 set local role authenticated;
 -- The whole answer, with the digest made here from what the caller sent: that is how a caller proves it is the same entry.
@@ -120,18 +151,23 @@ set local role anon;
 select throws_ok(format('select public.pilot_read_operation(%L,%L,%L)',pg_temp.biz(1),pg_temp.venue(1),pg_temp.k(1)),'42501',null,'anon is refused');
 reset role;
 
--- Every kind the table allows, as bare rows of actor 1: the venue kinds are answered. A new kind fails here until it is given its right.
+-- Every kind the table allows, as bare rows of actor 1: the venue kinds are answered. Only a delivery's cost asks for the cost rights. A new kind fails here until it is given its right.
 create temporary table s9_kinds as select row_number() over (order by m.kind)::integer+100 as n,m.kind
  from pg_constraint c,lateral (select (regexp_matches(pg_get_constraintdef(c.oid),'''([a-z_0-9]+)''','g'))[1] as kind) m where c.conname='stock_operations_kind_check';
 grant select on s9_kinds to authenticated;
 insert into public.stock_operations select gen_random_uuid(),pg_temp.biz(1),pg_temp.venue(1),pg_temp.k(n),pg_temp.uid('f1532000',1),pg_temp.uid('f1536000',1),
- 'venue',kind,1,jsonb_build_array(1),sha256('x'),'{}',now() from s9_kinds;
-create function pg_temp.told(change text) returns text language plpgsql as $$
+ 'venue',kind,1,
+ case when kind in ('receive','replace') then '[1]'::jsonb else '[1,null,null,null,{"cost":{}}]' end,sha256('x'),'{}',now() from s9_kinds;
+-- What actor 1 is told after a change, signed in with account i. The change is undone.
+create temporary table s9_asked as select kind,n from s9_kinds union all select * from (values ('receive+cost',2),('replace+cost',23),('receive+private',24),
+ ('receive+prepared',25),('count_session+exact',21),('physical_count+exact',22)) x(kind,n);
+grant select on s9_asked to authenticated;
+create function pg_temp.told(change text,i integer default 1) returns text language plpgsql as $$
 declare v_result text;
 begin
  execute change;
  perform set_config('role','authenticated',true);
- select string_agg(kind,' ' order by kind) into v_result from (select kind,n from s9_kinds union all select 'receive+cost',2) k where pg_temp.look(1,n)->>'status'='recorded';
+ select string_agg(kind,' ' order by kind) into v_result from s9_asked where pg_temp.look(i,n)->>'status'='recorded';
  raise exception using errcode='P0001',message='S9_UNWIND',detail=coalesce(v_result,'none');
 exception when sqlstate 'P0001' then
  get stacked diagnostics v_result = pg_exception_detail;
@@ -139,34 +175,45 @@ exception when sqlstate 'P0001' then
  return v_result;
 end $$;
 create temporary table s9_all as select pg_temp.told('select 1') as kinds;
-select is(kinds,'bottle_disposal count_session physical_count physical_materialize physical_materialize_batch physical_service pos_import pos_import_v2 pos_link pos_mapping '
- ||'pos_observe pour_comp receive receive+cost replace reverse venue_place_create venue_sealed_batch_move venue_sealed_move','every kind written at a venue') from s9_all;
+select is(kinds,'bottle_disposal count_session count_session+exact physical_count physical_count+exact physical_materialize physical_service pos_import pos_import_v2 pos_link pos_mapping '
+ ||'pos_observe pour_comp receive receive+cost receive+prepared receive+private replace replace+cost reverse venue_place_create venue_sealed_move','every kind written at a venue') from s9_all;
 select is((select string_agg(kind,' ' order by kind) from s9_kinds where kind<>all(string_to_array((select kinds from s9_all),' '))),
- 'collection_identity collection_location collection_move collection_photo personal_receive','the private collection''s kinds have no venue and are not answered');
+ 'collection_identity collection_location collection_move collection_photo personal_receive physical_materialize_batch venue_sealed_batch_move',
+ 'not answered: the private collection''s kinds, which have no venue, and the two batch kinds 0184 closed');
 
 -- Rights taken away after the entry was recorded. Each change is undone before the next.
 create function pg_temp.lost(change text) returns text language sql as $$ select coalesce(string_agg(k,' ' order by k),'none') from s9_all,unnest(string_to_array(kinds,' ')) k
  where k<>all(string_to_array(pg_temp.told(change),' ')) $$;
 select is(pg_temp.lost(format('update public.scope_grants set %s where id=%L',change,pg_temp.uid('f1536000',1))),gone,'withdrawn: '||change) from (values
- ('can_receive=false','receive receive+cost replace'),('can_correct=false','replace reverse'),('enter_cost=false','receive+cost'),('view_cost=false,enter_cost=false','receive+cost'),
- ('can_service=false','bottle_disposal physical_materialize physical_service pour_comp'),('can_count=false','count_session physical_count'),
- ('can_service=false,can_count=false,can_place_sealed=false','bottle_disposal count_session physical_count physical_materialize physical_materialize_batch physical_service pour_comp venue_sealed_batch_move venue_sealed_move'),
+ ('can_receive=false','receive receive+cost receive+prepared receive+private replace replace+cost'),('can_correct=false','replace replace+cost reverse'),
+ ('enter_cost=false','receive+cost receive+prepared receive+private replace+cost'),('view_cost=false','receive+cost receive+prepared receive+private replace+cost'),
+ ('can_service=false','bottle_disposal physical_materialize physical_service pour_comp'),('can_count=false','count_session count_session+exact physical_count physical_count+exact'),
  ('can_reconcile_pos=false','pos_import pos_import_v2 pos_link pos_mapping pos_observe'),('can_manage_places=false','venue_place_create'),
- ('can_place_sealed=false','venue_sealed_batch_move venue_sealed_move')) t(change,gone);
+ ('can_place_sealed=false','venue_sealed_move')) t(change,gone);
 select is(pg_temp.told(change),'none','withdrawn: '||what) from (values
  ('the grant',format('update public.scope_grants set revoked_at=now(),revoked_by_actor_id=%L where id=%L',pg_temp.uid('f1532000',1),pg_temp.uid('f1536000',1))),
  ('the catalog right',format('update public.scope_grants set can_view_catalog=false where id=%L',pg_temp.uid('f1536000',1))),
  ('the person',format('update public.actors set disabled_at=now() where id=%L',pg_temp.uid('f1532000',1))),
  ('the venue',format('update public.venues set archived_at=now() where id=%L',pg_temp.venue(1))),
  ('the business',format('update public.tenants set archived_at=now() where id=%L',pg_temp.biz(1)))) t(what,change);
--- A second grant over the whole business that views and corrects. Rights are never added up over grants, and a revoked one gives none.
-create function pg_temp.second_grant(change text) returns text language sql as $$ select format('insert into public.scope_grants(id,actor_id,tenant_id,tenant_kind,scope_kind,
- role_label,can_view_catalog,can_correct,granted_by_actor_id) values(%L,%L,%L,''business'',''business_all'',''staff'',true,true,%2$L); update public.scope_grants set %4$s where id=%5$L',
- pg_temp.uid('f1906000',9),pg_temp.uid('f1532000',1),pg_temp.biz(1),change,pg_temp.uid('f1536000',1)) $$;
+-- A second grant over the whole business that views the catalog and has `wide`. Rights are never added up over grants, and a revoked one gives none.
+create function pg_temp.second_grant(change text,wide text default 'can_correct=true') returns text language sql as $$ select format('insert into public.scope_grants(id,actor_id,
+ tenant_id,tenant_kind,scope_kind,role_label,can_view_catalog,granted_by_actor_id) values(%1$L,%2$L,%3$L,''business'',''business_all'',''staff'',true,%2$L);
+ update public.scope_grants set %4$s where id=%1$L; update public.scope_grants set %5$s where id=%6$L',
+ pg_temp.uid('f1906000',9),pg_temp.uid('f1532000',1),pg_temp.biz(1),wide,change,pg_temp.uid('f1536000',1)) $$;
 select is(pg_temp.told(pg_temp.second_grant(format('revoked_at=now(),revoked_by_actor_id=%L',pg_temp.uid('f1532000',1)))),'reverse','only what the grant that is left allows');
-select is(pg_temp.lost(pg_temp.second_grant('can_correct=false')),'replace','a replacement needs both rights in one grant');
+select is(pg_temp.lost(pg_temp.second_grant('can_correct=false')),'replace replace+cost','a replacement needs both rights in one grant');
+select is(pg_temp.lost(pg_temp.second_grant('enter_cost=false,view_cost=false','enter_cost=true,view_cost=true')),'receive+cost receive+prepared receive+private replace+cost',
+ 'a priced or private delivery needs the cost rights in the grant that receives');
+select is(pg_temp.told(pg_temp.second_grant('can_view_catalog=false')),'reverse','the catalog right counts only in the grant that has the entry''s own right: not for places, moves or a priced delivery');
 select is(pg_temp.lost(format('update public.scope_grants set can_receive=false where id=%L; insert into public.scope_grants(id,actor_id,tenant_id,tenant_kind,scope_kind,
  role_label,can_view_catalog,view_cost,can_receive,can_correct,enter_cost,granted_by_actor_id) values(%L,%L,%L,''business'',''business_all'',''staff'',true,true,true,true,true,%3$L)',
- pg_temp.uid('f1536000',1),pg_temp.uid('f1906000',9),pg_temp.uid('f1532000',1),pg_temp.biz(2))),'receive receive+cost replace','rights over the whole of another business do not count here');
+ pg_temp.uid('f1536000',1),pg_temp.uid('f1906000',9),pg_temp.uid('f1532000',1),pg_temp.biz(2))),'receive receive+cost receive+prepared receive+private replace replace+cost','rights over the whole of another business do not count here');
+-- The person's record moves to another account. 0164 and 0168 refuse the new account a replay, so the lookup doesn't answer it either; the rest is still theirs.
+insert into auth.users(id,aud,role,email,raw_app_meta_data,raw_user_meta_data,created_at,updated_at)
+ values(pg_temp.uid('f1531000',9),'authenticated','authenticated','stock-9@example.test','{}','{}',now(),now());
+select is((select string_agg(k,' ' order by k) from s9_all,unnest(string_to_array(kinds,' ')) k where k<>all(string_to_array(pg_temp.told(
+ format('update public.actors set auth_user_id=%L where id=%L',pg_temp.uid('f1531000',9),pg_temp.uid('f1532000',1)),9),' '))),
+ 'count_session+exact physical_count+exact receive+prepared receive+private','another account of the same person: not the private deliveries, the exact session or its count');
 select is(pg_temp.told('select 1'),kinds,'and with everything back, all of them again') from s9_all;
 select * from finish();

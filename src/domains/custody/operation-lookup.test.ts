@@ -19,6 +19,7 @@ describe("the answer about one operation key", () => {
     ["nothing", null], ["an empty object", {}], ["another version", { ...nothing, version: 2 }], ["another status", { version: 1, status: "failed" }],
     ["a record without its digest", { ...recorded, payloadSha256: undefined }], ["a short digest", { ...recorded, payloadSha256: "ab" }],
     ["a digest in capitals", { ...recorded, payloadSha256: "AB".repeat(32) }], ["a kind nobody writes at a venue", { ...recorded, kind: "personal_receive" }],
+    ["batch setup, closed by 0184", { ...recorded, kind: "physical_materialize_batch" }], ["a batch move, closed by 0184", { ...recorded, kind: "venue_sealed_batch_move" }],
     ["a time without a zone", { ...recorded, recordedAt: "2026-12-20T18:00:00" }], ["more than was asked for", { ...recorded, result: {} }],
     ["a missing entry with a time", { ...nothing, recordedAt: recorded.recordedAt }],
   ])("refuses %s", (_name, value) => {
