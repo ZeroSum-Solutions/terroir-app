@@ -6,7 +6,7 @@ import { classifyPilotRoute } from "@/lib/pilot/route-policy";
 
 import { safeCode } from "./failure-codes";
 import { newReference, reportFailure, safeErrorCode, safeErrorName, stderrSink, type Failure, type FailureSink } from "./failure-report";
-import { REQUEST_STORE, type NotedFailure } from "./note-failure";
+import { REQUEST_STORE, type NotedFailure, type Upstream } from "./note-failure";
 import { opaqueDigest } from "./opaque-digest";
 
 /**
@@ -37,9 +37,7 @@ type Observed = {
 
 /** Which failure is the likelier cause when calls overlap: no answer, then a server error, then a refusal. */
 const RANK = { refusal: 1, server: 2, transport: 3 } as const;
-type Upstream = Readonly<{ error: UpstreamError; rank: number; at: number }>;
 
-/** An upstream call that failed while the request ran. The likely cause, not a proven one. */
 class UpstreamError extends Error {
   constructor(readonly code: string | null) {
     super("upstream");
@@ -67,10 +65,14 @@ const CODE_FAULTS: ReadonlySet<string> = new Set(["TypeError", "ReferenceError",
 
 /** The cause the route noted, then the upstream failure, then only the status. */
 function cause(observed: Observed, status: number): Pick<Failure, "error" | "fallbackCode"> {
-  const { noted, upstream } = observed;
+  const { noted } = observed;
   const error = noted?.error ?? null;
-  if (error === null) return { error: noted?.code ? new HandledFailureError(noted.code) : upstream?.error ?? new HandledFailureError(`HTTP_${status}`) };
-  return { error, fallbackCode: upstreamCode(error, upstream) ?? noted?.code };
+  if (error === null) {
+    const upstream = noted?.upstream ?? observed.upstream;
+    return { error: noted?.code ? new HandledFailureError(noted.code) : upstream?.error ?? new HandledFailureError(`HTTP_${status}`) };
+  }
+  // Only the calls made before the note can explain the error; later ones are clean-up.
+  return { error, fallbackCode: upstreamCode(error, noted?.upstream ?? null) ?? noted?.code };
 }
 
 function upstreamCode(error: unknown, upstream: Upstream | null): string | null {

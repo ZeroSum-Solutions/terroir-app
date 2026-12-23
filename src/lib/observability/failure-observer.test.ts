@@ -158,6 +158,32 @@ describe("the cause of a handled failure", () => {
       .toMatchObject({ errorName: "HandledFailureError", errorCode: "HTTP_503" });
   });
 
+  it("keeps what failed before the note when a clean-up call then works, or fails another way", async () => {
+    const origin = await upstream((request) => request.url === "/fail" ? new Response("", { status: 502 })
+      : new Response("", { status: request.url === "/ok" ? 200 : 403 }));
+    const call = async (path: string) => { await (await fetch(origin + path)).text(); };
+    const target = await refusedUrl();
+    for (const cleanUp of [() => call("/ok"), () => fetch(target).catch(() => {})]) {
+      expect(await recorded(async () => { await call("/fail"); noteFailure(new Error("read failed")); await cleanUp(); }))
+        .toMatchObject({ errorName: "Error", errorCode: "HTTP_502" });
+    }
+    expect(await recorded(async () => { await call("/fail"); noteFailure(null); await call("/ok"); }))
+      .toMatchObject({ errorName: "UpstreamError", errorCode: "HTTP_502" });
+    expect(await recorded(async () => { noteFailure(new Error("own fault")); await call("/refused"); }))
+      .toMatchObject({ errorName: "Error", errorCode: null });
+  });
+
+  it("keeps the first memory when the same error is noted again after clean-up", async () => {
+    const origin = await upstream((request) => new Response("", { status: request.url === "/ok" ? 200 : 502 }));
+    expect(await recorded(async () => {
+      const error = new Error("read failed");
+      await (await fetch(`${origin}/fail`)).text();
+      noteFailure(error);
+      await (await fetch(`${origin}/ok`)).text();
+      noteFailure(error);
+    })).toMatchObject({ errorName: "Error", errorCode: "HTTP_502" });
+  });
+
   it("keeps a refused connection over a refusal and a success that ran beside it", async () => {
     const target = await refusedUrl();
     let release = () => {};
@@ -214,5 +240,15 @@ describe("reportUncaught for a page", () => {
     reportUncaught(Object.assign(new Error("x"), { digest: "guest@example.test" }), { method: "GET" }, page, sink);
     expect(sink.records[0]).toMatchObject({ reference: "2338461731", route: "/pilot/count" });
     expect(sink.records[1].reference).toMatch(/^[2-9A-Z]{4}-[2-9A-Z]{4}$/);
+  });
+
+  it("still records an error whose digest is too large for a hash or throws when read", () => {
+    const sink = memorySink();
+    const hostile = Object.defineProperty(new Error("x"), "digest", { get() { throw new Error("no"); } });
+    for (const error of [Object.assign(new Error("x"), { digest: "9876543210" }), hostile]) {
+      reportUncaught(error, { method: "GET" }, { routePath: "/pilot/count" }, sink);
+    }
+    expect(sink.records).toHaveLength(2);
+    for (const record of sink.records) expect(record.reference).toMatch(/^[2-9A-Z]{4}-[2-9A-Z]{4}$/);
   });
 });

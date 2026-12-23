@@ -126,6 +126,7 @@ export async function POST(request: Request): Promise<Response> {
       completion = turnCompletion(result, message);
       answer = proposalJson({ ...reply, result, message });
     } catch (error) {
+      noteFailure(error); // Before the clean-up call, which would hide the call that failed.
       await failQuietly(store, expected.scope, key);
       throw error;
     }
