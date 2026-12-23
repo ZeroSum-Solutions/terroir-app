@@ -16,7 +16,7 @@ import { type Scope, type TenantName, type TenantSize, wineLines } from "./load-
 import { hasBehaviour } from "./turn-lanes";
 
 /** The database functions a measured read may call. Each of them only reads. */
-export const READ_FUNCTIONS: ReadonlySet<string> = new Set(["pilot_stock_summary", "pilot_read_bottle_history", "pilot_agent_catalog_candidates"]);
+export const READ_FUNCTIONS: ReadonlySet<string> = new Set(["pilot_stock_summary", "pilot_stock_live_bottles", "pilot_read_bottle_history", "pilot_agent_catalog_candidates"]);
 
 /** Whether a request can only read from the local API. */
 export function isLocalRead(apiUrl: string, url: string, method: string): boolean {
