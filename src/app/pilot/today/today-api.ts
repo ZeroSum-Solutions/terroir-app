@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { proposalCostSchema, proposalListSchema, proposalViewSchema, type ProposalCost, type ProposalView } from "@/domains/agents";
+import { readFetch } from "@/lib/pilot/read-fetch";
 
 export type VenueSelection = { businessId: string; venueId: string };
 const contextSchema = z.object({ businessId: z.string(), venueId: z.string(), businessName: z.string(), venueName: z.string() });
@@ -23,7 +24,7 @@ export function scopeQuery(selection?: VenueSelection): string {
 
 export async function loadProposals(selection?: VenueSelection, signal?: AbortSignal): Promise<ProposalLoad> {
   try {
-    const response = await fetch(`${BASE}${scopeQuery(selection)}`, { signal, cache: "no-store" });
+    const response = await readFetch(`${BASE}${scopeQuery(selection)}`, { signal, cache: "no-store" });
     if (response.status === 401) return { kind: "signed-out" };
     if (response.status === 403) return { kind: "denied" };
     const body: unknown = await response.json();
@@ -58,13 +59,17 @@ export async function postDecision(action: "confirm" | "reject" | "undo", scope:
   }
 }
 
-export async function loadCost(scope: VenueSelection, proposalId: string): Promise<ProposalCost | null> {
+/** "refused" is the server's answer about this person. "unavailable" says nothing about access, so it can be asked again. */
+export type CostLoad = { kind: "loaded"; cost: ProposalCost } | { kind: "refused" } | { kind: "unavailable" };
+
+export async function loadCost(scope: VenueSelection, proposalId: string): Promise<CostLoad> {
   try {
-    const response = await fetch(`${BASE}/cost${scopeQuery(scope)}&proposalId=${encodeURIComponent(proposalId)}`, { cache: "no-store" });
-    if (!response.ok) return null;
+    const response = await readFetch(`${BASE}/cost${scopeQuery(scope)}&proposalId=${encodeURIComponent(proposalId)}`, { cache: "no-store" });
+    if (response.status === 401 || response.status === 403) return { kind: "refused" };
+    if (!response.ok) return { kind: "unavailable" };
     const parsed = z.object({ cost: proposalCostSchema }).safeParse(await response.json());
-    return parsed.success ? parsed.data.cost : null;
+    return parsed.success ? { kind: "loaded", cost: parsed.data.cost } : { kind: "unavailable" };
   } catch {
-    return null;
+    return { kind: "unavailable" };
   }
 }
