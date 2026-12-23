@@ -90,6 +90,17 @@ describe("capability-aware pilot home", () => {
     await act(async () => announcePilotSessionChange()); await act(async () => logout.resolve(new Response(null, { status: 503 })));
     expect(container.textContent).toContain("Dining room"); expect(container.textContent).not.toContain("still signed in");
   });
+  it("frees the button for the next person, and the earlier answer never takes their own busy state", async () => {
+    const replies: ((response: Response) => void)[] = [];
+    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => init?.method === "DELETE" ? new Promise<Response>((resolve) => { replies.push(resolve); }) : Promise.resolve(ready([venue]))));
+    const container = await mount(); const press = () => button(container, "Sign out");
+    await act(async () => press().click()); expect(press().disabled).toBe(true);
+    await act(async () => announcePilotSessionChange()); expect(press().disabled).toBe(false);
+    await act(async () => press().click()); await act(async () => replies[0](new Response(null, { status: 503 })));
+    expect(press().disabled).toBe(true);
+    await act(async () => replies[1](new Response(null, { status: 503 })));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("still signed in");
+  });
   it("sends nothing when an open screen refuses the sign-out", async () => {
     const fetch = vi.fn().mockResolvedValue(ready([personal])); vi.stubGlobal("fetch", fetch); const container = await mount();
     const guard = (event: Event) => event.preventDefault(); window.addEventListener("terroir:workspace-navigation", guard);
