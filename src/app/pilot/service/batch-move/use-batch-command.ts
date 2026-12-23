@@ -7,9 +7,10 @@ import type { CustodyScope } from "@/domains/custody/contract";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { useWorkspaceAccess, useWorkspaceAllowed } from "../workspace-access";
 import { submitBatch } from "./batch-api";
+import { otherWorkWaiting } from "./other-work";
 
-/** `requests` is everything that was asked for and `receipts` what is confirmed. "paused": access was being checked again before the next one. */
-export type BatchResult = { kind: "confirmed" | "review" | "rejected" | "refused" | "uncertain" | "blocked" | "paused";
+/** `requests` is everything that was asked for and `receipts` what is confirmed. "paused": access was being checked again before the next one. "other": another kind of entry has no answer yet. */
+export type BatchResult = { kind: "confirmed" | "review" | "rejected" | "refused" | "uncertain" | "blocked" | "paused" | "other";
   requests: readonly BatchRequest[]; receipts: BatchReceipt[] };
 export type BatchCommand = ReturnType<typeof useBatchCommand>;
 
@@ -57,14 +58,15 @@ export function useBatchCommand(action: BatchAction, actorUserId: string, input:
     sending.current = true; setBusy(true); setResult(null);
     for (const request of requests) {
       if (!current()) { kind = "paused"; break; }
+      if (!repeat && otherWorkWaiting(action, actorUserId, scope)) { kind = "other"; break; }
       try { keepPendingBatch(request); } catch { kind = "blocked"; break; }
       const outcome = await submitBatch(request);
+      // The session changed meanwhile, and this screen offers the kept request again: it stays until that check settles it.
+      if (generation !== epoch.current) return null;
       if (outcome.status === "uncertain" || outcome.status === "refused" && repeat) { kind = "uncertain"; unanswered = request; break; }
-      // An answered request is forgotten even when this screen has moved on: the answer belongs to the request.
       settlePendingBatch(request);
       if (outcome.status !== "confirmed") { kind = outcome.status; break; }
       receipts.push(outcome.receipt);
-      if (generation !== epoch.current) return null;
     }
     if (generation !== epoch.current) return null;
     // Another tab may have left one too.

@@ -41,6 +41,8 @@ describe("batch commands", () => {
     expect(sizes(Array.from({ length: 51 }, () => 1))).toEqual([50, 1]);
     expect(sizes([600, 400, 1])).toEqual([2, 1]);
     expect(sizes([])).toEqual([]);
+    const split = createSetupRequests(user, scope, Array.from({ length: 101 }, (_, index) => waitingLot(id(1000 + index), 1)), uuid);
+    expect(split).toHaveLength(3); expect(new Set(split.map((request) => request.operationKey)).size).toBe(3);
   });
   it("leaves an unanswered set-up out of what is not set up, and says which older deliveries are not", () => {
     const data = stock([waitingLot(id(25), 4), waitingLot(id(26), 4), waitingLot(id(27), 4)]);

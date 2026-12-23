@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { createSetupRequests, lotsToSetUp, unconfirmedLots } from "@/domains/custody/batch-move";
 import { sameScope } from "@/domains/custody/contract";
@@ -46,7 +46,12 @@ export function CountSetup({ data, disabled, canPlan, onPlan, onWorking }: {
     if (canPlan) await plan(ready, lotsToSetUp(data).filter(lot => !ready.has(lot.lotId)).length);
   }
   /** A count can't start meanwhile: planning it again would replace the part that is starting. */
-  async function work(task: () => Promise<void>) { onWorking(true); setNote(""); try { await task(); } finally { onWorking(false); } }
+  const working = useRef(false);
+  async function work(task: () => Promise<void>) {
+    if (working.current) return; // A second press in the same moment.
+    working.current = true; onWorking(true); setNote("");
+    try { await task(); } finally { working.current = false; onWorking(false); }
+  }
   const send = () => work(async () => finish(await setup.send(createSetupRequests(actorUserId, scope, waiting, () => crypto.randomUUID()))));
   const retry = () => work(async () => finish(await setup.retry()));
   if (!waiting.length && !setup.pending && !setup.result) return null;
@@ -56,7 +61,7 @@ export function CountSetup({ data, disabled, canPlan, onPlan, onWorking }: {
     {waiting.length && canPlan && !setup.pending ? <PressButton tone="primary" busy={setup.busy || reading} disabled={disabled || setup.locked} onClick={() => void send()}>Set up {plural(waiting.length, "delivery", "deliveries")} and plan the count</PressButton> : null}
     {waiting.length && !canPlan ? <p className="text-control text-ink-soft">Finish or set aside every part of the count below first.</p> : null}
     <BatchStatus action="setup" command={setup} onRetry={() => void retry()} />
-    {unplanned && canPlan ? <PressButton busy={reading} disabled={disabled} onClick={() => void work(() => plan(confirmed, waiting.length + unconfirmedLots(data, setup.pending).length))}>Plan the count from current stock</PressButton> : null}
+    {unplanned && canPlan ? <PressButton busy={reading} disabled={disabled || setup.busy} onClick={() => void work(() => plan(confirmed, waiting.length + unconfirmedLots(data, setup.pending).length))}>Plan the count from current stock</PressButton> : null}
     {note ? <p role="status" className="text-control text-ink-soft">{note}</p> : null}
   </section>;
 }

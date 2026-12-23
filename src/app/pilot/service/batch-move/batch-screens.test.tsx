@@ -2,10 +2,12 @@ import { act, createElement, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { batchAnswer, moveRequest, setupRequest, stock, waitingLot } from "@/domains/custody/batch-move.test-helper";
-import { batchRequestSchema } from "@/domains/custody/batch-move";
 import { keepPendingBatch, readPendingBatch } from "@/domains/custody/batch-move.recovery";
 import { countPlanKey, readCountPlan } from "@/domains/custody/count-plan-recovery";
-import { id, scope, user, workspace } from "@/domains/custody/venue-place.fixtures.test-helper";
+import { canonicalPhysicalRequest } from "@/domains/custody/physical-request";
+import { physicalRecoveryKey } from "@/domains/custody/physical-recovery";
+import { createRequest, id, scope, user, workspace } from "@/domains/custody/venue-place.fixtures.test-helper";
+import { emptyVenuePlaceDraft, venuePlaceRecoveryKey } from "@/domains/custody/venue-place-recovery";
 import { CountSlicePlanner } from "../../count/count-slice-planner";
 import { ServiceMore } from "../service-more-sections";
 import { StockWorkspaceLoader } from "../stock-workspace";
@@ -16,9 +18,9 @@ vi.mock("motion/react", () => { const element = (tag: string) => function MockMo
 return { motion: { button: element("button"), section: element("section"), span: element("span") } }; });
 
 type Reply = (body: string) => Response | Promise<Response>;
-let root: Root, container: HTMLDivElement, places = workspace, reply: Reply, fresh = stock(), posts: string[];
+let root: Root, container: HTMLDivElement, places = workspace, reply: Reply, fresh = stock(), posts: string[], placementOpen = false;
 beforeEach(() => {
-  localStorage.clear(); places = workspace; reply = (body) => batchAnswer(body); fresh = stock(); posts = [];
+  localStorage.clear(); committed.mockClear(); batchWork.mockClear(); placementOpen = false; places = workspace; reply = (body) => batchAnswer(body); fresh = stock(); posts = [];
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true, media: "", onchange: null, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: () => true });
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -37,12 +39,12 @@ async function click(start: string) { const node = button(start); if (!node) thr
 const field = (start: string) => [...container.querySelectorAll("label")].find((node) => node.textContent?.startsWith(start))!.querySelector<HTMLInputElement | HTMLSelectElement>("input, select")!;
 async function fill(start: string, value: string) { await act(async () => { const node = field(start);
   Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), "value")!.set!.call(node, value); node.dispatchEvent(new Event(node.tagName === "SELECT" ? "change" : "input", { bubbles: true })); }); }
-const committed = vi.fn();
+const committed = vi.fn(), batchWork = vi.fn();
 function More({ initial, locked = false }: { initial: ReturnType<typeof stock>; locked?: boolean }) {
   const [data, setData] = useState(initial);
-  return <ServiceMore data={data} canAct viewOnly={false} setupLots={data.lots.filter((lot) => lot.materializedCount === 0)} setupDisabled={locked} setupHint="" onPrepare={vi.fn()}
+  return <ServiceMore data={data} canAct viewOnly={false} setupLots={data.lots.filter((lot) => lot.materializedCount === 0)} setupDisabled={locked} setupHint="" onPrepare={vi.fn()} onBatchWork={batchWork}
     places={{ selected: null, choices: null, onChoose: vi.fn(), refText: (value: string) => value, getServiceWork: () => ({ state: "clear" }) as never, locked, lockedHint: locked ? "Finish the pour first." : "",
-      onCommitted: () => { committed(); setData(fresh); }, onDirty: vi.fn(), needsAttention: false } as never} />;
+      onCommitted: () => { committed(); setData(fresh); }, onDirty: vi.fn(), needsAttention: false, placementOpen } as never} />;
 }
 const access = createWorkspaceAccess({});
 function Lease({ allowed, children }: { allowed: boolean; children: ReactNode }) {
@@ -63,9 +65,10 @@ describe("moving many bottles from Stock by wine", () => {
     expect(posts).toEqual([]);
     await click("Move 2 bottles to Cellar › Bin");
     expect(posts).toHaveLength(1);
-    expect(batchRequestSchema.parse(JSON.parse(posts[0]))).toEqual({ ...moveRequest, operationKey: expect.any(String) });
-    expect(container.textContent).toContain("2 bottles moved to");
-    expect(committed).toHaveBeenCalled(); expect(localStorage.length).toBe(0);
+    expect(JSON.parse(posts[0])).toEqual({ ...moveRequest, operationKey: expect.any(String) });
+    // Nothing was in that bin before, so the stock on screen has no name for it.
+    expect(container.textContent).toMatch(/2 bottles moved to Cellar › Bin \(ref \w+\)\./);
+    expect(committed).toHaveBeenCalledTimes(1); expect(localStorage.length).toBe(0);
   });
   it("shows a review message when the count is stale, and moves nothing", async () => {
     reply = () => Response.json({ code: "batch_review_required" }, { status: 409 });
@@ -140,6 +143,62 @@ describe("moving many bottles from Stock by wine", () => {
     expect(posts).toHaveLength(1); expect(readPendingBatch("setup", user, scope)).toBeNull();
     expect(container.textContent).toContain("50 of 51 deliveries are set up. 1 isn’t."); expect(container.textContent).toContain("your access was being checked again");
   });
+  it.each([["refused", () => Response.json({ code: "batch_review_required" }, { status: 409 })], ["confirmed", null]] as const)("keeps the saved request and “Check again” in step when a %s answer arrives after the session changed", async (_name, refusal) => {
+    let answer!: () => void; reply = (body) => new Promise<Response>((resolve) => { answer = () => resolve(refusal ? refusal() : batchAnswer(body)); });
+    await openMove(); await fill("How many", "2"); await fill("To", id(13)); await click("Move 2 bottles");
+    await act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); }); await settle();
+    expect(button("Check again")).toBeDefined();
+    await act(async () => answer()); await settle();
+    expect(readPendingBatch("move", user, scope)).not.toBeNull(); expect(button("Check again")).toBeDefined();
+    reply = (body) => batchAnswer(body, { replayed: true }); await click("Check again");
+    expect(new Set(posts).size).toBe(1); expect(readPendingBatch("move", user, scope)).toBeNull(); expect(container.textContent).toContain("2 bottles moved to");
+  });
+  it("says so when the place the bottles are in is inside one that is no longer used", async () => {
+    places = { ...workspace, places: workspace.places.map((place) => place.placeId === id(11) ? { ...place, active: false } : place) };
+    await openMove(); await fill("How many", "2");
+    expect(container.textContent).toContain("The place these bottles are in is no longer used"); expect(button("Move bottles")!.disabled).toBe(true);
+  });
+  it("accepts a pasted reason that ends in a hidden character, as it is sent", async () => {
+    await openMove(); await fill("How many", "2"); await fill("To", id(13)); await fill("Reason", "For the bar\u0007"); await click("Move 2 bottles");
+    expect(JSON.parse(posts[0]).command.reason).toBe("For the bar");
+  });
+  it("sends no batch while a place change is open, and tells the screen when one waits for an answer", async () => {
+    placementOpen = true; await openMove(); await fill("How many", "2"); await fill("To", id(13));
+    expect(button("Move 2 bottles")!.disabled).toBe(true); expect(container.textContent).toContain("A place change is still open under “Places”.");
+    await act(async () => root.unmount()); root = createRoot(container); placementOpen = false; keepPendingBatch(moveRequest);
+    await act(async () => root.render(<More initial={stock()} />)); await settle();
+    expect(batchWork).toHaveBeenLastCalledWith("waiting"); await click("Check again"); expect(batchWork).toHaveBeenLastCalledWith("clear");
+  });
+  it.each(["service", "placement", "setup"] as const)("sends no move while another tab’s %s request has no answer", async (kind) => {
+    await openMove(); await fill("How many", "2"); await fill("To", id(13));
+    if (kind === "setup") keepPendingBatch(setupRequest);
+    else if (kind === "placement") localStorage.setItem(venuePlaceRecoveryKey(user, scope), JSON.stringify({ version: 1, actorUserId: user, scope, draft: emptyVenuePlaceDraft(), journal: { request: createRequest, requestSha256: "0".repeat(64), status: "uncertain" } }));
+    else { const request = { version: 1, actorUserId: user, scope, operationKey: id(810), action: "materialize", command: { version: 1, lotId: id(811) } } as const;
+      localStorage.setItem(physicalRecoveryKey(user, scope, "service"), JSON.stringify({ version: 1, request, canonicalRequest: canonicalPhysicalRequest(request), status: "uncertain" })); }
+    await click("Move 2 bottles");
+    expect(posts).toEqual([]); expect(readPendingBatch("move", user, scope)).toBeNull(); expect(container.textContent).toContain("Nothing new was sent, because another entry");
+  });
+  it("locks the set-up buttons of single deliveries while a batch has no answer", async () => {
+    keepPendingBatch(setupRequest);
+    await act(async () => root.render(<More initial={stock([waitingLot(id(25), 4), waitingLot(id(26), 4), waitingLot(id(27), 4)])} />)); await settle();
+    const list = container.querySelector('ul[aria-label="Received bottles to set up"]')!;
+    expect(list.querySelector("button")!.disabled).toBe(true);
+  });
+  it("opens a set-up left unanswered by an earlier visit and checks it with the same request", async () => {
+    keepPendingBatch(setupRequest); reply = (body) => batchAnswer(body, { replayed: true, before: [id(25)] });
+    await act(async () => root.render(<More initial={stock([waitingLot(id(25), 4), waitingLot(id(26), 4)])} />)); await settle();
+    const shown = [...container.querySelectorAll("details")].filter((node) => node.open).map((node) => node.textContent);
+    expect(shown).toHaveLength(1); expect(shown[0]).toContain("Set up received bottles (0)"); expect(shown[0]).toContain("Check again"); expect(posts).toEqual([]);
+    await click("Check again");
+    expect(posts.map((body) => JSON.parse(body))).toEqual([setupRequest]); expect(localStorage.length).toBe(0);
+    expect(container.textContent).toContain("4 bottles set up from 1 delivery. 1 delivery was already set up.");
+  });
+  it("says how far it got in Service when the second of two set-up requests is refused", async () => {
+    let sent = 0; reply = (body) => ++sent === 2 ? Response.json({ code: "batch_rejected" }, { status: 409 }) : batchAnswer(body);
+    await act(async () => root.render(<More initial={stock(many)} />)); await settle();
+    await open("Set up received bottles"); await click("Set up all 51 deliveries");
+    expect(posts).toHaveLength(2); expect(container.textContent).toContain("50 of 51 deliveries are set up. 1 isn’t."); expect(container.textContent).toContain("The rest weren’t set up.");
+  });
 });
 
 describe("an unanswered request when stock can’t be read in full", () => {
@@ -194,6 +253,16 @@ describe("setting up deliveries before a count", () => {
     fresh = stock([lot(id(25))]);
     await planner(); await click("Set up 2 deliveries");
     expect(container.textContent).toContain("8 bottles set up"); expect(container.textContent).not.toContain("The count below includes them."); expect(container.textContent).toContain("1 delivery isn’t in the count below.");
+  });
+  it("reads and plans once when “Plan the count” is pressed twice, and offers no set-up meanwhile", async () => {
+    fresh = { ...stock(), actorUserId: id(99) };
+    let sent = 0; reply = (body) => ++sent === 2 ? Response.json({ code: "batch_rejected" }, { status: 409 }) : batchAnswer(body);
+    await planner(stock(many)); await click("Set up 51 deliveries");
+    const reads = () => vi.mocked(fetch).mock.calls.filter(([url]) => !String(url).startsWith("/api/pilot/places")).length, before = reads();
+    fresh = stock(many.map((item, index) => index < 50 ? lot(item.lotId) : item));
+    const again = button("Plan the count from current stock")!, setUp = button("Set up 1 delivery and plan the count")!;
+    await act(async () => { again.click(); again.click(); setUp.click(); }); await settle();
+    expect(reads()).toBe(before + 1); expect(posts).toHaveLength(2);
   });
   it("replaces nothing once a part has started", async () => {
     await planner(stock([]));

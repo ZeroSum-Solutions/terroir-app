@@ -16,7 +16,8 @@ import type { VenueSelection } from "./physical-client-api";
 import { ServiceActionForm, ServiceBottleCard, entryOutdated, type ServiceAction } from "./service-bottle-card";
 import { ServiceBottleList } from "./service-bottle-list";
 import { ServiceKeptEntries, entryHasDetails, entryMatchesCommand, entryWords } from "./service-kept-entries";
-import { ServiceMore } from "./service-more-sections";
+import { batchWaiting } from "./batch-move/other-work";
+import { BATCH_WAITING, ServiceMore, type BatchWork } from "./service-more-sections";
 import { ServiceStorageControls, type ServiceNotice } from "./service-storage-controls";
 import { serviceNamedBottles } from "./named-bottles";
 import { StockWorkspaceLoader } from "./stock-workspace";
@@ -36,7 +37,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const ability = useVenueAbility(tenantId, venueId, "service");
   const canAct = ability.state === "allowed";
   const [query, setQuery] = useState("");
-  const [placementDirty, setPlacementDirty] = useState(true);
+  const [placementDirty, setPlacementDirty] = useState(true), [batchWork, setBatchWork] = useState<BatchWork>("clear");
   const editor = useServiceEditor(actorUserId, data.scope);
   const form = editor.form, storageBlocked = !editor.ready;
   const selectedId = form.selectedId;
@@ -71,7 +72,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const recorded = !!selected && !!draft && entryMatchesCommand(draft, last);
   /** The chosen bottle still shows its level from before the last confirmed entry, so nothing can be based on it yet. */
   const stockBehind = !!selected && last?.bottleId === selectedId && selected.bottle.stateVersion <= last.expectedVersion;
-  const locked = baseLocked || placementDirty || !canAct || stockBehind;
+  const locked = baseLocked || placementDirty || batchWork !== "clear" || !canAct || stockBehind;
   /** Sent, but no answer came back: it may already be recorded, so nothing may call it unsent. */
   const awaiting = !!draft && entryMatchesCommand(draft, unanswered);
   /** A recorded entry is still on this device. Only the last request proves it was recorded, so nothing that
@@ -140,6 +141,8 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   }
   async function submitScoped(request: PhysicalRequest) {
     if (submittingRef.current || !editor.current()) return;
+    // Another tab may have left a batch without an answer. Checking an entry that was already sent never waits for it.
+    if (!operation.pending && batchWaiting(actorUserId, data.scope)) { setFormNotice({ message: BATCH_WAITING, tone: "risk" }); return; }
     submittingRef.current = true;
     const captured = editor.editor, token = captured.snapshot;
     try {
@@ -196,7 +199,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     {canAct || ability.state === "denied" ? <ServiceKeptEntries forms={form.forms} selectedId={selectedId} denied={!canAct} confirmed={last} unanswered={unanswered} bottles={data.bottles} refText={bottleRef} disabled={frozen}
       onRemove={id => { removeEntry(id); statusRef.current?.focus(); }} /> : null}
     <OperationRecovery journal={operation.journal} summary={last && lastRow ? entrySummary(last, lastRow.identity.wineName) : ""} busy={operation.busy} blocked={operation.blocked || placementDirty || storageBlocked || readBehind} retryBlocked={!canAct}
-      notice={ability.state === "denied" && operation.pending ? "We couldn’t confirm this entry was recorded, and sending it again needs Service access. It is kept on this device." : placementDirty ? "A place change is still open under “Places and moving bottles”. Finish or clear it before recording pours." : operation.notice} retry={() => { if (canAct && editor.current() && !placementDirty && operation.journal) void submitScoped(operation.journal.request); }} abandon={() => { if (editor.current() && !placementDirty) operation.abandonRejected(); }} />
+      notice={ability.state === "denied" && operation.pending ? "We couldn’t confirm this entry was recorded, and sending it again needs Service access. It is kept on this device." : placementDirty ? "A place change is still open under “Places and moving bottles”. Finish or clear it before recording pours." : batchWork === "waiting" && !operation.pending ? BATCH_WAITING : operation.notice} retry={() => { if (canAct && editor.current() && !placementDirty && operation.journal) void submitScoped(operation.journal.request); }} abandon={() => { if (editor.current() && !placementDirty) operation.abandonRejected(); }} />
     {canAct ? <ServiceBottleList bottles={data.bottles} selected={selected ?? null} hasDraft={dirty && !awaiting} query={query} onQuery={setQuery} setupWaiting={setupLots.length > 0} renderCard={(row) => <ServiceBottleCard key={row.bottle.bottleId} row={row} refText={bottleRef(row.bottle.bottleId)} selected={selectedId === row.bottle.bottleId} canAct={canAct}
       quickDisabled={frozen} undoable={!!reversible && selectedId === row.bottle.bottleId} onPick={chosen => pick(row.bottle.bottleId, chosen)}>
       {selected && selected.bottle.bottleId === row.bottle.bottleId ? <>
@@ -205,7 +208,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
       </> : null}</ServiceBottleCard>} /> : null}
     <p ref={statusRef} tabIndex={-1} role="status" className={`text-control ${formNotice.tone === "risk" ? "text-risk-ink" : "text-ink-soft"}`}>{(!formNotice.urgent && editor.recoveryNotice) || ((recorded || awaiting) && formNotice.message === SAVED ? "" : formNotice.message)}</p>
     <ServiceStorageControls editor={editor} storageBlocked={storageBlocked} disabled={readBehind} onNotice={setFormNotice} />
-    <ServiceMore data={data} canAct={canAct} viewOnly={ability.state === "denied"} setupLots={setupLots} setupDisabled={locked || dirty || finishedEntry} setupHint={dirty || finishedEntry ? "Finish or clear the bottle entry above first." : ""} onPrepare={lotId => void prepare(lotId)}
-      places={{ selected: selected ?? null, choices: canAct ? null : data.bottles.filter(row => row.bottle.status === "sealed"), onChoose: id => pick(id), refText: bottleRef, getServiceWork: editor.getServiceWork, locked: baseLocked || anyServiceDraft, lockedHint: anyServiceDraft ? "A bottle entry is still open above. Finish or clear it, or press Done if it’s saved, and then you can change places." : "", onCommitted: refresh, onDirty: setPlacementDirty, needsAttention: placementDirty && (operation.pending || anyServiceDraft) }} />
+    <ServiceMore data={data} canAct={canAct} viewOnly={ability.state === "denied"} setupLots={setupLots} setupDisabled={locked || dirty || finishedEntry} setupHint={dirty || finishedEntry ? "Finish or clear the bottle entry above first." : ""} onPrepare={lotId => void prepare(lotId)} onBatchWork={setBatchWork}
+      places={{ selected: selected ?? null, choices: canAct ? null : data.bottles.filter(row => row.bottle.status === "sealed"), onChoose: id => pick(id), refText: bottleRef, getServiceWork: editor.getServiceWork, locked: baseLocked || anyServiceDraft, lockedHint: anyServiceDraft ? "A bottle entry is still open above. Finish or clear it, or press Done if it’s saved, and then you can change places." : "", onCommitted: refresh, onDirty: setPlacementDirty, placementOpen: placementDirty, needsAttention: placementDirty && (operation.pending || anyServiceDraft) }} />
   </div>;
 }

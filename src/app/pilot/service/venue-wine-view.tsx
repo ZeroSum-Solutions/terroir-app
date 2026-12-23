@@ -6,10 +6,12 @@ import { SelectField } from "@/components/terroir-ui/select-field";
 import { summarizeAvailability, type AvailabilityRow } from "@/domains/custody/availability";
 import { unconfirmedLots } from "@/domains/custody/batch-move";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
+import type { VenuePlacesWorkspace } from "@/domains/custody/venue-place-contract";
 import { filterVenueWines, sortVenueWines, summarizeVenueWines, venuePlaces, venueWineTotals, vintageText,
   type VenuePlaceOption, type VenueWine, type VenueWineOrder } from "@/domains/custody/venue-wines";
 import { BatchMove, type BatchMoveControls } from "./batch-move/batch-move-form";
 import { BatchStatus } from "./batch-move/batch-status";
+import { namePlaces } from "./batch-move/place-names";
 import { NotSetUp, VenueWineDetail } from "./venue-wine-detail";
 import { refsFor } from "./service-words";
 
@@ -42,23 +44,27 @@ function summarize(rows: AvailabilityRow[], placeId: string): Summary | undefine
 export function VenueWineView({ data, batch }: { data: StockWorkspace; batch?: BatchMoveControls }) {
   const [query, setQuery] = useState("");
   const [placeId, setPlaceId] = useState("");
+  // Stock names only the places that hold some; bottles can also go to an empty one.
+  const [read, setRead] = useState<VenuePlacesWorkspace | null>(null);
   const [order, setOrder] = useState<VenueWineOrder>("name");
   // Typing in the filter re-runs only the filter and sort, not the stock roll-up.
   const rows = useMemo(() => readRows(data), [data]);
   const summary = useMemo(() => rows && summarize(rows, placeId), [rows, placeId]);
   const view = useMemo(() => summary && { ...summary, shown: sortVenueWines(filterVenueWines(summary.inPlace, query), order) }, [summary, query, order]);
+  const placeName = (id: string) => read?.places.some((place) => place.placeId === id) ? namePlaces(read.places)(id)
+    : view?.places.find((place) => place.id === id)?.text ?? "the new place";
   const clear = () => { setQuery(""); setPlaceId(""); setOrder("name"); };
   return <section aria-labelledby="venue-wines-heading" className="@container rounded-card border border-rule bg-surface shadow-card p-md">
     <h3 id="venue-wines-heading" className="font-serif text-subheading">Every wine here</h3>
-    {batch ? <><BatchStatus action="move" command={batch.move} placeName={(id) => view?.places.find((place) => place.id === id)?.text ?? "the new place"} />
+    {batch ? <><BatchStatus action="move" command={batch.move} placeName={placeName} />
       <BatchStatus action="setup" command={batch.setup} /></> : null}
     {!view ? <p role="status" className="mt-sm text-control text-risk-ink">Wines can’t be listed: stock changed while it was loading. Refresh stock.</p>
-      : <VenueWineList data={data} batch={batch} view={view} query={query} order={order} setQuery={setQuery} setPlaceId={setPlaceId} setOrder={setOrder} clear={clear} />}
+      : <VenueWineList data={data} batch={batch} onPlaces={setRead} view={view} query={query} order={order} setQuery={setQuery} setPlaceId={setPlaceId} setOrder={setOrder} clear={clear} />}
   </section>;
 }
 
-function VenueWineList({ data, batch, view, query, order, setQuery, setPlaceId, setOrder, clear }: {
-  data: StockWorkspace; batch?: BatchMoveControls; view: View; query: string; order: VenueWineOrder; clear: () => void;
+function VenueWineList({ data, batch, onPlaces, view, query, order, setQuery, setPlaceId, setOrder, clear }: {
+  data: StockWorkspace; batch?: BatchMoveControls; onPlaces: (places: VenuePlacesWorkspace) => void; view: View; query: string; order: VenueWineOrder; clear: () => void;
   setQuery: (value: string) => void; setPlaceId: (value: string) => void; setOrder: (value: VenueWineOrder) => void;
 }) {
   const totals = venueWineTotals(view.shown);
@@ -121,7 +127,7 @@ function VenueWineList({ data, batch, view, query, order, setQuery, setPlaceId, 
             onClick={() => setSelected((current) => current === wine.packageId ? null : wine.packageId)}>
             {selected === wine.packageId ? "Hide places" : "Show places"}<span className="sr-only"> for {buttonLabel(wine)}</span>
           </PressButton>
-          {batch && selected === wine.packageId && wine.sealedPackages !== 0 ? <BatchMove {...batch} data={data} rows={view.rows} packageId={wine.packageId}
+          {batch && selected === wine.packageId && wine.sealedPackages !== 0 ? <BatchMove {...batch} onPlaces={onPlaces} data={data} rows={view.rows} packageId={wine.packageId}
             placeId={view.activePlace} wineName={buttonLabel(wine)} /> : null}
           {selected === wine.packageId ? <VenueWineDetail data={data} rows={view.rows} packageId={wine.packageId} placeId={view.activePlace}
             unsure={unsure} panelId={`${prefix}-detail-${wine.packageId}`} placeText={placeText} onClose={() => close(wine.packageId)} /> : null}

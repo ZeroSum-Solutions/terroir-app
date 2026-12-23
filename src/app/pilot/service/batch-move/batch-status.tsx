@@ -22,7 +22,7 @@ function partial({ kind, requests, receipts }: BatchResult): string | null {
   const left = rest ? `${rest} ${rest === 1 ? "isn’t" : "aren’t"}` : "";
   return `${ready} of ${all} deliveries are set up. ${waiting ? `${waiting} ${waiting === 1 ? "is" : "are"} waiting for confirmation${left ? ` and ${left} set up` : ""}` : left}.`;
 }
-type Stopped = Exclude<BatchResult["kind"], "confirmed" | "uncertain">;
+type Stopped = Exclude<BatchResult["kind"], "confirmed" | "uncertain" | "other">;
 const MOVE_STOPPED: Record<Stopped, string> = {
   review: "Stock here changed after this page loaded, so nothing was moved. Check the new numbers, then try again.",
   rejected: "The move wasn’t accepted, so nothing was moved. A place or a delivery may have changed. Refresh stock, then try again.",
@@ -42,6 +42,7 @@ const setupStopped = (kind: Stopped, some: boolean): string => {
 };
 function stopped(action: BatchRequest["action"], { kind, receipts }: BatchResult, pending: BatchRequest | null): string | null {
   if (kind === "confirmed" || kind === "uncertain") return null;
+  if (kind === "other") return "Nothing new was sent, because another entry on this device, maybe from another tab, still has no answer. Check it in Service first.";
   if (kind === "blocked" && pending) return "Nothing new was sent, because an earlier request, maybe from another tab, still has no answer.";
   return action === "move" ? MOVE_STOPPED[kind] : setupStopped(kind, receipts.length > 0);
 }
