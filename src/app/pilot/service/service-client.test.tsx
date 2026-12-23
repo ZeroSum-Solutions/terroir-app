@@ -702,4 +702,3 @@ describe("Service when this device's saved bytes can't be read", () => {
       expect(navigation.defaultPrevented).toBe(false); expect(localStorage.getItem(keyOf())).toBe("{corrupt");
     });
 });
-

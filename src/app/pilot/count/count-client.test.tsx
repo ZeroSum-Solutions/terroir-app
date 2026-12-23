@@ -663,4 +663,3 @@ describe("numbers that could not be saved here while another window saved its ow
     await click(button(a.container, "Check and send again")); expect(sent).toHaveLength(2);
   });
 });
-
