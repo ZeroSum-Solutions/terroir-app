@@ -48,7 +48,9 @@ writeFileSync(${JSON.stringify(probes)}, JSON.stringify(seen));
 // Holds the real application port for the callback. When another process already
 // holds it, that is the occupied state under test; only our own listener is closed.
 async function withAppPortHeld(callback) {
-  const server = createServer();
+  // Drop every connection at once: server.close() waits for open ones, so a stray
+  // local client (a port scanner, for one) would otherwise hang this test for good.
+  const server = createServer((socket) => { socket.on("error", () => {}); socket.destroy(); });
   const own = await new Promise((resolve, reject) => {
     server.once("error", (error) => (error.code === "EADDRINUSE" ? resolve(false) : reject(error)));
     server.listen(3140, "127.0.0.1", () => resolve(true));
