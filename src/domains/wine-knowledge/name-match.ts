@@ -2,11 +2,14 @@ import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import { normalize } from "@/lib/wine-intelligence/assistant-lexicon";
 
 /** The words on the label that a search may match. The package id is never one of them. */
-export type NameIndex = { words: ReadonlySet<string>; /** The label as typed, for letters `normalize` drops. */ label: string; volumeMl: number; nonVintage: boolean };
+export type NameIndex = { words: ReadonlySet<string>; /** The label as typed, for letters `normalize` drops. */ label: string; volumeMl: number; nonVintage: boolean; vintageUnknown: boolean };
 export type NameTarget = { word: string } | { literal: string } | { volumeMl: number } | { nonVintage: true };
 
 export const NO_MATCH = 0, ONE_LETTER_SLIP = 1, WORD_START = 2, EXACT = 3;
 const SLIP_MIN_LETTERS = 5;
+
+/** Plain letters for comparing: no accents, capitals or punctuation. German "ß" is kept as "ss" and not lost. */
+export const plainText = (text: string) => normalize(text.replace(/[ßẞ]/g, "ss"));
 
 /** The text as typed, for comparing letters outside the Latin alphabet. */
 export const asTyped = (text: string) => text.normalize("NFC").trim().toLowerCase();
@@ -14,10 +17,10 @@ export const asTyped = (text: string) => text.normalize("NFC").trim().toLowerCas
 export function nameIndex(wine: AdviceCandidate): NameIndex {
   const label = `${wine.producerName} ${wine.wineName}`;
   // "d'Orsay" is found as "dorsay" and as "orsay": people type both.
-  const words = `${normalize(label)} ${normalize(label.replace(/['’]/g, " "))}`.split(" ").filter(Boolean);
+  const words = `${plainText(label)} ${plainText(label.replace(/['’]/g, " "))}`.split(" ").filter(Boolean);
   if (wine.vintageYear !== null) words.push(String(wine.vintageYear));
   words.push(String(wine.volumeMl));
-  return { words: new Set(words), label: asTyped(label), volumeMl: wine.volumeMl, nonVintage: wine.vintageKind === "non_vintage" };
+  return { words: new Set(words), label: asTyped(label), volumeMl: wine.volumeMl, nonVintage: wine.vintageKind === "non_vintage", vintageUnknown: wine.vintageKind === "unknown" };
 }
 
 export function hasPhrase(words: readonly string[], phrase: string): boolean {

@@ -48,8 +48,11 @@ export const PAIRING_GUIDE = {
   } satisfies Record<string, PairingRule>,
 } as const;
 
-/** What suits any of these kinds of dish. "Fish" covers two kinds, so either rule is enough. */
-export function guidePreferences(groups: readonly string[], field: FactField): ReadonlySet<string> {
+/** What suits one kind of dish. "Fish" covers two kinds, and each has its own rule. */
+export function guidePreferences(group: string, field: FactField): readonly string[] {
   const rules: Readonly<Record<string, PairingRule>> = PAIRING_GUIDE.rules;
-  return new Set(groups.flatMap(group => rules[group]?.[field] ?? []));
+  return rules[group]?.[field] ?? [];
 }
+
+/** The kind of dish in a sentence. */
+export const dishKind = (group: string) => group === "Maturated Cheese" ? "aged cheese" : group === "Game Meat" ? "game" : group.toLowerCase();

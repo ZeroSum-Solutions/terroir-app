@@ -8,6 +8,7 @@ const MORE_REFUSALS = [
   "less", "non", "never", "nor", "neither", "cannot", "couldnt", "wouldnt", "shouldnt", "aint",
   "hates", "hated", "hating", "dislikes", "disliked", "disliking", "loathes", "detests", "avoids", "refuses", "allergic to",
   "anything except", "everything but", "everything except", "all but", "instead of", "stay away from", "hold the", "skip the", "no longer", "steer clear of", "sick of", "tired of",
+  "hardly", "barely", "scarcely", "far from", "anti", "forget", "ditch", "fed up with", "zero", "out of", "im over", "enough of", "bored of", "bored with",
 ];
 const REFUSALS = [...NEGATION_PHRASES, ...MORE_REFUSALS].map(p => p.split(" "));
 /** These hold a refusal word but refuse nothing. */
@@ -30,6 +31,17 @@ const BETWEEN = [
   ].map(word => [word]),
 ];
 
+/**
+ * Things a wine can have that no record holds. "No oak for fish" refuses the oak and then names the dish, while
+ * in "no room for sweet" the sweet is what is refused. Only these, and a plain "without", end at "for" or "with".
+ */
+const WINE_TRAITS = new Set([
+  "oak", "oaky", "oaked", "tannin", "tannins", "tannic", "acid", "acids", "acidity", "acidic", "sulfites", "sulphites", "sulfur", "sulphur", "additives",
+  "sugar", "alcohol", "fruit", "fruity", "butter", "buttery", "smoke", "smoky", "spice", "minerality", "yeast", "funk", "funky", "cork", "sediment", "chill",
+]);
+
+const EVERY = new Set(["any", "anything", "all", "every", "everything"]);
+
 const startsAt = (words: readonly string[], at: number, phrase: readonly string[]) => phrase.every((part, i) => words[at + i] === part);
 const longest = (words: readonly string[], at: number, list: readonly (readonly string[])[]) =>
   Math.max(0, ...list.filter(p => startsAt(words, at, p)).map(p => p.length));
@@ -42,7 +54,7 @@ const longest = (words: readonly string[], at: number, list: readonly (readonly 
 export class RefusalReader {
   private state: null | {
     word: string; lists: boolean; /** What the last thing named was. Null while nothing has been named yet. */ verdict: Verdict | null;
-    /** An unknown word stands between the refusal and what comes next. */ blocked: boolean; joined: "or" | "and" | null; group: string;
+    /** An unknown word stands between the refusal and what comes next. */ blocked: boolean; /** That word was itself what was refused, so "for" starts something new. */ settled: boolean; /** A small word came after the last thing named. */ gap: boolean; joined: "or" | "and" | null; group: string;
   } = null;
 
   constructor(private readonly words: readonly string[], private readonly breaks: ReadonlySet<number>) {}
@@ -54,7 +66,7 @@ export class RefusalReader {
     const length = longest(this.words, at, REFUSALS);
     if (length) {
       const word = this.words.slice(at, at + length).join(" ");
-      this.state = { word, lists: REFUSES_LISTS.has(word), verdict: null, blocked: false, joined: null, group: "" };
+      this.state = { word, lists: REFUSES_LISTS.has(word), verdict: null, blocked: false, settled: false, gap: false, joined: null, group: "" };
       return length;
     }
     return this.state && this.state.verdict === null ? longest(this.words, at, BETWEEN) : 0;
@@ -67,13 +79,20 @@ export class RefusalReader {
     if (s.word === "no" || s.blocked) this.state = null; else s.blocked = true;
   }
 
-  filler(word: string) {
+  filler(at: number) {
+    const word = this.words[at];
+    // "Any white but sweet" refuses the sweet, while "any white, but dry" wishes for it. It is taken neither way.
+    if (word === "but" && this.words.slice(0, at).some(before => EVERY.has(before))) {
+      this.state = { word, lists: false, verdict: null, blocked: true, settled: false, gap: false, joined: null, group: "" };
+      return;
+    }
     const s = this.state;
     if (!s) return;
+    s.gap = true;
     if (word === "but") this.state = null;
     else if (word === "or" || word === "and") s.joined = s.verdict === null ? null : word;
     else if (TURNS_TO_A_WISH.has(word) && s.verdict !== null) this.state = null;
-    else if ((word === "for" || word === "with") && s.blocked) this.state = null;
+    else if ((word === "for" || word === "with") && s.blocked && s.settled) this.state = null;
   }
 
   /** What the request says about the thing named at `at`. `group` tells things of one kind apart from others. */
@@ -88,15 +107,20 @@ export class RefusalReader {
       // "And" joins two refusals or starts a wish. When it could be either, it is neither.
       verdict = s.lists && sameKind ? s.verdict : s.lists || sameKind ? "unclear" : "wanted";
     }
+    // "Not in the mood for sweet white": what is unclear about "sweet" is unclear about the words right after it.
+    else if (s.verdict === "unclear" && !s.gap && !this.breaks.has(at)) verdict = "unclear";
     if (verdict === "wanted") this.state = null;
-    else this.state = { ...s, verdict, blocked: false, joined: null, group };
+    else this.state = { ...s, verdict, blocked: false, settled: false, gap: false, joined: null, group };
     return verdict;
   }
 
   /** A word that is on no label and means nothing here. The refusal reaches it, and may reach past it. */
   unknownWord(at: number): Verdict {
-    const verdict = this.verdict(at, "name");
-    if (this.state) this.state = { ...this.state, verdict: null, blocked: true };
+    const verdict = this.verdict(at, "name"), word = this.words[at];
+    if (this.state) {
+      const settled = WINE_TRAITS.has(word) || this.state.word === "without" && !word.endsWith("ing");
+      this.state = { ...this.state, verdict: null, blocked: true, settled };
+    }
     return verdict;
   }
 

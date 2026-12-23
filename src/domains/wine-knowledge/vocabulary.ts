@@ -1,5 +1,7 @@
-import { NEGATION_PHRASES, BODY_PHRASES, FILLER_WORDS, PAIRING_PHRASES, TYPE_PHRASES, normalize } from "@/lib/wine-intelligence/assistant-lexicon";
-import { COMMON_GRAPES, grapeVocabulary } from "./grapes";
+import { NEGATION_PHRASES, BODY_PHRASES, FILLER_WORDS, PAIRING_PHRASES, TYPE_PHRASES } from "@/lib/wine-intelligence/assistant-lexicon";
+import { FAMILIES } from "./grape-names";
+import { SEARCHABLE_GRAPES, grapeVocabulary } from "./grapes";
+import { plainText } from "./name-match";
 import type { FactField, FactValues } from "./pairing-guide";
 
 export type Meaning =
@@ -24,7 +26,10 @@ const SWEETNESS: ReadonlyArray<{ values: readonly FactValues["sweetness"][]; phr
   // The lexicon's "Dessert" type is a sweetness here: the pilot records no dessert style.
   { values: ["sweet"], phrases: ["sweet", "sweeter", ...TYPE_PHRASES.filter(t => t.value === "Dessert").flatMap(t => t.phrases)] },
 ];
+const RED_MEAT = "red meat";
 const MORE_DISHES: ReadonlyArray<{ groups: readonly string[]; phrases: readonly string[] }> = [
+  // The lexicon's "red meat" also takes in pork and veal, which suit a white.
+  { groups: ["Beef", "Lamb", "Game Meat"], phrases: [RED_MEAT, "red meats"] },
   { groups: ["Beef"], phrases: ["short rib", "short ribs", "brisket", "filet mignon", "meatballs"] },
   { groups: ["Shellfish"], phrases: ["mussels", "clams", "prawn"] },
   { groups: ["Lean Fish"], phrases: ["sea bass", "sushi", "sashimi", "ceviche"] },
@@ -48,18 +53,18 @@ const FOOD_WITH_A_WINE_WORD: ReadonlyArray<{ groups: readonly string[]; phrases:
   ] },
   { groups: ["Mushrooms"], phrases: ["white truffle"] },
   { groups: ["Spicy Food"], phrases: ["sweet and sour", "sweet n sour", "sweet chilli", "sweet chili", "red curry", "red thai curry"] },
-  { groups: ["Sweet Dessert"], phrases: ["white chocolate", "sweet dessert"] },
+  { groups: ["Sweet Dessert"], phrases: ["white chocolate", "sweet dessert", "red velvet", "red velvet cake"] },
   { groups: ["Appetizer"], phrases: ["light lunch", "light meal", "light starter", "light bite", "light bites", "light appetizer"] },
   { groups: ["Snack"], phrases: ["light snack"] },
 ];
 /** Cooking and sauce words. They describe the food, and the pairing guide has nothing to say about them. */
 const COOKING = [
-  "medium rare", "medium well", "medium cooked", "cooked medium", "well done", "dry aged", "dry rub", "dry rubbed", "red wine sauce", "white wine sauce",
+  "medium rare", "medium well", "medium cooked", "cooked medium", "done medium", "well done", "dry aged", "dry rub", "dry rubbed", "red wine sauce", "white wine sauce",
   "red wine jus", "red wine reduction", "white sauce", "red sauce", "port sauce", "champagne sauce", "rich sauce", "rich gravy", "heavy cream",
   "big meal", "big dinner", "heavy meal", "rich meal",
 ];
 
-const phrases = (list: readonly string[], meaning: Meaning): Phrase[] => list.map(p => ({ words: normalize(p).split(" "), meaning }));
+const phrases = (list: readonly string[], meaning: Meaning): Phrase[] => list.map(p => ({ words: plainText(p).split(" "), meaning }));
 
 const FIXED: readonly Phrase[] = [
   ...TYPE_PHRASES.filter(t => STYLES[t.value]).flatMap(t => phrases(t.phrases, { kind: "fact", field: "style", values: [STYLES[t.value]] })),
@@ -67,11 +72,11 @@ const FIXED: readonly Phrase[] = [
   ...BODY_PHRASES.flatMap(b => phrases(b.phrases, { kind: "fact", field: "body", values: [BODIES[b.value]] })),
   ...phrases(["full"], { kind: "fact", field: "body", values: ["full"] }),
   ...SWEETNESS.flatMap(s => phrases(s.phrases, { kind: "fact", field: "sweetness", values: s.values })),
-  ...PAIRING_PHRASES.flatMap(p => phrases(p.phrases, { kind: "dish", groups: p.values })),
+  ...PAIRING_PHRASES.flatMap(p => phrases(p.phrases.filter(phrase => phrase !== RED_MEAT), { kind: "dish", groups: p.values })),
   ...FOOD_WITH_A_WINE_WORD.flatMap(d => phrases(d.phrases, { kind: "dish", groups: d.groups })),
   ...phrases(COOKING, { kind: "cooking" }),
   ...MORE_DISHES.flatMap(d => phrases(d.phrases, { kind: "dish", groups: d.groups })),
-  ...COMMON_GRAPES.flatMap(names => phrases(names, { kind: "grape", grapes: names })),
+  ...SEARCHABLE_GRAPES.flatMap(name => phrases([name], { kind: "grape", grapes: [name] })),
 ];
 
 /** Words with a fixed meaning. A recorded grape can not change it. */
@@ -87,7 +92,7 @@ export function vocabulary(recordedGrapes: ReadonlySet<string>): Phrase[] {
     ...FIXED,
     ...recorded.names.map((name): Phrase => ({ words: name.split(" "), meaning: { kind: "grape", grapes: [name] } })),
     // "Cabernet" alone means every grape with that word in its name.
-    ...["cabernet", "pinot", ...recorded.parts].map((word): Phrase => ({ words: [word], meaning: { kind: "grape", grapes: [word], part: true } })),
+    ...[...FAMILIES.flat().filter(name => !name.includes(" ")), ...recorded.parts].map((word): Phrase => ({ words: [word], meaning: { kind: "grape", grapes: [word], part: true } })),
   ].sort((a, b) => b.words.length - a.words.length);
 }
 
@@ -98,6 +103,6 @@ export const knownWords = (): string[] => [...TAKEN].filter(word => word.length 
 const MORE_FILLER = new Set([
   "very", "quite", "really", "bit", "little", "bodied", "body", "style", "grape", "grapes", "food", "foods", "suits", "suit",
   "works", "work", "table", "guest", "guests", "who", "wants", "likes", "this", "these", "one", "maybe", "perhaps", "but",
-  "she", "he", "they", "her", "his", "their", "thanks", "thank", "drinks", "enjoys", "enjoy", "prefers", "prefer",
+  "are", "was", "were", "she", "he", "they", "her", "his", "their", "thanks", "thank", "drinks", "enjoys", "enjoy", "prefers", "prefer",
 ]);
 export const isFiller = (word: string) => FILLER_WORDS.has(word) || MORE_FILLER.has(word);

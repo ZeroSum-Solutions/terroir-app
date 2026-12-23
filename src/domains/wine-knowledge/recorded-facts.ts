@@ -1,5 +1,6 @@
 import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import { readGrape, type GrapeReading } from "./grapes";
+import { asTyped } from "./name-match";
 import type { FactField } from "./pairing-guide";
 
 type Evidence = AdviceCandidate["evidence"][number];
@@ -39,12 +40,16 @@ export function recordedGrapes(wine: AdviceCandidate): GrapeList[] {
   return ownEvidence(wine).filter(e => e.facts.grapes.length > 0).map(e => ({ grapes: e.facts.grapes.map(readGrape), source: source(e) }));
 }
 
-/** The grapes every source that names any agrees on, as the newest one spells them. Null when they differ. */
+const grapeKey = (grape: GrapeReading) => grape.clear ? grape.named.map(n => n.key) : [grape.words.join(" ") || asTyped(grape.text)];
+/** Whether the sources that name grapes all record the same ones. */
+export const sameGrapes = (lists: readonly GrapeList[]) =>
+  new Set(lists.map(list => [...new Set(list.grapes.flatMap(grapeKey))].sort().join("|"))).size <= 1;
+
+/** The grapes every source that names any agrees on, as the newest one spells them. Null when they differ. An entry that denies or doubts a grape is left out. */
 export function agreedGrapes(wine: AdviceCandidate): string[] | null {
   const lists = recordedGrapes(wine);
-  const key = (list: GrapeList) => [...new Set(list.grapes.flatMap(grape => grape.clear ? grape.keys : [grape.words.join(" ")]))].sort().join("|");
-  if (new Set(lists.map(key)).size > 1) return null;
-  return lists[0]?.grapes.map(grape => grape.text) ?? [];
+  if (!sameGrapes(lists)) return null;
+  return lists[0]?.grapes.filter(grape => grape.named.length > 0).map(grape => grape.text) ?? [];
 }
 
 export function grapeKeys(wines: readonly AdviceCandidate[]): Set<string> {
