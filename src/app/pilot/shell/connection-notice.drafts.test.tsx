@@ -169,10 +169,10 @@ describe("a reconnect beside other open entries", () => {
   it("does not reload discovery over a request this browser could not save", async () => {
     answer = () => Response.json(stockList); await show(<DiscoveryClient />);
     const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new Error("quota"); });
-    await type(request(), "Held dinner"); full.mockRestore();
+    await type(request(), "Held dinner"); full.mockRestore(); const before = JSON.stringify({ ...localStorage });
     answer = () => { throw new TypeError("network"); }; await show(<DiscoveryClient selectionQuery={`?tenantId=${id(1)}`} />);
     expect(container.textContent).toContain("This tab has unsaved work"); expect(container.textContent).not.toContain("Held dinner"); expect(container.querySelector("textarea")).toBeNull();
-    const reads = sent.length; await reconnect(); expect(sent).toHaveLength(reads);
+    const reads = sent.length; await reconnect(); expect(sent).toHaveLength(reads); expect(JSON.stringify({ ...localStorage })).toBe(before);
     answer = () => Response.json(stockList); await show(<DiscoveryClient />); expect(request().value).toBe("Held dinner");
   });
   it.each([[401, false], [403, false], [409, false], [503, true]])("reloads discovery after a %s answer: %s", async (status, reloads) => {

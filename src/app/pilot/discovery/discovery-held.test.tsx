@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdviceScope } from "@/domains/pilot/advice/contract";
 import { DISCOVER_TOO_LARGE_MESSAGE } from "@/domains/pilot/advice/limits";
 import { adviceStorageKey, emptyAssertion, readAdviceDraft, type AdviceDraft } from "@/domains/pilot/advice/recovery";
-import { assertion, candidate, id, scope } from "@/domains/pilot/advice/fixtures.test-helper";
+import { assertion, candidate, id, receipt, scope } from "@/domains/pilot/advice/fixtures.test-helper";
 import { emitProposalChanged } from "@/lib/pilot/assistant-events";
 const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
@@ -13,8 +13,11 @@ import { DiscoveryClient } from "./discovery-client";
 
 const NOTE = "Which label, tasting or document", CHECK = "Check saved work again", DISCARD = "Discard it", DISCARD_OWN = "Discard this tab’s copy", KEEP_OWN = "Save this tab’s copy";
 const key = adviceStorageKey(scope), otherVenue: AdviceScope = { ...scope, venueId: id(77) }, otherPerson: AdviceScope = { ...scope, actorUserId: id(90), actorId: id(91) };
-let root: Root, container: HTMLDivElement, answer: () => Response, posts: number;
-const stockOf = (who: AdviceScope) => () => Response.json({ scope: who, title: "Authorized venue", observedAt: "2026-10-11T12:00:00Z", canAssertFacts: true, providerStatus: "configured", candidates: [candidate] });
+let root: Root, container: HTMLDivElement, answer: () => Response | Promise<Response>, posts: number;
+/** Each venue has its own stock, with one package that both hold under different words and counts. */
+const elsewhere = { ...candidate, wineName: "Elsewhere wine", sealedPackages: 41 };
+const stockOf = (who: AdviceScope) => () => Response.json({ scope: who, title: "Authorized venue", observedAt: "2026-10-11T12:00:00Z", canAssertFacts: true, providerStatus: "configured", candidates: [who.venueId === scope.venueId ? candidate : elsewhere] });
+const offline = () => { throw new TypeError("network"); }, waiting = () => new Promise<Response>(() => {});
 const refuse = (status: number, who?: AdviceScope) => () => Response.json({ message: status === 413 ? DISCOVER_TOO_LARGE_MESSAGE : "No", ...(who ? { scope: who } : {}) }, { status });
 const draft = (sourceRef: string, journal: AdviceDraft["journal"] = null): AdviceDraft => ({ scope, query: "", task: "pairing", assertion: { ...emptyAssertion(), sourceRef }, journal });
 const unanswered = { request: assertion, label: "Sent wine", status: "uncertain" as const };
@@ -25,6 +28,8 @@ const fill = (value: string) => act(async () => { const e = field(NOTE)!; Object
 const openForm = () => act(async () => [...container.querySelectorAll("button")].find(b => b.textContent?.startsWith("Record wine facts"))!.click());
 const show = (query = "") => act(async () => root.render(<DiscoveryClient selectionQuery={query} />));
 const mayLeave = () => window.dispatchEvent(new CustomEvent("terroir:workspace-navigation", { cancelable: true }));
+/** Another tab changed what is saved. */
+const changedElsewhere = () => act(async () => { window.dispatchEvent(new StorageEvent("storage", { key })); });
 /** Coming back to this tab: nothing says that the account changed. */
 const comeBack = () => act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
 const proposal = () => act(async () => { emitProposalChanged({ businessId: scope.tenantId, venueId: scope.venueId! }); });
@@ -67,9 +72,55 @@ describe("held work after access was refused", () => {
     answer = refuse(413, otherPerson); await press(CHECK); nothingShown(); expect(readAdviceDraft(scope)).toEqual(draft("Label B"));
   });
 
-  it("is saved to its own place when nobody else is known to be here", async () => {
-    await holdUnsaved(); answer = refuse(500); await comeBack(); await press(CHECK);
-    nothingShown(); expect(readAdviceDraft(scope)).toEqual(draft("Label A")); expect(mayLeave()).toBe(true);
+  it.each([["a 500", refuse(500)], ["no connection", offline], ["a 401", refuse(401)], ["a 403", refuse(403)], ["a 413 without a name", refuse(413)]])("is written nowhere while nobody is named, after %s", async (_name, reply) => {
+    await holdUnsaved(); const before = localStorage.getItem(key); answer = reply; await comeBack(); await press(CHECK);
+    nothingShown(); expect(localStorage.getItem(key)).toBe(before); expect(mayLeave()).toBe(false);
+    expect(container.textContent).toContain("Saved work couldn't be checked."); expect(container.textContent).not.toContain("You can leave this page.");
+    answer = stockOf(scope); await press("Try again"); await press(CHECK); expect(readAdviceDraft(scope)).toEqual(draft("Label A")); expect(mayLeave()).toBe(true);
+  });
+
+  it.each([401, 403])("can be settled after a %s once a list that is too large names its owner, and by nobody else", async status => {
+    await hold(); answer = refuse(status); await comeBack();
+    answer = refuse(413, otherPerson); await press("Try again"); nothingShown(); expect(find(CHECK)).toBeUndefined();
+    answer = refuse(413, scope); await press("Try again"); nothingShown(); await press(CHECK); expect(container.textContent).toContain("This tab: Label A");
+    await press("Use this tab’s version"); expect(readAdviceDraft(scope)).toEqual(draft("Label A")); expect(mayLeave()).toBe(true); expect(container.textContent).toContain("You can leave this page.");
+  });
+
+  it("stays hidden when the answer that names its owner was asked for before the refusal", async () => {
+    localStorage.setItem(key, JSON.stringify(draft("Start", unanswered))); await show();
+    let facts: (r: Response) => void = () => {}, named: (r: Response) => void = () => {};
+    answer = () => new Promise(done => { facts = done; }); await press("Send the same facts again");
+    localStorage.setItem(key, JSON.stringify(draft("Label B"))); await changedElsewhere();
+    answer = () => new Promise(done => { named = done; }); await press(CHECK);
+    await act(async () => facts(refuse(403)())); nothingShown(); expect(container.querySelector("article")).toBeNull();
+    await act(async () => named(refuse(413, scope)())); nothingShown(); expect(container.textContent).toContain("can't record wine facts here"); expect(readAdviceDraft(scope)).toEqual(draft("Label B"));
+  });
+
+  it("takes the comparison away at once on another try, another place and another sign-in", async () => {
+    for (const leave of [() => press("Try again"), () => show(`?businessId=${scope.tenantId}&venueId=${id(77)}`), () => act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); })]) {
+      answer = stockOf(scope); await act(async () => root.render(null)); await hold(); answer = refuse(413, scope); await comeBack(); await press(CHECK); expect(container.textContent).toContain("This tab: Label A");
+      answer = waiting; await leave(); nothingShown(); expect(container.textContent).toContain("Loading wines in stock");
+    }
+  });
+
+  it.each([["stock", stockOf(scope)], ["a list that is too large", refuse(413, scope)]])("forgets what it said about the saved copy after a refusal or a change in another tab, beside %s", async (_name, own) => {
+    await hold(); answer = own; await comeBack();
+    const refused = async () => { await press(CHECK); localStorage.setItem(key, JSON.stringify(draft(`Label ${Math.random()}`))); await press("Use this tab’s version"); expect(container.textContent).toContain("Nothing was replaced."); };
+    await refused(); await changedElsewhere(); expect(container.textContent).not.toContain("Nothing was replaced."); nothingShown();
+    await refused(); answer = refuse(403); await press(CHECK); expect(container.textContent).not.toContain("Nothing was replaced."); nothingShown();
+  });
+
+  it("isn't brought back by itself after what was saved is cleared", async () => {
+    await holdUnsaved(); localStorage.removeItem(key); await press(CHECK);
+    expect(localStorage.getItem(key)).toBeNull(); expect(container.textContent).toContain("This tab’s copy isn’t saved in this browser.");
+    await press(KEEP_OWN); expect(readAdviceDraft(scope)).toEqual(draft("Label A")); expect(mayLeave()).toBe(true);
+  });
+
+  it("doesn't let a late wine facts answer write anything until its owner is named again", async () => {
+    localStorage.setItem(key, JSON.stringify(draft("Start", unanswered))); await show(); const before = localStorage.getItem(key);
+    let late: (r: Response) => void = () => {}; answer = () => new Promise(done => { late = done; }); await press("Send the same facts again");
+    answer = refuse(401); await comeBack(); await act(async () => late(Response.json({ scope, canonicalRequest: JSON.stringify(assertion), receipt })));
+    expect(localStorage.getItem(key)).toBe(before); nothingShown(); expect(container.textContent).toContain("Sign in to see");
   });
 
   it.each([[401, "return"], [403, "return"], [401, "proposal"], [403, "proposal"]])("is hidden after a %s on a %s, until its owner's stock loads again", async (status, way) => {
@@ -99,13 +150,13 @@ describe("held work after access was refused", () => {
   });
 
   it("stays hidden when the list is too large and the server names someone else", async () => {
-    await hold(); answer = refuse(413, otherPerson); await comeBack(); await press(CHECK); nothingShown(); await discardAndLeave();
+    await hold(); answer = refuse(413, otherPerson); await comeBack(); expect(find(CHECK)).toBeUndefined(); nothingShown(); await discardAndLeave();
   });
 });
 
 describe("held work beside another place or person", () => {
   it.each([["stock is shown", () => stockOf(otherPerson)], ["their list is too large", () => refuse(413, otherPerson)]])("is never written by someone else while %s, and waits for its owner", async (_when, theirs) => {
-    await holdUnsaved(); answer = theirs(); await comeBack(); await press(CHECK);
+    await holdUnsaved(); answer = theirs(); await comeBack(); expect(find(CHECK)).toBeUndefined(); expect(find("Go back to where it was typed")).toBeUndefined();
     nothingShown(); expect(readAdviceDraft(scope)).toEqual(draft("Start")); expect(mayLeave()).toBe(false);
     answer = stockOf(scope); await comeBack(); await press(CHECK);
     expect(readAdviceDraft(scope)).toEqual(draft("Label A")); expect(mayLeave()).toBe(true);
@@ -114,15 +165,44 @@ describe("held work beside another place or person", () => {
   it("is hidden when someone else's stock arrives behind the screen", async () => {
     await hold(); await press(CHECK); expect(container.textContent).toContain("This tab: Label A");
     answer = stockOf(otherPerson); await proposal(); nothingShown();
-    await press(CHECK); nothingShown(); expect(readAdviceDraft(scope)).toEqual(draft("Label B")); await discardAndLeave();
+    expect(find(CHECK)).toBeUndefined(); expect(readAdviceDraft(scope)).toEqual(draft("Label B")); await discardAndLeave();
   });
 
   it.each([["two versions", JSON.stringify(draft("Label B"))], ["an unreadable saved copy", "{not a draft"]])("is never offered at another venue, and doesn't trap the person, with %s", async (_name, saved) => {
     await hold(saved); answer = stockOf(otherVenue); await comeBack();
-    expect(container.textContent).toContain(candidate.wineName); nothingShown(); expect(find(KEEP_OWN)).toBeUndefined();
-    localStorage.setItem(key, JSON.stringify(draft("Label B"))); await press(CHECK);
-    nothingShown(); expect(find(KEEP_OWN)).toBeUndefined(); expect(localStorage.getItem(adviceStorageKey(otherVenue))).toBeNull();
+    expect(container.textContent).toContain(elsewhere.wineName); expect(container.textContent).not.toContain(candidate.wineName); nothingShown();
+    expect(find(KEEP_OWN)).toBeUndefined(); expect(find(CHECK)).toBeUndefined(); expect(localStorage.getItem(key)).toBe(saved); expect(localStorage.getItem(adviceStorageKey(otherVenue))).toBeNull();
     await discardAndLeave();
+  });
+
+  it.each([["stock is shown", stockOf(otherVenue)], ["the list is too large", refuse(413, otherVenue)]])("isn't saved from another venue of the same person while %s, and says the way back", async (_when, there) => {
+    await holdUnsaved(); const before = localStorage.getItem(key); answer = there; await comeBack();
+    expect(find(CHECK)).toBeUndefined(); expect(localStorage.getItem(key)).toBe(before); expect(mayLeave()).toBe(false);
+    await press("Go back to where it was typed"); expect(push).toHaveBeenCalledWith(`/pilot/discovery?businessId=${scope.tenantId}&venueId=${scope.venueId}`);
+    answer = refuse(413, scope); await comeBack(); expect(find("Go back to where it was typed")).toBeUndefined(); expect(find(CHECK)).toBeDefined();
+  });
+
+  it("leaves someone else's forms open when stock can't be read again", async () => {
+    await holdUnsaved(); answer = stockOf(otherPerson); await comeBack(); answer = refuse(500); await proposal();
+    expect(find(CHECK)).toBeUndefined(); expect(container.querySelector("textarea")!.disabled).toBe(false); expect(container.textContent).not.toContain("couldn't be saved in this browser");
+    await openForm(); await fill("Theirs"); expect(readAdviceDraft(otherPerson).assertion.sourceRef).toBe("Theirs");
+  });
+
+  it("counts everything that is hidden, and says when some of it is left", async () => {
+    await hold(); answer = stockOf(otherVenue); await comeBack(); await openForm();
+    const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new Error("full"); }); await fill("Label A"); full.mockRestore();
+    answer = refuse(401); await comeBack(); expect(find(DISCARD)).toBeUndefined(); expect(find("Discard all 2")).toBeDefined(); expect(container.textContent).toContain("removes all 2 pieces");
+    answer = refuse(413, scope); await press("Try again"); await press(CHECK); await press("Use this tab’s version");
+    expect(container.textContent).toContain("Other unsaved work is still in this tab."); expect(container.textContent).not.toContain("You can leave this page."); expect(mayLeave()).toBe(false);
+    answer = refuse(401); await comeBack(); await press(DISCARD); expect(mayLeave()).toBe(true);
+  });
+
+  it("isn't brought back by a late wine facts answer after it was discarded", async () => {
+    localStorage.setItem(key, JSON.stringify(draft("Start", unanswered))); await show();
+    let late: (r: Response) => void = () => {}; answer = () => new Promise(done => { late = done; }); await press("Send the same facts again");
+    localStorage.removeItem(key); await changedElsewhere(); answer = stockOf(otherPerson); await comeBack(); await press(DISCARD); expect(mayLeave()).toBe(true);
+    await act(async () => late(Response.json({ scope, canonicalRequest: JSON.stringify(assertion), receipt })));
+    expect(mayLeave()).toBe(true); expect(find(DISCARD)).toBeUndefined(); expect(localStorage.getItem(key)).toBeNull();
   });
 
   it("comes back when the person goes back to the venue where it was typed", async () => {
@@ -140,7 +220,7 @@ describe("held work beside another place or person", () => {
     localStorage.setItem(key, saved); answer = stockOf(otherPerson); await comeBack();
     nothingShown(); expect(find("Go back to where it was typed")).toBeUndefined(); expect(find(KEEP_OWN)).toBeUndefined();
     await openForm(); await fill("Theirs"); expect(readAdviceDraft(otherPerson).assertion.sourceRef).toBe("Theirs");
-    await press(CHECK); nothingShown(); expect(localStorage.getItem(key)).toBe(saved); expect(posts).toBe(0);
+    expect(find(CHECK)).toBeUndefined(); expect(localStorage.getItem(key)).toBe(saved); expect(posts).toBe(0);
     await discardAndLeave(); expect(field(NOTE)!.value).toBe("Theirs");
   });
 
@@ -166,6 +246,24 @@ describe("a saved copy that can't be read", () => {
   it("replaces nothing when the saved copy changed after the question", async () => {
     await hold("{not a draft"); await press(CHECK); localStorage.setItem(key, JSON.stringify(draft("Label B"))); await press(KEEP_OWN);
     expect(readAdviceDraft(scope)).toEqual(draft("Label B")); expect(container.textContent).toContain("Nothing was replaced."); expect(container.textContent).toContain("Saved: Label B"); expect(aside()).toEqual([]);
+  });
+  it.each([["repaired", "{not a draft", KEEP_OWN], ["changed", JSON.stringify(draft("Label B")), "Use this tab’s version"]])("isn't asked about again when it was %s to this tab's copy", async (_name, saved, choice) => {
+    await hold(saved); await press(CHECK); localStorage.setItem(key, JSON.stringify(draft("Label A"))); await press(choice);
+    expect(container.textContent).not.toContain("Nothing was replaced."); expect(container.textContent).not.toContain("isn’t saved"); expect(mayLeave()).toBe(true); expect(field(NOTE)!.value).toBe("Label A");
+  });
+  it("is discarded only after a second yes, and then this tab's copy is saved", async () => {
+    await hold("{not a draft"); await press(CHECK); await press("Discard the unreadable copy");
+    expect(container.textContent).toContain("may hold wine facts that were sent and never confirmed"); expect(localStorage.getItem(key)).toBe("{not a draft");
+    await press("Keep it"); await press("Discard the unreadable copy"); await press("Yes, discard the unreadable copy");
+    expect(readAdviceDraft(scope)).toEqual(draft("Label A")); expect(aside()).toEqual([]); expect(mayLeave()).toBe(true);
+  });
+  it("isn't discarded when it changed after the question", async () => {
+    await hold("{not a draft"); await press(CHECK); await press("Discard the unreadable copy"); localStorage.setItem(key, "{something else"); await press("Yes, discard the unreadable copy");
+    expect(localStorage.getItem(key)).toBe("{something else"); expect(container.textContent).toContain("Nothing was replaced."); expect(mayLeave()).toBe(false);
+  });
+  it("can be discarded when this tab has typed nothing", async () => {
+    localStorage.setItem(key, "{not a draft"); await show(); await press(CHECK); await press("Discard the unreadable copy"); await press("Yes, discard the unreadable copy");
+    expect(localStorage.getItem(key)).toBeNull(); expect(find(CHECK)).toBeUndefined(); await openForm(); await fill("Fresh"); expect(readAdviceDraft(scope).assertion.sourceRef).toBe("Fresh");
   });
   it("can be set aside for a fresh start when this tab has typed nothing", async () => {
     localStorage.setItem(key, "{not a draft"); await show(); await press(CHECK); await press("Keep a copy and start fresh");
