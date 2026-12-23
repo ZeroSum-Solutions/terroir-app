@@ -148,7 +148,13 @@ export function createConversationStore(client: ConversationStoreClient): Conver
       const rows = await read(client.from("agent_conversation_turns").select(TURN_COLUMNS)
         .eq("conversation_id", conversation.id).eq("status", "answered").lt("turn", beforeTurn)
         .order("turn", { ascending: false }).limit(HISTORY_TURN_LIMIT), z.array(turnRowSchema).max(HISTORY_TURN_LIMIT));
-      return rows.map(toTurn).reverse();
+      const missing = rows.length > 0 && beforeTurn - rows[rows.length - 1].turn > rows.length;
+      if (!missing) return rows.map(toTurn).reverse();
+      // Some turns in between were never answered. What was said there tells whether the person had moved on.
+      const unanswered = await read(client.from("agent_conversation_turns").select(TURN_COLUMNS)
+        .eq("conversation_id", conversation.id).in("status", ["pending", "failed"]).lt("turn", beforeTurn)
+        .order("turn", { ascending: false }).limit(HISTORY_TURN_LIMIT), z.array(turnRowSchema).max(HISTORY_TURN_LIMIT));
+      return [...rows, ...unanswered].map(toTurn).sort((a, b) => a.turn - b.turn);
     },
     find: async (scope, conversationId, turn) => {
       const conversation = await readScopedConversation(client, scope, conversationId);

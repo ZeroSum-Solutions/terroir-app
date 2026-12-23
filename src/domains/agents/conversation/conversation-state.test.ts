@@ -91,6 +91,14 @@ describe("historyFromTurns", () => {
     expect(historyFromTurns(turns, 4).map((entry) => entry.text)).toEqual(["question 3", "answer 3"]);
   });
 
+  it("marks the reply that unanswered turns came after with what was said, and nothing else", () => {
+    const failed = turn(2, { status: "failed", replyText: null, resultKind: "failed" });
+    expect(historyFromTurns([turn(1), failed, turn(4)], 6)).toEqual([
+      { role: "user", text: "question 1" }, { role: "assistant", text: "answer 1", unanswered: ["question 2", ""] },
+      { role: "user", text: "question 4" }, { role: "assistant", text: "answer 4", unanswered: [""] },
+    ]);
+  });
+
   it("keeps the newest turns inside the 20-entry cap", () => {
     const turns = Array.from({ length: 30 }, (_, index) => turn(index + 1));
     const history = historyFromTurns(turns, 31);

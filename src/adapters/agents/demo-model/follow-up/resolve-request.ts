@@ -284,6 +284,11 @@ function openAfter(resolved: ResolvedRequest, reply: string): Pending | null {
   return { request, question, reply, listed, earlier: kept, refused: refused.filter((label) => !shown.has(label)), ...(settled === undefined ? {} : { accepted: settled }) };
 }
 
+const sameWords = (one: string, other: string) => one.trim() !== "" && one.trim().toLowerCase() === other.trim().toLowerCase();
+
+/** Whether the person said something else after a reply that was never answered. The same words sent again are still the answer to it. */
+const movedOn = (unanswered: readonly string[] | undefined, next: string) => unanswered?.some((said) => !sameWords(said, next)) === true;
+
 /** Replays the conversation's own words up to the latest message. Null when nobody has said anything. */
 export function resolveRequest(messages: readonly ModelMessage[]): ResolvedRequest | null {
   const last = latestUserIndex(messages);
@@ -291,13 +296,14 @@ export function resolveRequest(messages: readonly ModelMessage[]): ResolvedReque
   let pending: Pending | null = null;
   for (let index = 0; index < last; index += 1) {
     if (messages[index].role !== "user") continue;
-    let reply = "";
+    let reply = "", unanswered: readonly string[] | undefined;
     for (let after = index + 1; messages[after].role !== "user"; after += 1) {
-      if (messages[after].role === "assistant" && messages[after].callId === undefined) reply = messages[after].text;
+      if (messages[after].role === "assistant" && messages[after].callId === undefined) ({ text: reply, unanswered } = messages[after]);
     }
+    const next = messages.findIndex((message, after) => after > index && message.role === "user");
     // What a clipped message went on to say is lost, such as a reference, so nothing is prepared from the rest of it.
     const clipped = Array.from(messages[index].text).length >= HISTORY_TEXT_LIMIT;
-    pending = clipped ? null : openAfter(resolveOne(messages[index].text, pending), reply);
+    pending = clipped || movedOn(unanswered, messages[next].text) ? null : openAfter(resolveOne(messages[index].text, pending), reply);
   }
   return resolveOne(messages[last].text, pending);
 }

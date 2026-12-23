@@ -117,15 +117,22 @@ const clip = (text: string, limit = HISTORY_TEXT_LIMIT) => {
  * reply keeps the server's read sentences (a retry returns it byte for byte);
  * they are taken off before clipping, so the model sees only its own words.
  * The one that says wine facts were used is put back, for `redactMessage`.
+ * A reply that unanswered turns came after carries what they said, as
+ * `unanswered`: no provider is sent it.
  */
 export function historyFromTurns(turns: readonly StoredTurn[], beforeTurn: number): TurnHistoryMessage[] {
   const answered = turns.filter((turn) => turn.status === "answered" && turn.turn < beforeTurn && turn.replyText !== null)
     .sort((a, b) => a.turn - b.turn)
     .slice(-HISTORY_TURN_LIMIT);
-  return answered.flatMap((turn) => [
-    { role: "user" as const, text: clip(turn.personText) },
-    { role: "assistant" as const, text: historyReply(turn.replyText!, (words) => clip(words)) },
-  ]);
+  const said = new Map(turns.map((turn) => [turn.turn, clip(turn.personText)]));
+  return answered.flatMap((turn, index) => {
+    const between = (answered[index + 1]?.turn ?? beforeTurn) - turn.turn - 1;
+    const unanswered = Array.from({ length: Math.min(between, HISTORY_TURN_LIMIT) }, (_, after) => said.get(turn.turn + after + 1) ?? "");
+    return [
+      { role: "user" as const, text: clip(turn.personText) },
+      { role: "assistant" as const, text: historyReply(turn.replyText!, (words) => clip(words)), ...(unanswered.length > 0 ? { unanswered } : {}) },
+    ];
+  });
 }
 
 export type StoredConversation = Readonly<{ id: string; lastTurn: number; turns: StoredTurn[] }>;

@@ -73,6 +73,15 @@ describe("buildRedactedOutboundPayload & resolveTurnRefs", () => {
     expect(payload.refMap.idToToken.has(IDS.untrustedUuid)).toBe(false);
   });
 
+  it("sends the same payload whether or not a reply is marked with turns that were never answered", () => {
+    const sent = (mark: { unanswered?: string[] }) => {
+      const messages = [{ role: "user" as const, text: "Hello" }, { role: "assistant" as const, text: "Hi.", ...mark }, { role: "user" as const, text: "What is open?" }];
+      const { systemPrompt, messages: wire, tools } = buildRedactedOutboundPayload({ context: makeTestContext(), messages, tools: [] }, { allowedDataClasses: DEFAULT_ALLOWED_DATA_CLASSES, maxOutboundChars: 12_000 });
+      return JSON.stringify({ systemPrompt, wire, tools });
+    };
+    expect(sent({ unanswered: ["Words nobody answered"] })).toBe(sent({}));
+  });
+
   it("maps turn-local refs back to canonical IDs and rejects unknown or forged references", () => {
     const input: ModelInput = {
       context: makeTestContext(),
