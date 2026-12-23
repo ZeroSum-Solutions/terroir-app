@@ -1,7 +1,7 @@
 import { physicalContext } from "@/adapters/pilot/physical-api";
 import { readPhysicalStock } from "@/adapters/pilot/physical-stock";
 import { readExactPackageBottles, readPagedStockSummary } from "@/adapters/pilot/stock-query";
-import { sameScope } from "@/domains/custody/contract";
+import { custodyId, sameScope } from "@/domains/custody/contract";
 import {
   decodeStockCursor,
   exactPackageBottlesResponseSchema,
@@ -10,7 +10,7 @@ import {
   resolveStockCursorSecret,
   StockCursorError,
 } from "@/domains/custody/stock-page";
-import { stockWorkspaceSchema } from "@/domains/custody/stock-read";
+import { FINISHED_BOTTLES_MAX, STOCK_TOO_LARGE_MESSAGE, StockTooLargeError, stockWorkspaceSchema } from "@/domains/custody/stock-read";
 import { NO_STORE, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
 import { noteFailure } from "@/lib/observability/note-failure";
 
@@ -27,6 +27,12 @@ async function confirmFinalAuthority(
   return null;
 }
 
+/** `bottleId`, repeated: finished bottles the screen still refers to. Null when the list is not usable. */
+export function parseFinishedBottleIds(searchParams: URLSearchParams): string[] | null {
+  const parsed = custodyId.array().max(FINISHED_BOTTLES_MAX).safeParse(searchParams.getAll("bottleId"));
+  return parsed.success ? [...new Set(parsed.data)] : null;
+}
+
 export async function GET(request: Request) {
   try {
     const context = await physicalContext(request);
@@ -35,7 +41,19 @@ export async function GET(request: Request) {
     const searchParams = new URL(request.url).searchParams;
     const modes = searchParams.getAll("mode");
     if (modes.length === 0) {
-      const stock = await readPhysicalStock(context.client, context.scope);
+      const finishedIds = parseFinishedBottleIds(searchParams);
+      if (!finishedIds) return pilotJson("Choose a valid stock request.", 400);
+      let stock;
+      try {
+        stock = finishedIds.length === 0 ? await readPhysicalStock(context.client, context.scope)
+          : await readPhysicalStock(context.client, context.scope, undefined, finishedIds);
+      } catch (error) {
+        if (!(error instanceof StockTooLargeError)) throw error;
+        const denied = await confirmFinalAuthority(request, context);
+        if (denied) return denied;
+        return Response.json({ code: "stock_too_large", message: STOCK_TOO_LARGE_MESSAGE, actorUserId: context.actorUserId, scope: context.scope },
+          { status: 413, headers: NO_STORE });
+      }
       const body = stockWorkspaceSchema.parse({
         ...stock,
         scope: context.scope,

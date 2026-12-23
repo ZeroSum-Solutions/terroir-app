@@ -24,6 +24,7 @@
 import { describe, expect, test } from "vitest";
 
 import { readStockSummary } from "@/adapters/pilot/stock-query/stock-summary";
+import { readPhysicalStock } from "@/adapters/pilot/physical-stock";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { createReadToolRegistry, ToolRefusal, type ToolContext, type ToolScope } from "@/domains/agents/tools";
 import { context, fakePorts } from "@/domains/agents/tools/fixtures.test-helper";
@@ -181,6 +182,17 @@ end $more$;`);
       const viaFull = await answers(fullDb);
       expect(viaSummary).toEqual(viaFull);
       expect(Object.values(viaSummary).filter((value) => "ok" in (value as object)).length).toBeGreaterThanOrEqual(9);
+
+      // The stock screen counts tracked bottles from balances. The database counts the bottles themselves: same number
+      // per lot, for a signed-in person, with sealed, open and finished bottles and a lot never set up.
+      const screen = await readPhysicalStock(db, custodyScope(scope), now);
+      const { data: counted, error: countError } = await client.from("pilot_stock_lots").select("lot_id,materialized_count")
+        .eq("owner_tenant_id", business).eq("venue_id", a1);
+      expect(countError).toBeNull();
+      const byLot = (rows: [string, number][]) => [...new Map(rows)].sort(([x], [y]) => (x < y ? -1 : 1));
+      expect(byLot(screen.lots.map((lot) => [lot.lotId, lot.materializedCount])))
+        .toEqual(byLot((counted ?? []).map((row) => [String(row.lot_id), Number(row.materialized_count)])));
+      expect(new Set(screen.lots.map((lot) => lot.materializedCount))).toEqual(new Set([0, 4]));
 
       // The large venue: 50,000 more bottles, 40 opened and 10 of them closed again.
       const seedStarted = Date.now();
