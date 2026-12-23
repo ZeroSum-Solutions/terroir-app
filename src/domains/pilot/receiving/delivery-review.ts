@@ -98,12 +98,12 @@ export function prepareDeliveryRow(row: DeliveryRow, input: unknown, cost?: RowC
 }
 export function recordDeliveryRow(row: DeliveryRow, submission: DeliverySubmission, receipt: NonNullable<DeliveryRow["receipt"]>): DeliveryRow {
   const prepared = prepareDeliveryRow(row, submission, row.costRecordId ? { id: row.costRecordId, bound: true } : undefined);
-  if (receipt.operationKey !== prepared.operationKey || prepared.receipt && JSON.stringify(prepared.receipt) !== JSON.stringify(receipt)) throw new Error("delivery_ack_conflict");
+  if (receipt.operationKey !== prepared.operationKey || prepared.receipt && (["operationKey", "receiptId", "committedAt"] as const).some(field => prepared.receipt![field] !== receipt[field])) throw new Error("delivery_ack_conflict");
   return { ...prepared, status: prepared.status === "legacy_pending" || prepared.status === "legacy_recorded" ? "legacy_recorded" : "recorded", receipt, legacyReceiptId: prepared.status === "legacy_pending" ? receipt.receiptId : prepared.legacyReceiptId };
 }
 /**
- * Returns a frozen (never recorded) row to explicit review. The operation key stays, so the caller must hold a `ReleaseProof`, or
- * replace the key right after. A receipt that had no row of its own keeps its count as one entered earlier: what was ordered and
+ * Returns a frozen (never recorded) row to explicit review. The operation key stays, so the caller must hold proof that
+ * nothing is in stock under it, or replace the key right after. A receipt that had no row of its own keeps its count as one entered earlier: what was ordered and
  * what arrived was never written down.
  */
 export function releaseDeliveryRow(row: DeliveryRow): DeliveryRow {
@@ -113,15 +113,12 @@ export function releaseDeliveryRow(row: DeliveryRow): DeliveryRow {
   return deliveryRowSchema.parse({ ...rest, legacyReview, status: "review", submission: null, confirmedRevision: null, revision: row.revision + 1 });
 }
 /**
- * Proof that no stock exists under a frozen row's key. `refused`: the ledger said so. `unsent`: this window froze the row, sent
- * nothing and its cost is not tied to it. `abandoned`: the server gave up this very cost record; for a row from before the mark,
- * the record must have been prepared for its key. Seeing a cost that is still a draft proves nothing: another window may be sending it.
+ * True when a frozen row may open again because the server gave up the cost it was frozen for. Only the row's own mark counts: a row
+ * that was opened and frozen once more under the same operation key is another request, and it may already be in stock. Neither does
+ * a cost that is still a draft prove anything: another window may be sending it.
  */
-export type ReleaseProof = { kind: "refused" | "unsent"; operationKey: string } | { kind: "abandoned"; costRecordId: string; preparedFor: string | null };
-export function isReleasedBy(row: DeliveryRow, proof: ReleaseProof): boolean {
-  if (row.status !== "prepared" && row.status !== "legacy_pending") return false;
-  if (proof.kind !== "abandoned") return row.operationKey === proof.operationKey;
-  return row.costRecordId !== undefined ? row.costRecordId === proof.costRecordId : proof.preparedFor !== null && row.operationKey === proof.preparedFor;
+export function isReleasedBy(row: DeliveryRow, abandonedCostId: string): boolean {
+  return (row.status === "prepared" || row.status === "legacy_pending") && row.costRecordId === abandonedCostId;
 }
 export function zeroDeliveryRow(row: DeliveryRow): DeliveryRow {
   if (row.status !== "review" || row.accepted !== "0" || row.confirmedRevision !== row.revision || deliveryIssues(row).length) throw new Error("delivery_review_incomplete");

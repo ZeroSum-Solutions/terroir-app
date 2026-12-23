@@ -150,6 +150,19 @@ describe("leaving or getting back a cost on the screen", () => {
     await press("Discard this cost"); expect(server.open()).toBeNull(); expect(host.textContent).not.toContain("A cost is open here");
   });
 
+  it.each([true, false])("can do what it asks after a save broke off, also after a reload: %s", async (reload) => {
+    await mount(); await sixReds(); await price("12.00"); await unmount(); await mount(true);
+    const tick = () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!, amount = () => host.querySelector<HTMLInputElement>("#receiving-cost-amount")!;
+    await act(async () => tick().click()); await wait(); server.before = (path, body) => path === "/cost-draft" && body?.action === "prepare" ? unavailable() : undefined;
+    await press("Save to stock"); await wait(); server.before = null; expect(server.submissions).toHaveLength(0);
+    if (reload) { await unmount(); await mount(true); expect(host.querySelector("[data-pilot-receiving-notice]")?.textContent).toContain("tick that it is right"); }
+    else { await press("Try keeping the cost again"); await wait(); }
+    expect(amount().matches(":disabled")).toBe(false); expect(tick().matches(":disabled")).toBe(false); expect(host.querySelector<HTMLInputElement>("#receiving-count")!.disabled).toBe(true);
+    if (!tick().checked) { await act(async () => tick().click()); await wait(); }
+    await press("Send the saved receipt again"); await wait();
+    expect(server.submissions).toMatchObject([{ packageCount: 6, cost: { costMinor: "1200" } }]); expect(host.querySelector("[data-pilot-receiving-recorded]")).not.toBeNull();
+  });
+
   it("gives a cost that comes back on another browser an unchecked row, and saves it from there", async () => {
     await mount(); await sixReds(); await price("10.00"); await unmount(); localStorage.clear();
     await mount();

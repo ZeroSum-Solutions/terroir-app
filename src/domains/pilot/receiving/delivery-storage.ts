@@ -53,21 +53,33 @@ export function safeDeliverySubmission(value: { operationKey: string; approvalId
   return { operationKey: value.operationKey, approvalId: value.approvalId, packageId: value.packageId, packageCount: value.packageCount,
     packageVolumeMl: value.packageVolumeMl, sourceRef: value.sourceRef, expectedActorUserId: receivingId.parse(value.expectedActorUserId) };
 }
-export function adoptLegacyPending(draft: DeliveryDraft, pending: DeliveryPending): DeliveryDraft {
-  const existing = draft.rows.find(row => row.operationKey === pending.submission.operationKey), mark = pending.costRecordId ? { costRecordId: pending.costRecordId } : {};
+/** Gives a request that came back its row. `uuid` is asked only for a new row whose usual id another row of the list already has. */
+export function adoptLegacyPending(draft: DeliveryDraft, pending: DeliveryPending, uuid: () => string = () => crypto.randomUUID()): DeliveryDraft {
+  const { operationKey } = pending.submission, mark = pending.costRecordId ? { costRecordId: pending.costRecordId } : {};
+  // A new search gives a row a new key and keeps its id. The same wine under the old key is still this row, not a second one.
+  const existing = draft.rows.find(row => row.operationKey === operationKey)
+    ?? draft.rows.find(row => row.id === operationKey && row.status === "review" && row.candidate?.approvalId === pending.submission.approvalId);
   if (existing) {
-    if (existing.submission && JSON.stringify(existing.submission) === JSON.stringify(pending.submission)) return draft;
+    if (existing.submission && JSON.stringify(existing.submission) === JSON.stringify(pending.submission)) {
+      // Frozen before rows were marked. The mark is what lets it open again if this cost is given up.
+      if (!pending.costRecordId || existing.costRecordId !== undefined || existing.receipt) return draft;
+      return deliveryDraftSchema.parse({ ...draft, rows: draft.rows.map(row => row === existing ? { ...row, ...mark } : row) });
+    }
     if (existing.status !== "review" || draft.rows.some(row => row.status === "prepared" || row.status === "legacy_pending")) throw new Error("delivery_pending_conflict");
     // Another browser sent this row meanwhile. The request that went out is what may be in stock, so it replaces what is written here.
-    const sent = { ...existing, accepted: String(pending.submission.packageCount), sourceRef: pending.submission.sourceRef, candidate: pending.candidate, status: "legacy_pending" as const, submission: pending.submission, confirmedRevision: null, ...mark };
+    const sent = { ...existing, accepted: String(pending.submission.packageCount), sourceRef: pending.submission.sourceRef, candidate: pending.candidate, operationKey, status: "legacy_pending" as const, submission: pending.submission, confirmedRevision: null, ...mark };
     return deliveryDraftSchema.parse({ ...draft, rows: draft.rows.map(row => row.id === sent.id ? sent : row), activeRowId: sent.id });
   }
   if (draft.rows.length >= 101 || draft.rows.some(row => row.status === "prepared" || row.status === "legacy_pending")) throw new Error("delivery_pending_conflict");
   const sourceRow = Array.from({ length: 101 }, (_, index) => index + 1).find(index => !draft.rows.some(row => row.sourceRow === index));
   if (!sourceRow) throw new Error("delivery_pending_conflict");
-  const row = { ...newDeliveryRow(pending.submission.operationKey, sourceRow, pending.candidate.wineName, pending.submission.sourceRef),
-    accepted: String(pending.submission.packageCount), candidate: pending.candidate, operationKey: pending.submission.operationKey, status: "legacy_pending" as const, submission: pending.submission, ...mark };
+  const row = { ...newDeliveryRow(freeRowId(draft, operationKey, uuid), sourceRow, pending.candidate.wineName, pending.submission.sourceRef),
+    accepted: String(pending.submission.packageCount), candidate: pending.candidate, operationKey, status: "legacy_pending" as const, submission: pending.submission, ...mark };
   return deliveryDraftSchema.parse({ ...draft, rows: [...draft.rows, row], activeRowId: row.id });
+}
+/** A row is usually named after its first operation key. After a new search that name can belong to a row with another key. */
+export function freeRowId(draft: DeliveryDraft, operationKey: string, uuid: () => string): string {
+  return draft.rows.some(row => row.id === operationKey) ? uuid() : operationKey;
 }
 export function readDeliveryDraft(scope: ReceivingScope, uuid: () => string, target = receivingStorage()): DeliveryDraft {
   if (!target) throw new Error("delivery_storage_unavailable");
@@ -131,11 +143,12 @@ function writeDeliveryDraft(draft: DeliveryDraft, target: DraftStorage | null, a
       if (allowReset && !previous.rows.some(row => ["prepared", "legacy_pending"].includes(row.status)) && value.rows.length === 0) { /* Explicit new-delivery action. */ }
       else for (const old of previous.rows.filter(row => row.status !== "review")) {
         const next = value.rows.find(row => row.id === old.id); if (!next) return false;
-        // Safety of this arm rests on its callers: each holds a `ReleaseProof`, or the request was never sent. Only `reopenRow` has no proof:
+        // Safety of this arm rests on its callers: each holds the ledger's refusal or the server's word that the row's cost was given up. Only `reopenRow` has no proof:
         // a person looked at the past receipts first, and the row gets a new key. Do not add a caller without one of these.
         if (["prepared", "legacy_pending"].includes(old.status) && next.status === "review") { if (JSON.stringify(next) !== JSON.stringify(releaseDeliveryRow(old))) return false; } // only the exact release
         else if (["prepared", "legacy_pending"].includes(old.status)) {
-          const normalized = (row: typeof old) => ({ ...row, status: "prepared", receipt: null, legacyReceiptId: null });
+          // An unmarked row may get the mark of its cost. A mark never changes and never goes away here.
+          const marked = old.costRecordId ?? next.costRecordId, normalized = (row: typeof old) => ({ ...row, ...(row === old && marked ? { costRecordId: marked } : {}), status: "prepared", receipt: null, legacyReceiptId: null });
           if (!([old.status, old.status === "prepared" ? "recorded" : "legacy_recorded"].includes(next.status)) || JSON.stringify(normalized(old)) !== JSON.stringify(normalized(next))) return false;
         } else if (JSON.stringify(old) !== JSON.stringify(next)) return false;
       }

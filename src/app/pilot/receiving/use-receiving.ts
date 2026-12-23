@@ -23,8 +23,6 @@ type Selection = { businessId: string; venueId: string };
 type Attempt = { candidate: LookupCandidateView; operationKey: string };
 
 const CHOOSE_ROW = "Choose this wine’s row in the delivery list first, or clear the list.";
-/** A cost that is open for changes again needs its row open too. */
-const ROW_LOCKED = "This browser couldn’t open the row of this receipt for changes again.";
 const FULL = "This delivery already has 100 wines, the most one delivery can hold. Finish its open rows, then start a new delivery for this wine.";
 
 /** Every async response belongs to one context generation; storage owns the exact uncertain attempt. */
@@ -301,7 +299,7 @@ export function useReceiving(initialScope?: Selection) {
       workingRef.current = null; setBusy(false); if (twice) { setNotice(LISTED_TWICE); return; }
     }
     await sendReceipt({ scope, candidate: attempt.candidate, submission, pending, privateRecord }, {
-      cost: { ...cost, abandon: abandonCost }, delivery, froze: costRow.froze, unfreeze: costRow.unfreeze, bound: () => accessActions.current?.cost.isBound() !== false,
+      cost: { ...cost, abandon: abandonCost }, delivery,
       sent: () => setStockChanges(count => count + 1), unkeep: () => setPending(null),
       start: () => { workingRef.current = generation; setInteracted(true); setBusy(true); setNotice(null); setListSave(null); },
       current: () => generation === generationRef.current,
@@ -320,10 +318,9 @@ export function useReceiving(initialScope?: Selection) {
     });
   }
 
-  /** Discards the cost of a receipt that is not in stock. Its row opens again only on the server's proof, or when this window froze it and sent nothing. */
+  /** Discards the cost of a receipt that is not in stock. Its row opens again only once the server says that the cost is given up. */
   async function abandonCost() {
     const generation = generationRef.current, ok = await cost.abandon(); if (!ok || generation !== generationRef.current) return ok;
-    costRow.unfreezeOr("The unsent cost was discarded, but this browser couldn’t open its row for changes again.");
     // The cost came back after its receipt was finished without it, so the form must not offer that receipt again.
     const key = draftRef.current?.attempt?.operationKey;
     if (key && delivery.keptRows().some(row => row.operationKey === key && row.status !== "review" && !isWaiting(row))) { setAttempt(null); setLookup(null); clearEntry("The cost was discarded, but this browser couldn’t clear the receipt form. Reload this page before starting another."); }
@@ -382,10 +379,10 @@ export function useReceiving(initialScope?: Selection) {
     /** Every row of a full list is finished, so the next wine starts a new list. The receipts themselves stay in stock. */
     startNewDelivery: () => { if (workingRef.current === null && !pending && !costBlocked && delivery.clear()) emptyEntry(); },
     cost: { ...cost, abandon: abandonCost,
-      resolveConflict: (keep: "mine" | "theirs") => { const ok = cost.resolveConflict(keep); if (ok) { setNotice(null); costRow.unfreezeOr(ROW_LOCKED); } return ok; },
+      resolveConflict: (keep: "mine" | "theirs") => { const ok = cost.resolveConflict(keep); if (ok) setNotice(null); return ok; },
       retryRetention: async () => {
         const generation = generationRef.current, saved = await cost.retryRetention(); if (!saved || generation !== generationRef.current) return saved;
-        const opened = costRow.unfreezeOr(ROW_LOCKED); if (opened && draftRef.current && saveReceivingDraft(draftRef.current)) { setRecoveryBlocked(false); setNotice(null); } return saved;
+        if (draftRef.current && saveReceivingDraft(draftRef.current)) { setRecoveryBlocked(false); setNotice(null); } return saved;
       } },
     // A search from before the list was loaded belongs to no row of it.
     delivery: { ...delivery, select: (id: string) => workingRef.current === null && delivery.select(id), importText: (text: string) => { const loaded = delivery.importText(text); if (loaded) setLookup(null); return loaded; } }, notice: firstNotice([notice, cost.notice, delivery.notice]), recorded: access !== "verified" || recorded && (() => { try { return "cost" in JSON.parse(recorded.canonicalSubmission) && !cost.canExposePrivate; } catch { return true; } })() ? null : recorded, busy, pending: access === "verified" && (!cost.hasBoundPending || cost.canExposePrivate) ? pending : null, hasBoundPending: cost.hasBoundPending || legacyPending !== null, recoveryBlocked: recoveryBlocked || costBlocked, interacted, selectingKey, search, confirm,

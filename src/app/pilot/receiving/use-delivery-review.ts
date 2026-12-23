@@ -3,9 +3,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { receivingScopeSchema, type ReceivingDraft } from "@/domains/pilot/receiving/review-draft";
 import { confirmDeliveryRow, deliveryDraftSchema, editDeliveryRow, emptyDelivery, isReleasedBy, newDeliveryRow, prepareDeliveryRow, recordDeliveryRow, releaseDeliveryRow, zeroDeliveryRow,
-  type DeliveryDraft, type DeliveryPatch, type DeliveryRow, type ReleaseProof, type RowCost } from "@/domains/pilot/receiving/delivery-review";
+  type DeliveryDraft, type DeliveryPatch, type DeliveryRow, type RowCost } from "@/domains/pilot/receiving/delivery-review";
 import { doubtfulRows, importDeliveryList } from "@/domains/pilot/receiving/delivery-import";
-import { adoptLegacyPending, deliveryChangedElsewhere, readDeliveryDraftSnapshot, safeDeliverySubmission, saveDeliveryDraftAgainst, type DeliveryDraftSnapshot } from "@/domains/pilot/receiving/delivery-storage";
+import { adoptLegacyPending, deliveryChangedElsewhere, freeRowId, readDeliveryDraftSnapshot, safeDeliverySubmission, saveDeliveryDraftAgainst, type DeliveryDraftSnapshot } from "@/domains/pilot/receiving/delivery-storage";
 import type { LookupCandidateView, PilotScopeView, ReceiptSubmission, ReceiptView } from "./receiving-api";
 /** The most rows one list can hold. */
 const MAX_ROWS = 100;
@@ -93,7 +93,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
       let draft = current(), row = draft.rows.find(item => item.id === draft.activeRowId);
       if (!row) {
         if (draft.rows.length >= MAX_ROWS || draft.kind === "csv") throw new Error("delivery_select_source_row");
-        row = newDeliveryRow(operationKey, draft.rows.length + 1, product, sourceRef); draft = { ...draft, activeRowId: row.id, rows: [...draft.rows, row] };
+        row = newDeliveryRow(freeRowId(draft, operationKey, () => crypto.randomUUID()), draft.rows.length + 1, product, sourceRef); draft = { ...draft, activeRowId: row.id, rows: [...draft.rows, row] };
       }
       const next = editDeliveryRow(row, { candidate, operationKey, product, accepted: row.accepted || accepted, sourceRef });
       return retain({ ...draft, rows: draft.rows.map(item => item.id === next.id ? next : item) });
@@ -115,9 +115,9 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
     } catch { return false; }
   }
   function prepare(submission: ReceiptSubmission, cost?: RowCost) { try { const row = current().rows.find(item => item.operationKey === submission.operationKey); return row ? changeRow(prepareDeliveryRow(row, safeDeliverySubmission(submission), cost)) : false; } catch { return false; } }
-  /** True when nothing needed releasing or the released row was retained; false when retention failed. */
-  function release(proof: ReleaseProof) {
-    try { const row = current().rows.find(item => isReleasedBy(item, proof)); if (!row) return true; return changeRow(releaseDeliveryRow(row)); } catch { return false; }
+  /** Opens the row that was frozen for this abandoned cost. True also when no row was; false when that couldn't be kept. */
+  function release(abandonedCostId: string) {
+    try { const row = current().rows.find(item => isReleasedBy(item, abandonedCostId)); if (!row) return true; return changeRow(releaseDeliveryRow(row)); } catch { return false; }
   }
   function acknowledge(submission: ReceiptSubmission, receipt: ReceiptView) {
     try { const draft = current(), row = draft.rows.find(item => item.operationKey === submission.operationKey); if (!row) return false;
@@ -149,7 +149,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
       if (draft.rows.some(row => row.status === "prepared" || row.status === "legacy_pending") || existing && existing.status !== "review"
         || !existing && (draft.kind === "csv" || draft.rows.length >= MAX_ROWS)) { if (draft.activeRowId && draft.activeRowId !== existing?.id) retain({ ...draft, activeRowId: null }); return "refused"; }
       const sourceRow = Math.max(0, ...draft.rows.map(row => row.sourceRow)) + 1;
-      const row = editDeliveryRow(existing ?? newDeliveryRow(operationKey, sourceRow, receipt.query, receipt.sourceRef),
+      const row = editDeliveryRow(existing ?? newDeliveryRow(freeRowId(draft, operationKey, () => crypto.randomUUID()), sourceRow, receipt.query, receipt.sourceRef),
         { product: receipt.query, accepted: receipt.packageCount, sourceRef: receipt.sourceRef, candidate, operationKey });
       return retain({ ...draft, activeRowId: row.id, rows: existing ? draft.rows.map(item => item.id === row.id ? row : item) : [...draft.rows, row] }) ? "open" : "refused";
     } catch { return "refused"; }

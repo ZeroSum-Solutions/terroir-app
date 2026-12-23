@@ -100,13 +100,25 @@ describe("C9 retained version/scope/request integrity", () => {
     const plain = prepareDeliveryRow(draft.rows[0], deliverySubmission());
     expect(() => prepareDeliveryRow(plain, deliverySubmission(), { id: deliveryId(50), bound: false })).toThrow("delivery_cost_conflict");
   });
-  it("opens a frozen row only for its own refusal or its own abandoned cost", () => {
-    const row = reviewedDelivery().rows[0], key = row.operationKey!, plain = prepareDeliveryRow(row, deliverySubmission()), marked = prepareDeliveryRow(row, deliverySubmission(), { id: deliveryId(50), bound: false });
-    const gone = (costRecordId: string, preparedFor: string | null) => ({ kind: "abandoned" as const, costRecordId, preparedFor });
-    expect(isReleasedBy(plain, { kind: "refused", operationKey: key })).toBe(true); expect(isReleasedBy(plain, { kind: "unsent", operationKey: deliveryId(8) })).toBe(false);
-    expect(isReleasedBy(marked, gone(deliveryId(50), null))).toBe(true); expect(isReleasedBy(marked, gone(deliveryId(51), key))).toBe(false);
-    expect(isReleasedBy(plain, gone(deliveryId(50), key))).toBe(true); expect(isReleasedBy(plain, gone(deliveryId(50), null))).toBe(false);
-    expect(isReleasedBy(row, { kind: "refused", operationKey: key })).toBe(false);
+  it("opens a frozen row only for the abandoned cost it is marked with", () => {
+    const row = reviewedDelivery().rows[0], marked = prepareDeliveryRow(row, deliverySubmission(), { id: deliveryId(50), bound: false });
+    expect(isReleasedBy(marked, deliveryId(50))).toBe(true); expect(isReleasedBy(marked, deliveryId(51))).toBe(false);
+    expect(isReleasedBy(prepareDeliveryRow(row, deliverySubmission()), deliveryId(50))).toBe(false); expect(isReleasedBy(row, deliveryId(50))).toBe(false);
+  });
+  it("marks a row that was frozen before rows had marks, and never changes or drops a mark", () => {
+    const draft = reviewedDelivery(), frozen = { ...draft, rows: [prepareDeliveryRow(draft.rows[0], deliverySubmission())] }, pending = { candidate: deliveryCandidate, submission: deliverySubmission() };
+    expect(saveDeliveryDraft(frozen)).toBe(true);
+    const list = () => readDeliveryDraftSnapshot(deliveryScope, () => deliveryId(99)), marked = adoptLegacyPending(frozen, { ...pending, costRecordId: deliveryId(50) });
+    expect(marked.rows).toEqual([{ ...frozen.rows[0], costRecordId: deliveryId(50) }]); expect(adoptLegacyPending(marked, { ...pending, costRecordId: deliveryId(51) })).toBe(marked);
+    expect(saveDeliveryDraftAgainst(list(), marked)).not.toBeNull();
+    expect(saveDeliveryDraftAgainst(list(), frozen)).toBeNull(); expect(saveDeliveryDraftAgainst(list(), { ...marked, rows: [{ ...marked.rows[0], costRecordId: deliveryId(51) }] })).toBeNull();
+  });
+  it("gives a request its row again after that row got another key, or a free id when it now holds another wine", () => {
+    const draft = reviewedDelivery(), pending = { candidate: deliveryCandidate, submission: deliverySubmission() }, first = pending.submission.operationKey;
+    const again = { ...draft, rows: [{ ...draft.rows[0], id: first, operationKey: deliveryId(60) }], activeRowId: first };
+    expect(adoptLegacyPending(again, pending).rows).toMatchObject([{ id: first, operationKey: first, status: "legacy_pending" }]);
+    const other = { ...again, rows: [{ ...again.rows[0], candidate: { ...deliveryCandidate, approvalId: deliveryId(61), packageId: deliveryId(62) } }] };
+    expect(adoptLegacyPending(other, pending, () => deliveryId(70)).rows).toMatchObject([{ id: first, operationKey: deliveryId(60), status: "review" }, { id: deliveryId(70), operationKey: first, status: "legacy_pending" }]);
   });
   it("puts the request that went out in place of the review of the same receipt", () => {
     const draft = reviewedDelivery(), submission = { ...deliverySubmission(), packageCount: 3 };

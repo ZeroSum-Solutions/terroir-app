@@ -69,12 +69,13 @@ describe("a cost and its receipt, over reloads and windows", () => {
     localStorage.removeItem(Object.keys(localStorage).find((name) => name.includes("private-record"))!);
     const again = await web.open(); expect(again.v.delivery.draft?.rows).toMatchObject([{ status: "review" }]); expect(again.v.cost.draft).toBeNull();
   });
-  it.each([true, false])("opens the row when a failed tie is tried again, also when the price is ticked: %s", async (ticked) => {
-    const first = await web.open(); await web.row(first, "Red", "6", "INV-7"); await web.price(first, "12");
-    web.server.before = (path, body) => path === "/cost-draft" && body?.action === "prepare" ? unavailable() : undefined; await web.save(first); web.server.before = null;
-    expect(first.v.delivery.draft?.rows).toMatchObject([{ status: "prepared" }]); if (!ticked) await act(async () => first.v.cost.setConfirmed(false));
+  it.each(["sent", "discarded"])("keeps the row frozen when a failed tie is tried again, until it is %s", async (how) => {
+    const first = await web.open(); await web.row(first, "Red", "6", "INV-7"); await web.price(first, "12"); await web.failingTie(first);
+    expect(first.v.delivery.draft?.rows).toMatchObject([{ status: "prepared" }]);
     await act(async () => { await first.v.cost.retryRetention(); });
-    expect(first.v.delivery.draft?.rows).toMatchObject([{ status: "review" }]); expect(first.v.recoveryBlocked).toBe(false);
+    expect(first.v.delivery.draft?.rows).toMatchObject([{ status: "prepared" }]); expect(first.v.recoveryBlocked).toBe(false);
+    if (how === "sent") { await web.save(first); expect(first.v.recorded).not.toBeNull(); expect(web.inStock()).toBe(1); return; }
+    await act(async () => { await first.v.cost.abandon(); }); expect(first.v.delivery.draft?.rows).toMatchObject([{ status: "review" }]);
   });
   it("keeps the reference to another receipt's cost when an old window learns that its own is gone", async () => {
     const old = await web.open(); await web.row(old, "Red", "6", "INV-7"); await web.price(old, "12");

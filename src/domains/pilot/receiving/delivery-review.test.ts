@@ -20,6 +20,7 @@ describe("C9 complete delivery comparison", () => {
     expect(() => prepareDeliveryRow(prepared, { ...deliverySubmission(row), packageCount: 5 })).toThrow("delivery_attempt_conflict");
     const receipt = { operationKey: row.operationKey!, receiptId: deliveryId(10), committedAt: "2026-10-15T00:00:00Z" };
     const recorded = recordDeliveryRow(prepared, deliverySubmission(row), receipt); expect(recordDeliveryRow(recorded, deliverySubmission(row), receipt)).toEqual(recorded);
+    expect(recordDeliveryRow(recorded, deliverySubmission(row), { committedAt: receipt.committedAt, receiptId: receipt.receiptId, operationKey: receipt.operationKey }).status).toBe("recorded");
     expect(() => recordDeliveryRow(recorded, deliverySubmission(row), { ...receipt, receiptId: deliveryId(11) })).toThrow("delivery_ack_conflict");
   });
   it("takes the wine away when a row becomes a substitution, and keeps the one chosen after that", () => {

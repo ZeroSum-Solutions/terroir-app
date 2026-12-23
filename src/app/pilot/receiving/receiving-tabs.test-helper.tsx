@@ -41,6 +41,20 @@ export function receivingTabs() {
       await act(async () => tab.v.cost.enable()); await act(async () => { tab.v.cost.setAmount(amount); if (tick) tab.v.cost.setConfirmed(true); }); await wait();
     },
     async save(tab: Tab) { await act(async () => tab.v.confirm(submitEvent)); await wait(); },
+    /** Saves while the server can't tie the cost to its receipt: the row is frozen and nothing goes to the ledger. */
+    async failingTie(tab: Tab) {
+      server.before = (path, body) => path === "/cost-draft" && body?.action === "prepare" ? unavailable() : undefined;
+      await act(async () => tab.v.confirm(submitEvent)); await wait(); server.before = null;
+    },
+    /** Holds the answer to the next request that fits. The server has done its work; `free` lets the answer arrive. */
+    hold(fits: (path: string, body: Record<string, unknown> | null) => boolean) {
+      let free = () => {}, held = false; const gate = new Promise<void>((done) => { free = done; });
+      vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        const path = new URL(String(url), "http://localhost").pathname.replace("/api/pilot/receiving", ""), answer = await server.fetch(url, init);
+        if (!held && fits(path, init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : null)) { held = true; await gate; } return answer;
+      }));
+      return free;
+    },
     /** The ledger takes every receipt from here on, but no answer arrives. `online` ends it. */
     losing() {
       vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
