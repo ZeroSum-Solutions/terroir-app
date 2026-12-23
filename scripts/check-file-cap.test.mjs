@@ -138,7 +138,7 @@ test("files outside the scanned directories and extensions are ignored, and test
 });
 
 test("all hand-written extensions are counted", () => {
-  for (const ext of [".ts", ".tsx", ".mjs", ".js", ".py", ".sql", ".sh"]) {
+  for (const ext of [".ts", ".tsx", ".mjs", ".mts", ".js", ".py", ".sql", ".sh"]) {
     withRepo({ [`scripts/big${ext}`]: lines(CAP + 1) }, {}, (root) => {
       assert.equal(gate(root).status, 1, ext);
     });

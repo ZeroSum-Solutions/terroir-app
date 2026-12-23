@@ -36,7 +36,7 @@ export const eventRowSchema = z.object({
 
 const identitySnapshotSchema = z.object({
   wine_id: custodyId, package_id: custodyId, producer_name: z.string(), wine_name: z.string(),
-  vintage_year: z.number().int().nullable(),
+  vintage_kind: z.enum(["unknown", "non_vintage", "year"]).optional(), vintage_year: z.number().int().nullable(),
 });
 
 export const lotRowSchema = z.object({

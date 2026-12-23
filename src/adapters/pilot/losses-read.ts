@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { custodyId, type CustodyScope } from "@/domains/custody/contract";
 import { lossesRangeSchema, lossesSchema, type Losses, type LossesRange } from "@/domains/custody/losses";
+import { micros } from "@/domains/pilot/reconciliation/contract";
 import { stockIdentityFromSnapshot } from "./physical-stock";
 import type { ReceivingDb } from "./receiving-catalog";
 
@@ -27,7 +28,7 @@ export async function readPilotLosses(client: ReceivingDb, actorUserId: string, 
   try {
     const row = reply.parse(data);
     if (row.tenantId !== scope.tenantId || row.venueId !== scope.venueId
-      || Date.parse(row.from) !== Date.parse(from) || Date.parse(row.to) !== Date.parse(to)) throw new Error("losses_scope_mismatch");
+      || micros(row.from) !== micros(from) || micros(row.to) !== micros(to)) throw new Error("losses_scope_mismatch");
     return lossesSchema.parse({ version: 1, actorUserId, scope, from: row.from, to: row.to, entryCount: row.entryCount, totals: row.totals,
       entries: row.entries.map((entry) => ({ ...entry, identity: stockIdentityFromSnapshot(entry.identity) })),
       truncated: row.entries.length < row.entryCount });

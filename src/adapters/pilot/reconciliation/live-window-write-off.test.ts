@@ -94,6 +94,15 @@ describe("write-offs in a live window", () => {
     expect(result.effects.map((item) => item.id)).toEqual([id(331)]);
   });
 
+  it("still shows a bottle that went missing when an earlier write-off is undone in the same window", async () => {
+    const before = "2026-12-20T15:00:00.000000Z";
+    const result = await row([
+      event(330, "write_off", sealed, gone, before), sealedCount(310, OPEN_OP, 5, OPEN_AT),
+      undo(331, 330, gone, sealed, at("20:00:00")), sealedCount(311, CLOSE_OP, 5, CLOSE_AT),
+    ], { movements: [reason(330, "corked", before)] });
+    expect(result).toMatchObject({ expected: 4500, variance: -750, unexplained: -750, candidates: [] });
+  });
+
   it("fails the read when a write-off has no reason row", async () => {
     await expect(read([
       sealedCount(310, OPEN_OP, 10, OPEN_AT), event(330, "write_off", sealed, gone, at("20:00:00")), sealedCount(311, CLOSE_OP, 9, CLOSE_AT),

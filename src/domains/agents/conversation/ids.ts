@@ -32,7 +32,12 @@ export function canonicalId(id: string): string {
 
 export type TurnIdentity = { proposalId: string; operationKey: string };
 
-export async function deriveTurnIdentity(context: TurnContext): Promise<TurnIdentity> {
+/** What the identity is derived from: the place, the person and the (conversation, turn) pair of a turn context. */
+export type TurnIdentitySource = Readonly<{
+  place: Pick<TurnContext["place"], "businessId" | "venueId">; actor: Pick<TurnContext["actor"], "userId">; conversation: TurnContext["conversation"];
+}>;
+
+export async function deriveTurnIdentity(context: TurnIdentitySource): Promise<TurnIdentity> {
   const base = [LABEL, canonicalId(context.place.businessId), canonicalId(context.place.venueId), canonicalId(context.actor.userId),
     canonicalId(context.conversation.id), context.conversation.turn] as const;
   const [proposalId, operationKey] = await Promise.all([uuidFrom([...base, "proposal"]), uuidFrom([...base, "operation"])]);

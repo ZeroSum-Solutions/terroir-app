@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BUSINESS, PROPOSAL, VENUE, countProposalSummary, countProposalView, countResult, executedResult, proposalView,
 } from "@/domains/agents/proposal-view.test-helper";
+import { jsonResponse, splitChatList } from "./chat-fetch.test-helper";
 import { PilotAssistantSheet, type PilotAssistantSheetProps } from "./pilot-assistant-sheet";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -19,8 +20,13 @@ let container: HTMLDivElement;
 let root: Root;
 let fetchMock: ReturnType<typeof vi.fn>;
 
-const jsonResponse = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+/** Lays the thread out as a browser would: the newest turn starts `at.top` below the top of the content, whatever is scrolled. */
+function layOut(at: { top: number }) {
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const scrolled = container.querySelector('[role="log"]')?.scrollTop ?? 0;
+    return { top: this.hasAttribute("data-turn") ? 100 + at.top - scrolled : 100 } as DOMRect;
+  });
+}
 
 function renderSheet(props: Partial<PilotAssistantSheetProps> = {}) {
   act(() => {
@@ -80,13 +86,14 @@ beforeEach(() => {
   document.body.appendChild(container);
   root = createRoot(container);
   fetchMock = vi.fn();
-  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("fetch", splitChatList(fetchMock));
 });
 
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("PilotAssistantSheet", () => {
@@ -154,17 +161,18 @@ describe("PilotAssistantSheet", () => {
   it("opens the newest turn at its question, and keeps the message box focused while it is sending", async () => {
     let answer!: (response: Response) => void;
     fetchMock.mockReturnValueOnce(new Promise<Response>((resolve) => { answer = resolve; }));
-    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-      return { top: this.hasAttribute("data-turn") ? 400 : 100 } as DOMRect;
-    });
+    const at = { top: 300 };
+    layOut(at);
     renderSheet();
     const input = container.querySelector<HTMLInputElement>('input[type="text"]')!;
     input.focus();
     await submitQuestion("What's in stock here?");
     expect(input.readOnly).toBe(true);
     expect(document.activeElement).toBe(input);
-    await act(async () => answer(jsonResponse(answerBody(CONV_A, VENUE, "6 sealed."))));
     expect(container.querySelector('[role="log"]')?.scrollTop).toBe(288);
+    at.top = 400;
+    await act(async () => answer(jsonResponse(answerBody(CONV_A, VENUE, "6 sealed."))));
+    expect(container.querySelector('[role="log"]')?.scrollTop).toBe(388);
     expect(input.readOnly).toBe(false);
     expect(document.activeElement).toBe(input);
   });
@@ -172,20 +180,32 @@ describe("PilotAssistantSheet", () => {
   it("scrolls to an answer that arrived while the panel was hidden once the panel is shown", async () => {
     let answer!: (response: Response) => void;
     fetchMock.mockReturnValueOnce(new Promise<Response>((resolve) => { answer = resolve; }));
-    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-      return { top: this.hasAttribute("data-turn") ? 400 : 100 } as DOMRect;
-    });
+    const at = { top: 300 };
+    layOut(at);
     renderSheet();
     await submitQuestion("What's in stock here?");
     renderSheet({ visible: false });
+    at.top = 400;
     await act(async () => answer(jsonResponse(answerBody(CONV_A, VENUE, "6 sealed."))));
     const thread = container.querySelector('[role="log"]')!;
-    expect(thread.scrollTop).toBe(0);
-    renderSheet({ visible: true });
     expect(thread.scrollTop).toBe(288);
+    renderSheet({ visible: true });
+    expect(thread.scrollTop).toBe(388);
     thread.scrollTop = 40;
     renderSheet({ visible: false });
     renderSheet({ visible: true });
+    expect(thread.scrollTop).toBe(40);
+  });
+
+  it("leaves the thread where the person scrolled it while the answer was on its way", async () => {
+    let answer!: (response: Response) => void;
+    fetchMock.mockReturnValueOnce(new Promise<Response>((resolve) => { answer = resolve; }));
+    layOut({ top: 300 });
+    renderSheet();
+    await submitQuestion("What's in stock here?");
+    const thread = container.querySelector('[role="log"]')!;
+    thread.scrollTop = 40;
+    await act(async () => answer(jsonResponse(answerBody(CONV_A, VENUE, "6 sealed."))));
     expect(thread.scrollTop).toBe(40);
   });
 
@@ -253,7 +273,7 @@ describe("PilotAssistantSheet", () => {
     expect(retryBody).toEqual(firstBody);
   });
 
-  it("supports reloading and forgetting a conversation", async () => {
+  it("reloads a chat, and New chat starts another without deleting it", async () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse(answerBody(CONV_A, VENUE, "Initial reply.")))
       .mockResolvedValueOnce(jsonResponse({
@@ -261,7 +281,7 @@ describe("PilotAssistantSheet", () => {
         conversation: { id: CONV_A, lastTurn: 1 },
         turns: [{ turn: 1, status: "answered", personText: "Why are we short?", replyText: "Reloaded server reply.", resultKind: "answer", proposalId: null, proposalStatus: null }],
       }))
-      .mockResolvedValueOnce(jsonResponse({ scope: { businessId: BUSINESS, venueId: VENUE }, conversation: { id: CONV_A }, forgotten: true }));
+      .mockResolvedValueOnce(jsonResponse(answerBody(CONV_B, VENUE, "A fresh reply.")));
 
     renderSheet();
     await clickButton("Why are we short?");
@@ -272,9 +292,14 @@ describe("PilotAssistantSheet", () => {
     expect(container.textContent).toContain("Reloaded server reply.");
 
     await clickButton("New chat");
-    expect(fetchMock.mock.calls[2][0]).toBe(`/api/pilot/agent/conversations/${CONV_A}?businessId=${BUSINESS}&venueId=${VENUE}`);
-    expect((fetchMock.mock.calls[2][1] as RequestInit).method).toBe("DELETE");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(container.textContent).not.toContain("Reloaded server reply.");
+
+    await clickButton("Why are we short?");
+    const [first, second] = [0, 2].map((index) => JSON.parse(String((fetchMock.mock.calls[index][1] as RequestInit).body)));
+    expect(second).toMatchObject({ turn: 1 });
+    expect(second.conversationId).toBeUndefined();
+    expect(second.startKey).not.toBe(first.startKey);
   });
 
   it("disables Confirm on a summary-only count proposal until quantities are loaded via GET, while keeping Reject enabled", async () => {

@@ -1,20 +1,21 @@
 import { adviceLabelBinding, type AdviceCandidate, type AdviceRequest, type AdviceScope } from "@/domains/pilot/advice/contract";
 import { evidenceStatus } from "@/domains/pilot/advice/evaluate";
+import { byName, findWines, inStock, type WineSearch } from "@/domains/wine-knowledge/find-wines";
 
 export const SHORTLIST_LIMIT = 8;
 export type EvidenceFilter = "all" | ReturnType<typeof evidenceStatus>;
-const normalize = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 export function availableCandidates(candidates: AdviceCandidate[]): AdviceCandidate[] {
-  return candidates.filter(c => c.sealedPackages > 0 || c.openBottles > 0)
-    .sort((a, b) => a.producerName.localeCompare(b.producerName) || a.wineName.localeCompare(b.wineName) || a.packageId.localeCompare(b.packageId));
+  return candidates.filter(inStock).sort(byName);
 }
-export function searchCandidates(candidates: AdviceCandidate[], query: string, filter: EvidenceFilter, task: AdviceRequest["task"]): AdviceCandidate[] {
-  const terms = normalize(query).trim().split(/\s+/).filter(Boolean);
-  return availableCandidates(candidates).filter(c => {
-    const text = normalize([c.producerName, c.wineName, c.vintageYear ?? c.vintageKind, c.volumeMl, c.packageId,
-      ...c.evidence.flatMap(e => [...e.facts.grapes, e.facts.style, e.facts.sweetness, e.facts.body].filter(Boolean))].join(" "));
-    return terms.every(term => text.includes(term)) && (filter === "all" || evidenceStatus(c, task) === filter);
-  });
+export type StockSearch = { visible: AdviceCandidate[]; /** The closest wines when none has the vintage or size asked for. */ nearest: AdviceCandidate[]; /** Null while the search box is empty. */ search: WineSearch | null };
+/** An empty search lists the stock A to Z. Otherwise the best match comes first, with its reasons. */
+export function searchStock(candidates: AdviceCandidate[], query: string, filter: EvidenceFilter, task: AdviceRequest["task"]): StockSearch {
+  const shown = availableCandidates(candidates).filter(c => filter === "all" || evidenceStatus(c, task) === filter);
+  if (!query.trim()) return { visible: shown, nearest: [], search: null };
+  const search = findWines(shown, query);
+  const byId = new Map(shown.map(c => [c.packageId, c]));
+  const wines = (matches: WineSearch["matches"]) => matches.flatMap(m => byId.get(m.packageId) ?? []);
+  return { visible: wines(search.matches), nearest: wines(search.nearest?.matches ?? []), search };
 }
 /** Selection order is shared by the consent preview and exact request context. */
 export function selectedCandidates(candidates: AdviceCandidate[], ids: readonly string[]): AdviceCandidate[] | null {

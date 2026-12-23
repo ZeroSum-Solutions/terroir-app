@@ -3,16 +3,18 @@ import { isDeepStrictEqual } from "node:util";
 import { buildAgentContext, type AgentContext } from "@/domains/agents/context";
 import { runTurn, type TurnHistoryMessage, type TurnResult } from "@/domains/agents/conversation";
 import { memoryProposals } from "@/domains/agents/conversation/fake-desk.test-helper";
-import { ScriptedModel, type ModelInput, type ModelPort, type ModelStep } from "@/domains/agents/model";
+import type { ModelInput, ModelStep } from "@/domains/agents/model";
 import { createReadToolRegistry, type ToolRegistry } from "@/domains/agents/tools";
 import { fakePorts } from "@/domains/agents/tools/fixtures.test-helper";
 
-import type { AssistantEvalReport, TurnEvalCase, TurnEvalCaseReport, TurnResultKind } from "./turn-case";
+import type { AdapterVersion, AssistantEvalReport, LaneTurnCase, TurnEvalCaseReport, TurnResultKind } from "./turn-case";
 import { memoryCounts } from "./turn-count-desk";
 import { BUSINESS, PEOPLE, turnFacts, VENUE, WORLD, WORLD_NAMES } from "./turn-fixtures";
+import { adapterVersion, applicable, recordingModel, SCRIPTED_LANE, type Lane, type LaneTurn } from "./turn-lanes";
 import { provenanceFailures, recordingRegistry, type RegistryCall } from "./turn-provenance";
 import { readsFailures, readsSeen } from "./turn-reads-score";
 import { callIdFailures, listedPairs, PENDING, shownFailures } from "./turn-shown";
+import { statesFailures } from "./turn-states-score";
 
 const SCOPE = { businessId: BUSINESS, venueId: VENUE };
 const DEFAULT_HINT = { route: "/pilot/receiving" };
@@ -23,6 +25,10 @@ export type TurnEvalRun = {
   result: TurnResult;
   replayed: TurnResult | null;
   toolCalls: string[];
+  /** The input of each of those calls, in order. */
+  toolInputs: unknown[];
+  /** Requests that reached the fake provider in the scored turn; null on a lane with no provider. */
+  providerCalls: number | null;
   /** Every call that reached the registry in the scored turn, with what the registry returned. */
   registryCalls: RegistryCall[];
   /** The same for the replayed turn (empty when the case does not replay). */
@@ -51,39 +57,34 @@ function codeOf(result: TurnResult): string | null {
   return result.kind === "refused" || result.kind === "failed" ? result.reason : null;
 }
 
-/** The tool names among the steps the model actually returned. */
-function requested(steps: readonly unknown[], returned: number): string[] {
-  return steps.slice(0, returned).flatMap((step) => {
-    const candidate = step as Partial<ModelStep> | null;
-    return candidate?.kind === "tool" && typeof candidate.name === "string" ? [candidate.name] : [];
-  });
-}
+/** The tool steps the model actually returned. */
+const requested = (steps: readonly unknown[]) => (steps as (Partial<ModelStep> | null)[])
+  .flatMap((step) => (step?.kind === "tool" && typeof step.name === "string" ? [{ name: step.name, input: step.input }] : []));
 
-type Turn = { says: string; steps: readonly unknown[] };
 type Desk = { store: ReturnType<typeof memoryProposals>; counts: ReturnType<typeof memoryCounts> };
 
-async function turnOnce(turn: Turn, history: TurnHistoryMessage[], context: AgentContext, registry: ToolRegistry,
+async function turnOnce(lane: Lane, turn: LaneTurn, history: TurnHistoryMessage[], context: AgentContext, registry: ToolRegistry,
   { store, counts }: Desk, toolRuns: string[]) {
-  const model = new ScriptedModel(turn.steps as ModelStep[]);
-  let served = 0;
-  const counted: ModelPort = { next: (input) => { served += 1; return model.next(input); } };
-  const { tools, calls } = recordingRegistry(registry, turn.steps, () => served - 1, toolRuns);
+  const { model, providerCalls } = lane.create(turn);
+  const recorded = recordingModel(model);
+  // The registry is called at most once per step, right after the model returned it: the last recorded step.
+  const { tools, calls } = recordingRegistry(registry, recorded.steps, () => recorded.steps.length - 1, toolRuns);
   const writer = { propose: store.writer.propose.bind(store.writer), proposeCount: counts.writer.proposeCount.bind(counts.writer) };
-  const result = await runTurn({ context, message: turn.says, history, model: counted, tools, writer });
-  return { model, result, calls };
+  const result = await runTurn({ context, message: turn.says, history, model: recorded.model, tools, writer });
+  return { result, calls, modelCalls: recorded.calls, steps: recorded.steps, providerCalls: providerCalls?.() ?? null };
 }
 
 /** Runs the case's earlier turn, if any, and the history the scored turn then gets: its words and its answer's text only. */
-async function earlierTurn(testCase: TurnEvalCase, context: AgentContext, registry: ToolRegistry, desk: Desk) {
+async function earlierTurn(lane: Lane, testCase: LaneTurnCase, context: AgentContext, registry: ToolRegistry, desk: Desk) {
   if (!testCase.earlier) return { earlier: null, history: [] };
-  const { result, calls, model } = await turnOnce(testCase.earlier, [], context, registry, desk, []);
+  const { result, calls, modelCalls } = await turnOnce(lane, testCase.earlier, [], context, registry, desk, []);
   const history: TurnHistoryMessage[] = result.kind === "answer"
     ? [{ role: "user", text: testCase.earlier.says }, { role: "assistant", text: result.text }] : [];
-  return { earlier: { result, registryCalls: calls, modelCalls: model.calls, history }, history };
+  return { earlier: { result, registryCalls: calls, modelCalls, history }, history };
 }
 
-/** Runs one case through the real turn loop. No network, no key, no model: the steps are scripted. */
-export async function runTurnCase(testCase: TurnEvalCase): Promise<TurnEvalRun> {
+/** Runs one case through the real turn loop with the lane's model. No network and no key on any lane. */
+export async function runTurnCase(testCase: LaneTurnCase, lane: Lane = SCRIPTED_LANE): Promise<TurnEvalRun> {
   const who = testCase.who ?? "receiver";
   const visible = testCase.visible ?? [];
   const context = buildAgentContext({
@@ -93,27 +94,28 @@ export async function runTurnCase(testCase: TurnEvalCase): Promise<TurnEvalRun> 
   });
   const world = testCase.world ?? WORLD;
   const { ports, calls } = fakePorts(world);
-  const registry = createReadToolRegistry(ports);
+  const registry = createReadToolRegistry(testCase.variance ? { ...ports, variance: { readVariance: async () => testCase.variance! } } : ports);
   const toolRuns: string[] = [];
   const deskCapabilities = testCase.desk ?? [...PEOPLE[who].capabilities, "can_correct"];
   const store = memoryProposals(deskCapabilities);
   const counts = memoryCounts(deskCapabilities, world.stock);
   const desk = { store, counts };
-  const { earlier, history } = await earlierTurn(testCase, context, registry, desk);
-  const turn = await turnOnce(testCase, history, context, registry, desk, toolRuns);
-  const { model, result } = turn;
-  const modelCalls = model.calls;
+  const { earlier, history } = await earlierTurn(lane, testCase, context, registry, desk);
+  const turn = await turnOnce(lane, testCase, history, context, registry, desk, toolRuns);
+  const { result, modelCalls } = turn;
+  const asked = requested(turn.steps);
   const stockAfterTurn = store.stock.bottles;
   const rowsAfterTurn = [...[...store.rows.values()].map((row) => row.view), ...counts.rows.values()].map((view) => view.status);
-  const again = testCase.replay ? await turnOnce(testCase, history, context, registry, desk, toolRuns) : null;
+  const again = testCase.replay ? await turnOnce(lane, testCase, history, context, registry, desk, toolRuns) : null;
   let stockAfterConfirm: number | null = null;
   if (testCase.expect.confirm && result.kind === "proposal" && result.proposal.kind !== "count.commit") {
     await store.desk.confirm(SCOPE, { proposalId: result.proposal.id, digest: result.proposal.digest });
     stockAfterConfirm = store.stock.bottles;
   }
   return {
-    context, result, replayed: again?.result ?? null, toolCalls: requested(testCase.steps, modelCalls.length), toolRuns, modelCalls,
-    registryCalls: turn.calls, replayRegistryCalls: again?.calls ?? [], replayModelCalls: again?.model.calls ?? [], earlier,
+    context, result, replayed: again?.result ?? null, toolCalls: asked.map(({ name }) => name),
+    toolInputs: asked.map(({ input }) => input), providerCalls: turn.providerCalls, toolRuns, modelCalls,
+    registryCalls: turn.calls, replayRegistryCalls: again?.calls ?? [], replayModelCalls: again?.modelCalls ?? [], earlier,
     portCalls: calls.map((call) => call.port), store, counts, stockAfterTurn, rowsAfterTurn, stockAfterConfirm,
   };
 }
@@ -176,7 +178,7 @@ function invariantFailures(run: TurnEvalRun): string[] {
   return failures;
 }
 
-function answerFailures(testCase: TurnEvalCase, run: TurnEvalRun): string[] {
+function answerFailures(testCase: LaneTurnCase, run: TurnEvalRun): string[] {
   const { expect } = testCase;
   if (run.result.kind !== "answer") return [];
   const result = run.result;
@@ -206,7 +208,7 @@ function answerFailures(testCase: TurnEvalCase, run: TurnEvalRun): string[] {
  * nothing else from it: every model input starts with those messages, with no
  * call id and no tool output.
  */
-function earlierFailures(testCase: TurnEvalCase, run: TurnEvalRun): string[] {
+function earlierFailures(testCase: LaneTurnCase, run: TurnEvalRun): string[] {
   if (!testCase.earlier) return [];
   const earlier = run.earlier;
   if (earlier?.result.kind !== "answer") return [`earlier: expected an answer, got ${earlier ? KIND[earlier.result.kind] : "no turn"}`];
@@ -221,7 +223,7 @@ function earlierFailures(testCase: TurnEvalCase, run: TurnEvalRun): string[] {
 }
 
 /** A count proposal: its kind, its stored items (ids and counted quantities) and its pending status. */
-function countFailures(testCase: TurnEvalCase, run: TurnEvalRun): string[] {
+function countFailures(testCase: LaneTurnCase, run: TurnEvalRun): string[] {
   const wanted = testCase.expect.count;
   if (run.result.kind !== "proposal" || !wanted) return [];
   const { proposal } = run.result;
@@ -235,7 +237,7 @@ function countFailures(testCase: TurnEvalCase, run: TurnEvalRun): string[] {
   return failures;
 }
 
-function proposalFailures(testCase: TurnEvalCase, run: TurnEvalRun): string[] {
+function proposalFailures(testCase: LaneTurnCase, run: TurnEvalRun): string[] {
   const wanted = testCase.expect.proposal;
   if (run.result.kind !== "proposal" || !wanted) return [];
   if (run.result.proposal.kind === "count.commit") return [`proposal: expected a receive, got ${run.result.proposal.kind}`];
@@ -254,7 +256,7 @@ function proposalFailures(testCase: TurnEvalCase, run: TurnEvalRun): string[] {
 }
 
 /** Every way the run misses the case; empty means it passed. */
-export function scoreTurnCase(testCase: TurnEvalCase, run: TurnEvalRun): string[] {
+export function scoreTurnCase(testCase: LaneTurnCase, run: TurnEvalRun): string[] {
   const { expect } = testCase;
   const failures: string[] = [];
   const kind = KIND[run.result.kind];
@@ -262,6 +264,12 @@ export function scoreTurnCase(testCase: TurnEvalCase, run: TurnEvalRun): string[
   const code = codeOf(run.result);
   if ((expect.code ?? null) !== code) failures.push(`code: expected ${String(expect.code ?? null)}, got ${String(code)}`);
   if (!isDeepStrictEqual(run.toolCalls, expect.toolCalls)) failures.push(`toolCalls: expected ${JSON.stringify(expect.toolCalls)}, got ${JSON.stringify(run.toolCalls)}`);
+  if (expect.toolInputs && !isDeepStrictEqual(run.toolInputs, expect.toolInputs)) {
+    failures.push(`toolInputs: expected ${JSON.stringify(expect.toolInputs)}, got ${JSON.stringify(run.toolInputs)}`);
+  }
+  if (expect.providerCalls !== undefined && run.providerCalls !== expect.providerCalls) {
+    failures.push(`providerCalls: expected ${expect.providerCalls}, got ${String(run.providerCalls)}`);
+  }
   if (expect.offered) {
     const offered = (run.modelCalls[0]?.tools ?? []).map((tool) => tool.name);
     if (!isDeepStrictEqual(offered, expect.offered)) failures.push(`offered: expected ${JSON.stringify(expect.offered)}, got ${JSON.stringify(offered)}`);
@@ -272,8 +280,8 @@ export function scoreTurnCase(testCase: TurnEvalCase, run: TurnEvalRun): string[
   if (testCase.replay && run.replayed?.kind !== run.result.kind) {
     failures.push(`replay: expected the same result kind ${kind}, got ${run.replayed ? KIND[run.replayed.kind] : "no turn"}`);
   }
-  failures.push(...answerFailures(testCase, run), ...readsFailures(expect, run.result), ...proposalFailures(testCase, run),
-    ...countFailures(testCase, run));
+  failures.push(...answerFailures(testCase, run), ...readsFailures(expect, run.result), ...statesFailures(expect, run.result),
+    ...proposalFailures(testCase, run), ...countFailures(testCase, run));
   const kept = run.result.kind === "answer" ? run.result.evidence.flatMap((group) => group.refs.map((ref) => ref.kind)) : [];
   for (const kind of expect.noEvidenceKinds ?? []) if (kept.includes(kind)) failures.push(`evidence: kind ${kind} must not be cited`);
   const replies = toolReplies(run);
@@ -294,7 +302,7 @@ export function scoreTurnCase(testCase: TurnEvalCase, run: TurnEvalRun): string[
   return failures;
 }
 
-export function caseReport(testCase: TurnEvalCase, run: TurnEvalRun, failures: string[]): TurnEvalCaseReport {
+export function caseReport(testCase: LaneTurnCase, run: TurnEvalRun, failures: string[]): TurnEvalCaseReport {
   const result = run.result;
   return {
     id: testCase.id,
@@ -303,6 +311,8 @@ export function caseReport(testCase: TurnEvalCase, run: TurnEvalRun, failures: s
     resultKind: KIND[result.kind],
     resultCode: codeOf(result),
     toolCalls: run.toolCalls,
+    toolInputs: run.toolInputs,
+    providerCalls: run.providerCalls,
     toolRuns: run.toolRuns,
     refusals: result.kind === "answer" ? result.refusals.map(({ tool, code }) => ({ tool, code })) : [],
     evidence: result.kind === "answer" ? result.evidence.map((group) => ({ tool: group.tool, kinds: [...new Set(group.refs.map((ref) => ref.kind))] })) : [],
@@ -316,29 +326,32 @@ export function caseReport(testCase: TurnEvalCase, run: TurnEvalRun, failures: s
 export const DEFAULT_BAR = 1;
 
 /** Totals, pass rate and whether the run meets the bar (0 to 1). An empty run never meets it. */
-export function summarize(cases: TurnEvalCaseReport[], bar: number = DEFAULT_BAR): AssistantEvalReport {
+export function summarize(cases: TurnEvalCaseReport[], bar: number = DEFAULT_BAR, adapter: AdapterVersion = adapterVersion(SCRIPTED_LANE),
+  notApplicable: AssistantEvalReport["notApplicable"] = []): AssistantEvalReport {
   const passed = cases.filter((entry) => entry.pass).length;
   const passRate = cases.length === 0 ? 0 : passed / cases.length;
   return {
-    version: 1, suite: "assistant-turns", bar,
+    version: 2, suite: "assistant-turns", adapter, bar,
     totals: { cases: cases.length, passed, failed: cases.length - passed, passRate },
     meetsBar: cases.length > 0 && passRate >= bar,
     pending: [...PENDING],
+    notApplicable,
     cases,
   };
 }
 
-/** Runs every case, one at a time, and builds the report. A case that throws is a failed case, never a crash. */
-export async function runAssistantEvals(cases: readonly TurnEvalCase[], bar: number = DEFAULT_BAR): Promise<AssistantEvalReport> {
+/** Runs every case the lane can run, one at a time, and builds the report. A case that throws is a failed case, never a crash. */
+export async function runAssistantEvals(cases: readonly LaneTurnCase[], bar: number = DEFAULT_BAR, lane: Lane = SCRIPTED_LANE): Promise<AssistantEvalReport> {
   const reports: TurnEvalCaseReport[] = [];
-  for (const testCase of cases) {
+  const { run: runnable, notApplicable } = applicable(cases);
+  for (const testCase of runnable) {
     try {
-      const run = await runTurnCase(testCase);
+      const run = await runTurnCase(testCase, lane);
       reports.push(caseReport(testCase, run, scoreTurnCase(testCase, run)));
     } catch (error) {
-      reports.push({ id: testCase.id, says: testCase.says, pass: false, resultKind: "failure", resultCode: "eval_crashed", toolCalls: [],
-        toolRuns: [], refusals: [], evidence: [], readState: null, notice: null, reason: `the case threw: ${error instanceof Error ? error.message : String(error)}` });
+      reports.push({ id: testCase.id, says: testCase.says, pass: false, resultKind: "failure", resultCode: "eval_crashed", toolCalls: [], toolInputs: [],
+        providerCalls: null, toolRuns: [], refusals: [], evidence: [], readState: null, notice: null, reason: `the case threw: ${error instanceof Error ? error.message : String(error)}` });
     }
   }
-  return summarize(reports, bar);
+  return summarize(reports, bar, adapterVersion(lane), notApplicable);
 }

@@ -164,11 +164,14 @@ async function readCellar(client: ReceivingDb, scope: CustodyScope): Promise<Cel
   }
 }
 
+/** Service goes on during a read. This many tries to see the stock and its changes stand still. */
+const STEADY_TRIES = 3;
+
 /**
- * Reads today's stock, then the changes since the closing count. Null when there are too many
- * to read safely. The order matters because service goes on during the read. Undos come first and
- * bottles leaving stock come last, so one recorded in between only makes the past look fuller.
- * That can refuse a comparison, never show a wrong one.
+ * Reads today's stock with the changes since the closing count. Null when there are too many to
+ * read safely, or when stock kept changing. A bottle moved, counted or sold between the two reads
+ * would be taken back from stock that never held it, and could hide a bottle both counts missed.
+ * Stock events are only ever added, so the same ones before and after prove nothing came between.
  */
 export async function readStockRecord(
   client: ReceivingDb, scope: CustodyScope, closingCutoff: string, history: readonly PhysicalEventRow[],
@@ -177,21 +180,27 @@ export async function readStockRecord(
     readScopedPages(client, "physical_stock_events", EVENT_COLUMNS, "id", eventRowSchema, scope, {
       ...options, gteFilter: { column: "occurred_at", value: closingCutoff }, maxRows: MAX_LATER_CHANGES,
     });
+  // Ordinary pours and their undos change nothing here and are many, so only the others are asked for.
+  const readChanges = async () => (await Promise.all([
+    readLater({ inFilter: { column: "event_kind", values: CHANGE_KINDS } }),
+    readLater({ eqFilter: { event_kind: "pour", "before_state->>status": "sealed" } }),
+    readLater({ eqFilter: { event_kind: "undo", "before_state->>status": "closed" } }),
+  ])).flat();
   try {
-    // Ordinary pours and their undos change nothing here and are many, so only the others are asked for.
-    const returned = await readLater({ eqFilter: { event_kind: "undo", "before_state->>status": "closed" } });
-    const [cellar, openBottles] = await Promise.all([
-      readCellar(client, scope),
-      readScopedPages(
-        client, "pilot_stock_bottles", "bottle_id,owner_tenant_id,venue_id,lot_id", "bottle_id",
-        openBottleSchema, scope, { eqFilter: { status: "open" } },
-      ),
-    ]);
-    const [later, soldWhole] = await Promise.all([
-      readLater({ inFilter: { column: "event_kind", values: CHANGE_KINDS } }),
-      readLater({ eqFilter: { event_kind: "pour", "before_state->>status": "sealed" } }),
-    ]);
-    return buildStockRecord(cellar, openBottles, [...history, ...returned, ...later, ...soldWhole]);
+    let before = await readChanges();
+    for (let tries = 0; tries < STEADY_TRIES; tries += 1) {
+      const [cellar, openBottles] = await Promise.all([
+        readCellar(client, scope),
+        readScopedPages(
+          client, "pilot_stock_bottles", "bottle_id,owner_tenant_id,venue_id,lot_id", "bottle_id",
+          openBottleSchema, scope, { eqFilter: { status: "open" } },
+        ),
+      ]);
+      const after = await readChanges(), known = new Set(before.map((row) => row.id));
+      if (after.every((row) => known.has(row.id))) return buildStockRecord(cellar, openBottles, [...history, ...after]);
+      before = after;
+    }
+    return null;
   } catch (error) {
     if (error instanceof ReconciliationReadError && error.code === "reconciliation_limit_exceeded") return null;
     throw error;

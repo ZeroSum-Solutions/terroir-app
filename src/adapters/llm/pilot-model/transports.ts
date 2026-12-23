@@ -36,6 +36,8 @@ export type ExecuteProviderStepInput = Readonly<{
   payload: RedactedOutboundPayload;
   deadlineMs: number;
   fetchImpl?: typeof fetch;
+  /** The person's Stop. It cancels the request and rejects with its own reason, never as a timeout. */
+  signal?: AbortSignal;
 }>;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -217,8 +219,11 @@ export async function executeProviderStep(input: ExecuteProviderStepInput): Prom
     : { "content-type": "application/json", authorization: `Bearer ${config.apiKey}` };
   const requestBody = isAnthropic ? buildAnthropicBody(config, payload) : buildOpenAiBody(config, payload);
 
+  input.signal?.throwIfAborted();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), deadlineMs);
+  const stop = () => controller.abort();
+  input.signal?.addEventListener("abort", stop, { once: true });
   let rawText: string;
   try {
     let response: Response;
@@ -242,8 +247,12 @@ export async function executeProviderStep(input: ExecuteProviderStepInput): Prom
       if (isAbortError(controller.signal, error)) throw new ProviderTransportError("timeout", "Provider request exceeded deadline.");
       throw new ProviderTransportError("unavailable", "Provider response body stream failed.");
     }
+  } catch (error) {
+    input.signal?.throwIfAborted();
+    throw error;
   } finally {
     clearTimeout(timer);
+    input.signal?.removeEventListener("abort", stop);
   }
 
   let json: unknown;
