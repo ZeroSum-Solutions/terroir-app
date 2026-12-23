@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { pauseReads } from "@/lib/pilot/read-fetch";
+import { pauseReads, READ_LIMIT_MS, READ_TIMEOUT_MESSAGE } from "@/lib/pilot/read-fetch";
 import { clearSetupStorage, readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, type Sent } from "./setup-api";
 
 const ACCOUNT = "00000000-0000-4000-8000-0000000000a1";
@@ -20,6 +20,45 @@ describe("requests while someone signs out", () => {
     expect(await sendSetup("/write", z.object({}), { body })).toEqual({ ok: true, data: {} }); expect(sent).toEqual(["/write"]);
     resume();
     expect(await reading).toEqual({ ok: true, data: {} }); expect(sent).toEqual(["/write", "/read"]);
+  });
+});
+
+describe("a slow connection", () => {
+  const URL = "/api/pilot/setup";
+  const never = () => new Promise<never>(() => undefined);
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it.each([
+    ["never answers", never],
+    ["stops halfway through its answer", async () => ({ ok: true, status: 200, json: never })],
+  ])("ends a read that %s at the limit and says why", async (_how, answer) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(answer));
+    const settled = vi.fn();
+    void sendSetup(URL, z.object({})).then(settled);
+    await vi.advanceTimersByTimeAsync(READ_LIMIT_MS - 1);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toHaveBeenCalledWith({ ok: false, status: 0, code: "TIMEOUT", message: READ_TIMEOUT_MESSAGE });
+  });
+
+  it("never cuts a write short, because it may already be saved", async () => {
+    vi.useFakeTimers();
+    const send = vi.fn((_url: string, _init?: RequestInit) => never());
+    vi.stubGlobal("fetch", send);
+    const settled = vi.fn();
+    void sendSetup(URL, z.object({}), { body: {} }).then(settled);
+    await vi.advanceTimersByTimeAsync(READ_LIMIT_MS * 10);
+    expect(settled).not.toHaveBeenCalled();
+    expect(send.mock.calls[0][1]?.signal?.aborted ?? false).toBe(false);
+  });
+
+  it("stays quiet when the page stops the read itself", async () => {
+    vi.stubGlobal("fetch", vi.fn(never));
+    const page = new AbortController();
+    const sent = sendSetup(URL, z.object({}), { signal: page.signal });
+    page.abort();
+    expect(await sent).toMatchObject({ ok: false, code: "ABORTED", message: "" });
   });
 });
 

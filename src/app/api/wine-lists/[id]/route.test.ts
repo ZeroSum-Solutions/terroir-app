@@ -295,6 +295,33 @@ describe("PATCH /api/wine-lists/[id]", () => {
     expect(res.status).toBe(422);
   });
 
+  it("rejects a slug guests could not open with 422", async () => {
+    mockRequireRole.mockResolvedValue({ supabase: makeSupabase([{ id: "list-a", restaurant_id: "restaurant-A" }]), restaurantId: "restaurant-A", user: { id: "u1" } });
+    lastUpdatePayload = null;
+    const res = await PATCH(patchRequest({ slug: " Ab " }), { params: Promise.resolve({ id: "list-a" }) });
+    expect(res.status).toBe(422); expect(await res.json()).toMatchObject({ error: { message: "Slug must be at least 3 characters." } }); expect(lastUpdatePayload).toBeNull();
+  });
+
+  it("keeps the address the list already has when it breaks the rules for a new one", async () => {
+    mockRequireRole.mockResolvedValue({ supabase: makeSupabase([{ id: "list-a", restaurant_id: "restaurant-A", slug: "-abc" }]), restaurantId: "restaurant-A", user: { id: "u1" } });
+    const params = Promise.resolve({ id: "list-a" });
+    expect((await PATCH(patchRequest({ name: "Dinner", slug: "-abc" }), { params })).status).toBe(200); expect(lastUpdatePayload).toEqual({ name: "Dinner", slug: "-abc" });
+    expect((await PATCH(patchRequest({ slug: "-new" }), { params })).status).toBe(422);
+  });
+
+  it.each(["Winter Menu", "Winter"])("never calls the list's own old address taken, though another list has it in lower case: %s", async (slug) => {
+    mockRequireRole.mockResolvedValue({ supabase: makeSupabase([{ id: "list-a", restaurant_id: "restaurant-A", slug }, { id: "list-b", restaurant_id: "restaurant-A", slug: slug.toLowerCase() }]), restaurantId: "restaurant-A", user: { id: "u1" } });
+    expect((await PATCH(patchRequest({ slug }), { params: Promise.resolve({ id: "list-a" }) })).status).toBe(200); expect(lastUpdatePayload).toEqual({ slug });
+  });
+
+  it("answers 500, not \"invalid address\", when the list can't be read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    callOverrides = [{ error: { message: "password=super-secret" } }];
+    mockRequireRole.mockResolvedValue({ supabase: makeSupabase([{ id: "list-a", restaurant_id: "restaurant-A", slug: "-abc" }]), restaurantId: "restaurant-A", user: { id: "u1" } });
+    const res = await PATCH(patchRequest({ slug: "-abc" }), { params: Promise.resolve({ id: "list-a" }) });
+    expect(res.status).toBe(500); expect(await res.text()).not.toContain("super-secret"); expect(lastUpdatePayload).toBeNull();
+  });
+
   it("rejects slug that is too long with 422", async () => {
     const supabase = makeSupabase([
       { id: "list-a", restaurant_id: "restaurant-A" },

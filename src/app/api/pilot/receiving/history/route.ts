@@ -1,9 +1,9 @@
 import { createClient } from "@/lib/supabase/server";
 import { NO_STORE, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
-import { createAuthorityAdapter, type ReceivingDb } from "@/adapters/pilot/receiving-catalog";
+import { createAuthorityAdapter, ReceivingAdapterError, type ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { maySeeReceiptCosts, readReceiptCosts } from "@/adapters/pilot/receipt-costs";
-import { readReceiptPage } from "@/adapters/pilot/receiving-history";
-import { parseHistoryRequest } from "@/domains/pilot/receiving/history-page";
+import { readReceiptPage, SEARCH_TOO_LONG } from "@/adapters/pilot/receiving-history";
+import { HISTORY_SEARCH_TOO_LONG, parseHistoryRequest } from "@/domains/pilot/receiving/history-page";
 import { safeErrorCode, safeErrorName } from "@/lib/observability/failure-report";
 import { noteFailure } from "@/lib/observability/note-failure";
 
@@ -35,5 +35,8 @@ export async function GET(request: Request): Promise<Response> {
     const costs = seeCosts ? { costs: await readReceiptCosts(client, scope, page.rows).catch(costsUnread) } : {};
     return Response.json({ scope: { actorUserId: resolution.actorUserId, businessId, venueId },
       permissions: { canReceive: receive.allowed, canCorrect: correct.allowed, canReplace: replace.allowed }, ...page, ...costs }, { headers: NO_STORE });
-  } catch (error) { noteFailure(error); return pilotJson("Receipt history is temporarily unavailable.", 503); }
+  } catch (error) {
+    if (error instanceof ReceivingAdapterError && error.message === SEARCH_TOO_LONG) return pilotJson(HISTORY_SEARCH_TOO_LONG, 400);
+    noteFailure(error); return pilotJson("Receipt history is temporarily unavailable.", 503);
+  }
 }

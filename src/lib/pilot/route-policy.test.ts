@@ -382,10 +382,10 @@ it("admits only the methods of the three wine list routes, and no page yet", () 
   for (const path of ["/pilot/list", "/pilot/list/", "/pilot/list/prices", "/PILOT/list"]) expect(classifyPilotRoute(path, "GET"), path).toBe("denied");
 });
 
-it("admits one method on each exact purchasing, brief, open-age, chat list and delivery match path", () => {
+it("admits one method on each exact purchasing, brief, open-age, chat list, losses and delivery match path", () => {
   const routes = {
     "/api/pilot/purchasing": "GET", "/api/pilot/brief": "GET", "/api/pilot/stock/open-age": "GET",
-    "/api/pilot/agent/conversations": "GET", "/api/pilot/receiving/match": "POST",
+    "/api/pilot/agent/conversations": "GET", "/api/pilot/receiving/match": "POST", "/api/pilot/service/losses": "GET",
   };
   for (const [path, allowed] of Object.entries(routes)) {
     for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {

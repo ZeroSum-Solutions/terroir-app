@@ -94,6 +94,14 @@ describe("wine-list item write failures", () => {
     expect(mocks.refresh).toHaveBeenCalled();
   });
 
+  it("says why a section was refused, in the words the server gives", async () => {
+    mocks.fetch.mockResolvedValue(new Response(JSON.stringify({ error: { code: "forbidden", message: "Managers only." } }), { status: 403, headers: { "Content-Type": "application/json" } }));
+    const alert = vi.fn(); vi.stubGlobal("prompt", () => "Reds"); vi.stubGlobal("alert", alert);
+    const container = await mount();
+    await act(async () => [...container.querySelectorAll("button")].find((node) => node.textContent?.trim() === "Add section")!.click());
+    expect(alert).toHaveBeenCalledExactlyOnceWith("Managers only.");
+  });
+
   it("falls back to a plain message when the response carries none", async () => {
     mocks.fetch.mockResolvedValue(new Response("", { status: 500 }));
 

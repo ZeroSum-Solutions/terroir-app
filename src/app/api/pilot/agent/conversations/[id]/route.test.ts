@@ -72,9 +72,9 @@ describe("GET /api/pilot/agent/conversations/[id]: reload", () => {
       scope: SCOPE,
       conversation: { id: ISSUED, lastTurn: 3 },
       turns: [
-        { turn: 1, status: "answered", personText: "Message 1.", replyText: "Reply 1.", resultKind: "answer", proposalId: null, proposalStatus: null },
-        { turn: 2, status: "answered", personText: "Message 2.", replyText: "Reply 2.", resultKind: "proposal", proposalId: PROPOSAL, proposalStatus: "executed" },
-        { turn: 3, status: "answered", personText: "Message 3.", replyText: "Reply 3.", resultKind: "proposal", proposalId: UNLISTED, proposalStatus: null },
+        { turn: 1, status: "answered", personText: "Message 1.", replyText: "Reply 1.", resultKind: "answer", proposalId: null, proposalStatus: null, proposalUndoState: null },
+        { turn: 2, status: "answered", personText: "Message 2.", replyText: "Reply 2.", resultKind: "proposal", proposalId: PROPOSAL, proposalStatus: "executed", proposalUndoState: "not_undone" },
+        { turn: 3, status: "answered", personText: "Message 3.", replyText: "Reply 3.", resultKind: "proposal", proposalId: UNLISTED, proposalStatus: null, proposalUndoState: null },
       ],
     });
     expect(store.read).toHaveBeenCalledWith(SCOPE, ISSUED, RELOAD_TURN_LIMIT);
@@ -84,11 +84,26 @@ describe("GET /api/pilot/agent/conversations/[id]: reload", () => {
     ]);
   });
 
+  it("says that a confirmed proposal was undone since, which its status alone doesn't", async () => {
+    signIn({ data: [proposalView({ id: PROPOSAL, status: "executed", undoState: "undone" })], error: null });
+    hold(2);
+    expect((await (await get()).json()).turns[1]).toMatchObject({ proposalStatus: "executed", proposalUndoState: "undone" });
+  });
+
+  it("reads the turns before one", async () => {
+    hold(60);
+    const before = (value: string) => GET(new Request(`http://127.0.0.1:3140/api/pilot/agent/conversations/${ISSUED}?before=${value}`), { params: Promise.resolve({ id: ISSUED }) });
+    const newest = (await (await get()).json()).turns;
+    expect([newest[0].turn, newest.at(-1).turn]).toEqual([11, 60]);
+    expect((await (await before("11")).json()).turns.map((turn: { turn: number }) => turn.turn)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    for (const wrong of ["0", "-1", "x", "1.5", ""]) expect((await before(wrong)).status).toBe(400);
+  });
+
   it("reloads a receiving turn exactly as before, reading the receiving list alone when it lists every proposal", async () => {
     hold(2);
     const body = await (await get()).json();
     expect(body.turns[1]).toEqual({ turn: 2, status: "answered", personText: "Message 2.", replyText: "Reply 2.", resultKind: "proposal",
-      proposalId: PROPOSAL, proposalStatus: "executed" });
+      proposalId: PROPOSAL, proposalStatus: "executed", proposalUndoState: "not_undone" });
     expect(person.rpcCalls).toEqual([{ name: "pilot_agent_list_proposals", args: { p_tenant_id: FAKE_BUSINESS_A, p_venue_id: FAKE_VENUE_A1 } }]);
   });
 
@@ -273,7 +288,7 @@ describe("a count turn, proposed through the turn route and reloaded", () => {
     expect(response.status).toBe(200);
     expect((await response.json()).turns).toEqual([{ turn: 1, status: "answered", personText: "Count the reserve on the shelf.",
       replyText: "Here’s a count of 1 open bottle and sealed stock to check. Nothing in stock changes until you confirm it.",
-      resultKind: "proposal", proposalId, proposalStatus: "executed" }]);
+      resultKind: "proposal", proposalId, proposalStatus: "executed", proposalUndoState: "not_undone" }]);
     expect(person.rpcCalls).toEqual([
       { name: "pilot_agent_list_proposals", args: { p_tenant_id: FAKE_BUSINESS_A, p_venue_id: FAKE_VENUE_A1 } },
       { name: "pilot_agent_list_proposals_by_kind", args: { p_tenant_id: FAKE_BUSINESS_A, p_venue_id: FAKE_VENUE_A1, p_kinds: ["count.commit"] } },

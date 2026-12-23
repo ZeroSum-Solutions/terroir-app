@@ -102,24 +102,35 @@ test("wildcard and LAN database bindings cannot admit application startup", () =
     } finally { f.cleanup(); }
   }
 });
-test("environment is scrubbed before the first Node process", async () => {
+test("environment is scrubbed before the first Node process", () => {
+  // The stack check refuses at its last step, so the real script runs its guard, its launcher and
+  // every stand-in, each a Node process, and stops before it looks at the application port.
+  const refused = fixture({}, true, "127.0.0.1", { kong: { Config: { Labels: { "com.supabase.cli.project": "wrong-project" } } } });
   const f = fixture();
   try {
     const preload = join(f.dir, "preload.cjs");
     const executed = join(f.dir, "preload-executed");
     writeFileSync(preload, `require('fs').writeFileSync(${JSON.stringify(executed)}, 'unexpected');`);
-    f.env.NODE_OPTIONS = `--require=${preload}`;
-    // changed: dev-local.sh is run with the port held, so every Node process it
-    // starts before the launch (guard, launcher) runs whatever the machine's port
-    // state; the wrapper launch then reaches the stand-in pnpm, itself a Node process.
-    const viaScript = await withAppPortHeld(() => launch(f));
+    const options = `--require=${preload}`;
+    // The trap works: a Node process that does get the variable leaves the file.
+    assert.equal(spawnSync(process.execPath, ["-e", ""], { env: { ...f.env, NODE_OPTIONS: options }, timeout: 5000 }).status, 0);
+    assert.equal(existsSync(executed), true);
+    rmSync(executed);
+
+    refused.env.NODE_OPTIONS = options;
+    const viaScript = launch(refused);
     assert.notEqual(viaScript.status, 0);
-    assert.match(viaScript.stderr, /EADDRINUSE/);
+    assert.match(viaScript.stderr, /Candidate API\/database container identity\/network\/port is unverified/);
+    assert.equal(existsSync(refused.marker), false);
     assert.equal(existsSync(executed), false);
-    assert.equal(launchWithFreePort(f).status, 0);
+
+    // The same wrapper with a free port reaches the stand-in pnpm, itself a Node process.
+    f.env.NODE_OPTIONS = options;
+    const launched = launchWithFreePort(f);
+    assert.equal(launched.status, 0, launched.stderr);
     assert.equal(existsSync(f.marker), true);
     assert.equal(existsSync(executed), false);
-  } finally { f.cleanup(); }
+  } finally { f.cleanup(); refused.cleanup(); }
 });
 test("failed or malformed status output cannot print credentials", () => {
   for (const body of ["console.log('synthetic-private-sentinel');process.exit(1);", "console.log('synthetic-private-sentinel');"]) {
