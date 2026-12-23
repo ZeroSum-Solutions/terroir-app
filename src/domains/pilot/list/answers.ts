@@ -2,10 +2,10 @@ import type { SavedPrices, SetPricesRequest } from "@/domains/pilot/pricing/cont
 import type { WineLine } from "@/domains/setup/onboarding-contract";
 import type { ListChange, ListChangeAnswer, ListedWine } from "./contract";
 
-/** Case and spacing are not part of a wine's name: the same rule as the database's setup_internal.norm. */
-const norm = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
+/** Case, spacing and how an accent is stored are not part of a wine's name: the rule by which 0185 says "the same wine". */
+const norm = (text: string) => text.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
 
-/** Whether a typed bottle is this wine: the identity rule of 0175, in one place for the page and the route. */
+/** Whether a typed bottle is this wine: in one place for the page and its answers. */
 export function sameWine(line: WineLine, wine: ListedWine): boolean {
   return wine.packageKind === "bottle" && wine.volumeMl === line.volumeMl && wine.vintageKind === line.vintageKind
     && wine.vintageYear === (line.vintageYear ?? null) && norm(wine.producer) === norm(line.producer) && norm(wine.wine) === norm(line.wine);
@@ -17,15 +17,15 @@ export const answersFor = (asked: Asked, answer: Asked): boolean =>
   answer.accountId === asked.accountId && answer.businessId === asked.businessId && answer.venueId === asked.venueId;
 
 /**
- * Whether an answer is the answer to exactly this change. `packageId` is the wine the change was made on. Someone may
- * have listed the corrected wine meanwhile, so "already_listed" also settles a change confirmed for a new wine.
+ * Whether an answer is the answer to exactly this change. `packageId` is the wine the change was made on. The database
+ * replaces only into a wine that is new here, so any other target or outcome is no answer to a replacement.
  */
 export function changeAnswered(change: ListChange, packageId: string, answer: ListChangeAnswer): boolean {
   if (!answersFor(change, answer) || answer.kind !== change.action) return false;
   if (change.action === "remove") return answer.approvalId === change.approvalId && answer.wine.packageId === packageId;
   if (change.action === "put_back") return answer.approvalId !== change.approvalId && answer.wine.packageId === packageId;
-  return answer.kind === "replace" && answer.replaced.packageId === packageId && answer.approvalId !== change.approvalId && sameWine(change.wine, answer.wine)
-    && (change.target.state !== "listed" || answer.approvalId === change.target.approvalId);
+  return answer.kind === "replace" && change.target.state === "new" && answer.outcome === "added" && answer.replaced.packageId === packageId && answer.approvalId !== change.approvalId
+    && sameWine(change.wine, answer.wine);
 }
 
 /** Whether every line of a price save was answered, in order. `packageIds` are the wines of the lines. */

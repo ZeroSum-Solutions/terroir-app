@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SavedPrices, SetPricesRequest } from "@/domains/pilot/pricing/contract";
 import { changeAnswered, pricesAnswered, sameWine } from "./answers";
-import type { ListChange, ListChangeAnswer, ListedWine } from "./contract";
+import { listChangeAnswerSchema, type ListChange, type ListChangeAnswer, type ListedWine } from "./contract";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const who = { accountId: id(90), businessId: id(1), venueId: id(2) };
@@ -13,6 +13,13 @@ describe("the same wine", () => {
     expect(sameWine({ ...typed, producer: "  domaine   TEST ", wine: "ROUGE" }, wine)).toBe(true);
     for (const other of [{ wine: "Rosé" }, { vintageYear: 2021 }, { volumeMl: 375 }, { vintageKind: "unknown" as const, vintageYear: undefined }]) expect(sameWine({ ...typed, ...other }, wine)).toBe(false);
     expect(sameWine(typed, { ...wine, packageKind: "keg" })).toBe(false);
+  });
+
+  it("reads both ways to store an accent as one name, and another accent as another", () => {
+    const accented = { producer: "Ch\u00e2teau Test", wine: "Cuv\u00e9e" }, taken = { producer: "Cha\u0302teau Test", wine: "Cuve\u0301e" };
+    expect(sameWine({ ...typed, ...taken }, { ...wine, ...accented })).toBe(true);
+    expect(sameWine({ ...typed, ...accented }, { ...wine, ...taken })).toBe(true);
+    expect(sameWine({ ...typed, ...accented, wine: "Cuvee" }, { ...wine, ...accented })).toBe(false);
   });
 });
 
@@ -34,17 +41,17 @@ describe("an answer to a list change", () => {
     expect(changeAnswered(back, id(101), { ...removed, kind: "put_back" })).toBe(false);
   });
 
-  it("holds a replacement to the corrected wine and to what the person confirmed about it", () => {
+  it("takes a replacement only as a new wine that was added, for the corrected wine", () => {
     const rose = { ...typed, wine: "Rosé" };
     const replace = (target: Extract<ListChange, { action: "replace" }>["target"]): ListChange => ({ action: "replace", requestKey: id(9), ...who, approvalId: id(201), wine: rose, target });
     const answer = (more: object) => ({ version: 1, kind: "replace", ...who, approvalId: id(202), wine: { ...wine, packageId: id(102), wine: "Rosé" }, replaced: wine, outcome: "added", replayed: false, ...more }) as ListChangeAnswer;
     expect(changeAnswered(replace({ state: "new" }), id(101), answer({}))).toBe(true);
-    expect(changeAnswered(replace({ state: "new" }), id(101), answer({ outcome: "already_listed" }))).toBe(true);
-    expect(changeAnswered(replace({ state: "listed", approvalId: id(202) }), id(101), answer({ outcome: "already_listed" }))).toBe(true);
-    expect(changeAnswered(replace({ state: "listed", approvalId: id(203) }), id(101), answer({ outcome: "already_listed" }))).toBe(false);
-    expect(changeAnswered(replace({ state: "removed", approvalId: id(203) }), id(101), answer({ outcome: "listed_again" }))).toBe(true);
+    for (const outcome of ["already_listed", "listed_again"]) expect(changeAnswered(replace({ state: "new" }), id(101), answer({ outcome }))).toBe(false);
+    for (const state of ["listed", "removed"] as const) expect(changeAnswered(replace({ state, approvalId: id(202) }), id(101), answer({}))).toBe(false);
     expect(changeAnswered(replace({ state: "new" }), id(101), answer({ wine }))).toBe(false);
     expect(changeAnswered(replace({ state: "new" }), id(105), answer({}))).toBe(false);
+    expect(listChangeAnswerSchema.safeParse(answer({})).success).toBe(true);
+    expect(listChangeAnswerSchema.safeParse(answer({ outcome: "already_listed" })).success).toBe(false);
   });
 });
 

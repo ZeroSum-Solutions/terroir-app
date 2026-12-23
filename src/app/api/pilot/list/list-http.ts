@@ -17,6 +17,7 @@ import {
 import { marginsSchema, PRICE_READ_LIMIT, setPricesRequestSchema, type Margins, type PricesAnswer } from "@/domains/pilot/pricing/contract";
 import { NO_STORE, PILOT_UUID, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
 import { noteFailure } from "@/lib/observability/note-failure";
+import { PilotBodyError } from "@/lib/pilot/request-body";
 import { noQuery, setupBody, setupErrorResponse, SetupInputError, setupRoute } from "../setup/setup-http";
 
 /**
@@ -81,8 +82,8 @@ function packageIdsOf(params: Map<string, string>): string[] {
  * An answer with something only an owner may read (removed wines, planned prices, the newest price id) goes back only
  * while the caller is still an owner. Asked last, after the reads.
  */
-async function stillOwner(context: Context, ownerRead: boolean): Promise<boolean> {
-  return !ownerRead || (await readWinePrices(context.client, venueOf(context), [])).canEdit;
+async function stillOwner(client: ReceivingDb, venue: VenueRef): Promise<boolean> {
+  return (await readWinePrices(client, venue, [])).canEdit;
 }
 
 const PAGE_ATTEMPTS = 3;
@@ -112,7 +113,7 @@ export function listGet(request: Request): Promise<Response> {
       readCostAccess(context.client, context.scope),
     ]);
     return listPageSchema.parse({ accountId: context.actorUserId, businessName: context.context.businessName, venueName: context.context.venueName, canSeeMargin, list, prices });
-  }, (context, value) => stillOwner(context, value.list.canEdit || value.prices.canEdit));
+  }, async (context, value) => !(value.list.canEdit || value.prices.canEdit) || stillOwner(context.client, venueOf(context)));
 }
 
 /** `offList=yes` asks for the last prices of wines off the list too. The database refuses it to anyone but an owner. */
@@ -122,7 +123,7 @@ export function pricesGet(request: Request): Promise<Response> {
     if (offList !== undefined && offList !== "yes") throw new SetupInputError();
     return { accountId: context.actorUserId, ...await readWinePrices(context.client, venueOf(context), packageIdsOf(params), { offList: offList === "yes" }) };
   },
-    (context, value) => stillOwner(context, value.canEdit));
+    async (context, value) => !value.canEdit || stillOwner(context.client, venueOf(context)));
 }
 
 /** No cost query is sent without view_cost, and the figures are dropped when that access ended during the read. */
@@ -135,21 +136,43 @@ export async function marginsGet(request: Request): Promise<Response> {
   }, (context) => readCostAccess(context.client, context.scope));
 }
 
+/** Refusals about who is asking. They say nothing about the list, so they need no second look at the caller. */
+const ABOUT_THE_CALLER: ReadonlySet<ListRefusalCode> = new Set(["SETUP_AUTH_REQUIRED", "SETUP_ACTOR_DISABLED", "SETUP_DENIED", "SETUP_NOT_OWNER", "LIST_DENIED", "LIST_OTHER_ACCOUNT"]);
+
+/** Whether the caller may still get an owner's answer. No access at all is a no; a failed read is no answer and goes on as one. */
+async function ownerNow(client: ReceivingDb, venue: VenueRef): Promise<boolean> {
+  try {
+    return await stillOwner(client, venue);
+  } catch (error) {
+    if (error instanceof ListRefusal) return false;
+    throw error;
+  }
+}
+
 /**
  * One change by the account the page was opened with. Another account signed in since then is refused before the
  * database is asked. A refusal is an answer: it goes back only after the session was checked again, like a saved change.
+ * What was saved, and why something was not, is for an owner: someone who stopped being one meanwhile only learns which
+ * of the two happened.
  */
-async function writeRoute<B extends { accountId: string }, T extends object>(request: Request, schema: z.ZodType<B>, work: (client: ReceivingDb, body: B) => Promise<T>): Promise<Response> {
+async function writeRoute<B extends VenueRef & { accountId: string }, T extends object>(request: Request, schema: z.ZodType<B>, work: (client: ReceivingDb, body: B) => Promise<T>): Promise<Response> {
   if (!noQuery(request)) return setupErrorResponse(new SetupInputError());
   return setupRoute<{ value: T & { accountId: string } } | { refused: ListRefusalCode }>(async ({ client, userId }) => {
-    const body = await setupBody(request, schema);
+    const refuse = (error: unknown, code: ListRefusalCode) => { noteFailure(error); return { refused: code }; };
+    let body: B;
+    try {
+      body = await setupBody(request, schema);
+    } catch (error) {
+      if (error instanceof PilotBodyError && error.reason === "too_large") return refuse(error, "SETUP_REQUEST_TOO_LARGE");
+      throw error;
+    }
     try {
       if (body.accountId !== userId) throw new ListRefusal("LIST_OTHER_ACCOUNT");
-      return { value: { ...await work(client, body), accountId: userId } };
+      const value = { ...await work(client, body), accountId: userId };
+      return await ownerNow(client, body) ? { value } : { refused: "LIST_SAVED_ACCESS_ENDED" };
     } catch (error) {
       if (!(error instanceof ListRefusal)) throw error;
-      noteFailure(error);
-      return { refused: error.code };
+      return refuse(error, ABOUT_THE_CALLER.has(error.code) || await ownerNow(client, body) ? error.code : "LIST_NOT_SAVED_ACCESS_ENDED");
     }
   }, (answer) => "refused" in answer ? refusalResponse(answer.refused) : Response.json(answer.value, { headers: NO_STORE }));
 }
