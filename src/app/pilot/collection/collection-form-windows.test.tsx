@@ -71,7 +71,7 @@ async function enterBottles(container: ParentNode, count = "2", source = "My lab
 const bottles = (container: ParentNode) => [field(step3(container), "Wine").value, field(container, "Whole bottles").value, field(container, "Where the bottles are").value];
 const EMPTY = ["", "1", ""], TWO = [id(8), "2", id(6)];
 const stored = () => JSON.parse(localStorage.getItem(formKey)!);
-const adds = () => [...recorded.values()].filter(value => JSON.parse(value).command.kind === "add");
+const adds = () => [...recorded.values()].filter(value => value.startsWith("{") && JSON.parse(value).command.kind === "add");
 /** The device refuses to save the form, and only the form, until `recover`. */
 function formCannotBeSaved() {
   const real = window.localStorage; let full = true;
@@ -361,5 +361,42 @@ describe("a form saved by the version before this one", () => {
     save({}); settle("uncertain"); recorded.set(id(70), canonicalCollectionRequest(request));
     const a = await openWindow(); await press(a, "Check and send again");
     expect(readCollectionJournal(localStorage, data)?.status).toBe("confirmed"); expect(bottles(a)).toEqual(EMPTY); expect(adds()).toHaveLength(1);
+  });
+});
+
+describe("the id after a recorded entry", () => {
+  const add = "Add these bottles", next = (value: string) => value.slice(0, 24) + (parseInt(value.slice(24), 16) + 1).toString(16).padStart(12, "0");
+
+  it("is the same in every window, so a changed number that both show is recorded once", async () => {
+    const a = await openWindow(); await enterBottles(a); const b = await openWindow(), first = stored().entries.add;
+    const answer = answerLater(); await press(a, add); await type(field(b, "Whole bottles"), "3"); await answer();
+    const second = answerLater(); await press(a, add);
+    await type(field(b, "Place name"), "New rack"); expect(stored().entries.add).toBe(next(first));
+    await second();
+    await press(b, add); await press(b, add);
+    expect(adds().map(value => JSON.parse(value).command.packageCount)).toEqual([2, 3]);
+    expect(bottles(b)).toEqual(EMPTY); expect(field(b, "Place name").value).toBe("New rack");
+  });
+
+  it("lets two windows with different numbers under it record both, each once", async () => {
+    const a = await openWindow(); await enterBottles(a); const b = await openWindow();
+    await press(a, add); await enterBottles(a, "5"); const answer = answerLater(); await press(a, add);
+    await type(field(b, "Whole bottles"), "4"); await press(b, KEEP_MINE); expect(stored()).toMatchObject({ count: "4", entries: { add: sent[1].operationKey } });
+    await answer(); expect(bottles(a)).toEqual([id(8), "4", id(6)]);
+    await press(b, add); expect(sent).toHaveLength(2); expect(b.textContent).toContain("Nothing was sent from here. Check your entry, then try again.");
+    await press(b, add);
+    expect(adds().map(value => JSON.parse(value).command.packageCount)).toEqual([2, 5, 4]); expect(bottles(b)).toEqual(EMPTY);
+    await press(a, add); expect(adds()).toHaveLength(3);
+  });
+
+  it("is given to an entry whose id was refused, and what was typed stays", async () => {
+    const a = await openWindow(); await enterBottles(a, "3"); const b = await openWindow(), refused = stored().entries.add;
+    recorded.set(refused, "something else");
+    await press(a, add);
+    expect(a.textContent).toContain("This entry was refused, so it wasn’t recorded. What you typed is kept.");
+    expect(bottles(a)).toEqual([id(8), "3", id(6)]); expect(stored()).toMatchObject({ count: "3", entries: { add: next(refused) } });
+    await press(a, "Got it, reload my collection"); expect(button(a, add).disabled).toBe(false);
+    await press(a, add); expect(adds()).toHaveLength(1); expect(bottles(a)).toEqual(EMPTY);
+    await press(b, add); await press(b, add); expect(adds()).toHaveLength(1); expect(bottles(b)).toEqual(EMPTY);
   });
 });

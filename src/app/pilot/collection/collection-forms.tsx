@@ -12,18 +12,19 @@ import { blankForm, sameValues, type CollectionForm } from "./collection-draft";
 import { FormVersions } from "./form-versions";
 import { KEPT, useCollectionDraft } from "./use-collection-draft";
 export const COLLECTION_INPUT = "min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
-export function CollectionForms({ data, locked, repairLocked = locked, submit, confirmed }: {
+export function CollectionForms({ data, locked, repairLocked = locked, submit, confirmed, rejected }: {
     data: CollectionWorkspace;
     locked: boolean;
     repairLocked?: boolean;
     /** Sends one entry, under the entry’s own id. */ submit: (command: CollectionCommand, entryId: string) => Promise<void>;
     confirmed: CollectionRequest|null;
+    rejected: CollectionRequest|null;
 }) {
     const accessCurrent = useWorkspaceAccess();
     const place = resolveCollectionPlaces(data);
     const placeName = useMemo(() => { const resolve = resolveCollectionPlaces(data); return choiceNames(data.locations.map(l => ({ id: l.id, name: resolve(l.id).label }))); }, [data]);
     const wineName = useMemo(() => choiceNames(data.identities.map(i => ({ id: i.package_id, name: `${i.producer_name} · ${i.wine_name} · ${vintageWords(i)} · ${i.volume_ml} ml` }))), [data]);
-    const { draft, notice, setNotice, ready, blocked, unreadable, hasUnreadableRaw, other, repairBusy, save, choose, recheck, repair } = useCollectionDraft({ data, confirmed, repairLocked, accessCurrent });
+    const { draft, notice, setNotice, ready, blocked, unreadable, hasUnreadableRaw, other, repairBusy, save, choose, recheck, repair } = useCollectionDraft({ data, confirmed, rejected, repairLocked, accessCurrent });
     // Field problems are only for this visit. They are never part of the saved form.
     const [problems, setProblems] = useState<FieldProblems>({});
     const formId = useId();

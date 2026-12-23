@@ -5,7 +5,8 @@ import { readVintage, type CollectionFormDraft, type CollectionStep } from "./co
 /**
  * The saved collection form. Each step holds one entry with its own id, and that id is the key the entry is sent under.
  * The database keeps one record for one key, so an entry can't be recorded twice, whichever window sends it.
- * An entry gets a new id once it is recorded and when the form is cleared.
+ * Once an entry is recorded or refused, the next one’s id follows from its id, so every window gets the same one.
+ * Only clearing the form by hand makes new random ids.
  */
 const STEPS = ["identity", "location", "add"] as const satisfies readonly CollectionStep[];
 const MAX_RECORDED = 50;
@@ -27,6 +28,10 @@ export const FORM_FIELDS = Object.keys(BLANK) as (keyof CollectionFormDraft)[];
 /** An empty form of new entries. */
 export function blankForm(): Omit<CollectionForm, "recorded"> {
   return { ...BLANK, entries: { identity: crypto.randomUUID(), location: crypto.randomUUID(), add: crypto.randomUUID() } };
+}
+/** The id after this one: its last 12 hex digits plus one. */
+export function nextEntryId(id: string): string {
+  return id.slice(0, 24) + ((parseInt(id.slice(24), 16) + 1) % 2 ** 48).toString(16).padStart(12, "0");
 }
 export const sameValues = (a: CollectionFormDraft, b: CollectionFormDraft) => FORM_FIELDS.every(name => a[name] === b[name]);
 
@@ -62,15 +67,20 @@ export function readForm(raw: string, last: () => CollectionRequest | null): Col
   return form;
 }
 
-/** Takes recorded entries out of a form. Values changed since an entry was recorded stay, as an entry of their own. */
-export function withoutRecorded(form: CollectionForm, recorded: RecordedEntry[]): { form: CollectionForm; cleared: boolean; kept: boolean } {
+/**
+ * Takes recorded entries out of a form. Values changed since an entry was recorded stay, as an entry of their own.
+ * A refused entry keeps its values too, under the next id.
+ */
+export function withoutRecorded(form: CollectionForm, recorded: RecordedEntry[], refused: string[] = []): { form: CollectionForm; cleared: boolean; kept: boolean } {
   let next: CollectionForm = { ...form, recorded }, cleared = false, kept = false;
   for (const step of STEPS) {
-    const entry = recorded.find(item => item.id === form.entries[step]);
-    if (!entry) continue;
-    const values = stepValues(step, form), same = values === entry.values;
-    if (same) cleared = true; else if (values !== stepValues(step, { ...form, ...STEP_BLANK[step] })) kept = true;
-    next = { ...next, ...(same ? STEP_BLANK[step] : {}), entries: { ...next.entries, [step]: crypto.randomUUID() } };
+    const values = stepValues(step, form), blank = values === stepValues(step, { ...form, ...STEP_BLANK[step] });
+    let id = form.entries[step], met = false, same = false;
+    for (let entry; (entry = recorded.find(item => item.id === id)) || refused.includes(id); id = nextEntryId(id)) {
+      if (entry) { met = true; same ||= entry.values === values; }
+    }
+    if (same) cleared = true; else if (met && !blank) kept = true;
+    next = { ...next, ...(same ? STEP_BLANK[step] : {}), entries: { ...next.entries, [step]: id } };
   }
   return { form: next, cleared, kept };
 }

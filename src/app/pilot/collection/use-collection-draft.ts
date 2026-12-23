@@ -7,6 +7,7 @@ import { collectionDraftRepairFailure, preserveAndResetCollectionDraft } from ".
 
 const FULL = "This device can’t save your changes, so nothing can be sent.";
 const UNREADABLE = "The form saved on this device can’t be read. Check again, or keep a copy and start fresh. Nothing was sent.";
+const REFUSED = "This entry was refused, so it wasn’t recorded. What you typed is kept. Check it before you send it again.";
 export const KEPT = "Recorded. What was typed since is kept, so check it before you add it.";
 /** What saving did. Only "saved" means this device now holds the form that is shown. */
 type Saved = { state: "saved"; form: CollectionForm; cleared: boolean; kept: boolean; newer: boolean } | { state: "full" | "asked" | "unreadable" | "closed" };
@@ -15,8 +16,8 @@ type Saved = { state: "saved"; form: CollectionForm; cleared: boolean; kept: boo
  * The form this window shows and the one saved on this device, which other windows change too. Every save reads the saved
  * form first. A window with nothing unsaved takes a newer form. One with unsaved typing keeps both and asks.
  */
-export function useCollectionDraft({ data, confirmed, repairLocked, accessCurrent }: {
-  data: CollectionWorkspace; confirmed: CollectionRequest | null; repairLocked: boolean; accessCurrent: () => boolean;
+export function useCollectionDraft({ data, confirmed, rejected, repairLocked, accessCurrent }: {
+  data: CollectionWorkspace; confirmed: CollectionRequest | null; rejected: CollectionRequest | null; repairLocked: boolean; accessCurrent: () => boolean;
 }) {
   const [draft, setDraft] = useState<CollectionForm>(() => ({ ...blankForm(), recorded: [] }));
   const [notice, setNotice] = useState("");
@@ -34,10 +35,12 @@ export function useCollectionDraft({ data, confirmed, repairLocked, accessCurren
   const unsaved = useRef(false);
   /** Entries this window saw recorded. They count as finished only once a form without them is saved. */
   const seen = useRef<RecordedEntry[]>([]);
+  /** Ids this window saw refused. Their entries stay, under the next id. */
+  const refused = useRef<string[]>([]);
   const key = `${collectionStorageKey(data.actorUserId, data.scope.tenantId, data.scope.actorId)}:form`;
   const { actorUserId, scope: { actorId, tenantId } } = data;
   const read = useCallback((raw: string) => readForm(raw, () => {
-    try { return readCollectionJournal(localStorage, { actorUserId, scope: { actorId, tenantId } })?.request ?? null; } catch { return null; }
+    try { const journal = readCollectionJournal(localStorage, { actorUserId, scope: { actorId, tenantId } }); return journal && journal.status !== "rejected" ? journal.request : null; } catch { return null; }
   }), [actorUserId, actorId, tenantId]);
   const show = useCallback((form: CollectionForm) => { mine.current = form; setDraft(form); }, []);
   const cannotRead = useCallback((raw: string | null) => {
@@ -56,16 +59,17 @@ export function useCollectionDraft({ data, confirmed, repairLocked, accessCurren
       try { newer = read(raw); } catch { cannotRead(raw); return { state: "unreadable" }; }
     }
     const recorded = mergeRecorded(newer?.recorded ?? [], wanted.recorded, seen.current);
-    let next = withoutRecorded(wanted, recorded), changed = false;
+    const strip = (form: CollectionForm) => withoutRecorded(form, recorded, refused.current);
+    let next = strip(wanted), changed = false;
     if (raw !== null && newer) {
-      const theirs = withoutRecorded(newer, recorded);
-      changed = !sameValues(theirs.form, withoutRecorded(saved.current.form, recorded).form);
+      const theirs = strip(newer), before = strip(saved.current.form).form;
+      changed = !sameValues(theirs.form, before);
       if (!unsaved.current) next = theirs;
       else if (changed && !sameValues(theirs.form, next.form)) {
         show(next.form); setOther({ raw, form: newer }); setBlocked(true);
         setNotice("This form was changed in another window. Choose which version to keep. Nothing was sent.");
         return { state: "asked" };
-      } else next = { ...next, form: takeEntries(next.form, saved.current.form, theirs.form) };
+      } else next = { ...next, form: takeEntries(next.form, before, theirs.form) };
     }
     show(next.form);
     const nextRaw = JSON.stringify(next.form);
@@ -105,6 +109,16 @@ export function useCollectionDraft({ data, confirmed, repairLocked, accessCurren
       else if (result.cleared) setNotice("Recorded. The form is ready for the next one.");
     });
   }, [ready, confirmed, accessCurrent, save]);
+  useEffect(() => {
+    if (!ready || !rejected || !accessCurrent()) return;
+    const id = rejected.operationKey, shown = () => !refused.current.includes(id) && Object.values(mine.current.entries).includes(id);
+    if (!shown()) return;
+    queueMicrotask(() => {
+      if (!accessCurrent() || !shown()) return;
+      refused.current = [...refused.current, id];
+      if (save().state === "saved") setNotice(REFUSED);
+    });
+  }, [ready, rejected, accessCurrent, save]);
 
   useEffect(() => { const guard = (event: Event) => { if (blocked && (!unreadable || unsaved.current)) {
     event.preventDefault();
@@ -128,7 +142,7 @@ export function useCollectionDraft({ data, confirmed, repairLocked, accessCurren
     if (!accessCurrent() || repairLocked || !unreadable || unreadableRaw.current === undefined || repairController.current) return;
     const controller = new AbortController(); repairController.current = controller; setRepairBusy(true);
     const typed = unsaved.current, recorded = mergeRecorded(mine.current.recorded, seen.current);
-    const fresh: CollectionForm = typed ? withoutRecorded(mine.current, recorded).form : { ...blankForm(), recorded };
+    const fresh: CollectionForm = typed ? withoutRecorded(mine.current, recorded, refused.current).form : { ...blankForm(), recorded };
     try {
       await preserveAndResetCollectionDraft(data, "form", unreadableRaw.current, JSON.stringify(fresh), localStorage, controller.signal);
       if (controller.signal.aborted || !accessCurrent()) return;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { collectionRequestSchema } from "@/domains/pilot/collection/contract";
-import { blankForm, recordedEntry, withoutRecorded, type CollectionForm } from "./collection-draft";
+import { collectionIdSchema, collectionRequestSchema } from "@/domains/pilot/collection/contract";
+import { blankForm, nextEntryId, recordedEntry, withoutRecorded, type CollectionForm } from "./collection-draft";
 import { checkCollectionStep, type CollectionStep } from "./collection-form-check";
 
 const id = (n: number) => `00000000-0000-0000-0000-${n.toString().padStart(12, "0")}`;
@@ -29,5 +29,21 @@ describe("a recorded entry is recognised however its values were typed", () => {
     expect(result).toMatchObject({ cleared: true, kept: false });
     expect(result.form.entries[step]).not.toBe(form.entries[step]);
     expect(checkCollectionStep(step, result.form, data, () => true)).toHaveProperty("problems");
+  });
+});
+
+describe("the next entry's id", () => {
+  it.each([["000000000009", "00000000000a"], ["00000000000f", "000000000010"], ["0123456789ff", "012345678a00"], ["ffffffffffff", "000000000000"]])("after …%s is …%s", (from, to) => {
+    const start = "3f2504e0-4f89-41d3-9a0c-";
+    expect(nextEntryId(start + from)).toBe(start + to); expect(collectionIdSchema.safeParse(nextEntryId(start + from)).success).toBe(true);
+  });
+
+  it("skips every entry that is recorded or refused, and compares what is typed with each", () => {
+    const form: CollectionForm = { ...blankForm(), recorded: [], packageId: id(8), count: "3", addLocation: id(6) }, first = form.entries.add, second = nextEntryId(first), third = nextEntryId(second);
+    const values = (count: number) => JSON.stringify([id(8), count, id(6)]);
+    expect(withoutRecorded(form, [{ id: first, values: values(2) }])).toMatchObject({ kept: true, cleared: false, form: { count: "3", entries: { add: second } } });
+    expect(withoutRecorded(form, [{ id: first, values: values(2) }, { id: second, values: values(3) }])).toMatchObject({ kept: false, cleared: true, form: { count: "1", entries: { add: third } } });
+    expect(withoutRecorded(form, [{ id: second, values: values(2) }], [first])).toMatchObject({ kept: true, form: { count: "3", entries: { add: third } } });
+    expect(withoutRecorded(form, [], [first])).toMatchObject({ kept: false, cleared: false, form: { count: "3", entries: { add: second } } });
   });
 });
