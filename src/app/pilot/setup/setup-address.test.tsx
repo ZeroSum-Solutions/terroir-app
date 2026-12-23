@@ -201,7 +201,7 @@ describe("Back and Forward on set up", () => {
     await act(async () => button("Save venue changes").click());
     await settle();
     expect(posts).toEqual([]);
-    expect(container.textContent).toContain("so nothing was sent");
+    expect(container.textContent).toContain("Nothing is sent until you choose");
     await act(async () => button("Stay here").click());
     expect(namedNow()).toEqual({ businessId: id(1), venueId: id(11) });
     await act(async () => button("Save venue changes").click());
@@ -232,6 +232,26 @@ describe("Back and Forward on set up", () => {
     await settle();
     await act(async () => button("Open the other one").click());
     expect(heading()).toBe("Second Table");
+  });
+});
+
+describe("a send the page refuses", () => {
+  it("leaves the key of an earlier send with no answer alone, so trying that again can't add the venue twice", async () => {
+    await open(at(1, 11));
+    answer = () => Promise.reject(new TypeError("offline"));
+    const add = async () => { await act(async () => button("Add this venue").click()); await settle(); };
+    await fill("New venue name", "Terrace");
+    await add();
+    await fill("New venue name", "Deck");
+    await act(async () => goBackTo(at(2, 21)));
+    await add();
+    expect(posts).toHaveLength(1);
+    expect(document.activeElement?.textContent).toContain("Nothing is sent until you choose");
+    await act(async () => button("Stay here").click());
+    await fill("New venue name", "Terrace");
+    await add();
+    expect(posts).toHaveLength(2);
+    expect(posts[1].body).toEqual(posts[0].body);
   });
 });
 

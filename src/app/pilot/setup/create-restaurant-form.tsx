@@ -30,7 +30,7 @@ export function placesProblem(text: string): string | null {
   return null;
 }
 
-export function CreateRestaurantForm({ account, cleared, onCreated }: { account: string; cleared: number; /** Given the new restaurant, or nothing when one made elsewhere has to be looked for. */ onCreated: (created?: { businessId: string; venueId: string }) => void }) {
+export function CreateRestaurantForm({ account, cleared, maySend, onCreated }: { account: string; cleared: number; maySend: () => boolean; /** Given the new restaurant, or nothing when one made elsewhere has to be looked for. */ onCreated: (created?: { businessId: string; venueId: string }) => void }) {
   const [draft, setDraft] = useState<Draft>(() => storedDraft(account));
   const answerGuard = useAnswerGuard();
   const [busy, setBusy] = useState(false);
@@ -54,7 +54,7 @@ export function CreateRestaurantForm({ account, cleared, onCreated }: { account:
   async function submit(event: FormEvent) {
     event.preventDefault();
     setTried(true);
-    if (busy || businessBad || venueBad || placesBad) return;
+    if (busy || businessBad || venueBad || placesBad || !maySend()) return;
     const body = { businessName: draft.businessName.trim(), venueName: draft.venueName.trim(), places: placeLines(draft.places) };
     setBusy(true);
     setMessage(null);

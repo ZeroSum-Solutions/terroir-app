@@ -30,7 +30,7 @@ function resultLine(result: AddWinesResult): string {
   return `Saved to the wine list: ${parts.join(", ")}.`;
 }
 
-export function WineEntry({ account, businessId, venueId, venueName, cleared, onSaved }: { account: string; businessId: string; venueId: string; venueName: string; cleared: number; onSaved: () => void }) {
+export function WineEntry({ account, businessId, venueId, venueName, cleared, maySend, onSaved }: { account: string; businessId: string; venueId: string; venueName: string; cleared: number; maySend: () => boolean; onSaved: () => void }) {
   const slot = `wines:${venueId}`;
   const [draft, setDraftState] = useState<Draft>(() => storedDraft(account, slot));
   const [typeOpen] = useState(() => draft.review.length === 0);
@@ -98,6 +98,7 @@ export function WineEntry({ account, businessId, venueId, venueName, cleared, on
   async function send() {
     if (busy || draft.review.length === 0) return;
     if (draft.review.length > SETUP_WINE_BATCH_LIMIT) { setMessage(`Send up to ${SETUP_WINE_BATCH_LIMIT} wines at a time. Remove some and send them next.`); return; }
+    if (!maySend()) return;
     const body = { businessId, venueId, wines: draft.review.map((item) => item.line) };
     setBusy(true);
     setMessage(null);

@@ -111,7 +111,7 @@ export function TeamClient() {
         ) : null}
         {/* From the moment another restaurant is chosen, nothing here may still change the earlier one. */}
         {load.team && load.businessId === wanted ? (
-          <TeamPanel key={`${load.account}:${load.businessId}`} businessName={load.businessName} team={load.team} linkedVenue={link.venueId} version={load.version} cleared={cleared}
+          <TeamPanel key={`${load.account}:${load.businessId}`} businessName={load.businessName} team={load.team} linkedVenue={link.venueId} version={load.version} cleared={cleared} maySend={link.maySend}
             onChanged={() => setReload((value) => value + 1)} />
         ) : wanted === "" ? <p role="alert" className={CARD}>This link doesn’t name a restaurant and venue you own. Choose whose team to manage.</p>
           : <p role="status" className="text-control text-ink-soft">Loading your team…</p>}

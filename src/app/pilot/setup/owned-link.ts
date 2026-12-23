@@ -1,9 +1,8 @@
 import { usePathname, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { SetupStatus } from "@/domains/setup/onboarding-contract";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { venueScopeFromParams } from "@/lib/pilot/venue-params";
-import { SETUP_SEND } from "./setup-api";
 
 type Business = SetupStatus["owned"][number];
 type Venue = Business["venues"][number];
@@ -46,7 +45,9 @@ export function useOwnedLink(person: string) {
   const about = `${person}?${live}`;
   const [noticeFor, setNoticeFor] = useState(about);
   if (noticeFor !== about) { setNoticeFor(about); setNotice(null); }
-  const inStep = useCallback(() => window.location.pathname === pathname && addressQuery() === shown, [pathname, shown]);
+  /** Grows with each send refused below, so the words that say why come to the person. */
+  const [refused, setRefused] = useState(0);
+  const inStep = () => window.location.pathname === pathname && addressQuery() === shown;
   useEffect(() => {
     // `live` only says that the address changed. The address itself is newer when this page has just changed it.
     let alive = true;
@@ -57,15 +58,17 @@ export function useOwnedLink(person: string) {
     });
     return () => { alive = false; };
   }, [live, pathname, shown, person]);
-  useEffect(() => {
-    const sending = (event: Event) => { if (!inStep()) { event.preventDefault(); setNotice("moved"); } };
-    window.addEventListener(SETUP_SEND, sending);
-    return () => window.removeEventListener(SETUP_SEND, sending);
-  }, [inStep]);
   const params = new URLSearchParams(shown);
   const one = (name: string) => { const all = params.getAll(name); return all.length > 1 ? all : all[0]; };
   const scope = venueScopeFromParams({ businessId: one("businessId"), venueId: one("venueId"), tenantId: one("tenantId") });
 
+  /** Forms ask this before anything else about a send: none leaves while the address names another place than the one shown. */
+  function maySend(): boolean {
+    if (inStep()) return true;
+    setNotice("moved");
+    setRefused((value) => value + 1);
+    return false;
+  }
   /** Changes the address without a request to the server, so the page and the header follow at once on a slow connection. */
   function show(query: string) {
     // Another page is on its way, and its address isn't this one's to change.
@@ -89,7 +92,7 @@ export function useOwnedLink(person: string) {
   /** After Back or Forward: the address returns to what the page shows, or the page follows it if nothing holds it. */
   const stay = () => show(shown);
   const follow = () => { const now = addressQuery(); if (requestWorkspaceNavigation(`${pathname}?${now}`)) show(now); };
-  return { businessId: scope?.businessId ?? null, venueId: scope?.venueId ?? null, /** Why the page stayed where it is. */ notice, /** What the page shows, as an address query. */ shown, choose, openMade, stay, follow };
+  return { businessId: scope?.businessId ?? null, venueId: scope?.venueId ?? null, /** Why the page stayed where it is. */ notice, /** What the page shows, as an address query. */ shown, refused, maySend, choose, openMade, stay, follow };
 }
 
 const addressQuery = () => new URLSearchParams(window.location.search).toString();

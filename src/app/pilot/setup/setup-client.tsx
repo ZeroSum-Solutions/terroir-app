@@ -111,7 +111,7 @@ export function SetupClient() {
         ) : (
           <p className="text-control text-ink-soft">Joining a restaurant that already uses Terroir? Ask its owner to give your email address access, then reload this page. Only create one here if it&apos;s yours.</p>
         )}
-        <CreateRestaurantForm account={account} cleared={cleared} onCreated={(made) => (made ? openNew(made) : refresh())} />
+        <CreateRestaurantForm account={account} cleared={cleared} maySend={link.maySend} onCreated={(made) => (made ? openNew(made) : refresh())} />
       </div>,
     );
   }
@@ -157,10 +157,10 @@ export function SetupClient() {
             </SelectField>
           </label>
         ) : null}
-        <div className="mt-md"><VenueEditor key={venue.venueId} businessId={business.businessId} venue={venue} cleared={cleared} onSaved={refresh} /></div>
+        <div className="mt-md"><VenueEditor key={venue.venueId} businessId={business.businessId} venue={venue} cleared={cleared} maySend={link.maySend} onSaved={refresh} /></div>
         <details className="mt-lg border-t border-rule pt-md">
           <summary className="flex min-h-11 cursor-pointer items-center text-control font-medium focus-ring">Add another venue</summary>
-          <div className="mt-sm"><AddVenueForm key={business.businessId} account={account} businessId={business.businessId} venueCount={business.venues.length} cleared={cleared} onAdded={(id) => openNew({ businessId: business.businessId, venueId: id })} /></div>
+          <div className="mt-sm"><AddVenueForm key={business.businessId} account={account} businessId={business.businessId} venueCount={business.venues.length} cleared={cleared} maySend={link.maySend} onAdded={(id) => openNew({ businessId: business.businessId, venueId: id })} /></div>
         </details>
       </section>
 
@@ -172,7 +172,7 @@ export function SetupClient() {
             ? `${venue.listedWines} ${venue.listedWines === 1 ? "wine is" : "wines are"} on the list for ${venue.venueName}. Add more any time.`
             : `Add the wines you buy for ${venue.venueName}. Deliveries can only bring in wines that are on this list.`}
         </p>
-        <div className="mt-md"><WineEntry key={venue.venueId} account={account} businessId={business.businessId} venueId={venue.venueId} venueName={venue.venueName} cleared={cleared} onSaved={refresh} /></div>
+        <div className="mt-md"><WineEntry key={venue.venueId} account={account} businessId={business.businessId} venueId={venue.venueId} venueName={venue.venueName} cleared={cleared} maySend={link.maySend} onSaved={refresh} /></div>
       </section>
 
       <section aria-labelledby="setup-next" className="grid gap-md">

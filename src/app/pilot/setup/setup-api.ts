@@ -28,10 +28,6 @@ async function answerOf(sent: Promise<Response>): Promise<Answer> {
   return { response, payload: await response.json().catch(() => null) };
 }
 
-/** Asked before each send. The page refuses while its address names another place than the one it shows. */
-export const SETUP_SEND = "terroir:setup-send";
-const ADDRESS_MOVED = "This page\u2019s address changed, so nothing was sent. Choose at the top of the page whether to stay here, then try again.";
-
 /**
  * Sends one request and reads the route's `{ code, message }` refusal shape. Never throws. Without a body it is a
  * read, which ends at the shared time limit and waits while someone signs out. A send does neither: it may already
@@ -39,8 +35,6 @@ const ADDRESS_MOVED = "This page\u2019s address changed, so nothing was sent. Ch
  */
 export async function sendSetup<T>(url: string, schema: z.ZodType<T>, options: { body?: unknown; signal?: AbortSignal } = {}): Promise<Sent<T>> {
   const kind = options.body === undefined ? "read" : "send";
-  // Status 0 keeps the request key, which an earlier try of this same change may still need.
-  if (kind === "send" && !window.dispatchEvent(new Event(SETUP_SEND, { cancelable: true }))) return { ok: false, status: 0, code: "ADDRESS_MOVED", message: ADDRESS_MOVED };
   try {
     const { response, payload } = options.body === undefined
       ? await limitRead((signal) => answerOf(readFetch(url, { cache: "no-store", signal })), options.signal)

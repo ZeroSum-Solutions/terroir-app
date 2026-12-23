@@ -170,7 +170,7 @@ describe("Back and Forward on team", () => {
     await act(async () => button("Give access")!.click());
     await settle();
     expect(posts).toEqual([]);
-    expect(container.textContent).toContain("so nothing was sent");
+    expect(container.textContent).toContain("Nothing is sent until you choose");
     await act(async () => button("Stay here")!.click());
     expect(namedNow()).toEqual({ businessId: id(1), venueId: id(11) });
     expect(container.textContent).not.toContain("The address changed while");
@@ -200,7 +200,7 @@ describe("Back and Forward on team", () => {
     await act(async () => button("Yes, remove access")!.click());
     await settle();
     expect(posts).toEqual([]);
-    expect(button("Stay here")).toBeDefined();
+    expect(container.textContent).toContain("Who has access to Second Table");
   });
 });
 

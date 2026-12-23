@@ -15,7 +15,7 @@ type Outcome = { ok: true; text: string } | { ok: false; text: string };
  * One owner's team for one restaurant. After a change the buttons stay busy until the list has been read again
  * (`version` moves on); an answer that arrives after the account changed or the panel left is ignored.
  */
-export function TeamPanel({ businessName, team, linkedVenue, version, cleared, onChanged }: { businessName: string; team: TeamList; /** The venue the address names, offered first; null when it names none. */ linkedVenue: string | null; version: number; /** Grows when the person asks to drop what they typed. A change on its way still holds the page. */ cleared: number; onChanged: () => void }) {
+export function TeamPanel({ businessName, team, linkedVenue, version, cleared, maySend, onChanged }: { businessName: string; team: TeamList; /** The venue the address names, offered first; null when it names none. */ linkedVenue: string | null; version: number; /** Grows when the person asks to drop what they typed. A change on its way still holds the page. */ cleared: number; maySend: () => boolean; onChanged: () => void }) {
   const [sending, setSending] = useState(false);
   const [waitingFor, setWaitingFor] = useState<number | null>(null);
   const [notice, setNotice] = useState<{ tone: "ok" | "risk"; text: string } | null>(null);
@@ -46,7 +46,7 @@ export function TeamPanel({ businessName, team, linkedVenue, version, cleared, o
   }, [busy]);
 
   async function perform(send: () => Promise<Outcome>): Promise<boolean> {
-    if (busy) return false;
+    if (busy || !maySend()) return false;
     setSending(true);
     setNotice(null);
     const current = answerGuard();

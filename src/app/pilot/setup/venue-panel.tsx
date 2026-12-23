@@ -12,7 +12,7 @@ type Venue = SetupStatus["owned"][number]["venues"][number];
  * Rename the chosen venue and add rooms to it. Existing rooms are never removed here. The name field shows the saved
  * name until someone types in it, so a rename made elsewhere shows up on the next read instead of being sent back.
  */
-export function VenueEditor({ businessId, venue, cleared, onSaved }: { businessId: string; venue: Venue; cleared: number; onSaved: () => void }) {
+export function VenueEditor({ businessId, venue, cleared, maySend, onSaved }: { businessId: string; venue: Venue; cleared: number; maySend: () => boolean; onSaved: () => void }) {
   const [edited, setEdited] = useState<string | null>(null);
   const [rooms, setRooms] = useState("");
   const [busy, setBusy] = useState(false);
@@ -29,7 +29,7 @@ export function VenueEditor({ businessId, venue, cleared, onSaved }: { businessI
   async function submit(event: FormEvent) {
     event.preventDefault();
     setTried(true);
-    if (busy || nameBad || roomsBad || (!renamed && placeLines(rooms).length === 0)) return;
+    if (busy || nameBad || roomsBad || (!renamed && placeLines(rooms).length === 0) || !maySend()) return;
     setBusy(true);
     setMessage(null);
     const current = answerGuard();
@@ -66,7 +66,7 @@ export function VenueEditor({ businessId, venue, cleared, onSaved }: { businessI
   );
 }
 
-export function AddVenueForm({ account, businessId, venueCount, cleared, onAdded }: { account: string; businessId: string; venueCount: number; cleared: number; onAdded: (venueId: string) => void }) {
+export function AddVenueForm({ account, businessId, venueCount, cleared, maySend, onAdded }: { account: string; businessId: string; venueCount: number; cleared: number; maySend: () => boolean; onAdded: (venueId: string) => void }) {
   const [name, setName] = useState("");
   const [rooms, setRooms] = useState("");
   const [busy, setBusy] = useState(false);
@@ -83,6 +83,7 @@ export function AddVenueForm({ account, businessId, venueCount, cleared, onAdded
     event.preventDefault();
     if (busy || roomsBad) return;
     if (!setupNameSchema.safeParse(name).success) { setMessage("Give the venue a name."); return; }
+    if (!maySend()) return;
     const body = { action: "add" as const, businessId, venueName: name.trim(), places: placeLines(rooms) };
     setBusy(true);
     setMessage(null);
