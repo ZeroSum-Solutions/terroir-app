@@ -35,7 +35,7 @@ function lines(draft: AdviceDraft, stock: readonly AdviceCandidate[] | null): Li
 }
 
 /** Shows where this tab's work and the saved work differ. Nothing is replaced until a person picks one. */
-export function SavedWorkChoice({ conflict, stock, busy, onChoose }: { conflict: AdviceConflict; /** Null while stock can't be read. */ stock: readonly AdviceCandidate[] | null; busy: boolean; onChoose: (choice: ConflictChoice) => void }) {
+export function SavedWorkChoice({ conflict, moved, stock, busy, onChoose }: { conflict: AdviceConflict; /** Another tab changed the saved copy after this one read it. */ moved: boolean; /** Null while stock can't be read. */ stock: readonly AdviceCandidate[] | null; busy: boolean; onChoose: (choice: ConflictChoice) => void }) {
   const held = lines(conflict.held, stock);
   const rows = lines(conflict.saved, stock).flatMap(([name, saved, value = saved], i) => {
     const [, words, other = words] = held[i];
@@ -43,7 +43,7 @@ export function SavedWorkChoice({ conflict, stock, busy, onChoose }: { conflict:
   });
   return <section aria-labelledby="discovery-conflict-heading" className="mt-md border-t border-rule pt-md">
     <h2 id="discovery-conflict-heading" className="font-serif text-subheading">Two versions of this work</h2>
-    <p className="mt-xs">Another tab saved something different. {rows.length ? "This is where they differ." : "Nothing you typed, chose or sent is different."}</p>
+    <p className="mt-xs">{moved ? "Another tab saved something different." : "The copy saved in this browser is different from this tab’s."} {rows.length ? "This is where they differ." : "Nothing you typed, chose or sent is different."}</p>
     <dl className="mt-sm space-y-sm">{rows.map(row => <div key={row.name}>
       <dt className="font-medium">{row.name}</dt>
       <dd className="break-words text-control">Saved: {row.saved || "Nothing"}</dd>

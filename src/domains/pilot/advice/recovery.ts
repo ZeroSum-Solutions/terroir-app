@@ -11,7 +11,7 @@ export const adviceDraftSchema = z.strictObject({scope:adviceScopeSchema,query:z
   });
 export type AdviceDraft = z.infer<typeof adviceDraftSchema>;
 export const emptyAssertion = () => ({packageId:null,sourceKind:"owner_label" as const,sourceRef:"",observedAt:"",grapes:"",style:"",sweetness:"",body:""});
-export type AdviceStorage = Pick<Storage,"getItem"|"setItem">;
+export type AdviceStorage = Pick<Storage,"getItem"|"setItem">&Partial<Pick<Storage,"removeItem">>;
 export function adviceStorage():AdviceStorage|null {try{return globalThis.localStorage;}catch{return null;}}
 export function adviceStorageKey(scope:AdviceScope){return `terroir:advice:v1:${scope.actorUserId}:${scope.actorId}:${scope.tenantId}:${scope.venueId ?? "personal"}`;}
 /** Read the draft and comparison bytes from the same storage observation. */
@@ -67,7 +67,8 @@ function onlyAnswered(current:AdviceDraft,before:AdviceDraft):boolean {
 export function retryHeldAdviceDraft(held:AdviceDraft,basisRaw:string|null|undefined,storage=adviceStorage()):AdviceDraft|null {
   if(!storage)return null;try{
     const next=adviceDraftSchema.parse(held);const key=adviceStorageKey(next.scope);const raw=storage.getItem(key);
-    if(raw===null){if(storage.getItem(key)!==null)return null;return writeDraft(next,storage);}
+    // Work that was saved and then cleared stays cleared, unless the person asks to save it. A send without an answer is put back, or its facts could be sent twice.
+    if(raw===null)return basisRaw===null||next.journal?.status==="uncertain"?writeDraft(next,storage):null;
     const current=readAdviceDraft(next.scope,storage);
     if(!sameAdviceJournalIdentity(next.journal,current.journal))return null;
     // A late matching receipt may advance the journal without changing edits.

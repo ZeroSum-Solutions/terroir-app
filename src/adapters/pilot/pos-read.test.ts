@@ -1,7 +1,7 @@
 import { describe,it,expect } from "vitest";
 import type { ReceivingDb } from "./receiving-catalog";
 import { actorUserId,scope,workspace,observation,event,id } from "@/domains/pilot/pos/fixtures.test-helper";
-import { readPosWorkspace } from "./pos-read";
+import { assertFreshPosRead,readPosWorkspace } from "./pos-read";
 import { fakeDatabase } from "./pos-read.fake.test-helper";
 const rawObservation={id:observation.id,owner_tenant_id:scope.tenantId,venue_id:scope.venueId,package_id:observation.packageId,source_system:observation.sourceSystem,source_event_id:observation.sourceEventId,source_revision:observation.sourceRevision,quantity_ml:150,financial_status:"sale",occurred_at:observation.occurredAt,recorded_at:observation.recordedAt,source_ref:observation.sourceRef,provenance:"manual",cost:999};
 const lotId=id(40);const rawEvent={id:event.id,owner_tenant_id:scope.tenantId,venue_id:scope.venueId,bottle_id:event.bottleId,lot_id:lotId,event_kind:"pour",before_state:{remainingMl:600,cost:999},after_state:{remainingMl:450},occurred_at:event.occurredAt,reverses_event_id:null};
@@ -36,6 +36,12 @@ describe("scoped POS read projections",()=>{
   await expect(read(db({stock_lots:[]}).client)).rejects.toThrow();
   await expect(read(db({scope_grants:[]}).client)).rejects.toThrow("pos_read_denied");
   await expect(read(db({scope_grants:[{...coveringGrant,can_reconcile_pos:false}]}).client)).rejects.toThrow("pos_read_denied");
+ });
+ it("tells sales access that is confirmed gone from access it couldn't look up",async()=>{
+  for(const grants of [[],[{...coveringGrant,can_reconcile_pos:false}],[{...coveringGrant,venue_id:id(99)}]])await expect(assertFreshPosRead(db({scope_grants:grants}).client,scope)).rejects.toThrow("pos_read_denied");
+  await expect(assertFreshPosRead(db({},{table:"scope_grants",afterPage:0}).client,scope)).rejects.toThrow("pos_access_unavailable");
+  await expect(assertFreshPosRead(db({scope_grants:[{...coveringGrant,can_reconcile_pos:"yes"}]}).client,scope)).rejects.toThrow("pos_access_unavailable");
+  await expect(assertFreshPosRead(db().client,scope)).resolves.toBeUndefined();
  });
  it("reads only the lots its pours came from, in short lists, and rejects duplicate and failed lot pages",async()=>{
   const rows=Array.from({length:1001},(_,n)=>({...historicalLot,id:id(1000+n)})),pours=rows.map((row,n)=>({...rawEvent,id:id(5000+n),lot_id:row.id}));const fake=db({stock_lots:[historicalLot,...rows],physical_stock_events:pours});expect((await read(fake.client)).events).toHaveLength(1001);expect(fake.calls.stock_lots).toBe(22);
