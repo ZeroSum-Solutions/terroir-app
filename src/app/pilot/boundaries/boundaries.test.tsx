@@ -89,6 +89,14 @@ describe("Pilot App Router boundaries", () => {
     expect(html).not.toContain("secretHandler");
     expect(html).not.toContain("/srv/app/src/internal/db.ts");
     expect(html).not.toContain("sk-live-digest-secret-999");
+    expect(text).not.toContain("give this reference");
+  });
+
+  it("shows Next's hash digest as a reference to quote", async () => {
+    const error = Object.assign(new Error("private cause"), { digest: "2338461731" });
+    const container = await mount(<PilotError error={error} reset={() => {}} />);
+    expect(container.textContent).toContain("give this reference to whoever looks after Terroir for you: 2338461731");
+    expect(container.innerHTML).not.toContain("private cause");
   });
 
   it("renders a clean 404 screen with links back to /pilot and /pilot/today", async () => {

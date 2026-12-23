@@ -3,6 +3,7 @@ import { collectionContext, checkCollectionRequest, commitCollection, collection
 import { readCollection } from "@/adapters/pilot/collection-read";
 import { pilotBodyResponse } from "@/lib/pilot/request-body";
 import { NO_STORE, pilotJson } from "@/lib/pilot/scope-context";
+import { noteFailure } from "@/lib/observability/note-failure";
 export async function GET(request: Request) { try {
     const c = await collectionContext(request);
     if (c.kind === "response")
@@ -17,7 +18,8 @@ export async function GET(request: Request) { try {
     }
     return Response.json(await readCollection(c.client, c), { headers: NO_STORE });
 }
-catch {
+catch (error) {
+    noteFailure(error);
     return pilotJson("Collection is temporarily unavailable.", 503);
 } }
 export async function POST(request: Request) { try {
@@ -42,6 +44,7 @@ export async function POST(request: Request) { try {
     return await commitCollection(c.client, checked.request);
 }
 catch (error) {
+    noteFailure(error);
     if (error instanceof CollectionBodyTooLarge)
         return pilotJson("Operation is too large.", 413);
     const bodyResponse = pilotBodyResponse(error);

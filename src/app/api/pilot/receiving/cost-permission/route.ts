@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { NO_STORE, resolvePilotScope, pilotJson } from "@/lib/pilot/scope-context";
 import { canReceiveCost } from "@/adapters/pilot/receiving-cost";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 export async function GET(request: Request): Promise<Response> {
   try {
@@ -14,5 +15,5 @@ export async function GET(request: Request): Promise<Response> {
     if (final.actorUserId !== first.actorUserId || final.actorId !== first.actorId
       || final.context.businessId !== scope.businessId || final.context.venueId !== scope.venueId) return pilotJson("Pilot access is not assigned.", 403);
     return Response.json({ scope, canEnterAndViewCost: allowed && await canReceiveCost(client, scope, final.actorId) }, { headers: NO_STORE });
-  } catch { return pilotJson("Pilot data is temporarily unavailable.", 503); }
+  } catch (error) { noteFailure(error); return pilotJson("Pilot data is temporarily unavailable.", 503); }
 }

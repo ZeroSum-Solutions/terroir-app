@@ -4,7 +4,8 @@ import { workspaceContextSchema, type WorkspaceContext } from "@/domains/persona
 import { listPersonalContexts } from "@/lib/pilot/collection-scope";
 import { createClient } from "@/lib/supabase/server";
 import { NO_STORE, PILOT_UUID, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
-import { readAllPages } from "@/lib/pilot/scope-context-read";
+import { noteFailedRead, readAllPages } from "@/lib/pilot/scope-context-read";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 const businessContextSchema = z.object({
   businessId: PILOT_UUID, businessName: z.string(), venueId: PILOT_UUID,
@@ -42,7 +43,7 @@ export async function GET(request: Request): Promise<Response> {
     } else if (business.response.status === 409) {
       if (business.contextIdentity?.actorUserId !== personal.actorUserId || business.contextIdentity?.actorId !== personal.actorId) return pilotJson("Your session changed. Sign in again.", 401);
       const payload = z.array(businessContextSchema).safeParse(business.contexts);
-      if (!payload.success) return pilotJson("Workspaces are temporarily unavailable.", 503);
+      if (!payload.success) { noteFailure(payload.error); return pilotJson("Workspaces are temporarily unavailable.", 503); }
       businessContexts = payload.data;
     } else if (business.response.status !== 403) return business.response;
 
@@ -53,7 +54,7 @@ export async function GET(request: Request): Promise<Response> {
         : client.from("scope_grants").select(grantColumns);
       return select.eq("actor_id", personal.actorId).is("revoked_at", null).order("id").range(from, to);
     }, grantSchema);
-    if (!grants.ok) return pilotJson("Workspaces are temporarily unavailable.", 503);
+    if (!grants.ok) { noteFailedRead(grants); return pilotJson("Workspaces are temporarily unavailable.", 503); }
     const capabilities = (kind: "business" | "personal", tenantId: string, venueId: string | null) => {
       const covering = grants.rows.filter((grant) => grant.actor_id === personal.actorId && grant.revoked_at === null && grant.tenant_id === tenantId && grant.tenant_kind === kind && (
         kind === "business" ? grant.scope_kind === "business_all" || (grant.scope_kind === "venue" && grant.venue_id === venueId)
@@ -67,9 +68,10 @@ export async function GET(request: Request): Promise<Response> {
       ...personal.contexts.map((item) => ({ kind: "personal" as const, tenantId: item.tenantId, tenantName: item.tenantName, venueId: null, capabilities: capabilities("personal", item.tenantId, null) })),
     ];
     const parsed = z.array(workspaceContextSchema).safeParse(contexts);
-    if (!parsed.success) return pilotJson("Workspaces are temporarily unavailable.", 503);
+    if (!parsed.success) { noteFailure(parsed.error); return pilotJson("Workspaces are temporarily unavailable.", 503); }
     return Response.json({ contexts: parsed.data }, { headers: NO_STORE });
-  } catch {
+  } catch (error) {
+    noteFailure(error);
     return pilotJson("Workspaces are temporarily unavailable.", 503);
   }
 }
