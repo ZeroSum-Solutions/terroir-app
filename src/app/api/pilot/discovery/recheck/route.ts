@@ -8,5 +8,5 @@ export async function POST(request: Request) { try { const c = await wineAdviceC
   if(!sameAdviceScope(p.data.scope,c.scope)) return pilotJson("Return to the original account and workspace.",403);
   const stock = await readAdviceCandidates(c.client,c.scope,p.data.packageId); const selected = stock.find(s => s.packageId === p.data.packageId);
   const available = !!selected && (selected.sealedPackages > 0 || selected.openBottles > 0);
-  return Response.json(recheckResultSchema.parse({scope:c.scope,packageId:p.data.packageId,checkedAt:new Date().toISOString(),available,destination:available ? `/pilot/${c.scope.venueId === null ? "collection" : "service"}${adviceQuery(c.scope)}` : null,seller:"unavailable"}),{headers:NO_STORE});
+  return Response.json(recheckResultSchema.parse({scope:c.scope,packageId:p.data.packageId,checkedAt:new Date().toISOString(),available,sealedPackages:selected?.sealedPackages ?? 0,openBottles:selected?.openBottles ?? 0,destination:available ? `/pilot/${c.scope.venueId === null ? "collection" : "service"}${adviceQuery(c.scope)}` : null,seller:"unavailable"}),{headers:NO_STORE});
 } catch(error) { return adviceFailure(error); } }

@@ -5,9 +5,9 @@ import { ActionIsland } from "@/components/terroir-ui/action-island";
 import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import type { AdviceDraft } from "@/domains/pilot/advice/recovery";
 import { venueTimeInSentence } from "../today/venue-time";
-import { LOCAL_INPUT_MAX } from "@/lib/pilot/local-datetime";
+import { LOCAL_INPUT_MAX, localTimeProblem, readInstant, readLocalInput, repeatedHour, shownLocalInput } from "@/lib/pilot/local-datetime";
 import { CONFIRM_WORD_INPUT, confirmWord } from "@/lib/pilot/confirm-word";
-import { INPUT, factsLine, fromLocalInput, sourceKindLabel, toLocalInput, wineLabel } from "./discovery-words";
+import { INPUT, factsLine, notedTimeProblem, sourceKindLabel, wineLabel } from "./discovery-words";
 
 export const CONFIRM_WORD = "SAVE";
 type Journal = NonNullable<AdviceDraft["journal"]>;
@@ -48,6 +48,8 @@ const SELECTS = [
 /** Records wine facts from a named source. Saved facts are permanent, so it asks for a tick and a typed word. */
 export function FactsForm(p: FormProps) {
   const off = p.blocked || p.busy;
+  const noted = p.assertion.observedAt, problem = localTimeProblem(noted), hour = repeatedHour(noted);
+  const side = !hour || problem ? "" : readInstant(noted) === readInstant(hour.after) ? "after" : "before";
   return <ActionIsland title="Record wine facts from a source" label="Record wine facts" hint="Note what a label, a tasting or the producer says about a wine." dirty={p.blocked} blockedMessage="Keep these facts until the save is confirmed.">
     <div className="space-y-sm">
       <p>Saved facts can&apos;t be edited later. They record what your source says on the date you noted it, not a universal truth.</p>
@@ -63,8 +65,16 @@ export function FactsForm(p: FormProps) {
         <input aria-label="Which label, tasting or document" className={INPUT} maxLength={1000} value={p.assertion.sourceRef} disabled={off} onChange={e => p.onChange({ sourceRef: e.target.value })} />
       </label>
       <label className="block">When you noted it
-        <input type="datetime-local" max={LOCAL_INPUT_MAX} aria-label="When you noted it" className={INPUT} value={toLocalInput(p.assertion.observedAt)} disabled={off} onChange={e => p.onChange({ observedAt: fromLocalInput(e.target.value) })} />
+        <input type="datetime-local" max={LOCAL_INPUT_MAX} aria-label="When you noted it" className={INPUT} value={shownLocalInput(noted)} disabled={off} aria-invalid={problem ? true : undefined} aria-describedby={problem ? "facts-noted-problem" : undefined} onChange={e => p.onChange({ observedAt: readLocalInput(e.target.value, noted) })} />
       </label>
+      {problem ? <p id="facts-noted-problem" role="alert" className="text-control text-risk-ink">{notedTimeProblem(problem)}</p> : null}
+      {hour ? <label className="block">Before or after the clocks went back?
+        <SelectField aria-label="Before or after the clocks went back?" className={INPUT} disabled={off} value={side} onChange={e => p.onChange({ observedAt: e.target.value === "after" ? hour.after : hour.before })}>
+          {!side && <option value="">This time happened twice. Choose one</option>}
+          <option value="before">Before, the first time</option>
+          <option value="after">After, the second time</option>
+        </SelectField>
+      </label> : null}
       <label className="block">Grapes, separated by commas
         <input aria-label="Grapes, separated by commas" className={INPUT} maxLength={2000} value={p.assertion.grapes} disabled={off} onChange={e => p.onChange({ grapes: e.target.value })} />
       </label>
@@ -81,7 +91,7 @@ export function FactsForm(p: FormProps) {
       <label className="block">Type {CONFIRM_WORD} to confirm
         <input aria-label={`Type ${CONFIRM_WORD} to confirm`} {...CONFIRM_WORD_INPUT} className={INPUT} value={p.word} maxLength={6} disabled={off} onChange={e => p.onWord(confirmWord(e.target.value))} />
       </label>
-      <PressButton disabled={off || !p.selected || !p.consent || p.word !== CONFIRM_WORD} onClick={p.onSubmit}>Save wine facts</PressButton>
+      <PressButton disabled={off || !p.selected || problem !== null || !p.consent || p.word !== CONFIRM_WORD} onClick={p.onSubmit}>Save wine facts</PressButton>
     </div>
   </ActionIsland>;
 }

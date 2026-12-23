@@ -48,6 +48,7 @@ export const adviceResultSchema = z.strictObject({
     : r.packageId === null && r.confidence === null && r.supportingAssertionIds.length === 0));
 export type AdviceResult = z.infer<typeof adviceResultSchema>;
 export const recheckRequestSchema = z.strictObject({ scope: adviceScopeSchema, packageId: adviceId });
-export const recheckResultSchema = z.strictObject({ scope: adviceScopeSchema, packageId: adviceId, checkedAt: z.string().datetime(), available: z.boolean(), destination: z.string().nullable(), seller: z.literal("unavailable") });
+export const recheckResultSchema = z.strictObject({ scope: adviceScopeSchema, packageId: adviceId, checkedAt: z.string().datetime(), available: z.boolean(), /** The stock this check read, which replaces what was on screen. */ sealedPackages: adviceCandidateSchema.shape.sealedPackages, openBottles: adviceCandidateSchema.shape.openBottles, destination: z.string().nullable(), seller: z.literal("unavailable") })
+  .refine(r => r.available === (r.sealedPackages > 0 || r.openBottles > 0));
 export function sameAdviceScope(a: AdviceScope, b: AdviceScope) { return a.actorUserId === b.actorUserId && a.actorId === b.actorId && a.tenantId === b.tenantId && a.venueId === b.venueId; }
 export function adviceQuery(scope: Pick<AdviceScope, "tenantId" | "venueId">) { return scope.venueId === null ? `?tenantId=${scope.tenantId}` : `?businessId=${scope.tenantId}&venueId=${scope.venueId}`; }

@@ -21,7 +21,7 @@ export function readAdviceDraftSnapshot(scope:AdviceScope,storage=adviceStorage(
 }
 export function readAdviceDraft(scope:AdviceScope,storage=adviceStorage()):AdviceDraft {return readAdviceDraftSnapshot(scope,storage).draft;}
 
-function writeDraft(value:AdviceDraft,storage:AdviceStorage|null):AdviceDraft|null {
+export function writeDraft(value:AdviceDraft,storage:AdviceStorage|null):AdviceDraft|null {
   if(!storage)return null;try{const next=adviceDraftSchema.parse(value);const raw=JSON.stringify(next);const key=adviceStorageKey(next.scope);storage.setItem(key,raw);return storage.getItem(key)===raw?next:null;}catch{return null;}
 }
 export function sameAdviceJournalIdentity(a:AdviceDraft["journal"],b:AdviceDraft["journal"]):boolean {
@@ -35,7 +35,7 @@ function isSentAssertion(form:AdviceDraft["assertion"],{command}:NonNullable<Adv
 /** The facts as they are sent: a grape list instead of a line of text, and null for anything not known. */
 export function draftFacts(form:AdviceDraft["assertion"]){return {grapes:form.grapes.split(",").map(g=>g.trim()).filter(Boolean),style:form.style||null,sweetness:form.sweetness||null,body:form.body||null};}
 /** Facts that are saved leave the form, so they can't be saved again or for another wine. Edits made since stay. */
-function withJournal(draft:AdviceDraft,journal:AdviceDraft["journal"]):AdviceDraft {
+export function withJournal(draft:AdviceDraft,journal:AdviceDraft["journal"]):AdviceDraft {
   return {...draft,assertion:journal?.status==="confirmed"&&isSentAssertion(draft.assertion,journal.request)?emptyAssertion():draft.assertion,journal};
 }
 /** Whether the saved draft is this one with nothing but an answer to its send added. */

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { factsLine, fromLocalInput, reasonWords, toLocalInput } from "./discovery-words";
+import { fromLocalInput, toLocalInput } from "@/lib/pilot/local-datetime";
+import { factsLine, reasonWords } from "./discovery-words";
 
 describe("discovery words", () => {
   it("round-trips a noted time through the local date field without losing the instant", () => {

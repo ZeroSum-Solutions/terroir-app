@@ -1,5 +1,6 @@
 import { sizeWords, type AdviceCandidate, type AdviceExclusionReason, type AdviceNoteReason } from "@/domains/pilot/advice/contract";
 import { ADVICE_RECORD_LIMIT } from "@/domains/pilot/advice/limits";
+import type { localTimeProblem } from "@/lib/pilot/local-datetime";
 import type { EvidenceFilter } from "./shortlist";
 
 /** Plain words for Discover. Kept apart from the views so every screen says the same thing. */
@@ -61,4 +62,8 @@ const NOTES: Record<AdviceNoteReason, string> = { grapes_differ: "its sources li
 export const noteWords = (reason: AdviceNoteReason) => NOTES[reason];
 export function reasonWords(reason: string) { return REASONS[reason] ?? "Advice couldn't be given for this request."; }
 
-export { fromLocalInput, toLocalInput } from "@/lib/pilot/local-datetime";
+/** Why a noted time can't be used yet: the clocks changed around it, so it is not one moment. */
+export const notedTimeProblem = (problem: NonNullable<ReturnType<typeof localTimeProblem>>) => problem === "repeated"
+  ? "The clocks went back at this time, so it happened twice. Choose whether you noted it before or after."
+  : problem === "skipped" ? "The clocks went forward past this time, so it never happened. Choose another time."
+  : "This device’s time zone changed before this time was settled. Choose the date and time again.";
