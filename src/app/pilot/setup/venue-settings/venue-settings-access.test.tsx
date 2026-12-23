@@ -2,9 +2,8 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const nav = vi.hoisted(() => ({ query: "" }));
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
-vi.mock("next/navigation", () => ({ usePathname: () => "/pilot/setup/venue", useRouter: () => ({ replace: vi.fn() }), useSearchParams: () => new URLSearchParams(nav.query) }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/pilot/setup/venue", useRouter: () => ({ replace: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
 
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { READ_LIMIT_MS, READ_TIMEOUT_MESSAGE } from "@/lib/pilot/read-fetch";
@@ -33,23 +32,17 @@ const as = (who: object) => Response.json({ ...stored, ...who, accountId: accoun
 const CLEARED = "Anything that wasn’t saved here was cleared.";
 const lost: Send = () => { throw new TypeError("offline"); };
 
-/** The list of venues, by number. */
-const venues = (...numbers: number[]) => Response.json({ accountId: account, contexts: numbers.map((n) => ({
-  kind: "business", tenantId: id(1), tenantName: "Synthetic Bistro", venueId: id(n), venueName: n === 2 ? "Dining room" : `Venue ${n}`,
-  capabilities: { receive: true, correct: true, service: true, count: true, collection: false },
-})) });
-
-let page: HTMLElement, close: () => void, draw: () => void;
+let page: HTMLElement, close: () => void;
 const settle = () => act(async () => { for (let turn = 0; turn < 4; turn += 1) await new Promise((done) => setTimeout(done, 0)); });
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   sessionStorage.clear();
-  nav.query = "";
   account = id(people += 10);
   reads = 0;
   stored = { version: 1, businessId: id(1), venueId: id(2), settingsVersion: 0, timeZone: null, dayStartHour: null, currency: null, updatedAt: null, ...OWNER };
+  const capabilities = { receive: true, correct: true, service: true, count: true, collection: false };
   onRead = now;
-  onList = () => venues(2);
+  onList = () => Response.json({ accountId: account, contexts: [{ kind: "business", tenantId: id(1), tenantName: "Synthetic Bistro", venueId: id(2), venueName: "Dining room", capabilities }] });
   onSave = commit;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") return onSave(JSON.parse(String(init.body)));
@@ -61,8 +54,7 @@ beforeEach(async () => {
   document.body.append(page);
   const root = createRoot(page);
   close = () => root.unmount();
-  draw = () => root.render(<VenueSettingsClient />);
-  await act(async () => draw());
+  await act(async () => root.render(<VenueSettingsClient />));
   await settle();
 });
 afterEach(async () => { await act(async () => close()); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
@@ -72,7 +64,6 @@ const press = async (text: string) => { await act(async () => button(text)!.clic
 const choose = (label: string, value: string) => act(async () => { const select = field(label); select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); });
 const saveCurrency = async (code: string) => { await choose("Currency", code); await press("Check changes"); await press("Save these settings"); };
 const returnToTab = async () => { await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); }); await settle(); };
-const visit = async (n: number) => { nav.query = `businessId=${id(1)}&venueId=${id(n)}`; await act(async () => draw()); await settle(); };
 const alert = () => page.querySelector("[role=alert]")?.textContent;
 const button = (text: string) => [...page.querySelectorAll("button")].find((item) => item.textContent?.startsWith(text));
 /** What can be read on the page: nothing inside a hidden part. */
@@ -251,32 +242,14 @@ it.each(["opens", "is busy", "cannot be reached"])("says nothing was cleared to 
   onList = list;
 });
 
-it("says that anything unsaved was cleared when an owner becomes staff, until they are an owner again", async () => {
+it("says that anything unsaved was cleared when an owner becomes staff, until the next check", async () => {
   await choose("Currency", "EUR");
   put(STAFF);
-  for (const _check of [1, 2]) {
-    await returnToTab();
-    expect(shown()).toEqual(["Not set", "Not set"]);
-    expect(page.textContent).toContain(CLEARED);
-  }
-  for (const who of [OWNER, STAFF, OWNER]) {
-    put(who);
-    await returnToTab();
-    expect(page.textContent?.includes(CLEARED)).toBe(who === STAFF);
-  }
-});
-
-it("still says that anything unsaved was cleared when the owner became staff behind the hidden page", async () => {
-  const slow = await slowRead(), check = later();
-  await choose("Time zone", "Europe/Paris");
-  onRead = check.wait;
   await returnToTab();
-  put(STAFF);
-  onRead = now;
-  await slow.open(now());
-  await check.open(now());
-  expect(readable().querySelectorAll("dd")).toHaveLength(2);
-  expect(readable().textContent).toContain(CLEARED);
+  expect(page.textContent).toContain(CLEARED);
+  await returnToTab();
+  expect(shown()).toEqual(["Not set", "Not set"]);
+  expect(page.textContent).not.toMatch(/cleared|dropped/);
 });
 
 it("says that anything unsaved was cleared when the venue is no longer listed, until the next check", async () => {
@@ -288,23 +261,6 @@ it("says that anything unsaved was cleared when the venue is no longer listed, u
   await returnToTab();
   expect(page.textContent).toContain("once you work at a venue");
   expect(page.textContent).not.toMatch(/cleared|dropped/);
-});
-
-it("stops asking to save or undo what was cleared, also for the next account", async () => {
-  const UNDO = "Save or undo it, then switch venues.";
-  onList = () => venues(2, 3);
-  await visit(2);
-  await choose("Currency", "EUR");
-  await choose("Venue", id(3));
-  expect(page.textContent).toContain(UNDO);
-  onList = () => venues(3, 4);
-  await returnToTab();
-  expect(page.querySelector("[role=status]")?.textContent).toBe(CLEARED);
-  expect(page.textContent).not.toContain(UNDO);
-  account = id(people + 1);
-  await returnToTab();
-  expect(field("Venue").value).toBe("");
-  expect(page.textContent).not.toContain(UNDO);
 });
 
 it("says nothing of clearing to someone who comes as staff, or is refused after that", async () => {
@@ -329,11 +285,11 @@ it.each(["the read after it", "a check already on its way", "a later check"])("s
   const saved = await commit(sent[0]);
   if (which === "a check already on its way") { onRead = check.wait; await returnToTab(); }
   if (which !== "a later check") put(STAFF);
-  // The check that was on its way is the one that says it: the read after the save stays out.
-  onRead = which === "a check already on its way" ? later().wait : now;
+  onRead = now;
   await save.open(saved);
   await check.open(now());
-  if (which === "a later check") { put(STAFF); await returnToTab(); }
+  put(STAFF);
+  await returnToTab();
   expect(shown()).toEqual(["Not set", "Euro (EUR)"]);
   expect(page.textContent).not.toMatch(/cleared|dropped/);
 });
@@ -433,21 +389,6 @@ it("is not closed by a refusal of a read from before it was closed and opened ag
   expect(field("Currency").value).toBe("GBP");
 });
 
-it.each([["refused", denied], ["answered for staff", () => as(STAFF)]])("keeps a new draft when a read from before going to another venue and back is %s", async (_how, answer) => {
-  onList = () => venues(2, 3);
-  await visit(2);
-  const old = later();
-  onRead = old.wait;
-  await saveCurrency("EUR");
-  onRead = () => as({ venueId: id(3) });
-  await visit(3);
-  onRead = now;
-  await visit(2);
-  await choose("Currency", "GBP");
-  await old.open(answer());
-  expect(field("Currency").value).toBe("GBP");
-});
-
 it("never shows settings older than a confirmed save, also when the person was staff meanwhile", async () => {
   put({ settingsVersion: 1, currency: "USD", recordedCurrencies: ["EUR"] });
   await returnToTab();
@@ -532,5 +473,5 @@ it("never gives the form back after a save was refused with a 403, also when the
   await press("Try again");
   expect(page.querySelector("select, form, button")).toBeNull();
   expect(page.textContent).toContain("Only the restaurant’s owner can change these.");
-  expect(page.textContent).toContain(CLEARED);
+  expect(page.textContent).not.toContain("cleared");
 });

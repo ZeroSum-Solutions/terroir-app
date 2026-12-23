@@ -55,7 +55,7 @@ export function VenueSettingsClient() {
   const shown = useRef<{ order: number; heard: number; settings: VenueSettingsView } | null>(null);
   const current = useRef({ page, check: session.checks });
   const reading = useRef<AbortController | null>(null);
-  /** Grows when the page is closed, refused or left for another. A read after a save counts only in the opening it was asked in. */
+  /** Grows when the page is closed or refused. A read after a save counts only in the opening it was asked in. */
   const opening = useRef(0);
 
   /**
@@ -82,17 +82,12 @@ export function VenueSettingsClient() {
   const close = useCallback((to: Load) => {
     shown.current = null;
     opening.current += 1;
-    setUnfinished(false);
     setLoad(to);
   }, []);
 
   useEffect(() => {
-    // Another address or session: the earlier page is already off the screen, and its late answers count for nothing.
-    if (current.current.page !== page) {
-      shown.current = null;
-      opening.current += 1;
-      setUnfinished(false);
-    }
+    // Another address or session: the earlier page is already off the screen.
+    if (current.current.page !== page) shown.current = null;
     current.current = { page, check: session.checks };
     const controller = reading.current = new AbortController();
     const { signal } = controller;
@@ -208,7 +203,7 @@ export function VenueSettingsClient() {
   return (
     <HeldScreen held={held} onRetry={checkAgain} onClear={editing ? () => setCleared((value) => value + 1) : undefined} kept={editing ? undefined : ""}>
       <div className="grid gap-xl">
-        {load.kind === "choose" && load.note ? <p role="status" className="text-control text-ink-soft">{CLEARED}</p> : null}
+        {load.kind === "choose" && load.note ? <p role="status" className="text-control text-ink-soft">{load.note}</p> : null}
         {load.venues.length > 1 || !chosen ? (
           <label className="block text-control">Venue
             <SelectField className={INPUT} value={chosen?.venueId ?? ""} onChange={(event) => choose(event.target.value)}>
