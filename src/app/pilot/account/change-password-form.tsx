@@ -2,7 +2,7 @@
 
 import { useId, useRef, useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { recheckAccount, recheckEveryTab } from "@/lib/pilot/page-account";
+import { disputeAccount, recheckAccount, recheckEveryTab } from "@/lib/pilot/page-account";
 import {
   ACCESS_LINGERS, ACCOUNT_CHANGED, CURRENT_PASSWORD_WRONG, NEW_PASSWORD_MIN, NOT_ALLOWED, PASSWORD_OUTCOME_UNKNOWN, gateRefusalSchema,
   passwordChangedSchema, passwordProblem, passwordRefusalSchema, type ChangePasswordRequest,
@@ -76,13 +76,14 @@ export function ChangePasswordForm({ accountId, email, checking, onSignedOut, on
     if (problem) { setNotice({ tone: "risk", text: problem }); return; }
     inFlight.current = true; setSending(true); setNotice(null); setVisible(false); onSomeoneElse(null);
     const current = answerGuard();
-    const outcome = await sendChange(body);
+    const outcome = await sendChange(body), someoneElse = outcome.kind === "refused" && outcome.code === ACCOUNT_CHANGED;
+    if (someoneElse) disputeAccount(accountId);
     // Someone else may be here now, and the answer is not about them. It can carry a renewed sign-in into the cookie all
     // tabs share, so all ask who is.
     if (!current()) { formRef.current?.reset(); recheckEveryTab(); return; }
     inFlight.current = false; setSending(false);
     // The page has yet to notice who is here now, and they must not find the typed passwords.
-    if (outcome.kind === "refused" && outcome.code === ACCOUNT_CHANGED) { formRef.current?.reset(); onSomeoneElse(outcome.message); recheckAccount(); return; }
+    if (someoneElse) { formRef.current?.reset(); onSomeoneElse(outcome.message); recheckAccount(); return; }
     if (outcome.kind === "changed") {
       formRef.current?.reset();
       setNotice(outcome.otherDevicesSignedOut

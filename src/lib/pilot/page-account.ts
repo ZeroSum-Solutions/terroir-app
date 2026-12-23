@@ -5,6 +5,8 @@ import { announcePilotSessionChange, askOtherTabsToRecheck, isPilotVisibilityChe
  * session change. Sign-out sends it, so the server can refuse to act on anyone else.
  */
 let confirmed: string | null = null;
+/** The server said since that someone else is here, so the next check has to tell again whose page this is. */
+let disputed = false;
 let sessions = 0;
 /** Account checks, numbered in the order they were started. */
 let checks = 0;
@@ -15,7 +17,7 @@ const onKnown = new Set<(check: number) => void>();
 if (typeof window !== "undefined") {
   window.addEventListener("terroir:session-changed", (event) => {
     if (isPilotVisibilityCheck(event)) return;
-    confirmed = null;
+    confirmed = null; disputed = false;
     sessions += 1;
   });
 }
@@ -32,7 +34,14 @@ export function isOvertaken(check: number): boolean {
   answered = check;
   return false;
 }
-/** Calls `listener` when a page that knew no one learns who is here, with the number of the check that told. */
+/**
+ * Notes that the server refused `accountId` because someone else is signed in. It stays the account this page names, so
+ * pressing Sign out again is refused again and never ends the other person's session.
+ */
+export function disputeAccount(accountId: string | null): void {
+  if (confirmed === accountId) disputed = true;
+}
+/** Calls `listener` when a page that knew no one, or was told it is someone else, learns who is here, with the number of the check that told. */
 export function onAccountKnown(listener: (check: number) => void): () => void {
   onKnown.add(listener);
   return () => { onKnown.delete(listener); };
@@ -48,8 +57,8 @@ export function confirmAccount(accountId: string, check = startCheck()): boolean
     announcePilotSessionChange();
     return false;
   }
-  const known = confirmed !== null;
-  confirmed = accountId;
+  const known = confirmed !== null && !disputed;
+  confirmed = accountId; disputed = false;
   if (!known) for (const listener of onKnown) listener(check);
   return true;
 }

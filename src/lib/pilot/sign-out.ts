@@ -1,6 +1,6 @@
 import type { AuthErrorCode } from "@/lib/auth/redirects";
 import { announcePilotSessionChange, isPilotVisibilityCheck, requestWorkspaceNavigation } from "./navigation-events";
-import { confirmedAccountId, recheckAccount, recheckEveryTab, sessionCount } from "./page-account";
+import { confirmedAccountId, disputeAccount, recheckAccount, recheckEveryTab, sessionCount } from "./page-account";
 import { pauseReads } from "./read-fetch";
 
 export type SignOutScope = "this-device" | "every-device";
@@ -101,6 +101,7 @@ async function send(press: Press, widerFailed = false): Promise<SignOutResult> {
     return { kind: "failed", message: CHANGED, sessionEnded: false };
   }
   if (status === 409) {
+    disputeAccount(press.accountId);
     recheckAccount();
     return { kind: "failed", message: SOMEONE_ELSE, sessionEnded: false, someoneElse: true };
   }

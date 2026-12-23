@@ -19,6 +19,7 @@ const other = { ...venue, venueId: "20000000-0000-4000-8000-000000000009", venue
 const FIRST = "a0000000-0000-4000-8000-000000000001", SECOND = "a0000000-0000-4000-8000-000000000002";
 const person = (accountId: string) => () => Response.json({ accountId, email: accountId === FIRST ? "first@example.test" : "second@example.test" });
 const refused = () => new Response(null, { status: 503 }), ended = () => new Response(null, { status: 401 });
+const someoneElse = () => Response.json({ code: "ACCOUNT_CHANGED", message: "Someone else is signed in on this device now, so nothing was changed." }, { status: 409 });
 /** An account read that waits until the test answers it. */
 function held() {
   let done!: (response: Response) => void;
@@ -30,6 +31,7 @@ let server: ReturnType<typeof chatServer>;
 /** How many account reads were sent. */
 let reads: number;
 let account: () => Response | Promise<Response>;
+let password: () => Response | Promise<Response>;
 let container: HTMLElement;
 let root: Root;
 
@@ -52,7 +54,7 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   window.dispatchEvent(new Event("terroir:session-changed"));
   route.query = ""; venues = [venue]; reads = 0;
-  account = refused;
+  account = refused; password = someoneElse;
   server = chatServer();
   server.turn.mockImplementation(() => jsonResponse({ scope: scopeOf(), conversation: { id: "c0000000-0000-0000-0000-000000000001", turn: 1 }, message: "Here’s a delivery to check.",
     result: { kind: "proposal", text: "Here’s a delivery to check.", proposal: proposalView({ id: PROPOSAL, status: "pending" }) } }));
@@ -63,6 +65,8 @@ beforeEach(() => {
       const stopped = new Promise<never>((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason), { once: true }));
       return Promise.race([account(), stopped]);
     }
+    if (url.startsWith("/api/pilot/session")) return new Response(null, { status: 409 });
+    if (url === "/api/pilot/account/password") return password();
     return url === "/api/pilot/workspaces" ? Response.json({ contexts: venues }) : server.fetch(url, init);
   });
   container = document.createElement("div"); document.body.append(container);
@@ -221,6 +225,52 @@ describe("whose Ask Terroir this is", () => {
     await slow.reply(person(SECOND)());
     await press("Ask Terroir"); await press(venue.venueName);
     expect(box().value).toBe("");
+  });
+});
+
+describe("after the server says that someone else is signed in", () => {
+  const changePassword = () => act(async () => {
+    for (const [name, words] of [["currentPassword", "old password 1"], ["newPassword", "new password 22"], ["confirmation", "new password 22"]]) container.querySelector<HTMLInputElement>(`input[name="${name}"]`)!.value = words;
+    container.querySelector<HTMLInputElement>('input[name="confirmation"]')!.form!.requestSubmit();
+  });
+  const refusals: [string, () => Promise<void>][] = [
+    ["a sign-out", () => press("Sign out on this device")],
+    ["a password change", changePassword],
+    ["a password change, answered after leaving the page", async () => {
+      const late = held(); password = late.answer;
+      await changePassword(); await show("/pilot/today"); await late.reply(someoneElse());
+    }],
+  ];
+
+  it.each(refusals)("keeps no one's words for the next: %s", async (_, refuse) => {
+    account = person(FIRST);
+    await show("/pilot/account");
+    await press("Ask Terroir"); await type("From the first person."); await press("Close Ask Terroir");
+    account = refused;
+    await refuse();
+    // The check that follows fails, and whoever is here now uses Ask.
+    await press("Ask Terroir");
+    expect(box().value).toBe("");
+    await type("From the second person."); await press("Close Ask Terroir");
+    // The first person is back, and nothing told this page.
+    account = person(FIRST);
+    await show("/pilot/today"); await show("/pilot/account");
+    await press("Ask Terroir");
+    expect(box().value).toBe("");
+    // Known again: an ordinary check of the same person takes nothing.
+    await type("From the first person again.");
+    await show("/pilot/today"); await show("/pilot/account");
+    expect(box().value).toBe("From the first person again.");
+  });
+
+  it("keeps words typed while the check that follows is only slow", async () => {
+    account = person(FIRST);
+    await show("/pilot/account");
+    const slow = held(); account = slow.answer;
+    await press("Sign out on this device");
+    await press("Ask Terroir"); await type("Receive six bottles.");
+    await slow.reply(person(FIRST)());
+    expect(drawer()?.hidden).toBe(false); expect(box().value).toBe("Receive six bottles.");
   });
 });
 
