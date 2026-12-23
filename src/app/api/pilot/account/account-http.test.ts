@@ -216,11 +216,22 @@ describe("checking the current password", () => {
     }
     __resetRateLimitForTests(); replies.clear(); await signInAs(alice); replies.set(END, refusal(500));
     expect((await change()).status).toBe(200); expect(asked(END)).toBe(2);
-    // The answer is a success, so the session left open is recorded by itself, with nothing about whose it is.
-    expect(records()).toEqual([expect.objectContaining({ route: "/api/pilot/account/password", operation: "POST", errorCode: "CHECK_SESSION_LEFT_OPEN" })]);
-    vi.mocked(console.error).mockClear();
+    // Signing out the other devices ended it after all.
+    expect(records()).toEqual([]);
     __resetRateLimitForTests(); replies.clear(); await signInAs(alice); replies.set(END, refusal(403, "session_not_found"));
     expect((await change()).status).toBe(200); expect(asked(END)).toBe(1); expect(records()).toEqual([]);
+  });
+
+  it("records a check session that stays open, once, whatever the answer is", async () => {
+    const other = () => Response.json({ access_token: "other", refresh_token: "other", token_type: "bearer", expires_in: 3600, user: { id: victim.id } });
+    for (const [what, reply, status] of [["PUT user", refusal(422, "weak_password"), 400], ["PUT user", unreachable, 503], ["POST logout?scope=others", refusal(503), 200], [CHECK, other, 401]] as const) {
+      __resetRateLimitForTests(); replies.clear(); vi.mocked(console.error).mockClear(); await signInAs(alice);
+      replies.set("POST logout?scope=local", refusal(500)); replies.set(what, reply);
+      expect((await change()).status).toBe(status);
+      // With nothing about whose it is.
+      expect(records()).toEqual([expect.objectContaining({ route: "/api/pilot/account/password", operation: "POST", errorCode: "CHECK_SESSION_LEFT_OPEN" })]);
+      expect(JSON.stringify(records())).not.toContain(alice.id);
+    }
   });
 
   it("refuses unusable input in plain words before any password is checked", async () => {

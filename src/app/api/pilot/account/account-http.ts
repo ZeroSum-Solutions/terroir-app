@@ -81,8 +81,10 @@ export async function changePasswordResponse(request: Request): Promise<Response
     const guess = rateLimit(`password-guess:${user.id}`, PASSWORD_GUESS_LIMIT, PASSWORD_GUESS_WINDOW_MS);
     if (!guess.ok) return tooMany(guess.retryAfterSeconds);
 
-    const refused = await checkCurrentPassword({ id: user.id, email: user.email }, input.currentPassword);
-    return refused ?? await replacePassword(session, input);
+    const check = await checkCurrentPassword({ id: user.id, email: user.email }, input.currentPassword);
+    const { answer, othersEnded } = check.refused ? { answer: check.refused, othersEnded: false } : await replacePassword(session, input);
+    if (check.leftOpen && !othersEnded) recordLeftOpen(check.leftOpen);
+    return answer;
   } catch (error) {
     return nothingChanged(error);
   }
@@ -107,49 +109,56 @@ async function readInput(request: Request): Promise<ChangePasswordRequest | Resp
   return problem ? refuse("NEW_PASSWORD_REFUSED", problem, 400) : parsed.data;
 }
 
-/** Null when the password belongs to this exact account. */
-async function checkCurrentPassword(user: { id: string; email: string }, password: string): Promise<Response | null> {
+/** `refused` is null when the password belongs to this exact account. `leftOpen` is why the check's own session wouldn't end. */
+type Check = { refused: Response | null; leftOpen: AuthFailure | null };
+
+async function checkCurrentPassword(user: { id: string; email: string }, password: string): Promise<Check> {
   const { data, error } = await createStatelessAuthClient().auth.signInWithPassword({ email: user.email, password });
   if (error) {
-    if (classifyAuthError(error) === 429) return tooMany();
+    const refuseWith = (refused: Response): Check => ({ refused, leftOpen: null });
+    if (classifyAuthError(error) === 429) return refuseWith(tooMany());
     // Only Auth's own "wrong email or password" says the password is wrong. A 400 is how older servers say it.
     if (error.code === "invalid_credentials" || (error.status === 400 && !error.code)) {
-      return currentPasswordWrong();
+      return refuseWith(currentPasswordWrong());
     }
-    return nothingChanged(error);
+    return refuseWith(nothingChanged(error));
   }
-  await endCheckSession(data.session.access_token);
-  return data.user.id === user.id ? null : signedOut();
+  const leftOpen = await endCheckSession(data.session.access_token);
+  return { refused: data.user.id === user.id ? null : signedOut(), leftOpen };
 }
 
 /**
  * The check opened a session of its own, which nobody holds once this request is over. It is asked to end twice at
  * most. If both fail it stays open at Auth, unless signing out the other devices, after a change that worked, ends it.
- * That is recorded here, because the answer can still be a success and those leave no failure record.
  */
-async function endCheckSession(accessToken: string): Promise<void> {
+async function endCheckSession(accessToken: string): Promise<AuthFailure | null> {
   let error: AuthFailure | null = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     error = await endSessions(accessToken, "local").catch((thrown: AuthFailure) => thrown);
-    if (error === null || isSessionEnded(error)) return;
+    if (error === null || isSessionEnded(error)) return null;
   }
+  return error;
+}
+
+/** Written here, because most answers it can come with leave no failure record. */
+function recordLeftOpen(cause: AuthFailure): void {
   reportFailure({
     route: "/api/pilot/account/password", operation: "POST", status: 500,
-    error: Object.assign(new Error("check session left open", { cause: error }), { code: "CHECK_SESSION_LEFT_OPEN" }),
+    error: Object.assign(new Error("check session left open", { cause }), { code: "CHECK_SESSION_LEFT_OPEN" }),
   });
 }
 
-async function replacePassword({ accessToken }: PinnedSession, input: ChangePasswordRequest): Promise<Response> {
+async function replacePassword({ accessToken }: PinnedSession, input: ChangePasswordRequest): Promise<{ answer: Response; othersEnded: boolean }> {
   let error: AuthFailure | null;
   try {
     error = await setPassword(accessToken, input.currentPassword, input.newPassword);
   } catch (thrown) {
-    return outcomeUnknown(thrown);
+    return { answer: outcomeUnknown(thrown), othersEnded: false };
   }
-  if (error) return updateRefusal(error);
+  if (error) return { answer: updateRefusal(error), othersEnded: false };
   // The password did change, so a failure here is told and does not undo that.
   const otherDevicesSignedOut = await endSessions(accessToken, "others").then((failure) => failure === null, () => false);
-  return Response.json({ changed: true, otherDevicesSignedOut }, { headers: NO_STORE });
+  return { answer: Response.json({ changed: true, otherDevicesSignedOut }, { headers: NO_STORE }), othersEnded: otherDevicesSignedOut };
 }
 
 function updateRefusal(error: AuthFailure): Response {
