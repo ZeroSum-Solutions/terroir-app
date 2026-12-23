@@ -50,8 +50,8 @@ const PILOT_WRITERS = [
 ] as const;
 
 /**
- * 0178's batch commands, which 0184 closed to every caller role until the batch screens ship. They are not writers the
- * agent is refused by; nobody can run them. When a migration opens them again, move them back to PILOT_WRITERS.
+ * 0178's batch commands, which 0184 closed until the batch screens ship, so the pin below must not find them. The
+ * 0184 SQL suite checks every caller role. When a migration opens them again, move them back to PILOT_WRITERS.
  */
 const CLOSED_FUNCTIONS = ["pilot_commit_batch_move", "pilot_materialize_bottles_batch"] as const;
 
@@ -288,10 +288,10 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
     expect(executable).toEqual([...PILOT_WRITERS, ...ALLOWED_CONVERSATION_FUNCTIONS].sort());
   });
 
-  test("the closed batch commands still exist, and no caller role can execute them", () => {
+  test("the closed batch commands still exist, and nobody signed in or out can execute them", () => {
     expect(ownerQuery(`
       select p.proname || ' ' || pg_get_function_identity_arguments(p.oid) || ' ' || (select count(*)
-          from unnest(array['public', 'anon', 'authenticated', 'service_role']) r where has_function_privilege(r, p.oid, 'EXECUTE'))
+          from unnest(array['public', 'anon', 'authenticated']) r where has_function_privilege(r, p.oid, 'EXECUTE'))
       from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and p.proname in (${CLOSED_FUNCTIONS.map((name) => sqlLiteral(name)).join(", ")})
       order by 1`)).toEqual(CLOSED_FUNCTIONS.map((name) => `${name} p_tenant_id uuid, p_venue_id uuid, p_operation_key uuid, p_command jsonb 0`));

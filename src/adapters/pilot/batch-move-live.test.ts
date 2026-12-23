@@ -5,8 +5,8 @@
 // agent/agent-viewer-live.test.ts; exact owner and manager access is in supabase/tests/0184_close_batch_stock_commands.sql.
 //
 // NOT COVERED LIVE while the commands are closed: exact receipts, replay, the 409 review code, two people moving from one
-// count at once, and a 100-bottle batch. supabase/tests/0178_batch_setup_and_move.sql still covers all but the two people
-// at once. The migration that opens the commands again must bring those live checks back: they are in this file's history,
+// count at once, and a 100-bottle batch. supabase/tests/0178_batch_setup_and_move.sql covers the first three, but not two
+// people at once and not a batch of 100. The migration that opens the commands again must bring those live checks back: they are in this file's history,
 // in the version that came with migration 0178.
 //
 // ENVIRONMENT: runs only through `pnpm verify:phase <this file>` (see the agent live helper's header).
