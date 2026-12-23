@@ -22,33 +22,39 @@ export const UNREADABLE = {
   read: "Terroir sent an answer this page can't read.",
 };
 
+const NO_WORDS = "Setup is unavailable right now. Try again in a moment.";
+
 type Answer = { response: Response; payload: unknown };
-async function answerOf(sent: Promise<Response>, refusalWait?: number): Promise<Answer> {
+async function answerOf(sent: Promise<Response>, refusalWait: number | undefined, onDenied: () => void): Promise<Answer> {
   const response = await sent, body = response.json().catch(() => null);
   if (response.status !== 403 || refusalWait === undefined) return { response, payload: await body };
+  onDenied();
   return { response, payload: await Promise.race([body, new Promise<null>((done) => setTimeout(done, refusalWait, null))]) };
 }
 
 /**
  * Sends one request and reads the route's `{ code, message }` refusal shape. Never throws. Without a body it is a
  * read, which ends at the shared time limit and waits while someone signs out. A send does neither: it may already
- * be saved. With `refusalWait`, a 403 counts after that many milliseconds even if its words never arrive.
+ * be saved. With `refusalWait`, a 403 counts after that many milliseconds, or at the limit, even if its words never arrive.
  */
 export async function sendSetup<T>(url: string, schema: z.ZodType<T>, options: { body?: unknown; signal?: AbortSignal; refusalWait?: number } = {}): Promise<Sent<T>> {
   const kind = options.body === undefined ? "read" : "send";
+  let denied = false;
+  const onDenied = () => { denied = true; };
   try {
     const { response, payload } = options.body === undefined
-      ? await limitRead((signal) => answerOf(readFetch(url, { cache: "no-store", signal }), options.refusalWait), options.signal)
-      : await answerOf(fetch(url, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(options.body), signal: options.signal }), options.refusalWait);
+      ? await limitRead((signal) => answerOf(readFetch(url, { cache: "no-store", signal }), options.refusalWait, onDenied), options.signal)
+      : await answerOf(fetch(url, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(options.body), signal: options.signal }), options.refusalWait, onDenied);
     if (response.ok) {
       const parsed = schema.safeParse(payload);
       return parsed.success ? { ok: true, data: parsed.data } : { ok: false, status: 502, code: "SETUP_UNREADABLE", message: UNREADABLE[kind] };
     }
     const body = (payload && typeof payload === "object" ? payload : {}) as { code?: unknown; message?: unknown; error?: unknown };
-    const message = typeof body.message === "string" ? body.message : typeof body.error === "string" ? body.error : response.status === 401 ? "Sign in again to continue." : "Setup is unavailable right now. Try again in a moment.";
+    const message = typeof body.message === "string" ? body.message : typeof body.error === "string" ? body.error : response.status === 401 ? "Sign in again to continue." : NO_WORDS;
     return { ok: false, status: response.status, code: typeof body.code === "string" ? body.code : `HTTP_${response.status}`, message };
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") return { ok: false, status: 0, code: "ABORTED", message: "" };
+    if (error instanceof ReadTimeoutError && denied) return { ok: false, status: 403, code: "HTTP_403", message: NO_WORDS };
     if (error instanceof ReadTimeoutError) return { ok: false, status: 0, code: "TIMEOUT", message: error.message };
     return { ok: false, status: 0, code: "OFFLINE", message: NO_ANSWER[kind] };
   }

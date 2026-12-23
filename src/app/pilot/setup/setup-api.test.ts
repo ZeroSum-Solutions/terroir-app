@@ -42,6 +42,28 @@ describe("a slow connection", () => {
     expect(settled).toHaveBeenCalledWith({ ok: false, status: 0, code: "TIMEOUT", message: READ_TIMEOUT_MESSAGE });
   });
 
+  const refusedLate = () => new Promise((done) => setTimeout(done, READ_LIMIT_MS - 500, { ok: false, status: 403, json: never }));
+
+  it("counts a 403 whose words are still missing at the limit as a refusal, not as a timeout", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(refusedLate));
+    const settled = vi.fn();
+    void sendSetup(URL, z.object({}), { refusalWait: 1_000 }).then(settled);
+    await vi.advanceTimersByTimeAsync(READ_LIMIT_MS);
+    expect(settled).toHaveBeenCalledWith(expect.objectContaining({ ok: false, status: 403, code: "HTTP_403" }));
+  });
+
+  it("stays quiet when the page stops a read after its 403 arrived", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(refusedLate));
+    const page = new AbortController(), settled = vi.fn();
+    void sendSetup(URL, z.object({}), { signal: page.signal, refusalWait: 1_000 }).then(settled);
+    await vi.advanceTimersByTimeAsync(READ_LIMIT_MS - 100);
+    page.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toHaveBeenCalledWith({ ok: false, status: 0, code: "ABORTED", message: "" });
+  });
+
   it("never cuts a write short, because it may already be saved", async () => {
     vi.useFakeTimers();
     const send = vi.fn((_url: string, _init?: RequestInit) => never());
