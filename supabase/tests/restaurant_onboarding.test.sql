@@ -216,7 +216,7 @@ select is((select count(*)::integer from information_schema.role_routine_grants 
 
 -- Execute rights: only authenticated runs the public functions; PUBLIC, anon and service_role run none of them or any helper.
 select is((select count(*)::integer from pg_proc p join pg_namespace n on n.oid=p.pronamespace
- where n.nspname='public' and (p.proname like 'pilot\_setup\_%' or p.proname like 'pilot\_team\_%')),8,'eight public setup and team functions');
+ where n.nspname='public' and (p.proname like 'pilot\_setup\_%' or p.proname like 'pilot\_team\_%')),9,'nine public setup and team functions, venue settings (0179) included');
 select is((select count(*)::integer from pg_proc p join pg_namespace n on n.oid=p.pronamespace
  where n.nspname='public' and (p.proname like 'pilot\_setup\_%' or p.proname like 'pilot\_team\_%')
  and (has_function_privilege('anon',p.oid,'EXECUTE') or has_function_privilege('service_role',p.oid,'EXECUTE') or not has_function_privilege('authenticated',p.oid,'EXECUTE'))),0,
@@ -338,9 +338,16 @@ set local role authenticated;
 select pg_temp.as_user(1);
 select throws_ok(format($$select public.pilot_team_revoke(%L,%L)$$,(select id from s_ids where name='create'),(select id from s_ids where name='grant1')),'55000','TEAM_LAST_OWNER','the last live owner cannot leave');
 reset role;
-update auth.users set deleted_at=null,is_anonymous=true where id=pg_temp.user_id(14);
+-- Back to a counted owner first, so that the next change is what stops the count.
+update auth.users set deleted_at=null where id=pg_temp.user_id(14);
+update public.actors set disabled_at=null where auth_user_id=pg_temp.user_id(14);
+select is(setup_internal.other_owner_count((select id from s_ids where name='create'),(select id from s_ids where name='grant1')),1::bigint,'the restored owner, turned on again, counts');
+update auth.users set is_anonymous=true where id=pg_temp.user_id(14);
 select is(setup_internal.other_owner_count((select id from s_ids where name='create'),(select id from s_ids where name='grant1')),0::bigint,'an anonymous owner does not count');
 update auth.users set is_anonymous=false where id=pg_temp.user_id(14);
+-- 0182 turned the actor off with the account; restoring the account does not turn it on.
+select isnt((select disabled_at from public.actors where auth_user_id=pg_temp.user_id(14)),null,'a restored account leaves its actor off');
+update public.actors set disabled_at=null where auth_user_id=pg_temp.user_id(14);
 -- An owner grant missing part of the owner set is not an owner: it reads as custom, does not count, cannot act, and is completed in place.
 update public.scope_grants set view_cost=false where id=(select id from s_ids where name='grant14');
 select is(setup_internal.other_owner_count((select id from s_ids where name='create'),(select id from s_ids where name='grant1')),0::bigint,'an incomplete owner grant does not count');

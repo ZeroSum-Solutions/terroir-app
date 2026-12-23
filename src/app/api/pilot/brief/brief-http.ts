@@ -14,6 +14,7 @@ async function readAccess(client: ReceivingDb, scope: CustodyScope): Promise<Bri
     reconcilePos: grants.some((grant) => grant.can_reconcile_pos),
     service: grants.some((grant) => grant.can_service),
     count: grants.some((grant) => grant.can_count),
+    stockLevels: grants.some((grant) => grant.can_view_catalog && grant.can_manage_places),
   };
 }
 

@@ -140,6 +140,16 @@ describe("readPurchasingHistory", () => {
     }
   });
 
+  it("says stock is unknown when a delivery that was taken back still shows stock", async () => {
+    // Two deliveries, the first one taken back. Its balance or its open bottle contradicts that, so nothing is added up.
+    const lots = [lotRow(0), lotRow(1)], back = [reversalRow(0)], second = id(101);
+    const withStock = (packages: Record<string, number>, openMl?: number) => read({ rpc: () => ({ data: stockPage(packages, openMl), error: null }),
+      tables: { stock_lots: lots, stock_movements: back, physical_bottles: [] } }).result;
+    expect(await withStock({ [LOT]: 2, [second]: 3 })).toMatchObject({ rows: [{ onHand: { state: "unknown" } }] });
+    expect(await withStock({ [LOT]: 0, [second]: 3 }, 400)).toMatchObject({ rows: [{ onHand: { state: "unknown" } }] });
+    expect(await withStock({ [LOT]: 0, [second]: 3 })).toMatchObject({ rows: [{ onHand: { state: "known", sealedPackages: 3 } }] });
+  });
+
   it("says stock is unknown while sealed bottles have no balance at their place", async () => {
     // The room is on, but the stock account that holds its balance is off: the bottles come back, their balance does not.
     const room = id(8), page = stockPage({ [LOT]: 0 });

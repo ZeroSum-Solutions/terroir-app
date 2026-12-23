@@ -199,7 +199,8 @@ describe("Service and Count after a stalled start", () => {
     identity: { wineId: bottle.wineId, packageId: id(16), producerName: "Producer", wineName: "Wine", vintageKind: "year", vintageYear: 2021, volumeMl: 750 } }] };
   const venue = { businessId: scope.tenantId, venueId: scope.venueId };
   const granted = { contexts: [{ kind: "business", tenantId: scope.tenantId, tenantName: "Business A", venueId: scope.venueId, venueName: "Venue A", capabilities: { receive: true, correct: false, service: true, count: true, collection: false } }] };
-  const working: Reply = (url) => Response.json(url.includes("/workspaces") ? granted : stock);
+  const levels = { version: 1, accountId: id(90), ...venue, canEdit: false, levels: [] };
+  const working: Reply = (url) => Response.json(url.includes("/workspaces") ? granted : url.includes("/stock/levels") ? levels : stock);
   const screens: [string, ReactElement, string][] = [
     ["Service", <ServiceClient key="service" initialScope={venue} />, '[data-bottle-action="pour"]'],
     ["Count", <CountClient key="count" initialScope={venue} />, '[aria-label="Count plan"]'],

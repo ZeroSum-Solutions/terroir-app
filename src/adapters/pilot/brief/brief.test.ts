@@ -1,17 +1,19 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveReconciliationView } from "../reconciliation";
+import { PurchasingReadError } from "../purchasing/pages";
 import { FAKE_BUSINESS_B, FAKE_VENUE_B1 } from "@/test/fixtures/pilot-scope-client";
 import { readBrief, SOURCE_READ_MS } from ".";
 import { readLastCount } from "./last-count";
 import { COUNT_LIST, countProposal, countSession, id, located, openEvent, SCOPE, sealedLot, venueClient, type Row } from "./venue-rows.test-helper";
 
-const mock = vi.hoisted(() => ({ summary: vi.fn(), variance: vi.fn() }));
+const mock = vi.hoisted(() => ({ summary: vi.fn(), variance: vi.fn(), runningLow: vi.fn() }));
 vi.mock("../stock-query", () => ({ readStockSummary: mock.summary }));
 vi.mock("../reconciliation", () => ({ readLiveReconciliationWindow: mock.variance }));
+vi.mock("./running-low", () => ({ readRunningLow: mock.runningLow }));
 
 const NOW = () => new Date("2026-12-22T18:00:00.000Z");
-const ALL = { reconcilePos: true, service: true, count: true };
+const ALL = { reconcilePos: true, service: true, count: true, stockLevels: true };
 const observation = { startedAt: "2026-12-22T17:59:58.000Z", completedAt: "2026-12-22T17:59:59.000Z", consistency: "multiquery" as const };
 
 const available = (n: number, unexplained: number, extra: Row = {}) => ({
@@ -40,6 +42,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   mock.summary.mockResolvedValue({ bottles: [located(101, "open", 300), located(102, "open", 300), located(103, "open", 0), located(104, "closed", 0)], lots: [sealedLot(6)], observation });
   mock.variance.mockResolvedValue(view());
+  mock.runningLow.mockResolvedValue(null);
 });
 
 describe("readBrief", () => {
@@ -49,25 +52,39 @@ describe("readBrief", () => {
     expect(brief.cards.map((card) => card.kind)).toEqual(["variance", "open_too_long", "count_overdue"]);
     expect(brief.cards[1].evidence.map((item) => item.subjectId)).toEqual([id(101)]);
     expect(brief.cards[1].evidence[0].label).toBe("Sample Estate · Hill Red · 2019 · 750 ml");
-    expect(brief.sources).toEqual({ variance: "ready", open_too_long: "ready", count_overdue: "ready" });
+    expect(brief.sources).toEqual({ variance: "ready", open_too_long: "ready", running_low: "ready", count_overdue: "ready" });
     expect(await readBrief(client, SCOPE, ALL, NOW)).toEqual(brief);
     expect(mock.variance).toHaveBeenCalledWith(client, SCOPE, { includePos: true }, NOW);
   });
 
   it("never reads what this person's role leaves out", async () => {
     const { client, calls } = venue();
-    const brief = await readBrief(client, SCOPE, { reconcilePos: false, service: false, count: false }, NOW);
+    const brief = await readBrief(client, SCOPE, { reconcilePos: false, service: false, count: false, stockLevels: false }, NOW);
     expect(brief.cards).toEqual([]);
-    expect(brief.sources).toEqual({ variance: "not_permitted", open_too_long: "not_permitted", count_overdue: "not_permitted" });
+    expect(brief.sources).toEqual({ variance: "not_permitted", open_too_long: "not_permitted", running_low: "not_permitted", count_overdue: "not_permitted" });
     expect(mock.variance).not.toHaveBeenCalled();
     expect(mock.summary).not.toHaveBeenCalled();
+    expect(mock.runningLow).not.toHaveBeenCalled();
     expect(calls).toEqual([]);
+  });
+
+  it("puts wines running low before the count date, and says when their stock isn't known", async () => {
+    const low = { ...(await readBrief(venue().client, SCOPE, ALL, NOW)).cards[1], key: "running_low:one", kind: "running_low" };
+    mock.runningLow.mockResolvedValue(low);
+    const brief = await readBrief(venue().client, SCOPE, ALL, NOW);
+    expect(brief.cards.map((card) => card.kind)).toEqual(["variance", "open_too_long", "running_low", "count_overdue"]);
+    expect(brief.sources.running_low).toBe("ready");
+
+    mock.runningLow.mockResolvedValue("inconclusive");
+    const unknown = await readBrief(venue().client, SCOPE, ALL, NOW);
+    expect(unknown.sources.running_low).toBe("inconclusive");
+    expect(unknown.cards.map((card) => card.kind)).toEqual(["variance", "open_too_long", "count_overdue"]);
   });
 
   it("reports only the failed source and keeps the others", async () => {
     mock.variance.mockRejectedValue(new Error("down"));
     let brief = await readBrief(venue().client, SCOPE, ALL, NOW);
-    expect(brief.sources).toEqual({ variance: "unavailable", open_too_long: "ready", count_overdue: "ready" });
+    expect(brief.sources).toEqual({ variance: "unavailable", open_too_long: "ready", running_low: "ready", count_overdue: "ready" });
     expect(brief.cards.map((card) => card.kind)).toEqual(["open_too_long", "count_overdue"]);
 
     mock.variance.mockResolvedValue(view());
@@ -82,7 +99,20 @@ describe("readBrief", () => {
     // The count date does not need the stock list, so losing the list costs one card, not two.
     mock.summary.mockRejectedValue(new Error("down"));
     brief = await readBrief(venue().client, SCOPE, ALL, NOW);
-    expect(brief.sources).toEqual({ variance: "ready", open_too_long: "unavailable", count_overdue: "ready" });
+    expect(brief.sources).toEqual({ variance: "ready", open_too_long: "unavailable", running_low: "ready", count_overdue: "ready" });
+  });
+
+  it("says that a venue has too many records, which another try can't change", async () => {
+    mock.runningLow.mockRejectedValue(new PurchasingReadError("row_limit"));
+    mock.summary.mockRejectedValue(new Error("stock_projection_too_large"));
+    let brief = await readBrief(venue().client, SCOPE, ALL, NOW);
+    expect(brief.sources).toEqual({ variance: "ready", open_too_long: "limit_reached", running_low: "limit_reached", count_overdue: "ready" });
+
+    mock.runningLow.mockRejectedValue(new PurchasingReadError("records_changed"));
+    mock.summary.mockResolvedValue({ bottles: [located(101, "open", 300)], lots: [], observation });
+    const openings = Array.from({ length: 10_001 }, (_, n) => openEvent(1000 + n, 101, "2026-12-10T20:00:00Z"));
+    brief = await readBrief(venue({}, { physical_stock_events: openings }).client, SCOPE, ALL, NOW);
+    expect(brief.sources).toMatchObject({ open_too_long: "limit_reached", running_low: "unavailable" });
   });
 
   it.each([
@@ -101,7 +131,7 @@ describe("readBrief", () => {
   it("refuses a difference that does not name the counts it was measured between", async () => {
     mock.variance.mockResolvedValue(view({ packages: [available(50, -200, { window: undefined })] }));
     const brief = await readBrief(venue().client, SCOPE, ALL, NOW);
-    expect(brief.sources).toEqual({ variance: "unavailable", open_too_long: "ready", count_overdue: "ready" });
+    expect(brief.sources).toEqual({ variance: "unavailable", open_too_long: "ready", running_low: "ready", count_overdue: "ready" });
     expect(brief.cards.map((card) => card.kind)).toEqual(["open_too_long", "count_overdue"]);
   });
 
@@ -112,7 +142,7 @@ describe("readBrief", () => {
     const reading = readBrief(venue().client, SCOPE, ALL, NOW, (error) => failures.push(error));
     await vi.advanceTimersByTimeAsync(SOURCE_READ_MS);
     const brief = await reading;
-    expect(brief.sources).toEqual({ variance: "unavailable", open_too_long: "ready", count_overdue: "ready" });
+    expect(brief.sources).toEqual({ variance: "unavailable", open_too_long: "ready", running_low: "ready", count_overdue: "ready" });
     expect(brief.cards.map((card) => card.kind)).toEqual(["open_too_long", "count_overdue"]);
     expect(failures).toMatchObject([{ name: "TimeoutError" }]);
     expect(vi.getTimerCount()).toBe(0);

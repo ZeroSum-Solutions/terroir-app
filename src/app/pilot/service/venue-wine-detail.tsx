@@ -9,6 +9,7 @@ import { vintageText } from "@/domains/custody/venue-wines";
 import { BottleGauge } from "./bottle-gauge";
 import { BottleHistory } from "./bottle-history";
 import { refsFor } from "./service-words";
+import { KeepAtLeast } from "./stock-levels/keep-at-least";
 
 const known = (value: number | null) => value ?? "Unknown";
 const CONFLICT = "Stock changed while loading. Refresh stock.";
@@ -18,7 +19,7 @@ type Props = {
   panelId: string; placeText: Map<string, string>; onClose: () => void;
 };
 
-/** Read-only breakdown of one wine and format by place. Fetches nothing until one physical bottle's history is chosen. */
+/** One wine and format by place, for looking, and the number to keep for people who may set it. Bottle history loads only when one is chosen. */
 export function VenueWineDetail({ data, rows, packageId, placeId, panelId, placeText, onClose }: Props) {
   const detail = useMemo(() => buildVenueWineDetail(rows, data.bottles, packageId, placeId), [rows, data.bottles, packageId, placeId]);
   const [bottleId, setBottleId] = useState<string | null>(null);
@@ -39,7 +40,8 @@ export function VenueWineDetail({ data, rows, packageId, placeId, panelId, place
       </div>
       <PressButton onClick={onClose}>Close<span className="sr-only"> wine detail</span></PressButton>
     </div>
-    <p className="mt-xs text-control text-grey">For looking only. Numbers are from the stock loaded on this page.</p>
+    <p className="mt-xs text-control text-grey">Numbers are from the stock loaded on this page.</p>
+    <KeepAtLeast actorUserId={data.actorUserId} businessId={data.scope.tenantId} venueId={data.scope.venueId} packageId={packageId} />
     <ul aria-label="Places holding this wine" className="mt-sm grid gap-sm">
       {detail.places.map((place) => <DetailPlace key={place.custodyLocationId} place={place} panelId={panelId}
         label={placeText.get(place.custodyLocationId) ?? place.label} data={data} bottleRef={bottleRef} bottleId={bottleShown ? bottleId : null}

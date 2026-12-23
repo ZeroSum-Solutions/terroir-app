@@ -4,30 +4,37 @@ import type { HistoryStock } from "./facts";
 const big = (value: number) => BigInt(value);
 
 type SealedRow = HistoryStock["sealed"][number];
-export type PackageStock = { sealed: readonly SealedRow[]; openMl: number };
+export type PackageStock = { sealed: readonly SealedRow[]; openMl: number; openLotIds: readonly string[] };
 
 export function stockByPackage(stock: HistoryStock): Map<string, PackageStock> {
-  const byPackage = new Map<string, { sealed: SealedRow[]; openMl: number }>();
+  const byPackage = new Map<string, { sealed: SealedRow[]; openMl: number; openLotIds: string[] }>();
   const entry = (packageId: string) => {
-    const found = byPackage.get(packageId) ?? { sealed: [], openMl: 0 };
+    const found = byPackage.get(packageId) ?? { sealed: [], openMl: 0, openLotIds: [] };
     byPackage.set(packageId, found);
     return found;
   };
   for (const lot of stock.sealed) entry(lot.packageId).sealed.push(lot);
-  for (const bottle of stock.open) entry(bottle.packageId).openMl += bottle.remainingMl;
+  for (const bottle of stock.open) {
+    const held = entry(bottle.packageId);
+    held.openMl += bottle.remainingMl;
+    held.openLotIds.push(bottle.lotId);
+  }
   return byPackage;
 }
 
 /**
  * Sealed packages plus what is left in open bottles. Stock is unknown when it
  * was not read, when a standing lot has no balance in the read (a finished lot
- * keeps a zero balance, so a missing one is not a zero), or when some of its
- * bottles stand at a place the read does not cover.
+ * keeps a zero balance, so a missing one is not a zero), when some of its
+ * bottles stand at a place the read does not cover, or when a delivery that was
+ * taken back still shows stock: that contradicts itself and is never added up.
  */
 export function onHandFor(standingLotIds: readonly string[], stock: PackageStock | undefined, hasUnseenBottles: boolean): OnHand {
   if (!stock || stock.sealed.length === 0 || hasUnseenBottles) return { state: "unknown" };
   const seen = new Set(stock.sealed.map((lot) => lot.lotId));
   if (standingLotIds.some((lotId) => !seen.has(lotId))) return { state: "unknown" };
+  const standing = new Set(standingLotIds);
+  if (stock.sealed.some((lot) => lot.packageCount > 0 && !standing.has(lot.lotId)) || stock.openLotIds.some((lotId) => !standing.has(lotId))) return { state: "unknown" };
   const sealedPackages = stock.sealed.reduce((sum, lot) => sum + lot.packageCount, 0);
   const sealedMl = stock.sealed.reduce((sum, lot) => sum + lot.packageCount * lot.packageVolumeMl, 0);
   return { state: "known", ml: sealedMl + stock.openMl, sealedPackages, openMl: stock.openMl };

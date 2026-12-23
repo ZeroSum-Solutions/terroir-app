@@ -28,7 +28,7 @@ let server: Awaited<ReturnType<typeof serve>>;
 let stop: () => void;
 
 /** What a handler needs before it opens a session; every other one opens it first. */
-const QUERY: Record<string, string> = { "GET team": `?businessId=${ID}` };
+const QUERY: Record<string, string> = { "GET team": `?businessId=${ID}`, "GET stock/levels": `?businessId=${ID}&venueId=${ID}` };
 const SESSION = JSON.stringify({ email: "guest@example.test", password: "synthetic" });
 const BODY: Record<string, string> = {
   "POST account/password": JSON.stringify({ accountId: ID, currentPassword: "synthetic-old", newPassword: "synthetic-new", confirmation: "synthetic-new" }),

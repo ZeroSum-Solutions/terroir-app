@@ -10,7 +10,7 @@ import { COUNT_LIST, type Row } from "./venue-rows.test-helper";
  * in which nothing is missing, so a card would accuse someone of a loss that never happened.
  */
 
-const ACCESS = { reconcilePos: true, service: false, count: false };
+const ACCESS = { reconcilePos: true, service: false, count: false, stockLevels: false };
 const WINE = 100, LOT = 102, OTHER_LOT = 103, BOTTLE = 110, OTHER_BOTTLE = 111, PLACE = 120;
 const MID = "2026-12-20T18:00:00.000000Z";
 const scoped = { owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId };
