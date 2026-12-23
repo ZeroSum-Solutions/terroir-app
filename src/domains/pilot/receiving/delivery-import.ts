@@ -48,13 +48,7 @@ const FIELD_OF = new Map(Object.entries(HEADERS).flatMap(([field, names]) => nam
 const COUNTS = [["planned", "quantity"], ["arrived", "arrived number"], ["accepted", "accepted number"], ["excluded", "turned-away number"]] as const;
 const TOTALS = new Set(["total", "totals", "subtotal", "sub total", "grand total"]);
 /** Units that count what a guest is poured from, one by one. A case, a pack or a dozen is none of these. */
-const SINGLES = new Set(["", "b", "bt", "bts", "btl", "btls", "bot", "bottle", "bottles", "ea", "each", "pc", "pcs", "piece", "pieces", "unit", "units", "single", "singles", "can", "cans", "keg", "kegs",
-  "bouteille", "bouteilles", "botella", "botellas", "flasche", "flaschen", "bottiglia", "bottiglie"]);
-/** Column names that receiving does not read, but that say what the number counts. */
-const UNIT_HEADING = /\b(?:units?|unite|unidad|unita|einheit|uom|u o m|u m|um|packs?|packaging|packing|packages?|sold by)\b/;
-const PRICE_HEADING = /\b(?:price|cost|rate|amount|value|prix|precio|prezzo|preis|eur|usd|gbp)\b/;
-/** Words for more than one bottle, in any column that is not a price. "CS" alone can be Cabernet Sauvignon, and a name can start with "Box" or "Case". */
-const PACK_WORDS = /(?<![\p{L}\d])(?:cases?|cartons?|box(?:es)?|packs?|dozens?|caisses?|cajas?|kisten?|kartons?|cs\d+)(?:\s*(?:of\s*)?\d.*)?\s*$/iu;
+const SINGLES = new Set(["", "b", "bt", "bts", "btl", "btls", "bot", "bottle", "bottles", "ea", "each", "pc", "pcs", "piece", "pieces", "unit", "units", "single", "singles", "can", "cans", "keg", "kegs"]);
 /** "12x750", "6 x 75cl", "750ml x 12": how a supplier says bottles per case. It is not a number of bottles that came. */
 const PACK_BEFORE = /(?<![\d.,])\d{1,2}\s*[x×]\s*(?=\d)/gi;
 const PACK_AFTER = /\s*[x×]\s*\d{1,2}(?![\d.,])/gi;
@@ -148,16 +142,6 @@ function unitWords(cell: string, name: string): string {
   return typeof volume === "number" ? describeVolume(volume) : /^(can|keg)s?$/.exec(headerName(cell))?.[1] ?? "";
 }
 
-/** Asks what a number counts when a column that is not read may say cases. An explicit bottle in the unit column settles it. */
-function unclearUnit(values: Fields, others: { name: string; cell: string }[]): string | null {
-  if (COUNTS.every(([field]) => values[field] === "") || values.unit !== "" && SINGLES.has(headerName(values.unit))) return null;
-  const other = others.find(({ name, cell }) => {
-    const heading = headerName(name);
-    return !PRICE_HEADING.test(heading) && (PACK_WORDS.test(cell) || packNotation(cell) !== null || UNIT_HEADING.test(heading) && !SINGLES.has(headerName(cell)) && !isSize(cell));
-  });
-  return other ? `The column "${other.name}" says "${other.cell}", so the number may not count single bottles. Write how many bottles came, add a unit column that says bottle, then load the list again.` : null;
-}
-
 function readRow(values: Fields, sourceRow: number): DeliveryListRow | string {
   const name = [values.producer, values.wine, values.description].filter(Boolean).join(" ");
   if (TOTALS.has(normalizeIdentityText(name))) return "This looks like a total, not a wine.";
@@ -205,14 +189,12 @@ export function readDeliveryList(input: string): DeliveryList {
     return refused(`This list has ${body.length} rows. Load up to ${MAX_DELIVERY_ROWS} at a time: split it, keep the column names at the top of each part, and save one part before loading the next.`);
   }
   const rows: DeliveryListRow[] = [];
-  // "Bottles" over every number says what it counts, whatever another column says about packing.
-  const inBottles = header.cells.every((name, column) => !COUNTS.some(([field]) => field === columns.fields[column]) || /\bbottles?\b/.test(headerName(name)));
   const problems: DeliveryListProblem[] = [];
   body.forEach((record, index) => {
     const sourceRow = index + 2;
     const values = Object.fromEntries(Object.keys(HEADERS).map((field) => [field, ""])) as Fields;
     columns.fields.forEach((field, column) => { if (field) values[field] = record.cells[column] ?? ""; });
-    const row = rowTrouble(record, delimiter, header.cells.length) ?? (inBottles ? null : unclearUnit(values, header.cells.flatMap((name, column) => columns.fields[column] === null ? [{ name, cell: record.cells[column] ?? "" }] : []))) ?? readRow(values, sourceRow);
+    const row = rowTrouble(record, delimiter, header.cells.length) ?? readRow(values, sourceRow);
     if (typeof row === "string") problems.push({ sourceRow, text: record.raw.trim(), reason: row });
     else rows.push(row);
   });
