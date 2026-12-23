@@ -1,6 +1,6 @@
 import type { VerifiedAgentFacts } from "@/domains/agents/context";
 import { BUSINESS, MEMBER, OTHER_BUSINESS, OTHER_VENUE, USER, VENUE } from "@/domains/agents/conversation/fake-desk.test-helper";
-import { UNSEEN_CHECK_MAX_PLACES } from "@/domains/agents/tools";
+import { UNSEEN_CHECK_MAX_PLACES, type VarianceSnapshot } from "@/domains/agents/tools";
 import {
   bottle, bottleRecord, catalogEntry, costRow, id, identity, lot, receiptLine, reversed, type FakeData,
 } from "@/domains/agents/tools/fixtures.test-helper";
@@ -89,6 +89,32 @@ export const MANY_PLACES: FakeData = { ...WORLD, stock: { ...WORLD.stock, bottle
 export const LONG_CATALOG: FakeData = { ...WORLD, catalog: [...WORLD.catalog!,
   ...Array.from({ length: 100 }, (_, i) => catalogEntry(2000 + i, at))] };
 
+/** Nothing on hand and nothing received; the catalog is unchanged. */
+export const NOTHING_RECORDED: FakeData = { ...WORLD, stock: { lots: [], bottles: [] }, receipts: [], costs: [] };
+
+/** `WORLD` with a second sealed lot of the reserve at Rack 2: a count of the reserve fits two lots. */
+export const RESERVE_IN_TWO_PLACES: FakeData = { ...WORLD, stock: { ...WORLD.stock, lots: [...WORLD.stock!.lots!, lot(4, 2, 5, RESERVE, at)] } };
+
+/** The reserve counted 1,500 ml under what the records expect: a pour with no sale explains half. */
+export const SHORT_RESERVE: VarianceSnapshot = {
+  ...at, status: "available", posIncluded: true, unmappedCount: 0,
+  openingAt: "2026-06-14T16:00:00.000Z", cutoff: "2026-06-14T23:30:00.000Z", observedAt: "2026-06-15T00:00:00.000Z",
+  packages: [{
+    ...at, status: "available", packageId: RESERVE.packageId, wineId: RESERVE.wineId, label: "Sample Estate · Synthetic Reserve · 2019 · 750 ml",
+    vintageYear: 2019, packageVolumeMl: 750, openingMl: 6000, expectedMl: 5250, countedMl: 3750, varianceMl: -1500,
+    attributedMl: -750, unexplainedMl: -750, linkedCount: 1,
+    candidates: [{ kind: "unmatched_pour", label: "Unlinked pour", attributedMl: -750, evidenceIds: [id(702)] }],
+    citations: [
+      { id: id(701), kind: "observation", label: "Synthetic sale", occurredAt: "2026-06-14T18:11:00.000Z", detail: "750 ml" },
+      { id: id(702), kind: "event", label: "Synthetic pour", occurredAt: "2026-06-14T19:30:00.000Z", detail: "750 ml" },
+      { id: id(703), kind: "count", label: "Synthetic closing count", occurredAt: "2026-06-14T23:30:00.000Z", detail: "5 sealed" },
+    ],
+  }],
+};
+
+/** No two counts to compare yet. */
+export const NOTHING_TO_COMPARE: VarianceSnapshot = { ...SHORT_RESERVE, status: "unavailable", unavailableReason: "no_window", unmappedCount: null, packages: [] };
+
 /** The screen with one wine open, which the server says this person may see. */
 export const wineOnScreen = (wineId: string) => ({
   hint: { route: "/pilot/stock", entity: { kind: "wine", id: wineId } },
@@ -105,6 +131,8 @@ export const PEOPLE = {
   receiveOnly: { role: "staff", capabilities: ["can_receive"], canSeeCost: false },
   /** Staff whose one grant may view the catalog and count, but not receive. */
   counter: { role: "staff", capabilities: ["can_view_catalog", "can_count"], canSeeCost: false },
+  /** Staff who may view the catalog and compare counts with sales. */
+  reconciler: { role: "staff", capabilities: ["can_view_catalog", "can_reconcile_pos"], canSeeCost: false },
   /** An owner whose one covering grant carries the private cost grant, and whom the server lets see cost. */
   costOwner: { role: "owner", capabilities: ["can_view_catalog", "can_receive", "enter_cost", "view_cost"], canSeeCost: true },
 } as const;

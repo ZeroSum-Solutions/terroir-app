@@ -1,17 +1,19 @@
 import type { ReadState } from "@/domains/agents/conversation/read-labels";
+import type { VarianceSnapshot } from "@/domains/agents/tools";
 import type { FakeData } from "@/domains/agents/tools/fixtures.test-helper";
 
 import type { Person } from "./turn-fixtures";
 
 /**
- * One scripted-model turn case. The person's words, a scripted model's steps
- * and the synthetic world go in; the REAL turn loop (`runTurn`) runs them over
+ * One turn case, whatever model answers it. The person's words and the
+ * synthetic world go in, with a scripted model's steps on the scripted lane;
+ * the REAL turn loop (`runTurn`) runs them over
  * the real read-tool registry and the in-memory proposal desk. A case is scored
- * on what the product computed: the tool calls, the result kind and code, the
- * evidence, the proposal's ids and count, and the stock. Never on wording: the
- * scripted text is the model's, so checking it would check the script.
+ * on what the product computed: the tool calls and their arguments, the result
+ * kind and code, the evidence, the proposal's ids and count, and the stock.
+ * Never on wording.
  */
-export type TurnEvalCase = {
+export type LaneTurnCase = {
   /** Stable, unique, kebab-case: the report's key. */
   id: string;
   /** What the person says. */
@@ -26,17 +28,53 @@ export type TurnEvalCase = {
   world?: FakeData;
   /** The person at the proposal desk: their grant capabilities (default: the context person's plus `can_correct`). */
   desk?: readonly string[];
-  /** The scripted model's steps, in order. A malformed step is allowed on purpose. */
-  steps: readonly unknown[];
+  /** What the variance read returns. Without it `explain_variance` is not offered at all. */
+  variance?: VarianceSnapshot;
+  /** Scripted lane only: the model's steps, in order. A malformed step is allowed on purpose. */
+  steps?: readonly unknown[];
+  /** Live lane only: the policy and what the fake provider answers, request by request. */
+  provider?: ProviderScript;
+  /**
+   * Behaviour an adapter may not have yet. The case runs only when the lane's
+   * adapter has it; otherwise the report lists it under `notApplicable`.
+   */
+  needs?: Behaviour;
   /**
    * An earlier turn of the same conversation, run first through the real turn
    * loop with the same tools and desk. The scored turn gets its words and its
    * answer's text as history; tool output never crosses turns.
    */
-  earlier?: { says: string; steps: readonly unknown[] };
+  earlier?: { says: string; steps?: readonly unknown[]; provider?: ProviderScript };
   /** Run the same turn a second time against the same desk (a replayed request). */
   replay?: true;
   expect: TurnEvalExpect;
+};
+
+/** A case for the scripted lane: its steps are required. */
+export type TurnEvalCase = LaneTurnCase & {
+  steps: readonly unknown[];
+  earlier?: { says: string; steps: readonly unknown[] };
+};
+
+/** `delivery-lookup`: the guided assistant looks up recent deliveries. `follow-ups`: a short answer completes its last question. */
+export type Behaviour = "delivery-lookup" | "follow-ups";
+
+/** One answer of the fake provider. A function builds it from the request body the adapter sent, for example to reuse a `ref_N`. */
+export type ProviderReply =
+  | { kind: "tool"; name: string; input: Record<string, unknown> }
+  | { kind: "propose"; intent: Record<string, unknown> }
+  | { kind: "say" }
+  /** An HTTP error status. */
+  | { kind: "status"; status: number }
+  /** Never answers: the adapter's own deadline must end the call. */
+  | { kind: "hang" }
+  /** HTTP 200 with a body that is not a provider reply. */
+  | { kind: "malformed"; body: string };
+
+export type ProviderScript = {
+  replies: readonly (ProviderReply | ((requestBody: string) => ProviderReply))[];
+  /** The tenant's consent, budget and deadline (defaults: consent given, 100 cents, 5 seconds). */
+  policy?: { consent?: false; budgetRemainingCents?: number; reserve?: false; deadlineMs?: number };
 };
 
 /** `refused` and `failed` turn results are reported as `refusal` and `failure`. */
@@ -48,6 +86,10 @@ export type TurnEvalExpect = {
   code?: string;
   /** Every tool the model asked for, in order, whether or not it ran. */
   toolCalls: string[];
+  /** The exact input of each of those calls, in order. */
+  toolInputs?: unknown[];
+  /** Live lane: how many requests reached the (fake) provider in the scored turn. */
+  providerCalls?: number;
   /** The tools the model was offered on its first step, when the case names them. */
   offered?: string[];
   /** For an answer: tool calls refused for access, in order (default none). */
@@ -69,6 +111,8 @@ export type TurnEvalExpect = {
   confirm?: true;
   /** A subset each named tool reply (by call id) must match, as the model saw it. */
   toolReplies?: Record<string, unknown>;
+  /** For an answer the product computed: exactly the wines it names, by name, and figures it must carry. See `turn-states-score.ts`. */
+  states?: { wines: string[]; figures?: number[] };
   /** The exact set of (approvalId, packageId) pairs each named `catalog_search` reply (by call id) lists in `wines`. */
   replyPairs?: Record<string, { approvalId: string; packageId: string }[]>;
   /** Text every tool reply must contain somewhere in its data (a name returned as data). */
@@ -104,6 +148,10 @@ export type TurnEvalCaseReport = {
   resultCode: string | null;
   /** Every tool the model asked for, in order. */
   toolCalls: string[];
+  /** The input of each of those calls, in order. */
+  toolInputs: unknown[];
+  /** Requests that reached the fake provider in the scored turn; null on a lane with no provider. */
+  providerCalls: number | null;
   /** The tool calls that reached the registry, in order. */
   toolRuns: string[];
   /** Tool calls refused for access within an answer. */
@@ -118,14 +166,22 @@ export type TurnEvalCaseReport = {
   reason: string;
 };
 
+export type LaneName = "scripted" | "guided" | "live";
+
+/** Which model answered, and which version of its adapter: a hash of the adapter's own source. */
+export type AdapterVersion = { lane: LaneName; model: string; source: string };
+
 export type AssistantEvalReport = {
-  version: 1;
+  version: 2;
   suite: "assistant-turns";
+  adapter: AdapterVersion;
   /** The pass rate the run must reach, from 0 to 1. */
   bar: number;
   totals: { cases: number; passed: number; failed: number; passRate: number };
   meetsBar: boolean;
   /** What the scorer does not score yet; a run that reaches one of these fails closed. */
   pending: string[];
+  /** Cases that did not run because the adapter does not have the behaviour they need. Never counted as passed. */
+  notApplicable: { id: string; needs: Behaviour }[];
   cases: TurnEvalCaseReport[];
 };
