@@ -134,6 +134,20 @@ describe("the ordinary session in this browser", () => {
     expect(jar.getAll()).toEqual([{ name: "unrelated", value: "1" }]);
   });
 
+  it("is ended and forgotten under the name the Auth client picks when none is set, in pieces too", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_AUTH_COOKIE_NAME", undefined);
+    const { access } = await signInAs(victim);
+    const [{ name, value }] = jar.getAll();
+    expect(name).toBe("sb-127-auth-token");
+    jar.set(name, "", { maxAge: 0 });
+    jar.set(`${name}.0`, value.slice(0, 100));
+    jar.set(`${name}.1`, value.slice(100));
+    jar.set("sb-other-auth-token", "kept");
+    await save();
+    expect(sent().slice(3)).toEqual([["GET user", access], [LOCAL, access]]);
+    expect(jar.getAll()).toEqual([{ name: "sb-other-auth-token", value: "kept" }]);
+  });
+
   it.each<[string, () => void]>([
     ["end it", () => { replies.set(LOCAL, refusal(503)); }],
     // The first answer is about the link's own token.

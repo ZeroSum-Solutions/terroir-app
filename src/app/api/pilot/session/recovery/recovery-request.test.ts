@@ -3,12 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
 
+import { createRecoveryAuth } from "./recovery-http";
 import { EMAIL, fakeAuth, post, stubAppEnvironment } from "./recovery.fixtures.test-helper";
 import { recoveryRequestRoute } from "./recovery-request";
 
 let log: ReturnType<typeof vi.spyOn>;
 beforeEach(() => { stubAppEnvironment(); __resetRateLimitForTests(); log = vi.spyOn(console, "error").mockImplementation(() => {}); });
-afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 function setUp() {
   const fake = fakeAuth();
@@ -80,10 +81,26 @@ describe("asking for a reset link", () => {
     expect(later).toHaveLength(5);
   });
 
+  it("sends Auth the address and nothing that ties the link to this browser or to another page", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "http://127.0.0.1:58321");
+    const fetch = vi.fn(async (..._call: [RequestInfo | URL, RequestInit?]) => Response.json({}));
+    vi.stubGlobal("fetch", fetch);
+    const later: (() => Promise<void>)[] = [];
+    await recoveryRequestRoute(post("", { email: EMAIL }), { auth: createRecoveryAuth, later: (work) => { later.push(work); } });
+    await later[0]();
+    expect(fetch).toHaveBeenCalledOnce();
+    const [url, init] = fetch.mock.calls[0];
+    expect(String(url)).toBe("http://127.0.0.1:58321/auth/v1/recover");
+    expect(init?.method).toBe("POST");
+    const sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    // The client always names the PKCE fields; a value in one would bind the link to the browser that asked.
+    expect(Object.entries(sent).filter(([, value]) => value !== null)).toEqual([["email", EMAIL], ["gotrue_meta_security", {}]]);
+    expect(log).not.toHaveBeenCalled();
+  });
+
   it("says reset isn't available when the app has no Auth settings", async () => {
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");
     const later = vi.fn();
-    const { createRecoveryAuth } = await import("./recovery-http");
     const response = await recoveryRequestRoute(post("", { email: EMAIL }), { auth: createRecoveryAuth, later });
     expect(response.status).toBe(503);
     expect(later).not.toHaveBeenCalled();
