@@ -69,6 +69,8 @@ async function startCost() {
   await act(async () => value.cost.enable());
   await act(async () => value.cost.setAmount("0.00")); await act(async () => value.cost.setConfirmed(true));
 }
+/** Types a price and ticks that it is right: only a ticked price goes to the server. */
+function price(amount: string) { value.cost.setAmount(amount); value.cost.setConfirmed(true); }
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.clear(); sessionStorage.clear(); record = null; allowed = true; actor = scope.actorUserId; loseAck = false; submissions = []; writes = []; deferCommit = null;
@@ -123,7 +125,7 @@ describe("C8 actual receiving hook private lifecycle", () => {
   it("never falls back to plaintext when private server retention fails", async () => {
     await mount(); await act(async () => value.setQuery("Wine")); await act(async () => value.search(event));
     const original = vi.mocked(fetch); original.mockImplementation(async (raw, init) => String(raw).includes("cost-draft") && init?.method === "POST" ? response({}, 503) : fetcher(raw, init));
-    await act(async () => value.cost.enable()); expect(value.cost.blocked).toBe(true);
+    await act(async () => value.cost.enable()); await act(async () => price("7.00")); expect(value.cost.blocked).toBe(true);
     await act(async () => value.confirm(event)); expect(submissions).toEqual([]);
     expect(Array.from({ length: localStorage.length }, (_, n) => localStorage.getItem(localStorage.key(n)!)).join()).not.toMatch(/costAmount|costCurrency|costMinor/);
   });
@@ -132,6 +134,8 @@ describe("C8 actual receiving hook private lifecycle", () => {
 function deferredResponse() { let resolve: (response: Response) => void = () => {}; const promise = new Promise<Response>(done => { resolve = done; }); return { promise, resolve }; }
 async function input(selector: string, text: string) { await act(async () => { const element = host.querySelector<HTMLInputElement>(selector)!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(element, text); element.dispatchEvent(new Event("input", { bubbles: true })); }); }
 async function click(label: string) { await act(async () => [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.trim() === label)!.click()); }
+const right = () => [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(box => box.closest("label")?.textContent?.includes("The cost and currency are right"))!;
+async function typePrice(amount: string) { await input("#receiving-cost-amount", amount); await act(async () => right().click()); }
 async function fullCost() {
   await mount(true); await input("#receiving-query", "Wine"); await click("Find wine"); await input("#receiving-source", "Invoice");
   await input("#delivery-planned", "1"); await input("#delivery-arrived", "1"); await input("#delivery-excluded", "0"); await click("These numbers are right"); await click("Add optional cost per package");
@@ -149,7 +153,7 @@ describe("C8 reviewed private retention boundary", () => {
       }
       return fetcher(raw, init);
     });
-    await input("#receiving-cost-amount", "1.00"); await input("#receiving-cost-amount", "2.00");
+    await typePrice("1.00"); await typePrice("2.00");
     expect((host.querySelector("#receiving-cost-amount") as HTMLInputElement).value).toBe("2.00");
     expect(requestWorkspaceNavigation("/pilot/service")).toBe(false);
     const unload = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(unload); expect(unload.defaultPrevented).toBe(true);
@@ -173,7 +177,7 @@ describe("C8 reviewed private retention boundary", () => {
     await mount(); await startCost(); const gate = deferredResponse(); let delayed: { raw: string | URL | Request; init?: RequestInit } | null = null;
     vi.mocked(fetch).mockImplementation(async (raw, init) => { const body = init?.body ? JSON.parse(String(init.body)) : null;
       if (String(raw).includes("cost-draft") && body?.action === "save" && body.draft.costAmount === "1.00") { delayed = { raw, init }; return gate.promise; } return fetcher(raw, init); });
-    await act(async () => { value.cost.setAmount("1.00"); value.cost.setAmount("2.00"); await value.reloadContext(); });
+    await act(async () => { price("1.00"); price("2.00"); await value.reloadContext(); });
     expect(value.cost.draft?.costAmount).toBe("2.00"); expect(value.cost.outstanding).toBe(2); expect(vi.mocked(fetch).mock.calls.filter(call => String(call[0]).includes("/catalog"))).toHaveLength(1);
     await act(async () => gate.resolve(await fetcher(delayed!.raw, delayed!.init))); expect(value.cost.outstanding).toBe(0); expect(value.cost.retentionUncertain).toBe(false);
     await act(async () => value.cost.setConfirmed(true));
@@ -204,9 +208,9 @@ function interceptOnce(predicate: (url: string, body: Record<string, unknown> | 
   }); return { entered: entered.promise, resolve: held.resolve, reject: held.reject };
 }
 async function failedLatest() {
-  await mount(); await startCost(); await act(async () => value.cost.setAmount("1.00"));
+  await mount(); await startCost(); await act(async () => price("1.00"));
   const fail = interceptOnce((_url, body) => body?.action === "save");
-  await act(async () => { value.cost.setAmount("2.00"); await fail.entered; });
+  await act(async () => { price("2.00"); await fail.entered; });
   await act(async () => fail.resolve(response({}, 503)));
   expect(record?.draft.costAmount).toBe("1.00"); expect(value.cost.draft?.costAmount).toBe("2.00"); expect(value.cost.blocked).toBe(true);
 }
@@ -256,15 +260,15 @@ describe("C8/C9 actual visibility bridge continuity", () => {
       if (holdPermission && String(raw).includes("cost-permission")) { permissionEntered.resolve(); return permission.promise; }
       return fetcher(raw, init);
     });
-    await act(async () => { value.cost.setAmount("1.00"); await firstEntered.promise; }); await act(async () => value.cost.setAmount("2.00"));
+    await act(async () => { price("1.00"); await firstEntered.promise; }); await act(async () => price("2.00"));
     holdPermission = true; await visible(); await permissionEntered.promise;
     await act(async () => first.resolve(response({}))); expect(value.cost.outstanding).toBe(2); expect(record?.draft.costAmount).toBe("1.00"); expect(value.cost.draft).toBeNull();
     await act(async () => { permission.resolve(response({ scope: identity(), canEnterAndViewCost: true })); await secondEntered.promise; });
     expect(value.cost.draft?.costAmount).toBe("2.00"); expect(record?.draft.costAmount).toBe("2.00"); expect(value.cost.outstanding).toBe(0); expect(value.cost.retentionUncertain).toBe(false);
   });
   it("offers the dedicated access retry in the real client and reveals the failed latest edit only after fresh proof", async () => {
-    await fullCost(); await input("#receiving-cost-amount", "1.00"); const failed = interceptOnce((_url, body) => body?.action === "save");
-    await act(async () => { const element = host.querySelector<HTMLInputElement>("#receiving-cost-amount")!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(element, "2.00"); element.dispatchEvent(new Event("input", { bubbles: true })); await failed.entered; });
+    await fullCost(); await typePrice("1.00"); await input("#receiving-cost-amount", "2.00"); const failed = interceptOnce((_url, body) => body?.action === "save");
+    await act(async () => { right().click(); await failed.entered; });
     await act(async () => failed.resolve(response({}, 503)));
     const held = interceptOnce(url => url.includes("/catalog")); await visible(); await held.entered;
     expect(host.querySelector("#receiving-cost-amount")).toBeNull(); await act(async () => held.reject(new Error("offline")));
@@ -348,7 +352,7 @@ describe("C8 captured ownership after every asynchronous intent boundary", () =>
   it.each(["prepare", "abandon", "retryRetention"] as const)("cancels A %s after held queue even through A→B→A", async intent => {
     await mount(); await startCost(); const submission = retainedSubmission();
     const held = interceptOnce((_url, body) => body?.action === "save", true);
-    await act(async () => { value.cost.setAmount("1.00"); await held.entered; });
+    await act(async () => { price("1.00"); await held.entered; });
     let result: Promise<unknown> = Promise.resolve(); await act(async () => { result = intent === "prepare" ? value.cost.prepare(submission).catch(() => false) : value.cost[intent](); });
     await replaceActor(id(99)); await replaceActor(scope.actorUserId, "8.00"); const before = JSON.stringify(value.cost.record), writeCount = writes.length;
     await act(async () => { held.resolve(response({})); await result; });
@@ -399,7 +403,7 @@ describe("receiving access that ends while a private review is not kept", () => 
     if (!host.querySelector("#receiving-source")) { await input("#receiving-query", "Wine"); await click("Find wine"); }
     let failing = true;
     vi.mocked(fetch).mockImplementation(async (raw, init) => failing && String(raw).includes("cost-draft") && init?.method === "POST" ? response({}, 503) : fetcher(raw, init));
-    await click("Add optional cost per package");
+    await click("Add optional cost per package"); await typePrice("5.00");
     await act(async () => { deny(); });
     const confirm = () => host.querySelector("[data-pilot-receiving-confirm]");
     const retry = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Try keeping the cost again");
@@ -418,14 +422,14 @@ describe("receiving access that ends while a private review is not kept", () => 
     access.read = () => new Promise((resolve) => { deny = () => resolve({ canReceive: false, canCorrect: false }); });
     await mount(true);
     if (!host.querySelector("#receiving-source")) { await input("#receiving-query", "Wine"); await click("Find wine"); }
-    await click("Add optional cost per package"); expect(record).not.toBeNull();
-    let failing = true;
-    vi.mocked(fetch).mockImplementation(async (raw, init) => failing && String(raw).includes("cost-draft") && init?.method === "POST" ? response({}, 503) : fetcher(raw, init));
-    await input("#receiving-query", "Another wine"); await act(async () => { deny(); });
+    await click("Add optional cost per package");
+    const held = interceptOnce((_url, body) => body?.action === "save");
+    await act(async () => { await typePrice("5.00"); await held.entered; });
+    await input("#receiving-query", "Another wine"); await act(async () => { held.resolve(response({}, 503)); }); await act(async () => { deny(); });
     const retry = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Try keeping the cost again");
     expect(host.querySelector("#receiving-source")).toBeNull(); expect(requestWorkspaceNavigation("/pilot/today")).toBe(false);
     expect(retry()?.disabled).toBe(false);
-    failing = false; await act(async () => retry()!.click());
+    await act(async () => retry()!.click()); expect(record?.draft).toMatchObject({ query: "Another wine", attempt: null, costAmount: "5.00", costConfirmed: false });
     expect(requestWorkspaceNavigation("/pilot/today")).toBe(true); expect(submissions).toEqual([]);
   });
 });

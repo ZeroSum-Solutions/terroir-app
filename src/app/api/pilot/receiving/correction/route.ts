@@ -26,12 +26,15 @@ function normalizeCorrectionSubmission(submission: CorrectionSubmission): Correc
   };
 }
 
+/** The correction was refused before anything reached the ledger. */
+const invalidCorrection = () => Response.json({ code: "STOCK_COMMAND_INVALID", message: "Check the correction details." }, { status: 400, headers: NO_STORE });
+
 export async function POST(request: Request): Promise<Response> {
   try {
     const client: ReceivingDb = await createClient(); const resolution = await resolvePilotScope(request, client);
     if (resolution.kind === "response") return resolution.response;
     const parsed = correctionSubmissionSchema.safeParse(await readPilotJson(request));
-    if (!parsed.success) return pilotJson("Check the correction details.", 400);
+    if (!parsed.success) return invalidCorrection();
     const submission = normalizeCorrectionSubmission(parsed.data);
     if (submission.expectedActorUserId !== resolution.actorUserId.toLowerCase()) return pilotJson("Sign in to the original account before retrying.", 403);
     const base = { actorId: resolution.actorId.toLowerCase(), businessId: resolution.context.businessId.toLowerCase(), venueId: resolution.context.venueId.toLowerCase(),
@@ -47,7 +50,7 @@ export async function POST(request: Request): Promise<Response> {
     const bodyResponse = pilotBodyResponse(error); if (bodyResponse) return bodyResponse;
     if (isReceivingError(error)) {
       if (error.code === "STOCK_PERMISSION_DENIED") return pilotJson("Correction access is not assigned.", 403);
-      if (error.code === "STOCK_COMMAND_INVALID") return pilotJson("Check the correction details.", 400);
+      if (error.code === "STOCK_COMMAND_INVALID") return invalidCorrection();
       if (["STOCK_OPERATION_CONFLICT", "STOCK_ALREADY_REVERSED", "STOCK_REVERSAL_UNAVAILABLE", "STOCK_RECEIPT_UNAVAILABLE", "STOCK_APPROVAL_UNAVAILABLE"].includes(error.code)) {
         return Response.json({ code: error.code, message: "This correction was rejected. Stock may have been consumed or the original receipt is unavailable in this scope." }, { status: 409, headers: NO_STORE });
       }

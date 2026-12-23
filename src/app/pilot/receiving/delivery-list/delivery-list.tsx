@@ -12,7 +12,7 @@ import { factsOf, namedColumns, slotFor } from "../missing-wine/details";
 import { MissingWine } from "../missing-wine/missing-wine";
 import { useOwnership } from "../missing-wine/use-ownership";
 import type { useDeliveryReview } from "../use-delivery-review";
-import { asOrdered, isReady, rowsWord, winesWord } from "./list-words";
+import { asOrdered, isChosenTwice, isReady as isFilled, rowsWord, winesWord } from "./list-words";
 import { ListRow } from "./list-row";
 import { loadWineReceipts, winesOf } from "./past-receipts";
 import { repeatWarnings, type RepeatWarning } from "./repeat-invoice";
@@ -64,6 +64,10 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
   useEffect(() => { if (result) outcome.current?.focus(); }, [result]);
   const open = rows.filter((row) => row.status === "review"), waiting = rows.find(isWaiting) ?? null;
   const suggestions = useSuggestions(scope, delivery);
+  /** Rows in doubt whose count the person looked at again here, each with the revision they saw. A later change needs another look. */
+  const [recounted, setRecounted] = useState<ReadonlyMap<string, number>>(new Map());
+  const isCounted = (row: DeliveryRow) => recounted.get(row.id) === row.revision || isChecked(row);
+  const isReady = (row: DeliveryRow) => isFilled(row) && (delivery.doubt(row) === null || isCounted(row)) && !isChosenTwice(row, suggestions.of(row));
   const named = useMemo(() => namedColumns(delivery.draft), [delivery.draft]);
   const isMissing = (row: DeliveryRow) => row.status === "review" && row.candidate === null && suggestions.state === "ready";
   const ownership = useOwnership(scope, rows.some(isMissing));
@@ -80,8 +84,8 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
   const agreed = (row: DeliveryRow) => batch.rows.get(row.id) === asChecked(row);
   const rest = waiting && result?.stopped?.sourceRow === waiting.sourceRow && batch.rows.has(waiting.id) ? open.filter((row) => agreed(row) && isChecked(row) && isReady(row)) : [];
   // Any row that changes, here or in the entry form, can turn another one into a repeat.
-  const checking = check && check.stamp === stampOf(rows) ? check : null;
-  const stuck = result?.stopped?.stuck && waiting?.status === "prepared" && waiting.sourceRow === result.stopped.sourceRow ? waiting : null;
+  const checking = check && check.stamp === stampOf(rows) && rows.every((row) => !check.ids.includes(row.id) || isReady(row)) ? check : null;
+  const stuck = result?.stopped?.stuck && waiting && waiting.sourceRow === result.stopped.sourceRow ? waiting : null;
   const latest = useRef({ delivery, save, rows, blocked: false });
   useEffect(() => { latest.current = { delivery, save, rows, blocked: locked || delivery.blocked || costOpen || waiting !== null }; });
   const numbers = new Set(open.map((row) => row.sourceRef.trim()));
@@ -182,6 +186,7 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
       <p role="status" className="text-body-sm text-ink-soft">{note || `${ticked.length} of ${open.length} selected.`}</p>
     </> : null}
     <div className="grid gap-sm">{rows.map((row) => <ListRow key={row.id} row={row} match={suggestions.of(row)} looking={suggestions.state === "loading"} ticked={ticks.has(row.id)} locked={still} inForm={delivery.draft?.activeRowId === row.id}
+      doubt={delivery.doubt(row)} counted={isChecked(row) ? "form" : isCounted(row)} onCounted={(on) => setRecounted((shown) => { const next = new Map(shown); if (on) next.set(row.id, row.revision); else next.delete(row.id); return next; })}
       onTick={(on) => tick([row.id], on)} onChange={(patch) => change([row.id], () => patch)} onSearch={() => { setCheck(null); delivery.select(row.id); }}
       onChoose={(candidate) => change([row.id], () => ({ candidate, operationKey: crypto.randomUUID() }))}
       missing={isMissing(row) ? <MissingWine key={String(isSubstitution(row))} scope={scope} ownership={ownership} facts={factsOf(row, named, Boolean(suggestions.of(row)?.suggestions.length))} locked={still} slot={slotFor(scope.venueId, row.id, isSubstitution(row))}

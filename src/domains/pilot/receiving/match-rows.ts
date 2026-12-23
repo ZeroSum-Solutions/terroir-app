@@ -150,8 +150,9 @@ function score(reading: Reading, compare: Comparisons, entry: Entry): Scored | n
   if (name < MIN_NAME_SCORE) return null;
   const vintage = vintageOf(reading, entry), size = sizeOf(reading, entry), kind = kindOf(reading, entry);
   const differs: SuggestionField[] = [];
-  if (producer < 1 || compare.producer && compare.producer.said(entry.producer) < 1) differs.push("producer");
-  if (wine < 1 || explained < 1) differs.push("wine");
+  // A name with no words left to compare agrees with everything, so it settles nothing.
+  if (producer < 1 || entry.producer.length === 0 || compare.producer && compare.producer.said(entry.producer) < 1) differs.push("producer");
+  if (wine < 1 || entry.wine.length === 0 || explained < 1) differs.push("wine");
   // A list that leaves the vintage out may mean any year, so a dated wine is a question for the person.
   if (vintage === "differs" || vintage === "unsaid" && entry.candidate.vintageKind === "year") differs.push("vintage");
   if (size === "differs") differs.push("size");

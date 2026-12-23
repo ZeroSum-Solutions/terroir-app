@@ -1,7 +1,7 @@
 import { safeDeliverySubmission } from "@/domains/pilot/receiving/delivery-storage";
 import type { DeliveryRow } from "@/domains/pilot/receiving/delivery-review";
 import type { PendingReceipt } from "../pending-receipt";
-import type { ContextState, LookupCandidateView, ReceiptSubmission, ReceiptView, SubmitOutcome } from "../receiving-api";
+import { LISTED_TWICE, type ContextState, type LookupCandidateView, type ReceiptSubmission, type ReceiptView, type SubmitOutcome } from "../receiving-api";
 
 /**
  * Saves the checked rows of a delivery one after another through the same steps as a single receipt: keep a copy in
@@ -25,6 +25,8 @@ export type SavePorts = {
   /** Makes the row the current receipt, so an interrupted save comes back as exactly that receipt. */
   open: (row: DeliveryRow) => boolean;
   none: (row: DeliveryRow) => boolean;
+  /** Asked about a wine right before its first send: a copy may have been added to the catalog since it was chosen. */
+  twice?: (candidate: LookupCandidateView) => Promise<boolean>;
   prepare: (submission: ReceiptSubmission) => boolean;
   keep: (candidate: LookupCandidateView, submission: ReceiptSubmission) => PendingReceipt | null;
   send: (submission: ReceiptSubmission) => Promise<SubmitOutcome>;
@@ -38,6 +40,8 @@ export type SavePorts = {
 };
 
 export const isWaiting = (row: DeliveryRow) => row.status === "prepared" || row.status === "legacy_pending";
+/** Said for a row that is frozen for a cost this window doesn't have. Sending it without that cost would add it to stock at no cost. */
+export const COST_ELSEWHERE = "This receipt is being saved with its cost in another window, so it wasn’t sent from here. Finish it there, or reload this page.";
 /** Someone checked exactly these numbers, and nothing changed since. */
 export const isChecked = (row: DeliveryRow) => row.status === "review" && row.confirmedRevision === row.revision;
 
@@ -54,7 +58,7 @@ function request(row: DeliveryRow, actorUserId: string): { candidate: LookupCand
  * the approval, so a withdrawn approval proves it for any request. Invalid details are refused before the ledger is
  * asked, so they prove it only for a request that was never sent before.
  */
-function refusal(outcome: SubmitOutcome, sentBefore: boolean): { message: string; rechoose: boolean } | null {
+export function refusal(outcome: SubmitOutcome, sentBefore: boolean): { message: string; rechoose: boolean } | null {
   if (outcome.kind !== "error") return null;
   if (outcome.refused === "not_approved") return { message: "This wine is no longer approved for this venue as it was when you chose it. Choose its wine again.", rechoose: true };
   return outcome.refused === "invalid" && !sentBefore ? { message: outcome.message, rechoose: false } : null;
@@ -79,8 +83,14 @@ export async function saveRows(rows: readonly DeliveryRow[], actorUserId: string
       none += 1;
       continue;
     }
+    if (row.costRecordId !== undefined) return stop(row, COST_ELSEWHERE);
     const asked = request(row, actorUserId);
     if (!asked) return stop(row, "This row has no wine yet, so it wasn’t sent. Choose its wine and check it again.");
+    if (!isWaiting(row) && ports.twice) {
+      const twice = await ports.twice(asked.candidate);
+      if (!ports.live()) return null;
+      if (twice) { refused.push({ sourceRow: row.sourceRow, message: LISTED_TWICE }); continue; }
+    }
     if (!isWaiting(row) && !ports.open(row)) return stop(row, "This browser couldn’t keep a copy of this receipt, so it wasn’t sent.", true);
     if (!ports.prepare(asked.submission)) return stop(row, "This row changed or couldn’t be kept in this browser, so it wasn’t sent. Check it again.");
     const kept = ports.keep(asked.candidate, asked.submission);
@@ -94,14 +104,13 @@ export async function saveRows(rows: readonly DeliveryRow[], actorUserId: string
     if (!ports.live()) return null;
     if (outcome.kind === "context") { ports.access(outcome.state); return null; }
     const no = refusal(outcome, isWaiting(row));
-    // A row from before the delivery list has no way back to review, so it can only be sent again.
-    if (no && row.status !== "legacy_pending") {
+    if (no) {
       if (!ports.release(row, no.rechoose)) return stop(row, `${no.message} Nothing was added to stock for it, but this browser couldn’t open the row for changes again.`, true);
       refused.push({ sourceRow: row.sourceRow, message: no.message });
       continue;
     }
     if (outcome.kind === "conflict" || outcome.kind === "error" && outcome.refused) {
-      return stop(row, `${outcome.message} An earlier try may already be in stock.`, false, row.status !== "legacy_pending");
+      return stop(row, `${outcome.message} An earlier try may already be in stock.`, false, true);
     }
     if (outcome.kind !== "recorded") return stop(row, `${outcome.message} This receipt may already be in stock, and sending it again won’t add it twice.`);
     if (!ports.acknowledge(kept.submission, outcome.receipt)) {

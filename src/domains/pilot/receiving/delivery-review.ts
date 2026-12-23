@@ -14,6 +14,8 @@ export const deliveryRowSchema = z.strictObject({ id: receivingId, sourceRow: z.
   status: z.enum(["review", "prepared", "recorded", "zero", "legacy_pending", "legacy_recorded"]),
   submission: deliverySubmissionSchema.nullable(), receipt: z.strictObject({ receiptId: receivingId, operationKey: receivingId, committedAt: z.string().datetime({ offset: true }) }).nullable(),
   legacyReceiptId: receivingId.nullable(), legacyReview: z.strictObject({ product: z.string().max(200), packageCount: countText, sourceRef: z.string().max(400) }).nullable(),
+  /** The private cost this frozen row is being sent with: an opaque id, never a price. Absent on every other row, so older lists keep their exact bytes. */
+  costRecordId: receivingId.optional(),
 });
 export type DeliveryRow = z.infer<typeof deliveryRowSchema>;
 export const deliveryDraftSchema = z.strictObject({ version: z.literal(2), scope: receivingScopeSchema, kind: z.enum(["manual", "csv"]),
@@ -22,7 +24,7 @@ export const deliveryDraftSchema = z.strictObject({ version: z.literal(2), scope
 }).superRefine((draft, context) => {
   if (new Set(draft.rows.flatMap(row => row.operationKey ? [row.operationKey] : [])).size !== draft.rows.filter(row => row.operationKey !== null).length || new Set(draft.rows.map(row => row.id)).size !== draft.rows.length || new Set(draft.rows.map(row => row.sourceRow)).size !== draft.rows.length
     || draft.activeRowId !== null && !draft.rows.some(row => row.id === draft.activeRowId)) context.addIssue({ code: "custom", message: "delivery_row_identity_invalid" });
-  if (draft.rows.length > 100 && !(draft.rows.some(row => ["legacy_pending", "legacy_recorded"].includes(row.status) && row.submission !== null && row.planned === "" && row.arrived === ""))) context.addIssue({ code: "custom", message: "delivery_source_bound_exceeded" });
+  if (draft.rows.length > 100 && !(draft.rows.some(row => ["legacy_pending", "legacy_recorded"].includes(row.status) && row.submission !== null && row.planned === "" && row.arrived === "" || row.legacyReview !== null))) context.addIssue({ code: "custom", message: "delivery_source_bound_exceeded" });
   for (const row of draft.rows) {
     const pending = row.status === "prepared" || row.status === "legacy_pending", recorded = row.status === "recorded" || row.status === "legacy_recorded" && row.submission !== null;
     if ((pending || recorded) && (!row.submission || !row.candidate || row.operationKey !== row.submission.operationKey
@@ -31,6 +33,7 @@ export const deliveryDraftSchema = z.strictObject({ version: z.literal(2), scope
       || row.accepted !== String(row.submission.packageCount) || row.sourceRef.trim() !== row.submission.sourceRef)) context.addIssue({ code: "custom", message: "delivery_frozen_binding_invalid" });
     if (recorded && (!row.receipt || row.receipt.operationKey !== row.operationKey)
       || row.status === "legacy_recorded" && !row.legacyReceiptId || row.status === "zero" && (row.accepted !== "0" || row.submission !== null)
+      || row.costRecordId !== undefined && row.submission === null
       || row.status === "review" && (row.submission !== null || row.receipt !== null)) context.addIssue({ code: "custom", message: "delivery_progress_invalid" });
     if ((row.status === "prepared" || row.status === "recorded" || row.status === "zero") && (row.confirmedRevision !== row.revision || deliveryIssues(row).length)) context.addIssue({ code: "custom", message: "delivery_review_invalid" });
   }
@@ -75,34 +78,60 @@ export function confirmDeliveryRow(row: DeliveryRow): DeliveryRow {
   if (row.status !== "review" || deliveryIssues(row).length) throw new Error("delivery_review_incomplete");
   return { ...row, confirmedRevision: row.revision };
 }
-export function prepareDeliveryRow(row: DeliveryRow, input: unknown): DeliveryRow {
+/** The cost a request is sent with. `bound` once the server tied the two together. */
+export type RowCost = { id: string; bound: boolean };
+/** True when a frozen row belongs to this request: with this very cost, or without any. */
+export function sentWith(row: DeliveryRow, cost?: RowCost): boolean {
+  return row.costRecordId !== undefined ? row.costRecordId === cost?.id : cost === undefined || cost.bound; // A bound cost may be older than the mark.
+}
+export function prepareDeliveryRow(row: DeliveryRow, input: unknown, cost?: RowCost): DeliveryRow {
   const submission = deliverySubmissionSchema.parse(input);
   if (row.status === "prepared" || row.status === "legacy_pending" || row.status === "recorded" || row.status === "legacy_recorded" && row.submission !== null) {
-    if (JSON.stringify(row.submission) !== JSON.stringify(submission)) throw new Error("delivery_attempt_conflict"); return row;
+    if (JSON.stringify(row.submission) !== JSON.stringify(submission)) throw new Error("delivery_attempt_conflict");
+    if (!sentWith(row, cost) && row.receipt === null) throw new Error("delivery_cost_conflict");
+    return row;
   }
   if (row.status !== "review" || deliveryIssues(row).length || row.confirmedRevision !== row.revision || row.accepted === "0"
     || submission.operationKey !== row.operationKey || submission.approvalId !== row.candidate?.approvalId || submission.packageId !== row.candidate?.packageId
     || submission.packageVolumeMl !== row.candidate?.volumeMl || String(submission.packageCount) !== row.accepted || submission.sourceRef !== row.sourceRef.trim()) throw new Error("delivery_review_incomplete");
-  return { ...row, status: "prepared", submission };
+  return { ...row, status: "prepared", submission, ...(cost ? { costRecordId: cost.id } : {}) };
 }
 export function recordDeliveryRow(row: DeliveryRow, submission: DeliverySubmission, receipt: NonNullable<DeliveryRow["receipt"]>): DeliveryRow {
-  const prepared = prepareDeliveryRow(row, submission);
-  if (receipt.operationKey !== prepared.operationKey || prepared.receipt && JSON.stringify(prepared.receipt) !== JSON.stringify(receipt)) throw new Error("delivery_ack_conflict");
+  const prepared = prepareDeliveryRow(row, submission, row.costRecordId ? { id: row.costRecordId, bound: true } : undefined);
+  if (receipt.operationKey !== prepared.operationKey || prepared.receipt && (["operationKey", "receiptId", "committedAt"] as const).some(field => prepared.receipt![field] !== receipt[field])) throw new Error("delivery_ack_conflict");
   return { ...prepared, status: prepared.status === "legacy_pending" || prepared.status === "legacy_recorded" ? "legacy_recorded" : "recorded", receipt, legacyReceiptId: prepared.status === "legacy_pending" ? receipt.receiptId : prepared.legacyReceiptId };
 }
-/** Returns a prepared (never recorded, never legacy) row to explicit review. The operation key stays, so the caller must know that no ledger
- * operation exists under it (an abandoned private request, a refusal that proves it, a request never sent), or replace the key right after. */
+/**
+ * Returns a frozen (never recorded) row to explicit review. The operation key stays, so the caller must hold proof that
+ * nothing is in stock under it, or replace the key right after. A receipt that had no row of its own keeps its count as one entered earlier: what was ordered and
+ * what arrived was never written down.
+ */
 export function releaseDeliveryRow(row: DeliveryRow): DeliveryRow {
-  if (row.status !== "prepared") throw new Error("delivery_release_unavailable");
-  return deliveryRowSchema.parse({ ...row, status: "review", submission: null, confirmedRevision: null, revision: row.revision + 1 });
+  if (row.status !== "prepared" && row.status !== "legacy_pending") throw new Error("delivery_release_unavailable");
+  const { costRecordId: _cost, ...rest } = row;
+  const legacyReview = row.status === "legacy_pending" && row.planned === "" && row.arrived === "" ? row.legacyReview ?? { product: row.product, packageCount: row.accepted, sourceRef: row.sourceRef } : row.legacyReview;
+  return deliveryRowSchema.parse({ ...rest, legacyReview, status: "review", submission: null, confirmedRevision: null, revision: row.revision + 1 });
+}
+/**
+ * True when a frozen row may open again because the server gave up the cost it was frozen for. Only the row's own mark counts: a row
+ * that was opened and frozen once more under the same operation key is another request, and it may already be in stock. Neither does
+ * a cost that is still a draft prove anything: another window may be sending it.
+ */
+export function isReleasedBy(row: DeliveryRow, abandonedCostId: string): boolean {
+  return (row.status === "prepared" || row.status === "legacy_pending") && row.costRecordId === abandonedCostId;
 }
 export function zeroDeliveryRow(row: DeliveryRow): DeliveryRow {
   if (row.status !== "review" || row.accepted !== "0" || row.confirmedRevision !== row.revision || deliveryIssues(row).length) throw new Error("delivery_review_incomplete");
   return { ...row, status: "zero" };
 }
+const LEGACY_HEADER = "product,package_count,source_ref", FULL_HEADER = "product,planned,arrived,accepted,excluded,disposition,note,source_ref";
+/** True for a list with exactly the columns of one of the two original formats. */
+export function isOriginalFormat(text: string): boolean {
+  try { return [LEGACY_HEADER, FULL_HEADER].includes(parseReceivingCsvTable(text)[0]?.join(",") ?? ""); } catch { return false; }
+}
 export function importDeliveryCsv(scope: ReceivingScope, text: string, uuid: () => string): DeliveryDraft {
-  const cells = parseReceivingCsvTable(text), legacy = cells[0]?.join(",") === "product,package_count,source_ref";
-  if (!legacy && cells[0]?.join(",") !== "product,planned,arrived,accepted,excluded,disposition,note,source_ref") throw new Error("Use product,planned,arrived,accepted,excluded,disposition,note,source_ref or the legacy three-column headers.");
+  const cells = parseReceivingCsvTable(text), legacy = cells[0]?.join(",") === LEGACY_HEADER;
+  if (!legacy && cells[0]?.join(",") !== FULL_HEADER) throw new Error("Use product,planned,arrived,accepted,excluded,disposition,note,source_ref or the legacy three-column headers.");
   if (cells.length < 2) throw new Error("Add at least one delivery row.");
   const rows = cells.slice(1).map((fields, index) => {
     if (fields.length !== (legacy ? 3 : 8)) throw new Error(`CSV row ${index + 2} has an unexpected number of cells.`);

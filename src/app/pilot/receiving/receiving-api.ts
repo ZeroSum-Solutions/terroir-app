@@ -56,6 +56,8 @@ const lookupResultSchema = z.discriminatedUnion("kind", [
     candidates: z.array(candidateSchema),
     truncated: z.boolean().optional(),
     totalCandidates: z.number().int().nonnegative().optional(),
+    /** Approval ids of shown wines that the whole catalog lists more than once. */
+    duplicates: z.array(UUID).default([]),
   }),
   z.object({ kind: z.literal("not_found"), confirmable: z.literal(false) }),
 ]);
@@ -72,6 +74,28 @@ export function isTruncatedLookup(result: LookupResultView | null): boolean {
   return result?.kind === "ambiguous"
     && (result.truncated === true || (result.totalCandidates ?? 0) > result.candidates.length);
 }
+
+/**
+ * Whether the person may choose this wine from the answer on screen. A wine the catalog lists twice can't be told from
+ * its copy, also when a short search shows it among others.
+ */
+export function canChoose(result: LookupResultView | null, wine: LookupCandidateView): boolean {
+  if (result?.kind === "exact") return result.candidate.approvalId === wine.approvalId;
+  return result?.kind === "ambiguous" && result.reason === "no_exact_identity" && !isTruncatedLookup(result) && !isListedTwice(result, wine);
+}
+export function isListedTwice(result: LookupResultView | null, wine: LookupCandidateView): boolean {
+  return result?.kind === "ambiguous" && (result.reason === "duplicate_identity" || (result.duplicates ?? []).includes(wine.approvalId)
+    || result.candidates.filter((item) => item.canonicalIdentity === wine.canonicalIdentity).length > 1);
+}
+/** Asks the catalog about a wine chosen earlier: a copy may have been added since. An answer that doesn't come is no proof, and the save itself then says so. */
+export async function isListedTwiceNow(scope: PilotScopeView, wine: LookupCandidateView): Promise<boolean> {
+  return saysListedTwice(await lookupProduct(scope, wine.canonicalIdentity), wine);
+}
+/** True when an answer about this wine shows a second entry of it. */
+export function saysListedTwice(outcome: LookupOutcome, wine: LookupCandidateView): boolean {
+  return outcome.kind === "result" && outcome.result.kind === "ambiguous" && outcome.result.candidates.some((item) => item.canonicalIdentity === wine.canonicalIdentity) && isListedTwice(outcome.result, wine);
+}
+export const LISTED_TWICE = "The catalog lists this wine more than once, so it can’t be chosen here. Ask an owner to merge the copies.";
 
 const authenticatedScopeSchema = scopeSchema.extend({ actorUserId: UUID });
 const lookupBodySchema = z.object({ scope: authenticatedScopeSchema, result: lookupResultSchema });

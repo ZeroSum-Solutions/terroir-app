@@ -160,7 +160,9 @@ export function createAuthorityAdapter(client: ReceivingDb): AuthorityPort {
     async decide(request) {
       const { data, error } = await client.from("scope_grants")
         .select("tenant_id,scope_kind,venue_id,revoked_at,can_receive,can_correct,enter_cost,view_cost")
-        .eq("tenant_id", request.businessId).is("revoked_at", null);
+        .eq("tenant_id", request.businessId).is("revoked_at", null)
+        // Only grants that can count here: a person with more venues than one answer holds would otherwise be told, now and then, that this right is gone.
+        .or(`scope_kind.eq.business_all,and(scope_kind.eq.venue,venue_id.eq.${request.venueId})`);
       if (error) throw new ReceivingAdapterError("scope_grants_unavailable", { cause: error });
       const parsed = z.array(grantRowSchema).safeParse(data ?? []);
       if (!parsed.success) {

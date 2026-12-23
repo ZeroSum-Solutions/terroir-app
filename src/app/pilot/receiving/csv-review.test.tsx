@@ -25,7 +25,7 @@ describe("reviewed CSV rows in actual receiving workflow", () => {
       // Asking for suggestions only reads; without them each row is still matched by hand.
       if (url.includes("/receiving/match")) return Response.json({}, { status: 404 });
       if (init?.method === "POST") { writes.push(String(init.body)); const submission = receiptSubmissionSchema.parse(JSON.parse(String(init.body))); return Response.json({ canonicalSubmission: JSON.stringify(submission), status: "committed", scope, receipt: { operationKey: submission.operationKey, receiptId: id(50), committedAt: "2026-10-11T00:00:00Z" }, balance: null }); }
-      if (url.includes("/lookup")) return Response.json({ scope, result: { kind: "ambiguous", confirmable: false, reason: "no_exact_identity", candidates: [candidate, { ...candidate, packageId: id(32), approvalId: id(33), volumeMl: 1500 }] } });
+      if (url.includes("/lookup")) return Response.json({ scope, result: { kind: "ambiguous", confirmable: false, reason: "no_exact_identity", candidates: [candidate, { ...candidate, packageId: id(32), approvalId: id(33), volumeMl: 1500, canonicalIdentity: "producer approved wine 2021 1500 ml" }] } });
       return Response.json({ scope });
     }));
     await act(async () => root.render(<ReceivingClient initialScope={scope} />)); await click("Paste a delivery list");
@@ -54,5 +54,16 @@ describe("reviewed CSV rows in actual receiving workflow", () => {
     await click("Match row 3 to a wine"); await click("Match row 2 to a wine");
     expect(container.querySelector<HTMLInputElement>("#receiving-query")!.value).toBe("Edited first label");
     expect(container.textContent).toContain("0 saved");
+  });
+  it("refuses a paste over 64 KB instead of cutting its last rows off", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ scope })));
+    await act(async () => root.render(<ReceivingClient initialScope={scope} />)); await click("Paste a delivery list");
+    const area = container.querySelector("textarea")!;
+    // A browser cuts a paste at this length without a word, so the check below would never see the rows after it.
+    expect(area.hasAttribute("maxlength")).toBe(false);
+    await type(area, `wine,qty,note\n${Array.from({ length: 90 }, (_, index) => `Wine ${index},6,${"x".repeat(740)}`).join("\n")}`);
+    await click("Load the list");
+    expect(container.textContent).toContain("This list is larger than 64 KB. Split it and load one part at a time.");
+    expect(container.textContent).toContain("0 not saved yet");
   });
 });

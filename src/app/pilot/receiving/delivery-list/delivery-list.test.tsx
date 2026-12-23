@@ -123,7 +123,7 @@ describe("receiving a whole delivery", () => {
   it("warns before saving when the wine already came in on that invoice, and lets the person go on", async () => {
     past = [{ packageId: id(401), sourceRef: "inv 7" }, { packageId: id(402), sourceRef: "INV-7", reversed: true }];
     await load(invoice); await tick("Select every row"); await click("All arrived as ordered"); await click("Check 3 wines before saving");
-    const warnings = container.querySelectorAll("[data-repeat-invoice]"); expect(warnings).toHaveLength(1); expect(warnings[0].textContent).toContain("Already received under INV-7: 6 bottles");
+    const warnings = container.querySelectorAll("[data-repeat-invoice]"); expect(warnings).toHaveLength(1); expect(warnings[0].textContent).toContain("Already received under inv 7: 6 bottles");
     expect(posts).toEqual([]); await click("Go back to the list"); expect(posts).toEqual([]);
     await click("Check 3 wines before saving"); await click("Save 3 wines to stock"); expect(posts).toHaveLength(3);
   });
@@ -132,7 +132,7 @@ describe("receiving a whole delivery", () => {
   const failFrom = (failing: (cursor: string | null) => boolean) => vi.mocked(fetch).mockImplementation(async (url, init) => String(url).includes("/receiving/history") && failing(new URL(String(url), "http://localhost").searchParams.get("cursor")) ? Response.json({}, { status: 503 }) : server(url, init));
   it("warns about an earlier receipt that is far beyond the newest page, before saving and again when save is pressed", async () => {
     past = [{ packageId: id(401), sourceRef: "inv 7" }, ...newer(130)]; await load(invoice); await checkAll();
-    const warnings = () => container.querySelectorAll("[data-repeat-invoice]"); expect(warnings()).toHaveLength(1); expect(warnings()[0].textContent).toContain("Already received under INV-7: 6 bottles"); expect(text()).not.toContain("Past receipts can’t be read");
+    const warnings = () => container.querySelectorAll("[data-repeat-invoice]"); expect(warnings()).toHaveLength(1); expect(warnings()[0].textContent).toContain("Already received under inv 7: 6 bottles"); expect(text()).not.toContain("Past receipts can’t be read");
     past = [{ packageId: id(402), sourceRef: "INV 7" }, ...past, ...newer(60, 402)]; await click("Save 3 wines to stock");
     expect(posts).toEqual([]); expect(text()).toContain("Nothing was sent: past receipts changed while this was open."); expect(warnings()).toHaveLength(2);
   });
@@ -268,5 +268,36 @@ describe("a new restaurant entering its opening stock", () => {
     catalog = parcels(1); await load(`${cellar(1)}\nOther House,Unknown Wine,2015,750 ml,4`); await tick("Select every row"); await click("All arrived as ordered"); await type('[name="list-invoice"]', "Opening stock"); await click("Use for every row");
     expect(row(3).textContent).toContain("No suggestion for this row. Match it by hand."); expect(text()).toContain("Row 3 of your selection is not ready.");
     await click("Check 1 wine before saving"); await click("Save 1 wine to stock"); expect(posts).toHaveLength(1); expect(text()).toContain("1 not saved yet");
+  });
+});
+
+describe("a row that was fine when it was made", () => {
+  const again = async () => { await act(async () => root.unmount()); container.remove(); await mount(); await click("Paste a delivery list"); };
+  it("stops a wine that got a copy in the catalog after it was chosen, but still sends an unanswered receipt again", async () => {
+    await load(invoice); await tick("Row 2:"); await click("All arrived as ordered");
+    catalog = [...catalog, { ...wine(1, "River Red"), approvalId: id(350), packageId: id(450) }]; await again(); await tick("Row 2:");
+    expect(row(2).textContent).toContain("The catalog lists this wine more than once"); expect(text()).toContain("Row 2 of your selection is not ready."); expect(find("Select the wines to save")!.disabled).toBe(true);
+    catalog = catalog.slice(0, 3); await again(); await tick("Row 2:"); await click("Check 1 wine before saving"); answers = ["lost"]; await click("Save 1 wine to stock"); expect(posts).toHaveLength(1);
+    catalog = [...catalog, { ...wine(1, "River Red"), approvalId: id(350), packageId: id(450) }]; await again(); await click("Send row 2 again"); expect(posts).toHaveLength(2); expect(posts[1]).toEqual(posts[0]); expect(stock.size).toBe(1);
+  });
+  it("asks to count again where a list loaded earlier has a unit nobody could read", async () => {
+    await load("Producer,Wine,Vintage,Qty,Unit,Invoice\nExample Estate,River Red,2019,2,bottle,INV-7\nExample Estate,Hill White,2019,3,bottle,INV-7"); await tick("Select every row"); await click("All arrived as ordered");
+    await click("Match row 2 to a wine"); await click("These numbers are right"); expect(find("Save to stock")!.disabled).toBe(false);
+    const key = Object.keys(localStorage).find((name) => name.includes(":delivery:"))!, kept = JSON.parse(localStorage.getItem(key)!);
+    localStorage.setItem(key, JSON.stringify({ ...kept, sourceText: kept.sourceText.replace("2,bottle", "2,\u7bb1") })); await again();
+    expect(find("Save to stock")!.disabled).toBe(true); expect(text()).toContain("Check this count against the delivery before you go on.");
+    await tick("Row 2:"); await tick("Row 3:"); expect(row(2).textContent).toContain("may not count single bottles"); expect(row(3).textContent).not.toContain("may not count single bottles");
+    expect(find("Check 1 wine before saving")).toBeDefined(); await tick("The numbers of row 2 count single bottles"); expect(find("Check 2 wines before saving")).toBeDefined();
+    // Another number is another count: the tick was for the one before it.
+    await click("Something differs in row 2"); await type('[data-delivery-row="2"] [name="planned"]', "4"); expect(find("Check 2 wines before saving")).toBeUndefined();
+    await type('[data-delivery-row="2"] [name="planned"]', "2"); expect(find("Check 2 wines before saving")).toBeUndefined();
+    await tick("The numbers of row 2 count single bottles"); await click("Check 2 wines before saving"); await click("Save 2 wines to stock"); expect(posts.map((body) => body.packageCount)).toEqual([2, 3]);
+  });
+  it("brings back a correction this device could not save after the person looked at another tab", async () => {
+    past = [{ packageId: id(401), sourceRef: "INV-7" }]; await mount(); await click("Past receipts and corrections"); await act(async () => container.querySelector<HTMLButtonElement>('[aria-label^="Correct this receipt"]')!.click()); await settle();
+    const write = localStorage.setItem.bind(localStorage), full = vi.spyOn(localStorage, "setItem").mockImplementation((name, value) => { if (name.includes("correction")) throw new Error("full"); write(name, value); });
+    const reason = () => [...container.querySelectorAll("label")].find((label) => label.textContent?.startsWith("Why it’s being corrected"))!.querySelector("input")!; reason().id = "why"; await type("#why", "Wrong wine");
+    expect(text()).toContain("What you entered is still here."); await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); }); await settle();
+    expect(reason().value).toBe("Wrong wine"); expect(text()).toContain("What you entered is still here."); full.mockRestore(); await click("Try saving on this device again"); expect(JSON.stringify({ ...localStorage })).toContain("Wrong wine");
   });
 });

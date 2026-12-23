@@ -15,6 +15,7 @@ export function DeliveryRowReview({ delivery, disabled }: { delivery: ReturnType
   return <fieldset className="space-y-md rounded-card border border-rule p-md" disabled={locked}>
     <legend className="px-xs text-control font-medium">What arrived{listed ? ` · row ${row.sourceRow}` : ""}</legend>
     {listed || !row.candidate ? <p className="break-words text-body-sm text-grey">{row.sourceProduct || row.product}</p> : null}
+    {delivery.doubt(row) ? <p className="break-words text-body-sm text-risk-ink">Check this count against the delivery before you go on. {delivery.doubt(row)}</p> : null}
     {row.legacyReview ? <p className="text-body-sm text-grey">Count entered earlier: {row.legacyReview.packageCount}. Enter what was ordered and what arrived.</p> : null}
     {allArrived && !locked ? <PressButton onClick={() => delivery.edit({ planned: allArrived, arrived: allArrived, excluded: "0" })}>All {allArrived} arrived as ordered</PressButton> : null}
     {([ ["planned", "Ordered"], ["arrived", "Arrived"], ["excluded", "Turned away"] ] as const).map(([field, label]) => <label className="block text-control font-medium" key={field} htmlFor={`delivery-${field}`}>{label}<input id={`delivery-${field}`} className={INPUT} type="text" inputMode="numeric" maxLength={10} value={row[field]} onChange={event => delivery.edit({ [field]: event.target.value })} /></label>)}

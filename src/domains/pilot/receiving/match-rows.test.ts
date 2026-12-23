@@ -163,4 +163,13 @@ describe("matchDeliveryRows", () => {
     expect(result).toHaveLength(100);
     expect(new Set(result.flatMap((row) => row.suggestions.map((item) => item.candidate.packageId)))).toEqual(new Set([red19.packageId]));
   });
+  it("never picks a wine by itself when the catalog's or the list's own name has nothing left to compare", async () => {
+    for (const catalog of [wine("***", "Hill Red", 2021), wine("Kura", "\u8d64", 2021)]) {
+      const text = `Kura ${catalog.producerName === "***" ? "Hill Red" : "\u767d"} 2021 750 ml`;
+      const result = await match(text, [catalog]);
+      expect(result.preselected).toBe(false);
+      expect(result.suggestions.every((item) => item.differs.length > 0)).toBe(true);
+    }
+    expect((await match("Kura \u8d64 2021 750 ml", [wine("Kura", "\u8d64", 2021)])).preselected).toBe(true);
+  });
 });

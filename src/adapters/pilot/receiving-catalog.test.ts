@@ -7,6 +7,7 @@ import {
   readApprovedCatalog,
   type ReceivingDb,
 } from "./receiving-catalog";
+import { fakePostgrest } from "./postgrest-fake.test-helper";
 import { fakeSupabase, catalogRow, BUSINESS, PACKAGE, SCOPE, VENUE, ACTOR } from "./test-doubles";
 import { lookupApprovedProduct, type AuthorityRequest } from "@/domains/pilot/receiving";
 
@@ -176,6 +177,14 @@ describe("authority pre-flight", () => {
     const rows = [grant({ scope_kind: "business_all", venue_id: null })];
     await expect(createAuthorityAdapter(authorityClient(rows)).decide({ ...RECEIVE_REQUEST }))
       .resolves.toEqual({ allowed: true });
+  });
+
+  it("finds this venue's grant however many other venues the person has", async () => {
+    const others = Array.from({ length: 1001 }, (_, n) => grant({ venue_id: `20000000-0000-4000-8000-${String(n + 100).padStart(12, "0")}` }));
+    const client = (rows: Record<string, unknown>[]) => fakePostgrest({ scope_grants: rows as never }, { rowCap: 1000 }).client as unknown as ReceivingDb;
+    await expect(createAuthorityAdapter(client([...others, grant()])).decide({ ...RECEIVE_REQUEST })).resolves.toEqual({ allowed: true });
+    await expect(createAuthorityAdapter(client([...others, grant({ scope_kind: "business_all", venue_id: null })])).decide({ ...RECEIVE_REQUEST })).resolves.toEqual({ allowed: true });
+    await expect(createAuthorityAdapter(client(others)).decide({ ...RECEIVE_REQUEST })).resolves.toEqual({ allowed: false });
   });
 
   it("refuses a grant for another venue, another business, or a revoked one", async () => {

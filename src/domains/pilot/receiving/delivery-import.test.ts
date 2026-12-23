@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { deliveryScope } from "./delivery.fixtures.test-helper";
-import { importDeliveryList, packNotation, readDeliveryList, withoutPack } from "./delivery-import";
+import { doubtfulRows, importDeliveryList, packNotation, readDeliveryList, withoutPack } from "./delivery-import";
 import { importDeliveryCsv } from "./delivery-review";
 import { matchDeliveryRows } from "./match-rows";
 
@@ -68,6 +68,44 @@ describe("readDeliveryList", () => {
     expect(list.rows.map((row) => row.product)).toEqual(["Hill White", "Stone Red"]);
     expect(list.problems.map((item) => item.reason)).toEqual(["Case", "CS12"].map((unit) => `The unit is "${unit}", so the number may not count single bottles. Write how many bottles came and make the unit bottle, then load the list again.`));
     expect(list.unread).toEqual([]);
+  });
+  it.each(["\u7bb1", "\u7bb1 ea", "\u043a\u043e\u0440\u043e\u0431\u043a\u0430", "-", "?"])("refuses a count whose unit it can't read: %s", (unit) => {
+    const list = readDeliveryList(sheet(["wine", "qty", "unit"], ["Reserve Red", "2", unit], ["Hill White", "3", ""]));
+    expect(list.rows.map((row) => row.sourceRow)).toEqual([3]);
+    expect(list.problems).toMatchObject([{ sourceRow: 2, reason: expect.stringContaining(`The unit is "${unit}", so the number may not count single bottles.`) }]);
+  });
+  it("names a quantity column it can't fully read instead of counting it as bottles", () => {
+    const list = readDeliveryList("wine,Qty (\u7bb1)\nReserve Red,2");
+    expect(list.unread).toEqual(["Qty (\u7bb1)"]);
+    expect(list.rows).toMatchObject([{ planned: "" }]);
+  });
+  it.each([["unit (\u7bb1)", "2"], ["unit (\u7bb1)", "ea"], ["Unit of sale", "Case"], ["Type", "cs"], ["Packaging", "Dozen"]])("refuses a count when the unread column %s says %s", (header, cell) => {
+    const list = readDeliveryList(sheet(["wine", "qty", header, "invoice"], ["Reserve Red", "2", cell, "INV-7"], ["Hill White", "3", "", "INV-7"]));
+    expect(list.rows.map((row) => row.sourceRow)).toEqual([3]);
+    expect(list.problems).toMatchObject([{ sourceRow: 2, reason: expect.stringContaining(`The column "${header}" says "${cell}", so the number may not count single bottles.`) }]);
+  });
+  it("refuses a unit with a mark beside it, and still reads a plain one", () => {
+    const list = readDeliveryList(sheet(["wine", "qty", "unit"], ["Reserve Red", "2", "\u{1F4E6} ea"], ["Hill White", "3", "(ea.)"]));
+    expect(list.rows.map((row) => row.sourceRow)).toEqual([3]);
+    expect(list.problems[0].reason).toContain("so the number may not count single bottles");
+  });
+  it("loads a list whose unread columns only name a price, a type or bottles per unit", () => {
+    const list = readDeliveryList(sheet(["wine", "qty", "Unit price", "Unit (\u5186)", "Type", "Units per case"], ["Reserve Red", "2", "14.50 / case", "", "Red", "12"]));
+    expect(list.problems).toEqual([]); expect(list.rows).toHaveLength(1);
+  });
+  it.each([["Units per case", "12"], ["Units/case", "12"], ["Unit price", "14.50 / case"], ["Unit (\u5186)", "1500"], ["Variety", "CS"], ["Wine type", "CS"], ["Unit net", "$12.50"], ["Per unit", "$12.50"], ["Per unit", "12.50 EUR"], ["Unit discount", "10%"], ["Type", "Red"], ["Pack size", "12x750 ml"], ["Unit (cases)", ""]])("loads a list whose unread column %s says %s", (header, cell) => {
+    const text = sheet(["wine", "qty", header], ["Reserve Red", "6", cell]), list = readDeliveryList(text);
+    expect(list.problems).toEqual([]); expect(list.rows).toMatchObject([{ planned: "6" }]);
+    expect([...doubtfulRows({ kind: "csv", sourceText: text, rows: load(text).rows })]).toEqual([]);
+  });
+  it.each([["Unit (cases)", "2"], ["Units (cases)", "12"], ["Packaging", "case of 12"], ["Packaging", "12/cs"], ["Pack", "6-pack"], ["Type", "CS12"], ["Sold by", "case"], ["\u5358\u4f4d", "\u7bb1"], ["U/M", "CS12"], ["U/M", "case of 12"]])("refuses a row, and doubts one that is already loaded, when the column %s says %s", (header, cell) => {
+    const text = sheet(["wine", "qty", header], ["Reserve Red", "2", cell], ["Hill White", "3", ""]), list = readDeliveryList(text);
+    expect(list.rows.map((row) => row.sourceRow)).toEqual([3]); expect(list.problems).toMatchObject([{ sourceRow: 2, reason: expect.stringContaining("may not count single bottles") }]);
+    expect([...doubtfulRows({ kind: "csv", sourceText: text, rows: [{ sourceRow: 2 }, { sourceRow: 3 }] as Parameters<typeof doubtfulRows>[0]["rows"] })].map(([sourceRow]) => sourceRow)).toEqual([2]);
+  });
+  it("trusts a unit column that says single bottles over any other column", () => {
+    expect(readDeliveryList("wine,qty,unit,Variety,invoice\nRed,6,bottle,CS,INV-7").rows).toMatchObject([{ planned: "6" }]);
+    expect(readDeliveryList("wine,qty,unit,Packaging\nRed,6,btl,case of 12").rows).toHaveLength(1); expect(readDeliveryList("wine,qty,unit,Packaging\nRed,6,,case of 12\nWhite,1,,").rows.map((row) => row.sourceRow)).toEqual([3]);
   });
   it("uses a size or a can that the unit column gives, and takes a bare number there as unclear", () => {
     const list = readDeliveryList("wine,qty,unit\nRiver Red,6,1.5L\nHill White,6,can\nValley Rose,6,12\nStone Red,,case");
@@ -146,5 +184,18 @@ describe("a new restaurant's opening stock", () => {
     const text = sheet(["Producer", "Wine", "Qty"], ...Array.from({ length: 240 }, (_, index) => ["Example Estate", `Wine ${index}`, "6"]));
     expect(readDeliveryList(text).refusal).toBe("This list has 240 rows. Load up to 100 at a time: split it, keep the column names at the top of each part, and save one part before loading the next.");
     expect(() => load(text)).toThrow("240 rows");
+  });
+});
+
+describe("doubtfulRows", () => {
+  const rows = [2, 3].map((sourceRow) => ({ sourceRow })) as Parameters<typeof doubtfulRows>[0]["rows"], old = (sourceText: string) => [...doubtfulRows({ kind: "csv", sourceText, rows })];
+  it("names each loaded row whose unit would be refused today", () => {
+    expect(old("wine,qty,unit\nReserve Red,2,\u7bb1\nReserve White,3,bottle")).toEqual([[2, expect.stringContaining("may not count single bottles")]]);
+    expect(old("wine,wine name,qty\nReserve Red,Red,2\nReserve White,White,3").map(([sourceRow]) => sourceRow)).toEqual([2, 3]);
+  });
+  it("doubts nothing in a list that loads today or in the original formats", () => {
+    expect(old("wine,qty,unit\nReserve Red,2,bottle")).toEqual([]);
+    expect(old("product,package_count,source_ref\nReserve Red,many,INV-7")).toEqual([]);
+    expect([...doubtfulRows({ kind: "manual", sourceText: "", rows })]).toEqual([]);
   });
 });

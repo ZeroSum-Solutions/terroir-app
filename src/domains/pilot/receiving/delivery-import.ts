@@ -1,5 +1,5 @@
 import { describeVolume, parseVintage, parseVolume, readRecords, type PastedRecord } from "@/domains/setup/wine-csv";
-import { deliveryDraftSchema, deliveryRowSchema, dispositionSchema, importDeliveryCsv, newDeliveryRow, wholeCount, type DeliveryDraft, type DeliveryRow } from "./delivery-review";
+import { deliveryDraftSchema, deliveryRowSchema, dispositionSchema, importDeliveryCsv, isOriginalFormat, newDeliveryRow, wholeCount, type DeliveryDraft, type DeliveryRow } from "./delivery-review";
 import { normalizeIdentityText } from "./lookup";
 import { MAX_RECEIVING_CSV_BYTES } from "./reviewed-csv";
 import type { ReceivingScope } from "./review-draft";
@@ -42,13 +42,13 @@ const HEADERS: Record<Field, readonly string[]> = {
   disposition: ["disposition"],
   note: ["note", "notes", "reason"],
   invoice: ["invoice", "invoice number", "invoice no", "invoice num", "delivery note", "delivery note number", "source ref", "reference", "ref"],
-  unit: ["unit", "uom", "unit of measure", "unit of measurement", "unit type", "qty unit", "quantity unit"],
+  unit: ["unit", "uom", "u m", "um", "unit of measure", "unit of measurement", "unit type", "qty unit", "quantity unit"],
 };
 const FIELD_OF = new Map(Object.entries(HEADERS).flatMap(([field, names]) => names.map((name) => [name, field as Field] as const)));
 const COUNTS = [["planned", "quantity"], ["arrived", "arrived number"], ["accepted", "accepted number"], ["excluded", "turned-away number"]] as const;
 const TOTALS = new Set(["total", "totals", "subtotal", "sub total", "grand total"]);
 /** Units that count what a guest is poured from, one by one. A case, a pack or a dozen is none of these. */
-const SINGLES = new Set(["", "b", "bt", "bts", "btl", "btls", "bot", "bottle", "bottles", "ea", "each", "pc", "pcs", "piece", "pieces", "unit", "units", "single", "singles", "can", "cans", "keg", "kegs"]);
+const SINGLES = new Set(["b", "bt", "bts", "btl", "btls", "bot", "bottle", "bottles", "ea", "each", "pc", "pcs", "piece", "pieces", "unit", "units", "single", "singles", "can", "cans", "keg", "kegs"]);
 /** "12x750", "6 x 75cl", "750ml x 12": how a supplier says bottles per case. It is not a number of bottles that came. */
 const PACK_BEFORE = /(?<![\d.,])\d{1,2}\s*[x×]\s*(?=\d)/gi;
 const PACK_AFTER = /\s*[x×]\s*\d{1,2}(?![\d.,])/gi;
@@ -74,8 +74,46 @@ function sizeWords(cell: string, volumeMl: number): string {
   return `${count ? `${count}x` : ""}${describeVolume(volumeMl)}`;
 }
 
+/** Keeps the letters and numbers of every script: a word for "case" in another one must not vanish from "Qty" or from a unit. */
 function headerName(cell: string): string {
-  return cell.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/#/g, " number ").replace(/[^a-z0-9]+/g, " ").trim();
+  return cell.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/#/g, " number ").replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim();
+}
+/** Only an empty cell says nothing about the count. A dash or a mark is a unit nobody can read. */
+const countsSingles = (unit: string) => unit.trim() === "" || /^[\p{L}\p{M}\p{N}\s./(),]+$/u.test(unit) && (SINGLES.has(headerName(unit)) || isSize(unit));
+
+/** Words for more than one bottle at a time. */
+const PACK_WORDS = ["case", "cases", "cs", "carton", "cartons", "ctn", "ctns", "pack", "packs", "pk", "pks", "dozen", "dozens", "doz", "dz", "箱", "ケース"];
+/** "case of 12", "CS12", "12/cs" and "6-pack", read the way `headerName` spells them. */
+const STARTS_PACKED = new RegExp(`^(?:(?:\\d+|half)\\s*)?(?:(?:${PACK_WORDS.filter((word) => /^[a-z]/.test(word)).join("|")})(?!\\p{L})|箱|ケース)`, "u");
+const UNIT_WORDS = new Set(["unit", "units", "uom", "measure"]);
+const PACKAGING_WORDS = new Set(["packaging", "package", "packages", "packing", "pack", "packs", "container", "containers", "type", "sold"]);
+/** "Type" may also say what kind of wine it is, where CS is a grape. */
+const WINE_WORDS = new Set(["wine", "grape", "grapes", "variety", "varietal", "colour", "color", "style"]);
+const MONEY_WORDS = new Set(["price", "cost", "value", "total", "amount", "net", "gross", "discount", "tax", "vat", "deposit", "usd", "eur", "gbp", "cad", "aud", "chf", "jpy", "cny", "krw", "kwd"]);
+const CURRENCY = /[\p{Sc}円元圓원]/u;
+/** An amount of money or a percentage says nothing about what the count counts. */
+const isAmount = (cell: string) => /\d/.test(cell) && (CURRENCY.test(cell) || cell.includes("%") || headerName(cell).split(" ").some((word) => /^[a-z]{3}$/.test(word) && MONEY_WORDS.has(word) && !["net", "tax", "vat"].includes(word)));
+/** Words of another script in a heading may say what the number counts, so nothing under it can be taken as bottles. */
+const hasOtherScript = (heading: string) => /[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(heading);
+
+/** True when a column that receiving doesn't read may say that the count is of cases or packs. */
+function mayCountPacks(heading: string, cell: string): boolean {
+  const words = headerName(heading).split(" "), has = (set: ReadonlySet<string>) => words.some((word) => set.has(word));
+  if (cell.trim() === "" || has(MONEY_WORDS) || CURRENCY.test(heading) || isAmount(cell)) return false;
+  const packed = STARTS_PACKED.test(headerName(cell)), other = hasOtherScript(heading);
+  if (packed && (has(UNIT_WORDS) || other || has(PACKAGING_WORDS) && !has(WINE_WORDS))) return true;
+  if (!has(UNIT_WORDS) || words.includes("size") || words.includes("volume")) return false;
+  // "Unit (cases)" counts cases. "Units per case" and "Units/case" say how many bottles are in one.
+  if (!words.includes("per") && !heading.includes("/") && words.some((word) => PACK_WORDS.includes(word))) return true;
+  return other || !countsSingles(cell) && !/^[\d.,\s]+$/.test(cell);
+}
+/** Why the count of a row may not be bottles, going by a column that receiving doesn't read. A unit column that says single bottles settles it. */
+function unreadUnit(columns: Columns, header: string[], cells: string[]): string | null {
+  const unit = cells[columns.fields.indexOf("unit")] ?? "";
+  if (unit.trim() !== "" && countsSingles(unit)) return null;
+  const index = header.findIndex((heading, column) => columns.fields[column] === null && mayCountPacks(heading, cells[column] ?? ""));
+  if (index < 0) return null;
+  return `The column "${header[index]}" says "${cells[index]}", so the number may not count single bottles. Write how many bottles came and take that column out, then load the list again.`;
 }
 
 type Columns = { fields: (Field | null)[]; unread: string[] };
@@ -153,7 +191,7 @@ function readRow(values: Fields, sourceRow: number): DeliveryListRow | string {
   for (const [field, words] of COUNTS) {
     if (values[field] !== "" && wholeCount(values[field]) === null) return `"${values[field]}" is not a whole number of bottles, so the ${words} can’t be read.`;
   }
-  if (COUNTS.some(([field]) => values[field] !== "") && !SINGLES.has(headerName(values.unit)) && !isSize(values.unit)) {
+  if (COUNTS.some(([field]) => values[field] !== "") && !countsSingles(values.unit)) {
     return `The unit is "${values.unit}", so the number may not count single bottles. Write how many bottles came and make the unit bottle, then load the list again.`;
   }
   const disposition = dispositionSchema.safeParse(values.disposition === "" ? "none" : values.disposition);
@@ -194,11 +232,23 @@ export function readDeliveryList(input: string): DeliveryList {
     const sourceRow = index + 2;
     const values = Object.fromEntries(Object.keys(HEADERS).map((field) => [field, ""])) as Fields;
     columns.fields.forEach((field, column) => { if (field) values[field] = record.cells[column] ?? ""; });
-    const row = rowTrouble(record, delimiter, header.cells.length) ?? readRow(values, sourceRow);
+    const counted = COUNTS.some(([field]) => values[field] !== "");
+    const row = rowTrouble(record, delimiter, header.cells.length) ?? (counted ? unreadUnit(columns, header.cells, record.cells) : null) ?? readRow(values, sourceRow);
     if (typeof row === "string") problems.push({ sourceRow, text: record.raw.trim(), reason: row });
     else rows.push(row);
   });
   return { rows, problems, unread: columns.unread, refusal: rows.length === 0 ? "No row of this list could be read. Fix the rows below, then load it again." : null };
+}
+
+/**
+ * Why a row that is already loaded may hold the wrong number, by its source row: a list loaded before its units were read this
+ * closely keeps its rows. The two original formats have no column that says what is counted, so nothing in them is in doubt.
+ */
+export function doubtfulRows(draft: Pick<DeliveryDraft, "kind" | "sourceText" | "rows">): ReadonlyMap<number, string> {
+  if (draft.kind !== "csv" || isOriginalFormat(draft.sourceText)) return new Map();
+  const { rows, problems, refusal } = readDeliveryList(draft.sourceText);
+  if (refusal !== null && !rows.length && !problems.length) return new Map(draft.rows.map((row) => [row.sourceRow, refusal]));
+  return new Map(problems.map((problem) => [problem.sourceRow, problem.reason]));
 }
 
 /**

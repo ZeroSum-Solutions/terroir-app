@@ -28,6 +28,13 @@ describe("receiving edit and immutable correction recovery", () => {
     const confirmed=advanceCorrectionOutcome(scope,submission,{status:"confirmed",result})!;
     expect(clearCorrectionOperation(scope,confirmed.journal!)?.journal).toBeNull();
   });
+  it("writes only over the draft this window last knew", () => {
+    const draft = (reason: string): CorrectionState => ({ version: 1, scope, draft: { row: historyRow, mode: "reverse", reason, sourceRef: "COR", packageCount: "6", candidate: null }, journal: null });
+    expect(saveCorrectionState(draft("a"), undefined, null)).toBe(true); expect(saveCorrectionState(draft("b"), undefined, null)).toBe(false);
+    const sending: CorrectionState = { ...draft("b"), journal: { submission, canonicalSubmission: JSON.stringify(submission), label: historyRow, status: "uncertain" } };
+    expect(beginCorrectionOperation(sending, null, undefined, draft("b").draft)).toBeNull(); expect(readCorrectionState(scope)).toEqual(draft("a"));
+    expect(saveCorrectionState(draft("b"), undefined, draft("a").draft)).toBe(true);
+  });
   it("matches correction mode/target/events and formula-protects cost-free history export", () => {
     expect(matchingCorrection(submission, result)).toBe(true);
     for (const changed of [{ kind: "receive" }, { reversedReceiptId: id(99) }, { receiptId: id(99) }, { eventIds: [] }, { operationKey: id(99) }]) expect(matchingCorrection(submission, { ...result, ...changed })).toBe(false);
