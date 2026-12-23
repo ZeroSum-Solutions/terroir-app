@@ -327,6 +327,26 @@ describe("C8 discarding a prepared request also releases its delivery row", () =
     await act(async () => value.confirm(event)); expect(submissions).toHaveLength(1);
     await act(async () => value.delivery.confirm()); expect(value.delivery.row?.confirmedRevision).toBe(value.delivery.row?.revision);
   });
+  it("keeps a receipt with a cost locked when its wine is no longer approved, until the person discards the cost", async () => {
+    await mount(); await startCost();
+    vi.mocked(fetch).mockImplementation(async (raw, init) => new URL(String(raw), "http://localhost").pathname === "/api/pilot/receiving" ? (submissions.push(JSON.parse(String(init?.body))), response({ code: "stock_approval_unavailable", message: "Unavailable" }, 503)) : fetcher(raw, init));
+    await act(async () => value.confirm(event));
+    expect(submissions).toHaveLength(1); expect(submissions[0]).toMatchObject({ operationKey: record!.submission!.operationKey, costRecord: { id: record!.id, revision: record!.revision } }); expect(value.notice).toBe("Unavailable");
+    expect(record?.state).toBe("prepared"); expect(value.pending).not.toBeNull(); expect(value.delivery.row?.status).toBe("prepared"); expect(value.recoveryBlocked).toBe(false);
+    await act(async () => { await value.cost.abandon(); });
+    expect(value.pending).toBeNull(); expect(value.delivery.row?.status).toBe("review"); expect(value.sourceRef).toBe("Invoice");
+  });
+  it("keeps a cost that is added after a refusal, also when another tab put the refused copy back before the reload", async () => {
+    await mount(); await act(async () => value.setQuery("Wine")); await act(async () => value.search(event)); await act(async () => value.setSourceRef("Invoice"));
+    await act(async () => value.delivery.edit({ planned: "1", arrived: "1", excluded: "0" })); await act(async () => value.delivery.confirm());
+    let copy: [string, string] | null = null;
+    vi.mocked(fetch).mockImplementation(async (raw, init) => { if (new URL(String(raw), "http://localhost").pathname !== "/api/pilot/receiving") return fetcher(raw, init);
+      const key = Object.keys(localStorage).find((name) => name.startsWith("terroir:pending-receipt:"))!; copy = [key, localStorage.getItem(key)!]; return response({ code: "stock_approval_unavailable", message: "Unavailable" }, 503); });
+    await act(async () => value.confirm(event)); expect(value.delivery.row?.status).toBe("review"); localStorage.setItem(...copy!); vi.mocked(fetch).mockImplementation(fetcher);
+    await act(async () => value.search(event)); await act(async () => value.cost.enable()); await act(async () => value.cost.setAmount("2.00")); await vi.waitFor(() => expect(record?.draft.costAmount).toBe("2.00"));
+    await act(async () => root!.unmount()); host.remove(); await mount();
+    expect(value.recoveryBlocked).toBe(false); expect(value.pending).toBeNull(); expect(value.cost.draft?.costAmount).toBe("2.00"); expect(localStorage.getItem(copy![0])).toBeNull();
+  });
 });
 describe("C8 discard when the delivery row cannot be released", () => {
   it("still abandons the server request but blocks receiving with a notice instead of leaving a silent frozen row", async () => {

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { completePendingReceipt, preparePendingReceipt, readPendingReceipt } from "./pending-receipt";
+import { addRefusedReceipt, completePendingReceipt, isRefusedReceipt, preparePendingReceipt, readPendingReceipt } from "./pending-receipt";
+import { readOnlyStorage } from "@/domains/pilot/recovery-overview";
 import type { LookupCandidateView, PilotScopeView, ReceiptSubmission } from "./receiving-api";
 const scope: PilotScopeView = { actorUserId: "10000000-0000-4000-8000-000000000001", businessId: "biz", venueId: "venue", businessName: "Business", venueName: "Venue", role: "staff" };
 const candidate: LookupCandidateView = { approvalId: "30000000-0000-0000-0000-000000000001", packageId: "40000000-0000-0000-0000-000000000001", producerName: "Synthetic", wineName: "Wine", vintageKind: "unknown", vintageYear: null, packageKind: "bottle", volumeMl: 750, countryCode: null, canonicalIdentity: "synthetic wine" };
@@ -35,6 +36,22 @@ describe("actor-scoped pending receipt storage", () => {
       expect(preparePendingReceipt(scope, candidate, submission)).toBeNull();
       expect(localStorage.getItem(key)).toBe(bad);
     }
+  });
+  it("treats a copy of a refused request as absent, removes it and never prepares it again, in this scope only", () => {
+    const pending = preparePendingReceipt(scope, candidate, submission)!, key = localStorage.key(0)!, raw = JSON.stringify(pending), next = { ...submission, operationKey: "60000000-0000-0000-0000-000000000002" };
+    expect(addRefusedReceipt(scope, submission.operationKey)).toBe(true); expect(addRefusedReceipt(scope, submission.operationKey)).toBe(false);
+    // The start page only looks: it reports nothing waiting and changes nothing.
+    expect(readPendingReceipt(scope, readOnlyStorage(localStorage))).toEqual({ kind: "none" }); expect(localStorage.getItem(key)).toBe(raw);
+    expect(preparePendingReceipt(scope, candidate, submission)).toBeNull(); expect(localStorage.getItem(key)).toBeNull();
+    for (const store of [localStorage, sessionStorage]) { store.setItem(key, raw); expect(readPendingReceipt(scope)).toEqual({ kind: "none" }); expect(store.getItem(key)).toBeNull(); }
+    localStorage.setItem(key, raw); expect(preparePendingReceipt(scope, candidate, next)).not.toBeNull();
+    expect(isRefusedReceipt({ ...scope, venueId: "elsewhere" }, submission.operationKey)).toBe(false);
+  });
+  it("keeps the newest refused keys, and starts again from a list it can't read", () => {
+    const at = (n: number) => `60000000-0000-0000-0000-${String(n).padStart(12, "0")}`;
+    for (let n = 1; n <= 101; n += 1) expect(addRefusedReceipt(scope, at(n))).toBe(true);
+    expect([1, 2, 101].map((n) => isRefusedReceipt(scope, at(n)))).toEqual([false, true, true]);
+    localStorage.setItem(localStorage.key(0)!, "{"); expect(isRefusedReceipt(scope, at(101))).toBe(false); expect(addRefusedReceipt(scope, at(101))).toBe(true); expect(isRefusedReceipt(scope, at(101))).toBe(true);
   });
   it("fails closed when storage lies about writes or removals", () => {
     const target = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined };
