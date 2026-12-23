@@ -14,15 +14,17 @@ export function CollectionHead({ data }: { data: CollectionWorkspace }) {
   const bottles = data.bottles.length, places = data.locations.length;
   return (
     <header>
-      <h1 className="font-serif text-2xl font-bold tracking-tight">Your collection</h1>
-      <p className="mt-sm"><span aria-hidden="true" className="block font-serif text-[clamp(7rem,42vw,16rem)] font-extrabold leading-[0.8] tracking-[-0.06em] tabular-nums text-ink">{bottles}</span>
+      <h1 className="font-serif">Your collection</h1>
+      <p className="mt-sm"><span aria-hidden="true" className={`block font-serif ${bottles < 1000 ? "text-[clamp(7rem,42vw,16rem)]" : "text-[clamp(4rem,24vw,12rem)]"} font-extrabold leading-[0.8] tracking-[-0.06em] tabular-nums text-ink`}>{bottles}</span>
         <span className="mt-md block text-body-lg font-semibold">{bottles} recorded {bottles === 1 ? "bottle" : "bottles"} · {places} confirmed {places === 1 ? "place" : "places"}</span></p>
-      <p className="text-control text-ink-soft">Only {data.tenantName} can see this.</p>
+      <p className="text-control text-ink-soft">{data.tenantName} · private to you</p>
     </header>
   );
 }
 
 const PRIORITY = { exact_bottle: 0, label: 1, representative: 2 };
+
+const STATUS: Record<Bottle["status"], string> = { sealed: "Sealed", open: "Open", closed: "Closed" };
 
 /** One bottle as words, with its photograph when its owner took one. What can be done with it opens underneath. */
 export function BottleRow({ bottle, data, place, tail, locked, selected, onChoose, children }: {
@@ -30,15 +32,16 @@ export function BottleRow({ bottle, data, place, tail, locked, selected, onChoos
 }) {
   const photo = data.photos.filter((item) => item.bottleId === bottle.id)
     .sort((a, b) => PRIORITY[a.semantics] - PRIORITY[b.semantics] || b.recordedAt.localeCompare(a.recordedAt) || b.id.localeCompare(a.id))[0];
+  const action = bottle.status === "sealed" ? "Move or add a photo" : "Add a photo";
   return (
     <article className="grid gap-sm py-lg">
       <CollectionPhoto key={photo?.id ?? bottle.id} photo={photo} bottle={bottle} tenantId={data.scope.tenantId} />
       <h3 className="break-words font-serif text-[1.75rem] font-bold leading-[1.05] tracking-tight">{bottle.identity.wine_name}</h3>
-      <p className="text-control">{bottle.identity.producer_name} · {vintageWords(bottle.identity)} · {bottle.identity.volume_ml} ml{bottle.status === "sealed" ? "" : ` · ${bottle.status}`}</p>
+      <p className="text-control">{bottle.identity.producer_name} · {vintageWords(bottle.identity)} · {bottle.identity.volume_ml} ml · {STATUS[bottle.status]}</p>
       <p className="text-control font-semibold">{place}</p>
       <div className="flex flex-wrap items-start justify-between gap-sm">
-        {selected ? null : <PressButton disabled={locked} onClick={onChoose}>Move or add a photo</PressButton>}
-        <details className="min-w-0 text-caption text-ink-soft"><summary className="flex min-h-11 items-center gap-xs focus-ring">Full bottle ID{tail && <span className={styles.mono}>{tail}</span>}</summary><p className={`${styles.mono} break-all`}>{bottle.id}</p></details>
+        {selected ? null : <PressButton disabled={locked} aria-label={[action, bottle.identity.wine_name, vintageWords(bottle.identity), place, tail].filter(Boolean).join(", ")} onClick={onChoose}>{action}</PressButton>}
+        <details className="min-w-0 border-0 pt-0 text-caption text-ink-soft"><summary className="py-sm focus-ring">Full bottle ID{tail && <span className={`${styles.mono} ml-xs`}>{tail}</span>}</summary><p className={`${styles.mono} break-all`}>{bottle.id}</p></details>
       </div>
       {children}
     </article>

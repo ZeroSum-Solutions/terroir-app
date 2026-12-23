@@ -9,11 +9,11 @@ import { collectionScopeSchema } from "@/domains/pilot/collection/contract";
 import { collectionStorageKey,readCollectionJournal } from "@/domains/pilot/collection/recovery";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
-import { ActionIsland } from "@/components/terroir-ui/action-island";
 import { canonicalCollectionRequest,collectionRequestSchema, collectionWorkspaceSchema, type CollectionCommand, type CollectionWorkspace } from "@/domains/pilot/collection/contract";
 import { CollectionGate, type CollectionBlock } from "./collection-gate";
 import { choiceNames, choiceTails, vintageWords } from "./choice-names";
 import { BottleRow, CollectionHead } from "./collection-view";
+import { BottlePanel, type PhotoKind } from "./bottle-panel";
 import { CollectionForms, COLLECTION_INPUT } from "./collection-forms";
 import { useCollectionOperation } from "./use-collection-operation";
 const detailSchema = z.strictObject({ selected: collectionScopeSchema.shape.tenantId.nullable(), destination: z.string(), expectedVersion: z.number().int().nonnegative().nullable(), photoKind: z.enum(["exact_bottle", "label", "representative"]), photoRights: z.boolean(), photoTime: z.string() });
@@ -99,13 +99,17 @@ function CollectionWorkspaceView({ data, refresh, available }: {
     const [query, setQuery] = useState("");
     const [locationFilter, setLocationFilter] = useState("");
     const [opened, setOpened] = useState<string | null>(null);
+    const [statusFilter, setStatusFilter] = useState("");
+    // A bottle asked for while another still holds unsent work. Nothing is dropped until that is confirmed.
+    const [switchTo, setSwitchTo] = useState<string | null>(null);
     const [sort, setSort] = useState<InventorySort>("wine");
     const [selected, setSelected] = useState<string | null>(null);
     const [destination, setDestination] = useState("");
-    const [photoKind, setPhotoKind] = useState<"exact_bottle" | "label" | "representative">("exact_bottle");
+    const [photoKind, setPhotoKind] = useState<PhotoKind>("exact_bottle");
     const [photoRights, setPhotoRights] = useState(false);
     const [photoTime, setPhotoTime] = useState("");
     const [file, setFile] = useState<File | undefined>();
+    const [fileKey, setFileKey] = useState(0);
     const [retryFile,setRetryFile]=useState<File|undefined>();
     const [notice, setNotice] = useState("");
     const photoBusy = useRef(false);
@@ -130,7 +134,7 @@ function CollectionWorkspaceView({ data, refresh, available }: {
         raw = localStorage.getItem(detailKey);
         const d = raw !== null ? detailSchema.parse(JSON.parse(raw)) : null;
         setSelected(d?.selected ?? null); setDestination(d?.destination ?? ""); setExpectedVersion(d?.expectedVersion ?? null);
-        setPhotoKind(d?.photoKind ?? "exact_bottle"); setPhotoRights(d?.photoRights ?? false); setPhotoTime(d?.photoTime ?? "");
+        setPhotoKind(d?.photoKind ?? "exact_bottle"); setPhotoRights(false); setPhotoTime(d?.photoTime ?? "");
         setDetailReady(true); setDetailBlocked(false); setDetailUnreadable(false); detailRaw.current = undefined; setHasDetailRaw(false);
       } catch {
         detailRaw.current = raw ?? undefined; setHasDetailRaw(raw !== null); setDetailReady(false); setDetailBlocked(true); setDetailUnreadable(true);
@@ -151,7 +155,8 @@ function CollectionWorkspaceView({ data, refresh, available }: {
       finally { if (detailRepair.current === controller) detailRepair.current = null; if (!controller.signal.aborted && accessCurrent()) setDetailRepairBusy(false); }
     }
     function details(patch: Partial<z.infer<typeof detailSchema>>) { if (!accessCurrent()) return; const d = { selected, destination, expectedVersion, photoKind, photoRights, photoTime, ...patch }; setSelected(d.selected); setDestination(d.destination); setExpectedVersion(d.expectedVersion); setPhotoKind(d.photoKind); setPhotoRights(d.photoRights); setPhotoTime(d.photoTime); try {
-        const raw = JSON.stringify(detailSchema.parse(d));
+        // Consent is for the photo in hand, and a file can’t be kept on the device, so neither is saved.
+        const raw = JSON.stringify(detailSchema.parse({ ...d, photoRights: false }));
         localStorage.setItem(detailKey, raw);
         if (localStorage.getItem(detailKey) !== raw)
             throw new Error();
@@ -161,6 +166,7 @@ function CollectionWorkspaceView({ data, refresh, available }: {
         setDetailBlocked(true);
         setNotice("This device can’t save your changes, so nothing can be sent.");
     } }
+    function chooseFile(next: File | undefined) { if (!accessCurrent()) return; setFile(next); if (file || !next) setPhotoRights(false); if (!next) setFileKey(value => value + 1); }
     const locked = !available || operation.busy || operation.pending || operation.blocked || detailBlocked || !detailReady || photoPreparing || detailRepairBusy;
     const bottle = data.bottles.find(b => b.id === selected);
     const place = resolveCollectionPlaces(data);
@@ -174,28 +180,48 @@ function CollectionWorkspaceView({ data, refresh, available }: {
     // A move confirmed from this screen also changes the bottle. Follow it once, so the next move isn't called out of date.
     // A different destination here is a newer choice, perhaps from another tab: keep it and let the change be shown.
     // The saved details are shared between tabs, so leave them alone if another tab has replaced them.
-    function followMove(movedVersion: number) {
-        const next = { destination: "", expectedVersion: movedVersion };
+    function follow(next: { destination?: string; expectedVersion?: number; photoTime?: string }) {
         let mine = false;
         try {
             const raw = localStorage.getItem(detailKey);
-            mine = raw === null || JSON.stringify(detailSchema.parse(JSON.parse(raw))) === JSON.stringify(detailSchema.parse({ selected, destination, expectedVersion, photoKind, photoRights, photoTime }));
+            mine = raw === null || JSON.stringify({ ...detailSchema.parse(JSON.parse(raw)), photoRights: false }) === JSON.stringify(detailSchema.parse({ selected, destination, expectedVersion, photoKind, photoRights: false, photoTime }));
         } catch { /* Unreadable details are not this screen's to replace. */ }
         if (mine) details(next);
-        else { setDestination(next.destination); setExpectedVersion(next.expectedVersion); }
+        else { if (next.destination !== undefined) setDestination(next.destination); if (next.expectedVersion !== undefined) setExpectedVersion(next.expectedVersion); if (next.photoTime !== undefined) setPhotoTime(next.photoTime); }
     }
     useEffect(() => {
         const confirmed = confirmedRequest?.command;
         if (confirmedRequest?.operationKey !== sentKey.current || confirmed?.kind !== "move" || !detailReady || detailBlocked || selected !== confirmed.bottleId || destination !== confirmed.locationId || expectedVersion !== confirmed.expectedVersion || !accessCurrent()) return;
-        queueMicrotask(() => { if (accessCurrent()) followMove(confirmed.expectedVersion + 1); });
+        queueMicrotask(() => { if (accessCurrent()) follow({ destination: "", expectedVersion: confirmed.expectedVersion + 1 }); });
     });
-    const visible = filterInventory(data, query, locationFilter, "", sort);
+    // A photo this screen sent is stored now: put the file down so it can't be sent twice.
+    useEffect(() => {
+        const confirmed = confirmedRequest?.command;
+        if (!file || confirmedRequest?.operationKey !== sentKey.current || confirmed?.kind !== "photo" || selected !== confirmed.bottleId || !detailReady || detailBlocked || !accessCurrent()) return;
+        queueMicrotask(() => { if (accessCurrent()) { chooseFile(undefined); follow({ photoTime: "" }); } });
+    });
+    const visible = useMemo(() => filterInventory(data, query, locationFilter, statusFilter, sort), [data, query, locationFilter, statusFilter, sort]);
+    // The chosen bottle keeps its row, and so its open form, when a filter would hide it.
+    const kept = bottle && !visible.includes(bottle) ? bottle : null;
+    const rows = kept ? [...visible, kept] : visible;
+    const filtered = !!(query || locationFilter || statusFilter);
+    const held = useMemo(() => {
+        const resolve = resolveCollectionPlaces(data), counts = new Map<string, number>();
+        for (const item of data.bottles) for (const id of new Set([item.locationId, ...resolve(item.locationId).ids])) counts.set(id, (counts.get(id) ?? 0) + 1);
+        return counts;
+    }, [data]);
+    const resultsHeading = useRef<HTMLHeadingElement>(null);
+    function showResults(placeId: string) {
+        setLocationFilter(placeId); setQuery(""); setStatusFilter("");
+        resultsHeading.current?.focus({ preventScroll: true }); resultsHeading.current?.scrollIntoView({ block: "start" });
+    }
     useEffect(() => { const guard = (e: Event) => { if (operation.blocked && operationStarted.current || detailBlocked && !detailUnreadable || photoBusy.current) {
         e.preventDefault();
         setNotice("Keep this page open until your change is saved on this device.");
     } }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [operation.blocked, detailBlocked, detailUnreadable]);
-    useEffect(() => { if (!operation.pending)
-        return; const guard = (e: BeforeUnloadEvent) => e.preventDefault(); window.addEventListener("beforeunload", guard); return () => window.removeEventListener("beforeunload", guard); }, [operation.pending]);
+    useEffect(() => { if (!file) return; const guard = (e: Event) => { if (e.defaultPrevented) return; e.preventDefault(); setNotice("Your photo isn’t saved yet. Save it or remove it before leaving."); }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [file]);
+    useEffect(() => { if (!operation.pending && !file)
+        return; const guard = (e: BeforeUnloadEvent) => e.preventDefault(); window.addEventListener("beforeunload", guard); return () => window.removeEventListener("beforeunload", guard); }, [operation.pending, file]);
     async function submit(command: CollectionCommand) { if (!accessCurrent() || locked)
         return; setNotice("");const request = collectionRequestSchema.parse({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey: crypto.randomUUID(), command }); operationStarted.current = true; setOperationInitiated(true); await operation.send(request, undefined, () => { sentKey.current = request.operationKey; }); }
     async function upload() { if (!accessCurrent() || !bottle || !file || locked || !photoRights || photoBusy.current)
@@ -210,7 +236,7 @@ function CollectionWorkspaceView({ data, refresh, available }: {
         const form=new FormData();form.set("operation",JSON.stringify(request));form.set("photo",file);
         const validation=await fetch(`/api/pilot/collection/photo?tenantId=${data.scope.tenantId}`,{method:"POST",credentials:"same-origin",headers:{"X-Terroir-Photo-Mode":"validate"},body:form});
         const validated:unknown=await validation.json().catch(()=>null);if(!accessCurrent())return;if(!validation.ok||!validated||typeof validated!=="object"||!("validated" in validated)||validated.validated!==true||!("canonicalRequest" in validated)||validated.canonicalRequest!==canonicalCollectionRequest(request))throw new Error("photo_preflight_failed");
-        operationStarted.current = true; setOperationInitiated(true); await operation.send(request, file);
+        operationStarted.current = true; setOperationInitiated(true); await operation.send(request, file, () => { sentKey.current = request.operationKey; });
     }
     catch {
         if (accessCurrent()) setNotice("The photo couldn’t be checked, so it wasn’t added. Use your own PNG, JPEG or WebP, up to 10 MB and 16 megapixels, with the date and time it was taken.");
@@ -237,20 +263,33 @@ function CollectionWorkspaceView({ data, refresh, available }: {
             if (accessCurrent()) setNotice("The photo file can’t be read. Your change is kept; choose the same file again to retry.");
         }
     }
-    function choose(id: string) { if (!accessCurrent()) return; if (locked) {
+    const unsent = !!bottle && (!!file || !!destination || !!photoTime);
+    function choose(id: string, discard = false) { if (!accessCurrent()) return; if (locked) {
         setNotice("Finish the change that’s waiting before choosing another bottle.");
         return;
-    } details({ selected: id, destination: "", expectedVersion: data.bottles.find(b => b.id === id)?.stateVersion ?? null, photoRights: false, photoTime: "" }); setFile(undefined);setNotice(""); }
-    // It opens under the bottle that was tapped, or below the lists when a filter hides that bottle.
-    const panel = bottle && <ActionIsland key={`panel-${bottle.id}`} defaultOpen={opened === bottle.id} label={`Bottle details · ${bottle.identity.wine_name}`} title="Move or photograph this bottle" dirty={operation.pending} blockedMessage="Confirm the last change before closing this."><div className="grid gap-md"><p className="text-control">Now in {locationWords(bottle.locationId)}</p>{bottleChanged && <div className="grid justify-items-start gap-sm rounded-card border border-edge p-md"><p id="bottle-changed" className="text-control text-risk-ink">This bottle changed. Check where it is now, then try again.</p><PressButton disabled={locked} onClick={() => details({ destination: "", expectedVersion: bottle.stateVersion })}>I’ve checked where it is</PressButton></div>}<label>Move this sealed bottle to<SelectField className={COLLECTION_INPUT} value={destination} disabled={locked || bottleChanged || bottle.status !== "sealed"} aria-describedby={bottleChanged ? "bottle-changed" : undefined} onChange={e => details({ destination: e.target.value })}><option value="">Choose a place</option>{data.locations.filter(l => l.id !== bottle.locationId).map(l => <option key={l.id} value={l.id} disabled={!place(l.id).available}>{locationChoice(l.id)}</option>)}</SelectField></label>{bottle.status!=="sealed"&&<p>Only sealed bottles can be moved.</p>}<PressButton disabled={locked || bottleChanged || !destination || bottle.status !== "sealed"} onClick={() => void submit({ version: 1, kind: "move", bottleId: bottle.id, locationId: destination, expectedVersion: expectedVersion ?? bottle.stateVersion })}>Record the move</PressButton><label>Your image<input type="file" accept="image/png,image/jpeg,image/webp" disabled={locked} className={COLLECTION_INPUT} onChange={e => { if (accessCurrent()) setFile(e.target.files?.[0]); }}/></label><label>What the photo shows<SelectField className={COLLECTION_INPUT} value={photoKind} disabled={locked} onChange={e => details({ photoKind: e.target.value as typeof photoKind })}><option value="exact_bottle">This exact bottle</option><option value="label">Its label</option><option value="representative">Representative image</option></SelectField></label><label>When the photo was taken<input type="datetime-local" className={COLLECTION_INPUT} value={photoTime} disabled={locked} onChange={e => details({ photoTime: e.target.value })}/></label><label className="flex min-h-11 gap-sm"><input type="checkbox" checked={photoRights} disabled={locked} onChange={e => details({ photoRights: e.target.checked })}/>I created this still image (up to 10 MB and 16 megapixels) and consent to its private storage.</label><PressButton disabled={locked || !file || !photoRights || !photoTime} onClick={() => void upload()}>Save photo</PressButton><p className="text-control text-ink-soft">Market price, comparisons and rarity are unavailable until a dated, attributable source is attached.</p></div></ActionIsland>;
+    } if (unsent && !discard) { setSwitchTo(id); return; }
+      setSwitchTo(null); setOpened(id); details({ selected: id, destination: "", expectedVersion: data.bottles.find(b => b.id === id)?.stateVersion ?? null, photoKind: "exact_bottle", photoRights: false, photoTime: "" }); setFile(undefined); setFileKey(value => value + 1); setNotice(""); }
+    const panel = bottle && <BottlePanel bottle={bottle} defaultOpen={opened === bottle.id} pending={operation.pending} locked={locked} changed={bottleChanged} placeName={locationWords(bottle.locationId)}
+        places={data.locations.map(l => ({ id: l.id, name: locationChoice(l.id), available: place(l.id).available }))} draft={{ destination, photoKind, photoRights, photoTime }} onDraft={details}
+        onChecked={() => details({ destination: "", expectedVersion: bottle.stateVersion })} onMove={() => void submit({ version: 1, kind: "move", bottleId: bottle.id, locationId: destination, expectedVersion: expectedVersion ?? bottle.stateVersion })}
+        file={file} fileKey={fileKey} onFile={chooseFile} onSavePhoto={() => void upload()}/>;
+    const placeTitle = (l: CollectionWorkspace["locations"][number]) => place(l.id).available ? locationChoice(l.id) : `${l.name} · place unavailable`;
+    const total = locationFilter ? held.get(locationFilter) ?? 0 : data.bottles.length;
     return <div className="grid gap-xl"><CollectionHead data={data}/><CollectionForms data={data} locked={locked} repairLocked={operation.busy || operation.pending || operation.blocked && operationInitiated || photoPreparing || detailRepairBusy} submit={submit} confirmed={operation.journal?.status==="confirmed"?operation.journal.request:null}/><p role="status" aria-atomic="true">{notice || operation.notice}</p>{operation.blocked && !operationInitiated && <PressButton onClick={refresh}>Check again</PressButton>}{detailUnreadable && <section className="grid gap-sm rounded-card border border-edge p-md" aria-label="Saved bottle details"><PressButton disabled={detailRepairBusy} onClick={() => { if (accessCurrent()) recheckBottleDetails(); }}>Check again</PressButton><PressButton disabled={operation.busy || operation.pending || photoPreparing || detailRepairBusy || !hasDetailRaw} busy={detailRepairBusy} onClick={() => void repairBottleDetails()}>Keep a copy and start fresh</PressButton><p className="text-control text-ink-soft">A copy is kept on this device first. Only the bottle details form starts over; recorded changes stay as they are.</p></section>}{detailBlocked && !detailUnreadable && <PressButton disabled={operation.busy || photoPreparing} onClick={() => details({})}>Try saving again</PressButton>}{locked&&<p className="text-control text-ink-soft">You can choose a bottle again once the last change is confirmed.</p>}{operation.pending && <section className="grid gap-sm rounded-card border border-edge bg-surface-raised p-md"><h2 className="font-serif text-subheading">Change not confirmed yet</h2><p className="break-all text-control">{operation.journal?.request.command.kind} · {operation.journal?.request.operationKey}</p><p className="text-control">Sending again uses exactly what you entered, so it can’t be recorded twice. If a photo hadn’t finished uploading, choose the same file again.</p>{operation.journal?.request.command.kind === "photo" && <label>Original image for retry<input type="file" accept="image/png,image/jpeg,image/webp" className={COLLECTION_INPUT} disabled={!available} onChange={e => { if (accessCurrent()) setRetryFile(e.target.files?.[0]); }}/></label>}<PressButton busy={operation.busy} disabled={operation.blocked} onClick={() => void retry()}>Check and send again</PressButton>{operation.journal?.status === "rejected" && <PressButton onClick={operation.discardRejected}>Got it, reload my collection</PressButton>}</section>}
- <section aria-labelledby="bottles-heading" className="grid gap-md"><h2 id="bottles-heading" className="font-serif text-[2.5rem] font-extrabold leading-none tracking-tight">Bottles</h2>
+ <section aria-labelledby="bottles-heading" className="grid gap-md"><h2 id="bottles-heading" ref={resultsHeading} tabIndex={-1} className="w-fit font-serif text-[2rem] font-extrabold leading-none tracking-tight focus-ring">Bottles</h2>
   <label className="grid gap-xs"><span className="sr-only">Search wine, vintage, place or bottle ID</span><input className={`${COLLECTION_INPUT} rounded-pill px-lg`} type="search" placeholder="Wine, vintage or place" value={query} onChange={e => setQuery(e.target.value)}/></label>
-  <details><summary className="flex min-h-11 w-fit items-center text-control font-semibold underline underline-offset-4 focus-ring">Sort, filter or download</summary><div className="grid gap-md pt-sm sm:grid-cols-2"><label className="grid gap-xs">Place<SelectField className={COLLECTION_INPUT} value={locationFilter} onChange={e => setLocationFilter(e.target.value)}><option value="">All places</option>{data.locations.map(l => <option key={l.id} value={l.id}>{locationChoice(l.id)}</option>)}</SelectField></label><label className="grid gap-xs">Sort bottles<SelectField className={COLLECTION_INPUT} value={sort} onChange={e => setSort(e.target.value as InventorySort)}><option value="wine">Wine A–Z</option><option value="location">Place A–Z</option><option value="vintage">Vintage newest first</option></SelectField></label><div className="sm:col-span-2"><InventoryExportControl data={data}/></div></div></details>
-  <p role="status" aria-atomic="true" className="text-control text-ink-soft">Showing {visible.length} of {data.bottles.length} {data.bottles.length === 1 ? "bottle" : "bottles"}{locationFilter ? ` in ${locationWords(locationFilter)}` : ""}{locationFilter || query ? <> <button type="button" className="min-h-11 px-xs font-semibold text-ink underline underline-offset-4 focus-ring" onClick={() => { setLocationFilter(""); setQuery(""); }}>Show all</button></> : null}</p>
-  <ul className="divide-y divide-rule-strong border-y border-rule-strong">{visible.map(b => <li key={b.id}><BottleRow bottle={b} data={data} place={locationWords(b.locationId)} tail={bottleTail(b.id)} locked={locked} selected={selected === b.id} onChoose={() => { setOpened(b.id); choose(b.id); }}>{selected === b.id ? panel : null}</BottleRow></li>)}</ul>
-  {visible.length===0&&<p>{data.bottles.length ? "No bottles match." : "Your first bottle starts with Add wine."}</p>}</section>
- {data.locations.length > 0 && <section className="grid gap-md" aria-labelledby="cellar-heading"><h2 id="cellar-heading" className="font-serif text-[2.5rem] font-extrabold leading-none tracking-tight">Places</h2><ul className="divide-y divide-rule-strong border-y border-rule-strong">{data.locations.map(l => { const held = filterInventory(data, "", l.id, "", "wine").length; return <li key={l.id}><button type="button" aria-pressed={locationFilter === l.id} className="flex min-h-[70px] w-full items-center justify-between gap-md py-sm text-left focus-ring" onClick={() => { setLocationFilter(l.id); setQuery(""); document.getElementById("bottles-heading")?.scrollIntoView({ block: "start" }); }}><span className="min-w-0 break-words font-serif text-2xl font-bold leading-tight tracking-tight">{locationChoice(l.id)}</span><span className="shrink-0 font-serif text-3xl font-extrabold tabular-nums">{held}<span className="sr-only"> {held === 1 ? "bottle" : "bottles"}</span></span></button></li>; })}</ul></section>}
- {bottle && !visible.includes(bottle) ? panel : null}
+  <details className="border-0 pt-0"><summary className="flex min-h-11 w-fit items-center text-control font-semibold underline underline-offset-4 focus-ring">Sort or filter</summary><div className="grid gap-md pt-sm sm:grid-cols-3">
+    <label className="grid gap-xs">Place<SelectField className={COLLECTION_INPUT} value={locationFilter} onChange={e => setLocationFilter(e.target.value)}><option value="">All places</option>{data.locations.map(l => <option key={l.id} value={l.id}>{placeTitle(l)}</option>)}</SelectField></label>
+    <label className="grid gap-xs">Status<SelectField className={COLLECTION_INPUT} value={statusFilter} onChange={e => setStatusFilter(e.target.value)}><option value="">Any status</option><option value="sealed">Sealed</option><option value="open">Open</option><option value="closed">Closed</option></SelectField></label>
+    <label className="grid gap-xs">Sort bottles<SelectField className={COLLECTION_INPUT} value={sort} onChange={e => setSort(e.target.value as InventorySort)}><option value="wine">Wine A–Z</option><option value="location">Place A–Z</option><option value="vintage">Vintage newest first</option><option value="status">Status A–Z</option></SelectField></label></div></details>
+  <p role="status" aria-atomic="true" className="text-control text-ink-soft">Showing {visible.length} of {total} {total === 1 ? "bottle" : "bottles"}{locationFilter ? ` in ${locationWords(locationFilter)}` : ""}</p>
+  {filtered && <button type="button" className="min-h-11 w-fit text-control font-semibold underline underline-offset-4 focus-ring" onClick={() => showResults("")}>Show all bottles</button>}
+  <ul className="divide-y divide-rule-strong border-y border-rule-strong">{rows.map(b => <li key={b.id}><BottleRow bottle={b} data={data} place={locationWords(b.locationId)} tail={bottleTail(b.id)} locked={locked} selected={selected === b.id} onChoose={() => choose(b.id)}>{b === kept && <p className="text-control text-ink-soft">Outside your filter. It stays here while it’s open.</p>}{selected === b.id ? panel : null}
+    {switchTo === b.id && bottle && selected !== b.id && <div role="alert" className="grid gap-sm rounded-card bg-risk-wash p-md text-control text-risk-ink"><p>You have unsent work for {bottle.identity.wine_name}. Opening this bottle discards it.</p><div className="flex flex-wrap gap-sm"><PressButton disabled={locked} onClick={() => choose(b.id, true)}>Discard and open this</PressButton><PressButton onClick={() => setSwitchTo(null)}>Keep my work</PressButton></div></div>}</BottleRow></li>)}</ul>
+  {visible.length===0&&<p>{data.bottles.length ? "No bottles match." : "Add your first bottle with “Grow your collection”."}</p>}</section>
+ {data.locations.length > 0 && <section className="grid gap-md" aria-labelledby="cellar-heading"><h2 id="cellar-heading" className="font-serif text-[2rem] font-extrabold leading-none tracking-tight">Places</h2>
+  {data.locations.some(l => l.parentId) && <p className="text-control text-ink-soft">Each place also counts the places inside it.</p>}
+  <ul className="divide-y divide-rule-strong border-y border-rule-strong">{data.locations.map(l => { const count = held.get(l.id) ?? 0; return <li key={l.id}><button type="button" aria-pressed={locationFilter === l.id} className="flex min-h-[70px] w-full items-center justify-between gap-md px-xs py-sm text-left focus-ring aria-pressed:bg-surface-inverse aria-pressed:text-on-inverse" onClick={() => showResults(locationFilter === l.id ? "" : l.id)}><span className="min-w-0 break-words font-serif text-2xl font-bold leading-tight tracking-tight">{placeTitle(l)}</span><span className="shrink-0 font-serif text-3xl font-extrabold tabular-nums">{count}<span className="sr-only"> {count === 1 ? "bottle" : "bottles"}</span></span></button></li>; })}</ul></section>}
+ <InventoryExportControl data={data}/>
  </div>;
 }

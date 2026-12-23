@@ -68,8 +68,8 @@ export function ActionIsland({ label, title, hint, children, dirty = false, defa
         {open ? (
           <div ref={panel} id={panelId} role="region" aria-labelledby={titleId} className={hint ? "px-md pb-md" : "px-lg pb-lg"}>
             <div className="mb-md flex items-start justify-between gap-md border-t border-rule pt-md">
-              <h3 id={titleId} ref={heading} tabIndex={-1} className="inline-flex items-center gap-xs font-serif text-subheading text-ink focus-ring">
-                {hint ? null : <motion.span data-continuity-marker="" aria-hidden="true" layoutId={reduced ? undefined : `${panelId}-continuity`} transition={motionTransition(reduced)} className="size-2 shrink-0 rounded-full bg-ink" />}
+              <h3 id={titleId} ref={heading} tabIndex={-1} className="inline-flex items-start gap-xs font-serif text-subheading text-ink focus-ring">
+                {hint ? null : <motion.span data-continuity-marker="" aria-hidden="true" layoutId={reduced ? undefined : `${panelId}-continuity`} transition={motionTransition(reduced)} className="mt-[0.5em] size-2 shrink-0 rounded-full bg-ink" />}
                 {title}
               </h3>
               <PressButton aria-label="Close action panel" onClick={close} className="shrink-0 p-xs"><X size={20} strokeWidth={1.75} aria-hidden="true" /></PressButton>
