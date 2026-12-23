@@ -25,6 +25,8 @@ export function TeamClient() {
   const [businessId, setBusinessId] = useState<string | null>(null);
   const [again, setAgain] = useState(0);
   const [cleared, setCleared] = useState(0);
+  // Picking another restaurant would drop the panel, and with it the answer to a change on its way.
+  const [changing, setChanging] = useState(false);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
 
   const asked = `${reload}:${businessId ?? ""}`;
@@ -93,14 +95,14 @@ export function TeamClient() {
       <div className="grid gap-xl">
         {load.owned.length > 1 ? (
           <label className="block text-control">Restaurant
-            <SelectField className={INPUT} value={picked} onChange={(event) => setBusinessId(event.target.value)}>
+            <SelectField className={INPUT} value={picked} disabled={changing} onChange={(event) => setBusinessId(event.target.value)}>
               {load.owned.map((item) => <option key={item.businessId} value={item.businessId}>{item.businessName}</option>)}
             </SelectField>
           </label>
         ) : null}
         {load.team && picked === load.businessId ? (
           <TeamPanel key={`${load.account}:${load.businessId}`} businessName={load.businessName} team={load.team} version={load.version} cleared={cleared}
-            onChanged={() => setReload((value) => value + 1)} />
+            onBusy={setChanging} onChanged={() => setReload((value) => value + 1)} />
         ) : <p role="status" className="text-control text-ink-soft">Loading your team…</p>}
       </div>
     </HeldScreen>

@@ -197,6 +197,49 @@ describe("a return to the tab", () => {
     expect(container.textContent).toContain("Loading your team…");
   });
 
+  it("keeps the restaurant fixed from the moment a change is sent until the list has been read again", async () => {
+    const second = { businessId: id(4), businessName: "Second Table", venues: [] };
+    routes = { ...working(), "GET /api/pilot/setup": () => Response.json({ ...status, owned: [...status.owned, second] }) };
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container); roots.push(root);
+    await act(async () => root.render(<TeamClient />));
+    await advance(1);
+    const picker = container.querySelector("select")!;
+    expect(picker.disabled).toBe(false);
+    let sent: (value: Response) => void = () => undefined;
+    routes["POST /api/pilot/team"] = () => new Promise<Response>((done) => { sent = done; });
+    let list: (value: Response) => void = () => undefined;
+    routes["GET /api/pilot/team"] = () => new Promise<Response>((done) => { list = done; });
+    await act(async () => type(container.querySelector("input[type=email]"), "new@example.test"));
+    expect(picker.disabled).toBe(false);
+    await act(async () => button(container, "Give access")!.click());
+    expect(picker.disabled).toBe(true);
+    await act(async () => sent(Response.json({ version: 1, kind: "team_set_access", businessId: id(1), venueId: id(2), role: "server", grantId: id(8), outcome: "granted" }))); await advance(1);
+    expect(container.textContent).toContain("Access given.");
+    expect(picker.disabled).toBe(true);
+    await act(async () => list(Response.json(listed([me, server])))); await advance(1);
+    expect(picker.disabled).toBe(false);
+  });
+
+  it("goes back to a restaurant the owner still has when the picked one is taken from them", async () => {
+    const second = { businessId: id(4), businessName: "Second Table", venues: [] };
+    const both = () => Response.json({ ...status, owned: [...status.owned, second] });
+    routes = { ...working(), "GET /api/pilot/setup": both };
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container); roots.push(root);
+    await act(async () => root.render(<TeamClient />));
+    await advance(1);
+    const picker = container.querySelector("select")!;
+    routes["GET /api/pilot/team"] = () => Response.json({ ...listed([me]), businessId: id(4) });
+    await act(async () => { picker.value = id(4); picker.dispatchEvent(new Event("change", { bubbles: true })); });
+    await advance(1);
+    expect(container.textContent).toContain("Who has access to Second Table");
+    routes = working();
+    await comeBack(); await advance(1);
+    expect(container.textContent).toContain("Who has access to Synthetic Bistro");
+    expect(container.textContent).not.toContain("Loading your team…");
+  });
+
   it("shows nothing of the earlier account when the account check times out and then names another", async () => {
     const container = await openTyping();
     routes = { "GET /api/pilot/setup": never };
