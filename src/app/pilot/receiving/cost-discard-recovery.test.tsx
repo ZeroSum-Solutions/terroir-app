@@ -350,3 +350,14 @@ describe("a change to the receipt while the first cost save is out", () => {
     await act(async () => value.confirm(event)); expect(record?.state).toBe("recorded"); expect(stock[0]).toMatchObject({ packageCount: 6 });
   });
 });
+
+describe("a discard on a device that never saw the row", () => {
+  it("opens the row restored from the server for review, so the list is free again", async () => {
+    await prepareSix("lost"); await unmount(); localStorage.clear(); sessionStorage.clear(); await mount();
+    expect(keptRow().status).toBe("legacy_pending"); expect(value.cost.record?.state).toBe("prepared");
+    await act(async () => { expect(await value.cost.abandon()).toBe(true); }); await settle();
+    expect(record?.state).toBe("abandoned"); expect(pointer()).toBeNull();
+    expect(keptRow()).toMatchObject({ status: "review", submission: null, confirmedRevision: null, accepted: "6" });
+    expect(value.delivery.blocked).toBe(false); await act(async () => { expect(value.delivery.clear()).toBe(true); }); expect(value.delivery.draft?.rows).toEqual([]);
+  });
+});
