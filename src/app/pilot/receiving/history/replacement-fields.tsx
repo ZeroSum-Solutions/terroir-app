@@ -27,6 +27,8 @@ function answerWords(outcome: LookupOutcome): string {
 function WineSearch({ disabled, search, onChoose }: { disabled: boolean; search: (text: string) => Promise<LookupOutcome>; onChoose: (wine: LookupCandidateView) => void }) {
   const [text, setText] = useState(""); const [busy, setBusy] = useState(false); const [outcome, setOutcome] = useState<LookupOutcome | null>(null);
   const asked = useRef(0);
+  /** What is typed is what the results answer: another word makes the last answer, or one still coming, wrong. */
+  function change(value: string) { asked.current += 1; setText(value); setBusy(false); setOutcome(null); }
   useEffect(() => () => { asked.current += 1; }, []);
   async function find() {
     if (!text.trim() || busy || disabled) return;
@@ -37,7 +39,7 @@ function WineSearch({ disabled, search, onChoose }: { disabled: boolean; search:
   const result = outcome?.kind === "result" ? outcome.result : null;
   const wines = result?.kind === "exact" ? [result.candidate] : result?.kind === "ambiguous" ? result.candidates : [];
   return <form role="search" aria-label="Right wine" className="mt-sm" onSubmit={(event) => { event.preventDefault(); void find(); }}>
-    <label className="block text-control">Find the right wine<input className={INPUT} type="search" maxLength={200} autoComplete="off" disabled={disabled} value={text} onChange={(event) => setText(event.target.value)} /></label>
+    <label className="block text-control">Find the right wine<input className={INPUT} type="search" maxLength={200} autoComplete="off" disabled={disabled} value={text} onChange={(event) => change(event.target.value)} /></label>
     <PressButton type="submit" className="mt-sm" busy={busy} disabled={disabled || !text.trim()}>Find wine</PressButton>
     <p role="status" className="mt-xs text-control text-ink-soft">{busy ? "Searching…" : outcome ? answerWords(outcome) : ""}</p>
     {wines.length ? <ul aria-label="Wines that match" className="mt-sm grid gap-sm">{wines.map((wine) => <li key={wine.approvalId} className="min-w-0 rounded-card border border-rule p-sm">

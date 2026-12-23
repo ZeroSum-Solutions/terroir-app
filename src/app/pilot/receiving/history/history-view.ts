@@ -57,13 +57,13 @@ export function withOlderPage(view: HistoryView, page: ReceiptHistoryPage): Hist
 }
 
 /**
- * The view after a correction: the newest page again and the corrected receipt
+ * The view after a change: the newest page again and each corrected receipt
  * itself, which may be far down the list. When the newest page no longer meets
  * what was loaded, receipts between them were never read, so the list starts
  * again from the newest page and "Show older receipts" goes on from there.
  */
-export function refreshedView(view: HistoryView, newest: ReceiptHistoryPage, corrected: ReceiptHistoryPage | null): HistoryView {
+export function refreshedView(view: HistoryView, newest: ReceiptHistoryPage, corrected: readonly (ReceiptHistoryPage | null)[]): HistoryView {
   const loaded = idsOf(view.rows), meets = newest.nextCursor === null || newest.rows.some((row) => loaded.has(row.receiptId));
-  const next = meets ? overlay(view, newest) : firstView(view.filter, newest);
-  return corrected && idsOf(next.rows).has(corrected.rows[0]?.receiptId) ? overlay(next, corrected) : next;
+  const start = meets ? overlay(view, newest) : firstView(view.filter, newest);
+  return corrected.reduce((next, page) => page && idsOf(next.rows).has(page.rows[0]?.receiptId) ? overlay(next, page) : next, start);
 }
