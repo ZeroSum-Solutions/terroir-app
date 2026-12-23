@@ -208,14 +208,16 @@ const CRASH = (ms) => `
 
 async function crashed(ms, options = {}) {
   const dir = mkdtempSync(join(tmpdir(), "verify-phase-"));
+  let pid = 0;
   const fd = openSync(join(dir, "out"), "w");
   try {
     const run = superviseChild(process.execPath, ["-e", CRASH(ms)], { env: process.env, log: () => {}, stdio: ["ignore", fd, "ignore"], ...options });
     await assert.rejects(run, /^Error: interrupted: the browser run was stopped by SIGKILL$/);
-    const pid = Number(readFileSync(join(dir, "out"), "utf8").trim());
+    pid = Number(readFileSync(join(dir, "out"), "utf8").trim());
     assert.ok(pid > 0);
     return !alive(pid);
   } finally {
+    if (pid > 0 && alive(pid)) process.kill(pid, "SIGKILL"); // a failing test leaves no server either
     closeSync(fd);
     rmSync(dir, { recursive: true, force: true });
   }
