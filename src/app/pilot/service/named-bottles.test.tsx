@@ -121,6 +121,24 @@ describe("a finished bottle after a reload", () => {
     expect(container.querySelector(`li[data-bottle-id="${secondBottle.bottleId}"]`)).not.toBeNull();
     expect(container.textContent).toContain("finished bottles in your last or saved entries couldn’t be looked up");
   });
+  it("brings the finished bottle, its last entry and the kept entry back once the read works, with nothing lost meanwhile", async () => {
+    let down = true;
+    const entry = { bottle: empty, action: "pour" as const, amount: "75", reason: "", sameBottlePresent: false, preservationMethod: "none" as const };
+    sent({ operationKey: id(70), kind: "close" }, empty); chosen(bottle.bottleId, { [bottle.bottleId]: entry });
+    const saved = JSON.stringify({ ...localStorage });
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => down && asksFor(url).length ? new Response("{}", { status: 503 }) : reply(url, [located(finished), located(secondBottle)])));
+    await mount();
+    expect(container.querySelector('[aria-label="Finished bottle"]')).toBeNull();
+    const kept = container.querySelector('[aria-label="Entries kept on this device"]')!.textContent;
+    expect(kept).toContain("Pour, 75 ml"); expect(kept).toContain("not listed right now"); expect(kept).not.toContain("no longer");
+    expect(JSON.stringify({ ...localStorage })).toBe(saved);
+    down = false;
+    await act(async () => button("Refresh stock").click());
+    await vi.waitFor(() => expect(container.querySelector('[aria-label="Finished bottle"]')).not.toBeNull());
+    expect(container.textContent).not.toContain("couldn’t be looked up");
+    expect(container.querySelector('[aria-label="Last entry"]')!.textContent).toContain("Wine");
+    expect(JSON.stringify({ ...localStorage })).toBe(saved);
+  });
   it("shows the new account's stock, not the old one's, when its second read fails", async () => {
     let account = id(90);
     const other = physicalRecoveryKey(id(91), scope, "service");

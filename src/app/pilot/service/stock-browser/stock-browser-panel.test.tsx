@@ -118,10 +118,10 @@ describe("StockBrowserPanel", () => {
     if (split) { await clickButton("Next page"); seen.push(...[...container.querySelectorAll("li")].map((row) => row.textContent ?? "")); }
     expect(seen).toHaveLength(3);
     const sealed = seen.filter((text) => text.includes("Rack 1"));
-    expect(sealed.filter((text) => text.includes("Already counted"))).toHaveLength(1);
-    expect(sealed.find((text) => text.includes("Already counted"))).toContain("the same 6 sealed bottles");
+    expect(sealed.filter((text) => text.includes("count them once"))).toHaveLength(1);
+    expect(sealed.find((text) => text.includes("count them once"))).toContain("6 sealed bottles tracked one by one");
     expect(sealed.filter((text) => text.includes("Rack 1 · sealed"))).toHaveLength(1);
-    expect(seen.find((text) => text.includes("Cuvee 2"))).not.toContain("Already counted");
+    expect(seen.find((text) => text.includes("Cuvee 2"))).not.toContain("count them once");
   });
 
   it("searches across pages including an empty scanned window with nextCursor", async () => {

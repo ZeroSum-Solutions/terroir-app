@@ -5,7 +5,9 @@
 // port falls back). Compared: stock_on_hand for the whole venue, every wine and
 // every package at several row caps, the wine description, and the count
 // proposal for every open bottle, every lot at a place and a sealed bottle,
-// refusals included.
+// refusals included. One accepted difference has its own test: with finished
+// bottles at more places than the unseen count may exclude, only the summary
+// path says it can't count unseen bottles.
 import { describe, expect, it, vi } from "vitest";
 
 import { BUSINESS, context, fakePorts, VENUE } from "@/domains/agents/tools/fixtures.test-helper";
