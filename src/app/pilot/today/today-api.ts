@@ -12,10 +12,12 @@ export type ProposalLoad =
   | { kind: "choices"; contexts: VenueChoice[] }
   | { kind: "signed-out" } | { kind: "denied" } | { kind: "unavailable" };
 
-export type ActionOutcome = { kind: "done"; proposal: ProposalView } | { kind: "refused"; message: string } | { kind: "unavailable" };
+export type ActionOutcome = { kind: "done"; proposal: ProposalView } | { kind: "refused"; message: string; isStale: boolean } | { kind: "unavailable" };
 
 const scopeSchema = z.object({ businessId: z.string(), venueId: z.string() });
-const messageSchema = z.object({ message: z.string() });
+const messageSchema = z.object({ message: z.string(), code: z.string().optional() });
+/** Refusals that mean the card is behind: someone already decided, undid or changed this. */
+const BEHIND_CODES = new Set(["AGENT_PROPOSAL_CLOSED", "AGENT_PROPOSAL_DIGEST_MISMATCH", "AGENT_PROPOSAL_ALREADY_UNDONE", "STOCK_ALREADY_REVERSED"]);
 const BASE = "/api/pilot/agent/proposals";
 
 export function scopeQuery(selection?: VenueSelection): string {
@@ -40,7 +42,18 @@ export async function loadProposals(selection?: VenueSelection, signal?: AbortSi
   }
 }
 
-/** Posts one decision. A fault is "unavailable": retry sends the same body. */
+/** One receipt as it is now, or null when that couldn't be read. */
+export async function loadProposal(scope: VenueSelection, proposalId: string): Promise<ProposalView | null> {
+  try {
+    const response = await readFetch(`${BASE}${scopeQuery(scope)}&proposalId=${encodeURIComponent(proposalId)}`, { cache: "no-store" });
+    const parsed = z.object({ proposal: proposalViewSchema }).safeParse(await response.json());
+    return response.ok && parsed.success ? parsed.data.proposal : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Posts one decision. "unavailable" is no clear answer: it may have been saved, so read the proposal again. The same body is safe to repeat. */
 export async function postDecision(action: "confirm" | "reject" | "undo", scope: VenueSelection, body: Record<string, string>): Promise<ActionOutcome> {
   try {
     const response = await fetch(`${BASE}/${action}${scopeQuery(scope)}`, {
@@ -53,7 +66,9 @@ export async function postDecision(action: "confirm" | "reject" | "undo", scope:
     }
     if (response.status >= 500) return { kind: "unavailable" };
     const message = messageSchema.safeParse(answer);
-    return { kind: "refused", message: message.success ? message.data.message : "This action was refused." };
+    return message.success
+      ? { kind: "refused", message: message.data.message, isStale: BEHIND_CODES.has(message.data.code ?? "") }
+      : { kind: "refused", message: "This action was refused.", isStale: false };
   } catch {
     return { kind: "unavailable" };
   }

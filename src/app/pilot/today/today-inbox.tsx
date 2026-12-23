@@ -3,9 +3,11 @@ import { useId, useMemo, useState, type ReactNode } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CountProposalSummary, CountProposalView, ProposalView } from "@/domains/agents";
-import { CountProposalCard, countStatusText } from "../count/variance-review";
+import { wineLabel } from "@/domains/agents/tools/labels";
+import { CountProposalCard, countStatusText, hasCountItems } from "../count/variance-review";
 import { ProposalCard, formatProposalWine, statusText } from "./proposal-card";
 import type { VenueSelection } from "./today-api";
+import { UnsearchedCounts } from "./unsearched-counts";
 
 const PILL_TRACK =
   "inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-pill border border-rule bg-surface-sunken/85 p-1 backdrop-blur-sm";
@@ -81,8 +83,8 @@ function searchHaystack(entry: InboxEntry): string {
   }
   const { proposal } = entry;
   const s = proposal.summary;
-  const itemText = "items" in proposal && Array.isArray(proposal.items)
-    ? proposal.items.map((item) => [item.wineName ?? "", item.locationLabel ?? "", item.kind === "bottle" ? item.bottleId : item.lotId].join(" ")).join(" ")
+  const itemText = hasCountItems(proposal)
+    ? proposal.items.map((item) => [item.identity ? wineLabel(item.identity) : item.wineName ?? "", item.locationLabel ?? "", item.kind === "bottle" ? item.bottleId : item.lotId].join(" ")).join(" ")
     : "";
   return [
     proposal.id,
@@ -99,6 +101,15 @@ export function matchesInboxSearch(entry: InboxEntry, rawQuery: string): boolean
   if (terms.length === 0) return true;
   const haystack = searchHaystack(entry);
   return terms.every((term) => haystack.includes(term));
+}
+
+/** Counts a search could not look inside: the list doesn't say which wines a count holds until its amounts are read. */
+export function countsNotSearched(
+  countProposals: readonly CountProposalItem[], filters: { kind: InboxKindFilter; status: InboxStatusFilter; search: string },
+): CountProposalItem[] {
+  if (filters.search.trim() === "" || filters.kind === "receiving") return [];
+  return countProposals.filter((proposal) => !hasCountItems(proposal) && matchesStatusFilter(proposal, filters.status)
+    && !matchesInboxSearch({ kind: "count", proposal }, filters.search));
 }
 
 export function buildUnifiedInbox(
@@ -127,6 +138,8 @@ type TodayInboxProps = {
   canDecideCounts: boolean;
   onReplaceReceiving: (next: ProposalView) => void;
   onReplaceCount: (next: CountProposalView) => void;
+  /** A count's amounts were read for a search. Its decision stays as listed. */
+  onCountRead: (read: CountProposalView) => void;
   onReload: () => void;
   /** Shown between what is waiting and what is already decided, whatever the filters say. */
   advice?: ReactNode;
@@ -144,6 +157,7 @@ export function TodayInbox({
   canDecideCounts,
   onReplaceReceiving,
   onReplaceCount,
+  onCountRead,
   onReload,
   advice,
 }: TodayInboxProps) {
@@ -156,6 +170,10 @@ export function TodayInbox({
   const entries = useMemo(
     () => buildUnifiedInbox(proposals, countProposals, { kind: kindFilter, status: statusFilter, search }),
     [proposals, countProposals, kindFilter, statusFilter, search],
+  );
+  const unsearched = useMemo(
+    () => countsNotSearched(countProposals, { kind: kindFilter, status: statusFilter, search }),
+    [countProposals, kindFilter, statusFilter, search],
   );
   const filtersActive = kindFilter !== "all" || statusFilter !== "all" || search.trim() !== "";
   // An active filter keeps its controls, so a shrinking list never hides an item with no way back.
@@ -213,6 +231,8 @@ export function TodayInbox({
         </details>
       ) : null}
 
+      {unsearched.length > 0 ? <UnsearchedCounts counts={unsearched} scope={scope} onRead={onCountRead} /> : null}
+
       {waiting.length > 0 ? (
         <section aria-labelledby="today-waiting-heading" className="flex min-w-0 flex-col gap-md">
           <h2 id="today-waiting-heading" className="font-serif text-subheading text-ink">Needs a decision</h2>
@@ -222,7 +242,7 @@ export function TodayInbox({
 
       {entries.length === 0 && totalCount > 0 && filtersActive ? (
         <div role="status" className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface p-lg shadow-card">
-          <p className="text-control text-ink-soft">Nothing matches these filters.</p>
+          <p className="text-control text-ink-soft">{unsearched.length > 0 ? "Nothing matches in what was searched." : "Nothing matches these filters."}</p>
           <PressButton size="sm" onClick={clearFilters}>Clear filters</PressButton>
         </div>
       ) : null}

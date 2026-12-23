@@ -1,11 +1,11 @@
 "use client";
 import { packageWord } from "@/lib/pilot/package-words";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { proposalFailureMessage, type ProposalView } from "@/domains/agents";
 import { formatReceiptCost, receiptCostSchema } from "@/domains/pilot/receiving/cost";
-import { loadCost, postDecision, type ActionOutcome, type VenueSelection } from "./today-api";
+import { loadCost, loadProposal, postDecision, type ActionOutcome, type VenueSelection } from "./today-api";
 import { formatVenueTime } from "./venue-time";
 
 const STATUS_TEXT: Record<ProposalView["status"], string> = {
@@ -56,13 +56,20 @@ type Props = { proposal: ProposalView; scope: VenueSelection; onChange: (proposa
 export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Props) {
   const [busy, setBusy] = useState(false);
   const [loadingCost, setLoadingCost] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [said, setNotice] = useState<{ about: string; text: string; canCheck: boolean } | null>(null);
+  const [checking, setChecking] = useState(false);
   const [reason, setReason] = useState("");
   const [cost, setCost] = useState<string | null>(null);
   const [costFailed, setCostFailed] = useState(false);
   // Retained across retries: a repeated undo with this key replays, never doubles.
   const undoKey = useRef<string | null>(null);
+  const newest = useRef(proposal);
+  const decisions = useRef(0);
+  useEffect(() => { newest.current = proposal; }, [proposal]);
   const { summary } = proposal;
+  // A message is about the state it was said in. Once a refresh shows another state, it no longer applies.
+  const about = `${proposal.status}:${proposal.undoState}`;
+  const notice = said?.about === about ? said : null;
   const waiting = proposal.status === "pending";
   // A prepared-cost proposal is decided by its creator under the private grant, not the receive grant (0172, agent_internal.authorize).
   const pending = waiting && (canDecide || proposal.kind === "receive.commit_prepared_cost");
@@ -76,16 +83,33 @@ export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Pr
     : `Receive ${summary.packageCount} ${packageWord(summary.packageKind, summary.packageCount)}`;
 
   async function act(action: "confirm" | "reject" | "undo") {
-    if (action !== "confirm" && reason.trim() === "") { setNotice("Add a short reason first."); return; }
+    if (action !== "confirm" && reason.trim() === "") { setNotice({ about, text: "Add a short reason first.", canCheck: false }); return; }
     if (action === "undo") undoKey.current ??= crypto.randomUUID();
     const body: Record<string, string> = { proposalId: proposal.id, digest: proposal.digest };
     if (action !== "confirm") body.reason = reason.trim();
     if (action === "undo" && undoKey.current) body.undoKey = undoKey.current;
-    setBusy(true); setNotice("");
+    decisions.current += 1;
+    setBusy(true); setNotice(null);
     const outcome: ActionOutcome = await postDecision(action, scope, body);
     setBusy(false);
     if (outcome.kind === "done") { setReason(""); onChange(outcome.proposal); return; }
-    setNotice(outcome.kind === "refused" ? outcome.message : "Not saved. Retry: the same request is sent again.");
+    // No clear answer means it may have been saved, so the next step is to look, not to send it again.
+    setNotice(outcome.kind === "refused"
+      ? { about, text: outcome.message, canCheck: outcome.isStale }
+      : { about, text: "There was no clear answer, so this may already have been saved. Show the latest to check.", canCheck: true });
+  }
+
+  async function showLatest() {
+    const decided = decisions.current;
+    setChecking(true);
+    const latest = await loadProposal(scope, proposal.id);
+    setChecking(false);
+    // A decision or a refresh since this was asked for is newer than this answer.
+    if (decisions.current !== decided || newest.current !== proposal) return;
+    if (!latest) { setNotice({ about, text: "The latest couldn’t load. This may already have been saved or changed. Try again.", canCheck: true }); return; }
+    const unchanged = latest.status === proposal.status && latest.undoState === proposal.undoState;
+    setNotice(unchanged ? { about, text: latest.status === "pending" ? "Checked just now: this is still waiting for a decision." : "Checked just now: this has not been undone.", canCheck: true } : null);
+    onChange(latest);
   }
 
   async function showCost() {
@@ -130,7 +154,7 @@ export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Pr
       ) : null}
       {undoStockBlocked ? (
         <p role="status" className="rounded-lg border border-rule bg-surface-raised p-sm text-body-sm text-ink-soft">
-          Undo is unavailable because these bottles have moved, been opened, or already been reversed.
+          Undo is unavailable because these bottles have been counted, moved, opened, or already reversed. If a confirmed count includes them, undo that count first.
         </p>
       ) : null}
       {undoPermissionBlocked ? (
@@ -162,9 +186,10 @@ export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Pr
         </div>
       ) : null}
       {notice ? (
-        <p role="alert" className="rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-body-sm text-risk-ink">
-          {notice}
-        </p>
+        <div role="alert" className="flex flex-wrap items-center gap-sm rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-body-sm text-risk-ink">
+          <p>{notice.text}</p>
+          {notice.canCheck ? <PressButton size="sm" busy={checking} onClick={showLatest}>Show the latest</PressButton> : null}
+        </div>
       ) : null}
     </article>
   );

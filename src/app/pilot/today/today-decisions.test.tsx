@@ -1,0 +1,137 @@
+import { act, createElement, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { BUSINESS, VENUE, countProposalRead, countProposalSummary, countResult, executedResult, proposalView } from "@/domains/agents/proposal-view.test-helper";
+import { TodayClient } from "./today-client";
+
+vi.mock("./today-access-api", () => ({ loadVenueCapabilities: async () => null }));
+vi.mock("motion/react", () => ({
+  motion: { button: ({ children, whileTap: _w, transition: _t, ...dom }: Record<string, unknown>) => createElement("button", dom, children as ReactNode) },
+}));
+
+const scope = { businessId: BUSINESS, venueId: VENUE };
+const id = (n: number) => `a0000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+
+let root: Root;
+let container: HTMLDivElement;
+/** What the server holds now. A test changes it as a decision lands. */
+let receipts: unknown[];
+let counts: unknown[];
+let details: Record<string, unknown>;
+let onPost: (url: string) => unknown;
+let countList: () => Promise<Response>;
+
+beforeEach(() => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.spyOn(window, "matchMedia").mockReturnValue({
+    matches: false, media: "", onchange: null, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: () => true,
+  });
+  receipts = []; counts = []; details = {};
+  countList = async () => json(200, { scope, proposals: counts, skipped: 0 });
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.startsWith("/api/pilot/brief")) return json(503, {});
+    if (init?.method === "POST") return json(200, { proposal: onPost(url) });
+    const asked = /proposalId=([^&]+)/.exec(url)?.[1];
+    if (asked) return details[asked] ? json(200, { scope, proposal: details[asked] }) : json(503, {});
+    return url.includes("kind=count.commit") ? countList() : json(200, { scope, proposals: receipts });
+  }));
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  document.body.innerHTML = "";
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+async function render() { await act(async () => root.render(<TodayClient initialScope={scope} />)); await settle(); }
+const button = (text: string) => [...container.querySelectorAll("button")].find((item) => item.textContent === text);
+async function press(text: string) { await act(async () => button(text)!.click()); await settle(); }
+const receiptText = () => container.querySelector("[data-proposal-id]")?.textContent ?? "";
+const countIds = () => [...container.querySelectorAll("[data-count-proposal-id]")].map((item) => item.getAttribute("data-count-proposal-id"));
+async function search(value: string) {
+  const input = container.querySelector<HTMLInputElement>("input[type='search']")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+describe("decisions on Today", () => {
+  it("keeps a confirmed receipt when a list read begun before it arrives late", async () => {
+    receipts = [proposalView({ id: id(1) })];
+    await render();
+    let arrive: (response: Response) => void = () => undefined;
+    countList = () => new Promise((resolve) => { arrive = resolve; });
+    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:proposal-changed", { detail: scope })); });
+    await settle();
+    const late = arrive;
+    onPost = () => { const done = proposalView({ id: id(1), status: "executed", result: executedResult() }); receipts = [done]; return done; };
+    countList = async () => json(200, { scope, proposals: [], skipped: 0 });
+    await press("Confirm receipt");
+    expect(receiptText()).toContain("Received");
+    await act(async () => late(json(200, { scope, proposals: [], skipped: 0 })));
+    await settle();
+    expect(receiptText()).toContain("Received");
+    expect(button("Confirm receipt")).toBeUndefined();
+  });
+
+  it("takes Undo off a receipt once a count of its bottles is confirmed", async () => {
+    const receipt = proposalView({ id: id(1), status: "executed", result: executedResult() });
+    receipts = [receipt];
+    counts = [countProposalSummary({ id: id(2) })];
+    details[id(2)] = countProposalRead({ id: id(2) });
+    await render();
+    expect(button("Undo receipt")).toBeDefined();
+    await press("Check the amounts");
+    onPost = () => {
+      receipts = [{ ...receipt, undoEligible: false, canUndo: false }];
+      counts = [countProposalSummary({ id: id(2), status: "executed", undoEligible: true, canUndo: true, result: countResult() })];
+      return countProposalRead({ id: id(2), status: "executed", undoEligible: true, canUndo: true, result: countResult() });
+    };
+    await press("Confirm count");
+    expect(button("Undo receipt")).toBeUndefined();
+    expect(receiptText()).toContain("undo that count first");
+    // The amounts stay open through the refresh, so the count can be undone without opening them again.
+    expect(button("Undo count")!.disabled).toBe(false);
+  });
+
+  it("shows a count undone elsewhere as undone, even with its amounts open", async () => {
+    const executed = { id: id(2), status: "executed", undoEligible: true, canUndo: true, result: countResult() };
+    counts = [countProposalSummary(executed)];
+    details[id(2)] = countProposalRead(executed);
+    await render();
+    await press("Check the amounts");
+    counts = [countProposalSummary({ ...executed, undoState: "undone", undoEligible: false, canUndo: false, undoResult: countResult() })];
+    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:proposal-changed", { detail: scope })); });
+    await settle();
+    expect(container.querySelector("[data-count-proposal-id]")?.textContent).toContain("Undone");
+    expect(button("Undo count")).toBeUndefined();
+  });
+
+  it("never says a wine isn't in a count it couldn't look inside, and finds it when asked to look", async () => {
+    counts = [1, 2, 3, 4].map((n) => countProposalSummary({ id: id(n) }));
+    const [, sealed] = countProposalRead().items;
+    for (const n of [1, 2, 3]) details[id(n)] = countProposalRead({ id: id(n) });
+    await render();
+    await search("Chablis");
+    expect(container.textContent).not.toContain("Nothing matches these filters.");
+    expect(container.textContent).toContain("4 counts weren’t searched for wines, because their amounts haven’t been opened.");
+    details[id(3)] = countProposalRead({ id: id(3), items: [{ ...sealed, wineName: "Hill Chablis", identity: { ...sealed.identity, wineName: "Hill Chablis" } }] });
+    await press("Search them too");
+    expect(countIds()).toEqual([id(3)]);
+    expect(container.textContent).toContain("1 count wasn’t searched for wines, because its amounts haven’t been opened. Some couldn’t load. Try again.");
+    details[id(4)] = countProposalRead({ id: id(4) });
+    await press("Search it too");
+    expect(container.textContent).not.toContain("searched for wines");
+    await search("Sample Estate 2019");
+    expect(countIds()).toEqual([id(1), id(2), id(3), id(4)]);
+    await search("Riesling");
+    expect(container.textContent).toContain("Nothing matches these filters.");
+  });
+});

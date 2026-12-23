@@ -56,7 +56,7 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [loadedDetail, setLoadedDetail] = useState<{ scopeKey: string; proposal: CountProposalView } | null>(null);
   const [reason, setReason] = useState("");
-  const [notice, setNotice] = useState<{ text: string; isStale: boolean } | null>(null);
+  const [said, setNotice] = useState<{ about: string; text: string; isStale: boolean } | null>(null);
   const undoKey = useRef<string | null>(null);
   const newest = useRef(proposal);
   const decisions = useRef(0);
@@ -67,6 +67,9 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
   const items = hasCountItems(current) ? current.items : null;
   const winesKnown = items !== null && everyWineKnown(items);
   const { summary } = current;
+  // A message is about the state it was said in. Once a refresh shows another state, it no longer applies.
+  const about = `${current.status}:${current.undoState}`;
+  const notice = said?.about === about ? said : null;
   const created = formatVenueTime(current.createdAt);
   const waiting = current.status === "pending";
   const pending = waiting && canDecide;
@@ -78,7 +81,7 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
   async function act(action: "confirm" | "reject" | "undo") {
     if (action !== "reject" && !winesKnown) return;
     if (action !== "confirm" && reason.trim() === "") {
-      setNotice({ text: "Add a short reason first.", isStale: false });
+      setNotice({ about, text: "Add a short reason first.", isStale: false });
       return;
     }
     if (action === "undo") undoKey.current ??= crypto.randomUUID();
@@ -98,11 +101,11 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
       return;
     }
     if (outcome.kind === "refused") {
-      setNotice({ text: outcome.message, isStale: outcome.isStale });
+      setNotice({ about, text: outcome.message, isStale: outcome.isStale });
       return;
     }
     // No clear answer means it may have been saved, so the next step is to look, not to send it again.
-    setNotice({ text: "There was no clear answer, so this may already have gone through. Show the latest to check.", isStale: true });
+    setNotice({ about, text: "There was no clear answer, so this may already have gone through. Show the latest to check.", isStale: true });
   }
 
   async function fetchProposalDetail(errorText: string) {
@@ -117,7 +120,7 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
       if (!overtaken) setNotice(null);
       onChange(overtaken ? carryCountItems(result.proposal, newest.current) as CountProposalView : result.proposal);
     } else if (decisions.current === decided) {
-      setNotice({ text: errorText, isStale: false });
+      setNotice({ about, text: errorText, isStale: false });
     }
   }
 

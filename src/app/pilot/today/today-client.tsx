@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CountProposalView, ProposalView } from "@/domains/agents";
-import { loadCountProposals } from "../count/variance-review";
+import { carryCountItems, loadCountProposals } from "../count/variance-review";
 import { AdvisorySection } from "./advisory/advisory-section";
 import { useBrief } from "./advisory/use-brief";
 import { loadProposals, scopeQuery, type ProposalLoad, type VenueSelection } from "./today-api";
@@ -43,6 +43,12 @@ function combineTodayLoad(
   };
 }
 
+/** Amounts already opened stay with their count through a refresh. Its decision is always as `next` says. */
+function keepOpenedItems(shown: readonly CountProposalItem[], next: readonly CountProposalItem[]): CountProposalItem[] {
+  const known = new Map(shown.map((item) => [item.id, item]));
+  return next.map((item) => carryCountItems(known.get(item.id), item));
+}
+
 /**
  * A refresh that fails keeps the cards already shown, because a reason may be half typed in one.
  * A lost sign-in or lost access is an answer, so it still replaces the list.
@@ -52,8 +58,8 @@ function keepShownCards(shown: TodayLoad | null, next: TodayLoad): TodayLoad {
   if (next.kind === "unavailable") {
     return shown.proposals.length + shown.countProposals.length > 0 ? { ...shown, stale: true } : next;
   }
-  if (next.kind !== "loaded" || next.countStatus === "loaded" || !sameVenue(shown.scope, next.scope)) return next;
-  return { ...next, countProposals: shown.countProposals };
+  if (next.kind !== "loaded" || !sameVenue(shown.scope, next.scope)) return next;
+  return { ...next, countProposals: next.countStatus === "loaded" ? keepOpenedItems(shown.countProposals, next.countProposals) : shown.countProposals };
 }
 
 async function loadToday(selection: VenueSelection | undefined, signal: AbortSignal): Promise<TodayLoad> {
@@ -139,9 +145,11 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
 
   const proposals = load?.kind === "loaded" ? load.proposals : undefined;
   const countProposals = load?.kind === "loaded" ? load.countProposals : undefined;
-  // A decision can change what the advice rests on, so the advice is read again after one.
+  const refresh = useCallback(() => setAttempt((n) => n + 1), []);
+  // One decision can change others: a confirmed count blocks a receipt's undo, and advice rests on both. So everything
+  // is read again after one. That also drops a read begun before it, which would put the old state back.
   const replace = useCallback((next: ProposalView) => {
-    if (hasMoved(proposals, next)) retryBrief();
+    if (hasMoved(proposals, next)) refresh();
     setState((current) => current?.load.kind === "loaded"
       ? {
         ...current,
@@ -151,10 +159,10 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
         },
       }
       : current);
-  }, [proposals, retryBrief]);
+  }, [proposals, refresh]);
 
   const replaceCount = useCallback((next: CountProposalView) => {
-    if (hasMoved(countProposals, next)) retryBrief();
+    if (hasMoved(countProposals, next)) refresh();
     setState((current) => current?.load.kind === "loaded"
       ? {
         ...current,
@@ -164,9 +172,13 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
         },
       }
       : current);
-  }, [countProposals, retryBrief]);
+  }, [countProposals, refresh]);
 
-  const refresh = useCallback(() => setAttempt((n) => n + 1), []);
+  const keepRead = useCallback((read: CountProposalView) => {
+    setState((current) => current?.load.kind === "loaded"
+      ? { ...current, load: { ...current.load, countProposals: keepOpenedItems([read], current.load.countProposals) } }
+      : current);
+  }, []);
   useRetryOnReconnect(load?.kind === "unavailable", refresh);
   const openAssistant = useCallback(() => {
     window.dispatchEvent(new CustomEvent("terroir:open-assistant"));
@@ -257,6 +269,7 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
         canDecideCounts={capabilities?.count !== false}
         onReplaceReceiving={replace}
         onReplaceCount={replaceCount}
+        onCountRead={keepRead}
         onReload={refresh}
         advice={<AdvisorySection state={brief} scope={load.scope} onRetry={retryBrief} />}
       />
