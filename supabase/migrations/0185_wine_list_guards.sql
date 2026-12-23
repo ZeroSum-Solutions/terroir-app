@@ -23,7 +23,7 @@ do $$declare venue uuid;package uuid;begin
   and not exists(select 1 from public.pilot_wine_prices n where n.owner_tenant_id=p.owner_tenant_id and n.venue_id=p.venue_id and n.package_id=p.package_id
    and n.serving=p.serving and n.pour_ml is not distinct from p.pour_ml and n.ordinal>p.ordinal and n.effective_from<=p.effective_from)
   group by p.owner_tenant_id,p.venue_id,p.package_id,p.serving,p.pour_ml having count(*)>1 limit 1;
- if found then raise exception using errcode='55000',message='WINE_LIST_GUARDS_REQUIRES_ONE_PLAN: a price has more than one planned change, and only the next one would be shown. Save that price again to start now, which cancels all of them, plan the one change to keep, then apply this file again.',
+ if found then raise exception using errcode='55000',message='WINE_LIST_GUARDS_REQUIRES_ONE_PLAN: a price has more than one planned change, and only the next one would be shown. Save that price again to start now, which cancels all of them, plan the one change to keep, then apply this file again. If the wine was removed from the list, put it back first and remove it again after.',
   detail=format('One of them: venue %s, package %s.',venue,package);end if;
 end $$;
 drop function public.pilot_read_wine_prices(uuid,uuid,uuid[]);
