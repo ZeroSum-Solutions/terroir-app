@@ -507,6 +507,23 @@ describe("restaurant setup", () => {
     } finally { Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); }
   });
 
+  it.each(["Set this venue's time zone and currency", "Give your team access"])("asks before the link \"%s\" leaves something unfinished", async (words) => {
+    routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
+    const container = await mount();
+    const link = [...container.querySelectorAll("a")].find((item) => item.textContent === words)!;
+    const follow = async () => {
+      const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+      let held = false;
+      const stop = (event: Event) => { held = event.defaultPrevented; event.preventDefault(); };
+      window.addEventListener("click", stop, { once: true });
+      await act(async () => { link.dispatchEvent(click); });
+      return held;
+    };
+    expect(await follow()).toBe(false);
+    await act(async () => type(field(container, "Producer"), "Half Typed Estate"));
+    expect(await follow()).toBe(true);
+  });
+
   it("lets an owner of two restaurants choose which one to set up, and names it", async () => {
     const second = { businessId: id(4), businessName: "Second Table", venues: [{ ...venue, venueId: id(5), venueName: "Patio" }] };
     routes = { "GET /api/pilot/setup": () => Response.json({ ...owned, owned: [...owned.owned, second] }), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };

@@ -12,7 +12,7 @@ import { PRIMARY_LINK } from "./setup-api";
 const ROW_LINK = "flex min-h-11 items-center justify-between gap-sm border-b border-rule px-2xs py-sm text-control text-ink transition-colors hover:text-accent focus-ring motion-reduce:transition-none";
 
 /** Route owners can refuse a transition while they still hold an unsaved draft. */
-function guarded(href: string) {
+export function guarded(href: string) {
   return (event: MouseEvent<HTMLAnchorElement>) => {
     if (!requestWorkspaceNavigation(href)) event.preventDefault();
   };

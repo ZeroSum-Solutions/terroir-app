@@ -8,7 +8,7 @@ import { setupStatusViewSchema, type SetupStatusView } from "@/domains/setup/onb
 import { workspaceHref, workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { CreateRestaurantForm } from "./create-restaurant-form";
 import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "./held-screen";
-import { NextSteps } from "./next-steps";
+import { guarded, NextSteps } from "./next-steps";
 import { CARD, INPUT, PRIMARY_LINK, clearSetupStorage, sendSetup, useSessionRevision, type Refused } from "./setup-api";
 import { AddVenueForm, VenueEditor } from "./venue-panel";
 import { WineEntry } from "./wine-entry";
@@ -152,8 +152,8 @@ export function SetupClient() {
               {links.kind !== "reading" || links.again ? <PressButton onClick={checkAgain}>Try again</PressButton> : null}
             </div>
           )}
-        {context ? <Link href={workspaceHref("/pilot/setup/venue", context)} className="inline-flex min-h-11 items-center text-control underline focus-ring">Set this venue&apos;s time zone and currency</Link> : null}
-        <Link href="/pilot/team" className="inline-flex min-h-11 items-center text-control underline focus-ring">Give your team access</Link>
+        {context ? <Link href={workspaceHref("/pilot/setup/venue", context)} onClick={guarded(workspaceHref("/pilot/setup/venue", context))} className="inline-flex min-h-11 items-center text-control underline focus-ring">Set this venue&apos;s time zone and currency</Link> : null}
+        <Link href="/pilot/team" onClick={guarded("/pilot/team")} className="inline-flex min-h-11 items-center text-control underline focus-ring">Give your team access</Link>
       </section>
     </div>,
   );
