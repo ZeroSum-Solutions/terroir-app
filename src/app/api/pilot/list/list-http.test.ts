@@ -20,9 +20,12 @@ const price = (serving: "bottle" | "glass", pourMl: number | null, amountMinor: 
 const prices = { version: 1, businessId: BUSINESS, venueId: VENUE, currency: "USD", timeZone: "Europe/Paris", canEdit: true, readAt: daysAgo(0), prices: [price("bottle", null, "5000"), price("glass", 150, "1200")] };
 const refused = (code: string, message: string) => ({ data: null, error: { code, message } });
 
+/** The wine as the view of listed wines shows it. */
+const onList = { id: id(70), approval_id: APPROVAL, business_id: BUSINESS, venue_id: VENUE, package_id: PACKAGE, package_kind: "bottle", volume_ml: 750,
+  vintage_kind: "year", vintage_year: 2020, wine_name: "Cuvee", producer_name: "Producer" };
 type Answers = Record<string, { data: unknown; error: unknown } | ((args: Record<string, unknown>, calls: number) => unknown)>;
 function session(rpc: Answers = {}, options: VenueOptions = {}) {
-  const venue = venueClient(options);
+  const venue = venueClient({ ...options, tables: { pilot_v1_approved_catalog: [onList], ...options.tables } });
   const answers: Answers = { pilot_read_wine_list: { data: list, error: null }, pilot_read_wine_prices: { data: prices, error: null }, ...rpc };
   const call = vi.fn(async (name: string, args: Record<string, unknown>) => {
     const answer = answers[name] ?? refused("42883", "missing");
@@ -117,6 +120,14 @@ describe("what only an owner may read", () => {
     session({ pilot_read_wine_prices: { data: planned, error: null } });
     const response = await pricesGet(get("/prices", LISTED));
     expect([response.status, await response.json()]).toEqual([200, { accountId: USER, ...planned }]);
+  });
+
+  it("does not include prices of a wine off the list for anyone else, and asks no owner question", async () => {
+    const other = { ...price("bottle", null, "4000"), packageId: id(201) }, reader = { ...prices, canEdit: false, prices: [price("bottle", null, "5000"), other] };
+    const { call } = session({ pilot_read_wine_prices: { data: reader, error: null } });
+    const response = await pricesGet(get("/prices", `&packageIds=${PACKAGE},${id(201)}`));
+    expect((await response.json()).prices).toEqual([price("bottle", null, "5000")]);
+    expect(call).toHaveBeenCalledTimes(1);
   });
 
   it("is never answered for another venue than the one asked for", async () => {

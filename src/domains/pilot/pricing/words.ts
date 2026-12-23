@@ -37,8 +37,10 @@ export function pricesInEffect(prices: readonly PriceSeries[], packageId: string
     .map((item) => ({ priceId: item.current!.priceId, serving: servingWords(item, packageKind), price: priceWords(item.current), tax: TAX_WORDS[item.current!.taxBasis!] }));
 }
 
-/** A moment in the venue's own time zone, or in UTC and saying so when the venue has none. */
+const CALENDAR_DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** A moment in the venue's own time zone, or in UTC and saying so when the venue has none. A plain date is that day everywhere. */
 export function venueTime(instant: string, timeZone: string | null, options: { dateOnly?: boolean } = {}): string {
+  if (CALENDAR_DAY.test(instant)) return new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(instant));
   const style: Intl.DateTimeFormatOptions = options.dateOnly ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" };
   const text = new Intl.DateTimeFormat("en-GB", { ...style, timeZone: timeZone ?? "UTC" }).format(new Date(instant));
   return timeZone || options.dateOnly ? text : `${text} UTC`;

@@ -1,14 +1,28 @@
--- Down 0186: puts back the functions of 0180 and 0181 word for word. Refuses while a price took the place of an earlier
--- planned change: 0181 has no way to say that, and would bring the earlier change back. Nothing is deleted. The stored
--- answers stay valid: 0181 compares a repeated request as it was sent, whatever fields it has.
+-- Down 0186: puts back the functions of 0180 and 0181 word for word. Nothing is deleted.
+-- FIRST put the application back on the version before 0186. 0180 and 0181 refuse the requests of the later one, and
+-- their price reader gives anyone with catalog access the prices of wines that are off the list; the application leaves
+-- those out itself, but a direct call to the function does not.
+-- Refuses while a price took the place of an earlier planned change (0181 has no way to say that, and would bring the
+-- earlier change back), and while a price was saved ahead of the server's clock (0181 would hide it until then).
+-- An answer stored since 0186 no longer answers: the earlier application sends the same change without the new fields,
+-- which 0180 and 0181 refuse as another use of the key (SETUP_KEY_CONFLICT). Nothing is saved twice.
 do $$begin
  if not exists(select 1 from pg_catalog.pg_attribute where attrelid=to_regclass('public.pilot_wine_prices') and attname='replaces_planned' and not attisdropped) then
  raise exception using errcode='55000',message='WINE_LIST_CORRECTIONS_NOT_INSTALLED';end if;
 end $$;
-lock table public.pilot_list_requests,public.pilot_wine_prices,public.pilot_list_replacements in access exclusive mode;
+-- Each lock is waited for 5 seconds at most. If one is not free, nothing is changed: run it again.
+do $$begin
+ if (select x.setting::integer not between 1 and 5000 from pg_catalog.pg_settings x where x.name='lock_timeout') then
+  perform set_config('lock_timeout','5s',true);end if;
+ lock table public.pilot_list_requests,public.pilot_wine_prices,public.pilot_list_replacements in access exclusive mode;
+end $$;
 do $$begin
  if exists(select 1 from public.pilot_wine_prices where replaces_planned) then
  raise exception using errcode='55000',message='WINE_LIST_CORRECTIONS_DOWN_REQUIRES_NO_REPLACED_PLANS';end if;
+end $$;
+do $$begin
+ if exists(select 1 from public.pilot_wine_prices where created_at>clock_timestamp()) then
+ raise exception using errcode='55000',message='WINE_LIST_CORRECTIONS_DOWN_REQUIRES_CLOCK_CAUGHT_UP';end if;
 end $$;
 
 create or replace function list_internal.replay(p_actor uuid,p_kind text,p_key uuid,p_request jsonb) returns jsonb
@@ -210,13 +224,16 @@ begin
 end $$;
 
 drop function list_internal.price_standing(uuid,uuid,uuid[],timestamptz);
-drop function list_internal.named_bottle(uuid,uuid,jsonb);
+drop function list_internal.named_bottle(uuid,uuid,jsonb,uuid);
+drop function list_internal.name_key(text);
+drop function list_internal.answers_from_before_0186(public.pilot_list_requests,jsonb);
 drop function list_internal.request_before_0186(jsonb);
+drop function list_internal.target_valid(jsonb);
+drop index public.pilot_wine_prices_standing_idx;
 drop index public.pilot_wine_prices_previous_series_idx;
 alter table public.pilot_wine_prices drop constraint pilot_wine_prices_previous_series_fkey,drop constraint pilot_wine_prices_series_key;
 alter table public.pilot_wine_prices drop column pour_key,drop column replaces_planned;
 drop trigger pilot_list_replacements_no_truncate on public.pilot_list_replacements;
-alter table public.pilot_list_requests drop constraint pilot_list_requests_pkey;
-alter table public.pilot_list_requests add constraint pilot_list_requests_pkey primary key(actor_id,kind,request_key);
+drop index public.pilot_list_requests_key_idx;
 
 notify pgrst,'reload schema';

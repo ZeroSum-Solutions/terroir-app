@@ -131,6 +131,10 @@ describe("price contract and words", () => {
     expect(venueTime("2026-12-01T23:30:00.000Z", "Europe/Paris")).toContain("2 Dec 2026");
     expect(venueTime("2026-12-01T23:30:00.000Z", null)).toMatch(/1 Dec 2026.*UTC$/);
   });
+
+  it("shows a plain date as that day in every time zone", () => {
+    for (const zone of ["America/Los_Angeles", "Pacific/Auckland", null]) expect(venueTime("2026-12-01", zone, { dateOnly: true })).toBe("1 Dec 2026");
+  });
 });
 
 describe("a wall-clock time at the venue", () => {

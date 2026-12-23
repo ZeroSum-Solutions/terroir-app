@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SavedPrices, SetPricesRequest } from "@/domains/pilot/pricing/contract";
-import { changeAnswered, pricesAnswered, sameWine } from "./answers";
+import { changeAnswered, nameKey, pricesAnswered, sameWine } from "./answers";
 import type { ListChange, ListChangeAnswer, ListedWine } from "./contract";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -19,6 +19,12 @@ describe("the same wine", () => {
 describe("an answer to a list change", () => {
   const remove: ListChange = { action: "remove", requestKey: id(9), ...who, approvalId: id(201) };
   const removed: ListChangeAnswer = { version: 1, kind: "remove", ...who, approvalId: id(201), wine, replayed: false };
+
+  it("has the database's rule for names, letter for letter", () => {
+    for (const name of [" Clos  Vougeot ", "Clos\u00a0\u202fVougeot\t", "\ufeff\u3000CLOS\nVougeot"]) expect(nameKey(name)).toBe("clos vougeot");
+    expect(nameKey("Clos-Vougeot")).toBe("clos-vougeot");
+    expect(nameKey("\u03a3\u03c2\u03c3")).toBe("\u03c3\u03c3\u03c3");
+  });
 
   it("counts only when it is about this change, wine, venue and person", () => {
     expect(changeAnswered(remove, id(101), removed)).toBe(true);

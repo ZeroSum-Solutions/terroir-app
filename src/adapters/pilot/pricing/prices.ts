@@ -1,13 +1,25 @@
+import { readOnList } from "@/adapters/pilot/list/catalog";
 import { callList, type ListRpcOptions } from "@/adapters/pilot/list/rpc";
 import { forVenue, type VenueRef } from "@/adapters/pilot/list/wine-list";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { setPricesResultSchema, winePricesSchema, type SetPricesRequest, type WinePrices } from "@/domains/pilot/pricing/contract";
 
-/** Prices of up to 200 wines at one venue; for a caller who is not an owner, of wines on the list today only. No cost is asked for or given. */
+/** Prices of up to 200 wines at one venue. No cost is asked for or given. */
 export async function readWinePrices(client: ReceivingDb, venue: VenueRef, packageIds: readonly string[], options?: ListRpcOptions): Promise<WinePrices> {
   return forVenue(venue, await callList(client, "pilot_read_wine_prices", {
     p_business_id: venue.businessId, p_venue_id: venue.venueId, p_package_ids: [...new Set(packageIds)],
   }, winePricesSchema, options));
+}
+
+/**
+ * For a caller who is not an owner, the prices of wines on the list today only. Migration 0186 does this in the database;
+ * it stays here too, so that a database put back to 0181 cannot show the price of a removed wine.
+ */
+export async function readListedPrices(client: ReceivingDb, venue: VenueRef, packageIds: readonly string[], options?: ListRpcOptions): Promise<WinePrices> {
+  const prices = await readWinePrices(client, venue, packageIds, options);
+  if (prices.canEdit) return prices;
+  const listed = new Set((await readOnList(client, venue, "package_id", packageIds)).map((wine) => wine.packageId));
+  return { ...prices, prices: prices.prices.filter((series) => listed.has(series.packageId)) };
 }
 
 export async function setWinePrices(client: ReceivingDb, request: SetPricesRequest, options?: ListRpcOptions) {

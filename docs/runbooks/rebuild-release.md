@@ -194,6 +194,7 @@ environment variable shapes (`NEXT_PUBLIC_SUPABASE_URL`,
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
 - [ ] Frozen migrations (including `0170`–`0181` and `0186`) applied cleanly on the isolated candidate database.
+- [ ] `0186` waits at most five seconds for each of its three table locks and rewrites the price table once. If it ends in a lock timeout or a deadlock, nothing of it is applied: run the whole file again while nobody is saving. Before its down file runs, the application is back on the version before `0186`.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
 - [ ] Explicit product-owner approval recorded before promotion or enabling any live LLM provider.

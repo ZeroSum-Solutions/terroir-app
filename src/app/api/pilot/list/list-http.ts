@@ -4,7 +4,7 @@ import { ListRefusal } from "@/adapters/pilot/list/rpc";
 import { changeWineList, readWineList, type VenueRef } from "@/adapters/pilot/list/wine-list";
 import { physicalContext } from "@/adapters/pilot/physical-api";
 import { readMarginRows } from "@/adapters/pilot/pricing/margins";
-import { readWinePrices, setWinePrices } from "@/adapters/pilot/pricing/prices";
+import { readListedPrices, setWinePrices } from "@/adapters/pilot/pricing/prices";
 import { readCostAccess } from "@/adapters/pilot/purchasing";
 import { PurchasingReadError } from "@/adapters/pilot/purchasing/pages";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
@@ -80,7 +80,7 @@ function packageIdsOf(request: Request): string[] {
  * while the caller is still an owner. Asked last, after the reads.
  */
 async function stillOwner(context: Context, ownerRead: boolean): Promise<boolean> {
-  return !ownerRead || (await readWinePrices(context.client, venueOf(context), [])).canEdit;
+  return !ownerRead || (await readListedPrices(context.client, venueOf(context), [])).canEdit;
 }
 
 export function listGet(request: Request): Promise<Response> {
@@ -90,7 +90,7 @@ export function listGet(request: Request): Promise<Response> {
     if (!view.success || search.length > LIST_SEARCH_LIMIT || (after !== null && !PILOT_UUID.safeParse(after).success)) throw new SetupInputError();
     const list = await readWineList(context.client, venueOf(context), { view: view.data, search, after });
     const [prices, canSeeMargin] = await Promise.all([
-      readWinePrices(context.client, venueOf(context), list.wines.map((wine) => wine.packageId)),
+      readListedPrices(context.client, venueOf(context), list.wines.map((wine) => wine.packageId)),
       readCostAccess(context.client, context.scope),
     ]);
     return listPageSchema.parse({ accountId: context.actorUserId, businessName: context.context.businessName, venueName: context.context.venueName, canSeeMargin, list, prices });
@@ -98,7 +98,7 @@ export function listGet(request: Request): Promise<Response> {
 }
 
 export function pricesGet(request: Request): Promise<Response> {
-  return readRoute<PricesAnswer>(request, async (context) => ({ accountId: context.actorUserId, ...await readWinePrices(context.client, venueOf(context), packageIdsOf(request)) }),
+  return readRoute<PricesAnswer>(request, async (context) => ({ accountId: context.actorUserId, ...await readListedPrices(context.client, venueOf(context), packageIdsOf(request)) }),
     (context, value) => stillOwner(context, value.canEdit));
 }
 
@@ -106,7 +106,7 @@ export function pricesGet(request: Request): Promise<Response> {
 export async function marginsGet(request: Request): Promise<Response> {
   return readRoute<Margins>(request, async (context) => {
     const packageIds = packageIdsOf(request);
-    const read = await readMarginRows(context.client, context.scope, () => readWinePrices(context.client, venueOf(context), packageIds));
+    const read = await readMarginRows(context.client, context.scope, () => readListedPrices(context.client, venueOf(context), packageIds));
     if (!read) throw new ListRefusal("LIST_COST_DENIED");
     return marginsSchema.parse({ version: 1, accountId: context.actorUserId, ...venueOf(context), ...read });
   }, (context) => readCostAccess(context.client, context.scope));
