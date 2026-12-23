@@ -3,7 +3,7 @@ import { useWorkspaceAccess } from "../service/workspace-access";
 import { startTransition, useEffect, useMemo, useState, type ReactNode } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { createCountPlan, type CountPlan } from "@/domains/custody/count-plan";
-import { editCountPlan, readCountPlan, replaceResolvedCountPlan, skipCountSlice } from "@/domains/custody/count-plan-recovery";
+import { editCountPlan, readCountPlan, replaceResolvedCountPlan } from "@/domains/custody/count-plan-recovery";
 import { countSelectorKeys, type ExactCountSelector } from "@/domains/custody/count-selector";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { operationStorage } from "../service/use-physical-operation";
@@ -76,21 +76,6 @@ export function CountSlicePlanner({ data, settled, stockCurrent, disabled, begin
       const raw = replaceResolvedCountPlan(operationStorage(), plan, state.raw); setState({ plan, raw }); setError("");
     } catch (caught) { setError(planProblem(caught, "Finish or set aside every part before planning a new count. Nothing was changed.")); }
   }
-  /** A plan nobody has started yet names no count on the server, so it can take in what changed since. */
-  const unstarted = !!state && state.plan.currentIndex === 0 && state.plan.slices.every(slice => slice.status === "planned");
-  function planAgain() {
-    if (!accessCurrent() || !state || !unstarted || disabled) return;
-    try {
-      const plan = createCountPlan(data, () => crypto.randomUUID(), new Date().toISOString());
-      const raw = editCountPlan(operationStorage(), plan, state.raw); setState({ plan, raw }); setError("");
-    } catch (caught) { setError(planProblem(caught, "The plan couldn’t be made again. It changed in another tab, or a count is being started from it. Reload the page.")); }
-  }
-  /** The next part is left out of this count, so the parts after it can still be counted. */
-  function setAside() {
-    if (!accessCurrent() || !state || disabled) return;
-    try { setState(skipCountSlice(operationStorage(), state.plan, state.raw)); setError(""); }
-    catch (caught) { setError(planProblem(caught, "The plan changed in another tab or couldn’t be saved. Reload the page before starting.")); }
-  }
   if (!state || error) return <p role="status" className="text-control text-risk-ink">{error || "Loading the count plan…"}</p>;
   const { plan } = state; const slice = plan.slices[plan.currentIndex];
   const lines = planLines(plan, facts), countable = lines.filter(line => line.part !== null);
@@ -103,11 +88,10 @@ export function CountSlicePlanner({ data, settled, stockCurrent, disabled, begin
       : <p role="status" className="text-control">{plan.slices.length ? "Every part of this count is done or set aside." : "Nothing here can be counted yet."}</p>}
     <p className="text-control">{counted} of {plural(countable.length, skipped ? "countable line" : "line")} counted so far. Stock as of {timeInSentence(plan.observedAt)}.</p>
     <p className="text-control text-ink-soft">{plan.slices.length > 1 ? "Larger stock is counted in parts, place by place, and each part is recorded on its own. " : ""}{coverage.words} Refreshing the page keeps this plan.</p>
-    {coverage.changed && slice ? unstarted ? <PressButton disabled={disabled} onClick={planAgain}>Plan again from current stock</PressButton>
-      : <p className="text-control text-ink-soft">Finish or set aside the parts of this plan, then plan a new count to take the changes in.</p> : null}
+    {/* No control here replaces or skips a part: another tab may be sending its start, and the answer has to find it. */}
+    {coverage.changed && slice ? <p className="text-control text-ink-soft">Finish the parts of this plan, then plan a new count to take the changes in.</p> : null}
     {slice && <><label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" data-count-slice-review checked={slice.reviewed} disabled={disabled || slice.status !== "planned"} onChange={event => review(event.target.checked)} />{skipped ? "I looked over what’s in this part and what isn’t counted." : "I looked over what’s in this part."}</label>
-      <PressButton tone="primary" disabled={disabled || !slice.reviewed || state.raw === null || slice.status !== "planned"} onClick={() => { if (accessCurrent() && state.raw) begin(slice.selector, slice.beginOperationKey, state.raw); }}>Start counting ({plural(included, "line")})</PressButton>
-      {plan.slices.length > 1 && slice.status === "planned" ? <PressButton disabled={disabled} onClick={setAside}>Set this part aside</PressButton> : null}</>}
+      <PressButton tone="primary" disabled={disabled || !slice.reviewed || state.raw === null || slice.status !== "planned"} onClick={() => { if (accessCurrent() && state.raw) begin(slice.selector, slice.beginOperationKey, state.raw); }}>Start counting ({plural(included, "line")})</PressButton></>}
     {!slice && <PressButton disabled={disabled} onClick={replan}>Plan a new count from current stock</PressButton>}
     <details className="text-control"><summary className="min-h-11 cursor-pointer py-sm focus-ring">What’s in this count ({plural(lines.length, "line")})</summary>
       <div className="space-y-sm">{lines.map(line => { const target = line.targets[0]; return <article key={target.key} className="min-w-0 rounded-card border border-rule p-sm text-control">

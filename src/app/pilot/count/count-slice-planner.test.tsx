@@ -74,7 +74,7 @@ describe("C10 review and controlled asynchronous boundaries", () => {
     expect(container.textContent).toContain("isn’t the latest"); expect(container.textContent).not.toContain("on record here");
     await act(async () => root.render(<CountSlicePlanner data={data} stockCurrent disabled={false} begin={vi.fn()} />)); expect(container.textContent).toContain("on record here");
   });
-  it("stops claiming everything when stock changed after the plan was saved, and plans again when asked", async () => {
+  it("stops claiming everything when stock changed after the plan was saved, and keeps the plan", async () => {
     const all = "This covers every open and sealed bottle Terroir has on record here.", key = countPlanKey(id(90), scope);
     const { container, root } = await mount(<CountSlicePlanner data={{ ...workspace(6), unlistedBottles: 0 }} stockCurrent disabled={false} begin={vi.fn()} />);
     expect(container.textContent).toContain(all); await review(container); const saved = localStorage.getItem(key);
@@ -82,8 +82,6 @@ describe("C10 review and controlled asynchronous boundaries", () => {
     await act(async () => root.render(<CountSlicePlanner data={fresh} stockCurrent disabled={false} begin={vi.fn()} />));
     expect(container.textContent).not.toContain(all); expect(container.textContent).toContain("Stock now has 4 lines this plan doesn’t count");
     expect(container.textContent).toContain("1 line still to count has changed since the plan was made"); expect(localStorage.getItem(key)).toBe(saved);
-    await act(async () => press(container, "Plan again from current stock").click());
-    expect(container.textContent).toContain(all); expect(container.textContent).toContain("of 9 lines counted so far"); expect(beginButton(container).disabled).toBe(true);
   });
   it("keeps the plan while its start waits for an answer in another tab", async () => {
     const data = workspace(), { container } = await mount(<CountSlicePlanner data={data} stockCurrent disabled={false} begin={vi.fn()} />); await review(container);
@@ -92,10 +90,12 @@ describe("C10 review and controlled asynchronous boundaries", () => {
     freezePhysicalRequest(localStorage, "count", request, null); retainPhysicalOutcome(localStorage, "count", request, "uncertain");
     await review(container); expect(localStorage.getItem(key)).toBe(saved); expect(container.textContent).toContain("This count is being started, here or in another tab");
   });
-  it("leaves a part out only when asked, and then never claims the whole venue", async () => {
-    const { container } = await mount(<CountSlicePlanner data={{ ...workspace(101), unlistedBottles: 0 }} stockCurrent disabled={false} begin={vi.fn()} />);
-    await act(async () => press(container, "Set this part aside").click());
-    expect(container.textContent).toContain("Part 2 of 2 · 1 line · ready to start"); expect(container.textContent).toContain("1 part was set aside and stays uncounted, so this isn’t a count of the whole venue.");
+  it("offers nothing that takes a part out of the plan before its start is answered: another tab may be sending it", async () => {
+    const { container, root } = await mount(<CountSlicePlanner data={{ ...workspace(101), unlistedBottles: 0 }} stockCurrent disabled={false} begin={vi.fn()} />); await review(container);
+    const buttons = () => [...container.querySelectorAll("button")].map(button => button.textContent); expect(buttons()).toEqual(["Start counting (100 lines)"]);
+    await act(async () => root.render(<CountSlicePlanner data={{ ...workspace(105), unlistedBottles: 0 }} stockCurrent disabled={false} begin={vi.fn()} />));
+    expect(container.textContent).toContain("Stock now has 4 lines this plan doesn’t count"); expect(buttons()).toEqual(["Start counting (100 lines)"]);
+    expect(container.textContent).toContain("Finish the parts of this plan, then plan a new count to take the changes in.");
   });
   it("says the device is full instead of asking to finish parts that are finished", async () => {
     const data = workspace(), { container } = await mount(<CountSlicePlanner data={data} stockCurrent disabled={false} begin={vi.fn()} />); await review(container);

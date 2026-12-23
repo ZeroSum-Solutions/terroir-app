@@ -93,17 +93,6 @@ export function restartSentCountSlice(storage: RecoveryStorage | null, user: str
   const slice = current.plan?.slices.find(row => row.countOperationKey === countOperationKey && row.sessionId === sessionId);
   if (slice) restartSlice(storage, current, slice.index, uuid);
 }
-/**
- * The person leaves the part that comes next out of this count, so the plan can go on without it. It is saved as
- * "rejected", like a part whose start was refused: earlier versions of the app read that word, and both stay uncounted.
- */
-export function skipCountSlice(storage: RecoveryStorage | null, plan: CountPlan, expectedRaw: string | null): { plan: CountPlan; raw: string } {
-  const slice = plan.slices[plan.currentIndex];
-  if (slice?.status !== "planned") throw new Error("count_plan_changed");
-  const next: CountPlan = { ...plan, currentIndex: plan.currentIndex + 1,
-    slices: plan.slices.map(row => row.index === slice.index ? { ...row, status: "rejected", reviewed: false } : row) };
-  return { plan: next, raw: editCountPlan(storage, next, expectedRaw) };
-}
 /** Finished plans kept beside the current one. */
 const ARCHIVES_KEPT = 2;
 /** Explicit replan only after every previous slice is resolved; archive exact bytes, unless the device has no room for that. */

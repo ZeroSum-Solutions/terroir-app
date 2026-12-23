@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compareCountPlan, countPlanCoverage, createCountPlan, type CountPlan } from "./count-plan";
-import { bindCountPlanSession, completeCountPlanSession, completeSentCountSlice, countPlanKey, editCountPlan, readCountPlan, replaceResolvedCountPlan, resolveRejectedCountSlice, restartCountPlanSession, restartSentCountSlice, saveCountPlan, skipCountSlice } from "./count-plan-recovery";
+import { bindCountPlanSession, completeCountPlanSession, completeSentCountSlice, countPlanKey, editCountPlan, readCountPlan, replaceResolvedCountPlan, resolveRejectedCountSlice, restartCountPlanSession, restartSentCountSlice, saveCountPlan } from "./count-plan-recovery";
 import { parseCountPlan, serializeCountPlan } from "./count-plan-storage";
 import type { CountSession } from "./count-session";
 import { bottle, id, scope, TestStorage } from "./fixtures.test-helper";
@@ -130,7 +130,7 @@ describe("a plan on a full device", () => {
   }
   it("makes room for every change of a plan, not only for a new one", () => {
     const steps: ((storage: TestStorage, made: CountPlan, raw: string) => unknown)[] = [
-      (storage, made, raw) => editCountPlan(storage, plan(stock(0, 102)), raw), (storage, made, raw) => skipCountSlice(storage, made, raw),
+      (storage, made, raw) => editCountPlan(storage, plan(stock(0, 102)), raw),
       (storage, made) => bindCountPlanSession(storage, user, scope, sessionFor(made))];
     for (const step of steps) {
       const { storage, made, raw, fill, archives } = full(); expect(archives()).toBe(1); fill();
@@ -152,7 +152,7 @@ describe("a part and its answers", () => {
   it("refuses to change the plan while its start waits for an answer, and until the started count is here", () => {
     const { storage, made, raw } = started(), request = beginFor(made), unticked = { ...made, slices: [{ ...made.slices[0], reviewed: false }] };
     freezePhysicalRequest(storage, "count", request, null); retainPhysicalOutcome(storage, "count", request, "uncertain");
-    expect(() => editCountPlan(storage, unticked, raw)).toThrow("count_begin_pending"); expect(() => skipCountSlice(storage, made, raw)).toThrow("count_begin_pending"); expect(saved(storage).raw).toBe(raw);
+    expect(() => editCountPlan(storage, unticked, raw)).toThrow("count_begin_pending"); expect(saved(storage).raw).toBe(raw);
     expect(confirmPhysicalRequest(storage, "count", request, sessionFor(made)).ok).toBe(true);
     expect(() => editCountPlan(storage, unticked, raw)).toThrow("count_begin_pending");
     bindCountPlanSession(storage, user, scope, sessionFor(made)); expect(saved(storage).plan?.slices[0]).toMatchObject({ status: "active", sessionId: id(9000) });
@@ -170,10 +170,9 @@ describe("a part and its answers", () => {
     const second = sessionFor(again.plan!); bindCountPlanSession(storage, user, scope, second); completeCountPlanSession(storage, user, scope, second);
     const done = saved(storage).raw; restartCountPlanSession(storage, user, scope, second, uuid); expect(saved(storage).raw).toBe(done);
   });
-  it("sets a part aside so the next one can be counted, and marks it recorded when a sent count turns out to be", () => {
-    const { storage, made, raw } = started(101), skipped = skipCountSlice(storage, made, raw);
-    expect(skipped.plan).toMatchObject({ currentIndex: 1, slices: [{ status: "rejected" }, { status: "planned" }] }); expect(countPlanCoverage(skipped.plan).counted).toBe(0);
-    const closed = saveCountPlan(storage, { ...skipped.plan, slices: [{ ...skipped.plan.slices[0], status: "retired", sessionId: id(9000) }, skipped.plan.slices[1]] }, skipped.raw);
+  it("marks a part an earlier version set aside as recorded when its sent count turns out to be", () => {
+    const { storage, made, raw } = started(101);
+    const closed = saveCountPlan(storage, { ...made, currentIndex: 1, slices: [{ ...made.slices[0], status: "retired", sessionId: id(9000) }, made.slices[1]] }, raw); expect(countPlanCoverage(saved(storage).plan!).counted).toBe(0);
     completeSentCountSlice(storage, user, scope, id(1), id(9000)); expect(saved(storage).raw).toBe(closed);
     completeSentCountSlice(storage, user, scope, made.slices[0].countOperationKey, id(9000)); expect(saved(storage).plan).toMatchObject({ currentIndex: 1, slices: [{ status: "complete" }, { status: "planned" }] });
   });
