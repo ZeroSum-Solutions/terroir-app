@@ -1,11 +1,11 @@
 // @vitest-environment node
 //
-// Live checks for selling prices (migration 0181) through the real PostgREST, Auth and row-level security, with
+// Live checks for selling prices (migrations 0181 and 0184) through the real PostgREST, Auth and row-level security, with
 // ordinary signed-in clients: two owners saving a price for one wine at the same moment, what a server may read, and
 // the venue currency (0179) held by a recorded price.
 //
 // KEPT ROWS: a saved price is history and no role can delete it. This run's synthetic restaurant therefore stays in the
-// local stack, and down/0181 refuses there from then on. Prove a revert before running this suite.
+// local stack, and down/0181 and down/0184 refuse there from then on. Prove a revert before running this suite.
 //
 // ENVIRONMENT: runs only through `pnpm verify:phase <this file>`. Without live variables the suite is skipped, and a
 // skip is not a pass.

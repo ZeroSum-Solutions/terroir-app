@@ -5,7 +5,7 @@ import { packageWords } from "@/domains/pilot/pricing/package-words";
 import { SETUP_REFUSALS, vintageKindSchema, wineLineSchema } from "@/domains/setup/onboarding-contract";
 import { describeVintage, describeVolume } from "@/domains/setup/wine-csv";
 
-/** The wine list (migration 0180) and the plain message for everything the database refuses about it or its prices. */
+/** The wine list (migrations 0180 and 0184) and the plain message for everything the database refuses about it or its prices. */
 const UUID = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 const instant = z.string().refine((value) => Number.isFinite(Date.parse(value)));
 export const LIST_PAGE_SIZE = 50;

@@ -62,30 +62,36 @@ export function latestCosts(lots: readonly HistoryLot[], costs: readonly History
 /**
  * Call only for someone who may see cost, and check that again after it. Row security on the cost view decides as well.
  * The readers keep only normalized product costs per package and refuse, never cut short, a venue past their limit.
- * These records are only ever added to, so equal counts afterwards mean that all of them describe one moment.
+ * These records are only ever added to, so equal counts mean that all of them describe one moment: `recheck` counts
+ * them, and is called after everything else that has to belong to that moment was read.
  */
-export async function readLatestCosts(client: ReceivingDb, scope: CustodyScope): Promise<Map<string, LatestCost>> {
+async function readLatestCosts(client: ReceivingDb, scope: CustodyScope): Promise<{ costs: Map<string, LatestCost>; recheck: () => Promise<void> }> {
   const [lots, reversed] = await Promise.all([readLots(client, scope), readReversedReceipts(client, scope)]);
   const costs = await readCosts(client, scope);
-  await Promise.all([assertUnchanged(client, lotRows(scope), lots.length), assertUnchanged(client, reversalRows(scope), reversed.length),
-    assertUnchanged(client, costRows(scope), costs.length)]);
-  return latestCosts(lots, costs, reversed);
+  return {
+    costs: latestCosts(lots, costs, reversed),
+    recheck: async () => {
+      await Promise.all([assertUnchanged(client, lotRows(scope), lots.length), assertUnchanged(client, reversalRows(scope), reversed.length),
+        assertUnchanged(client, costRows(scope), costs.length)]);
+    },
+  };
 }
 
 const inEffect = (prices: WinePrices) => prices.prices.map((series) => `${series.packageId}|${series.pourMl ?? ""}|${series.current?.priceId ?? ""}`).sort().join();
 const ATTEMPTS = 2;
 
 /**
- * Prices and costs of one moment: the prices are read before and after the costs and must be the same ones. A change in
- * between is read once more, after asking again whether the caller may see cost, and then refused as records_changed.
+ * Prices and costs of one moment: the prices are read before and after the costs and must be the same ones, and then no
+ * delivery, reversal or cost may have been added. A change in between is read once more, after asking again whether the caller may see cost, and then refused as records_changed.
  * Null when that access is gone.
  */
 export async function readMarginRows(client: ReceivingDb, scope: CustodyScope, readPrices: () => Promise<WinePrices>): Promise<{ readAt: string; rows: MarginRow[] } | null> {
   for (let attempt = 1; ; attempt += 1) {
     if (!await readCostAccess(client, scope)) return null;
     try {
-      const before = await readPrices(), costs = await readLatestCosts(client, scope), after = await readPrices();
+      const before = await readPrices(), { costs, recheck } = await readLatestCosts(client, scope), after = await readPrices();
       if (inEffect(before) !== inEffect(after)) throw twoMoments();
+      await recheck();
       return { readAt: after.readAt, rows: marginRows(after, costs) };
     } catch (error) {
       if (attempt >= ATTEMPTS || !(error instanceof PurchasingReadError) || error.code !== "records_changed") throw error;

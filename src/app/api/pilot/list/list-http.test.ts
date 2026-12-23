@@ -51,7 +51,7 @@ describe("reading the list and its prices", () => {
     expect(keysOf(body).filter((key) => /cost|profit|percent/i.test(key))).toEqual([]);
     expect(venue.tablesRead()).not.toContain("stock_receipt_costs");
     expect(call).toHaveBeenCalledWith("pilot_read_wine_list", { p_business_id: BUSINESS, p_venue_id: VENUE, p_view: "listed", p_search: "cuv", p_after: null, p_limit: 50 });
-    expect(call).toHaveBeenCalledWith("pilot_read_wine_prices", { p_business_id: BUSINESS, p_venue_id: VENUE, p_package_ids: [PACKAGE] });
+    expect(call).toHaveBeenCalledWith("pilot_read_wine_prices", { p_business_id: BUSINESS, p_venue_id: VENUE, p_package_ids: [PACKAGE], p_off_list: false });
   });
 
   it("passes on times to the microsecond, in prices and margins", async () => {
@@ -92,6 +92,20 @@ describe("reading the list and its prices", () => {
     expect(Object.keys(await response.json())).toEqual(["message"]);
   });
 
+  it("reads the page again when a wine leaves the list before its price is read, and never shows it without a price", async () => {
+    const empty = { ...prices, prices: [] }, gone = (tables: Record<string, unknown[]>) => { tables.pilot_v1_approved_catalog = []; };
+    const once = session({ pilot_read_wine_prices: () => { gone(once.venue.tables); return empty; }, pilot_read_wine_list: (_, calls) => calls === 1 ? list : { ...list, total: 0, wines: [] } });
+    const response = await listGet(get(""));
+    expect([response.status, (await response.json()).list]).toEqual([200, { ...list, total: 0, wines: [] }]);
+    // Removed and put back in between: the row carries the old approval.
+    const back = session({ pilot_read_wine_prices: (_, calls) => { if (calls === 1) back.venue.tables.pilot_v1_approved_catalog = [onList({ approval_id: id(42) })]; return calls === 1 ? empty : prices; },
+      pilot_read_wine_list: (_, calls) => calls === 1 ? list : { ...list, wines: [{ ...list.wines[0], approvalId: id(42) }] } });
+    expect(await (await listGet(get(""))).json()).toMatchObject({ list: { wines: [{ approvalId: id(42) }] }, prices: { prices: prices.prices } });
+    const moving = session({ pilot_read_wine_prices: { data: empty, error: null } }, { tables: { pilot_v1_approved_catalog: [] } });
+    expect((await listGet(get(""))).status).toBe(503);
+    expect(moving.call.mock.calls.filter(([name]) => name === "pilot_read_wine_list")).toHaveLength(3);
+  });
+
   it("passes on the owner-only refusal and fails closed on an unreadable answer", async () => {
     session({ pilot_read_wine_list: refused("42501", "SETUP_NOT_OWNER") });
     const response = await listGet(get("", "&view=removed"));
@@ -112,7 +126,18 @@ describe("what only an owner may read", () => {
       const response = await handler(get(path, more));
       expect(response.status).toBe(403);
       expect(JSON.stringify(await response.json())).not.toMatch(/7777|Cuvee/);
-      expect(call.mock.calls.at(-1)).toEqual(["pilot_read_wine_prices", { p_business_id: BUSINESS, p_venue_id: VENUE, p_package_ids: [] }]);
+      expect(call.mock.calls.at(-1)).toEqual(["pilot_read_wine_prices", { p_business_id: BUSINESS, p_venue_id: VENUE, p_package_ids: [], p_off_list: false }]);
+    }
+  });
+
+  it("is withheld when only one of the two reads was an owner's", async () => {
+    for (const [listOwner, pricesOwner] of [[true, false], [false, true]]) {
+      const { call } = session({ pilot_read_wine_list: { data: { ...list, canEdit: listOwner }, error: null },
+        pilot_read_wine_prices: (args) => (args.p_package_ids as string[]).length === 0 ? { ...prices, canEdit: false, prices: [] } : { ...(pricesOwner ? planned : prices), canEdit: pricesOwner } });
+      const response = await listGet(get(""));
+      expect(response.status).toBe(403);
+      expect(Object.keys(await response.json())).toEqual(["message"]);
+      expect(call.mock.calls.at(-1)?.[1]).toMatchObject({ p_package_ids: [] });
     }
   });
 
@@ -122,34 +147,29 @@ describe("what only an owner may read", () => {
     expect([response.status, await response.json()]).toEqual([200, { accountId: USER, ...planned }]);
   });
 
-  it("gives no price and no margin of a wine off the list to an owner either", async () => {
-    const off = { tables: { pilot_v1_approved_catalog: [] } };
-    for (const [handler, path] of [[pricesGet, "/prices"], [marginsGet, "/margins"]] as const) {
-      session({}, off);
-      const response = await handler(get(path, LISTED)), body = await response.json();
-      expect([response.status, body.prices ?? body.rows]).toEqual([200, []]);
+  // Which wines are on the list is decided in the database (0184, wine_list_guards.test.sql): here only what is asked.
+  it("asks for wines off the list only when an owner's page names them, never for the list or margins", async () => {
+    for (const [handler, path, more, offList] of [[pricesGet, "/prices", LISTED, false], [pricesGet, "/prices", `${LISTED}&offList=yes`, true], [marginsGet, "/margins", LISTED, false], [listGet, "", "&view=removed", false]] as const) {
+      const { call } = session({ pilot_read_wine_list: (args) => ({ ...list, view: args.p_view }) });
+      expect((await handler(get(path, more))).status).toBe(200);
+      const [first] = call.mock.calls.filter(([name]) => name === "pilot_read_wine_prices");
+      expect(first[1]).toEqual({ p_business_id: BUSINESS, p_venue_id: VENUE, p_package_ids: [PACKAGE], p_off_list: offList });
     }
-    session({ pilot_read_wine_list: { data: { ...list, view: "removed" }, error: null } }, off);
-    expect((await (await listGet(get("", "&view=removed"))).json()).prices.prices).toEqual([]);
-  });
-
-  it("gives an owner, and nobody else, the last prices of a wine off the list when they are asked for by name", async () => {
-    const off = { tables: { pilot_v1_approved_catalog: [] } }, asked = get("/prices", `${LISTED}&offList=yes`);
-    session({}, off);
-    expect((await (await pricesGet(asked)).json()).prices).toEqual(prices.prices);
-    session({ pilot_read_wine_prices: { data: { ...prices, canEdit: false }, error: null } }, off);
-    expect((await (await pricesGet(asked)).json()).prices).toEqual([]);
     for (const [handler, path, more] of [[pricesGet, "/prices", "&offList=1"], [marginsGet, "/margins", "&offList=yes"]] as const) {
-      session({}, off);
+      session();
       expect((await handler(get(path, `${LISTED}${more}`))).status).toBe(400);
     }
   });
 
-  it("does not include prices of a wine off the list for anyone else, and asks no owner question", async () => {
-    const other = { ...price("bottle", null, "4000"), packageId: id(201) }, reader = { ...prices, canEdit: false, prices: [price("bottle", null, "5000"), other] };
-    const { call } = session({ pilot_read_wine_prices: { data: reader, error: null } });
-    const response = await pricesGet(get("/prices", `&packageIds=${PACKAGE},${id(201)}`));
-    expect((await response.json()).prices).toEqual([price("bottle", null, "5000")]);
+  it("passes on the refusal of anyone else who asks for wines off the list", async () => {
+    session({ pilot_read_wine_prices: refused("42501", "SETUP_NOT_OWNER") });
+    const response = await pricesGet(get("/prices", `${LISTED}&offList=yes`));
+    expect([response.status, (await response.json()).code]).toEqual([403, "SETUP_NOT_OWNER"]);
+  });
+
+  it("asks another reader no owner question", async () => {
+    const { call } = session({ pilot_read_wine_prices: { data: { ...prices, canEdit: false }, error: null } });
+    expect((await pricesGet(get("/prices", LISTED))).status).toBe(200);
     expect(call).toHaveBeenCalledTimes(1);
   });
 
@@ -160,11 +180,14 @@ describe("what only an owner may read", () => {
     expect((await listGet(get(""))).status).toBe(503);
   });
 
-  it("reads an address in capitals as the same venue and wine", async () => {
-    const { call } = session();
-    const response = await pricesGet(new Request(`http://localhost/api/pilot/list/prices?${SELECTED}&packageIds=${"ABCDEF00-0000-4000-8000-000000000001"}`));
+  it("reads an address in capitals as the same business, venue and wine", async () => {
+    const business = "abcdef00-0000-4000-8000-000000000003", venueId = "abcdef00-0000-4000-8000-000000000004", packageId = "abcdef00-0000-4000-8000-000000000001";
+    const { call } = session({ pilot_read_wine_prices: { data: { ...prices, businessId: business, venueId, prices: [] }, error: null } }, { tables: {
+      scope_grants: [grant({ tenant_id: business, venue_id: venueId })], tenants: [{ id: business, name: "Business", kind: "business", archived_at: null }],
+      venues: [{ id: venueId, business_id: business, name: "Venue", archived_at: null }] } });
+    const response = await pricesGet(new Request(`http://localhost/api/pilot/list/prices?businessId=${business.toUpperCase()}&venueId=${venueId.toUpperCase()}&packageIds=${packageId.toUpperCase()}`));
     expect(response.status).toBe(200);
-    expect(call.mock.calls[0][1]).toMatchObject({ p_package_ids: ["abcdef00-0000-4000-8000-000000000001"] });
+    expect(call.mock.calls[0][1]).toEqual({ p_business_id: business, p_venue_id: venueId, p_package_ids: [packageId], p_off_list: false });
   });
 });
 
@@ -225,6 +248,21 @@ describe("margins", () => {
     expect((await (await ask()).json()).code).toBe("LIST_MARGIN_MOVING");
   });
 
+  it("sees that only the bottle price changed, with the same wines and pours", async () => {
+    const changed = { ...prices, prices: [{ ...price("bottle", null, "6000"), current: { ...price("bottle", null, "6000").current, priceId: id(60) } }, price("glass", 150, "1200")] };
+    const { call } = session({ pilot_read_wine_prices: (_, calls) => calls === 1 ? prices : changed });
+    expect((await (await ask()).json()).rows[0]).toMatchObject({ serving: "bottle", priceMinor: "6000" });
+    expect(call).toHaveBeenCalledTimes(4);
+  });
+
+  it("does not use a cost that was taken back while the prices were read the second time", async () => {
+    const tables = { stock_lots: [lotRow(0, daysAgo(60)), lotRow(1, daysAgo(30))], stock_receipt_costs: [costRow(0, "1000"), costRow(1, "2000")] };
+    const { venue } = session({ pilot_read_wine_prices: (_, calls) => { if (calls === 2) venue.tables.stock_movements = [reversalRow(1)]; return prices; } }, { tables });
+    expect((await (await ask()).json()).rows[0].cost).toEqual({ amountMinor: "1000", currency: "USD", receivedAt: daysAgo(60) });
+    const added = session({ pilot_read_wine_prices: (_, calls) => { if (calls % 2 === 0) added.venue.tables.stock_receipt_costs.push(costRow(calls, "9000")); return prices; } }, { tables: { stock_lots: [0, 2, 4].map((n) => lotRow(n, daysAgo(60))) } });
+    expect((await (await ask()).json()).code).toBe("LIST_MARGIN_MOVING");
+  });
+
   it("asks for cost access again before a second read", async () => {
     let reads = 0;
     const { venue } = session({}, { onRead: (table, tables) => { if (table === "stock_receipt_costs" && (reads += 1) === 1) { tables.stock_movements = [reversalRow(5)]; tables.scope_grants = [grant({ view_cost: false })]; } } });
@@ -262,7 +300,6 @@ describe("margins", () => {
 describe("changing the list and prices", () => {
   const remove = { action: "remove", requestKey: id(9), accountId: USER, businessId: BUSINESS, venueId: VENUE, approvalId: APPROVAL };
   const removed = { version: 1, kind: "remove", businessId: BUSINESS, venueId: VENUE, approvalId: APPROVAL, wine, replayed: false };
-  const line = { approvalId: APPROVAL, serving: "bottle", pourMl: null, expectedPriceId: id(50), amountMinor: "5500", taxBasis: "before_tax", startsAt: null };
   const save = { requestKey: id(9), accountId: USER, businessId: BUSINESS, venueId: VENUE, currency: "USD", timeZone: "Europe/Paris", lines: [{ approvalId: APPROVAL, serving: "bottle", pourMl: null, expectedPriceId: id(50), expectedCurrentPriceId: id(50), amountMinor: "5500", taxBasis: "before_tax", startsAt: null }] };
 
   it("sends exactly what was confirmed, with the wine the person saw", async () => {
@@ -287,8 +324,23 @@ describe("changing the list and prices", () => {
     const { call } = session({ pilot_set_wine_prices: refused("PT409", "LIST_PRICE_STALE") });
     const response = await pricesPost(post("/prices", save));
     expect([response.status, (await response.json()).code]).toEqual([409, "LIST_PRICE_STALE"]);
-    // Migration 0181 takes seven fields per line: what it does not know stays here.
-    expect(call.mock.calls.filter(([name]) => name === "pilot_set_wine_prices")).toEqual([["pilot_set_wine_prices", { p_request_key: id(9), p_business_id: BUSINESS, p_venue_id: VENUE, p_currency: "USD", p_lines: [line] }]]);
+    expect(call.mock.calls.filter(([name]) => name === "pilot_set_wine_prices")).toEqual([["pilot_set_wine_prices", { p_request_key: id(9), p_business_id: BUSINESS, p_venue_id: VENUE, p_currency: "USD", p_time_zone: "Europe/Paris", p_lines: save.lines }]]);
+  });
+
+  it("asks the database for a save by someone who is not an owner, and passes on its refusal", async () => {
+    const { call } = session({ pilot_read_wine_prices: { data: { ...prices, canEdit: false }, error: null }, pilot_set_wine_prices: refused("42501", "SETUP_NOT_OWNER") });
+    const response = await pricesPost(post("/prices", { ...save, lines: [{ ...save.lines[0], expectedPriceId: null, expectedCurrentPriceId: null }] }));
+    expect([response.status, (await response.json()).code]).toEqual([403, "SETUP_NOT_OWNER"]);
+    expect(call.mock.calls.at(-1)?.[0]).toBe("pilot_set_wine_prices");
+  });
+
+  it("leaves a price or time zone that changes after the first look to the database, with what the person saw", async () => {
+    for (const code of ["LIST_PRICE_STALE", "LIST_TIME_ZONE_CHANGED"]) {
+      const { call } = session({ pilot_read_wine_prices: { data: { ...prices, prices: [{ ...price("bottle", null, "5000"), newestPriceId: id(50) }] }, error: null }, pilot_set_wine_prices: refused("PT409", code) });
+      const lines = [{ ...save.lines[0], startsAt: "2027-01-05T08:00" }];
+      expect((await (await pricesPost(post("/prices", { ...save, lines }))).json()).code).toBe(code);
+      expect(call.mock.calls.at(-1)?.[1]).toMatchObject({ p_time_zone: "Europe/Paris", p_lines: lines });
+    }
   });
 
   describe("checks before a price save", () => {
@@ -357,7 +409,7 @@ describe("changing the list and prices", () => {
       const answer = await (await listPost(post("", body))).json();
       return [answer.code, call.mock.calls.filter(([name]) => name === "pilot_list_replace").map(([, args]) => args)];
     };
-    const sent = [{ p_request_key: id(9), p_business_id: BUSINESS, p_venue_id: VENUE, p_approval_id: APPROVAL, p_wine: corrected }];
+    const sent = [{ p_request_key: id(9), p_business_id: BUSINESS, p_venue_id: VENUE, p_approval_id: APPROVAL, p_wine: corrected, p_target: { state: "new" } }];
 
     it("goes on only when the corrected wine is what the person confirmed", async () => {
       expect(await tried(replace({ state: "new" }), null)).toEqual(["LIST_TILL_ITEM", sent]);
@@ -370,6 +422,21 @@ describe("changing the list and prices", () => {
       expect(await tried(replace({ state: "new" }, { wine: { ...corrected, wine: " CUVEE" } }), null)).toEqual(["LIST_SAME_WINE", []]);
       expect(await tried(replace({ state: "new" }), null, { tables: { pilot_v1_approved_catalog: [onList({ package_kind: "can" })] } })).toEqual(["LIST_BOTTLE_ONLY", []]);
       expect(await tried(replace({ state: "new" }), "listed", { tables: { pilot_v1_approved_catalog: [] } })).toEqual(["LIST_TILL_ITEM", sent]);
+    });
+
+    it("leaves a change that the same request saved during the check to the database", async () => {
+      let looks = 0;
+      expect(await tried(replace({ state: "new" }), "listed", { onRead: (table, tables) => { if (table === "pilot_v1_approved_catalog" && (looks += 1) === 2) tables[table] = []; } })).toEqual(["LIST_TILL_ITEM", sent]);
+      expect(looks).toBe(2);
+    });
+
+    it("tells someone who is not an owner so, whatever the wine is", async () => {
+      for (const package_kind of ["bottle", "can"]) {
+        const { call } = session({ pilot_read_wine_list: { data: { ...list, canEdit: false }, error: null } }, { tables: { pilot_v1_approved_catalog: [onList({ package_kind })] } });
+        const response = await listPost(post("", replace({ state: "new" })));
+        expect([response.status, (await response.json()).code]).toEqual([403, "SETUP_NOT_OWNER"]);
+        expect(call.mock.calls.map(([name]) => name)).not.toContain("pilot_list_replace");
+      }
     });
   });
 

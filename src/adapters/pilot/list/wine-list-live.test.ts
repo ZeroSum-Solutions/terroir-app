@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// Live checks for the wine list (migration 0180) through the real PostgREST, Auth and row-level security, with
+// Live checks for the wine list (migrations 0180 and 0184) through the real PostgREST, Auth and row-level security, with
 // ordinary signed-in clients: two owners removing a wine at the same moment leave one withdrawal, one request key sent twice is one
 // change, a removed wine leaves the receiving catalogue and a put-back one returns.
 //

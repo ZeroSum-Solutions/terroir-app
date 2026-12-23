@@ -28,6 +28,7 @@ async function readTarget(client: ReceivingDb, venue: VenueRef, wine: WineLine, 
     let after: string | null = null;
     do {
       const page = await readWineList(client, venue, { view, search, after }, options);
+      if (!page.canEdit) throw new ListRefusal("SETUP_NOT_OWNER");
       const found = page.wines.find((row) => sameWine(wine, row));
       if (found) return { state: view, approvalId: found.approvalId };
       after = page.nextCursor;
@@ -40,17 +41,18 @@ const sameTarget = (left: ReplaceTarget, right: ReplaceTarget) => left.state ===
   && (left.state === "new" || (right.state !== "new" && left.approvalId === right.approvalId));
 
 /**
- * Until migration 0184 the database does not compare the corrected wine with what the person saw, so it is read here
- * just before. Only a wine that is still on the list is checked: when it is not, this same change may already be
- * saved, and the database gives its stored answer or refuses. A corrected wine this list already knows is refused:
- * 0180 finds only wines an owner typed, so it would list an imported one a second time.
+ * A first look for the plainest message. The database compares the corrected wine with what the person saw again inside
+ * the change (0184), and only that counts. Only a wine that is still on the list is checked: when it is not, this same
+ * change may already be saved, and the database gives its stored answer or refuses. A corrected wine this list already
+ * knows, from any source, is refused.
  */
 async function checkReplacement(client: ReceivingDb, change: Extract<ListChange, { action: "replace" }>, options?: ListRpcOptions): Promise<void> {
   const [old] = await readOnList(client, change, "approval_id", [change.approvalId]);
   if (!old) return;
+  const target = await readTarget(client, change, change.wine, options);
   if (old.packageKind !== "bottle") throw new ListRefusal("LIST_BOTTLE_ONLY");
   if (sameWine(change.wine, old)) throw new ListRefusal("LIST_SAME_WINE");
-  if (!sameTarget(change.target, await readTarget(client, change, change.wine, options))) {
+  if (!sameTarget(change.target, target)) {
     // The change itself moves its target; only a wine that is still listed now proves that it was not saved meanwhile.
     if ((await readOnList(client, change, "approval_id", [change.approvalId])).length > 0) throw new ListRefusal("LIST_TARGET_CHANGED");
   } else if (change.target.state !== "new") throw new ListRefusal("LIST_TARGET_EXISTS");
@@ -62,6 +64,6 @@ export async function changeWineList(client: ReceivingDb, change: ListChange, op
   if (change.action === "replace") await checkReplacement(client, change, options);
   return forVenue(change, await callList(client, FUNCTIONS[change.action], {
     p_request_key: change.requestKey, p_business_id: change.businessId, p_venue_id: change.venueId, p_approval_id: change.approvalId,
-    ...(change.action === "replace" ? { p_wine: change.wine } : {}),
+    ...(change.action === "replace" ? { p_wine: change.wine, p_target: change.target } : {}),
   }, listChangeResultSchema, options));
 }

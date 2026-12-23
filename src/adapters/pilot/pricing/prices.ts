@@ -6,28 +6,23 @@ import { compareInstants } from "@/domains/analytics/market/history/instant";
 import { setPricesResultSchema, winePricesSchema, type SetPricesRequest, type WinePrices } from "@/domains/pilot/pricing/contract";
 import { venueInstants } from "@/domains/pilot/pricing/venue-instant";
 
-/** Prices of up to 200 wines at one venue. No cost is asked for or given. */
-export async function readWinePrices(client: ReceivingDb, venue: VenueRef, packageIds: readonly string[], options?: ListRpcOptions): Promise<WinePrices> {
-  return forVenue(venue, await callList(client, "pilot_read_wine_prices", {
-    p_business_id: venue.businessId, p_venue_id: venue.venueId, p_package_ids: [...new Set(packageIds)],
-  }, winePricesSchema, options));
-}
-
 /**
- * The prices of wines on the list today only, for owners too: a removed or corrected wine has a history but no price
- * now. With `offList` an owner, and nobody else, gets the last prices of the others too, to offer them again.
+ * Prices of up to 200 wines at one venue: of those on its list now, for owners too, since a removed or corrected wine has
+ * a history but no price now. `offList` adds the last prices of the others, and the database refuses it to anyone but an
+ * owner. No cost is asked for or given.
  */
-export async function readListedPrices(client: ReceivingDb, venue: VenueRef, packageIds: readonly string[], options?: ListRpcOptions & { offList?: boolean }): Promise<WinePrices> {
-  const prices = await readWinePrices(client, venue, packageIds, options);
-  if (options?.offList && prices.canEdit) return prices;
-  const listed = new Set((await readOnList(client, venue, "package_id", packageIds)).map((wine) => wine.packageId));
-  return { ...prices, prices: prices.prices.filter((series) => listed.has(series.packageId)) };
+export async function readWinePrices(client: ReceivingDb, venue: VenueRef, packageIds: readonly string[], options: ListRpcOptions & { offList?: boolean } = {}): Promise<WinePrices> {
+  const { offList = false, ...rpc } = options;
+  return forVenue(venue, await callList(client, "pilot_read_wine_prices", {
+    p_business_id: venue.businessId, p_venue_id: venue.venueId, p_package_ids: [...new Set(packageIds)], p_off_list: offList,
+  }, winePricesSchema, rpc));
 }
 
 /**
- * What migration 0184 will check inside the save, read here just before it until then: the price in effect, the time
- * zone, one planned change per price and not the same one twice, and that only a bottle gets a bottle price. A line whose newest price is not the
- * one the person saw is left to the database: this same request may already be saved, and then its answer is given.
+ * A first look for the plainest message. The database checks all of this again inside the save (0184), and only that
+ * counts: the price in effect, the time zone, one planned change per price and not the same one twice, and that only a
+ * bottle gets a bottle price. A line whose newest price is not the one the person saw is left to the database: this same
+ * request may already be saved, and then its answer is given.
  */
 async function checkPrices(client: ReceivingDb, request: SetPricesRequest, options?: ListRpcOptions): Promise<void> {
   const starts = request.lines.map((line) => {
@@ -63,9 +58,9 @@ async function checkPrices(client: ReceivingDb, request: SetPricesRequest, optio
 export async function setWinePrices(client: ReceivingDb, request: SetPricesRequest, options?: ListRpcOptions) {
   await checkPrices(client, request, options);
   return forVenue(request, await callList(client, "pilot_set_wine_prices", {
-    p_request_key: request.requestKey, p_business_id: request.businessId, p_venue_id: request.venueId, p_currency: request.currency,
-    // 0181 takes exactly seven fields per line.
-    p_lines: request.lines.map(({ approvalId, serving, pourMl, expectedPriceId, amountMinor, taxBasis, startsAt }) =>
-      ({ approvalId, serving, pourMl, expectedPriceId, amountMinor, taxBasis, startsAt })),
+    p_request_key: request.requestKey, p_business_id: request.businessId, p_venue_id: request.venueId, p_currency: request.currency, p_time_zone: request.timeZone,
+    // Exactly these eight fields per line.
+    p_lines: request.lines.map(({ approvalId, serving, pourMl, expectedPriceId, expectedCurrentPriceId, amountMinor, taxBasis, startsAt }) =>
+      ({ approvalId, serving, pourMl, expectedPriceId, expectedCurrentPriceId, amountMinor, taxBasis, startsAt })),
   }, setPricesResultSchema, options));
 }

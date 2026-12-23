@@ -1,4 +1,4 @@
-/** Wall-clock times at a venue, as the database reads them (0181's venue_instant), plus the hour that happens twice. */
+/** Wall-clock times at a venue, as the database reads them (venue_instant, as 0184 leaves it), with the hour that happens twice. */
 const DAY = 86_400_000;
 
 function wallClock(moment: number, timeZone: string): number {
