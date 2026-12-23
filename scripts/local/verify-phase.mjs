@@ -31,7 +31,7 @@ import { fileURLToPath } from "node:url";
 
 import { acquireStackLock } from "../db/lock.mjs";
 import { LEGACY_HISTORY_FLAG, takeLegacyHistoryFlag } from "../db/stack.mjs";
-import { admitBrowserSpec, analyzePlaywright, failOnStackChange, holdSignals, keptLockMessage, readReport, runPlaywright } from "./browser-run.mjs";
+import { admitBrowserSpec, analyzePlaywright, failOnStackChange, holdSignals, keepLock, readReport, runPlaywright } from "./browser-run.mjs";
 import { CANDIDATE, REPO_ROOT, assertCandidateConfig, assertCleanProcessEnvironment } from "./candidate-target.mjs";
 import { assertStackUnchanged, checkOwnedStack, confirmCluster, recoverLiveJournal, stackReaders, verifyLiveTarget } from "./live-stack.mjs";
 import { assertGuardedLiveSuites } from "./live-suite-admission.mjs";
@@ -84,7 +84,7 @@ export function classify(argv) {
     if (!bucket.includes(path)) bucket.push(path);
   }
   if (groups.e2e.length + groups.sql.length + groups.live.length + groups.unit.length === 0) {
-    throw new Error("usage: pnpm verify:phase <test paths...> [--project=<name>]");
+    throw new Error(`usage: pnpm verify:phase <test paths...> [--project=<name>] [${LEGACY_HISTORY_FLAG}]`);
   }
   if (groups.projects.length && groups.e2e.length === 0) {
     throw new Error(`REFUSING: --project applies to Playwright, but no e2e path was given.`);
@@ -366,13 +366,14 @@ async function execute(argv, groups, history, {
     if (held?.signal.aborted) throw new Error(`interrupted: stopped by ${held.signal.reason} after the tests finished (${line})`);
     console.log(`verify:phase ok ${line}`);
   } catch (error) {
+    if (held) await heard(); // whatever failed, a signal sent meanwhile decides the exit code
     if (held?.signal.aborted) process.exitCode = held.exitCode();
     throw error;
   } finally {
     try {
       if (out) rmSync(out, { recursive: true, force: true });
     } finally {
-      if (stillRunning) console.error(keptLockMessage(stillRunning, release.keep(stillRunning.pids[0])));
+      if (stillRunning) console.error(keepLock(release, stillRunning));
       else release();
       held?.release();
     }

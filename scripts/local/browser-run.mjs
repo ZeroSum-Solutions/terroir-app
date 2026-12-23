@@ -109,15 +109,38 @@ export async function appPortHeld({ within = PORT_FREE_MS, settle = 0, probe = p
 /**
  * Whether the listener on the app's port is this checkout's app server. Another checkout's
  * port test binds it too, and is no reason to keep the lock; a listener that cannot be
- * placed is treated as ours. Returns what `stillRunning` holds, or undefined.
+ * placed keeps the lock too, but is only `unsure`. Returns what `stillRunning` holds, or undefined.
  */
 export function appPortHolder({ listeners = portListeners, directory = workingDirectory } = {}) {
   try {
-    const pids = listeners(Number(APP.port)).filter((pid) => { const at = directory(pid); return at === null || at === REPO_ROOT; });
-    return pids.length ? { pids } : undefined;
+    const at = listeners(Number(APP.port)).map((pid) => [pid, directory(pid)]);
+    const pick = (where) => at.filter(([, directoryOf]) => directoryOf === where).map(([pid]) => pid);
+    const found = { pids: pick(REPO_ROOT), unsure: pick(null) };
+    return found.pids.length + found.unsure.length ? found : undefined;
   } catch (error) {
     return { pids: [], reason: error.message };
   }
+}
+
+/** Joins what the port check and the supervisor each found; undefined when neither found anything. */
+export function mergeStillRunning(...parts) {
+  const found = parts.filter(Boolean);
+  if (found.length === 0) return undefined;
+  const all = (key) => [...new Set(found.flatMap((part) => part[key] ?? []))];
+  const pids = all("pids");
+  return {
+    pids, unsure: all("unsure").filter((pid) => !pids.includes(pid)), groups: all("groups"),
+    reason: [...new Set(found.map((part) => part.reason).filter(Boolean))].join("; ") || undefined,
+  };
+}
+
+/** What may still be alive, in words. Only `pids` are confirmed to be the run's. */
+function survivors({ pids, unsure = [], groups = [] }) {
+  return [
+    ...(pids.length ? [`pid ${pids.join(", ")} may still be running`] : []),
+    ...(unsure.length ? [`pid ${unsure.join(", ")} is alive and could not be identified`] : []),
+    ...groups.map((group) => `process group ${group} may still have members`),
+  ].join(", ");
 }
 
 /**
@@ -127,7 +150,7 @@ export function appPortHolder({ listeners = portListeners, directory = workingDi
  * happens when `timeout` passes or `signal` aborts. Whatever is still alive after
  * `grace`, or after the child has gone, is killed by pid. Resolves with the exit status;
  * rejects when the run was stopped or timed out. When not everything is confirmed gone it
- * rejects with `stillRunning` ({ pids, reason }), and the caller must keep the stack lock.
+ * rejects with `stillRunning` ({ pids, unsure, groups, reason }), and the caller must keep the stack lock.
  */
 export async function superviseChild(command, args, {
   env, timeout = BROWSER_TIMEOUT_MS, grace = TEARDOWN_GRACE_MS, signal, log = console.log, stdio = ["ignore", "inherit", "inherit"],
@@ -146,6 +169,7 @@ export async function superviseChild(command, args, {
   });
   if (child.pid === undefined) throw new Error(`the browser run could not start: ${(await exit).error.message}`);
   const tree = trackTree(child.pid, table);
+  child.once("exit", tree.exited);
   // A failed read is tried again at the next sample; the last look below has its own answer to one.
   const sample = () => { try { tree.sample(); } catch { /* next sample */ } };
   sample();
@@ -160,7 +184,7 @@ export async function superviseChild(command, args, {
   const onAbort = () => stop(`was stopped by ${signal.reason}`);
   signal?.addEventListener("abort", onAbort, { once: true });
   try {
-    await Promise.race([exit, stopped]);
+    const finished = await Promise.race([exit, stopped]);
     if (!ended) {
       log(`verify:phase browser: the run ${why}; asking Playwright to clean up (up to ${grace} ms)`);
       sample();
@@ -170,16 +194,18 @@ export async function superviseChild(command, args, {
     const sampled = tree.recorded().length > 0;
     if (!ended) child.kill("SIGKILL"); // our own child: safe without a process list
     const killed = new Set();
-    const left = await end(tree, { orphans, onKill: (pid) => killed.add(pid) });
+    // A run that ended by itself with 0 has stopped its own web server; only another end can have lost one.
+    const left = await end(tree, { ...(finished?.status === 0 ? {} : { orphans }), onKill: (pid) => killed.add(pid) });
     if (killed.size) log(`verify:phase browser: killed ${killed.size} process(es) the run left behind`);
     const { status, by } = await Promise.race([exit, new Promise((resolve) => { exitTimer = setTimeout(resolve, TREE_GONE_MS, {}); })]);
     let message;
     if (why) message = `interrupted: the browser run ${why}`;
     else if (by) message = `interrupted: the browser run was stopped by ${by}`;
     const reason = left.reason ?? (sampled ? undefined : "the run's own processes were never listed");
-    if (left.pids.length || reason) {
-      const what = left.pids.length ? `pid ${left.pids.join(", ")} may still be running` : "it is not confirmed that everything it started is gone";
-      throw Object.assign(new Error(`${message ?? "the browser run ended"}; and ${what}${reason ? ` (${reason})` : ""}`), { stillRunning: { pids: left.pids, reason } });
+    const alive = survivors(left);
+    if (alive || reason) {
+      const what = alive || "it is not confirmed that everything it started is gone";
+      throw Object.assign(new Error(`${message ?? "the browser run ended"}; and ${what}${reason ? ` (${reason})` : ""}`), { stillRunning: { ...left, reason } });
     }
     if (message) throw new Error(message);
     return status ?? 1;
@@ -218,7 +244,7 @@ export async function runPlaywright({ paths, projects, env, out, signal, timeout
   }
   const after = await portHeld({ settle: PORT_SETTLE_MS });
   if (after) {
-    const stillRunning = failure?.stillRunning ?? holder();
+    const stillRunning = mergeStillRunning(holder(), failure?.stillRunning); // the listener first: the lock carries the first pid
     throw Object.assign(new Error(`${failure ? `${failure.message}; and ` : ""}${APP.host} is still in use after the browser run (${after}). Find what holds it with: ${FIND_LISTENER}`),
       stillRunning ? { stillRunning } : {});
   }
@@ -249,10 +275,22 @@ export function failOnStackChange(result, check, report = console.error) {
 
 const SIGNALS = Object.freeze({ SIGHUP: 129, SIGINT: 130, SIGTERM: 143 });
 
-/** What the runner prints when it keeps the lock: the processes, what to check and the command that clears it. */
-export function keptLockMessage({ pids, reason }, clear) {
-  const who = pids.length ? `pid ${pids.join(", ")} of the browser run may still be using the stack` : "processes of the browser run may still be using the stack";
-  return `verify:phase stack: the stack lock is KEPT: ${who}${reason ? ` (${reason})` : ""}. ${pids.length ? `Stop them with: kill -9 ${pids.join(" ")}. ` : ""}Check that nothing listens on ${APP.host} (${FIND_LISTENER}), then clear the lock with: ${clear}`;
+const CHECK_PORT = `check that nothing listens on ${APP.host} (${FIND_LISTENER})`;
+
+/**
+ * Keeps the lock after a run that may have left something alive, and returns what the runner
+ * prints. The lock carries a pid only when it is confirmed to be the run's. The warning goes
+ * into the lock's command, which every version of lock.mjs prints when it refuses.
+ */
+export function keepLock(release, left) {
+  const clear = release.keep(left.pids[0], `ENDED, but something it started may still use the stack: ${CHECK_PORT} before you clear this lock`);
+  const doubtful = [...(left.unsure ?? []).map((pid) => `-p ${pid}`), ...(left.groups ?? []).map((group) => `-g ${group}`)];
+  const steps = [
+    ...(left.pids.length ? [`Stop what is confirmed to be the run's with: kill -9 ${left.pids.join(" ")}.`] : []),
+    ...(doubtful.length ? [`Look at what could not be identified before you stop it: ${doubtful.map((which) => (which.startsWith("-g") ? `pgrep -l ${which}` : `ps ${which}`)).join("; ")}.`] : []),
+  ];
+  return `verify:phase stack: the stack lock is KEPT: something the browser run started may still be using the stack: ${survivors(left) || "nothing could be named"}${left.reason ? ` (${left.reason})` : ""}. `
+    + `${steps.map((step) => `${step} `).join("")}Then ${CHECK_PORT} and clear the lock with: ${clear}`;
 }
 
 /** Turns the first stop signal into an abort instead of an exit, so teardown finishes before the lock is released. */

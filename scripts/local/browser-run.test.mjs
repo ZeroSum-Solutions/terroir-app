@@ -1,19 +1,19 @@
 // node --test scripts/local/browser-run.test.mjs — the browser half of verify:phase; no stack needed.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 
 import { DATA_DIRECTORY, DB_VOLUME, NETWORK, OWNED_ENDPOINTS } from "../db/stack.mjs";
 import {
-  PORT_SETTLE_MS, appPortHeld, appPortHolder, failOnStackChange, holdSignals, runPlaywright, superviseChild,
+  PORT_SETTLE_MS, appPortHeld, appPortHolder, failOnStackChange, holdSignals, keepLock, runPlaywright, superviseChild,
 } from "./browser-run.mjs";
 import { CANDIDATE, REPO_ROOT } from "./candidate-target.mjs";
 import { assertStackUnchanged } from "./live-stack.mjs";
-import { endTree, orphanFinder, processTable, trackTree } from "./process-tree.mjs";
+import { appServerKind, endTree, orphanFinder, processTable, trackTree } from "./process-tree.mjs";
 import { analyzePlaywright, verdict } from "./verify-phase.mjs";
 
 const SCOPE = "e2e/pilot-scope.test.ts";
@@ -127,19 +127,24 @@ test("a listener on the port keeps the lock only when it is this checkout's, or 
   const holder = (...pids) => appPortHolder({ listeners: () => pids, directory: (pid) => at[pid] });
   assert.equal(holder(), undefined);
   assert.equal(holder(1), undefined);
-  assert.deepEqual(holder(1, 2), { pids: [2] });
-  assert.deepEqual(holder(3), { pids: [3] });
+  assert.deepEqual(holder(1, 2), { pids: [2], unsure: [] });
+  assert.deepEqual(holder(3), { pids: [], unsure: [3] });
   assert.deepEqual(appPortHolder({ listeners: () => { throw new Error("no lsof"); } }), { pids: [], reason: "no lsof" });
   const run = (options) => {
     const states = [null, "EADDRINUSE"];
     return runPlaywright({ paths: [SCOPE], projects: [], env: {}, out: tmpdir(), supervise: async () => 0, portHeld: async () => states.shift(), ...options })
       .then(() => assert.fail("not refused"), (error) => error);
   };
-  assert.deepEqual((await run({ holder: () => ({ pids: [2] }) })).stillRunning, { pids: [2] });
+  const found = (pids, more) => left({ pids, ...more });
+  assert.deepEqual((await run({ holder: () => ({ pids: [2] }) })).stillRunning, found([2]));
   assert.equal((await run({ holder: () => undefined })).stillRunning, undefined);
   // What the supervisor could not end is reported with a free port and with a held one.
   const failed = async () => { throw Object.assign(new Error("left"), { stillRunning: { pids: [9] } }); };
-  assert.deepEqual((await run({ supervise: failed, holder: () => undefined })).stillRunning, { pids: [9] });
+  assert.deepEqual((await run({ supervise: failed, holder: () => undefined })).stillRunning, found([9]));
+  assert.deepEqual((await run({ supervise: failed, holder: () => ({ pids: [2, 9] }) })).stillRunning, found([2, 9]));
+  // The supervisor could name nobody: the listener is asked all the same.
+  const blind = async () => { throw Object.assign(new Error("left"), { stillRunning: { pids: [], unsure: [2, 5], groups: [11], reason: "no list" } }); };
+  assert.deepEqual((await run({ supervise: blind, holder: () => ({ pids: [2] }) })).stillRunning, found([2], { unsure: [5], groups: [11], reason: "no list" }));
   assert.deepEqual((await run({ supervise: failed, portHeld: async () => null })).stillRunning, { pids: [9] });
 });
 
@@ -199,27 +204,40 @@ test("the supervisor returns the exit status, refuses an unbounded timeout and a
   await assert.rejects(superviseChild("/no/such/command", [], { env, log: () => {} }), /could not start/);
 });
 
+/** A folder that stands in for a checkout, with idle programs under the real launch paths. */
+const DEV_LOCAL = "scripts/local/dev-local.mjs";
+const NEXT = "node_modules/next/dist/bin/next";
+const ESLINT = "node_modules/eslint/bin/eslint.js";
+function checkout() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "verify-phase-")));
+  for (const file of [DEV_LOCAL, NEXT, ESLINT]) {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), "setInterval(() => {}, 1000);\n");
+  }
+  return { root, finder: (before) => orphanFinder(before, { root }), remove: () => rmSync(root, { recursive: true, force: true }) };
+}
+
 /** Starts a detached server, then dies after `ms` without telling anyone, as a crashed Playwright does. */
-const CRASH = (ms) => `
+const CRASH = (ms, cwd) => `
   const { spawn } = require("node:child_process");
-  const server = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "scripts/local/dev-local.mjs"], { detached: true, stdio: "ignore" });
+  const server = spawn("node", [${JSON.stringify(DEV_LOCAL)}], { cwd: ${JSON.stringify(cwd)}, detached: true, stdio: "ignore" });
   console.log(server.pid);
   setTimeout(() => process.kill(process.pid, "SIGKILL"), ${ms});`;
 
 async function crashed(ms, options = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "verify-phase-"));
-  let pid = 0;
-  const fd = openSync(join(dir, "out"), "w");
+  const at = checkout();
+  const out = join(at.root, "out");
+  const fd = openSync(out, "w");
+  const serverPid = () => Number(readFileSync(out, "utf8").trim());
   try {
-    const run = superviseChild(process.execPath, ["-e", CRASH(ms)], { env: process.env, log: () => {}, stdio: ["ignore", fd, "ignore"], ...options });
+    const run = superviseChild(process.execPath, ["-e", CRASH(ms, at.root)], { env: process.env, log: () => {}, stdio: ["ignore", fd, "ignore"], finder: at.finder, ...options });
     await assert.rejects(run, /^Error: interrupted: the browser run was stopped by SIGKILL$/);
-    pid = Number(readFileSync(join(dir, "out"), "utf8").trim());
-    assert.ok(pid > 0);
-    return !alive(pid);
+    assert.ok(serverPid() > 0);
+    return !alive(serverPid());
   } finally {
-    if (pid > 0 && alive(pid)) process.kill(pid, "SIGKILL"); // a failing test leaves no server either
+    if (serverPid() > 0 && alive(serverPid())) process.kill(serverPid(), "SIGKILL"); // a failing test leaves no server either
     closeSync(fd);
-    rmSync(dir, { recursive: true, force: true });
+    at.remove();
   }
 }
 
@@ -230,19 +248,67 @@ test("a run that dies 700 ms after it started its server leaves no server behind
 });
 
 // Orphans go to pid 1 on macOS, where the stack runs; a Linux session can hand them to another process.
-test("a run that dies before any sample saw its server leaves no server behind", { skip: process.platform !== "darwin" }, async () => {
+const ORPHANS = { skip: process.platform !== "darwin" };
+test("a run that dies before any sample saw its server leaves no server behind", ORPHANS, async () => {
   assert.equal(await crashed(0), true);
 });
 
-test("the search for lost servers leaves one that belongs to someone else alone", async () => {
-  // The same command in this directory, with its parent (this test) alive.
-  const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "scripts/local/dev-local.mjs"], { cwd: REPO_ROOT, stdio: "ignore" });
+/** Runs `args` under node in `cwd` and waits until its shell is gone, so that it has no parent. */
+function orphan(args, cwd) {
+  const shell = spawnSync("sh", ["-c", 'node "$@" >/dev/null 2>&1 </dev/null & echo $!', "sh", ...args], { cwd, encoding: "utf8", timeout: 10_000, killSignal: "SIGKILL" });
+  return Number(shell.stdout.trim());
+}
+const nextDev = (port) => [NEXT, "dev", "--hostname", "127.0.0.1", "--port", String(port)];
+
+test("the search for lost servers kills only one launched for the app's port, and only after a run that did not end cleanly", ORPHANS, async () => {
+  const at = checkout();
+  const survivors = async (exit) => {
+    let pids = [];
+    try {
+      const run = superviseChild(process.execPath, ["-e", `setTimeout(() => process.exit(${exit}), 1500)`], { env: process.env, log: () => {}, finder: at.finder });
+      pids = [nextDev(3200), [ESLINT, DEV_LOCAL], nextDev(3140)].map((args) => orphan(args, at.root));
+      const listed = new Map(processTable().map((entry) => [entry.pid, entry.ppid]));
+      assert.deepEqual(pids.map((pid) => listed.get(pid)), [1, 1, 1], "all three run without a parent");
+      assert.equal(await run, exit);
+      return pids.map(alive);
+    } finally {
+      for (const pid of pids) if (pid > 0 && alive(pid)) process.kill(pid, "SIGKILL");
+    }
+  };
   try {
-    assert.equal(await superviseChild(process.execPath, ["-e", ""], { env: process.env, log: () => {} }), 0);
+    assert.deepEqual(await survivors(1), [true, true, false]);
+    assert.deepEqual(await survivors(0), [true, true, true]);
+  } finally {
+    at.remove();
+  }
+});
+
+test("the search for lost servers leaves one that still has its parent alone", async () => {
+  const at = checkout();
+  const other = spawn("node", [DEV_LOCAL], { cwd: at.root, stdio: "ignore" });
+  try {
+    assert.equal(await superviseChild(process.execPath, ["-e", "process.exit(1)"], { env: process.env, log: () => {}, finder: at.finder }), 1);
     assert.equal(alive(other.pid), true);
   } finally {
     other.kill("SIGKILL");
+    at.remove();
   }
+});
+
+test("a command is an app server only when it is one, not when it mentions one", () => {
+  const next = "node /w/node_modules/.bin/../.pnpm/next@16/node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port";
+  for (const line of [
+    "/bin/sh -c scripts/local/dev-local.sh", "bash scripts/local/dev-local.sh", "bash scripts/local/candidate-env.sh node scripts/local/dev-local.mjs",
+    "bash --noprofile --norc -c set -euo pipefail; exec -- \"$@\" candidate-env node scripts/local/dev-local.mjs", "node scripts/local/dev-local.mjs",
+    "node /opt/bin/pnpm exec next dev --hostname 127.0.0.1 --port 3140", "/bin/sh /w/node_modules/.bin/next dev --hostname 127.0.0.1 --port 3140", `${next} 3140`,
+  ]) assert.equal(appServerKind(line), "launch", line);
+  assert.equal(appServerKind("next-server (v16.5.3)"), "server");
+  const lint = readFileSync(join(REPO_ROOT, ".github/workflows/rebuild-source.yml"), "utf8").split("\n").find((line) => line.includes("run lint")).replace(/^ *run: /, "");
+  assert.match(lint, /scripts\/local\/dev-local\.mjs/);
+  for (const line of [
+    lint, "node /opt/bin/pnpm exec eslint scripts/local/dev-local.mjs", "vim scripts/local/dev-local.sh", "node --check scripts/local/dev-local.mjs",
+    `${next} 3200`, `${next} 31400`, "next dev", "grep next-server log", "node -e 0 scripts/local/dev-local.mjs",
+  ]) assert.equal(appServerKind(line), null, line);
 });
 
 const row = (pid, ppid, pgid, started = "Mon 1") => ({ pid, ppid, pgid, started, zombie: false });
@@ -282,18 +348,22 @@ test("a group is not ours once nobody of ours is in it, even when its leader's p
   assert.deepEqual(other.sample(), [12], "a stranger now leads the group");
 });
 
-test("an app server no sample caught is found by its command, its directory and its missing parent", () => {
+test("an app server no sample caught is found by its command, its directory, its port and its missing parent", () => {
   const before = [row(20, 1, 20)];
-  const rows = [row(20, 1, 20), row(21, 1, 21), row(22, 1, 22), row(23, 1, 23), row(24, 5, 24), row(25, 1, 25)];
+  const rows = [row(20, 1, 20), row(21, 1, 21), row(22, 1, 22), row(23, 1, 23), row(24, 5, 24), ...[25, 31, 32, 33, 34, 35].map((pid) => row(pid, 1, pid))];
   const server = "node scripts/local/dev-local.mjs";
-  const command = new Map([[20, server], [21, server], [22, "node next/dist/bin/next dev --port 3140"], [23, "node other.mjs"], [24, server], [25, "next-server (v16)"]]);
-  const at = { 21: "/here", 22: "/elsewhere", 23: "/here", 25: null };
+  const command = new Map([[20, server], [21, server], [22, server], [23, "node other.mjs"], [24, server],
+    ...[25, 31, 32, 33, 34].map((pid) => [pid, "next-server (v16)"]), [35, "node /here/next/dist/bin/next dev --hostname 127.0.0.1 --port 3200"]]);
+  const at = { 21: "/here", 22: "/elsewhere", 23: "/here", 25: null, 31: "/here", 32: "/here", 33: "/here", 34: "/here", 35: "/here" };
+  const listens = { 25: [3140], 31: [3140], 32: [3200], 33: [], 34: null };
   const asked = [];
-  const find = orphanFinder(before, { root: "/here", commands: (pids) => { asked.push(...pids); return command; }, directory: (pid) => at[pid] });
+  const find = orphanFinder(before, { root: "/here", commands: (pids) => { asked.push(...pids); return command; }, directory: (pid) => at[pid], ports: (pid) => listens[pid] });
   const { ours, unsure } = find(rows);
-  assert.deepEqual([ours.map((r) => r.pid), unsure.map((r) => r.pid)], [[21], [25]]);
-  assert.deepEqual(asked, [21, 22, 23, 25], "one that ran before, or has a parent, is never looked at");
+  assert.deepEqual([ours.map((r) => r.pid), unsure.map((r) => r.pid)], [[21, 31], [25, 33, 34]]);
+  assert.deepEqual(asked, [21, 22, 23, 25, 31, 32, 33, 34, 35], "one that ran before, or has a parent, is never looked at");
 });
+
+const left = (more = {}) => ({ pids: [], unsure: [], groups: [], reason: undefined, ...more });
 
 test("the end of a run is confirmed by two quiet looks; what cannot be killed or placed is reported", async () => {
   const killed = [];
@@ -304,19 +374,66 @@ test("the end of a run is confirmed by two quiet looks; what cannot be killed or
     return endTree(tree, { kill: (pid) => killed.push(pid), within: 300, ...options });
   };
   const start = [row(10, 1, 10), row(11, 10, 11)];
-  assert.deepEqual(await over([start, [row(11, 1, 11)], []]), { pids: [], reason: undefined });
+  assert.deepEqual(await over([start, [row(11, 1, 11)], []]), left());
   assert.deepEqual(killed.splice(0), [11]);
-  assert.deepEqual(await over([start, [row(11, 1, 11)]]), { pids: [11], reason: undefined });
-  assert.deepEqual(await over([start, []], { orphans: () => ({ ours: [], unsure: [row(30, 1, 30)] }) }), { pids: [30], reason: undefined });
+  assert.deepEqual(await over([start, [row(11, 1, 11)]]), left({ pids: [11] }));
+  assert.deepEqual(await over([start, []], { orphans: () => ({ ours: [], unsure: [row(30, 1, 30)] }) }), left({ unsure: [30] }));
+  assert.ok(!killed.includes(30), "never killed");
   // One failed read is retried.
   killed.length = 0;
-  assert.deepEqual(await over([start, new Error("no list"), [row(11, 1, 11)], []]), { pids: [], reason: undefined });
+  assert.deepEqual(await over([start, new Error("no list"), [row(11, 1, 11)], []]), left());
   assert.deepEqual(killed.splice(0), [11]);
   // The list never comes back: each recorded process is checked by itself. 11 is still ours, 10 is someone else's now.
   const gone = new Set();
   const single = { kill: (pid) => { killed.push(pid); gone.add(pid); }, alive: (pid) => pid > 0 && !gone.has(pid), started: (pid) => (pid === 11 ? "Mon 1" : "Tue 2") };
-  assert.deepEqual(await over([start, new Error("no list")], single), { pids: [], reason: "no list" });
+  assert.deepEqual(await over([start, new Error("no list")], single), left({ reason: "no list" }));
   assert.deepEqual(killed, [11]);
+  // Without a list, what cannot be matched is told apart from what is ours, and is never killed.
+  killed.length = 0;
+  const blind = (living, started) => over([start, new Error("no list")], { alive: (pid) => living.includes(pid), started });
+  assert.deepEqual(await blind([-11], () => null), left({ groups: [11], reason: "no list" }), "the leader is gone, a member lives");
+  assert.deepEqual(await blind([11, -11], () => "Tue 2"), left({ reason: "no list" }), "a stranger holds the pid and leads the group");
+  assert.deepEqual(await blind([11, -11], () => null), left({ unsure: [11], reason: "no list" }), "alive, start time unreadable");
+  assert.deepEqual(killed, []);
+});
+
+test("a slow process list still gets its second quiet look, and a server that look finds is not missed", async () => {
+  const slowly = async (looks) => {
+    const tables = [[row(10, 1, 10), row(11, 10, 11)], ...looks];
+    const tree = trackTree(10, () => {
+      if (tables.length <= looks.length) for (const until = Date.now() + 40; Date.now() < until;) { /* a list slower than the deadline */ }
+      return tables.shift() ?? [];
+    });
+    tree.sample();
+    let asked = 0;
+    const orphans = (rows) => { asked += 1; return { ours: rows.filter((entry) => entry.pid === 12), unsure: [] }; };
+    return { ...await endTree(tree, { kill: () => {}, orphans, within: 60 }), asked };
+  };
+  assert.deepEqual(await slowly([[row(11, 1, 11)], [], []]), { ...left(), asked: 3 });
+  assert.deepEqual((await slowly([[row(11, 1, 11)], [], [row(12, 1, 12)]])).pids, [12]);
+});
+
+test("once the child has gone, its bare pid is nobody's proof", () => {
+  const stranger = trackTree(5000, () => [row(5000, 1, 5000, "Tue 2")]);
+  stranger.exited();
+  assert.deepEqual([stranger.sample(), stranger.recorded()], [[], []]);
+  const tables = [[row(10, 1, 10), row(11, 10, 11)], [row(10, 1, 10, "Tue 2"), row(11, 1, 11)]];
+  const recorded = trackTree(10, () => tables.shift());
+  recorded.sample();
+  recorded.exited();
+  assert.deepEqual(recorded.sample(), [11], "what was recorded is still ours");
+});
+
+test("a kept lock offers kill -9, and carries a pid, only for what is confirmed to be the run's", () => {
+  const kept = [];
+  const release = { keep: (...args) => { kept.push(args); return "CLEAR"; } };
+  const all = keepLock(release, { pids: [4], unsure: [5], groups: [6], reason: "no list" });
+  assert.match(all, /pid 4 may still be running, pid 5 is alive and could not be identified, process group 6 may still have members \(no list\)/);
+  assert.match(all, /kill -9 4\. Look at what could not be identified before you stop it: ps -p 5; pgrep -l -g 6\./);
+  assert.match(all, /check that nothing listens on 127\.0\.0\.1:3140 .* clear the lock with: CLEAR$/);
+  assert.doesNotMatch(keepLock(release, { pids: [], unsure: [5], groups: [6] }), /kill -9/);
+  assert.deepEqual(kept.map(([pid]) => pid), [4, undefined]);
+  assert.match(kept[1][1], /ENDED, .*nothing listens on 127\.0\.0\.1:3140/);
 });
 
 test("when the process list cannot be read at the end, the recorded server is still killed and the run is not confirmed clean", async () => {
@@ -324,7 +441,7 @@ test("when the process list cannot be read at the end, the recorded server is st
   const table = () => { if (broken) throw new Error("the process list could not be read"); return processTable(); };
   const run = await supervised("", { timeout: 1_500, grace: 200, table, end: (tree, options) => { broken = true; return endTree(tree, { ...options, within: 500 }); } });
   assert.equal(run.serverGone, true);
-  assert.deepEqual(run.stillRunning, { pids: [], reason: "the process list could not be read" });
+  assert.deepEqual(run.stillRunning, left({ reason: "the process list could not be read" }));
   assert.match(run.error, /timed out after 1500 ms; and it is not confirmed that everything it started is gone/);
 });
 

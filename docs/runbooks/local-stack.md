@@ -205,19 +205,26 @@ Ctrl-C, `kill` or the 15-minute limit stops a run in order:
 
 1. Playwright is asked to clean up and gets 45 seconds.
 2. Whatever is left of the run is killed by pid. A pid is killed only when its start time is
-   the recorded one. This also finds an app server of this checkout that lost its parent.
+   the recorded one. Unless Playwright ended by itself with exit code 0, this also finds an
+   app server of this checkout that lost its parent. It must have been launched by the exact
+   commands of `dev-local.sh`, or be a Next server that listens on 3140. A server on another
+   port, or a command that only names those files (a lint run), is left alone.
 3. Port 3140 must stay free for 3 seconds, so a server that was still starting is seen.
 4. The stack is checked again and the undo journal is replayed.
 5. The lock is released.
 
 The exit code is 130 for Ctrl-C, 143 for `kill` and 1 for the limit. A signal that arrives
-after the tests finished ends the run with the same code, not with `ok`.
+after the tests finished but before the result is printed ends the run with the same code,
+whether the tests passed or failed, and never with `ok`.
 
 A kept lock: when a process of the run may still be alive, or a server of this checkout still
-holds 3140, the runner prints `the stack lock is KEPT` with the pids, how to stop them and
-the command that clears the lock. The lock then carries the first of those pids, so the next
-command is refused and names it. Stop the process, check that nothing listens on 3140, then
-clear the lock with the printed command. A listener that belongs to another checkout fails
+holds 3140, the runner prints `the stack lock is KEPT` with what may be alive and the command
+that clears the lock. It offers `kill -9` only for a pid that is confirmed to be the run's.
+A pid or a process group it could not identify comes with a command to look at it first. The
+lock carries the first confirmed pid, or the runner's own pid when there is none, and the next
+command is refused with the reminder to check 3140. A dead pid in that refusal does not mean
+the app server is gone. Stop what is left, check that nothing listens on 3140, then clear the
+lock with the printed command. A listener that belongs to another checkout fails
 the run but does not keep the lock.
 
 What a browser run does not cover:

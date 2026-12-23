@@ -59,7 +59,7 @@ function refusal(dir, alive) {
 }
 
 /**
- * Takes the lock or throws. Returns a release function, with `keep(pid)` to leave the lock in place instead.
+ * Takes the lock or throws. Returns a release function, with `keep(pid, note)` to leave the lock in place instead.
  * @param {{ home?: string, command: string, worktree: string, pid?: number, alive?: (pid: number) => boolean, signals?: boolean }} options
  */
 export function acquireStackLock({
@@ -99,9 +99,10 @@ export function acquireStackLock({
   const release = () => { if (letGo()) rmSync(dir, { recursive: true, force: true }); };
   // For a run that ends while something it started may still use the stack: the lock stays,
   // in the name of that process when it is known, so a refused run reads who is alive.
-  // Returns the command that clears it.
-  release.keep = (survivor = pid) => {
-    if (letGo()) publish({ ...owner, pid: survivor });
+  // `note` joins the command, because checkouts with an older copy of this file print only
+  // that. Returns the command that clears the lock.
+  release.keep = (survivor = pid, note = "") => {
+    if (letGo()) publish({ ...owner, pid: survivor, command: note ? `${command}; ${note}` : command });
     return clearCommand(dir);
   };
   if (signals) {

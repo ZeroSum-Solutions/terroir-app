@@ -710,7 +710,7 @@ async function phaseRun(argv, { history = HISTORY, ...steps } = {}) {
     await phase.main(argv, {
       lock: (options) => {
         const release = acquireStackLock({ ...options, home });
-        return Object.assign(() => { events.push("release"); release(); }, { keep: (pid) => { events.push("keep"); return release.keep(pid); } });
+        return Object.assign(() => { events.push("release"); release(); }, { keep: (...kept) => { events.push("keep"); return release.keep(...kept); } });
       },
       check: checking(history), readers: () => ({}), confirm: () => "7", verify: step("verify", { marker: "m", systemIdentifier: "7" }),
       sql: step("sql", PASSED), live: step("live", PASSED), browse: step("browse", PASSED), unchanged: step("unchanged"), recover: step("recover"),
@@ -775,16 +775,17 @@ test("while the app server may be alive the lock stays in its name, whatever thr
       assert.deepEqual(run.events, ["verify", "browse", "unchanged", "recover", "keep"]);
       assert.equal(run.owner.pid, survivor);
       assert.throws(run.next, new RegExp(`locked by pid ${survivor} .*that pid is running`));
-      assert.match(run.printed, new RegExp(`the stack lock is KEPT: pid ${survivor} .*kill -9 ${survivor}.*clear the lock with: rm -rf '${lockDirFor(run.home)}'`));
+      assert.match(run.printed, new RegExp(`the stack lock is KEPT: .*pid ${survivor} .*kill -9 ${survivor}.*clear the lock with: rm -rf '${lockDirFor(run.home)}'`));
     } finally {
       run.clean();
     }
   }
   // Nobody can be named: the lock still stays.
   const unknown = await phaseRun([SCOPE], { browse: () => { throw Object.assign(new Error("x"), { stillRunning: { pids: [], reason: "the process list could not be read" } }); } });
+  assert.throws(unknown.next, /locked by pid \d+ \(verify:phase e2e\/pilot-scope\.test\.ts; ENDED, .*check that nothing listens on 127\.0\.0\.1:3140/);
   unknown.clean();
   assert.equal(unknown.owner.pid, process.pid);
-  assert.match(unknown.printed, /KEPT: processes of the browser run may still be using the stack \(the process list could not be read\)/);
+  assert.match(unknown.printed, /KEPT: .*nothing could be named \(the process list could not be read\)/);
   // An ordinary failure, another checkout's listener on 3140 included, releases it.
   const plain = await phaseRun([SCOPE], { browse: () => { throw new Error("127.0.0.1:3140 is still in use after the browser run"); } });
   plain.clean();
@@ -799,6 +800,23 @@ test("a stop signal that arrives after the tests finished ends the run with its 
   assert.equal(run.code, 143);
   assert.doesNotMatch(run.printed, /verify:phase ok/);
   assert.equal(run.owner, null);
+});
+
+test("a real stop signal during the checks after a failed run ends with its exit code too", async () => {
+  // Sent to this process while the synchronous checks run: Node hands it over only on a later turn.
+  const recover = () => { process.kill(process.pid, "SIGTERM"); };
+  const failures = { "failed tests": { browse: { ...PASSED, failed: 1 } }, "a run that threw": { browse: () => { throw new Error("no browser"); } }, "a pass": {} };
+  for (const [name, steps] of Object.entries(failures)) {
+    const run = await phaseRun([SCOPE], { ...steps, recover });
+    run.clean();
+    assert.equal(run.code, 143, name);
+    assert.doesNotMatch(run.printed, /verify:phase ok/, name);
+    assert.equal(run.owner, null, name);
+  }
+});
+
+test("the usage text names every flag", () => {
+  assert.throws(() => phase.classify([]), /--project=<name>.*--allow-legacy-history/);
 });
 
 test("a temporary folder that cannot be removed does not keep the lock", async () => {
