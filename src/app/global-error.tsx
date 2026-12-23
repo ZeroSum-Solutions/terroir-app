@@ -5,7 +5,7 @@
  *
  * App Router's last-resort error handler. Catches errors thrown in
  * the root layout or in the error tree itself (which a regular
- * error.tsx can't see). Reports to Sentry and renders a minimal
+ * error.tsx can't see). Reports to Sentry when a DSN is set and renders a minimal
  * Terroir-branded fallback.
  *
  * Styling is inline because this component renders its own <html>
@@ -18,6 +18,7 @@
 
 import * as Sentry from "@sentry/nextjs";
 import { useEffect, useLayoutEffect } from "react";
+import { opaqueDigest } from "@/lib/observability/opaque-digest";
 import { applyStoredTheme, GLOBAL_ERROR_SCRIPT } from "@/lib/security/inline-scripts";
 import { STANDALONE_PALETTE, type StandalonePalette } from "@/lib/theme/theme-colors";
 
@@ -38,6 +39,8 @@ export default function GlobalError({
   useEffect(() => {
     Sentry.captureException(error);
   }, [error]);
+
+  const reference = opaqueDigest(error);
 
   return (
     <html lang="en">
@@ -78,10 +81,11 @@ export default function GlobalError({
               margin: "0 0 24px",
             }}
           >
-            An unexpected error occurred. The team has been notified — if this
-            keeps happening, reach out and share what you were doing.
+            Terroir could not open this page. Go back home and try again. If
+            this keeps happening, tell whoever looks after Terroir for you what
+            you were doing{reference ? " and give them the reference below" : ""}.
           </p>
-          {error.digest ? (
+          {reference ? (
             <p
               style={{
                 fontSize: "11px",
@@ -93,7 +97,7 @@ export default function GlobalError({
                 margin: "0 0 24px",
               }}
             >
-              Reference: {error.digest}
+              Reference: {reference}
             </p>
           ) : null}
           {/* global-error.tsx runs when the root layout has crashed.

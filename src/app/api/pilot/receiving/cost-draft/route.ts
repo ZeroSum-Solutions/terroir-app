@@ -4,6 +4,7 @@ import { canReceiveCost, readCostRecord, writeCostRecord } from "@/adapters/pilo
 import { costDraftWriteSchema } from "@/domains/pilot/receiving/cost-contract";
 import { readPilotJson, pilotBodyResponse } from "@/lib/pilot/request-body";
 import { isReceivingError } from "@/domains/pilot/receiving";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 async function handle(request: Request, write: boolean): Promise<Response> {
   try {
@@ -29,6 +30,7 @@ async function handle(request: Request, write: boolean): Promise<Response> {
       || final.context.venueId !== scope.venueId || !await canReceiveCost(client, scope, final.actorId)) return pilotJson("Pilot access is not assigned.", 403);
     return Response.json({ scope, record: value }, { headers: NO_STORE });
   } catch (error) {
+    noteFailure(error);
     const body = pilotBodyResponse(error); if (body) return body;
     if (isReceivingError(error)) {
       if (error.code === "STOCK_PERMISSION_DENIED") return pilotJson("Pilot access is not assigned.", 403);

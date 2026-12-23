@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { exportWorkspace, id, scope } from "@/domains/custody/inventory-export.fixtures.test-helper";
-import type { StockWorkspace } from "@/domains/custody/stock-read";
+import { FINISHED_BOTTLES_MAX, STOCK_ROW_CAP, StockTooLargeError, stockTooLargeSchema, stockWorkspaceSchema, type StockWorkspace } from "@/domains/custody/stock-read";
 import { fakeScopeClient, fakeVenueGrant, type FakeResult } from "@/test/fixtures/pilot-scope-client";
 import { GET } from "./route";
 
@@ -147,5 +147,53 @@ describe("GET stock final authority after the complete deferred read", () => {
     state.waiting.resolve(state.stock);
     try { await expectNeutral(await state.response, 503, "Pilot data is temporarily unavailable."); }
     finally { error.mockRestore(); }
+  });
+});
+
+describe("GET stock past the cap, and finished bottles by id", () => {
+  const url = (ids: string[] = []) => new Request(`http://localhost/api/pilot/stock?businessId=${scope.tenantId}&venueId=${scope.venueId}${ids.map((value) => `&bottleId=${value}`).join("")}`);
+
+  it("answers live stock past the cap with its own code, whose stock it is, and where to look instead", async () => {
+    authority();
+    mock.read.mockRejectedValue(new StockTooLargeError());
+    const response = await GET(url());
+    expect(response.status).toBe(413);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    const body = stockTooLargeSchema.parse(await response.json());
+    expect(body).toMatchObject({ code: "stock_too_large", actorUserId: id(90), scope });
+    expect(body.message).toContain("page by page");
+  });
+
+  it("says nothing about the venue when access was lost while reading past the cap", async () => {
+    const { grant } = authority();
+    mock.read.mockImplementation(async () => { grant.can_view_catalog = false; throw new StockTooLargeError(); });
+    await expectNeutral(await GET(url()), 403, "Pilot access is not assigned.");
+  });
+
+  it("answers a venue exactly at the cap with a finished bottle on top", async () => {
+    authority();
+    const full = exportWorkspace(), row = full.bottles[0];
+    full.bottles = Array.from({ length: STOCK_ROW_CAP + 1 }, (_, n) => ({ ...row, bottle: { ...row.bottle, bottleId: id(100_000 + n),
+      ...(n === STOCK_ROW_CAP ? { status: "closed" as const, remainingMl: 0 } : {}) } }));
+    mock.read.mockResolvedValue(full);
+    const response = await GET(url([id(100_000 + STOCK_ROW_CAP)]));
+    expect(response.status).toBe(200);
+    expect((await response.json()).bottles).toHaveLength(STOCK_ROW_CAP + 1);
+    // The room on top is for finished bottles only: one more live bottle is still refused.
+    full.bottles[STOCK_ROW_CAP] = { ...row, bottle: { ...row.bottle, bottleId: id(100_000 + STOCK_ROW_CAP) } };
+    expect(stockWorkspaceSchema.safeParse(full).success).toBe(false);
+  });
+
+  it("passes the finished bottles asked for to the reader, each once", async () => {
+    const { client } = authority();
+    mock.read.mockResolvedValue(exportWorkspace());
+    expect((await GET(url([id(41), id(42), id(41)]))).status).toBe(200);
+    expect(mock.read).toHaveBeenCalledWith(client, scope, undefined, [id(41), id(42)]);
+  });
+
+  it.each([["a value that is not an id", ["bad),or(1"]], ["too many ids", Array.from({ length: FINISHED_BOTTLES_MAX + 1 }, (_, n) => id(100 + n))]])("refuses %s before reading stock", async (_what, ids) => {
+    authority();
+    await expectNeutral(await GET(url(ids)), 400, "Choose a valid stock request.");
+    expect(mock.read).not.toHaveBeenCalled();
   });
 });

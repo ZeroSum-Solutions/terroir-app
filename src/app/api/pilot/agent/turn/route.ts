@@ -15,6 +15,7 @@ import {
 import { resolveTurnAssistant } from "./assistant";
 import { earlierProposal } from "./earlier-proposal";
 import { turnRequestSchema, type TurnRequest } from "./turn-request";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 /**
  * Built only when the turn proposes (a receipt or an exact count), on the person's session with a propose-only
@@ -90,7 +91,7 @@ export async function POST(request: Request): Promise<Response> {
     const parsed = turnRequestSchema.safeParse(await readPilotJson(request));
     if (!parsed.success) return pilotJson("Check the message details.", 400);
     const assistant = resolveTurnAssistant(client);
-    if (!assistant) return pilotJson("The assistant is not configured.", 503);
+    if (!assistant) { noteFailure(null, "ASSISTANT_NOT_CONFIGURED"); return pilotJson("The assistant is not configured.", 503); }
     const body: TurnRequest = parsed.data;
     const owner = { userId: canonicalId(actorUserId), actorId: canonicalId(actorId),
       businessId: canonicalId(scope.businessId), venueId: canonicalId(scope.venueId) };
@@ -142,6 +143,7 @@ export async function POST(request: Request): Promise<Response> {
       const context = snapshotTurnContext(built);
       if (!context || !contextMatches(context, expected)) {
         await failQuietly(store, expected.scope, key);
+        noteFailure(null, "ASSISTANT_CONTEXT_MISMATCH");
         return pilotJson(ASSISTANT_UNAVAILABLE, 503);
       }
       const result = await runTurn({
@@ -153,6 +155,7 @@ export async function POST(request: Request): Promise<Response> {
       completion = turnCompletion(result, message);
       answer = proposalJson({ ...reply, result, message });
     } catch (error) {
+      noteFailure(error); // Before the clean-up call, which would hide the call that failed.
       await failQuietly(store, expected.scope, key);
       throw error;
     }
