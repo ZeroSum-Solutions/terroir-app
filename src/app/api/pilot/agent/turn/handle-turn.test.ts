@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createProposalOnlyWriter } from "@/adapters/agents/proposal-only-client";
 import { DEFAULT_ALLOWED_DATA_CLASSES, type ServerProviderConfig } from "@/adapters/llm/pilot-model";
 import { TURN_UNSURE_TEXT, deriveConversationId, type ModelStep, type TurnContext } from "@/domains/agents/conversation";
+import { SIMPLER_NOTICE } from "@/domains/agents/conversation/read-labels";
 import { APPROVAL, PACKAGE, fakeTools } from "@/domains/agents/conversation/turn-fakes.test-helper";
 import { proposalView } from "@/domains/agents/proposal-view.test-helper";
 import { FAKE_BUSINESS_B, FAKE_VENUE_B1, fakeScopeClient, fakeVenueGrant } from "@/test/fixtures/pilot-scope-client";
@@ -49,6 +50,17 @@ function assistant(next: (index: number) => unknown, contextFor: (turn: number) 
 }
 const plays = (...steps: ModelStep[]) => assistant((index) => steps[index]);
 
+const CONFIG: ServerProviderConfig = { provider: "anthropic", model: "claude-test-1", baseUrl: "https://api.anthropic.com", apiKey: "sk-ant-route-test" };
+const policyPort = { check: async () => ({ allowed: true, provider: "anthropic" as const, model: CONFIG.model, consentRevision: "c-1",
+  allowedDataClasses: DEFAULT_ALLOWED_DATA_CLASSES, maxOutboundChars: 12_000, deadlineMs: 5_000, budgetRemainingCents: 50, reserveSpend: () => true }) };
+
+/** The real live model over a fake provider. */
+async function live(fetchImpl: typeof fetch) {
+  const actual = await vi.importActual<typeof import("./assistant")>("./assistant");
+  resolveAssistantMock.mockImplementation((client) => ({
+    ...actual.resolveTurnAssistant(client, { tools: fakeTools(), providerConfig: CONFIG, policyPort, fetchImpl })!, buildContext: async () => placedContext() }));
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   store = resetConversationStore();
@@ -86,6 +98,15 @@ describe("limits", () => {
     const other = await ask();
     expect(other.status).toBe(200);
     expect(await other.json()).toMatchObject({ conversation: { id }, result: { kind: "answer", text: "Six." } });
+  });
+
+  it("gives a failed turn its outcome at the limit and doesn't run it again", async () => {
+    options = { trace, limiter: createTurnLimiter({ person: 1 }) };
+    const model = assistant(() => { throw new Error("down"); });
+    await ask();
+    expect(stored()).toMatchObject({ status: "failed" });
+    expect(await (await ask()).json()).toMatchObject({ replay: true, turn: { status: "failed" } });
+    expect(model).toHaveBeenCalledTimes(1);
   });
 
   it("still gives a finished turn its outcome at the limit, and not a changed one", async () => {
@@ -131,17 +152,6 @@ describe("limits", () => {
 });
 
 describe("deadline", () => {
-  const CONFIG: ServerProviderConfig = { provider: "anthropic", model: "claude-test-1", baseUrl: "https://api.anthropic.com", apiKey: "sk-ant-route-test" };
-  const policyPort = { check: async () => ({ allowed: true, provider: "anthropic" as const, model: CONFIG.model, consentRevision: "c-1",
-    allowedDataClasses: DEFAULT_ALLOWED_DATA_CLASSES, maxOutboundChars: 12_000, deadlineMs: 5_000, budgetRemainingCents: 50, reserveSpend: () => true }) };
-
-  /** The real live model over a fake provider. */
-  async function live(fetchImpl: typeof fetch) {
-    const actual = await vi.importActual<typeof import("./assistant")>("./assistant");
-    resolveAssistantMock.mockImplementation((client) => ({
-      ...actual.resolveTurnAssistant(client, { tools: fakeTools(), providerConfig: CONFIG, policyPort, fetchImpl })!, buildContext: async () => placedContext() }));
-  }
-
   it("ends a turn whose provider hangs, stores it as failed, and asks nothing more", async () => {
     vi.stubEnv("TERROIR_AGENT_MODEL", "live");
     try {
@@ -202,6 +212,25 @@ describe("deadline", () => {
     ready({ rpc });
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(rpc).not.toHaveBeenCalled();
+  });
+});
+
+describe("a provider that can't be used", () => {
+  it("falls back once, tells the person in the reply and the stored turn, and names the fault in the trace", async () => {
+    vi.stubEnv("TERROIR_AGENT_MODEL", "live");
+    try {
+      const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ content: [{ type: "tool_use", id: "t1", name: "stock_adjust", input: {} }] }),
+        { headers: { "content-type": "application/json" } }));
+      await live(fetchImpl);
+      const body = await (await ask({ ...FIRST_TURN, message: "help" })).json();
+      expect(body.result).toMatchObject({ kind: "answer", simpler: true });
+      expect(body.message.endsWith(` ${SIMPLER_NOTICE}`)).toBe(true);
+      expect(stored()).toMatchObject({ status: "answered", replyText: body.message });
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      expect(trace.records).toEqual([expect.objectContaining({ mode: "live", fallback: "unoffered_tool", outcome: "answer", steps: 2 })]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

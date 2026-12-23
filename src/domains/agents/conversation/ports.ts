@@ -51,7 +51,7 @@ export type ModelTurnReport = Readonly<{
   model: string | null;
   /** Why the live model was first replaced in this turn, or null. */
   fallback: FallbackReason | null;
-  /** Whether the latest step came from the simpler, guided assistant standing in for the live one. */
+  /** Whether the latest step came from the simpler, guided assistant standing in for a live one this venue may use. */
   simpler: boolean;
   /** What the turn reserved for provider calls: an estimate, not a bill. */
   costCents: number;

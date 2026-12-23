@@ -60,16 +60,21 @@ export type LivePilotModelOptions = Readonly<{
   stepCostCents?: number;
 }>;
 
-function policyAllowsConfig(policy: TenantProviderPolicy, config: ServerProviderConfig, stepCostCents: number): boolean {
+function policyAllowsConfig(policy: TenantProviderPolicy, config: ServerProviderConfig): boolean {
   if (!policy.allowed) return false;
   if (!policy.consentRevision || policy.consentRevision.trim().length === 0) return false;
   // Without the words of the question there is nothing to ask a provider.
   if (!policy.allowedDataClasses.includes("conversation_text")) return false;
   if (policy.provider !== config.provider) return false;
   if (policy.model !== config.model) return false;
-  if (!Number.isFinite(policy.budgetRemainingCents) || policy.budgetRemainingCents < stepCostCents) return false;
   return true;
 }
+
+const hasBudget = (policy: TenantProviderPolicy, stepCostCents: number) =>
+  Number.isFinite(policy.budgetRemainingCents) && policy.budgetRemainingCents >= stepCostCents;
+
+/** Where the live model isn't set up or allowed, the guided one is the assistant, so nobody is told that it stood in. */
+const NOT_A_STAND_IN: ReadonlySet<FallbackReason> = new Set(["not_configured", "not_permitted"]);
 
 /**
  * Live `ModelPort` with per-step tenant consent/budget preflight, explicit
@@ -96,7 +101,7 @@ export function createLivePilotModel(options: LivePilotModelOptions): TurnModel 
   const runFallback = async (reason: FallbackReason, input: ModelInput, signal: AbortSignal | undefined): Promise<ModelStep> => {
     signal?.throwIfAborted();
     fallback ??= reason;
-    simpler = true;
+    simpler = !NOT_A_STAND_IN.has(reason);
     const step = await options.fallbackModel.next(input, signal);
     if (step.kind === "propose") proposalEmitted = true;
     return step;
@@ -120,9 +125,10 @@ export function createLivePilotModel(options: LivePilotModelOptions): TurnModel 
         return runFallback("policy_unavailable", input, signal);
       }
 
-      if (!policyAllowsConfig(policy, options.config, stepCostCents)) {
+      if (!policyAllowsConfig(policy, options.config)) {
         return runFallback("not_permitted", input, signal);
       }
+      if (!hasBudget(policy, stepCostCents)) return runFallback("spend_refused", input, signal);
 
       signal?.throwIfAborted();
       let spendReserved = false;

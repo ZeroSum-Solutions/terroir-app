@@ -127,6 +127,20 @@ describe("a reply the turn can't use", () => {
     expect(turn.model.report!()).toMatchObject({ mode: "live", fallback: code, simpler: true, costCents: 2 });
   });
 
+  it.each([
+    ["the venue doesn't allow a provider", { allowed: false }, "not_permitted", false],
+    ["the venue's budget is used up", { budgetRemainingCents: 0 }, "spend_refused", true],
+    ["the spend is refused", { reserveSpend: () => false }, "spend_refused", true],
+  ])("when %s, asks no provider, and says a simpler assistant answered only if one was expected", async (_case, policy, fallback, told) => {
+    const provider = scriptedProvider([sayOf("Four.")]);
+    const model = createLivePilotModel({ config: ANTHROPIC_CFG, policyPort: { check: async () => makePolicy(policy) },
+      fallbackModel: scriptedFallback([{ kind: "say", text: "Four." }]).model, fetchImpl: provider.fetchImpl });
+    const result = await runTurn({ context: turnContext(), message: "How many?", history: [], model, tools: realTools(), writer: recordingWriter().writer });
+    expect(provider.bodies).toHaveLength(0);
+    expect(model.report!()).toMatchObject({ fallback, simpler: told, costCents: 0 });
+    expect(turnResultMessage(result).includes("so a simpler one did.")).toBe(told);
+  });
+
   it("falls back on the first unusable reply when the turn's one fault is already spent", async () => {
     const provider = scriptedProvider([callOf("bottle_history", { bottleId: 7 }), BAD_REPLIES.malformed_step]);
     const turn = ask(provider.fetchImpl, {}, [{ kind: "say", text: "I can’t tell." }]);
