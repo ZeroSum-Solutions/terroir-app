@@ -7,14 +7,20 @@ import { correctionSubmissionSchema, type ReceiptHistoryRow } from "@/domains/pi
 import { readCorrectionState, saveCorrectionState, beginCorrectionOperation,advanceCorrectionOutcome,clearCorrectionOperation,type CorrectionState } from "@/domains/pilot/receiving/correction-recovery";
 import { receivingScopeSchema, type ReceivingScope } from "@/domains/pilot/receiving/review-draft";
 import { submitCorrection } from "./history-api";
-import type { LookupCandidateView } from "./receiving-api";
+import type { LookupCandidateView, LookupOutcome } from "./receiving-api";
+import { ReplacementFields } from "./history/replacement-fields";
+import { useOriginalCosts, type OriginalCosts } from "./history/use-original-costs";
 import { INPUT } from "./receiving-styles";
 import { formatVenueTime } from "../today/venue-time";
 import { shortRef } from "../service/service-words";
 const bottles = (count: number, ml: number) => `${count} ${count === 1 ? "package" : "packages"} of ${ml} ml`;
 const JOURNAL_HEADING = { uncertain: "Correction not confirmed yet", rejected: "Correction refused", confirmed: "Correction recorded" } as const;
-export function CorrectionPanel({ scope, canCorrect, canReplace, candidate, refresh, children }: { scope: ReceivingScope; canCorrect: boolean; canReplace: boolean;
-  candidate: LookupCandidateView | null; refresh: () => void;
+export function CorrectionPanel({ scope, canCorrect, canReplace, candidate, search, costs = null, refresh, children }: { scope: ReceivingScope; canCorrect: boolean; canReplace: boolean;
+  candidate: LookupCandidateView | null; search?: (text: string) => Promise<LookupOutcome>;
+  /** Null for a person who may not see costs. */
+  costs?: OriginalCosts | null;
+  /** Reads the receipts again; the id is the receipt whose correction was just answered. */
+  refresh: (receiptId?: string) => void;
   /** The receipts themselves. Each one is given its own “Correct this receipt” button, or nothing when it can’t be corrected. */
   children?: (correct: (row: ReceiptHistoryRow) => ReactNode) => ReactNode }) {
   const [state, setState] = useState<CorrectionState>({ version: 1, scope, draft: null, journal: null });
@@ -38,11 +44,12 @@ export function CorrectionPanel({ scope, canCorrect, canReplace, candidate, refr
   const pending = state.journal && state.journal.status !== "confirmed";
   const locked = busy || blocked || Boolean(pending);
   function edit(patch: Partial<NonNullable<CorrectionState["draft"]>>) { if (state.draft && !locked) retain({ ...state, draft: { ...state.draft, ...patch } }); }
+  const original = useOriginalCosts(state.draft?.mode === "replace" ? state.draft.row.receiptId : null, costs), checking = original === "reading";
   async function send(retry = false) {
     if (busyRef.current || blocked) return;
     let journal = state.journal;
     if (!retry) {
-      if (!state.draft || pending || !canCorrect || (state.draft.mode === "replace" && !canReplace)) return;
+      if (!state.draft || pending || checking || !canCorrect || (state.draft.mode === "replace" && !canReplace)) return;
       try { const draft = state.draft; const count = draft.packageCount;
         if (draft.mode === "replace" && (!draft.candidate || !/^[0-9]{1,10}$/.test(count))) throw new Error("invalid_replacement");
         const submission = correctionSubmissionSchema.parse({ mode: draft.mode, operationKey: crypto.randomUUID(), expectedActorUserId: scope.actorUserId,
@@ -64,12 +71,12 @@ export function CorrectionPanel({ scope, canCorrect, canReplace, candidate, refr
       : next.journal?.status === "rejected" ? "The correction was refused and stock didn’t change. Some of it may already be opened or used. Check the receipt before trying again."
         : access ? "You no longer have the right to correct receipts here, so we couldn’t check this one. It’s kept on this device."
           : "We didn’t get an answer. It may already be recorded, so don’t enter it again: use “Check and send again”.");
-    if (next?.journal?.status === "confirmed" || next?.journal?.status === "rejected" || access) refresh();
+    if (next?.journal?.status === "confirmed" || next?.journal?.status === "rejected" || access) refresh(journal.submission.receiptId);
   }
   const journal = state.journal, draft = state.draft;
   // A sent correction speaks for itself: its form comes back only after a refusal.
   const form = draft && !(journal && journal.status !== "rejected" && journal.submission.receiptId === draft.row.receiptId) ? draft : null;
-  const correct = (row: ReceiptHistoryRow) => canCorrect && !row.reversed ? <PressButton className="mt-sm" disabled={locked} onClick={() => select(row)}
+  const correct = (row: ReceiptHistoryRow) => canCorrect && !row.reversed && !(journal?.status === "confirmed" && journal.submission.receiptId === row.receiptId) ? <PressButton className="mt-sm" disabled={locked} onClick={() => select(row)}
     aria-label={`Correct this receipt: ${row.producerName} ${row.wineName}, ${bottles(row.packageCount, row.packageVolumeMl)}, ref ${shortRef(row.receiptId)}`}>Correct this receipt</PressButton> : null;
   return <><section aria-label="Receipt corrections" className="space-y-sm">
     {journal ? <div className={`rounded-card border bg-surface p-md shadow-card ${pending ? "border-risk-ink" : "border-rule"}`}><h3 className="font-serif text-subheading">{JOURNAL_HEADING[journal.status]}</h3>
@@ -77,13 +84,13 @@ export function CorrectionPanel({ scope, canCorrect, canReplace, candidate, refr
       {journal.submission.mode === "replace" ? <p className="mt-xs break-words text-control">Replaced with {journal.replacementLabel?.producerName} {journal.replacementLabel?.wineName} · {bottles(journal.submission.replacement.packageCount, journal.submission.replacement.packageVolumeMl)}</p> : null}
       <p className="mt-xs break-words text-control text-grey">{journal.submission.reason} · {journal.submission.sourceRef} · ref {shortRef(journal.submission.operationKey)}</p>
       {pending && journal.status !== "rejected" ? <PressButton className="mt-sm" busy={busy} disabled={busy || blocked} onClick={() => void send(true)}>Check and send again</PressButton> : null}
-      {journal.status === "rejected" ? <PressButton className="mt-sm" disabled={busy || blocked} onClick={() => { if (clear()) refresh(); }}>Clear and reload receipts</PressButton> : null}</div> : null}
+      {journal.status === "rejected" ? <PressButton className="mt-sm" disabled={busy || blocked} onClick={() => { const receiptId = journal.submission.receiptId; if (clear()) refresh(receiptId); }}>Clear and reload receipts</PressButton> : null}</div> : null}
     {form ? <ActionIsland key={`${form.row.receiptId}:${chosen === form.row.receiptId}`} defaultOpen={chosen === form.row.receiptId} label="Correct a receipt" title="Correct a receipt" dirty={Boolean(pending)} blockedMessage="Clear the refused correction before closing this.">
       <p className="break-words text-control">{form.row.producerName} {form.row.wineName} · {bottles(form.row.packageCount, form.row.packageVolumeMl)} · {formatVenueTime(form.row.receivedAt) ?? "time not recorded"} · ref {shortRef(form.row.receiptId)}</p>
       <p className="mt-xs text-control text-grey">The original receipt stays in the history. Bottles already opened or used can’t be corrected here.</p>
       <label className="mt-md block text-control">What needs to happen<SelectField className={INPUT} value={form.mode} disabled={locked} onChange={(event) => edit({ mode: event.target.value as "reverse" | "replace" })}><option value="reverse">Take it back out of stock</option>{canReplace ? <option value="replace">Take it back out and add the right wine instead</option> : null}</SelectField></label>
-      {form.mode === "replace" ? <><p className="mt-sm text-control">Find the right wine in the receiving form, then use it here. Both changes are saved together, or neither is.</p><PressButton className="mt-sm" disabled={locked || !candidate || !canReplace} onClick={() => edit({ candidate })}>Use the wine chosen in the receiving form</PressButton><p className="mt-sm break-words text-control">Right wine: {form.candidate ? `${form.candidate.producerName} ${form.candidate.wineName} · ${form.candidate.volumeMl} ml` : "none chosen yet"}</p><label className="mt-sm block text-control">How many packages<input className={INPUT} type="text" inputMode="numeric" maxLength={10} disabled={locked} value={form.packageCount} onChange={(event) => edit({ packageCount: event.target.value })} /></label></> : null}
-      <label className="mt-sm block text-control">Why it’s being corrected<input className={INPUT} maxLength={1000} disabled={locked} value={form.reason} onChange={(event) => edit({ reason: event.target.value })} /></label><label className="mt-sm block text-control">Invoice or reference<input className={INPUT} maxLength={400} disabled={locked} value={form.sourceRef} onChange={(event) => edit({ sourceRef: event.target.value })} /></label><PressButton className="mt-md" tone="primary" busy={busy} disabled={locked || !canCorrect || (form.mode === "replace" && !canReplace)} onClick={() => void send()}>Save correction</PressButton>
+      {form.mode === "replace" ? <ReplacementFields key={form.row.receiptId} draft={form} locked={locked || !canReplace} candidate={candidate} search={search} original={original} edit={edit} /> : null}
+      <label className="mt-sm block text-control">Why it’s being corrected<input className={INPUT} maxLength={1000} disabled={locked} value={form.reason} onChange={(event) => edit({ reason: event.target.value })} /></label><label className="mt-sm block text-control">Invoice or reference<input className={INPUT} maxLength={400} disabled={locked} value={form.sourceRef} onChange={(event) => edit({ sourceRef: event.target.value })} /></label><PressButton className="mt-md" tone="primary" busy={busy} disabled={locked || checking || !canCorrect || (form.mode === "replace" && !canReplace)} onClick={() => void send()}>Save correction</PressButton>
     </ActionIsland> : null}<p ref={status} tabIndex={-1} role="status" className={`text-control ${journal?.status === "confirmed" || busy ? "text-ink-soft" : "text-risk-ink"}`}>{notice}</p>{blocked ? <PressButton onClick={() => retain(state)}>Try saving on this device again</PressButton> : null}
   </section>{children?.(correct)}</>;
 }
