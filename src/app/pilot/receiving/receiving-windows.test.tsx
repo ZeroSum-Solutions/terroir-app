@@ -90,4 +90,39 @@ describe("a cost and its receipt, over reloads and windows", () => {
     expect(other.v.delivery.draft?.rows).toMatchObject([{ status: "review", legacyReview: { packageCount: "6" } }]);
     await act(async () => { other.v.delivery.clear(); }); expect(other.v.delivery.draft?.rows).toEqual([]);
   });
+  it("sets an open cost aside while the same receipt waits for its answer without one, then offers it to be discarded", async () => {
+    const setup = await web.open(); await web.row(setup, "Red", "6", "INV-7"); await web.closeAll();
+    const priced = await web.open(), plain = await web.open(); await web.price(priced, "12"); web.losing(); await web.save(plain); web.online(); await web.closeAll();
+    const again = await web.open(); expect(again.v.pending).not.toBeNull(); expect(again.v.cost.draft).toBeNull(); expect(again.v.recoveryBlocked).toBe(false); expect(again.v.notice).toContain("comes back once the receipt");
+    await web.save(again); await web.wait();
+    expect(web.inStock()).toBe(1); expect(again.v.recorded).not.toBeNull(); expect(again.v.cost.draft).toMatchObject({ costAmount: "12" }); expect(again.v.notice).toContain("Discard the cost");
+    await act(async () => { await again.v.cost.abandon(); }); expect(web.server.open()).toBeNull(); expect(again.v.attempt).toBeNull(); expect(again.v.query).toBe("");
+    await web.row(again, "White", "2", "INV-8"); await web.save(again); expect(web.inStock()).toBe(2);
+  });
+  it("brings a cost back once the person may see costs again", async () => {
+    const first = await web.open(); await web.row(first, "Red", "6", "INV-7"); await web.price(first, "12"); await web.closeAll(); web.server.costAllowed = false;
+    const denied = await web.open(); expect(denied.v.cost.draft).toBeNull(); web.server.costAllowed = true;
+    await act(async () => denied.v.retryCheckingAccess()); await web.wait();
+    expect(denied.v.cost.draft).toMatchObject({ costAmount: "12" }); expect(denied.v.recoveryBlocked).toBe(false);
+  });
+  describe("when another receipt's cost is open", () => {
+    async function twoReceipts() {
+      const red = await web.open(); await web.row(red, "Red", "6", "INV-7"); const redStore = web.browser();
+      const white = await web.open(); await web.row(white, "White", "12", "INV-8"); const whiteStore = web.browser();
+      redStore(); await web.price(red, "15"); localStorage.clear(); whiteStore(); await web.price(white, "13");
+      await act(async () => { await white.v.cost.retryRetention(); }); return white;
+    }
+    it("never puts one receipt's price on the other, and keeps this one after the other is discarded", async () => {
+      const white = await twoReceipts(); expect(white.v.notice).toContain("another receipt");
+      await act(async () => { expect(white.v.cost.resolveConflict("mine")).toBe(false); expect(white.v.cost.resolveConflict("theirs")).toBe(false); });
+      expect(web.server.open()?.draft).toMatchObject({ query: "Red", costAmount: "15" });
+      await act(async () => { await white.v.cost.discardOther(); }); await act(async () => white.v.cost.setConfirmed(true)); await web.wait();
+      expect(web.server.open()?.draft).toMatchObject({ query: "White", costAmount: "13" }); expect([...web.server.records.values()].map((record) => record.state)).toEqual(["abandoned", "draft"]);
+      await web.save(white); expect(web.server.submissions).toMatchObject([{ packageCount: 12, cost: { costMinor: "1300" } }]);
+    });
+    it("can drop the cost typed here and leave the other one", async () => {
+      const white = await twoReceipts(); await act(async () => { expect(await white.v.cost.abandon()).toBe(true); });
+      expect(white.v.cost.draft).toBeNull(); expect(white.v.recoveryBlocked).toBe(false); expect(web.server.open()?.draft).toMatchObject({ query: "Red", costAmount: "15" });
+    });
+  });
 });

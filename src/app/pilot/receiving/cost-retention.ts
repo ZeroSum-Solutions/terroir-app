@@ -42,6 +42,12 @@ export function costFits(draft: CostDraft, submission: ReceiptSubmission): boole
     && String(Number(draft.packageCount)) === String(submission.packageCount) && draft.sourceRef.trim() === submission.sourceRef;
 }
 
+/** True when an open cost belongs to another receipt than this one. Its price says nothing about this receipt, so it is never offered for it. */
+export function isForOtherReceipt(conflict: PrivateCostRecord | null, draft: CostDraft | null): boolean {
+  const theirs = conflict?.draft.attempt?.operationKey, ours = draft?.attempt?.operationKey;
+  return theirs !== undefined && theirs !== ours;
+}
+
 /**
  * Whose copy the server has. `ours` is the last one this window knows, or one it sent without hearing back; only that may be
  * replaced without asking. `theirs` was written by another window since. `bound` belongs to a receipt that is being saved.

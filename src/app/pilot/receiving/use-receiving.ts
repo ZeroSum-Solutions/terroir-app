@@ -313,7 +313,14 @@ export function useReceiving(initialScope?: Selection) {
   }
 
   /** Discards the cost of a receipt that is not in stock. Its row opens again only on the server's proof, or when this window froze it and sent nothing. */
-  async function abandonCost() { const ok = await cost.abandon(); if (ok) costRow.unfreezeOr("The unsent cost was discarded, but this browser couldn’t open its row for changes again."); return ok; }
+  async function abandonCost() {
+    const generation = generationRef.current, ok = await cost.abandon(); if (!ok || generation !== generationRef.current) return ok;
+    costRow.unfreezeOr("The unsent cost was discarded, but this browser couldn’t open its row for changes again.");
+    // The cost came back after its receipt was finished without it, so the form must not offer that receipt again.
+    const key = draftRef.current?.attempt?.operationKey;
+    if (key && delivery.keptRows().some(row => row.operationKey === key && row.status !== "review" && !isWaiting(row))) { setAttempt(null); setLookup(null); clearEntry("The cost was discarded, but this browser couldn’t clear the receipt form. Reload this page before starting another."); }
+    return ok;
+  }
   /** Empties the entry form, whatever row it belonged to. Used when its row is gone with the list. */
   function emptyEntry() {
     setAttempt(null); setLookup(null); setRecorded(null); setNotice(null);
@@ -373,7 +380,7 @@ export function useReceiving(initialScope?: Selection) {
         const opened = costRow.unfreezeOr(ROW_LOCKED); if (opened && draftRef.current && saveReceivingDraft(draftRef.current)) { setRecoveryBlocked(false); setNotice(null); } return saved;
       } },
     // A search from before the list was loaded belongs to no row of it.
-    delivery: { ...delivery, select: (id: string) => workingRef.current === null && delivery.select(id), importText: (text: string) => { const loaded = delivery.importText(text); if (loaded) setLookup(null); return loaded; } }, notice: notice ?? cost.notice ?? delivery.notice, recorded: access !== "verified" || recorded && (() => { try { return "cost" in JSON.parse(recorded.canonicalSubmission) && !cost.canExposePrivate; } catch { return true; } })() ? null : recorded, busy, pending: access === "verified" && (!cost.hasBoundPending || cost.canExposePrivate) ? pending : null, hasBoundPending: cost.hasBoundPending || legacyPending !== null, recoveryBlocked: recoveryBlocked || costBlocked, interacted, selectingKey, search, confirm,
+    delivery: { ...delivery, select: (id: string) => workingRef.current === null && delivery.select(id), importText: (text: string) => { const loaded = delivery.importText(text); if (loaded) setLookup(null); return loaded; } }, notice: (notice === NOTE.receiptBack ? cost.notice : null) ?? notice ?? cost.notice ?? delivery.notice, recorded: access !== "verified" || recorded && (() => { try { return "cost" in JSON.parse(recorded.canonicalSubmission) && !cost.canExposePrivate; } catch { return true; } })() ? null : recorded, busy, pending: access === "verified" && (!cost.hasBoundPending || cost.canExposePrivate) ? pending : null, hasBoundPending: cost.hasBoundPending || legacyPending !== null, recoveryBlocked: recoveryBlocked || costBlocked, interacted, selectingKey, search, confirm,
     selectContext: (chosen: PilotScopeView) => loadContext(chosen, true),
     reloadContext: () => loadContext(initialScope),
   };
