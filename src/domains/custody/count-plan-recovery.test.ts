@@ -90,9 +90,14 @@ describe("a plan fits the device", () => {
     room = 200 + raw.length * 2.5; const made = plan(stock(1)); replaceResolvedCountPlan(storage, made, raw);
     expect(saved(storage).plan).toEqual(made); expect(storage.getItem("unanswered")).toHaveLength(200);
     expect([...storage.values].filter(([key]) => key.startsWith(`${at}:archive:`)).map(([, value]) => value)).toEqual([raw]);
+    // The copy just made goes too when only the larger new plan has no room beside it.
+    const done = saveCountPlan(storage, { ...made, currentIndex: 1, slices: [{ ...made.slices[0], status: "complete", sessionId: id(1) }] }, saved(storage).raw), larger = plan(stock(3));
+    room = 200 + 2 * done.length + 10; expect(serializeCountPlan(larger).length).toBeGreaterThan(done.length + 10);
+    replaceResolvedCountPlan(storage, larger, done); expect(saved(storage).plan).toEqual(larger);
+    expect([...storage.values.keys()].filter(key => key.startsWith(`${at}:archive:`))).toEqual([]);
     // Without room even then, the finished plan stays exactly as it was and nothing unanswered is given up.
-    const full = saveCountPlan(storage, { ...made, currentIndex: 1, slices: [{ ...made.slices[0], status: "complete", sessionId: id(1) }] }, saved(storage).raw);
-    room = 200 + raw.length; expect(() => replaceResolvedCountPlan(storage, plan(stock(1)), full)).toThrow("full");
+    const full = saveCountPlan(storage, { ...larger, currentIndex: 1, slices: [{ ...larger.slices[0], status: "complete", sessionId: id(1) }] }, saved(storage).raw);
+    room = 200 + full.length; expect(() => replaceResolvedCountPlan(storage, plan(stock(9)), full)).toThrow("full");
     expect(saved(storage).raw).toBe(full); expect(storage.getItem("unanswered")).toHaveLength(200);
   });
 });

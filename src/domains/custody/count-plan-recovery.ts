@@ -99,6 +99,15 @@ export function skipCountSlice(storage: RecoveryStorage | null, plan: CountPlan,
 }
 /** Finished plans kept beside the current one. */
 const ARCHIVES_KEPT = 2;
+/** Finished plans are only kept for reference, so on a full device they go before a new count is refused. */
+function makingRoom<T>(storage: RecoveryStorage, planKey: string, write: () => T): T {
+  try { return write(); }
+  catch (error) {
+    // A refusal of this file's own isn't about space, and making room wouldn't change it.
+    if (error instanceof Error && error.message.startsWith("count_")) throw error;
+    pruneCountPlanArchives(storage, planKey, 0); return write();
+  }
+}
 /** Explicit replan only after every previous slice is resolved; archive exact bytes. */
 export function replaceResolvedCountPlan(storage: RecoveryStorage | null, next: CountPlan, expectedRaw: string | null) {
   const current = readCountPlan(storage, next.actorUserId, next.scope);
@@ -108,12 +117,10 @@ export function replaceResolvedCountPlan(storage: RecoveryStorage | null, next: 
     pruneCountPlanArchives(storage!, current.key, ARCHIVES_KEPT - 1);
     const existing = storage!.getItem(archive);
     if (existing !== null && existing !== current.raw) throw new Error("count_plan_archive_collision");
-    try { storage!.setItem(archive, current.raw); }
-    // Full: older finished plans are only kept for reference, so they make room before a new count is refused.
-    catch { pruneCountPlanArchives(storage!, current.key, 0); storage!.setItem(archive, current.raw); }
+    makingRoom(storage!, current.key, () => storage!.setItem(archive, current.raw!));
     if (storage!.getItem(archive) !== current.raw) throw new Error("count_plan_archive_failed");
   }
-  return editCountPlan(storage, next, current.raw);
+  return makingRoom(storage!, current.key, () => editCountPlan(storage, next, current.raw));
 }
 
 /** Only an explicitly cleared, named begin rejection resolves an unstarted slice. */
