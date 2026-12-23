@@ -56,27 +56,33 @@ describe("identity-bound operation lifecycle across stock refresh", () => {
     reversalOfOperationKey: first.operationKey, restoreMl: 125, confirmsSameBottlePresent: true }) };
   const undoWriteOff: PhysicalRequest = { version: 1, actorUserId: id(90), scope, operationKey: id(27), action: "write_off", command: createDisposalCommand({ ...bottle, status: "closed", remainingMl: 0 }, scope,
     { kind: "undo", operationKey: id(27), reversalOfOperationKey: id(81), restoreMl: 750, restoreStatus: "sealed", confirmsSameBottlePresent: true }) };
-  const COUNT_AGAIN = "If the amount left is wrong, count the bottle again.";
-  it("tells someone whose undo was refused to count an open bottle again, also after a reload and once discarded", async () => {
+  const NEEDS_COUNT = "If the amount left is wrong, the bottle needs a new count.";
+  it.each([["open", `Discarded. ${NEEDS_COUNT}`], ["closed", "Discarded."]] as const)("says an %s bottle needs a new count only once the stock on screen is current, after a refused undo", async (status, settled) => {
+    send.mockResolvedValue({ kind: "stale" }); let resolve!: (result: StockLoad) => void;
+    load.mockResolvedValueOnce({ kind: "loaded", data: stock("open") }).mockImplementationOnce(() => new Promise<StockLoad>(done => { resolve = done; }));
+    const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root);
+    await act(async () => root.render(<StockWorkspaceLoader preserveOnRefresh>{(data, refresh) => <Harness data={data} request={undo} onConfirmed={() => refresh()} />}</StockWorkspaceLoader>));
+    const said = () => container.querySelector("p:not([role])")!.textContent!.trim();
+    // The refusal says this stock is out of date, so it can't tell whether the bottle is still open.
+    await click(container, "First"); expect(said()).toBe("stale Not recorded: this bottle was counted or changed after that entry. Discard it and reload.");
+    await click(container, "Clear"); expect(said()).toBe("Discarded. Stock is reloading.");
+    await act(async () => resolve({ kind: "loaded", data: stock(status) })); expect(said()).toBe(settled);
+  });
+  it("keeps the words for a refused undo after a reload", async () => {
     send.mockResolvedValue({ kind: "stale" });
-    const view = await mount(); await act(async () => view.root.render(<Harness data={stock("open")} request={undo} />));
-    const refused = `Not recorded: this bottle was counted or changed after that entry. Discard it and reload. ${COUNT_AGAIN}`;
-    await click(view.container, "First"); expect(view.container.textContent).toContain(refused);
+    const view = await mount(); await act(async () => view.root.render(<Harness data={stock("open")} request={undo} />)); await click(view.container, "First");
     await act(async () => view.root.unmount()); roots.splice(roots.indexOf(view.root), 1);
-    const again = await mount(); await act(async () => again.root.render(<Harness data={stock("open")} />)); expect(again.container.textContent).toContain(refused);
-    await click(again.container, "Clear");
-    expect(again.container.textContent).toContain(`Discarded. Stock is reloading. ${COUNT_AGAIN}`); expect(again.container.textContent).not.toContain("enter it again");
-    // The reloaded stock shows the bottle is finished, so there is no level left to count.
-    await act(async () => again.root.render(<Harness data={stock("closed")} />)); expect(again.container.textContent).toContain("Discarded. Stock is reloading."); expect(again.container.textContent).not.toContain("count the bottle");
+    const again = await mount(); await act(async () => again.root.render(<Harness data={stock("open")} />));
+    expect(again.container.textContent).toContain("Not recorded: this bottle was counted or changed after that entry. Discard it and reload."); expect(again.container.textContent).not.toContain("new count");
   });
   it.each([["a pour", undo], ["a write-off", undoWriteOff]])("never sends anyone to count a bottle that is not open after a refused undo of %s", async (_name, request) => {
     for (const kind of ["stale", "conflict"] as const) {
       send.mockResolvedValue({ kind });
       const view = await mount(); await act(async () => view.root.render(<Harness data={stock("closed")} request={request} />));
       await click(view.container, "First"); expect(view.container.textContent).toContain("Not recorded: "); expect(view.container.textContent).toContain("Discard it and reload.");
-      expect(view.container.textContent).not.toMatch(/count the bottle|try again/);
-      await click(view.container, "Clear"); expect(view.container.textContent).toContain("Discarded. Stock is reloading.");
-      expect(view.container.textContent).not.toMatch(/enter it again|count the bottle/);
+      expect(view.container.textContent).not.toMatch(/new count|try again/);
+      await click(view.container, "Clear"); expect(view.container.textContent).toContain("Discarded.");
+      expect(view.container.textContent).not.toMatch(/enter it again|new count/);
     }
   });
   it("keeps the words for any other refused entry, also after a reload", async () => {

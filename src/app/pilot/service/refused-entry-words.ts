@@ -2,25 +2,25 @@ import type { PhysicalRequest } from "@/domains/custody/physical-request";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 
 const isUndo = (request: PhysicalRequest) => (request.action === "service" || request.action === "write_off") && request.command.kind === "undo";
-/** Only an open bottle has a level someone can count again. */
-function countAgain(request: PhysicalRequest, workspace: StockWorkspace): string {
+/** Only an open bottle has a level to count. Read from current stock only: a refusal means the stock shown was out of date. */
+function needsCount(request: PhysicalRequest, workspace: StockWorkspace): string {
   const id = "bottleId" in request.command ? request.command.bottleId : null;
-  return workspace.bottles.some(({ bottle }) => bottle.bottleId === id && bottle.status === "open") ? " If the amount left is wrong, count the bottle again." : "";
+  return workspace.bottles.some(({ bottle }) => bottle.bottleId === id && bottle.status === "open") ? " If the amount left is wrong, the bottle needs a new count." : "";
 }
 
 /** What a refused entry means, read from the saved entry itself so the words are still there after a reload. */
-export function refusedWords(request: PhysicalRequest, status: "stale" | "conflict", workspace: StockWorkspace): string {
+export function refusedWords(request: PhysicalRequest, status: "stale" | "conflict"): string {
   // The Count screen names its own next step: neither of these can be sent again with a different answer.
   if (request.action === "count") return `Not recorded: ${status === "stale" ? "stock changed after this count started" : "this count doesn’t match what is stored"}, so it can’t be recorded. Use “Discard and reload stock”, then “Discard this count and start over”.`;
   if (request.action === "begin_count") return "Not recorded: this count didn’t start. Use “Discard and reload stock”, then start the part shown below, or plan a new count if none is left.";
   const undo = isUndo(request);
   if (status === "conflict") return `Not recorded: this entry doesn’t match what is stored. Discard it and reload${undo ? "." : " to try again."}`;
-  return undo ? `Not recorded: this bottle was counted or changed after that entry. Discard it and reload.${countAgain(request, workspace)}`
+  return undo ? "Not recorded: this bottle was counted or changed after that entry. Discard it and reload."
     : "Not recorded: stock changed since you started. Discard it and reload to try again.";
 }
 /** After the discard. A refused undo would be refused again, so nobody is told to enter it again. */
-export function discardedWords(request: PhysicalRequest | undefined, workspace: StockWorkspace): string {
+export function discardedWords(request: PhysicalRequest | undefined, workspace: StockWorkspace, stockCurrent: boolean): string {
   if (request?.action === "count") return "Discarded. This count can’t be recorded. Use “Discard this count and start over”.";
   if (request?.action === "begin_count") return "Discarded. That count didn’t start. Once stock shows, start the part shown below, or plan a new count if none is left.";
-  return request && isUndo(request) ? `Discarded. Stock is reloading.${countAgain(request, workspace)}` : "Discarded. Stock is reloading; enter it again once it shows.";
+  return request && isUndo(request) ? `Discarded.${stockCurrent ? needsCount(request, workspace) : " Stock is reloading."}` : "Discarded. Stock is reloading; enter it again once it shows.";
 }

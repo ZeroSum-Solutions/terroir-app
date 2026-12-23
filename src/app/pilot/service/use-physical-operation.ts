@@ -4,17 +4,17 @@ import type {StockWorkspace} from "@/domains/custody/stock-read";
 import {prepareCountDispatch,countDispatchCurrent} from "@/domains/custody/count-dispatch";
 import {canonicalPhysicalRequest,type PhysicalRequest} from "@/domains/custody/physical-request";
 import {assertPhysicalSnapshot,clearPhysicalSnapshot,freezePhysicalSnapshot,settlePhysicalSnapshot,readPhysicalJournalSnapshot,physicalRecoveryKey,type PhysicalSnapshot,type PhysicalJournal,type RecoveryStorage} from "@/domains/custody/physical-recovery";
-import {useWorkspaceAccess} from "./workspace-access";
+import {useWorkspaceAccess,useWorkspaceAllowed} from "./workspace-access";
 import {sendPhysicalRequest} from "./physical-client-api";
 import {discardedWords,refusedWords} from "./refused-entry-words";
 export function operationStorage():RecoveryStorage|null{try{return window.localStorage;}catch{return null;}}
 export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|"count",onConfirmed:(request?:PhysicalRequest)=>void){
- const accessCurrent=useWorkspaceAccess();
+ const accessCurrent=useWorkspaceAccess(),stockCurrent=useWorkspaceAllowed();
  const {actorUserId,scope:{actorId,tenantId,venueId}}=workspace;
  const [presentation,setPresentation]=useState<{journal:PhysicalJournal|null;snapshot:PhysicalSnapshot|null}>({journal:null,snapshot:null}),[said,setNotice]=useState<string|{discarded:PhysicalRequest|undefined;stale:boolean}>(""),[blocked,setBlocked]=useState(true),[busy,setBusy]=useState(false);
  const {journal,snapshot:displayedSnapshot}=presentation;
  // With nothing newer to say, a refused entry explains itself, also after a reload or when another window stored the refusal.
- const notice=typeof said!=="string"?discardedWords(said.discarded,workspace):said||(journal?.status==="stale"||journal?.status==="conflict"?refusedWords(journal.request,journal.status,workspace):"");
+ const notice=typeof said!=="string"?discardedWords(said.discarded,workspace,stockCurrent):said||(journal?.status==="stale"||journal?.status==="conflict"?refusedWords(journal.request,journal.status):"");
  const busyRef=useRef(false),generation=useRef(0),snapshot=useRef<PhysicalSnapshot|null>(null),callback=useRef(onConfirmed);
  useEffect(()=>{callback.current=onConfirmed;},[onConfirmed]);
  useLayoutEffect(()=>{
