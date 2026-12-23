@@ -1,4 +1,5 @@
 import { physicalContext } from "@/adapters/pilot/physical-api";
+import { markCountedToZero } from "@/adapters/pilot/counted-to-zero";
 import { readPhysicalStock } from "@/adapters/pilot/physical-stock";
 import { readExactPackageBottles, readPagedStockSummary } from "@/adapters/pilot/stock-query";
 import { custodyId, sameScope } from "@/domains/custody/contract";
@@ -56,6 +57,7 @@ export async function GET(request: Request) {
       }
       const body = stockWorkspaceSchema.parse({
         ...stock,
+        lots: await markCountedToZero(context.client, context.scope, stock.lots),
         scope: context.scope,
         actorUserId: context.actorUserId,
         context: { businessName: context.context.businessName, venueName: context.context.venueName },

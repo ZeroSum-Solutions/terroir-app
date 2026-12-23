@@ -193,11 +193,13 @@ environment variable shapes (`NEXT_PUBLIC_SUPABASE_URL`,
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0184`, `0187` and `0189`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0184`, `0187`, `0188` and `0189`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, writes stopped before applying a migration that replaces a stock command, and running ones
   finished. This covers the app, the assistant and direct API calls. A call already waiting for the venue lock keeps the old
   function body, so it can still write by the old rule after the migration. Start writes again once the migration is recorded.
   - `0187`: Service entries (`pilot_commit_physical_service`).
+  - `0188`: receipts and their corrections (`pilot_commit_receipt`), which receiving, an assistant delivery and undoing one all
+    use, and Service entries again. Apply it together with, or after, the app that carries its messages.
   - `0189`: counts (`pilot_commit_count`), which the count screen, an assistant count and undoing one all use.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.

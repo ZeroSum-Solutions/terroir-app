@@ -63,3 +63,16 @@ describe("createCountPlan order", () => {
     expect(JSON.stringify(countPlanSchema.parse(JSON.parse(JSON.stringify(earlier))))).toBe(JSON.stringify(earlier));
   });
 });
+
+describe("a delivery with no bottles left", () => {
+  const empty = (countedToZero: boolean): StockWorkspace => { const data = stock([{ lot: 1, place: 0, pack: 1 }]);
+    return { ...data, bottles: [], lots: data.lots.map(lot => ({ ...lot, packageCount: 0, materializedCount: 0, ...(countedToZero ? { countedToZero: true as const } : {}) })) }; };
+  it("can be counted again once it was counted to zero", () => {
+    const made = plan(empty(true));
+    expect(made.targets.map(target => [target.disposition, target.quantity])).toEqual([["planned", 0]]);
+    expect(made.slices.map(slice => countSelectorKeys(slice.selector))).toEqual([[`lot:${id(1)}:${id(500)}`]]);
+  });
+  it("stays out of the count when it was never set up, or was taken back out", () => {
+    expect(plan(empty(false)).targets.map(target => target.disposition)).toEqual(["unsupported"]);
+  });
+});

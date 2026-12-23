@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { COUNTED_DELIVERY_WORDS } from "./counted-delivery-words";
 
 /**
  * Agent proposals (migration 0170): an agent proposes a stock command, a
@@ -154,7 +155,7 @@ const FAILURE_MESSAGES: Partial<Record<ProposalErrorCode, string>> = {
   STOCK_RECEIPT_UNAVAILABLE: "The delivery this recorded is no longer available here.",
   STOCK_LOCATION_UNAVAILABLE: "The receiving location for this venue is not available.",
   STOCK_ACCOUNT_UNAVAILABLE: "The stock account for this venue is not available.",
-  STOCK_REVERSAL_UNAVAILABLE: "Bottles from this receipt were already used, moved or counted, so it cannot be undone. If a confirmed count includes them, undo that count first.",
+  STOCK_REVERSAL_UNAVAILABLE: `Bottles from this receipt may have been used, moved or counted since, so it can’t be undone. ${COUNTED_DELIVERY_WORDS}`,
   AGENT_COUNT_ITEM_UNAVAILABLE: "One of these bottles can’t be counted here now. Look at stock again, then count again.",
   AGENT_COUNT_BASIS_CHANGED: "Stock changed after this count was made, so it wasn’t saved. Count again.",
   AGENT_COUNT_UNDO_UNAVAILABLE: "This stock changed after the count, so the count cannot be undone.",

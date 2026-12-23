@@ -19,6 +19,8 @@ export const stockLotSchema = z.strictObject({
   packageVolumeMl: wholeMl.min(1), materializedCount: wholeMl, identity: stockIdentitySchema,
   /** When the delivery arrived. Left out by a read that doesn't carry it. */
   receivedAt: z.string().datetime({ offset: true }).optional(),
+  /** Set up once and then counted to zero: no live bottle, but it can be counted again. Left out for every other lot. */
+  countedToZero: z.literal(true).optional(),
 }).refine((row) => row.packageVolumeMl === row.identity.volumeMl);
 export const stockObservationSchema = z.strictObject({
   startedAt: z.string().datetime({ offset: true }), completedAt: z.string().datetime({ offset: true }),

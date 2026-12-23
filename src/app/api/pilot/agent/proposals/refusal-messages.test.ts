@@ -23,7 +23,7 @@ const RECEIVING: ReadonlyArray<[ProposalErrorCode, number, string]> = [
   ["STOCK_RECEIPT_UNAVAILABLE", 409, "The delivery this recorded is no longer available here."],
   ["STOCK_LOCATION_UNAVAILABLE", 409, "The receiving location for this venue is not available."],
   ["STOCK_ACCOUNT_UNAVAILABLE", 409, "The stock account for this venue is not available."],
-  ["STOCK_REVERSAL_UNAVAILABLE", 409, "Bottles from this receipt were already used, moved or counted, so it cannot be undone. If a confirmed count includes them, undo that count first."],
+  ["STOCK_REVERSAL_UNAVAILABLE", 409, "Bottles from this receipt may have been used, moved or counted since, so it can’t be undone. Once a delivery has been counted, it can’t be taken back or changed, not even its reference. Count what is really there. If it was the wrong wine, then receive the right one, but only bottles not yet counted as that wine."],
 ];
 
 const answer = async (code: ProposalErrorCode) => {
