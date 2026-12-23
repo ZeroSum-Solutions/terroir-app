@@ -311,6 +311,13 @@ describe("a cost discard with a second window open", () => {
     await enterSix(); const late = delayCostChecks(), other = await openSecond(); await sendSix("lost"); const kept = pointer();
     await late.arrive(); expect(pointer()).toBe(kept); expect(other.value.notice).toBe(CHANGED); expect(other.value.recoveryBlocked).toBe(true);
   });
+  it("says to reload, and doesn’t offer Finish discarding again, when the kept list changed since this window read it", async () => {
+    await prepareSix("lost"); const name = Object.keys(localStorage).find(item => item.includes(":delivery:"))!;
+    localStorage.setItem(name, JSON.stringify({ ...JSON.parse(localStorage.getItem(name)!), sourceText: "Changed in another window" }));
+    await act(async () => { expect(await value.cost.abandon()).toBe(false); }); await settle();
+    expect(value.notice).toBe(CHANGED); expect(value.cost.draft).toBeNull(); expect(keptRow().status).toBe("prepared"); expect(pointer()).not.toBeNull();
+    await act(async () => { expect(await value.cost.retryRetention()).toBe(false); }); expect(value.cost.draft).toBeNull();
+  });
   it("opens the row when the copy without a cost belongs to another receipt", async () => {
     await loseDiscardAnswer(); expect(preparePendingReceipt(scope, candidate, { ...keptRow().submission, operationKey: id(77) })).not.toBeNull();
     expect(await tryAgain()).toBe(true); expect(keptRow()).toMatchObject({ status: "review", submission: null, confirmedRevision: null }); expect(pointer()).toBeNull();
