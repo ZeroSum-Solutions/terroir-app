@@ -86,6 +86,28 @@ describe("restaurant setup", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it.each([
+    ["stay when the workspaces are slow to answer", true, () => new Promise<Response>(() => undefined)],
+    ["go when the workspaces are refused", false, () => Response.json({ message: "no" }, { status: 500 })],
+  ])("next steps %s on a return to the tab", async (_what, stays, workspaces) => {
+    vi.useFakeTimers();
+    try {
+      const listed = { ...owned, owned: [{ ...owned.owned[0], venues: [{ ...venue, listedWines: 3 }] }] };
+      routes = { "GET /api/pilot/setup": () => Response.json(listed), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
+      const container = document.createElement("div"); document.body.append(container);
+      const root = createRoot(container); roots.push(root);
+      await act(async () => root.render(<SetupClient />));
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      const links = () => [...container.querySelectorAll("a")].map((item) => item.getAttribute("href")).join(" ");
+      const before = links();
+      expect(before).toContain("/pilot/receiving");
+      routes["GET /api/pilot/workspaces"] = workspaces;
+      await act(async () => { visibilityCheck(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(READ_LIMIT_MS); });
+      expect(links() === before).toBe(stays);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("creates a restaurant and keeps the same request key when the same details are sent again", async () => {
     let attempts = 0;
     let status: unknown = empty;

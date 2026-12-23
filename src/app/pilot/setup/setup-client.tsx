@@ -42,9 +42,9 @@ export function SetupClient() {
       if (status.data.owned.length > 0) {
         const workspaces = await sendSetup("/api/pilot/workspaces", workspacesSchema, { signal: controller.signal });
         if (controller.signal.aborted) return;
-        contexts = workspaces.ok ? workspaces.data.contexts : null;
+        contexts = workspaces.ok ? workspaces.data.contexts : workspaces.code === "TIMEOUT" ? null : [];
       }
-      // When only the workspaces can't be read, the next steps already on the page stay as they were.
+      // When only the workspaces are slow to answer, the next steps already on the page stay as they were.
       setLoad((shown) => ({ kind: "ready", status: status.data, session: session.changes, asked: reload,
         contexts: contexts ?? (shown.kind === "ready" && shown.session === session.changes && shown.status.accountId === status.data.accountId ? shown.contexts : []) }));
     })();
