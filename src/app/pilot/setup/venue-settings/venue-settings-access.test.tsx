@@ -272,6 +272,23 @@ it("says that anything unsaved was cleared when the venue is no longer listed, u
   expect(page.textContent).not.toMatch(/cleared|dropped/);
 });
 
+it("stops asking to save or undo what was cleared, also for the next account", async () => {
+  const UNDO = "Save or undo it, then switch venues.";
+  onList = () => venues(2, 3);
+  await visit(2);
+  await choose("Currency", "EUR");
+  await choose("Venue", id(3));
+  expect(page.textContent).toContain(UNDO);
+  onList = () => venues(3, 4);
+  await returnToTab();
+  expect(page.textContent).toContain(CLEARED);
+  expect(page.textContent).not.toContain(UNDO);
+  account = id(people + 1);
+  await returnToTab();
+  expect(field("Venue").value).toBe("");
+  expect(page.textContent).not.toContain(UNDO);
+});
+
 it("says nothing of clearing to someone who comes as staff, or is refused after that", async () => {
   await act(async () => close());
   const root = createRoot(page);

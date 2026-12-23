@@ -82,6 +82,7 @@ export function VenueSettingsClient() {
   const close = useCallback((to: Load) => {
     shown.current = null;
     opening.current += 1;
+    setUnfinished(false);
     setLoad(to);
   }, []);
 
@@ -90,6 +91,7 @@ export function VenueSettingsClient() {
     if (current.current.page !== page) {
       shown.current = null;
       opening.current += 1;
+      setUnfinished(false);
     }
     current.current = { page, check: session.checks };
     const controller = reading.current = new AbortController();
