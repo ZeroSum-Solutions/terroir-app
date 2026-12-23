@@ -163,7 +163,7 @@ export function ListWorkspace({ venue, checks }: { venue: VenueChoice; checks: n
           </div>
           {list.margins ? <p className="text-caption text-ink-soft">Margin is the list price less the latest recorded cost. It is not what you earned on sales. {COST_TAX_WORDS}</p> : null}
         </div>
-        {page.list.wines.length === 0 ? <Empty list={page.list} searched={list.searched} />
+        {page.list.wines.length === 0 ? <Empty venue={venue} list={page.list} searched={list.searched} />
           : <WineRows page={page} money={confirmed ? "shown" : loading ? "checking" : "hidden"} margins={list.margins} held={pending !== null} selected={new Set(selected.keys())} onSelect={select} onAction={act} />}
         {page.list.nextCursor ? <div><PressButton busy={loading} onClick={() => void list.more()}>Show more wines</PressButton></div> : null}
       </>}
@@ -171,8 +171,8 @@ export function ListWorkspace({ venue, checks }: { venue: VenueChoice; checks: n
   );
 }
 
-function Empty({ list, searched }: { list: ListPage["list"]; searched: boolean }) {
+function Empty({ venue, list, searched }: { venue: VenueChoice; list: ListPage["list"]; searched: boolean }) {
   if (searched) return <p className="text-control">No wine matches that search. Try fewer words.</p>;
   if (list.view === "removed") return <p className="text-control">No wine was removed from this list.</p>;
-  return <div className={CARD}><p className="text-control">There are no wines on this list yet.</p>{list.canEdit ? <Link href="/pilot/setup" className={`mt-md ${PRIMARY_LINK}`}>Add wines</Link> : null}</div>;
+  return <div className={CARD}><p className="text-control">There are no wines on this list yet.</p>{list.canEdit ? <Link href={`/pilot/setup?${new URLSearchParams(venue)}`} className={`mt-md ${PRIMARY_LINK}`}>Add wines</Link> : null}</div>;
 }

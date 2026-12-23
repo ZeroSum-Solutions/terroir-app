@@ -19,6 +19,7 @@ describe("the wine list page", () => {
     site.routes = { [`GET ${LIST}`]: () => page([]) };
     await mount();
     expect(text()).toContain("There are no wines on this list yet.");
+    expect([...document.querySelectorAll("a")].find((item) => item.textContent === "Add wines")?.getAttribute("href")).toBe(`/pilot/setup?businessId=${scope.businessId}&venueId=${scope.venueId}`);
     await type("Search the list", "zzz");
     await settle(300);
     expect(calls.at(-1)?.params.get("search")).toBe("zzz");
@@ -311,6 +312,10 @@ describe("setting prices", () => {
     await type("Starts at", "2027-10-31T02:30");
     await press("Review prices");
     expect(text()).toContain("this hour happens twice");
+    await type("Starts at", "2027-02-01T18:00");
+    await press("Review prices");
+    expect(text()).toContain("already has a planned change that starts earlier");
+    expect(text()).not.toContain("Check before you save");
     await type("Starts at", "2026-12-20T18:00");
     await press("Review prices");
     expect(text()).toMatch(/The change planned for 1 Jan 2027.{0,12}, USD 60\.00 tax included, is replaced by this one\./);

@@ -190,8 +190,11 @@ describe("margins", () => {
   });
 
   it("puts the lowest margin first and prices without one last", async () => {
-    session({ pilot_read_wine_prices: { data: { ...prices, prices: [price("bottle", null, "5000"), price("glass", 150, "1200"), price("glass", 90, "200")] }, error: null } });
-    expect((await (await ask()).json()).rows.map((row: { pourMl: number | null }) => row.pourMl)).toEqual([90, null, 150]);
+    const taxed = { ...price("glass", 60, "100"), current: { ...price("glass", 60, "100").current, taxBasis: "includes_tax" } };
+    session({ pilot_read_wine_prices: { data: { ...prices, prices: [price("bottle", null, "5000"), price("glass", 150, "1200"), price("glass", 90, "200"), taxed] }, error: null } });
+    const rows = (await (await ask()).json()).rows as { pourMl: number | null; margin: object }[];
+    expect(rows.map((row) => row.pourMl)).toEqual([90, null, 150, 60]);
+    expect(rows[3].margin).toEqual({ state: "unavailable", reason: "tax_included" });
   });
 
   it("reads once more when a delivery is taken back or added during the read, and then answers from one moment", async () => {

@@ -9,7 +9,7 @@ import { CARD, INPUT, useAnswerGuard, useLeaveGuard } from "../setup/setup-api";
 import { accessLost, readOwnerPrices, type Asked } from "./list-api";
 import { sendKept, takeEnd, type Kept } from "./pending";
 import { GlassSize, PriceBox } from "./price-box";
-import { fieldFor, fieldsFor, leftTheList, rebase, reviewPrices, startProblem, type PriceField, type PricedWine } from "./price-form";
+import { fieldFor, fieldsFor, leftTheList, rebase, reviewPrices, startProblem, startsAfterPlan, type PriceField, type PricedWine } from "./price-form";
 import { useMinuteRead } from "./use-minute-read";
 
 /** What the editor was opened with. It stays as it was while the editor is open, whatever the page behind it reads. */
@@ -49,6 +49,7 @@ export function PriceEditor({ sheet, onSaved, onClose, onUnclear, onRefused }: P
     const start = later && timeZone ? startProblem(startsAt, timeZone) : null;
     if (review.problems.size > 0) return setMessage("Correct the marked prices first.");
     if (start) return setMessage(start);
+    if (timeZone && startsAfterPlan(fields, review.lines, timeZone)) return setMessage(LIST_REFUSALS.LIST_PLAN_WAITING.message);
     if (review.lines.length === 0) return setMessage("Nothing is different yet.");
     if (review.lines.length > PRICE_SAVE_LIMIT) return setMessage(`Save up to ${PRICE_SAVE_LIMIT} prices at a time.`);
     setStep("review");
@@ -123,7 +124,7 @@ export function PriceEditor({ sheet, onSaved, onClose, onUnclear, onRefused }: P
               {later ? <>
                 <label className="block text-control">Starts at<span className="block text-caption text-ink-soft">Venue time ({timeZone})</span>
                   <input type="datetime-local" className={INPUT} value={startsAt} onChange={(event) => setStartsAt(event.target.value)} /></label>
-                <p className="text-caption text-ink-soft">Each price can have one planned change. A new one takes the place of the one before.</p>
+                <p className="text-caption text-ink-soft">Each price can have one planned change. A new one that starts earlier, or at the same time, takes its place.</p>
               </> : null}
             </div>
           ) : null}

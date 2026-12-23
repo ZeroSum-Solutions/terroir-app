@@ -63,6 +63,15 @@ export function startProblem(startsAt: string, timeZone: string): string | null 
   return moments.length > 1 ? LIST_REFUSALS.LIST_START_REPEATED.message : null;
 }
 
+/** Whether a line would start after a change already planned for the same price. The save refuses that, so it is said before the review. */
+export function startsAfterPlan(fields: readonly PriceField[], lines: readonly PriceLine[], timeZone: string): boolean {
+  return lines.some((line) => {
+    const next = fields.find((field) => field.approvalId === line.approvalId && field.pourMl === line.pourMl)?.next;
+    const start = next && line.startsAt !== null ? venueInstants(line.startsAt, timeZone)?.[0] : undefined;
+    return next && start ? start.getTime() > Date.parse(next.from) : false;
+  });
+}
+
 /** `planned` says by name what happens to the change planned earlier, when there is one. */
 export type PriceChange = { key: string; packageId: string; label: string; before: string; after: string; planned: string | null };
 export type PriceReview = { problems: Map<string, string>; lines: PriceLine[]; packageIds: string[]; changes: PriceChange[] };
