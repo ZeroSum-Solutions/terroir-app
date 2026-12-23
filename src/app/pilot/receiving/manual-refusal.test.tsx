@@ -40,6 +40,7 @@ afterEach(async () => { await act(async () => root.unmount()); document.body.inn
 
 const input = (name: string) => container.querySelector<HTMLInputElement>(`#${name}`)!;
 const notice = () => container.querySelector("[data-pilot-receiving-notice]")?.textContent ?? "";
+const kept = (part: string) => Object.keys(localStorage).filter((key) => key.includes(part));
 const copies = () => Object.keys(localStorage).filter((key) => key.startsWith("terroir:pending-receipt:")).length;
 async function settle() { for (let turn = 0; turn < 3; turn += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); }
 async function press(selector: string) { await act(async () => container.querySelector<HTMLButtonElement>(selector)!.click()); await settle(); }
@@ -99,18 +100,19 @@ describe("a manual receipt whose wine left the list before it was saved", () => 
     expect(container.querySelector("[data-pilot-receiving-recorded]")).not.toBeNull();
   });
   it.each(["invalid", "conflict", "unavailable", "lost"] as const)("keeps the receipt locked on any other answer: %s", async (answer) => {
-    answers = [answer]; await enter(); await send();
+    answers = [answer]; await enter(); await send(); expect(kept("refused-receipts")).toEqual([]);
     for (const again of [async () => {}, reload]) {
       await again(); expect(copies()).toBe(1); expect(input("receiving-query").disabled).toBe(true); expect(input("receiving-count").disabled).toBe(true);
       expect(container.querySelector("[data-pilot-receiving-confirm]")!.textContent).toBe("Retry saved receipt");
     }
     await send(); expect(posts[1]).toEqual(posts[0]); expect(stock.size).toBe(1);
   });
-  it("sends nothing more when the browser can't clear its copy, and opens after a reload and a retry", async () => {
+  it("sends nothing more when the browser can't clear its copy, and opens after a reload without sending again", async () => {
     await enter(); approval = REAPPROVED;
     const stuck = vi.spyOn(localStorage, "removeItem").mockImplementation(() => { throw new Error("storage unavailable"); });
     await send(); expect(copies()).toBe(1); expect(input("receiving-query").disabled).toBe(true); expect(notice()).toContain("Reload this page");
-    await expectNothingMoreSent(); stuck.mockRestore(); await reload(); await send(); expectReleased();
+    await expectNothingMoreSent(); stuck.mockRestore(); await reload();
+    expect(posts).toHaveLength(1); expect(copies()).toBe(0); expect(input("receiving-query").disabled).toBe(false); await expectSavedOnceAfterChoosingAgain();
   });
   /** A browser that keeps `writes` more changes once the refusal is in, and then none. */
   function failingAfter(writes: number) {
@@ -119,10 +121,10 @@ describe("a manual receipt whose wine left the list before it was saved", () => 
     const spies = [vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => { count(); real.set(key, value); }), vi.spyOn(localStorage, "removeItem").mockImplementation((key) => { count(); real.remove(key); })];
     return () => spies.forEach((spy) => spy.mockRestore());
   }
-  // The steps are: the copy goes, the delivery row opens, the entry form is kept. Later numbers are there so that an added write is tested too.
-  it.each([[0, "sent"], [1, "sent"], [2, "edited"], [3, "edited"], [4, "edited"], [5, "edited"]] as const)("keeps every number when the browser stops keeping changes after %i writes, and after a reload the receipt can only be %s", async (writes, next) => {
+  // The steps are: the refused key is kept, the copy goes, the delivery row opens, the entry form is kept. Later numbers are there so that an added write is tested too.
+  it.each([[0, "sent"], [1, "edited"], [2, "edited"], [3, "edited"], [4, "edited"], [5, "edited"]] as const)("keeps every number when the browser stops keeping changes after %i writes, and after a reload the receipt can only be %s", async (writes, next) => {
     await enter(); approval = REAPPROVED; const works = failingAfter(writes); await send();
-    if (writes < 3) { expect(notice()).toContain("Reload this page"); expect(notice()).not.toContain("Nothing was added to stock"); expect(input("receiving-query").disabled).toBe(true); await expectNothingMoreSent(); }
+    if (writes < 4) { expect(notice()).toContain("Reload this page"); expect(notice()).not.toContain("Nothing was added to stock"); expect(input("receiving-query").disabled).toBe(true); await expectNothingMoreSent(); }
     works(); await reload();
     expect(["receiving-count", "receiving-source"].map((name) => input(name)?.value)).toEqual(next === "sent" ? ["6", "INV-42"] : [undefined, undefined]);
     expect(input("receiving-query").disabled).toBe(next === "sent"); expect(container.querySelector("[data-pilot-receiving-confirm]") !== null).toBe(next === "sent");
@@ -130,31 +132,46 @@ describe("a manual receipt whose wine left the list before it was saved", () => 
     await expectSavedOnceAfterChoosingAgain();
   });
   /** Two tabs hold the same receipt: the other one puts the browser's copy back between this tab removing it and opening the row. */
-  async function copyComesBack() {
-    await enter(); approval = REAPPROVED;
+  async function sendAndCopyComesBack() {
     const set = localStorage.setItem.bind(localStorage), remove = localStorage.removeItem.bind(localStorage); let copy: [string, string] | null = null;
     const spies = [vi.spyOn(localStorage, "removeItem").mockImplementation((key) => { if (key.startsWith("terroir:pending-receipt:")) copy = [key, localStorage.getItem(key)!]; remove(key); }),
       vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => { if (copy) set(...copy); copy = null; set(key, value); })];
     await send(); spies.forEach((spy) => spy.mockRestore()); expect(copies()).toBe(1); expect(input("receiving-query").disabled).toBe(false);
   }
-  async function expectSameRequestAgain() {
-    await reload(); expect(copies()).toBe(1); expect(input("receiving-query").disabled).toBe(true); expect(input("receiving-count").value).toBe("6"); expect(input("receiving-source").value).toBe("INV-42");
-    const sent = posts.length; await send(); expect(posts).toHaveLength(sent + 1); expect(posts.at(-1)).toEqual(posts[0]);
+  async function copyComesBack() { await enter(); approval = REAPPROVED; await sendAndCopyComesBack(); }
+  /** The refused copy is gone for good, there is one row, and only a new request is sent. */
+  async function expectOpenAfterReload() {
+    const sent = posts.length; await reload(); expect(copies()).toBe(0); expect(posts).toHaveLength(sent); expect(input("receiving-query").disabled).toBe(false);
+    expect(JSON.parse(localStorage.getItem(kept(":delivery:v1:")[0])!).rows).toMatchObject([{ status: "review", accepted: "6" }]);
   }
-  it("sends the same request again after a reload when another tab put its copy back, and opens once the server refuses it", async () => {
-    await copyComesBack(); await expectSameRequestAgain(); expectReleased(); await expectSavedOnceAfterChoosingAgain();
+  it("drops a refused copy that another tab put back, after a reload", async () => {
+    await copyComesBack(); await expectOpenAfterReload(); await expectSavedOnceAfterChoosingAgain();
   });
-  it("is confirmed, not opened, when the copy another tab put back is in stock", async () => {
-    await copyComesBack(); stock.set(posts[0].operationKey, posts[0]); await expectSameRequestAgain();
-    expect(stock.size).toBe(1); expect(copies()).toBe(0); expect(container.querySelector("[data-pilot-receiving-recorded]")).not.toBeNull();
+  it("drops it without a reload too, when the wine is chosen again and saved", async () => {
+    await copyComesBack(); await expectSavedOnceAfterChoosingAgain(); expect(posts).toHaveLength(2); expect(copies()).toBe(0);
   });
-  it("sends nothing new while a copy another tab put back is waiting, and sends that copy after a reload", async () => {
-    await copyComesBack(); await find(); await check(); await send();
-    expect(posts).toHaveLength(1); expect(notice()).toContain("Reload this page"); await expectSameRequestAgain(); expectReleased(); await expectSavedOnceAfterChoosingAgain();
+  it("drops it when the wine was searched twice, so that the row no longer carries the key's own number", async () => {
+    await enter(); await find(); await check(); approval = REAPPROVED; await sendAndCopyComesBack();
+    expect(JSON.parse(localStorage.getItem(kept(":delivery:v1:")[0])!).rows[0].id).not.toBe(posts[0].operationKey);
+    await expectOpenAfterReload(); await expectSavedOnceAfterChoosingAgain();
   });
-  it("keeps the copy another tab put back as it was sent, also when the numbers were changed since", async () => {
-    await copyComesBack(); await find(); await type("receiving-count", "5"); await type("delivery-excluded", "2"); await expectSameRequestAgain();
-    expect(stock.size).toBe(0);
+  it("keeps an invoice number that was corrected after the refusal", async () => {
+    await copyComesBack(); await find(); await type("receiving-source", "INV-43"); await expectOpenAfterReload();
+    expect(input("receiving-source").value).toBe("INV-43"); await check(); await send(); expect([...stock.values()]).toMatchObject([{ sourceRef: "INV-43", packageCount: 6 }]);
+  });
+  it("stays open when the search box was cleared before the reload", async () => {
+    await copyComesBack(); await type("receiving-query", ""); await expectOpenAfterReload();
+    await type("receiving-query", "River Red"); await expectSavedOnceAfterChoosingAgain();
+  });
+  it("leaves the row alone when another tab got the same refusal first, and opens it after a reload if that tab did not", async () => {
+    await enter(); approval = REAPPROVED; const row = () => localStorage.getItem(kept(":delivery:v1:")[0]); let before: string | null = null;
+    vi.mocked(fetch).mockImplementation(async (raw, init) => {
+      const answer = await server(raw, init); if (init?.method !== "POST") return answer; before = row();
+      const { actorUserId, businessId, venueId } = deliveryScope;
+      localStorage.setItem(`terroir:refused-receipts:${actorUserId}:${businessId}:${venueId}`, JSON.stringify({ version: 1, scope: { actorUserId, businessId, venueId }, keys: [posts[0].operationKey] })); return answer;
+    });
+    await send(); expect(before).toContain('"status":"prepared"'); expect(row()).toBe(before); expect(notice()).toContain("Reload this page"); expect(notice()).not.toContain("Nothing was added to stock"); await expectNothingMoreSent();
+    vi.mocked(fetch).mockImplementation(server); await expectOpenAfterReload(); await expectSavedOnceAfterChoosingAgain();
   });
   it("says nothing about the stock when another tab has already chosen the wine again and saved the receipt", async () => {
     await enter(); approval = REAPPROVED;
