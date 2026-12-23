@@ -61,6 +61,10 @@ describe("C10 review and controlled asynchronous boundaries", () => {
     const { container: second } = await mount(<CountSlicePlanner data={other} stockCurrent disabled={false} begin={vi.fn()} />);
     expect(second.textContent).toContain("1 line can’t be counted here and stays uncounted, so this isn’t a count of the whole venue.");
     expect(second.textContent).toContain("Not set up yet");
+    localStorage.clear();
+    const unchecked = { ...data, lots: [lot, { ...lot, lotId: id(70), packageCount: 0, materializedCount: 0, setUpBefore: null }] };
+    const { container: third } = await mount(<CountSlicePlanner data={unchecked as StockWorkspace} stockCurrent disabled={false} begin={vi.fn()} />);
+    expect(third.textContent).toContain("Couldn’t check whether bottles of this delivery were set up before"); expect(third.textContent).not.toContain("Not set up yet");
   });
   it("says how much of the venue the plan covers only as far as stock was checked", async () => {
     const show = async (data: StockWorkspace) => { localStorage.clear(); return (await mount(<CountSlicePlanner data={data} stockCurrent disabled={false} begin={vi.fn()} />)).container.textContent; };

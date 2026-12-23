@@ -69,7 +69,7 @@ describe("what a count needs beyond live stock", () => {
   it("keeps the stock and says nothing was checked when the evidence can't be read", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const stock = { lots: [lot(1)], bottles: [] as LocatedBottle[] };
-    expect(await withCountEvidence(fake({}, { failing: ["physical_bottles"] }).client, scope, stock)).toEqual({ ...stock, unlistedBottles: null });
+    expect(await withCountEvidence(fake({}, { failing: ["physical_bottles"] }).client, scope, stock)).toEqual({ lots: [{ ...lot(1), setUpBefore: null }], bottles: [], unlistedBottles: null });
     log.mockRestore();
   });
   it("reads unlisted totals past the first page, on a cursor over both ids", async () => {
@@ -87,7 +87,7 @@ describe("what a count needs beyond live stock", () => {
       const named = query.in; query.in = (column, ids) => { if (table === "stock_lots" && ids.includes(id(1060))) query.then = (resolve: (value: unknown) => unknown) => Promise.resolve({ data: null, error: { message: "too long" } }).then(resolve); return named(column, ids); };
       return query; } } as unknown as ReceivingDb;
     const { lots, unlistedBottles } = await withCountEvidence(refusing, scope, emptied(120));
-    expect(lots.map(row => row.setUpBefore === true)).toEqual(lots.map((_, n) => n < 50 || n >= 100)); expect(unlistedBottles).toBeNull(); log.mockRestore();
+    expect(lots.map(row => row.setUpBefore)).toEqual(lots.map((_, n) => n < 50 || n >= 100 ? true : null)); expect(unlistedBottles).toBeNull(); log.mockRestore();
   });
   it("gives stock back within seconds when a check never answers, with what the other found, and asks for nothing more", async () => {
     vi.useFakeTimers(); const log = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -99,7 +99,7 @@ describe("what a count needs beyond live stock", () => {
       // Every request of the first batches hangs: the later batches are never asked for.
       const stuck = fake(emptiedRows(500), { silent: ["physical_bottles"] }), late: typeof got = {};
       void withCountEvidence(stuck.client, scope, emptied(500)).then(value => { late.answer = value; });
-      await vi.advanceTimersByTimeAsync(6_000); expect(late.answer).toMatchObject({ unlistedBottles: null }); expect(late.answer?.lots).toHaveLength(500);
+      await vi.advanceTimersByTimeAsync(6_000); expect(late.answer).toMatchObject({ unlistedBottles: null }); expect(late.answer?.lots).toHaveLength(500); expect(late.answer?.lots.every(row => row.setUpBefore === null)).toBe(true);
       const sentBy = stuck.asked.length; expect(sentBy).toBeLessThan(10); await vi.advanceTimersByTimeAsync(60_000); expect(stuck.asked).toHaveLength(sentBy); expect(asked.length).toBeGreaterThan(0);
       expect(vi.getTimerCount()).toBe(0);
     } finally { vi.useRealTimers(); log.mockRestore(); }

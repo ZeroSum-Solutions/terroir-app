@@ -15,6 +15,7 @@ import { plural, timeInSentence, shortRef } from "../service/service-words";
 const REASONS: Record<string, string> = {
   "Open bottle: count remaining ml": "Open bottle: count the ml left.",
   "Unprepared stock: prepare physical identities separately before counting": "Not set up yet: set these bottles up on Service (needs Service access) before counting them.",
+  "Couldn't check whether this empty delivery was set up before": "Couldn’t check whether bottles of this delivery were set up before, so it can’t be counted right now.",
   "Above 1000 packages at this exact place: separate supported work is required": "More than 1000 bottles in one place: too many to count here.",
   "Sealed bottles without a sealed lot/location balance": "These sealed bottles have no total here, so they can’t be counted yet.",
   "Sealed lot/location: count whole packages": "Sealed bottles: count how many there are.",

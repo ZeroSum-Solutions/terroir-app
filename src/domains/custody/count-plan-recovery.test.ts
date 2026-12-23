@@ -51,6 +51,12 @@ describe("what a plan names", () => {
     const done: CountPlan = { ...made, currentIndex: 1, slices: [{ ...made.slices[0], status: "complete", sessionId: id(1) }] };
     expect(compareCountPlan(done, stock(2))).toEqual({ added: 0, removed: 0 });
   });
+  it("doesn’t call a delivery never set up, or changed, when whether it was couldn’t be checked", () => {
+    const emptied = (setUpBefore: true | null | undefined) => { const data = stock(1); data.bottles = []; data.lots = data.lots.map(row => ({ ...row, packageCount: 0, materializedCount: 0, ...(setUpBefore === undefined ? {} : { setUpBefore }) }) as StockWorkspace["lots"][number]); return data; };
+    const reason = (data: StockWorkspace) => plan(data).targets[0], unchecked = reason(emptied(null));
+    expect(unchecked.disposition).toBe("unsupported"); expect(unchecked.reason).not.toBe(reason(emptied(undefined)).reason);
+    expect(compareCountPlan(plan(emptied(true)), emptied(null))).toEqual({ added: 0, removed: 0 }); expect(compareCountPlan(plan(emptied(true)), emptied(undefined))).toEqual({ added: 0, removed: 1 });
+  });
   it("says a sealed total went missing, once, also after its part was recorded", () => {
     const made = plan(stock(2, 1)), now = stock(2, 1); now.lots = now.lots.slice(1);
     const done: CountPlan = { ...made, currentIndex: 1, slices: [{ ...made.slices[0], status: "complete", sessionId: id(1) }] };

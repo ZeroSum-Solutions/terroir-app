@@ -21,8 +21,9 @@ export const stockLotSchema = z.strictObject({
   receivedAt: z.string().datetime({ offset: true }).optional(),
   /** Goes up with every change to this sealed total and never down, also when a later change brings the number back. Left out by a read that doesn't carry it. */
   postingVersion: z.number().int().nonnegative().optional(),
-  /** Set up once and counted down to nothing since: no live bottle shows it, but a bottle found there can be counted. */
-  setUpBefore: z.literal(true).optional(),
+  /** Set up once and counted down to nothing since: no live bottle shows it, but a bottle found there can be counted.
+   * Null when that couldn't be checked; left out when it was checked and never set up, or isn't in question. */
+  setUpBefore: z.literal(true).nullable().optional(),
 }).refine((row) => row.packageVolumeMl === row.identity.volumeMl);
 export const stockObservationSchema = z.strictObject({
   startedAt: z.string().datetime({ offset: true }), completedAt: z.string().datetime({ offset: true }),

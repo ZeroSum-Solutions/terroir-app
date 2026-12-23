@@ -43,6 +43,8 @@ function compareWalk(a: WalkPosition, b: WalkPosition): number {
 }
 /** Such bottles are on record, but no line of the plan can stand for them. */
 const UNTOTALLED = "Sealed bottles without a sealed lot/location balance";
+/** Nothing is there now, and the read that would say whether bottles ever were set up failed. */
+const UNCHECKED = "Couldn't check whether this empty delivery was set up before";
 type Unit = { id: string; position: WalkPosition; targets: CountPlan["targets"] };
 /**
  * What is counted as one: an open bottle, or every lot of one package at one place. Names are captured per delivery and
@@ -81,7 +83,7 @@ function stockUnits(data: StockWorkspace): Unit[] {
   targets.push(...data.lots.map(row => ({ key: `lot:${row.lotId}:${row.custodyLocationId}`, kind: "lot" as const, bottleId: null,
     lotId: row.lotId, custodyLocationId: row.custodyLocationId, label: `${row.locationLabel} · ${row.identity.wineName}`, quantity: row.packageCount,
     disposition: !prepared.has(row.lotId) || row.packageCount > 1000 ? "unsupported" as const : "planned" as const,
-    reason: !prepared.has(row.lotId) ? "Unprepared stock: prepare physical identities separately before counting"
+    reason: !prepared.has(row.lotId) ? row.setUpBefore === null ? UNCHECKED : "Unprepared stock: prepare physical identities separately before counting"
       : row.packageCount > 1000 ? "Above 1000 packages at this exact place: separate supported work is required"
         : "Sealed lot/location: count whole packages" })));
   const position = new Map<string, WalkPosition>([...data.bottles.map((row): [string, WalkPosition] => [`bottle:${row.bottle.bottleId}`, row]),
@@ -101,12 +103,12 @@ function stockUnits(data: StockWorkspace): Unit[] {
 }
 /**
  * What current stock has that the plan doesn't count or name as left out, and what the plan still has to count that
- * stock no longer has in a form that can be counted. A line that lost its sealed total is one the plan no longer counts,
+ * stock no longer has in a form that can be counted; a check that failed is no sign of a change. A line that lost its sealed total is one the plan no longer counts,
  * also when its part was recorded, unless it is still to count and so named already. Parts already recorded or set aside are not looked at again.
  */
 export function compareCountPlan(plan: CountPlan, input: StockWorkspace): { added: number; removed: number } {
   const current = stockUnits(parseStockWorkspace(input)).flatMap(unit => unit.targets);
-  const saved = new Map(plan.targets.map(target => [target.key, target.disposition])), countable = new Set(current.filter(target => target.disposition === "planned").map(target => target.key));
+  const saved = new Map(plan.targets.map(target => [target.key, target.disposition])), countable = new Set(current.filter(target => target.disposition === "planned" || target.reason === UNCHECKED).map(target => target.key));
   const waiting = plan.slices.slice(plan.currentIndex).flatMap(slice => countSelectorKeys(slice.selector)), toCount = new Set(waiting);
   const uncounted = (target: CountPlan["targets"][number]) => target.disposition === "planned" ? saved.get(target.key) !== "planned"
     : !saved.has(target.key) || target.reason === UNTOTALLED && saved.get(target.key) === "planned" && !toCount.has(target.key);
