@@ -75,3 +75,10 @@ it("opens the facts form for the wine it was asked from, and moves the focus the
   const form = container.querySelector('[role="region"]')!;
   expect(form.textContent).toContain("Wine 21"); expect(form.contains(document.activeElement)).toBe(true);
 });
+
+it("leaves the facts form closed after the stock is read again, so it never takes the focus by itself", async () => {
+  await show(); await press("Wine 21"); await press("Record facts for this wine"); await press("Refresh stock");
+  expect(container.querySelectorAll("article")).toHaveLength(2);
+  expect(container.querySelector('[role="region"]')).toBeNull();
+  expect(readAdviceDraft(scope).assertion.packageId).toBe(id(21));
+});
