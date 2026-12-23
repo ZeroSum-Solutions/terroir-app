@@ -6,6 +6,7 @@ import type { AvailabilityRow } from "@/domains/custody/availability";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { buildVenueWineDetail, type VenueWineDetailBottle, type VenueWineDetailPlace } from "@/domains/custody/venue-wine-detail";
 import { vintageText } from "@/domains/custody/venue-wines";
+import { ListPrices } from "../list/list-prices";
 import { BottleGauge } from "./bottle-gauge";
 import { BottleHistory } from "./bottle-history";
 import { refsFor } from "./service-words";
@@ -18,7 +19,7 @@ type Props = {
   panelId: string; placeText: Map<string, string>; onClose: () => void;
 };
 
-/** Read-only breakdown of one wine and format by place. Fetches nothing until one physical bottle's history is chosen. */
+/** Read-only breakdown of one wine and format by place, with its list price. A bottle's history is read only once it is chosen. */
 export function VenueWineDetail({ data, rows, packageId, placeId, panelId, placeText, onClose }: Props) {
   const detail = useMemo(() => buildVenueWineDetail(rows, data.bottles, packageId, placeId), [rows, data.bottles, packageId, placeId]);
   const [bottleId, setBottleId] = useState<string | null>(null);
@@ -40,6 +41,7 @@ export function VenueWineDetail({ data, rows, packageId, placeId, panelId, place
       <PressButton onClick={onClose}>Close<span className="sr-only"> wine detail</span></PressButton>
     </div>
     <p className="mt-xs text-control text-grey">For looking only. Numbers are from the stock loaded on this page.</p>
+    <ListPrices actorUserId={data.actorUserId} scope={data.scope} packageId={packageId} />
     <ul aria-label="Places holding this wine" className="mt-sm grid gap-sm">
       {detail.places.map((place) => <DetailPlace key={place.custodyLocationId} place={place} panelId={panelId}
         label={placeText.get(place.custodyLocationId) ?? place.label} data={data} bottleRef={bottleRef} bottleId={bottleShown ? bottleId : null}
