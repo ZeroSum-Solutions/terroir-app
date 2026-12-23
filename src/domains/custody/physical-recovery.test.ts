@@ -23,6 +23,16 @@ function receipt() {
 }
 describe("persistent exact physical attempts", () => {
   it("requires fresh begin and clear snapshots and keeps all terminal outcomes monotonic",()=>{const saved=storage(),r=request();freezePhysicalRequest(saved,"service",r,null);const old=basis(saved,r);confirmPhysicalRequest(saved,"service",r,receipt());const confirmed=basis(saved,r)!;expect(retainPhysicalOutcome(saved,"service",r,"uncertain")).toEqual({ok:true,journal:confirmed});const next={...r,operationKey:id(50),command:{...r.command,operationKey:id(50)}};expect(freezePhysicalRequest(saved,"service",next,old)).toEqual({ok:false,reason:"journal_changed"});expect(freezePhysicalRequest(saved,"service",next,confirmed).ok).toBe(true);retainPhysicalOutcome(saved,"service",next,"stale");const rejected=basis(saved,r)!;expect(retainPhysicalOutcome(saved,"service",next,"uncertain")).toEqual({ok:true,journal:rejected});expect(clearRejectedPhysicalRequest(saved,"service",r.actorUserId,scope,confirmed)).toEqual({ok:false,reason:"journal_changed"});expect(confirmPhysicalRequest(saved,"service",r,receipt())).toEqual({ok:false,reason:"operation_collision"});expect(clearRejectedPhysicalRequest(saved,"service",r.actorUserId,scope,rejected)).toEqual({ok:true,journal:null});expect(freezePhysicalRequest(saved,"service",r,confirmed)).toEqual({ok:false,reason:"journal_changed"});});
+  it("keeps why an entry was refused, only on a refused one, and still reads one saved without it", () => {
+    const saved = storage(), r = request(), key = physicalRecoveryKey(r.actorUserId, scope, "service"), read = () => readPhysicalJournal(saved, r.actorUserId, scope, "service");
+    const open = freezePhysicalSnapshot(saved, readPhysicalJournalSnapshot(saved, r.actorUserId, scope, "service"), r);
+    const refused = settlePhysicalSnapshot(saved, open, r, "stale", undefined, "SOME_CODE");
+    expect(read()).toMatchObject({ ok: true, journal: { status: "stale", refusalCode: "SOME_CODE" } });
+    const { refusalCode, ...plain } = refused.journal!; expect(refusalCode).toBe("SOME_CODE");
+    expect(clearRejectedPhysicalRequest(saved, "service", r.actorUserId, scope, plain)).toEqual({ ok: false, reason: "journal_changed" });
+    saved.setItem(key, JSON.stringify(plain)); expect(read()).toEqual({ ok: true, journal: plain });
+    saved.setItem(key, JSON.stringify({ ...plain, status: "uncertain", refusalCode })); expect(read().ok).toBe(false);
+  });
   it("restores the byte-identical attempt after a lost response/reload and rejects new payloads", () => {
     const saved = storage(); const current = request();
     expect(freezePhysicalRequest(saved, "service", current,basis(saved,current)).ok).toBe(true);
