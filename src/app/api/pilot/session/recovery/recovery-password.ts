@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { noteFailure } from "@/lib/observability/note-failure";
+
 import { endBrowserSession, expiredSessionCookies } from "./browser-session";
 import { createRecoveryAuth, isAuthOutage, isAuthThrottle, isSameOrigin, NO_STORE, overLimit, readRecoveryBody, refuse, type AuthFailure, type RecoveryAuth } from "./recovery-http";
 import { newPasswordProblem, type RecoveryRefusal } from "./recovery-messages";
@@ -45,11 +47,17 @@ export async function recoveryPasswordRoute(request: Request, deps: Deps = { aut
     // Auth checks this exact token here. Any other session, however it came about, is refused.
     const auth = deps.auth();
     const opened = await auth.setSession({ access_token: token, refresh_token: NO_REFRESH_TOKEN });
-    if (opened.error) return refuseChange(isAuthOutage(opened.error) ? "UNAVAILABLE" : changeRefusal(opened.error));
+    if (opened.error) {
+      noteFailure(opened.error);
+      return refuseChange(isAuthOutage(opened.error) ? "UNAVAILABLE" : changeRefusal(opened.error));
+    }
     if (opened.data.session?.access_token !== token) return refuseChange("LINK_INVALID");
     sent = true;
     const changed = await auth.updateUser({ password: body.data.password });
-    if (changed.error) return refuseChange(changeRefusal(changed.error));
+    if (changed.error) {
+      noteFailure(changed.error);
+      return refuseChange(changeRefusal(changed.error));
+    }
 
     // The password is changed from here on, so nothing below may answer that it was not.
     const signedOut = await auth.signOut({ scope: "global" }).then(({ error }) => !error, () => false);
@@ -57,7 +65,8 @@ export async function recoveryPasswordRoute(request: Request, deps: Deps = { aut
     const response = Response.json({ changed: true, signedOut }, { headers: NO_STORE });
     for (const cookie of [clearedRecoveryCookie(), ...expiredSessionCookies(request)]) response.headers.append("Set-Cookie", cookie);
     return response;
-  } catch {
+  } catch (error) {
+    noteFailure(error);
     return refuse(sent ? "PASSWORD_UNCONFIRMED" : "UNAVAILABLE");
   }
 }

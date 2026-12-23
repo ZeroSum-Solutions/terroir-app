@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { noteFailure } from "@/lib/observability/note-failure";
+
 import { createRecoveryAuth, isAuthOutage, isAuthThrottle, isSameOrigin, NO_STORE, overLimit, readRecoveryBody, refuse, type RecoveryAuth } from "./recovery-http";
 import { recoveryCookie } from "./recovery-session";
 
@@ -17,12 +19,16 @@ export async function recoveryVerifyRoute(request: Request, deps: { auth: () => 
     const limited = overLimit(request, "verify");
     if (limited) return limited;
     const { data, error } = await deps.auth().verifyOtp({ type: "recovery", token_hash: body.data.tokenHash });
-    if (error) return refuse(isAuthThrottle(error) ? "TOO_MANY" : isAuthOutage(error) ? "UNAVAILABLE" : "LINK_INVALID");
+    if (error) {
+      noteFailure(error);
+      return refuse(isAuthThrottle(error) ? "TOO_MANY" : isAuthOutage(error) ? "UNAVAILABLE" : "LINK_INVALID");
+    }
     if (!data.session || !data.user) return refuse("LINK_INVALID");
     return Response.json({ ready: true, email: data.user.email ?? null }, {
       headers: { ...NO_STORE, "Set-Cookie": recoveryCookie(data.session.access_token) },
     });
-  } catch {
+  } catch (error) {
+    noteFailure(error);
     return refuse("UNAVAILABLE");
   }
 }

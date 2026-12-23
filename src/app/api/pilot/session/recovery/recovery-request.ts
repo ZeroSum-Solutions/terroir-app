@@ -1,6 +1,8 @@
 import { after } from "next/server";
 import { z } from "zod";
 
+import { noteFailure } from "@/lib/observability/note-failure";
+
 import { createRecoveryAuth, isSameOrigin, NO_STORE, overLimit, readRecoveryBody, refuse, type AuthFailure, type RecoveryAuth } from "./recovery-http";
 
 const requestSchema = z.object({ email: z.string().trim().toLowerCase().max(320).pipe(z.email()) }).strict();
@@ -32,7 +34,8 @@ export async function recoveryRequestRoute(request: Request, deps: Deps = { auth
     const auth = deps.auth();
     deps.later(() => sendRecoveryEmail(auth, body.data.email));
     return Response.json({ accepted: true }, { headers: NO_STORE });
-  } catch {
+  } catch (error) {
+    noteFailure(error);
     return refuse("UNAVAILABLE");
   }
 }
