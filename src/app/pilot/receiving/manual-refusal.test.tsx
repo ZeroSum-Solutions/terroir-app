@@ -123,4 +123,31 @@ describe("a manual receipt whose wine left the list before it was saved", () => 
     if (next === "sent") { expect(input("receiving-count").disabled).toBe(true); await send(); expect(posts).toHaveLength(2); expect(posts[1]).toEqual(posts[0]); expectReleased(); }
     await expectSavedOnceAfterChoosingAgain();
   });
+  /** Two tabs hold the same receipt: the other one puts the browser's copy back between this tab removing it and opening the row. */
+  async function copyComesBack() {
+    await enter(); approval = REAPPROVED;
+    const set = localStorage.setItem.bind(localStorage), remove = localStorage.removeItem.bind(localStorage); let copy: [string, string] | null = null;
+    const spies = [vi.spyOn(localStorage, "removeItem").mockImplementation((key) => { if (key.startsWith("terroir:pending-receipt:")) copy = [key, localStorage.getItem(key)!]; remove(key); }),
+      vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => { if (copy) set(...copy); copy = null; set(key, value); })];
+    await send(); spies.forEach((spy) => spy.mockRestore()); expect(copies()).toBe(1); expect(input("receiving-query").disabled).toBe(false);
+  }
+  async function expectSameRequestAgain() {
+    await reload(); expect(copies()).toBe(1); expect(input("receiving-query").disabled).toBe(true); expect(input("receiving-count").value).toBe("6"); expect(input("receiving-source").value).toBe("INV-42");
+    const sent = posts.length; await send(); expect(posts).toHaveLength(sent + 1); expect(posts.at(-1)).toEqual(posts[0]);
+  }
+  it("sends the same request again after a reload when another tab put its copy back, and opens once the server refuses it", async () => {
+    await copyComesBack(); await expectSameRequestAgain(); expectReleased(); await expectSavedOnceAfterChoosingAgain();
+  });
+  it("is confirmed, not opened, when the copy another tab put back is in stock", async () => {
+    await copyComesBack(); stock.set(posts[0].operationKey, posts[0]); await expectSameRequestAgain();
+    expect(stock.size).toBe(1); expect(copies()).toBe(0); expect(container.querySelector("[data-pilot-receiving-recorded]")).not.toBeNull();
+  });
+  it("sends nothing new while a copy another tab put back is waiting, and sends that copy after a reload", async () => {
+    await copyComesBack(); await find(); await check(); await send();
+    expect(posts).toHaveLength(1); expect(notice()).toContain("Reload this page"); await expectSameRequestAgain(); expectReleased(); await expectSavedOnceAfterChoosingAgain();
+  });
+  it("keeps the copy another tab put back as it was sent, also when the numbers were changed since", async () => {
+    await copyComesBack(); await find(); await type("receiving-count", "5"); await type("delivery-excluded", "2"); await expectSameRequestAgain();
+    expect(stock.size).toBe(0);
+  });
 });
