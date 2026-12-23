@@ -29,8 +29,8 @@ const session: CountSession = { version: 1, kind: "count_session", sessionId: id
   display: { bottles: [], lots: [{ lotId: LOT, custodyLocationId: PLACE_ID, locationLabel: "Rack", wineName: "Wine" }] } };
 const LINE = `lot:${LOT}:${PLACE_ID}`;
 const WORDS = {
-  PHYSICAL_COUNT_STOCK_MOVED: "Not recorded: stock of this wine at this place changed after you started counting, for example a delivery was entered. Discard this count, load stock again and count it again.",
-  PHYSICAL_COUNT_SUPERSEDED: "Not recorded: a newer count of this delivery at this place was recorded after you started. Discard this count, load stock again and count it again.",
+  PHYSICAL_COUNT_STOCK_MOVED: "Not recorded: stock of this wine at this place changed after you started counting, for example a delivery was entered. Press Discard and reload stock, then Discard this count and start over, and count it again.",
+  PHYSICAL_COUNT_SUPERSEDED: "Not recorded: a newer count of this delivery at this place was recorded after you started. Press Discard and reload stock, then Discard this count and start over, and count it again.",
 } as const;
 const roots: Root[] = [];
 let sent: string[] = [], answer: Response;
@@ -73,6 +73,11 @@ describe("a count the database refuses because stock moved or a newer count stan
     for (let i = 0; i < 5; i++) await act(async () => { await new Promise(r => setTimeout(r, 10)); });
     expect(button(container, "Discard this count and start over").disabled).toBe(false);
     expect(button(container, "Check and send again")).toBeUndefined();
+    // The old session can never be recorded: the way on is a new count, and it is not offered a send of the old numbers.
+    await act(async () => button(container, "Discard this count and start over").click());
+    expect(button(container, "Record count")).toBeUndefined();
+    expect(container.textContent).toContain("Count cleared. Start a new count when you’re ready.");
+    expect(sent).toHaveLength(1);
   });
   it("leaves a count with an unknown refusal waiting, so the two words above come only from the two codes", async () => {
     answer = Response.json({ code: "PHYSICAL_SOMETHING_ELSE", message: "x" }, { status: 409 });

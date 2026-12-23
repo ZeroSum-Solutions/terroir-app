@@ -289,7 +289,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
     if (!moved.length) return true;
     try { setOutsideSeen(retainOutsideSeen(operationStorage(), current, outsideShown(moved))); }
     catch { setStorageBlocked(true); setNotice({ message: "Stock changed, and this device couldn’t save which lines to check again. Nothing was sent. Reload the page.", tone: "risk" }); return false; }
-    setNotice({ message: `Nothing was recorded. Bottles outside this count changed for ${moved.length === 1 ? `${moved[0].wine} at ${moved[0].location}, so its tick is cleared` : `${moved.length} lines, so their ticks are cleared`}. Check the number and tick again before recording.`, tone: "risk" });
+    setNotice({ message: `Nothing was recorded. Bottles outside this count changed for ${moved.length === 1 ? `${moved[0].wine} at ${moved[0].location}, so its tick is cleared` : `${moved.length} lines, so their ticks are cleared`}. This count can’t be recorded any more: press Discard this count and start over, then count again.`, tone: "risk" });
     refresh(); return false;
   }
   async function submit() {

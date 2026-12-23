@@ -36,8 +36,8 @@ describe("what a refusal means for the entry", () => {
     expect(refusalNotice("toString")).toBeUndefined(); expect(refusalNotice(undefined)).toBeUndefined();
     // The same code answers an undo whose pour isn't found, so a count or a change since is only ever possible.
     expect(refusalNotice("PHYSICAL_REVERSAL_INVALID")).toBe("Not recorded: this can’t be undone. The bottle may have been counted or changed since. Discard this to see stock as it is now.");
-    expect(refusalNotice("PHYSICAL_COUNT_STOCK_MOVED")).toBe("Not recorded: stock of this wine at this place changed after you started counting, for example a delivery was entered. Discard this count, load stock again and count it again.");
-    expect(refusalNotice("PHYSICAL_COUNT_SUPERSEDED")).toBe("Not recorded: a newer count of this delivery at this place was recorded after you started. Discard this count, load stock again and count it again.");
+    expect(refusalNotice("PHYSICAL_COUNT_STOCK_MOVED")).toBe("Not recorded: stock of this wine at this place changed after you started counting, for example a delivery was entered. Press Discard and reload stock, then Discard this count and start over, and count it again.");
+    expect(refusalNotice("PHYSICAL_COUNT_SUPERSEDED")).toBe("Not recorded: a newer count of this delivery at this place was recorded after you started. Press Discard and reload stock, then Discard this count and start over, and count it again.");
     expect(refusalNotice("PHYSICAL_LOT_UNAVAILABLE")).toBe("This setup was refused and added no bottles: these bottles can’t be set up here, or there are more than 1,000 in one delivery. Discard this to see stock as it is now.");
   });
   it("never guesses about a code it does not know", () => {
