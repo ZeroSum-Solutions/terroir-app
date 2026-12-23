@@ -9,11 +9,12 @@ import { INPUT } from "./receiving-styles";
 /** The way out of a private review the server has not kept. The page cannot be left without it, so it never depends on a chosen wine. */
 export function CostRetentionRetry({ cost }: { cost: ReturnType<typeof useReceivingCost> }) {
   if (!cost.blocked || !cost.draft) return null;
-  return <PressButton className="mt-sm" disabled={cost.outstanding > 0 || cost.phase !== "idle"} onClick={() => void cost.retryRetention()}>Try keeping the cost again</PressButton>;
+  return <PressButton className="mt-sm" disabled={cost.outstanding > 0 || cost.phase !== "idle"} onClick={() => void cost.retryRetention()}>{cost.record?.state === "abandoned" ? "Finish discarding" : "Try keeping the cost again"}</PressButton>;
 }
 
 export function ReceivingCostReview({ cost, disabled, canDiscard = false }: { cost: ReturnType<typeof useReceivingCost>; disabled: boolean; canDiscard?: boolean }) {
   if (!cost.allowed || cost.checking) return null;
+  if (cost.record?.state === "abandoned") return <CostRetentionRetry cost={cost} />;
   if (!cost.draft) return <PressButton disabled={disabled || cost.blocked} onClick={() => void cost.enable()}>Add optional cost per package</PressButton>;
   let summary = "No cost entered.";
   let valid = true;

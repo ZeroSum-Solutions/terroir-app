@@ -114,7 +114,7 @@ async function openSecond() {
   const seen = {} as { value: ReturnType<typeof useReceiving> }, second = createRoot(document.createElement("div"));
   extra.push(second); await act(async () => second.render(<Harness onValue={next => { seen.value = next; }} />)); await settle(); return seen;
 }
-let extra: Root[] = [];
+const extra: Root[] = [];
 async function closeAll() { for (const item of extra.splice(0)) await act(async () => item.unmount()); await unmount(); }
 /** The server answers at once, but every answer to a check of a cost arrives only when the returned function runs. */
 function delayCostChecks() {
@@ -198,7 +198,7 @@ describe("a cost discard whose answer arrives", () => {
     await act(async () => value.confirm(event)); expect(stock).toEqual([]);
     allow(); await reload(); await expectFreshReview();
     expect(ok).toBe(false); expect(left).not.toBeNull(); expect(blocked).toBe(true);
-    expect(told).toBe("The unsent cost was discarded, but this browser couldn’t open its row for changes again.");
+    expect(told).toBe("The unsent cost was discarded, but this browser couldn’t open its row for changes again. Finish discarding before you go on.");
   });
   it("asks for the numbers again when the page dies between the two saves", async () => {
     await prepareSix("lost"); const writes = dieAfterOneWrite(); await discard(); await unmount(); restoreStorage(); expect(writes()).toBe(1);

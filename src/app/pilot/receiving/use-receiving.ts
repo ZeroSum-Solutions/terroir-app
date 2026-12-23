@@ -163,14 +163,11 @@ export function useReceiving(initialScope?: Selection) {
   }, legacyPending !== null, () => setRecorded(previous => {
     if (!previous) return null;
     try { return Object.prototype.hasOwnProperty.call(JSON.parse(previous.canonicalSubmission), "cost") ? null : previous; } catch { return null; }
-  }), (operationKey) => { // A copy sent without a cost under this key may be in stock already, so its row stays as it was sent.
-    if (legacyPending?.submission.operationKey === operationKey) return true;
-    const rows = accessActions.current?.delivery, kept = rows?.snapshot?.value.rows;
-    // Judged by the list as last kept: after a failed save the row on screen is open while the kept one is not.
-    if (kept && !kept.some(row => row.operationKey === operationKey && row.status === "prepared")) return true;
-    rows?.resumeAccess(); if (rows?.release(operationKey)) return true;
-    setNotice("The unsent cost was discarded, but this browser couldn’t open its row for changes again."); return false;
+  }), (operationKey) => { // The caller reads the kept list afterwards, so nothing is answered here. A list this browser couldn’t keep is tried once more first.
+    const rows = accessActions.current?.delivery; rows?.resumeAccess();
+    if (rows && !rows.release(operationKey) && rows.retryRetention()) rows.release(operationKey);
   });
+  const discarded = cost.record?.state === "abandoned";
   const privateRecord = cost.record && (cost.record.state === "prepared" || cost.record.state === "recorded") ? cost.record : null;
   const privateSubmission = privateRecord?.submission && privateRecord.draft.attempt ? { version: 1 as const, scope: privateRecord.scope,
     candidate: privateRecord.draft.attempt.candidate,
@@ -347,7 +344,7 @@ export function useReceiving(initialScope?: Selection) {
     }
   }
 
-  const costOpen = Boolean(cost.draft) || privateRecord !== null || cost.hasBoundPending;
+  const costOpen = Boolean(cost.draft) && !discarded || privateRecord !== null || cost.hasBoundPending;
   /** Saves checked rows of the delivery list, each as its own receipt, through the same steps as `confirm` without a cost. */
   async function saveList(ids: readonly string[], goOn?: () => Promise<boolean>) {
     if (!scope?.actorUserId || recoveryBlocked || costBlocked || costOpen || selectingRef.current || workingRef.current !== null) return;
@@ -391,7 +388,7 @@ export function useReceiving(initialScope?: Selection) {
     receiveAnother: () => { edit({ query: "", packageCount: "1", sourceRef: "", attempt: null }); setLookup(null); setRecorded(null); },
     cost: { ...cost, retryRetention: async () => { const generation = generationRef.current; const saved = await cost.retryRetention(); if (saved && generation === generationRef.current && draftRef.current && saveReceivingDraft(draftRef.current)) { setRecoveryBlocked(false); setNotice(null); } return saved; } },
     // A search from before the list was loaded belongs to no row of it.
-    delivery: { ...delivery, importText: (text: string) => { const loaded = delivery.importText(text); if (loaded) setLookup(null); return loaded; } }, notice: notice ?? cost.notice ?? delivery.notice, recorded: access !== "verified" || recorded && (() => { try { return "cost" in JSON.parse(recorded.canonicalSubmission) && !cost.canExposePrivate; } catch { return true; } })() ? null : recorded, busy, pending: access === "verified" && (!cost.hasBoundPending || cost.canExposePrivate) ? pending : null, hasBoundPending: cost.hasBoundPending || legacyPending !== null, recoveryBlocked: recoveryBlocked || costBlocked, interacted, selectingKey, search, confirm,
+    delivery: { ...delivery, importText: (text: string) => { const loaded = delivery.importText(text); if (loaded) setLookup(null); return loaded; } }, notice: (discarded ? null : notice) ?? cost.notice ?? delivery.notice, recorded: access !== "verified" || recorded && (() => { try { return "cost" in JSON.parse(recorded.canonicalSubmission) && !cost.canExposePrivate; } catch { return true; } })() ? null : recorded, busy, pending: access === "verified" && (!cost.hasBoundPending || cost.canExposePrivate) ? pending : null, hasBoundPending: cost.hasBoundPending || legacyPending !== null, recoveryBlocked: recoveryBlocked || costBlocked, interacted, selectingKey, search, confirm,
     selectContext: (chosen: PilotScopeView) => loadContext(chosen, true),
     reloadContext: () => loadContext(initialScope),
   };

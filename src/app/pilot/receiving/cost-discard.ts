@@ -1,0 +1,38 @@
+import { readDeliveryDraft } from "@/domains/pilot/receiving/delivery-storage";
+import type { PrivateCostRecord } from "@/domains/pilot/receiving/cost-contract";
+import type { ReceivingScope } from "@/domains/pilot/receiving/review-draft";
+import { clearCostPointer, readCostPointer, saveCostPointer, type CostPointer } from "./cost-api";
+import { readPendingReceipt } from "./pending-receipt";
+
+export const DISCARD_UNFINISHED = "The unsent cost was discarded, but this browser couldn’t open its row for changes again. Finish discarding before you go on.";
+export const CHANGED_ELSEWHERE = "This receipt changed in another window. Reload this page before you go on.";
+export class CostChangedElsewhere extends Error { constructor() { super("cost_changed_elsewhere"); this.name = "CostChangedElsewhere"; } }
+
+/** An answer about a cost counts only while the pointer is still the one it was asked about. Another window may have moved on since. */
+function unchanged(scope: ReceivingScope, asked: CostPointer | null) {
+  const now = readCostPointer(scope); return now?.id === asked?.id && now?.revision === asked?.revision;
+}
+/** Points at a recovered record, unless the pointer changed since `asked` was read. */
+export function keepRecoveredPointer(record: PrivateCostRecord, asked: CostPointer | null): boolean {
+  if (!unchanged(record.scope, asked)) throw new CostChangedElsewhere();
+  return saveCostPointer(record);
+}
+/**
+ * Finishes a discard on this device, also when its answer was lost. Decided from what the browser has kept, never from what a window shows,
+ * and in one go. The row goes back to review first: once the pointer is gone, nothing else would stop it from being sent without its cost.
+ * When anything can't be read or kept, the pointer stays.
+ */
+export function finishCostDiscard(record: PrivateCostRecord, asked: CostPointer | null, release: (operationKey: string) => void): "finished" | "unfinished" | "changed" {
+  const scope = record.scope, operationKey = record.draft.attempt?.operationKey;
+  try {
+    if (asked?.id !== record.id || !unchanged(scope, asked)) return "changed";
+    if (operationKey) {
+      const copy = readPendingReceipt(scope); if (copy.kind === "blocked") return "unfinished";
+      // A copy sent without a cost under this key may be in stock already, so its row stays as it was sent. The pointer goes once that is settled.
+      if (copy.kind === "pending" && copy.operation.submission.operationKey === operationKey) return "finished";
+      const sent = () => readDeliveryDraft(scope, () => crypto.randomUUID()).rows.some(row => row.operationKey === operationKey && row.status === "prepared");
+      if (sent()) { release(operationKey); if (sent()) return "unfinished"; }
+    }
+    return clearCostPointer(scope, asked) ? "finished" : "unfinished";
+  } catch { return "unfinished"; }
+}

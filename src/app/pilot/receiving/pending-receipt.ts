@@ -114,7 +114,7 @@ function storedCopy(from: StorageLike, context: z.infer<typeof scopeSchema>, rem
   return null;
 }
 
-export function readPendingReceipt(scope: PilotScopeView, target = storage()): PendingRead {
+export function readPendingReceipt(scope: Scope, target = storage()): PendingRead {
   const context = partition(scope);
   if (!context || !target) return { kind: "blocked" };
   try {
