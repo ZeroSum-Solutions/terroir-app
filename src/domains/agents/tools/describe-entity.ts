@@ -144,7 +144,7 @@ async function describeWine(ports: ToolPorts, context: ToolContext, id: string):
 
 async function describeDelivery(ports: ToolPorts, context: ToolContext, id: string): Promise<Result> {
   const scope = scopeOf(context);
-  const { rows } = await readReceiptsConsistently(ports, scope);
+  const { rows } = await readReceiptsConsistently(ports, scope, { receiptId: id });
   const lines = rows.filter((row) => row.receiptId === id)
     .sort((a, b) => wineLabel(a).localeCompare(wineLabel(b)) || a.packageId.localeCompare(b.packageId));
   const head = lines[0];

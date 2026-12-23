@@ -33,6 +33,11 @@ describe("receiving_recent", () => {
     expect(evidence.find((ref) => ref.id === `${id(601)}:${identity(2).packageId}`)).toMatchObject({ asOf: "2026-06-01T10:00:00.000Z" });
   });
 
+  it("asks the port only for the receipts in its window", async () => {
+    const { calls } = await run();
+    expect(calls.map((call) => call.args[1])).toEqual([{ since: "2026-05-16T12:00:00.000Z" }, { since: "2026-05-16T12:00:00.000Z" }]);
+  });
+
   it("widens the window on request and filters to one package", async () => {
     const all = await run({ days: 365 });
     expect(all.data.receipts).toHaveLength(4);
