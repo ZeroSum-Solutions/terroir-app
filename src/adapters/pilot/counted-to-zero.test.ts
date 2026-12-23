@@ -35,6 +35,12 @@ describe("markCountedToZero", () => {
     expect(filters).toContainEqual(["eq", "disposition.line.receipt.venue_id", scope.venueId]);
     expect(filters).toContainEqual(["eq", "disposition.line.receipt.reversals.kind", "reverse"]);
   });
+  it("marks only the empty place of a delivery held in two, and asks for it once", async () => {
+    const { client, asked } = db([row(1, 0)]);
+    const marked = await markCountedToZero(client, scope, [lot(1, 0, 0), { ...lot(1, 8, 8), custodyLocationId: id(501) }, { ...lot(1, 0, 0), custodyLocationId: id(502) }]);
+    expect(marked.map(value => value.countedToZero ?? false)).toEqual([true, false, true]);
+    expect(asked).toEqual([[id(1)]]);
+  });
   it("asks nothing when no lot is empty, and at most a hundred lots at a time", async () => {
     const none = db([]), lots = [lot(4, 0, 2), lot(5, 3, 3)];
     expect(await markCountedToZero(none.client, scope, lots)).toBe(lots);

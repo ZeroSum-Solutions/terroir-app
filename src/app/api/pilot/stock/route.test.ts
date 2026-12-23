@@ -124,7 +124,8 @@ describe("GET stock final authority after the complete deferred read", () => {
     state.waiting.resolve(stock);
     const response = await state.response;
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ...stock, lots: [{ ...stock.lots[0], countedToZero: true }, ...others] });
+    const body = await response.json();
+    expect(body).toEqual({ ...stock, lots: [{ ...stock.lots[0], countedToZero: true }, ...others] });
   });
 
   it("returns a neutral 503 when the stock read fails", async () => {
