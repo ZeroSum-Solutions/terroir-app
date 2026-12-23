@@ -57,7 +57,7 @@ describe("identity-bound operation lifecycle across stock refresh", () => {
   const undoWriteOff: PhysicalRequest = { version: 1, actorUserId: id(90), scope, operationKey: id(27), action: "write_off", command: createDisposalCommand({ ...bottle, status: "closed", remainingMl: 0 }, scope,
     { kind: "undo", operationKey: id(27), reversalOfOperationKey: id(81), restoreMl: 750, restoreStatus: "sealed", confirmsSameBottlePresent: true }) };
   const NEEDS_COUNT = "If the amount left is wrong, the bottle needs a new count.";
-  it.each([["open", `Discarded. ${NEEDS_COUNT}`], ["closed", "Discarded."]] as const)("says an %s bottle needs a new count only once the stock on screen is current, after a refused undo", async (status, settled) => {
+  it.each([["open", `Discarded. ${NEEDS_COUNT}`], ["closed", "Discarded."]] as const)("after a refused undo, speaks of a new count only for an open bottle on current stock (%s)", async (status, settled) => {
     send.mockResolvedValue({ kind: "stale" }); let resolve!: (result: StockLoad) => void;
     load.mockResolvedValueOnce({ kind: "loaded", data: stock("open") }).mockImplementationOnce(() => new Promise<StockLoad>(done => { resolve = done; }));
     const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root);

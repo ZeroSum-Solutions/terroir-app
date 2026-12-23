@@ -54,7 +54,7 @@ function request(row: DeliveryRow, actorUserId: string): { candidate: LookupCand
  * the approval, so a withdrawn approval proves it for any request. Invalid details are refused before the ledger is
  * asked, so they prove it only for a request that was never sent before.
  */
-function refusal(outcome: SubmitOutcome, sentBefore: boolean): { message: string; rechoose: boolean } | null {
+export function refusal(outcome: SubmitOutcome, sentBefore: boolean): { message: string; rechoose: boolean } | null {
   if (outcome.kind !== "error") return null;
   if (outcome.refused === "not_approved") return { message: "This wine is no longer approved for this venue as it was when you chose it. Choose its wine again.", rechoose: true };
   return outcome.refused === "invalid" && !sentBefore ? { message: outcome.message, rechoose: false } : null;
@@ -96,7 +96,8 @@ export async function saveRows(rows: readonly DeliveryRow[], actorUserId: string
     const no = refusal(outcome, isWaiting(row));
     // A row from before the delivery list has no way back to review, so it can only be sent again.
     if (no && row.status !== "legacy_pending") {
-      if (!ports.release(row, no.rechoose)) return stop(row, `${no.message} Nothing was added to stock for it, but this browser couldn’t open the row for changes again.`, true);
+      if (!ports.release(row, no.rechoose)) return stop(row, no.rechoose ? `${no.message} This browser couldn’t open its row. Reload this page before going on.`
+        : `${no.message} Nothing was added to stock for it, but this browser couldn’t open the row for changes again.`, true);
       refused.push({ sourceRow: row.sourceRow, message: no.message });
       continue;
     }

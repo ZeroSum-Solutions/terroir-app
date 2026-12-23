@@ -4,6 +4,7 @@ import { deliveryDraftSchema, deliverySubmissionSchema } from "../../src/domains
 import { costRecordReferenceSchema } from "../../src/domains/pilot/receiving/cost";
 const pointer = z.strictObject({ version: z.literal(1), scope: receivingScopeSchema, id: receivingId, revision: z.number().int().positive(), state: z.enum(["draft", "prepared", "recorded"]) });
 const pending = z.strictObject({ version: z.literal(1), scope: receivingScopeSchema, candidate: reviewedPackageSchema, submission: deliverySubmissionSchema });
+const refused = z.strictObject({ version: z.literal(1), scope: receivingScopeSchema, keys: z.array(receivingId).max(100) });
 const forbidden = new Set(["cost", "costamount", "costcurrency", "costminor", "costconfirmed", "amountminor", "currency", "privatecanonical", "privatecanonicalrequest", "privaterequest", "costdigest", "costsha256"]);
 /** Parse escaped and multiply encoded JSON as data. Never include its contents in an error. */
 export function privateFree(value: unknown): boolean {
@@ -41,7 +42,8 @@ export function safeReceivingStorage(entries: { key: string; raw: string }[], sc
       const schema = key === `terroir:receiving:private-record:v1:${suffix}` ? pointer
         : key === `terroir:receiving:draft:v1:${suffix}` ? receivingDraftSchema
         : key === `terroir:receiving:delivery:v1:${suffix}` ? deliveryDraftSchema
-        : key === `terroir:pending-receipt:${suffix}` ? pending : null;
+        : key === `terroir:pending-receipt:${suffix}` ? pending
+        : key === `terroir:refused-receipts:${suffix}` ? refused : null;
       const result = schema?.safeParse(value);
       return !!result?.success && JSON.stringify(result.data.scope) === JSON.stringify(scope);
     } catch { return false; }
