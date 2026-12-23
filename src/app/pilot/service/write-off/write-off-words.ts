@@ -8,6 +8,8 @@ export const COMP_FIRST = "The last pour is recorded, but it isn’t settled whe
 export const COMP_DISCARDED = "Cleared. The pour is still in this bottle’s history, so don’t enter it again.";
 export const COMP_LEFT = "Left as an ordinary pour. It stays recorded.";
 export const COMP_LEAVE_LATE = "Marking it has already started, perhaps in another tab. Check the last entry above.";
+export const COMP_ALREADY_LEFT = "This pour was already left as an ordinary pour, so nothing was sent. It stays recorded.";
+export const COMP_ALREADY_CLOSED = "It’s already settled whether this pour is on the house, so nothing was sent.";
 export const COMP_LEAVE_FAILED = "This device couldn’t save that choice, so nothing changed. Try again.";
 export const COMP_UNSENT = "The pour is recorded, but it isn’t marked as on the house yet.";
 export const COMP_PRESS = "Press “Mark as on the house” to finish.";
@@ -31,7 +33,14 @@ export const UNREADABLE_SENT = "A saved copy of something sent from this device 
 
 export const UNCONFIRMED = "We couldn’t confirm this was recorded. Check and send again: it won’t be recorded twice.";
 export const REFUSED = "Not recorded: the server didn’t accept this entry as it was sent. Discard it, check the details and enter it again.";
-export const REFUSED_AGAIN = "The server wouldn’t check this again, and an earlier try may have been recorded. Look at this bottle’s history before entering anything. If it isn’t there, reload the page and check again.";
+export const REFUSED_AGAIN = "The server won’t check this entry again, and an earlier try may have been recorded. See below how to settle it. Don’t enter it again yet.";
+export const FOUND_RECORDED = "Recorded. It is in this bottle’s history.";
+export const RECORDED_AFTER_ALL = "An entry sent earlier from this tab was recorded after all. Stock is reloading; look at the bottle’s history before entering anything again.";
+export const ALREADY_SENT = "This was already sent, perhaps from another tab, so it wasn’t sent again. Check the last entry above.";
+export const SETTLED_ELSEWHERE = "That entry was already settled, perhaps in another tab, so nothing was sent.";
+export const TAB_CHANGED = "Something was recorded or changed in another tab first, so nothing was sent. Check the entry against the stock shown now, then press again.";
+export const NOT_SENT = "Something changed just before sending, so nothing was sent. Your entry is kept. Check it, then press again.";
+export const NOT_CLEARED = "This device couldn’t clear the entry, so it is still kept. Try again, or reload the page.";
 /** The history read doesn’t say that a later count blocks an undo, so this is said only once the server has refused one. */
 export const COUNTED_SINCE = "A later count covers this bottle, so this can no longer be undone.";
 export const UNDO_REFUSED = "The server says this entry can no longer be undone. Refresh this bottle’s history to see what was recorded since.";

@@ -73,7 +73,11 @@ export function server(replies: Reply[] = []) {
     if (init?.method === "POST") {
       const request = physicalRequestSchema.parse(JSON.parse(String(init.body))), reply = replies.shift() ?? "ok", canonical = canonicalPhysicalRequest(request);
       sent.push(request); bodies.push(String(init.body));
+      // An answer always takes a moment, so the screen shows "Sending" before it arrives.
+      await new Promise(done => setTimeout(done, 8));
       if (reply === "never-arrived") throw new Error("network");
+      // Held like any other answer, so a refusal can be the slow one of two.
+      if (typeof reply === "object") await held(request.action as Held);
       if (typeof reply === "object") return Response.json({ message: "Refused", ...reply }, { status: reply.status ?? 409 });
       const known = receipts.get(request.operationKey);
       let receipt: object;

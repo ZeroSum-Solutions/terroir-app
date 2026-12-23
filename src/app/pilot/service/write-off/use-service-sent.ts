@@ -4,7 +4,8 @@ import { startTransition, useCallback, useEffect, useMemo, useRef, useState } fr
 import type { AvailabilityReadState } from "@/domains/custody/availability";
 import type { CustodyScope } from "@/domains/custody/contract";
 import type { PhysicalJournal } from "@/domains/custody/physical-recovery";
-import { markOpen, markStage, parseSent, sentRaw, syncSent, unanswered, withAnswers, type SentRecord, type SentStorage } from "@/domains/custody/service-sent";
+import { markOpen, markStage, parseSent, sentRaw, syncNeeded, syncSent, unanswered, withAnswers, type SentRecord, type SentStorage } from "@/domains/custody/service-sent";
+import { takeStockTurn } from "@/domains/custody/stock-turn";
 
 export function sentStorage(): SentStorage | null { try { return window.localStorage; } catch { return null; } }
 
@@ -20,8 +21,19 @@ export function useServiceSent(actorUserId: string, { actorId, tenantId, venueId
   const changed = useCallback(() => setStored(shown => { const next = snapshot(); return shown.owner === owner && shown.raw === next ? shown : { owner, raw: next }; }), [owner, snapshot]);
   useEffect(() => { window.addEventListener("storage", changed); return () => window.removeEventListener("storage", changed); }, [changed]);
   const read = useMemo(() => parseSent(raw, actorUserId, scope), [raw, actorUserId, scope]);
-  // The journal has one place, so its answer is copied before anything else takes it.
-  useEffect(() => { try { syncSent(sentStorage(), actorUserId, scope); startTransition(changed); } catch { /* The next send copies it first, or isn't sent. */ } }, [actorUserId, scope, journal, changed]);
+  // The journal has one place, so its answer is copied before anything else takes it, in turn with the other tabs.
+  useEffect(() => {
+    let gone = false;
+    void (async () => {
+      try {
+        if (!syncNeeded(sentStorage(), actorUserId, scope)) return;
+        const turn = await takeStockTurn(actorUserId, scope);
+        try { if (!gone && turn.state !== "busy") syncSent(sentStorage(), actorUserId, scope); } finally { turn.release(); }
+        if (!gone) startTransition(changed);
+      } catch { /* The next send copies it first, or isn't sent. */ }
+    })();
+    return () => { gone = true; };
+  }, [actorUserId, scope, journal, changed]);
   const records = useMemo(() => withAnswers(read.records, journal), [read, journal]);
   const open = records.find(markOpen) ?? null;
   return { records, changed, unreadable: read.unreadable.length > 0, open, stage: open ? markStage(open, journal) : null,

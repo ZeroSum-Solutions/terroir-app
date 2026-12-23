@@ -18,6 +18,8 @@ export type SentMark = z.infer<typeof markSchema>;
 const recordSchema = z.strictObject({
   version: z.literal(1), savedAt: z.number().int().nonnegative(), request: physicalRequestSchema,
   mark: markSchema.optional(), receipt: z.unknown().optional(),
+  /** The try that last left. Missing until the first one does. */
+  attempt: z.number().int().min(1).optional(),
   /** `refused`: the server said no and the person cleared it. */
   outcome: z.enum(["marked", "left", "refused"]).optional(),
 }).refine(({ request, mark, receipt, outcome }) => ["service", "write_off", "materialize"].includes(request.action)
@@ -68,15 +70,20 @@ function settled(record: SentRecord, journal: PhysicalJournal | null): SentRecor
     if (journal.status !== "confirmed" || !sameRequest(journal.request, record.request)) return record;
     return !record.mark ? null : record.receipt === undefined ? { ...record, receipt: journal.receipt } : record;
   }
-  const mark = journal.status === "confirmed" && journal.request.action === "comp" ? markRequest(record) : null;
-  return mark && sameRequest(mark, journal.request) ? { ...record, outcome: "marked" } : record;
+  return journal.status === "confirmed" && holdsMark(record, journal) ? { ...record, outcome: "marked" } : record;
 }
 /** The records with the journal's answers applied, whether or not those have been written yet. */
 export function withAnswers(records: SentRecord[], journal: PhysicalJournal | null): SentRecord[] {
   return records.flatMap(record => settled(record, journal) ?? []);
 }
+/** How a mark ended only moves forward: a choice stays, and only proof that the pour was marked replaces it. */
+function further(stored: SentRecord, next: SentRecord): SentRecord {
+  const outcome = next.outcome === "marked" || stored.outcome === undefined ? next.outcome : stored.outcome;
+  const attempt = Math.max(stored.attempt ?? 0, next.attempt ?? 0);
+  return { ...next, ...(next.receipt === undefined && stored.receipt !== undefined ? { receipt: stored.receipt } : {}), ...(outcome ? { outcome } : {}), ...(attempt ? { attempt } : {}) };
+}
 function write(storage: SentStorage, record: SentRecord): void {
-  const key = keyOf(record.request), raw = JSON.stringify(recordSchema.parse(record));
+  const stored = find(storage, record), key = keyOf(record.request), raw = JSON.stringify(recordSchema.parse(stored ? further(stored, record) : record));
   storage.setItem(key, raw);
   if (storage.getItem(key) !== raw) throw new Error("sent_storage_refused");
 }
@@ -88,9 +95,15 @@ export function syncSent(storage: SentStorage | null, user: string, scope: Custo
   const read = readSent(storage, user, scope), journal = readJournal(storage, user, scope);
   for (const record of read.records) {
     const next = settled(record, journal);
+    if (next !== null && next !== record && !find(storage, record)) continue;
     if (next === null) storage!.removeItem(keyOf(record.request)); else if (next !== record) write(storage!, next);
   }
   return { ...read, records: withAnswers(read.records, journal) };
+}
+/** Whether the journal holds an answer that hasn't been copied yet. */
+export function syncNeeded(storage: SentStorage | null, user: string, scope: CustodyScope): boolean {
+  const journal = readJournal(storage, user, scope);
+  return readSent(storage, user, scope).records.some(record => settled(record, journal) !== record);
 }
 
 /** The mark this record allows, and only that one. Null until the receipt of its own pour is known. */
@@ -102,11 +115,15 @@ export function markRequest(record: SentRecord): PhysicalRequest | null {
   return { version: 1, actorUserId: request.actorUserId, scope: request.scope, operationKey: mark.operationKey, action: "comp",
     command: createPourCompCommand({ eventId, bottleId: command.bottleId, kind: command.kind, before, after: postState }, request.scope, mark) };
 }
+function holdsMark(record: SentRecord, journal: PhysicalJournal | null): boolean {
+  const mark = journal?.request.action === "comp" ? markRequest(record) : null;
+  return !!mark && sameRequest(mark, journal!.request);
+}
 /** `unsent`: the pour is recorded and its mark was never sent. `closed`: marked, left as an ordinary pour, or refused and cleared. */
 export type MarkStage = "pour-unanswered" | "unsent" | "waiting" | "refused" | "closed";
 export function markStage(record: SentRecord, journal: PhysicalJournal | null): MarkStage | null {
   if (!record.mark) return null;
-  if (journal?.request.action === "comp" && journal.request.operationKey === record.mark.operationKey && journal.status !== "confirmed") {
+  if (journal && journal.status !== "confirmed" && holdsMark(record, journal)) {
     return journal.status === "stale" || journal.status === "conflict" ? "refused" : "waiting";
   }
   return record.outcome ? "closed" : record.receipt === undefined ? "pour-unanswered" : "unsent";
@@ -143,53 +160,62 @@ export function keepSent(storage: SentStorage | null, request: PhysicalRequest, 
     return "kept";
   } catch { if (mine) takeBackSent(storage, request); return "failed"; }
 }
-/** Forgets an operation that never left. One the journal holds may have been sent, so it stays. */
+/** Forgets an operation that never left. One that has a try, an answer or the journal's place may have been sent, so it stays. */
 export function takeBackSent(storage: SentStorage | null, request: PhysicalRequest): void {
   try {
-    const journal = readJournal(storage, request.actorUserId, request.scope);
-    if (journal && sameRequest(journal.request, request)) return;
+    const journal = readJournal(storage, request.actorUserId, request.scope), record = findRequest(storage, request);
+    if (!record || record.attempt || record.receipt !== undefined || record.outcome || journal && (sameRequest(journal.request, request) || holdsMark(record, journal))) return;
     storage!.removeItem(keyOf(request));
   } catch { /* Kept: the screen offers to check it again. */ }
 }
-/** Forgets an operation the server refused, just before its refusal is cleared from the journal. */
+/** Notes the try that is about to leave. `missing`: nothing is kept for it any more. */
+export function noteAttempt(storage: SentStorage | null, request: PhysicalRequest, attempt: number): "noted" | "missing" | "failed" {
+  try {
+    const record = findRequest(storage, request);
+    if (!record) return "missing";
+    const before = storage!.getItem(keyOf(request))!;
+    try { write(storage!, { ...record, attempt }); return "noted"; } catch { storage!.setItem(keyOf(request), before); return "failed"; }
+  } catch { return "failed"; }
+}
+/** Forgets an operation the server refused, just before its refusal is cleared from the journal. `false`: it is still kept. */
 export function dropRefusedSent(storage: SentStorage | null, request: PhysicalRequest): boolean {
   try {
     const journal = readJournal(storage, request.actorUserId, request.scope);
-    if (!journal || !sameRequest(journal.request, request) || journal.status !== "stale" && journal.status !== "conflict") return false;
-    storage!.removeItem(keyOf(request)); return true;
+    if (!journal || !sameRequest(journal.request, request) || !refusedBy(journal)) return false;
+    storage!.removeItem(keyOf(request)); return storage!.getItem(keyOf(request)) === null;
   } catch { return false; }
 }
-function find(storage: SentStorage | null, record: SentRecord): SentRecord | undefined {
-  return readSent(storage, record.request.actorUserId, record.request.scope).records.find(item => sameRequest(item.request, record.request));
+/** Refused for good, or not taken by the server and looked up by a person before anything is cleared. */
+const refusedBy = (journal: PhysicalJournal) => journal.status === "stale" || journal.status === "conflict" || journal.rejected === true;
+function findRequest(storage: SentStorage | null, request: PhysicalRequest): SentRecord | undefined {
+  return readSent(storage, request.actorUserId, request.scope).records.find(item => sameRequest(item.request, request));
 }
-/** The record that this exact mark belongs to, if it may still be sent. Read again just before every send. */
-export function mayMark(storage: SentStorage | null, request: PhysicalRequest): boolean {
+const find = (storage: SentStorage | null, record: SentRecord) => findRequest(storage, record.request);
+/**
+ * Whether this exact mark may be sent for the first time. Read again just before it leaves. `closed`: it was already
+ * marked, or refused and cleared. `failed`: the pour's receipt couldn't be saved with it, so nothing may take the journal's place.
+ */
+export function markState(storage: SentStorage | null, request: PhysicalRequest): "open" | "left" | "closed" | "failed" {
   try {
-    return readSent(storage, request.actorUserId, request.scope).records.some(record => {
-      const mark = markOpen(record) ? markRequest(record) : null;
-      return !!mark && sameRequest(mark, request);
-    });
-  } catch { return false; }
+    const record = syncSent(storage, request.actorUserId, request.scope).records.find(item => { const mark = markRequest(item); return !!mark && sameRequest(mark, request); });
+    return !record ? "closed" : record.outcome === "left" ? "left" : record.outcome ? "closed" : "open";
+  } catch { return "failed"; }
 }
 /**
  * Ends a mark without sending it. Sending writes the journal and then reads this record; this writes the record and
- * then reads the journal, so a tab that has started sending is always seen and wins.
+ * then reads the journal, so even without the browser's lock one of the two sees the other. The choice is never taken
+ * back: if the mark did leave, only its receipt replaces it.
  */
 export function closeMark(storage: SentStorage | null, record: SentRecord, outcome: "left" | "refused"): "closed" | "sent" | "failed" {
   try {
-    const inJournal = () => {
-      const journal = readJournal(storage, record.request.actorUserId, record.request.scope);
-      return journal?.request.action === "comp" && journal.request.operationKey === record.mark?.operationKey ? journal.status : null;
-    };
-    const refused = (status: ReturnType<typeof inJournal>) => status === "stale" || status === "conflict";
+    syncSent(storage, record.request.actorUserId, record.request.scope);
+    const started = () => { const journal = readJournal(storage, record.request.actorUserId, record.request.scope); return !!journal && holdsMark(stored!, journal) && !(refusedBy(journal) && (outcome === "refused" || !journal.rejected)); };
     const stored = find(storage, record);
-    if (!stored || !markOpen(stored)) return stored?.outcome ? stored.outcome === "marked" ? "sent" : "closed" : "failed";
-    const before = inJournal();
-    if (before && !refused(before)) return "sent";
+    if (!stored || !stored.mark || stored.receipt === undefined) return "failed";
+    if (stored.outcome) return stored.outcome === "marked" ? "sent" : "closed";
+    if (started()) return "sent";
     write(storage!, { ...stored, outcome });
-    const after = inJournal();
-    if (after && !refused(after)) { write(storage!, stored); return "sent"; }
-    return "closed";
+    return started() ? "sent" : "closed";
   } catch { return "failed"; }
 }
 export function clearUnreadableSent(storage: SentStorage | null, user: string, scope: CustodyScope): boolean {

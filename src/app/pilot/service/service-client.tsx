@@ -4,18 +4,17 @@ import { useEffect, useRef, useState } from "react";
 import { ActionIsland } from "@/components/terroir-ui/action-island";
 import type { AvailabilityReadState } from "@/domains/custody/availability";
 import { sameScope } from "@/domains/custody/contract";
-import { takeStockTurn } from "@/domains/custody/stock-turn";
-import { captureWorkflowAdmission, assertWorkflowAdmissionCurrent, verifyWorkflowAdmissionDigests } from "@/domains/custody/workflow-admission";
-import { canonicalPhysicalRequest, type PhysicalRequest } from "@/domains/custody/physical-request";
+import type { PhysicalRequest } from "@/domains/custody/physical-request";
 import { createServiceCommand, type ServiceCommandInput } from "@/domains/custody/physical-command";
 import { changeBottleForm, serviceFormMeaningful, type BottleForm, type ServiceForm } from "@/domains/custody/service-form";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
-import { clearUnreadableSent, closeMark, dropRefusedSent, keepSent, markFrom, markRequest, mayMark, takeBackSent, type SentMark } from "@/domains/custody/service-sent";
+import { clearUnreadableSent, markFrom, markRequest } from "@/domains/custody/service-sent";
 import { createDisposalCommand } from "@/domains/custody/write-off";
 import { usePublishAssistantEntity } from "@/lib/pilot/assistant-entity";
 import { bottleToAskAbout } from "./ask-bottle";
 import { AvailabilityPanel } from "./availability-panel";
 import { BottleHistory } from "./bottle-history";
+import { readBottleHistory } from "./history-client-api";
 import { LossesPanel } from "./losses/losses-panel";
 import { OperationRecovery } from "./operation-recovery";
 import type { VenueSelection } from "./physical-client-api";
@@ -27,17 +26,19 @@ import { ServiceStorageControls, type ServiceNotice } from "./service-storage-co
 import { serviceNamedBottles } from "./named-bottles";
 import { StockWorkspaceLoader } from "./stock-workspace";
 import { useServiceEditor } from "./use-service-editor";
-import { operationStorage, usePhysicalOperation } from "./use-physical-operation";
+import { usePhysicalOperation } from "./use-physical-operation";
+import { useServiceSend } from "./use-service-send";
 import { entrySummary, refsFor } from "./service-words";
 import { AccessNote, useVenueAbility } from "./venue-access";
 import { useWorkspaceAccess, useWorkspaceHidden } from "./workspace-access";
-import { bottleCommand, entryAwaiting, entryComplete, entryIsRecord, entryMarked, entryMatchesCommand, entryRecorded } from "./write-off/entry-state";
+import { bottleCommand, entryAwaiting, entryComplete, entryMarked, entryRecorded } from "./write-off/entry-state";
 import { markBlocker } from "./write-off/mark-blocker";
 import { MarkPanel } from "./write-off/mark-panel";
 import { bottleNamer, requestWords } from "./write-off/request-words";
 import { UnansweredEntries } from "./write-off/unanswered-entries";
+import { UnrecordedCheck } from "./write-off/unrecorded-check";
 import { sentStorage, useMarkAfterPour, useServiceSent } from "./write-off/use-service-sent";
-import { COMP_FIRST, COMP_LEAVE_FAILED, COMP_LEAVE_LATE, COMP_LEFT, COMP_PRESS, COMP_UNSENT, COUNTED_SINCE, NOT_KEPT, OTHER_SENT, UNDO_REFUSED, TAB_BUSY, UNREADABLE_SENT, markWords } from "./write-off/write-off-words";
+import { COMP_FIRST, COMP_PRESS, COMP_UNSENT, COUNTED_SINCE, UNDO_REFUSED, markWords } from "./write-off/write-off-words";
 
 export const SAVED = "Saved on this device. Not recorded yet.";
 export const NOT_SAVED = "This device couldn’t save the entry, so it can’t be sent yet. Try saving again.";
@@ -63,9 +64,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   // A note about this window's own entry no longer applies once another window's entries replace it.
   const [adoptions, setAdoptions] = useState(editor.adoptions);
   if (adoptions !== editor.adoptions) { setAdoptions(editor.adoptions); setFormNotice({ message: "", tone: "retained" }); }
-  // Held for the access it started under: once stock is read again, an answer still on its way no longer holds up a retry.
-  const accessCurrent = useWorkspaceAccess(), submittingRef = useRef<(() => boolean) | null>(null);
-  const submitting = () => submittingRef.current?.() === true;
+  const accessCurrent = useWorkspaceAccess();
   const statusRef = useRef<HTMLParagraphElement>(null);
   const [history, setHistory] = useState<{ id: string | null; turn: number }>({ id: null, turn: 0 }), historyFor = history.id;
   const openHistory = (id: string | null) => setHistory(({ turn }) => ({ id, turn: turn + 1 }));
@@ -82,6 +81,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const anyServiceDraft = Object.values(form.forms).some(serviceFormMeaningful);
   /** Entries can't be saved, removed or sent while stock is refreshing or out of date, so no button offers it. */
   const readBehind = readState !== "current";
+  const outbox = useServiceSend({ actorUserId, scope: data.scope, editor, operation, accessCurrent, changed: () => kept.changed(), dropForm, tell: setFormNotice });
   const frozen = operation.pending || operation.busy || storageBlocked || readBehind;
   const baseLocked = frozen || operation.blocked;
   const selection = { businessId: data.scope.tenantId, venueId: data.scope.venueId };
@@ -110,9 +110,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const sending = operation.busy && readState !== "stale";
   const afterPour = useMarkAfterPour({ open: mark, stage, busy: sending, readState, blocker, send: markOnTheHouse });
   /** Changes with every confirmed entry, also one from another tab, so lists read before it can say they are behind. */
-  const confirmedKey = operation.journal?.status === "confirmed" ? operation.journal.request.operationKey : null;
-  const [revision, setRevision] = useState(confirmedKey);
-  if (confirmedKey && confirmedKey !== revision) setRevision(confirmedKey);
+  const revision = operation.lastConfirmed;
   const canLeave = stage === "unsent" && !sending && readState !== "refreshing" && !afterPour.armed;
   /** Entries whose undo the server has refused while this page is open. */
   const [refusedUndos, setRefusedUndos] = useState<Record<string, string>>({});
@@ -147,14 +145,11 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   });
   async function markOnTheHouse() {
     const request = mark && stage === "unsent" && !blocker ? markRequest(mark) : null;
-    if (request) await submitScoped(request);
+    if (request) await outbox.send(request, { as: "new" });
   }
-  /** A clear choice of its own. It ends the mark on this device; the pour stays recorded. */
-  function leaveOrdinary() {
+  async function leaveOrdinary() {
     if (!mark || !canLeave) return;
-    const result = closeMark(sentStorage(), mark, "left"); kept.changed();
-    if (result === "closed") { dropForm(entry => entryIsRecord(entry, mark)); setFormNotice({ message: COMP_LEFT, tone: "retained" }); }
-    else setFormNotice({ message: result === "sent" ? COMP_LEAVE_LATE : COMP_LEAVE_FAILED, tone: "risk" });
+    await outbox.leaveOrdinary(mark);
     statusRef.current?.focus();
   }
   /** Entries still to be recorded: a finished one is dropped as soon as the next choice is made. */
@@ -213,66 +208,19 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   }
   function retry() {
     if (!canAct || !editor.current() || placementDirty || !operation.journal) return;
-    void submitScoped(operation.journal.request);
+    void outbox.send(operation.journal.request, { as: "check" });
   }
   function abandon() {
-    const request = operation.journal?.request;
-    if (!editor.current() || placementDirty || !request) return;
-    const record = kept.records.find(item => item.request.operationKey === request.operationKey);
-    if (request.action === "comp") {
-      const refused = mark && stage === "refused" ? mark : null;
-      if (refused && (!dropForm(entry => entryIsRecord(entry, refused)) || closeMark(sentStorage(), refused, "refused") !== "closed")) return;
-    } else {
-      if (!dropForm(entry => record ? entryIsRecord(entry, record) : !entry.comp && entryMatchesCommand(entry, sent))) return;
-      dropRefusedSent(sentStorage(), request);
-    }
-    kept.changed(); operation.abandonRejected();
-  }
-  /** The person's confirmed choices are kept first; what is sent never comes from a form after that. */
-  async function submitScoped(request: PhysicalRequest, confirmedMark?: SentMark): Promise<boolean | void> {
-    if (submitting() || !editor.current()) return;
-    const lock = accessCurrent, storage = sentStorage(), marks = request.action === "comp", again = operation.pending && canonicalPhysicalRequest(operation.journal!.request) === canonicalPhysicalRequest(request);
-    submittingRef.current = lock;
-    let mine = false;
-    const captured = editor.editor, token = captured.snapshot;
-    // One tab at a time looks at what this device keeps, saves its entry and starts sending it.
-    const turn = await takeStockTurn(actorUserId, data.scope);
-    try {
-      if (!editor.current()) return;
-      if (turn.state === "busy") { setFormNotice({ message: TAB_BUSY, tone: "risk" }); return; }
-      if (!token) throw new Error("service_form_unavailable");
-      const makeFrame = (outgoing: PhysicalRequest) => ({ workflow: "service" as const, actorUserId, scope: { actorId, tenantId, venueId },
-        generation: captured.generation, editorRevision: captured.revision, request: outgoing,
-        form: captured.form, failedSave: captured.status !== "ready", formsRaw: token.raw });
-      const admission = captureWorkflowAdmission(operationStorage(), makeFrame(request));
-      await verifyWorkflowAdmissionDigests(admission);
-      if (!editor.current()) return;
-      let before = false;
-      if (!marks && !again) {
-        const result = keepSent(storage, request, confirmedMark);
-        mine = result === "kept"; before = result === "again";
-        if (!mine && !before) { setFormNotice({ message: result === "other" ? OTHER_SENT : result === "unreadable" ? UNREADABLE_SENT : NOT_KEPT, tone: "risk" }); statusRef.current?.focus(); return; }
-      }
-      // One the journal holds may already have reached the server, so checking it is always allowed.
-      const markable = () => !marks || again || mayMark(storage, request);
-      if (!markable()) { setFormNotice({ message: COMP_LEAVE_LATE, tone: "risk" }); return; }
-      return await operation.submit(request, undefined, (outgoing, pending) => {
-        if (!editor.current() || !markable() || pending.raw === null || canonicalPhysicalRequest(outgoing) !== canonicalPhysicalRequest(request)) return false;
-        assertWorkflowAdmissionCurrent(admission, operationStorage(), makeFrame(outgoing), pending.raw);
-        turn.release();
-        return true;
-      }, before);
-    } catch { if (editor.current()) setFormNotice({ message: "Something changed in another tab. Reload the page before sending; your entries are kept.", tone: "risk" }); }
-    finally { if (mine) takeBackSent(storage, request); turn.release(); if (submittingRef.current === lock) submittingRef.current = null; kept.changed(); }
+    if (editor.current() && !placementDirty) void outbox.discard(operation.snapshot?.raw ?? null);
   }
   async function submit() {
-    if (submitting() || !editor.current() || !selected || !action || locked || recorded || entryOutdated(selected, draft) || !entryComplete(draft)) return;
+    if (outbox.submitting() || !editor.current() || !selected || !action || locked || recorded || entryOutdated(selected, draft) || !entryComplete(draft)) return;
     try {
       const operationKey = crypto.randomUUID();
       if (action === "write_off" || action === "sell_bottle") {
         const command = createDisposalCommand(draft?.bottle ?? selected.bottle, data.scope, action === "sell_bottle" ? { operationKey, kind: "sell_bottle" }
           : { operationKey, kind: "write_off", reason: draft?.writeOffReason, note: reason.trim() || null });
-        await submitScoped({ version: 1, actorUserId, scope: data.scope, operationKey, action: "write_off", command });
+        await outbox.send({ version: 1, actorUserId, scope: data.scope, operationKey, action: "write_off", command }, { as: "new" });
         return;
       }
       let input: ServiceCommandInput;
@@ -289,7 +237,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
       }
       const command = createServiceCommand(draft?.bottle ?? selected.bottle, data.scope, input), comp = action === "pour" ? draft?.comp : undefined;
       const confirmedMark = comp ? markFrom(crypto.randomUUID(), comp.reason, comp.note) : undefined;
-      const recordedNow = await submitScoped({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey, action: "service", command }, confirmedMark);
+      const recordedNow = await outbox.send({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey, action: "service", command }, { as: "new", mark: confirmedMark });
       // Only a pour this press recorded is marked without another one. After a retry or an access check, a person decides.
       if (confirmedMark && recordedNow) afterPour.arm(confirmedMark.operationKey);
     } catch { if (!editor.current()) return; setFormNotice({ message: "Check the entry: amounts are whole ml above zero and no more than what’s left, waste needs a reason, and only an empty bottle can be closed.", tone: "risk" }); }
@@ -297,17 +245,17 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   async function undoHistory(request: PhysicalRequest) {
     if (!editor.current() || !selected || locked || dirty || finishedEntry || request.actorUserId !== actorUserId || !sameScope(request.scope, data.scope)
       || request.action !== "service" && request.action !== "write_off" || request.command.kind !== "undo" || request.command.bottleId !== selected.bottle.bottleId) return;
-    await submitScoped(request);
+    await outbox.send(request, { as: "new" });
   }
   async function prepare(lotId: string) {
     if (!editor.current() || !canAct) return;
     if (locked || dirty || finishedEntry) { setFormNotice({ message: "Finish the current bottle entry before setting up more bottles.", tone: "risk" }); return; }
-    await submitScoped({ version: 1, actorUserId: data.actorUserId, scope: data.scope,
-      operationKey: crypto.randomUUID(), action: "materialize", command: { version: 1, lotId } });
+    await outbox.send({ version: 1, actorUserId: data.actorUserId, scope: data.scope,
+      operationKey: crypto.randomUUID(), action: "materialize", command: { version: 1, lotId } }, { as: "new" });
   }
   const bottleName = bottleNamer(data.bottles, bottleRef), markOnCard = canAct && !!selected && !!markShown && markBottle === selectedId;
   const sentMark = kept.records.find(({ request }) => request.operationKey === operation.journal?.request.operationKey)?.mark;
-  const markPanel = (name?: string) => mark && markShown ? <MarkPanel record={mark} stage={markShown} bottleName={name} sending={operation.busy && operation.journal?.request.action === "comp"} next={afterPour.armed && readState === "refreshing"} blocker={blocker} canLeave={canLeave} onMark={() => void markOnTheHouse()} onLeave={leaveOrdinary} /> : null;
+  const markPanel = (name?: string) => mark && markShown ? <MarkPanel record={mark} stage={markShown} bottleName={name} sending={operation.busy && operation.journal?.request.action === "comp"} next={afterPour.armed && readState === "refreshing"} blocker={blocker} canLeave={canLeave} onMark={() => void markOnTheHouse()} onLeave={() => void leaveOrdinary()} /> : null;
   /** One place says it, and says it aloud: how the last entry went, and for a pour given away how its mark is going. */
   function recoveryNotice() {
     const { journal, notice } = operation, waiting = journal?.status === "prepared" || journal?.status === "uncertain";
@@ -320,18 +268,22 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const undoLocked = readBehind ? "Refresh stock above before undoing an entry." : placementDirty ? "Finish or clear the open place change before undoing an entry."    : mark ? COMP_FIRST : operation.busy ? "An entry is being sent." : operation.pending || kept.orphans.length ? "Settle the last entry above before undoing an earlier one." : "Finish or clear the entry above before undoing an earlier one.";
   const lastRequest = operation.journal?.request;
   const confirmedMarkWords = operation.journal?.status === "confirmed" && lastRequest?.action === "comp" ? `${lastRequest.command.amountMl} ml pour from ${bottleName(lastRequest.command.bottleId)}, on the house (${markWords(lastRequest.command)})` : "";
+  const asked = operation.journal ? requestWords(operation.journal.request, data, bottleRef, sentMark) : "", rejectedRaw = operation.snapshot?.raw ?? null;
+  const recoveryBlocked = operation.blocked || placementDirty || storageBlocked || readBehind;
   const setupLots = data.lots.filter((lot) => lot.materializedCount === 0 && lot.packageCount > 0);
   return <div className="space-y-lg">
     <header><AvailabilityPanel data={data} refresh={refresh} readState={readState}><h2 className="break-words text-control text-grey">At <span className="font-medium text-ink">{data.context.venueName}</span> · {data.context.businessName}</h2></AvailabilityPanel></header>
     <AccessNote ability={ability} task="service" viewOnly selection={selection} />
     {canAct || ability.state === "denied" ? <ServiceKeptEntries forms={form.forms} selectedId={selectedId} denied={!canAct} sent={proof} bottles={data.bottles} refText={bottleRef} disabled={frozen}
       onRemove={id => { removeEntry(id); statusRef.current?.focus(); }} /> : null}
-    <OperationRecovery journal={operation.journal} summary={last && lastRow ? entrySummary(last, lastRow.identity.wineName) : confirmedMarkWords} asked={operation.journal ? requestWords(operation.journal.request, data, bottleRef, sentMark) : ""} busy={operation.busy} blocked={operation.blocked || placementDirty || storageBlocked || readBehind} retryBlocked={!canAct}
+    <OperationRecovery journal={operation.journal} summary={last && lastRow ? entrySummary(last, lastRow.identity.wineName) : confirmedMarkWords} asked={asked} busy={operation.busy} blocked={recoveryBlocked} retryBlocked={!canAct}
       focusAfter={selectedId ? [`bottle-result-${selectedId}`, `bottle-form-${selectedId}`] : undefined}
       notice={recoveryNotice()} retry={retry} abandon={abandon} />
+    {canAct && operation.journal?.rejected && operation.snapshot ? <UnrecordedCheck key={operation.snapshot.raw} request={operation.journal.request} words={asked} disabled={operation.busy || recoveryBlocked}
+      read={bottleId => readBottleHistory(actorUserId, { actorId, tenantId, venueId }, bottleId)} onFound={receipt => outbox.settleFound(rejectedRaw, receipt)} onClear={() => outbox.clearUnrecorded(rejectedRaw)} /> : null}
     {mark && markShown && !markOnCard ? markPanel(bottleName(markBottle!)) : null}
     <UnansweredEntries orphans={kept.orphans} words={({ request, mark: own }) => requestWords(request, data, bottleRef, own)} unreadable={kept.unreadable} disabled={operation.busy} checkDisabled={frozen || operation.blocked || !canAct || placementDirty}
-      onCheck={request => void submitScoped(request)} onClear={() => { const cleared = clearUnreadableSent(sentStorage(), actorUserId, data.scope); kept.changed(); setFormNotice(cleared ? { message: "Cleared. Check the bottle’s history before entering it again.", tone: "retained" } : { message: "This device couldn’t clear it. Try again, or reload the page.", tone: "risk" }); statusRef.current?.focus(); }} />
+      onCheck={request => void outbox.send(request, { as: "check" })} onClear={() => { const cleared = clearUnreadableSent(sentStorage(), actorUserId, data.scope); kept.changed(); setFormNotice(cleared ? { message: "Cleared. Check the bottle’s history before entering it again.", tone: "retained" } : { message: "This device couldn’t clear it. Try again, or reload the page.", tone: "risk" }); statusRef.current?.focus(); }} />
     {canAct ? <ServiceBottleList bottles={data.bottles} selected={selected ?? null} hasDraft={dirty && !awaiting} query={query} onQuery={setQuery} setupWaiting={setupLots.length > 0} renderCard={(row) => <ServiceBottleCard key={row.bottle.bottleId} row={row} refText={bottleRef(row.bottle.bottleId)} selected={selectedId === row.bottle.bottleId} canAct={canAct}
       quickDisabled={frozen} undoable={!!reversible && selectedId === row.bottle.bottleId} onPick={chosen => pick(row.bottle.bottleId, chosen)}>
       {selected && selected.bottle.bottleId === row.bottle.bottleId ? <>

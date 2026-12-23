@@ -3,7 +3,7 @@ import { bottle, id, scope, TestStorage } from "./fixtures.test-helper";
 import { canonicalServicePayload, createServiceCommand, previewServiceCommand, type ServiceCommand } from "./physical-command";
 import { physicalRecoveryKey } from "./physical-recovery";
 import { canonicalPhysicalRequest, type PhysicalRequest } from "./physical-request";
-import { clearUnreadableSent, closeMark, dropRefusedSent, keepSent, markFrom, markRequest, markStage, mayMark, readSent, sentPrefix, syncSent, takeBackSent, type SentRecord } from "./service-sent";
+import { clearUnreadableSent, closeMark, dropRefusedSent, keepSent, markFrom, markRequest, markStage, markState, noteAttempt, readSent, sentPrefix, syncSent, takeBackSent, type SentRecord } from "./service-sent";
 import { canonicalPourCompPayload, createDisposalCommand, type PourCompCommand } from "./write-off";
 
 const user = id(90), GUEST = markFrom(id(60), "guest", "  birthday ");
@@ -35,9 +35,9 @@ describe("what was confirmed, kept before it is sent", () => {
   it("builds the mark only from its own pour's receipt", () => {
     const record = recorded(), mark = markRequest(record)!;
     expect(mark).toMatchObject({ operationKey: id(60), action: "comp", command: { pourEventId: id(70), bottleId: bottle.bottleId, amountMl: 125, reason: "guest", note: "birthday" } });
-    expect(markStage(record, null)).toBe("unsent"); expect(mayMark(storage, mark)).toBe(true);
+    expect(markStage(record, null)).toBe("unsent"); expect(markState(storage, mark)).toBe("open");
     for (const change of [{ reason: "staff" }, { note: null }, { pourEventId: id(72) }, { amountMl: 126 }]) {
-      expect(mayMark(storage, { ...mark, command: { ...mark.command, ...change } } as PhysicalRequest)).toBe(false);
+      expect(markState(storage, { ...mark, command: { ...mark.command, ...change } } as PhysicalRequest)).toBe("closed");
     }
   });
   it("never takes the receipt of another pour of the same bottle, version and amount", () => {
@@ -58,7 +58,7 @@ describe("what was confirmed, kept before it is sent", () => {
     expect(markStage(only(), { version: 1, request: mark, canonicalRequest: "", status: "uncertain" })).toBe("waiting"); expect(markRequest(only())).toEqual(mark);
     const other = { ...mark, command: { ...mark.command, reason: "staff" } } as PhysicalRequest;
     journal(other, "confirmed", markReceipt(other)); syncSent(storage, user, scope); expect(only().outcome).toBeUndefined();
-    journal(mark, "confirmed", markReceipt(mark)); syncSent(storage, user, scope); expect(only().outcome).toBe("marked"); expect(mayMark(storage, mark)).toBe(false);
+    journal(mark, "confirmed", markReceipt(mark)); syncSent(storage, user, scope); expect(only().outcome).toBe("marked"); expect(markState(storage, mark)).toBe("closed");
   });
 });
 
@@ -92,16 +92,16 @@ describe("one operation at a time, across tabs", () => {
 describe("leaving a pour as an ordinary one", () => {
   it("stops the mark for good", () => {
     const record = recorded(), mark = markRequest(record)!;
-    expect(closeMark(storage, record, "left")).toBe("closed"); expect(mayMark(storage, mark)).toBe(false); expect(markStage(only(), null)).toBe("closed");
+    expect(closeMark(storage, record, "left")).toBe("closed"); expect(markState(storage, mark)).toBe("left"); expect(markStage(only(), null)).toBe("closed");
   });
   it("loses to a tab that already started sending", () => {
     const record = recorded(), mark = markRequest(record)!; journal(mark, "uncertain");
     expect(closeMark(storage, record, "left")).toBe("sent"); expect(only().outcome).toBeUndefined();
   });
-  it("is taken back when a send starts while it is being written", () => {
+  it("stays when a send starts while it is being written, so that send stops at its last check", () => {
     const record = recorded(), mark = markRequest(record)!, real = storage.setItem.bind(storage);
     storage.setItem = (key, value) => { real(key, value); storage.setItem = real; journal(mark, "uncertain"); };
-    expect(closeMark(storage, record, "left")).toBe("sent"); expect(only().outcome).toBeUndefined(); expect(mayMark(storage, mark)).toBe(true);
+    expect(closeMark(storage, record, "left")).toBe("sent"); expect(only().outcome).toBe("left"); expect(markState(storage, mark)).toBe("left");
   });
   it("can follow a refusal", () => {
     const record = recorded(); journal(markRequest(record)!, "stale"); expect(closeMark(storage, record, "refused")).toBe("closed"); expect(only().outcome).toBe("refused");
@@ -125,5 +125,40 @@ describe("what can't be trusted", () => {
   });
   it("leaves other venues' records alone", () => {
     put({ version: 1, savedAt: 1, request: pour(50) }); expect(readSent(storage, user, { ...scope, venueId: id(4) }).records).toEqual([]);
+  });
+});
+
+describe("records that several tabs change", () => {
+  const stored = () => storage.getItem(`${sentPrefix(user, scope)}${id(50)}`)!;
+  it("takes back only an entry that never left", () => {
+    keepSent(storage, pour(50), GUEST); takeBackSent(storage, pour(50)); expect(records()).toEqual([]);
+    keepSent(storage, pour(50), GUEST); expect(noteAttempt(storage, pour(50), 1)).toBe("noted"); takeBackSent(storage, pour(50)); expect(only().attempt).toBe(1);
+  });
+  it("keeps a recorded pour when its first, slow send ends after the mark took the journal's place", () => {
+    const mark = markRequest(recorded())!; journal(mark, "uncertain"); takeBackSent(storage, pour(50)); expect(only().receipt).toBeDefined();
+    journal(mark, "confirmed", markReceipt(mark)); syncSent(storage, user, scope); takeBackSent(storage, pour(50)); expect(only().outcome).toBe("marked");
+  });
+  it("notes a later try, never an earlier one, and only on an entry that is kept", () => {
+    expect(noteAttempt(storage, pour(50), 1)).toBe("missing"); keepSent(storage, pour(50));
+    noteAttempt(storage, pour(50), 2); noteAttempt(storage, pour(50), 1); expect(only().attempt).toBe(2);
+    const before = stored(), real = storage.setItem.bind(storage); let full = true;
+    storage.setItem = (key, value) => { if (full) { full = false; throw new Error("full"); } real(key, value); };
+    expect(noteAttempt(storage, pour(50), 3)).toBe("failed"); expect(stored()).toBe(before);
+  });
+  it("never reopens a pour left as an ordinary one with an older copy, and lets only the mark's receipt replace the choice", () => {
+    keepSent(storage, pour(50), GUEST); journal(pour(50), "confirmed", pourReceipt(pour(50)));
+    // This tab has read the record without its receipt. Before it writes, the other tab leaves the pour as an ordinary one.
+    const key = `${sentPrefix(user, scope)}${id(50)}`, real = storage.getItem.bind(storage); let reads = 0;
+    storage.getItem = asked => {
+      if (asked === key && ++reads === 2) storage.values.set(key, JSON.stringify({ ...JSON.parse(real(key)!), receipt: pourReceipt(pour(50)), outcome: "left" }));
+      return real(asked);
+    };
+    syncSent(storage, user, scope); storage.getItem = real; expect(reads).toBeGreaterThan(1); expect(only().outcome).toBe("left");
+    const mark = markRequest(only())!; syncSent(storage, user, scope); expect(only().outcome).toBe("left"); expect(markState(storage, mark)).toBe("left");
+    journal(mark, "confirmed", markReceipt(mark)); syncSent(storage, user, scope); expect(only().outcome).toBe("marked");
+  });
+  it("lets go of an entry the server won't check only while the journal says so", () => {
+    keepSent(storage, pour(50)); journal(pour(50), "uncertain"); expect(dropRefusedSent(storage, pour(50))).toBe(false); expect(records()).toHaveLength(1);
+    storage.values.set(journalKey, JSON.stringify({ ...JSON.parse(storage.getItem(journalKey)!), attempt: 2, rejected: true })); expect(dropRefusedSent(storage, pour(50))).toBe(true); expect(records()).toEqual([]);
   });
 });

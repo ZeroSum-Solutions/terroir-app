@@ -72,6 +72,7 @@ describe("undo from history", () => {
     await screen.press("Past bottles and their history"); await screen.press("Open in Service");
     expect(screen.card(sealed.bottleId).textContent).toContain("Finished"); await undoFirst(screen, "Undo whole-bottle sale");
     expect(sent.at(-1)).toMatchObject({ action: "write_off", command: { kind: "undo", bottleId: sealed.bottleId } });
+    expect(screen.said()).toContain("Recorded."); expect(screen.card(sealed.bottleId).textContent).toContain("750 ml leftSealed");
   });
 });
 
