@@ -92,7 +92,8 @@ describe("a wine that is on the list before it is added", () => {
   it("is never a can or another wine that the search reads the same way", async () => {
     const wine = added(), can = await look(wine, [listed(wine, { packageKind: "can" })]);
     expect(alreadyListed(can, line)).toEqual({ alike: "Château Example Côte d’Or 1er" });
-    const greek = added({ producer: "Κτήμα", wine: "Άλφα" }); expect(alreadyListed(await look(greek, [listed(greek)]), { ...greek, wine: "Βήτα" })).toEqual({ alike: "Κτήμα Άλφα" });
+    const sign = added({ producer: "Casa Example", wine: "Nº 5" }); expect(alreadyListed(await look(sign, [listed(sign)]), { ...sign, wine: "N 5" })).toEqual({ alike: "Casa Example Nº 5" });
+    const greek = added({ producer: "Κτήμα", wine: "Άλφα" }); expect(alreadyListed(await look(greek, [listed(greek)]), { ...greek, wine: "Βήτα" })).toBeNull();
     expect(alreadyListed(await look(greek, [listed(greek)]), { ...greek, wine: "άλφα" })).toMatchObject({ approvalId: greek.approvalId });
   });
 });

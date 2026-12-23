@@ -19,7 +19,11 @@ export type AmbiguityReason = "duplicate_identity" | "no_exact_identity";
 
 export type LookupResult =
   | { kind: "exact"; confirmable: true; candidate: LookupCandidate }
-  | { kind: "ambiguous"; confirmable: false; reason: AmbiguityReason; candidates: LookupCandidate[] }
+  | {
+    kind: "ambiguous"; confirmable: false; reason: AmbiguityReason; candidates: LookupCandidate[];
+    /** Approval ids of candidates the whole catalog lists more than once. None of them may be chosen, however short the search was. */
+    duplicates: string[];
+  }
   | { kind: "not_found"; confirmable: false };
 
 export type LookupQuery = {
@@ -40,17 +44,21 @@ function vintageToken(row: ApprovedCatalogRow): string {
 /**
  * Lowercase, de-accent, split digit/letter runs ("750ml" -> "750 ml") and
  * collapse every other character to a single space. Two spellings that differ
- * only in punctuation, accents or casing normalize to the same identity.
+ * only in punctuation, accents or casing normalize to the same identity. The
+ * letters and numbers of every script stay: one of them can be all that tells
+ * two wines apart. Ordinal signs and letter-like apostrophes are punctuation.
  */
 export function normalizeIdentityText(value: string): string {
   return value
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[\u00aa\u00ba\u02b0-\u02ff]/g, " ")
     .toLowerCase()
-    .replace(/(\d)([a-z])/g, "$1 $2")
-    .replace(/([a-z])(\d)/g, "$1 $2")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
+    .replace(/(\d)(\p{L})/gu, "$1 $2")
+    .replace(/(\p{L}\p{M}*)(\d)/gu, "$1 $2")
+    .replace(/[^\p{L}\p{N}\p{M}]+/gu, " ")
+    .trim()
+    .normalize("NFC");
 }
 
 /** The canonical identity of an approved row: producer, wine, vintage, volume. */
@@ -86,14 +94,19 @@ export async function lookupApprovedProduct(
       row.businessId === query.scope.businessId && row.venueId === query.scope.venueId)
     .map((row) => ({ ...row, canonicalIdentity: canonicalIdentityOf(row) }));
 
+  const times = new Map<string, number>();
+  for (const row of candidates) times.set(row.canonicalIdentity, (times.get(row.canonicalIdentity) ?? 0) + 1);
+  const duplicatesIn = (found: LookupCandidate[]) =>
+    found.filter((row) => (times.get(row.canonicalIdentity) ?? 0) > 1).map((row) => row.approvalId);
+
   const exact = candidates.filter((row) => row.canonicalIdentity === normalizedQuery);
   if (exact.length === 1) return { kind: "exact", confirmable: true, candidate: exact[0] };
   if (exact.length > 1) {
-    return { kind: "ambiguous", confirmable: false, reason: "duplicate_identity", candidates: exact };
+    return { kind: "ambiguous", confirmable: false, reason: "duplicate_identity", candidates: exact, duplicates: duplicatesIn(exact) };
   }
 
   const queryTokens = tokensOf(normalizedQuery);
   const loose = candidates.filter((row) => matchesLoosely(row.canonicalIdentity, queryTokens));
   if (loose.length === 0) return { kind: "not_found", confirmable: false };
-  return { kind: "ambiguous", confirmable: false, reason: "no_exact_identity", candidates: loose };
+  return { kind: "ambiguous", confirmable: false, reason: "no_exact_identity", candidates: loose, duplicates: duplicatesIn(loose) };
 }

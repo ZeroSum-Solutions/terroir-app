@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CorrectionState } from "@/domains/pilot/receiving/correction-recovery";
 import { replacementWarnings } from "@/domains/pilot/receiving/replacement-check";
-import { isTruncatedLookup, type LookupCandidateView, type LookupOutcome } from "../receiving-api";
+import { canChoose, isListedTwice, isTruncatedLookup, LISTED_TWICE, type LookupCandidateView, type LookupOutcome } from "../receiving-api";
 import { vintageLabel } from "../receiving-results";
 import { INPUT } from "../receiving-styles";
 import type { KnownCosts } from "./history-view";
@@ -20,7 +20,7 @@ function answerWords(outcome: LookupOutcome): string {
   if (result.kind === "exact") return "1 wine matches. Check it before you choose it.";
   if (isTruncatedLookup(result)) return "Too many wines match. Add the producer, vintage or size.";
   if (result.reason === "duplicate_identity") return "The catalog lists this wine more than once, so none can be chosen here. Ask an owner to merge them.";
-  return `${result.candidates.length === 1 ? "1 wine matches" : `${result.candidates.length} wines match`}. Choose the one that arrived.`;
+  return `${result.candidates.length === 1 ? "1 wine matches" : `${result.candidates.length} wines match`}. ${result.candidates.some((wine) => canChoose(result, wine)) ? "Choose the one that arrived." : "None of them can be chosen here."}`;
 }
 
 /** Its own search: it never touches the wine, count or invoice of a receipt being entered above. */
@@ -36,14 +36,14 @@ function WineSearch({ disabled, search, onChoose }: { disabled: boolean; search:
   }
   const result = outcome?.kind === "result" ? outcome.result : null;
   const wines = result?.kind === "exact" ? [result.candidate] : result?.kind === "ambiguous" ? result.candidates : [];
-  const choosable = result?.kind === "exact" || (result?.kind === "ambiguous" && result.reason === "no_exact_identity" && !isTruncatedLookup(result));
   return <form role="search" aria-label="Right wine" className="mt-sm" onSubmit={(event) => { event.preventDefault(); void find(); }}>
     <label className="block text-control">Find the right wine<input className={INPUT} type="search" maxLength={200} autoComplete="off" disabled={disabled} value={text} onChange={(event) => setText(event.target.value)} /></label>
     <PressButton type="submit" className="mt-sm" busy={busy} disabled={disabled || !text.trim()}>Find wine</PressButton>
     <p role="status" className="mt-xs text-control text-ink-soft">{busy ? "Searching…" : outcome ? answerWords(outcome) : ""}</p>
     {wines.length ? <ul aria-label="Wines that match" className="mt-sm grid gap-sm">{wines.map((wine) => <li key={wine.approvalId} className="min-w-0 rounded-card border border-rule p-sm">
       <p className="break-words text-control">{wineWords(wine)}</p>
-      {choosable ? <PressButton className="mt-xs" disabled={disabled} aria-label={`Use this wine: ${wineWords(wine)}`} onClick={() => { setOutcome(null); setText(""); onChoose(wine); }}>Use this wine</PressButton> : null}</li>)}</ul> : null}
+      {result?.kind === "ambiguous" && result.reason === "no_exact_identity" && isListedTwice(result, wine) ? <p className="mt-xs text-body-sm text-ink-soft">{LISTED_TWICE}</p> : null}
+      {canChoose(result, wine) ? <PressButton className="mt-xs" disabled={disabled} aria-label={`Use this wine: ${wineWords(wine)}`} onClick={() => { setOutcome(null); setText(""); onChoose(wine); }}>Use this wine</PressButton> : null}</li>)}</ul> : null}
   </form>;
 }
 

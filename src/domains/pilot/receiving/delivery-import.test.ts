@@ -69,6 +69,16 @@ describe("readDeliveryList", () => {
     expect(list.problems.map((item) => item.reason)).toEqual(["Case", "CS12"].map((unit) => `The unit is "${unit}", so the number may not count single bottles. Write how many bottles came and make the unit bottle, then load the list again.`));
     expect(list.unread).toEqual([]);
   });
+  it.each(["\u7bb1", "\u7bb1 ea", "\u043a\u043e\u0440\u043e\u0431\u043a\u0430", "-", "?"])("refuses a count whose unit it can't read: %s", (unit) => {
+    const list = readDeliveryList(sheet(["wine", "qty", "unit"], ["Reserve Red", "2", unit], ["Hill White", "3", ""]));
+    expect(list.rows.map((row) => row.sourceRow)).toEqual([3]);
+    expect(list.problems).toMatchObject([{ sourceRow: 2, reason: expect.stringContaining(`The unit is "${unit}", so the number may not count single bottles.`) }]);
+  });
+  it("names a quantity column it can't fully read instead of counting it as bottles", () => {
+    const list = readDeliveryList("wine,Qty (\u7bb1)\nReserve Red,2");
+    expect(list.unread).toEqual(["Qty (\u7bb1)"]);
+    expect(list.rows).toMatchObject([{ planned: "" }]);
+  });
   it("uses a size or a can that the unit column gives, and takes a bare number there as unclear", () => {
     const list = readDeliveryList("wine,qty,unit\nRiver Red,6,1.5L\nHill White,6,can\nValley Rose,6,12\nStone Red,,case");
     expect(list.rows.map((row) => row.product)).toEqual(["River Red 1.5 L", "Hill White can", "Stone Red"]); expect(list.problems.map((item) => item.sourceRow)).toEqual([4]);

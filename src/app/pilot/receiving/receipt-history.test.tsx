@@ -20,16 +20,16 @@ const page = (rows: ReceiptHistoryRow[], patch: Partial<ReceiptHistoryPage> = {}
 const euros = (receipt: number) => ({ receiptId: id(receipt), cost: { costMinor: "1250", currency: "EUR" as const, basis: "per_package" as const } });
 
 type Reply = Response | Promise<Response>;
-let history: (params: URLSearchParams) => Reply; let correction: (body: string) => Reply; let asked: URLSearchParams[]; let sent: string[];
+let history: (params: URLSearchParams) => Reply; let correction: (body: string) => Reply; let asked: URLSearchParams[]; let sent: string[]; let found: () => Reply;
 const roots: Root[] = [];
 beforeEach(() => {
-  localStorage.clear(); asked = []; sent = []; history = () => Response.json(page([row(5)])); correction = () => Response.json({}, { status: 503 });
+  localStorage.clear(); asked = []; sent = []; found = () => Response.json({ scope, result: { kind: "ambiguous", confirmable: false, reason: "no_exact_identity", candidates: [wine] } }); history = () => Response.json(page([row(5)])); correction = () => Response.json({}, { status: 503 });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.spyOn(window, "matchMedia").mockReturnValue({ matches: false, media: "", onchange: null, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: () => true });
   vi.stubGlobal("fetch", vi.fn(async (address: string, init: RequestInit) => {
     const url = new URL(address, "http://localhost");
     if (url.pathname.endsWith("/history")) { asked.push(url.searchParams); return history(url.searchParams); }
-    if (url.pathname.endsWith("/lookup")) return Response.json({ scope, result: { kind: "ambiguous", confirmable: false, reason: "no_exact_identity", candidates: [wine] } });
+    if (url.pathname.endsWith("/lookup")) return found();
     if (url.pathname.endsWith("/export")) return new Response("receipt_id\r\n", { headers: { "Content-Type": "text/csv; charset=utf-8" } });
     sent.push(String(init.body)); return correction(String(init.body));
   }));
@@ -224,5 +224,13 @@ describe("replacing a past receipt", () => {
     await fill(box, "Why it’s being corrected", "Wrong wine"); await click(box, "Save correction"); await click(box, "Check and send again");
     expect(sent).toHaveLength(2); expect(sent[1]).toBe(sent[0]); expect(box.textContent).toContain("The correction is recorded");
     expect(titles(box)).toEqual(["Producer Wine 9", "Producer Wine 6", "Producer Wine 4"]); expect(box.textContent).toContain("Replaced by a later receipt");
+  });
+
+  it("doesn't offer a replacement the catalog lists twice, also in a short search", async () => {
+    const copy = { ...wine, approvalId: id(802), packageId: id(32), wineName: "Other", canonicalIdentity: "right other 2020 750 ml" };
+    found = () => Response.json({ scope, result: { kind: "ambiguous", confirmable: false, reason: "no_exact_identity", candidates: [wine, copy], duplicates: [copy.approvalId] } });
+    const { box } = await open(); await click(box, "Correct this receipt"); await fill(box, "What needs to happen", "replace"); await fill(box, "Find the right wine", "right"); await click(box, "Find wine");
+    expect([...box.querySelectorAll("button")].filter((button) => button.textContent === "Use this wine").map((button) => button.getAttribute("aria-label"))).toEqual([expect.stringContaining("Right Bottle")]);
+    expect(box.textContent).toContain("The catalog lists this wine more than once");
   });
 });

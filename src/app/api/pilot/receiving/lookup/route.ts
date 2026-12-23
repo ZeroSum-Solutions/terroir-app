@@ -44,13 +44,15 @@ function resultDto(result: LookupResult) {
     return { kind: result.kind, confirmable: true, candidate: candidateDto(result.candidate) };
   }
   if (result.kind === "ambiguous") {
+    const shown = [...result.candidates].sort(byIdentityThenApproval).slice(0, MAX_CANDIDATES);
     return {
       kind: result.kind,
       confirmable: false,
       reason: result.reason,
       // Ambiguity stays non-confirmable however many rows are cut: the client
       // learns the true count and must refine, never pick from a truncated list.
-      candidates: [...result.candidates].sort(byIdentityThenApproval).slice(0, MAX_CANDIDATES).map(candidateDto),
+      candidates: shown.map(candidateDto),
+      duplicates: shown.map((candidate) => candidate.approvalId).filter((id) => result.duplicates.includes(id)),
       truncated: result.candidates.length > MAX_CANDIDATES,
       totalCandidates: result.candidates.length,
     };

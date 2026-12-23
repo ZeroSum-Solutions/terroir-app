@@ -8,7 +8,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { DeliveryRowReview } from "./delivery-row-review";
 import { CostRetentionRetry, ReceivingCostReview, ReceivingCostAcknowledgement } from "./receiving-cost-review";
 import { INPUT, PANEL, PRIMARY } from "./receiving-styles";
-import { isTruncatedLookup, type LookupCandidateView, type PilotScopeView } from "./receiving-api";
+import { canChoose, isListedTwice, isTruncatedLookup, LISTED_TWICE, type LookupCandidateView, type PilotScopeView } from "./receiving-api";
 import type { useReceiving } from "./use-receiving";
 
 type Receiving = ReturnType<typeof useReceiving>;
@@ -65,7 +65,7 @@ export function MatchList({ lookup, disabled, headingRef, onChoose }: MatchesPro
   const message = single ? "1 wine matches this search. Check the producer, vintage and size before you choose it."
     : truncated ? `${lookup.totalCandidates ?? "Many"} wines match; the first ${lookup.candidates.length} are shown. Add the producer, vintage or size to narrow the search.`
     : duplicate ? `${lookup.candidates.length} catalog entries are the same wine, so none can be chosen here. Ask an owner to merge them before receiving it.`
-    : `${lookup.candidates.length} wines match. Choose the one that arrived, or narrow the search.`;
+    : `${lookup.candidates.length} wines match. ${lookup.candidates.some((candidate) => canChoose(lookup, candidate)) ? "Choose the one that arrived, or narrow the search." : "None of them can be chosen here."}`;
   return (
     <section className={PANEL} aria-labelledby="receiving-ambiguous-heading">
       <h2 className="focus-ring font-serif text-heading-sm" id="receiving-ambiguous-heading" ref={headingRef} tabIndex={-1}>
@@ -76,7 +76,8 @@ export function MatchList({ lookup, disabled, headingRef, onChoose }: MatchesPro
         {lookup.candidates.map((candidate) => (
           <li className="min-w-0 rounded-card border border-rule bg-surface p-md" data-pilot-receiving-candidate key={candidate.approvalId}>
             <CandidateLine candidate={candidate} />
-            {lookup.reason === "no_exact_identity" && !truncated ? (
+            {!duplicate && isListedTwice(lookup, candidate) ? <p className="mt-sm text-body-sm text-ink-soft">{LISTED_TWICE}</p> : null}
+            {canChoose(lookup, candidate) ? (
               <PressButton className="mt-sm" data-pilot-receiving-choose={candidate.packageId} disabled={disabled} onClick={() => onChoose(candidate)}>
                 Choose this wine
               </PressButton>

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { readReceivingDraft, saveReceivingDraft, receivingScopeSchema, type ReceivingDraft } from "@/domains/pilot/receiving/review-draft";
 import { isLedgerText } from "@/domains/pilot/receiving/text-rules";
-import { isTruncatedLookup, loadReceivingContext, lookupProduct, submitReceipt } from "./receiving-api";
+import { canChoose, loadReceivingContext, lookupProduct, submitReceipt } from "./receiving-api";
 import type { ContextState, LookupCandidateView, LookupResultView, PilotScopeView, ReceiptView } from "./receiving-api";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { useDeliveryReview } from "./use-delivery-review";
@@ -203,7 +203,7 @@ export function useReceiving(initialScope?: Selection) {
     const kept = saveReceivingDraft(draft); if (!kept) { setRecoveryBlocked(true); setNotice(failed); } return kept;
   }
   function chooseCandidate(candidate: LookupCandidateView) {
-    if (pending || recoveryBlocked || busy || lookup?.kind !== "ambiguous" || lookup.reason === "duplicate_identity" || isTruncatedLookup(lookup)
+    if (pending || recoveryBlocked || busy || lookup?.kind !== "ambiguous" || !canChoose(lookup, candidate)
       || !lookup.candidates.some((item) => JSON.stringify(item) === JSON.stringify(candidate))) return;
     edit({ attempt: { candidate, operationKey: crypto.randomUUID() } }); setLookup(null);
   }
