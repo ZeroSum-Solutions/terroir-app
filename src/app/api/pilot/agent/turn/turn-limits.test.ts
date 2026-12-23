@@ -57,6 +57,14 @@ describe("turn limits", () => {
     expect(limiter.admit(at("two"), T)).toMatchObject({ ok: false, message: expect.stringContaining("This venue") });
   });
 
+  it("takes nothing from a person's minute when the venue is at its limit", () => {
+    const limiter = createTurnLimiter({ person: 2, venue: 1, atOnce: 100 });
+    expect(limiter.admit(at("one"), T).ok).toBe(true);
+    // The other person's minute would begin later than the venue's, so it must not begin with a refusal.
+    for (let i = 0; i < 5; i++) expect(limiter.admit(at("two"), T + 50_000)).toMatchObject({ ok: false, message: expect.stringContaining("This venue") });
+    expect(limiter.admit(at("two"), T + 60_000).ok).toBe(true);
+  });
+
   it("takes back a place that was never freed once its turn counts as lost", () => {
     const limiter = createTurnLimiter({ atOnce: 1 });
     limiter.admit(at("one"), T);

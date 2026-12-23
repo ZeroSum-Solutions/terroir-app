@@ -1,5 +1,5 @@
 import { STALE_PENDING_MS, type ConversationOwner } from "@/domains/agents/conversation";
-import { rateLimit } from "@/lib/api/rate-limit";
+import { peekRateLimit, rateLimit } from "@/lib/api/rate-limit";
 import { NO_STORE } from "@/lib/pilot/scope-context";
 
 /**
@@ -43,11 +43,14 @@ export function createTurnLimiter(limits: Readonly<{ person?: number; venue?: nu
       for (const [turn, until] of taken) if (until <= now) taken.delete(turn);
       if (taken.size >= atOnce) return refused(BUSY_RETRY_SECONDS, "Ask Terroir is answering other questions for this venue.");
       // Each kind has a group of its own, so nothing else that is limited can fill it.
-      // The person is counted first, so one person asking too fast doesn't use up the venue's share.
-      const mine = rateLimit(`${place}:${owner.userId}`, person, MINUTE_MS, now, "agent-turn-person");
+      // The person is looked at first and counted last: one person asking too fast doesn't use up the venue's share,
+      // and a venue at its limit doesn't use up the person's.
+      const asker = `${place}:${owner.userId}`;
+      const mine = peekRateLimit(asker, person, MINUTE_MS, now, "agent-turn-person");
       if (!mine.ok) return refused(mine.retryAfterSeconds, "You’ve asked a lot in the last minute.");
       const ours = rateLimit(place, venue, MINUTE_MS, now, "agent-turn-venue");
       if (!ours.ok) return refused(ours.retryAfterSeconds, "This venue has asked a lot in the last minute.");
+      rateLimit(asker, person, MINUTE_MS, now, "agent-turn-person");
 
       const turn = Symbol("turn");
       taken.set(turn, now + STALE_PENDING_MS);
