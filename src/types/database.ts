@@ -6738,6 +6738,10 @@ export type Database = {
         }
         Returns: Json
       }
+      pilot_stock_live_bottles: {
+        Args: { p_business_id: string; p_cap: number; p_venue_id: string }
+        Returns: Json
+      }
       pilot_stock_scope_visible: {
         Args: { p_tenant_id: string; p_venue_id: string }
         Returns: boolean
