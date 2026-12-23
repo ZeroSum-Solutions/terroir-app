@@ -8,6 +8,7 @@ import { emptyPosDraft, posKey, readPosRecovery } from "@/domains/pilot/pos/reco
 import { readableTime } from "../service/service-words";
 import { StockWorkspaceLoader } from "../service/stock-workspace";
 import { PosPanel } from "./pos-panel";
+import { SALES_REFUSED } from "./pos-api";
 vi.mock("motion/react", () => { const element = (tag: string) => function MockMotion(props: Record<string, unknown>) { const { children, initial: _i, layout: _l, layoutId: _id, layoutDependency: _d, animate: _a, transition: _t, whileTap: _w, ...dom } = props; return createElement(tag, dom, children as ReactNode); }; return { motion: { button: element("button"), section: element("section"), span: element("span") } }; });
 
 type Draft = ReturnType<typeof readPosRecovery>["draft"];
@@ -302,7 +303,7 @@ describe("coming back to the tab when there are too many records", () => {
   it("stays closed when the answer doesn't say this person was allowed", async () => {
     let answer = () => Response.json(workspace); serve(() => answer()); await open();
     answer = () => Response.json({}, { status: 413 }); await back(); expect(button("Retry feature access")).toBeTruthy(); expect(reachable("Show sales and pours")).toBe(false);
-    answer = () => Response.json({ actorUserId: id(99), scope }, { status: 413 }); await back(); expect(has("You no longer have access to sales records here")).toBe(true); expect(has(observation.sourceEventId)).toBe(false);
+    answer = () => Response.json({ actorUserId: id(99), scope }, { status: 413 }); await back(); expect(has(SALES_REFUSED)).toBe(true); expect(has(observation.sourceEventId)).toBe(false);
     answer = () => Response.json(workspace); await back(); await click("Sales records"); expect(has(observation.sourceEventId)).toBe(true);
   });
 });

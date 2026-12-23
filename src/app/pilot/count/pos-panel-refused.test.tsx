@@ -2,6 +2,7 @@ import { act,createElement,type ReactNode } from "react";
 import { createRoot,type Root } from "react-dom/client";
 import { beforeEach,afterEach,describe,it,expect,vi } from "vitest";
 import { PosPanel } from "./pos-panel";
+import { SALES_REFUSED } from "./pos-api";
 import { actorUserId,scope,workspace,observe,observation,receipt,id } from "@/domains/pilot/pos/fixtures.test-helper";
 import { advancePosOutcome,beginPosOperation,emptyPosDraft,posKey } from "@/domains/pilot/pos/recovery";
 vi.mock("motion/react",()=>{const element=(tag:string)=>function MockMotion(props:Record<string,unknown>){const{children,initial:_i,layout:_l,layoutId:_id,layoutDependency:_d,animate:_a,transition:_t,whileTap:_w,...dom}=props;return createElement(tag,dom,children as ReactNode);};return{motion:{button:element("button"),section:element("section"),span:element("span")}};});
@@ -42,18 +43,18 @@ describe("a sales request that is refused",()=>{
  it.each([...refusals,foreign,tooMany])("clears the sales and the kept record when a read gets %s, without touching storage",async(_name,refusal)=>{
   keepSend();const raw=localStorage.getItem(key);await mount();expect(container.textContent).toContain(SALE);expect(container.textContent).toContain(LABEL);
   holding=true;await click("Show older sales");const touched=watch();await reply(reads.at(-1),refusal());
-  gone();expect(container.querySelector("section")?.textContent).not.toBe("");expect(touched()).toEqual([]);expect(localStorage.getItem(key)).toBe(raw);
+  gone();expect(container.textContent).toContain(SALES_REFUSED);expect(touched()).toEqual([]);expect(localStorage.getItem(key)).toBe(raw);
   holding=false;await click(AGAIN);expect(container.textContent).toContain(SALE);expect(labels()).toContain(RETRY);
  });
  it.each([...refusals,otherReply])("clears them when a send gets %s, and leaves the kept send exactly as it was",async(_name,refusal)=>{
   keepSend();const raw=localStorage.getItem(key);await mount();await click(RETRY);
   const touched=watch();await reply(sends[0],refusal());
-  gone();expect(touched()).toEqual([]);expect(localStorage.getItem(key)).toBe(raw);
+  gone();expect(container.textContent).toContain(SALES_REFUSED);expect(touched()).toEqual([]);expect(localStorage.getItem(key)).toBe(raw);
   await click(AGAIN);expect(container.textContent).toContain(LABEL);expect(labels()).toContain(RETRY);
  });
  it.each([...refusals,foreign])("removes them from the page, not only from sight, when the check on returning to the tab gets %s",async(_name,refusal)=>{
   keepSend();const raw=localStorage.getItem(key);await mount();holding=true;await back();await reply(reads.at(-1),refusal());
-  gone();expect(container.textContent).toContain("You no longer have access to sales records here");expect(localStorage.getItem(key)).toBe(raw);
+  gone();expect(container.textContent).toContain(SALES_REFUSED);expect(localStorage.getItem(key)).toBe(raw);
  });
  it("keeps them for a failure that says nothing about access",async()=>{
   keepSend();await mount();holding=true;await click("Show older sales");await reply(reads.at(-1),Response.json({},{status:503}));
@@ -73,7 +74,7 @@ describe("access that ends while something is on its way",()=>{
  it("drops a message about the kept record",async()=>{
   keepSend();await mount();advancePosOutcome(observe,{status:"rejected"});holding=true;await click(RETRY);
   expect(container.textContent).toContain("changed in another tab");await reply(reads.at(-1),Response.json(denied));
-  expect(container.textContent).toContain("Nothing was read");expect(container.textContent).not.toContain("changed in another tab");
+  expect(container.textContent).toContain(SALES_REFUSED);expect(container.textContent).not.toContain("changed in another tab");
  });
 });
 describe("an access answer asked for before a refusal",()=>{

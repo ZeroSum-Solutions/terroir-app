@@ -35,7 +35,7 @@ export function PosSavedEdits({ unsaved, names, onRetry, onUseSaved, onKeepMine,
       <PressButton tone="secondary" onClick={onUseSaved}>Use what is saved</PressButton>
     </div>
     {unsaved.unreadable && <>
-      <p>What is saved can’t be read now. You can drop your last change to leave this page. That change can’t be brought back. Nothing this device kept is changed or deleted.</p>
+      <p>What is saved can’t be read now. You can drop your last change so that sales edits don’t keep you on this page. That change may be lost. Dropping it doesn’t change the saved record.</p>
       <p>{MAY_BE_SENT}</p>
       <PressButton tone="secondary" onClick={onDrop}>Drop my last change</PressButton>
     </>}

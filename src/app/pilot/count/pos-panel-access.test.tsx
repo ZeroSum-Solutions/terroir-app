@@ -2,6 +2,7 @@ import { act,createElement,type ReactNode } from "react";
 import { createRoot,type Root } from "react-dom/client";
 import { beforeEach,afterEach,describe,it,expect,vi } from "vitest";
 import { PosPanel } from "./pos-panel";
+import { SALES_REFUSED } from "./pos-api";
 import { StockWorkspaceLoader } from "../service/stock-workspace";
 import { shortRef } from "../service/service-words";
 import { actorUserId,scope,workspace,observe,observation } from "@/domains/pilot/pos/fixtures.test-helper";
@@ -30,7 +31,7 @@ describe("saved sales details without permission for sales records",()=>{
  it("neither reads nor shows them, keeps them as they are, and shows them again once access is back",async()=>{
   keepSend();const raw=localStorage.getItem(key);expect(raw).toContain(LABEL);
   answer=denied;const read=onStorage("getItem");await mount();
-  expect(container.textContent).toContain("Nothing was read");
+  expect(container.textContent).toContain(SALES_REFUSED);
   expect(container.textContent).not.toContain(LABEL);expect(container.textContent).not.toContain(shortRef(observe.operationKey));expect(container.textContent).not.toContain("Time of the sale");
   expect(labels()).not.toContain("Check and send the sales record again");
   expect(read.mock.calls.filter(([name])=>name.startsWith("terroir:pos"))).toEqual([]);expect(localStorage.getItem(key)).toBe(raw);
@@ -44,7 +45,7 @@ describe("saved sales details without permission for sales records",()=>{
  it("lets go of a kept send on screen when a later read says access has ended",async()=>{
   keepSend();const raw=localStorage.getItem(key);await mount();expect(container.textContent).toContain(LABEL);
   answer=denied;await click("Show older sales");
-  expect(container.textContent).toContain("Nothing was read");expect(container.textContent).not.toContain(LABEL);expect(labels()).not.toContain("Check and send the sales record again");expect(localStorage.getItem(key)).toBe(raw);
+  expect(container.textContent).toContain(SALES_REFUSED);expect(container.textContent).not.toContain(LABEL);expect(labels()).not.toContain("Check and send the sales record again");expect(localStorage.getItem(key)).toBe(raw);
  });
  it("lets go of an edit that was never saved when a later read says access has ended",async()=>{
   await mount();await click("Enter a sale by hand");
@@ -63,6 +64,11 @@ describe("an access check that passes before the panel has read anything itself"
   const nothing=()=>{expect(container.textContent).not.toContain(observation.sourceEventId);expect(container.textContent).not.toContain(LABEL);expect(kept()).toEqual([]);};
   await click("Sales records");nothing();
   await act(async()=>reply(Response.json({},{status:503})));nothing();expect(labels()).toContain("Try loading sales records again");
+ });
+ it("says nothing about a list when a reload without permission fails",async()=>{
+  answer=denied;await mount();for(const words of ["Your sign-in, venue or access may have changed.","Check earlier sales before you enter one again."])expect(container.textContent).toContain(words);expect(container.textContent).not.toContain("Nothing was read");
+  let calls=0;vi.stubGlobal("fetch",vi.fn(async()=>calls++?Response.json({},{status:503}):Response.json(allowed)));await act(async()=>window.dispatchEvent(new CustomEvent("terroir:session-changed",{detail:{reason:"visibility"}})));
+  expect(container.textContent).toContain(SALES_REFUSED);expect(labels()).toContain("Try loading sales records again");expect(container.textContent).not.toContain("list below");
  });
 });
 describe("saved sales edits this device can't read",()=>{
@@ -104,7 +110,7 @@ describe("saved sales edits this device can't read",()=>{
   if(otherTab){const stored=JSON.parse(localStorage.getItem(key)!);localStorage.setItem(key,JSON.stringify({...stored,draft:{...stored.draft,sourceEventId:"Synthetic-2"}}));}
   const raw=localStorage.getItem(key);let spies=otherTab?[]:breaks();await fill("Till record number","Synthetic-3");if(otherTab)spies=breaks();
   expect(labels()).toContain(choice);expect(labels()).not.toContain(DROP);await click(choice);
-  expect(leaves()).toBe(false);expect(container.textContent).toContain("can’t be brought back");expect(container.textContent).toContain(WARNING);
+  expect(leaves()).toBe(false);expect(container.textContent).toContain("That change may be lost. Dropping it doesn’t change the saved record.");expect(container.textContent).toContain(WARNING);
   spies[0].mockClear();spies[1].mockClear();const remove=onStorage("removeItem");await click(DROP);
   expect(leaves()).toBe(true);expect(unloads()).toBe(true);expect(container.textContent).toContain(WARNING);
   for(const spy of [...spies,remove])expect(spy).not.toHaveBeenCalled();
