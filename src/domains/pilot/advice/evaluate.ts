@@ -2,7 +2,7 @@ import type { TypeSafeJevClient } from "@/adapters/llm/typesafe-jev";
 import { agreedGrapes } from "@/domains/wine-knowledge/recorded-facts";
 import { evaluateWineDecision, type WineDecisionInput } from "@/domains/wine-decisions/decision";
 import {
-  adviceRequestSchema, adviceResultSchema, adviceLabelBinding,
+  adviceRequestSchema, adviceResultSchema, adviceLabelBinding, sizeWords,
   type AdviceCandidate, type AdviceNoteReason, type AdviceRequest, type AdviceResult,
 } from "./contract";
 
@@ -81,7 +81,7 @@ function traits(candidate: AdviceCandidate): string {
 export function decisionInput(request: AdviceRequest, candidates: AdviceCandidate[]): WineDecisionInput {
   return {
     task: request.task, disclosure: "private", query: request.query,
-    candidates: candidates.map((c, i) => ({ id: `wine_${i}`, description: `${c.producerName} / ${c.wineName} / ${c.vintageYear ?? c.vintageKind} / ${c.volumeMl} ml`.slice(0, 1000) })),
+    candidates: candidates.map((c, i) => ({ id: `wine_${i}`, description: `${c.producerName} / ${c.wineName} / ${c.vintageYear ?? c.vintageKind} / ${sizeWords(c)}`.slice(0, 1000) })),
     evidence: candidates.map((c, i) => ({ key: `wine_${i}_traits`, sourceId: `owner_sources_${i}`, value: traits(c) })),
   };
 }

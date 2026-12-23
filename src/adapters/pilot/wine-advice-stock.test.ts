@@ -76,3 +76,16 @@ describe("how much Discover can read", () => {
     await expect(readAdviceCandidates(db({ lots: [[lot(20, 1)]], facts }).client, scope)).rejects.toBeInstanceOf(DiscoverTooLargeError);
   });
 });
+
+describe("what the wine is sold in", () => {
+  it("tells a can from a bottle, and keeps a record that never said", async () => {
+    const { client } = db({ lots: [[lot(20, 4, identity(5)), lot(21, 4, identity(6, { package_kind: "can" })), lot(22, 1, identity(7, { package_kind: undefined }))]] });
+    expect((await readAdviceCandidates(client, scope)).map(w => w.packageKind)).toEqual(["bottle", "can", null]);
+  });
+  it("joins an older record to one that names the container, and refuses two different containers", async () => {
+    const mixed = db({ lots: [[lot(20, 1, identity(5, { package_kind: undefined })), lot(21, 2)]] });
+    expect(await readAdviceCandidates(mixed.client, scope)).toMatchObject([{ packageKind: "bottle", sealedPackages: 3 }]);
+    const wrong = db({ lots: [[lot(20, 1), lot(21, 2, identity(5, { package_kind: "can" }))]] });
+    await expect(readAdviceCandidates(wrong.client, scope)).rejects.toThrow("advice_identity_mismatch");
+  });
+});

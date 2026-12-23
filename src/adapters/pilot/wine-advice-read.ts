@@ -3,7 +3,9 @@ import type { ReceivingDb } from "./receiving-catalog";
 import { DISCOVER_FACT_LIMIT, DISCOVER_WINE_LIMIT, DiscoverTooLargeError } from "@/domains/pilot/advice/limits";
 import { pages, readSettledStock } from "./wine-advice-stock";
 import { adviceCandidateSchema, adviceId, evidenceSchema, wineFactsSchema, type AdviceCandidate, type AdviceScope } from "@/domains/pilot/advice/contract";
-const identitySchema = z.object({ package_id: adviceId, producer_name: z.string().max(1000), wine_name: z.string().max(1000), vintage_kind: z.enum(["unknown", "non_vintage", "year"]), vintage_year: z.number().int().nullable(), volume_ml: z.number().int().min(50).max(30000) });
+const identitySchema = z.object({ package_id: adviceId, producer_name: z.string().max(1000), wine_name: z.string().max(1000), vintage_kind: z.enum(["unknown", "non_vintage", "year"]), vintage_year: z.number().int().nullable(), volume_ml: z.number().int().min(50).max(30000),
+  // A record that never named its container still counts as stock.
+  package_kind: z.string().max(50).nullish().catch(null) });
 /** How many wines one read of facts names, so its address stays short. */
 const FACT_WINES = 100;
 /** Every recorded fact about these wines, and no others: facts about wines that are gone never count towards the limit. */
@@ -26,8 +28,10 @@ export async function readAdviceCandidates(client: ReceivingDb, scope: AdviceSco
   const checkScope = (tenant: string, venue: string | null) => { if (tenant !== scope.tenantId || venue !== scope.venueId) throw new Error("advice_scope_mismatch"); };
   function candidate(value: unknown) { const i = identitySchema.parse(value); if (only !== null && i.package_id !== only) throw new Error("advice_identity_mismatch"); const current = candidates.get(i.package_id);
     const identity = { packageId:i.package_id,producerName:i.producer_name,wineName:i.wine_name,vintageKind:i.vintage_kind,vintageYear:i.vintage_year,volumeMl:i.volume_ml };
-    if (current) { if (JSON.stringify(identity) !== JSON.stringify({ packageId:current.packageId,producerName:current.producerName,wineName:current.wineName,vintageKind:current.vintageKind,vintageYear:current.vintageYear,volumeMl:current.volumeMl })) throw new Error("advice_identity_mismatch"); return current; }
-    const next: AdviceCandidate = { ...identity,sealedPackages:0,openBottles:0,evidence:[] }; candidates.set(i.package_id,next); return next;
+    const packageKind = i.package_kind ?? null;
+    if (current) { if (packageKind && current.packageKind && packageKind !== current.packageKind) throw new Error("advice_identity_mismatch"); current.packageKind ??= packageKind;
+      if (JSON.stringify(identity) !== JSON.stringify({ packageId:current.packageId,producerName:current.producerName,wineName:current.wineName,vintageKind:current.vintageKind,vintageYear:current.vintageYear,volumeMl:current.volumeMl })) throw new Error("advice_identity_mismatch"); return current; }
+    const next: AdviceCandidate = { ...identity,packageKind,sealedPackages:0,openBottles:0,evidence:[] }; candidates.set(i.package_id,next); return next;
   }
   for (const raw of lots) { const r = z.object({ lot_id:adviceId,custody_location_id:adviceId,owner_tenant_id:adviceId,venue_id:adviceId.nullable(),package_count:z.number().int().nonnegative(),identity_snapshot:z.unknown() }).parse(raw);
     checkScope(r.owner_tenant_id,r.venue_id); const lotLocation=`${r.lot_id}:${r.custody_location_id}`; if(seen.has(lotLocation))throw new Error("advice_duplicate_row");seen.add(lotLocation); if (r.package_count > 0) candidate(r.identity_snapshot).sealedPackages += r.package_count; }

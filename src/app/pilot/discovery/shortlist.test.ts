@@ -18,7 +18,7 @@ describe("explicit authorized stock shortlist", () => {
   });
   it("preserves chosen order/dated assertions and rejects missing, duplicate, out-of-stock or over-limit choices", () => {
     expect(shortlistContext(selectedCandidates(stock, [id(28), id(20)])!)).toEqual([
-      { packageId: id(28), assertionIds: [id(48)], labelBinding: JSON.stringify([stock[8].producerName,stock[8].wineName,stock[8].vintageKind,stock[8].vintageYear,stock[8].volumeMl]) }, { packageId: id(20), assertionIds: [id(40)], labelBinding: JSON.stringify([stock[0].producerName,stock[0].wineName,stock[0].vintageKind,stock[0].vintageYear,stock[0].volumeMl]) },
+      { packageId: id(28), assertionIds: [id(48)], labelBinding: JSON.stringify([stock[8].producerName,stock[8].wineName,stock[8].vintageKind,stock[8].vintageYear,stock[8].volumeMl,"bottle"]) }, { packageId: id(20), assertionIds: [id(40)], labelBinding: JSON.stringify([stock[0].producerName,stock[0].wineName,stock[0].vintageKind,stock[0].vintageYear,stock[0].volumeMl,"bottle"]) },
     ]);
     expect(selectedCandidates(stock, [])).toEqual([]);
     expect(selectedCandidates(stock, stock.map(c => c.packageId))).toBeNull();
@@ -33,5 +33,7 @@ describe("explicit authorized stock shortlist", () => {
     expect(consentBinding(scope, "pairing", "Another meal", [candidate])).not.toBe(original);
     expect(consentBinding({ ...scope, actorUserId: id(99) }, "pairing", "Dinner", [candidate])).not.toBe(original);
     expect(consentBinding(scope, "pairing", "Dinner", [{ ...candidate, wineName: "Changed" }])).not.toBe(original);
+    expect(consentBinding(scope, "pairing", "Dinner", [{ ...candidate, packageKind: "can" }])).not.toBe(original);
+    expect(shortlistContext([{ ...candidate, packageKind: "can" }])[0].labelBinding).not.toBe(shortlistContext([{ ...candidate, packageKind: "bottle" }])[0].labelBinding);
   });
 });

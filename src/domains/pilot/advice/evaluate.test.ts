@@ -73,4 +73,8 @@ describe("stock-aware typed decisions",()=>{
   const result=await evaluateStockAdvice({choose},ask([conflicting,ready]),[ready]);
   expect(result).toMatchObject({status:"manual_review",reason:"context_changed",excluded:[]});expect(choose).not.toHaveBeenCalled();
  });
+ it("names the container it was shown with, so a can and a bottle are not the same choice",()=>{
+  const description=(packageKind?:string|null)=>decisionInput(request,[{...candidate,packageKind}]).candidates[0].description;
+  expect(description("can")).toMatch(/750 ml can$/);expect(description("bag_in_box")).toMatch(/750 ml box$/);expect(description()).toMatch(/750 ml$/);
+ });
 });

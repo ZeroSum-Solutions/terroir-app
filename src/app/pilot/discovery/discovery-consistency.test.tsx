@@ -86,3 +86,19 @@ describe("facts belong to one wine", () => {
     expect(readAdviceDraft(scope)).toMatchObject({ journal: null, assertion: emptyAssertion() });
   });
 });
+
+describe("the same wine in a can and in a bottle", () => {
+  it("names the container on the card, in its counts, when choosing it for facts and when asking for consent", async () => {
+    const same = { wineName: "House white", volumeMl: 250, sealedPackages: 4, openBottles: 1 };
+    stock = [wine(20, { ...same, packageKind: "bottle" }), wine(21, { ...same, packageKind: "can" })];
+    await show();
+    const [bottle, can] = [...container.querySelectorAll("article")];
+    expect(bottle.textContent).toContain("250 ml bottle"); expect(bottle.textContent).toContain("4sealed bottles"); expect(bottle.textContent).toContain("1open bottle with wine");
+    expect(can.textContent).toContain("250 ml can"); expect(can.textContent).toContain("4sealed cans"); expect(can.textContent).toContain("1open can with wine");
+    await act(async () => can.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    expect(container.querySelector("[data-advice-package-id]")?.textContent).toContain("250 ml can");
+    await press("Record facts for this wine", can);
+    await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent?.startsWith("Record wine facts"))!.click());
+    expect(container.querySelector('[role="region"]')?.textContent).toContain("250 ml can");
+  });
+});

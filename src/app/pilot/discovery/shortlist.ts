@@ -39,7 +39,7 @@ export function shortlistContext(candidates: AdviceCandidate[]): AdviceRequest["
 export function consentBinding(scope: AdviceScope, task: AdviceRequest["task"], query: string, candidates: AdviceCandidate[]): string {
   return JSON.stringify({ scope, task, query, wines: candidates.map(c => ({
     packageId: c.packageId, producerName: c.producerName, wineName: c.wineName,
-    vintageKind: c.vintageKind, vintageYear: c.vintageYear, volumeMl: c.volumeMl,
+    vintageKind: c.vintageKind, vintageYear: c.vintageYear, volumeMl: c.volumeMl, packageKind: c.packageKind ?? null,
     evidence: c.evidence.map(e => ({ assertionId: e.assertionId, sourceKind: e.sourceKind, observedAt: e.observedAt, facts: e.facts })),
   })) });
 }

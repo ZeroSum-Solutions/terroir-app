@@ -2,6 +2,7 @@
 import styles from "../service/pilot-flow.module.css";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
+import { packageWord } from "@/lib/pilot/package-words";
 import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import { evidenceStatus } from "@/domains/pilot/advice/evaluate";
 import { venueTimeInSentence } from "../today/venue-time";
@@ -74,12 +75,12 @@ function WineCard({ c, match, ...p }: Props & { c: AdviceCandidate; match: WineM
     <div>
         <h3 className={styles.wineTitle}>{c.wineName}</h3>
         <p className="mt-xs text-control text-ink-soft">{c.producerName}</p>
-        <p className="mt-xs text-control">{vintage === null ? <span className={styles.mono}>{c.vintageYear}</span> : vintage} · <span className={styles.mono}>{c.volumeMl}</span> ml</p>
+        <p className="mt-xs text-control">{vintage === null ? <span className={styles.mono}>{c.vintageYear}</span> : vintage} · <span className={styles.mono}>{c.volumeMl}</span> ml{c.packageKind ? ` ${packageWord(c.packageKind, 1)}` : ""}</p>
     </div>
     {match ? <WhyMatch match={match} /> : null}
     <div className={styles.facts}>
-      <p><strong>{c.sealedPackages}</strong><span>{c.sealedPackages === 1 ? "sealed bottle" : "sealed bottles"}</span></p>
-      <p><strong>{c.openBottles}</strong><span>{c.openBottles === 1 ? "open bottle with wine" : "open bottles with wine"}</span></p>
+      <p><strong>{c.sealedPackages}</strong><span>sealed {packageWord(c.packageKind, c.sealedPackages)}</span></p>
+      <p><strong>{c.openBottles}</strong><span>open {packageWord(c.packageKind, c.openBottles)} with wine</span></p>
     </div>
     {p.adviceOn && <>
       <label className="mt-sm flex min-h-11 items-center gap-sm text-control">

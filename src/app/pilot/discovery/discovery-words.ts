@@ -1,4 +1,4 @@
-import type { AdviceCandidate, AdviceExclusionReason, AdviceNoteReason } from "@/domains/pilot/advice/contract";
+import { sizeWords, type AdviceCandidate, type AdviceExclusionReason, type AdviceNoteReason } from "@/domains/pilot/advice/contract";
 import { ADVICE_RECORD_LIMIT } from "@/domains/pilot/advice/limits";
 import type { EvidenceFilter } from "./shortlist";
 
@@ -7,7 +7,7 @@ export const INPUT = "min-h-12 w-full rounded-[14px] border border-edge bg-surfa
 
 export function wineLabel(c: AdviceCandidate) {
   const vintage = c.vintageYear ?? (c.vintageKind === "non_vintage" ? "NV" : "vintage unknown");
-  return `${c.producerName} · ${c.wineName} · ${vintage} · ${c.volumeMl} ml`;
+  return `${c.producerName} · ${c.wineName} · ${vintage} · ${sizeWords(c)}`;
 }
 
 /** Why a wine with a very long record can't be asked about. */
