@@ -334,3 +334,19 @@ describe("a cost discard with a second window open", () => {
     expect(pointer()).toBe(kept); expect(records.size).toBe(1); expect(other.value.notice).toBe(CHANGED);
   });
 });
+
+describe("a change to the receipt while the first cost save is out", () => {
+  it("reaches the kept cost, so the receipt isn't frozen at a count its cost doesn't have", async () => {
+    await mount(); await act(async () => value.setQuery("Wine")); await act(async () => value.search(event));
+    let arrive = () => {}, held = false; const wait = new Promise<void>(resolve => { arrive = resolve; });
+    vi.mocked(fetch).mockImplementation(async (raw, init) => { const answer = await server(raw, init); if (!held && String(raw).includes("/cost-draft") && init?.body) { held = true; await wait; } return answer; });
+    await act(async () => { void value.cost.enable(); }); await settle(); expect(held).toBe(true);
+    await act(async () => value.setPackageCount("6")); await act(async () => value.setSourceRef("Invoice"));
+    await act(async () => arrive()); await settle();
+    expect(record?.draft).toMatchObject({ packageCount: "6", sourceRef: "Invoice" }); expect(value.cost.draft).toMatchObject({ packageCount: "6" });
+    vi.mocked(fetch).mockImplementation(server);
+    await act(async () => value.delivery.edit({ planned: "6", arrived: "6", excluded: "0" })); await act(async () => value.delivery.confirm());
+    await act(async () => value.cost.setAmount("20.00")); await act(async () => value.cost.setConfirmed(true));
+    await sendSix("arrives"); expect(record?.state).toBe("recorded"); expect(stock[0]).toMatchObject({ packageCount: 6 });
+  });
+});
