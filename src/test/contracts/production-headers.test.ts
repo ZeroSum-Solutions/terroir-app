@@ -32,7 +32,7 @@ describe("headers a client receives from a production build", () => {
     expect(nonce).toBeTruthy();
     expect(policy).toContain("frame-ancestors 'none'");
     expect(policy).not.toMatch(/unsafe-eval|script-src[^;]*unsafe-inline/);
-    const scripts = [...(await response.text()).matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)];
+    const scripts = [...(await response.text()).matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\b[^>]*>/gi)];
     expect(scripts.length).toBeGreaterThan(2);
     for (const [, attributes, body] of scripts) {
       const hash = `'sha256-${createHash("sha256").update(body).digest("base64")}'`;
