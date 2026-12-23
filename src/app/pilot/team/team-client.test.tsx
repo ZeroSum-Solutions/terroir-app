@@ -59,6 +59,96 @@ function type(element: Element | null, value: string) {
 }
 const button = (container: Element, text: string) => [...container.querySelectorAll("button")].find((item) => item.textContent === text);
 
+/** What someone looking at the page can see and use: nothing inside a hidden part. */
+const visible = (container: Element) => { const copy = container.cloneNode(true) as Element; copy.querySelectorAll("[hidden]").forEach((part) => part.remove()); return copy; };
+const never = () => new Promise<Response>(() => undefined);
+
+describe("a return to the tab", () => {
+  const other = { ...status, accountId: id(91), owned: [{ businessId: id(7), businessName: "Second account's place", venues: [] }] };
+  const working = () => ({ "GET /api/pilot/setup": () => Response.json(status), "GET /api/pilot/team": () => Response.json(listed([me, server])) });
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const comeBack = () => act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+  async function openTyping() {
+    routes = working();
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container); roots.push(root);
+    await act(async () => root.render(<TeamClient />));
+    await advance(1);
+    await act(async () => type(container.querySelector("input[type=email]"), "half@typed"));
+    return container;
+  }
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each([
+    ["the account check never answers", "GET /api/pilot/setup", never, READ_TIMEOUT_MESSAGE],
+    ["the account check fails", "GET /api/pilot/setup", () => Response.json({ message: "Setup is busy." }, { status: 503 }), "Setup is busy."],
+    ["the list never answers", "GET /api/pilot/team", never, READ_TIMEOUT_MESSAGE],
+  ])("hides the list when %s, and gives the same account its typing back", async (_what, route, answer, words) => {
+    const container = await openTyping();
+    const typed = container.querySelector("input[type=email]") as HTMLInputElement;
+    routes[route] = answer;
+    await comeBack();
+    await advance(READ_LIMIT_MS);
+    expect(visible(container).textContent).not.toContain("example.test");
+    expect(visible(container).querySelector("[role=alert]")?.textContent).toBe(`${words} Anything you typed is still here.`);
+    expect(typed.closest("[hidden][inert]")).not.toBeNull();
+    routes = working();
+    await act(async () => button(container, "Try again")!.click());
+    await advance(1);
+    expect(container.querySelector("input[type=email]")).toBe(typed);
+    expect(typed.value).toBe("half@typed");
+    expect(typed.closest("[hidden], [inert]")).toBeNull();
+    expect(visible(container).textContent).toContain("server@example.test");
+  });
+
+  it.each([
+    ["another account", other],
+    ["the same account with another restaurant", { ...other, accountId: id(90) }],
+  ])("drops the earlier list as soon as the server names %s, and when the new list never answers", async (_what, next) => {
+    const container = await openTyping();
+    routes = { "GET /api/pilot/setup": () => Response.json(next), "GET /api/pilot/team": never };
+    await comeBack();
+    await advance(1);
+    expect(container.textContent).toBe("Loading your team…");
+    await advance(READ_LIMIT_MS);
+    expect(container.querySelector("[role=alert]")?.textContent).toBe(READ_TIMEOUT_MESSAGE);
+    expect(container.textContent).not.toContain("example.test");
+    expect(container.querySelector("input")).toBeNull();
+  });
+
+  it("keeps the restaurant picker while another of the owner's restaurants loads, without the earlier list", async () => {
+    const second = { businessId: id(4), businessName: "Second Table", venues: [] };
+    routes = { ...working(), "GET /api/pilot/setup": () => Response.json({ ...status, owned: [...status.owned, second] }) };
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container); roots.push(root);
+    await act(async () => root.render(<TeamClient />));
+    await advance(1);
+    const picker = container.querySelector("select")!;
+    routes["GET /api/pilot/team"] = never;
+    await act(async () => { picker.value = id(4); picker.dispatchEvent(new Event("change", { bubbles: true })); });
+    await advance(1);
+    expect(container.querySelector("select")).toBe(picker);
+    expect(picker.value).toBe(id(4));
+    expect(container.textContent).toContain("Loading your team…");
+    expect(container.textContent).not.toContain("example.test");
+  });
+
+  it("shows nothing of the earlier account when the account check times out and then names another", async () => {
+    const container = await openTyping();
+    routes = { "GET /api/pilot/setup": never };
+    await comeBack();
+    await advance(READ_LIMIT_MS);
+    expect(visible(container).textContent).not.toContain("example.test");
+    routes = { "GET /api/pilot/setup": () => Response.json(other), "GET /api/pilot/team": () => Response.json({ ...listed([{ ...me, email: "second@example.test" }]), businessId: id(7) }) };
+    await act(async () => button(container, "Try again")!.click());
+    await advance(1);
+    expect(container.textContent).toContain("second@example.test (you)");
+    expect(container.textContent).not.toContain("server@example.test");
+    expect((container.querySelector("input[type=email]") as HTMLInputElement).value).toBe("");
+  });
+});
+
 describe("team access", () => {
   it("says a list that never answers is taking too long, and tries again when asked", async () => {
     vi.useFakeTimers();
@@ -73,13 +163,6 @@ describe("team access", () => {
       await act(async () => button(container, "Try again")!.click());
       await act(async () => { await vi.advanceTimersByTimeAsync(1); });
       expect(container.textContent).toContain("owner@example.test (you)");
-      // A return to the tab on weak Wi-Fi must not take away a page someone is typing in.
-      routes = { "GET /api/pilot/setup": () => new Promise<Response>(() => undefined) };
-      const field = container.querySelector("input[type=email]") as HTMLInputElement;
-      await act(async () => type(field, "Half typed"));
-      await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(READ_LIMIT_MS); });
-      expect((container.querySelector("input[type=email]") as HTMLInputElement | null)?.value).toBe("Half typed");
     } finally { vi.useRealTimers(); }
   });
 

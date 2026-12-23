@@ -62,6 +62,105 @@ async function leavePage() {
   document.body.innerHTML = "";
 }
 
+/** What someone looking at the page can see and use: nothing inside a hidden part. */
+const visible = (container: Element) => { const copy = container.cloneNode(true) as Element; copy.querySelectorAll("[hidden]").forEach((part) => part.remove()); return copy; };
+const never = () => new Promise<Response>(() => undefined);
+
+describe("a return to the tab", () => {
+  const other = { ...owned, accountId: id(91), owned: [{ businessId: id(7), businessName: "Second account's place", venues: [{ ...venue, venueId: id(8), venueName: "Terrace" }] }] };
+  const working = () => ({ "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) });
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  async function openTyping() {
+    routes = working();
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container); roots.push(root);
+    await act(async () => root.render(<SetupClient />));
+    await advance(1);
+    await act(async () => type(container.querySelector("textarea"), "Half typed"));
+    return container;
+  }
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each([
+    ["never answers", never, READ_TIMEOUT_MESSAGE],
+    ["fails", () => Response.json({ message: "Setup is busy." }, { status: 503 }), "Setup is busy."],
+  ])("hides the page when the account check %s, and gives the same account its typing back", async (_what, answer, words) => {
+    const container = await openTyping();
+    const typed = container.querySelector("textarea")!;
+    routes["GET /api/pilot/setup"] = answer;
+    await act(async () => { visibilityCheck(); });
+    await advance(READ_LIMIT_MS);
+    expect(visible(container).textContent).not.toContain("Synthetic Bistro");
+    expect(visible(container).querySelector("[role=alert]")?.textContent).toBe(`${words} Anything you typed is still here.`);
+    expect(typed.closest("[hidden][inert]")).not.toBeNull();
+    await act(async () => button(container, "Try again").click());
+    await advance(READ_LIMIT_MS);
+    expect(typed.closest("[hidden][inert]")).not.toBeNull();
+    routes = working();
+    await act(async () => button(container, "Try again").click());
+    await advance(1);
+    expect(container.querySelector("textarea")).toBe(typed);
+    expect(typed.value).toBe("Half typed");
+    expect(typed.closest("[hidden], [inert]")).toBeNull();
+    expect(container.contains(document.activeElement)).toBe(true);
+    expect(visible(container).querySelector("[role=alert]")).toBeNull();
+  });
+
+  it("shows nothing of the earlier account when the account check times out and then names another", async () => {
+    const container = await openTyping();
+    routes = { "GET /api/pilot/setup": never };
+    await act(async () => { visibilityCheck(); });
+    await advance(READ_LIMIT_MS);
+    expect(visible(container).textContent).not.toContain("Synthetic Bistro");
+    routes = { "GET /api/pilot/setup": () => Response.json(other), "GET /api/pilot/workspaces": never };
+    await act(async () => button(container, "Try again").click());
+    await advance(1);
+    expect(container.textContent).toContain("Second account's place");
+    expect(container.textContent).not.toContain("Synthetic Bistro");
+    expect([...container.querySelectorAll("textarea")].map((item) => item.value).join("")).toBe("");
+  });
+
+  it("drops the earlier account's page before the workspaces answer, and when they never do", async () => {
+    const container = await openTyping();
+    routes = { "GET /api/pilot/setup": () => Response.json(other), "GET /api/pilot/workspaces": never };
+    await act(async () => { visibilityCheck(); });
+    for (const wait of [1, READ_LIMIT_MS]) {
+      await advance(wait);
+      expect(container.textContent).not.toContain("Synthetic Bistro");
+      expect([...container.querySelectorAll("textarea")].map((item) => item.value).join("")).toBe("");
+      expect([...container.querySelectorAll("a")].some((link) => link.getAttribute("href")?.includes(id(1)))).toBe(false);
+    }
+    expect(container.textContent).toContain("Second account's place");
+  });
+
+  it("keeps the forms when only the workspaces fail, and tries those again on their own", async () => {
+    const container = await openTyping();
+    const typed = container.querySelector("textarea")!;
+    routes["GET /api/pilot/workspaces"] = () => Response.json({ message: "Workspaces are busy." }, { status: 503 });
+    await act(async () => { visibilityCheck(); });
+    await advance(1);
+    expect(typed.closest("[hidden]")).toBeNull();
+    expect(container.querySelector("[aria-labelledby=setup-next] [role=alert]")?.textContent).toBe("Workspaces are busy.");
+    routes = working();
+    await act(async () => button(container.querySelector("[aria-labelledby=setup-next]")!, "Try again").click());
+    await advance(1);
+    expect(container.querySelector("textarea")).toBe(typed);
+    expect(typed.value).toBe("Half typed");
+    expect(container.textContent).toContain("Add at least one wine to your list first.");
+    expect(container.querySelector("[aria-labelledby=setup-next] [role=alert]")).toBeNull();
+  });
+
+  it("asks for a sign-in when the workspaces say the session has ended", async () => {
+    const container = await openTyping();
+    routes["GET /api/pilot/workspaces"] = () => Response.json({ message: "Sign in again to continue." }, { status: 401 });
+    await act(async () => { visibilityCheck(); });
+    await advance(1);
+    expect(container.querySelector("a")?.getAttribute("href")).toBe("/login");
+    expect(container.textContent).not.toContain("Synthetic Bistro");
+  });
+});
+
 describe("restaurant setup", () => {
   it("says a page that never answers is taking too long, and tries again when asked", async () => {
     vi.useFakeTimers();
@@ -76,13 +175,6 @@ describe("restaurant setup", () => {
       await act(async () => button(container, "Try again")!.click());
       await act(async () => { await vi.advanceTimersByTimeAsync(1); });
       expect(container.textContent).toContain("Synthetic Bistro");
-      // A return to the tab on weak Wi-Fi must not take away a page someone is typing in.
-      routes = { "GET /api/pilot/setup": () => new Promise<Response>(() => undefined) };
-      const field = container.querySelector("textarea");
-      await act(async () => type(field, "Half typed"));
-      await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(READ_LIMIT_MS); });
-      expect(container.querySelector("textarea")?.value).toBe("Half typed");
     } finally { vi.useRealTimers(); }
   });
 
