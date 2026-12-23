@@ -6469,6 +6469,15 @@ export type Database = {
         Args: { p_name: string }
         Returns: boolean
       }
+      pilot_commit_batch_move: {
+        Args: {
+          p_command: Json
+          p_operation_key: string
+          p_tenant_id: string
+          p_venue_id: string
+        }
+        Returns: Json
+      }
       pilot_commit_collection: {
         Args: {
           p_command: Json
@@ -6570,6 +6579,15 @@ export type Database = {
         Returns: Json
       }
       pilot_materialize_bottles: {
+        Args: {
+          p_command: Json
+          p_operation_key: string
+          p_tenant_id: string
+          p_venue_id: string
+        }
+        Returns: Json
+      }
+      pilot_materialize_bottles_batch: {
         Args: {
           p_command: Json
           p_operation_key: string

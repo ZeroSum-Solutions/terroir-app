@@ -5,9 +5,6 @@ export type BatchFailure = "batch_denied" | "batch_review_required" | "batch_rej
 export class BatchCommandError extends Error {
   constructor(public readonly code: BatchFailure) { super(code); this.name = "BatchCommandError"; }
 }
-type BatchArguments = { p_tenant_id: string; p_venue_id: string; p_operation_key: string; p_command: BatchRequest["command"] };
-/** The two commands of migration 0178, named here until the generated database types carry them. */
-type BatchRpc = { rpc(name: "pilot_materialize_bottles_batch" | "pilot_commit_batch_move", args: BatchArguments): PromiseLike<{ data: unknown; error: { code?: string } | null }> };
 
 function failure(code: string | undefined): BatchFailure {
   if (code === "42501") return "batch_denied";
@@ -17,7 +14,7 @@ function failure(code: string | undefined): BatchFailure {
 }
 export async function commitBatch(client: ReceivingDb, value: BatchRequest): Promise<BatchReceipt> {
   const request = batchRequestSchema.parse(value);
-  const { data, error } = await (client as unknown as BatchRpc).rpc(
+  const { data, error } = await client.rpc(
     request.action === "setup" ? "pilot_materialize_bottles_batch" : "pilot_commit_batch_move",
     { p_tenant_id: request.scope.tenantId, p_venue_id: request.scope.venueId, p_operation_key: request.operationKey, p_command: request.command });
   if (error) throw new BatchCommandError(failure(error.code));
