@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { getAppOrigin } from "@/lib/auth/redirects";
 import { NOT_FOUND_DOCUMENT, NOT_FOUND_DOCUMENT_CSP } from "@/lib/pilot/not-found-document";
 import { classifyPilotRoute } from "@/lib/pilot/route-policy";
+import { createNonce, pageContentPolicy, strictTransportSecurity } from "@/lib/security/content-policy";
 
 const ROUTER_TRANSPORT_HEADERS = [
   "next-action", "rsc", "next-router-state-tree", "next-router-prefetch",
@@ -44,7 +45,24 @@ function notFound(request: NextRequest): NextResponse {
   });
 }
 
-export function proxy(request: NextRequest) {
+/** Next reads the nonce from the request's policy and puts it on its own scripts. */
+function passPage(request: NextRequest): NextResponse {
+  const policy = pageContentPolicy(createNonce());
+  const headers = new Headers(request.headers);
+  headers.set("Content-Security-Policy", policy);
+  const response = NextResponse.next({ request: { headers } });
+  response.headers.set("Content-Security-Policy", policy);
+  return response;
+}
+
+export function proxy(request: NextRequest): NextResponse {
+  const response = respond(request);
+  const transport = strictTransportSecurity();
+  if (transport) response.headers.set("Strict-Transport-Security", transport);
+  return response;
+}
+
+function respond(request: NextRequest): NextResponse {
   const route = classifyPilotRoute(request.nextUrl.pathname, request.method);
 
   const deniedDocumentTransport = DOCUMENT_ONLY_PAGES.has(request.nextUrl.pathname) && hasRouterTransport(request);
@@ -57,7 +75,7 @@ export function proxy(request: NextRequest) {
     if (!allowed) return NextResponse.json({ message: "Request not allowed." }, { status: 403, headers: { "Cache-Control": "no-store" } });
   }
 
-  return NextResponse.next();
+  return route === "candidate-page" ? passPage(request) : NextResponse.next();
 }
 
 export const config = {
