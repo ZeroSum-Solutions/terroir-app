@@ -135,6 +135,26 @@ describe("set up opens what its link names", () => {
     expect(checks).toHaveBeenCalledTimes(1);
   });
 
+  it("doesn't call a venue just added someone else's while the list is still being read", async () => {
+    await open(at(1, 11));
+    let list: (value: Response) => void = () => undefined;
+    const added = { ...status, owned: [{ ...first, venues: [...first.venues, venue(13, "Terrace")] }, second] };
+    answer = () => {
+      vi.stubGlobal("fetch", vi.fn((url: string) => url === "/api/pilot/setup" ? new Promise<Response>((done) => { list = done; }) : Promise.resolve(Response.json({ contexts: [] }))));
+      return Response.json({ version: 1, kind: "add_venue", businessId: id(1), venueId: id(13), venueName: "Terrace", places: [], replayed: false });
+    };
+    await fill("New venue name", "Terrace");
+    await act(async () => button("Add this venue").click());
+    await settle();
+    const alert = [...container.querySelectorAll('[role="alert"]')].find((item) => !item.closest("[hidden]"));
+    expect(alert).toBeUndefined();
+    expect(container.textContent).toContain("Checking your account…");
+    await act(async () => list(Response.json(added)));
+    await settle();
+    expect(field("Venue")!.value).toBe(id(13));
+    expect(field("Venue")!.closest("[hidden]")).toBeNull();
+  });
+
   it("opens a restaurant just created, even from a link to somewhere they only work", async () => {
     status = { ...status, owned: [], otherAccess: true };
     await open(at(7, 71));

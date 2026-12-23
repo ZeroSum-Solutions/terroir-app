@@ -1,7 +1,7 @@
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
+import { announcePilotSessionChange, requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { WorkspaceNavigation } from "./workspace-navigation";
 import type { WorkspaceContext } from "@/domains/personas/workspace-context";
 
@@ -114,5 +114,19 @@ describe("authenticated workspace navigation", () => {
     await act(async () => { Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" }); document.dispatchEvent(new Event("visibilitychange")); });
     expect(container.textContent).not.toContain("Private owner"); expect(container.querySelector("select")).toBeNull();
     await act(async () => release(Response.json({ contexts: [personal] }))); expect(container.textContent).toContain("Private owner");
+  });
+  it("names a venue added after its first read once the page asks for another check", async () => {
+    const terrace: WorkspaceContext = { ...venue, venueId: id(4), venueName: "Terrace" };
+    stubWorkspaces(Response.json({ contexts: [venue] }), Response.json({ contexts: [venue, terrace] }));
+    route.pathname = "/pilot/setup";
+    const container = await mount();
+    const named = () => container.querySelector("header")!.getAttribute("data-has-venue");
+    expect(named()).toBe("true");
+    route.query = `businessId=${terrace.tenantId}&venueId=${terrace.venueId}`;
+    await act(async () => roots[roots.length - 1].render(<WorkspaceNavigation />));
+    expect(named()).toBe("false");
+    await act(async () => requestPilotVisibilityCheck());
+    expect(named()).toBe("true");
+    expect(container.textContent).toContain("Terrace");
   });
 });
