@@ -25,11 +25,18 @@ export function goneCommand(command: SentCommand | null, bottleId: string | null
   return command && command.bottleId === bottleId && isDisposal(command) && command.kind !== "undo" ? command : null;
 }
 
+/** The database refuses these without an answer the page can act on, so such a note would stay unanswered for good:
+    control characters other than tabs and line breaks, and half of a character pair. */
+const UNSTORABLE = /[^\P{Cc}\t\n\r]|\p{Cs}/u;
+const VISIBLE = /[^\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}]/u;
+
 /** What still has to be filled in before this can be sent, in words for the person filling it in. */
 export function disposalMissing({ kind, reason, note }: DisposalChoice): string {
   if (kind === "sell_bottle") return "";
   if (!reason) return "Choose a reason first.";
-  return reason === "other" && !note.trim() ? "Say what happened first." : "";
+  if (!note.trim()) return reason === "other" ? "Say what happened first." : "";
+  return UNSTORABLE.test(note) ? "The note has a character that can’t be saved. Clear the note and type it again."
+    : !VISIBLE.test(note) ? "The note has nothing readable in it. Clear the note and type it again." : "";
 }
 
 /** The bottle is no longer the one the confirm step names, in the place it names. */

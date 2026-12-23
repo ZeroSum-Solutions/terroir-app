@@ -6,9 +6,14 @@ import { physicalRecoveryKey } from "@/domains/custody/physical-recovery";
 import { canonicalPhysicalRequest, physicalRequestSchema } from "@/domains/custody/physical-request";
 import { readServiceForm, saveServiceForm, serviceFormKey } from "@/domains/custody/service-form";
 import { canonicalDisposalPayload, previewDisposalCommand } from "@/domains/custody/write-off";
+import { POST } from "@/app/api/pilot/service/route";
 import { ServiceClient } from "./service-client";
 import { VenueAccessProvider } from "./venue-access";
 
+const ledgerCall = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ rpc: ledgerCall }) }));
+vi.mock("@/lib/pilot/scope-context", () => ({ NO_STORE: { "Cache-Control": "no-store" }, pilotJson: (message: string, status: number) => Response.json({ message }, { status }),
+  resolvePilotScope: async () => ({ kind: "resolved", actorUserId: id(90), actorId: scope.actorId, context: { businessId: scope.tenantId, venueId: scope.venueId, businessName: "A", venueName: "A" } }) }));
 vi.mock("motion/react", () => {
   const element = (tag: string) => function MockMotionElement(props: Record<string, unknown>) {
     const { children, initial: _initial, layout: _layout, layoutId: _id, layoutDependency: _dependency, animate: _animate, transition: _transition, whileTap: _tap, ...dom } = props;
@@ -21,7 +26,7 @@ const sealed = { ...openBottle, status: "sealed" as const, remainingMl: 750, sta
 const other = { ...sealed, bottleId: id(7) };
 type Bottle = Omit<typeof sealed, "status"> & { status: "sealed" | "open" | "closed" };
 /** The stock and the ledger behind the page. A used key gets its first answer back, as migration 0176 does. */
-let stock: Bottle[], place: string, ledger: Map<string, string>, bodies: string[], answer: "arrives" | "lost" | "stale", stockAnswers: boolean;
+let stock: Bottle[], place: string, ledger: Map<string, string>, bodies: string[], answer: "arrives" | "lost" | "stale" | "route", stockAnswers: boolean;
 let root: Root, container: HTMLDivElement;
 
 async function server(url: string, init?: RequestInit): Promise<Response> {
@@ -30,6 +35,7 @@ async function server(url: string, init?: RequestInit): Promise<Response> {
     const request = physicalRequestSchema.parse(JSON.parse(body));
     if (request.action !== "write_off") throw new Error("fixture");
     const command = request.command, before = { ...sealed, bottleId: command.bottleId }, replayed = ledger.has(request.operationKey);
+    if (answer === "route") return POST(new Request(`http://localhost${url}`, { method: "POST", body }));
     if (answer === "stale") return Response.json({ code: "PHYSICAL_STALE_STATE" }, { status: 409 });
     const postState = previewDisposalCommand(command, before, scope);
     if (!replayed) { ledger.set(request.operationKey, body); stock = stock.map(row => row.bottleId === command.bottleId ? postState : row); }
@@ -88,6 +94,7 @@ describe("choosing and confirming", () => {
       expect(item.getAttribute("aria-label")).toContain(`Rosé, Bin A5, bottle ${sealed.bottleId.slice(-6)}`);
     }
     expect(card(other.bottleId).querySelector("[data-disposal]")).toBeNull();
+    await press("Pour", card(other.bottleId)); expect(card(other.bottleId).querySelector("form")).not.toBeNull(); expect(card(other.bottleId).querySelector("[data-disposal]")).toBeNull();
     await press("Write off", card()); await press("Cancel", card());
     expect(button("Open bottle", card()).getAttribute("data-tone")).toBe("primary"); expect(button("Write off", card()).getAttribute("data-tone")).toBe("secondary");
   });
@@ -95,7 +102,7 @@ describe("choosing and confirming", () => {
     await mount(); await press("Write off", card());
     const step = card().querySelector("form")!;
     expect([...step.querySelectorAll("dd")].map(item => item.textContent)).toEqual(["Rosé", "2021", "Bin A5", sealed.bottleId.slice(-6)]);
-    expect(step.textContent).toContain("It can’t be undone here"); expect(step.textContent).toContain("a stock count is the way to put it right");
+    expect(step.textContent).toContain("It can’t be undone here. If it turns out to be wrong, a stock count can correct how many bottles are on hand. The loss stays in the history.");
     expect(document.activeElement?.textContent).toBe("Write off this sealed bottle?");
     expect(find("Open bottle", card())).toBeUndefined(); expect(bodies).toEqual([]);
   });
@@ -113,12 +120,30 @@ describe("choosing and confirming", () => {
     await mount(); await press("Write off", card()); await reason("other"); await note(" Label torn "); await press("Write off this bottle");
     expect(JSON.parse(bodies[0]).command).toMatchObject({ reason: "other", note: "Label torn" });
   });
+  it.each([["a NUL", "drop\u0000x"], ["another control character", "drop\u0007x"], ["half an emoji", "drop\ud83dx"], ["only U+0085", "\u0085"]])("refuses a note with %s before anything is kept or sent", async (_what, words) => {
+    await mount(); await press("Write off", card()); await reason("broken"); await note(words); const before = stored();
+    await act(async () => card().querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(bodies).toEqual([]); expect(stored()).toEqual(before); expect(localStorage.getItem(physicalRecoveryKey(id(90), scope, "service"))).toBeNull();
+    expect(card().textContent).toContain("The note has a character that can’t be saved. Clear the note and type it again."); expect(button("Write off this bottle").disabled).toBe(true);
+  });
+  it("refuses a note with nothing visible in it", async () => {
+    await mount(); await press("Write off", card()); await reason("other"); await note("\u200b\u2060");
+    expect(card().textContent).toContain("The note has nothing readable in it. Clear the note and type it again."); expect(button("Write off this bottle").disabled).toBe(true);
+  });
+  it.each(["Glissé, tombé à côté", "Dropped 🍷", "Shelf\ttwo"])("still sends the ordinary note %s", async words => {
+    await mount(); await press("Write off", card()); await reason("broken"); await note(words); await press("Write off this bottle");
+    await vi.waitFor(() => expect(lastEntry()).toContain("Recorded.")); expect(JSON.parse(bodies[0]).command.note).toBe(words);
+  });
   it("leaves nothing behind on Cancel, keeps an entry that was already there, and gives the focus back", async () => {
     await mount(); await press("Open bottle", card()); const before = stored();
     await press("Write off", card()); await reason("corked"); await press("Cancel", card());
     expect(stored()).toEqual(before); expect(bodies).toEqual([]); expect(document.activeElement).toBe(button("Write off", card()));
     expect(button("Open bottle", card()).getAttribute("aria-pressed")).toBe("true");
     await press("Write off", card()); expect(field<HTMLSelectElement>("select").value).toBe("");
+  });
+  it("forgets the choice when another bottle is picked", async () => {
+    await mount(); await press("Write off", card()); await reason("broken"); await press("History", card(other.bottleId)); await press("History", card());
+    expect(find("Write off this bottle")).toBeUndefined(); expect(find("Write off", card())).toBeDefined();
   });
   it("keeps the choice off the device: a reload before sending forgets it and says nothing about it", async () => {
     await mount(); await press("Write off", card()); await reason("corked");
@@ -128,8 +153,8 @@ describe("choosing and confirming", () => {
 });
 
 describe("sending", () => {
-  it.each([["Write off", "Write off this bottle", "Rosé written off: broken. Recorded.", "This bottle is written off: broken."],
-    ["Sold whole", "Record as sold whole", "Rosé sold whole. Recorded.", "This bottle is recorded as sold whole."]])("records %s once on a double tap, names the bottle after it is finished, and offers no undo", async (choice, send, said, onCard) => {
+  it.each([["Write off", "Write off this bottle", "Rosé written off: broken. Recorded.", "This bottle is written off: broken. If that’s wrong, a stock count can correct how many bottles are on hand. The loss stays in the history."],
+    ["Sold whole", "Record as sold whole", "Rosé sold whole. Recorded.", "This bottle is recorded as sold whole. If that’s wrong, a stock count can correct how many bottles are on hand. The sale stays in the history."]])("records %s once on a double tap, names the bottle after it is finished, and offers no undo", async (choice, send, said, onCard) => {
     await mount(); await press(choice, card()); if (choice === "Write off") await reason("broken");
     const step = card().querySelector("form")!;
     await act(async () => { for (let tap = 0; tap < 2; tap++) step.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
@@ -170,6 +195,23 @@ describe("sending", () => {
     expect(card().textContent).not.toMatch(/written off|may already be recorded/);
     await press("Discard and reload stock"); expect(button("Write off", card()).disabled).toBe(false);
   });
+  it("can be discarded, and Service used again, when the ledger says the bottle can't be written off", async () => {
+    await mount(); await press("Write off", card()); await reason("broken"); answer = "route"; ledgerCall.mockResolvedValue({ data: null, error: { message: "WRITE_OFF_UNAVAILABLE" } });
+    await press("Write off this bottle"); await vi.waitFor(() => expect(find("Discard and reload stock")).toBeDefined()); expect(ledgerCall).toHaveBeenCalledOnce();
+    await press("Discard and reload stock"); expect(localStorage.getItem(physicalRecoveryKey(id(90), scope, "service"))).toBeNull();
+    for (const text of ["Open bottle", "Write off", "Sold whole"]) expect(button(text, card()).disabled).toBe(false);
+  });
+  it("leaves another bottle its own actions after a write-off", async () => {
+    await mount(); await press("Write off", card()); await reason("broken"); await press("Write off this bottle"); await vi.waitFor(() => expect(lastEntry()).toContain("Recorded."));
+    await press("History", card(other.bottleId)); expect(card(other.bottleId).textContent).not.toContain("written off");
+    for (const text of ["Open bottle", "Write off", "Sold whole"]) expect(button(text, card(other.bottleId)).disabled).toBe(false);
+  });
+  it("says to refresh stock when it was recorded but stock couldn't be read again", async () => {
+    await mount(); await press("Write off", card()); await reason("broken"); const answers = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => { const reply = await answers(url, init); if (init?.method === "POST") stockAnswers = false; return reply; });
+    await press("Write off this bottle"); await vi.waitFor(() => expect(lastEntry()).toContain("Recorded."));
+    expect(card().textContent).toContain("This bottle is written off: broken. Refresh stock to see it leave the sealed bottles.");
+  });
   it("still names the finished bottle in the last entry once another bottle is chosen", async () => {
     await mount(); await press("Sold whole", card()); await press("Record as sold whole"); await vi.waitFor(() => expect(lastEntry()).toContain("sold whole"));
     saveServiceForm(localStorage, { ...readServiceForm(localStorage, id(90), scope)!, selectedId: other.bottleId }); await reload();
@@ -189,9 +231,9 @@ describe("sending", () => {
 });
 
 describe("when it may not be sent", () => {
-  it.each(["the bottle was opened", "the bottle was moved"])("stops a choice once %s elsewhere", async what => {
+  it.each(["the bottle was opened", "the bottle was moved", "the bottle was moved away and back"])("stops a choice once %s elsewhere", async what => {
     await mount(); await press("Write off", card()); await reason("broken");
-    if (what === "the bottle was moved") place = "Bin B1"; else stock = [{ ...sealed, status: "open", stateVersion: 2 }, other];
+    if (what === "the bottle was moved") place = "Bin B1"; else if (what.endsWith("back")) stock = [{ ...sealed, stateVersion: 3 }, other]; else stock = [{ ...sealed, status: "open", stateVersion: 2 }, other];
     await press("Refresh stock"); await vi.waitFor(() => expect(card().textContent).toContain("This bottle changed since you chose this"));
     expect(button("Write off this bottle").disabled).toBe(true); expect(card().querySelector("dl")!.textContent).toContain("Bin A5");
     await act(async () => card().querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))); expect(bodies).toEqual([]);
@@ -217,6 +259,7 @@ describe("when it may not be sent", () => {
     await mount(); await press("Write off", card()); await reason("broken");
     localStorage.setItem(serviceFormKey(id(90), scope), JSON.stringify({ version: 1, actorUserId: id(90), scope, selectedId: null, forms: {} }));
     await press("Write off this bottle"); expect(bodies).toEqual([]); expect(card().textContent).toContain("Something changed in another tab");
+    await note("Dropped"); expect(container.textContent).not.toContain("Something changed in another tab");
   });
   it("can't be sent while stock is refreshing or out of date, but can be cancelled", async () => {
     await mount(); await press("Write off", card()); await reason("broken"); stockAnswers = false; await press("Refresh stock");

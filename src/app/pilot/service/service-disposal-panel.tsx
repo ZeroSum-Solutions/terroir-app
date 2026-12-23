@@ -11,6 +11,8 @@ import { INPUT } from "./service-bottle-card";
 import { disposalMissing, disposalOutdated, type DisposalChoice, type DisposalKind, type goneCommand } from "./service-disposal";
 import { vintageWord } from "./service-words";
 
+/** A count changes how many bottles there are. It doesn't take back what was recorded. */
+const countCorrects = (kind: DisposalKind) => `a stock count can correct how many bottles are on hand. The ${kind === "write_off" ? "loss" : "sale"} stays in the history.`;
 type Gone = NonNullable<ReturnType<typeof goneCommand>>;
 
 /** The chosen bottle's action area. The confirm step, or what was sent, takes the place of the entry form (`children`). */
@@ -33,7 +35,7 @@ export function DisposalArea({ row, refText, choice, awaiting, recorded, stockBe
     </BottleActionPanel>
       : choice && !recorded ? <DisposalConfirm row={row} refText={refText} choice={choice} locked={locked} refusal={refusal} onChange={onChange} onSend={onSend} onCancel={onCancel} />
         : recorded ? <BottleActionPanel label="Bottle actions" bottleId={row.bottle.bottleId}>
-          <p className="text-control">{recorded.kind === "write_off" ? `This bottle is written off: ${WRITE_OFF_WORD[recorded.reason].toLowerCase()}.` : "This bottle is recorded as sold whole."}{stockBehind ? " Refresh stock to see it leave the sealed bottles." : ""} If that’s wrong, count this wine to put it right.</p>
+          <p className="text-control">{recorded.kind === "write_off" ? `This bottle is written off: ${WRITE_OFF_WORD[recorded.reason].toLowerCase()}.` : "This bottle is recorded as sold whole."}{stockBehind ? " Refresh stock to see it leave the sealed bottles." : ""} If that’s wrong, {countCorrects(recorded.kind)}</p>
           {leftover ? <PressButton className="mt-md min-h-12" disabled={clearDisabled} onClick={onDone}>Done</PressButton> : null}
         </BottleActionPanel> : children}
   </div>;
@@ -57,7 +59,7 @@ function DisposalConfirm({ row, refText, choice, locked, refusal, onChange, onSe
           <option value="">Choose a reason</option>{WRITE_OFF_REASONS.map(reason => <option key={reason} value={reason}>{WRITE_OFF_WORD[reason]}</option>)}</SelectField></label>
         <label className="block text-control">{needsWords ? "What happened?" : "Note (optional)"}<input type="text" autoComplete="off" maxLength={500} required={needsWords} className={`${INPUT} mt-xs`} disabled={locked || outdated} value={choice.note} onChange={event => onChange({ note: event.target.value })} /></label>
       </> : null}
-      <p className="text-control">This takes one sealed bottle out of stock. It can’t be undone here. If it turns out to be wrong, a stock count is the way to put it right.</p>
+      <p className="text-control">This takes one sealed bottle out of stock. It can’t be undone here. If it turns out to be wrong, {countCorrects(choice.kind)}</p>
       {outdated ? <p role="status" className="text-control text-risk-ink">This bottle changed since you chose this, so it can’t be recorded as it is. Cancel, then check the bottle’s history.</p> : null}
       {refusal && !outdated ? <p className="text-control text-risk-ink">{refusal}</p> : null}
       {missing ? <p id={hintId} className="text-control text-ink-soft">{missing}</p> : null}
