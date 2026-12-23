@@ -38,6 +38,12 @@ describe("“magnum” said as a size", () => {
     const { counts, last } = await converse([words], stock([small, "Cellar"]));
     expect(counts).toEqual([]); expect(last).toMatch(/^No sealed stock here matches that/);
   });
+  it.each(["I counted 4 magnum", "I counted 4 sealed magnum", "I counted 4 Magnum in the cellar"])("asks when it was said alone, and could be either: %j", async (words) => {
+    await asksThenCounts([words], stock([small, "Cellar"]), /^“Magnum” is in its name, but it isn’t a 1,500 ml bottle\./, sealed(1));
+    const { counts, last } = await converse([words], stock([small, "Cellar"], [big, "Cellar"]));
+    expect(counts).toEqual([]); expect(last).toMatch(/^More than one matches/); expect(last).toContain("Alpha · Magnum Red"); expect(last).toContain("Beta · Red");
+    await asksThenCounts([words], stock([big, "Cellar"]), /^You didn’t name a wine/, sealed(1));
+  });
   it("asks when it stands apart from the word it has in the name", async () => {
     await asksThenCounts(["I counted 4 bottles of Red magnum"], stock([small, "Cellar"]), /^“Magnum” is in its name, but it isn’t a 1,500 ml bottle\./, sealed(1));
     await asksThenCounts(["I counted 4 bottles of Red magnum", "the bar"], stock([small, "Cellar"], [small, "Bar"]), /^“Magnum” is in its name/, sealed(2));

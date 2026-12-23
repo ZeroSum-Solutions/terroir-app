@@ -77,7 +77,7 @@ export function matchCount(groups: readonly StockGroup[], intent: CountIntentDra
   const sure = tier(null);
   // A year may be the vintage of one wine and part of another's name, and "magnum" the size of one and part of another's name.
   const named = tier(null, ...(sure.length === 0 || intent.wineTokens.some(isYear) ? ["name_year" as const] : []), ...(sure.length > 0 && intent.wineTokens.includes("magnum") ? ["unnamed" as const] : []));
-  const found = [named, tier("bare_number"), tier("magnum", "open", "letter_apart", "other_letter"), tier("unsure"), tier("unnamed"), tier("place_word")].find((rows) => rows.length > 0) ?? [];
+  const found = [named, tier("bare_number"), tier("magnum", "open", "letter_apart", "other_letter", ...(intent.wineTokens.includes("magnum") ? ["unnamed" as const] : [])), tier("unsure"), tier("unnamed"), tier("place_word")].find((rows) => rows.length > 0) ?? [];
 
   const placed = found.filter(({ option }) => holdsPlace(option.place, intent.placeTokens));
   // "At Dawn" can be the end of a wine's name, but "the bar" is never part of "Barone".

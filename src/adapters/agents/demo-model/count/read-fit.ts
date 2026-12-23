@@ -11,7 +11,7 @@ export type Doubt = (typeof DOUBTS)[number];
 /** `doubts`: empty when every word is a word of its name, or its vintage or size. `begun`: the words that only start one of its name. */
 export type Fit = { doubts: Doubt[]; begun: string[] };
 
-export type Said = Pick<CountIntentDraft, "wineTokens" | "volumeMl" | "letters">;
+export type Said = Pick<CountIntentDraft, "wineTokens" | "volumeMl" | "letters" | "contained">;
 
 const isNumber = (word: string) => /^\p{N}+$/u.test(word);
 const isLetter = (word: string | undefined) => word !== undefined && /^[a-z]$/.test(word);
@@ -47,7 +47,7 @@ function standing(name: readonly string[], words: readonly string[], at: number)
 }
 
 /** How the words that were said fit one wine. Null when one of them is no part of it. */
-export function readFit(option: Option, { wineTokens, volumeMl, letters = [] }: Said): Fit | null {
+export function readFit(option: Option, { wineTokens, volumeMl, letters = [], contained }: Said): Fit | null {
   if (volumeMl !== undefined && option.volumeMl !== volumeMl) return null;
   const { name } = option, begun: string[] = [], found = new Set<Doubt>();
   let named = letters.some(({ article }) => !article);
@@ -68,8 +68,9 @@ export function readFit(option: Option, { wineTokens, volumeMl, letters = [] }: 
       if (stands === "alone") found.add("open");
       named = true;
     } else if (word === "magnum" && name.includes(word)) {
-      const apart = standing(name, wineTokens, at) === "apart";
-      if (apart && !isMagnumSize(option, word)) found.add("magnum");
+      // "4 magnum" alone is as likely a size; "4 bottles of Magnum" is a name.
+      const stands = standing(name, wineTokens, at);
+      if ((stands === "apart" || (stands === "alone" && !contained)) && !isMagnumSize(option, word)) found.add("magnum");
       named = true;
     } else if (name.includes(word)) {
       if (isYear(word)) found.add("name_year");
