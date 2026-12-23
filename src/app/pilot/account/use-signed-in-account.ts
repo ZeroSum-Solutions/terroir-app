@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { confirmAccount, sessionCount } from "@/lib/pilot/page-account";
+import { readFetch } from "@/lib/pilot/read-fetch";
 import { signedInAccountSchema, type SignedInAccount } from "@/lib/pilot/account-contract";
 import { clearSetupStorage } from "../setup/setup-api";
 
@@ -64,7 +65,7 @@ export function heldAccount(state: AccountState): HeldAccount | null {
 
 async function readAccount(signal: AbortSignal): Promise<AccountState> {
   try {
-    const response = await fetch("/api/pilot/account", { cache: "no-store", signal });
+    const response = await readFetch("/api/pilot/account", { cache: "no-store", signal });
     if (response.status === 401) return { kind: "signed-out" };
     const parsed = response.ok ? signedInAccountSchema.safeParse(await response.json()) : null;
     return parsed?.success ? { kind: "ready", account: parsed.data } : { kind: "unavailable" };

@@ -2,7 +2,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceContext } from "@/domains/personas/workspace-context";
-import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
+import { announcePilotSessionChange, isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { SignOutPanel } from "../account/sign-out-panel";
 import { WorkspaceNavigation } from "../workspace-navigation";
 
@@ -224,6 +224,23 @@ describe("signing out from the settings menu", () => {
     expect(said(container)).toContain("Someone else is signed in on this device now, so nothing was signed out");
     expect(email(container)).toBe("second@example.test"); expect(leave).not.toHaveBeenCalled();
     // It was said to them, not to whoever comes after.
+    await act(async () => announcePilotSessionChange());
+    expect(said(container)).toBe("");
+  });
+
+  it("says it to the next person only, even when the page learned who they are first", async () => {
+    const container = await mount();
+    let reply!: (response: Response) => void;
+    answers.signOut = () => new Promise<Response>((resolve) => { reply = resolve; });
+    await act(async () => signOut(container).click());
+    answers.account = () => Response.json({ accountId: id(8), email: "second@example.test" });
+    await act(async () => {
+      reply(new Response(null, { status: 409 }));
+      // The change is noticed after the answer was read, and before this menu hears of it.
+      const recheck = (event: Event) => { if (isPilotVisibilityCheck(event)) { window.removeEventListener("terroir:session-changed", recheck); window.dispatchEvent(new Event("terroir:session-changed")); } };
+      window.addEventListener("terroir:session-changed", recheck);
+    });
+    expect(said(container)).toContain("Someone else is signed in on this device now");
     await act(async () => announcePilotSessionChange());
     expect(said(container)).toBe("");
   });

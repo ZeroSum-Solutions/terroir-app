@@ -62,7 +62,8 @@ export function useMenuSignOut(pathname: string, signedOut: boolean) {
     // The busy button may be the next person's own by now.
     if (samePerson()) setLeaving(false);
     else if (!lasting) return;
-    setProblem({ text: result.message, lasting });
+    // Once the change it is about has happened, the next one takes the message with it.
+    setProblem({ text: result.message, lasting: lasting && samePerson() });
   }
   return { leaving, problem: problem?.text ?? null, signOut: () => void signOut() };
 }

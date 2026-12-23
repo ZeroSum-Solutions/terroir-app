@@ -2,7 +2,7 @@
 
 import { useId, useRef, useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { recheckAccount } from "@/lib/pilot/page-account";
+import { recheckAccount, recheckEveryTab } from "@/lib/pilot/page-account";
 import {
   ACCESS_LINGERS, ACCOUNT_CHANGED, CURRENT_PASSWORD_WRONG, NEW_PASSWORD_MIN, NOT_ALLOWED, PASSWORD_OUTCOME_UNKNOWN, gateRefusalSchema,
   passwordChangedSchema, passwordProblem, passwordRefusalSchema, type ChangePasswordRequest,
@@ -77,11 +77,12 @@ export function ChangePasswordForm({ accountId, email, checking, onSignedOut, on
     inFlight.current = true; setSending(true); setNotice(null); setVisible(false); onSomeoneElse(null);
     const current = answerGuard();
     const outcome = await sendChange(body);
-    // Someone else may be here now, and the answer is not about them. It can carry a renewed sign-in, so ask who is.
-    if (!current()) { recheckAccount(); return; }
+    // Someone else may be here now, and the answer is not about them. It can carry a renewed sign-in into the cookie all
+    // tabs share, so all ask who is.
+    if (!current()) { formRef.current?.reset(); recheckEveryTab(); return; }
     inFlight.current = false; setSending(false);
-    // The page has yet to notice who is here now. The typed passwords go with the form when it does.
-    if (outcome.kind === "refused" && outcome.code === ACCOUNT_CHANGED) { onSomeoneElse(outcome.message); recheckAccount(); return; }
+    // The page has yet to notice who is here now, and they must not find the typed passwords.
+    if (outcome.kind === "refused" && outcome.code === ACCOUNT_CHANGED) { formRef.current?.reset(); onSomeoneElse(outcome.message); recheckAccount(); return; }
     if (outcome.kind === "changed") {
       formRef.current?.reset();
       setNotice(outcome.otherDevicesSignedOut
@@ -89,12 +90,14 @@ export function ChangePasswordForm({ accountId, email, checking, onSignedOut, on
         : { tone: "risk", text: "Your password is changed, but we couldn't sign out your other devices. Use “Sign out on every device” below." });
       return;
     }
-    if (outcome.signedOut) { onSignedOut(outcome.message); return; }
+    if (outcome.signedOut) { formRef.current?.reset(); onSignedOut(outcome.message); return; }
     setNotice({ tone: "risk", text: outcome.message });
     if (outcome.code === CURRENT_PASSWORD_WRONG) { field("currentPassword").value = ""; field("currentPassword").focus(); }
   }
 
   const noticeId = `${id}-notice`;
+  // While it isn't certain who is looking, nothing typed can be read or changed.
+  const held = sending || checking;
   return (
     <form ref={formRef} onSubmit={submit} noValidate aria-labelledby={`${id}-title`} aria-busy={sending || undefined} className={CARD} method="post">
       <h2 id={`${id}-title`} className="font-serif text-subheading">Change your password</h2>
@@ -104,13 +107,13 @@ export function ChangePasswordForm({ accountId, email, checking, onSignedOut, on
       <div className="mt-md grid gap-md">
         {FIELDS.map(({ name, label, autoComplete }) => (
           <label key={name} className="block text-control" htmlFor={`${id}-${name}`}>{label}
-            <input id={`${id}-${name}`} name={name} type={visible ? "text" : "password"} autoComplete={autoComplete} required readOnly={sending}
+            <input id={`${id}-${name}`} name={name} type={visible && !held ? "text" : "password"} autoComplete={autoComplete} required readOnly={held}
               autoCapitalize="none" autoCorrect="off" spellCheck={false} className={INPUT}
               aria-describedby={[name === "newPassword" ? `${id}-rule` : null, notice ? noticeId : null].filter(Boolean).join(" ") || undefined} />
           </label>
         ))}
         <label className="flex min-h-11 items-center gap-sm text-control">
-          <input type="checkbox" checked={visible} disabled={sending} onChange={(event) => setVisible(event.target.checked)} className="size-5 focus-ring" />
+          <input type="checkbox" checked={visible} disabled={held} onChange={(event) => setVisible(event.target.checked)} className="size-5 focus-ring" />
           Show passwords
         </label>
       </div>

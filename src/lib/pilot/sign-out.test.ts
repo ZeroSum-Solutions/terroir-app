@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authErrorMessage } from "@/lib/auth/redirects";
 import { isPilotVisibilityCheck } from "./navigation-events";
 import { confirmAccount } from "./page-account";
+import { readFetch } from "./read-fetch";
 import { isSigningOut, isSigningOutHere, signOutOfPilot } from "./sign-out";
 
 let steps: string[];
@@ -177,5 +178,48 @@ describe("only the person on screen", () => {
     replies[0](new Response(null, { status: 204 }));
     expect(await earlier).toMatchObject({ kind: "failed" });
     expect(steps.at(-1)).toBe("recheck"); expect(isSigningOut()).toBe(false);
+  });
+});
+
+describe("reads of the person who is leaving", () => {
+  /** The sign-out answers when told to. A read fails when it is stopped. */
+  function network() {
+    let reply!: (code: number) => void;
+    const reads: AbortSignal[] = [];
+    vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => new Promise<Response>((resolve, reject) => {
+      if (init.method === "DELETE") { reply = (code) => resolve(new Response(null, { status: code })); return; }
+      reads.push(init.signal!); init.signal!.addEventListener("abort", () => reject(init.signal!.reason));
+    })));
+    return { reads, reply: (code: number) => reply(code) };
+  }
+  let page: AbortController;
+  beforeEach(() => { page = new AbortController(); });
+  afterEach(() => page.abort());
+  const read = () => { void readFetch("/api/pilot/account", { signal: page.signal }).catch(() => {}); return new Promise((settled) => setTimeout(settled)); };
+
+  it("stops them before the request goes out, so none can bring a renewed sign-in back, and sends them again if it fails", async () => {
+    const { reads, reply } = network();
+    await read(); expect(reads).toHaveLength(1);
+    const leaving = signOutOfPilot();
+    expect(reads[0].aborted).toBe(true);
+    await read(); expect(reads).toHaveLength(1);
+    reply(503); expect(await leaving).toMatchObject({ kind: "failed" });
+    await vi.waitFor(() => expect(reads).toHaveLength(3));
+  });
+
+  it("holds nothing back when an open screen refuses, or for the next person while an earlier sign-out hangs", async () => {
+    const { reads, reply } = network();
+    await read();
+    const refuse = (event: Event) => event.preventDefault();
+    window.addEventListener("terroir:workspace-navigation", refuse);
+    try { await signOutOfPilot(); } finally { window.removeEventListener("terroir:workspace-navigation", refuse); }
+    expect(reads[0].aborted).toBe(false);
+    const leaving = signOutOfPilot();
+    window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } }));
+    await read(); expect(reads).toHaveLength(1);
+    window.dispatchEvent(new Event("terroir:session-changed"));
+    // The stopped one, the held one and this one.
+    await read(); expect(reads).toHaveLength(4);
+    reply(204); await leaving;
   });
 });

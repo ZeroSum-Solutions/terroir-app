@@ -1,6 +1,7 @@
 import type { AuthErrorCode } from "@/lib/auth/redirects";
-import { announcePilotSessionChange, requestWorkspaceNavigation } from "./navigation-events";
-import { confirmedAccountId, recheckAccount, sessionCount } from "./page-account";
+import { announcePilotSessionChange, isPilotVisibilityCheck, requestWorkspaceNavigation } from "./navigation-events";
+import { confirmedAccountId, recheckAccount, recheckEveryTab, sessionCount } from "./page-account";
+import { pauseReads } from "./read-fetch";
 
 export type SignOutScope = "this-device" | "every-device";
 export type SignOutResult =
@@ -90,12 +91,13 @@ async function send(press: Press, widerFailed = false): Promise<SignOutResult> {
   if (scope === "every-device" && press.accountId === null) return { kind: "failed", message: ACCOUNT_UNKNOWN, sessionEnded: false };
   if (!requestWorkspaceNavigation("sign-out")) return { kind: "refused", message: REFUSED };
   let status = 0;
+  const resumeReads = pauseReadsOfThisPerson();
   try {
     status = (await fetch(address(press), { method: "DELETE", cache: "no-store", redirect: "error" })).status;
-  } catch { /* No answer: never counted as signed out. */ }
+  } catch { /* No answer: never counted as signed out. */ } finally { resumeReads(); }
   if (press.session !== sessionCount()) {
-    // Someone else is here now: no announcement and no new page. The answer may have cleared their cookie, so ask.
-    recheckAccount();
+    // Someone else is here now: no announcement and no new page. The answer may have cleared the cookie all tabs share, so all ask.
+    recheckEveryTab();
     return { kind: "failed", message: CHANGED, sessionEnded: false };
   }
   if (status === 409) {
@@ -113,4 +115,13 @@ async function send(press: Press, widerFailed = false): Promise<SignOutResult> {
   // A document navigation: /login is a document-only entrance, and a full load clears this person from memory.
   window.location.assign(othersUnconfirmed ? `/login?error=${OTHERS_UNCONFIRMED}` : "/login");
   return { kind: "signed-out" };
+}
+
+/** The next person's reads are never held for an earlier person's request. */
+function pauseReadsOfThisPerson(): () => void {
+  const resume = pauseReads();
+  const changed = (event: Event) => { if (!isPilotVisibilityCheck(event)) end(); };
+  const end = () => { window.removeEventListener("terroir:session-changed", changed); resume(); };
+  window.addEventListener("terroir:session-changed", changed);
+  return end;
 }

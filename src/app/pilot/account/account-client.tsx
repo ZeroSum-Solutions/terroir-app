@@ -13,18 +13,19 @@ import { heldAccount, useSignedInAccount } from "./use-signed-in-account";
  */
 export function AccountClient() {
   const { state, session, reload } = useSignedInAccount();
-  const [ended, setEnded] = useState<string | null>(null);
+  // The reason belongs to the sign-in that ended, not to a later one.
+  const [endedIn, setEndedIn] = useState<{ text: string; session: number } | null>(null);
+  const ended = endedIn?.session === session ? endedIn.text : null;
   // Said to whoever is here now, so it stays while the page starts over for them, and goes with the next person.
   const [said, setSaid] = useState<{ text: string; session: number } | null>(null);
   const someoneElse = said !== null && session <= said.session + 1 ? said.text : null;
   const setSomeoneElse = (text: string | null) => setSaid(text === null ? null : { text, session });
-  // The reason belongs to the sign-in that ended, not to a later one.
-  if (ended !== null && state.kind === "ready") setEnded(null);
+  if (endedIn !== null && state.kind === "ready") setEndedIn(null);
   const known = heldAccount(state);
 
   function sessionEnded(message: string) {
     setSomeoneElse(null);
-    setEnded(message);
+    setEndedIn({ text: message, session });
     reload();
   }
 

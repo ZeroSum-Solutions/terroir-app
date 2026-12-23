@@ -188,6 +188,42 @@ describe("answers that arrive after the person changed", () => {
     expect(container.querySelector('[data-testid="account-email"]')?.textContent).toBe("second@example.test");
   });
 
+  it("empties the typed passwords at once when someone else is here or the sign-in has ended", async () => {
+    for (const reply of [status(409, { code: "ACCOUNT_CHANGED", message: "Someone else is signed in on this device now, so nothing was changed." }), status(401, { code: "SIGNED_OUT", message: "Your sign-in has ended, so nothing was changed. Sign in again." })]) {
+      answers.password = reply; answers.account = person("a1", "first@example.test");
+      const container = await mount(); type(container);
+      const inputs = ["currentPassword", "newPassword", "confirmation"].map((name) => field(container, name));
+      // The page is still asking who is here.
+      answers.account = () => new Promise<Response>(() => {});
+      await submit(container);
+      expect(inputs.map((input) => input.value)).toEqual(["", "", ""]);
+      await act(async () => roots.pop()!.unmount());
+    }
+  });
+
+  it("covers shown passwords and holds the form while it is unsure who is here", async () => {
+    const container = await mount(); type(container);
+    const shown = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    await act(async () => shown.click()); expect(field(container, "newPassword").type).toBe("text");
+    let done!: (response: Response) => void;
+    answers.account = () => new Promise<Response>((resolve) => { done = resolve; });
+    await cameBack();
+    expect(field(container, "newPassword").type).toBe("password"); expect(field(container, "newPassword").readOnly).toBe(true); expect(shown.disabled).toBe(true);
+    await act(async () => done(Response.json({ accountId: "a1", email: "first@example.test" })));
+    expect(field(container, "newPassword").readOnly).toBe(false); expect(shown.disabled).toBe(false); expect(field(container, "newPassword").value).toBe("a-new-password");
+  });
+
+  it("drops an ended sign-in's reason when the next person's sign-in ends before the page has shown them", async () => {
+    answers.signOut = status(401); answers.account = person("a1", "first@example.test");
+    const container = await mount();
+    await act(async () => button(container, "Sign out on every device").click());
+    answers.account = status(401);
+    await act(async () => button(container, "Yes, sign out everywhere").click());
+    expect(alertText(container)).toContain("couldn't confirm that your other devices");
+    await act(async () => announcePilotSessionChange());
+    expect(alertText(container)).toBeNull(); expect(container.textContent).toContain("Sign in to see your account.");
+  });
+
   it("says nothing to the next person about an earlier one's password change", async () => {
     const change = held(); answers.password = change.answer;
     const container = await mount(); type(container); await submit(container);
