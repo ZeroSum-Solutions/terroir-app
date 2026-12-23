@@ -105,11 +105,10 @@ function renamed({ intent, followUp }: CountRequest, groups: readonly StockGroup
   return extractCountCandidates(groups, intent.unit).filter((item) => fitsWords(item.group.wine, phraseWords(said)));
 }
 
-/** What stops a count before any stock is read: a missing right, or an amount that isn't single bottles. */
+/** What stops a count before any stock is read: an amount that isn't single bottles. A missing right is told after the read, as before. */
 export function countRefusal(context: AgentContext, { intent }: CountRequest): ModelStep | undefined {
-  const missing = missingCountCapabilities(context.actor.capabilities);
-  if (missing.length > 0) return { kind: "say", text: missingCountText(missing) };
-  return intent.refuse ? { kind: "say", text: REFUSALS[intent.refuse] } : undefined;
+  if (!intent.refuse || missingCountCapabilities(context.actor.capabilities).length > 0) return undefined;
+  return { kind: "say", text: REFUSALS[intent.refuse] };
 }
 
 /**
@@ -119,6 +118,8 @@ export function countRefusal(context: AgentContext, { intent }: CountRequest): M
  */
 export function resolveCountStep(context: AgentContext, request: CountRequest, stock: Exclude<StockTurnResult, { status: "none" }>, stray: ModelStep): ModelStep {
   const { intent, followUp } = request;
+  const missing = missingCountCapabilities(context.actor.capabilities);
+  if (missing.length > 0) return { kind: "say", text: missingCountText(missing) };
   if (stock.status === "refused") return { kind: "say", text: "Stock couldn’t be read, so no count was prepared." };
   if (stock.status === "error") {
     return { kind: "say", text: "Stock couldn’t be read just now, so no count was prepared. Try again in a moment." };
