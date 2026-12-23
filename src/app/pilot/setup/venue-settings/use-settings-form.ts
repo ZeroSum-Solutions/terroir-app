@@ -57,8 +57,8 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
   /** The highest version any save was confirmed as. It outlives the note: nothing older is ever shown as what is stored. */
   const [confirmed, setConfirmed] = useState(0);
   const [owner, setOwner] = useState(settings.canEdit);
-  /** The answer that turned an owner's page into a staff page. Right after a confirmed save there was nothing to clear. */
-  const [takenBy, setTakenBy] = useState<VenueSettingsView | null>(null);
+  /** Whether an owner's page became this staff page. Right after a confirmed save there was nothing to clear. */
+  const [demoted, setDemoted] = useState(false);
   const [clearedAt, setClearedAt] = useState(cleared);
   const working = useRef(false);
   const answerGuard = useAnswerGuard();
@@ -74,7 +74,7 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
   // by then. Only a save that may have been made is still worth telling them.
   if (owner !== settings.canEdit) {
     setOwner(settings.canEdit);
-    setTakenBy(owner && saved === null ? settings : null);
+    setDemoted(owner && saved === null);
     setDraft(null);
     setStep("edit");
     setSaved(null);
@@ -137,7 +137,7 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
       setStep("edit");
       setSaved(sent.data.settingsVersion);
       setConfirmed(sent.data.settingsVersion);
-      setTakenBy(null);
+      setDemoted(false);
       // An answer to a save doesn't say what this person may see or change by now. Only a read does.
       void refresh();
     } else if (sent.code === ACCOUNT_CHANGED) onSomeoneElse(sent.message);
@@ -162,5 +162,5 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
   const unread = confirmed > settings.settingsVersion;
   const notice = problem ? problemNotice(problem, settings) : saved !== null ? savedNotice(saved, settings)
     : unread ? { tone: "ok" as const, text: "These settings have changed since they were last read here.", stored: false, canCheck: true } : null;
-  return { step, moveOn, from, values, changes, busy, notice, unfinished, unread, demoted: takenBy === settings, edit, startOver, save, checkStored };
+  return { step, moveOn, from, values, changes, busy, notice, unfinished, unread, demoted, edit, startOver, save, checkStored };
 }

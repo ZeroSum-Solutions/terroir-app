@@ -251,14 +251,32 @@ it.each(["opens", "is busy", "cannot be reached"])("says nothing was cleared to 
   onList = list;
 });
 
-it("says that anything unsaved was cleared when an owner becomes staff, until the next check", async () => {
+it("says that anything unsaved was cleared when an owner becomes staff, until they are an owner again", async () => {
   await choose("Currency", "EUR");
   put(STAFF);
+  for (const _check of [1, 2]) {
+    await returnToTab();
+    expect(shown()).toEqual(["Not set", "Not set"]);
+    expect(page.textContent).toContain(CLEARED);
+  }
+  for (const who of [OWNER, STAFF, OWNER]) {
+    put(who);
+    await returnToTab();
+    expect(page.textContent?.includes(CLEARED)).toBe(who === STAFF);
+  }
+});
+
+it("still says that anything unsaved was cleared when the owner became staff behind the hidden page", async () => {
+  const slow = await slowRead(), check = later();
+  await choose("Time zone", "Europe/Paris");
+  onRead = check.wait;
   await returnToTab();
-  expect(page.textContent).toContain(CLEARED);
-  await returnToTab();
-  expect(shown()).toEqual(["Not set", "Not set"]);
-  expect(page.textContent).not.toMatch(/cleared|dropped/);
+  put(STAFF);
+  onRead = now;
+  await slow.open(now());
+  await check.open(now());
+  expect(readable().querySelectorAll("dd")).toHaveLength(2);
+  expect(readable().textContent).toContain(CLEARED);
 });
 
 it("says that anything unsaved was cleared when the venue is no longer listed, until the next check", async () => {
@@ -514,5 +532,5 @@ it("never gives the form back after a save was refused with a 403, also when the
   await press("Try again");
   expect(page.querySelector("select, form, button")).toBeNull();
   expect(page.textContent).toContain("Only the restaurant’s owner can change these.");
-  expect(page.textContent).not.toContain("cleared");
+  expect(page.textContent).toContain(CLEARED);
 });
