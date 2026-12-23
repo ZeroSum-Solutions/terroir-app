@@ -94,7 +94,7 @@ function handleCountStep(input: ModelInput, request: CountRequest): ModelStep {
   }
   // Once a reply has named what could be meant, the page may have moved on to another wine.
   const named = request.followUp !== undefined && request.followUp.listed.length > 0;
-  return stockCall(input.context, !named && request.intent.wineTokens.length === 0 && request.intent.nameWords.length === 0 && request.intent.placeTokens.length === 0);
+  return stockCall(input.context, !named && request.intent.wineTokens.length === 0 && request.intent.placeTokens.length === 0);
 }
 
 /** A request that needs nothing said before it. */
