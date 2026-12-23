@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { z } from "zod";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { limitRead, readFetch, ReadTimeoutError } from "@/lib/pilot/read-fetch";
@@ -194,6 +194,18 @@ export function useLeaveGuard(dirty: boolean, hold?: () => boolean): void {
       window.removeEventListener("beforeunload", unload);
     };
   }, [dirty, hold]);
+}
+
+/**
+ * `useLeaveGuard` for typing that only this page holds. A tab or link that is turned away says why, in a line the
+ * form draws where `held.ref` and `held.text` say, so the page never just refuses. The words go once nothing is held.
+ */
+export function useLeaveGuardWithWords(dirty: boolean, words: () => string): { ref: RefObject<HTMLParagraphElement | null>; text: string | null } {
+  const { reason, show } = useHeldReason();
+  const [text, setText] = useState<string | null>(null);
+  useEffect(() => { if (!dirty) setText(null); }, [dirty]);
+  useLeaveGuard(dirty, () => { setText(words()); show(); return true; });
+  return { ref: reason, text };
 }
 
 /**

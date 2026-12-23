@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import type { VenueSettingsView } from "@/domains/pilot/venue-settings/contract";
 import type { VenueSettingsValues } from "@/domains/pilot/venue-settings/save-request";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
-import { outcomeUnknown, useAnswerGuard, useLeaveGuard } from "../setup-api";
+import { outcomeUnknown, useAnswerGuard, useLeaveGuardWithWords } from "../setup-api";
 import { sendSave } from "./settings-api";
 import { changedFields, valuesOf, type Field } from "./settings-words";
 
@@ -67,7 +67,9 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
   const values = draft?.values ?? valuesOf(settings);
   const changes = changedFields(from, values);
   const unfinished = settings.canEdit && (busy || changes.length > 0);
-  useLeaveGuard(unfinished);
+  const held = useLeaveGuardWithWords(unfinished, () => busy
+    ? "Your settings are still being saved. Wait for the result, then leave."
+    : "Your changes to these settings aren’t saved. Save them, or press Undo my changes, then leave.");
 
   /** A save without an answer can still be made. */
   const mayArrive = problem !== null && problem.unknown && settings.settingsVersion === problem.version;
@@ -139,5 +141,5 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
   /** The last save is newer than anything read so far, so there is nothing true to show yet. */
   const unread = saved !== null && saved > settings.settingsVersion;
   const notice = problem ? problemNotice(problem, settings) : saved === null ? null : savedNotice(saved, settings);
-  return { step, moveOn, from, values, changes, busy, notice, unfinished, unread, edit, startOver, save, checkStored };
+  return { step, moveOn, from, values, changes, busy, notice, unfinished, held, unread, edit, startOver, save, checkStored };
 }
