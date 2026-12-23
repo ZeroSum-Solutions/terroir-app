@@ -9,6 +9,9 @@ import {
   FORWARD_SQL_SUITES, FORWARD_SUITE_HEADER, auditSqlSuiteInventory, failedTapLines, forwardSuiteScript, sqlStatements,
 } from "./sql-suites.mjs";
 import * as runner from "./sql-suites.mjs";
+import { forwardMigrations } from "./migrations.mjs";
+import { LEGACY_HISTORY_FLAG, expectedHistory } from "./stack.mjs";
+import { REPO_ROOT } from "../local/candidate-target.mjs";
 
 const CLUSTER = "7000000000000000001";
 
@@ -268,7 +271,7 @@ test("forward suites run in a psql whose client encoding is pinned to UTF8", () 
   const failing = runner.forwardPsql(() => ({ status: 3, stdout: "not ok 1\n", stderr: "boom" }));
   assert.throws(() => failing([], "", "a".repeat(64)), (error) => /psql failed \(exit 3\): boom/.test(error.message) && error.stdout === "not ok 1\n");
   const source = readFileSync(new URL("./sql-suites.mjs", import.meta.url), "utf8");
-  assert.match(source, /stackReaders\(owned, forwardPsql\(\)\)/, "the forward runner sends its suites through it");
+  assert.match(source, /checkedStack\(stack, history, forwardPsql\(\)\)/, "the forward runner sends its suites through it");
 });
 
 // psql reads the inlined script, so a string continued across an `\ir` boundary is a continuation too.
@@ -333,4 +336,35 @@ test("the runner takes one mode; only forward and rollback take --allow-legacy-h
     [], ["other"], ["forward", "rollback"], ["forward", "--allow-legacy"], ["--allow-legacy-history"],
     ["concurrency", "--allow-legacy-history"], ["inventory", "--allow-legacy-history"],
   ]) assert.throws(() => parseArgs(argv), /usage: /, argv.join(" "));
+});
+
+test("forward and rollback refuse a history without file text before any suite, and take it only with the flag", () => {
+  const rows = expectedHistory(forwardMigrations(join(REPO_ROOT, "supabase/migrations")));
+  const legacy = JSON.stringify(rows.map(([version, name]) => [version, name, null, null]));
+  const run = (argv, history) => {
+    const events = [];
+    const printed = [];
+    const stack = {
+      lock: () => { events.push("lock"); return () => { events.push("release"); }; },
+      status: () => {}, network: () => "net-1", inspect: () => ({}), confirm: () => CLUSTER, query: () => () => history,
+      readers: () => ({ sql: () => { events.push("suite"); return "1..1\nok 1 - x"; } }),
+    };
+    const { log } = console;
+    // main() refuses what the test runner adds to the environment candidate-env.sh passes.
+    const env = process.env;
+    process.env = Object.fromEntries(["HOME", "PATH", "PWD", "TMPDIR", "LANG", "CI"].flatMap((key) => (env[key] === undefined ? [] : [[key, env[key]]])));
+    console.log = (line) => { printed.push(String(line)); };
+    try { runner.main(argv, stack); } catch (error) { return { error: error.message, events, printed: "" }; } finally { console.log = log; process.env = env; }
+    return { error: null, events, printed: printed.join("\n") };
+  };
+  for (const mode of ["forward", "rollback"]) {
+    const refused = run([mode], legacy);
+    assert.match(refused.error ?? "", /recorded no file text/, mode);
+    assert.deepEqual(refused.events, ["lock", "release"], mode);
+    const opted = run([mode, LEGACY_HISTORY_FLAG], legacy);
+    assert.equal(opted.error, null, mode);
+    assert.match(opted.printed, /migration file text was NOT compared/, mode);
+    assert.equal(opted.events.at(-1), "release", mode);
+    assert.equal(run([mode], JSON.stringify(rows)).error, null, mode);
+  }
 });

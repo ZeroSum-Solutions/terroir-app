@@ -61,6 +61,8 @@ describe("Playwright safety contract", () => {
     expect(config.testDir).toBe("./e2e");
     expect((config.testMatch as string[]).map((name) => `e2e/${name}`).sort()).toEqual([...BROWSER_SPECS].sort());
     expect(config.projects).toBeUndefined();
+    // A leftover test.only fails the run instead of dropping the other tests from the report.
+    expect(config.forbidOnly).toBe(true);
     expect(config.use?.browserName).toBe("chromium");
     // Everything but the app goes to a proxy port where nothing listens; <-loopback> takes away
     // Chromium's own exception for loopback addresses, so the stack's ports are refused as well.

@@ -55,6 +55,8 @@ export default defineConfig({
   },
   testDir: "./e2e",
   testMatch: ["pilot-scope.test.ts", "pilot-receiving.test.ts", "pilot-proposal-receiving.test.ts"],
+  // A leftover test.only would run one test and leave the others out of the report.
+  forbidOnly: true,
   reporter: failOnSkippedTests
     ? [["list"], ["./e2e/no-skips-reporter.ts"]]
     : undefined,

@@ -43,9 +43,11 @@ function readOwner(dir) {
   }
 }
 
+const clearCommand = (dir) => `rm -rf '${dir}'`;
+
 function refusal(dir, alive) {
   const owner = readOwner(dir);
-  const clear = `rm -rf '${dir}'`;
+  const clear = clearCommand(dir);
   if (!owner) {
     return new Error(`REFUSING: the stack lock at ${dir} has no readable owner record. If no db:bootstrap, db:types or verify:phase is running, clear it with: ${clear}`);
   }
@@ -57,7 +59,7 @@ function refusal(dir, alive) {
 }
 
 /**
- * Takes the lock or throws. Returns a release function.
+ * Takes the lock or throws. Returns a release function, with `keep(pid)` to leave the lock in place instead.
  * @param {{ home?: string, command: string, worktree: string, pid?: number, alive?: (pid: number) => boolean, signals?: boolean }} options
  */
 export function acquireStackLock({
@@ -73,10 +75,13 @@ export function acquireStackLock({
   }
   // Publish the owner record atomically: write beside it, then rename.
   const owner = { pid, command, worktree, startedAt: new Date().toISOString() };
-  const staged = join(dir, `owner.${pid}.tmp`);
-  try {
-    writeFileSync(staged, `${JSON.stringify(owner)}\n`, { mode: 0o600 });
+  const publish = (record) => {
+    const staged = join(dir, `owner.${pid}.tmp`);
+    writeFileSync(staged, `${JSON.stringify(record)}\n`, { mode: 0o600 });
     renameSync(staged, join(dir, "owner.json"));
+  };
+  try {
+    publish(owner);
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });
     throw error;
@@ -84,12 +89,20 @@ export function acquireStackLock({
 
   const handlers = [];
   let released = false;
-  const release = () => {
-    if (released) return;
+  /** Ends this process's hold once; true when the lock on disk is still its own. */
+  const letGo = () => {
+    if (released) return false;
     released = true;
     for (const [signal, handler] of handlers) process.removeListener(signal, handler);
-    const current = readOwner(dir);
-    if (current && current.pid === pid) rmSync(dir, { recursive: true, force: true });
+    return readOwner(dir)?.pid === pid;
+  };
+  const release = () => { if (letGo()) rmSync(dir, { recursive: true, force: true }); };
+  // For a run that ends while something it started may still use the stack: the lock stays,
+  // in the name of that process when it is known, so a refused run reads who is alive.
+  // Returns the command that clears it.
+  release.keep = (survivor = pid) => {
+    if (letGo()) publish({ ...owner, pid: survivor });
+    return clearCommand(dir);
   };
   if (signals) {
     for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {

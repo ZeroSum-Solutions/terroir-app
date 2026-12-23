@@ -7,13 +7,15 @@
 // of admitted files, the stack lock for the whole run, the stack checks before it, the
 // same containers and cluster after it (assertStackUnchanged in live-stack.mjs), an app
 // server Playwright starts itself on 3140, a browser that reaches only that address
-// (playwright.config.ts), and nothing left on the port afterwards.
-import { spawn, spawnSync } from "node:child_process";
+// (playwright.config.ts), and nothing the run started left alive (./process-tree.mjs). While
+// that is not confirmed the stack lock stays.
+import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { CANDIDATE, REPO_ROOT } from "./candidate-target.mjs";
 import { probeAppPort } from "./dev-local.mjs";
+import { TREE_GONE_MS, endTree, orphanFinder, portListeners, processTable, trackTree, workingDirectory } from "./process-tree.mjs";
 
 /** The only e2e files admitted to the stack; playwright.config.ts matches the same three. */
 export const BROWSER_SPECS = Object.freeze([
@@ -25,9 +27,14 @@ export const BROWSER_SPECS = Object.freeze([
 /** The bound on one browser run, and how long Playwright gets to clean up once told to stop. */
 export const BROWSER_TIMEOUT_MS = 15 * 60 * 1000;
 export const TEARDOWN_GRACE_MS = 45 * 1000;
+/** Playwright starts the app server in the first seconds; a crash there must not outrun the samples. */
+const START_SAMPLE_MS = 200;
+const START_PHASE_MS = 60_000;
 const TREE_SAMPLE_MS = 2_000;
 /** Another checkout's port test (dev-local.test.mjs) can hold the port for a few seconds. */
 const PORT_FREE_MS = 10_000;
+/** After a run the port must stay free this long: a server that was still starting would bind it late. */
+export const PORT_SETTLE_MS = 3_000;
 const APP = new URL(CANDIDATE.app);
 const FIND_LISTENER = `lsof -nP -iTCP:${APP.port}`;
 
@@ -77,65 +84,39 @@ export function analyzePlaywright(report, paths, projects = [], exitStatus = 0) 
   return { passed, failed, skipped, missing, ...(unexpected.size ? { note: `ran files that were not named: ${[...unexpected].join(", ")}` } : {}) };
 }
 
-/** Every process as pid, parent, group and start time. Never its arguments or environment. */
-export function processTable() {
-  const result = spawnSync("ps", ["-axo", "pid=,ppid=,pgid=,lstart="], { encoding: "utf8", timeout: 10_000, killSignal: "SIGKILL" });
-  if (result.status !== 0) throw new Error("the process list could not be read");
-  return result.stdout.split("\n").flatMap((line) => {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S.*?)\s*$/.exec(line);
-    return match ? [{ pid: Number(match[1]), ppid: Number(match[2]), pgid: Number(match[3]), started: match[4] }] : [];
-  });
-}
-
-const identity = (row) => `${row.pid} ${row.started}`;
-
-/**
- * Remembers `root` and everything seen under it. A web server Playwright started is
- * reparented when Playwright dies, so a walk made afterwards would miss it; one
- * recorded earlier is still known, by pid and start time so a reused pid never matches.
- */
-export function trackTree(root, table = processTable) {
-  const known = new Map();
-  const sample = () => {
-    const rows = table();
-    const byPid = new Map(rows.map((row) => [row.pid, row]));
-    const ours = new Set([...known.values()].map((row) => row.pid));
-    const alive = new Set(rows.filter((row) => (known.size === 0 ? row.pid === root : known.has(identity(row)))).map((row) => row.pid));
-    // A group outlives its leader: one led by a remembered pid is ours unless a stranger now holds that pid.
-    const ourGroup = (pgid) => alive.has(pgid) || (ours.has(pgid) && !byPid.has(pgid));
-    for (let grew = true; grew;) {
-      grew = false;
-      for (const row of rows) {
-        if (!alive.has(row.pid) && (alive.has(row.ppid) || ourGroup(row.pgid))) { alive.add(row.pid); grew = true; }
-      }
-    }
-    const members = rows.filter((row) => alive.has(row.pid));
-    for (const row of members) known.set(identity(row), row);
-    return members.map((row) => row.pid);
-  };
-  return { sample };
-}
-
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
-/** Null when nothing holds the app's port, else why not, asked until `within` ms have passed. */
-export async function appPortHeld({ within = PORT_FREE_MS, probe = probeAppPort } = {}) {
+/**
+ * Null when nothing holds the app's port, else why not. A held port is asked again until
+ * `within` ms have passed; a free one must stay free for `settle` ms without a break.
+ */
+export async function appPortHeld({ within = PORT_FREE_MS, settle = 0, probe = probeAppPort } = {}) {
   const until = Date.now() + within;
+  let freeSince;
   for (;;) {
     try {
       await probe(Number(APP.port), APP.hostname);
-      return null;
+      freeSince ??= Date.now();
+      if (Date.now() - freeSince >= settle) return null;
     } catch (error) {
+      freeSince = undefined;
       if (Date.now() >= until) return String(error.code ?? error.message);
-      await wait(250);
     }
+    await wait(Math.min(250, settle || 250));
   }
 }
 
-/** SIGKILL for each pid; one that is already gone is fine. */
-function killAll(pids) {
-  for (const pid of pids) {
-    try { process.kill(pid, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; }
+/**
+ * Whether the listener on the app's port is this checkout's app server. Another checkout's
+ * port test binds it too, and is no reason to keep the lock; a listener that cannot be
+ * placed is treated as ours. Returns what `stillRunning` holds, or undefined.
+ */
+export function appPortHolder({ listeners = portListeners, directory = workingDirectory } = {}) {
+  try {
+    const pids = listeners(Number(APP.port)).filter((pid) => { const at = directory(pid); return at === null || at === REPO_ROOT; });
+    return pids.length ? { pids } : undefined;
+  } catch (error) {
+    return { pids: [], reason: error.message };
   }
 }
 
@@ -145,25 +126,33 @@ function killAll(pids) {
  * one SIGINT: Playwright then runs the suites' cleanup and stops its web server. That
  * happens when `timeout` passes or `signal` aborts. Whatever is still alive after
  * `grace`, or after the child has gone, is killed by pid. Resolves with the exit status;
- * rejects when the run was stopped or timed out.
+ * rejects when the run was stopped or timed out. When not everything is confirmed gone it
+ * rejects with `stillRunning` ({ pids, reason }), and the caller must keep the stack lock.
  */
-export async function superviseChild(command, args, { env, timeout = BROWSER_TIMEOUT_MS, grace = TEARDOWN_GRACE_MS, signal, log = console.log, stdio = ["ignore", "inherit", "inherit"] }) {
+export async function superviseChild(command, args, {
+  env, timeout = BROWSER_TIMEOUT_MS, grace = TEARDOWN_GRACE_MS, signal, log = console.log, stdio = ["ignore", "inherit", "inherit"],
+  table = processTable, finder = orphanFinder, end = endTree,
+}) {
   if (!Number.isInteger(timeout) || timeout < 1 || timeout > BROWSER_TIMEOUT_MS) {
     throw new Error(`superviseChild() refuses timeout ${String(timeout)}: a run needs a whole number of ms from 1 to ${BROWSER_TIMEOUT_MS}`);
   }
   if (signal?.aborted) throw new Error(`interrupted: stopped by ${signal.reason} before the browser run started`);
+  const orphans = finder(table()); // a process list that cannot be read stops the run before anything starts
   const child = spawn(command, args, { cwd: REPO_ROOT, env, stdio, detached: true });
   let ended = false;
   const exit = new Promise((resolve) => {
     child.once("error", (error) => { ended = true; resolve({ error }); });
     child.once("exit", (status, by) => { ended = true; resolve({ status, by }); });
   });
-  const tree = child.pid === undefined ? null : trackTree(child.pid);
-  // Sampling only helps the kill below: a failed read is tried again at the next one.
-  const sample = () => { try { tree?.sample(); } catch { /* next sample */ } };
+  if (child.pid === undefined) throw new Error(`the browser run could not start: ${(await exit).error.message}`);
+  const tree = trackTree(child.pid, table);
+  // A failed read is tried again at the next sample; the last look below has its own answer to one.
+  const sample = () => { try { tree.sample(); } catch { /* next sample */ } };
   sample();
-  const sampler = setInterval(sample, TREE_SAMPLE_MS);
+  let sampler = setInterval(sample, START_SAMPLE_MS);
+  const slower = setTimeout(() => { clearInterval(sampler); sampler = setInterval(sample, TREE_SAMPLE_MS); }, START_PHASE_MS);
   let graceTimer;
+  let exitTimer;
   let why;
   let stop;
   const stopped = new Promise((resolve) => { stop = (reason) => { why ??= reason; resolve(); }; });
@@ -178,25 +167,27 @@ export async function superviseChild(command, args, { env, timeout = BROWSER_TIM
       child.kill("SIGINT");
       await Promise.race([exit, new Promise((resolve) => { graceTimer = setTimeout(resolve, grace); })]);
     }
-    let left = [];
-    try {
-      left = tree ? tree.sample() : [];
-    } catch (error) {
-      log(`verify:phase browser: ${error.message}; only the run's own process is killed`);
-      if (!ended) child.kill("SIGKILL");
+    const sampled = tree.recorded().length > 0;
+    if (!ended) child.kill("SIGKILL"); // our own child: safe without a process list
+    const killed = new Set();
+    const left = await end(tree, { orphans, onKill: (pid) => killed.add(pid) });
+    if (killed.size) log(`verify:phase browser: killed ${killed.size} process(es) the run left behind`);
+    const { status, by } = await Promise.race([exit, new Promise((resolve) => { exitTimer = setTimeout(resolve, TREE_GONE_MS, {}); })]);
+    let message;
+    if (why) message = `interrupted: the browser run ${why}`;
+    else if (by) message = `interrupted: the browser run was stopped by ${by}`;
+    const reason = left.reason ?? (sampled ? undefined : "the run's own processes were never listed");
+    if (left.pids.length || reason) {
+      const what = left.pids.length ? `pid ${left.pids.join(", ")} may still be running` : "it is not confirmed that everything it started is gone";
+      throw Object.assign(new Error(`${message ?? "the browser run ended"}; and ${what}${reason ? ` (${reason})` : ""}`), { stillRunning: { pids: left.pids, reason } });
     }
-    if (left.length) {
-      log(`verify:phase browser: killing ${left.length} process(es) the run left behind`);
-      killAll(left);
-    }
-    const { status, by, error } = await exit;
-    if (error) throw new Error(`the browser run could not start: ${error.message}`);
-    if (why) throw new Error(`interrupted: the browser run ${why}`);
-    if (by) throw new Error(`interrupted: the browser run was stopped by ${by}`);
+    if (message) throw new Error(message);
     return status ?? 1;
   } finally {
     clearTimeout(timer);
     clearTimeout(graceTimer);
+    clearTimeout(exitTimer);
+    clearTimeout(slower);
     clearInterval(sampler);
     signal?.removeEventListener("abort", onAbort);
   }
@@ -207,9 +198,10 @@ const PLAYWRIGHT_CLI = join(REPO_ROOT, "node_modules/@playwright/test/cli.js");
 
 /**
  * One Playwright run of admitted specs. The port must be free before it, so the app
- * under test is the one Playwright starts, and free after it however the run ended.
+ * under test is the one Playwright starts, and stay free after it however the run ended.
+ * A rejection with `stillRunning` means the app server may be alive: keep the stack lock.
  */
-export async function runPlaywright({ paths, projects, env, out, signal, timeout, supervise = superviseChild, portHeld = appPortHeld }) {
+export async function runPlaywright({ paths, projects, env, out, signal, timeout, supervise = superviseChild, portHeld = appPortHeld, holder = appPortHolder }) {
   paths.forEach(admitBrowserSpec);
   const before = await portHeld();
   if (before) {
@@ -224,9 +216,11 @@ export async function runPlaywright({ paths, projects, env, out, signal, timeout
   } catch (error) {
     failure = error;
   }
-  const after = await portHeld();
+  const after = await portHeld({ settle: PORT_SETTLE_MS });
   if (after) {
-    throw new Error(`${failure ? `${failure.message}; and ` : ""}${APP.host} is still in use after the browser run (${after}). Find what holds it with: ${FIND_LISTENER}`);
+    const stillRunning = failure?.stillRunning ?? holder();
+    throw Object.assign(new Error(`${failure ? `${failure.message}; and ` : ""}${APP.host} is still in use after the browser run (${after}). Find what holds it with: ${FIND_LISTENER}`),
+      stillRunning ? { stillRunning } : {});
   }
   console.log(`verify:phase browser: nothing listens on ${APP.host} after the run`);
   if (failure) throw failure;
@@ -254,6 +248,12 @@ export function failOnStackChange(result, check, report = console.error) {
 }
 
 const SIGNALS = Object.freeze({ SIGHUP: 129, SIGINT: 130, SIGTERM: 143 });
+
+/** What the runner prints when it keeps the lock: the processes, what to check and the command that clears it. */
+export function keptLockMessage({ pids, reason }, clear) {
+  const who = pids.length ? `pid ${pids.join(", ")} of the browser run may still be using the stack` : "processes of the browser run may still be using the stack";
+  return `verify:phase stack: the stack lock is KEPT: ${who}${reason ? ` (${reason})` : ""}. ${pids.length ? `Stop them with: kill -9 ${pids.join(" ")}. ` : ""}Check that nothing listens on ${APP.host} (${FIND_LISTENER}), then clear the lock with: ${clear}`;
+}
 
 /** Turns the first stop signal into an abort instead of an exit, so teardown finishes before the lock is released. */
 export function holdSignals(target = process) {

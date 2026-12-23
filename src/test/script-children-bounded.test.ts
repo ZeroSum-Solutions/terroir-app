@@ -32,6 +32,7 @@ import * as stack from "../../scripts/db/stack.mjs";
 import { VIEWER_STEP_TIMEOUT_MS, runViewer } from "../../scripts/local/agent-viewer.mjs";
 import { DEMO_STEP_TIMEOUT_MS, runDemo } from "../../scripts/local/demo-restaurant.mjs";
 import { vitestSelection } from "../../scripts/local/live-selection.mjs";
+import * as processTree from "../../scripts/local/process-tree.mjs";
 import * as verifyPhase from "../../scripts/local/verify-phase.mjs";
 import * as restoreDrill from "../../scripts/restore-drill.mjs";
 import * as typesDrift from "../../scripts/check-types-drift.mjs";
@@ -260,6 +261,18 @@ describe("CLI-only script children: each one starts under the child guard", () =
     expect(started()).toEqual(["pnpm exec vitest run"]);
   });
 
+  it("process-tree reads processes and listeners under the guard, and a failed read is never an empty answer", () => {
+    fake("ps", 'echo "fake: no ps" >&2\nexit 1');
+    fake("lsof", 'echo "fake: no lsof" >&2\nexit 1');
+    expect(String((outcome(() => processTree.processTable()) as Error).message)).toBe("the process list could not be read");
+    expect(String((outcome(() => processTree.processCommands([1, 2])) as Error).message)).toBe("the process commands could not be read");
+    expect(String((outcome(() => processTree.portListeners(3140)) as Error).message)).toBe("what listens on port 3140 could not be read");
+    expect(outcome(() => processTree.workingDirectory(2 ** 30))).toBeNull();
+    expect(started().slice(0, 3)).toEqual([
+      "ps -axo pid=,ppid=,pgid=,stat=,lstart=", "ps -ww -o pid=,command= -p 1,2", "lsof -nP -iTCP:3140 -sTCP:LISTEN -t",
+    ]);
+  });
+
   it("restore-drill run() starts each step under the guard and throws its failure", () => {
     const run = exported<(command: string, args: string[], options?: object) => string>(restoreDrill, "run");
     const error = outcome(() => run("docker", ["cp", "fake.dump", "fake:/tmp/restore.dump"]));
@@ -388,6 +401,7 @@ const BOUNDED_HELPERS: Record<string, string[]> = {
   "scripts/db/types.mjs": ["assertPinnedImage", "runGenerator"],
   "scripts/generate-supabase-types.mjs": ["runLocalGenerator"],
   "scripts/local/live-verification.mjs": ["processStartTime"],
+  "scripts/local/process-tree.mjs": ["portListeners", "processCommands", "processTable", "workingDirectory"],
   "scripts/local/verify-phase.mjs": ["run"],
   "scripts/restore-drill.mjs": ["run", "stopScratchContainer", "waitForPostgres"],
   "scripts/run-vwp-evals.mjs": ["runPlaywrightList", "runVitestFiles"],
@@ -404,6 +418,15 @@ describe("each CLI script's main() reaches a synchronous child only through its 
       expect([...new Set(calls.map(call => call.helper))].sort()).toEqual(helpers);
     });
   }
+
+  it("browser-run.mjs starts only its one supervised child, and no synchronous one", () => {
+    const text = readFileSync("scripts/local/browser-run.mjs", "utf8");
+    const { calls, problems } = scanScriptFile("scripts/local/browser-run.mjs", [], MAX_CHILD_TIMEOUT_MS);
+    expect(calls).toEqual([]);
+    // The one asynchronous import is the only thing the scan has to say about the module.
+    expect(problems).toEqual(['imports "spawn": only the synchronous names are parsed']);
+    expect(text.match(/\bspawn\(/g)).toHaveLength(1);
+  });
 
   const childImport = (names: string) => `import ${names} from "node:${["child", "process"].join("_")}";\n`;
   const head = `${childImport("{ spawnSync, execFileSync }")}const LONG = 20 * 60 * 1000;\n`;

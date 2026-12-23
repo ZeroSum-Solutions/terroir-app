@@ -108,16 +108,19 @@ export function verifyLiveTarget(owned, {
 /**
  * The checks every stack-bound run makes after taking the lock: candidate status,
  * container ownership with exact bindings, and the migration history. Only verify:phase
- * passes `allowLegacy` (see assertHistoryMatches); every other caller stays strict.
+ * passes `allowLegacy` (see assertHistoryMatches); every other caller stays strict. Tests
+ * replace the reads.
  */
-export function checkOwnedStack(log = console.log, { allowLegacy = false } = {}) {
-  const status = candidateStatus();
+export function checkOwnedStack(log = console.log, { allowLegacy = false } = {}, {
+  candidate = candidateStatus, network = requireNetworkId, inspect = assertOwnedStack, query = pinnedQuery,
+} = {}) {
+  const status = candidate();
   log(`verify:phase stack: candidate status ${status.API_URL} and database port ${new URL(status.DB_URL).port}`);
-  const networkId = requireNetworkId();
-  const containers = assertOwnedStack(networkId);
+  const networkId = network();
+  const containers = inspect(networkId);
   log(`verify:phase stack: ${CANDIDATE.project} containers each publish one binding, 127.0.0.1:58321 and 127.0.0.1:58322`);
   const migrations = forwardMigrations(resolve(REPO_ROOT, "supabase/migrations"));
-  const history = assertHistoryMatches(migrations, pinnedQuery({ containers }), log, { allowLegacy });
+  const history = assertHistoryMatches(migrations, query({ containers }), log, { allowLegacy });
   log(`verify:phase stack: schema_migrations checked against the ${migrations.length} migration files of this checkout${history === "legacy" ? " by version and name only" : ""}`);
   return { status, networkId, containers };
 }

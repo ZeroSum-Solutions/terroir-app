@@ -31,7 +31,7 @@ import { fileURLToPath } from "node:url";
 
 import { acquireStackLock } from "../db/lock.mjs";
 import { LEGACY_HISTORY_FLAG, takeLegacyHistoryFlag } from "../db/stack.mjs";
-import { admitBrowserSpec, analyzePlaywright, failOnStackChange, holdSignals, readReport, runPlaywright } from "./browser-run.mjs";
+import { admitBrowserSpec, analyzePlaywright, failOnStackChange, holdSignals, keptLockMessage, readReport, runPlaywright } from "./browser-run.mjs";
 import { CANDIDATE, REPO_ROOT, assertCandidateConfig, assertCleanProcessEnvironment } from "./candidate-target.mjs";
 import { assertStackUnchanged, checkOwnedStack, confirmCluster, recoverLiveJournal, stackReaders, verifyLiveTarget } from "./live-stack.mjs";
 import { assertGuardedLiveSuites } from "./live-suite-admission.mjs";
@@ -293,55 +293,64 @@ export function verdict(results) {
 }
 
 /** The checks need no stack and throw at once; the run itself is asynchronous because a browser run must hear a stop signal. */
-export function main(argv = process.argv.slice(2)) {
+export function main(argv = process.argv.slice(2), steps = {}) {
   assertCleanProcessEnvironment();
   assertCandidateConfig();
   const { groups, allowLegacy } = parseRun(argv);
   assertPathsExist([...groups.e2e, ...groups.sql, ...groups.live, ...groups.unit]);
   assertGuardedLiveSuites(groups.live);
   if (groups.live.length) assertExactLiveSelection(groups.live);
-  return execute(argv, groups, { allowLegacy });
+  return execute(argv, groups, { allowLegacy }, steps);
 }
 
-async function execute(argv, groups, history) {
+/** The run. Its steps are parameters so that a test can prove, on a stand-in stack, which of them run and in what order. */
+async function execute(argv, groups, history, {
+  lock = acquireStackLock, check = checkOwnedStack, readers = stackReaders, verify = verifyLiveTarget, confirm = confirmCluster,
+  unit = runVitest, sql = runSql, live = runLiveVitest, browse = runPlaywright, unchanged = assertStackUnchanged, recover = recoverLiveJournal,
+}) {
   const browser = groups.e2e.length > 0;
   const needsLive = browser || groups.live.length > 0;
   const needsStack = groups.sql.length > 0 || needsLive;
   // The lock's own handlers release it and exit at once. A browser run first stops Playwright and its app server.
   const held = browser ? holdSignals() : null;
+  const heard = () => new Promise((resolve) => { setImmediate(resolve); }); // a signal sent during synchronous checks arrives here
   let release = () => {};
+  let stillRunning;
   let out;
   try {
-    if (needsStack) release = acquireStackLock({ command: `verify:phase ${argv.join(" ")}`, worktree: REPO_ROOT, signals: !browser });
+    if (needsStack) release = lock({ command: `verify:phase ${argv.join(" ")}`, worktree: REPO_ROOT, signals: !browser });
     out = mkdtempSync(join(tmpdir(), "verify-phase-"));
     const results = [];
-    if (groups.unit.length) results.push({ runner: "vitest", ...runVitest(groups.unit, out) });
+    if (groups.unit.length) results.push({ runner: "vitest", ...unit(groups.unit, out) });
     if (needsStack) {
       console.log(`verify:phase stack: lock held by pid ${process.pid}`);
-      const owned = checkOwnedStack(console.log, history);
+      const owned = check(console.log, history);
       const { status } = owned;
       // Every statement below goes to the container just inspected (pinned by id), and
       // the cluster in it must be the one behind the canonical URL, SQL-only runs included.
-      const read = stackReaders(owned);
-      const live = needsLive ? verifyLiveTarget(owned, { read }) : undefined;
-      const systemIdentifier = live?.systemIdentifier ?? confirmCluster({ read });
-      const marker = live?.marker;
+      const read = readers(owned);
+      const target = needsLive ? verify(owned, { read }) : undefined;
+      const systemIdentifier = target?.systemIdentifier ?? confirm({ read });
+      const marker = target?.marker;
       try {
-        if (groups.sql.length) results.push({ runner: "sql", ...runSql(groups.sql, { systemIdentifier, run: read.sql }) });
-        if (groups.live.length) results.push({ runner: "vitest-live", ...runLiveVitest(groups.live, status, marker, out) });
+        if (groups.sql.length) results.push({ runner: "sql", ...sql(groups.sql, { systemIdentifier, run: read.sql }) });
+        if (groups.live.length) results.push({ runner: "vitest-live", ...live(groups.live, status, marker, out) });
         if (browser) {
-          await new Promise((resolve) => { setImmediate(resolve); }); // a signal sent during the checks is heard here
-          results.push({ runner: "playwright", ...await runPlaywright({
-            paths: groups.e2e, projects: groups.projects, env: e2eEnvironment(status, process.env, marker), out, signal: held.signal,
-          }) });
+          await heard();
+          try {
+            results.push({ runner: "playwright", ...await browse({
+              paths: groups.e2e, projects: groups.projects, env: e2eEnvironment(status, process.env, marker), out, signal: held.signal,
+            }) });
+          } catch (error) {
+            stillRunning = error.stillRunning; // read here: a later step may throw over this error
+            throw error;
+          }
         }
       } finally {
-        if (browser) failOnStackChange(results.find((result) => result.runner === "playwright"), () => assertStackUnchanged(owned, systemIdentifier, { read }));
+        if (browser) failOnStackChange(results.find((result) => result.runner === "playwright"), () => unchanged(owned, systemIdentifier, { read }));
         // A suite restores what it switched; a killed worker cannot. Put back what its
         // journal recorded on this cluster before the lock is released.
-        if (live) {
-          recoverLiveJournal({ home: process.env.HOME ?? "", systemIdentifier: live.systemIdentifier, run: read.replay, when: "after the run" });
-        }
+        if (target) recover({ home: process.env.HOME ?? "", systemIdentifier, run: read.replay, when: "after the run" });
       }
     }
     for (const result of results) {
@@ -353,14 +362,20 @@ async function execute(argv, groups, history) {
       const ran = total.missing.length ? `; no passing test for: ${total.missing.join(", ")}` : "";
       throw new Error(`verify:phase FAILED ${line}${ran} (every path and runner must pass at least one test, with no skips)`);
     }
+    if (held) await heard();
+    if (held?.signal.aborted) throw new Error(`interrupted: stopped by ${held.signal.reason} after the tests finished (${line})`);
     console.log(`verify:phase ok ${line}`);
   } catch (error) {
     if (held?.signal.aborted) process.exitCode = held.exitCode();
     throw error;
   } finally {
-    if (out) rmSync(out, { recursive: true, force: true });
-    release();
-    held?.release();
+    try {
+      if (out) rmSync(out, { recursive: true, force: true });
+    } finally {
+      if (stillRunning) console.error(keptLockMessage(stillRunning, release.keep(stillRunning.pids[0])));
+      else release();
+      held?.release();
+    }
   }
 }
 

@@ -183,19 +183,33 @@ function assertCleanInventory() {
   }
 }
 
-function runForward(history) {
+/** What forward and rollback reach the stack through; a test hands main() stand-ins. */
+const STACK = Object.freeze({
+  lock: (command) => acquireStackLock({ command, worktree: REPO_ROOT }),
+  status: candidateStatus, network: requireNetworkId, inspect: assertOwnedStack, readers: stackReaders, confirm: confirmCluster, query: pinnedQuery,
+});
+
+/**
+ * The checks before any suite, made under the lock. Every statement goes to the database
+ * container just inspected, by its full id, and that container's cluster must be the one
+ * behind the canonical database URL.
+ */
+function checkedStack(stack, history, exec) {
+  stack.status();
+  const owned = { containers: stack.inspect(stack.network()) };
+  const read = stack.readers(owned, exec);
+  const systemIdentifier = stack.confirm({ read });
+  assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")), stack.query(owned), console.log, history);
+  return { read, systemIdentifier };
+}
+
+function runForward(history, stack) {
   assertCleanInventory();
   // Every suite is checked before the lock is taken and before any of them runs.
   for (const path of FORWARD_SQL_SUITES) preflightForwardSuite(path);
-  const release = acquireStackLock({ command: "db:test:forward", worktree: REPO_ROOT });
+  const release = stack.lock("db:test:forward");
   try {
-    candidateStatus();
-    // Every statement goes to the database container just inspected, by its full id,
-    // and that container's cluster must be the one behind the canonical database URL.
-    const owned = { containers: assertOwnedStack(requireNetworkId()) };
-    const read = stackReaders(owned, forwardPsql());
-    const systemIdentifier = confirmCluster({ read });
-    assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")), pinnedQuery(owned), console.log, history);
+    const { read, systemIdentifier } = checkedStack(stack, history, forwardPsql());
     let passed = 0, failed = 0, skipped = 0;
     for (const path of FORWARD_SQL_SUITES) {
       let counts, output = "";
@@ -222,19 +236,13 @@ function runForward(history) {
   }
 }
 
-function runRollback(history) {
+function runRollback(history, stack) {
   assertCleanInventory();
   const downCheck = spawnSync("node", ["scripts/check-down-migrations.mjs"], { cwd: REPO_ROOT, stdio: "inherit" });
   if (downCheck.status !== 0) throw new Error(`downs:check failed (exit ${downCheck.status ?? 1})`);
-  const release = acquireStackLock({ command: "db:test:rollback", worktree: REPO_ROOT });
+  const release = stack.lock("db:test:rollback");
   try {
-    candidateStatus();
-    // Every statement goes to the database container just inspected, by its full id,
-    // and that container's cluster must be the one behind the canonical database URL.
-    const owned = { containers: assertOwnedStack(requireNetworkId()) };
-    const read = stackReaders(owned);
-    const systemIdentifier = confirmCluster({ read });
-    assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")), pinnedQuery(owned), console.log, history);
+    const { read, systemIdentifier } = checkedStack(stack, history);
     for (const pair of ROLLBACK_ROUNDTRIP_MIGRATIONS) {
       const sql = [
         "BEGIN;",
@@ -262,7 +270,7 @@ function runConcurrency() {
   console.log(`db:test:concurrency ok contracts ${CONCURRENCY_CONTRACT_SUITES.length} (live multi-session barrier schedules remain separate runtime drills)`);
 }
 
-export function main(argv = process.argv.slice(2)) {
+export function main(argv = process.argv.slice(2), stack = STACK) {
   const { mode, allowLegacy } = parseArgs(argv);
   assertCleanProcessEnvironment();
   if (mode === "inventory") {
@@ -276,8 +284,8 @@ export function main(argv = process.argv.slice(2)) {
   }
   if (mode === "concurrency") return runConcurrency();
   assertCandidateConfig();
-  if (mode === "forward") return runForward({ allowLegacy });
-  return runRollback({ allowLegacy });
+  if (mode === "forward") return runForward({ allowLegacy }, stack);
+  return runRollback({ allowLegacy }, stack);
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

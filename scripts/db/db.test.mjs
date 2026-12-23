@@ -79,6 +79,20 @@ test("the owner record is published whole (no temp file left behind)", () => {
   }
 });
 
+test("a kept lock stays, in the name of the process that may still use the stack", () => {
+  const home = tempHome();
+  try {
+    const release = acquireStackLock({ home, command: "a", worktree: "/w1", pid: 111, signals: false });
+    assert.equal(release.keep(4242), `rm -rf '${lockDirFor(home)}'`);
+    release();
+    assert.throws(() => acquireStackLock({ home, command: "b", worktree: "/w2", pid: 222, alive: (pid) => pid === 4242, signals: false }),
+      /locked by pid 4242 \(a\) from \/w1 .*that pid is running/);
+    assert.deepEqual(readdirSync(lockDirFor(home)), ["owner.json"]);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("release never removes a lock another pid holds", () => {
   const home = tempHome();
   try {

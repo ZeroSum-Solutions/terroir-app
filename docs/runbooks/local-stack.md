@@ -188,7 +188,8 @@ live suite in one command. SQL and unit paths may join it.
 A browser run is held to checks on the whole run, because the app server and the browser
 do not make the fixture's per-request checks:
 
-- The stack lock is held from the first check until the app server is gone.
+- The stack lock is held from the first check until everything the run started is confirmed
+  gone. When that cannot be confirmed the lock stays (see "A kept lock" below).
 - The checks above run first: containers, migration history and cluster id.
 - Port 3140 must be free. The runner asks for up to 10 seconds, because the port test in
   another checkout can hold it briefly. Playwright then starts its own app server through
@@ -200,10 +201,24 @@ do not make the fixture's per-request checks:
   the cluster id must be what they were before it. Any change fails the run.
 - A skipped, flaky or failed test, a spec that ran no test and a file nobody named fail it.
 
-Ctrl-C, `kill` or the 15-minute limit stops a run in order: Playwright is asked to clean up
-and gets 45 seconds, whatever is left of it is killed by pid, port 3140 is confirmed free,
-the stack is checked again and then the lock is released. The exit code is 130 for Ctrl-C,
-143 for `kill` and 1 for the limit.
+Ctrl-C, `kill` or the 15-minute limit stops a run in order:
+
+1. Playwright is asked to clean up and gets 45 seconds.
+2. Whatever is left of the run is killed by pid. A pid is killed only when its start time is
+   the recorded one. This also finds an app server of this checkout that lost its parent.
+3. Port 3140 must stay free for 3 seconds, so a server that was still starting is seen.
+4. The stack is checked again and the undo journal is replayed.
+5. The lock is released.
+
+The exit code is 130 for Ctrl-C, 143 for `kill` and 1 for the limit. A signal that arrives
+after the tests finished ends the run with the same code, not with `ok`.
+
+A kept lock: when a process of the run may still be alive, or a server of this checkout still
+holds 3140, the runner prints `the stack lock is KEPT` with the pids, how to stop them and
+the command that clears the lock. The lock then carries the first of those pids, so the next
+command is refused and names it. Stop the process, check that nothing listens on 3140, then
+clear the lock with the printed command. A listener that belongs to another checkout fails
+the run but does not keep the lock.
 
 What a browser run does not cover:
 
@@ -259,11 +274,18 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
   refuses a body with a line that starts with a backslash (`assertNoMetaCommandLine` in
   `pilot-fresh-sql.ts`). These hold only for requests that go through the fixture.
 
-  Refused today: suites that build their own Supabase client or do not use the shared
-  fixture (the older unified and fuzzy search suites, the import suites and `pilot-live`).
+  Refused today, because each builds its own Supabase client or does not use the shared
+  fixture:
+  - `src/app/api/search/unified-search-live.test.ts`
+  - `src/domains/identity/identity-on-write.test.ts`, `normalize.test.ts` and
+    `tenant-isolation.test.ts` in the same folder
+  - `src/domains/import/p3-live.test.ts` and `src/domains/import/tenant-isolation.test.ts`
+  - `src/lib/jobs/tenant-isolation.test.ts`
+  - `src/test/fixtures/pilot-live.test.ts`
+
   The wrapper never hands them keys, and `src/test/live-db-target.ts` refuses them
-  without a verified run. The X-Wines search suite
-  (`src/app/api/search/xwines-search-live.test.ts`) now runs through the legacy live
+  without a verified run. The X-Wines search, fuzzy search and import hardening suites are
+  admitted: `src/app/api/search/xwines-search-live.test.ts` runs through the legacy live
   helper, [legacy-live.ts](../../src/test/fixtures/legacy-live.ts) (`openLegacyLive`),
   which inserts a legacy suite's synthetic rows in the owner session, hands it a
   signed-in fixture client and deletes only the rows it inserted; it is the path for
