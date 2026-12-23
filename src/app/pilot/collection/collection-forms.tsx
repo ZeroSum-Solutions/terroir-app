@@ -96,6 +96,10 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
     async function send(step: CollectionStep, event: FormEvent) {
         event.preventDefault();
         if (!accessCurrent() || locked || blocked || !ready || repairBusy) return;
+        // Another window may have recorded this form and cleared or changed it since it was read here.
+        let changed = false;
+        try { const saved = localStorage.getItem(key); changed = saved !== null && JSON.stringify(draftSchema.parse(JSON.parse(saved))) !== JSON.stringify(draft); } catch { changed = true; }
+        if (changed) { setNotice("This form changed in another window, so nothing was sent. It is shown again now; check it, then send."); recheckSavedForm(); return; }
         const checked = checkCollectionStep(step, draft, data, id => place(id).available);
         setNotice("");
         if ("problems" in checked) { focusFirstProblem.current = true; setProblems(checked.problems); return; }

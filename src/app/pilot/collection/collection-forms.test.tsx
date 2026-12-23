@@ -241,4 +241,14 @@ describe("moving a bottle", () => {
     expect(container.textContent).toContain("Now in Room · …00000006");
     expect(container.querySelector("article")?.textContent).toContain("Room · …00000006");
   });
+
+  it("does not send an old addition that another window already recorded and cleared", async () => {
+    const { container, sent } = await openForms({ packageId: id(8), count: "2", addLocation: id(6) });
+    // Another window recorded the addition and cleared the shared saved form.
+    localStorage.setItem(`${base}:form`, JSON.stringify({ ...savedForm, lastConfirmedKey: id(40) }));
+    await press(container, "Add these bottles");
+    expect(sent).toHaveLength(0);
+    expect(container.textContent).toContain("changed in another window");
+    expect((field(container, "Whole bottles (1–100)") as HTMLInputElement).value).toBe("1");
+  });
 });
