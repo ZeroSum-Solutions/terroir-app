@@ -13,7 +13,7 @@ import {
 import { parseCliInput, runAgentCli } from "./cli";
 import { MAX_CREDENTIALS_BYTES, readAgentCredentials, redactCredentialsPath } from "./credentials-file";
 import { toolResult } from "./mcp-server";
-import { findReadCommand, READ_COMMANDS, wineLabel } from "./read-commands";
+import { AGENT_READ_PATHS, findReadCommand, READ_COMMANDS, wineLabel } from "./read-commands";
 import { runReadCommand } from "./run-command";
 
 const CREDENTIALS: AgentCredentials = {
@@ -21,8 +21,6 @@ const CREDENTIALS: AgentCredentials = {
 };
 const BUSINESS = "f153a000-0000-4000-8000-000000000001";
 const VENUE = "f153a000-0000-4000-8000-000000000002";
-const LOC_A = "f153a000-0000-4000-8000-000000000011";
-const LOC_B = "f153a000-0000-4000-8000-000000000012";
 const LOT_1 = "f153a000-0000-4000-8000-000000000021";
 const CURSOR = "F153A000-0000-4000-8000-000000000099";
 const identity = { producerName: "Foucault", wineName: "Clos Rougeard", vintageKind: "year", vintageYear: 2019, volumeMl: 750 };
@@ -31,6 +29,11 @@ const READ_ONLY_WORKSPACES = {
     kind: "business", tenantId: BUSINESS, tenantName: "B", venueId: VENUE, venueName: "V",
     capabilities: { receive: false, correct: false, service: false, count: false, collection: false },
   }],
+};
+
+const EMPTY_STOCK = {
+  mode: "paged", scope: { tenantId: BUSINESS, venueId: VENUE }, context: { businessName: "B", venueName: "V" },
+  staleFingerprint: false, items: [], nextCursor: null, totalSummaryRows: 0, asOf: "2026-01-01T00:00:00.000Z",
 };
 
 type Call = { url: string; init: RequestInit };
@@ -62,8 +65,10 @@ const command = (name: string) => {
 
 describe("read command list", () => {
   it("names each command once and only reads", () => {
-    expect(READ_COMMANDS.map((entry) => entry.name)).toEqual(["workspaces_list", "stock_list", "catalog_list"]);
-    for (const entry of READ_COMMANDS) expect(entry.request(entry.input.parse({}) as never).path).toMatch(/^\/api\/pilot\//);
+    expect(READ_COMMANDS.map((entry) => entry.name)).toEqual(["workspaces_list", "stock_list", "bottles_list", "bottle_history", "catalog_list"]);
+    const required: Record<string, object> = { bottles_list: { packageId: LOT_1 }, bottle_history: { bottleId: LOT_1 } };
+    const paths = READ_COMMANDS.map((entry) => entry.request(entry.input.parse(required[entry.name] ?? {}) as never).path);
+    expect(new Set(paths)).toEqual(new Set(AGENT_READ_PATHS));
   });
 
   it("formats a wine identity as one label", () => {
@@ -79,46 +84,6 @@ describe("read command list", () => {
       expect(result).toMatchObject({ kind: "error", status: 400 });
     }
     expect(factoryCalled).toBe(false);
-  });
-
-  it("projects mixed bottle states (excluding closed) and split-location lots accurately", async () => {
-    const { client } = fakeApp({
-      "/api/pilot/stock": () => json({
-        context: { businessName: "B", venueName: "V" },
-        lots: [
-          { lotId: LOT_1, custodyLocationId: LOC_A, locationLabel: "Cellar A", packageCount: 4, materializedCount: 3, identity },
-          { lotId: LOT_1, custodyLocationId: LOC_B, locationLabel: "Bar B", packageCount: 2, materializedCount: 3, identity },
-        ],
-        bottles: [
-          { custodyLocationId: LOC_A, locationLabel: "Cellar A", identity, bottle: { bottleId: "b-1", lotId: LOT_1, status: "sealed", remainingMl: 750, capturedCapacityMl: 750 } },
-          { custodyLocationId: LOC_A, locationLabel: "Cellar A", identity, bottle: { bottleId: "b-2", lotId: LOT_1, status: "open", remainingMl: 450, capturedCapacityMl: 750 } },
-          { custodyLocationId: LOC_A, locationLabel: "Cellar A", identity, bottle: { bottleId: "b-3", lotId: LOT_1, status: "closed", remainingMl: 0, capturedCapacityMl: 750 } },
-          { custodyLocationId: LOC_B, locationLabel: "Bar B", identity, bottle: { bottleId: "b-4", lotId: LOT_1, status: "sealed", remainingMl: 750, capturedCapacityMl: 750 } },
-        ],
-      }),
-    });
-    const result = await runReadCommand(command("stock_list"), { businessId: BUSINESS, venueId: VENUE }, client);
-    expect(result).toEqual({
-      kind: "ok",
-      data: {
-        businessName: "B",
-        venueName: "V",
-        lotCount: 2,
-        bottleCount: 3,
-        sealedBottleCount: 2,
-        openBottleCount: 1,
-        truncated: false,
-        lots: [
-          { lotId: LOT_1, locationId: LOC_A, wine: "Foucault · Clos Rougeard · 2019 · 750 ml", place: "Cellar A", sealedPackages: 4, sealedTrackedBottles: 1, untrackedSealedPackages: 3 },
-          { lotId: LOT_1, locationId: LOC_B, wine: "Foucault · Clos Rougeard · 2019 · 750 ml", place: "Bar B", sealedPackages: 2, sealedTrackedBottles: 1, untrackedSealedPackages: 1 },
-        ],
-        bottles: [
-          { bottleId: "b-1", lotId: LOT_1, locationId: LOC_A, wine: "Foucault · Clos Rougeard · 2019 · 750 ml", place: "Cellar A", status: "sealed", remainingMl: 750, capacityMl: 750 },
-          { bottleId: "b-2", lotId: LOT_1, locationId: LOC_A, wine: "Foucault · Clos Rougeard · 2019 · 750 ml", place: "Cellar A", status: "open", remainingMl: 450, capacityMl: 750 },
-          { bottleId: "b-4", lotId: LOT_1, locationId: LOC_B, wine: "Foucault · Clos Rougeard · 2019 · 750 ml", place: "Bar B", status: "sealed", remainingMl: 750, capacityMl: 750 },
-        ],
-      },
-    });
   });
 
   it("supports catalog_list pagination including uppercase UUID cursors and bounds error messages", async () => {
@@ -141,15 +106,6 @@ describe("read command list", () => {
     const catalogCall = calls.find((c) => new URL(c.url).pathname === "/api/pilot/catalog");
     expect(new URL(catalogCall!.url).searchParams.get("cursor")).toBe(CURSOR.toLowerCase());
     expect(new URL(catalogCall!.url).searchParams.get("limit")).toBe("10");
-
-    const conflict = fakeApp({
-      "/api/pilot/stock": () => json({
-        context: { businessName: "B", venueName: "V" },
-        lots: [{ lotId: LOT_1, custodyLocationId: LOC_A, locationLabel: "Cellar A", packageCount: 0, materializedCount: 1, identity }],
-        bottles: [{ custodyLocationId: LOC_A, locationLabel: "Cellar A", identity, bottle: { bottleId: "b-1", lotId: LOT_1, status: "sealed", remainingMl: 750, capturedCapacityMl: 750 } }],
-      }),
-    });
-    expect(await runReadCommand(command("stock_list"), {}, conflict.client)).toMatchObject({ kind: "error", status: 409 });
 
     const hugeErr = fakeApp({ "/api/pilot/catalog": () => json({ message: "e".repeat(1000) }, 500) });
     const errRes = await runReadCommand(command("catalog_list"), {}, hugeErr.client);
@@ -190,7 +146,7 @@ describe("agent app client", () => {
       "/api/pilot/stock": () => {
         stockCount += 1;
         return json(
-          { context: { businessName: "B", venueName: "V" }, lots: [], bottles: [] },
+          EMPTY_STOCK,
           200,
           stockCount === 1 ? [["Set-Cookie", "sb-session=rotated; Path=/; HttpOnly"]] : undefined,
         );
@@ -231,7 +187,7 @@ describe("agent app client", () => {
           await new Promise((r) => setTimeout(r, delay));
           return json({ message: "Expired." }, 401, [["Set-Cookie", "sb-session=; Max-Age=0; Path=/"]]);
         }
-        return json({ context: { businessName: "B", venueName: "V" }, lots: [], bottles: [] });
+        return json(EMPTY_STOCK);
       }
       return json({ message: "Not found." }, 404);
     }) as typeof fetch;
@@ -246,7 +202,7 @@ describe("agent app client", () => {
     const { calls, client } = fakeApp({
       "/api/pilot/stock": () => {
         if (firstStock) { firstStock = false; return json({ message: "Sign in required." }, 401); }
-        return json({ context: { businessName: "B", venueName: "V" }, lots: [], bottles: [] });
+        return json(EMPTY_STOCK);
       },
     });
     expect((await runReadCommand(command("stock_list"), {}, client)).kind).toBe("ok");
@@ -336,7 +292,7 @@ describe("MCP surface", () => {
     expect(toolResult({ kind: "ok", data: {} }).isError).toBe(false);
   });
 
-  it("speaks only JSON-RPC on stdout, lists three read-only tools with case-insensitive UUID pattern, and exits cleanly", async () => {
+  it("speaks only JSON-RPC on stdout, lists five read-only tools with case-insensitive UUID pattern, and exits cleanly", async () => {
     const root = resolve(__dirname, "../../../..");
     const child = spawn(resolve(root, "node_modules/.bin/tsx"), [resolve(root, "scripts/agent/terroir.ts"), "mcp"], {
       cwd: root, env: { ...process.env, TERROIR_AGENT_CREDENTIALS: "/nonexistent/agent.json" }, stdio: ["pipe", "pipe", "pipe"],
@@ -357,12 +313,15 @@ describe("MCP surface", () => {
     const messages = stdout.trim().split("\n").map((line) => JSON.parse(line) as { id?: number; result?: Record<string, unknown> });
     expect(messages.every((message) => (message as { jsonrpc?: string }).jsonrpc === "2.0")).toBe(true);
     const tools = (messages.find((message) => message.id === 2)?.result?.tools ?? []) as {
-      name: string; annotations?: { readOnlyHint?: boolean }; inputSchema?: { properties?: { businessId?: { pattern?: string } } };
+      name: string; annotations?: { readOnlyHint?: boolean }; inputSchema?: { properties?: Record<string, { pattern?: string }>; required?: string[] };
     }[];
     expect(tools.map((tool) => [tool.name, tool.annotations?.readOnlyHint])).toEqual([
-      ["workspaces_list", true], ["stock_list", true], ["catalog_list", true],
+      ["workspaces_list", true], ["stock_list", true], ["bottles_list", true], ["bottle_history", true], ["catalog_list", true],
     ]);
     expect(tools[1].inputSchema?.properties?.businessId?.pattern).toContain("A-F");
+    expect(Object.keys(tools[1].inputSchema?.properties ?? {}).sort()).toEqual(["businessId", "cursor", "limit", "placeId", "query", "venueId"]);
+    expect(tools[2].inputSchema?.required).toEqual(["packageId"]);
+    expect(tools[3].inputSchema?.required).toEqual(["bottleId"]);
     const call = messages.find((message) => message.id === 3)?.result as { isError?: boolean; structuredContent?: { message?: string } };
     expect(call.isError).toBe(true);
     expect(call.structuredContent?.message).toMatch(/No agent credentials/);
