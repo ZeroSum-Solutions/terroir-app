@@ -271,7 +271,7 @@ describe("moving a bottle", () => {
     localStorage.setItem(`${base}:form`, JSON.stringify({ ...savedForm, lastConfirmedKey: id(41) }));
     await press(container, "Add these bottles");
     expect(sent).toHaveLength(0);
-    await type(field(container, "Wine"), id(8)); await type(field(container, "Where the bottles are"), id(6));
+    await type([...container.querySelectorAll("select")].find(item => item.closest("label")?.textContent?.startsWith("Wine"))!, id(8)); await type(field(container, "Where the bottles are"), id(6));
     await press(container, "Add these bottles");
     expect(sent).toHaveLength(1);
     expect(sent[0].command).toMatchObject({ kind: "add", packageId: id(8), locationId: id(6) });

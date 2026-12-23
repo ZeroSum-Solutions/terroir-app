@@ -49,10 +49,12 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
     const repairController = useRef<AbortController | null>(null);
     const [repairBusy, setRepairBusy] = useState(false);
     const key = `${collectionStorageKey(data.actorUserId, data.scope.tenantId, data.scope.actorId)}:form`;
+    // The saved form exactly as this window last read or wrote it. Another window's change shows up as a difference.
+    const lastRaw = useRef<string | null | undefined>(undefined);
     const recheckSavedForm = useCallback((announce = false) => {
       let raw: string | null = null;
       try {
-        raw = localStorage.getItem(key);
+        raw = localStorage.getItem(key); lastRaw.current = raw;
         const recovered = raw !== null ? draftSchema.parse(JSON.parse(raw)) : empty;
         setDraft(recovered); setReady(true); setBlocked(false); setUnreadable(false); unreadableRaw.current = undefined; setHasUnreadableRaw(false);
         if (announce) setNotice("Checked again. Nothing was sent.");
@@ -69,7 +71,7 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
       try {
         await preserveAndResetCollectionDraft(data, "form", unreadableRaw.current, JSON.stringify(draftSchema.parse(empty)), localStorage, controller.signal);
         if (controller.signal.aborted || !accessCurrent()) return;
-        unreadableRaw.current = undefined; setHasUnreadableRaw(false); setDraft(empty); setReady(true); setBlocked(false); setUnreadable(false);
+        unreadableRaw.current = undefined; setHasUnreadableRaw(false); lastRaw.current = JSON.stringify(draftSchema.parse(empty)); setDraft(empty); setReady(true); setBlocked(false); setUnreadable(false);
         setNotice("Started a fresh form. A copy of the unreadable one is kept on this device. Nothing was sent.");
       } catch (error) { if (!controller.signal.aborted && accessCurrent()) setNotice(collectionDraftRepairFailure(error, "form")); }
       finally { if (repairController.current === controller) repairController.current = null; if (!controller.signal.aborted && accessCurrent()) setRepairBusy(false); }
@@ -78,11 +80,19 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
         event.preventDefault();
         setNotice("This device can’t save your form yet. Stay on this page until it can.");
     } }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [blocked, unreadable]);
-    function update(patch: Partial<typeof empty>) { if (!accessCurrent()) return; const next = { ...draft, ...patch }; setDraft(next); if (Object.keys(problems).length) setNotice(""); setProblems(current => Object.fromEntries(Object.entries(current).filter(([name]) => !(name in patch || name === "parent" && "locationKind" in patch)))); try {
+    /** True when the saved form is still the one this window holds. Otherwise another window changed it: show it again and do nothing else. */
+    function formCurrent() {
+        let same = false;
+        try { same = localStorage.getItem(key) === lastRaw.current; } catch { /* Unreadable storage is shown by the recheck. */ }
+        if (!same) { setNotice("This form changed in another window, so nothing was saved or sent. It is shown again now; check it, then go on."); recheckSavedForm(); }
+        return same;
+    }
+    function update(patch: Partial<typeof empty>) { if (!accessCurrent() || !formCurrent()) return; const next = { ...draft, ...patch }; setDraft(next); if (Object.keys(problems).length) setNotice(""); setProblems(current => Object.fromEntries(Object.entries(current).filter(([name]) => !(name in patch || name === "parent" && "locationKind" in patch)))); try {
         const raw = JSON.stringify(next);
         localStorage.setItem(key, raw);
         if (localStorage.getItem(key) !== raw)
             throw new Error();
+        lastRaw.current = raw;
         setBlocked(false); setUnreadable(false); setReady(true);
     }
     catch {
@@ -91,15 +101,13 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
     } }
     useEffect(()=>{if(!accessCurrent()||!ready||!confirmed||draft.lastConfirmedKey===confirmed.operationKey)return;const kind=confirmed.command.kind;if(kind!=="identity"&&kind!=="location"&&kind!=="add")return;
       const patch=kind==="identity"?{producer:"",wine:"",vintage:"",volume:"750"}:kind==="location"?{locationName:"",parent:""}:{packageId:"",count:"1",addLocation:""};
-      queueMicrotask(()=>{if(!accessCurrent())return;const next={...draft,...patch,lastConfirmedKey:confirmed.operationKey};try{const raw=JSON.stringify(next);localStorage.setItem(key,raw);if(localStorage.getItem(key)!==raw)throw new Error();setDraft(next);setNotice("Recorded. The form is ready for the next one.");}catch{setBlocked(true);setNotice("Your change is recorded, but this device can’t save the form. Fix that before the next change.");}});
+      queueMicrotask(()=>{if(!accessCurrent()||!formCurrent())return;const next={...draft,...patch,lastConfirmedKey:confirmed.operationKey};try{const raw=JSON.stringify(next);localStorage.setItem(key,raw);if(localStorage.getItem(key)!==raw)throw new Error();lastRaw.current=raw;setDraft(next);setNotice("Recorded. The form is ready for the next one.");}catch{setBlocked(true);setNotice("Your change is recorded, but this device can’t save the form. Fix that before the next change.");}});
     },[ready,confirmed,draft,key,accessCurrent]);
     async function send(step: CollectionStep, event: FormEvent) {
         event.preventDefault();
         if (!accessCurrent() || locked || blocked || !ready || repairBusy) return;
         // Another window may have recorded this form and cleared or changed it since it was read here.
-        let changed = false;
-        try { const saved = localStorage.getItem(key); changed = saved !== null && JSON.stringify(draftSchema.parse(JSON.parse(saved))) !== JSON.stringify(draft); } catch { changed = true; }
-        if (changed) { setNotice("This form changed in another window, so nothing was sent. It is shown again now; check it, then send."); recheckSavedForm(); return; }
+        if (!formCurrent()) return;
         const checked = checkCollectionStep(step, draft, data, id => place(id).available);
         setNotice("");
         if ("problems" in checked) { focusFirstProblem.current = true; setProblems(checked.problems); return; }
