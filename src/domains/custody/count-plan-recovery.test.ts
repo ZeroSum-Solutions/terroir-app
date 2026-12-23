@@ -79,6 +79,22 @@ describe("a plan fits the device", () => {
     const archives = [...storage.values.entries()].filter(([key]) => key.startsWith(`${countPlanKey(user, scope)}:archive:`)).map(([, value]) => value);
     expect(archives.sort()).toEqual(finished.slice(3, 5).sort()); expect(storage.getItem(other)).toBe("kept");
   });
+  it("lets go of an older finished plan when the device is full, instead of refusing a new count, and of nothing else", () => {
+    const storage = new TestStorage(), at = countPlanKey(user, scope); let room = Infinity;
+    Object.defineProperty(storage, "length", { get: () => storage.values.size }); Object.assign(storage, { key: (index: number) => [...storage.values.keys()][index] ?? null });
+    const write = storage.setItem.bind(storage);
+    storage.setItem = (key: string, value: string) => { const used = [...storage.values].reduce((sum, [name, text]) => sum + (name === key ? 0 : text.length), 0); if (used + value.length > room) throw new DOMException("full", "QuotaExceededError"); write(key, value); };
+    const finish = (made: CountPlan, raw: string | null) => saveCountPlan(storage, { ...made, currentIndex: 1, slices: [{ ...made.slices[0], status: "complete", sessionId: id(1) }] }, replaceResolvedCountPlan(storage, made, raw));
+    storage.setItem("unanswered", "x".repeat(200));
+    const raw = finish(plan(stock(1)), finish(plan(stock(1)), null));
+    room = 200 + raw.length * 2.5; const made = plan(stock(1)); replaceResolvedCountPlan(storage, made, raw);
+    expect(saved(storage).plan).toEqual(made); expect(storage.getItem("unanswered")).toHaveLength(200);
+    expect([...storage.values].filter(([key]) => key.startsWith(`${at}:archive:`)).map(([, value]) => value)).toEqual([raw]);
+    // Without room even then, the finished plan stays exactly as it was and nothing unanswered is given up.
+    const full = saveCountPlan(storage, { ...made, currentIndex: 1, slices: [{ ...made.slices[0], status: "complete", sessionId: id(1) }] }, saved(storage).raw);
+    room = 200 + raw.length; expect(() => replaceResolvedCountPlan(storage, plan(stock(1)), full)).toThrow("full");
+    expect(saved(storage).raw).toBe(full); expect(storage.getItem("unanswered")).toHaveLength(200);
+  });
 });
 
 describe("a part and its answers", () => {

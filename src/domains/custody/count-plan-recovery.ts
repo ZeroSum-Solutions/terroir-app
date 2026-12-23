@@ -108,7 +108,9 @@ export function replaceResolvedCountPlan(storage: RecoveryStorage | null, next: 
     pruneCountPlanArchives(storage!, current.key, ARCHIVES_KEPT - 1);
     const existing = storage!.getItem(archive);
     if (existing !== null && existing !== current.raw) throw new Error("count_plan_archive_collision");
-    storage!.setItem(archive, current.raw);
+    try { storage!.setItem(archive, current.raw); }
+    // Full: older finished plans are only kept for reference, so they make room before a new count is refused.
+    catch { pruneCountPlanArchives(storage!, current.key, 0); storage!.setItem(archive, current.raw); }
     if (storage!.getItem(archive) !== current.raw) throw new Error("count_plan_archive_failed");
   }
   return editCountPlan(storage, next, current.raw);
