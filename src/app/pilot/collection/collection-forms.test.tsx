@@ -2,7 +2,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { canonicalCollectionRequest, collectionRequestSchema, type CollectionRequest, type CollectionWorkspace } from "@/domains/pilot/collection/contract";
-import { advanceCollectionOutcome, beginCollectionOperation, collectionStorageKey } from "@/domains/pilot/collection/recovery";
+import { advanceCollectionOutcome, beginCollectionOperation, collectionStorageKey, readCollectionJournal } from "@/domains/pilot/collection/recovery";
 import { CollectionClient } from "./collection-client";
 
 vi.mock("motion/react", () => {
@@ -240,5 +240,70 @@ describe("moving a bottle", () => {
     const { container } = await openBottle(() => ({ ...data, locations: data.locations.map(place => ({ ...place, name: "Room" })) }));
     expect(container.textContent).toContain("Now in Room · …00000006");
     expect(container.querySelector("article")?.textContent).toContain("Room · …00000006");
+  });
+
+  it("does not send an old addition that another window already recorded and cleared", async () => {
+    const { container, sent } = await openForms({ packageId: id(8), count: "2", addLocation: id(6) });
+    // Another window recorded the addition and cleared the shared saved form.
+    localStorage.setItem(`${base}:form`, JSON.stringify({ ...savedForm, lastConfirmedKey: id(40) }));
+    await press(container, "Add these bottles");
+    expect(sent).toHaveLength(0);
+    expect(container.textContent).toContain("changed in another window");
+    expect((field(container, "Whole bottles (1–100)") as HTMLInputElement).value).toBe("1");
+  });
+
+  it("does not save an edit over a form another window changed, and does not send it afterwards", async () => {
+    const { container, sent } = await openForms({ packageId: id(8), count: "2", addLocation: id(6) });
+    const other = JSON.stringify({ ...savedForm, lastConfirmedKey: id(40) });
+    localStorage.setItem(`${base}:form`, other);
+    await type(field(container, "Whole bottles (1–100)"), "3");
+    expect(localStorage.getItem(`${base}:form`)).toBe(other);
+    expect(container.textContent).toContain("changed in another window");
+    await press(container, "Add these bottles");
+    expect(sent).toHaveLength(0);
+  });
+
+  it("never sends the entry another window put here until the person has been asked to look at it", async () => {
+    const { container, sent } = await openForms({ packageId: id(8), count: "2", addLocation: id(6) });
+    localStorage.setItem(`${base}:form`, JSON.stringify({ ...savedForm, packageId: id(8), count: "6", addLocation: id(6) }));
+    await type(field(container, "Whole bottles (1–100)"), "3");
+    await press(container, "Add these bottles");
+    expect(sent).toHaveLength(0);
+    expect(container.textContent).toContain("Check every field");
+    await type(field(container, "Whole bottles (1–100)"), "3");
+    await press(container, "Add these bottles");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].command).toMatchObject({ kind: "add", packageCount: 3 });
+  });
+
+  it("keeps the next entry another window started when this window still holds an older confirmation", async () => {
+    const done = (key: number) => {
+      const recorded = collectionRequestSchema.parse({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey: id(key), command: { version: 1, kind: "location", name: `Cellar ${key}`, parentLocationId: null, locationKind: "personal_cellar" } });
+      beginCollectionOperation(localStorage, recorded, readCollectionJournal(localStorage, data));
+      advanceCollectionOutcome(localStorage, recorded, { status: "confirmed", receipt: { version: 1, kind: "collection", action: "location", operationKey: id(key), tenantId: id(3), venueId: null, actorId: id(2), eventId: id(42), locationId: id(43), replayed: false } });
+    };
+    done(41);
+    const { container, sent } = await openForms({ lastConfirmedKey: id(41) });
+    done(44);
+    const other = JSON.stringify({ ...savedForm, locationName: "Next room", lastConfirmedKey: id(44) });
+    localStorage.setItem(`${base}:form`, other);
+    await type(field(container, "Whole bottles (1–100)"), "3");
+    expect(localStorage.getItem(`${base}:form`)).toBe(other);
+    expect(container.textContent).toContain("changed in another window");
+    expect(sent).toHaveLength(0);
+  });
+
+  it("sends the next addition after the old one was refused, even though another window recorded something", async () => {
+    const { container, sent } = await openForms({ packageId: id(8), count: "2", addLocation: id(6) });
+    const recorded = collectionRequestSchema.parse({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey: id(41), command: { version: 1, kind: "location", name: "Cellar", parentLocationId: null, locationKind: "personal_cellar" } });
+    beginCollectionOperation(localStorage, recorded, null);
+    advanceCollectionOutcome(localStorage, recorded, { status: "confirmed", receipt: { version: 1, kind: "collection", action: "location", operationKey: id(41), tenantId: id(3), venueId: null, actorId: id(2), eventId: id(42), locationId: id(43), replayed: false } });
+    localStorage.setItem(`${base}:form`, JSON.stringify({ ...savedForm, lastConfirmedKey: id(41) }));
+    await press(container, "Add these bottles");
+    expect(sent).toHaveLength(0);
+    await type([...container.querySelectorAll("select")].find(item => item.closest("label")?.textContent?.startsWith("Wine"))!, id(8)); await type(field(container, "Where the bottles are"), id(6));
+    await press(container, "Add these bottles");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].command).toMatchObject({ kind: "add", packageId: id(8), locationId: id(6) });
   });
 });

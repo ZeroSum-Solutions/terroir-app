@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { ModelInput, ModelStep } from "@/domains/agents/model";
+import { BOTTLE_EVENT_KINDS } from "@/domains/custody/bottle-event-kinds";
 import { fitEntries, fitReply } from "../fit-reply";
 import { ml } from "../format-stock";
 import { namedVenueTime } from "../venue-time";
@@ -20,7 +21,7 @@ const historyDataSchema = z.discriminatedUnion("found", [
     }),
     /** Oldest first. */
     events: z.array(z.object({
-      eventId: z.string(), kind: z.enum(["open", "pour", "waste", "close", "undo", "count", "move"]), occurredAt: z.string(),
+      eventId: z.string(), kind: z.enum(BOTTLE_EVENT_KINDS), occurredAt: z.string(),
       changeMl: z.number().int(), remainingMlAfter: amount, reversesEventId: z.string().nullable(),
     })),
     totals: z.object({ events: amount, pouredMl: amount, wastedMl: amount }).optional(),
@@ -37,6 +38,7 @@ function happened(event: Found["events"][number]): string {
     case "count": return `Counted, ${left}`;
     case "move": return "Moved";
     case "close": return "Closed";
+    case "write_off": return `Written off (${change}), ${left}`;
     case "undo": return `An earlier entry was undone, ${left}`;
   }
 }

@@ -14,7 +14,7 @@ type Outcome = { ok: true; text: string } | { ok: false; text: string };
  * One owner's team for one restaurant. After a change the buttons stay busy until the list has been read again
  * (`version` moves on); an answer that arrives after the account changed or the panel left is ignored.
  */
-export function TeamPanel({ businessName, team, version, cleared, onBusy, onChanged }: { businessName: string; team: TeamList; version: number; /** Grows when the person asks to drop what they typed. A change on its way still holds the page. */ cleared: number; /** Told true from sending a change until the list has been read again, and false when the panel leaves. */ onBusy: (busy: boolean) => void; onChanged: () => void }) {
+export function TeamPanel({ businessName, team, version, cleared, venueId: linked, onBusy, onChanged }: { businessName: string; team: TeamList; version: number; /** The venue a link named: the form starts there, or asks to choose when this restaurant has no such venue. */ venueId: string | null; /** Grows when the person asks to drop what they typed. A change on its way still holds the page. */ cleared: number; /** Told true from sending a change until the list has been read again, and false when the panel leaves. */ onBusy: (busy: boolean) => void; onChanged: () => void }) {
   const [sending, setSending] = useState(false);
   const [waitingFor, setWaitingFor] = useState<number | null>(null);
   const [notice, setNotice] = useState<{ tone: "ok" | "risk"; text: string } | null>(null);
@@ -22,7 +22,7 @@ export function TeamPanel({ businessName, team, version, cleared, onBusy, onChan
   const [clearedAt, setClearedAt] = useState(cleared);
   if (clearedAt !== cleared) { setClearedAt(cleared); setEmail(""); }
   const [role, setRole] = useState<AccessRole>("server");
-  const [venueId, setVenueId] = useState(team.venues[0]?.venueId ?? "");
+  const [venueId, setVenueId] = useState(linked !== null ? linked : team.venues[0]?.venueId ?? "");
   const listHeading = useRef<HTMLHeadingElement>(null);
   const acted = useRef(false);
   const latestVersion = useRef(version);

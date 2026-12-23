@@ -5,7 +5,8 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import { useEffect, useState } from "react";
 import { setupStatusViewSchema, teamListSchema, type SetupStatusView, type TeamList } from "@/domains/setup/onboarding-contract";
-import { CARD, INPUT, PRIMARY_LINK, sendSetup, useSessionRevision, type Refused } from "../setup/setup-api";
+import { ChooseCard } from "../setup/choose-card";
+import { CARD, INPUT, PRIMARY_LINK, sendSetup, useLinkedPlace, useSessionRevision, type Refused } from "../setup/setup-api";
 import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "../setup/held-screen";
 import { TeamPanel } from "./team-panel";
 
@@ -13,6 +14,7 @@ type Owned = SetupStatusView["owned"];
 type Load =
   | { kind: "loading" } | { kind: "signed-out" } | { kind: "no-restaurant"; works: boolean } | { kind: "disabled" }
   | { kind: "unavailable"; message: string }
+  | { kind: "choose"; owned: Owned; session: number; check: number }
   | { kind: "ready"; account: string; owned: Owned; businessId: string; businessName: string; team: TeamList | null; confirmed: Confirmed; session: number; version: number; asked: string };
 
 /**
@@ -20,9 +22,14 @@ type Load =
  * for another account or restaurant and leaves the page whenever the list can't be shown.
  */
 export function TeamClient() {
+  const { businessId, venueId } = useLinkedPlace();
+  return <TeamAt key={`${businessId}:${venueId}`} link={{ businessId, venueId }} />;
+}
+
+function TeamAt({ link }: { link: ReturnType<typeof useLinkedPlace> }) {
   const session = useSessionRevision();
   const [reload, setReload] = useState(0);
-  const [businessId, setBusinessId] = useState<string | null>(null);
+  const [businessId, setBusinessId] = useState<string | null>(link.businessId);
   const [again, setAgain] = useState(0);
   const [cleared, setCleared] = useState(0);
   // Picking another restaurant would drop the panel, and with it the answer to a change on its way.
@@ -43,7 +50,9 @@ export function TeamClient() {
       if (!status.ok) { failed(status); return; }
       if (status.data.actor === "disabled") { setLoad({ kind: "disabled" }); return; }
       const owned = status.data.owned;
-      const business = owned.find((item) => item.businessId === businessId) ?? owned[0];
+      const business = owned.find((item) => item.businessId === businessId) ?? (businessId !== null && businessId === link.businessId ? undefined : owned[0]);
+      // The link names a restaurant this account doesn't own: read no team until one is picked.
+      if (!business && owned.length > 0) { setLoad({ kind: "choose", owned, session: session.changes, check: session.checks }); return; }
       if (!business) { setLoad({ kind: "no-restaurant", works: status.data.otherAccess }); return; }
       const { accountId } = status.data, { businessName } = business;
       // Before the next read: another account's page goes now, and so does the list of another restaurant.
@@ -59,15 +68,25 @@ export function TeamClient() {
       }));
     })();
     return () => controller.abort();
-  }, [session.checks, session.changes, asked, businessId, again]);
+  }, [session.checks, session.changes, asked, businessId, link.businessId, again]);
 
-  if (load.kind === "loading" || (load.kind === "ready" && load.session !== session.changes)) return <p role="status" className="text-control text-ink-soft">Loading your team…</p>;
+  if (load.kind === "loading" || ((load.kind === "ready" || load.kind === "choose") && load.session !== session.changes)
+    // A return to the tab may be someone else's, so the names go until the check answers.
+    || (load.kind === "choose" && load.check !== session.checks)) return <p role="status" className="text-control text-ink-soft">Loading your team…</p>;
   if (load.kind === "signed-out") return <p className="text-control">Sign in to manage your team. <Link href="/login" className="underline focus-ring">Sign in</Link></p>;
   if (load.kind === "unavailable") return (
     <div className="grid justify-items-start gap-md">
       <p role="alert" className="text-control text-risk-ink">{load.message}</p>
       <PressButton onClick={() => { setLoad({ kind: "loading" }); setReload((value) => value + 1); }}>Try again</PressButton>
     </div>
+  );
+  if (load.kind === "choose") return (
+    <ChooseCard label="Restaurant" noun="restaurant">
+      <SelectField className={INPUT} value="" onChange={(event) => { setLoad({ kind: "loading" }); setBusinessId(event.target.value); }}>
+        <option value="" disabled>Choose a restaurant</option>
+        {load.owned.map((item) => <option key={item.businessId} value={item.businessId}>{item.businessName}</option>)}
+      </SelectField>
+    </ChooseCard>
   );
   if (load.kind === "disabled") return <p role="alert" className={CARD}>This account is turned off. Ask the restaurant&apos;s owner to check it.</p>;
   if (load.kind === "no-restaurant") {
@@ -102,7 +121,7 @@ export function TeamClient() {
         ) : null}
         {load.team && picked === load.businessId ? (
           <TeamPanel key={`${load.account}:${load.businessId}`} businessName={load.businessName} team={load.team} version={load.version} cleared={cleared}
-            onBusy={setChanging} onChanged={() => setReload((value) => value + 1)} />
+            venueId={load.businessId === link.businessId ? link.venueId : null} onBusy={setChanging} onChanged={() => setReload((value) => value + 1)} />
         ) : <p role="status" className="text-control text-ink-soft">Loading your team…</p>}
       </div>
     </HeldScreen>
