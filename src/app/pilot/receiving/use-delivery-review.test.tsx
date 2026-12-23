@@ -95,6 +95,14 @@ describe("delivery hidden snapshot continuity", () => {
   await act(async () => { expect(view.edit({ planned: "2" })).toBe(false); }); expect(leave()).toBe(false);
   await suspend(); expect(leave()).toBe(false);
  });
+ it("lets the person leave when the browser's storage is full before anything was entered", async () => {
+  const leave = () => window.dispatchEvent(new CustomEvent("terroir:workspace-navigation", { cancelable: true, detail: { href: "/pilot" } }));
+  vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new Error("quota"); });
+  const Empty = () => { const delivery = useDeliveryReview(scope, null, restore, () => null); useEffect(() => { view = delivery; }); return null; };
+  const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  await act(async () => root!.render(<Empty />));
+  expect(view.blocked).toBe(true); expect(view.draft?.rows).toEqual([]); expect(view.canLeave()).toBe(true); expect(leave()).toBe(true);
+ });
  it("treats unknown and plain session events as hard invalidation", async () => {
   await mount(); await suspend(); await suspend("unknown"); await act(async () => view.resumeAccess()); expect(view.draft).toBeNull();
   await act(async () => window.dispatchEvent(new Event("terroir:session-changed"))); expect(view.draft).toBeNull();
