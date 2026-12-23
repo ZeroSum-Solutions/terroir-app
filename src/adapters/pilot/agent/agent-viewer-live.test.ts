@@ -21,14 +21,12 @@ import { readFileSync } from "node:fs";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, onTestFinished, test } from "vitest";
 
-import {
-  actorIdOf, insertBusinessGrant, ownerSql, raiseGrantFlags, signIn, venueGrantIdOf, withLedgerFixture,
-} from "@/adapters/agents/context/live.test-helper";
+import { actorIdOf, insertBusinessGrant, ownerSql, raiseGrantFlags, signIn, venueGrantIdOf, withLedgerFixture } from "@/adapters/agents/context/live.test-helper";
 import { readBottleHistory } from "@/adapters/pilot/bottle-history";
 import { commitPhysicalRequest } from "@/adapters/pilot/physical-ledger";
-import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { addWines, createRestaurant, setTeamAccess } from "@/adapters/pilot/setup/onboarding";
 import { saveVenueSettings } from "@/adapters/pilot/venue-settings/venue-settings";
+import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { createServiceCommand } from "@/domains/custody/physical-command";
 import { createPilotFreshFixture, type PilotFreshFixture } from "@/test/fixtures/pilot-fresh";
 import { freshId, liveRunRequested, loadFreshRuntimeEnv, ownerTargetFor, type VerifiedRuntime } from "@/test/fixtures/pilot-fresh-env";

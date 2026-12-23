@@ -140,6 +140,17 @@ describe("POST /api/pilot/agent/turn: a turn run again after its first attempt w
     expect(stored()).toMatchObject({ status: "failed", replyText: TURN_UNSURE_TEXT, proposalId: null });
     expect(TURN_UNSURE_TEXT).not.toContain("Nothing was prepared");
   });
+
+  it("points to Today, and asks the model nothing, when it couldn't be looked up and the model would only have answered", async () => {
+    await loseFirstAttempt();
+    view.mockReturnValue({ data: null, error: { code: "57014", message: "timeout" } });
+    const model = assistant([{ kind: "say", text: "There are six." }]);
+    const response = await ask(FIRST_TURN);
+    expect(await response.json()).toMatchObject({ result: { kind: "failed" }, message: TURN_UNSURE_TEXT });
+    expect(model).not.toHaveBeenCalled();
+    expect(stored()).toMatchObject({ status: "failed", replyText: TURN_UNSURE_TEXT });
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("POST /api/pilot/agent/turn: a proposal whose reply was lost", () => {

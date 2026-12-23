@@ -60,7 +60,8 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
     });
   }, [pending, identity, retain, update]);
   useEffect(() => {
-    const guard = (event: Event) => { if (suspended.current || ref.current.blocked) event.preventDefault(); };
+    // Nothing loaded means nothing to lose: a screen that could not open must not hold the menu.
+    const guard = (event: Event) => { if (ref.current.draft && (suspended.current || ref.current.blocked)) event.preventDefault(); };
     const clear = (event: Event) => {
       ++generation.current;
       if (isPilotVisibilityCheck(event)) {

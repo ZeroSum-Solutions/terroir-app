@@ -64,6 +64,7 @@ const turnRowSchema = z.object({
   turn: turnNumber, status, person_text: z.string(), reply_text: z.string().nullable(),
   result_kind: resultKind.nullable(), proposal_id: uuid.nullable(),
 });
+const turnStateSchema = z.object({ status, request_hash: z.string() });
 const conversationRowSchema = z.object({ id: uuid, last_turn: z.number().int().min(0) });
 const chatRowSchema = z.object({
   id: uuid, start_key: uuid, last_turn: z.number().int().min(0), created_at: z.string().min(1),
@@ -148,6 +149,13 @@ export function createConversationStore(client: ConversationStoreClient): Conver
         .eq("conversation_id", conversation.id).eq("status", "answered").lt("turn", beforeTurn)
         .order("turn", { ascending: false }).limit(HISTORY_TURN_LIMIT), z.array(turnRowSchema).max(HISTORY_TURN_LIMIT));
       return rows.map(toTurn).reverse();
+    },
+    find: async (scope, conversationId, turn) => {
+      const conversation = await readScopedConversation(client, scope, conversationId);
+      if (!conversation) return null;
+      const row = await read(client.from("agent_conversation_turns").select("status,request_hash")
+        .eq("conversation_id", conversation.id).eq("turn", turn).maybeSingle(), turnStateSchema.nullable());
+      return row && { status: row.status, requestHash: row.request_hash };
     },
     read: async (scope, conversationId, limit): Promise<StoredConversation | null> => {
       const conversation = await readScopedConversation(client, scope, conversationId);
