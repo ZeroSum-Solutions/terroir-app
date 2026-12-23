@@ -624,8 +624,11 @@ describe("a save with no answer", () => {
     const ended = () => refusal("HTTP_401", "Your session changed. Sign in again.", 401);
     onSave = (body) => { commit(body); onRead = ended; return ended(); };
     await saveCurrency(page, "EUR");
-    expect(page.textContent).toContain("Sign in to see what is saved now.");
+    expect(alert(page)).toContain("Your session changed. Sign in again.");
     expect(page.textContent).not.toContain("Saved.");
+    await press(page, "Try again");
+    expect(page.textContent).toContain("Sign in to see venue settings.");
+    expect(page.querySelector("select")).toBeNull();
     onRead = (answer) => answer();
     await returnToTab();
     expect(field(page, "Currency").value).toBe("EUR");
@@ -636,6 +639,7 @@ describe("a save with no answer", () => {
     put({ canEdit: false, recordedCurrencies: null });
     onSave = () => refusal("SETUP_NOT_OWNER", "Only the restaurant's owner can change these settings.", 403);
     await saveCurrency(page, "EUR");
+    await press(page, "Try again");
     expect(shown(page)).toEqual(["Not set", "Not set"]);
     expect(page.querySelector("select, button")).toBeNull();
     expect(requestWorkspaceNavigation("/pilot")).toBe(true);
@@ -651,6 +655,41 @@ describe("a save with no answer", () => {
     sessionStorage.setItem(`terroir:pilot-setup:${account}:draft:places`, "Bar");
     await mount();
     expect(Object.keys({ ...sessionStorage })).toEqual([`terroir:pilot-setup:${account}:draft:places`]);
+  });
+});
+
+describe("a save that is refused for who is asking", () => {
+  const no = (code: number) => refusal(code === 401 ? "HTTP_401" : "SETUP_NOT_OWNER", code === 401 ? "Sign in again." : "Only an owner can.", code);
+
+  it.each([401, 403])("takes the owner's page away at once on a %i, and gives it back only after a new read", async (code) => {
+    put({ recordedCurrencies: ["EUR"] });
+    const page = await mount();
+    onSave = () => no(code);
+    onRead = () => refusal("SETUP_BUSY", "Busy.", 503);
+    await saveCurrency(page, "EUR");
+    expect(alert(page)).toContain(code === 401 ? "Sign in again." : "Only an owner can.");
+    for (const text of ["Try again", "Try again"]) {
+      expect(visible(page).querySelector("select, dd, h2")).toBeNull();
+      expect(visible(page).textContent).not.toMatch(/EUR|Euro/);
+      await press(page, text);
+    }
+    expect(visible(page).querySelector("select, dd, h2")).toBeNull();
+    onRead = (answer) => answer();
+    await press(page, "Try again");
+    expect(visible(page).querySelector("h2")?.textContent).toBe("Dining room");
+    expect(field(page, "Currency").value).toBe("EUR");
+  });
+
+  it.each([401, 403])("is not opened again after a %i by a read that was asked before it", async (code) => {
+    const page = await mount(), answer = later<Response>(), slow = later<Response>(), old = { ...room(), accountId: account };
+    onSave = () => answer.promise;
+    await saveCurrency(page, "EUR");
+    onRead = () => slow.promise;
+    await returnToTab("visibility");
+    await answer.open(no(code));
+    await slow.open(Response.json(old));
+    expect(visible(page).querySelector("select, dd, h2")).toBeNull();
+    expect(alert(page)).toContain(code === 401 ? "Sign in again." : "Only an owner can.");
   });
 });
 

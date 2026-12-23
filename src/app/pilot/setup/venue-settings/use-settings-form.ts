@@ -16,6 +16,8 @@ export type FormProps = {
   onSaved: (settings: VenueSettingsView) => void;
   /** Another account is signed in now, so this one's page has to go. */
   onSomeoneElse: (message: string) => void;
+  /** This account may not save here now, so the page is hidden until the server says what it may see. */
+  onRefused: (message: string) => void;
   /** Grows when the person asks to drop their choices while the page is hidden. A save on its way still holds the page. */
   cleared: number;
 };
@@ -48,7 +50,7 @@ function savedNotice(version: number, settings: VenueSettingsView): Notice {
   return { tone: "ok", text, stored: false, canCheck: false };
 }
 
-export function useSettingsForm({ settings, refresh, onSaved, onSomeoneElse, cleared }: FormProps) {
+export function useSettingsForm({ settings, refresh, onSaved, onSomeoneElse, onRefused, cleared }: FormProps) {
   const [step, setStep] = useState<"edit" | "check">("edit");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
@@ -125,7 +127,11 @@ export function useSettingsForm({ settings, refresh, onSaved, onSomeoneElse, cle
     else {
       const unknown = outcomeUnknown(sent);
       const earlier = problem?.unknown === true && problem.version === settingsVersion && !problem.newer;
-      await look({ refusal: unknown ? null : sent.message, unknown: unknown || earlier, version: settingsVersion, unread: false }, here);
+      const after = { refusal: unknown ? null : sent.message, unknown: unknown || earlier, version: settingsVersion, unread: false };
+      if (sent.status === 401 || sent.status === 403) {
+        setProblem(after.unknown ? { ...after, refusal: null } : null);
+        onRefused(sent.message);
+      } else await look(after, here);
       if (here()) setStep("edit");
     }
   });

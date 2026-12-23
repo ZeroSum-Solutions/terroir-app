@@ -44,7 +44,8 @@ export function VenueSettingsClient() {
   const asked = useRef(0);
   /** The one copy of what is stored. Set back to null as soon as the page is for someone else, or another venue. */
   const shown = useRef<{ order: number; settings: VenueSettingsView } | null>(null);
-  const current = useRef(page);
+  const current = useRef({ page, check: session.checks });
+  const reading = useRef<AbortController | null>(null);
 
   /**
    * Takes an answer for what the page shows, and gives back what it shows now. A higher version is newer, whatever was
@@ -61,8 +62,8 @@ export function VenueSettingsClient() {
   }
 
   useEffect(() => {
-    current.current = page;
-    const controller = new AbortController();
+    current.current = { page, check: session.checks };
+    const controller = reading.current = new AbortController();
     const { signal } = controller;
     const close = (to: Load) => { shown.current = null; setLoad(to); };
     void (async () => {
@@ -107,7 +108,7 @@ export function VenueSettingsClient() {
   async function refresh(before: VenueSettingsView): Promise<VenueSettingsView | null> {
     const order = asked.current += 1;
     const sent = await readSettings(before);
-    if (current.current !== page || !shown.current || !sameWhose(shown.current.settings, before)) return null;
+    if (current.current.page !== page || !shown.current || !sameWhose(shown.current.settings, before)) return null;
     if (sent.ok) return take(order, sent.data);
     if (sent.status === 401) gone({ kind: "signed-out", why: "to see what is saved now" });
     else if (!mayPass(sent)) gone({ kind: "unavailable", message: sent.message });
@@ -116,6 +117,11 @@ export function VenueSettingsClient() {
   function gone(to: Load) {
     shown.current = null;
     setLoad(to);
+  }
+  /** A save was refused for who is asking. The page is hidden until a read asked from now on says it can be shown. */
+  function refuse(message: string) {
+    reading.current?.abort();
+    setLoad((previous) => previous.kind === "ready" ? { ...previous, confirmed: failedAt(current.current.check, message) } : previous);
   }
   function checkAgain() {
     setLoad((previous) => previous.kind === "ready" || previous.kind === "choose" ? { ...previous, confirmed: { ...previous.confirmed, failed: null } } : { kind: "loading" });
@@ -167,7 +173,7 @@ export function VenueSettingsClient() {
         {unfinished ? <p role="status" className="text-control text-ink-soft">This page has something unfinished. Save or undo it, then switch venues.</p> : null}
         {load.kind === "ready" ? (
           <VenueSettingsPanel key={`${load.settings.accountId}:${load.venue.venueId}:${load.settings.canEdit}`} venueName={load.venue.venueName} settings={load.settings}
-            hidden={held !== null} cleared={cleared} refresh={() => refresh(load.settings)} onSomeoneElse={(message) => gone({ kind: "unavailable", message })} onFinished={letGo}
+            hidden={held !== null} cleared={cleared} refresh={() => refresh(load.settings)} onSomeoneElse={(message) => gone({ kind: "unavailable", message })} onRefused={refuse} onFinished={letGo}
             onSaved={(saved) => {
               take(asked.current += 1, saved);
               // The save says nothing about recorded amounts, so those are read again; if that fails the page stays as it is.
