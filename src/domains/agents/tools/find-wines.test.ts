@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createReadToolRegistry, FIND_WINES_TOOL, type FindWinesOutput, type FoundWineRow, ToolRefusal, type ToolPorts, type WineFindings } from "./index";
+import { createReadToolRegistry, FIND_WINES_TOOL, type FindWinesOutput, findWinesTool, type FoundWineRow, ToolRefusal, type ToolPorts, type WineFindings, type WineLeftOutRow } from "./index";
 import { BUSINESS, context, fakePorts, id, isPlainJson, OBSERVED, OTHER_BUSINESS, VENUE } from "./fixtures.test-helper";
 
 const at = { businessId: BUSINESS, venueId: VENUE };
@@ -42,7 +42,7 @@ describe("find_wines", () => {
     const foreign = { ...row(2), businessId: OTHER_BUSINESS };
     expect(await run(findings([row(1), foreign]))).toMatchObject({ ok: false, code: "scope_mismatch" });
     const { packageId, producerName, wineName, vintageKind, vintageYear, volumeMl, businessId, venueId } = foreign;
-    expect(await run(findings([row(1)], { leftOut: [{ packageId, producerName, wineName, vintageKind, vintageYear, volumeMl, businessId, venueId, reason: "facts_not_recorded" }] }))).toMatchObject({ ok: false, code: "scope_mismatch" });
+    expect(await run(findings([row(1)], { leftOut: [{ packageId, producerName, wineName, vintageKind, vintageYear, volumeMl, businessId, venueId, reason: "facts_not_recorded", sources: [] }] }))).toMatchObject({ ok: false, code: "scope_mismatch" });
   });
 
   it("stops at the asked limit, the row cap and the evidence ceiling, never with part of a wine's facts", async () => {
@@ -53,6 +53,50 @@ describe("find_wines", () => {
     expect(await shown(many, { query: "red", limit: 20 }, 4)).toEqual({ n: 4, evidence: 5, truncated: true });
     const heavy = findings([row(1, 120), row(2, 120)]);
     expect(await shown(heavy)).toEqual({ n: 1, evidence: 121, truncated: true });
+  });
+
+  const left = (n: number, reason: WineLeftOutRow["reason"], facts = 1): WineLeftOutRow => ({
+    ...at, packageId: id(2000 + n), producerName: "Maker", wineName: `Left ${n}`, vintageKind: "year", vintageYear: 2020, volumeMl: 750, reason,
+    sources: Array.from({ length: facts }, (_, i) => ({ assertionId: id(n * 1000 + 700000 + i), sourceKind: "owner_label" as const, observedAt: OBSERVED })),
+  });
+
+  it("cites the facts behind every wine it names as left out", async () => {
+    const result = await run(findings([row(1)], { leftOut: [left(1, "facts_not_recorded", 0), left(2, "sources_disagree", 2), left(3, "does_not_suit")] }));
+    if (!result.ok) throw new Error(result.code);
+    expect(result.evidence.map((ref) => ref.id)).toEqual([VENUE, id(6000), id(702000), id(702001), id(703000)]);
+    expect(result.truncated).toBe(false);
+  });
+
+  it("counts names of left-out wines toward the row cap and the evidence ceiling, and says when some are cut", async () => {
+    const leftOut = [left(1, "sources_disagree"), left(2, "sources_disagree"), left(3, "sources_disagree"), left(4, "does_not_suit")];
+    const capped = await run(findings([row(1)], { leftOut }), { query: "red" }, 3);
+    expect(capped).toMatchObject({ truncated: true, data: { leftOut: [{ count: 3, examples: ["Maker · Left 1 · 2020 · 750 ml", "Maker · Left 2 · 2020 · 750 ml"] }, { count: 1, examples: [] }] } });
+    const heavy = await run(findings([row(1, 150)], { leftOut: [left(1, "sources_disagree", 60)] }));
+    expect(heavy).toMatchObject({ truncated: true, data: { leftOut: [{ count: 1, examples: [] }] } });
+  });
+
+  it("counts what is not confirmed over every match, listed or not", async () => {
+    const disputed = row(2, 1, { conflicts: [{ field: "style", text: "Sources disagree about style: red or white.", sources: [] }] });
+    const wines = [...Array.from({ length: 20 }, (_, i) => row(i + 10)), disputed, row(1, 0, { foundBy: "label_only", reasons: [] })];
+    const result = await run(findings(wines), { query: "red", limit: 20 });
+    expect(result).toMatchObject({ data: { matched: 22, labelOnly: 1, notConfirmed: 2 } });
+  });
+
+  it("lists only open bottles when asked, and says how many more match", async () => {
+    expect(await run(findings([row(1), row(2, 1, { openBottles: 0 })]), { query: "red", openOnly: true })).toMatchObject({ truncated: false, data: { matched: 1, matchedNotOpen: 1, wines: [{ openBottles: 1 }] } });
+    expect(await run(findings([row(1)]))).toMatchObject({ data: { matchedNotOpen: null } });
+  });
+
+  it.each(["red safe for a shellfish allergy", "vegan white", "gluten free red", "white for a pregnant guest", "red without sulphites"])("lists no wine for %s, whoever asks", async (query) => {
+    const result = await run(findings([row(1)], { leftOut: [left(1, "sources_disagree")] }), { query });
+    expect(result).toMatchObject({ ok: true, data: { notAnswered: "health_or_diet", matched: 0, wines: [], leftOut: [], understood: [] } });
+    expect(JSON.stringify(result)).not.toContain("Maker");
+  });
+
+  it("says its rules in the 400 characters a live provider is sent", () => {
+    const { description } = findWinesTool(fakePorts({}).ports);
+    expect(description.length).toBeLessThan(400);
+    for (const rule of ["not recorded", "label_only", "suggest no wine", "truncated"]) expect(description).toContain(rule);
   });
 
   it("is empty only when nothing was listed or left out", async () => {

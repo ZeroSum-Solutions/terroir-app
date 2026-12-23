@@ -1,6 +1,6 @@
 import { ToolRefusal, type FoundWineRow, type ToolScope, type WineFactSource, type WineFindings, type WineKnowledgeReadPort, type WineStatement } from "@/domains/agents/tools";
 import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
-import { findWines, inStock, type WineMatch } from "@/domains/wine-knowledge/find-wines";
+import { findWines, inStock, type LeftOutWine, type WineMatch } from "@/domains/wine-knowledge/find-wines";
 import { asTyped, nameIndex, plainText } from "@/domains/wine-knowledge/name-match";
 import { PAIRING_GUIDE } from "@/domains/wine-knowledge/pairing-guide";
 import type { FactSource } from "@/domains/wine-knowledge/recorded-facts";
@@ -20,6 +20,14 @@ function wordsOnLabel(wine: AdviceCandidate, query: string): string[] {
     return plain.length > 0 ? plain.every((part) => index.words.has(part) && !isFiller(part)) : word !== "" && index.label.includes(asTyped(word));
   });
   return words.length > 0 ? [words.join(" ")] : [];
+}
+
+const RESTS_ON_FACTS: ReadonlySet<LeftOutWine["reason"]> = new Set(["grapes_unclear", "sources_disagree", "recorded_otherwise", "does_not_suit"]);
+/** The recorded facts behind leaving a wine out. "Does not suit" names no field: the guide weighed style, sweetness and body. */
+function leftOutSources(wine: AdviceCandidate, { reason, fields }: LeftOutWine): WineFactSource[] {
+  if (!RESTS_ON_FACTS.has(reason)) return [];
+  const weighed = fields.length > 0 ? fields : (["style", "sweetness", "body"] as const);
+  return sourcesOf(wine.evidence.filter(({ facts }) => weighed.some((field) => field === "grapes" ? facts.grapes.length > 0 : facts[field] !== null)));
 }
 
 /** The ranking Discover uses, in the agent tools' words. It reads nothing and leaves out every source's free-text reference. */
@@ -48,7 +56,7 @@ export function rankWines(candidates: readonly AdviceCandidate[], query: string,
     guide: search.usesGuide ? { label: PAIRING_GUIDE.label, version: PAIRING_GUIDE.version } : null,
     missing: search.nearest?.missing ?? [],
     wines: (search.nearest?.matches ?? search.matches).map(row),
-    leftOut: search.leftOut.map(({ packageId, reason }) => ({ ...named(packageId), reason })),
+    leftOut: search.leftOut.map((left) => ({ ...named(left.packageId), reason: left.reason, sources: leftOutSources(byId.get(left.packageId)!, left) })),
   };
 }
 

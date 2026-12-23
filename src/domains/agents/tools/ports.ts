@@ -243,6 +243,8 @@ export type FoundWineRow = Scoped & NamedPackage & {
 };
 export type WineLeftOutRow = Scoped & NamedPackage & {
   reason: "facts_not_recorded" | "vintage_unknown" | "grapes_unclear" | "refused_on_label" | "sources_disagree" | "recorded_otherwise" | "does_not_suit" | "not_the_name";
+  /** The recorded facts the reason rests on. Empty when it rests on the label, or on nothing being recorded. */
+  sources: WineFactSource[];
 };
 /** Wines in stock ranked for one request, best first. `missing`: a vintage or size none has, so `wines` are the closest. */
 export type WineFindings = Scoped & {

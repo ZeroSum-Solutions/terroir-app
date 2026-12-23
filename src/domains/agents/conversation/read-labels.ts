@@ -70,6 +70,14 @@ export const READ_NOTICES = {
   notCounted: "Tracked bottles at places this read does not cover could not be counted.",
 } as const;
 
+/**
+ * Said last after an answer that looked at recorded wine facts. It also marks
+ * the stored reply, because a stored turn keeps no list of its tools: a venue
+ * that doesn't send wine facts to a live model must not send them as chat either.
+ */
+export const WINE_FACTS_NOTICE = "This answer looked at recorded wine facts.";
+const WINE_FACTS_TOOL = "find_wines";
+
 export function uncountedNotice(count: number): string {
   return count === 1 ? "1 tracked bottle is at a place this read does not cover."
     : `${count} tracked bottles are at places this read does not cover.`;
@@ -101,6 +109,11 @@ function countNotice(counts: readonly (number | null)[]): string | null {
  * sentence is said. An answer without labels gets no text.
  */
 export function readNotice(answer: ReadLabels): string | null {
+  const said = [recordsNotice(answer), answer.reads?.some((entry) => entry.tool === WINE_FACTS_TOOL) ? WINE_FACTS_NOTICE : null].filter((part) => part !== null);
+  return said.length === 0 ? null : said.join(" ");
+}
+
+function recordsNotice(answer: ReadLabels): string | null {
   const state = answer.readState;
   if (state === undefined) return null;
   const reads = answer.reads ?? [];
@@ -169,10 +182,24 @@ const SUFFIX = new RegExp(`${escaped(BREAK)}(?:${escaped(READ_NOTICES.no_read)}|
  * break, is removed; anything else is returned unchanged. A model paragraph
  * identical to such a suffix is removed too; that ambiguity is accepted. A
  * count above Number.MAX_SAFE_INTEGER is never built, so a suffix with one stays.
+ * WINE_FACTS_NOTICE goes too, alone after the break or last after such a suffix.
  */
 export function stripReadLabels(reply: string): string {
+  if (reply.endsWith(`${BREAK}${WINE_FACTS_NOTICE}`)) return reply.slice(0, -(BREAK.length + WINE_FACTS_NOTICE.length));
+  if (reply.endsWith(` ${WINE_FACTS_NOTICE}`)) {
+    const labelled = reply.slice(0, -(WINE_FACTS_NOTICE.length + 1)), words = stripReadLabels(labelled);
+    return words === labelled ? reply : words;
+  }
   const found = SUFFIX.exec(reply);
   // A count readNotice builds is a safe integer (turnRead drops any other), and the fixed sentences hold no digits.
   const buildable = found !== null && (found[0].match(/\d+/g) ?? []).every((digits) => Number.isSafeInteger(Number(digits)));
   return buildable ? reply.slice(0, found.index) : reply;
+}
+
+/** Whether a stored reply, or model history made from one, came from recorded wine facts. A reply that only quotes the sentence counts too: that keeps more back, never less. */
+export const usedWineFacts = (reply: string) => reply.includes(WINE_FACTS_NOTICE);
+/** A reply for model history: its own words, clipped by `clip`, still marked when it came from wine facts. */
+export function historyReply(reply: string, clip: (text: string) => string): string {
+  const words = clip(stripReadLabels(reply));
+  return usedWineFacts(reply) && !usedWineFacts(words) ? `${words}${BREAK}${WINE_FACTS_NOTICE}` : words;
 }

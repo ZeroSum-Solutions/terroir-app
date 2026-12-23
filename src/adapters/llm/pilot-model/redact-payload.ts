@@ -1,4 +1,5 @@
 import { canonicalId, type AgentContext } from "@/domains/agents/context";
+import { usedWineFacts } from "@/domains/agents/conversation/read-labels";
 import type { ModelInput, ModelMessage, ModelToolSpec } from "@/domains/agents/model";
 import { DEFAULT_MAX_OUTBOUND_CHARS, type AllowedDataClass, type TenantProviderPolicy } from "./policy";
 import {
@@ -125,6 +126,8 @@ function buildSystemPrompt(context: AgentContext, allowedClasses: ReadonlySet<Al
   return lines.join("\n");
 }
 
+const WITHHELD_WINE_ANSWER = "This answer was about recorded wine facts, which are not shared here.";
+
 function redactMessage(
   message: ModelMessage,
   index: number,
@@ -152,7 +155,9 @@ function redactMessage(
     }
   }
   if (!allowedClasses.has("conversation_text")) return null;
-  const cleanText = scrubString(message.text, registry, privateIds, 2000);
+  // Data a venue keeps here stays here after it was said in an earlier answer too.
+  const kept = message.role === "assistant" && usedWineFacts(message.text) && !allowedClasses.has("wine_facts");
+  const cleanText = kept ? WITHHELD_WINE_ANSWER : scrubString(message.text, registry, privateIds, 2000);
   return message.callId ? { role: message.role, text: cleanText, callId: message.callId } : { role: message.role, text: cleanText };
 }
 

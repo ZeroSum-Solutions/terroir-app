@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { ModelInput } from "@/domains/agents/model";
+import { historyFromTurns, turnCompletion, turnResultMessage } from "@/domains/agents/conversation";
+import { wine } from "@/domains/wine-knowledge/wines.test-helper";
+import { guidedConversation } from "@/adapters/agents/demo-model/demo-conversation.test-helper";
+import { toolsWith } from "@/adapters/agents/demo-model/wine-finder/wine-tools.test-helper";
 import { buildRedactedOutboundPayload, DEFAULT_ALLOWED_DATA_CLASSES } from "./index";
 import { makeTestContext, TEST_IDS as IDS } from "./pilot-model.test-helper";
 
 const FACT_ID = "00000000-0000-4000-8000-00000000fac7";
 const source = { assertionId: FACT_ID, sourceKind: "owner_tasting", observedAt: "2026-11-01T00:00:00.000Z", sourceRef: "SENTINEL-REF" };
 const data = {
-  asOf: "2026-12-01T10:00:00.000Z", winesInStock: 1, winesWithFacts: 1, matched: 1, understood: ["for lamb"], notUsed: [], unclear: [], didYouMean: [], missing: [],
+  asOf: "2026-12-01T10:00:00.000Z", winesInStock: 1, winesWithFacts: 1, matched: 1, notAnswered: null, labelOnly: 0, notConfirmed: 0, matchedNotOpen: 3, understood: ["for lamb"], notUsed: [], unclear: [], didYouMean: [], missing: [],
   guide: { label: "Terroir pairing guide", version: 1 }, leftOut: [{ reason: "facts_not_recorded", count: 1, examples: ["Maker · Other"] }], extra: "SENTINEL-EXTRA",
   wines: [{ packageId: IDS.packageId, wine: "Maker · Hill", sealedPackages: 2, openBottles: 0, foundBy: "recorded_facts", matchedOnLabel: [], unknown: ["body"], grapesUnclear: false,
     reasons: [{ basis: "pairing_guide", text: "Red suits lamb.", sources: [source] }], cautions: [], conflicts: [{ field: "style", text: "Sources disagree on style.", sources: [source] }] }],
@@ -38,7 +42,21 @@ describe("recorded wine facts and a live model", () => {
     const payload = buildRedactedOutboundPayload(input, { allowedDataClasses: [...DEFAULT_ALLOWED_DATA_CLASSES, "wine_facts"], maxOutboundChars: 12_000 });
     expect(payload.tools.map((tool) => tool.name)).toContain("find_wines");
     const sent = JSON.stringify({ systemPrompt: payload.systemPrompt, messages: payload.messages, tools: payload.tools });
-    for (const shown of ["Red suits lamb.", "owner_tasting", "2026-11-01", "Terroir pairing guide", "Sources disagree on style."]) expect(sent).toContain(shown);
+    for (const shown of ["Red suits lamb.", "owner_tasting", "2026-11-01", "Terroir pairing guide", "Sources disagree on style.", '\\"labelOnly\\":0', '\\"notConfirmed\\":0', '\\"matchedNotOpen\\":3']) expect(sent).toContain(shown);
     for (const kept of ["SENTINEL", FACT_ID, IDS.packageId]) expect(sent).not.toContain(kept);
+  });
+
+  it("stay here after a guided answer said them, until the class is allowed", async () => {
+    const hill = wine(1, { wineName: "Hill Red" }, { style: "red", body: "full" });
+    // Long enough that the end of the reply, where the marker is, is cut from history.
+    const cellar = [hill, ...Array.from({ length: 12 }, (_, i) => wine(i + 2, { wineName: `Long ${"name ".repeat(20)}${i}` }, { style: "red", body: "full" }))];
+    const { result } = await guidedConversation({}).say("What goes with lamb?", { tools: toolsWith(cellar) });
+    const stored = { turn: 1, personText: "What goes with lamb?", ...turnCompletion(result, turnResultMessage(result)) };
+    expect(stored.replyText!.length).toBeGreaterThan(1500);
+    const next: ModelInput = { ...input, messages: [...historyFromTurns([stored], 2), { role: "user", text: "And how many are left?" }] };
+    const sent = (extra: "wine_facts"[]) => JSON.stringify(buildRedactedOutboundPayload(next, { allowedDataClasses: [...DEFAULT_ALLOWED_DATA_CLASSES, ...extra], maxOutboundChars: 12_000 }).messages);
+    expect(sent([])).toContain("And how many are left?");
+    for (const kept of ["Hill Red", "suits lamb", "team tasting"]) expect(sent([])).not.toContain(kept);
+    expect(sent(["wine_facts"])).toContain("suits lamb");
   });
 });

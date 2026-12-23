@@ -40,6 +40,15 @@ describe("the wine knowledge port", () => {
     await expect(registry(client([lot(), lot({ lot_id: uuid(21), owner_tenant_id: uuid(99) })]).db).run(context(), FIND_WINES_TOOL, { query: "Hill" })).rejects.toMatchObject({ code: "scope_mismatch" });
   });
 
+  it("hands over the facts behind each wine left out, and none where nothing is recorded", () => {
+    const stock = [wine(1, { wineName: "Split" }, { style: "red" }, { style: "white", grapes: ["Syrah"] }), wine(2, {}), wine(3, { wineName: "Bubbly" }, { style: "white", body: "light" })];
+    const { leftOut } = rankWines(stock, "lamb", { businessId, venueId }, NOW.toISOString());
+    const sourcesFor = (n: number) => leftOut.find((left) => left.packageId === stock[n].packageId);
+    expect(sourcesFor(0)).toMatchObject({ reason: "sources_disagree", sources: [{ assertionId: stock[0].evidence[0].assertionId }, { assertionId: stock[0].evidence[1].assertionId }] });
+    expect(sourcesFor(1)).toMatchObject({ reason: "facts_not_recorded", sources: [] });
+    expect(sourcesFor(2)).toMatchObject({ reason: "does_not_suit", sources: [{ assertionId: stock[2].evidence[0].assertionId }] });
+  });
+
   it("drops each source's free-text reference and quotes only label words", () => {
     const found = rankWines([wine(1, { wineName: "Syrah Reserve" }, { style: "red", grapes: ["Syrah"] })], "do we have any Syrah?", { businessId, venueId }, NOW.toISOString());
     expect(found.wines[0]).toMatchObject({ foundBy: "recorded_facts", matchedOnLabel: ["Syrah"] });

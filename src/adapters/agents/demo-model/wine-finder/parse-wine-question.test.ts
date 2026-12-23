@@ -8,6 +8,10 @@ describe("which questions are about finding a wine", () => {
     "Merlot with steak?", "Can you recommend a wine for steak that isn't sweet?", "Which dry whites do we have?", "Do we have any Syrah?", "Any sparkling wines?",
     "suggest a full bodied red", "how about something dry", "What’s a good 2018 red for steak?", "Which wines are made from Merlot", "and what goes with duck?",
     "something for a guest who likes light reds", "The table ordered lamb, what goes with it?", "What goes with lamb when it's rare?", "Is there a Syrah that isn't sweet?",
+    "Which dry whites do we have in stock?", "Do we have any Syrah in stock?", "Red wine for steak", "Tell me what wines go with lamb", "What wine complements lamb?",
+    "Do we have any dry whites without oak?", "Which wines contain Montepulciano?", "What wine goes with short ribs?", "Any red for short ribs?", "Which open wines go with lamb?",
+    "What goes with lamb in the cellar?", "best red for steak", "What's the best dry white?", "What cheap red goes with lamb?", "What goes with vegan curry?", "Any reds in magnum?",
+    "Table 4 ordered steak, any red for it?", "What goes with Lamb Shank?", "What red would you serve with duck in a cherry sauce?",
   ])("%s", (text) => {
     expect(parseRequest(text)).toMatchObject({ kind: "find_wines" });
   });
@@ -16,15 +20,43 @@ describe("which questions are about finding a wine", () => {
     "How many bottles of wine do we have?", "How much Syrah is left?", "What’s in stock here?", "Which bottles are open?", "Which reds are in the cellar?",
     "Do we have Red Hill?", "What does the Syrah cost?", "Which reds arrived this week?", "What food goes with Syrah?", "What goes with this wine?",
     "Where is the dry Riesling?", "Where is the red for the lamb?", "Which reds should we order?", "I counted 4 bottles of Syrah", "Receive 6 bottles of Syrah",
+    "What Syrah do we have in the Wine Room?", "Which bottles of Syrah are in the Mezzanine?", "Show stock for Oyster Bay", "Which bottles of Nebbiolo are in the cooler?",
+    "What red wines do we have in storage?", "Which lots of Chardonnay do we have?", "Which reds are at the Terrace?", "Do we have any for Oyster Bay?", "Do we have Red Hill in stock?",
+    "Which red is most expensive?", "Which red is cheapest?", "Which reds are running low?", "Which reds do we need to reorder?", "What does red wine go for?", "Need 6 bottles of Syrah",
+    "Which wines should we order for lamb?", "How many bottles of wine go with lamb?", "How many bottles go with lamb?", "Which red is most popular?", "Which red is our best seller?",
+    "Which reds are missing?", "Did we lose any Syrah?", "Need six bottles of red for steak", "What’s our stock health?", "How healthy is our stock?",
   ])("leaves %s to the others", (text) => {
     expect(parseRequest(text).kind).not.toBe("find_wines");
   });
 
-  it.each(["the Syrah", "the dry one", "dry white", "a red", "Syrah", "The Syrah?", "2018"])("leaves the short answer %s alone", (text) => {
+  it.each(["Why are we short 3 bottles?", "Why are we short on the red that goes with lamb?", "We're short 2 bottles of the Syrah"])("still reads %s as missing bottles", (text) => {
+    expect(parseRequest(text)).toEqual({ kind: "variance" });
+  });
+
+  it.each(["the Syrah", "Best Syrah", "No, Best Syrah", "the dry one", "dry white", "a red", "Syrah", "The Syrah?", "2018"])("leaves the short answer %s alone", (text) => {
     expect(parseWineQuestion(text)).toBeNull();
   });
 
   it("keeps what is ruled out, and drops the words around the question", () => {
     expect(parseWineQuestion("Which wines go with lamb but not Syrah?")).toEqual({ kind: "find_wines", query: "wines with lamb but not Syrah?" });
+    expect(parseWineQuestion("Tell me what wine complements lamb")).toEqual({ kind: "find_wines", query: "wine with lamb" });
+  });
+
+  it("asks for open bottles only when open is about the bottles", () => {
+    expect(parseWineQuestion("Which open wines go with lamb?")).toEqual({ kind: "find_wines", query: "wines with lamb?", openOnly: true });
+    expect(parseWineQuestion("What red should I open for lamb?")).not.toHaveProperty("openOnly");
+    expect(parseWineQuestion("Which unopened reds go with lamb?")).not.toHaveProperty("openOnly");
+  });
+
+  it.each([
+    "Is the Syrah vegan?", "Do we have a vegan white?", "Which red wine is safe for someone allergic to sulphites?", "Which dry white can a pregnant guest have?", "which red is gluten free?",
+    "What wine goes with shrimp for a guest with a shellfish allergy?", "What wine goes with short ribs for a guest with a nut allergy?", "How many of our wines are vegan?",
+    "The guest is allergic to shellfish", "Does the Syrah contain sulphites?",
+  ])("sends %s to the check that refuses it, in the person's own words", (text) => {
+    expect(parseRequest(text)).toEqual({ kind: "find_wines", query: text });
+  });
+
+  it.each([["I counted 4 bottles of Gluten Free Red", "count"], ["Receive 6 bottles of Vegan Red", "receive"]])("still reads %s as a %s", (text, kind) => {
+    expect(parseRequest(text).kind).toBe(kind);
   });
 });

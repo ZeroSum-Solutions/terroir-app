@@ -47,7 +47,7 @@ describe("finding wines in the guided model", () => {
 
   it("says so when nothing is recorded, nothing is in stock, nothing fits or the dish is unknown", async () => {
     expect((await ask("What goes with lamb?", [mystery])).text).toContain("No grapes, style, sweetness or body are recorded for the 1 wine in stock here, so I can’t say which would fit.");
-    expect((await ask("What goes with lamb?", [])).text).toContain("No wine is in stock here");
+    expect((await ask("What goes with lamb?", [])).text).toContain("No wine is in stock at the places covered here");
     expect((await ask("Which sweet wines do we have?")).text).toContain("No wine in stock is recorded as fitting: sweet.");
     const unknown = (await ask("What goes with tacos?")).text;
     expect(unknown).toContain("Not used: “tacos”.");
@@ -63,6 +63,47 @@ describe("finding wines in the guided model", () => {
     expect(text).toContain("30 wines in stock fit");
     expect(text.match(/^- Domaine/gm)).toHaveLength(5);
     expect(text).toContain("25 more wines match.");
+  });
+
+  it.each(["Which red is safe for a guest with a nut allergy?", "Do we have a vegan red?", "What goes with lamb for a pregnant guest?"])("names no wine for %s", async (message) => {
+    const { text, reads } = await ask(message);
+    expect(text).toContain("Check the label or ask the producer");
+    for (const { wineName } of cellar) expect(text).not.toContain(wineName);
+    expect(reads).toEqual([]);
+  });
+
+  it("lists only wines with a bottle open when that was asked, and says what else matches", async () => {
+    const poured = wine(6, { wineName: "Poured", openBottles: 1 }, { style: "red", body: "full" });
+    const { text } = await ask("Which open wines go with lamb?", [hill, poured]);
+    expect(text).toContain("1 wine with a bottle open fits what you asked for (for lamb):\n- Domaine Test · Poured");
+    expect(text).not.toContain("Hill Red");
+    expect(text).toContain("1 more wine matches but has no bottle open.");
+    expect((await ask("Which open wines go with lamb?", [hill])).text).toContain("No bottle that is open now fits what you asked for (for lamb). 1 wine with no bottle open matches");
+  });
+
+  it("says first which words of the question it couldn’t use", async () => {
+    expect((await ask("What cheap red goes with lamb?")).text).toMatch(/^Not used: “cheap”\./);
+  });
+
+  it("doesn’t call a wine confirmed when its sources disagree, or when an unlisted one was found by its label", async () => {
+    const split = wine(7, { wineName: "Split Syrah" }, { grapes: ["Syrah", "Merlot"] }, { grapes: ["Syrah"] });
+    expect((await ask("Do we have any Merlot or Syrah?", [hill, split])).text).toContain("Not all are confirmed by a recorded fact:");
+    const many = Array.from({ length: 20 }, (_, i) => wine(i + 10, {}, { grapes: ["Syrah"] }));
+    expect((await ask("Do we have any Syrah?", [...many, reserve])).text).toContain("21 wines in stock come up for what you asked for (syrah grapes), best first. Not all are confirmed by a recorded fact:");
+  });
+
+  it("says it isn’t set up when only the wine facts are missing", async () => {
+    expect((await guidedConversation({}).say("What goes with lamb?")).text).toContain("isn’t set up here");
+  });
+
+  it("keeps an open count when the answer is a wine called Best", async () => {
+    const named = (at: number, wineName: string) => identity(at, { producerName: "Alpha", wineName });
+    const stock: FakeData = { stock: { lots: [lot(1, 1, 4, named(1, "Nebbiolo"), { locationLabel: "Barrel room" }), lot(2, 1, 5, named(2, "Best Syrah"), { locationLabel: "Barrel room" })], bottles: [] } };
+    const chat = guidedConversation(stock), tools = toolsWith(cellar, stock);
+    expect((await chat.say("I counted 4 bottles of Nebbiolo in the bar", { tools })).text).toContain("Is it the one you counted?");
+    expect((await chat.say("No, Best Syrah", { tools })).text).toContain("Best Syrah · 2020 · 750 ml, Barrel room");
+    await chat.say("yes", { tools });
+    expect(chat.counts.map((sent) => sent.items)).toMatchObject([[{ lotId: id(302), countedPackages: 4 }]]);
   });
 
   it("asks for a shorter question instead of cutting a long one", async () => {

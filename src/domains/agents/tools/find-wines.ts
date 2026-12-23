@@ -2,9 +2,10 @@ import { z } from "zod";
 
 import { scopeOf } from "./context";
 import {
-  isoTime, rowCap, STOCK_ADVISORY_NOTE, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, TOOL_ROW_CEILING, ToolRefusal, toolUuid, TRUNCATED_NOTE,
+  isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, TOOL_ROW_CEILING, ToolRefusal, toolUuid,
   type AgentTool, type EvidenceRef,
 } from "./contract";
+import { asksAboutHealthOrDiet } from "./health-question";
 import { evidenceRef, wineLabel } from "./labels";
 import { assertScoped, type FoundWineRow, type ToolPorts, type WineFactSource, type WineLeftOutRow } from "./ports";
 
@@ -24,6 +25,8 @@ const LEFT_OUT_REASONS = [
 const inputSchema = z.strictObject({
   query: z.string().trim().min(1).max(FIND_WINES_MAX_QUERY),
   limit: z.number().int().min(1).max(TOOL_ROW_CEILING).optional(),
+  /** Only wines with a bottle already open. */
+  openOnly: z.boolean().optional(),
 });
 
 const sourcesSchema = z.array(z.strictObject({ assertionId: toolUuid, sourceKind: z.enum(SOURCE_KINDS), observedAt: isoTime }));
@@ -32,6 +35,8 @@ const count = z.number().int().min(0);
 
 const outputSchema = z.strictObject({
   asOf: isoTime,
+  /** Set when the request was about health or diet, which nothing here records. No wine is listed then. */
+  notAnswered: z.enum(["health_or_diet"]).nullable(),
   winesInStock: count,
   /** Wines in stock with at least one recorded fact. */
   winesWithFacts: count,
@@ -40,6 +45,12 @@ const outputSchema = z.strictObject({
   /** A vintage or size no fitting wine has. When it is not empty, `wines` are the closest ones without it. */
   missing: z.array(z.string()),
   matched: count,
+  /** Of all that matched, listed or not: found by the label alone. */
+  labelOnly: count,
+  /** Of all that matched, listed or not: found by the label alone, or its sources disagree about something asked for. */
+  notConfirmed: count,
+  /** Set when only open bottles were asked for: how many more wines match but have none open. */
+  matchedNotOpen: count.nullable(),
   wines: z.array(z.strictObject({
     packageId: toolUuid, wine: z.string(), sealedPackages: count, openBottles: count,
     foundBy: z.enum(["recorded_facts", "label_only"]), matchedOnLabel: z.array(z.string()),
@@ -71,18 +82,30 @@ function shownWine(row: FoundWineRow): FindWinesOutput["wines"][number] {
   };
 }
 
-/** One ref per recorded fact this wine's statements rest on. */
-function factEvidence(wine: FindWinesOutput["wines"][number]): EvidenceRef[] {
-  const cited = new Map([...wine.reasons, ...wine.cautions, ...wine.conflicts].flatMap(({ sources }) => sources).map((source) => [source.assertionId, source]));
+/** One ref per recorded fact, however many statements rest on it. */
+function factEvidence(wine: string, sources: readonly WineFactSource[]): EvidenceRef[] {
+  const cited = new Map(sources.map((source) => [source.assertionId, source]));
   return [...cited.values()].map(({ assertionId, sourceKind, observedAt }) =>
-    evidenceRef("wine_fact", assertionId, `Recorded from ${SOURCE_WORDS[sourceKind]} · ${wine.wine}`, observedAt));
+    evidenceRef("wine_fact", assertionId, `Recorded from ${SOURCE_WORDS[sourceKind]} · ${wine}`, observedAt));
 }
 
-function groupLeftOut(rows: readonly WineLeftOutRow[]): FindWinesOutput["leftOut"] {
-  return LEFT_OUT_REASONS.flatMap((reason) => {
-    const wines = rows.filter((row) => row.reason === reason);
-    return wines.length === 0 ? [] : [{ reason, count: wines.length, examples: wines.slice(0, MAX_LEFT_OUT_NAMES).map(wineLabel) }];
+/** Counts every wine left out, and names a few while `rows` and `refs` last. A name goes only with the facts its reason rests on. */
+function groupLeftOut(left: readonly WineLeftOutRow[], room: { rows: number; refs: number }) {
+  const evidence: EvidenceRef[] = [];
+  let named = 0, cut = false;
+  const leftOut = LEFT_OUT_REASONS.flatMap((reason): FindWinesOutput["leftOut"] => {
+    const wines = left.filter((row) => row.reason === reason);
+    const examples: string[] = [];
+    for (const row of wines.slice(0, MAX_LEFT_OUT_NAMES)) {
+      const label = wineLabel(row), refs = factEvidence(label, row.sources);
+      if (named >= room.rows || evidence.length + refs.length > room.refs) { cut = true; break; }
+      named += 1;
+      evidence.push(...refs);
+      examples.push(label);
+    }
+    return wines.length === 0 ? [] : [{ reason, count: wines.length, examples }];
   });
+  return { leftOut, evidence, cut };
 }
 
 /**
@@ -94,12 +117,10 @@ function groupLeftOut(rows: readonly WineLeftOutRow[]): FindWinesOutput["leftOut
 export function findWinesTool(ports: ToolPorts): AgentTool<FindWinesInput, FindWinesOutput> {
   return {
     name: FIND_WINES_TOOL,
-    description: "Finds wines in stock here for a dish, style, grape or name, best first, from recorded wine facts. Never name a grape, "
-      + "style or pairing no statement gives. basis recorded is a recorded fact; pairing_guide is a general rule applied to one, not a "
-      + "tasting; label is only the label. foundBy label_only: no recorded fact confirms it. unknown is not recorded: say so. "
-      + "Give each source's kind and date. "
-      + "Pass the person's own words as query, with what they rule out. conflicts are facts the sources disagree about. missing names a vintage or size no fitting wine has: the wines are then "
-      + "only the closest. leftOut counts wines in stock that were not listed, and why. " + STOCK_ADVISORY_NOTE + " " + TRUNCATED_NOTE,
+    // A live provider is sent the first 400 characters, so the rules on what may be said come first and it stays under that.
+    description: "Wines in stock for a dish, style, grape or name. Say only what a statement gives, with its source; unknown means not recorded; "
+      + "label_only means no fact confirms it. If notAnswered, suggest no wine: staff check the label or producer. missing: wines are only the closest. "
+      + "If truncated, never call counts or lists complete. Stock is advisory. query: the person's own words, with what they rule out.",
     inputSchema,
     outputSchema,
     requires: [TOOL_CAPABILITIES.viewCatalog],
@@ -111,23 +132,40 @@ export function findWinesTool(ports: ToolPorts): AgentTool<FindWinesInput, FindW
       assertScoped(scope, [found, ...found.wines, ...found.leftOut]);
 
       const evidence = [evidenceRef("stock_read", scope.venueId, `Stock here: ${found.winesInStock} ${found.winesInStock === 1 ? "wine" : "wines"}`, found.observedAt)];
-      const wines: FindWinesOutput["wines"] = [];
-      for (const row of found.wines.slice(0, Math.min(input.limit ?? DEFAULT_WINES, rowCap(context)))) {
-        const wine = shownWine(row), refs = factEvidence(wine);
+      const about = { asOf: found.observedAt, winesInStock: found.winesInStock, winesWithFacts: found.winesWithFacts };
+      if (asksAboutHealthOrDiet(input.query)) {
+        return {
+          data: {
+            ...about, notAnswered: "health_or_diet", understood: [], notUsed: [], unclear: [], didYouMean: [], guide: null, missing: [],
+            matched: 0, labelOnly: 0, notConfirmed: 0, matchedNotOpen: null, wines: [], leftOut: [],
+          },
+          evidence, truncated: false, read: "rows",
+        };
+      }
+      const matches = input.openOnly ? found.wines.filter((row) => row.openBottles > 0) : found.wines;
+      const cap = rowCap(context), wines: FindWinesOutput["wines"] = [];
+      for (const row of matches.slice(0, Math.min(input.limit ?? DEFAULT_WINES, cap))) {
+        const wine = shownWine(row), refs = factEvidence(wine.wine, [...wine.reasons, ...wine.cautions, ...wine.conflicts].flatMap(({ sources }) => sources));
         // A wine is never shown without every fact it rests on, so the list ends where they no longer fit.
         if (evidence.length + refs.length > TOOL_EVIDENCE_CEILING) break;
         evidence.push(...refs);
         wines.push(wine);
       }
+      const left = groupLeftOut(found.leftOut, { rows: cap - wines.length, refs: TOOL_EVIDENCE_CEILING - evidence.length });
+      evidence.push(...left.evidence);
       return {
         data: {
-          asOf: found.observedAt, winesInStock: found.winesInStock, winesWithFacts: found.winesWithFacts,
+          ...about, notAnswered: null,
           understood: [...found.understood], notUsed: [...found.notUsed], unclear: [...found.unclear], didYouMean: [...found.didYouMean],
           guide: found.guide === null ? null : { label: found.guide.label, version: found.guide.version },
-          missing: [...found.missing], matched: found.wines.length, wines, leftOut: groupLeftOut(found.leftOut),
+          missing: [...found.missing], matched: matches.length,
+          labelOnly: matches.filter((row) => row.foundBy === "label_only").length,
+          notConfirmed: matches.filter((row) => row.foundBy === "label_only" || row.conflicts.length > 0).length,
+          matchedNotOpen: input.openOnly ? found.wines.length - matches.length : null,
+          wines, leftOut: left.leftOut,
         },
         evidence,
-        truncated: wines.length < found.wines.length,
+        truncated: wines.length < matches.length || left.cut,
         read: found.wines.length + found.leftOut.length === 0 ? "empty" : "rows",
       };
     },

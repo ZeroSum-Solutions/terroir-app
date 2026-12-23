@@ -4,7 +4,7 @@ import { REPLY_TEXT_LIMIT } from "./conversation-state";
 import { turnResultMessage } from "./messages";
 import type { TurnResult } from "./ports";
 import {
-  MESSAGE_LIMIT, READ_NOTICES, atLeastNotice, readNotice, readStateOf, stripReadLabels, turnRead, uncountedNotice, withNotice,
+  MESSAGE_LIMIT, READ_NOTICES, WINE_FACTS_NOTICE, atLeastNotice, historyReply, readNotice, readStateOf, stripReadLabels, turnRead, uncountedNotice, usedWineFacts, withNotice,
   type ReadLabels, type TurnRead,
 } from "./read-labels";
 
@@ -295,5 +295,20 @@ describe("stripReadLabels", () => {
     const { empty, failed } = READ_NOTICES;
     expect(stripReadLabels(`Two bottles.\n\n${empty}\n\n${empty}`)).toBe(`Two bottles.\n\n${empty}`);
     expect(stripReadLabels(`Two bottles.\n\n${failed}\n\n${failed}`)).toBe(`Two bottles.\n\n${failed}`);
+  });
+
+  it("marks an answer that read wine facts last, takes the mark off with the rest, and keeps it in history after a clip", () => {
+    const wines = read({ tool: "find_wines" });
+    expect(readNotice(answer([wines]))).toBe(WINE_FACTS_NOTICE);
+    expect(readNotice(answer([{ ...wines, truncated: true }]))).toBe(`${READ_NOTICES.cut} ${WINE_FACTS_NOTICE}`);
+    const clip = (text: string) => text.slice(0, 5);
+    for (const reads of [[wines], [{ ...wines, truncated: true }], [{ ...wines, read: "empty" as const }]]) {
+      const stored = turnResultMessage(answer(reads));
+      expect(stripReadLabels(stored)).toBe("Two bottles.");
+      expect(historyReply(stored, clip)).toBe(`Two b\n\n${WINE_FACTS_NOTICE}`);
+      expect(usedWineFacts(historyReply(stored, clip))).toBe(true);
+    }
+    expect(historyReply(turnResultMessage(answer([read({ truncated: true })])), clip)).toBe("Two b");
+    expect(stripReadLabels(`Two bottles. ${WINE_FACTS_NOTICE}`)).toBe(`Two bottles. ${WINE_FACTS_NOTICE}`);
   });
 });
