@@ -166,7 +166,15 @@ describe("readLiveReconciliationWindow Astra regressions", () => {
 
     const eventQueries = queries.filter((q) => q.table === "physical_stock_events");
     expect(eventQueries.length).toBeGreaterThan(0);
-    for (const q of eventQueries) {
+    // One further read takes back changes made since the closing count, to know what was in stock
+    // then. It starts at the closing count and never includes pours.
+    const later = eventQueries.filter((q) => q.ltes.length === 0);
+    expect(later.length).toBeGreaterThan(0);
+    for (const q of later) {
+      expect(q.gtes).toContainEqual(["occurred_at", CLOSE_AT]);
+      expect(q.ins).toEqual([["event_kind", ["open", "close", "move", "sealed_count"]]]);
+    }
+    for (const q of eventQueries.filter((query) => query.ltes.length > 0)) {
       expect(q.gtes).toContainEqual(["occurred_at", OPEN_AT]);
       expect(q.ltes).toContainEqual(["occurred_at", CLOSE_AT]);
     }

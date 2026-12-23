@@ -11,6 +11,9 @@ export type EvidenceCitation = {
   href?: string;
 };
 
+/** What each count event itself recorded, and when. One count can be made of parts at different times. */
+export type CountLines = ReadonlyMap<string, { occurredAt: string; detail: string }>;
+
 export const CANDIDATE_LABELS: Record<Balance["candidates"][number]["kind"], string> = {
   sale_in_earlier_window: "Sale booked in earlier window",
   comp_in_earlier_window: "Comp recorded in earlier window",
@@ -30,7 +33,7 @@ export const CANDIDATE_LABELS: Record<Balance["candidates"][number]["kind"], str
 
 export const shortEvidenceId = (value: string) => value.slice(-8);
 
-export function buildEvidenceIndex(input: ReconciliationInput, hrefPrefix?: string): Map<string, EvidenceCitation> {
+export function buildEvidenceIndex(input: ReconciliationInput, hrefPrefix?: string, countLines?: CountLines): Map<string, EvidenceCitation> {
   const map = new Map<string, EvidenceCitation>();
   const add = (entry: Omit<EvidenceCitation, "href">) => {
     map.set(entry.id, hrefPrefix ? { ...entry, href: `${hrefPrefix}${encodeURIComponent(entry.id)}` } : entry);
@@ -83,8 +86,10 @@ export function buildEvidenceIndex(input: ReconciliationInput, hrefPrefix?: stri
     for (const eventId of pkg.count.eventIds) {
       add({
         id: eventId, kind: "count", label: `Closing count event · ${shortEvidenceId(eventId)}`,
-        occurredAt: pkg.count.countedAt,
-        detail: `${pkg.count.sealedPackageCount} sealed + ${pkg.count.openMl} ml open`,
+        ...(countLines?.get(eventId) ?? {
+          occurredAt: pkg.count.countedAt,
+          detail: `${pkg.count.sealedPackageCount} sealed + ${pkg.count.openMl} ml open`,
+        }),
       });
     }
   }

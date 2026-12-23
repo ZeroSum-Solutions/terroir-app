@@ -1,6 +1,6 @@
 "use client";
 import { useWorkspaceAccess } from "../service/workspace-access";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { z } from "zod";
 import { ActionIsland } from "@/components/terroir-ui/action-island";
 import { SelectField } from "@/components/terroir-ui/select-field";
@@ -8,6 +8,8 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CollectionCommand, CollectionWorkspace, CollectionRequest } from "@/domains/pilot/collection/contract";
 import { collectionDraftRepairFailure, preserveAndResetCollectionDraft } from "./draft-repair";
 import { resolveCollectionPlaces } from "./inventory-export";
+import { choiceNames, vintageWords } from "./choice-names";
+import { CHECKED_FIELDS, checkCollectionStep, type CheckedField, type CollectionStep, type FieldProblems } from "./collection-form-check";
 import { collectionStorageKey } from "@/domains/pilot/collection/recovery";
 export const COLLECTION_INPUT = "min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
 const draftSchema = z.strictObject({ producer: z.string(), wine: z.string(), vintage: z.string(), volume: z.string(), source: z.string(), consent: z.boolean(), locationName: z.string(), parent: z.string(), locationKind: z.enum(["personal_cellar", "room", "bin"]), packageId: z.string(), count: z.string(), addLocation: z.string(), lastConfirmedKey:z.string() });
@@ -21,7 +23,24 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
 }) {
     const accessCurrent = useWorkspaceAccess();
     const place = resolveCollectionPlaces(data);
+    const placeName = useMemo(() => { const resolve = resolveCollectionPlaces(data); return choiceNames(data.locations.map(l => ({ id: l.id, name: resolve(l.id).label }))); }, [data]);
+    const wineName = useMemo(() => choiceNames(data.identities.map(i => ({ id: i.package_id, name: `${i.producer_name} · ${i.wine_name} · ${vintageWords(i)} · ${i.volume_ml} ml` }))), [data]);
     const [draft, setDraft] = useState(empty);
+    const [notice, setNotice] = useState("");
+    // Field problems are only for this visit. They are never part of the saved form.
+    const [problems, setProblems] = useState<FieldProblems>({});
+    const formId = useId();
+    const fieldId = (name: CheckedField) => `${formId}-${name}`;
+    const focusFirstProblem = useRef(false);
+    useEffect(() => {
+      if (!focusFirstProblem.current) return;
+      focusFirstProblem.current = false;
+      const first = CHECKED_FIELDS.find(name => problems[name]);
+      if (!first) return;
+      document.getElementById(`${formId}-${first}`)?.focus();
+      // Focus says nothing when the person is already in that field, so the status line says it too.
+      queueMicrotask(() => setNotice(`Nothing was sent. ${problems[first]}`));
+    }, [problems, formId]);
     const [ready, setReady] = useState(false);
     const [blocked, setBlocked] = useState(false);
     const [unreadable, setUnreadable] = useState(false);
@@ -29,7 +48,6 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
     const [hasUnreadableRaw, setHasUnreadableRaw] = useState(false);
     const repairController = useRef<AbortController | null>(null);
     const [repairBusy, setRepairBusy] = useState(false);
-    const [notice, setNotice] = useState("");
     const key = `${collectionStorageKey(data.actorUserId, data.scope.tenantId, data.scope.actorId)}:form`;
     const recheckSavedForm = useCallback((announce = false) => {
       let raw: string | null = null;
@@ -60,7 +78,7 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
         event.preventDefault();
         setNotice("This device can’t save your form yet. Stay on this page until it can.");
     } }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [blocked, unreadable]);
-    function update(patch: Partial<typeof empty>) { if (!accessCurrent()) return; const next = { ...draft, ...patch }; setDraft(next); try {
+    function update(patch: Partial<typeof empty>) { if (!accessCurrent()) return; const next = { ...draft, ...patch }; setDraft(next); if (Object.keys(problems).length) setNotice(""); setProblems(current => Object.fromEntries(Object.entries(current).filter(([name]) => !(name in patch || name === "parent" && "locationKind" in patch)))); try {
         const raw = JSON.stringify(next);
         localStorage.setItem(key, raw);
         if (localStorage.getItem(key) !== raw)
@@ -75,25 +93,51 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
       const patch=kind==="identity"?{producer:"",wine:"",vintage:"",volume:"750"}:kind==="location"?{locationName:"",parent:""}:{packageId:"",count:"1",addLocation:""};
       queueMicrotask(()=>{if(!accessCurrent())return;const next={...draft,...patch,lastConfirmedKey:confirmed.operationKey};try{const raw=JSON.stringify(next);localStorage.setItem(key,raw);if(localStorage.getItem(key)!==raw)throw new Error();setDraft(next);setNotice("Recorded. The form is ready for the next one.");}catch{setBlocked(true);setNotice("Your change is recorded, but this device can’t save the form. Fix that before the next change.");}});
     },[ready,confirmed,draft,key,accessCurrent]);
-    async function send(kind: "identity" | "location" | "add") { if (!accessCurrent() || locked || blocked || !ready || repairBusy) return; try {
-        if (kind === "identity") {
-            if (!draft.consent)
-                throw new Error();
-            await submit({ version: 1, kind, producerName: draft.producer, wineName: draft.wine, vintageKind: draft.vintage === "NV" ? "non_vintage" : draft.vintage ? "year" : "unknown", vintageYear: draft.vintage && draft.vintage !== "NV" ? Number(draft.vintage) : null, volumeMl: Number(draft.volume), sourceRef: draft.source, rights: "owner-created", consent: true, consentVersion: "collection-v1" });
-        }
-        else if (kind === "location")
-            await submit({ version: 1, kind, name: draft.locationName, locationKind: draft.locationKind, parentLocationId: draft.locationKind === "personal_cellar" ? null : draft.parent });
-        else {
-            if (!draft.consent)
-                throw new Error();
-            await submit({ version: 1, kind, packageId: draft.packageId, packageCount: Number(draft.count), locationId: draft.addLocation, sourceRef: draft.source, consent: true, consentVersion: "collection-v1" });
-        }
+    async function send(step: CollectionStep, event: FormEvent) {
+        event.preventDefault();
+        if (!accessCurrent() || locked || blocked || !ready || repairBusy) return;
+        const checked = checkCollectionStep(step, draft, data, id => place(id).available);
+        setNotice("");
+        if ("problems" in checked) { focusFirstProblem.current = true; setProblems(checked.problems); return; }
+        setProblems({});
+        try { await submit(checked.command); }
+        catch { setNotice("This couldn’t be prepared, so nothing was sent. Check what you entered, then try again."); }
     }
-    catch {
-        setNotice("Check the wine, where it came from, whole numbers for quantities, and the consent box.");
-    } }
     const disabled = locked || blocked || !ready || repairBusy;
 
-    const field = (label: string, property: "producer" | "wine" | "vintage" | "volume" | "source" | "locationName" | "count") => <label className="grid gap-xs">{label}<input className={COLLECTION_INPUT} value={draft[property]} disabled={disabled} onChange={e => update({ [property]: e.target.value })}/></label>;
-    return <ActionIsland label="Grow your collection" hint="Add a wine, a place to keep it, or bottles you own." title="Wines, places and bottles" dirty={repairLocked || blocked && !unreadable} blockedMessage="Confirm the last change, or let this device save the form, before closing this."><div className="grid gap-lg"><p role="status" aria-atomic="true">{notice}</p>{unreadable && <section className="grid gap-sm rounded-card border border-edge p-md"><PressButton disabled={repairBusy} onClick={() => { if (accessCurrent()) recheckSavedForm(true); }}>Check again</PressButton><PressButton disabled={repairLocked || repairBusy || !hasUnreadableRaw} busy={repairBusy} onClick={() => void repairUnreadableForm()}>Keep a copy and start fresh</PressButton><p className="text-control text-ink-soft">A copy is kept on this device first. Only this form starts over; recorded changes stay as they are.</p></section>}{blocked && !unreadable && <PressButton disabled={repairBusy} onClick={() => update({})}>Try saving again</PressButton>}<p className="text-caption text-ink-soft">What you’ve typed is kept on this device when you close this panel.</p><p className="text-control text-ink-soft">What you type from the label stays private to this collection. This preview keeps sample records on this computer only.</p><label className="flex min-h-11 items-start gap-sm"><input type="checkbox" checked={draft.consent} disabled={disabled} onChange={e => update({ consent: e.target.checked })}/><span>I agree to store these wines and bottles in this private collection.</span></label>{field("Original source or label reference", "source")}<fieldset className="grid gap-sm"><legend className="font-serif text-subheading">1. Check the wine</legend>{field("Producer", "producer")}{field("Wine", "wine")}{field("Vintage (year, NV, or leave unknown)", "vintage")}{field("Bottle capacity in ml", "volume")}<PressButton disabled={disabled} onClick={() => void send("identity")}>Save this wine</PressButton></fieldset><fieldset className="grid gap-sm"><legend className="font-serif text-subheading">2. Create an actual place</legend>{field("Place name", "locationName")}<label>Place type<SelectField className={COLLECTION_INPUT} value={draft.locationKind} disabled={disabled} onChange={e => update({ locationKind: e.target.value as typeof draft.locationKind })}><option value="personal_cellar">Cellar</option><option value="room">Room</option><option value="bin">Bin</option></SelectField></label>{draft.locationKind !== "personal_cellar" && <label>Within<SelectField className={COLLECTION_INPUT} value={draft.parent} disabled={disabled} onChange={e => update({ parent: e.target.value })}><option value="">Choose its parent place</option>{data.locations.map(l => <option key={l.id} value={l.id} disabled={!place(l.id).available}>{place(l.id).label} · …{l.id.slice(-8)}</option>)}</SelectField></label>}<PressButton disabled={disabled} onClick={() => void send("location")}>Create confirmed place</PressButton></fieldset><fieldset className="grid gap-sm"><legend className="font-serif text-subheading">3. Add bottles you physically hold</legend><label>Wine<SelectField className={COLLECTION_INPUT} value={draft.packageId} disabled={disabled} onChange={e => update({ packageId: e.target.value })}><option value="">Choose a saved wine</option>{data.identities.map(i => <option key={i.package_id} value={i.package_id}>{i.producer_name} · {i.wine_name} · {i.vintage_year ?? i.vintage_kind} · {i.volume_ml} ml</option>)}</SelectField></label>{field("Whole bottles (1–100)", "count")}<label>Confirmed physical place<SelectField className={COLLECTION_INPUT} value={draft.addLocation} disabled={disabled} onChange={e => update({ addLocation: e.target.value })}><option value="">Choose a place</option>{data.locations.map(l => <option key={l.id} value={l.id} disabled={!place(l.id).available}>{place(l.id).label} · …{l.id.slice(-8)}</option>)}</SelectField></label><PressButton disabled={disabled} onClick={() => void send("add")}>Confirm bottles in this place</PressButton></fieldset><PressButton disabled={locked || !ready} onClick={() => update(empty)}>Clear edited form</PressButton></div></ActionIsland>;
+    const checks = (name: CheckedField) => ({ id: fieldId(name), "aria-invalid": problems[name] ? true : undefined, "aria-describedby": problems[name] ? `${fieldId(name)}-problem` : undefined });
+    const problem = (name: CheckedField) => problems[name] ? <p id={`${fieldId(name)}-problem`} className="text-control text-risk-ink">{problems[name]}</p> : null;
+    const field = (label: string, property: "producer" | "wine" | "vintage" | "volume" | "source" | "locationName" | "count", inputMode?: "numeric") => <div className="grid gap-xs"><label className="grid gap-xs">{label}<input {...checks(property)} className={COLLECTION_INPUT} inputMode={inputMode} value={draft[property]} disabled={disabled} onChange={e => update({ [property]: e.target.value })}/></label>{problem(property)}</div>;
+    const placeOptions = data.locations.map(l => <option key={l.id} value={l.id} disabled={!place(l.id).available}>{placeName(l.id)}</option>);
+    return <ActionIsland label="Grow your collection" hint="Add a wine, a place to keep it, or bottles you own." title="Wines, places and bottles" dirty={repairLocked || blocked && !unreadable} blockedMessage="Confirm the last change, or let this device save the form, before closing this.">
+      <div className="grid gap-lg">
+        <p role="status" aria-atomic="true">{notice}</p>
+        {unreadable && <section className="grid gap-sm rounded-card border border-edge p-md"><PressButton disabled={repairBusy} onClick={() => { if (accessCurrent()) recheckSavedForm(true); }}>Check again</PressButton><PressButton disabled={repairLocked || repairBusy || !hasUnreadableRaw} busy={repairBusy} onClick={() => void repairUnreadableForm()}>Keep a copy and start fresh</PressButton><p className="text-control text-ink-soft">A copy is kept on this device first. Only this form starts over; recorded changes stay as they are.</p></section>}
+        {blocked && !unreadable && <PressButton disabled={repairBusy} onClick={() => update({})}>Try saving again</PressButton>}
+        <p className="text-caption text-ink-soft">What you’ve typed is kept on this device when you close this panel.</p>
+        <p className="text-control text-ink-soft">What you type from the label stays private to this collection. This preview keeps sample records on this computer only.</p>
+        <div className="grid gap-xs"><label className="flex min-h-11 items-start gap-sm"><input type="checkbox" {...checks("consent")} checked={draft.consent} disabled={disabled} onChange={e => update({ consent: e.target.checked })}/><span>I agree to store these wines and bottles in this private collection.</span></label>{problem("consent")}</div>
+        {field("Original source or label reference", "source")}
+        <form noValidate onSubmit={event => void send("identity", event)}><fieldset className="grid gap-sm">
+          <legend className="font-serif text-subheading">1. Check the wine</legend>
+          {field("Producer", "producer")}{field("Wine", "wine")}{field("Vintage (year or NV, empty if unknown)", "vintage")}{field("Bottle size in ml", "volume", "numeric")}
+          <PressButton type="submit" disabled={disabled}>Save this wine</PressButton>
+        </fieldset></form>
+        <form noValidate onSubmit={event => void send("location", event)}><fieldset className="grid gap-sm">
+          <legend className="font-serif text-subheading">2. Add a place</legend>
+          {field("Place name", "locationName")}
+          <label>Place type<SelectField className={COLLECTION_INPUT} value={draft.locationKind} disabled={disabled} onChange={e => update({ locationKind: e.target.value as typeof draft.locationKind })}><option value="personal_cellar">Cellar</option><option value="room">Room</option><option value="bin">Bin</option></SelectField></label>
+          {draft.locationKind !== "personal_cellar" && <div className="grid gap-xs"><label>Inside<SelectField {...checks("parent")} className={COLLECTION_INPUT} value={draft.parent} disabled={disabled} onChange={e => update({ parent: e.target.value })}><option value="">Choose the place it is in</option>{placeOptions}</SelectField></label>{problem("parent")}</div>}
+          <PressButton type="submit" disabled={disabled}>Add this place</PressButton>
+        </fieldset></form>
+        <form noValidate onSubmit={event => void send("add", event)}><fieldset className="grid gap-sm">
+          <legend className="font-serif text-subheading">3. Add bottles you have</legend>
+          <div className="grid gap-xs"><label>Wine<SelectField {...checks("packageId")} className={COLLECTION_INPUT} value={draft.packageId} disabled={disabled} onChange={e => update({ packageId: e.target.value })}><option value="">Choose a saved wine</option>{data.identities.map(i => <option key={i.package_id} value={i.package_id}>{wineName(i.package_id)}</option>)}</SelectField></label>{problem("packageId")}</div>
+          {field("Whole bottles (1–100)", "count", "numeric")}
+          <div className="grid gap-xs"><label>Where the bottles are<SelectField {...checks("addLocation")} className={COLLECTION_INPUT} value={draft.addLocation} disabled={disabled} onChange={e => update({ addLocation: e.target.value })}><option value="">Choose a place</option>{placeOptions}</SelectField></label>{problem("addLocation")}</div>
+          <PressButton type="submit" disabled={disabled}>Add these bottles</PressButton>
+        </fieldset></form>
+        <PressButton disabled={locked || !ready} onClick={() => update(empty)}>Clear edited form</PressButton>
+      </div>
+    </ActionIsland>;
 }
