@@ -88,8 +88,9 @@ describe("a number in an answer about a delivery", () => {
 
 describe("a count said while a delivery is open", () => {
   it.each([["Receive 2 cases of Chablis", "I counted 12 bottles"], [RECEIVE, "I counted 2019"], [RECEIVE, "counted 2019"]])("%j then %j never becomes a delivery", async (first, second) => {
-    const { receives } = await converse([first, second], { ...stock(), ...list(OLD, NEW, CHABLIS) });
+    const { receives, last } = await converse([first, second], { ...stock(), ...list(OLD, NEW, CHABLIS) });
     expect(receives).toEqual([]);
+    expect(last).toMatch(/Which one did you count\?|No count was prepared\./);
   });
 });
 
@@ -123,6 +124,20 @@ describe("a place in an answer", () => {
   const cellar = (): FakeData => ({ stock: { lots: [lot(1, 1, 4, OLD, at("Cellar")), lot(2, 1, 5, wine(2, "Barone", "Nebbiolo", 2018), at("Cellar"))], bottles: [] } });
   it.each(["in the bar", "bar", "at the bar"])("never matches %j to a producer", async (words) => {
     expect((await converse([COUNT, words], cellar())).counts).toEqual([]);
+  });
+
+  it("never matches a place in the first message to a producer or to part of a place", async () => {
+    const producer = await converse(["I counted 4 bottles of Nebbiolo in the bar"], cellar());
+    expect(producer.last).toContain("No sealed stock here matches that");
+    const part = await converse(["I counted 4 bottles of Nebbiolo in the bar", "yes"], { stock: { lots: [lot(1, 1, 4, OLD, at("Barrel room"))], bottles: [] } });
+    expect(part.texts[0]).toContain("No place here has exactly the name you said. Is it the one you counted?");
+    expect([producer.counts, part.counts]).toEqual([[], [[sealed(1, 1, 4)]]]);
+    expect((await converse(["I counted 4 bottles of Nebbiolo in the cellar", "2019"], cellar())).counts).toEqual([[sealed(1, 1, 4)]]);
+  });
+
+  it("still finds a wine whose own name holds 'at', and shows it first", async () => {
+    const data = { stock: { lots: [lot(1, 1, 4, wine(1, "Alpha", "Meadow at Dawn", 2019), at("Cellar"))], bottles: [] } };
+    expect((await converse(["I counted 4 bottles of Meadow at Dawn", "yes"], data)).counts).toEqual([[sealed(1, 1, 4)]]);
   });
 
   it("never settles on part of a word", async () => {
@@ -223,6 +238,16 @@ describe("a no to the wine shown", () => {
     const chat = await shown();
     expect((await chat.say("no")).text).toContain("OK, no count was prepared.");
     expect(chat.counts).toEqual([]);
+  });
+});
+
+describe("names with accents, marks and other scripts", () => {
+  const ROTIE = wine(1, "Château d'Été", "Côte-Rôtie L’Ancien", 2019), KOSHU = wine(2, "東京", "甲州", 2021), LATER = wine(3, "Château d'Été", "Côte-Rôtie L’Ancien", 2020);
+  it.each([
+    [["Receive 2 cases of 甲州", "12"], KOSHU, "12"], [["Receive 2 cases of cote rotie", "2019", "12"], ROTIE, "12"],
+    [["Receive 6 bottles of Côte-Rôtie", "- Château d'Été · Côte-Rôtie L’Ancien · 2020 · 750 ml"], LATER, "6"],
+  ])("finds the wine again after %j", async (messages, item, amount) => {
+    expect((await converse(messages, list(ROTIE, KOSHU, LATER))).receives).toEqual([[packageId(item), amount, "Ask Terroir"]]);
   });
 });
 

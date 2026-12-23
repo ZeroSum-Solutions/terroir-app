@@ -16,6 +16,7 @@ export const CONFIRM_WHY = {
   unrecorded: "Its vintage isn’t recorded on your list.",
   left: "Only this one is left to choose from.",
   unsure: "This is only part of a name on the list.",
+  elsewhere: "No place here has exactly the name you said.",
   differs: "This one differs from the vintage, size or container you said first.",
 } as const;
 export type ConfirmWhy = keyof typeof CONFIRM_WHY;

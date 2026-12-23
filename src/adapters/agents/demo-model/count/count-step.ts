@@ -9,7 +9,7 @@ import { parseOption } from "../follow-up/options";
 import { CONFIRM_WHY, COUNT_AMOUNT, COUNT_WHICH, NOTHING_FITS, NUMBER_UNCLEAR } from "../follow-up/questions";
 import type { ResolvedRequest } from "../follow-up/resolve-request";
 import { fitsWords } from "../follow-up/words";
-import { extractCountCandidates, filterStockGroups, groupMatchesEntity, type CountCandidate, type StockTurnResult } from "../stock-reader";
+import { extractCountCandidates, fieldMatchesTokens, filterStockGroups, groupMatchesEntity, type CountCandidate, type StockTurnResult } from "../stock-reader";
 
 const MAX_SEALED_COUNT = 1000;
 const MAX_ML_COUNT = 999_999_999;
@@ -70,9 +70,15 @@ function which(lead: keyof typeof LEADS, candidates: readonly CountCandidate[]):
 function candidatesFor(context: AgentContext, { intent, followUp }: CountRequest, groups: readonly StockGroup[]): CountCandidate[] {
   const named = followUp !== undefined && followUp.listed.length > 0;
   const matching = filterStockGroups(groups, intent.wineTokens, intent.placeTokens, { entity: context.screen.entity, isThisRef: intent.isThisRef && !named });
-  const asked = extractCountCandidates(matching, intent.unit);
+  const found = extractCountCandidates(matching, intent.unit);
+  const placed = found.filter((item) => isPlaced(item, intent.placeTokens));
+  // "At Dawn" can be the end of a wine's name, but "the bar" is never part of "Barone".
+  const asked = placed.length > 0 ? placed : found.filter((item) => fieldMatchesTokens(item.group.place, intent.placeTokens) || fitsWords(item.group.wine, intent.placeTokens.join(" ")));
   return followUp ? asked : narrowByEntity(asked, context);
 }
+
+/** Whether its place, in whole words, is the one that was said. */
+const isPlaced = (item: CountCandidate, placeTokens: readonly string[]) => fitsWords(item.group.place, placeTokens.join(" "));
 
 /** A wine taken from words the last reply did not show, which stock doesn't hold either, was never an answer. */
 function isStray(followUp: FollowUp, candidates: readonly CountCandidate[]): boolean {
@@ -95,7 +101,7 @@ export function resolveCountStep(context: AgentContext, request: CountRequest, s
 
   const asked = candidatesFor(context, request, stock.output.groups);
   const choice: Choice<CountCandidate> = followUp ? choose(asked, optionOf, followUp)
-    : asked.length === 1 ? { kind: "one", row: asked[0], sure: false } : { kind: "which", rows: asked, lead: "which" };
+    : asked.length === 1 ? (isPlaced(asked[0], intent.placeTokens) ? { kind: "one", row: asked[0], sure: false } : { kind: "confirm", row: asked[0], why: "elsewhere" }) : { kind: "which", rows: asked, lead: "which" };
   const open = choice.kind === "which" ? choice.rows : choice.kind === "none" ? [] : [choice.row];
 
   const maxAllowed = intent.unit === "sealed" ? MAX_SEALED_COUNT : MAX_ML_COUNT;

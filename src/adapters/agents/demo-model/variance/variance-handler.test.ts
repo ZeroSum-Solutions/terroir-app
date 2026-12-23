@@ -179,6 +179,15 @@ describe("demo-model variance handler", () => {
       ],
     }));
     expect(refused).toEqual({ kind: "say", text: "Your account can’t compare counts here. Ask the restaurant’s owner if you need it." });
+    for (const code of ["cost_hidden", "scope_mismatch", "invalid_context"]) {
+      expect(handleVarianceStep(baseInput({
+        messages: [
+          { role: "user", text: "Check variance" },
+          { role: "assistant", callId: VARIANCE_CALL_ID, text: JSON.stringify({ tool: EXPLAIN_VARIANCE_TOOL, input: {} }) },
+          { role: "tool", callId: VARIANCE_CALL_ID, text: JSON.stringify({ refused: code }) },
+        ],
+      })), code).toEqual({ kind: "say", text: "Comparing counts could not be completed for you here. Ask the restaurant’s owner if you need it." });
+    }
 
     const bigPackages = Array.from({ length: 40 }, (_, i) => ({
       ...shortagePayload().data.packages[0],
