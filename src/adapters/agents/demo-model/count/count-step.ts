@@ -134,6 +134,9 @@ export function resolveCountStep(context: AgentContext, request: CountRequest, s
   }
   if (choice.kind === "which") return which(choice.lead, choice.rows);
   const target = choice.row;
+  if (target.kind === "sealed" && target.group.setupNeeded?.includes(`stock_lot:${target.lotId}@${target.custodyLocationId}`)) {
+    return { kind: "say", text: `These bottles were received and not set up yet, so they can’t be counted. On the Service page, open “Set up received bottles”, then count them again. No count was prepared.\n${describeCandidate(target)}` };
+  }
   if (choice.kind === "confirm") {
     return { kind: "say", text: `${CONFIRM_WHY[choice.why]} Is it the one you counted? Say yes, or say which one it was:\n- ${describeCandidate(target)}` };
   }

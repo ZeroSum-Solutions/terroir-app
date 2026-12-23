@@ -3,7 +3,7 @@ import type { StockGroup, StockOnHandOutput } from "@/domains/agents/tools/stock
 import type { StockIntent } from "./parse-intent";
 import { fitReply, replyLength } from "./fit-reply";
 import { isAuthorizationRefusal, notForYou } from "./lookups/run-lookup";
-import { matchStock, type StockMatch, type StockTurnResult } from "./stock-reader";
+import { groupName, matchStock, type StockMatch, type StockTurnResult } from "./stock-reader";
 
 const MAX_DISPLAYED_GROUPS = 25;
 const MAX_ANSWER_CHARS = 6500;
@@ -45,7 +45,7 @@ function byPlace(groups: readonly StockGroup[]): StockGroup[] {
 function lines(groups: readonly StockGroup[], openOnly: boolean): string[] {
   return groups.flatMap((group, index) => [
     ...(groups[index - 1]?.locationId === group.locationId ? [] : [`${index === 0 ? "" : "\n"}${group.place}`]),
-    `- ${group.wine}: ${amounts(group, openOnly)}`,
+    `- ${groupName(group)}: ${amounts(group, openOnly)}`,
   ]);
 }
 

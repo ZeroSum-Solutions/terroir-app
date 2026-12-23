@@ -3,10 +3,14 @@ import { z } from "zod";
 import { custodyId, custodyScopeSchema, parseContract, wholeMl } from "./contract";
 import { physicalBottleSchema } from "./physical-command";
 
+/** A container that is not a bottle. */
+export const stockContainerSchema = z.enum(["can", "bag_in_box", "keg"]);
 export const stockIdentitySchema = z.object({
   wineId: custodyId, packageId: custodyId, producerName: z.string().max(300),
   wineName: z.string().min(1).max(300), vintageKind: z.enum(["unknown", "non_vintage", "year"]),
   vintageYear: z.number().int().min(1000).max(9999).nullable(), volumeMl: wholeMl.min(1),
+  /** Left out for a bottle, and by a read that doesn't carry it. */
+  packageKind: stockContainerSchema.optional(),
 }).strict();
 export const locatedBottleSchema = z.strictObject({
   bottle: physicalBottleSchema, custodyLocationId: custodyId,

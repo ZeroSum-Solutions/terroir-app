@@ -3,8 +3,9 @@ import { useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import {
+  COUNT_UNDO_NEW_ENTRIES,
   countDifference,
-  countItemCode,
+  countItemTag,
   countedThings,
   mlWords,
   proposalFailureMessage,
@@ -34,11 +35,8 @@ export function countStatusText(proposal: CountProposalSummary): string {
   return proposal.undoState === "undone" ? "Undone" : COUNT_STATUS_TEXT[proposal.status];
 }
 
-/** A short code is added only when two counted things would otherwise read the same. */
-function formatItemLabel(item: CountBasisItem, items: readonly CountBasisItem[]): string {
-  const code = countItemCode(item, items);
-  const label = [item.wineName?.trim() || "Unknown wine", item.locationLabel, item.kind === "bottle" ? "open bottle" : "sealed bottles"].filter(Boolean).join(" · ");
-  return code ? `${label} ${code}` : label;
+function formatItemLabel(item: CountBasisItem): string {
+  return [item.wineName?.trim() || "Unknown wine", item.locationLabel, countItemTag(item)].filter(Boolean).join(" · ");
 }
 
 type Props = {
@@ -167,7 +165,7 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
               : `${item.countedPackages} sealed`;
             return (
               <li key={key} className="rounded-lg border border-rule bg-surface-raised/90 p-sm text-sm">
-                <p className="break-words font-medium text-ink">{formatItemLabel(item, items)}</p>
+                <p className="break-words font-medium text-ink">{formatItemLabel(item)}</p>
                 <p className="mt-2xs text-ink-soft">
                   Records say {expectedText}, counted {observedText} ({countDifference(item)})
                 </p>
@@ -188,7 +186,7 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
         </p>
       ) : null}
       {undoable && summary.undoRestoresWithNewBottles ? (
-        <p className="text-sm text-ink-soft">Undoing puts the sealed bottles back as new entries in stock.</p>
+        <p className="text-sm text-ink-soft">{COUNT_UNDO_NEW_ENTRIES}</p>
       ) : null}
       {waiting && !pending ? (
         <p className="rounded-lg border border-rule bg-surface-raised p-sm text-body-sm text-ink-soft">

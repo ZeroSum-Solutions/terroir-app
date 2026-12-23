@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { countProposalView } from "../proposal-view.test-helper";
 import type { CountProposalView } from "../proposal";
-import { countDifference, countItemCode, countedThings } from "./count-words";
+import { countDifference, countItemTag, countedThings } from "./count-words";
 import { endedText } from "./propose-count-step";
 
 const [bottle, sealed] = (countProposalView() as CountProposalView).items;
@@ -15,13 +15,10 @@ describe("count wording", () => {
     expect(things(0, 1)).toBe("sealed stock");
   });
 
-  it("adds a code only to items that would read the same", () => {
-    if (bottle.kind !== "bottle") throw new Error("fixture order changed");
-    const twin = { ...bottle, bottleId: "20000000-0000-4000-8000-0000000abcde" };
-    expect(countItemCode(bottle, [bottle, sealed])).toBeNull();
-    expect(countItemCode(twin, [bottle, twin, sealed])).toBe("0abcde");
-    expect(countItemCode(bottle, [bottle, twin, sealed])).toBe(bottle.bottleId.slice(-6));
-    expect(countItemCode(sealed, [bottle, twin, sealed])).toBeNull();
+  it("always says which bottle or delivery was counted", () => {
+    if (bottle.kind !== "bottle" || sealed.kind !== "sealed") throw new Error("fixture order changed");
+    expect(countItemTag({ ...bottle, bottleId: "20000000-0000-4000-8000-0000000abcde", capturedCapacityMl: 1500 })).toBe("open bottle 0abcde, holds 1,500 ml");
+    expect(countItemTag({ ...sealed, lotId: "20000000-0000-4000-8000-0000000def45" })).toBe("sealed, delivery 0def45");
   });
 
   it("gives a difference its direction", () => {

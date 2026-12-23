@@ -19,6 +19,9 @@ export type WineIdentity = {
   volumeMl: number;
 };
 
+/** A wine in stock. A read leaves the container out when it is a bottle, or not known. */
+export type StockedWine = WineIdentity & { packageKind?: string };
+
 type Scoped = { businessId: string; venueId: string };
 
 /** One sealed-stock balance: a lot at a place. Its count already includes sealed tracked bottles. */
@@ -27,7 +30,9 @@ export type StockLotRow = Scoped & {
   locationId: string;
   locationLabel: string;
   packageCount: number;
-  identity: WineIdentity;
+  identity: StockedWine;
+  /** Received, and never set up as tracked bottles: it can't be opened or counted until it is. */
+  needsSetup?: true;
 };
 
 export type BottleStatus = "sealed" | "open" | "closed";
@@ -41,7 +46,7 @@ export type StockBottleRow = Scoped & {
   status: BottleStatus;
   remainingMl: number;
   capacityMl: number;
-  identity: WineIdentity;
+  identity: StockedWine;
 };
 
 /**

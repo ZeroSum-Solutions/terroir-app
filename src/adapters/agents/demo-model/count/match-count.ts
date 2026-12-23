@@ -3,7 +3,7 @@ import type { StockGroup } from "@/domains/agents/tools/stock-on-hand";
 import { isYear } from "../follow-up/amounts";
 import { foldWords, parseOption, type Option } from "../follow-up/options";
 import type { ConfirmWhy } from "../follow-up/questions";
-import { extractCountCandidates, groupMatchesEntity, type CountCandidate } from "../stock-reader";
+import { extractCountCandidates, groupMatchesEntity, groupName, type CountCandidate } from "../stock-reader";
 import type { CountIntentDraft } from "./read-count";
 
 /** The last six characters shown for a lot or bottle: the only way to tell two deliveries of one wine in one place apart. */
@@ -11,8 +11,8 @@ const codeOf = (candidate: CountCandidate) => (candidate.kind === "bottle" ? can
 
 export function describeCandidate(candidate: CountCandidate): string {
   return candidate.kind === "bottle"
-    ? `${candidate.group.wine}, ${candidate.group.place} (open bottle ${codeOf(candidate)})`
-    : `${candidate.group.wine}, ${candidate.group.place} (sealed, delivery ${codeOf(candidate)})`;
+    ? `${groupName(candidate.group)}, ${candidate.group.place} (open bottle ${codeOf(candidate)})`
+    : `${groupName(candidate.group)}, ${candidate.group.place} (sealed, delivery ${codeOf(candidate)})`;
 }
 
 export const optionOf = (candidate: CountCandidate): Option => parseOption(describeCandidate(candidate));

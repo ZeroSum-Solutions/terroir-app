@@ -3,17 +3,20 @@ import { z } from "zod";
 import type { ReceivingDb } from "./receiving-catalog";
 import { custodyId, type CustodyScope } from "@/domains/custody/contract";
 import { parsePhysicalBottle } from "@/domains/custody/physical-command";
-import { locatedBottleSchema, stockIdentitySchema, stockLotSchema, stockObservationSchema, STOCK_ROW_CAP, StockTooLargeError, type LocatedBottle, type StockLot } from "@/domains/custody/stock-read";
+import { locatedBottleSchema, stockContainerSchema, stockIdentitySchema, stockLotSchema, stockObservationSchema, STOCK_ROW_CAP, StockTooLargeError, type LocatedBottle, type StockLot } from "@/domains/custody/stock-read";
 
 const identitySnapshotSchema = z.object({
   wine_id: custodyId, package_id: custodyId, producer_name: z.string(), wine_name: z.string(),
   vintage_kind: z.enum(["unknown", "non_vintage", "year"]), vintage_year: z.number().int().nullable(), volume_ml: z.number().int(),
+  package_kind: z.string().optional(),
 });
 export function stockIdentityFromSnapshot(value: unknown) {
   const row = identitySnapshotSchema.parse(value);
+  const container = stockContainerSchema.safeParse(row.package_kind);
   return stockIdentitySchema.parse({ wineId: row.wine_id, packageId: row.package_id,
     producerName: row.producer_name, wineName: row.wine_name, vintageKind: row.vintage_kind,
-    vintageYear: row.vintage_year, volumeMl: row.volume_ml });
+    vintageYear: row.vintage_year, volumeMl: row.volume_ml,
+    ...(container.success ? { packageKind: container.data } : {}) });
 }
 const bottleRowSchema = z.object({
   bottle_id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, lot_id: custodyId,

@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AgentEntity } from "@/domains/agents/context";
 import type { ModelMessage } from "@/domains/agents/model";
 import type { StockGroup, StockOnHandOutput } from "@/domains/agents/tools/stock-on-hand";
+import { wineWithKind } from "./follow-up/options";
 import { normalizeText } from "./parse-intent";
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -23,6 +24,8 @@ const stockEnvelopeSchema = z.object({
         locationId: z.string(),
         place: z.string(),
         evidenceIds: z.array(z.string()),
+        packageKind: z.string().optional(),
+        setupNeeded: z.array(z.string()).optional(),
         sealedPackages: z.number().int().min(0),
         openBottles: z.number().int().min(0),
         openRemainingMl: z.number().int().min(0),
@@ -35,6 +38,8 @@ const stockEnvelopeSchema = z.object({
         locationId: z.string(),
         place: z.string(),
         evidenceIds: z.array(z.string()),
+        packageKind: z.enum(["can", "bag_in_box", "keg"]).optional(),
+        setupNeeded: z.array(z.string()).optional(),
         sealedPackagesAtLeast: z.number().int().min(1).optional(),
         openBottlesAtLeast: z.number().int().min(1).optional(),
         reason: z.string(),
@@ -67,6 +72,9 @@ function safeJsonParse(text: string): unknown {
     return null;
   }
 }
+
+/** A wine as the replies name it, with its container unless that is a bottle. */
+export const groupName = (group: StockGroup) => (group.packageKind ? wineWithKind(group.wine, group.packageKind) : group.wine);
 
 /** Reads the latest `stock_on_hand` tool outcome produced after the latest user message. */
 export function readCurrentTurnStock(messages: readonly ModelMessage[]): StockTurnResult {

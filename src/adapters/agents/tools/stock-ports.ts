@@ -3,7 +3,7 @@ import type { StockIdentity } from "@/domains/custody/stock-read";
 import type { PilotScope } from "@/domains/pilot/receiving";
 import { z } from "zod";
 
-import { UNSEEN_CHECK_MAX_PLACES, type StockReadPort, type StockSnapshot, type ToolScope, type WineIdentity } from "@/domains/agents/tools";
+import { UNSEEN_CHECK_MAX_PLACES, type StockReadPort, type StockSnapshot, type StockedWine, type ToolScope } from "@/domains/agents/tools";
 import { readPhysicalStock } from "@/adapters/pilot/physical-stock";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { readStockSummary } from "@/adapters/pilot/stock-query/stock-summary";
@@ -25,11 +25,11 @@ export function pilotScope(scope: ToolScope): PilotScope {
   return { businessId: scope.businessId, venueId: scope.venueId };
 }
 
-export function wineIdentity(identity: StockIdentity): WineIdentity {
+export function wineIdentity(identity: StockIdentity): StockedWine {
   return {
     wineId: identity.wineId, packageId: identity.packageId, producerName: identity.producerName,
     wineName: identity.wineName, vintageKind: identity.vintageKind, vintageYear: identity.vintageYear,
-    volumeMl: identity.volumeMl,
+    volumeMl: identity.volumeMl, ...(identity.packageKind ? { packageKind: identity.packageKind } : {}),
   };
 }
 
@@ -105,6 +105,8 @@ async function readStockOnce(client: ReceivingDb, scope: ToolScope, now: () => D
     lots: stock.lots.map((lot) => ({
       businessId: lot.tenantId, venueId: lot.venueId, lotId: lot.lotId, locationId: lot.custodyLocationId,
       locationLabel: lot.locationLabel, packageCount: lot.packageCount, identity: wineIdentity(lot.identity),
+      // Sealed stock with no tracked bottle was never set up (the Service page’s own rule), and the database refuses a count of it (0172).
+      ...(lot.packageCount > 0 && lot.materializedCount === 0 ? { needsSetup: true as const } : {}),
     })),
     bottles: stock.bottles.map(({ bottle, custodyLocationId, locationLabel, identity }) => ({
       businessId: bottle.tenantId, venueId: bottle.venueId, bottleId: bottle.bottleId, lotId: bottle.lotId,

@@ -6,7 +6,7 @@ import {
   type AgentTool, type EvidenceRef,
 } from "./contract";
 import { evidenceRef, wineLabel } from "./labels";
-import { assertScoped, type StockSnapshot, type ToolPorts, type UnseenCount, type WineIdentity } from "./ports";
+import { assertScoped, type StockSnapshot, type ToolPorts, type StockedWine, type UnseenCount, type WineIdentity } from "./ports";
 
 const inputSchema = z.strictObject({
   packageId: toolUuid.optional().describe("Only this package (a wine in one bottle size)."),
@@ -22,6 +22,10 @@ const head = {
   locationId: toolUuid,
   place: z.string(),
   evidenceIds: z.array(z.string()).min(1),
+  /** Present only when the container is not a bottle. */
+  packageKind: z.string().optional(),
+  /** The cited lots that were received and never set up, so they can't be counted yet. */
+  setupNeeded: z.array(z.string()).min(1).optional(),
 };
 /** Every record of the package at the place is cited: these are the amounts on hand. */
 const completeGroupSchema = z.strictObject({
@@ -97,9 +101,9 @@ export type StockOnHandOutput = z.infer<typeof outputSchema>;
 export type StockFilter = { packageId?: string; wineId?: string };
 
 /** One record's share of a group: the ref that proves it and the numbers it adds. */
-type Contribution = { ref: EvidenceRef; sealed: number; open: number; ml: number };
+type Contribution = { ref: EvidenceRef; sealed: number; open: number; ml: number; needsSetup?: true };
 type Draft = { packageId: string; wineId: string; wine: string; locationId: string; place: string;
-  identity: WineIdentity; parts: Contribution[] };
+  identity: StockedWine; parts: Contribution[] };
 
 /** Fixed text: no count beyond the cited evidence is stated. */
 const PARTIAL_REASON = "More records exist than this answer can cite.";
@@ -110,9 +114,12 @@ const PARTIAL_REASON = "More records exist than this answer can cite.";
  * bounds, named so, and a zero bound is left out because it says nothing.
  */
 function settle(draft: Draft, cited: Contribution[]): StockGroup & { evidence: EvidenceRef[] } {
-  const { identity: _identity, parts, ...place } = draft;
+  const { identity, parts, ...place } = draft;
   const sum = (pick: (part: Contribution) => number) => cited.reduce((total, part) => total + pick(part), 0);
-  const cites = { evidenceIds: cited.map((part) => `${part.ref.kind}:${part.ref.id}`), evidence: cited.map((part) => part.ref) };
+  const idOf = ({ ref }: Contribution) => `${ref.kind}:${ref.id}`;
+  const setupNeeded = cited.filter((part) => part.needsSetup).map(idOf);
+  const cites = { evidenceIds: cited.map(idOf), evidence: cited.map((part) => part.ref),
+    ...(identity.packageKind && identity.packageKind !== "bottle" ? { packageKind: identity.packageKind } : {}), ...(setupNeeded.length > 0 ? { setupNeeded } : {}) };
   if (cited.length === parts.length) {
     return { coverage: "complete", ...place, sealedPackages: sum((part) => part.sealed), openBottles: sum((part) => part.open),
       openRemainingMl: sum((part) => part.ml), ...cites };
@@ -162,7 +169,7 @@ export function summarizeStock(snapshot: StockSnapshot, filter: StockFilter, cap
   checkConsistent(snapshot, slot);
 
   const drafts = new Map<string, Draft>();
-  const add = (identity: WineIdentity, locationId: string, place: string, part: Contribution) => {
+  const add = (identity: StockedWine, locationId: string, place: string, part: Contribution) => {
     const key = `${identity.packageId}@${locationId}`;
     let draft = drafts.get(key);
     if (!draft) {
@@ -175,7 +182,7 @@ export function summarizeStock(snapshot: StockSnapshot, filter: StockFilter, cap
     // A persisted zero balance holds nothing on hand, so it supports no number here.
     if (lot.packageCount === 0 || !matches(lot.identity)) continue;
     const wine = wineLabel(lot.identity);
-    add(lot.identity, lot.locationId, lot.locationLabel, { sealed: lot.packageCount, open: 0, ml: 0,
+    add(lot.identity, lot.locationId, lot.locationLabel, { sealed: lot.packageCount, open: 0, ml: 0, ...(lot.needsSetup ? { needsSetup: true as const } : {}),
       ref: evidenceRef("stock_lot", slot(lot.lotId, lot.locationId),
         `${lot.packageCount} sealed · ${wine} · ${lot.locationLabel}`, snapshot.observedAt) });
   }

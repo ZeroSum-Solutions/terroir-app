@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import {
-  COUNT_PROPOSAL_KIND, countBasisItemSchema, countDifference, countItemCode, countedThings, mlWords, proposalFailureMessage,
+  COUNT_PROPOSAL_KIND, COUNT_UNDO_NEW_ENTRIES, countBasisItemSchema, countDifference, countItemTag, countedThings, mlWords, proposalFailureMessage,
   type AnyProposalSummary, type AnyProposalView, type CountProposalView,
 } from "@/domains/agents";
 import {
@@ -177,13 +177,11 @@ export function AssistantProposalInline({ proposal, scope, onUpdated }: Props) {
               const key = item.kind === "bottle" ? `b:${item.bottleId}` : `s:${item.lotId}:${item.custodyLocationId}`;
               const wine = item.wineName?.trim() || "Unknown wine";
               const place = item.locationLabel?.trim() || "Place not named";
-              const code = countItemCode(item, countItems);
-              const tag = `${item.kind === "bottle" ? "open bottle" : "sealed bottles"}${code ? ` ${code}` : ""}`;
               return (
                 <li key={key} className={styles.countItem}>
                   <div className={styles.countItemHead}>
                     <span className={styles.countItemWine}>{wine}</span>
-                    <span className={styles.countItemPlace}>{place} · {tag}</span>
+                    <span className={styles.countItemPlace}>{place} · {countItemTag(item)}</span>
                   </div>
                   <p className={styles.countItemQty}>{formatCountQuantities(item)}</p>
                 </li>
@@ -203,6 +201,8 @@ export function AssistantProposalInline({ proposal, scope, onUpdated }: Props) {
       {current.failureCode ? (
         <p className={styles.proposalMeta} role="status">{proposalFailureMessage(current.failureCode)}</p>
       ) : null}
+
+      {canUndo && current.kind === COUNT_PROPOSAL_KIND && current.summary.undoRestoresWithNewBottles ? <p className={styles.proposalMeta}>{COUNT_UNDO_NEW_ENTRIES}</p> : null}
 
       {pending || canUndo ? (
         <label className={styles.reasonField}>
