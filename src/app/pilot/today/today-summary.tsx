@@ -54,7 +54,8 @@ export function TodaySummary({ text, partial = false, waiting, countsLoaded, onA
   );
 }
 
-function GuardedLink({ href, children }: { href: string; children: string }) {
+/** A link that lets a screen with unsaved work ask before it is left. */
+export function GuardedLink({ href, children }: { href: string; children: string }) {
   return (
     <Link className={LINK} href={href} onClick={(event) => { if (!requestWorkspaceNavigation(href)) event.preventDefault(); }}>
       {children}
