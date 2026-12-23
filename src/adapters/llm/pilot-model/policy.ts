@@ -11,10 +11,21 @@ export const ALLOWED_DATA_CLASSES = [
   "catalog_summary",
   "stock_summary",
   "conversation_text",
+  "wine_facts",
 ] as const;
 export type AllowedDataClass = (typeof ALLOWED_DATA_CLASSES)[number];
 
-export const DEFAULT_ALLOWED_DATA_CLASSES: readonly AllowedDataClass[] = ALLOWED_DATA_CLASSES;
+/**
+ * Written out, so a new class is never sent by default. `wine_facts`, a venue's
+ * recorded wine facts, leaves only when a policy names it.
+ */
+export const DEFAULT_ALLOWED_DATA_CLASSES: readonly AllowedDataClass[] = [
+  "screen_route",
+  "entity_ref",
+  "catalog_summary",
+  "stock_summary",
+  "conversation_text",
+];
 export const DEFAULT_MAX_OUTBOUND_CHARS = 12_000;
 export const DEFAULT_DEADLINE_MS = 15_000;
 export const DEFAULT_STEP_COST_CENTS = 1;

@@ -74,6 +74,7 @@ export function startTurnTrace(trace: string, now: () => number = Date.now): Tur
       watched = model;
       return {
         next: (input, signal) => { steps += 1; return model.next(input, signal); },
+        ...(model.repeatsHistory === undefined ? {} : { repeatsHistory: model.repeatsHistory }),
         ...(model.report ? { report: () => model.report!() } : {}),
       };
     },
