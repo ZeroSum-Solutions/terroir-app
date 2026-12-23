@@ -4,7 +4,8 @@ import { readPhysicalStock } from "./physical-stock";
 import type { ReceivingDb } from "./receiving-catalog";
 import { custodyId, sameScope, type CustodyScope } from "@/domains/custody/contract";
 import { createInventoryCsv, exportPlaceSchema, type ExportPlace } from "@/domains/custody/inventory-export";
-import { pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
+import { EXPORT_TOO_LARGE_MESSAGE, StockTooLargeError } from "@/domains/custody/stock-read";
+import { NO_STORE, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
 
 const placeRow = z.object({ id: custodyId, tenant_id: custodyId, venue_id: custodyId, parent_location_id: custodyId.nullable(),
   kind: z.enum(["venue", "room", "bin"]), name: z.string(), active: z.literal(true) });
@@ -35,14 +36,24 @@ export async function readInventoryExport(request: Request, now: () => Date = ()
   const expectedActor = request.headers.get("X-Terroir-Actor-User");
   if (expectedActor !== null && (!custodyId.safeParse(expectedActor).success || expectedActor !== context.actorUserId)) return { kind: "response", response: pilotJson("Sign in to the original venue before exporting.", 403) } as const;
   const startedAt = now().toISOString();
-  const stock = await readPhysicalStock(context.client, context.scope, now);
+  /** Null while the same person still has the same venue. */
+  const lostAccess = async () => {
+    const final = await resolvePilotScope(request, context.client);
+    if (final.kind === "response") return final;
+    const currentScope = { actorId: final.actorId, tenantId: final.context.businessId, venueId: final.context.venueId };
+    return final.actorUserId === context.actorUserId && sameScope(currentScope, context.scope) ? null
+      : { kind: "response", response: pilotJson("Venue access changed. Request a new export.", 403) } as const;
+  };
+  let stock;
+  try { stock = await readPhysicalStock(context.client, context.scope, now); } catch (error) {
+    if (!(error instanceof StockTooLargeError)) throw error;
+    return await lostAccess() ?? { kind: "response", response: Response.json({ code: "stock_too_large", message: EXPORT_TOO_LARGE_MESSAGE }, { status: 413, headers: NO_STORE }) } as const;
+  }
   const places = await readInventoryPlaces(context.client, context.scope);
   const observation = { startedAt, completedAt: now().toISOString(), consistency: "multiquery" as const };
   const output = createInventoryCsv({ ...stock, observation, scope: context.scope, actorUserId: context.actorUserId,
     context: { businessName: context.context.businessName, venueName: context.context.venueName } }, places);
-  const final = await resolvePilotScope(request, context.client);
-  if (final.kind === "response") return final;
-  const currentScope = { actorId: final.actorId, tenantId: final.context.businessId, venueId: final.context.venueId };
-  if (final.actorUserId !== context.actorUserId || !sameScope(currentScope, context.scope)) return { kind: "response", response: pilotJson("Venue access changed. Request a new export.", 403) } as const;
+  const denied = await lostAccess();
+  if (denied) return denied;
   return { kind: "export", ...output, actorUserId: context.actorUserId, scope: context.scope } as const;
 }
