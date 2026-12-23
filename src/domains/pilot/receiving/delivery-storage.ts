@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { receivingId, receivingScopeSchema, receivingStorage, scopeStorageKey, type ReceivingScope, type DraftStorage } from "./review-draft";
-import { deliveryDraftSchema, deliveryRowSchema, emptyDelivery, newDeliveryRow, releaseDeliveryRow, type DeliveryDraft, type DeliverySubmission } from "./delivery-review";
+import { deliveryDraftSchema, deliveryIssues, deliveryRowSchema, emptyDelivery, newDeliveryRow, rechooseDeliveryRow, releaseDeliveryRow, type DeliveryDraft, type DeliverySubmission } from "./delivery-review";
 import { parseReceivingCsvTable } from "./reviewed-csv";
 import type { LookupCandidateView } from "@/app/pilot/receiving/receiving-api";
 const legacySchema = z.strictObject({ version: z.literal(1), scope: receivingScopeSchema, text: z.string().max(65536), activeRow: z.number().int().min(2).max(101).nullable(),
@@ -51,6 +51,15 @@ export function adoptLegacyPending(draft: DeliveryDraft, pending: DeliveryPendin
     throw new Error("delivery_pending_conflict");
   }
   if (draft.rows.length >= 101 || draft.rows.some(row => row.status === "prepared" || row.status === "legacy_pending")) throw new Error("delivery_pending_conflict");
+  const opened = draft.rows.find(row => row.id === pending.submission.operationKey && row.status === "review");
+  if (opened) {
+    // Another tab put this copy back after its row was opened again. The row takes the request back exactly, under its old key, so that sending it again lets the
+    // server decide. Numbers changed since may not fit the request: the row is then held as a request without a checked row.
+    const { submission, candidate } = pending, row = { ...opened, product: opened.candidate && opened.candidate.packageId !== candidate.packageId ? candidate.wineName : opened.product, candidate, operationKey: submission.operationKey, submission, accepted: String(submission.packageCount),
+      sourceRef: submission.sourceRef, revision: opened.revision + 1, confirmedRevision: opened.revision + 1 };
+    const held = { ...row, status: deliveryIssues(row).length ? "legacy_pending" as const : "prepared" as const };
+    return deliveryDraftSchema.parse({ ...draft, activeRowId: row.id, rows: draft.rows.map(item => item.id === row.id ? held : item) });
+  }
   const sourceRow = Array.from({ length: 101 }, (_, index) => index + 1).find(index => !draft.rows.some(row => row.sourceRow === index));
   if (!sourceRow) throw new Error("delivery_pending_conflict");
   const row = { ...newDeliveryRow(pending.submission.operationKey, sourceRow, pending.candidate.wineName, pending.submission.sourceRef),
@@ -122,7 +131,7 @@ function writeDeliveryDraft(draft: DeliveryDraft, target: DraftStorage | null, a
         // Safety of this arm rests on its callers. Three have proof that no ledger operation exists for the key: the post-discard release in
         // useReceiving, and in the list's save run (or, for a withdrawn approval, the entry form) a server refusal that proves it or a request that was never sent. The fourth, `reopenRow`, has
         // no proof: a person looked at the past receipts first, and the row gets a new key. Do not add a caller without one of these.
-        if (old.status === "prepared" && next.status === "review") { if (JSON.stringify(next) !== JSON.stringify(releaseDeliveryRow(old))) return false; } // only the exact release
+        if (old.status === "prepared" && next.status === "review") { if (![releaseDeliveryRow(old), rechooseDeliveryRow(old)].some(row => JSON.stringify(next) === JSON.stringify(row))) return false; } // only the exact release, with or without its wine
         else if (["prepared", "legacy_pending"].includes(old.status)) {
           const normalized = (row: typeof old) => ({ ...row, status: "prepared", receipt: null, legacyReceiptId: null });
           if (!([old.status, old.status === "prepared" ? "recorded" : "legacy_recorded"].includes(next.status)) || JSON.stringify(normalized(old)) !== JSON.stringify(normalized(next))) return false;

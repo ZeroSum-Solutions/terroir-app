@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { receivingScopeSchema, type ReceivingDraft } from "@/domains/pilot/receiving/review-draft";
-import { confirmDeliveryRow, deliveryDraftSchema, editDeliveryRow, emptyDelivery, newDeliveryRow, prepareDeliveryRow, recordDeliveryRow, releaseDeliveryRow, zeroDeliveryRow,
+import { confirmDeliveryRow, deliveryDraftSchema, editDeliveryRow, emptyDelivery, newDeliveryRow, prepareDeliveryRow, rechooseDeliveryRow, recordDeliveryRow, releaseDeliveryRow, zeroDeliveryRow,
   type DeliveryDraft, type DeliveryPatch, type DeliveryRow } from "@/domains/pilot/receiving/delivery-review";
 import { importDeliveryList } from "@/domains/pilot/receiving/delivery-import";
 import { adoptLegacyPending, readDeliveryDraftSnapshot, safeDeliverySubmission, saveDeliveryDraftAgainst, type DeliveryDraftSnapshot } from "@/domains/pilot/receiving/delivery-storage";
@@ -103,6 +103,14 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
       return restoreRef.current(row) !== false;
     } catch { return false; }
   }
+  /** Opens a prepared row for changes in one write, without the wine and key that were refused, and shows it in the entry form. */
+  function rechoose(id: string) {
+    try { const draft = current(), row = draft.rows.find(item => item.id === id); if (!row) return false;
+      const next = rechooseDeliveryRow(row);
+      if (!retain({ ...draft, activeRowId: id, rows: draft.rows.map(item => item.id === id ? next : item) })) { update({ ...ref.current, draft }); return false; }
+      return restoreRef.current(next) !== false;
+    } catch { return false; }
+  }
   function prepare(submission: ReceiptSubmission) { try { const row = current().rows.find(item => item.operationKey === submission.operationKey); return row ? changeRow(prepareDeliveryRow(row, safeDeliverySubmission(submission))) : false; } catch { return false; } }
   /** True when nothing needed releasing or the released row was retained; false when retention failed. */
   function release(operationKey: string) {
@@ -132,7 +140,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
   function purgeAccess() { ++generation.current; suspended.current = false; hidden.current = null; update({ identity: null, draft: null, snapshot: null, blocked: true, notice: "" }); }
   return { ...live, resumeAccess, purgeAccess, canLeave: () => !(ref.current.draft && (suspended.current || ref.current.blocked)), row: live.draft?.rows.find(row => row.id === live.draft?.activeRowId) ?? null,
     /** A pasted list is open but no row is chosen, so a wine has nowhere to go. */
-    needsRow: live.draft?.kind === "csv" && !live.draft.rows.some(row => row.id === live.draft?.activeRowId), bind, edit, select, changeRows, prepare, release, acknowledge,
+    needsRow: live.draft?.kind === "csv" && !live.draft.rows.some(row => row.id === live.draft?.activeRowId), bind, edit, select, rechoose, changeRows, prepare, release, acknowledge,
     /** The rows as they were last kept, also while a save is running and the screen has not caught up. */
     keptRows: () => ref.current.draft?.rows ?? [],
     confirm: () => { try { const row = active(); return row ? changeRow(confirmDeliveryRow(row)) : false; } catch { return false; } },

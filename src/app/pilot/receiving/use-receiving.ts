@@ -253,8 +253,9 @@ export function useReceiving(initialScope?: Selection) {
   async function confirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!scope || !attempt || recoveryBlocked || costBlocked || selectingRef.current || workingRef.current !== null) return;
-    const count = Number(packageCount);
-    const reference = sourceRef.trim();
+    // Checked before the row is touched: a copy this page doesn't know came from another tab, and a second key next to it could not be read back.
+    if (!pending && readPendingReceipt(scope).kind !== "none") { setRecoveryBlocked(true); setNotice("This browser holds a copy of an earlier receipt, so nothing was sent. Reload this page to finish that one first."); return; }
+    const count = Number(packageCount), reference = sourceRef.trim();
     if (!pending && packageCount === "0") {
       const row = delivery.row;
       if (!row || row.confirmedRevision !== row.revision || deliveryIssues(row).length) { setNotice("Check every number first, and say why anything differs."); return; }
@@ -272,9 +273,7 @@ export function useReceiving(initialScope?: Selection) {
       finally { if (generation === generationRef.current) { workingRef.current = null; setBusy(false); } }
       return;
     }
-    if (!pending && (!/^[0-9]{1,10}$/.test(packageCount) || !Number.isInteger(count) || count < 1 || count > 2_147_483_647 || !isLedgerText(reference, 400))) {
-      setNotice("Enter a whole number and the invoice or delivery note number."); return;
-    }
+    if (!pending && (!/^[0-9]{1,10}$/.test(packageCount) || !Number.isInteger(count) || count < 1 || count > 2_147_483_647 || !isLedgerText(reference, 400))) { setNotice("Enter a whole number and the invoice or delivery note number."); return; }
     const submission: ReceiptSubmission = pending?.submission ?? {
       operationKey: attempt.operationKey, approvalId: attempt.candidate.approvalId,
       packageId: attempt.candidate.packageId, packageCount: count, packageVolumeMl: attempt.candidate.volumeMl,

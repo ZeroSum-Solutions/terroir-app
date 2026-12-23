@@ -329,8 +329,9 @@ describe("C8 discarding a prepared request also releases its delivery row", () =
   });
   it("keeps a receipt with a cost locked when its wine is no longer approved, until the person discards the cost", async () => {
     await mount(); await startCost();
-    vi.mocked(fetch).mockImplementation(async (raw, init) => new URL(String(raw), "http://localhost").pathname === "/api/pilot/receiving" ? response({ code: "stock_approval_unavailable", message: "Unavailable" }, 503) : fetcher(raw, init));
+    vi.mocked(fetch).mockImplementation(async (raw, init) => new URL(String(raw), "http://localhost").pathname === "/api/pilot/receiving" ? (submissions.push(JSON.parse(String(init?.body))), response({ code: "stock_approval_unavailable", message: "Unavailable" }, 503)) : fetcher(raw, init));
     await act(async () => value.confirm(event));
+    expect(submissions).toHaveLength(1); expect(submissions[0]).toMatchObject({ operationKey: record!.submission!.operationKey, costRecord: { id: record!.id, revision: record!.revision } }); expect(value.notice).toBe("Unavailable");
     expect(record?.state).toBe("prepared"); expect(value.pending).not.toBeNull(); expect(value.delivery.row?.status).toBe("prepared"); expect(value.recoveryBlocked).toBe(false);
     await act(async () => { await value.cost.abandon(); });
     expect(value.pending).toBeNull(); expect(value.delivery.row?.status).toBe("review"); expect(value.sourceRef).toBe("Invoice");

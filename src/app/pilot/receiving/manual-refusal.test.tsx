@@ -50,6 +50,12 @@ async function mount() { container = document.createElement("div"); document.bod
 async function reload() { await act(async () => root.unmount()); container.remove(); await mount(); }
 async function check() { await act(async () => [...container.querySelectorAll("button")].find((button) => button.textContent === "These numbers are right")!.click()); }
 const find = () => press("[data-pilot-receiving-search]"), send = () => press("[data-pilot-receiving-confirm]");
+/** The retry is off, and neither a second click nor the form itself sends anything. */
+async function expectNothingMoreSent() {
+  const sent = posts.length, button = container.querySelector<HTMLButtonElement>("[data-pilot-receiving-confirm]"); if (!button) return;
+  expect(button.disabled).toBe(true); await send();
+  await act(async () => button.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))); await settle(); expect(posts).toHaveLength(sent);
+}
 /** Eight ordered, seven arrived, one turned away: six accepted, with a reason. */
 async function enter() {
   await mount(); await type("receiving-query", "River Red"); await find();
@@ -104,6 +110,71 @@ describe("a manual receipt whose wine left the list before it was saved", () => 
     await enter(); approval = REAPPROVED;
     const stuck = vi.spyOn(localStorage, "removeItem").mockImplementation(() => { throw new Error("storage unavailable"); });
     await send(); expect(copies()).toBe(1); expect(input("receiving-query").disabled).toBe(true); expect(notice()).toContain("Reload this page");
-    stuck.mockRestore(); await reload(); await send(); expectReleased();
+    await expectNothingMoreSent(); stuck.mockRestore(); await reload(); await send(); expectReleased();
+  });
+  /** A browser that keeps `writes` more changes once the refusal is in, and then none. */
+  function failingAfter(writes: number) {
+    const real = { set: localStorage.setItem.bind(localStorage), remove: localStorage.removeItem.bind(localStorage) };
+    const count = () => { if (posts.length && writes-- <= 0) throw new Error("storage unavailable"); };
+    const spies = [vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => { count(); real.set(key, value); }), vi.spyOn(localStorage, "removeItem").mockImplementation((key) => { count(); real.remove(key); })];
+    return () => spies.forEach((spy) => spy.mockRestore());
+  }
+  // The steps are: the copy goes, the delivery row opens, the entry form is kept. Later numbers are there so that an added write is tested too.
+  it.each([[0, "sent"], [1, "sent"], [2, "edited"], [3, "edited"], [4, "edited"], [5, "edited"]] as const)("keeps every number when the browser stops keeping changes after %i writes, and after a reload the receipt can only be %s", async (writes, next) => {
+    await enter(); approval = REAPPROVED; const works = failingAfter(writes); await send();
+    if (writes < 3) { expect(notice()).toContain("Reload this page"); expect(notice()).not.toContain("Nothing was added to stock"); expect(input("receiving-query").disabled).toBe(true); await expectNothingMoreSent(); }
+    works(); await reload();
+    expect(["receiving-count", "receiving-source"].map((name) => input(name)?.value)).toEqual(next === "sent" ? ["6", "INV-42"] : [undefined, undefined]);
+    expect(input("receiving-query").disabled).toBe(next === "sent"); expect(container.querySelector("[data-pilot-receiving-confirm]") !== null).toBe(next === "sent");
+    if (next === "sent") { expect(input("receiving-count").disabled).toBe(true); await send(); expect(posts).toHaveLength(2); expect(posts[1]).toEqual(posts[0]); expectReleased(); }
+    await expectSavedOnceAfterChoosingAgain();
+  });
+  /** Two tabs hold the same receipt: the other one puts the browser's copy back between this tab removing it and opening the row. */
+  async function copyComesBack() {
+    await enter(); approval = REAPPROVED;
+    const set = localStorage.setItem.bind(localStorage), remove = localStorage.removeItem.bind(localStorage); let copy: [string, string] | null = null;
+    const spies = [vi.spyOn(localStorage, "removeItem").mockImplementation((key) => { if (key.startsWith("terroir:pending-receipt:")) copy = [key, localStorage.getItem(key)!]; remove(key); }),
+      vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => { if (copy) set(...copy); copy = null; set(key, value); })];
+    await send(); spies.forEach((spy) => spy.mockRestore()); expect(copies()).toBe(1); expect(input("receiving-query").disabled).toBe(false);
+  }
+  async function expectSameRequestAgain() {
+    await reload(); expect(copies()).toBe(1); expect(input("receiving-query").disabled).toBe(true); expect(input("receiving-count").value).toBe("6"); expect(input("receiving-source").value).toBe("INV-42");
+    const sent = posts.length; await send(); expect(posts).toHaveLength(sent + 1); expect(posts.at(-1)).toEqual(posts[0]);
+  }
+  it("sends the same request again after a reload when another tab put its copy back, and opens once the server refuses it", async () => {
+    await copyComesBack(); await expectSameRequestAgain(); expectReleased(); await expectSavedOnceAfterChoosingAgain();
+  });
+  it("is confirmed, not opened, when the copy another tab put back is in stock", async () => {
+    await copyComesBack(); stock.set(posts[0].operationKey, posts[0]); await expectSameRequestAgain();
+    expect(stock.size).toBe(1); expect(copies()).toBe(0); expect(container.querySelector("[data-pilot-receiving-recorded]")).not.toBeNull();
+  });
+  it("sends nothing new while a copy another tab put back is waiting, and sends that copy after a reload", async () => {
+    await copyComesBack(); await find(); await check(); await send();
+    expect(posts).toHaveLength(1); expect(notice()).toContain("Reload this page"); await expectSameRequestAgain(); expectReleased(); await expectSavedOnceAfterChoosingAgain();
+  });
+  it("keeps the copy another tab put back as it was sent, also when the numbers were changed since", async () => {
+    await copyComesBack(); await find(); await type("receiving-count", "5"); await type("delivery-excluded", "2"); await expectSameRequestAgain();
+    expect(stock.size).toBe(0);
+  });
+  it("says nothing about the stock when another tab has already chosen the wine again and saved the receipt", async () => {
+    await enter(); approval = REAPPROVED;
+    vi.mocked(fetch).mockImplementation(async (raw, init) => {
+      const answer = await server(raw, init); if (init?.method !== "POST") return answer;
+      // The other tab opened the row, saved it under a new key and cleared its copy before this refusal arrived.
+      const key = Object.keys(localStorage).find((name) => name.includes(":delivery:v1:"))!, draft = JSON.parse(localStorage.getItem(key)!), row = draft.rows[0], again = { ...posts[0], operationKey: id(802), approvalId: REAPPROVED };
+      stock.set(again.operationKey, again); Object.keys(localStorage).filter((name) => name.startsWith("terroir:pending-receipt:")).forEach((name) => localStorage.removeItem(name));
+      localStorage.setItem(key, JSON.stringify({ ...draft, activeRowId: null, rows: [{ ...row, status: "recorded", operationKey: again.operationKey, submission: again, candidate: { ...row.candidate, approvalId: REAPPROVED }, receipt: { operationKey: again.operationKey, receiptId: id(900), committedAt: "2026-12-22T00:00:00Z" } }] }));
+      return answer;
+    });
+    await send(); expect(stock.size).toBe(1); expect(notice()).toContain("Reload this page"); expect(notice()).not.toContain("Nothing was added to stock");
+    await reload(); expect(copies()).toBe(0); expect(input("receiving-query").disabled).toBe(false);
+  });
+  it("keeps a receipt from before the delivery list as it was sent, and says nothing about the stock", async () => {
+    answers = ["never arrived"]; await enter(); await send(); await act(async () => root.unmount()); container.remove();
+    Object.keys(localStorage).filter((key) => !key.startsWith("terroir:pending-receipt:")).forEach((key) => localStorage.removeItem(key));
+    approval = REAPPROVED; await mount(); await send(); expect(posts).toHaveLength(2); expect(posts[1]).toEqual(posts[0]);
+    const row = JSON.parse(localStorage.getItem(Object.keys(localStorage).find((key) => key.includes(":delivery:v1:"))!)!).rows[0]; expect(row).toMatchObject({ status: "legacy_pending", submission: posts[0] });
+    expect(copies()).toBe(1); expect(notice()).not.toBe(""); expect(notice()).not.toContain("Nothing was added to stock");
+    const retry = container.querySelector<HTMLButtonElement>("[data-pilot-receiving-confirm]")!; expect(retry.textContent).toBe("Retry saved receipt"); expect(retry.disabled).toBe(false);
   });
 });
