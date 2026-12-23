@@ -1,5 +1,8 @@
--- Down 0182: removes the rule only. Actors it disabled stay disabled: nothing records which rule disabled an actor, and
+-- Down 0182: removes the two triggers only. Actors it disabled stay disabled: nothing records which rule disabled an actor, and
 -- turning one on would give access back to a deleted account.
+-- postgres does not own auth.users. Supabase lets it drop a trigger there (supautils.drop_trigger_grants).
+drop trigger actors_account_usable_trg on public.actors;
+drop function setup_internal.keep_actor_off_without_account();
 drop trigger on_auth_account_unusable on auth.users;
 drop function setup_internal.disable_actor_with_account();
 -- The four membership functions go back to their earlier text, so a deleted account can use them again until its token ends.
@@ -15,7 +18,7 @@ AS $function$
   );
 $function$
 ;
-CREATE OR REPLACE FUNCTION public.is_member_with_role(r_id uuid, required membership_role)
+CREATE OR REPLACE FUNCTION public.is_member_with_role(r_id uuid, required public.membership_role)
  RETURNS boolean
  LANGUAGE sql
  STABLE SECURITY DEFINER
@@ -42,7 +45,7 @@ AS $function$
   select restaurant_id from public.memberships where user_id = auth.uid();
 $function$
 ;
-CREATE OR REPLACE FUNCTION public.member_restaurant_ids_with_role(required membership_role)
+CREATE OR REPLACE FUNCTION public.member_restaurant_ids_with_role(required public.membership_role)
  RETURNS SETOF uuid
  LANGUAGE sql
  STABLE SECURITY DEFINER

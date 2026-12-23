@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Pure text guard checks only; no PostgreSQL parse, execution or concurrency proof."""
+from pathlib import Path
+import re
+import unittest
+ROOT=Path(__file__).resolve().parents[3]
+HERE=Path(__file__).resolve().parent
+UP=(ROOT/'supabase/migrations/0182_disable_actor_with_account.sql').read_text()
+DOWN=(ROOT/'supabase/migrations/down/0182_disable_actor_with_account.down.sql').read_text()
+SUITE=(ROOT/'supabase/tests/0182_actor_follows_account.sql').read_text()
+HELD=['delete-account.sql','create-own.sql','invite.sql','turn-on.sql']
+def schedule(name):return (HERE/name).read_text()
+def one_time_update(text):
+    found=re.findall(r'^update public\.actors a set disabled_at=now\(\) from auth\.users u\n.*?;$',text,re.S|re.M)
+    if len(found)!=1:raise AssertionError(f'{len(found)} one-time updates')
+    return found[0]
+class AccountConcurrencySource(unittest.TestCase):
+    def test_the_actor_trigger_locks_the_account_for_share(self):
+        body=re.search(r'create function setup_internal\.keep_actor_off_without_account\(.*?end \$\$;',UP,re.S).group()
+        self.assertIn('where u.id=new.auth_user_id for share;',body)
+        self.assertNotIn('key share',body)
+        self.assertIn('if usable is not true then new.disabled_at:=now();end if;',body)
+        self.assertIn('before insert or update of auth_user_id,disabled_at on public.actors',UP)
+    def test_both_triggers_are_in_place_before_the_one_time_update(self):
+        update=UP.index(one_time_update(UP))
+        self.assertLess(UP.index('create trigger on_auth_account_unusable '),update)
+        self.assertLess(UP.index('create trigger actors_account_usable_trg '),update)
+    def test_the_forward_suite_runs_the_same_one_time_update(self):
+        self.assertEqual(one_time_update(SUITE),one_time_update(UP))
+    def test_the_down_file_removes_both_triggers_and_functions(self):
+        for line in ['drop trigger actors_account_usable_trg on public.actors;','drop trigger on_auth_account_unusable on auth.users;',
+         'drop function setup_internal.keep_actor_off_without_account();','drop function setup_internal.disable_actor_with_account();']:
+            self.assertIn(line,DOWN)
+    def test_schedules_hold_their_transactions_open(self):
+        for name in HELD:
+            code=re.sub(r'--[^\n]*','',schedule(name)).lower()
+            self.assertEqual(code.count('begin;'),1,name)
+            self.assertNotRegex(code,r'\b(commit|rollback)\b',name)
+    def test_checks_look_at_the_stored_rows(self):
+        for name in ['check-refused.sql','check-turned-off.sql','check-stays-off.sql']:
+            self.assertIn('RACE_0182_ACCOUNT_NOT_DELETED',schedule(name))
+        self.assertIn('RACE_0182_ACTOR_LEFT',schedule('check-refused.sql'))
+        for name in ['check-turned-off.sql','check-stays-off.sql']:self.assertIn('RACE_0182_ACTOR_ON',schedule(name))
+    def test_every_file_uses_only_its_own_synthetic_ids(self):
+        for path in HERE.glob('*.sql'):
+            text=path.read_text()
+            for found in re.findall(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-",text):self.assertEqual(found,'f1829000-0000-4000-8000-',path.name)
+            for found in re.findall(r"[\w%-]+@[\w.]+",text):self.assertTrue(found.startswith('race-0182-') and found.endswith('@example.test'),path.name)
+if __name__=='__main__':unittest.main()

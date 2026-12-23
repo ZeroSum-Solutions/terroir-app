@@ -338,7 +338,11 @@ set local role authenticated;
 select pg_temp.as_user(1);
 select throws_ok(format($$select public.pilot_team_revoke(%L,%L)$$,(select id from s_ids where name='create'),(select id from s_ids where name='grant1')),'55000','TEAM_LAST_OWNER','the last live owner cannot leave');
 reset role;
-update auth.users set deleted_at=null,is_anonymous=true where id=pg_temp.user_id(14);
+-- Back to a counted owner first, so that the next change is what stops the count.
+update auth.users set deleted_at=null where id=pg_temp.user_id(14);
+update public.actors set disabled_at=null where auth_user_id=pg_temp.user_id(14);
+select is(setup_internal.other_owner_count((select id from s_ids where name='create'),(select id from s_ids where name='grant1')),1::bigint,'the restored owner, turned on again, counts');
+update auth.users set is_anonymous=true where id=pg_temp.user_id(14);
 select is(setup_internal.other_owner_count((select id from s_ids where name='create'),(select id from s_ids where name='grant1')),0::bigint,'an anonymous owner does not count');
 update auth.users set is_anonymous=false where id=pg_temp.user_id(14);
 -- 0182 turned the actor off with the account; restoring the account does not turn it on.

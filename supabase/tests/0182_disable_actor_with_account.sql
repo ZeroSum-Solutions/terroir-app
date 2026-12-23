@@ -19,6 +19,7 @@ create function pg_temp.approval(i integer) returns uuid language sql immutable 
 create function pg_temp.as_user(i integer) returns void language sql as $$
  select set_config('request.jwt.claims',jsonb_build_object('sub',pg_temp.account(i),'role','authenticated')::text,true) $$;
 create function pg_temp.disabled(i integer) returns timestamptz language sql security definer as $$ select disabled_at from public.actors where id=pg_temp.person(i) $$;
+create function pg_temp.long_ago() returns timestamptz language sql immutable as $$ select '2026-01-02T03:04:05Z'::timestamptz $$;
 create temporary table kept(name text primary key,r jsonb);
 create temporary table calls(n integer generated always as identity,name text unique,call text,when_gone text,when_off text,when_on text not null default 'accepted');
 grant all on kept,calls to authenticated;
@@ -60,7 +61,7 @@ values(pg_temp.approval(4),pg_temp.package(4),pg_temp.b(),pg_temp.v(),'synthetic
 insert into auth.users(id,aud,role,email,email_confirmed_at,created_at,updated_at) values('f1821000-0000-4000-9000-000000000003','authenticated','authenticated','setup-182@example.test',now(),now(),now());
 create function pg_temp.other_grant() returns uuid language sql security definer as $$ select id from public.scope_grants where actor_id=pg_temp.person(4) and tenant_id=pg_temp.b() and revoked_at is null limit 1 $$;
 select setup_internal.insert_grant(pg_temp.person(1),pg_temp.b(),null,'owner',pg_temp.person(1));
-update public.actors set disabled_at='2026-01-02T03:04:05Z' where id=pg_temp.person(3);
+update public.actors set disabled_at=pg_temp.long_ago() where id=pg_temp.person(3);
 
 set local role authenticated;
 select pg_temp.as_user(1);
@@ -180,13 +181,15 @@ update calls set when_on='23505 STOCK_OPERATION_CONFLICT' where name='draft a de
 select is(pg_temp.try(call),when_on,'normal account: '||name) from calls order by n;
 select is(pg_temp.rows_seen(),'6 3 3 1 2 1','normal account: row security shows bottles, deliveries, approvals, settings, venues and itself');
 insert into kept values('summary',public.pilot_stock_summary(pg_temp.b(),pg_temp.v(),null,50));
-select isnt(pg_temp.r('summary'),public.pilot_stock_summary(pg_temp.b(),pg_temp.k(999),null,50),'normal account: the stock summary has rows');
+select ok(jsonb_array_length(pg_temp.r('summary')->'rows')>0 and (pg_temp.r('summary')->>'total')::integer>0,'normal account: the stock summary has rows');
 select is(pg_temp.disabled(1),null,'normal account: the actor is on');
 
--- An ordinary sign-in changes the account and nothing else.
+-- An ordinary sign-in changes the account and does not write the actor row at all: its place in the table is the same.
 reset role;
+insert into kept select 'actor row',jsonb_build_object('ctid',ctid::text) from public.actors where id=pg_temp.person(1);
 update auth.users set last_sign_in_at=now(),updated_at=now() where id=pg_temp.account(1);
 select is(pg_temp.disabled(1),null,'a sign-in leaves the actor on');
+select is((select ctid::text from public.actors where id=pg_temp.person(1)),pg_temp.r('actor row')->>'ctid','a sign-in does not write the actor row');
 
 -- Deleted. The refusals are the ones each writer already gives.
 update auth.users set deleted_at=now() where id=pg_temp.account(1);
@@ -194,17 +197,22 @@ select is(pg_temp.disabled(1),now(),'deleting the account turns the actor off in
 set local role authenticated;
 select is(pg_temp.try(call),when_gone,'deleted account: '||name) from calls order by n;
 select is(pg_temp.rows_seen(),'0 0 0 0 0 0','deleted account: row security shows nothing');
-select is(public.pilot_stock_summary(pg_temp.b(),pg_temp.v(),null,50),public.pilot_stock_summary(pg_temp.b(),pg_temp.k(999),null,50),'deleted account: the stock summary is empty');
+select is(public.pilot_stock_summary(pg_temp.b(),pg_temp.v(),null,50),jsonb_build_object('rows','[]'::jsonb,'next',null,'total',0,'fingerprint',md5('')),'deleted account: the stock summary is empty');
 
--- Restored. The actor stays off until a database administrator turns it on.
+-- Every change in this file has the same now(), so the actor gets an older time first: a later write to it would show.
 reset role;
+update public.actors set disabled_at=pg_temp.long_ago() where id=pg_temp.person(1);
+update auth.users set updated_at=now() where id=pg_temp.account(1);
+select is(pg_temp.disabled(1),pg_temp.long_ago(),'another change to a deleted account does not write the actor again');
+-- Restored. The actor stays off until a database administrator turns it on.
 update auth.users set deleted_at=null where id=pg_temp.account(1);
-select is(pg_temp.disabled(1),now(),'restoring the account leaves the actor off');
+select is(pg_temp.disabled(1),pg_temp.long_ago(),'restoring the account leaves the actor off, with its own time');
 set local role authenticated;
 select is(pg_temp.try(call),when_off,'restored account: '||name) from calls order by n;
 select is(pg_temp.rows_seen(),'0 0 0 0 0 0','restored account: row security shows nothing');
 reset role;
 update public.actors set disabled_at=null where auth_user_id=pg_temp.account(1);
+select is(pg_temp.disabled(1),null,'an administrator turns the actor on for a restored account');
 set local role authenticated;
 select is(pg_temp.try(call),when_on,'turned on again by an administrator: '||name) from calls order by n;
 
@@ -215,17 +223,18 @@ select is(pg_temp.disabled(1),now(),'an account that becomes anonymous turns the
 set local role authenticated;
 select is(pg_temp.try(call),when_gone,'anonymous account: '||name) from calls order by n;
 select is(pg_temp.rows_seen(),'0 0 0 0 0 0','anonymous account: row security shows nothing');
--- An actor turned on for an account that is still unusable goes off again at the next change to the account.
+-- An actor cannot be turned on while the account is unusable: the row is written, with a new time.
 reset role;
+update public.actors set disabled_at=pg_temp.long_ago() where id=pg_temp.person(1);
 update public.actors set disabled_at=null where id=pg_temp.person(1);
-update auth.users set updated_at=now() where id=pg_temp.account(1);
-select is(pg_temp.disabled(1),now(),'an actor turned on too early goes off again');
+select is(pg_temp.disabled(1),now(),'an actor turned on too early stays off');
+update public.actors set disabled_at=pg_temp.long_ago() where id=pg_temp.person(1);
 update auth.users set is_anonymous=false where id=pg_temp.account(1);
-select is(pg_temp.disabled(1),now(),'and stays off when the account is no longer anonymous');
+select is(pg_temp.disabled(1),pg_temp.long_ago(),'and stays off, with its own time, when the account is no longer anonymous');
 
 -- Already disabled, and everyone else.
 update auth.users set deleted_at=now() where id=pg_temp.account(3);
-select is(pg_temp.disabled(3),'2026-01-02T03:04:05Z'::timestamptz,'an actor that was already off keeps its own time');
+select is(pg_temp.disabled(3),pg_temp.long_ago(),'an actor that was already off keeps its own time');
 select is((select count(*)::integer from public.actors where id in (pg_temp.person(2),pg_temp.person(4),pg_temp.person(5)) and disabled_at is null),3,'other people are not touched');
 set local role authenticated;
 select pg_temp.as_user(4);
@@ -274,6 +283,9 @@ reset role; update auth.users set is_anonymous=false where id='f1821000-0000-400
 select is(pg_temp.try(call),'accepted','older screens, restored account: '||name) from old_calls order by n;
 select is(pg_temp.old_rows(),'1 1 1','older screens, restored account: its rows are back');
 reset role;
-select ok(p.prosecdef and pg_get_userbyid(p.proowner)='postgres' and has_function_privilege('authenticated',p.oid,'EXECUTE') and not has_function_privilege('anon',p.oid,'EXECUTE'),p.proname||' keeps its owner and grants')
+select is((select string_agg(p.oid::regprocedure::text,' ' order by p.oid::regprocedure::text collate "C") from pg_proc p where p.pronamespace='public'::regnamespace
+ and p.proname in ('is_member','is_member_with_role','member_restaurant_ids','member_restaurant_ids_with_role')),
+ 'is_member(uuid) is_member_with_role(uuid,membership_role) member_restaurant_ids() member_restaurant_ids_with_role(membership_role)','the four membership functions exist once each, with the same arguments');
+select ok(p.prosecdef and p.proconfig=array['search_path=public'] and pg_get_userbyid(p.proowner)='postgres' and has_function_privilege('authenticated',p.oid,'EXECUTE') and not has_function_privilege('anon',p.oid,'EXECUTE'),p.proname||' keeps its owner and grants')
 from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('is_member','is_member_with_role','member_restaurant_ids','member_restaurant_ids_with_role');
 select * from finish();
