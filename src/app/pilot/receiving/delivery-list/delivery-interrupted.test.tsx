@@ -26,7 +26,7 @@ async function server(raw: string | URL | Request, init?: RequestInit): Promise<
     const matches = await matchDeliveryRows({ scope, rows: body.rows }, { catalog: { listApproved: async () => catalog } });
     return Response.json({ scope, matches: matches.map((match) => ({ ...match, suggestions: match.suggestions.map((suggestion) => ({ ...suggestion, candidate: reviewedPackageSchema.strip().parse(suggestion.candidate) })) })) });
   }
-  if (url.includes("/receiving/history")) return past === null ? Response.json({}, { status: 503 }) : Response.json({ scope: { actorUserId: scope.actorUserId, businessId: scope.businessId, venueId: scope.venueId }, permissions: { canReceive: true, canCorrect: true, canReplace: true },
+  if (url.includes("/receiving/history")) return past === null ? Response.json({}, { status: 503 }) : Response.json({ scope: { actorUserId: scope.actorUserId, businessId: scope.businessId, venueId: scope.venueId }, permissions: { canReceive: true, canCorrect: true, canReplace: true }, replacements: [], nextCursor: null,
     rows: past.map((row, index) => ({ receiptId: id(800 + index), businessId: scope.businessId, venueId: scope.venueId, sourceRef: row.sourceRef, receivedAt: "2025-03-03T10:00:00Z", correctsReceiptId: null, packageId: row.packageId, packageCount: 6, packageVolumeMl: 750,
       producerName: "Example Estate", wineName: "Wine", vintageKind: "year", vintageYear: 2019, reversed: row.reversed ?? false, reversedAt: row.reversed ? "2025-03-04T10:00:00Z" : null, correctionEventId: row.reversed ? id(900 + index) : null })) });
   if (init?.method === "POST") {

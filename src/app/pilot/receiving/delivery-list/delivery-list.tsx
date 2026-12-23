@@ -5,12 +5,12 @@ import { confirmDeliveryRow, editDeliveryRow, type DeliveryPatch, type DeliveryR
 import { readDeliveryList } from "@/domains/pilot/receiving/delivery-import";
 import { receivingScopeSchema } from "@/domains/pilot/receiving/review-draft";
 import { isLedgerText } from "@/domains/pilot/receiving/text-rules";
-import { loadReceiptHistory } from "../history-api";
 import type { PilotScopeView } from "../receiving-api";
 import { INPUT } from "../receiving-styles";
 import type { useDeliveryReview } from "../use-delivery-review";
 import { asOrdered, isReady, rowsWord, winesWord } from "./list-words";
 import { ListRow } from "./list-row";
+import { loadPastReceipts } from "./past-receipts";
 import { repeatWarnings, type RepeatWarning } from "./repeat-invoice";
 import { SaveCheck } from "./save-check";
 import { isChecked, isWaiting, type SaveResult } from "./save-run";
@@ -91,14 +91,15 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
     if (!isLedgerText(reference, 400)) { setNote("Enter the invoice or delivery note number first."); return; }
     if (change(open.map((row) => row.id), () => ({ sourceRef: reference }))) setNote(`${reference} is now the number on ${winesWord(open.length)}.`);
   }
-  async function loadPast() {
+  /** Past receipts that may be under the invoice numbers of these rows, or all of them when no rows are given. */
+  function loadPast(ids?: readonly string[], from: readonly DeliveryRow[] = rows) {
     const partition = receivingScopeSchema.parse({ actorUserId: scope.actorUserId, businessId: scope.businessId, venueId: scope.venueId });
-    return loadReceiptHistory(partition).then((value) => value.rows, () => null);
+    return loadPastReceipts(partition, ids && from.filter((row) => ids.includes(row.id)).map((row) => row.sourceRef));
   }
   /** Reads past receipts and says what they mean for these rows, or null when a row changed in the meantime. */
   async function inspect(ids: string[], again: number): Promise<Check | null> {
     const mine = ++token.current, stamp = stampOf(rows); setNote(""); setLooking(true);
-    const history = await loadPast();
+    const history = await loadPast(ids);
     if (mine !== token.current) return null;
     setLooking(false);
     if (stamp !== stampOf(latest.current.rows)) { setCheck(null); setNote("A row changed in the meantime, so nothing was sent. Check the wines again."); return null; }
@@ -111,7 +112,7 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
     setCheck(null); setNote("");
     if (!ids.length) { setBatch({ rows: new Map([[row.id, asChecked(row)]]), seen: new Set() }); void save([row.id]); return; }
     void save([row.id, ...ids], async () => {
-      const mine = ++token.current, history = await loadPast();
+      const mine = ++token.current, history = await loadPast(ids, delivery.keptRows());
       if (mine !== token.current) return false;
       const now = delivery.keptRows(), warnings = repeatWarnings(now.filter((item) => ids.includes(item.id)), now, history);
       if (history && warned(warnings).every((warning) => seen.has(warning))) return true;
@@ -139,7 +140,7 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
       {summary}{result.refused.map((refusal) => ` Row ${refusal.sourceRow} was not saved: ${refusal.message}`).join("")}{result.refused.length ? ` Nothing was added to stock for ${result.refused.length === 1 ? "it" : "them"}, and you can change ${result.refused.length === 1 ? "it" : "them"} below.` : ""}{result.stopped ? ` Stopped at row ${result.stopped.sourceRow}: ${result.stopped.message} Nothing after it was sent.` : ""}
     </p> : null}
     {costOpen && !running ? <p role="status" className="text-control text-ink-soft">{waiting ? `Row ${waiting.sourceRow} was sent with a cost. Send it again` : "A receipt with a cost is open. Save it or discard its cost"} in the receipt form above, then come back to this list.</p> : null}
-    {stuck && !running && !costOpen ? <StuckRow key={stuck.id} row={stuck} locked={locked || delivery.blocked} load={loadPast} onOpen={() => reopen(stuck)} /> : null}
+    {stuck && !running && !costOpen ? <StuckRow key={stuck.id} row={stuck} locked={locked || delivery.blocked} load={() => loadPast()} onOpen={() => reopen(stuck)} /> : null}
     {waiting && !stuck && !running && !costOpen ? <PressButton tone="primary" size="lg" disabled={locked || delivery.blocked} onClick={() => resend(waiting)}>
       Send row {waiting.sourceRow} again{rest.length ? `, then save the other ${rest.length}` : ""}</PressButton> : null}
     {open.length && !running ? <>

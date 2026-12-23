@@ -7,7 +7,7 @@ export type RepeatWarning = { rowId: string; sourceRow: number; earlier: { packa
 type PastReceipt = Pick<ReceiptHistoryRow, "packageId" | "sourceRef" | "reversed" | "packageCount" | "receivedAt">;
 
 /** "INV-7", "inv 7" and "Inv7" are the same invoice to a person. */
-function invoiceKey(sourceRef: string): string {
+export function invoiceKey(sourceRef: string): string {
   return normalizeIdentityText(sourceRef) || sourceRef.trim().toLowerCase();
 }
 
