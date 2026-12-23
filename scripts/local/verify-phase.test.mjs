@@ -1,6 +1,6 @@
 // node --test scripts/local/verify-phase.test.mjs — pure checks; no stack needed.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -798,5 +798,24 @@ test("a stop signal that arrives after the tests finished ends the run with its 
   assert.match(run.refused, /interrupted: stopped by SIGTERM after the tests finished/);
   assert.equal(run.code, 143);
   assert.doesNotMatch(run.printed, /verify:phase ok/);
+  assert.equal(run.owner, null);
+});
+
+test("a temporary folder that cannot be removed does not keep the lock", async () => {
+  let locked = "";
+  const run = await phaseRun([SCOPE], {
+    browse: ({ out }) => {
+      locked = join(out, "locked");
+      mkdirSync(locked);
+      writeFileSync(join(locked, "file"), "");
+      chmodSync(locked, 0o500);
+      return PASSED;
+    },
+  });
+  chmodSync(locked, 0o700);
+  rmSync(dirname(locked), { recursive: true, force: true });
+  run.clean();
+  assert.match(run.refused ?? "", /EACCES|EPERM|ENOTEMPTY/);
+  assert.equal(run.events.at(-1), "release");
   assert.equal(run.owner, null);
 });
