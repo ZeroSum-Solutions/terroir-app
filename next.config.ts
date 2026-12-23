@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 import path from "node:path";
-import { NO_REFERRER, NO_REFERRER_PATHS, STATIC_SECURITY_HEADERS } from "./src/lib/security/response-headers";
+import { NO_REFERRER, NO_REFERRER_PATHS, OFFLINE_FILE_POLICIES, STATIC_SECURITY_HEADERS } from "./src/lib/security/response-headers";
 
 const nextConfig: NextConfig = {
   allowedDevOrigins: ["127.0.0.1"],
@@ -23,6 +23,7 @@ const nextConfig: NextConfig = {
     return [
       { source: "/:path*", headers: STATIC_SECURITY_HEADERS },
       ...NO_REFERRER_PATHS.map((source) => ({ source, headers: [NO_REFERRER] })),
+      ...OFFLINE_FILE_POLICIES.map(({ source, policy }) => ({ source, headers: [{ key: "Content-Security-Policy", value: policy }] })),
     ];
   },
 };

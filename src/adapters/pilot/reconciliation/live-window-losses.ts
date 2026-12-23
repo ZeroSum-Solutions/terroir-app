@@ -7,20 +7,20 @@ import {
   pourCompRowSchema,
   ReconciliationReadError,
   writeOffMovementRowSchema,
-  type PhysicalEventRow,
   type RawLiveWindowData,
 } from "./live-window-schemas";
 
 type Losses = Pick<RawLiveWindowData, "writeOffs" | "comps">;
 
-/** Write-off reasons and comps recorded in the window. Each names a physical event read elsewhere. */
+/** Comps never outnumber pours; this only bounds memory when a report reaches far back. */
+const MAX_LOSSES = 50_000;
+
+/** Write-off reasons and comps recorded in the whole read span. Each names a physical event read elsewhere. */
 export async function readWindowLosses(
-  client: ReceivingDb,
-  scope: CustodyScope,
-  window: { openingAt: string; cutoff: string },
+  client: ReceivingDb, scope: CustodyScope, bounds: { openingAt: string; cutoff: string },
 ): Promise<Losses> {
   const within = (column: string) => ({
-    gteFilter: { column, value: window.openingAt }, lteFilter: { column, value: window.cutoff },
+    gteFilter: { column, value: bounds.openingAt }, lteFilter: { column, value: bounds.cutoff }, maxRows: MAX_LOSSES,
   });
   const [writeOffs, comps] = await Promise.all([
     readScopedPages(
@@ -35,50 +35,10 @@ export async function readWindowLosses(
   return { writeOffs, comps };
 }
 
-/** Ids of the write-offs an undo in this read takes back, with the bottle state the undo restored. */
-function undoneWriteOffs(events: readonly PhysicalEventRow[], cutoffMicros: bigint) {
-  const undone = new Map<string, PhysicalEventRow>();
-  for (const event of events) {
-    if (event.event_kind === "undo" && event.reverses_event_id && micros(parseInstant(event.occurred_at)) <= cutoffMicros) {
-      undone.set(event.reverses_event_id, event);
-    }
-  }
-  return undone;
-}
-
-function restoredOpen(undo: PhysicalEventRow): boolean {
-  return (undo.after_state as { status?: unknown } | null)?.status === "open";
-}
-
 /**
- * Bottles whose presence in one count and absence from the other a write-off accounts for.
- * `ended`: written off in the window and not taken back, so gone at closing.
- * `restored`: written off before the window and put back open in it, so absent at opening.
- */
-export function writeOffTransitions(
-  events: readonly PhysicalEventRow[],
-  openingMicros: bigint,
-  cutoffMicros: bigint,
-): { ended: Set<string>; restored: Set<string> } {
-  const undone = undoneWriteOffs(events, cutoffMicros);
-  const ended = new Set<string>();
-  const restored = new Set<string>();
-  for (const event of events) {
-    if (event.event_kind !== "write_off" || !event.bottle_id) continue;
-    const at = micros(parseInstant(event.occurred_at));
-    const undo = undone.get(event.id);
-    if (at > openingMicros) {
-      if (at <= cutoffMicros && !undo) ended.add(event.bottle_id);
-    } else if (undo && restoredOpen(undo) && micros(parseInstant(undo.occurred_at)) > openingMicros) {
-      restored.add(event.bottle_id);
-    }
-  }
-  return { ended, restored };
-}
-
-/**
- * Names the losses in the window. A write-off already leaves both balances as its own event,
- * so its row only says why. A comp is the commercial use of the pour it names.
+ * Names the losses in one window; `raw` holds only that window's rows. A write-off already leaves
+ * both balances as its own event, so its row only says why. A comp is the commercial use of the
+ * pour it names.
  * `events` are the domain events already chosen for these packages; nothing else can be named.
  */
 export function buildLossMovements(

@@ -5,11 +5,9 @@ import {
   type VenueException,
 } from "@/domains/pilot/reconciliation/contract";
 import { shortEvidenceId, type EvidenceCitation } from "./evidence-index";
-import { parseInstant, type PackageCount } from "./live-window-assemble";
-import { writeOffTransitions } from "./live-window-losses";
+import { parseInstant } from "./live-window-assemble";
 import {
   ReconciliationReadError,
-  type PhysicalEventRow,
   type PosObservationRow,
 } from "./live-window-schemas";
 import type {
@@ -18,59 +16,8 @@ import type {
   ScopedPackageUnavailable,
 } from "./scoped-reconciliation";
 
-export const COVERAGE_MISMATCH_MESSAGE =
-  "Opening and closing counts covered different bottles/lots, so expected stock and variance are unavailable.";
 export const AMBIGUOUS_REVISION_MESSAGE =
   "Conflicting POS source revisions fall in this window, so expected stock and variance are unavailable.";
-
-function sameStringSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
-  if (a.size !== b.size) return false;
-  for (const item of a) if (!b.has(item)) return false;
-  return true;
-}
-
-/**
- * Verifies opening and closing counts covered comparable bottles and sealed lot-locations.
- * Allows legitimate in-window open/close/write-off bottle lifecycle transitions; refuses partial count mismatches.
- */
-export function hasComparableCoverage(
-  opening: PackageCount,
-  closing: PackageCount,
-  windowEvents: readonly PhysicalEventRow[],
-  openingMicros: bigint,
-  cutoffMicros: bigint,
-): boolean {
-  if (!sameStringSet(opening.countedSealedKeys, closing.countedSealedKeys)) return false;
-  if (sameStringSet(opening.countedBottleIds, closing.countedBottleIds)) return true;
-
-  const openedInWindow = new Map<string, PhysicalEventRow>();
-  const closedInWindow = new Set<string>();
-  for (const ev of windowEvents) {
-    if (!ev.bottle_id || (ev.event_kind !== "open" && ev.event_kind !== "close")) continue;
-    const at = micros(parseInstant(ev.occurred_at));
-    if (at <= openingMicros || at > cutoffMicros) continue;
-    if (ev.event_kind === "open") openedInWindow.set(ev.bottle_id, ev);
-    else closedInWindow.add(ev.bottle_id);
-  }
-
-  const writeOffs = writeOffTransitions(windowEvents, openingMicros, cutoffMicros);
-  for (const bottleId of writeOffs.ended) closedInWindow.add(bottleId);
-
-  for (const bottleId of opening.countedBottleIds) {
-    if (!closing.countedBottleIds.has(bottleId) && !closedInWindow.has(bottleId)) return false;
-  }
-  for (const bottleId of closing.countedBottleIds) {
-    if (opening.countedBottleIds.has(bottleId) || writeOffs.restored.has(bottleId)) continue;
-    const opened = openedInWindow.get(bottleId);
-    if (!opened) return false;
-    const fromCoveredLot = opened.custody_location_id
-      ? opening.countedSealedKeys.has(`${opened.lot_id}:${opened.custody_location_id}`)
-        || opening.countedSealedKeys.has(opened.lot_id)
-      : opening.countedSealedLotIds.has(opened.lot_id);
-    if (!fromCoveredLot) return false;
-  }
-  return true;
-}
 
 export type ExternalRevisionConflicts = {
   blocked: Map<string, Set<string>>;
