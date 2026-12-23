@@ -1,7 +1,8 @@
 /**
  * Deterministic intent parser for the keyless guided demo model.
- * Classifies a user message into a stock read, a count proposal, or help.
+ * Classifies a user message into a wine search, a stock read, a count proposal, or help.
  */
+import { parseWineQuestion, type FindWinesIntent } from "./wine-finder/parse-wine-question";
 
 export type StockIntent = {
   kind: "stock";
@@ -24,7 +25,7 @@ export type CountIntentDraft = {
   isThisRef: boolean;
 };
 
-export type GuidedIntent = StockIntent | CountIntentDraft | { kind: "help" };
+export type GuidedIntent = StockIntent | FindWinesIntent | CountIntentDraft | { kind: "help" };
 
 const STOP_WORDS = new Set([
   "a", "an", "any", "are", "as", "at", "bottle", "bottles", "can", "case", "cases",
@@ -110,6 +111,10 @@ export function parseGuidedIntent(raw: string): GuidedIntent {
   if (HELP_PREFIX.test(trimmed) || /\bwhat\s+can\s+you\s+do\b/i.test(trimmed) || UNSUPPORTED_ACTION.test(trimmed)) {
     return { kind: "help" };
   }
+
+  // Before stock: "wine" alone is a stock word, and "which wine goes with lamb" is not about stock.
+  const wineQuestion = parseWineQuestion(trimmed);
+  if (wineQuestion) return wineQuestion;
 
   if (STOCK_SIGNAL.test(trimmed)) {
     const { winePart, placePart } = splitPlace(trimmed);

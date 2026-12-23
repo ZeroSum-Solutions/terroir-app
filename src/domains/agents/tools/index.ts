@@ -1,7 +1,8 @@
 import { bottleHistoryTool } from "./bottle-history";
 import { catalogSearchTool } from "./catalog-search";
 import { describeEntityTool } from "./describe-entity";
-import { EXPLAIN_VARIANCE_TOOL, explainVarianceTool } from "./explain-variance";
+import { explainVarianceTool } from "./explain-variance";
+import { findWinesTool } from "./find-wines";
 import type { ToolPorts } from "./ports";
 import { createToolRegistry, type AnyAgentTool } from "./registry";
 import { receivingRecentTool } from "./receiving-recent";
@@ -19,6 +20,7 @@ export {
   EXPLAIN_VARIANCE_TOOL, explainVarianceTool,
   type ExplainVarianceInput, type ExplainVarianceOutput,
 } from "./explain-variance";
+export { FIND_WINES_MAX_QUERY, FIND_WINES_TOOL, findWinesTool, type FindWinesInput, type FindWinesOutput } from "./find-wines";
 export { bottleHistoryTool, catalogSearchTool, describeEntityTool, receivingRecentTool, stockOnHandTool };
 
 /** The read tools, over the given ports. */
@@ -30,6 +32,7 @@ export function createReadTools(ports: ToolPorts): AnyAgentTool[] {
     describeEntityTool(ports),
     catalogSearchTool(ports),
     ...(ports.variance ? [explainVarianceTool(ports)] : []),
+    ...(ports.wineKnowledge ? [findWinesTool(ports)] : []),
   ];
 }
 

@@ -11,7 +11,7 @@ import {
   type TurnRefEntry,
   type TurnRefMap,
 } from "./ref-map";
-import { collectToolRefs, isToolPermitted, projectToolPayload } from "./tool-projection";
+import { collectToolRefs, isToolPermitted, projectToolPayload, requiredDataClassForTool } from "./tool-projection";
 
 export { resolveTurnRefs, UnknownTurnRefError, type TurnRefEntry, type TurnRefMap };
 
@@ -156,8 +156,11 @@ function redactMessage(
   return message.callId ? { role: message.role, text: cleanText, callId: message.callId } : { role: message.role, text: cleanText };
 }
 
-function sanitizeTools(tools: readonly ModelToolSpec[]): RedactedToolOffer[] {
-  return tools.slice(0, 24).map((tool) => ({
+/** A tool whose results this policy would drop is not offered, or the model would keep asking for what it can't see. */
+const isOfferable = (toolName: string, allowed: ReadonlySet<AllowedDataClass>) => requiredDataClassForTool(toolName) === null || isToolPermitted(toolName, allowed);
+
+function sanitizeTools(tools: readonly ModelToolSpec[], allowed: ReadonlySet<AllowedDataClass>): RedactedToolOffer[] {
+  return tools.filter((tool) => isOfferable(tool.name, allowed)).slice(0, 24).map((tool) => ({
     name: tool.name.slice(0, 128),
     description: tool.description.slice(0, 400),
     inputJsonSchema: isRecord(tool.inputJsonSchema)
@@ -231,7 +234,7 @@ export function buildRedactedOutboundPayload(
   return Object.freeze({
     systemPrompt,
     messages: Object.freeze(messages),
-    tools: Object.freeze(sanitizeTools(input.tools)),
+    tools: Object.freeze(sanitizeTools(input.tools, allowedClasses)),
     refMap: registry.freeze(),
     totalChars,
     truncatedHistory,

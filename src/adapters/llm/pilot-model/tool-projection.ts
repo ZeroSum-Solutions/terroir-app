@@ -43,6 +43,10 @@ export function collectToolRefs(toolName: string, parsed: Obj, registry: RefRegi
     }
     return;
   }
+  if (toolName === "find_wines") {
+    for (const w of asArray(data.wines)) if (isRecord(w)) registerId(w.packageId, registry, privateIds);
+    return;
+  }
   if (toolName === "stock_on_hand") {
     for (const k of ["packageId", "wineId", "locationId"]) registerId(data[k], registry, privateIds);
     registerEvidenceIds(data.evidenceIds, registry, privateIds);
@@ -241,11 +245,55 @@ function projectBottleOrReceiving(toolName: string, data: Obj, registry: RefRegi
   return out;
 }
 
+/** A statement's words, which hold recorded values, and each source's kind and date. A source's id and free-text reference stay here. */
+function projectStatements(value: unknown, scrub: Scrubber): Obj[] {
+  return asArray(value).filter(isRecord).map((said) => {
+    const out: Obj = {};
+    for (const k of ["basis", "field"]) copyPrimitive(out, said, k, scrub);
+    if (typeof said.text === "string") out.text = sanitizePrivateTitle(scrub(said.text));
+    out.sources = asArray(said.sources).filter(isRecord).map((from) => {
+      const source: Obj = {};
+      for (const k of ["sourceKind", "observedAt"]) copyPrimitive(source, from, k, scrub);
+      return source;
+    });
+    return out;
+  });
+}
+
+function projectWineFacts(data: Obj, registry: RefRegistry, scrub: Scrubber): Obj {
+  const words = (value: unknown) => asArray(value).filter((item): item is string => typeof item === "string").map((item) => sanitizePrivateTitle(scrub(item)));
+  const out: Obj = {};
+  for (const k of ["asOf", "winesInStock", "winesWithFacts", "matched"]) copyPrimitive(out, data, k, scrub);
+  for (const k of ["understood", "notUsed", "unclear", "didYouMean", "missing"]) out[k] = words(data[k]);
+  if (isRecord(data.guide)) {
+    const guide: Obj = {};
+    for (const k of ["label", "version"]) copyPrimitive(guide, data.guide, k, scrub);
+    out.guide = guide;
+  }
+  out.wines = asArray(data.wines).filter(isRecord).map((w) => {
+    const item: Obj = {};
+    copyRef(item, w, "packageId", registry);
+    if (typeof w.wine === "string") item.wine = sanitizePrivateTitle(scrub(w.wine));
+    for (const k of ["sealedPackages", "openBottles", "foundBy", "grapesUnclear"]) copyPrimitive(item, w, k, scrub);
+    for (const k of ["matchedOnLabel", "unknown"]) item[k] = words(w[k]);
+    for (const k of ["reasons", "cautions", "conflicts"]) item[k] = projectStatements(w[k], scrub);
+    return item;
+  });
+  out.leftOut = asArray(data.leftOut).filter(isRecord).map((left) => {
+    const item: Obj = {};
+    for (const k of ["reason", "count"]) copyPrimitive(item, left, k, scrub);
+    item.examples = words(left.examples);
+    return item;
+  });
+  return out;
+}
+
 export function projectToolPayload(toolName: string, parsed: Obj, registry: RefRegistry, scrub: Scrubber): Obj {
   const out: Obj = {};
   for (const k of ["truncated", "refused", "note", "error", "code"]) copyPrimitive(out, parsed, k, scrub);
   if (isRecord(parsed.data)) {
     if (toolName === "catalog_search" || toolName === "catalog.find") out.data = projectCatalogData(parsed.data, registry, scrub);
+    else if (toolName === "find_wines") out.data = projectWineFacts(parsed.data, registry, scrub);
     else if (toolName === "stock_on_hand") out.data = projectStockData(parsed.data, registry, scrub);
     else if (toolName === "explain_variance") out.data = projectVarianceData(parsed.data, registry, scrub);
     else if (toolName === "describe_entity" || toolName === "screen_describe_entity") out.data = projectDescribeEntity(parsed.data, registry, scrub);

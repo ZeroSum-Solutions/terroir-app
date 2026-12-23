@@ -1,6 +1,6 @@
 import type { AgentContext } from "@/domains/agents/context";
 import type { ModelInput, ModelPort, ModelStep } from "@/domains/agents/model";
-import { EXPLAIN_VARIANCE_TOOL } from "@/domains/agents/tools";
+import { EXPLAIN_VARIANCE_TOOL, FIND_WINES_TOOL } from "@/domains/agents/tools";
 import { missingCountCapabilities, missingCountText, resolveCountStep, type CountRequest } from "./count/count-step";
 import { resolveRequest } from "./follow-up/resolve-request";
 import { formatStockAnswer } from "./format-stock";
@@ -13,6 +13,7 @@ import { handleReceivingStep } from "./receiving";
 import { CATALOG_TOOL_NAME, missingReceiveCapabilities } from "./receiving/receiving-handler";
 import { readCurrentTurnStock } from "./stock-reader";
 import { handleVarianceStep } from "./variance";
+import { handleFindWinesStep } from "./wine-finder";
 
 export const GUIDED_DEMO_MODEL_ID = "guided-demo" as const;
 
@@ -48,6 +49,7 @@ function helpText({ context, tools }: ModelInput): string {
   return helpWith([
     ...QUESTIONS.flatMap(([question, tool]) => (has(tool) ? [question] : [])),
     ...(has(EXPLAIN_VARIANCE_TOOL) ? ["Why are we short?"] : []),
+    ...(has(FIND_WINES_TOOL) ? ["What goes with lamb?"] : []),
     ...(kind === undefined || kind === "count" || !has("screen_describe_entity") ? [] : ["What is this?"]),
     ...(kind === "bottle" && has("bottle_history") ? ["What happened to this bottle?"] : []),
   ], [
@@ -109,6 +111,7 @@ export function createGuidedDemoModel(): ModelPort {
         case "history": return handleHistoryStep(input, request);
         case "describe": return handleDescribeStep(input);
         case "catalog": return handleCatalogStep(input, request);
+        case "find_wines": return handleFindWinesStep(input, request);
         case "stock": return handleStockStep(input, request);
         case "count": return handleCountStep(input, request);
       }
