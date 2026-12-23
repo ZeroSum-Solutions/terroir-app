@@ -143,6 +143,12 @@ begin
 end $service$;`);
 }
 
+/**
+ * Seeding runs psql synchronously, so for minutes this process does not notice that the gateway closed its idle
+ * connection. A request sent straight after goes out on that dead connection and never arrives.
+ */
+const seeIdleConnectionsClose = () => new Promise((resolve) => setTimeout(resolve, 100));
+
 async function outcome(run: () => Promise<unknown>) {
   try {
     return { ok: await run() };
@@ -232,6 +238,7 @@ end $more$;`);
         const listed = ownerQuery(`select id from public.physical_bottles where owner_tenant_id = ${sqlLiteral(business)}
           and venue_id = ${sqlLiteral(a1)} and not retired and status in ('sealed', 'open') order by id`);
         expect(listed).toHaveLength(count);
+        await seeIdleConnectionsClose();
         const noted = notingClient(db);
         const started = Date.now();
         const { bottles } = await readPhysicalStock(noted.client, custodyScope(scope), now);
@@ -263,9 +270,12 @@ end $more$;`);
 
       // The full read refuses at this size because the venue is too large, not because it ran out of time. (The stock route
       // turns that error into a 413: route.test.ts.) Without migration 0186 it times out first, and this fails.
+      await seeIdleConnectionsClose();
       const fullStarted = Date.now();
       const over = notingClient(db);
-      await expect(readPhysicalStock(over.client, custodyScope(scope), now)).rejects.toBeInstanceOf(StockTooLargeError);
+      const refused = readPhysicalStock(over.client, custodyScope(scope), now);
+      refused.catch((error: Error) => console.log(`stock summary live: full read refused: ${error.message} ${JSON.stringify(error.cause ?? null)}`));
+      await expect(refused).rejects.toBeInstanceOf(StockTooLargeError);
       expect(over.asked).toEqual(["pilot_stock_live_bottles"]);
       console.log(`stock summary live: full read refused after ${Date.now() - fullStarted} ms`);
       expect("refused" in await outcome(() => createStockReadPort(fullDb, now).readStock(scope))).toBe(true);
