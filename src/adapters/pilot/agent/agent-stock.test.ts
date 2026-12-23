@@ -319,6 +319,17 @@ describe("what the stock reads give away", () => {
     }
   });
 
+  it("drops the same fields from a bottle's history", async () => {
+    const history = historyFixture();
+    const leak = { costMinor: 4200, email: "person@example.test" };
+    const body = { ...history, ...leak, bottle: { ...history.bottle, ...leak },
+      events: history.events.map((event) => ({ ...event, ...leak, before: { ...event.before, ...leak }, after: { ...event.after, ...leak } })) };
+    const result = await agent((path) => path === "/api/pilot/physical/history" ? Response.json(body) : undefined)
+      .run("bottle_history", { bottleId: history.bottle.bottleId });
+    expect(dataOf(result).events).toHaveLength(2);
+    expect(JSON.stringify(result)).not.toMatch(/cost|actor|email|@/i);
+  });
+
   it("refuses a path that is not on the list, the neighbouring history lookup included", async () => {
     const { client, urls } = agent();
     for (const path of ["/api/pilot/physical/history/bottles", "/api/pilot/stock/export", "/api/pilot/physical/history/"]) {
