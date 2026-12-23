@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveReconciliationView } from "../reconciliation";
 import { FAKE_BUSINESS_B, FAKE_VENUE_B1 } from "@/test/fixtures/pilot-scope-client";
+import { REPORT_CUT_SHORT } from "../reconciliation/live-window-sessions";
 import { readBrief, SOURCE_READ_MS } from ".";
 import { readLastCount } from "./last-count";
 import { COUNT_LIST, countProposal, countSession, id, located, openEvent, SCOPE, sealedLot, venueClient, type Row } from "./venue-rows.test-helper";
@@ -96,6 +97,36 @@ describe("readBrief", () => {
     const brief = await readBrief(venue().client, SCOPE, ALL, NOW);
     expect(brief.sources.variance).toBe(state);
     expect(brief.cards.some((card) => card.kind === "variance")).toBe(false);
+  });
+
+  it.each([["a difference", -200, true], ["no difference", 0, false]] as const)(
+    "counts the wines that could not be compared beside one with %s", async (_name, unexplained, hasCard) => {
+      const left = { status: "unavailable", packageId: id(51), counted: null, unexplained: null, count: null };
+      mock.variance.mockResolvedValue(view({ status: "partial", packages: [available(50, unexplained), left] }));
+      const brief = await readBrief(venue().client, SCOPE, ALL, NOW);
+      expect(brief.winesNotCompared).toBe(1);
+      expect(brief.sources.variance).toBe("ready");
+      expect(brief.cards.some((card) => card.kind === "variance")).toBe(hasCard);
+    });
+
+  it.each([
+    ["it stopped before the start of the period", { unavailableReason: REPORT_CUT_SHORT }, {}, ["wines"]],
+    ["it gives a cause not known here", { unavailableReason: "Something else." }, {}, ["wines"]],
+    ["a delivery came after the last count", { unavailableReason: "A delivery." }, { note: "A delivery." }, ["delivery"]],
+    ["both", { unavailableReason: `${REPORT_CUT_SHORT} A delivery.` }, { note: "A delivery." }, ["wines", "delivery"]],
+  ])("says the comparison is partial though every row in it was compared, when %s", async (_name, overrides, row, leftOut) => {
+    mock.variance.mockResolvedValue(view({ status: "partial", packages: [available(50, 0, row)], ...overrides }));
+    const brief = await readBrief(venue().client, SCOPE, ALL, NOW);
+    expect(brief.comparisonLeftOut).toEqual(leftOut);
+    expect(brief).not.toHaveProperty("winesNotCompared");
+    expect(brief.cards.some((card) => card.kind === "variance")).toBe(false);
+  });
+
+  it("leaves the number out when every wine was compared", async () => {
+    mock.variance.mockResolvedValue(view());
+    const brief = await readBrief(venue().client, SCOPE, ALL, NOW);
+    expect(brief).not.toHaveProperty("winesNotCompared");
+    expect(brief).not.toHaveProperty("comparisonLeftOut");
   });
 
   it("refuses a difference that does not name the counts it was measured between", async () => {

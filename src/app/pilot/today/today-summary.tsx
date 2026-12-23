@@ -46,7 +46,7 @@ export function TodaySummary({ scope, text, partial = false, waiting, countsLoad
           </PressButton>
         </div>
       </div>
-      {partial ? <p className="text-body-sm text-ink-soft">Only the newest {LIST_LIMIT} of each kind are listed, so older items may still be waiting.</p> : null}
+      {partial ? <p className="text-body-sm text-ink-soft">Only the newest {LIST_LIMIT} of each kind are listed, so older items may still be waiting. If Ask Terroir prepared one for you, you can open it from that chat.</p> : null}
       {countsLoaded ? null : (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-sm rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-risk-ink">
           <p className="text-body-sm font-medium">Count reviews can&apos;t load right now. Receipts below are up to date.</p>
