@@ -72,7 +72,18 @@ describe("location-composite stock pagination", () => {
     const { lots } = await readPhysicalStock(fixture.client, scope);
     expect(lots.map(lot => "receivedAt" in lot ? lot.receivedAt : "left out")).toEqual(["2026-12-01T09:00:00.123456+00:00", "left out", "left out"]);
     const columns = fixture.calls.find(call => call[0] === "stock_balances" && call[1] === "select")![2];
-    expect(columns).toMatch(/receipt:receipts![a-z_]+!inner\(id,owner_tenant_id,venue_id,received_at\)/);
+    expect(columns).toMatch(/receipt:receipts![a-z_]+!inner\(id,owner_tenant_id,venue_id,received_at,corrects_receipt_id\)/);
+  });
+  it("dates a corrected delivery from the receipt it corrects, not from the correction", async () => {
+    const source = balanceRow(), { disposition } = source.lot;
+    const corrected = { ...source, lot: { ...source.lot, disposition: { ...disposition, line: { ...disposition.line,
+      receipt: { ...disposition.line.receipt, received_at: "2026-12-05T09:00:00+00:00", corrects_receipt_id: id(710) } } } } };
+    const fixture = pagedClient([[corrected]]); const from = fixture.client.from.bind(fixture.client);
+    const original = { id: id(710), owner_tenant_id: scope.tenantId, venue_id: scope.venueId, received_at: "2026-12-01T09:00:00+00:00", corrects_receipt_id: null };
+    const query: Record<string, unknown> = {}; for (const method of ["select", "eq", "in", "order"]) query[method] = () => query;
+    query.then = (resolve: (value: unknown) => unknown) => Promise.resolve({ data: [original], error: null }).then(resolve);
+    const client = { from: (table: string) => table === "receipts" ? query : from(table as never) } as unknown as ReceivingDb;
+    expect((await readPhysicalStock(client, scope)).lots[0].receivedAt).toBe("2026-12-01T09:00:00+00:00");
   });
   it("refuses an invalid cursor before interpolating any filter", async () => {
     const first = Array.from({ length: 1000 }, () => lotRow(id(599), id(31)));

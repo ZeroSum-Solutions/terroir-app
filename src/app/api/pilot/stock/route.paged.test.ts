@@ -8,6 +8,8 @@ import { GET } from "./route";
 
 const mock = vi.hoisted(() => ({ create: vi.fn(), fullRead: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: mock.create }));
+// The evidence Count adds has its own tests in count-evidence.test.ts.
+vi.mock("@/adapters/pilot/count-evidence", () => ({ withCountEvidence: async (_client: unknown, _scope: unknown, stock: object) => stock }));
 vi.mock("@/adapters/pilot/physical-stock", async () => {
   const actual = await vi.importActual<typeof import("@/adapters/pilot/physical-stock")>("@/adapters/pilot/physical-stock");
   return { ...actual, readPhysicalStock: mock.fullRead };

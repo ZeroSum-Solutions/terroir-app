@@ -1,5 +1,6 @@
 import {placeNameLength} from "@/domains/custody/place-name";
 import { z } from "zod";
+import { readDeliveryDates, type StockReceipt } from "./physical-stock-dates";
 import type { ReceivingDb } from "./receiving-catalog";
 import { custodyId, type CustodyScope } from "@/domains/custody/contract";
 import { parsePhysicalBottle } from "@/domains/custody/physical-command";
@@ -55,7 +56,7 @@ const balanceProjection = "owner_tenant_id,lot_id,account_id,unit_kind,quantity,
   + "lot:stock_lots!inner(id,owner_tenant_id,package_id,package_volume_ml,"
   + "disposition:receipt_line_dispositions!inner(id,owner_tenant_id,receipt_line_id,"
   + "line:receipt_lines!inner(id,owner_tenant_id,venue_id,received_package_id,package_volume_ml,identity_snapshot,receipt_id,"
-  + "receipt:receipts!receipt_lines_receipt_id_owner_tenant_id_venue_id_fkey!inner(id,owner_tenant_id,venue_id,received_at))))";
+  + "receipt:receipts!receipt_lines_receipt_id_owner_tenant_id_venue_id_fkey!inner(id,owner_tenant_id,venue_id,received_at,corrects_receipt_id))))";
 const balanceRowSchema = z.object({
   owner_tenant_id: custodyId, lot_id: custodyId, account_id: custodyId, unit_kind: z.literal("package"), quantity: z.number().int().min(0),
   // Monotonic per-balance posting counter: distinguishes a changed-and-reverted balance (ABA).
@@ -67,7 +68,7 @@ const balanceRowSchema = z.object({
     disposition: z.object({ id: custodyId, owner_tenant_id: custodyId, receipt_line_id: custodyId,
       line: z.object({ id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, received_package_id: custodyId,
         package_volume_ml: z.number(), identity_snapshot: z.unknown(), receipt_id: custodyId,
-        receipt: z.object({ id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, received_at: z.string().optional() }) }) }) }),
+        receipt: z.object({ id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, received_at: z.string().optional(), corrects_receipt_id: custodyId.nullish() }) }) }) }),
 });
 type BalanceRow = z.infer<typeof balanceRowSchema>;
 function assertBalanceScope(row: BalanceRow, scope: CustodyScope): void {
@@ -83,11 +84,12 @@ function assertBalanceScope(row: BalanceRow, scope: CustodyScope): void {
     || lot.package_id !== line.received_package_id || lot.package_volume_ml !== line.package_volume_ml
     || stockIdentityFromSnapshot(line.identity_snapshot).packageId !== lot.package_id) throw new Error("stock_scope_mismatch");
 }
-function projectSealedBalance({ quantity, account: { location }, lot }: BalanceRow, scope: CustodyScope, materialized: ReadonlyMap<string, number>): StockLot {
+function projectSealedBalance({ quantity, account: { location }, lot }: BalanceRow, scope: CustodyScope, materialized: ReadonlyMap<string, number>, dates: ReadonlyMap<string, string | undefined>): StockLot {
+  const { receipt } = lot.disposition.line;
   return projectPhysicalLot({ lot_id: lot.id, owner_tenant_id: scope.tenantId, venue_id: scope.venueId,
     package_count: quantity, package_volume_ml: lot.package_volume_ml, materialized_count: materialized.get(lot.id) ?? 0,
     custody_location_id: location.id, location_label: location.name, identity_snapshot: lot.disposition.line.identity_snapshot,
-    received_at: lot.disposition.line.receipt.received_at }, scope);
+    received_at: receipt.corrects_receipt_id ? dates.get(receipt.id) : receipt.received_at }, scope);
 }
 /**
  * Tracked bottles per lot, finished ones included, without reading a row for each finished bottle.
@@ -135,7 +137,9 @@ async function readBalances(client: ReceivingDb, scope: CustodyScope, bottles: r
     if (data.length === 0) {
       if (new Set(sealed.map(row => `${row.lot_id}:${row.account.custody_location_id}`)).size !== sealed.length) throw new Error("stock_cursor_invalid");
       const materialized = countMaterialized(bottles, opened);
-      return { lots: sealed.map(row => projectSealedBalance(row, scope, materialized)), versions };
+      const receipts = new Map(sealed.map(row => [row.lot.disposition.line.receipt_id, row.lot.disposition.line.receipt]));
+      const dates = await readDeliveryDates(client, scope, [...receipts.values()]);
+      return { lots: sealed.map(row => projectSealedBalance(row, scope, materialized, dates)), versions };
     }
     const last = balanceRowSchema.parse(data[data.length - 1]);
     const next: [string, string] = [last.lot_id, last.account_id];
