@@ -8,6 +8,8 @@ let confirmed: string | null = null;
 let sessions = 0;
 /** Account checks, numbered in the order they were started. */
 let checks = 0;
+/** The latest started of those that were answered. */
+let answered = 0;
 const onKnown = new Set<(check: number) => void>();
 
 if (typeof window !== "undefined") {
@@ -24,6 +26,12 @@ export const sessionCount = (): number => sessions;
 
 export const startCheck = (): number => ++checks;
 export const checksStarted = (): number => checks;
+/** Notes an answer, unless a check started after it was answered first and this one says something else: it is out of date. */
+export function isOvertaken(check: number, accountId: string | null): boolean {
+  if (check < answered && (accountId === null || accountId !== confirmed)) return true;
+  answered = Math.max(answered, check);
+  return false;
+}
 /** Calls `listener` when a page that knew no one learns who is here, with the number of the check that told. */
 export function onAccountKnown(listener: (check: number) => void): () => void {
   onKnown.add(listener);

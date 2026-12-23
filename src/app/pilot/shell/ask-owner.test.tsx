@@ -96,3 +96,20 @@ describe("whose Ask Terroir this is", () => {
     expect(drawer()!.hidden).toBe(false); expect(box().value).toBe("Receive six bottles.");
   });
 });
+
+describe("an account answer that a newer check overtook", () => {
+  const email = () => container.querySelector('[data-testid="signed-in-email"]')!.textContent;
+
+  it.each([["the person before", person(FIRST)], ["a failure", refused], ["an ended sign-in", () => new Response(null, { status: 401 })]])("changes nothing on another screen when it is %s", async (_, late) => {
+    const changes = vi.fn(); window.addEventListener("terroir:session-changed", changes);
+    const menu = held(); account = menu.answer;
+    await show("/pilot/today");
+    account = person(SECOND);
+    await show("/pilot/account");
+    await menu.reply(late());
+    window.removeEventListener("terroir:session-changed", changes);
+    expect(changes).not.toHaveBeenCalled();
+    // The menu asked again, and shows who is here now.
+    expect(email()).toBe("someone@example.test");
+  });
+});
