@@ -191,7 +191,8 @@ update auth.users set last_sign_in_at=now(),updated_at=now() where id=pg_temp.ac
 select is(pg_temp.disabled(1),null,'a sign-in leaves the actor on');
 select is((select ctid::text from public.actors where id=pg_temp.person(1)),pg_temp.r('actor row')->>'ctid','a sign-in does not write the actor row');
 
--- Deleted. The refusals are the ones each writer already gives.
+-- Deleted. The refusals are the ones each writer already gives. Setup, team, list and price functions check the account
+-- themselves (0175), so for them only the restored account below shows what 0182 does.
 update auth.users set deleted_at=now() where id=pg_temp.account(1);
 select is(pg_temp.disabled(1),now(),'deleting the account turns the actor off in the same transaction');
 set local role authenticated;
@@ -210,6 +211,8 @@ select is(pg_temp.disabled(1),pg_temp.long_ago(),'restoring the account leaves t
 set local role authenticated;
 select is(pg_temp.try(call),when_off,'restored account: '||name) from calls order by n;
 select is(pg_temp.rows_seen(),'0 0 0 0 0 0','restored account: row security shows nothing');
+select is(public.pilot_stock_summary(pg_temp.b(),pg_temp.v(),null,50),jsonb_build_object('rows','[]'::jsonb,'next',null,'total',0,'fingerprint',md5('')),'restored account: the stock summary is empty');
+select is(public.pilot_setup_status()->>'actor','disabled','restored account: the setup status says the actor is off');
 reset role;
 update public.actors set disabled_at=null where auth_user_id=pg_temp.account(1);
 select is(pg_temp.disabled(1),null,'an administrator turns the actor on for a restored account');
@@ -223,6 +226,7 @@ select is(pg_temp.disabled(1),now(),'an account that becomes anonymous turns the
 set local role authenticated;
 select is(pg_temp.try(call),when_gone,'anonymous account: '||name) from calls order by n;
 select is(pg_temp.rows_seen(),'0 0 0 0 0 0','anonymous account: row security shows nothing');
+select is(public.pilot_stock_summary(pg_temp.b(),pg_temp.v(),null,50),jsonb_build_object('rows','[]'::jsonb,'next',null,'total',0,'fingerprint',md5('')),'anonymous account: the stock summary is empty');
 -- An actor cannot be turned on while the account is unusable: the row is written, with a new time.
 reset role;
 update public.actors set disabled_at=pg_temp.long_ago() where id=pg_temp.person(1);
@@ -265,6 +269,7 @@ insert into old_calls(name,call,when_gone) values
 ('add a wine',format('insert into public.wines(restaurant_id,producer,name) values(%L,''Synthetic producer'',''Synthetic second'')',pg_temp.r('older')->>'restaurant'),'42501 new row violates row-level security policy for table "wines"'),
 ('add stock',format('insert into public.inventory_items(restaurant_id,wine_id,quantity,unit_cost) values(%L,%L,3,10)',pg_temp.r('older')->>'restaurant',pg_temp.k(200)),'42501 new row violates row-level security policy for table "inventory_items"'),
 ('add a wine list',format('insert into public.wine_lists(restaurant_id,name) values(%L,''Synthetic list'')',pg_temp.r('older')->>'restaurant'),'42501 new row violates row-level security policy for table "wine_lists"'),
+('add a bin',format('insert into public.bins(restaurant_id,code) values(%L,''R4-S3'')',pg_temp.r('older')->>'restaurant'),'42501 new row violates row-level security policy for table "bins"'),
 ('mark a wine unavailable',format('select public.set_wine_availability(%L,''eightysixed'',null)',pg_temp.k(200)),'P0001 owner or manager role required to set availability'),
 ('record a pour',format('select public.record_pour(%L,150,''pour'',null)',pg_temp.k(200)),'42501 forbidden');
 create function pg_temp.old_rows() returns text language sql as $$ select concat_ws(' ',(select count(*) from public.wines where restaurant_id=(pg_temp.r('older')->>'restaurant')::uuid),
@@ -275,17 +280,47 @@ select is(pg_temp.try(call),'accepted','older screens, normal account: '||name) 
 select is(pg_temp.old_rows(),'1 1 1','older screens, normal account: its rows are there');
 reset role; update auth.users set deleted_at=now() where id='f1821000-0000-4000-9000-000000000001'; set local role authenticated;
 select is(pg_temp.try(call),when_gone,'older screens, deleted account: '||name) from old_calls order by n;
-select is(pg_temp.old_rows(),'0 1 0','older screens, deleted account: only its own membership row is shown');
+select is(pg_temp.old_rows(),'0 0 0','older screens, deleted account: nothing is shown, not even its own membership');
 reset role; update auth.users set deleted_at=null,is_anonymous=true where id='f1821000-0000-4000-9000-000000000001'; set local role authenticated;
 select is(pg_temp.try(call),when_gone,'older screens, anonymous account: '||name) from old_calls order by n;
-select is(pg_temp.old_rows(),'0 1 0','older screens, anonymous account: only its own membership row is shown');
+select is(pg_temp.old_rows(),'0 0 0','older screens, anonymous account: nothing is shown, not even its own membership');
 reset role; update auth.users set is_anonymous=false where id='f1821000-0000-4000-9000-000000000001'; set local role authenticated;
 select is(pg_temp.try(call),'accepted','older screens, restored account: '||name) from old_calls order by n;
 select is(pg_temp.old_rows(),'1 1 1','older screens, restored account: its rows are back');
 reset role;
+
+-- Tasting notes: person A owns the older restaurant, person B works there, and each wrote one note. The statements name
+-- no column, so only the UPDATE or DELETE policy decides which rows they reach.
+create function pg_temp.reached(p_call text) returns text language plpgsql as $$
+declare n bigint;
+begin
+ execute p_call;get diagnostics n=row_count;
+ raise exception using errcode='ZZ182',message=n::text;
+exception when others then
+ if sqlstate='ZZ182' then return sqlerrm;end if;
+ return sqlstate||' '||sqlerrm;
+end $$;
+create function pg_temp.notes_reached() returns text language sql as $$ select 'update '||pg_temp.reached('update public.wine_notes set body=''Synthetic change''')||', delete '||pg_temp.reached('delete from public.wine_notes') $$;
+insert into auth.users(id,aud,role,email,created_at,updated_at) values('f1821000-0000-4000-9000-000000000002','authenticated','authenticated','notes-182@example.test',now(),now());
+insert into public.memberships(user_id,restaurant_id,role) values('f1821000-0000-4000-9000-000000000002',(pg_temp.r('older')->>'restaurant')::uuid,'staff');
+insert into public.wine_notes(restaurant_id,wine_id,author_user_id,body) select (pg_temp.r('older')->>'restaurant')::uuid,pg_temp.k(200),a,'Synthetic note'
+ from unnest(array['f1821000-0000-4000-9000-000000000001','f1821000-0000-4000-9000-000000000002']::uuid[]) a;
+set local role authenticated;
+select is(pg_temp.notes_reached(),'update 1, delete 2','notes: an owner changes their own note and deletes any note');
+select set_config('request.jwt.claims','{"sub":"f1821000-0000-4000-9000-000000000002","role":"authenticated"}',true);
+select is(pg_temp.notes_reached(),'update 1, delete 1','notes: a live author changes and deletes their own note only');
+reset role; update auth.users set deleted_at=now() where id='f1821000-0000-4000-9000-000000000002'; set local role authenticated;
+select is(pg_temp.notes_reached(),'update 0, delete 0','notes: a deleted author reaches none');
+reset role; update auth.users set deleted_at=null,is_anonymous=true where id='f1821000-0000-4000-9000-000000000002'; set local role authenticated;
+select is(pg_temp.notes_reached(),'update 0, delete 0','notes: an anonymous author reaches none');
+reset role; update auth.users set is_anonymous=false where id='f1821000-0000-4000-9000-000000000002'; set local role authenticated;
+select is(pg_temp.notes_reached(),'update 1, delete 1','notes: a restored author reaches their own note again');
+reset role; delete from public.memberships where user_id='f1821000-0000-4000-9000-000000000002' and restaurant_id=(pg_temp.r('older')->>'restaurant')::uuid; set local role authenticated;
+select is(pg_temp.notes_reached(),'update 0, delete 0','notes: an author who left the restaurant reaches none');
+reset role;
 select is((select string_agg(p.oid::regprocedure::text,' ' order by p.oid::regprocedure::text collate "C") from pg_proc p where p.pronamespace='public'::regnamespace
  and p.proname in ('is_member','is_member_with_role','member_restaurant_ids','member_restaurant_ids_with_role')),
  'is_member(uuid) is_member_with_role(uuid,membership_role) member_restaurant_ids() member_restaurant_ids_with_role(membership_role)','the four membership functions exist once each, with the same arguments');
-select ok(p.prosecdef and p.proconfig=array['search_path=public'] and pg_get_userbyid(p.proowner)='postgres' and has_function_privilege('authenticated',p.oid,'EXECUTE') and not has_function_privilege('anon',p.oid,'EXECUTE'),p.proname||' keeps its owner and grants')
+select ok(p.prosecdef and p.provolatile='s' and p.proconfig=array['search_path=public'] and not has_function_privilege('public',p.oid,'EXECUTE') and pg_get_userbyid(p.proowner)='postgres' and has_function_privilege('authenticated',p.oid,'EXECUTE') and not has_function_privilege('anon',p.oid,'EXECUTE'),p.proname||' keeps its owner and grants')
 from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('is_member','is_member_with_role','member_restaurant_ids','member_restaurant_ids_with_role');
 select * from finish();

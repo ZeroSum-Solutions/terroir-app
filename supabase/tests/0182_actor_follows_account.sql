@@ -1,36 +1,25 @@
--- 0182, the other direction: an actor that is created, linked or turned on follows its account, and the one-time update
--- for actors that existed before the rule. Run as postgres; rollback-only, synthetic rows only. The runner
--- (scripts/db/sql-suites.mjs) wraps this file in BEGIN ... ROLLBACK. Two sessions at once are in 0182-concurrency.
+-- 0182, the other direction: an actor that is created, linked or turned on follows its account. Run as postgres;
+-- rollback-only, synthetic rows only. The runner (scripts/db/sql-suites.mjs) wraps this file in BEGIN ... ROLLBACK.
+-- Two sessions at once are in 0182-concurrency. The one-time update is checked by the round trip of 0182 (down, seed,
+-- up, check): 0182_roundtrip_seed.sql and 0182_roundtrip_check.sql.
 \set AUTOCOMMIT off
 set local terroir.forward_suite = 'on';
 do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is distinct from 'on' then raise exception 'FORWARD_SUITE_OUTSIDE_TRANSACTION'; end if; end $forward_suite$;
 select no_plan();
 
--- Accounts: 1 and 2 live, 3 deleted, 4 anonymous, 5 to 9 for the one-time update, 10 missing.
+-- Accounts: 1, 2, 5, 6, 8 and 9 live, 3 and 7 deleted, 4 anonymous, 10 missing.
 create function pg_temp.account(i integer) returns uuid language sql immutable as $$ select ('f1822000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid $$;
 create function pg_temp.person(i integer) returns uuid language sql immutable as $$ select ('f1823000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid $$;
 create function pg_temp.disabled(i integer) returns timestamptz language sql as $$ select disabled_at from public.actors where id=pg_temp.person(i) $$;
 create function pg_temp.long_ago() returns timestamptz language sql immutable as $$ select '2026-01-02T03:04:05Z'::timestamptz $$;
 insert into auth.users(id,aud,role,email,created_at,updated_at) select pg_temp.account(i),'authenticated','authenticated','actor-182-'||i||'@example.test',now(),now() from generate_series(1,9) i;
 select is((select count(*)::integer from public.memberships where user_id in (select pg_temp.account(i) from generate_series(1,9) i)),9,'signing up still works and gives each account its membership');
-update auth.users set deleted_at=now() where id in (pg_temp.account(3),pg_temp.account(5),pg_temp.account(7));
-update auth.users set is_anonymous=true where id in (pg_temp.account(4),pg_temp.account(6));
+update auth.users set deleted_at=now() where id in (pg_temp.account(3),pg_temp.account(7));
+update auth.users set is_anonymous=true where id=pg_temp.account(4);
 
--- Actors from before the rule. With the rule off they can be on for an account that is already unusable: 5 deleted,
--- 6 anonymous, 7 deleted but already off, 8 live, 9 not linked to an account.
-alter table public.actors disable trigger actors_account_usable_trg;
-insert into public.actors(id,auth_user_id,disabled_at) values(pg_temp.person(5),pg_temp.account(5),null),(pg_temp.person(6),pg_temp.account(6),null),
- (pg_temp.person(7),pg_temp.account(7),pg_temp.long_ago()),(pg_temp.person(8),pg_temp.account(8),null),(pg_temp.person(9),null,null);
-alter table public.actors enable trigger actors_account_usable_trg;
-select is((select count(*)::integer from public.actors where id in (pg_temp.person(5),pg_temp.person(6)) and disabled_at is null),2,'before the update: the actors of a deleted and of an anonymous account are on');
--- The migration's own statement, word for word: 0182-concurrency/source_contract.test.py compares the two.
-update public.actors a set disabled_at=now() from auth.users u
-where u.id=a.auth_user_id and a.disabled_at is null and (u.deleted_at is not null or u.is_anonymous is true);
-select is(pg_temp.disabled(5),now(),'one-time update: the actor of a deleted account is off');
-select is(pg_temp.disabled(6),now(),'one-time update: the actor of an anonymous account is off');
-select is(pg_temp.disabled(7),pg_temp.long_ago(),'one-time update: an actor that was already off keeps its own time');
-select is(pg_temp.disabled(8),null,'one-time update: the actor of a live account stays on');
-select is(pg_temp.disabled(9),null,'one-time update: an actor without an account is not touched');
+insert into public.actors(id,auth_user_id,disabled_at) values(pg_temp.person(7),pg_temp.account(7),pg_temp.long_ago()),
+ (pg_temp.person(8),pg_temp.account(8),null),(pg_temp.person(9),null,null);
+select is(pg_temp.disabled(7),pg_temp.long_ago(),'created already off: keeps the time it is given');
 
 -- Created.
 insert into public.actors(id,auth_user_id) values(pg_temp.person(1),pg_temp.account(1)),(pg_temp.person(3),pg_temp.account(3)),(pg_temp.person(4),pg_temp.account(4));
@@ -55,6 +44,13 @@ update public.actors set auth_user_id=pg_temp.account(3) where id=pg_temp.person
 select is(pg_temp.disabled(1),now(),'linked to a deleted account: off');
 update public.actors set auth_user_id=pg_temp.account(4) where id=pg_temp.person(9);
 select is(pg_temp.disabled(9),now(),'an actor without an account, linked to an anonymous one: off');
+
+-- The account side: a BEFORE trigger can be what marks the account, so the rule names no columns.
+insert into public.actors(id,auth_user_id) values(pg_temp.person(6),pg_temp.account(6));
+create function pg_temp.mark_deleted() returns trigger language plpgsql as $$begin new.deleted_at:=now();return new;end$$;
+create trigger synthetic_182_mark before update on auth.users for each row when (new.id='f1822000-0000-4000-8000-000000000006') execute function pg_temp.mark_deleted();
+update auth.users set last_sign_in_at=now() where id=pg_temp.account(6);
+select is(pg_temp.disabled(6),now(),'an account that a BEFORE trigger marks as deleted turns its actor off');
 
 -- A hard delete unlinks the actor and changes nothing else.
 update public.actors set disabled_at=pg_temp.long_ago() where id=pg_temp.person(7);

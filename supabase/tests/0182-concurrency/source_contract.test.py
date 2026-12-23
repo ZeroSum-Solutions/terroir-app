@@ -7,7 +7,6 @@ ROOT=Path(__file__).resolve().parents[3]
 HERE=Path(__file__).resolve().parent
 UP=(ROOT/'supabase/migrations/0182_disable_actor_with_account.sql').read_text()
 DOWN=(ROOT/'supabase/migrations/down/0182_disable_actor_with_account.down.sql').read_text()
-SUITE=(ROOT/'supabase/tests/0182_actor_follows_account.sql').read_text()
 HELD=['delete-account.sql','create-own.sql','invite.sql','turn-on.sql']
 def schedule(name):return (HERE/name).read_text()
 def one_time_update(text):
@@ -25,11 +24,12 @@ class AccountConcurrencySource(unittest.TestCase):
         update=UP.index(one_time_update(UP))
         self.assertLess(UP.index('create trigger on_auth_account_unusable '),update)
         self.assertLess(UP.index('create trigger actors_account_usable_trg '),update)
-    def test_the_forward_suite_runs_the_same_one_time_update(self):
-        self.assertEqual(one_time_update(SUITE),one_time_update(UP))
+    def test_locks_are_taken_in_the_order_a_sign_up_uses(self):
+        self.assertLess(UP.rindex('CREATE OR REPLACE FUNCTION public.'),UP.index('create trigger on_auth_account_unusable '))
+        self.assertGreater(UP.index('alter policy '),UP.index(one_time_update(UP)))
     def test_the_down_file_removes_both_triggers_and_functions(self):
-        for line in ['drop trigger actors_account_usable_trg on public.actors;','drop trigger on_auth_account_unusable on auth.users;',
-         'drop function setup_internal.keep_actor_off_without_account();','drop function setup_internal.disable_actor_with_account();']:
+        for line in ['drop trigger actors_account_usable_trg on public.actors;',
+         'drop function setup_internal.keep_actor_off_without_account();','drop function setup_internal.disable_actor_with_account() cascade;']:
             self.assertIn(line,DOWN)
     def test_schedules_hold_their_transactions_open(self):
         for name in HELD:
