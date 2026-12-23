@@ -24,6 +24,7 @@ export function ReceiptSearch({ busy, onSearch }: { busy: boolean; onSearch: (fi
       <label className="block min-w-0 text-control">Received from<input className={INPUT} type="date" value={first} onChange={(event) => setFirst(event.target.value)} /></label>
       <label className="block min-w-0 text-control">Received up to<input className={INPUT} type="date" value={last} onChange={(event) => setLast(event.target.value)} /></label>
     </div>
+    <p className="text-control text-grey">Days follow this device’s clock.</p>
     <div className="flex flex-wrap gap-sm"><PressButton type="submit" busy={busy}>Search receipts</PressButton>
       {text || first || last ? <PressButton disabled={busy} onClick={clear}>Clear search</PressButton> : null}</div>
     {problem ? <p role="alert" className="text-control text-risk-ink">{problem}</p> : null}

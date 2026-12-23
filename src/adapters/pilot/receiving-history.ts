@@ -2,8 +2,9 @@ import { z } from "zod";
 import { receivingId } from "@/domains/pilot/receiving/review-draft";
 import { historyRowSchema, type ReceiptHistoryRow } from "@/domains/pilot/receiving/history";
 import {
-  encodeHistoryCursor, HISTORY_PAGE_RECEIPTS, historySearchWords, type HistoryFilter, type HistoryPosition, type HistoryRequest,
+  encodeHistoryCursor, HISTORY_PAGE_RECEIPTS, type HistoryFilter, type HistoryPosition, type HistoryRequest,
 } from "@/domains/pilot/receiving/history-page";
+import { historySearchPatterns, type SearchWord } from "@/domains/pilot/receiving/history-search";
 import { ReceivingAdapterError, type ReceivingDb } from "./receiving-catalog";
 import type { PilotScope } from "@/domains/pilot/receiving";
 
@@ -34,7 +35,9 @@ type Answer = { data: unknown; error: unknown };
 /** One answer, parsed, with every row checked against the venue that asked. */
 function rowsOf<T extends { owner_tenant_id: string; venue_id: string }>(answer: Answer, schema: z.ZodType<T>, scope: PilotScope): T[] {
   if (answer.error) throw new ReceivingAdapterError("receipt_history_unavailable", { cause: answer.error });
-  const rows = z.array(schema).parse(answer.data ?? []);
+  // No list at all is a failed read. Taken for an empty page, it would end the history early.
+  if (!Array.isArray(answer.data)) throw new ReceivingAdapterError("receipt_history_unavailable");
+  const rows = z.array(schema).parse(answer.data);
   if (rows.some((row) => row.owner_tenant_id !== scope.businessId || row.venue_id !== scope.venueId)) {
     throw new ReceivingAdapterError("receipt_history_scope_or_duplicate");
   }
@@ -52,19 +55,9 @@ function toRow(row: z.infer<typeof rowSchema>): ReceiptHistoryRow {
 /** A value inside an `or` filter: quoted, so its commas, dots and brackets are text. */
 const quoted = (value: string) => `"${value.replace(/["\\]/g, "\\$&")}"`;
 
-/** Letters a person types plain although the label carries an accent. The database has no accent-free copy to search. */
-const ACCENTED: Record<string, string> = { a: "[aà-åÀ-Å]", c: "[cçÇ]", e: "[eè-ëÈ-Ë]", i: "[iì-ïÌ-Ï]", n: "[nñÑ]", o: "[oò-öÒ-ÖøØ]",
-  s: "[sšŠ]", u: "[uù-üÙ-Ü]", y: "[yýÿÝ]", z: "[zžŽ]", "'": "['’]" };
-
-/** A case-blind and accent-blind pattern for one typed word, with everything else taken literally. */
-function wordPattern(word: string): string {
-  const plain = word.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replaceAll("ø", "o").replaceAll("’", "'");
-  return [...plain].map((letter) => ACCENTED[letter] ?? letter.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).join("");
-}
-
 /** One word may be in the producer, the wine or the reference; four digits may also be the vintage. */
-function wordFilter(word: string): string {
-  const pattern = quoted(wordPattern(word));
+function wordFilter({ word, pattern: typed }: SearchWord): string {
+  const pattern = quoted(typed);
   return [`source_ref.imatch.${pattern}`, `identity_snapshot->>producer_name.imatch.${pattern}`, `identity_snapshot->>wine_name.imatch.${pattern}`,
     ...(/^[0-9]{4}$/.test(word) ? [`identity_snapshot->>vintage_year.eq.${word}`] : [])].join(",");
 }
@@ -75,14 +68,15 @@ function receiptsAfter({ receivedAt, receiptId }: HistoryPosition): string {
 
 /** The next receipts that match, up to one more than a page so the caller knows whether older ones exist. */
 async function readHeads(client: ReceivingDb, scope: PilotScope, filter: HistoryFilter, after: HistoryPosition | null) {
-  const heads = new Map<string, HistoryPosition>();
+  const heads = new Map<string, HistoryPosition>(), words = historySearchPatterns(filter.search);
+  if (!words) throw new ReceivingAdapterError("receipt_history_search_too_long");
   for (let position = after; heads.size <= HISTORY_PAGE_RECEIPTS;) {
     let query = client.from(VIEW).select("receipt_id,owner_tenant_id,venue_id,received_at")
       .eq("owner_tenant_id", scope.businessId).eq("venue_id", scope.venueId);
     if (filter.receiptId) query = query.eq("receipt_id", filter.receiptId);
     if (filter.from) query = query.gte("received_at", filter.from);
     if (filter.before) query = query.lt("received_at", filter.before);
-    for (const word of historySearchWords(filter.search)) query = query.or(wordFilter(word));
+    for (const word of words) query = query.or(wordFilter(word));
     if (position) query = query.or(receiptsAfter(position));
     const found = rowsOf(await query.order("received_at", { ascending: false }).order("receipt_id", { ascending: false })
       .limit(HISTORY_PAGE_RECEIPTS + 1), headSchema, scope);

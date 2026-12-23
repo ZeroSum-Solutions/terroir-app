@@ -1,3 +1,4 @@
+import { createClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 import { ALL_RECEIPTS, decodeHistoryCursor, HISTORY_PAGE_RECEIPTS, type HistoryFilter } from "@/domains/pilot/receiving/history-page";
 import { fakePostgrest, historyLine, longHistory, packageId, receiptId, VENUE } from "./postgrest-fake.test-helper";
@@ -58,6 +59,23 @@ describe("one page of receipts", () => {
     expect((await readReceiptPage(client, VENUE, { filter: find("emile"), after: null })).rows.map((row) => row.packageId)).toEqual([packageId(1), packageId(2)]);
   });
 
+  it("finds names with accents from every alphabet a label uses", async () => {
+    const names = ["Kovačić", "Dűlő", "Żywiec", "Γεροβασιλείου", "Йод"];
+    const { client } = over(names.map((wine_name, n) => historyLine(n + 1, 1, { identity_snapshot: { producer_name: "P", wine_name, vintage_kind: "unknown", vintage_year: null } })));
+    for (const [n, name] of names.entries()) expect(ids((await readReceiptPage(client, VENUE, { filter: find(name), after: null })).rows), name).toEqual([receiptId(n + 1)]);
+  });
+
+  it("keeps the longest allowed searches inside one address, through the real client", async () => {
+    const asked: string[] = [];
+    const client = createClient("http://localhost:1", "synthetic-key", { global: { fetch: async (address) => { asked.push(String(address)); return Response.json([]); } } });
+    const after = { receivedAt: "2026-12-20T09:00:00.123456+00:00", receiptId: receiptId(1) };
+    for (const search of ["o".repeat(60), "ő".repeat(60), "2019 2020 2021 2022 2023 2024 aeiouaeiou aeiouaeiouaeioua", "Weingut Groß Weißburgunder Sacré-Cœur Moët Noé Œuvre Größe", "\\\\".repeat(15), "ж".repeat(60)]) {
+      await readReceiptPage(client, VENUE, { filter: { ...find(search), from: after.receivedAt, before: after.receivedAt }, after });
+    }
+    expect(asked).toHaveLength(6); for (const address of asked) expect(address.length).toBeLessThan(6_500);
+    await expect(readReceiptPage(client, VENUE, { filter: find("ώ".repeat(60)), after: null })).rejects.toThrow("receipt_history_search_too_long");
+  });
+
   it("finds one old receipt by its id or its days", async () => {
     const { client } = over(longHistory(6000));
     const one = await readReceiptPage(client, VENUE, { filter: { ...ALL_RECEIPTS, receiptId: receiptId(1) }, after: null });
@@ -108,5 +126,13 @@ describe("every receipt line", () => {
     await expect(readReceiptHistory(over([historyLine(1, 1, { package_count: 1.5 })]).client, VENUE)).rejects.toThrow();
     const pages = receiptLinePages(over(longHistory(3000), { fail: { table: VIEW, call: 3 } }).client, VENUE);
     await pages.next(); await pages.next(); await expect(pages.next()).rejects.toThrow("receipt_history_unavailable");
+  });
+
+  it("does not take an answer with no list for the end of the history", async () => {
+    await expect(readReceiptHistory(over(longHistory(3000), { fail: { table: VIEW, call: 2, answer: "nothing" } }).client, VENUE)).rejects.toThrow("receipt_history_unavailable");
+    await expect(readReceiptPage(over(longHistory(30), { fail: { table: VIEW, call: 1, answer: "nothing" } }).client, VENUE, { filter: ALL_RECEIPTS, after: null })).rejects.toThrow("receipt_history_unavailable");
+    let calls = 0;
+    const client = createClient("http://localhost:1", "synthetic-key", { global: { fetch: async () => (calls += 1) === 1 ? Response.json(longHistory(1000)) : new Response("", { status: 404 }) } });
+    await expect(readReceiptHistory(client, VENUE)).rejects.toThrow("receipt_history_unavailable"); expect(calls).toBe(2);
   });
 });

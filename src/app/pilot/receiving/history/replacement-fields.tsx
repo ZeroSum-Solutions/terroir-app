@@ -9,8 +9,6 @@ import { INPUT } from "../receiving-styles";
 import type { KnownCosts } from "./history-view";
 
 type Draft = NonNullable<CorrectionState["draft"]>;
-/** Costs of the original, for a person who may see them. They stay in memory: the draft and the sent record never hold one. */
-export type OriginalCosts = { known: (receiptId: string) => KnownCosts | undefined; read: (receiptId: string, signal: AbortSignal) => Promise<KnownCosts> };
 
 const wineWords = (wine: LookupCandidateView) => `${wine.producerName} ${wine.wineName} · ${vintageLabel(wine)} · ${wine.packageKind} · ${wine.volumeMl} ml`;
 
@@ -49,29 +47,15 @@ function WineSearch({ disabled, search, onChoose }: { disabled: boolean; search:
   </form>;
 }
 
-function useOriginalCosts(receiptId: string, costs: OriginalCosts | null): KnownCosts {
-  const [read, setRead] = useState<{ receiptId: string; costs: KnownCosts } | null>(null);
-  const known = costs?.known(receiptId), fetchOne = known === undefined ? costs?.read : undefined;
-  useEffect(() => {
-    if (!fetchOne) return;
-    const controller = new AbortController();
-    void fetchOne(receiptId, controller.signal).catch((): KnownCosts => "unread")
-      .then((found) => { if (!controller.signal.aborted) setRead({ receiptId, costs: found }); });
-    return () => controller.abort();
-  }, [receiptId, fetchOne]);
-  if (!costs) return [];
-  return known ?? (read?.receiptId === receiptId ? read.costs : []);
-}
-
 /** The replacement half of the correction form: the right wine, how many, and what to look at again. */
-export function ReplacementFields({ draft, locked, candidate, search, costs, edit }: { draft: Draft; locked: boolean;
+export function ReplacementFields({ draft, locked, candidate, search, original, edit }: { draft: Draft; locked: boolean;
   /** The wine chosen in the receiving form, offered as a shortcut. */
   candidate: LookupCandidateView | null; search?: (text: string) => Promise<LookupOutcome>;
-  /** Null for a person who may not see costs: nothing about costs is then said. */
-  costs: OriginalCosts | null; edit: (patch: Partial<Draft>) => void }) {
-  const original = useOriginalCosts(draft.row.receiptId, costs); const chosen = useRef<HTMLParagraphElement>(null);
+  /** The costs this person may see on the original. Empty for someone who may not see any: nothing about costs is then said. */
+  original: KnownCosts | "reading"; edit: (patch: Partial<Draft>) => void }) {
+  const chosen = useRef<HTMLParagraphElement>(null);
   const choose = (wine: LookupCandidateView) => { edit({ candidate: wine }); chosen.current?.focus(); };
-  const warnings = replacementWarnings({ original: draft.row, replacement: draft.candidate, packageCount: draft.packageCount, costs: original === "unread" ? [] : original });
+  const warnings = replacementWarnings({ original: draft.row, replacement: draft.candidate, packageCount: draft.packageCount, costs: typeof original === "string" ? [] : original });
   if (original === "unread") warnings.push("We couldn’t check the original for a recorded cost. A replacement is always saved without one.");
   return <>
     <p className="mt-sm text-control">The original is taken out and the right wine goes in. Both are saved together, or neither is.</p>
@@ -79,7 +63,7 @@ export function ReplacementFields({ draft, locked, candidate, search, costs, edi
     {candidate && candidate.approvalId !== draft.candidate?.approvalId ? <PressButton className="mt-sm" disabled={locked} onClick={() => choose(candidate)}>Use the wine chosen in the receiving form</PressButton> : null}
     <p ref={chosen} tabIndex={-1} className="mt-sm break-words text-control focus-ring">Right wine: {draft.candidate ? wineWords(draft.candidate) : "none chosen yet"}</p>
     <label className="mt-sm block text-control">How many packages<input className={INPUT} type="text" inputMode="numeric" maxLength={10} disabled={locked} value={draft.packageCount} onChange={(event) => edit({ packageCount: event.target.value })} /></label>
-    <div role="status">{warnings.length ? <><p className="mt-sm text-control font-medium text-risk-ink">Check before you save</p>
+    <div role="status">{original === "reading" ? <p className="mt-sm text-control">Checking the original for a recorded cost… You can save once that’s done.</p> : null}{warnings.length ? <><p className="mt-sm text-control font-medium text-risk-ink">Check before you save</p>
       <ul className="mt-xs list-disc space-y-xs pl-md text-control">{warnings.map((warning) => <li key={warning} className="break-words">{warning}</li>)}</ul></> : null}</div>
   </>;
 }

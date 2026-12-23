@@ -31,6 +31,16 @@ export function firstView(filter: HistoryFilter, page: ReceiptHistoryPage): Hist
     permissions: page.permissions, costs: costsOf(page), nextCursor: page.nextCursor };
 }
 
+/** Takes every amount off the view when any of these answers came without costs: the person no longer has the right to see them. */
+export function withoutLostCosts(view: HistoryView, answers: readonly (ReceiptHistoryPage | null)[]): HistoryView {
+  return view.costs && answers.some((answer) => answer && answer.costs === undefined) ? { ...view, costs: null } : view;
+}
+
+/** The rights of a newer answer over receipts it did not read again. */
+export function withRightsOf(view: HistoryView, answer: ReceiptHistoryPage): HistoryView {
+  return { ...withoutLostCosts(view, [answer]), permissions: answer.permissions };
+}
+
 /** Lays newer reads over the view. Rights come from the newest read, so a lost cost right removes every amount already shown. */
 function overlay(view: HistoryView, page: ReceiptHistoryPage): HistoryView {
   const fresh = firstView(view.filter, page);

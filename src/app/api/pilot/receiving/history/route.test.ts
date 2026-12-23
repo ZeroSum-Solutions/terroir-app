@@ -5,18 +5,20 @@ import { encodeHistoryCursor, receiptHistoryPageSchema } from "@/domains/pilot/r
 import { GET as history } from "./route";
 import { GET as exportHistory } from "../export/route";
 
-const mocks = vi.hoisted(() => ({ create: vi.fn(), resolve: vi.fn(), decide: vi.fn() }));
+const mocks = vi.hoisted(() => ({ create: vi.fn(), resolve: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: mocks.create }));
-vi.mock("@/adapters/pilot/receiving-catalog", async (original) => ({ ...await original<object>(), createAuthorityAdapter: () => ({ decide: mocks.decide }) }));
 vi.mock("@/lib/pilot/scope-context", () => ({ NO_STORE: { "Cache-Control": "no-store" }, pilotJson: (message: string, status: number) => Response.json({ message }, { status }), resolvePilotScope: mocks.resolve }));
 
 const cost = { id: id(500), owner_tenant_id: VENUE.businessId, venue_id: VENUE.venueId, receipt_id: receiptId(1), component_kind: "product", amount_minor: "1250", currency: "EUR", basis: "per_package", normalization_status: "normalized" };
 const ask = (query = "") => history(new Request(`http://localhost/api/pilot/receiving/history${query}`));
 const download = () => exportHistory(new Request("http://localhost/api/pilot/receiving/export"));
 function serve(rows: Record<string, unknown>[], options: Parameters<typeof fakePostgrest>[1] = {}) {
-  const db = fakePostgrest({ pilot_receipt_history: rows, stock_receipt_costs: [cost] }, options); mocks.create.mockResolvedValue(db.client); return db;
+  const db = fakePostgrest({ pilot_receipt_history: rows, stock_receipt_costs: [cost], scope_grants: grants }, options); mocks.create.mockResolvedValue(db.client); return db;
 }
-const grant = (...held: string[]) => mocks.decide.mockImplementation(async ({ required }: { required: string[] }) => ({ allowed: required.every((right) => held.includes(right)) }));
+/** Real grant rows behind the real authority reads: one list of rights for each grant. The first covers the business, the second this venue. */
+let grants: Record<string, unknown>[] = [];
+const grant = (...held: string[][]) => { grants = held.map((rights, n) => ({ tenant_id: VENUE.businessId, tenant_kind: "business", scope_kind: n ? "venue" : "business_all", venue_id: n ? VENUE.venueId : null, revoked_at: null,
+  ...Object.fromEntries(["can_view_catalog", "can_receive", "can_correct", "enter_cost", "view_cost"].map((right) => [right, rights.includes(right)])) })); };
 beforeEach(() => { vi.clearAllMocks(); mocks.resolve.mockResolvedValue({ kind: "resolved", actorUserId: id(90), actorId: id(91), context: { ...VENUE, venueName: "Venue", role: "owner" } }); grant(); });
 
 describe("receipt history route", () => {
@@ -25,23 +27,31 @@ describe("receipt history route", () => {
     const page = receiptHistoryPageSchema.parse(await response.json());
     expect(page.rows).toHaveLength(150); expect(page.nextCursor).not.toBeNull();
     expect(page.permissions).toEqual({ canReceive: false, canCorrect: false, canReplace: false });
-    expect(mocks.decide).toHaveBeenCalledWith({ actorId: id(91), ...VENUE, required: ["can_receive", "can_correct"] });
     const older = receiptHistoryPageSchema.parse(await (await ask(`?cursor=${encodeURIComponent(page.nextCursor!)}`)).json());
     expect(older.rows[0].receiptId).toBe(receiptId(1950));
   });
 
   it("gives no cost, no cost field and no cost read to a person without the right", async () => {
-    grant("can_receive", "can_correct"); const { calls } = serve([historyLine(1, 1)]);
+    grant(["can_view_catalog", "can_receive", "can_correct"]); const { calls } = serve([historyLine(1, 1)]);
     expect(await (await ask()).text()).not.toMatch(/cost|1250|EUR/i); expect(calls.some((call) => call.table === "stock_receipt_costs")).toBe(false);
   });
 
+  it("puts rights together only within one grant, for costs as the database does and for replacing", async () => {
+    for (const split of [[["view_cost", "can_receive"], ["can_view_catalog", "can_correct"]], [["can_view_catalog", "can_correct"], ["view_cost", "can_receive"]]]) {
+      grant(...split); const { calls } = serve([historyLine(1, 1)]); const page = await (await ask()).json();
+      expect(page).not.toHaveProperty("costs"); expect(JSON.stringify(page)).not.toMatch(/cost/i); expect(calls.some((call) => call.table === "stock_receipt_costs")).toBe(false);
+      expect(page.permissions).toEqual({ canReceive: true, canCorrect: true, canReplace: false });
+    }
+  });
+
   it("gives costs beside the rows to a person with the right, and keeps receipts usable when costs fail", async () => {
-    grant("view_cost"); serve([historyLine(1, 1)]);
+    grant(["can_view_catalog", "view_cost"]); serve([historyLine(1, 1)]);
     const page = await (await ask()).json();
     expect(page.costs).toEqual([{ receiptId: receiptId(1), cost: { costMinor: "1250", currency: "EUR", basis: "per_package" } }]);
     expect(JSON.stringify(page.rows)).not.toContain("cost");
     serve([historyLine(1, 1)], { fail: { table: "stock_receipt_costs", call: 1 } });
     const without = await ask(); expect(without.status).toBe(200); expect(await without.json()).toMatchObject({ costs: null, rows: [{ receiptId: receiptId(1) }] });
+    serve([historyLine(1, 1)], { fail: { table: "stock_receipt_costs", call: 1, answer: "nothing" } }); expect((await (await ask()).json()).costs).toBeNull();
   });
 
   it("refuses another venue's page address and an unreadable request before reading anything", async () => {
@@ -60,7 +70,7 @@ describe("receipt history route", () => {
 
 describe("receipt export route", () => {
   it("sends all 6,000 lines, protected from formulas and without costs", async () => {
-    grant("view_cost"); serve([...longHistory(5999), historyLine(9000, 1, { source_ref: "=unsafe", received_at: "2020-01-01T00:00:00+00:00" })]);
+    grant(["can_view_catalog", "view_cost"]); serve([...longHistory(5999), historyLine(9000, 1, { source_ref: "=unsafe", received_at: "2020-01-01T00:00:00+00:00" })]);
     const response = await download(); expect(response.headers.get("Content-Type")).toContain("text/csv"); expect(response.headers.get("Cache-Control")).toBe("no-store");
     const lines = (await response.text()).trimEnd().split("\r\n");
     expect(lines).toHaveLength(6001); expect(new Set(lines).size).toBe(6001); expect(lines.at(-1)).toContain("'=unsafe"); expect(lines.join()).not.toContain("cost");
@@ -68,6 +78,8 @@ describe("receipt export route", () => {
   it("fails clearly, with no file, when a later page can't be read", async () => {
     serve(longHistory(3000), { fail: { table: "pilot_receipt_history", call: 3 } });
     const response = await download(); expect(response.status).toBe(503); expect(response.headers.get("Content-Disposition")).toBeNull();
+    serve(longHistory(6000), { fail: { table: "pilot_receipt_history", call: 2, answer: "nothing" } });
+    const cut = await download(); expect(cut.status).toBe(503); expect(cut.headers.get("Content-Disposition")).toBeNull();
   });
   it("reads nothing for a person who is refused", async () => {
     const { calls } = serve([historyLine(1, 1)]); mocks.resolve.mockResolvedValue({ kind: "response", response: Response.json({}, { status: 403 }) });

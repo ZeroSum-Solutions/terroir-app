@@ -2,7 +2,8 @@ import type { ReceivingDb } from "./receiving-catalog";
 
 type Row = Record<string, unknown>;
 type Test = (row: Row) => boolean;
-type Failure = { table: string; call: number };
+/** `answer: "nothing"` is a gateway that answers with no body: no rows and no error. */
+type Failure = { table: string; call: number; answer?: "error" | "nothing" };
 
 const text = (value: unknown) => value === null || value === undefined ? null : String(value);
 
@@ -78,7 +79,8 @@ export function fakePostgrest(tables: Record<string, Row[]>, options: { rowCap?:
     const add = (name: string, column: string, value: unknown, test: Test) => { call.filters.push(`${column}.${name}.${String(value)}`); tests.push(test); return query; };
     const query = {
       select(columns: string) { call.columns = columns; return query; },
-      eq: (column: string, value: string) => add("eq", column, value, operator(column, "eq", value)),
+      eq: (column: string, value: string | boolean) => add("eq", column, value, operator(column, "eq", String(value))),
+      is: (column: string, value: null) => add("is", column, value, (row) => (valueOf(row, column) ?? null) === value),
       lt: (column: string, value: string) => add("lt", column, value, operator(column, "lt", value)),
       gte: (column: string, value: string) => add("gte", column, value, operator(column, "gte", value)),
       in: (column: string, values: string[]) => { const set = new Set(values); return add("in", column, values, (row) => set.has(String(valueOf(row, column)))); },
@@ -89,7 +91,7 @@ export function fakePostgrest(tables: Record<string, Row[]>, options: { rowCap?:
       then(resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) {
         return Promise.resolve().then(() => {
           calls.push(call);
-          if (options.fail?.table === table && calls.filter((made) => made.table === table).length === options.fail.call) return { data: null, error: { message: "down" } };
+          if (options.fail?.table === table && calls.filter((made) => made.table === table).length === options.fail.call) return { data: null, error: options.fail.answer === "nothing" ? null : { message: "down" } };
           const rows = inOrder(table, orders).filter((row) => tests.every((test) => test(row)));
           return { data: rows.slice(first, first + Math.min(count, options.rowCap ?? Infinity)), error: null };
         }).then(resolve, reject);

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { receiptCostSchema } from "./cost";
 import { historyRowSchema } from "./history";
+import { historySearchPatterns, historySearchWords } from "./history-search";
 import { receivingId, receivingScopeSchema } from "./review-draft";
 import type { PilotScope } from "./types";
 
@@ -12,7 +13,6 @@ import type { PilotScope } from "./types";
  * a receipt is saved, so a cursor stays valid while new receipts arrive above it.
  */
 export const HISTORY_PAGE_RECEIPTS = 50;
-/** Keeps the search inside one request address once each letter has been widened to its accented forms. */
 export const HISTORY_SEARCH_MAX = 60;
 export const HISTORY_SEARCH_WORDS = 8;
 
@@ -33,16 +33,12 @@ export type HistoryFilter = {
 };
 export const ALL_RECEIPTS: HistoryFilter = { search: "", from: null, before: null, receiptId: null };
 
-/** The search as separate words. Control characters separate words, as spaces do. */
-export function historySearchWords(search: string): string[] {
-  return search.split(/[\s\p{Cc}]+/u).filter(Boolean);
-}
-
 /** What is wrong with a filter, in words for the person who typed it, or null. */
 export function historyFilterProblem(filter: HistoryFilter): string | null {
   if (filter.search.length > HISTORY_SEARCH_MAX || historySearchWords(filter.search).length > HISTORY_SEARCH_WORDS) {
     return `Search with up to ${HISTORY_SEARCH_WORDS} words and ${HISTORY_SEARCH_MAX} characters.`;
   }
+  if (!historySearchPatterns(filter.search)) return "That search is too long. Use fewer words.";
   if (filter.from && filter.before && Date.parse(filter.from) >= Date.parse(filter.before)) return "The first day must not be after the last day.";
   return null;
 }

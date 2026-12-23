@@ -89,6 +89,38 @@ describe("past receipts", () => {
     await click(box, "Back to the list"); expect(titles(box)).toEqual(["Producer Wine 5"]);
   });
 
+  it("goes back to the list, not to the receipt, when the refresh after a correction failed or is still running", async () => {
+    const link = { replacements: [{ receiptId: id(5), replacedBy: id(9) }] }, slow: ((response: Response) => void)[] = [];
+    const list = () => Response.json(page([row(5, { reversed: true })], link)), linked = () => Response.json(page([row(9, { correctsReceiptId: id(5) })]));
+    for (const failing of [true, false]) {
+      history = (params) => params.get("receiptId") ? linked() : list(); correction = () => Response.json({ code: "STOCK_REVERSAL_UNAVAILABLE" }, { status: 409 });
+      const { box, root } = await open(); await click(box, "Replaced by a later receipt"); await click(box, "Correct this receipt"); await fill(box, "Why it’s being corrected", "Wrong");
+      history = (params) => failing ? Response.json({}, { status: 503 }) : params.get("receiptId") ? linked() : new Promise((resolve) => slow.push(resolve));
+      await click(box, "Save correction"); expect(titles(box)).toEqual(["Producer Wine 9"]);
+      history = (params) => params.get("receiptId") ? linked() : list();
+      await click(box, "Back to the list"); slow.splice(0).forEach((answer) => answer(list())); await settle();
+      expect(titles(box)).toEqual(["Producer Wine 5"]); expect(box.textContent).not.toContain("Showing one receipt");
+      await act(async () => root.unmount()); roots.pop(); box.remove(); localStorage.clear();
+    }
+  });
+
+  it("stays on the list when Back is pressed while another linked receipt is opening", async () => {
+    let answer: (response: Response) => void = () => {};
+    history = (params) => params.get("receiptId") === id(9) ? Response.json(page([row(9, { correctsReceiptId: id(5) })], { replacements: [{ receiptId: id(9), replacedBy: id(12) }] }))
+      : params.get("receiptId") ? new Promise((resolve) => { answer = resolve; }) : Response.json(page([row(5, { reversed: true })], { replacements: [{ receiptId: id(5), replacedBy: id(9) }] }));
+    const { box } = await open(); await click(box, "Replaced by a later receipt"); await click(box, "Replaced by a later receipt");
+    await click(box, "Back to the list"); await act(async () => answer(Response.json(page([row(12)])))); await settle();
+    expect(titles(box)).toEqual(["Producer Wine 5"]); expect(box.textContent).toContain("Showing the only receipt");
+  });
+
+  it("takes every amount off the list, and the rights with it, once any answer comes without costs", async () => {
+    history = (params) => Response.json(params.get("receiptId") ? page([row(9)], { permissions: { canReceive: true, canCorrect: false, canReplace: false } })
+      : page([row(5, { reversed: true }), row(4)], { costs: [euros(5)], replacements: [{ receiptId: id(5), replacedBy: id(9) }] }));
+    const { box } = await open(); expect(box.textContent).toContain("EUR 12.50"); expect(named(box, "Correct this receipt")).toBeDefined();
+    await click(box, "Replaced by a later receipt"); expect(box.textContent).not.toMatch(/EUR|cost/i);
+    await click(box, "Back to the list"); expect(titles(box)).toHaveLength(2); expect(box.textContent).not.toMatch(/EUR|cost/i); expect(named(box, "Correct this receipt")).toBeUndefined();
+  });
+
   it("says nothing about costs to a person who may not see them", async () => {
     const { box } = await open(); await click(box, "Correct this receipt"); await fill(box, "What needs to happen", "replace"); await settle();
     expect(box.textContent).not.toMatch(/cost|EUR/i);
@@ -126,6 +158,27 @@ describe("replacing a past receipt", () => {
     await click(first.box, "Correct this receipt"); await fill(first.box, "What needs to happen", "replace"); await act(async () => first.root.unmount()); roots.pop(); first.box.remove();
     history = (params) => Response.json(params.get("receiptId") === id(5) ? page([row(5)], { costs: [euros(5)] }) : page([row(6)], { nextCursor: "older", costs: [] }));
     const { box } = await open(); await click(box, "Correct a receipt"); expect(box.textContent).toContain("EUR 12.50 per package. The replacement");
+  });
+
+  it("holds a replacement, and only that, until the original has been checked for a cost", async () => {
+    history = () => Response.json(page([row(5)], { costs: [euros(5)] })); const first = await open();
+    await click(first.box, "Correct this receipt"); await fill(first.box, "What needs to happen", "replace"); await fill(first.box, "Find the right wine", "right"); await click(first.box, "Find wine"); await click(first.box, "Use this wine");
+    await fill(first.box, "Why it’s being corrected", "Wrong wine"); await act(async () => first.root.unmount()); roots.pop(); first.box.remove();
+    const waiting: ((response: Response) => void)[] = [];
+    history = (params) => params.get("receiptId") ? new Promise((resolve) => waiting.push(resolve)) : Response.json(page([row(6)], { nextCursor: "older", costs: [euros(6)] }));
+    const { box } = await open(); await click(box, "Correct a receipt"); const save = () => named(box, "Save correction")!;
+    expect(box.textContent).toContain("Checking the original for a recorded cost…"); expect(save().disabled).toBe(true); await click(box, "Save correction"); expect(sent).toEqual([]);
+    await fill(box, "What needs to happen", "reverse"); expect(save().disabled).toBe(false); await fill(box, "What needs to happen", "replace"); expect(save().disabled).toBe(true);
+    await act(async () => waiting.at(-1)!(Response.json(page([row(5)], { costs: [euros(5)] })))); await settle();
+    expect(box.textContent).toContain("EUR 12.50 per package. The replacement"); expect(save().disabled).toBe(false);
+  });
+
+  it.each([["fails", () => Response.json({}, { status: 503 }), "We couldn’t check the original", true], ["shows the right is gone", () => Response.json(page([row(5)])), "", false]] as const)("lets a replacement be saved when the cost check %s", async (_name, answer, words, costsStay) => {
+    history = () => Response.json(page([row(5)], { costs: [] })); const first = await open();
+    await click(first.box, "Correct this receipt"); await fill(first.box, "What needs to happen", "replace"); await act(async () => first.root.unmount()); roots.pop(); first.box.remove();
+    history = (params) => params.get("receiptId") ? answer() : Response.json(page([row(6)], { nextCursor: "older", costs: [euros(6)] }));
+    const { box } = await open(); await click(box, "Correct a receipt"); await settle();
+    expect(named(box, "Save correction")!.disabled).toBe(false); expect(box.textContent).toContain(words); expect(/EUR/.test(box.textContent!)).toBe(costsStay);
   });
 
   it("retries a replacement with the same bytes, then shows an old receipt as corrected without losing its page", async () => {

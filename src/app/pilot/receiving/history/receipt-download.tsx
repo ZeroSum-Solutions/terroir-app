@@ -29,7 +29,7 @@ export function ReceiptDownload({ scope }: { scope: ReceivingScope }) {
       const url = URL.createObjectURL(file); urls.current.set(url, setTimeout(() => { URL.revokeObjectURL(url); urls.current.delete(url); }, 60_000));
       const anchor = document.createElement("a"); anchor.href = url; anchor.download = "terroir-receipt-history.csv";
       document.body.append(anchor); anchor.click(); anchor.remove();
-      setNotice("The download has started. It holds every past receipt, whatever the search shows.");
+      setNotice("The download has started. It holds every past receipt, whatever the search shows. Changes saved while it was being prepared may be missing.");
     } catch { if (!controller.signal.aborted) setNotice("The download didn’t finish, so no file was saved. Try again."); }
     finally { if (active.current === controller) { active.current = null; setBusy(false); } }
   }

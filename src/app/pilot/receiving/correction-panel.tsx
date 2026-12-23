@@ -8,7 +8,8 @@ import { readCorrectionState, saveCorrectionState, beginCorrectionOperation,adva
 import { receivingScopeSchema, type ReceivingScope } from "@/domains/pilot/receiving/review-draft";
 import { submitCorrection } from "./history-api";
 import type { LookupCandidateView, LookupOutcome } from "./receiving-api";
-import { ReplacementFields, type OriginalCosts } from "./history/replacement-fields";
+import { ReplacementFields } from "./history/replacement-fields";
+import { useOriginalCosts, type OriginalCosts } from "./history/use-original-costs";
 import { INPUT } from "./receiving-styles";
 import { formatVenueTime } from "../today/venue-time";
 import { shortRef } from "../service/service-words";
@@ -43,11 +44,12 @@ export function CorrectionPanel({ scope, canCorrect, canReplace, candidate, sear
   const pending = state.journal && state.journal.status !== "confirmed";
   const locked = busy || blocked || Boolean(pending);
   function edit(patch: Partial<NonNullable<CorrectionState["draft"]>>) { if (state.draft && !locked) retain({ ...state, draft: { ...state.draft, ...patch } }); }
+  const original = useOriginalCosts(state.draft?.mode === "replace" ? state.draft.row.receiptId : null, costs), checking = original === "reading";
   async function send(retry = false) {
     if (busyRef.current || blocked) return;
     let journal = state.journal;
     if (!retry) {
-      if (!state.draft || pending || !canCorrect || (state.draft.mode === "replace" && !canReplace)) return;
+      if (!state.draft || pending || checking || !canCorrect || (state.draft.mode === "replace" && !canReplace)) return;
       try { const draft = state.draft; const count = draft.packageCount;
         if (draft.mode === "replace" && (!draft.candidate || !/^[0-9]{1,10}$/.test(count))) throw new Error("invalid_replacement");
         const submission = correctionSubmissionSchema.parse({ mode: draft.mode, operationKey: crypto.randomUUID(), expectedActorUserId: scope.actorUserId,
@@ -87,8 +89,8 @@ export function CorrectionPanel({ scope, canCorrect, canReplace, candidate, sear
       <p className="break-words text-control">{form.row.producerName} {form.row.wineName} · {bottles(form.row.packageCount, form.row.packageVolumeMl)} · {formatVenueTime(form.row.receivedAt) ?? "time not recorded"} · ref {shortRef(form.row.receiptId)}</p>
       <p className="mt-xs text-control text-grey">The original receipt stays in the history. Bottles already opened or used can’t be corrected here.</p>
       <label className="mt-md block text-control">What needs to happen<SelectField className={INPUT} value={form.mode} disabled={locked} onChange={(event) => edit({ mode: event.target.value as "reverse" | "replace" })}><option value="reverse">Take it back out of stock</option>{canReplace ? <option value="replace">Take it back out and add the right wine instead</option> : null}</SelectField></label>
-      {form.mode === "replace" ? <ReplacementFields key={form.row.receiptId} draft={form} locked={locked || !canReplace} candidate={candidate} search={search} costs={costs} edit={edit} /> : null}
-      <label className="mt-sm block text-control">Why it’s being corrected<input className={INPUT} maxLength={1000} disabled={locked} value={form.reason} onChange={(event) => edit({ reason: event.target.value })} /></label><label className="mt-sm block text-control">Invoice or reference<input className={INPUT} maxLength={400} disabled={locked} value={form.sourceRef} onChange={(event) => edit({ sourceRef: event.target.value })} /></label><PressButton className="mt-md" tone="primary" busy={busy} disabled={locked || !canCorrect || (form.mode === "replace" && !canReplace)} onClick={() => void send()}>Save correction</PressButton>
+      {form.mode === "replace" ? <ReplacementFields key={form.row.receiptId} draft={form} locked={locked || !canReplace} candidate={candidate} search={search} original={original} edit={edit} /> : null}
+      <label className="mt-sm block text-control">Why it’s being corrected<input className={INPUT} maxLength={1000} disabled={locked} value={form.reason} onChange={(event) => edit({ reason: event.target.value })} /></label><label className="mt-sm block text-control">Invoice or reference<input className={INPUT} maxLength={400} disabled={locked} value={form.sourceRef} onChange={(event) => edit({ sourceRef: event.target.value })} /></label><PressButton className="mt-md" tone="primary" busy={busy} disabled={locked || checking || !canCorrect || (form.mode === "replace" && !canReplace)} onClick={() => void send()}>Save correction</PressButton>
     </ActionIsland> : null}<p ref={status} tabIndex={-1} role="status" className={`text-control ${journal?.status === "confirmed" || busy ? "text-ink-soft" : "text-risk-ink"}`}>{notice}</p>{blocked ? <PressButton onClick={() => retain(state)}>Try saving on this device again</PressButton> : null}
   </section>{children?.(correct)}</>;
 }
