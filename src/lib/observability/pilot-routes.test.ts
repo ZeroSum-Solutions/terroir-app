@@ -3,6 +3,7 @@ import { readdirSync } from "node:fs";
 import path from "node:path";
 import type { IncomingMessage } from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { accessToken, recoveryCookieHeader, stubAppEnvironment, TOKEN_HASH } from "@/app/api/pilot/session/recovery/recovery.fixtures.test-helper";
 import { observePilotFailures, REFERENCE_HEADER } from "./failure-observer";
 import { memorySink } from "./failure-report";
 import { serve } from "./observed-server.test-helper";
@@ -14,6 +15,10 @@ const fail = vi.hoisted(() => () => Promise.reject(Object.assign(new Error("gues
 vi.mock("@/lib/supabase/server", () => ({
   createClient: fail, createVerifiedSessionClient: fail, createClientWithTransport: fail,
 }));
+/** The password reset steps use the Auth client that keeps no session. */
+vi.mock("@/lib/auth/stateless-client", () => ({ createStatelessAuthClient: () => {
+  throw Object.assign(new Error("guest@example.test sk-synthetic-token 1234.56"), { name: "AuthRetryableFetchError", code: "sk-synthetic-token" });
+} }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth/redirects", () => ({ getAppOrigin: () => "http://terroir.test" }));
 
@@ -32,7 +37,12 @@ const QUERY: Record<string, string> = { "GET team": `?businessId=${ID}` };
 const SESSION = JSON.stringify({ email: "guest@example.test", password: "synthetic" });
 const BODY: Record<string, string> = {
   "POST account/password": JSON.stringify({ accountId: ID, currentPassword: "synthetic-old", newPassword: "synthetic-new", confirmation: "synthetic-new" }),
+  "POST session/recovery": JSON.stringify({ email: "guest@example.test" }),
+  "POST session/recovery/verify": JSON.stringify({ tokenHash: TOKEN_HASH }),
+  "POST session/recovery/password": JSON.stringify({ password: "synthetic", confirm: "synthetic" }),
 };
+/** Reads its own cookie and asks nothing upstream, so it has no failure to report. */
+const NEVER_FAILS = new Set(["GET session/recovery"]);
 
 async function answer(incoming: IncomingMessage): Promise<Response> {
   const url = new URL(incoming.url ?? "/", "http://terroir.test");
@@ -42,11 +52,12 @@ async function answer(incoming: IncomingMessage): Promise<Response> {
   const chunks: Buffer[] = [];
   for await (const chunk of incoming) chunks.push(chunk as Buffer);
   const body = Buffer.concat(chunks);
-  return handler(new Request(url, { method: incoming.method, headers: { origin: "http://terroir.test" },
+  return handler(new Request(url, { method: incoming.method, headers: { origin: "http://terroir.test", cookie: incoming.headers.cookie ?? "" },
     ...(body.length > 0 ? { body } : {}) }), { params: Promise.resolve({ id: ID }) });
 }
 
 beforeAll(async () => {
+  stubAppEnvironment();
   for (const route of routes) {
     const loaded = await import(/* @vite-ignore */ path.join(ROOT, route, "route.ts")) as Record<string, unknown>;
     for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]) {
@@ -56,20 +67,20 @@ beforeAll(async () => {
   stop = observePilotFailures(sink);
   server = await serve(answer);
 });
-afterAll(async () => { stop(); await server.close(); });
+afterAll(async () => { vi.unstubAllEnvs(); stop(); await server.close(); });
 beforeEach(() => { sink.records.length = 0; vi.spyOn(console, "error").mockImplementation(() => {}); });
 
 describe("every pilot route", () => {
   it("is loaded", () => { expect(handlers.size).toBeGreaterThanOrEqual(routes.length); });
 
   it.each(routes)("%s reports one failure per method, with its reference in the header", async (route) => {
-    const methods = [...handlers.keys()].filter((key) => key.endsWith(` ${route}`));
+    const methods = [...handlers.keys()].filter((key) => key.endsWith(` ${route}`) && !NEVER_FAILS.has(key));
     expect(methods).not.toEqual([]);
     for (const key of methods) {
       sink.records.length = 0;
       const method = key.split(" ")[0];
       const response = await fetch(`${server.origin}/api/pilot/${route.replace("[id]", ID)}${QUERY[key] ?? ""}`,
-        { method, ...(method === "POST" ? { body: BODY[key] ?? SESSION } : {}) });
+        { method, headers: { cookie: recoveryCookieHeader(accessToken("otp")) }, ...(method === "POST" ? { body: BODY[key] ?? SESSION } : {}) });
       expect(response.status, key).toBe(503);
       expect(sink.records, key).toHaveLength(1);
       expect(sink.records[0].errorName, `${key}: call noteFailure(error) in the catch that answers 503`).toBe("AuthRetryableFetchError");

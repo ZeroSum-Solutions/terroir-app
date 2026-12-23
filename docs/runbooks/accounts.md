@@ -25,9 +25,9 @@ hour in `supabase/config.toml`; do not set it below 20 minutes on any project.
 Run it from the repository root:
 
 ```sh
-bash scripts/local/candidate-env.sh node scripts/ops/account.mjs create --email=<address>
-bash scripts/local/candidate-env.sh node scripts/ops/account.mjs recovery-link --email=<address>
-bash scripts/local/candidate-env.sh node scripts/ops/account.mjs disable --email=<address>
+pnpm ops:account create --email=<address>
+pnpm ops:account recovery-link --email=<address>
+pnpm ops:account disable --email=<address>
 ```
 
 Each one reads, says what it would do and changes nothing. Add `--confirm` to do it. The

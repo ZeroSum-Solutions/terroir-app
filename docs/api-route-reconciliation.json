@@ -9,7 +9,7 @@
     "concreteRequirementCount": 32,
     "exactDiscoveredCount": 17,
     "plannedPromiseCount": 15,
-    "extensionDiscoveredCount": 157,
+    "extensionDiscoveredCount": 161,
     "crossCuttingRequirementCount": 6,
     "ter020LeafCount": 8
   },
@@ -896,6 +896,30 @@
     },
     {
       "operationId": "api:DELETE:/api/pilot/session",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/session/recovery",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/session/recovery",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/session/recovery/password",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/session/recovery/verify",
       "classification": "extension",
       "concreteRequirementId": null,
       "semanticAliasContext": []

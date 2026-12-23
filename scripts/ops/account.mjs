@@ -1,7 +1,7 @@
 // The operator's account command, for the local stack only:
-//   node scripts/ops/account.mjs create        --email=<address> [--confirm]
-//   node scripts/ops/account.mjs recovery-link --email=<address> [--confirm]
-//   node scripts/ops/account.mjs disable       --email=<address> [--confirm]
+//   pnpm ops:account create        --email=<address> [--confirm]
+//   pnpm ops:account recovery-link --email=<address> [--confirm]
+//   pnpm ops:account disable       --email=<address> [--confirm]
 // Without --confirm it reads, says what it would do and changes nothing. A one-time link
 // is written to a new file that only this user can read; it is never printed, and no
 // password is ever made. See docs/runbooks/accounts.md.
@@ -18,7 +18,7 @@ import { CANDIDATE, REPO_ROOT, assertCandidateApiUrl, assertCandidateConfig, ass
 import { checkOwnedStack } from "../local/live-stack.mjs";
 
 const ACTIONS = ["create", "recovery-link", "disable"];
-const USAGE = "usage: node scripts/ops/account.mjs create|recovery-link|disable --email=<address> [--confirm]";
+const USAGE = "usage: pnpm ops:account create|recovery-link|disable --email=<address> [--confirm]";
 /** The rule of sign-in and password reset, so no account is made that they would refuse. */
 const EMAIL = z.string().trim().toLowerCase().max(320).pipe(z.email());
 const TOKEN_HASH = /^[A-Za-z0-9_-]{16,256}$/;
