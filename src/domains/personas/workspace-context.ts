@@ -14,14 +14,15 @@ export function workspaceKey(context: WorkspaceContext): string {
   return `${context.kind}:${context.tenantId}:${context.venueId ?? "personal"}`;
 }
 
-/** Select only among the contexts already returned by the authenticated API. */
+/** Select only among the contexts already returned by the authenticated API. Ids are compared in either case, as the server reads them. */
 export function selectedWorkspace(contexts: WorkspaceContext[], params: Pick<URLSearchParams, "getAll">): WorkspaceContext | null {
-  const businesses = params.getAll("businessId");
-  const venues = params.getAll("venueId");
-  const personal = params.getAll("tenantId");
+  const ids = (name: string) => params.getAll(name).map((id) => id.toLowerCase());
+  const businesses = ids("businessId");
+  const venues = ids("venueId");
+  const personal = ids("tenantId");
   if (businesses.length === 0 && venues.length === 0 && personal.length === 0) return contexts.length === 1 ? contexts[0] : null;
-  if (businesses.length === 1 && venues.length === 1 && personal.length === 0) return contexts.find((context) => context.kind === "business" && context.tenantId === businesses[0] && context.venueId === venues[0]) ?? null;
-  if (businesses.length === 0 && venues.length === 0 && personal.length === 1) return contexts.find((context) => context.kind === "personal" && context.tenantId === personal[0]) ?? null;
+  if (businesses.length === 1 && venues.length === 1 && personal.length === 0) return contexts.find((context) => context.kind === "business" && context.tenantId.toLowerCase() === businesses[0] && context.venueId.toLowerCase() === venues[0]) ?? null;
+  if (businesses.length === 0 && venues.length === 0 && personal.length === 1) return contexts.find((context) => context.kind === "personal" && context.tenantId.toLowerCase() === personal[0]) ?? null;
   return null;
 }
 

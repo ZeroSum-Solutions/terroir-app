@@ -152,7 +152,11 @@ describe("running the business", () => {
     const container = await mount([owner]);
     expect([...container.querySelectorAll('nav[aria-label="Manage"] a')].map((link) => link.textContent)).toEqual(["Purchasing", "Set up", "Team"]);
     expect([...(await mount([longVenue])).querySelectorAll('nav[aria-label="Manage"] a')].map((link) => link.textContent)).toEqual(["Purchasing"]);
-    expect((await mount([personal])).querySelector('nav[aria-label="Manage"]')).toBeNull();
+    route.query = `tenantId=${personal.tenantId}`;
+    const cellar = await mount([personal]);
+    expect(cellar.textContent).toContain(personal.tenantName);
+    expect(cellar.querySelector("a[href^='/pilot/collection']")).not.toBeNull();
+    expect(cellar.querySelector('nav[aria-label="Manage"]')).toBeNull();
   });
 
   it("sends an account that can open nothing yet from the home page to setup, and no one else", async () => {
