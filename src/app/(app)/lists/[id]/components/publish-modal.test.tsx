@@ -123,6 +123,16 @@ describe("PublishModal unpublish confirmation", () => {
     expect(container.textContent).toContain("Your wine list is live");
   });
 
+  it("keeps showing the address after unpublishing, and publishes at it again", async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => init?.method === "DELETE" ? okResponse() : jsonResponse({ slug: "-abc" }, 200)); vi.stubGlobal("fetch", fetchMock);
+    const { container } = await mount(<PublishModal listId="list-42" listName="Dinner List" currentSlug={null} isPublished={false} onClose={vi.fn()} />);
+    await click(button(container, "Publish"));
+    await click(button(container, "Unpublish")); await click(button(dialogByTitle(container, "Unpublish list")!, "Unpublish list"));
+    expect(container.querySelector<HTMLInputElement>("#publish-slug")!.value).toBe("-abc"); expect(container.textContent).not.toContain("Leave blank");
+    await click(button(container, "Publish"));
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)![1]!.body))).toEqual({}); expect(container.textContent).toContain("Your wine list is live");
+  });
+
   it("never calls a list live while guests have no address to open it at", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ slug: null }, 200)));
     const fresh = await mount(<PublishModal listId="list-42" listName="Dinner List" currentSlug={null} isPublished={false} onClose={vi.fn()} />);

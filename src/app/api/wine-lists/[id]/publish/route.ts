@@ -97,7 +97,7 @@ export async function POST(
     slug = generatedSlug;
   }
 
-  const { error: updateError } = await supabase
+  const { data: rows, error: updateError } = await supabase
     .from("wine_lists")
     .update({
       is_published: true,
@@ -105,12 +105,30 @@ export async function POST(
       slug,
     })
     .eq("id", id)
-    .eq("restaurant_id", restaurantId);
+    .eq("restaurant_id", restaurantId)
+    .select("slug, is_published");
 
   if (updateError) {
+    // Addresses are unique across all restaurants, and the check above sees only this one's.
+    if (updateError.code === "23505") {
+      return Errors.conflict("slug_collision", "This address is already in use. Choose another one.");
+    }
     console.error("publish failed:", updateError);
     Sentry.captureException(updateError, {
       tags: { surface: "wine-list", phase: "publish" },
+      extra: { restaurantId, list_id: id },
+    });
+    return Errors.internal("Publish failed.");
+  }
+
+  // An update that matched no row is no error: the list was deleted since it was read.
+  const row = rows?.[0];
+  if (!row) return Errors.notFound("Wine list");
+  if (!row.is_published || row.slug !== slug) {
+    const failure = new Error("wine list was not stored as published");
+    console.error("publish not confirmed:", failure);
+    Sentry.captureException(failure, {
+      tags: { surface: "wine-list", phase: "publish-confirm" },
       extra: { restaurantId, list_id: id },
     });
     return Errors.internal("Publish failed.");
@@ -140,14 +158,14 @@ export async function DELETE(
     return Errors.notFound("Wine list");
   }
 
-  const { error: updateError } = await supabase
+  // The address stays, so the same links and QR codes work once the list is published again.
+  // Guests can't use it meanwhile: their pages and the database's own rules ask for a published list.
+  const { data: rows, error: updateError } = await supabase
     .from("wine_lists")
-    .update({
-      is_published: false,
-      slug: null,
-    })
+    .update({ is_published: false })
     .eq("id", id)
-    .eq("restaurant_id", restaurantId);
+    .eq("restaurant_id", restaurantId)
+    .select("id");
 
   if (updateError) {
     console.error("unpublish failed:", updateError);
@@ -157,6 +175,7 @@ export async function DELETE(
     });
     return Errors.internal("Unpublish failed.");
   }
+  if (!rows?.length) return Errors.notFound("Wine list");
 
   return NextResponse.json({ ok: true });
 }

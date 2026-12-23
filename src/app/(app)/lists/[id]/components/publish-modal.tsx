@@ -100,15 +100,14 @@ export function PublishModal({ listId, listName, currentSlug, isPublished, onClo
         return;
       }
       setPublished(false);
-      setSlug("");
-      setSlugInput("");
+      setSlugInput(slug);
       setUnpublishOpen(false);
     } catch {
       setSlugError("Unpublish failed.");
     } finally {
       setPublishing(false);
     }
-  }, [listId]);
+  }, [listId, slug]);
 
   const saveSlug = useCallback(async () => {
     const trimmed = slugInput.trim().toLowerCase();
@@ -200,7 +199,9 @@ export function PublishModal({ listId, listName, currentSlug, isPublished, onClo
                 Public URL slug
               </label>
               <p className="mt-0.5 text-[12px] text-grey">
-                Leave blank to auto-generate from your restaurant name.
+                {slug
+                  ? "This is the list’s address. Change it to publish at another one."
+                  : "Leave blank to auto-generate from your restaurant name."}
               </p>
               <div className="mt-sm flex items-center gap-0 rounded-pill border border-rule bg-surface focus-within:border-accent focus-ring">
                 <span className="pl-md text-[13px] text-grey select-none">/list/</span>
