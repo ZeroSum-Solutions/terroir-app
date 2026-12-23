@@ -78,19 +78,14 @@ describe("variance card over the real comparison", () => {
     expect((await readBrief(stubDb(tables).client, SCOPE, ACCESS, NOW)).cards).toEqual([]);
   });
 
-  /*
-   * The comparison does not yet name the counts behind a difference, so even a real one is refused.
-   * The day it does, the first expectation fails: require the card then, with the detail
-   * "Counted 5,250 ml, 2,250 ml less than records explain".
-   */
-  it("refuses even a real gap while the comparison does not name the two counts behind it", async () => {
+  it("gives the card for a real gap between two named counts", async () => {
     const tables = night({
       lots: [{ lot: LOT, receivedAt: LAST_WEEK }],
       counts: [{ at: OPEN_AT, line: { lot: LOT, after: 10 } }, { at: CLOSE_AT, line: { lot: LOT, before: 10, after: 7 } }],
     });
-    const view = await readLiveReconciliationWindow(stubDb(tables).client, SCOPE, { includePos: true }, NOW);
     const brief = await readBrief(stubDb(tables).client, SCOPE, ACCESS, NOW);
-    expect(view.packages.filter((row) => "window" in row)).toEqual([]);
-    expect(brief).toMatchObject({ cards: [], sources: { variance: "unavailable" } });
+    expect(brief.sources.variance).toBe("ready");
+    expect(brief.cards).toHaveLength(1);
+    expect(JSON.stringify(brief.cards[0])).toContain("Counted 5,250 ml, 2,250 ml less than records explain");
   });
 });
