@@ -161,6 +161,27 @@ describe("two windows on the same saved list", () => {
   });
 });
 
+describe("a list that was kept before anyone was asked what its numbers count", () => {
+  const COUNT = "The numbers in this list count single";
+  const asked = () => [...container.querySelectorAll("label")].some((label) => label.textContent?.trim().startsWith(COUNT));
+  /** Takes the answer off the stored list, which is how a list from before the question looks. */
+  async function fromBefore() {
+    const key = Object.keys(localStorage).find((name) => name.includes(":delivery:v1:"))!, { counted: _counted, ...draft } = JSON.parse(localStorage.getItem(key)!); localStorage.setItem(key, JSON.stringify(draft)); await reload();
+  }
+  it("saves nothing from the list or the entry form until the person answers, once", async () => {
+    await load(invoice); await click("Match row 2 to a wine"); await type("#delivery-planned", "6"); await type("#delivery-arrived", "6"); await type("#delivery-excluded", "0"); await type("#receiving-count", "6"); await click("These numbers are right"); expect(find("Save to stock")!.disabled).toBe(false);
+    await fromBefore(); expect(asked()).toBe(true); expect(find("Save to stock")!.disabled).toBe(true); expect(text()).toContain("say what its numbers count");
+    await act(async () => find("Save to stock")!.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))); await settle();
+    for (const box of row(3).querySelectorAll("input")) expect(box.disabled).toBe(true); expect(posts).toEqual([]);
+    await tick(COUNT); expect(asked()).toBe(false); await reload(); expect(asked()).toBe(false);
+    await click("Save to stock"); await tick("Row 3:"); await click("All arrived as ordered"); await click("Check 1 wine before saving"); await click("Save 1 wine to stock"); expect(posts.map((body) => body.packageId)).toEqual([id(401), id(402)]);
+  });
+  it("still sends a waiting row again as it was, and asks before the others", async () => {
+    answers = ["lost"]; await load(invoice); await checkAll(); await click("Save 3 wines to stock"); await fromBefore(); await click("Send row 2 again");
+    expect(posts[1]).toEqual(posts[0]); expect(stock.size).toBe(1); expect(asked()).toBe(true); expect(row(3).querySelector("input")!.disabled).toBe(true);
+  });
+});
+
 describe("a count that may be cases", () => {
   it("fills nothing in and reminds the person when the description says case", async () => {
     await load("Description,Qty,Invoice\nExample Estate River Red 2019 Case,2,INV-7\nExample Estate Hill White 2019,6,INV-7");

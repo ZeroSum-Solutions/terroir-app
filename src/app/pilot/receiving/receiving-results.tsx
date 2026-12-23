@@ -104,6 +104,7 @@ export function ReceiptForm({ receiving, scope, rowLocked, ended = false, headin
   if (!attempt) return <CostRetentionRetry cost={cost} />;
   const kind = attempt.candidate.packageKind;
   const fieldLocked = pending !== null || recoveryBlocked || rowLocked || ended;
+  const uncounted = delivery.needsCount && delivery.row?.status === "review";
   const canSend = !ended || pending !== null || rowLocked;
   const label = busy ? "Saving…" : pending ? "Retry saved receipt" : packageCount === "0" ? "Keep the row: none accepted"
     : delivery.row?.status === "prepared" ? "Send the saved receipt again" : "Save to stock";
@@ -132,8 +133,9 @@ export function ReceiptForm({ receiving, scope, rowLocked, ended = false, headin
         <DeliveryRowReview delivery={delivery} disabled={busy || fieldLocked} />
         <ReceivingCostReview cost={cost} canDiscard={!busy && !recoveryBlocked} disabled={busy || fieldLocked} />
         {packageCount === "0" && cost.draft ? <p className="text-body-sm text-grey">Keeping a row with none accepted drops its unsent cost. The cost already saved stays on the server.</p> : null}
+        {uncounted ? <p className="text-body-sm text-ink-soft">Open the delivery list below and say what its numbers count. Then you can save this row.</p> : null}
         {canSend ? <button aria-busy={busy} className={`${PRIMARY} w-full sm:w-auto`} data-pilot-receiving-confirm
-          disabled={busy || recoveryBlocked || Boolean(packageCount !== "0" && cost.draft && !cost.draft.costConfirmed) || Boolean(!pending && (!delivery.row || delivery.row.confirmedRevision !== delivery.row.revision))}
+          disabled={busy || recoveryBlocked || uncounted || Boolean(packageCount !== "0" && cost.draft && !cost.draft.costConfirmed) || Boolean(!pending && (!delivery.row || delivery.row.confirmedRevision !== delivery.row.revision))}
           type="submit">
           {label}
         </button> : null}

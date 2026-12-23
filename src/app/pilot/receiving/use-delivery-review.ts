@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { receivingScopeSchema, type ReceivingDraft } from "@/domains/pilot/receiving/review-draft";
-import { confirmDeliveryRow, deliveryDraftSchema, editDeliveryRow, emptyDelivery, newDeliveryRow, prepareDeliveryRow, rechooseDeliveryRow, recordDeliveryRow, releaseDeliveryRow, zeroDeliveryRow,
+import { confirmDeliveryRow, deliveryDraftSchema, editDeliveryRow, emptyDelivery, needsCount, newDeliveryRow, prepareDeliveryRow, rechooseDeliveryRow, recordDeliveryRow, releaseDeliveryRow, zeroDeliveryRow,
   type DeliveryDraft, type DeliveryPatch, type DeliveryRow } from "@/domains/pilot/receiving/delivery-review";
 import { importDeliveryList } from "@/domains/pilot/receiving/delivery-import";
 import { adoptLegacyPending, readDeliveryDraftSnapshot, safeDeliverySubmission, saveDeliveryDraftAgainst, type DeliveryDraftSnapshot } from "@/domains/pilot/receiving/delivery-storage";
@@ -118,7 +118,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
       return restoreRef.current(next) !== false;
     } catch { return false; }
   }
-  function prepare(submission: ReceiptSubmission) { try { const row = current().rows.find(item => item.operationKey === submission.operationKey); return row ? changeRow(prepareDeliveryRow(row, safeDeliverySubmission(submission))) : false; } catch { return false; } }
+  function prepare(submission: ReceiptSubmission) { try { const draft = current(), row = draft.rows.find(item => item.operationKey === submission.operationKey); return row && !(row.status === "review" && needsCount(draft)) ? changeRow(prepareDeliveryRow(row, safeDeliverySubmission(submission))) : false; } catch { return false; } }
   /** True when nothing needed releasing or the released row was retained; false when retention failed. */
   function release(operationKey: string) {
     try { const row = current().rows.find(item => item.operationKey === operationKey); if (!row || row.status !== "prepared") return true; return changeRow(releaseDeliveryRow(row)); } catch { return false; }
@@ -152,7 +152,10 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
     keptRows: () => ref.current.draft?.rows ?? [],
     confirm: () => { try { const row = active(); return row ? changeRow(confirmDeliveryRow(row)) : false; } catch { return false; } },
     zero: () => { try { const draft = current(), row = active(); return row ? retain({ ...draft, activeRowId: null, rows: draft.rows.map(item => item.id === row.id ? zeroDeliveryRow(row) : item) }) : false; } catch { return false; } },
-    importText: (text: string) => { try { const draft = current(); if (draft.rows.length) return false; return retain(importDeliveryList(draft.scope, text, () => crypto.randomUUID())); } catch { if (!suspended.current) update({ ...ref.current, notice: "Check the column names and row values, then load the list again." }); return false; } },
+    importText: (text: string) => { try { const draft = current(); if (draft.rows.length) return false; return retain({ ...importDeliveryList(draft.scope, text, () => crypto.randomUUID()), counted: true }); } catch { if (!suspended.current) update({ ...ref.current, notice: "Check the column names and row values, then load the list again." }); return false; } },
+    /** Nobody has said yet what the numbers of the open list count, so none of its rows can be saved. */
+    needsCount: live.draft !== null && needsCount(live.draft),
+    confirmCount: () => { try { return retain({ ...current(), counted: true }); } catch { return false; } },
     clear: () => { try { const draft = current(); if (draft.rows.some(row => ["prepared", "legacy_pending"].includes(row.status))) return false;
       if (!retain(emptyDelivery(draft.scope), true)) { update({ ...ref.current, draft }); return false; } return true;
     } catch { return false; } },

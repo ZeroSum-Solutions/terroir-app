@@ -73,7 +73,7 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
     // The form that had the focus is gone; the person goes on from the wine it chose.
     document.querySelector<HTMLElement>(`[data-delivery-row="${addedTo.current}"] [data-row-wine]`)?.focus(); addedTo.current = null;
   }, [rows]);
-  const still = locked || delivery.blocked || costOpen || waiting !== null || looking;
+  const still = locked || delivery.blocked || delivery.needsCount || costOpen || waiting !== null || looking;
   const ticked = open.filter((row) => ticks.has(row.id)), ready = ticked.filter(isReady), unready = ticked.filter((row) => !isReady(row));
   // Only what the person already agreed to save together, exactly as they saw it, and only while the list's own last save is what stopped.
   // A save in the entry form ends that agreement, and after a reload nobody knows which rows it covered: they are checked again.

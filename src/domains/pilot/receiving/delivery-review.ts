@@ -19,6 +19,7 @@ export type DeliveryRow = z.infer<typeof deliveryRowSchema>;
 export const deliveryDraftSchema = z.strictObject({ version: z.literal(2), scope: receivingScopeSchema, kind: z.enum(["manual", "csv"]),
   sourceText: z.string().max(MAX_RECEIVING_CSV_BYTES).refine(value => new TextEncoder().encode(value).length <= MAX_RECEIVING_CSV_BYTES),
   activeRowId: receivingId.nullable(), rows: z.array(deliveryRowSchema).max(101),
+  /** A person said that the numbers of this list count single containers. Absent on a list that was kept before anyone was asked. */ counted: z.literal(true).optional(),
 }).superRefine((draft, context) => {
   if (new Set(draft.rows.flatMap(row => row.operationKey ? [row.operationKey] : [])).size !== draft.rows.filter(row => row.operationKey !== null).length || new Set(draft.rows.map(row => row.id)).size !== draft.rows.length || new Set(draft.rows.map(row => row.sourceRow)).size !== draft.rows.length
     || draft.activeRowId !== null && !draft.rows.some(row => row.id === draft.activeRowId)) context.addIssue({ code: "custom", message: "delivery_row_identity_invalid" });
@@ -38,6 +39,8 @@ export const deliveryDraftSchema = z.strictObject({ version: z.literal(2), scope
 export type DeliveryDraft = z.infer<typeof deliveryDraftSchema>;
 export type DeliveryPatch = Partial<Pick<DeliveryRow, "product" | "sourceRef" | "planned" | "arrived" | "accepted" | "excluded" | "disposition" | "note" | "candidate" | "operationKey">>;
 export function emptyDelivery(scope: ReceivingScope): DeliveryDraft { return { version: 2, scope, kind: "manual", sourceText: "", activeRowId: null, rows: [] }; }
+/** A list whose rows may not be saved yet, because nobody said what its numbers count. */
+export function needsCount(draft: DeliveryDraft): boolean { return draft.kind === "csv" && !draft.counted && draft.rows.some(row => row.status === "review"); }
 export function wholeCount(text: string): number | null { return /^(0|[1-9][0-9]{0,9})$/.test(text) && Number(text) <= 2147483647 ? Number(text) : null; }
 export function deliveryIssues(row: DeliveryRow): string[] {
   const issues: string[] = [], planned = wholeCount(row.planned), arrived = wholeCount(row.arrived), accepted = wholeCount(row.accepted), excluded = wholeCount(row.excluded);
