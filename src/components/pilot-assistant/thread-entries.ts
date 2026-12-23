@@ -3,8 +3,8 @@ import { TURN_STOPPED_TEXT } from "@/domains/agents/conversation/conversation-st
 import type { ReloadedTurn, TurnSuccessData } from "./assistant-api";
 import { classifyReadStateBadge, type AssistantThreadEntry } from "./assistant-thread-item";
 
-/** The thread entry for a turn that was just answered. */
-export function entryFromTurnResponse(personText: string, data: TurnSuccessData): AssistantThreadEntry {
+/** The thread entry for a turn that was just answered. `card` is the full proposal of an answer given before, when it was loaded. */
+export function entryFromTurnResponse(personText: string, data: TurnSuccessData, card: AnyProposalView | null = null): AssistantThreadEntry {
   const id = `${data.conversation.id}:${data.conversation.turn}`;
   if (data.replay) {
     return {
@@ -12,6 +12,7 @@ export function entryFromTurnResponse(personText: string, data: TurnSuccessData)
       turn: data.conversation.turn,
       personText: data.turn.personText || personText,
       replyText: data.message,
+      proposal: card ?? undefined,
       reloadedProposal: data.turn.proposalId ? { id: data.turn.proposalId, status: null } : undefined,
     };
   }

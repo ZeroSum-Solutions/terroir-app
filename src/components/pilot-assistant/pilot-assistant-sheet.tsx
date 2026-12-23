@@ -9,6 +9,7 @@ import type { AssistantEntityContext, AssistantScope, PastChat } from "./assista
 import { AssistantThreadItem } from "./assistant-thread-item";
 import { AssistantPendingItem } from "./assistant-pending-item";
 import { PastChats } from "./past-chats";
+import { NOTICE_ACTIONS } from "./turn-attempt";
 import { useAssistantConversation } from "./use-assistant-conversation";
 import { usePastChats } from "./use-past-chats";
 import past from "./past-chats.module.css";
@@ -230,15 +231,15 @@ export function PilotAssistantSheet({
         <div className={past.notice} role="status">
           <p className={past.note}>{state.notice.message}</p>
           {state.notice.action ? (
-            <PressButton tone="secondary" className={styles.glassActionBtn} onClick={() => (state.notice?.action === "check" ? state.retry() : void state.reload())} disabled={locked}>
-              {state.notice.action === "check" ? "Check again" : "Reload"}
+            <PressButton tone="secondary" className={styles.glassActionBtn} onClick={state.act} disabled={locked}>
+              {NOTICE_ACTIONS[state.notice.action]}
             </PressButton>
           ) : null}
         </div>
       ) : null}
       {!pastOpen && (chats.forgetting || chats.problem) ? (
         <div className={past.notice} role={chats.problem ? "alert" : "status"}>
-          <p className={past.note}>{chats.problem ? `That chat wasn’t forgotten. ${chats.problem.message}` : "Forgetting that chat…"}</p>
+          <p className={past.note}>{!chats.problem ? "Forgetting that chat…" : chats.problem.unsure ? chats.problem.message : `That chat wasn’t forgotten. ${chats.problem.message}`}</p>
           {chats.problem ? (
             <PressButton tone="secondary" className={styles.glassActionBtn} onClick={openPast}>Past chats</PressButton>
           ) : null}

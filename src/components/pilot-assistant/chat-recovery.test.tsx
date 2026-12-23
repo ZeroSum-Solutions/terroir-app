@@ -207,7 +207,7 @@ describe("a question whose answer was lost", () => {
     await render();
     loseAnswer({ replyText: "6 sealed." }, 503);
     await ask(QUESTION);
-    server.turn.mockImplementation(() => jsonResponse({ message: "Already sent with a different message." }, 409));
+    server.turn.mockImplementation(() => jsonResponse({ code: "changed", message: "Already sent with a different message." }, 409));
     await ask("Which bottles are open?");
     expect(button("New chat")?.disabled).toBe(false);
     expect(button("Retry")).toBeUndefined();
@@ -221,7 +221,7 @@ describe("a question whose answer was lost", () => {
 
   it("says plainly when that chat can't be looked for, and New chat still works", async () => {
     await render();
-    server.turn.mockImplementation(() => jsonResponse({ message: "Changed." }, 409));
+    server.turn.mockImplementation(() => jsonResponse({ code: "changed", message: "Changed." }, 409));
     server.list.mockImplementation(() => jsonResponse({ message: "Not found." }, 404));
     await ask(QUESTION);
     await click("Open that chat");

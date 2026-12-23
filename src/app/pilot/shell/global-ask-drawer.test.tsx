@@ -174,7 +174,8 @@ describe("GlobalAskDrawer", () => {
     await clickButton("Open bottles");
     await clickButton("Reject");
     await clickButton("Why are we short?");
-    expect(events).toHaveLength(5);
+    // A replayed answer tells the page too: the first one may never have arrived.
+    expect(events).toHaveLength(6);
     unsubscribe();
   });
 

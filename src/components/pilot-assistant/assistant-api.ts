@@ -8,7 +8,8 @@ export type AssistantEntityKind = "bottle" | "wine" | "package" | "delivery" | "
 export type AssistantEntityContext = { kind: AssistantEntityKind; id: string; label?: string };
 export type AssistantScreen = { route: string; entity?: { kind: AssistantEntityKind; id: string } };
 export type AssistantApiErrorKind = "signed-out" | "denied" | "conflict" | "unavailable";
-export type AssistantApiErrorOutcome = { kind: AssistantApiErrorKind; message: string; status?: number };
+/** `code` is the server's own name for a refusal, when it gives one. */
+export type AssistantApiErrorOutcome = { kind: AssistantApiErrorKind; message: string; status?: number; code?: string };
 export type AssistantApiOutcome<T> = { kind: "ok"; data: T } | AssistantApiErrorOutcome;
 export type ConversationRef = { id: string; turn: number };
 export type ReloadedTurn = StoredTurn & { proposalStatus: string | null };
@@ -49,7 +50,7 @@ export type SendAgentTurnParams = {
 };
 
 const scopeSchema = z.object({ businessId: z.string(), venueId: z.string() });
-const messageSchema = z.object({ message: z.string().min(1) });
+const messageSchema = z.object({ message: z.string().min(1), code: z.string().optional().catch(undefined) });
 const storedTurnSchema = z.object({
   turn: z.number().int().min(1),
   status: z.enum(["pending", "answered", "failed"]),
@@ -107,7 +108,7 @@ function classifyFailure(status: number, body: unknown): AssistantApiErrorOutcom
   if (status === 401) return { kind: "signed-out", status, message: serverMessage ?? "Sign in to use Ask Terroir." };
   if (status === 403) return { kind: "denied", status, message: serverMessage ?? "Your account can’t use Ask Terroir at this venue." };
   if (status === 400 || status === 404 || status === 409 || status === 422) {
-    return { kind: "conflict", status, message: serverMessage ?? "This chat changed somewhere else. Reload and try again." };
+    return { kind: "conflict", status, code: parsed.data?.code, message: serverMessage ?? "This chat changed somewhere else. Reload and try again." };
   }
   return { kind: "unavailable", status, message: serverMessage ?? "Ask Terroir isn’t available right now." };
 }

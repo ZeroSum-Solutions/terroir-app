@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ConversationStoreFault } from "@/adapters/agents/conversation-store";
 import { CHAT_LIST_LIMIT, deriveConversationId, type StoredChat } from "@/domains/agents/conversation";
+import { REQUEST_STORE } from "@/lib/observability/note-failure";
 import { FAKE_BUSINESS_A, FAKE_BUSINESS_B, FAKE_VENUE_A1, FAKE_VENUE_B1, fakeScopeClient } from "@/test/fixtures/pilot-scope-client";
 import { resetConversationStore, type MemoryConversationStore } from "../turn/conversation-store.test-helper";
 import { ISSUED, OWNER, START_KEY } from "../turn/turn-route.test-helper";
@@ -57,12 +58,16 @@ describe("listConversations", () => {
     expect(store.list).not.toHaveBeenCalled();
   });
 
-  it("answers 503 in plain words when the store fails", async () => {
+  it("answers 503 in plain words when the store fails, and notes the failure", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    store.list.mockRejectedValue(new ConversationStoreFault("offline"));
+    const fault = new ConversationStoreFault("offline"), observed = { noted: null, upstream: null };
+    vi.stubGlobal(REQUEST_STORE as unknown as string, { getStore: () => observed });
+    store.list.mockRejectedValue(fault);
     const response = await list();
+    vi.unstubAllGlobals();
     log.mockRestore();
     expect(response.status).toBe(503);
     expect((await response.json()).message).toMatch(/\w/);
+    expect(observed.noted).toMatchObject({ error: fault });
   });
 });

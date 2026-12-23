@@ -144,8 +144,8 @@ const EMPTY_REPLY = "No reply text.";
 /** What a stopped turn says; the sheet knows a stopped turn by it after a reload. */
 export const TURN_STOPPED_TEXT = "This was stopped before it was answered. Nothing was prepared or changed.";
 
-/** What a turn run again says when it ends with no answer and an earlier attempt's proposal couldn't be looked up. */
-export const TURN_UNSURE_TEXT = "This wasn’t finished. An earlier try may have prepared something, so look on Today before you ask again.";
+/** What a turn says when it ends with no answer and a proposal it may have made couldn't be looked up. */
+export const TURN_UNSURE_TEXT = "This wasn’t finished, but something may have been prepared. Look on Today before you ask again.";
 
 /** What a finished turn stores: an answer, proposal or refusal is answered; a turn failure is failed. */
 export function turnCompletion(result: TurnResult, message: string): Pick<CompleteTurn, "status" | "replyText" | "resultKind" | "proposalId"> {

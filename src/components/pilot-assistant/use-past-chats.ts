@@ -2,12 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { forgetConversation, listConversations, type AssistantScope, type PastChat } from "./assistant-api";
+import { forgetConversation, listConversations, reloadConversation, type AssistantScope, type PastChat } from "./assistant-api";
+import { READ_DEADLINE_MS, TOOK_TOO_LONG, withinDeadline } from "./deadline";
 
 export type PastChatsState = { status: "loading" | "ready" | "failed"; chats: PastChat[]; message: string | null };
 
-/** Why a chat wasn't forgotten. */
-export type ForgetProblem = { id: string; message: string };
+/** Why a chat wasn't forgotten, or, when `unsure`, that nobody could say whether it was. */
+export type ForgetProblem = { id: string; message: string; unsure: boolean };
 
 const EMPTY: PastChatsState = { status: "loading", chats: [], message: null };
 
@@ -47,7 +48,7 @@ export function usePastChats(scope: AssistantScope, active: boolean) {
     const controller = new AbortController();
     listRef.current = controller;
     try {
-      const outcome = await listConversations({ scope, signal: controller.signal });
+      const outcome = await withinDeadline(controller.signal, READ_DEADLINE_MS, TOOK_TOO_LONG, (signal) => listConversations({ scope, signal }));
       if (controller.signal.aborted) return;
       setState(outcome.kind === "ok"
         ? { status: "ready", chats: outcome.data.filter((chat) => !forgotten.current.has(chat.id)), message: null }
@@ -97,12 +98,21 @@ export function usePastChats(scope: AssistantScope, active: boolean) {
     setForgetting(id);
     setProblem(null);
     try {
-      const outcome = await forgetConversation({ scope, conversationId: id, signal: controller.signal });
+      const outcome = await withinDeadline(controller.signal, READ_DEADLINE_MS, TOOK_TOO_LONG,
+        (signal) => forgetConversation({ scope, conversationId: id, signal }));
+      // A chat that isn't there any more is as forgotten as one deleted now.
+      let gone = outcome.kind === "ok" || outcome.status === 404, unsure = false;
+      if (!gone && outcome.kind === "unavailable") {
+        // It may have been deleted and only the reply lost, so look for it.
+        const left = await withinDeadline(controller.signal, READ_DEADLINE_MS, TOOK_TOO_LONG,
+          (signal) => reloadConversation({ scope, conversationId: id, signal }));
+        gone = left.kind !== "ok" && left.status === 404;
+        unsure = !gone && left.kind !== "ok";
+      }
       if (controller.signal.aborted) return false;
       setForgetting(null);
-      // A chat that isn't there any more is as forgotten as one deleted now.
-      if (outcome.kind !== "ok" && outcome.status !== 404) {
-        setProblem({ id, message: outcome.message });
+      if (outcome.kind !== "ok" && !gone) {
+        setProblem({ id, unsure, message: unsure ? "We couldn’t confirm that chat was forgotten. Try again in a moment." : outcome.message });
         return false;
       }
       forgotten.current.add(id);

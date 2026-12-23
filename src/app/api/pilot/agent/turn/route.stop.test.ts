@@ -141,3 +141,42 @@ describe("POST /api/pilot/agent/turn: a turn run again after its first attempt w
     expect(TURN_UNSURE_TEXT).not.toContain("Nothing was prepared");
   });
 });
+
+describe("POST /api/pilot/agent/turn: a proposal whose reply was lost", () => {
+  const view = vi.fn<(args: { p_id: string; p_business_id: string; p_venue_id: string }) => { data: unknown; error: unknown }>();
+  const stored = () => store.held.get(ISSUED)!.turns.get(1);
+
+  beforeEach(() => {
+    assistant([LOOKUP, PROPOSE]);
+    createClientMock.mockImplementation(async () => ({ ...fakeScopeClient(), rpc: async (_name: string, args: never) => view(args) }));
+    rpc.mockRejectedValue(new Error("connection lost"));
+  });
+
+  it("is found again, stored and shown", async () => {
+    view.mockImplementation((args) => ({ data: proposalView({ id: args.p_id, businessId: args.p_business_id, venueId: args.p_venue_id }), error: null }));
+    const body = await (await ask(FIRST_TURN)).json();
+    const proposalId = rpc.mock.calls[0][1].p_id;
+    expect(body).toMatchObject({ result: { kind: "proposal", proposal: { id: proposalId } } });
+    expect(body.message).not.toContain("Send the same message again");
+    expect(stored()).toMatchObject({ status: "answered", resultKind: "proposal", proposalId });
+  });
+
+  it("asks for the same message again only when the database has no such proposal", async () => {
+    view.mockReturnValue({ data: null, error: { code: "42501", message: "STOCK_PERMISSION_DENIED" } });
+    expect((await (await ask(FIRST_TURN)).json()).message).toContain("Send the same message again");
+    expect(stored()).toMatchObject({ status: "failed", proposalId: null });
+  });
+
+  it("points to Today when it can't be looked up", async () => {
+    view.mockReturnValue({ data: null, error: { code: "57014", message: "timeout" } });
+    expect((await (await ask(FIRST_TURN)).json()).message).toBe(TURN_UNSURE_TEXT);
+    expect(stored()).toMatchObject({ status: "failed", replyText: TURN_UNSURE_TEXT });
+  });
+
+  it("isn't looked for when nothing was sent", async () => {
+    transportClientMock.mockRejectedValue(new Error("no session"));
+    await ask(FIRST_TURN);
+    expect(view).not.toHaveBeenCalled();
+    expect(stored()).toMatchObject({ status: "failed", proposalId: null });
+  });
+});

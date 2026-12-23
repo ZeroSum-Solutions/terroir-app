@@ -19,15 +19,19 @@ import { noteFailure } from "@/lib/observability/note-failure";
 
 /**
  * Built only when the turn proposes (a receipt or an exact count), on the person's session with a propose-only
- * transport. Building it takes a moment, so Stop is looked at once more before anything is sent.
+ * transport. Building it takes a moment, so Stop is looked at once more before anything is sent. `sent()` says
+ * whether a proposal went out, since then it may exist whatever came back.
  */
-function lazyProposalOnlyWriter(signal: AbortSignal): ProposalWriter & CountProposalWriter {
+function lazyProposalOnlyWriter(signal: AbortSignal): ProposalWriter & CountProposalWriter & { sent(): boolean } {
+  let sent = false;
   const ready = async () => {
     const writer = await createProposalOnlyWriter();
     if (signal.aborted) throw new TurnStopped();
+    sent = true;
     return writer;
   };
   return {
+    sent: () => sent,
     propose: async (scope, draft) => (await ready()).propose(scope, draft),
     proposeCount: async (scope, intent, agentRole) => (await ready()).proposeCount(scope, intent, agentRole),
   };
@@ -83,8 +87,10 @@ async function begin(store: ConversationStore, scope: Readonly<VenueScope>, body
  * aborts the request: seen before the turn begins it leaves no turn, seen
  * before the proposal write is sent it stores the turn as failed, and after
  * that the outcome is finished and stored. A turn admitted again after its first
- * attempt was lost first looks for the proposal that attempt may have made. The
- * route stays closed behind the proxy.
+ * attempt was lost first looks for the proposal that attempt may have made, and
+ * so does a turn whose own proposal was sent but not answered. A refused turn
+ * carries its admission outcome as `code`, so the sheet can tell a question that
+ * is still running from one that was changed. The route stays closed behind the proxy.
  */
 export async function POST(request: Request): Promise<Response> {
   return withProposalScope(request, async ({ client, scope, actorUserId, actorId, pilot }) => {
@@ -116,7 +122,7 @@ export async function POST(request: Request): Promise<Response> {
       return proposalJson({ ...reply, replay: true, turn: storedTurnJson(begun.stored),
         message: begun.stored.replyText ?? ASSISTANT_UNAVAILABLE });
     }
-    if (begun.outcome !== "admitted") return pilotJson(ADMISSION_REFUSALS[begun.outcome], 409);
+    if (begun.outcome !== "admitted") return proposalJson({ code: begun.outcome, message: ADMISSION_REFUSALS[begun.outcome] }, 409);
 
     let completion: ReturnType<typeof turnCompletion>;
     let answer: Response;
@@ -146,11 +152,15 @@ export async function POST(request: Request): Promise<Response> {
         noteFailure(null, "ASSISTANT_CONTEXT_MISMATCH");
         return pilotJson(ASSISTANT_UNAVAILABLE, 503);
       }
-      const result = await runTurn({
-        context, message: body.message, history, model: assistant.model, tools: assistant.tools, writer: lazyProposalOnlyWriter(request.signal),
-        signal: request.signal,
+      const writer = lazyProposalOnlyWriter(request.signal);
+      const ran = await runTurn({
+        context, message: body.message, history, model: assistant.model, tools: assistant.tools, writer, signal: request.signal,
       });
-      const unsure = earlier === "unknown" && (result.kind === "failed" || result.kind === "refused");
+      // The database may have saved a proposal whose reply was lost. Asking again would prepare a second one.
+      const lost = ran.kind === "failed" && ran.reason === "proposal_unavailable" && writer.sent()
+        ? await earlierProposal(client, owner, key) : null;
+      const result = lost && lost !== "unknown" ? lost : ran;
+      const unsure = lost === "unknown" || (earlier === "unknown" && (result.kind === "failed" || result.kind === "refused"));
       const message = unsure ? TURN_UNSURE_TEXT : turnResultMessage(result);
       completion = turnCompletion(result, message);
       answer = proposalJson({ ...reply, result, message });

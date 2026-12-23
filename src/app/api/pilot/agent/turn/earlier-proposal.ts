@@ -7,8 +7,8 @@ import {
 } from "@/domains/agents/conversation";
 
 /**
- * The proposal a lost first attempt of this turn already made, or null when
- * there is none. Its id is derived from the turn, so the same turn run again
+ * The proposal this turn already made without hearing back, in a lost first
+ * attempt or just now, or null when there is none. Its id is derived from the turn, so the same turn run again
  * names the same proposal. "unknown" means it couldn't be looked up: the caller
  * must then not say that nothing was prepared. The database answers a missing
  * proposal and a hidden one alike, as a permission refusal.
