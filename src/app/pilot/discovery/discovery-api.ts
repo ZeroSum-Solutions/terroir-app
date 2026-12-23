@@ -9,10 +9,15 @@ async function responseValue<T>(response:Response,schema:z.ZodType<T>,message:st
 /** Stock past what one read returns, which trying again can't help. A request body that is too long gets the same status with other words. */
 async function isTooLarge(response:Response){return response.status===413&&z.object({message:z.literal(DISCOVER_TOO_LARGE_MESSAGE)}).safeParse(await response.json().catch(()=>null)).success;}
 /** The server answered and said no: signed out, no access, or no place chosen. Asking again gets the same answer. */
-export class DiscoveryRefusedError extends Error {}
+export class DiscoveryRefusedError extends Error {
+  constructor(message:string,/** Whose stock it is, when the server checked that and only the list was too large. */readonly scope:AdviceScope|null=null){super(message);}
+}
 export async function loadDiscovery(query:string,signal?:AbortSignal){
   const response=await readFetch(`/api/pilot/discovery${query}`,{cache:"no-store",signal});
-  if(!response.ok)throw new (response.status<500?DiscoveryRefusedError:Error)(response.status===401?"Sign in to see the wines in stock.":response.status===403?"This account can't see stock here. Ask an owner to check your role.":response.status===413?DISCOVER_TOO_LARGE_MESSAGE:response.status>=500?"The stock list can't be read right now. Nothing has changed. Try again in a moment.":"Choose where to look in the menu, then try again.");
+  if(!response.ok){const words=response.status===401?"Sign in to see the wines in stock.":response.status===403?"This account can't see stock here. Ask an owner to check your role.":response.status===413?DISCOVER_TOO_LARGE_MESSAGE:response.status>=500?"The stock list can't be read right now. Nothing has changed. Try again in a moment.":"Choose where to look in the menu, then try again.";
+    if(response.status>=500)throw new Error(words);
+    const limit=response.status===413?z.object({scope:adviceScopeSchema}).safeParse(await response.json().catch(()=>null)):null;
+    throw new DiscoveryRefusedError(words,limit?.success?limit.data.scope:null);}
   const value=await responseValue(response,adviceWorkspaceSchema,"The stock list couldn't be read. Try again.");
   const params=new URLSearchParams(query);const expected=value.scope.venueId===null?{tenantId:value.scope.tenantId}:{businessId:value.scope.tenantId,venueId:value.scope.venueId};
   for(const key of ["tenantId","businessId","venueId"]){const selected=params.getAll(key);if(selected.length&&(selected.length!==1||selected[0]!==expected[key as keyof typeof expected]))throw new Error("The stock list came back for a different place. Try again.");}return value;

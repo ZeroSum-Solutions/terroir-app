@@ -81,7 +81,7 @@ describe("two tabs that changed the same saved work", () => {
 });
 
 describe("work held in this tab while stock can't be read", () => {
-  const refuse = (status: number) => () => Response.json({ message: "No" }, { status });
+  const refuse = (status: number) => () => Response.json({ message: "No", ...(status === 413 ? { scope } : {}) }, { status });
   /** Coming back to this tab reads stock again. */
   const comeBack = () => act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
   /** Two tabs differ, and then the stock behind the page stops loading. */
@@ -92,12 +92,12 @@ describe("work held in this tab while stock can't be read", () => {
     load = refuse(status); await comeBack();
     expect(field("Which label, tasting or document")).toBeNull(); expect(mayLeave()).toBe(false);
   }
-  it.each([[413, "more wines or recorded facts than Discover can show"], [403, "This account can't see stock here"]])("lets the person choose a version and leave after a %s", async (status, words) => {
-    await lockedOut(status); await press("Check saved work again");
+  it("lets the person choose a version and leave when their own list is too large to show", async () => {
+    await lockedOut(413); await press("Check saved work again");
     expect(container.textContent).toContain("Saved: Label B"); expect(container.textContent).toContain("This tab: Label A"); expect(container.textContent).not.toContain("no longer in stock");
     await press("Use this tab’s version");
     expect(readAdviceDraft(scope).assertion.sourceRef).toBe("Label A"); expect(mayLeave()).toBe(true);
-    expect(container.textContent).toContain(words); expect(container.textContent).not.toContain("Loading wines"); expect(container.textContent).toContain("You can leave this page.");
+    expect(container.textContent).toContain("more wines or recorded facts than Discover can show"); expect(container.textContent).not.toContain("Loading wines"); expect(container.textContent).toContain("You can leave this page.");
   });
   it("saves the held work without a question when the saved version did not change", async () => {
     await show(); await openForm();

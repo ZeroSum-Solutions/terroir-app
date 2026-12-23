@@ -33,3 +33,19 @@ export function settleAdviceConflict(shown: AdviceConflict, choice: ConflictChoi
     return JSON.stringify(next) === JSON.stringify(saved) ? saved : writeDraft(next, storage);
   } catch { return null; }
 }
+
+/** What is saved for this place when it can't be read, or null when it can, or when nothing is saved. */
+export function unreadableSaved(scope: AdviceDraft["scope"], storage: AdviceStorage | null = adviceStorage()): string | null {
+  let raw: string | null = null;
+  try { raw = storage?.getItem(adviceStorageKey(scope)) ?? null; readAdviceDraftSnapshot(scope, storage); return null; } catch { return raw; }
+}
+
+/** Puts a draft where the unreadable bytes the person was told about still are, once those are kept beside it. */
+export function replaceUnreadable(draft: AdviceDraft, seen: string, storage: AdviceStorage | null = adviceStorage()): AdviceDraft | null {
+  try {
+    if (!storage || unreadableSaved(draft.scope, storage) !== seen) return null;
+    const aside = `${adviceStorageKey(draft.scope)}:unreadable:${crypto.randomUUID()}`;
+    storage.setItem(aside, seen);
+    return storage.getItem(aside) === seen && storage.getItem(adviceStorageKey(draft.scope)) === seen ? writeDraft(draft, storage) : null;
+  } catch { return null; }
+}
