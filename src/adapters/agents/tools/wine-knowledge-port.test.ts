@@ -15,7 +15,7 @@ function client(lots: unknown[]) {
     let keyset = false;
     if (table === "stock_cellar") reads += 1;
     const next = () => { keyset = true; return q; };
-    const q = { select: () => q, eq: () => q, is: () => q, order: () => q, range: () => q, gt: (column: string) => (column === "remaining_ml" ? q : next()), or: next,
+    const q = { select: () => q, eq: () => q, in: () => q, is: () => q, order: () => q, range: () => q, gt: (column: string) => (column === "remaining_ml" ? q : next()), or: next,
       then: (resolve: (value: unknown) => unknown) => Promise.resolve({ data: table === "stock_cellar" && !keyset ? lots : [], error: null }).then(resolve) };
     return q;
   } } as unknown as ReceivingDb;
