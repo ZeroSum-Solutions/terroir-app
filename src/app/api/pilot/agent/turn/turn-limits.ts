@@ -38,6 +38,10 @@ export function createTurnLimiter(limits: Readonly<{ person?: number; venue?: nu
   return {
     admit(owner, now = Date.now()) {
       const place = `${owner.businessId}:${owner.venueId}`;
+      // A place is looked for before anything is counted, so being told to wait costs nobody part of their minute.
+      const taken = running.get(place) ?? new Map<symbol, number>();
+      for (const [turn, until] of taken) if (until <= now) taken.delete(turn);
+      if (taken.size >= atOnce) return refused(BUSY_RETRY_SECONDS, "Ask Terroir is answering other questions for this venue.");
       // Each kind has a group of its own, so nothing else that is limited can fill it.
       // The person is counted first, so one person asking too fast doesn't use up the venue's share.
       const mine = rateLimit(`${place}:${owner.userId}`, person, MINUTE_MS, now, "agent-turn-person");
@@ -45,9 +49,6 @@ export function createTurnLimiter(limits: Readonly<{ person?: number; venue?: nu
       const ours = rateLimit(place, venue, MINUTE_MS, now, "agent-turn-venue");
       if (!ours.ok) return refused(ours.retryAfterSeconds, "This venue has asked a lot in the last minute.");
 
-      const taken = running.get(place) ?? new Map<symbol, number>();
-      for (const [turn, until] of taken) if (until <= now) taken.delete(turn);
-      if (taken.size >= atOnce) return refused(BUSY_RETRY_SECONDS, "Ask Terroir is answering other questions for this venue.");
       const turn = Symbol("turn");
       taken.set(turn, now + STALE_PENDING_MS);
       running.set(place, taken);

@@ -42,6 +42,21 @@ describe("turn limits", () => {
     expect(limiter.admit(at("three"), T).ok).toBe(false);
   });
 
+  it("takes nothing from anyone's minute when it is only busy", () => {
+    const limiter = createTurnLimiter({ person: 2, venue: 3, atOnce: 1 });
+    const first = limiter.admit(at("one"), T) as TurnPlace;
+    for (let i = 0; i < 10; i++) expect(limiter.admit(at("one"), T)).toMatchObject({ ok: false, retryAfterSeconds: 5 });
+    for (let i = 0; i < 10; i++) expect(limiter.admit(at("two"), T).ok).toBe(false);
+    first.release();
+    const second = limiter.admit(at("one"), T) as TurnPlace;
+    expect(second.ok).toBe(true);
+    second.release();
+    const third = limiter.admit(at("two"), T) as TurnPlace;
+    expect(third.ok).toBe(true);
+    third.release();
+    expect(limiter.admit(at("two"), T)).toMatchObject({ ok: false, message: expect.stringContaining("This venue") });
+  });
+
   it("takes back a place that was never freed once its turn counts as lost", () => {
     const limiter = createTurnLimiter({ atOnce: 1 });
     limiter.admit(at("one"), T);

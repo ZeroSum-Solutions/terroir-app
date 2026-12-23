@@ -61,6 +61,11 @@ export function memoryConversationStore() {
     history: vi.fn(async (scope: ConversationScope, id: string, beforeTurn: number): Promise<StoredTurn[]> =>
       [...owned(scope, id).turns.values()].filter((row) => row.status === "answered" && row.turn < beforeTurn)
         .sort((a, b) => b.turn - a.turn).slice(0, HISTORY_TURN_LIMIT).reverse().map(view)),
+    find: vi.fn(async (scope: ConversationScope, id: string, turn: number) => {
+      const conversation = held.get(id);
+      const row = conversation?.scope.businessId === scope.businessId && conversation.scope.venueId === scope.venueId ? conversation.turns.get(turn) : undefined;
+      return row ? { status: row.status, requestHash: row.requestHash } : null;
+    }),
     read: vi.fn(async (scope: ConversationScope, id: string, limit: number) => {
       let conversation: Held;
       try {

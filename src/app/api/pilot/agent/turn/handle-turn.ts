@@ -1,7 +1,7 @@
 import { ConversationStoreFault, createConversationStore } from "@/adapters/agents/conversation-store";
 import type { VenueScope } from "@/domains/agents";
 import {
-  ADMISSION_REFUSALS, FAILED_TURN, RELOAD_TURN_LIMIT, TURN_UNSURE_TEXT, canonicalId, historyFromTurns, requestHash, resolveConversationClaim,
+  ADMISSION_REFUSALS, FAILED_TURN, TURN_UNSURE_TEXT, canonicalId, historyFromTurns, requestHash, resolveConversationClaim,
   runTurn, snapshotTurnContext, turnCompletion, turnResultMessage, type BeginResult, type ConversationOwner, type ConversationStore,
   type TurnContext, type TurnResult,
 } from "@/domains/agents/conversation";
@@ -19,7 +19,7 @@ import {
 import { resolveTurnAssistant, type TurnAssistant } from "./assistant";
 import { earlierProposal } from "./earlier-proposal";
 import { LOOKUP_LIMIT_MS, STORE_LIMIT_MS, TURN_DEADLINE_MS, WRITE_LIMIT_MS, startDeadline, within } from "./turn-deadline";
-import { createTurnLimiter, limitedResponse, type TurnLimiter } from "./turn-limits";
+import { createTurnLimiter, limitedResponse, type TurnLimiter, type TurnPlace } from "./turn-limits";
 import { turnRequestSchema, type TurnRequest } from "./turn-request";
 import { logTraceSink, newTraceId, writeTrace, type TurnTraceSink } from "./turn-trace-sink";
 import { lazyTurnWriter, type OpenWriter, type TurnWriter } from "./turn-writer";
@@ -73,14 +73,24 @@ async function begin(store: ConversationStore, scope: Readonly<VenueScope>, body
   }
 }
 
-/** Whether this turn already has its outcome. Beginning it again can then only return that outcome, so no limit applies. */
-async function isFinished(store: ConversationStore, scope: Readonly<VenueScope>, key: TurnKey): Promise<boolean> {
-  try {
-    const conversation = await stored(() => store.read(scope, key.conversationId, RELOAD_TURN_LIMIT));
-    return conversation?.turns.some((turn) => turn.turn === key.turn && turn.status !== "pending") === true;
-  } catch {
-    return false;
-  }
+const refusedAdmission = (code: keyof typeof ADMISSION_REFUSALS) => proposalJson({ code, message: ADMISSION_REFUSALS[code] }, 409);
+
+/**
+ * A place for a turn, or the response to send. A turn that already has its
+ * outcome takes none (null): asking for it again does no work, so no limit
+ * applies. When no place is free, a turn that is still running is said to be
+ * running, because "wasn't sent" would be false and would invite a second one.
+ */
+async function takePlace(limiter: TurnLimiter, owner: ConversationOwner, store: ConversationStore, scope: Readonly<VenueScope>, key: TurnKey, signal: AbortSignal):
+  Promise<TurnPlace | null | Response> {
+  const known = await stored(() => store.find(scope, key.conversationId, key.turn)).then((turn) => ({ turn }), (error: unknown) => ({ error }));
+  if (signal.aborted) return pilotJson("This was stopped before it started.", 409);
+  if ("turn" in known && known.turn && known.turn.status !== "pending") return null;
+  const place = limiter.admit(owner);
+  if (place.ok) return place;
+  if ("error" in known) return conversationErrorResponse(known.error); // It may be running, so nothing is said about whether it was sent.
+  if (known.turn) return refusedAdmission(known.turn.requestHash === key.requestHash ? "in_progress" : "changed");
+  return limitedResponse(place);
 }
 
 /** Everything one admitted turn works with, resolved before it began. */
@@ -129,6 +139,11 @@ async function runAdmitted(turn: Turn, readmitted: boolean): Promise<{ response:
   // A turn run again may have prepared something before its first attempt was lost. Then that is its outcome.
   const earlier = readmitted ? await lookUpProposal(turn) : null;
   if (earlier && earlier !== "unknown") return finish(earlier, turnResultMessage(earlier), "earlier_proposal");
+  // Running it again could end in words that say nothing of the proposal that may be waiting on Today.
+  if (earlier === "unknown") {
+    const unsure = { kind: "failed", reason: "proposal_unavailable" } as const;
+    return finish(unsure, TURN_UNSURE_TEXT, outcomeOf(unsure));
+  }
 
   let result: TurnResult;
   let message: string;
@@ -145,8 +160,7 @@ async function runAdmitted(turn: Turn, readmitted: boolean): Promise<{ response:
       ? await lookUpProposal(turn) ?? (writer.gaveUp() ? "unknown" as const : null) : null;
     result = lost && lost !== "unknown" ? lost : ran;
     outcome = outcomeOf(result);
-    const unsure = lost === "unknown" || (earlier === "unknown" && (result.kind === "failed" || result.kind === "refused"));
-    message = unsure ? TURN_UNSURE_TEXT : turnResultMessage(result);
+    message = lost === "unknown" ? TURN_UNSURE_TEXT : turnResultMessage(result);
   } catch (error) {
     noteFailure(error); // Before the clean-up call, which would hide the call that failed.
     await failQuietly(store, expected.scope, key);
@@ -172,7 +186,7 @@ async function runAdmitted(turn: Turn, readmitted: boolean): Promise<{ response:
  * before the proposal write is sent it stores the turn as failed, and after
  * that the outcome is finished and stored. A turn admitted again after its first
  * attempt was lost first looks for the proposal that attempt may have made, and
- * so does a turn whose own proposal was sent but not answered. A refused turn
+ * isn't run when it can't look, because one may be waiting; so does a turn whose own proposal was sent but not answered. A refused turn
  * carries its admission outcome as `code`, so the sheet can tell a question that
  * is still running from one that was changed. The route stays closed behind the proxy.
  *
@@ -205,9 +219,10 @@ export async function handleTurn(request: Request, openWriter: OpenWriter, optio
     const key: TurnKey = Object.freeze({
       conversationId: expected.conversationId, turn: expected.turn, requestHash: await requestHash(body),
     });
-    if (request.signal.aborted) return pilotJson("This was stopped before it started.", 409);
-    const place = (options.limiter ?? sharedLimiter).admit(owner);
-    if (!place.ok && !(await isFinished(store, expected.scope, key))) return limitedResponse(place);
+    const limiter = options.limiter ?? sharedLimiter;
+    const taken = await takePlace(limiter, owner, store, expected.scope, key, request.signal);
+    if (taken instanceof Response) return taken;
+    let place = taken;
     // Started before the turn is begun, so it always ends well before the turn could be begun again.
     const deadline = startDeadline(request.signal, options.deadlineMs ?? TURN_DEADLINE_MS);
     try {
@@ -217,7 +232,16 @@ export async function handleTurn(request: Request, openWriter: OpenWriter, optio
         return proposalJson({ scope: expected.scope, conversation: { id: expected.conversationId, turn: expected.turn }, replay: true,
           turn: storedTurnJson(begun.stored), message: begun.stored.replyText ?? ASSISTANT_UNAVAILABLE });
       }
-      if (begun.outcome !== "admitted") return proposalJson({ code: begun.outcome, message: ADMISSION_REFUSALS[begun.outcome] }, 409);
+      if (begun.outcome !== "admitted") return refusedAdmission(begun.outcome);
+      if (!place) {
+        // It had its outcome a moment ago, so its chat was forgotten since. Now it is a new turn, and needs a place like any other.
+        const late = limiter.admit(owner);
+        if (!late.ok) {
+          await failQuietly(store, expected.scope, key);
+          return limitedResponse(late);
+        }
+        place = late;
+      }
 
       const trace = startTurnTrace(newTraceId());
       let outcome: TurnOutcomeCode = "error";
@@ -231,7 +255,7 @@ export async function handleTurn(request: Request, openWriter: OpenWriter, optio
       }
     } finally {
       deadline.clear();
-      if (place.ok) place.release();
+      place?.release();
     }
   });
 }

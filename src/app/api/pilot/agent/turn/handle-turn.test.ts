@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ConversationStoreFault } from "@/adapters/agents/conversation-store";
 import { createProposalOnlyWriter } from "@/adapters/agents/proposal-only-client";
 import { DEFAULT_ALLOWED_DATA_CLASSES, type ServerProviderConfig } from "@/adapters/llm/pilot-model";
 import { TURN_UNSURE_TEXT, deriveConversationId, type ModelStep, type TurnContext } from "@/domains/agents/conversation";
 import { SIMPLER_NOTICE } from "@/domains/agents/conversation/read-labels";
 import { APPROVAL, PACKAGE, fakeTools } from "@/domains/agents/conversation/turn-fakes.test-helper";
 import { proposalView } from "@/domains/agents/proposal-view.test-helper";
+import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
 import { FAKE_BUSINESS_B, FAKE_VENUE_B1, fakeScopeClient, fakeVenueGrant } from "@/test/fixtures/pilot-scope-client";
 import { resetConversationStore, type MemoryConversationStore } from "./conversation-store.test-helper";
 import { FIRST_TURN, ISSUED, OWNER, START_KEY, placedContext } from "./turn-route.test-helper";
@@ -120,12 +122,65 @@ describe("limits", () => {
     expect(model).toHaveBeenCalledTimes(1);
   });
 
-  it("answers 429 for a finished turn it can't look up", async () => {
+  it("doesn't say a question wasn't sent when it can't look it up at the limit", async () => {
     options = { trace, limiter: createTurnLimiter({ person: 1 }) };
     plays(SIX);
     await ask();
-    store.read.mockRejectedValueOnce(new Error("down"));
+    store.find.mockRejectedValueOnce(new ConversationStoreFault("down"));
+    const response = await ask();
+    expect(response.status).toBe(503);
+    expect(JSON.stringify(await response.json())).not.toContain("wasn’t sent");
+  });
+
+  it("says a question is still running when it is asked again at a limit, and starts nothing", async () => {
+    const limits = [{ person: 1 }, { venue: 1 }, { atOnce: 1 }];
+    for (const [index, limit] of limits.entries()) {
+      options = { trace, limiter: createTurnLimiter(limit) };
+      const first = { ...FIRST_TURN, startKey: `5a000000-0000-4000-8000-00000000001${index}` };
+      let finish!: (step: ModelStep) => void;
+      const id = await deriveConversationId(OWNER, first.startKey);
+      const model = assistant(() => new Promise((resolve) => { finish = resolve; }), () => ({ ...placedContext(), conversation: { id, turn: 1 } }));
+      const running = ask(first);
+      await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+      const again = await ask(first);
+      expect(again.status).toBe(409);
+      expect(await again.json()).toMatchObject({ code: "in_progress" });
+      const changed = await ask({ ...first, message: "Something else." });
+      expect(changed.status).toBe(409);
+      expect(await changed.json()).toMatchObject({ code: "changed" });
+      finish(SIX);
+      expect((await running).status).toBe(200);
+      expect(model).toHaveBeenCalledTimes(1);
+      __resetRateLimitForTests();
+    }
+  });
+
+  it("gives back a finished turn from any point in a long chat, and counts none of the retries", async () => {
+    options = { trace, limiter: createTurnLimiter({ person: 62, venue: 100 }) };
+    const model = assistant(() => SIX);
+    await ask();
+    for (let turn = 2; turn <= 60; turn += 1) await ask(turnNumber(turn));
+    for (let retry = 0; retry < 5; retry += 1) expect(await (await ask()).json()).toMatchObject({ replay: true, turn: { turn: 1 } });
+    // Sixty turns were counted and the retries weren't, so two are left.
+    expect((await ask(turnNumber(61))).status).toBe(200);
+    expect((await ask(turnNumber(62))).status).toBe(200);
+    expect((await ask(turnNumber(63))).status).toBe(429);
+    expect(await (await ask(turnNumber(2))).json()).toMatchObject({ replay: true, turn: { turn: 2 } });
+    expect(model).toHaveBeenCalledTimes(62);
+  });
+
+  it("runs nothing without a place when a finished chat is forgotten just before it is asked again", async () => {
+    options = { trace, limiter: createTurnLimiter({ person: 1 }) };
+    const model = plays(SIX, SIX);
+    await ask();
+    store.find.mockImplementationOnce(async (_scope, id) => {
+      const known = { status: "answered" as const, requestHash: store.held.get(id)!.turns.get(1)!.requestHash };
+      store.held.delete(id);
+      return known;
+    });
     expect((await ask()).status).toBe(429);
+    expect(stored()).toMatchObject({ status: "failed" });
+    expect(model).toHaveBeenCalledTimes(1);
   });
 
   it("holds one place while a turn runs, and frees it after an answer, a refusal and a throw", async () => {
