@@ -6,7 +6,8 @@
 //     commands: the stock tools give the same answers from the summary as from
 //     the full bottle read;
 //   - the same venue grown to 50,000 synthetic bottles: the full read refuses
-//     (more than 10,000 bottles), the summary answers, and the 95th percentile of
+//     (more than 10,000 bottles) as too large, in the reader and as a 413 from the stock
+//     route, which needs migration 0186; the summary answers, and the 95th percentile of
 //     the agent stock read stays under one second.
 //
 // ENVIRONMENT: runs only through `pnpm verify:phase <this file>`, which holds the
@@ -21,7 +22,7 @@
 // journal and restored when the test finishes. Every read runs on a signed-in
 // client: never an administrative one. Receipts commit, so the ledger keeps the
 // run's synthetic rows under its own ids (see withLedgerFixture).
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import { readStockSummary } from "@/adapters/pilot/stock-query/stock-summary";
 import { readPhysicalStock } from "@/adapters/pilot/physical-stock";
@@ -33,6 +34,10 @@ import { sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
 
 import { actorIdOf, ownerQuery, ownerSql, raiseGrantFlags, runLive, signIn, withLedgerFixture } from "../context/live.test-helper";
 import { createStockReadPort, custodyScope } from "./stock-ports";
+
+/** The person the stock route finds signed in. */
+const signedIn = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => signedIn.client }));
 
 const NOW = new Date("2026-06-15T12:00:00.000Z");
 const now = () => NOW;
@@ -212,12 +217,17 @@ end $more$;`);
         where owner_tenant_id = ${sqlLiteral(business)} and venue_id = ${sqlLiteral(a1)} and not retired`);
       expect(Number(bottles)).toBeGreaterThanOrEqual(LOTS * PER_LOT);
 
-      // The full read refuses at this size (logged); the summary answers. Paging is proven by the pgTAP suite.
+      // The full read refuses at this size because the venue is too large, not because it ran out of time, and the stock
+      // route says so with a 413. Without migration 0186 it times out first, and this fails.
       const fullStarted = Date.now();
-      const full = await outcome(() => createStockReadPort(fullDb, now).readStock(scope));
-      console.log(`stock summary live: full read ${JSON.stringify("refused" in full ? full : { ok: "answered" })} after ${Date.now() - fullStarted} ms`);
-      // Expected: stock_projection_too_large, or a statement timeout first; any refusal is the point.
-      expect("refused" in full).toBe(true);
+      await expect(readPhysicalStock(db, custodyScope(scope), now)).rejects.toThrow("stock_projection_too_large");
+      console.log(`stock summary live: full read refused after ${Date.now() - fullStarted} ms`);
+      expect("refused" in await outcome(() => createStockReadPort(fullDb, now).readStock(scope))).toBe(true);
+      signedIn.client = client;
+      const { GET } = await import("@/app/api/pilot/stock/route");
+      const response = await GET(new Request(`http://localhost/api/pilot/stock?businessId=${business}&venueId=${a1}`));
+      expect(response.status).toBe(413);
+      expect(await response.json()).toMatchObject({ code: "stock_too_large" });
       const large = await summaryOf(db, scope);
       expect(large).not.toBeNull();
       // Tracked bottles per lot, from the balance-derived groups: every bottle the two seeds made (4 + 50,000).

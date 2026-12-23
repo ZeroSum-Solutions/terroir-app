@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import type { ReceivingDb } from "./receiving-catalog";
+import { LIVE_BOTTLES_MISSING } from "./stock-query/stock-venue.test-helper";
 import { readPhysicalStock, projectPhysicalStockRow } from "./physical-stock";
 
 const row = () => ({ bottle_id: bottle.bottleId, owner_tenant_id: scope.tenantId, venue_id: scope.venueId,
@@ -36,8 +37,8 @@ function balanceRow(view = lotRow(id(5), id(30))) {
           package_volume_ml: 750, identity_snapshot: view.identity_snapshot, receipt_id: id(702),
           receipt: { id: id(702), owner_tenant_id: scope.tenantId, venue_id: scope.venueId } } } } };
 }
-/** A database without the live bottle page (0186): the reader pages the view, which these cases script. */
-const rpc = async () => ({ data: null, error: { code: "PGRST202" } });
+/** A database without the live bottle read (0186): the reader pages the view, which these cases script. */
+const rpc = async () => ({ data: null, error: LIVE_BOTTLES_MISSING });
 function pagedClient(pages: unknown[][]) {
   // Each logical balance read replays `pages` from the start; keyset continuations advance through them.
   const calls: [string, string, ...unknown[]][] = []; let page = 0;

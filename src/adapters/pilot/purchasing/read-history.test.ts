@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { LIVE_BOTTLES_MISSING } from "@/adapters/pilot/stock-query/stock-venue.test-helper";
 import { readCostAccess } from "./cost-access";
 import { MAX_EVENTS, MAX_RECEIPT_ROWS } from "./ledger-rows";
 import { readPurchasingHistory } from "./read-history";
@@ -110,7 +111,7 @@ describe("readPurchasingHistory", () => {
 
   it("answers unavailable when the full stock read, used without the summary, passes its row limit", async () => {
     const balances = Array.from({ length: 10_001 }, (_, n) => balanceRow(100_000 + n));
-    const withoutSummary = (rows: Record<string, unknown>[]) => read({ rpc: () => ({ data: null, error: { code: "PGRST202" } }),
+    const withoutSummary = (rows: Record<string, unknown>[]) => read({ rpc: () => ({ data: null, error: LIVE_BOTTLES_MISSING }),
       tables: { pilot_stock_bottles: [], stock_balances: rows } }).result;
     expect(await withoutSummary([balanceRow(0)])).toMatchObject({ status: "available", rows: [{ onHand: { state: "known", ml: 750 } }] });
     expect(await withoutSummary(balances)).toMatchObject({ status: "unavailable", reason: "too_much_history" });

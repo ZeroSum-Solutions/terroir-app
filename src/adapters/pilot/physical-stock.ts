@@ -1,7 +1,7 @@
 import {placeNameLength} from "@/domains/custody/place-name";
 import { z } from "zod";
 import type { ReceivingDb } from "./receiving-catalog";
-import { readLiveBottlePages } from "./stock-query/live-bottles";
+import { readLiveBottleAnswer } from "./stock-query/live-bottles";
 import { custodyId, type CustodyScope } from "@/domains/custody/contract";
 import { parsePhysicalBottle } from "@/domains/custody/physical-command";
 import { locatedBottleSchema, stockIdentitySchema, stockLotSchema, stockObservationSchema, STOCK_ROW_CAP, StockTooLargeError, type LocatedBottle, type StockLot } from "@/domains/custody/stock-read";
@@ -147,12 +147,12 @@ async function readBalances(client: ReceivingDb, scope: CustodyScope, bottles: r
 
 /**
  * Sealed and open bottles only. Finished bottles never leave the view, so reading them too would in
- * time push every venue past the cap. Stable cursor pages; reads never materialize bottles or invoke a writer.
- * The view is read only where migration 0186 is not applied: it checks access again for every bottle.
+ * time push every venue past the cap. Reads never materialize bottles or invoke a writer.
+ * The view is paged only where migration 0186 is not applied: it checks access again for every bottle.
  */
 async function readLiveBottles(client: ReceivingDb, scope: CustodyScope): Promise<unknown[]> {
-  const paged = await readLiveBottlePages(client, scope);
-  if (paged) return paged;
+  const answer = await readLiveBottleAnswer(client, scope);
+  if (answer) return answer;
   const rows: unknown[] = [];
   let cursor: string | undefined;
   for (;;) {
@@ -180,7 +180,7 @@ async function readFinishedBottles(client: ReceivingDb, scope: CustodyScope, ids
 const BOTTLE_COLUMNS = "bottle_id,owner_tenant_id,venue_id,lot_id,wine_id,package_id,captured_capacity_ml,remaining_ml,state_version,status,custody_location_id,location_label,identity_snapshot";
 const fingerprint = (rows: unknown[]) => JSON.stringify(rows.map((row) => JSON.stringify(row)).sort());
 /**
- * Live bottles and package balances are separate multi-page queries. Both are read twice
+ * Live bottles and package balances are separate queries, and balances take several pages. Both are read twice
  * (bottles, balances, bottles, balances); the pair is accepted only when each read matches its
  * repeat. Otherwise it is discarded, retried once, then reported unavailable rather than
  * returned as a mixed snapshot. The result stays labelled "multiquery": a change that reverts
@@ -189,14 +189,14 @@ const fingerprint = (rows: unknown[]) => JSON.stringify(rows.map((row) => JSON.s
  * adds those finished bottles to `bottles`; every other finished bottle is only counted.
  */
 export async function readPhysicalStock(client: ReceivingDb, scope: CustodyScope, now: () => Date = () => new Date(), finishedIds: readonly string[] = []) {
-  const readBottles = async () => [...await readLiveBottles(client, scope), ...await readFinishedBottles(client, scope, finishedIds)];
+  // Compared as projected: the view and the function write the same row with its fields in another order.
+  const readBottles = async () => [...await readLiveBottles(client, scope), ...await readFinishedBottles(client, scope, finishedIds)]
+    .map((row) => projectPhysicalStockRow(row, scope));
   for (let attempt = 0; attempt < 2; attempt++) {
     const startedAt = now().toISOString();
-    const before = await readBottles();
-    const bottles = before.map((row) => projectPhysicalStockRow(row, scope));
+    const bottles = await readBottles();
     const first = await readBalances(client, scope, bottles);
-    const after = await readBottles();
-    if (fingerprint(before) !== fingerprint(after)) continue;
+    if (fingerprint(bottles) !== fingerprint(await readBottles())) continue;
     const repeatedLots = await readBalances(client, scope, bottles);
     if (fingerprint(first.lots) === fingerprint(repeatedLots.lots) && fingerprint(first.versions) === fingerprint(repeatedLots.versions)) {
       return { bottles, lots: first.lots, observation: stockObservationSchema.parse({ startedAt, completedAt: now().toISOString(), consistency: "multiquery" }) };
