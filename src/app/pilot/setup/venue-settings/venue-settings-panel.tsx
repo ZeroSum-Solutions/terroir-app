@@ -11,7 +11,7 @@ import { useSettingsForm, type FormProps } from "./use-settings-form";
 /**
  * One venue's settings. Everyone reads them; an owner edits, checks each change against what is stored, then saves.
  * A refused save shows what is stored now and keeps the person's own choices for another look. A save with no answer
- * stays on screen until it is sent again or the person has looked at what is stored.
+ * stays on screen until it is certain whether it was made.
  */
 export function VenueSettingsPanel({ venueName, onFinished, ...props }: FormProps & { venueName: string; onFinished: () => void }) {
   const { settings } = props;
@@ -53,7 +53,7 @@ export function VenueSettingsPanel({ venueName, onFinished, ...props }: FormProp
       {message ? <div className="mt-md">{message}</div> : null}
       <div className="mt-lg flex flex-wrap gap-sm">
         <PressButton tone="primary" busy={busy} onClick={form.sendAgain}>Send the same save again</PressButton>
-        <PressButton disabled={busy} onClick={() => void form.stopAndCheck()}>Stop and check what is saved</PressButton>
+        <PressButton disabled={busy} onClick={() => void form.checkStored()}>Check what is saved</PressButton>
       </div>
     </>);
   }

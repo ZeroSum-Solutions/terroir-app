@@ -20,7 +20,7 @@ export type FormProps = {
 };
 /**
  * edit, check: ordinary work. unconfirmed: a save was sent and nobody knows if it was made; it can only be sent again
- * as it was, or given up after looking. unread: the save was answered, but what is stored now could not be read.
+ * as it was, or looked for in what is stored. unread: the save was answered, but what is stored now could not be read.
  */
 type Step = "edit" | "check" | "unconfirmed" | "unread";
 /** What the person has chosen, and the stored settings they chose it from. A save names that version. */
@@ -132,16 +132,22 @@ export function useSettingsForm({ settings, refresh, onSaved, onSignedOut }: For
     if (pending) void send(pending);
   }
 
-  /** Gives up an unanswered save after looking at what is stored. The person's choices stay for another look. */
-  const stopAndCheck = () => work(async (here) => {
+  /**
+   * Looks for an unanswered save in what is stored. A save names the version it was made from, so it can still arrive
+   * while that version is the stored one, and it is kept. Once a newer one is stored, it was made or never will be.
+   */
+  const checkStored = () => work(async (here) => {
     if (!pending) return;
     const now = await refresh();
     if (!here()) return;
     if (!now) { setNotice({ tone: "risk", text: "We can’t show what is saved now. Check the connection and try again." }); return; }
+    if (now.settingsVersion <= pending.request.expectedVersion) {
+      setNotice({ tone: "risk", text: "That save isn’t there yet, but it may still go through. Send the same save again to be sure." });
+      return;
+    }
     clearPending(account, pending);
     setPending(null);
     if (!rebase(ownChanges(pending.base, pending.request.settings), now)) setNotice({ tone: "ok", text: "Your choices are saved." });
-    else if (now.settingsVersion === pending.request.expectedVersion) setNotice({ tone: "risk", text: "That save hasn’t gone through. Your choices are still below." });
     else setNotice({ tone: "risk", text: "These settings changed after you sent that save.", stored: true });
   });
   const readAgain = () => work(async (here) => {
@@ -152,5 +158,5 @@ export function useSettingsForm({ settings, refresh, onSaved, onSignedOut }: For
     setNotice(differs ? { tone: "risk", text: "Your changes are not saved.", stored: true } : { tone: "ok", text: "This is what is saved now." });
   });
 
-  return { step, go, from, values, changes, busy, notice, pending, unfinished, edit, startOver, save, sendAgain, stopAndCheck, readAgain };
+  return { step, go, from, values, changes, busy, notice, pending, unfinished, edit, startOver, save, sendAgain, checkStored, readAgain };
 }

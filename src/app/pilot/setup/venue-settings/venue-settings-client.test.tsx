@@ -16,7 +16,7 @@ type Room = Record<string, unknown> & { settingsVersion: number };
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const API = "/api/pilot/setup/venue-settings", capabilities = { receive: true, correct: true, service: true, count: true, collection: false };
 const place = (n: number, venueName: string) => ({ kind: "business", tenantId: id(1), tenantName: "Synthetic Bistro", venueId: id(n), venueName, capabilities });
-const at = "2026-12-22T18:42:00.000000Z", UNKNOWN = "We don’t know if this was saved";
+const at = "2026-12-22T18:42:00.000000Z", UNKNOWN = "We don’t know if this was saved", CHECK = "Check what is saved";
 const refusal = (code: string, message: string, status = 409) => Response.json({ code, message }, { status });
 
 let people = 90;
@@ -372,32 +372,47 @@ describe("a save with no answer", () => {
     expect(field(page, "Currency").value).toBe("EUR");
   });
 
-  it("lets the person stop and see what is saved: not saved, saved, or changed by someone else", async () => {
+  it("keeps the exact save while it can still arrive, also after a look at what is stored", async () => {
+    put({ settingsVersion: 2, currency: "USD" });
     let page = await mount();
     onSave = lost[1][1];
     await saveCurrency(page, "EUR");
+    await press(page, CHECK);
+    // Nothing is stored yet, and the save may still be on its way: it is not called lost, and it can't be left behind.
+    expect(page.textContent).toContain(UNKNOWN);
+    expect(alert(page)).toBe("That save isn’t there yet, but it may still go through. Send the same save again to be sure.");
+    expect(page.querySelector("select")).toBeNull();
+    expect(requestWorkspaceNavigation("/pilot")).toBe(false);
+    await leave();
+    page = await mount();
+    expect(page.textContent).toContain(UNKNOWN);
+    commit(saves[0]);
+    await press(page, CHECK);
+    expect(status(page)).toBe("Your choices are saved.");
+    expect(field(page, "Currency").value).toBe("EUR");
+    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
+    expect(sessionStorage).toHaveLength(0);
+  });
+
+  it("lets the person see what is saved: unreadable, saved, or changed by someone else", async () => {
+    let page = await mount();
+    onSave = lost[2][1];
+    await saveCurrency(page, "EUR");
     readFails = true;
-    await press(page, "Stop and check what is saved");
+    await press(page, CHECK);
     expect(page.textContent).toContain(UNKNOWN);
     readFails = false;
-    await press(page, "Stop and check what is saved");
-    expect(page.textContent).toContain("That save hasn’t gone through.");
-    expect(field(page, "Currency").value).toBe("EUR");
-
-    await press(page, "Check changes");
-    onSave = lost[2][1];
-    await press(page, "Save these settings");
-    expect(saves[1].requestKey).not.toBe(saves[0].requestKey);
-    await press(page, "Stop and check what is saved");
+    await press(page, CHECK);
     expect(status(page)).toBe("Your choices are saved.");
     expect(find(page, "Check changes")!.disabled).toBe(true);
 
     onSave = lost[1][1];
     await saveCurrency(page, "GBP");
     put({ settingsVersion: 5, currency: "USD" });
-    await press(page, "Stop and check what is saved");
+    await press(page, CHECK);
     expect(alert(page)).toContain("These settings changed after you sent that save.");
     expect(shown(page)).toEqual(["Not set", "US dollar (USD)"]);
+    expect(field(page, "Currency").value).toBe("GBP");
     await leave();
     page = await mount();
     expect(page.textContent).not.toContain(UNKNOWN);
