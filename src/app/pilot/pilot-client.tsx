@@ -4,10 +4,12 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { workspacesSchema, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { announcePilotSessionChange, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { signOutOfPilot } from "@/lib/pilot/sign-out";
+import { useAnswerGuard } from "./setup/setup-api";
 import { WorkspaceHome } from "./home/workspace-home";
 import { PressButton } from "@/components/terroir-ui/press-button";
 
-type ViewState = { kind: "loading" | "denied" | "unavailable" } | { kind: "signed-out"; message?: string } | { kind: "ready"; contexts: WorkspaceContext[] };
+type ViewState = { kind: "loading" | "denied" | "unavailable" } | { kind: "signed-out"; message?: string } | { kind: "still-signed-in"; message: string } | { kind: "ready"; contexts: WorkspaceContext[] };
 const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card sm:p-xl";
 /** On a phone the home page is already a stack of cards, so the frame around them only appears on wider screens. */
 const HOME_FRAME = "sm:rounded-card sm:border sm:border-rule sm:bg-surface sm:p-xl sm:shadow-card";
@@ -23,6 +25,7 @@ export function PilotClient() {
   const generation = useRef(0);
   const readController = useRef<AbortController | null>(null);
   const interacted = useRef(false);
+  const answerGuard = useAnswerGuard();
   const load = useCallback(async () => {
     const epoch = ++generation.current;
     readController.current?.abort(); const controller = new AbortController(); readController.current = controller;
@@ -63,14 +66,14 @@ export function PilotClient() {
     finally { setSubmitting(false); }
   }
   async function signOut() {
-    if (!requestWorkspaceNavigation("sign-out")) return;
-    readController.current?.abort(); const epoch = ++generation.current; setState({ kind: "loading" }); setSelection(null); setSubmitting(true); interacted.current = true;
-    try {
-      const response = await fetch("/api/pilot/session", { method: "DELETE" });
-      if (response.ok) { announcePilotSessionChange(); return; }
-      if (epoch === generation.current) setState({ kind: "unavailable" });
-    } catch { if (epoch === generation.current) setState({ kind: "unavailable" }); }
-    finally { setSubmitting(false); }
+    if (submitting) return;
+    setSubmitting(true); interacted.current = true;
+    const samePerson = answerGuard();
+    const result = await signOutOfPilot();
+    setSubmitting(false);
+    // Someone else may be signed in by now, and this answer is not about them.
+    if (result.kind === "signed-out" || !samePerson()) return;
+    readController.current?.abort(); generation.current++; setState({ kind: "still-signed-in", message: result.message });
   }
   if (state.kind === "loading") {
     return (
@@ -102,6 +105,18 @@ export function PilotClient() {
             Sign in
           </PressButton>
         </form>
+      </section>
+    );
+  }
+  if (state.kind === "still-signed-in") {
+    return (
+      <section className={CARD}>
+        <h1 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>You’re still signed in</h1>
+        <p role="alert" className="mt-xs text-control text-ink-soft">{state.message}</p>
+        <div className="mt-lg flex flex-wrap gap-sm">
+          <PressButton tone="primary" busy={submitting} onClick={() => void signOut()}>Sign out</PressButton>
+          <PressButton disabled={submitting} onClick={() => void load()}>Go back</PressButton>
+        </div>
       </section>
     );
   }

@@ -1,0 +1,129 @@
+import { act, createElement, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { WorkspaceContext } from "@/domains/personas/workspace-context";
+import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
+import { WorkspaceNavigation } from "../workspace-navigation";
+
+const route = vi.hoisted(() => ({ pathname: "/pilot/setup", query: "", push: vi.fn(), replace: vi.fn() }));
+vi.mock("next/navigation", () => ({ usePathname: () => route.pathname, useSearchParams: () => new URLSearchParams(route.query), useRouter: () => ({ push: route.push, replace: route.replace }) }));
+vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+vi.mock("@/components/pilot-assistant", () => ({ PilotAssistantSheet: () => null }));
+
+const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
+const venue: WorkspaceContext = { kind: "business", tenantId: id(1), tenantName: "Example Group", venueId: id(2), venueName: "Dining room", capabilities: { receive: true, correct: true, service: true, count: true, collection: false } };
+const bar: WorkspaceContext = { ...venue, venueId: id(4), venueName: "Bar" };
+
+type Answer = () => Response | Promise<Response>;
+const contexts = (...items: WorkspaceContext[]): Answer => () => Response.json({ contexts: items });
+const person = (email: string | null): Answer => () => Response.json({ accountId: id(9), email });
+let answers: { workspaces: Answer; account: Answer; signOut: Answer };
+let sent: string[];
+let leave: ReturnType<typeof vi.spyOn>;
+const roots: Root[] = [];
+beforeEach(() => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  route.pathname = "/pilot/setup"; route.query = "";
+  sent = [];
+  answers = { workspaces: contexts(venue), account: person("first@example.test"), signOut: () => new Response(null, { status: 204 }) };
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "DELETE") { sent.push(url); return answers.signOut(); }
+    return url === "/api/pilot/account" ? answers.account() : answers.workspaces();
+  }));
+  leave = vi.spyOn(window.location, "assign").mockImplementation(() => {});
+});
+afterEach(async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+async function mount() {
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container); roots.push(root);
+  await act(async () => root.render(<WorkspaceNavigation />));
+  return container;
+}
+const menu = (container: HTMLElement) => container.querySelector<HTMLElement>('.lit-rack-settings section[aria-label="Account"]');
+const email = (container: HTMLElement) => menu(container)?.querySelector('[data-testid="signed-in-email"]')?.textContent;
+const signOut = (container: HTMLElement) => menu(container)!.querySelector<HTMLButtonElement>("button")!;
+
+describe("who is signed in, in the settings menu", () => {
+  it("shows the email, Account and Sign out with one, many and no workspaces", async () => {
+    for (const workspaces of [contexts(venue), contexts(venue, bar), contexts(), () => Response.json({ message: "no" }, { status: 403 })]) {
+      answers.workspaces = workspaces;
+      const container = await mount();
+      expect(email(container)).toBe("first@example.test");
+      expect(menu(container)!.querySelector('a[href^="/pilot/account"]')?.textContent).toBe("Account");
+      expect(signOut(container).textContent).toBe("Sign out");
+    }
+  });
+
+  it("keeps the chosen venue in the Account link and marks the account page as current", async () => {
+    route.pathname = "/pilot/account"; route.query = `businessId=${id(1)}&venueId=${id(4)}`;
+    answers.workspaces = contexts(venue, bar);
+    const link = menu(await mount())!.querySelector("a")!;
+    expect(link.getAttribute("href")).toBe(`/pilot/account?businessId=${id(1)}&venueId=${id(4)}`);
+    expect(link.getAttribute("aria-current")).toBe("page");
+  });
+
+  it("offers Sign in and no account when signed out", async () => {
+    answers.workspaces = () => new Response(null, { status: 401 });
+    const container = await mount();
+    expect(menu(container)).toBeNull(); expect(container.querySelector('a[href="/login"]')).not.toBeNull();
+  });
+
+  it("still signs out when the venue list or the email can't be read", async () => {
+    answers.workspaces = () => new Response(null, { status: 503 });
+    answers.account = () => new Response(null, { status: 503 });
+    const container = await mount();
+    expect(email(container)).toBe("Can't show this right now");
+    await act(async () => signOut(container).click());
+    expect(sent).toEqual(["/api/pilot/session"]); expect(leave).toHaveBeenCalledExactlyOnceWith("/login");
+  });
+
+  it("drops the previous person's email at once and ignores a late answer about them", async () => {
+    let late!: (response: Response) => void;
+    answers.account = () => new Promise<Response>((done) => { late = done; });
+    const container = await mount();
+    answers.account = person("second@example.test");
+    await act(async () => { announcePilotSessionChange(); });
+    await act(async () => { late(Response.json({ accountId: id(9), email: "first@example.test" })); });
+    expect(email(container)).toBe("second@example.test");
+
+    let next!: (response: Response) => void;
+    answers.workspaces = () => new Promise<Response>((done) => { next = done; });
+    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+    expect(container.textContent).not.toContain("second@example.test");
+    answers.account = person("third@example.test");
+    await act(async () => { next(Response.json({ contexts: [venue] })); });
+    expect(email(container)).toBe("third@example.test");
+  });
+});
+
+describe("signing out from the settings menu", () => {
+  it("sends one request and leaves for the sign-in page", async () => {
+    let done!: (response: Response) => void;
+    answers.signOut = () => new Promise<Response>((resolve) => { done = resolve; });
+    const container = await mount(); const button = signOut(container);
+    await act(async () => { button.click(); button.click(); });
+    await act(async () => button.click());
+    expect(sent).toEqual(["/api/pilot/session"]); expect(button.textContent).toBe("Signing out…"); expect(leave).not.toHaveBeenCalled();
+    await act(async () => done(new Response(null, { status: 204 })));
+    expect(leave).toHaveBeenCalledExactlyOnceWith("/login");
+  });
+
+  it("sends nothing when an open draft refuses, and says why", async () => {
+    const container = await mount();
+    const refuse = (event: Event) => event.preventDefault(); window.addEventListener("terroir:workspace-navigation", refuse);
+    try { await act(async () => signOut(container).click()); } finally { window.removeEventListener("terroir:workspace-navigation", refuse); }
+    expect(sent).toEqual([]); expect(leave).not.toHaveBeenCalled();
+    expect(menu(container)!.querySelector('[role="alert"]')?.textContent).toContain("isn't saved");
+  });
+
+  it("says the person is still signed in when it fails, and can be tried again", async () => {
+    answers.signOut = () => Response.json({ message: "down" }, { status: 503 });
+    const container = await mount();
+    await act(async () => signOut(container).click());
+    expect(menu(container)!.querySelector('[role="alert"]')?.textContent).toContain("you're still signed in on this device");
+    expect(email(container)).toBe("first@example.test"); expect(leave).not.toHaveBeenCalled();
+    answers.signOut = () => new Response(null, { status: 204 });
+    await act(async () => signOut(container).click());
+    expect(leave).toHaveBeenCalledExactlyOnceWith("/login");
+  });
+});

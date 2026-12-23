@@ -9,6 +9,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { selectedWorkspace, workspacesSchema, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { installPilotSessionBridge, isPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { AskTerroirButton, GlobalAskDrawer, firstPath, isAskAvailable, manageEntries, workEntries, type NavigationEntry } from "./shell";
+import { AccountMenu } from "./shell/account-menu";
 import { useSettingsMenu } from "./shell/settings-menu";
 import { useWideLayout } from "./shell/use-wide-layout";
 import { VenueSwitcher } from "./shell/venue-switcher";
@@ -120,6 +121,8 @@ export function WorkspaceNavigation() {
               {/* Plain link: /login is a document-only entrance. */}
               {state.kind === "signed-out" ? <a href="/login" onClick={guarded("/login")} className="focus-ring"><LogIn size={20} strokeWidth={1.75} aria-hidden="true" /><span>Sign in</span></a> : null}
             </div>
+            {/* Also when the venue list can't be read: leaving a shared tablet never depends on it. */}
+            {state.kind === "ready" || state.kind === "unavailable" ? <AccountMenu current={current} pathname={pathname} onFollow={guarded} /> : null}
             <ThemeToggle className="lit-rack-theme" />
           </>)}
         </div>

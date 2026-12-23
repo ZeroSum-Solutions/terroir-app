@@ -1,8 +1,8 @@
 import { readPilotJson, pilotBodyResponse } from "@/lib/pilot/request-body";
 import { z } from "zod";
 
-import { getAppOrigin } from "@/lib/auth/redirects";
 import { consumeAuthAttempt } from "@/lib/auth/attempt-rate-limit";
+import { classifyAuthError, isSameOrigin, readVerifiedUser } from "@/lib/auth/session-http";
 import { createClient, createVerifiedSessionClient } from "@/lib/supabase/server";
 
 const credentialsSchema = z.object({
@@ -14,32 +14,6 @@ const NO_STORE = { "Cache-Control": "no-store" };
 
 function json(message: string, status: number): Response {
   return Response.json({ message }, { status, headers: NO_STORE });
-}
-
-function isSameOrigin(request: Request): boolean {
-  const origin = request.headers.get("origin");
-  return origin !== null && origin === getAppOrigin();
-}
-
-function classifySignInError(
-  error: { status?: number; code?: string; name?: string } | null,
-): 429 | 503 | 401 {
-  if (!error) return 401;
-  if (error.status === 429 || error.code === "over_request_rate_limit") return 429;
-  if (
-    error.status === 0 ||
-    (error.status !== undefined && error.status >= 500) ||
-    error.status === 408 ||
-    error.name === "AuthRetryableFetchError" ||
-    error.name === "AuthUnknownError" ||
-    error.code === "request_timeout" ||
-    error.code === "hook_timeout" ||
-    error.code === "hook_timeout_after_retry" ||
-    error.code === "unexpected_failure"
-  ) {
-    return 503;
-  }
-  return 401;
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -65,7 +39,7 @@ export async function POST(request: Request): Promise<Response> {
     const supabase = session.client;
     const signedIn = await supabase.auth.signInWithPassword(input);
     if (signedIn.error || !signedIn.data.user) {
-      const status = classifySignInError(signedIn.error);
+      const status = classifyAuthError(signedIn.error);
       if (status === 429) return json("Too many sign-in attempts. Try again shortly.", 429);
       if (status === 503) return json("Sign-in is temporarily unavailable.", 503);
       return json("Email or password was not recognized.", 401);
@@ -86,12 +60,28 @@ export async function POST(request: Request): Promise<Response> {
   }
 }
 
+/**
+ * Signs this device out. `?scope=everywhere` ends every session of the account instead, this one included. Anything
+ * else in the query is refused, so a mistyped scope never passes for the wider sign-out.
+ */
 export async function DELETE(request: Request): Promise<Response> {
   if (!isSameOrigin(request)) return json("Request not allowed.", 403);
+  const params = new URL(request.url).searchParams;
+  const everywhere = params.size === 1 && params.get("scope") === "everywhere";
+  if (params.size > 0 && !everywhere) return json("Check the sign-out request.", 400);
 
   try {
     const supabase = await createClient();
-    const { error } = await supabase.auth.signOut({ scope: "local" });
+    if (everywhere) {
+      // Auth's sign-out reports success for a session that has already ended, without ending the others.
+      const verified = await readVerifiedUser(supabase);
+      if ("status" in verified) {
+        return verified.status === 401
+          ? json("Sign in again to continue.", 401)
+          : json("Sign-out is temporarily unavailable.", 503);
+      }
+    }
+    const { error } = await supabase.auth.signOut({ scope: everywhere ? "global" : "local" });
     if (error) return json("Sign-out is temporarily unavailable.", 503);
     return new Response(null, { status: 204, headers: NO_STORE });
   } catch {

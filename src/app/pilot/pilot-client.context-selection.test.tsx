@@ -58,17 +58,42 @@ describe("capability-aware pilot home", () => {
     const guard = (event: Event) => event.preventDefault(); window.addEventListener("terroir:workspace-navigation", guard);
     try { await act(async () => button(container, "Dining room · Business").click()); expect(container.textContent).toContain("Where are you working?"); } finally { window.removeEventListener("terroir:workspace-navigation", guard); }
   });
-  it("signs out and clears private destinations", async () => {
-    const fetch = vi.fn().mockResolvedValueOnce(ready([personal])).mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(new Response(null, { status: 401 })); vi.stubGlobal("fetch", fetch);
+  it("signs out, clears private destinations and leaves for the sign-in page", async () => {
+    const leave = vi.spyOn(window.location, "assign").mockImplementation(() => {});
+    const fetch = vi.fn().mockResolvedValueOnce(ready([personal])).mockResolvedValueOnce(new Response(null, { status: 204 })).mockResolvedValueOnce(new Response(null, { status: 401 })); vi.stubGlobal("fetch", fetch);
     const container = await mount(); await act(async () => button(container, "Sign out").click());
-    expect(fetch.mock.calls[1]).toEqual(["/api/pilot/session", { method: "DELETE" }]); expect(container.querySelector('a[href^="/pilot/collection"]')).toBeNull(); expect(container.querySelector("#pilot-email")).not.toBeNull();
+    expect(fetch.mock.calls[1]).toEqual(["/api/pilot/session", expect.objectContaining({ method: "DELETE" })]); expect(container.querySelector('a[href^="/pilot/collection"]')).toBeNull(); expect(container.querySelector("#pilot-email")).not.toBeNull();
+    expect(leave).toHaveBeenCalledExactlyOnceWith("/login"); leave.mockRestore();
   });
   it("broadcasts successful sign-out after a newer read resolves old private destinations", async () => {
+    const leave = vi.spyOn(window.location, "assign").mockImplementation(() => {});
     const logout = deferred(); const fetch = vi.fn().mockResolvedValueOnce(ready([personal])).mockReturnValueOnce(logout.promise).mockResolvedValueOnce(ready([personal])).mockResolvedValueOnce(new Response(null, { status: 401 })); vi.stubGlobal("fetch", fetch);
     const container = await mount(); await act(async () => button(container, "Sign out").click());
     await act(async () => announcePilotSessionChange()); expect(container.querySelector('a[href^="/pilot/collection"]')).not.toBeNull();
-    await act(async () => logout.resolve(Response.json({})));
+    await act(async () => logout.resolve(new Response(null, { status: 204 })));
     expect(fetch).toHaveBeenCalledTimes(4); expect(container.querySelector('a[href^="/pilot/collection"]')).toBeNull(); expect(container.querySelector("#pilot-email")).not.toBeNull();
+    leave.mockRestore();
+  });
+  it("says the person is still signed in when sign-out fails, and goes back to the home page", async () => {
+    const leave = vi.spyOn(window.location, "assign").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(ready([personal])).mockResolvedValueOnce(Response.json({ message: "down" }, { status: 503 })).mockResolvedValueOnce(ready([personal])));
+    const container = await mount(); await act(async () => button(container, "Sign out").click());
+    expect(document.activeElement?.textContent).toBe("You’re still signed in"); expect(container.querySelector('[role="alert"]')?.textContent).toContain("you're still signed in on this device");
+    expect(leave).not.toHaveBeenCalled();
+    await act(async () => button(container, "Go back").click()); expect(container.textContent).toContain("Private cellar");
+    leave.mockRestore();
+  });
+  it("does not tell the next person about the previous person's failed sign-out", async () => {
+    const logout = deferred();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(ready([personal])).mockReturnValueOnce(logout.promise).mockResolvedValueOnce(ready([venue])));
+    const container = await mount(); await act(async () => button(container, "Sign out").click());
+    await act(async () => announcePilotSessionChange()); await act(async () => logout.resolve(new Response(null, { status: 503 })));
+    expect(container.textContent).toContain("Dining room"); expect(container.textContent).not.toContain("still signed in");
+  });
+  it("sends nothing when an open screen refuses the sign-out", async () => {
+    const fetch = vi.fn().mockResolvedValue(ready([personal])); vi.stubGlobal("fetch", fetch); const container = await mount();
+    const guard = (event: Event) => event.preventDefault(); window.addEventListener("terroir:workspace-navigation", guard);
+    try { await act(async () => button(container, "Sign out").click()); expect(fetch).toHaveBeenCalledOnce(); expect(container.querySelector('[role="alert"]')?.textContent).toContain("isn't saved"); } finally { window.removeEventListener("terroir:workspace-navigation", guard); }
   });
   it("broadcasts successful sign-in after a newer signed-out read without stale navigation", async () => {
     const login = deferred(); const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 })).mockReturnValueOnce(login.promise).mockResolvedValueOnce(new Response(null, { status: 401 })).mockResolvedValueOnce(ready([personal])); vi.stubGlobal("fetch", fetch);

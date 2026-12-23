@@ -1,0 +1,60 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { PressButton } from "@/components/terroir-ui/press-button";
+import { signOutOfPilot, type SignOutScope } from "@/lib/pilot/sign-out";
+import { CARD, useAnswerGuard } from "../setup/setup-api";
+
+/** Signing out here, or on every device after one more yes. A failure says plainly that the person is still signed in. */
+export function SignOutPanel({ onSessionEnded }: { onSessionEnded: (message: string) => void }) {
+  const [busy, setBusy] = useState<SignOutScope | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const confirm = useRef<HTMLDivElement>(null);
+  const open = useRef<HTMLButtonElement>(null);
+  const returning = useRef(false);
+  const answerGuard = useAnswerGuard();
+
+  // Focus follows the question in, and goes back to the button that asked it.
+  useEffect(() => {
+    if (asking) confirm.current?.focus();
+    else if (returning.current) { returning.current = false; open.current?.focus(); }
+  }, [asking]);
+
+  async function leave(scope: SignOutScope) {
+    if (busy) return;
+    setBusy(scope);
+    setProblem(null);
+    const samePerson = answerGuard();
+    const result = await signOutOfPilot(scope);
+    // Signed out: stay busy until /login replaces the page.
+    if (result.kind === "signed-out") return;
+    // Someone else is signed in now, and this answer is not about them.
+    if (!samePerson()) return;
+    setBusy(null);
+    if (result.kind === "failed" && result.sessionEnded) onSessionEnded(result.message);
+    else setProblem(result.message);
+  }
+
+  return (
+    <section aria-labelledby="account-sign-out" className={CARD}>
+      <h2 id="account-sign-out" className="font-serif text-subheading">Sign out</h2>
+      <p className="mt-xs text-control text-ink-soft">On a shared tablet, sign out when you finish so the next person&apos;s work isn&apos;t saved under your name.</p>
+      {problem ? <p role="alert" className="mt-md rounded-md border border-risk-ink/30 bg-risk-wash px-sm py-xs text-control text-risk-ink">{problem}</p> : null}
+      {asking ? (
+        <div ref={confirm} tabIndex={-1} role="group" aria-labelledby="account-everywhere" className="mt-md grid gap-sm rounded-card border border-rule p-md focus-ring">
+          <p id="account-everywhere" className="text-control">Sign out on every device? That includes this one, and anywhere else you&apos;re signed in.</p>
+          <div className="flex flex-wrap gap-sm">
+            <PressButton tone="danger" busy={busy === "every-device"} onClick={() => void leave("every-device")}>{busy ? "Signing out…" : "Yes, sign out everywhere"}</PressButton>
+            <PressButton disabled={busy !== null} onClick={() => { returning.current = true; setProblem(null); setAsking(false); }}>Stay signed in</PressButton>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-md flex flex-wrap gap-sm">
+          <PressButton busy={busy === "this-device"} onClick={() => void leave("this-device")}>{busy ? "Signing out…" : "Sign out on this device"}</PressButton>
+          <PressButton ref={open} disabled={busy !== null} onClick={() => { setProblem(null); setAsking(true); }}>Sign out on every device</PressButton>
+        </div>
+      )}
+    </section>
+  );
+}

@@ -1,0 +1,61 @@
+"use client";
+
+import { useState } from "react";
+import { PressButton } from "@/components/terroir-ui/press-button";
+import { CARD, PRIMARY_LINK } from "../setup/setup-api";
+import { ChangePasswordForm } from "./change-password-form";
+import { SignOutPanel } from "./sign-out-panel";
+import { useSignedInAccount } from "./use-signed-in-account";
+
+/**
+ * The signed-in person's own account. It belongs to the account the server names: another account starts the forms
+ * over, and a return to this tab hides the email until it is confirmed again but keeps what is being typed.
+ */
+export function AccountClient() {
+  const { state, reload } = useSignedInAccount();
+  const [ended, setEnded] = useState<string | null>(null);
+  // The reason belongs to the sign-in that ended, not to a later one.
+  if (ended !== null && state.kind === "ready") setEnded(null);
+  const accountId = state.kind === "ready" ? state.account.accountId : state.kind === "loading" ? state.heldAccountId : null;
+
+  function sessionEnded(message: string) {
+    setEnded(message);
+    reload();
+  }
+
+  if (state.kind === "signed-out") {
+    return (
+      <section className={CARD}>
+        <h2 className="font-serif text-subheading">You&apos;re signed out</h2>
+        <p role={ended ? "alert" : undefined} className="mt-xs text-control text-ink-soft">{ended ?? "Sign in to see your account."}</p>
+        {/* Plain link: /login is a document-only entrance. */}
+        <a href="/login" className={`mt-md ${PRIMARY_LINK}`}>Sign in</a>
+      </section>
+    );
+  }
+  if (state.kind === "loading" && accountId === null) return <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>;
+
+  const email = state.kind === "ready" ? state.account.email : null;
+  return (
+    <div className="grid gap-lg">
+      {state.kind === "unavailable" ? (
+        <section className={CARD}>
+          <p role="alert" className="text-control">We can&apos;t show which account is signed in right now. You can still sign out below.</p>
+          <PressButton className="mt-md" onClick={reload}>Try again</PressButton>
+        </section>
+      ) : (
+        <section aria-labelledby="account-who" className={CARD}>
+          <h2 id="account-who" className="text-control text-ink-soft">Signed in as</h2>
+          <p data-testid="account-email" className="mt-xs font-serif text-subheading wrap-anywhere">
+            {state.kind === "loading" ? "Checking…" : email ?? "An account without an email address"}
+          </p>
+          <p className="mt-xs text-control text-ink-soft">Pours, counts and deliveries saved on this device are recorded under this account.</p>
+        </section>
+      )}
+      {accountId === null ? null : state.kind === "ready" && email === null
+        ? <p className={CARD}>This account has no email address, so its password can&apos;t be changed here.</p>
+        : <ChangePasswordForm key={accountId} email={email} checking={state.kind === "loading"} onSignedOut={sessionEnded} />}
+      <SignOutPanel onSessionEnded={sessionEnded} />
+    </div>
+  );
+}
