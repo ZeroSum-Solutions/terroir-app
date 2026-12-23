@@ -22,6 +22,8 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
   useEffect(() => { restoreRef.current = restore; pendingRef.current = pending; baseRef.current = getBase; });
   const suspended = useRef(false), hidden = useRef<typeof state | null>(null);
   const invalidateGeneration = useCallback(() => { ++generation.current; }, []);
+  /** Entries could be lost only when the list holds a row. An empty list that couldn't be kept has nothing to lose, so it never holds the menu. */
+  const holds = () => Boolean(ref.current.draft?.rows.length && (suspended.current || ref.current.blocked));
   const update = useCallback((next: typeof state) => { ref.current = next; setState(next); }, []);
   const retain = useCallback((draft: DeliveryDraft, allowReset = false, basis = ref.current.snapshot) => {
     if (suspended.current) return false;
@@ -67,7 +69,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
   }, [pending, identity, retain, update]);
   useEffect(() => {
     // Nothing loaded means nothing to lose: a screen that could not open must not hold the menu.
-    const guard = (event: Event) => { if (ref.current.draft && (suspended.current || ref.current.blocked)) event.preventDefault(); };
+    const guard = (event: Event) => { if (holds()) event.preventDefault(); };
     const clear = (event: Event) => {
       ++generation.current;
       if (isPilotVisibilityCheck(event)) {
@@ -75,7 +77,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
         setState({ identity: null, draft: null, snapshot: null, blocked: true, notice: "" });
       } else { suspended.current = false; hidden.current = null; update({ identity: null, draft: null, snapshot: null, blocked: true, notice: "" }); }
     };
-    const unload = (event: BeforeUnloadEvent) => { if (ref.current.draft && (suspended.current || ref.current.blocked)) { event.preventDefault(); event.returnValue = ""; } };
+    const unload = (event: BeforeUnloadEvent) => { if (holds()) { event.preventDefault(); event.returnValue = ""; } };
     window.addEventListener("beforeunload", unload); window.addEventListener("terroir:workspace-navigation", guard); window.addEventListener("terroir:session-changed", clear);
     return () => { window.removeEventListener("beforeunload", unload); window.removeEventListener("terroir:workspace-navigation", guard); window.removeEventListener("terroir:session-changed", clear); };
   }, [update]);
@@ -144,7 +146,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
     ++generation.current; suspended.current = false; hidden.current = null; update(saved);
   }
   function purgeAccess() { ++generation.current; suspended.current = false; hidden.current = null; update({ identity: null, draft: null, snapshot: null, blocked: true, notice: "" }); }
-  return { ...live, resumeAccess, purgeAccess, canLeave: () => !(ref.current.draft && (suspended.current || ref.current.blocked)), row: live.draft?.rows.find(row => row.id === live.draft?.activeRowId) ?? null,
+  return { ...live, resumeAccess, purgeAccess, canLeave: () => !holds(), row: live.draft?.rows.find(row => row.id === live.draft?.activeRowId) ?? null,
     /** A pasted list is open but no row is chosen, so a wine has nowhere to go. */
     needsRow: live.draft?.kind === "csv" && !live.draft.rows.some(row => row.id === live.draft?.activeRowId), bind, edit, select, rechoose, changeRows, prepare, release, acknowledge,
     /** The rows as they were last kept, also while a save is running and the screen has not caught up. */
