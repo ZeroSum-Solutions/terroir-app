@@ -2,6 +2,7 @@ import { z } from "zod";
 import { collectionTextSchema } from "@/domains/pilot/collection/contract";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { NO_STORE, PILOT_UUID, pilotJson } from "./scope-context";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 const contextSchema = z.object({ tenantId: PILOT_UUID, tenantName: collectionTextSchema });
 const actorSchema = z.object({ id: PILOT_UUID, auth_user_id: PILOT_UUID, disabled_at: z.string().nullable() });
@@ -22,7 +23,8 @@ export type PersonalScopeResolution =
 
 /** Owner-only canonical personal contexts. Presentation preferences confer no access. */
 export async function listPersonalContexts(client: ReceivingDb): Promise<PersonalContextList> {
-  try { return await listPersonalContextsImpl(client); } catch {
+  try { return await listPersonalContextsImpl(client); } catch (error) {
+    noteFailure(error);
     return { kind: "response", response: pilotJson("Collection data is temporarily unavailable.", 503) };
   }
 }
@@ -30,6 +32,7 @@ export async function listPersonalContexts(client: ReceivingDb): Promise<Persona
 async function listPersonalContextsImpl(client: ReceivingDb): Promise<PersonalContextList> {
   const auth = await client.auth.getUser();
   if (auth.error || !auth.data.user) {
+    noteFailure(auth.error);
     const unavailable = auth.error?.status === 0 || (auth.error?.status ?? 0) >= 500;
     return { kind: "response", response: pilotJson(
       unavailable ? "Collection data is temporarily unavailable." : "Sign in required.",
@@ -50,11 +53,13 @@ async function listPersonalContextsImpl(client: ReceivingDb): Promise<PersonalCo
   const owners = z.array(ownerSchema).safeParse(results[3].data);
   if (results.some((result) => result.error) || !actors.success || !grants.success
     || !tenants.success || !owners.success) {
+    noteFailure(results.find((result) => result.error)?.error ?? actors.error ?? grants.error ?? tenants.error ?? owners.error);
     return { kind: "response", response: pilotJson("Collection data is temporarily unavailable.", 503) };
   }
   const currentActors = actors.data.filter((actor) => actor.auth_user_id === actorUserId && actor.disabled_at === null);
   if (currentActors.length === 0) return { kind: "response", response: pilotJson("Collection access is not assigned.", 403) };
   if (currentActors.length !== 1) {
+    noteFailure(null, "PERSONAL_SCOPE_AMBIGUOUS");
     return { kind: "response", response: pilotJson("Collection data is temporarily unavailable.", 503) };
   }
   const actorId = currentActors[0].id;
@@ -66,6 +71,7 @@ async function listPersonalContextsImpl(client: ReceivingDb): Promise<PersonalCo
     .map((tenant) => contextSchema.parse({ tenantId: tenant.id, tenantName: tenant.name }))
     .sort((left, right) => left.tenantName.localeCompare(right.tenantName) || left.tenantId.localeCompare(right.tenantId));
   if (new Set(contexts.map((context) => context.tenantId)).size !== contexts.length) {
+    noteFailure(null, "PERSONAL_SCOPE_AMBIGUOUS");
     return { kind: "response", response: pilotJson("Collection data is temporarily unavailable.", 503) };
   }
   return { kind: "listed", actorUserId, actorId, contexts };

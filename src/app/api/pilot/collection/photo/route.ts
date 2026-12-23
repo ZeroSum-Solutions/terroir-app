@@ -3,6 +3,7 @@ import { prepareCollectionPhoto, validateCollectionPhoto,readPrivatePhoto, COLLE
 import { canonicalCollectionRequest } from "@/domains/pilot/collection/contract";
 import { pilotBodyResponse } from "@/lib/pilot/request-body";
 import { NO_STORE, pilotJson, PILOT_UUID } from "@/lib/pilot/scope-context";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 const PHOTO_VALIDATION_ERRORS = new Set([
     "photo_bytes_mismatch",
@@ -22,7 +23,8 @@ export async function GET(request: Request) { try {
         return pilotJson("Photo is unavailable.", 404);
     return new Response(Buffer.from(photo.bytes), { headers: { ...NO_STORE, "Content-Type": photo.mimeType, "X-Content-Type-Options": "nosniff", "Content-Disposition": "inline", "Content-Security-Policy": "default-src 'none'", "Cross-Origin-Resource-Policy": "same-origin" } });
 }
-catch {
+catch (error) {
+    noteFailure(error);
     return pilotJson("Photo is temporarily unavailable.", 503);
 } }
 export async function POST(request: Request) {
@@ -87,6 +89,7 @@ export async function POST(request: Request) {
         return await commitCollection(c.client, checked.request);
     }
     catch (error) {
+        noteFailure(error);
         if (error instanceof CollectionBodyTooLarge)
             return pilotJson("Photo is too large.", 413);
         const bodyResponse = pilotBodyResponse(error);
