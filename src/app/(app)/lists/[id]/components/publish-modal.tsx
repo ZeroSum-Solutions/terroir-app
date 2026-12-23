@@ -56,7 +56,7 @@ export function PublishModal({ listId, listName, currentSlug, isPublished, onClo
   });
 
   const publicUrl = slug
-    ? `${typeof window !== "undefined" ? window.location.origin : ""}/list/${slug}`
+    ? `${typeof window !== "undefined" ? window.location.origin : ""}/list/${encodeURIComponent(slug)}`
     : null;
 
   const publish = useCallback(async () => {
