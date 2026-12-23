@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState, useMemo, useLayoutEffect, startTransition, useContext } from "react";
+import { useEffect, useRef, useState, useMemo, useCallback, useLayoutEffect, startTransition, useContext } from "react";
 import { useWorkspaceAccess, WorkspaceAccessContext } from "../service/workspace-access";
 import { collectionRequestSchema, matchesCollectionResponse, type CollectionRequest, type CollectionWorkspace } from "@/domains/pilot/collection/contract";
 import { readCollectionJournal, beginCollectionOperation, advanceCollectionOutcome, clearCollectionRejected, type CollectionJournal } from "@/domains/pilot/collection/recovery";
@@ -33,9 +33,14 @@ export function useCollectionOperation(data: CollectionWorkspace, refresh: () =>
     } return () => { alive.current = false; }; }, [identity, accessCurrent]);
     /** Another window moved the saved operation on: show what it saved and let the person look. Only an unreadable save locks. */
     function showOtherWindow() {
-        try { const saved = readCollectionJournal(localStorage, data); setJournal(saved); setNotice("Another window changed this. What is saved is shown now; check it, then go on. Nothing was sent."); return true; }
+        try { const saved = readCollectionJournal(localStorage, data); setJournal(saved); setNotice("Another window changed this. What is saved is shown now; check it, then go on. Nothing was sent."); if (saved?.status === "confirmed") refresh(); return true; }
         catch { setBlocked(true); return false; }
     }
+    /** The saved form moved on in another window, so read its saved operation too: both then show the same moment. */
+    const reread = useCallback(() => {
+        if (!alive.current || !accessCurrent() || activeIdentity.current !== identity || busyRef.current) return;
+        try { setJournal(readCollectionJournal(localStorage, identity)); } catch { setBlocked(true); }
+    }, [accessCurrent, identity]);
     /** Calls `onDispatch` only when the request really leaves this screen, just before it does. */
     async function send(request: CollectionRequest, file?: File, onDispatch?: () => void) {
         if (!current() || busyRef.current || blocked)
@@ -132,5 +137,5 @@ export function useCollectionOperation(data: CollectionWorkspace, refresh: () =>
         refresh();
     }
     catch { showOtherWindow(); } }
-    return { journal, busy, blocked, notice, pending: !!journal && journal.status !== "confirmed", send, discardRejected };
+    return { journal, busy, blocked, notice, pending: !!journal && journal.status !== "confirmed", send, discardRejected, reread };
 }

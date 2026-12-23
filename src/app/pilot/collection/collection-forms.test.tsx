@@ -2,7 +2,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { canonicalCollectionRequest, collectionRequestSchema, type CollectionRequest, type CollectionWorkspace } from "@/domains/pilot/collection/contract";
-import { advanceCollectionOutcome, beginCollectionOperation, collectionStorageKey } from "@/domains/pilot/collection/recovery";
+import { advanceCollectionOutcome, beginCollectionOperation, collectionStorageKey, readCollectionJournal } from "@/domains/pilot/collection/recovery";
 import { CollectionClient } from "./collection-client";
 
 vi.mock("motion/react", () => {
@@ -260,6 +260,23 @@ describe("moving a bottle", () => {
     expect(localStorage.getItem(`${base}:form`)).toBe(other);
     expect(container.textContent).toContain("changed in another window");
     await press(container, "Add these bottles");
+    expect(sent).toHaveLength(0);
+  });
+
+  it("keeps the next entry another window started when this window still holds an older confirmation", async () => {
+    const done = (key: number) => {
+      const recorded = collectionRequestSchema.parse({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey: id(key), command: { version: 1, kind: "location", name: `Cellar ${key}`, parentLocationId: null, locationKind: "personal_cellar" } });
+      beginCollectionOperation(localStorage, recorded, readCollectionJournal(localStorage, data));
+      advanceCollectionOutcome(localStorage, recorded, { status: "confirmed", receipt: { version: 1, kind: "collection", action: "location", operationKey: id(key), tenantId: id(3), venueId: null, actorId: id(2), eventId: id(42), locationId: id(43), replayed: false } });
+    };
+    done(41);
+    const { container, sent } = await openForms({ lastConfirmedKey: id(41) });
+    done(44);
+    const other = JSON.stringify({ ...savedForm, locationName: "Next room", lastConfirmedKey: id(44) });
+    localStorage.setItem(`${base}:form`, other);
+    await type(field(container, "Whole bottles (1–100)"), "3");
+    expect(localStorage.getItem(`${base}:form`)).toBe(other);
+    expect(container.textContent).toContain("changed in another window");
     expect(sent).toHaveLength(0);
   });
 

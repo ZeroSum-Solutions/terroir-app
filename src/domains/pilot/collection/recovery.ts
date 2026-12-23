@@ -36,9 +36,8 @@ export function beginCollectionOperation(storage:CollectionStorage,request:Colle
  const parsed=collectionRequestSchema.parse(request);const canonical=canonicalCollectionRequest(parsed);const current=readCollectionJournal(storage,parsed);
  // Another window already finished this exact operation: take its outcome instead of calling the journal changed.
  if(current&&terminal(current)&&current.canonicalRequest===canonical)return current;
- // A different operation another window finished is history, not a conflict, unless this window still waits on an unfinished one.
- const history=!!current&&terminal(current)&&(!expectedJournal||terminal(expectedJournal));
- if(!history&&!sameJournal(current,expectedJournal))throw new Error("collection_journal_changed");
+ // Anything else another window saved, finished or not, is shown before this window sends: it may be this same change under another key.
+ if(!sameJournal(current,expectedJournal))throw new Error("collection_journal_changed");
  if(current?.canonicalRequest===canonical){if(terminal(current))return current;return writeCollectionJournal(storage,{...current,status:"prepared"});}
  if(current&&!terminal(current))throw new Error("unresolved_collection_operation");
  if(current?.request.operationKey===parsed.operationKey)throw new Error("collection_operation_collision");

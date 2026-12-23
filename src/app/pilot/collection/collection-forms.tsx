@@ -10,16 +10,18 @@ import { collectionDraftRepairFailure, preserveAndResetCollectionDraft } from ".
 import { resolveCollectionPlaces } from "./inventory-export";
 import { choiceNames, vintageWords } from "./choice-names";
 import { CHECKED_FIELDS, checkCollectionStep, type CheckedField, type CollectionStep, type FieldProblems } from "./collection-form-check";
-import { collectionStorageKey } from "@/domains/pilot/collection/recovery";
+import { collectionStorageKey, readCollectionJournal } from "@/domains/pilot/collection/recovery";
 export const COLLECTION_INPUT = "min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
 const draftSchema = z.strictObject({ producer: z.string(), wine: z.string(), vintage: z.string(), volume: z.string(), source: z.string(), consent: z.boolean(), locationName: z.string(), parent: z.string(), locationKind: z.enum(["personal_cellar", "room", "bin"]), packageId: z.string(), count: z.string(), addLocation: z.string(), lastConfirmedKey:z.string() });
 const empty: z.infer<typeof draftSchema> = { producer: "", wine: "", vintage: "", volume: "750", source: "", consent: false, locationName: "", parent: "", locationKind: "personal_cellar", packageId: "", count: "1", addLocation: "", lastConfirmedKey:"" };
-export function CollectionForms({ data, locked, repairLocked = locked, submit, confirmed }: {
+export function CollectionForms({ data, locked, repairLocked = locked, submit, reread, confirmed }: {
     data: CollectionWorkspace;
     locked: boolean;
     repairLocked?: boolean;
     submit: (command: CollectionCommand) => Promise<void>;
     confirmed: CollectionRequest|null;
+    /** Reads this device’s saved operation again, after the saved form turned out to have moved on in another window. */
+    reread: () => void;
 }) {
     const accessCurrent = useWorkspaceAccess();
     const place = resolveCollectionPlaces(data);
@@ -67,9 +69,13 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
     const formCurrent = useCallback(() => {
         let same = false;
         try { same = localStorage.getItem(key) === lastRaw.current; } catch { /* Unreadable storage is shown by the recheck. */ }
-        if (!same) { setNotice("This form changed in another window, so nothing was saved or sent. It is shown again now; check it, then go on."); recheckSavedForm(); }
+        if (!same) { setNotice("This form changed in another window, so nothing was saved or sent. It is shown again now; check it, then go on."); recheckSavedForm(); reread(); }
         return same;
-    }, [key, recheckSavedForm]);
+    }, [key, recheckSavedForm, reread]);
+    /** True when another window recorded something after this confirmation. The saved form may then hold that window's next entry, so it is not cleared. */
+    const superseded = useCallback((operationKey: string) => {
+        try { const saved = readCollectionJournal(localStorage, data); return saved !== null && saved.request.operationKey !== operationKey; } catch { return true; }
+    }, [data]);
     useEffect(() => { let alive = true; queueMicrotask(() => { if (alive) recheckSavedForm(); }); return () => { alive = false; }; }, [recheckSavedForm]);
     useEffect(() => { const cancel = () => { repairController.current?.abort(); repairController.current = null; setRepairBusy(false); }; window.addEventListener("terroir:session-changed", cancel); return () => { cancel(); window.removeEventListener("terroir:session-changed", cancel); }; }, []);
     async function repairUnreadableForm() {
@@ -101,8 +107,8 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
     } }
     useEffect(()=>{if(!accessCurrent()||!ready||!confirmed||draft.lastConfirmedKey===confirmed.operationKey)return;const kind=confirmed.command.kind;if(kind!=="identity"&&kind!=="location"&&kind!=="add")return;
       const patch=kind==="identity"?{producer:"",wine:"",vintage:"",volume:"750"}:kind==="location"?{locationName:"",parent:""}:{packageId:"",count:"1",addLocation:""};
-      queueMicrotask(()=>{if(!accessCurrent()||!formCurrent())return;const next={...draft,...patch,lastConfirmedKey:confirmed.operationKey};try{const raw=JSON.stringify(next);localStorage.setItem(key,raw);if(localStorage.getItem(key)!==raw)throw new Error();lastRaw.current=raw;setDraft(next);setNotice("Recorded. The form is ready for the next one.");}catch{setBlocked(true);setNotice("Your change is recorded, but this device can’t save the form. Fix that before the next change.");}});
-    },[ready,confirmed,draft,key,accessCurrent,formCurrent]);
+      queueMicrotask(()=>{if(!accessCurrent()||!formCurrent()||superseded(confirmed.operationKey))return;const next={...draft,...patch,lastConfirmedKey:confirmed.operationKey};try{const raw=JSON.stringify(next);localStorage.setItem(key,raw);if(localStorage.getItem(key)!==raw)throw new Error();lastRaw.current=raw;setDraft(next);setNotice("Recorded. The form is ready for the next one.");}catch{setBlocked(true);setNotice("Your change is recorded, but this device can’t save the form. Fix that before the next change.");}});
+    },[ready,confirmed,draft,key,accessCurrent,formCurrent,superseded]);
     async function send(step: CollectionStep, event: FormEvent) {
         event.preventDefault();
         if (!accessCurrent() || locked || blocked || !ready || repairBusy) return;

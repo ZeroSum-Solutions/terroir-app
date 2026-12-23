@@ -60,13 +60,29 @@ describe("second window", () => {
     expect(container.textContent).toBe("CheckDiscardSecond" + "confirmed|open");
   });
 
-  it("sends a new operation when another window finished a different one in the meantime", async () => {
+  it("shows what another window finished before it sends a new operation, then sends it when asked again", async () => {
     const fetchSpy = vi.fn(async () => Response.json({}, { status: 503 })); vi.stubGlobal("fetch", fetchSpy);
     const container = await mount();
     beginCollectionOperation(localStorage, request, null); advanceCollectionOutcome(localStorage, request, { status: "confirmed", receipt });
     await press(container, 2);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("confirmed|open");
+    expect(refresh).toHaveBeenCalled();
+    await press(container, 2);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain("|open");
+  });
+
+  it("never sends a refused operation again once another window dropped it and finished something else", async () => {
+    const fetchSpy = vi.fn(); vi.stubGlobal("fetch", fetchSpy);
+    beginCollectionOperation(localStorage, request, null); advanceCollectionOutcome(localStorage, request, { status: "rejected" });
+    const container = await mount();
+    localStorage.removeItem(key);
+    beginCollectionOperation(localStorage, second, null); advanceCollectionOutcome(localStorage, second, { status: "confirmed", receipt: { ...receipt, operationKey: id(5) } });
+    await press(container, 0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(readCollectionJournal(localStorage, data)?.request.operationKey).toBe(id(5));
+    expect(container.textContent).toContain("confirmed|open");
   });
 
   it("does not lock when the refusal being discarded was already discarded in another window", async () => {
