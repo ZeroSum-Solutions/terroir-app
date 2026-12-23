@@ -115,6 +115,26 @@ describe("PublishModal unpublish confirmation", () => {
     }
   });
 
+  it("publishes again under the stored address without sending it as a new one", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ slug: "-abc" }, 200)); vi.stubGlobal("fetch", fetchMock);
+    const { container } = await mount(<PublishModal listId="list-42" listName="Dinner List" currentSlug="-abc" isPublished={false} onClose={vi.fn()} />);
+    await click(button(container, "Publish"));
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({});
+    expect(container.textContent).toContain("Your wine list is live");
+  });
+
+  it("never calls a list live while guests have no address to open it at", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ slug: null }, 200)));
+    const fresh = await mount(<PublishModal listId="list-42" listName="Dinner List" currentSlug={null} isPublished={false} onClose={vi.fn()} />);
+    await click(button(fresh.container, "Publish"));
+    const stored = await mount(<PublishModal listId="list-42" listName="Dinner List" currentSlug="ab" isPublished onClose={vi.fn()} />);
+    for (const { container } of [fresh, stored]) {
+      expect(container.textContent).not.toContain("is live");
+      expect(container.textContent).toContain("Guests can’t open this list yet");
+      expect(container.querySelector("#edit-slug")).not.toBeNull();
+    }
+  });
+
   it("retains the failed unpublish target, reports the error, and retries", async () => {
     const fetchMock = vi
       .fn()

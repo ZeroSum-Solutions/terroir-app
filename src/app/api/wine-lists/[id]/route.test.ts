@@ -302,6 +302,13 @@ describe("PATCH /api/wine-lists/[id]", () => {
     expect(res.status).toBe(422); expect(await res.json()).toMatchObject({ error: { message: "Slug must be at least 3 characters." } }); expect(lastUpdatePayload).toBeNull();
   });
 
+  it("keeps the address the list already has when it breaks the rules for a new one", async () => {
+    mockRequireRole.mockResolvedValue({ supabase: makeSupabase([{ id: "list-a", restaurant_id: "restaurant-A", slug: "-abc" }]), restaurantId: "restaurant-A", user: { id: "u1" } });
+    const params = Promise.resolve({ id: "list-a" });
+    expect((await PATCH(patchRequest({ name: "Dinner", slug: "-abc" }), { params })).status).toBe(200); expect(lastUpdatePayload).toEqual({ name: "Dinner", slug: "-abc" });
+    expect((await PATCH(patchRequest({ slug: "-new" }), { params })).status).toBe(422);
+  });
+
   it("rejects slug that is too long with 422", async () => {
     const supabase = makeSupabase([
       { id: "list-a", restaurant_id: "restaurant-A" },

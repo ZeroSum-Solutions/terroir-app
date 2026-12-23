@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import * as Sentry from "@sentry/nextjs";
 import { requireRole } from "@/lib/api/auth";
 import { Errors } from "@/lib/api/errors";
-import { slugProblem } from "@/lib/wine-list/public-path";
+import { publicListPath, slugProblem } from "@/lib/wine-list/public-path";
 
 export const runtime = "nodejs";
 
@@ -48,8 +48,9 @@ export async function POST(
     // No body or bad JSON — use existing slug or auto-generate
   }
 
-  if (customSlug) {
-    const trimmed = customSlug.trim().toLowerCase();
+  // The address the list already has is not a new choice, so the rules for a new one don't apply to it.
+  const trimmed = customSlug?.trim().toLowerCase();
+  if (customSlug && trimmed !== undefined && customSlug !== list.slug && trimmed !== list.slug) {
     const problem = slugProblem(trimmed);
     if (problem) return Errors.unprocessable("invalid_slug", problem);
     // Check uniqueness within the same restaurant (BND-156: slugs are
@@ -68,12 +69,9 @@ export async function POST(
         );
     }
     slug = trimmed;
-  }
-
-  // A slug stored before the minimum would publish a page guests can't open.
-  if (slug && !customSlug) {
-    const problem = slugProblem(slug);
-    if (problem) return Errors.unprocessable("invalid_slug", problem);
+  } else if (slug && !publicListPath(slug)) {
+    // A slug stored before the minimum would publish a page guests can't open.
+    return Errors.unprocessable("invalid_slug", slugProblem(slug) ?? "Guests can't open a list at this address. Choose another one.");
   }
 
   // If still no slug, auto-generate
@@ -84,9 +82,18 @@ export async function POST(
       .eq("id", list.restaurant_id)
       .single();
 
-    const { data: generatedSlug } = await supabase.rpc("generate_slug", {
+    const { data: generatedSlug, error: generateError } = await supabase.rpc("generate_slug", {
       input: restaurant?.name ?? "wine-list",
     });
+    if (generateError || !publicListPath(generatedSlug)) {
+      const failure = generateError ?? new Error("generate_slug gave no usable address");
+      console.error("publish slug generation failed:", failure);
+      Sentry.captureException(failure, {
+        tags: { surface: "wine-list", phase: "publish-slug" },
+        extra: { restaurantId, list_id: id },
+      });
+      return Errors.internal("An address for this list couldn't be made, so it isn't published. Type one and try again.");
+    }
     slug = generatedSlug;
   }
 
