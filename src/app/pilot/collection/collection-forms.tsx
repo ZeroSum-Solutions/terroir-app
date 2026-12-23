@@ -26,6 +26,7 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
     const placeName = useMemo(() => { const resolve = resolveCollectionPlaces(data); return choiceNames(data.locations.map(l => ({ id: l.id, name: resolve(l.id).label }))); }, [data]);
     const wineName = useMemo(() => choiceNames(data.identities.map(i => ({ id: i.package_id, name: `${i.producer_name} · ${i.wine_name} · ${vintageWords(i)} · ${i.volume_ml} ml` }))), [data]);
     const [draft, setDraft] = useState(empty);
+    const [notice, setNotice] = useState("");
     // Field problems are only for this visit. They are never part of the saved form.
     const [problems, setProblems] = useState<FieldProblems>({});
     const formId = useId();
@@ -35,7 +36,10 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
       if (!focusFirstProblem.current) return;
       focusFirstProblem.current = false;
       const first = CHECKED_FIELDS.find(name => problems[name]);
-      if (first) document.getElementById(`${formId}-${first}`)?.focus();
+      if (!first) return;
+      document.getElementById(`${formId}-${first}`)?.focus();
+      // Focus says nothing when the person is already in that field, so the status line says it too.
+      queueMicrotask(() => setNotice(`Nothing was sent. ${problems[first]}`));
     }, [problems, formId]);
     const [ready, setReady] = useState(false);
     const [blocked, setBlocked] = useState(false);
@@ -44,7 +48,6 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
     const [hasUnreadableRaw, setHasUnreadableRaw] = useState(false);
     const repairController = useRef<AbortController | null>(null);
     const [repairBusy, setRepairBusy] = useState(false);
-    const [notice, setNotice] = useState("");
     const key = `${collectionStorageKey(data.actorUserId, data.scope.tenantId, data.scope.actorId)}:form`;
     const recheckSavedForm = useCallback((announce = false) => {
       let raw: string | null = null;
@@ -75,7 +78,7 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
         event.preventDefault();
         setNotice("This device can’t save your form yet. Stay on this page until it can.");
     } }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [blocked, unreadable]);
-    function update(patch: Partial<typeof empty>) { if (!accessCurrent()) return; const next = { ...draft, ...patch }; setDraft(next); setProblems(current => Object.fromEntries(Object.entries(current).filter(([name]) => !(name in patch || name === "parent" && "locationKind" in patch)))); try {
+    function update(patch: Partial<typeof empty>) { if (!accessCurrent()) return; const next = { ...draft, ...patch }; setDraft(next); if (Object.keys(problems).length) setNotice(""); setProblems(current => Object.fromEntries(Object.entries(current).filter(([name]) => !(name in patch || name === "parent" && "locationKind" in patch)))); try {
         const raw = JSON.stringify(next);
         localStorage.setItem(key, raw);
         if (localStorage.getItem(key) !== raw)

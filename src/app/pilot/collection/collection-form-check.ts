@@ -48,7 +48,7 @@ export function checkCollectionStep(step: CollectionStep, draft: CollectionFormD
     const vintage = readVintage(draft.vintage), volumeMl = wholeNumber(draft.volume, 50, 30000);
     note("producer", textProblem(draft.producer, "Enter the producer."));
     note("wine", textProblem(draft.wine, "Enter the wine’s name."));
-    if (!vintage) note("vintage", "Enter a four-digit year, NV, or leave this empty.");
+    if (!vintage) note("vintage", "Enter a year from 1800 to 2200, NV, or leave this empty.");
     if (volumeMl === null) note("volume", "Enter whole ml from 50 to 30000.");
     if (!vintage || volumeMl === null || Object.keys(problems).length) return { problems };
     return { command: { version: 1, kind: "identity", producerName: draft.producer, wineName: draft.wine, ...vintage, volumeMl, rights: "owner-created", ...consent } };

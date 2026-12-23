@@ -2,7 +2,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { canonicalCollectionRequest, collectionRequestSchema, type CollectionRequest, type CollectionWorkspace } from "@/domains/pilot/collection/contract";
-import { collectionStorageKey } from "@/domains/pilot/collection/recovery";
+import { advanceCollectionOutcome, beginCollectionOperation, collectionStorageKey } from "@/domains/pilot/collection/recovery";
 import { CollectionClient } from "./collection-client";
 
 vi.mock("motion/react", () => {
@@ -78,6 +78,17 @@ describe("collection forms", () => {
     expect(producer.getAttribute("aria-describedby")).toBeNull();
   });
 
+  it("says the problem in the status line when Enter is pressed in the field that has it", async () => {
+    const { container } = await openForms({ producer: "" });
+    const producer = field(container, "Producer"), status = producer.closest("form")!.parentElement!.querySelector('[role="status"]')!;
+    producer.focus();
+    await act(async () => producer.closest("form")!.requestSubmit());
+    expect(document.activeElement).toBe(producer);
+    expect(status.textContent).toBe("Nothing was sent. Enter the producer.");
+    await type(producer, "Grower");
+    expect(status.textContent).toBe("");
+  });
+
   it("moves to the first problem on screen when there are several", async () => {
     const { container } = await openForms({ consent: false, wine: "", volume: "a lot" });
     await press(container, "Save this wine");
@@ -115,6 +126,12 @@ describe("collection forms", () => {
 });
 
 describe("moving a bottle", () => {
+  const moveReply = (request: CollectionRequest) => ({ actorUserId: request.actorUserId, scope: request.scope, operationKey: request.operationKey, canonicalRequest: canonicalCollectionRequest(request),
+    receipt: { version: 1, kind: "collection", action: "move", operationKey: request.operationKey, tenantId: id(3), venueId: null, actorId: id(2), eventId: id(40), replayed: false,
+      bottleId: id(5), locationId: id(16), postState: { stateVersion: 1, bottleId: id(5), tenantId: id(3), venueId: null } } });
+  const move = collectionRequestSchema.parse({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey: id(50), command: { version: 1, kind: "move", bottleId: id(5), locationId: id(16), expectedVersion: 0 } });
+  const movedData: CollectionWorkspace = { ...data, bottles: [{ ...bottle, locationId: id(16), stateVersion: 1 }, { ...bottle, id: id(15) }] };
+  const otherTabDraft = JSON.stringify({ selected: id(15), destination: "", expectedVersion: 0, photoKind: "label", photoRights: true, photoTime: "2026-10-10T12:00" });
   const openBottle = async (current: () => CollectionWorkspace, answer?: (request: CollectionRequest) => Response) => {
     localStorage.setItem(`${base}:bottle-form`, JSON.stringify(savedBottle));
     const view = await open(current, answer); await press(view.container, "Bottle details · Private Cuvée"); return view;
@@ -146,13 +163,52 @@ describe("moving a bottle", () => {
     let moved = false;
     const { container } = await openBottle(() => moved ? { ...data, bottles: [{ ...bottle, locationId: id(16), stateVersion: 1 }] } : data, request => {
       moved = true;
-      return Response.json({ actorUserId: request.actorUserId, scope: request.scope, operationKey: request.operationKey, canonicalRequest: canonicalCollectionRequest(request),
-        receipt: { version: 1, kind: "collection", action: "move", operationKey: request.operationKey, tenantId: id(3), venueId: null, actorId: id(2), eventId: id(40), replayed: false,
-          bottleId: id(5), locationId: id(16), postState: { stateVersion: 1, bottleId: id(5), tenantId: id(3), venueId: null } } });
+      return Response.json(moveReply(request));
     });
     await press(container, "Record the move");
     expect(container.textContent).toContain("Now in Warm room");
     expect(container.textContent).not.toContain(changedText);
     expect(JSON.parse(localStorage.getItem(`${base}:bottle-form`)!)).toEqual({ ...savedBottle, destination: "", expectedVersion: 1 });
+  });
+
+  it("leaves another tab's saved details alone when that tab made the move", async () => {
+    let moved = false;
+    const { container } = await openBottle(() => moved ? movedData : data);
+    moved = true;
+    beginCollectionOperation(localStorage, move, null);
+    advanceCollectionOutcome(localStorage, move, { status: "confirmed", receipt: moveReply(move).receipt });
+    localStorage.setItem(`${base}:bottle-form`, otherTabDraft);
+    await act(async () => window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })));
+    expect(container.textContent).toContain("Now in Warm room");
+    expect(localStorage.getItem(`${base}:bottle-form`)).toBe(otherTabDraft);
+    expect(container.textContent).toContain(changedText);
+  });
+
+  it("follows its own move without replacing details another tab saved meanwhile", async () => {
+    let moved = false;
+    const { container } = await openBottle(() => moved ? movedData : data, request => {
+      moved = true; localStorage.setItem(`${base}:bottle-form`, otherTabDraft); return Response.json(moveReply(request));
+    });
+    await press(container, "Record the move");
+    expect(container.textContent).toContain("Now in Warm room");
+    expect(container.textContent).not.toContain(changedText);
+    expect(localStorage.getItem(`${base}:bottle-form`)).toBe(otherTabDraft);
+  });
+
+  it("follows a move that is sent again after the page was reloaded", async () => {
+    let moved = false;
+    beginCollectionOperation(localStorage, move, null);
+    advanceCollectionOutcome(localStorage, move, { status: "uncertain" });
+    const { container } = await openBottle(() => moved ? movedData : data, request => { moved = true; return Response.json(moveReply(request)); });
+    await press(container, "Check and send again");
+    expect(container.textContent).toContain("Now in Warm room");
+    expect(container.textContent).not.toContain(changedText);
+    expect(JSON.parse(localStorage.getItem(`${base}:bottle-form`)!)).toMatchObject({ destination: "", expectedVersion: 1 });
+  });
+
+  it("tells two places with the same name apart where the bottle is shown", async () => {
+    const { container } = await openBottle(() => ({ ...data, locations: data.locations.map(place => ({ ...place, name: "Room" })) }));
+    expect(container.textContent).toContain("Now in Room · …00000006");
+    expect(container.querySelector("article")?.textContent).toContain("Room · …00000006");
   });
 });
