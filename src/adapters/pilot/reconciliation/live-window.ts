@@ -270,9 +270,10 @@ async function readWindow(
   const losses = includePos
     ? await readWindowLosses(client, scope, { openingAt: readFrom, cutoff: closing.cutoff })
     : { writeOffs: [], comps: [] };
-  const related = await readRelatedEvidence(client, scope, { ...history, ...losses }, readFrom, includePos ? comparedSpans(wines) : []);
+  const { assertEarlierSales, ...related } = await readRelatedEvidence(client, scope, { ...history, ...losses }, readFrom, includePos ? comparedSpans(wines) : []);
   if (includePos) {
     await assertSameHistory(client, scope, history, closing.cutoff);
+    await assertEarlierSales();
     await assertCountsStand(client, scope, undone, wines);
   }
   const raw: RawLiveWindowData = { ...venue, ...losses, ...related };

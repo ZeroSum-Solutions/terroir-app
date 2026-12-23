@@ -58,6 +58,21 @@ describe("records saved for dates that were already read", () => {
     expect(await readDuring(busy(), older, sales)).toMatchObject({ expected: 450, variance: 0, unexplained: 0 });
   });
 
+  it("counts a refund imported for the days before the counts, so its sale is not given back twice", async () => {
+    const week = venueWeek();
+    week.lot(1, WINE, at(1, "10:00"), 1);
+    week.service("open", at(1, "12:00"), 1, BOTTLE, 750, 750);
+    week.sale(at(18, "19:00"), WINE, 150).count(10, at(19, "23:00"), [{ lot: 1, bottle: BOTTLE, after: 750 }]);
+    week.sale(at(20, "19:00"), WINE, 150).refund(at(20, "20:00"), WINE, 150).refund(at(20, "21:00"), WINE, 150)
+      .count(11, at(20, "23:00"), [{ lot: 1, bottle: BOTTLE, after: 750 }]);
+    const lines = async (change: (late: Week) => void) => {
+      const row = await readDuring(week, (query) => query.table === "pilot_pos_links", change);
+      return row?.status === "available" ? row.candidates.filter((item) => item.kind === "void_or_refund" && item.evidenceIds.length === 2).length : null;
+    };
+    expect(await lines(() => {})).toBe(2);
+    expect(await lines((late) => { late.refund(at(18, "20:00"), WINE, 150); })).toBe(1);
+  });
+
   it("does not compare against a count that was undone while the records were read", async () => {
     const week = venueWeek();
     week.lot(1, WINE, at(1, "10:00"), 5);
