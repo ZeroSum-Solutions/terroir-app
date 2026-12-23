@@ -7,7 +7,7 @@ import { PRICE_SAVE_LIMIT, type PriceSeries, type SavedPrices } from "@/domains/
 import type { PriceCurrency } from "@/domains/pilot/pricing/money";
 import { CARD, INPUT, useAnswerGuard, useLeaveGuard } from "../setup/setup-api";
 import { accessLost, readOwnerPrices, type Asked } from "./list-api";
-import { sendKept, type Kept } from "./pending";
+import { sendKept, takeEnd, type Kept } from "./pending";
 import { GlassSize, PriceBox } from "./price-box";
 import { fieldFor, fieldsFor, leftTheList, rebase, reviewPrices, startProblem, type PriceField, type PricedWine } from "./price-form";
 import { useMinuteRead } from "./use-minute-read";
@@ -85,6 +85,7 @@ export function PriceEditor({ sheet, onSaved, onClose, onUnclear, onRefused }: P
     setMessage(null);
     const outcome = await sendKept(kept, { again: false });
     if (!current()) return;
+    takeEnd(kept.request.requestKey);
     if (outcome.state === "priced") return onSaved(outcome.answer, planned);
     if (outcome.state !== "refused") return onUnclear();
     if (outcome.status === 403 || LEAVES.has(outcome.code)) return onRefused(outcome);

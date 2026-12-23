@@ -88,6 +88,49 @@ describe("a save without a clear answer", () => {
     expect(sessionStorage.length).toBe(0);
   });
 
+  /** A price save without an answer, sent again, whose second answer has not come yet. */
+  async function sendingAgain() {
+    site.routes = { [`GET ${LIST}`]: priced, [`POST ${PRICES}`]: () => refuse(503, "SETUP_UNAVAILABLE", "x") };
+    await mount();
+    await savePrice();
+    const slow = later();
+    site.routes[`POST ${PRICES}`] = () => slow.answer;
+    await press("Send it again");
+    return slow;
+  }
+  const paid = () => page([row(1)], [series(1, "5500", id(400))]);
+
+  it("holds other changes while it is sent again, whatever is typed meanwhile, and then shows what was saved", async () => {
+    const slow = await sendingAgain();
+    await type("Search the list", " ");
+    expect(text()).toContain(UNCLEAR);
+    expect(button("Sending…")).toBeDefined();
+    expect(button("Remove Domaine")?.disabled).toBe(true);
+    site.routes[`GET ${LIST}`] = paid;
+    await slow.give(savedLines(posts(PRICES)[1]));
+    expect(text()).toContain("Prices saved.");
+    expect(text()).toContain("USD 55.00");
+    expect(text()).not.toContain(UNCLEAR);
+  });
+
+  it("is still held after leaving and coming back while it is sent again, and tells how it ended", async () => {
+    for (const saved of [true, false]) {
+      const slow = await sendingAgain(), sent = posts(PRICES).length;
+      await unmountAll();
+      await mount();
+      expect(text()).toContain(UNCLEAR);
+      expect(button("Remove Domaine")?.disabled).toBe(true);
+      if (saved) site.routes[`GET ${LIST}`] = paid;
+      await slow.give(saved ? savedLines(posts(PRICES)[sent - 1]) : refuse(503, "SETUP_UNAVAILABLE", "x"));
+      await settle();
+      expect(text().includes("Prices saved.")).toBe(saved);
+      expect(text().includes("USD 55.00")).toBe(saved);
+      expect(text().includes(UNCLEAR)).toBe(!saved);
+      expect(button("Send it again")?.disabled ?? null).toBe(saved ? null : false);
+      await unmountAll();
+    }
+  });
+
   it("ends with a refusal, but not when access was refused only the second time", async () => {
     site.routes = { [`GET ${LIST}`]: priced, [`POST ${PRICES}`]: () => refuse(503, "SETUP_UNAVAILABLE", "x") };
     await mount();
