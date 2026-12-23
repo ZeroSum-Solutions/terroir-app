@@ -107,7 +107,8 @@ export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Pr
     // A decision or a refresh since this was asked for is newer than this answer.
     if (decisions.current !== decided || newest.current !== proposal) return;
     if (!latest) { setNotice({ about, text: "The latest couldn’t load. This may already have been saved or changed. Try again.", canCheck: true }); return; }
-    const unchanged = latest.status === proposal.status && latest.undoState === proposal.undoState;
+    const unchanged = latest.status === proposal.status && latest.undoState === proposal.undoState
+      && latest.undoEligible === proposal.undoEligible && latest.canUndo === proposal.canUndo;
     setNotice(unchanged ? { about, text: latest.status === "pending" ? "Checked just now: this is still waiting for a decision." : "Checked just now: this has not been undone.", canCheck: true } : null);
     onChange(latest);
   }

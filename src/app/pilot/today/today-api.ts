@@ -17,7 +17,7 @@ export type ActionOutcome = { kind: "done"; proposal: ProposalView } | { kind: "
 const scopeSchema = z.object({ businessId: z.string(), venueId: z.string() });
 const messageSchema = z.object({ message: z.string(), code: z.string().optional() });
 /** Refusals that mean the card is behind: someone already decided, undid or changed this. */
-const BEHIND_CODES = new Set(["AGENT_PROPOSAL_CLOSED", "AGENT_PROPOSAL_DIGEST_MISMATCH", "AGENT_PROPOSAL_ALREADY_UNDONE", "STOCK_ALREADY_REVERSED"]);
+const BEHIND_CODES = new Set(["AGENT_PROPOSAL_CLOSED", "AGENT_PROPOSAL_DIGEST_MISMATCH", "AGENT_PROPOSAL_ALREADY_UNDONE", "STOCK_ALREADY_REVERSED", "STOCK_REVERSAL_UNAVAILABLE"]);
 const BASE = "/api/pilot/agent/proposals";
 
 export function scopeQuery(selection?: VenueSelection): string {

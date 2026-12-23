@@ -194,4 +194,22 @@ describe("ProposalCard", () => {
     await act(async () => button("Show cost")!.click());
     expect(container.textContent).toContain("Cost is not available to you.");
   });
+
+  it("offers the latest when an undo is refused because the bottles were used since", async () => {
+    const executed = proposalView({ status: "executed", result: executedResult() });
+    const blocked = { ...executed, undoEligible: false, canUndo: false };
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(answer(409, { code: "STOCK_REVERSAL_UNAVAILABLE", message: "Bottles from this receipt were already used." }))
+      .mockResolvedValueOnce(answer(200, { scope, proposal: blocked })));
+    const onChange = await render(executed);
+    await act(async () => {
+      const input = container.querySelector("input")!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Wrong delivery");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Undo receipt")!.click());
+    await act(async () => button("Show the latest")!.click());
+    expect(onChange).toHaveBeenCalledWith(blocked);
+    expect(container.textContent).not.toContain("this has not been undone");
+  });
 });

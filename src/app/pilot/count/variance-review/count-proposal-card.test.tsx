@@ -287,4 +287,13 @@ describe("CountProposalCard", () => {
     await renderCard(viewFixture({ ...executed, undoEligible: false, canUndo: false }));
     expect(text()).toContain("this stock changed after the count. A bottle was poured, wasted, counted or moved.");
   });
+
+  it.each(["AGENT_COUNT_UNDO_UNAVAILABLE", "AGENT_PROPOSAL_ALREADY_UNDONE"])("offers the latest when an undo is refused with %s", async (code) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer(409, { code, message: "It cannot be undone." })));
+    await renderCard(viewFixture(executed));
+    await typeReason("Recount needed");
+    await act(async () => button("Undo count")!.click());
+    expect(text()).toContain("It cannot be undone.");
+    expect(button("Show the latest")).toBeDefined();
+  });
 });
