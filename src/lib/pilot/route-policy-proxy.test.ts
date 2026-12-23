@@ -274,6 +274,7 @@ describe("candidate proxy containment", () => {
     "src/app/pilot/receiving/page.tsx",
     "src/app/pilot/design/page.tsx",
     "src/app/pilot/design/red-field/page.tsx",
+    "src/app/pilot/design/ask/page.tsx",
     "src/app/pilot/cellar/page.tsx",
     "src/app/pilot/start/page.tsx",
     "src/app/pilot/service/page.tsx",
