@@ -5,11 +5,14 @@ import { addWinesResultSchema, type WineLine } from "@/domains/setup/onboarding-
 import { finishRequestKey, readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, useAnswerGuard, useLeaveGuard } from "../../setup/setup-api";
 import { WineLineForm, type WineLineFields } from "../../setup/wine-line-form";
 import { lookupProduct, type LookupCandidateView, type PilotScopeView } from "../receiving-api";
+import { isAdding, setAdding } from "./adding";
 import { AskOwner } from "./ask-owner";
 import { alreadyListed, pickAdded, queryFor, type ListedWine, type MissingWineFacts } from "./details";
 
-/** Puts the wine on the entry it was added for. Answers why not, in plain words, when it can't. */
-export type UseAdded = (candidate: LookupCandidateView) => string | null;
+/** What the wine is for, as it was last kept. It changes with every edit that takes away an earlier add's right to choose. */
+export type EntryMark = () => string;
+/** Puts the wine on the entry it was added for, if that still has the mark from when the work began. Answers why not, in plain words, when it can't. */
+export type UseAdded = (candidate: LookupCandidateView, began: string) => string | null;
 
 /** Typing is kept in the slot of one row or of the single search, and only for the same words. */
 export function typedFields(account: string, slot: string, words: string): WineLineFields | null {
@@ -22,8 +25,9 @@ export function typedFields(account: string, slot: string, words: string): WineL
 }
 
 type Props = {
-  scope: PilotScopeView; account: string; slot: string; facts: MissingWineFacts; locked: boolean; busy: boolean; setBusy: (busy: boolean) => void;
-  guard: ReturnType<typeof useAnswerGuard>; onAdded: UseAdded; onLeft: (message: string) => void;
+  scope: PilotScopeView; account: string; slot: string; facts: MissingWineFacts; locked: boolean; busy: boolean;
+  /** The row or search this is for, under every form that can show it. */ place: string;
+  guard: ReturnType<typeof useAnswerGuard>; mark: EntryMark; onAdded: UseAdded; onLeft: (message: string) => void;
   /** The form also goes away while the page checks who is signed in, so its going does not prove that something changed. */
   rechecks?: boolean;
 };
@@ -33,7 +37,7 @@ type Props = {
  * must not be listed twice. Then it only adds the wine to the venue's wine list, the normal lookup finds it, and it is
  * chosen for the same entry. Nothing is received here.
  */
-export function AddWine({ scope, account, slot, facts, locked, busy, setBusy, guard, onAdded, onLeft, rechecks }: Props) {
+export function AddWine({ scope, account, slot, facts, locked, busy, place, guard, mark, onAdded, onLeft, rechecks }: Props) {
   const [initial] = useState<WineLineFields>(() => typedFields(account, slot, facts.words) ?? { producer: facts.named?.producer ?? "", wine: facts.named?.wine ?? "", vintage: "", size: "" });
   const [message, setMessage] = useState<string | null>(null), [added, setAdded] = useState<ListedWine | null>(null), [denied, setDenied] = useState(false);
   const own = useAnswerGuard(), latest = useRef({ onAdded, locked });
@@ -41,15 +45,19 @@ export function AddWine({ scope, account, slot, facts, locked, busy, setBusy, gu
   useLeaveGuard(busy);
   const { businessId, venueId } = scope, entry = facts.row ? `row ${facts.row.sourceRow}` : null;
   const why = `because ${entry ?? "the search"} changed ${rechecks ? "or this page was checked again" : "first"}.`;
-  /** `here` while this form is on screen; `live` while the same person still has the screen it was on. */
-  const watch = () => ({ here: own(), live: guard() });
+  /** `here` while this form is on screen for the same unchanged entry; `live` while the same person still has the screen it was on. */
+  const watch = () => { const mounted = own(), began = mark(); return { here: () => mounted() && mark() === began, live: guard(), began }; };
   const unchosen = ({ producer, wine }: Pick<ListedWine, "producer" | "wine">) => `${producer} ${wine} is on the wine list now, but it was not chosen${entry ? ` for ${entry}` : ""}, ${why}`;
-  function stop(words: string) { setBusy(false); setMessage(`${words} Your delivery numbers are unchanged.`); }
+  function stop(words: string) { setMessage(`${words} Your delivery numbers are unchanged.`); }
 
+  /** One piece of work at a time for a row or search, whichever form began it. */
+  async function alone(work: () => Promise<void>) {
+    if (isAdding(place) || locked) return;
+    setAdding(place, true); setMessage(null); setDenied(false);
+    try { await work(); } finally { setAdding(place, false); }
+  }
   async function add(line: WineLine) {
-    if (busy || locked) return;
-    const body = { businessId, venueId, wines: [line] }, { here, live } = watch(), name = `${line.producer} ${line.wine}`;
-    setBusy(true); setMessage(null); setDenied(false);
+    const body = { businessId, venueId, wines: [line] }, watched = watch(), { here, live, began } = watched, name = `${line.producer} ${line.wine}`, typing = readDraft(account, slot);
     const before = await lookupProduct(scope, queryFor(line));
     if (!live()) return;
     if (!here()) { onLeft(`${name} was not added to the wine list, ${why}`); return; }
@@ -62,35 +70,37 @@ export function AddWine({ scope, account, slot, facts, locked, busy, setBusy, gu
     if (known) {
       finishRequestKey(account, slot);
       const { producerName: producer, wineName: wine, vintageKind, vintageYear, volumeMl, packageId, approvalId } = known;
-      setAdded({ producer, wine, vintageKind, vintageYear, volumeMl, packageId, approvalId }); setBusy(false); take(known); return;
+      setAdded({ producer, wine, vintageKind, vintageYear, volumeMl, packageId, approvalId }); take(known, began); return;
     }
     const requestKey = requestKeyFor(account, slot, body), sent = await sendSetup("/api/pilot/setup/wines", addWinesResultSchema, { body: { requestKey, ...body } });
     if (!live()) return;
     settleRequestKey(account, slot, sent, requestKey);
     const wine = sent.ok && sent.data.businessId === businessId && sent.data.venueId === venueId && sent.data.wines.length === 1 ? sent.data.wines[0] : null;
     const refused = sent.ok ? "Terroir sent an answer this page can’t read. Add the wine again: it is never listed twice." : sent.message;
+    if (wine) {
+      setAdded(wine);
+      // Typing that is newer than this add belongs to another wine.
+      if (readDraft(account, slot) === typing) saveDraft(account, slot, null);
+    }
     if (!here()) { onLeft(wine ? unchosen(wine) : `${name}: ${refused}`); return; }
     if (!wine) { setDenied(!sent.ok && sent.status === 403); stop(refused); return; }
-    setAdded(wine);
-    await choose(wine, { here, live });
+    await choose(wine, watched);
   }
-  async function choose(wine: ListedWine, { here, live } = watch()) {
-    setBusy(true); setMessage(null);
+  async function choose(wine: ListedWine, { here, live, began } = watch()) {
     const outcome = await lookupProduct(scope, queryFor(wine));
     if (!live()) return;
     if (!here()) { onLeft(unchosen(wine)); return; }
-    setBusy(false);
     if (outcome.kind === "context") { setMessage("Your sign-in or access changed, so it couldn’t be looked up. Reload this page."); return; }
     if (outcome.kind === "error") { setMessage(`It couldn’t be looked up yet. ${outcome.message}`); return; }
     const candidate = pickAdded(outcome.result, wine);
     if (candidate === "twice") { setMessage("The wine list has this wine twice, so it can’t be chosen until the two are merged."); return; }
     if (candidate === "unchecked") { setMessage("The wine list has too many wines whose names start like this one, so it can’t be told apart from them and can’t be chosen here."); return; }
     if (!candidate) { setMessage("The search doesn’t show it yet. Look again in a moment."); return; }
-    take(candidate);
+    take(candidate, began);
   }
-  function take(candidate: LookupCandidateView) {
+  function take(candidate: LookupCandidateView, began: string) {
     if (latest.current.locked) { setMessage("Something else is being saved. Choose it once that is done."); return; }
-    const refused = latest.current.onAdded(candidate);
+    const refused = latest.current.onAdded(candidate, began);
     if (refused) { setMessage(refused); return; }
     saveDraft(account, slot, null);
   }
@@ -98,12 +108,12 @@ export function AddWine({ scope, account, slot, facts, locked, busy, setBusy, gu
   if (added) return <div className="space-y-sm">
     <p role="status" className="break-words text-control">{added.producer} {added.wine} is on the wine list at {scope.venueName}. Nothing was added to stock.</p>
     {message ? <p role="alert" className="break-words text-control text-risk-ink">{message} Your delivery numbers are unchanged.</p> : null}
-    <PressButton busy={busy} disabled={locked} onClick={() => void choose(added)}>{busy ? "Looking it up…" : "Choose it for this delivery"}</PressButton>
+    <PressButton busy={busy} disabled={locked} onClick={() => void alone(() => choose(added))}>{busy ? "Looking it up…" : "Choose it for this delivery"}</PressButton>
   </div>;
   return <div className="space-y-sm">
     <p className="break-words text-body-sm text-ink-soft">{facts.substituted ? "Type the wine that came, from its label." : facts.named && !facts.named.wine ? "Type the wine’s name from the label, without the year or the size. Then give both."
       : facts.named ? "Check the names, then give the vintage and the size from the label." : "Type each part from the label. Keep the year and the size out of the names."} This only adds it to the wine list at {scope.venueName}. No bottles go into stock.</p>
-    <WineLineForm disabled={busy || locked} onAdd={(line) => void add(line)}
+    <WineLineForm disabled={busy || locked} onAdd={(line) => void alone(() => add(line))}
       stated={{ initial, submitLabel: busy ? "Adding…" : "Add to the wine list", onChange: (fields) => saveDraft(account, slot, JSON.stringify({ words: facts.words, fields })) }} />
     {message ? <p role="alert" className="break-words text-control text-risk-ink">{message}</p> : null}
     {denied ? <AskOwner facts={facts} venueName={scope.venueName} locked={locked} /> : null}

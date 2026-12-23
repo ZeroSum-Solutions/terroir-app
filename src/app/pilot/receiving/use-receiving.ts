@@ -207,10 +207,11 @@ export function useReceiving(initialScope?: Selection) {
       || !lookup.candidates.some((item) => JSON.stringify(item) === JSON.stringify(candidate))) return;
     edit({ attempt: { candidate, operationKey: crypto.randomUUID() } }); setLookup(null);
   }
-  /** Chooses a wine an owner just added, for the search that did not find it. Everything already entered stays. A row that became a substitution since is left alone: the wine added is the one that did not come. */
-  function chooseAdded(candidate: LookupCandidateView, rowId: string | null, substituted: boolean): boolean {
-    const row = delivery.keptRows().find((item) => item.id === rowId);
-    if ((delivery.row?.id ?? null) !== rowId || (row?.disposition === "substitution") !== substituted) return false;
+  /** The search words and the row in the entry form, as they are kept now. Every edit of the row changes its revision. */
+  function entryMark() { const row = delivery.keptRow(); return JSON.stringify([draftRef.current?.query, row?.id, row?.revision, row?.status]); }
+  /** Chooses a wine an owner just added, for the search that did not find it. Everything already entered stays. An entry that changed since `began` is left alone. */
+  function chooseAdded(candidate: LookupCandidateView, began: string): boolean {
+    if (entryMark() !== began) return false;
     if (pending || recoveryBlocked || costBlocked || busy || attempt || lookup?.kind !== "not_found" || workingRef.current !== null) return false;
     // Said first, so a warning that the browser could not keep the choice replaces it.
     setNotice(NOTE.wineAdded); edit({ attempt: { candidate, operationKey: crypto.randomUUID() } });
@@ -377,7 +378,7 @@ export function useReceiving(initialScope?: Selection) {
   return {
     listSave, saveList, reopenListRow, resetListSave: () => { if (workingRef.current === null) setListSave(null); }, costOpen, context: access === "checking" ? { kind: "loading" as const } : access === "unavailable" ? { kind: "unavailable" as const } : context, accessSuspended: access !== "verified", retryCheckingAccess: verifyReceivingAccess, query, setQuery: (query: string) => edit({ query, attempt: null }), lookup, attempt,
     packageCount, setPackageCount: (packageCount: string) => edit({ packageCount }), sourceRef, setSourceRef: (sourceRef: string) => edit({ sourceRef }),
-    chooseCandidate, chooseAdded, tell,
+    chooseCandidate, chooseAdded, entryMark, tell,
     getCurrentReview: () => ({ product: draftRef.current?.query ?? "", packageCount: draftRef.current?.packageCount ?? "", sourceRef: draftRef.current?.sourceRef ?? "" }),
     canReviewRow: () => draftRef.current !== null && !pending && !recoveryBlocked && !costBlocked && !selectingRef.current && workingRef.current === null,
     reviewRow: (row: { product: string; packageCount: string; sourceRef: string }) => { edit({ query: row.product, packageCount: row.packageCount, sourceRef: row.sourceRef, attempt: null }); setLookup(null); setRecorded(null); },

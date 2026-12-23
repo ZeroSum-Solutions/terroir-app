@@ -190,6 +190,39 @@ describe("an owner and a wine that is not on the list", () => {
   });
 });
 
+describe("a row that changes while its add is on its way", () => {
+  const NOT_CHOSEN = "Other House Unknown Wine is on the wine list now, but it was not chosen for row 3, because row 3 changed first.";
+  const submit = () => row(3).querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  const send = async () => { addAnswers = ["never"]; await load(); await count(); await click(ADD); await fill("2015", "750"); await click("Add to the wine list"); expect(adds).toHaveLength(1); };
+  const research = async (words: string) => { await click("Match row 3 to a wine"); await put(container.querySelector<HTMLElement>("#receiving-query"), words); await settle(); };
+  it("takes no second add after a search edit, says once what became of the first, and offers its wine", async () => {
+    await send(); await research("Third House Another Wine");
+    expect(submit().textContent).toBe("Adding…"); expect(submit().disabled).toBe(true); expect(find("Close adding for row 3")!.disabled).toBe(true);
+    held!(); await settle(); expect(adds).toHaveLength(1); expect(text().split("but it was not chosen")).toHaveLength(2); expect(text()).toContain(NOT_CHOSEN);
+    expect(sessionStorage.length).toBe(0); expect(row(3).textContent).not.toContain("Goes in as");
+    await click("Choose it for this delivery"); expect(adds).toHaveLength(1); expect(row(3).textContent).toContain("Goes in as Other House Unknown Wine · 2015"); expect(row(3).textContent).toContain(COUNTED);
+  });
+  it("takes no second add when the row became a substitution and then not", async () => {
+    await send(); const say = async (what: string) => { await put(row(3).querySelector<HTMLElement>('[name="disposition"]'), what); await settle(); };
+    await say("substitution"); await say("damage"); expect(submit().disabled).toBe(true);
+    held!(); await settle(); expect(adds).toHaveLength(1); expect(text()).toContain(NOT_CHOSEN); expect(sessionStorage.length).toBe(0); expect(submit().disabled).toBe(false);
+  });
+  it("takes no second add from the search above for the same row", async () => {
+    await load(); await click(ADD); await fill("2015", "750"); holdLookup = true; await click("Add to the wine list");
+    await click("Match row 3 to a wine"); await click("Find wine"); expect(find(inSearch(ADD))!.disabled).toBe(true);
+    held!(); await settle(); expect(adds).toHaveLength(1); expect(row(3).textContent).toContain("Goes in as Other House");
+  });
+  it("takes no second add when the single search was changed and changed back", async () => {
+    await mount(); await search("Other House Unknown"); await click("Add this wine"); await put(field("Producer"), "Other House"); await put(field("Wine"), "Unknown Wine"); await fill("2015", "750"); holdLookup = true; await click("Add to the wine list");
+    await put(container.querySelector<HTMLElement>("#receiving-query"), "Example"); await search("Other House Unknown");
+    expect(find("Adding…")!.disabled).toBe(true); held!(); await settle(); expect(adds).toEqual([]); expect(find("Add this wine")!.disabled).toBe(false);
+  });
+  it.each([["accepted", "1"], ["sourceRef", "INV-8"]])("does not choose the wine after the row's %s changed", async (name, value) => {
+    await send(); await put(row(3).querySelector<HTMLElement>(`[name="${name}"]`), value); await settle(); const before = storedRows(); held!(); await settle();
+    expect(storedRows()).toBe(before); expect(row(3).textContent).not.toContain("Goes in as"); expect(text()).toContain(NOT_CHOSEN);
+  });
+});
+
 describe("a row that becomes a substitution", () => {
   const substitute = async () => { await put(row(3).querySelector<HTMLElement>('[name="disposition"]'), "substitution"); await settle(); };
   it("starts the open form again without the ordered wine, also after a reload", async () => {
@@ -314,6 +347,10 @@ describe("someone who is not an owner", () => {
     await click("Copy details for an owner, row 3"); expect(writeText.mock.calls[0][0]).toContain("Wine: Other House Unknown Wine 2015 750 ml"); expect(writeText.mock.calls[0][0]).toContain("Ordered: 4"); expect(row(3).textContent).toContain("Copied. Nothing was sent");
     await tick("Select every row"); await click("All arrived as ordered"); await click("Check 1 wine before saving"); await click("Save 1 wine to stock");
     expect(receipts).toHaveLength(1); expect(row(3).textContent).toContain("Ordered 4 · arrived 4 · accepted 4"); expect(text()).toContain("1 saved · 0 none accepted · 0 waiting for an answer · 1 not saved yet"); expect(adds).toEqual([]); expect(others).toEqual([]);
+  });
+  it("still says that the words were copied while the row's search is typed", async () => {
+    vi.stubGlobal("navigator", Object.create(navigator, { clipboard: { value: { writeText: async () => {} } } }));
+    await load(); await click("Copy details for an owner, row 3"); await click("Match row 3 to a wine"); await put(container.querySelector<HTMLElement>("#receiving-query"), "Third House"); await settle(); expect(row(3).textContent).toContain("Copied. Nothing was sent");
   });
   it("shows the words to copy by hand when the browser can't, and finds the wine once an owner added it", async () => {
     vi.stubGlobal("navigator", Object.create(navigator, { clipboard: { value: undefined } }));
