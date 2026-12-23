@@ -95,4 +95,43 @@ describe("a count in the chat", () => {
     expect(button("Undo")!.disabled).toBe(false);
     expect(container.querySelector(`[data-proposal-id="${PROPOSAL}"]`)?.getAttribute("data-proposal-status")).toBe("executed");
   });
+
+  /** A Reload hands the open card the same count without its wines, as `Card` can't. */
+  const reload = (proposal: AnyProposalView) => act(async () => root.render(<AssistantProposalInline proposal={proposal} asOf={0} scope={scope} onUpdated={updated} />));
+  const updated = vi.fn();
+
+  it("doesn't let the look-up end an Undo that is running", async () => {
+    let answerUndo = (_: Response) => {}, undo: AbortSignal | null | undefined;
+    fetchMock.mockImplementation((_url, init) => {
+      if (init?.method !== "POST") return Promise.resolve(jsonResponse({ scope, proposal: countProposalRead(executed) }));
+      undo = init.signal;
+      return new Promise((resolve) => { answerUndo = resolve; });
+    });
+    await reload(countProposalRead(executed) as AnyProposalView);
+    await press("Undo");
+    await reload(unnamed(executed));
+    expect(undo?.aborted).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await act(async () => answerUndo(jsonResponse({ message: "Not available." }, 503)));
+    expect(button("Check the wines again")!.disabled).toBe(false);
+    expect(container.querySelector("[role=alert]")).not.toBeNull();
+    await press("Check the wines again");
+    expect(updated).toHaveBeenCalledTimes(1);
+  });
+
+  it("says it is looking before it says the wines aren't shown", async () => {
+    let answer = (_: Response) => {};
+    fetchMock.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    await show(unnamed());
+    expect(container.textContent).toContain("Looking up which wines these are");
+    expect(container.textContent).not.toContain(HELD);
+    await act(async () => answer(jsonResponse({ scope, proposal: unnamed() })));
+    expect(container.textContent).toContain(HELD);
+  });
+
+  it("doesn't speak of confirming a count that is closed", async () => {
+    await show(countProposalSummary({ status: "rejected" }) as AnyProposalSummary);
+    expect(button("Check the amounts")).toBeDefined();
+    expect(container.textContent).not.toContain("before you");
+  });
 });

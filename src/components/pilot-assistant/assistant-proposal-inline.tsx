@@ -83,6 +83,8 @@ type Props = {
 export function AssistantProposalInline({ proposal: current, asOf, scope, onUpdated }: Props) {
   const [busyAction, setBusyAction] = useState<ProposalDecisionAction | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  /** Whether a look-up of the wines has ended, however it ended. */
+  const [looked, setLooked] = useState(false);
   const [reason, setReason] = useState("");
   // Holds until the proposal stands differently, or was asked for since: an older read says nothing about how this ended.
   const [problem, setProblem] = useState<{ at: number; standing: string | null; message: string } | null>(null);
@@ -135,13 +137,16 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
       if (!errorMessage) fail(outcome.kind === "ok" ? "The details that loaded were for something else. Try again." : outcome.message);
     } catch {
       if (mountedRef.current && controllerRef.current === controller) setLoadingDetail(false);
+    } finally {
+      setLooked(true);
     }
   }
 
   // An answer lists the wines by name alone, so a card that can be decided looks up the rest once by itself.
+  // Never while a decision is being sent, which it would end, nor over what became of one.
   const namesMissing = !winesKnown && (pending || canUndo);
-  const lookUpWines = useEffectEvent(async () => { if (namesMissing) await readDetails(); });
-  useEffect(() => void lookUpWines(), [current.id, namesMissing]);
+  const lookUpWines = useEffectEvent(async () => { if (namesMissing && busyAction === null && !errorMessage) await readDetails(); });
+  useEffect(() => void lookUpWines(), [current.id, namesMissing, busyAction]);
 
   async function handleAction(action: ProposalDecisionAction) {
     if (action !== "reject" && !detailsReady) return;
@@ -205,7 +210,7 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
           </ul>
         ) : (
           <div className={styles.countReviewBox}>
-            <p className={styles.proposalMeta}>Check the wines, places and amounts before you {canUndo ? "undo" : "confirm"}.</p>
+            {pending || canUndo ? <p className={styles.proposalMeta}>Check the wines, places and amounts before you {canUndo ? "undo" : "confirm"}.</p> : null}
             <PressButton tone="secondary" className={styles.glassActionBtn} busy={loadingDetail} disabled={busyAction !== null || loadingDetail} onClick={() => void handleLoadDetails()}>
               Check the amounts
             </PressButton>
@@ -215,7 +220,7 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
 
       {namesMissing ? (
         <div className={styles.countReviewBox} role="status">
-          <p className={styles.proposalMeta}>The producer, vintage and size of these wines aren’t shown, so this can’t be {pending ? "confirmed" : "undone"} yet.</p>
+          <p className={styles.proposalMeta}>{looked || errorMessage ? `The producer, vintage and size of these wines aren’t shown, so this can’t be ${pending ? "confirmed" : "undone"} yet.` : "Looking up which wines these are."}</p>
           <PressButton tone="secondary" className={styles.glassActionBtn} busy={loadingDetail} disabled={busyAction !== null || loadingDetail} onClick={() => void handleLoadDetails()}>
             Check the wines again
           </PressButton>

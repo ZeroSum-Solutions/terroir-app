@@ -1,4 +1,5 @@
-import type { AnyProposalSummary, AnyProposalView } from "@/domains/agents";
+import { carryCountItems } from "@/app/pilot/count/variance-review/count-items";
+import { COUNT_PROPOSAL_KIND, type AnyProposalSummary, type AnyProposalView } from "@/domains/agents";
 import type { ReloadedTurn } from "./assistant-api";
 import type { AssistantThreadEntry } from "./assistant-thread-item";
 
@@ -29,7 +30,8 @@ export function inOrder(now: readonly AssistantThreadEntry[], next: readonly Ass
     const kept = { ...entry, proposal, reloadedProposal, detailsMissing, asOf };
     if (is === null) return kept;
     if (is !== was && (is === "undone" || was === "undone")) return is === "undone" ? entry : kept;
-    if (entry.asOf < asOf) return kept;
+    // An older read decides nothing, but the wines it names for this same count are still the wines.
+    if (entry.asOf < asOf) return proposal?.kind === COUNT_PROPOSAL_KIND && entry.proposal?.kind === COUNT_PROPOSAL_KIND ? { ...kept, proposal: carryCountItems(entry.proposal, proposal) } : kept;
     return is === was && proposal && !entry.proposal ? { ...kept, asOf: entry.asOf } : entry;
   });
 }
