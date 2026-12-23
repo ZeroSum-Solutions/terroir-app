@@ -41,7 +41,7 @@ export function namedColumns(draft: DeliveryDraft | null): ReadonlyMap<number, N
 /** A year in full or as '15, or a word for no vintage. */
 const YEAR = /(?<!\d)(?:19|20)\d\d(?!\d)|(?<![\p{L}\d])['’‘]\d\d(?!\d)|\b(?:n[./]?v|non[ -]?vintage)\b/iu;
 /** A bottle size by its name, or as a number of litres or millilitres without the unit. "Imperial" is left out: it is also part of names. */
-const BARE_SIZE = /(?<!\p{L})(?:magnums?|j[eé]roboams?|rehoboams?|m[ae]thusalems?|methuselahs?|salmanazars?|balthazars?|nebuchadnezzars?|half[ -]bottles?)(?!\p{L})|(?<![\d.,])(?:0?[.,](?:187|1875|2|25|375|5|75|750)|1[.,]50?|375|750)(?![\d.,]*\d)/iu;
+const BARE_SIZE = /(?<!\p{L})(?:magnums?|j[eé]roboams?|rehoboams?|m[ae]thusalems?|methuselahs?|salmanazars?|balthazars?|nebuchadnezzars?|half[ -]bottles?)(?!\p{L})|(?<![\p{L}\d.,])(?:0?[.,](?:187|1875|2|25|375|5|75|750)|1[.,]50?|375|750)(?![\d.,]*\d)/iu;
 /** The wine column can come with a description that also says the year, the size or the pack. That is no wine's name. */
 function nameOnly(text: string): string {
   return YEAR.test(text) || BARE_SIZE.test(text) || text.search(VOLUME) >= 0 || packNotation(text) || caseWord(text) ? "" : text;

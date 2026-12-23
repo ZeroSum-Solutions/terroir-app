@@ -50,7 +50,7 @@ async function server(raw: string | URL | Request, init?: RequestInit): Promise<
     if (lookupDown) return Response.json({ message: "Pilot data is temporarily unavailable." }, { status: 503 });
     if (holdLookup) { holdLookup = false; await new Promise<void>((resolve) => { held = resolve; }); }
     const text = new URL(url, "http://localhost").searchParams.get("q")!, result = await lookupApprovedProduct({ scope, text } as never, port);
-    return Response.json({ scope, result: result.kind === "exact" ? { ...result, candidate: plain(result.candidate) } : result.kind === "ambiguous" ? { ...result, candidates: result.candidates.map(plain) } : result });
+    return Response.json({ scope, result: result.kind === "exact" ? { ...result, candidate: plain(result.candidate) } : result.kind === "ambiguous" ? { ...result, candidates: result.candidates.slice(0, 25).map(plain), truncated: result.candidates.length > 25, totalCandidates: result.candidates.length } : result });
   }
   if (url.includes("/receiving/history")) return Response.json({ scope: { actorUserId: scope.actorUserId, businessId: scope.businessId, venueId: scope.venueId }, permissions: { canReceive: true, canCorrect: true, canReplace: true }, rows: [] });
   if (init?.method === "POST" && url.startsWith("/api/pilot/receiving?")) {
@@ -222,6 +222,11 @@ describe("a wine the list already has under another spelling", () => {
   it("neither adds nor chooses when the search can't tell two different names apart", async () => {
     catalog = [{ ...wine(1, "Κτήμα", "Άλφα") }]; await load(); await click(ADD); await put(field("Producer"), "Οίκος"); await put(field("Wine"), "Βήτα"); await fill("2019", "750"); await click("Add to the wine list");
     expect(adds).toEqual([]); expect(row(3).textContent).toContain("can’t tell the two apart"); expect(row(3).textContent).not.toContain("Goes in as");
+  });
+  it("adds nothing when a very long name has more look-alikes than one answer shows", async () => {
+    const producer = "Estate ".repeat(20).trim(), name = "Parcel ".repeat(20).trim(); catalog = Array.from({ length: 26 }, (_, n) => wine(n, producer, `${name} ${n}`, 2015));
+    await load(); await count(); await click(ADD); await put(field("Producer"), producer); await put(field("Wine"), name); await fill("2015", "750"); await click("Add to the wine list");
+    expect(adds).toEqual([]); expect(row(3).textContent).toContain("Nothing was added."); expect(row(3).textContent).toContain("Use a shorter name."); expect(row(3).textContent).toContain(COUNTED);
   });
   it("adds nothing while the wine list can't be checked", async () => {
     await load(); await count(); await click(ADD); await fill("2015", "750"); lookupDown = true; await click("Add to the wine list");

@@ -62,7 +62,7 @@ describe("what the form may be filled in with", () => {
     "Unknown Wine Magnum", "Magnums Unknown Wine", "Unknown Wine Double Magnum", "Unknown Wine Jéroboam", "Unknown Wine half bottle", "Unknown Wine half-bottles"])("leaves the wine blank for “%s”", (wine) => {
     expect(wineOf(wine)).toEqual({ producer: "Other House", wine: "" });
   });
-  it.each(["Unknown Wine", "1865 Reserve", "Cuvée No. 7", "1er Cru", "1,000 Stories", "Cuvée 15", "L'Envie d'11 Amis", "Brut Impérial", "Demi-Sec", "Canvas"])("keeps “%s”", (wine) => { expect(wineOf(wine)).toEqual({ producer: "Other House", wine }); });
+  it.each(["Unknown Wine", "1865 Reserve", "Cuvée No. 7", "Cuvée No.5", "Lot.2", "1er Cru", "1,000 Stories", "Cuvée 15", "L'Envie d'11 Amis", "Brut Impérial", "Demi-Sec", "Canvas"])("keeps “%s”", (wine) => { expect(wineOf(wine)).toEqual({ producer: "Other House", wine }); });
   it("gives nothing for a wine that came instead", () => { expect(factsOf({ ...row, disposition: "substitution" }, new Map([[2, { producer: "Other House", wine: "Unknown Wine" }]]), false).named).toBeNull(); });
 });
 
