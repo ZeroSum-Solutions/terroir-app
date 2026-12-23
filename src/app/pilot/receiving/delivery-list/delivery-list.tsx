@@ -109,7 +109,7 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
   function chooseAdded(id: string, substituted: boolean, candidate: LookupCandidateView): string | null {
     const row = delivery.keptRows().find((item) => item.id === id);
     if (row?.status !== "review" || row.candidate || isSubstitution(row) !== substituted) return "This row changed in the meantime, so it was left as it is.";
-    if (!change([id], () => ({ candidate, operationKey: crypto.randomUUID() }))) return "This browser couldn’t keep that choice.";
+    if (!change([id], (item) => ({ candidate, operationKey: item.operationKey ?? crypto.randomUUID() }))) return "This browser couldn’t keep that choice.";
     addedTo.current = row.sourceRow; setNote(`${candidate.producerName} ${candidate.wineName} is on the wine list now and chosen for row ${row.sourceRow}. Nothing is in stock yet.`);
     return null;
   }
@@ -183,7 +183,7 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
     </> : null}
     <div className="grid gap-sm">{rows.map((row) => <ListRow key={row.id} row={row} match={suggestions.of(row)} looking={suggestions.state === "loading"} ticked={ticks.has(row.id)} locked={still} inForm={delivery.draft?.activeRowId === row.id}
       onTick={(on) => tick([row.id], on)} onChange={(patch) => change([row.id], () => patch)} onSearch={() => { setCheck(null); delivery.select(row.id); }}
-      onChoose={(candidate) => change([row.id], () => ({ candidate, operationKey: crypto.randomUUID() }))}
+      onChoose={(candidate) => change([row.id], (item) => ({ candidate, operationKey: item.operationKey ?? crypto.randomUUID() }))}
       missing={isMissing(row) ? <MissingWine key={String(isSubstitution(row))} scope={scope} ownership={ownership} facts={factsOf(row, named, Boolean(suggestions.of(row)?.suggestions.length))} locked={still} slot={slotFor(scope.venueId, row.id, isSubstitution(row))}
         guard={guard} onLeft={setNote} onAdded={(candidate) => chooseAdded(row.id, isSubstitution(row), candidate)} onLookAgain={suggestions.retry} /> : null} />)}</div>
     {open.length && !running && !waiting ? checking

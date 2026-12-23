@@ -37,8 +37,9 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
       try {
         const partition = receivingScopeSchema.parse({ actorUserId: actor, businessId: business, venueId: venue });
         const snapshot = readDeliveryDraftSnapshot(partition, () => crypto.randomUUID());
-        // A row still waiting under a refused key can't be sent any more. The tab that got the refusal didn't open it, so it opens here.
-        let draft: DeliveryDraft = { ...snapshot.value, rows: snapshot.value.rows.map(row => row.status === "prepared" && row.operationKey && isRefusedReceipt(partition, row.operationKey) ? rechooseDeliveryRow(row) : row) };
+        // A row under a refused key can't be sent any more. The tab that got the refusal didn't open it, so it opens here, or loses that wine and key when it is open already.
+        let draft: DeliveryDraft = { ...snapshot.value, rows: snapshot.value.rows.map(row => !row.operationKey || !["prepared", "review"].includes(row.status) || !isRefusedReceipt(partition, row.operationKey) ? row
+          : row.status === "prepared" ? rechooseDeliveryRow(row) : editDeliveryRow(row, { candidate: null, operationKey: null })) };
         if (pendingRef.current) draft = adopt(draft, pendingRef.current);
         const base = baseRef.current();
         if (!draft.rows.length && !pendingRef.current && base?.attempt) {

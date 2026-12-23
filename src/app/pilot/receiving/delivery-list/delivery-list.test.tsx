@@ -201,7 +201,7 @@ describe("a delivery the server or the list says no to", () => {
     await click("Open row 2 for changes"); expect(posts).toHaveLength(2); expect(text()).toContain("0 waiting for an answer · 3 not saved yet"); expect(container.querySelector("[data-stuck-row]")).toBeNull();
     await reload(); expect(text()).toContain("0 waiting for an answer · 3 not saved yet");
     await tick("Row 2:"); await click("Check 1 wine before saving"); expect(container.querySelector("[data-repeat-invoice]")!.textContent).toContain("Already received under INV-7");
-    await click("Save 1 wine to stock"); expect(posts).toHaveLength(3); expect(posts[2].operationKey).not.toBe(posts[0].operationKey);
+    await click("Save 1 wine to stock"); expect(posts).toHaveLength(3); expect(posts[2]).toEqual(posts[0]); expect(stock.size).toBe(1);
   });
   it.each(["conflict", "invalid"] as const)("keeps a row whose first try is refused as %s, and opens it only after past receipts were read since", async (kind) => {
     answers = [kind]; past = [{ packageId: id(401), sourceRef: "INV-7" }]; await load(invoice); await checkAll(); await click("Save 3 wines to stock");

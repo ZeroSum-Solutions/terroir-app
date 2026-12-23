@@ -1,4 +1,4 @@
-import { editDeliveryRow, rechooseDeliveryRow, releaseDeliveryRow } from "@/domains/pilot/receiving/delivery-review";
+import { rechooseDeliveryRow, releaseDeliveryRow } from "@/domains/pilot/receiving/delivery-review";
 import { addRefusedReceipt, completePendingReceipt, readPendingReceipt } from "../pending-receipt";
 import type { PilotScopeView, SubmitOutcome } from "../receiving-api";
 import type { useDeliveryReview } from "../use-delivery-review";
@@ -14,8 +14,7 @@ function clearCopy(scope: PilotScopeView, operationKey: string | null): boolean 
 }
 
 /**
- * Opens a prepared row for changes again. The caller must know that nothing is in stock under the row's operation key,
- * or give the row a new one with `reopenRow`. The browser's copy of the request goes first: a copy left behind for a
+ * Opens a prepared row for changes again, with its operation key. The browser's copy of the request goes first: a copy left behind for a
  * row that is open again would stop the whole list. `rechoose` is only for a refusal that proves the wine is no longer approved: it
  * takes the wine and key away in the same write, and the refused key is kept before anything else, so that no tab can bring the request
  * back. When another tab kept that key first, nothing is written here: the row is that tab's to open, or the next reload's.
@@ -26,9 +25,12 @@ export function releaseRow(scope: PilotScopeView, delivery: Rows, row: { id: str
   return delivery.changeRows([row.id], (item) => item.status === "prepared" ? (rechoose ? rechooseDeliveryRow : releaseDeliveryRow)(item) : item);
 }
 
-/** For a request the ledger will never take as it is: the person looked at the past receipts first. A later save is a new request, never the old one. */
+/**
+ * For a request that was refused but may be in stock: the person looked at the past receipts first. The row keeps its key, whatever is
+ * changed in it, because another window may still have the old request under way: the ledger takes only one request for a key.
+ */
 export function reopenRow(scope: PilotScopeView, delivery: Rows, row: { id: string; operationKey: string | null }, cleared: () => void): boolean {
-  return releaseRow(scope, delivery, row, cleared) && delivery.changeRows([row.id], (item) => editDeliveryRow(item, { operationKey: crypto.randomUUID() }));
+  return releaseRow(scope, delivery, row, cleared);
 }
 
 /**

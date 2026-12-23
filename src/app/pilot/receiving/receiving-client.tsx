@@ -27,7 +27,7 @@ import { INPUT, PANEL, PRIMARY, SECONDARY } from "./receiving-styles";
  * The idempotency key belongs to the ATTEMPT, not to the click. It is minted
  * when a search resolves to one product and kept in state, so retrying after a
  * failure sends the same key — the ledger recognises the retry and does not
- * duplicate stock — while a new search mints a new one.
+ * duplicate stock. A row keeps its key, also when its wine is searched for again.
  */
 
 type ReceivingProps = { initialScope?: { businessId: string; venueId: string } };

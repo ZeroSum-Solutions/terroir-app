@@ -127,6 +127,40 @@ describe("a refusal that comes back late", () => {
   });
 });
 
+describe("two windows on the same saved list", () => {
+  const checkRow = async () => { await tick("Row 2:"); await click("Check 1 wine before saving"); await click("Save 1 wine to stock"); };
+  const use = (name: string) => `Use Example Estate ${name} · 2019 · 750 ml bottle for row 2`;
+  /** Window A is told no. Window B still has the same request under way when A opens the row, does `change` and saves. B's request arrives last. */
+  async function race(change: () => Promise<void>, late: (typeof answers)[number] = null) {
+    let arrive = () => {}, hold = false; const gate = new Promise<void>((resolve) => { arrive = resolve; });
+    vi.mocked(fetch).mockImplementation(async (url, init) => { if (init?.method === "POST" && hold && !String(url).includes("/match")) { hold = false; await gate; answers = [late]; } return server(url, init); });
+    answers = ["invalid"]; await load(invoice); await checkAll(); await click("Save 3 wines to stock"); const a = { root, container };
+    await mount(); await click("Paste a delivery list"); hold = true; await click("Send row 2 again"); expect(hold).toBe(false); const b = { root, container };
+    ({ root, container } = a); await click("Look at past receipts for row 2"); await click("Open row 2 for changes"); await change();
+    return { b, arrive: async () => { arrive(); await settle(); } };
+  }
+  const end = async (b: { root: Root; container: HTMLDivElement }) => { await act(async () => b.root.unmount()); b.container.remove(); };
+  it.each([
+    ["changes nothing", async () => {}],
+    ["changes the number", async () => { await click("Something differs in row 2"); for (const field of ["planned", "arrived", "accepted"]) await type(`[data-delivery-row="2"] [name="${field}"]`, "5"); }],
+    ["chooses another wine and then the first one again", async () => { await click("Something differs in row 2"); await type('[name="disposition"]', "substitution"); await settle(); await type('[name="disposition"]', "none"); await settle(); await click(use("River Red")); }],
+    ["searches for the wine again in the entry form", async () => { await click("Match row 2 to a wine"); await type("#receiving-query", "River"); await type("#receiving-query", "River Red"); await click(use("River Red")); }],
+  ] as const)("adds the delivery once when the person %s", async (_what, change) => {
+    const { b, arrive } = await race(async () => { await change(); await checkRow(); }); await arrive();
+    expect(posts).toHaveLength(3); expect(new Set(posts.map((body) => body.operationKey)).size).toBe(1); expect(stock.size).toBe(1); await end(b);
+  });
+  it("lets the other window send nothing more once the row was opened here", async () => {
+    const { b, arrive } = await race(async () => {}, "never arrived"); await arrive(); const sent = posts.length;
+    const a = { root, container }; ({ root, container } = b);
+    for (const label of ["Send row 2 again", "Retry saved receipt"]) if (find(label) && !find(label)!.disabled) await click(label);
+    expect(posts).toHaveLength(sent); await end(b); ({ root, container } = a);
+  });
+  it("asks for the wine again after a reload when the other window's answer says it is no longer approved", async () => {
+    const { b, arrive } = await race(async () => {}, "not approved"); await arrive(); await end(b);
+    await reload(); await tick("Row 2:"); await click("Check 1 wine before saving"); await click("Save 1 wine to stock"); expect(stock.size).toBe(1); expect(posts.at(-1)!.operationKey).not.toBe(posts[0].operationKey);
+  });
+});
+
 describe("a count that may be cases", () => {
   it("fills nothing in and reminds the person when the description says case", async () => {
     await load("Description,Qty,Invoice\nExample Estate River Red 2019 Case,2,INV-7\nExample Estate Hill White 2019,6,INV-7");

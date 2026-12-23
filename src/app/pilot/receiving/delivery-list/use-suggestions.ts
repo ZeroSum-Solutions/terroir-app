@@ -41,7 +41,7 @@ export function useSuggestions(scope: PilotScopeView, delivery: Delivery): Sugge
       const { draft, changeRows } = deliveryRef.current, sure = (row: DeliveryRow) => { const match = matches?.get(row.id); return match?.preselected ? match.suggestions[0].candidate : null; };
       const open = (draft?.rows ?? []).filter((row) => row.status === "review");
       const fill = open.filter((row) => row.candidate === null && row.id !== draft?.activeRowId && row.disposition !== "substitution" && row.product === row.sourceProduct && sure(row));
-      if (fill.length) changeRows(fill.map((row) => row.id), (row) => editDeliveryRow(row, { candidate: sure(row), operationKey: crypto.randomUUID() }));
+      if (fill.length) changeRows(fill.map((row) => row.id), (row) => editDeliveryRow(row, { candidate: sure(row), operationKey: row.operationKey ?? crypto.randomUUID() }));
       setAnswer({ matches });
     });
     return () => { live = false; };

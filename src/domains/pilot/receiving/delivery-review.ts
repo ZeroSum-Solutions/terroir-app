@@ -63,11 +63,12 @@ export function newDeliveryRow(id: string, sourceRow: number, product: string, s
   return { id, sourceRow, sourceProduct: product, product, sourceRef, planned: "", arrived: "", accepted: "", excluded: "", disposition: "none", note: "", candidate: null, operationKey: null,
     revision: 1, confirmedRevision: null, status: "review", submission: null, receipt: null, legacyReceiptId: null, legacyReview: null };
 }
-/** A row that becomes a substitution loses its wine: that was the wine on the list, and another one came. The wine that came is chosen after that. */
+/** A row that becomes a substitution loses its wine: that was the wine on the list, and another one came. The wine that came is chosen after that.
+ * The operation key stays with the row whatever changes in it: a request sent under it from another window can then never add to stock beside this one. */
 export function editDeliveryRow(row: DeliveryRow, patch: DeliveryPatch): DeliveryRow {
   if (row.status !== "review") throw new Error("delivery_attempt_frozen");
   const substituted = patch.disposition === "substitution" && row.disposition !== "substitution";
-  const next = deliveryRowSchema.parse({ ...row, ...(substituted ? { candidate: null, operationKey: null } : {}), ...patch });
+  const next = deliveryRowSchema.parse({ ...row, ...(substituted ? { candidate: null } : {}), ...patch });
   if (JSON.stringify(next) === JSON.stringify(row)) return row;
   return deliveryRowSchema.parse({ ...next, revision: row.revision + 1, confirmedRevision: null });
 }
@@ -90,8 +91,8 @@ export function recordDeliveryRow(row: DeliveryRow, submission: DeliverySubmissi
   if (receipt.operationKey !== prepared.operationKey || prepared.receipt && JSON.stringify(prepared.receipt) !== JSON.stringify(receipt)) throw new Error("delivery_ack_conflict");
   return { ...prepared, status: prepared.status === "legacy_pending" || prepared.status === "legacy_recorded" ? "legacy_recorded" : "recorded", receipt, legacyReceiptId: prepared.status === "legacy_pending" ? receipt.receiptId : prepared.legacyReceiptId };
 }
-/** Returns a prepared (never recorded, never legacy) row to explicit review. The operation key stays, so the caller must know that no ledger
- * operation exists under it (an abandoned private request, a refusal that proves it, a request never sent), or replace the key right after. */
+/** Returns a prepared (never recorded, never legacy) row to explicit review. The operation key stays, so the row can never
+ * be in stock twice: a later save under it is either the same request, or one that the ledger refuses when the first was recorded. */
 export function releaseDeliveryRow(row: DeliveryRow): DeliveryRow {
   if (row.status !== "prepared") throw new Error("delivery_release_unavailable");
   return deliveryRowSchema.parse({ ...row, status: "review", submission: null, confirmedRevision: null, revision: row.revision + 1 });
