@@ -27,17 +27,26 @@ export function StockSummaryRow({
   onSelectBottle?: (bottleId: string) => void;
   onSelectExactBottle?: (bottle: ExactBottleItem) => void;
 }) {
+  // The summary (0174) lists a tracked lot's sealed bottles twice: as the lot's sealed balance and as a group of
+  // tracked bottles with that same count. The two sort far apart, so each group says so without seeing the other row.
+  const countedInLot = item.kind === "group" && item.status === "sealed";
   return (
     <li className="min-w-0 rounded-card border border-rule p-sm">
       <p className="break-words font-serif text-subheading">{item.identity.wineName}</p>
       <p className="break-words text-control">
         {item.identity.producerName} · {formatVintage(item)} · {item.identity.volumeMl} ml
       </p>
-      <p className="break-words text-control text-ink-soft">
+      {countedInLot ? (
+        <p className="break-words text-control text-ink-soft">
+          {item.locationLabel} · the same <span className="font-mono">{item.bottleCount}</span> sealed{" "}
+          {item.bottleCount === 1 ? "bottle" : "bottles"}, tracked one by one. Already counted in the sealed stock listed
+          for this wine here, so don’t add them again.
+        </p>
+      ) : <p className="break-words text-control text-ink-soft">
         {item.locationLabel} · {item.status} · <span className="font-mono">{item.bottleCount}</span>{" "}
         {item.bottleCount === 1 ? "bottle" : "bottles"}
         {item.remainingMl !== null ? ` · ${item.remainingMl} ml` : ""}
-      </p>
+      </p>}
       {item.representativeBottleId ? (
         <p className="break-all text-control text-ink-soft">
           Display sample only: <span className="font-mono">{item.representativeBottleId.slice(-8)}</span>

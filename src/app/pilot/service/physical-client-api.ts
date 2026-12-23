@@ -7,7 +7,9 @@ import { FINISHED_BOTTLES_MAX, stockTooLargeSchema, stockWorkspaceSchema, type S
 export type VenueSelection = { businessId: string; venueId: string };
 const contextSchema = z.object({ businessId: custodyId, venueId: custodyId, businessName: z.string(), venueName: z.string() });
 const choicesSchema = z.object({ code: z.literal("pilot_context_required"), contexts: z.array(contextSchema).min(1) });
-export type StockLoad = { kind: "loaded"; data: z.infer<typeof stockWorkspaceSchema> }
+/** Why some finished bottles this device names are missing from an answer: their read failed, or there are more than one read takes. */
+export type FinishedUnread = "failed" | "too-many";
+export type StockLoad = { kind: "loaded"; data: z.infer<typeof stockWorkspaceSchema>; finishedUnread?: FinishedUnread }
   | { kind: "choices"; contexts: z.infer<typeof contextSchema>[] }
   | { kind: "too-large"; actorUserId: string; scope: CustodyScope; message: string }
   | { kind: "unavailable" | "signed-out" | "denied" };
@@ -40,17 +42,32 @@ export async function loadStock(selection?: VenueSelection, signal?: AbortSignal
  * Stock plus the finished bottles this screen still names. Stock lists live bottles only, and what a
  * device still refers to is known only once the reply says whose stock it is, so a bottle missing from
  * the first reply is asked for by id in a second one. `asked` remembers those ids, so later reads take one trip.
+ * The second trip is an extra: when it fails, the live stock already read is still returned, marked `finishedUnread`.
  */
 export async function loadStockNaming(selection: VenueSelection | undefined, signal: AbortSignal, named: (data: StockWorkspace) => string[], asked: Set<string>): Promise<StockLoad> {
-  const first = await loadStock(selection, signal, [...asked]);
+  const sent = new Set(asked);
+  const first = await loadStock(selection, signal, [...sent]);
   if (first.kind !== "loaded" || signal.aborted) return first;
-  const listed = new Set(first.data.bottles.map(row => row.bottle.bottleId));
+  const live = new Set(first.data.bottles.filter(row => row.bottle.status !== "closed").map(row => row.bottle.bottleId));
   // In the caller's order, so past the limit the same ids are kept every time. Ids no longer named drop out.
-  const next = named(first.data).filter(id => asked.has(id) || !listed.has(id)).slice(0, FINISHED_BOTTLES_MAX);
-  const unread = next.some(id => !asked.has(id));
-  asked.clear();
-  for (const id of next) asked.add(id);
-  return unread ? loadStock(selection, signal, next) : first;
+  const missing = named(first.data).filter(id => !live.has(id)), next = missing.slice(0, FINISHED_BOTTLES_MAX);
+  const remember = (ids: string[]) => { asked.clear(); for (const id of ids) asked.add(id); };
+  const cut: FinishedUnread | undefined = missing.length > next.length ? "too-many" : undefined;
+  // Only ids an answer has covered are remembered: one whose read failed is asked for again next time.
+  remember(next.filter(id => sent.has(id)));
+  if (next.every(id => sent.has(id))) return answer(first.data, named, cut);
+  const second = await loadStock(selection, signal, next);
+  if (signal.aborted) return second;
+  if (second.kind === "unavailable") return answer(first.data, named, "failed");
+  if (second.kind !== "loaded") return second;
+  remember(next);
+  return answer(second.data, named, cut);
+}
+/** Finished bottles this answer's own account no longer names, or never did, are left out. */
+function answer(data: StockWorkspace, named: (data: StockWorkspace) => string[], finishedUnread?: FinishedUnread): StockLoad {
+  const names = new Set(named(data));
+  return { kind: "loaded", data: { ...data, bottles: data.bottles.filter(row => row.bottle.status !== "closed" || names.has(row.bottle.bottleId)) },
+    ...(finishedUnread ? { finishedUnread } : {}) };
 }
 const replySchema = z.strictObject({ actorUserId: custodyId, scope: custodyScopeSchema,
   operationKey: custodyId, canonicalRequest: z.string(), receipt: z.unknown() });

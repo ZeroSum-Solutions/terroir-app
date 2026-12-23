@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { exportWorkspace, id, scope } from "@/domains/custody/inventory-export.fixtures.test-helper";
-import { FINISHED_BOTTLES_MAX, StockTooLargeError, stockTooLargeSchema, type StockWorkspace } from "@/domains/custody/stock-read";
+import { FINISHED_BOTTLES_MAX, STOCK_ROW_CAP, StockTooLargeError, stockTooLargeSchema, type StockWorkspace } from "@/domains/custody/stock-read";
 import { fakeScopeClient, fakeVenueGrant, type FakeResult } from "@/test/fixtures/pilot-scope-client";
 import { GET } from "./route";
 
@@ -168,6 +168,17 @@ describe("GET stock past the cap, and finished bottles by id", () => {
     const { grant } = authority();
     mock.read.mockImplementation(async () => { grant.can_view_catalog = false; throw new StockTooLargeError(); });
     await expectNeutral(await GET(url()), 403, "Pilot access is not assigned.");
+  });
+
+  it("answers a venue exactly at the cap with a finished bottle on top", async () => {
+    authority();
+    const full = exportWorkspace(), row = full.bottles[0];
+    full.bottles = Array.from({ length: STOCK_ROW_CAP + 1 }, (_, n) => ({ ...row, bottle: { ...row.bottle, bottleId: id(100_000 + n),
+      ...(n === STOCK_ROW_CAP ? { status: "closed" as const, remainingMl: 0 } : {}) } }));
+    mock.read.mockResolvedValue(full);
+    const response = await GET(url([id(100_000 + STOCK_ROW_CAP)]));
+    expect(response.status).toBe(200);
+    expect((await response.json()).bottles).toHaveLength(STOCK_ROW_CAP + 1);
   });
 
   it("passes the finished bottles asked for to the reader, each once", async () => {

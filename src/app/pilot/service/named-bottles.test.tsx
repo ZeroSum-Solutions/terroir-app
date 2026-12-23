@@ -78,9 +78,31 @@ describe("reading stock with the finished bottles a device names", () => {
     await loadStockNaming(selection, signal(), named, asked); await loadStockNaming(selection, signal(), named, asked);
     expect(fetch.mock.calls.map(([url]) => asksFor(url).length)).toEqual([0, FINISHED_BOTTLES_MAX, FINISHED_BOTTLES_MAX]);
   });
-  it("reports the second read's failure rather than calling the bottle gone", async () => {
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => asksFor(url).length ? new Response("{}", { status: 503 }) : reply(url, [])));
-    expect(await loadStockNaming(selection, signal(), () => [bottle.bottleId], new Set())).toEqual({ kind: "unavailable" });
+  it("says when more finished bottles are named than one read takes", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => reply(url, [])));
+    const ids = (count: number) => () => Array.from({ length: count }, (_, n) => id(200 + n));
+    expect(await loadStockNaming(selection, signal(), ids(FINISHED_BOTTLES_MAX), new Set())).not.toHaveProperty("finishedUnread");
+    expect(await loadStockNaming(selection, signal(), ids(FINISHED_BOTTLES_MAX + 1), new Set())).toMatchObject({ kind: "loaded", finishedUnread: "too-many" });
+  });
+  it("keeps the live stock when only the finished bottles fail, and asks for them again next time", async () => {
+    let down = true;
+    const fetch = vi.fn(async (url: string) => down && asksFor(url).length ? new Response("{}", { status: 503 }) : reply(url, [located(finished), located(secondBottle)]));
+    vi.stubGlobal("fetch", fetch);
+    const asked = new Set<string>(), named = () => [bottle.bottleId];
+    expect(await loadStockNaming(selection, signal(), named, asked)).toEqual({ kind: "loaded", data: stock([located(secondBottle)]), finishedUnread: "failed" });
+    expect([...asked]).toEqual([]);
+    down = false;
+    expect(await loadStockNaming(selection, signal(), named, asked)).toEqual({ kind: "loaded", data: stock([located(finished), located(secondBottle)]) });
+    expect([...asked]).toEqual([bottle.bottleId]);
+  });
+  it.each([[401, "signed-out"], [403, "denied"]])("does not keep stock when the second read answers %s", async (status, kind) => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => asksFor(url).length ? new Response("{}", { status }) : reply(url, [])));
+    expect(await loadStockNaming(selection, signal(), () => [bottle.bottleId], new Set())).toMatchObject({ kind });
+  });
+  it("drops a finished bottle nothing names any more from the same answer", async () => {
+    const fetch = vi.fn(async (url: string) => reply(url, [located(finished), located(secondBottle)])); vi.stubGlobal("fetch", fetch);
+    expect(await loadStockNaming(selection, signal(), () => [], new Set([bottle.bottleId]))).toEqual({ kind: "loaded", data: stock([located(secondBottle)]) });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
   it("tells stock past the cap apart from a failed read, and refuses that answer for another venue", async () => {
     const refusal = (venueId: string) => Response.json({ code: "stock_too_large", message: STOCK_TOO_LARGE_MESSAGE, actorUserId: id(90), scope: { ...scope, venueId } }, { status: 413 });
@@ -92,6 +114,29 @@ describe("reading stock with the finished bottles a device names", () => {
 });
 
 describe("a finished bottle after a reload", () => {
+  it("shows live stock and says the finished bottles are missing when only their read fails", async () => {
+    sent({ operationKey: id(70), kind: "close" }, empty);
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => asksFor(url).length ? new Response("{}", { status: 503 }) : reply(url, [located(finished), located(secondBottle)])));
+    await mount();
+    expect(container.querySelector(`li[data-bottle-id="${secondBottle.bottleId}"]`)).not.toBeNull();
+    expect(container.textContent).toContain("finished bottles in your last or saved entries couldn’t be looked up");
+  });
+  it("shows the new account's stock, not the old one's, when its second read fails", async () => {
+    let account = id(90);
+    const other = physicalRecoveryKey(id(91), scope, "service");
+    sent({ operationKey: id(70), kind: "close" }, empty);
+    localStorage.setItem(other, localStorage.getItem(physicalRecoveryKey(id(90), scope, "service"))!.replaceAll(id(90), id(91)));
+    localStorage.removeItem(physicalRecoveryKey(id(90), scope, "service"));
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => asksFor(url).length ? new Response("{}", { status: 503 })
+      : Response.json({ ...stock([located(account === id(90) ? bottle : secondBottle)]), actorUserId: account })));
+    await mount();
+    expect(container.querySelector(`li[data-bottle-id="${bottle.bottleId}"]`)).not.toBeNull();
+    account = id(91);
+    await act(async () => button("Refresh stock").click());
+    await vi.waitFor(() => expect(container.querySelector(`li[data-bottle-id="${secondBottle.bottleId}"]`)).not.toBeNull());
+    expect(container.textContent).toContain("couldn’t be looked up");
+    expect(container.querySelector(`li[data-bottle-id="${bottle.bottleId}"]`)).toBeNull();
+  });
   it("still shows the bottle just closed, and its last entry by wine", async () => {
     let current: LocatedBottle["bottle"] = empty;
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -120,8 +165,8 @@ describe("a finished bottle after a reload", () => {
 
 describe("stock past the cap on the screen", () => {
   const tooLarge = () => Response.json({ code: "stock_too_large", message: STOCK_TOO_LARGE_MESSAGE, actorUserId: id(90), scope }, { status: 413 });
+  const page = { mode: "paged", actorUserId: id(90), scope, context: { businessName: "Business A", venueName: "Venue A" }, fingerprint: "f", staleFingerprint: false, items: [], nextCursor: null, totalSummaryRows: 0, asOf: "2026-12-01T12:00:00.000Z" };
   it("says so and opens the paged stock browser, with nothing there to select", async () => {
-    const page = { mode: "paged", actorUserId: id(90), scope, context: { businessName: "Business A", venueName: "Venue A" }, fingerprint: "f", staleFingerprint: false, items: [], nextCursor: null, totalSummaryRows: 0, asOf: "2026-12-01T12:00:00.000Z" };
     vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("mode=paged") ? Response.json(page) : tooLarge()));
     await mount();
     expect(container.textContent).toContain(STOCK_TOO_LARGE_MESSAGE); expect(container.textContent).not.toContain("couldn’t load");
@@ -131,12 +176,19 @@ describe("stock past the cap on the screen", () => {
   it("keeps the last stock and unsent entries when a refresh passes the cap", async () => {
     let large = false;
     chosen(bottle.bottleId, { [bottle.bottleId]: { bottle, action: "pour", amount: "75", reason: "", sameBottlePresent: false, preservationMethod: "none" } });
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => large ? tooLarge() : reply(url, [located(bottle)])));
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("mode=paged") ? Response.json(page) : large ? tooLarge() : reply(url, [located(bottle)])));
     await mount(); large = true;
     await act(async () => button("Refresh stock").click());
-    await vi.waitFor(() => expect(container.textContent).toContain("more stock than this screen can load at once"));
+    await vi.waitFor(() => expect(container.textContent).toContain("more stock records than this screen can load at once"));
     expect(container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("75");
     expect(button("Record pour").disabled).toBe(true);
+    expect(container.querySelector('[aria-label="Cellar stock browser"]')).toBeNull();
+    await act(async () => button("Browse stock page by page").click());
+    expect(container.querySelector('[aria-label="Cellar stock browser"]')).not.toBeNull();
+    expect(container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("75");
+    await act(async () => button("Close stock pages").click());
+    expect(container.querySelector('[aria-label="Cellar stock browser"]')).toBeNull();
+    expect(container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("75");
   });
   it.each([["the same account", id(90), true], ["another account", id(91), false]])("ends the access check on returning to the tab, for %s", async (_who, actorUserId, kept) => {
     let large = false;
@@ -144,7 +196,7 @@ describe("stock past the cap on the screen", () => {
       : Response.json({ code: "stock_too_large", message: STOCK_TOO_LARGE_MESSAGE, actorUserId, scope }, { status: 413 })));
     await mount(); large = true;
     await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
-    await vi.waitFor(() => expect(container.textContent).toContain("more stock than this screen can load at once"));
+    await vi.waitFor(() => expect(container.textContent).toContain("more stock records than this screen can load at once"));
     const card = container.querySelector(`li[data-bottle-id="${bottle.bottleId}"]`);
     expect(card !== null).toBe(kept);
     if (card) expect(card.closest("[hidden]")).toBeNull();

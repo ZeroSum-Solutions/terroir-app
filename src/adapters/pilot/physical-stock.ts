@@ -125,6 +125,8 @@ async function readBalances(client: ReceivingDb, scope: CustodyScope, bottles: r
       (row.account.kind === "available_sealed" ? sealed : opened).push(row);
       versions.push(`${row.lot_id}:${row.account_id}:${row.posting_version}`);
     }
+    // Known limit: a lot and place that is now empty still has its row, and Count needs it to record a
+    // bottle found there. So 10,000 lot and place pairs, empty ones included, is the most this read takes.
     if (sealed.length > STOCK_ROW_CAP || opened.length > STOCK_ROW_CAP) throw new StockTooLargeError();
     // A short page is not an end marker: a hosted row cap below 1000 would truncate silently.
     if (data.length === 0) {

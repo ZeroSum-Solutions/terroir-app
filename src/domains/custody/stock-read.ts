@@ -27,18 +27,20 @@ export type StockObservation = z.infer<typeof stockObservationSchema>;
 export const STOCK_ROW_CAP = 10_000;
 /** The most finished bottles one stock read adds by id. */
 export const FINISHED_BOTTLES_MAX = 50;
-/** Live stock alone is past the cap: trying again can't help, browsing it in pages does. */
+/** Live bottles, or lot and place rows (empty ones included), are past the cap: trying again can't help, browsing in pages does. */
 export class StockTooLargeError extends Error {
   constructor() { super("stock_projection_too_large"); this.name = "StockTooLargeError"; }
 }
-export const STOCK_TOO_LARGE_MESSAGE = "This venue has more stock than this screen can load at once. Browse it page by page instead.";
+export const STOCK_TOO_LARGE_MESSAGE = "This venue has more stock records than this screen can load at once. Browse them page by page instead.";
+export const EXPORT_TOO_LARGE_MESSAGE = "This venue has more stock records than one stock list can hold, so no file was made. Trying again won’t help. Stock itself is not affected.";
 /** Who the refusal is for, so the paged stock browser can open in its place. */
 export const stockTooLargeSchema = z.strictObject({ code: z.literal("stock_too_large"), message: z.string().min(1),
   actorUserId: custodyId, scope: custodyScopeSchema });
 export const stockWorkspaceSchema = z.strictObject({
   actorUserId: custodyId, scope: custodyScopeSchema,
   context: z.strictObject({ businessName: z.string().min(1), venueName: z.string().min(1) }),
-  bottles: z.array(locatedBottleSchema).max(STOCK_ROW_CAP), lots: z.array(stockLotSchema).max(STOCK_ROW_CAP),
+  // The reader holds live bottles to the cap; finished ones asked for by id come on top of it.
+  bottles: z.array(locatedBottleSchema).max(STOCK_ROW_CAP + FINISHED_BOTTLES_MAX), lots: z.array(stockLotSchema).max(STOCK_ROW_CAP),
   observation: stockObservationSchema.optional(),
 }).superRefine((workspace, ctx) => {
   const scope = workspace.scope;

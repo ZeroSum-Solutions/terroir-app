@@ -105,6 +105,25 @@ describe("StockBrowserPanel", () => {
     expect(container.textContent).toContain("Cuvee 1");
   });
 
+  it.each([["on one page", false], ["on separate pages", true]])("does not read as twice the sealed stock when a tracked lot's two rows are %s", async (_where, split) => {
+    const group = makeItem(1, { bottleCount: 6, locationLabel: "Rack 1" });
+    const lot = makeItem(1, { key: `1:${group.lotId}:${id(700)}`, kind: "lot", bottleCount: 6, locationLabel: "Rack 1", representativeBottleId: null });
+    const open = makeItem(2, { key: `2:${id(402)}`, kind: "open", status: "open", bottleCount: 1, remainingMl: 450 });
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const second = new URL(url, "http://localhost").searchParams.get("cursor") === "cur.page2";
+      return Response.json(makePage(!split ? { items: [lot, open, group] } : second ? { items: [group] } : { items: [lot, open], nextCursor: "cur.page2" }));
+    }));
+    await act(async () => { root.render(<StockBrowserPanel actorUserId={ACTOR_USER_ID} scope={scope} />); });
+    const seen = [...container.querySelectorAll("li")].map((row) => row.textContent ?? "");
+    if (split) { await clickButton("Next page"); seen.push(...[...container.querySelectorAll("li")].map((row) => row.textContent ?? "")); }
+    expect(seen).toHaveLength(3);
+    const sealed = seen.filter((text) => text.includes("Rack 1"));
+    expect(sealed.filter((text) => text.includes("Already counted"))).toHaveLength(1);
+    expect(sealed.find((text) => text.includes("Already counted"))).toContain("the same 6 sealed bottles");
+    expect(sealed.filter((text) => text.includes("Rack 1 · sealed"))).toHaveLength(1);
+    expect(seen.find((text) => text.includes("Cuvee 2"))).not.toContain("Already counted");
+  });
+
   it("searches across pages including an empty scanned window with nextCursor", async () => {
     const itemMatch = makeItem(3, { identity: { ...makeItem(3).identity, producerName: "Chateau Margaux", wineName: "Grand Vin" } });
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {

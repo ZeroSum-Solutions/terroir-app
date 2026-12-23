@@ -4,14 +4,27 @@ import { useCallback, useEffect, useMemo, useState, useRef, useLayoutEffect, typ
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { WorkspaceAccessContext, createWorkspaceAccess } from "./workspace-access";
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { sameScope } from "@/domains/custody/contract";
+import { sameScope, type CustodyScope } from "@/domains/custody/contract";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import type { AvailabilityReadState } from "@/domains/custody/availability";
 import { StockBrowserPanel } from "./stock-browser";
-import { loadStock, loadStockNaming, type StockLoad, type VenueSelection } from "./physical-client-api";
+import { loadStock, loadStockNaming, type FinishedUnread, type StockLoad, type VenueSelection } from "./physical-client-api";
 
 function selectionKey(selection?: VenueSelection): string {
   return selection ? `${selection.businessId}:${selection.venueId}` : "assigned-context";
+}
+const FINISHED_UNREAD: Record<FinishedUnread, string> = {
+  failed: "Stock is up to date, but the finished bottles in your last or saved entries couldn’t be looked up. Your entries are kept. Refresh stock to try again.",
+  "too-many": "Stock is up to date, but you have more saved entries on finished bottles than can be looked up at once, so some show without a wine name. Your entries are kept.",
+};
+/** Stock grew past the cap while this screen was open: what is on it stays, and current stock opens beside it. */
+function PagedStockOffer({ actorUserId, scope }: { actorUserId: string; scope: CustodyScope }) {
+  const [open, setOpen] = useState(false);
+  return <section aria-label="Stock past this screen’s limit" className="mb-md space-y-md">
+    <p role="status" className="text-control text-ink-soft">This venue now has more stock records than this screen can load at once. You’re seeing the last stock loaded, and it can’t be brought up to date here. Anything you haven’t sent is still here. Browse stock page by page to see what is there now.</p>
+    <PressButton aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? "Close stock pages" : "Browse stock page by page"}</PressButton>
+    {open ? <StockBrowserPanel actorUserId={actorUserId} scope={scope} /> : null}
+  </section>;
 }
 export function StockWorkspaceLoader({ initialScope, children, preserveOnRefresh = false, namedBottles }: {
   initialScope?: VenueSelection; preserveOnRefresh?: boolean;
@@ -72,13 +85,14 @@ export function StockWorkspaceLoader({ initialScope, children, preserveOnRefresh
   useLayoutEffect(() => { access.grant(current?.kind === "loaded"); }, [access, current, currentGeneration]);
   const allowed = current?.kind === "loaded";
   const lease = useMemo(() => ({ access, generation: currentGeneration, allowed }), [access, currentGeneration, allowed]);
+  const finishedUnread = current?.kind === "loaded" ? current.finishedUnread : undefined;
   if (data) {
     const readState = current?.kind === "loaded" ? "current" : failed ? "stale" : "refreshing";
     return <><p role="status" hidden={!hidden}>Checking your access again. Anything you haven’t sent is still here.{failed ? " The check didn’t finish; try again before carrying on." : ""}</p>{hidden && failed ? <PressButton onClick={refresh}>Check access again</PressButton> : null}<div ref={surface} hidden={hidden} inert={hidden} aria-hidden={hidden || undefined} key={`${preserveOnRefresh ? request.sessionEpoch : request.version}:${data.actorUserId}:${data.scope.actorId}:${data.scope.tenantId}:${data.scope.venueId}`}>
-      {readState !== "current" ? <p role="status" className="text-control text-ink-soft">{current?.kind === "too-large"
-        ? "This venue now has more stock than this screen can load at once. You’re seeing the last stock loaded, and it can’t be brought up to date here."
-        : readState === "stale" ? "Stock couldn’t refresh. You’re seeing the last stock loaded; refresh before relying on it."
-        : "Refreshing stock. You’re seeing the last stock loaded."}</p> : null}
+      {current?.kind === "too-large" ? <PagedStockOffer actorUserId={current.actorUserId} scope={current.scope} />
+        : readState !== "current" ? <p role="status" className="text-control text-ink-soft">{readState === "stale" ? "Stock couldn’t refresh. You’re seeing the last stock loaded; refresh before relying on it."
+        : "Refreshing stock. You’re seeing the last stock loaded."}</p>
+        : finishedUnread ? <p role="status" className="text-control text-ink-soft">{FINISHED_UNREAD[finishedUnread]}</p> : null}
       <WorkspaceAccessContext.Provider value={lease}>{children(data, refresh, readState)}</WorkspaceAccessContext.Provider>
     </div></>;
   }
