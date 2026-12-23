@@ -108,3 +108,22 @@ describe("a choice another window overtakes", () => {
     expect(find(a, "Write off this bottle")).toBeUndefined(); expect(posts).toBe(1);
   });
 });
+
+const openDraft = { bottle: sealed, action: "open", amount: "", reason: "", sameBottlePresent: false, preservationMethod: "none" } as const;
+describe("loading the other window's entries", () => {
+  it("clears an open confirmation, since the entries it was chosen beside are gone", async () => {
+    saveServiceForm(localStorage, { version: 1, actorUserId: id(90), scope, selectedId: sealed.bottleId, forms: { [sealed.bottleId]: openDraft } });
+    const page = await open(); await press(card(page, sealed), "Sold whole"); expect(find(page, "Record as sold whole")).toBeDefined();
+    saveServiceForm(localStorage, { ...saved(), selectedId: sealed.bottleId, forms: {} }); await tellWindows();
+    await press(page, "Load the other window’s entries");
+    expect(find(page, "Record as sold whole")).toBeUndefined(); expect(posts).toBe(0);
+  });
+  it("drops the unsent note once a later entry is sent", async () => {
+    saveServiceForm(localStorage, { version: 1, actorUserId: id(90), scope, selectedId: empty.bottleId, forms: { [empty.bottleId]: { bottle: empty, action: "close", amount: "", reason: "", sameBottlePresent: false, preservationMethod: "none" } } });
+    const page = await open(); await press(card(page, sealed), "Sold whole");
+    saveServiceForm(localStorage, { ...saved(), selectedId: empty.bottleId }); await tellWindows();
+    expect(page.textContent).toContain("It wasn’t sent");
+    await act(async () => { card(page, empty).querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }); await vi.waitFor(() => expect(lastEntry(page)).toContain("closed. Recorded."));
+    expect(page.textContent).not.toContain("wasn’t sent");
+  });
+});

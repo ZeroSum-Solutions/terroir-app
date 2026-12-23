@@ -171,7 +171,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
       await verifyWorkflowAdmissionDigests(admission);
       if (!editor.current()) return;
       // This attempt is going out, so an earlier refusal no longer describes the entry.
-      setFormNotice(shown => shown.refused ? { message: "", tone: "retained" } : shown);
+      setFormNotice(shown => shown.refused || shown.unsent ? { message: "", tone: "retained" } : shown);
       await operation.submit(request, undefined, (outgoing, pending) => {
         if (!editor.current() || pending.raw === null || canonicalPhysicalRequest(outgoing) !== canonicalPhysicalRequest(request)) return false;
         assertWorkflowAdmissionCurrent(admission, operationStorage(), makeFrame(outgoing), pending.raw);
@@ -200,7 +200,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
       await submitScoped({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey, action: "service", command }, selected.bottle.bottleId);
     } catch { if (!editor.current()) return; setFormNotice({ message: "Check the entry: amounts are whole ml above zero and no more than what’s left, waste needs a reason, and only an empty bottle can be closed.", tone: "risk", refused: selected.bottle.bottleId }); }
   }
-  const disposal = useDisposalChoice({ data, selected, sentKey: operation.journal?.request.operationKey, sent: last ?? unanswered, confirmed: operation.journal?.status === "confirmed", adoptions: editor.adoptions, locked,
+  const disposal = useDisposalChoice({ data, selected, sentKey: operation.journal?.request.operationKey, sent: last ?? unanswered, confirmed: operation.journal?.status === "confirmed", adoptions: editor.adoptions, locked, finished: finishedEntry,
     current: editor.current, sending: () => submittingRef.current, submit: submitScoped, notify: setFormNotice,
     // The bottle becomes the chosen one, as with Open. An entry already recorded is dropped here, as any next choice does.
     select: id => { setHistoryFor(null); return selectedId === id && !finishedEntry || persist({ ...form, selectedId: id, forms: openForms() }, true); } });

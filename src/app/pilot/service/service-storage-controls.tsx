@@ -4,8 +4,9 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import type { useServiceEditor } from "./use-service-editor";
 
 /** `urgent` is what a recovery button just answered, so it is read instead of the standing explanation.
-    `refused` is the bottle whose own entry couldn't be sent, so that entry says it too. */
-export type ServiceNotice = { message: string; tone: "risk" | "retained"; urgent?: true; refused?: string };
+    `refused` is the bottle whose own entry couldn't be sent, so that entry says it too.
+    `unsent` says a choice here was dropped; it stops applying once any later entry is sent. */
+export type ServiceNotice = { message: string; tone: "risk" | "retained"; urgent?: true; refused?: string; unsent?: true };
 
 /** Recovery buttons for when this device can't save or read entries. Hidden while storage works. */
 export function ServiceStorageControls({ editor, storageBlocked, disabled, onNotice }: {
