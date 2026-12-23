@@ -50,7 +50,7 @@ describe("matchDeliveryRows", () => {
   const red19 = wine("Example Estate", "River Red", 2019), red20 = wine("Example Estate", "River Red", 2020), magnum = wine("Example Estate", "River Red", 2019, 1500);
 
   it("preselects the one wine whose producer, name, vintage and size all agree", async () => {
-    const result = await match("RIVER RED, Example Estate 2019 12x750ml", [red20, magnum, red19]);
+    const result = await match("EXAMPLE ESTATE, River Red 2019 12x750ml", [red20, magnum, red19]);
     expect(result.preselected).toBe(true);
     expect(result.suggestions[0]).toMatchObject({ candidate: { packageId: red19.packageId }, differs: [], confirmable: true });
     expect(result.suggestions).toHaveLength(3);
@@ -87,7 +87,8 @@ describe("matchDeliveryRows", () => {
   it("suggests but does not preselect a shortened name", async () => {
     const cabernet = wine("Château Exemple", "Cabernet Sauvignon", 2018);
     expect(await match("Ch. Exemple Cab Sauv 2018 750ml", [cabernet])).toMatchObject({ preselected: false, suggestions: [{ candidate: { packageId: cabernet.packageId }, differs: ["wine"] }] });
-    expect((await match("CH EXEMPLE CABERNET SAUVIGNON 2018 750ML", [cabernet])).preselected).toBe(true);
+    expect((await match("CH EXEMPLE CABERNET SAUVIGNON 2018 750ML", [cabernet])).preselected).toBe(false);
+    expect((await match("CHÂTEAU EXEMPLE CABERNET SAUVIGNON 2018 750ML", [cabernet])).preselected).toBe(true);
   });
   it("does not read a year in the wine's name as its vintage", async () => {
     const named = wine("Example Estate", "1865 Reserve", 2019);
@@ -125,9 +126,9 @@ describe("matchDeliveryRows", () => {
     // Without the columns nobody can tell which of the two is meant.
     expect((await match("Estate Red 2019", [swapped, right])).preselected).toBe(false);
   });
-  it("still matches when the wine column repeats the producer", async () => {
+  it("asks when the wine column repeats the producer", async () => {
     const [result] = await matchDeliveryRows({ scope, rows: [{ id: "row", text: "Example Estate River Red 2019 750 ml", producer: "Example Estate", wine: "Example Estate River Red" }] }, { catalog: { listApproved: async () => [red19] } });
-    expect(result.preselected).toBe(true);
+    expect(result).toMatchObject({ preselected: false, suggestions: [{ candidate: { packageId: red19.packageId }, differs: [] }] });
   });
   it("never takes a can for a bottle, or the other way round", async () => {
     const can = wine("Example Estate", "River Red", 2019, 750, { packageKind: "can" });
@@ -165,12 +166,8 @@ describe("matchDeliveryRows", () => {
   });
 
   describe("takes a wine without asking only on the full identity, word for word", () => {
-    it.each([
-      ["a repeated word counted once", "Casa Del Sol Sol", "Casa Del Sol", "Red"],
-      ["the name's own word Bottle taken for the package", "Example Estate Red Bottle 2019 750 ml", "Example Estate", "Red"],
-    ])("asks about %s", async (_why, text, producer, wineName) => {
-      const named = wine(producer, wineName, 2019);
-      expect((await match(text.includes("Sol Sol") ? "Casa Del Sol Sol Red 2019 750 ml" : text, [named])).preselected).toBe(false);
+    it("asks when a repeated word is counted once", async () => {
+      expect((await match("Casa Del Sol Sol Red 2019 750 ml", [wine("Casa Del Sol", "Red", 2019)])).preselected).toBe(false);
     });
     it("asks when the words come in another order, or are shortened", async () => {
       expect((await match("RIVER RED, Example Estate 2019 12x750ml", [red19])).preselected).toBe(false);

@@ -5,8 +5,8 @@ import type { PilotScope } from "./types";
 
 /**
  * Suggests approved catalog wines for the rows of a delivery list. A suggestion is a starting point for a person:
- * only a wine whose producer, name, vintage, size and package all agree, and which nothing else could also be, is marked
- * `preselected`. Everything the row does not say, or says differently, is named in `differs`.
+ * only a wine that the row names word for word (producer, wine, in that order), whose vintage, size and package all
+ * agree, and which nothing else could also be, is marked `preselected`. Every other wine is the person's to choose. Everything the row does not say, or says differently, is named in `differs`.
  */
 export const MAX_SUGGESTIONS = 3;
 export const SUGGESTION_FIELDS = ["producer", "wine", "vintage", "size", "kind"] as const;
@@ -173,6 +173,15 @@ function entriesOf(rows: LookupCandidate[]): Entry[] {
   });
 }
 
+const same = (a: string[], b: string[]) => a.length === b.length && a.every((word, index) => word === b[index]);
+/** The row says this wine's producer and wine in the catalog's own words and order: no word dropped, repeated, reordered or shortened. */
+function saysExactly(row: MatchQuestion, reading: Reading, { candidate }: Entry): boolean {
+  const own = new Set(normalizeIdentityText(`${candidate.producerName} ${candidate.wineName}`).split(" "));
+  if (normalizeIdentityText(row.text).split(" ").some((word) => word in SHORT && !own.has(word))) return false;
+  const words = (text: string) => readRowText(text).words;
+  if (row.producer?.trim() && row.wine?.trim()) return same(words(row.producer), words(candidate.producerName)) && same(words(row.wine), words(candidate.wineName));
+  return same(reading.words, words(`${candidate.producerName} ${candidate.wineName}`));
+}
 function order(a: Scored, b: Scored): number {
   return b.score - a.score || a.differs.length - b.differs.length || (a.candidate.canonicalIdentity < b.candidate.canonicalIdentity ? -1 : 1);
 }
@@ -186,6 +195,7 @@ function compareWords({ words, years, cases }: Reading): Compare {
   return comparing([...words, ...years.map(String), ...(cases > 0 ? CASE_WORDS : [])], words);
 }
 
+const entryOf = (entries: Entry[], { candidate }: Scored): Entry => entries.find((entry) => entry.candidate === candidate)!;
 function rankSuggestions(row: MatchQuestion, entries: Entry[]): RowMatch {
   const reading = readRowText(row.text);
   if (reading.words.length === 0) return { id: row.id, preselected: false, suggestions: [] };
@@ -203,7 +213,7 @@ function rankSuggestions(row: MatchQuestion, entries: Entry[]): RowMatch {
     else if (top.length < MAX_SUGGESTIONS) top.push(item);
     if (top.length > MAX_SUGGESTIONS) top.pop();
   }
-  const preselected = best !== undefined && best === top[0] && agreeing === 1 && best.confirmable && !hasSibling(entries, best);
+  const preselected = best !== undefined && best === top[0] && agreeing === 1 && saysExactly(row, reading, entryOf(entries, best)) && best.confirmable && !hasSibling(entries, best);
   return { id: row.id, preselected, suggestions: top.map(({ candidate, differs, confirmable }) => ({ candidate, differs, confirmable })) };
 }
 
