@@ -84,6 +84,13 @@ describe("exact bottle history and bounded correction review", () => {
     await act(async () => named("Put 750 ml back").click());
     expect(undo).toHaveBeenCalledOnce(); expect(undo.mock.calls[0][0]).toMatchObject({ action: "write_off", command: { kind: "undo", restoreStatus: "sealed" } });
   });
+  it("does not call the write-off of a part-full open bottle a whole-bottle entry", async () => {
+    const before = { ...bottle, status: "open" as const, remainingMl: 400, stateVersion: 1 };
+    const after = { ...bottle, status: "closed" as const, remainingMl: 0, stateVersion: 2 };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(historyFixture({ bottle: after, events: [historyEvent(1, { kind: "write_off", before, after })] }))));
+    await act(async () => root.render(render()));
+    expect(container.textContent).toContain("This entry can’t be undone here yet."); expect(container.textContent).not.toMatch(/whole.bottle/i);
+  });
   it("gives the reason when a written-off bottle changed afterwards", async () => {
     const before = { ...bottle, status: "sealed" as const, remainingMl: 750, stateVersion: 1 };
     const after = { ...bottle, status: "closed" as const, remainingMl: 0, stateVersion: 2 };

@@ -23,7 +23,7 @@ const REASONS: Record<string, string> = {
   "The full original amount cannot be restored to this bottle.": "Can’t undo: the bottle doesn’t have room for the full amount.",
   "The bottle changed after this entry.": "Can’t undo: something was recorded for this bottle after this entry.",
 };
-const WHOLE_BOTTLE_WORDS = "A whole-bottle entry can’t be undone here yet.";
+const NOT_HERE_YET = "This entry can’t be undone here yet.";
 const reasonWords = (reason: string) => REASONS[reason] ?? "This entry can’t be undone.";
 
 export function BottleHistory({ actorUserId, scope, bottleId, stateVersion, locked, onUndo, canUndoWholeBottle = false, readOnly = false }: Props) {
@@ -98,7 +98,7 @@ export function BottleHistory({ actorUserId, scope, bottleId, stateVersion, lock
               <p className="break-all font-mono">Entry {entryRef(event.eventId)} · recorded <time dateTime={event.recordedAt}>{timeInSentence(event.recordedAt)}</time></p>
             </details>
             {!readOnly && eligible.eligible && !wholeBottleHeld ? <PressButton disabled={locked} aria-label={`Undo ${eligible.restoreMl} ml ${EVENT_WORD[event.kind].toLowerCase()} from ${timeInSentence(event.occurredAt)}, entry ${entryRef(event.eventId)}`} onClick={() => setReview({ binding, eventId: event.eventId, confirmed: false })}>Undo {eligible.restoreMl} ml {EVENT_WORD[event.kind].toLowerCase()}</PressButton>
-              : !readOnly && ["pour", "waste", "write_off"].includes(event.kind) ? <p className="text-control text-ink-soft">{eligible.eligible ? WHOLE_BOTTLE_WORDS : reasonWords(eligible.reason)}</p> : null}
+              : !readOnly && ["pour", "waste", "write_off"].includes(event.kind) ? <p className="text-control text-ink-soft">{eligible.eligible ? NOT_HERE_YET : reasonWords(eligible.reason)}</p> : null}
           </li>;
         })}
       </ol>}
