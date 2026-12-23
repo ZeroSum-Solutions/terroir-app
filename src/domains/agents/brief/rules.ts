@@ -103,9 +103,10 @@ export function countOverdueCard(input: CountOverdueInput, now: Date): BriefCard
   }
   const { stock } = input;
   if (!stock || stock.sealedBottles + stock.openBottles === 0) return null;
+  // Cans, kegs and bags are in these numbers too, so the words don't call them all bottles.
   const parts = [
-    ...(stock.sealedBottles > 0 ? [plural(stock.sealedBottles, "sealed bottle", "sealed bottles")] : []),
-    ...(stock.openBottles > 0 ? [plural(stock.openBottles, "open bottle", "open bottles")] : []),
+    ...(stock.sealedBottles > 0 ? [`${stock.sealedBottles.toLocaleString("en-US")} sealed`] : []),
+    ...(stock.openBottles > 0 ? [`${stock.openBottles.toLocaleString("en-US")} open`] : []),
   ];
   return {
     key: keyOf("count_overdue", input.venueId, "never"),
