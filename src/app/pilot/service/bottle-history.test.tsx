@@ -77,6 +77,7 @@ describe("exact bottle history and bounded correction review", () => {
     const after = { ...bottle, status: "closed" as const, remainingMl: 0, stateVersion: 2 };
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(historyFixture({ bottle: after, events: [historyEvent(1, { kind, before, after })] })))); const undo = vi.fn();
     await act(async () => root.render(render(undo)));
+    expect(container.textContent).toContain(`${kind === "pour" ? "Sold whole" : "Written off"} · 750 → 0 ml`);
     expect(named("Undo 750 ml")).toBeUndefined(); expect(container.textContent).toContain("can’t be undone here yet");
     await act(async () => root.render(render(undo, { canUndoWholeBottle: true })));
     await act(async () => named("Undo 750 ml").click());
