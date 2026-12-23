@@ -22,6 +22,8 @@ describe("reviewed CSV rows in actual receiving workflow", () => {
   it("requires manual approved format selection, records one row and leaves the rest explicitly unsent", async () => {
     const writes: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      // Asking for suggestions only reads; without them each row is still matched by hand.
+      if (url.includes("/receiving/match")) return Response.json({}, { status: 404 });
       if (init?.method === "POST") { writes.push(String(init.body)); const submission = receiptSubmissionSchema.parse(JSON.parse(String(init.body))); return Response.json({ canonicalSubmission: JSON.stringify(submission), status: "committed", scope, receipt: { operationKey: submission.operationKey, receiptId: id(50), committedAt: "2026-10-11T00:00:00Z" }, balance: null }); }
       if (url.includes("/lookup")) return Response.json({ scope, result: { kind: "ambiguous", confirmable: false, reason: "no_exact_identity", candidates: [candidate, { ...candidate, packageId: id(32), approvalId: id(33), volumeMl: 1500 }] } });
       return Response.json({ scope });

@@ -70,7 +70,7 @@ const varianceEnvelopeSchema = z.object({
         vintageYear: z.number().int().nullable(),
         packageVolumeMl: z.number().int(),
         expectedMl: z.null(),
-        countedMl: z.number().int(),
+        countedMl: z.number().int().nullable(),
         varianceMl: z.null(),
         attributedMl: z.null(),
         unexplainedMl: z.null(),
@@ -168,6 +168,31 @@ const CAUSE: Readonly<Record<string, string>> = {
 const gap = (value: number) => (value < 0 ? `${ml(-value)} short` : `${ml(value)} over`);
 const wines = (count: number) => `${count} ${count === 1 ? "wine" : "wines"}`;
 
+const MAX_REASONS = 4;
+/** The reader's own reason, without the part every reason ends in. */
+const plainReason = (message: string) => message
+  .replace(/,? so expected stock and variance are unavailable(?: for it)?\./gi, ".")
+  .replace(/ ?Expected stock and variance are unavailable\./gi, "").trim();
+
+/** What the report says about itself, beyond the reasons its wines already give. */
+function reportNotes(reason: string | undefined, rows: readonly { message: string }[]): string[] {
+  let left = plainReason(reason ?? "").replace(/^Reconciliation is unavailable because [^.]*\./, "");
+  for (const row of rows) left = left.replace(plainReason(row.message), "");
+  return left.trim() ? [left.trim()] : [];
+}
+
+/** Each different reason once, with how many wines it holds for. */
+function describeUncompared(rows: readonly Extract<VariancePackage, { status: "unavailable" }>[]): string[] {
+  const counts = new Map<string, number>();
+  for (const row of rows) counts.set(plainReason(row.message), (counts.get(plainReason(row.message)) ?? 0) + 1);
+  const reasons = [...counts].sort((a, b) => b[1] - a[1]);
+  const left = reasons.slice(MAX_REASONS).reduce((sum, [, count]) => sum + count, 0);
+  return [
+    ...reasons.slice(0, MAX_REASONS).map(([reason, count]) => `${wines(count)} couldn’t be compared: ${reason}`),
+    ...(left > 0 ? [`${wines(left)} couldn’t be compared for other reasons.`] : []),
+  ];
+}
+
 function describeDifference(pkg: Extract<VariancePackage, { status: "available" }>): string {
   return [
     `- ${pkg.label}: ${gap(pkg.varianceMl)}. Expected ${ml(pkg.expectedMl)}, counted ${ml(pkg.countedMl)}.`,
@@ -185,15 +210,18 @@ function formatVarianceAnswer(result: Exclude<VarianceTurnResult, { status: "non
   const { output, truncated } = result;
   const compared = output.packages.filter((pkg) => pkg.status === "available");
   const unknown = output.packages.filter((pkg) => pkg.status === "unavailable");
-  const conflicted = unknown.filter((pkg) => pkg.reason === "ambiguous_revision").length, uncovered = unknown.length - conflicted;
+  const conflicted = unknown.filter((pkg) => pkg.reason === "ambiguous_revision").length;
+  const uncovered = describeUncompared(unknown.filter((pkg) => pkg.reason !== "ambiguous_revision"));
+  const report = reportNotes(output.unavailableReason, unknown);
   const sales = output.unmappedCount === null ? ["Sales that aren’t matched to a wine couldn’t be checked."]
     : output.unmappedCount ? [`${output.unmappedCount} ${output.unmappedCount === 1 ? "sale isn’t" : "sales aren’t"} matched to a wine yet.`] : [];
   const clipped = truncated ? ["This isn’t everything: some records didn’t fit."] : [];
   if (compared.length === 0) {
     if (!output.posIncluded) return "Your account can’t see sales here, and a difference can’t be worked out without them. Ask the restaurant’s owner if you need it.";
     const why = conflicted > 0 ? `${truncated ? "None of the wines this could read can be compared" : "The counts can’t be compared"}, because some sales records for this time don’t agree with each other.`
-      : `${truncated ? "None of the wines this could read can be compared yet." : "There’s nothing to compare yet."} It takes two counts that cover the same bottles in the same places, such as one before service and one after.`;
-    return fitReply(why, [...sales, ...clipped], MAX_VARIANCE_REPLY_CHARS);
+      : `${truncated ? "None of the wines this could read can be compared yet." : "There’s nothing to compare yet."} ${uncovered.length + report.length > 0 ? [...uncovered, ...report].join(" ")
+        : "It takes two counts that cover the same bottles in the same places, such as one before service and one after."}`;
+    return fitReply(why, [...(conflicted > 0 ? [...uncovered, ...report] : []), ...sales, ...clipped], MAX_VARIANCE_REPLY_CHARS);
   }
 
   const from = venueTime(output.openingAt, timeZone), to = venueTime(output.cutoff, timeZone);
@@ -203,7 +231,7 @@ function formatVarianceAnswer(result: Exclude<VarianceTurnResult, { status: "non
     ? `${truncated ? "Every wine this could read and compare" : "Everything that could be compared"} matches: ${wines(compared.length)}${from && to ? `, from ${from} to ${to}` : ""}.`
     : `${wines(different.length)} of ${compared.length} ${different.length === 1 ? "differs" : "differ"}${from && to ? ` between the counts on ${from} and ${to}` : ""}.`;
   const footer = [
-    ...(uncovered > 0 ? [`${wines(uncovered)} couldn’t be compared, because the two counts don’t both cover ${uncovered === 1 ? "it" : "them"} fully.`] : []),
+    ...report, ...uncovered,
     ...(conflicted > 0 ? [`${wines(conflicted)} couldn’t be compared, because the sales records for ${conflicted === 1 ? "it" : "them"} don’t agree with each other.`] : []),
     ...sales, ...clipped,
   ];

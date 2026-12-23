@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { NOT_FOUND_DOCUMENT_CSP } from "@/lib/pilot/not-found-document";
-import { NON_PAGE_CSP, PERMISSIONS_POLICY } from "@/lib/security/response-headers";
+import { NON_PAGE_CSP, OFFLINE_PAGE_CSP, OFFLINE_WORKER_CSP, PERMISSIONS_POLICY } from "@/lib/security/response-headers";
 import { PHOTO_BYTES, PHOTO_ID, SESSION_COOKIE, startProductionServer, type ProductionServer } from "./production-server.harness";
 
 let server: ProductionServer | undefined;
@@ -52,6 +52,16 @@ describe("headers a client receives from a production build", () => {
     expect([response.status, response.headers.get("location")]).toEqual([404, null]);
     expectSharedHeaders(response);
     expect(response.headers.get("content-security-policy")).toBe(NON_PAGE_CSP);
+  });
+
+  it.each([
+    ["/sw.js", "application/javascript; charset=UTF-8", OFFLINE_WORKER_CSP],
+    ["/offline.html", "text/html; charset=UTF-8", OFFLINE_PAGE_CSP],
+  ])("serves the offline file %s with only the policy it needs", async (pathname, type, policy) => {
+    const response = await get(pathname);
+    expect([response.status, response.headers.get("content-type")]).toEqual([200, type]);
+    expectSharedHeaders(response);
+    expect(response.headers.get("content-security-policy")).toBe(policy);
   });
 
   it("covers an API answer", async () => {
