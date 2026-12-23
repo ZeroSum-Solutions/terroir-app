@@ -49,6 +49,14 @@ function lines(groups: readonly StockGroup[], openOnly: boolean): string[] {
   ]);
 }
 
+const matching = (groups: readonly StockGroup[], intent: StockIntent, entity?: AgentEntity) =>
+  filterStockGroups(groups, intent.wineTokens, intent.placeTokens, { entity, isThisRef: intent.isThisRef })
+    .filter((group) => !intent.openOnly || group.coverage === "partial" || group.openBottles > 0);
+
+/** Whether all of the stock was read and none of it goes by the words that were said. */
+export const isNotInStock = (stock: Exclude<StockTurnResult, { status: "none" }>, intent: StockIntent, entity?: AgentEntity): boolean =>
+  stock.status === "ok" && !stock.truncated && !stock.output.uncountedBottles && stock.output.groups.length > 0 && matching(stock.output.groups, intent, entity).length === 0;
+
 /** Builds a grounded answer directly from the returned `stock_on_hand` result. */
 export function formatStockAnswer(
   stock: Exclude<StockTurnResult, { status: "none" }>,
@@ -65,8 +73,7 @@ export function formatStockAnswer(
   const { output, truncated } = stock;
   const unseen = unseenNote(output.uncountedBottles);
   const narrowed = intent.openOnly || intent.wineTokens.length > 0 || intent.placeTokens.length > 0 || (intent.isThisRef && entity !== undefined);
-  const matched = byPlace(filterStockGroups(output.groups, intent.wineTokens, intent.placeTokens, { entity, isThisRef: intent.isThisRef })
-    .filter((group) => !intent.openOnly || group.coverage === "partial" || group.openBottles > 0));
+  const matched = byPlace(matching(output.groups, intent, entity));
   const partial = matched.some((group) => group.coverage === "partial");
   const totals = output.totalsAtActivePlaces;
   // Totals come back only when every covered place fitted, so with them the one thing left out is what `unseen` already says.

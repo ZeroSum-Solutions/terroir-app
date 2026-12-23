@@ -4,11 +4,13 @@ import { createBottleReadPort } from "./bottle-port";
 import { createCatalogReadPort, createReceiptCostPort, createReceivingReadPort } from "./receiving-ports";
 import { createStockReadPort } from "./stock-ports";
 import { createVarianceReadPort } from "./variance-port";
+import { createWineKnowledgePort } from "./wine-knowledge-port";
 
 export { BottleReadUnavailable } from "./bottle-port";
 export { CatalogReadUnavailable, ReceiptCostUnavailable } from "./receiving-ports";
 export { custodyScope, pilotScope, UnseenBottleUnavailable } from "./stock-ports";
 export { createVarianceReadPort } from "./variance-port";
+export { createWineKnowledgePort } from "./wine-knowledge-port";
 
 /**
  * Ports for the read tools over the caller's OWN authenticated client. Never
@@ -23,6 +25,7 @@ export function createAgentToolPorts(client: ReceivingDb, now: () => Date = () =
     costs: createReceiptCostPort(client),
     catalog: createCatalogReadPort(client),
     variance: createVarianceReadPort(client, now),
+    wineKnowledge: createWineKnowledgePort(client, now),
     now,
   };
 }
