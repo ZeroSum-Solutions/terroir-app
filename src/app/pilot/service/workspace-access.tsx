@@ -11,6 +11,9 @@ export function createWorkspaceAccess(owner: object) {
 }
 export const WorkspaceAccessContext = createContext<{ access: ReturnType<typeof createWorkspaceAccess>; generation: number; allowed: boolean; hidden?: boolean; parentCurrent?: () => boolean; parentAllowed?: boolean } | null>(null);
 
+/** A place beside the screen, outside the part an access check hides, for a way out that must stay reachable while the rest is hidden. */
+export const OutsideSlotContext = createContext<HTMLElement | null>(null);
+
 /** For what the screen shows: false while access is being checked, so a control that would do nothing isn't offered. */
 export function useWorkspaceAllowed(): boolean {
   const lease = useContext(WorkspaceAccessContext);

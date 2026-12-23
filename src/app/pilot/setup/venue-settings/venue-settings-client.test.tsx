@@ -851,7 +851,9 @@ describe("a return to the tab", () => {
     expect(field(page, "Currency")).toBe(chosen);
     expect(out(chosen)).toBe(false);
     expect(chosen.value).toBe("EUR");
-    expect(alert(page)).toBeUndefined();
+    // The tab refused above is still refused, and the page says why, in place of the check's own words.
+    expect(alert(page)).toContain("aren’t saved");
+    expect(alert(page)).not.toContain("Anything you typed");
     expect(page.contains(document.activeElement)).toBe(true);
   });
 

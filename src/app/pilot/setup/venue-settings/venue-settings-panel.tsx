@@ -15,7 +15,7 @@ import { useSettingsForm, type FormProps } from "./use-settings-form";
 export function VenueSettingsPanel({ venueName, hidden, onFinished, ...props }: FormProps & { venueName: string; /** Nothing in a hidden page can take the focus. */ hidden: boolean; onFinished: () => void }) {
   const { settings } = props;
   const form = useSettingsForm(props);
-  const { step, from, values, changes, busy, notice, unfinished } = form;
+  const { step, from, values, changes, busy, notice, unfinished, held } = form;
   const heading = useRef<HTMLHeadingElement>(null);
   const shownStep = useRef(step);
   // Moving between steps replaces the buttons, so the focus goes to the heading of what is shown, once it is.
@@ -26,6 +26,7 @@ export function VenueSettingsPanel({ venueName, hidden, onFinished, ...props }: 
   }, [step, hidden]);
   useEffect(() => { if (!unfinished) onFinished(); }, [unfinished, onFinished]);
 
+  const heldWords = held ? <div className="mt-md">{held}</div> : null;
   const message = notice ? <>
     <p role={notice.tone === "risk" ? "alert" : "status"} className={`text-control ${notice.tone === "risk" ? "text-risk-ink" : "text-ready-ink"}`}>{notice.text}</p>
     {notice.canCheck ? <div className="mt-sm"><PressButton size="sm" disabled={busy} onClick={() => void form.checkStored()}>Check what is saved now</PressButton></div> : null}
@@ -37,7 +38,7 @@ export function VenueSettingsPanel({ venueName, hidden, onFinished, ...props }: 
     </section>
   );
 
-  if (form.unread) return card(venueName, <div className="mt-md">{message}</div>);
+  if (form.unread) return card(venueName, <><div className="mt-md">{message}</div>{heldWords}</>);
   if (!settings.canEdit) {
     return card(venueName, <>
       <Stored settings={settings} />
@@ -50,6 +51,7 @@ export function VenueSettingsPanel({ venueName, hidden, onFinished, ...props }: 
       {changes.includes("timeZone") && from.timeZone !== null ? <p className="mt-md text-control text-ink-soft">Nothing already recorded is moved or changed. Only the way its time is shown can differ.</p> : null}
       {changes.includes("currency") && from.currency !== null ? <p className="mt-md text-control text-ink-soft">No amount already recorded is converted or changed.</p> : null}
       {message ? <div className="mt-md">{message}</div> : null}
+      {heldWords}
       <div className="mt-lg flex flex-wrap gap-sm">
         <PressButton tone="primary" busy={busy} onClick={() => void form.save()}>Save these settings</PressButton>
         <PressButton disabled={busy} onClick={() => form.moveOn("edit")}>Keep editing</PressButton>
@@ -72,6 +74,7 @@ export function VenueSettingsPanel({ venueName, hidden, onFinished, ...props }: 
         {changes.length > 0 ? <p className="mt-sm text-control text-ink-soft">Your own choices are still below. Check them before you save again.</p> : null}
       </div>
     ) : message ? <div className="mt-md">{message}</div> : null}
+    {heldWords}
     <form onSubmit={check} noValidate className="mt-md grid gap-lg">
       <SettingsFields stored={from} recorded={recorded} values={values} disabled={busy} onEdit={form.edit} />
       <div className="flex flex-wrap gap-sm">

@@ -1,10 +1,10 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SETUP_VENUE_LIMIT, setupNameSchema, venueResultSchema, type SetupStatus } from "@/domains/setup/onboarding-contract";
 import { placesProblem } from "./create-restaurant-form";
-import { INPUT, placeLines, requestKeyFor, sendSetup, settleRequestKey, useAnswerGuard, useLeaveGuard, useOnClear } from "./setup-api";
+import { INPUT, placeLines, requestKeyFor, sendSetup, settleRequestKey, useAnswerGuard, useLeaveGuardWithWords, useOnClear } from "./setup-api";
 
 type Venue = SetupStatus["owned"][number]["venues"][number];
 
@@ -21,7 +21,9 @@ export function VenueEditor({ businessId, venue, cleared, onSaved }: { businessI
   const answerGuard = useAnswerGuard();
   const name = edited ?? venue.venueName;
   const renamed = name.trim() !== venue.venueName;
-  useLeaveGuard(busy || renamed || rooms.trim() !== "");
+  const held = useLeaveGuardWithWords(busy || renamed || rooms.trim() !== "", busy
+    ? "Your changes are still being saved. Wait for the result, then leave."
+    : "There are venue changes on this form. Press Save venue changes, or put the name and rooms back as they were, then leave.");
   useOnClear(cleared, () => { setEdited(null); setRooms(""); setTried(false); setMessage(null); });
   const roomsBad = placesProblem(rooms);
   const nameBad = !setupNameSchema.safeParse(name).success;
@@ -61,6 +63,7 @@ export function VenueEditor({ businessId, venue, cleared, onSaved }: { businessI
       </label>
       {roomsBad ? <p role="alert" className="text-control text-risk-ink">{roomsBad}</p> : null}
       {message ? <p role={message.tone === "risk" ? "alert" : "status"} className={`text-control ${message.tone === "risk" ? "text-risk-ink" : "text-ready-ink"}`}>{message.text}</p> : null}
+      {held}
       <div><PressButton type="submit" busy={busy} disabled={!renamed && placeLines(rooms).length === 0}>Save venue changes</PressButton></div>
     </form>
   );
@@ -72,10 +75,28 @@ export function AddVenueForm({ account, businessId, venueCount, cleared, onAdded
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const answerGuard = useAnswerGuard();
-  useLeaveGuard(busy || name.trim() !== "" || rooms.trim() !== "");
-  useOnClear(cleared, () => { setName(""); setRooms(""); setMessage(null); });
+  // Another tab can add the last venue while this one is typed in. What was typed is then shown to be copied or discarded.
+  const full = venueCount >= SETUP_VENUE_LIMIT;
+  const typed = name.trim() !== "" || rooms.trim() !== "", limit = useRef<HTMLParagraphElement>(null);
+  const clear = () => { setName(""); setRooms(""); setMessage(null); };
+  const held = useLeaveGuardWithWords(busy || typed, busy
+    ? "This venue is still being added. Wait for the result, then leave."
+    : full ? "The new venue you typed can’t be added now. Copy what you need, press Discard this new venue, then leave."
+    : "A new venue is still on this form. Press Add this venue, or clear its name and rooms, then leave.");
+  useOnClear(cleared, clear);
   const roomsBad = placesProblem(rooms);
-  if (venueCount >= SETUP_VENUE_LIMIT) return <p className="text-control text-ink-soft">This restaurant has {SETUP_VENUE_LIMIT} venues, the most allowed here.</p>;
+  if (full) return (
+    <div className="grid gap-sm">
+      <p ref={limit} tabIndex={-1} className="focus-ring text-control text-ink-soft">This restaurant has {SETUP_VENUE_LIMIT} venues, the most allowed here.</p>
+      {typed ? <>
+        <p className="text-control">This is the new venue you typed:</p>
+        <p className="whitespace-pre-wrap break-words text-control">{[name.trim(), rooms.trim()].filter(Boolean).join("\n")}</p>
+        <div><PressButton disabled={busy} onClick={() => { clear(); limit.current?.focus(); }}>Discard this new venue</PressButton></div>
+      </> : null}
+      {message ? <p role="alert" className="text-control text-risk-ink">{message}</p> : null}
+      {held}
+    </div>
+  );
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -104,6 +125,7 @@ export function AddVenueForm({ account, businessId, venueCount, cleared, onAdded
       </label>
       {roomsBad ? <p role="alert" className="text-control text-risk-ink">{roomsBad}</p> : null}
       {message ? <p role="alert" className="text-control text-risk-ink">{message}</p> : null}
+      {held}
       <div><PressButton type="submit" busy={busy}>Add this venue</PressButton></div>
     </form>
   );

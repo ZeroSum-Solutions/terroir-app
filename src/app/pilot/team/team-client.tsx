@@ -62,13 +62,13 @@ function TeamAt({ link }: { link: ReturnType<typeof useLinkedPlace> }) {
       const team = await sendSetup(`/api/pilot/team?businessId=${encodeURIComponent(business.businessId)}`, teamListSchema, { signal: controller.signal });
       if (controller.signal.aborted) return;
       if (!team.ok) { failed(team); return; }
-      setLoad((previous) => ({
+      setLoad(() => ({
         kind: "ready", account: accountId, owned, businessId: business.businessId, businessName, team: team.data, confirmed: confirmedAt(session.checks),
-        session: session.changes, version: previous.kind === "ready" ? previous.version + 1 : 0, asked,
+        session: session.changes, version: reload, asked,
       }));
     })();
     return () => controller.abort();
-  }, [session.checks, session.changes, asked, businessId, link.businessId, again]);
+  }, [session.checks, session.changes, asked, reload, businessId, link.businessId, again]);
 
   if (load.kind === "loading" || ((load.kind === "ready" || load.kind === "choose") && load.session !== session.changes)
     // A return to the tab may be someone else's, so the names go until the check answers.

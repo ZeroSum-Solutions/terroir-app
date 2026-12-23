@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, useRef, useLayoutEffect, type ReactNode } from "react";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
-import { WorkspaceAccessContext, createWorkspaceAccess } from "./workspace-access";
+import { OutsideSlotContext, WorkspaceAccessContext, createWorkspaceAccess } from "./workspace-access";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { sameScope, type CustodyScope } from "@/domains/custody/contract";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
@@ -44,6 +44,7 @@ export function StockWorkspaceLoader({ initialScope, children, preserveOnRefresh
   const access = useMemo(() => createWorkspaceAccess(scopeIdentity), [scopeIdentity]);
   const asked = useMemo(() => ({ scopeIdentity, ids: new Set<string>() }), [scopeIdentity]).ids;
   const surface = useRef<HTMLDivElement>(null);
+  const [outside, setOutside] = useState<HTMLElement | null>(null);
   const [resolved, setResolved] = useState<{ identity: typeof requestIdentity; result: StockLoad } | null>(null);
   const [lastLoaded, setLastLoaded] = useState<{ scopeIdentity: typeof scopeIdentity; data: StockWorkspace } | null>(null);
   const refresh = useCallback(() => { access.invalidate(); setRequest((value) => ({ ...value, version: value.version + 1 })); }, [access]);
@@ -90,12 +91,12 @@ export function StockWorkspaceLoader({ initialScope, children, preserveOnRefresh
   const finishedUnread = current?.kind === "loaded" ? current.finishedUnread : undefined;
   if (data) {
     const readState = current?.kind === "loaded" ? "current" : failed ? "stale" : "refreshing";
-    return <><p role="status" hidden={!hidden}>Checking your access again. Anything you haven’t sent is still here.{failed ? " The check didn’t finish; try again before carrying on." : ""}</p>{hidden && failed ? <PressButton onClick={refresh}>Check access again</PressButton> : null}<div ref={surface} hidden={hidden} inert={hidden} aria-hidden={hidden || undefined} key={`${preserveOnRefresh ? request.sessionEpoch : request.version}:${data.actorUserId}:${data.scope.actorId}:${data.scope.tenantId}:${data.scope.venueId}`}>
+    return <><p role="status" hidden={!hidden}>Checking your access again. Anything you haven’t sent is still here.{failed ? " The check didn’t finish; try again before carrying on." : ""}</p>{hidden && failed ? <PressButton onClick={refresh}>Check access again</PressButton> : null}<div ref={setOutside} /><div ref={surface} hidden={hidden} inert={hidden} aria-hidden={hidden || undefined} key={`${preserveOnRefresh ? request.sessionEpoch : request.version}:${data.actorUserId}:${data.scope.actorId}:${data.scope.tenantId}:${data.scope.venueId}`}>
       {current?.kind === "too-large" ? <PagedStockOffer actorUserId={current.actorUserId} scope={current.scope} />
         : readState !== "current" ? <p role="status" className="text-control text-ink-soft">{readState === "stale" ? "Stock couldn’t refresh. You’re seeing the last stock loaded; refresh before relying on it."
         : "Refreshing stock. You’re seeing the last stock loaded."}</p>
         : finishedUnread ? <p role="status" className="text-control text-ink-soft">{FINISHED_UNREAD[finishedUnread]}</p> : null}
-      <WorkspaceAccessContext.Provider value={lease}>{children(data, refresh, readState)}</WorkspaceAccessContext.Provider>
+      <WorkspaceAccessContext.Provider value={lease}><OutsideSlotContext.Provider value={outside}>{children(data, refresh, readState)}</OutsideSlotContext.Provider></WorkspaceAccessContext.Provider>
     </div></>;
   }
   if (!current) return <p role="status" className="text-body">Loading stock…</p>;
