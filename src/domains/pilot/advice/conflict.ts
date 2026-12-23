@@ -33,3 +33,30 @@ export function settleAdviceConflict(shown: AdviceConflict, choice: ConflictChoi
     return JSON.stringify(next) === JSON.stringify(saved) ? saved : writeDraft(next, storage);
   } catch { return null; }
 }
+
+/** What is saved for this place when it can't be read, or null when it can, or when nothing is saved. */
+export function unreadableSaved(scope: AdviceDraft["scope"], storage: AdviceStorage | null = adviceStorage()): string | null {
+  let raw: string | null = null;
+  try { raw = storage?.getItem(adviceStorageKey(scope)) ?? null; readAdviceDraftSnapshot(scope, storage); return null; } catch { return raw; }
+}
+
+/** Puts a draft where the unreadable bytes the person was told about still are, once those are kept beside it. The spare copy goes again when that fails. */
+export function replaceUnreadable(draft: AdviceDraft, seen: string, storage: AdviceStorage | null = adviceStorage()): AdviceDraft | null {
+  if (!storage || unreadableSaved(draft.scope, storage) !== seen) return null;
+  const key = adviceStorageKey(draft.scope), aside = `${key}:unreadable:${crypto.randomUUID()}`;
+  try {
+    storage.setItem(aside, seen);
+    const kept = storage.getItem(aside) === seen && storage.getItem(key) === seen ? writeDraft(draft, storage) : null;
+    if (kept) return kept;
+  } catch { /* Tidied below. */ }
+  try { if (storage.getItem(key) === seen) storage.removeItem?.(aside); } catch { /* The original is still there. */ }
+  return null;
+}
+
+/** Removes the unreadable bytes the person was told about, only while they are still the ones saved. */
+export function discardUnreadable(scope: AdviceDraft["scope"], seen: string, storage: AdviceStorage | null = adviceStorage()): boolean {
+  try {
+    if (!storage || unreadableSaved(scope, storage) !== seen) return false;
+    storage.removeItem?.(adviceStorageKey(scope)); return storage.getItem(adviceStorageKey(scope)) === null;
+  } catch { return false; }
+}
