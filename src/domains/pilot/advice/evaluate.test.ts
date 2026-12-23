@@ -35,6 +35,17 @@ describe("stock-aware typed decisions",()=>{
   }
   expect(choose).not.toHaveBeenCalled();
  });
+ it("lists every record whose facts were sent, and none whose facts were left out",async()=>{
+  const support=async(w:ReturnType<typeof wine>,task:"pairing"|"occasion"="pairing")=>{const choose=picks("wine_0");const r=await evaluateStockAdvice({choose},{...ask([w]),task},[w]);return {ids:r.supportingAssertionIds,sent:JSON.stringify(choose.mock.calls[0])};};
+  const none={grapes:[],style:null,sweetness:null,body:null};
+  const grapeOnly=await support(wine(24,"Two sources",[{grapes:[]},{...none,grapes:["Syrah"]}]));
+  expect(grapeOnly.sent).toContain("Syrah");expect(grapeOnly.ids).toEqual([id(240),id(241)]);
+  // Sweetness isn't needed for an occasion, but it is sent when the sources agree on it.
+  const sweet=await support(wine(25,"Sweet source",[{grapes:[],sweetness:null},{...none,sweetness:"dry"}]),"occasion");
+  expect(sweet.sent).toContain("dry");expect(sweet.ids).toEqual([id(250),id(251)]);
+  const split=await support(wine(26,"Split",[{},{...none,grapes:["Merlot"]}]));
+  expect(split.sent).not.toContain("Merlot");expect(split.ids).toEqual([id(260)]);
+ });
  it("reports different grape lists as a note and still ranks the wine",async()=>{
   const blend=wine(23,"Blend",[{grapes:["Syrah"]},{grapes:["Syrah","Grenache"]}]);expect(evidenceStatus(blend,"pairing")).toBe("ready");
   const result=await evaluateStockAdvice({choose:picks("wine_0")},ask([blend]),[blend]);
@@ -72,5 +83,9 @@ describe("stock-aware typed decisions",()=>{
   const conflicting=wine(20,"Disputed bottle",[{body:"full"},{body:"light"}]);const ready=wine(22,"Ready bottle",[{}]);const choose=vi.fn();
   const result=await evaluateStockAdvice({choose},ask([conflicting,ready]),[ready]);
   expect(result).toMatchObject({status:"manual_review",reason:"context_changed",excluded:[]});expect(choose).not.toHaveBeenCalled();
+ });
+ it("names the container it was shown with, so a can and a bottle are not the same choice",()=>{
+  const description=(packageKind?:string|null)=>decisionInput(request,[{...candidate,packageKind}]).candidates[0].description;
+  expect(description("can")).toMatch(/750 ml can$/);expect(description("bag_in_box")).toMatch(/750 ml box$/);expect(description()).toMatch(/750 ml$/);
  });
 });
