@@ -1,0 +1,174 @@
+// @vitest-environment node
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { describe, expect, it, vi } from "vitest";
+
+import type { TurnResult } from "@/domains/agents/conversation";
+
+import { drive, type Reads } from "./load-drive";
+import { PROBES, fingerprint, foreignPaths, probeOtherTenant } from "./load-isolation";
+import { MARKERS, loadId, wineLines } from "./load-plan";
+import { answered, isLocalRead, questions, readOnlyClient, readOnlyFetch, screenReceiptRead } from "./load-reads";
+import { OPERATIONS, parseThresholds, percentile, problemsOf, reportLines, summarise, thresholdsFrom, type LoadReport, type OperationStats } from "./load-stats";
+import type { LaneTurnCase } from "./turn-case";
+import { RESERVE, WORLD } from "./turn-fixtures";
+import { GUIDED_LANE } from "./turn-lanes";
+import { runTurnCase } from "./turn-runner";
+
+const API = "http://127.0.0.1:58321";
+const FOREIGN = loadId("fixture", "large", "receipt", 1), OWN = loadId("fixture", "small", "receipt", 1);
+const other = fingerprint([FOREIGN.toUpperCase()], MARKERS.large);
+const stats = (p50: number, p95: number, patch: Partial<OperationStats["stock"]> = {}): OperationStats =>
+  Object.fromEntries(OPERATIONS.map((operation) => [operation, { samples: 30, p50, p95, errors: 0, reasons: [], ...patch }])) as OperationStats;
+const report = (patch: Partial<LoadReport> = {}): LoadReport => ({
+  version: 1, size: "full", workers: 4, rounds: 30, seeded: { large: {}, small: {} }, receiptRead: "readReceiptPage", small: { alone: stats(10, 20), underLoad: stats(20, 40) },
+  large: stats(100, 200), eventLoopDelayMs: { p50: 10, p95: 12 }, crossTenant: { answersChecked: 240, probes: 16, found: [] }, ...patch,
+});
+
+describe("the statistics", () => {
+  it("take the nearest measured time", () => {
+    const values = Array.from({ length: 20 }, (_, n) => 20 - n);
+    expect([percentile(values, 50), percentile(values, 95), percentile(values, 100), percentile([7], 95), percentile([], 50)]).toEqual([10, 19, 20, 7, null]);
+  });
+
+  it("count a failed read as an error and never as a time", () => {
+    const { stock, sales } = summarise([
+      { operation: "stock", ms: 10.04, error: null }, { operation: "stock", ms: 1, error: "too many rows" }, { operation: "stock", ms: 1, error: "too many rows" },
+    ]);
+    expect(stock).toEqual({ samples: 3, p50: 10, p95: 10, errors: 2, reasons: ["too many rows"] });
+    expect(sales).toMatchObject({ samples: 0, p50: null });
+  });
+});
+
+describe("the thresholds", () => {
+  it("come from a first full run and hold a later one to them", () => {
+    const limits = parseThresholds(JSON.stringify(thresholdsFrom(report(), new Date("2026-06-01T12:00:00Z"))));
+    expect(limits).toMatchObject({ margin: 1.5, slackMs: 50, small: { stock: { p50: 20, p95: 40 } } });
+    expect(problemsOf(report({ small: { alone: stats(1, 1), underLoad: stats(80, 110) } }), limits)).toEqual([]);
+    expect(problemsOf(report({ small: { alone: stats(1, 1), underLoad: stats(80, 111) } }), limits)).toHaveLength(4);
+    expect(problemsOf(report({ small: { alone: stats(1, 1), underLoad: stats(80, 111) } }), limits)[0]).toBe("small business under load: stock p95 111 ms is over the limit of 110 ms");
+    expect(problemsOf(report({ workers: 8 }), limits)[0]).toContain("cannot be compared");
+  });
+
+  it("are never taken from a trial, a failed run or a file of another kind", () => {
+    expect(() => thresholdsFrom(report({ size: "trial" }), new Date())).toThrow("only a full-size run");
+    expect(() => thresholdsFrom(report({ large: stats(1, 1, { errors: 1, reasons: ["x"] }) }), new Date())).toThrow("large business: stock failed 1 of 30 times (x)");
+    for (const text of ["{", "{}"]) expect(() => parseThresholds(text)).toThrow("the recorded thresholds are not");
+  });
+
+  it("are not needed to fail a run with an error, an unread screen or a row of the other business", () => {
+    expect(problemsOf(report(), null)).toEqual([]);
+    expect(problemsOf(report({ crossTenant: { answersChecked: 1, probes: 1, found: ["small business stock, answer.lots[0]"] } }), null)).toEqual(["a row of the other business was returned: small business stock, answer.lots[0]"]);
+    expect(problemsOf(report({ crossTenant: { answersChecked: 0, probes: 16, found: [] } }), null)).toEqual(["no answer was checked for rows of the other business"]);
+    expect(problemsOf(report({ large: stats(1, 1, { samples: 0 }) }), null)[0]).toBe("large business: stock was never read");
+    expect(reportLines(report())).toHaveLength(14);
+  });
+});
+
+describe("the check for the other business", () => {
+  it("finds an id or a name of it anywhere, in keys and inside longer text", () => {
+    expect(foreignPaths({ lots: [{ id: OWN }, { id: FOREIGN }] }, other)).toEqual(["answer.lots[1].id"]);
+    expect(foreignPaths({ evidence: [`receipt:${FOREIGN}:line`], by: { [FOREIGN]: 1 } }, other)).toEqual(["answer.evidence[0]", "answer.by.{key}"]);
+    expect(foreignPaths({ text: "Two bottles of bramblecourt amberfold" }, other)).toEqual(["answer.text"]);
+    expect(foreignPaths(new Map([[FOREIGN, 1]]), other)).toEqual(["answer[0][0]"]);
+    expect(foreignPaths({ id: OWN, name: MARKERS.small, count: 3, gone: null }, other)).toEqual([]);
+  });
+
+  const table = (rows: (tenantId: string) => unknown[], error: unknown = null) => ({
+    from: () => ({ select: () => ({ eq: (_column: string, tenantId: string) => ({ limit: async () => ({ data: rows(tenantId), error }) }) }) }),
+  }) as unknown as SupabaseClient;
+
+  it("asks every table directly, and reports each that shows the other's rows", async () => {
+    expect(await probeOtherTenant(table((tenantId) => (tenantId === "own" ? [{}] : [])), "own", "other")).toEqual({ probes: PROBES.length, found: [] });
+    expect((await probeOtherTenant(table(() => [{}]), "own", "other")).found).toHaveLength(PROBES.length);
+  });
+
+  it("does not take an unreadable table for a closed one", async () => {
+    await expect(probeOtherTenant(table(() => []), "own", "other")).rejects.toThrow("proves nothing");
+    await expect(probeOtherTenant(table(() => [{}], { code: "42501" }), "own", "other")).rejects.toThrow("could not run");
+  });
+});
+
+describe("the driver", () => {
+  const reads = (answer: (operation: string) => unknown): Reads => Object.fromEntries(OPERATIONS.map((operation) => [operation, vi.fn(async () => answer(operation))])) as unknown as Reads;
+
+  it("times the small business alone and while the large one is read", async () => {
+    const small = reads(() => ({ id: OWN })), large = reads(() => ({ id: FOREIGN }));
+    let active = 0, overlap = 0;
+    large.stock = vi.fn(async () => { active += 1; await new Promise((resolve) => { setTimeout(resolve, 2); }); active -= 1; return {}; });
+    small.stock = vi.fn(async () => { await new Promise((resolve) => { setTimeout(resolve, 1); }); overlap = Math.max(overlap, active); return {}; });
+    const result = await drive({ small: { reads: small, other }, large: { reads: large, other: fingerprint([OWN], MARKERS.small) }, workers: 3, rounds: 5 });
+    for (const operation of OPERATIONS) {
+      expect(result.small.alone[operation]).toMatchObject({ samples: 5, errors: 0 });
+      expect(result.small.underLoad[operation]).toMatchObject({ samples: 5, errors: 0 });
+      expect(result.large[operation].samples).toBeGreaterThanOrEqual(3);
+    }
+    expect(overlap).toBeGreaterThan(0);
+    expect(result).toMatchObject({ answersChecked: 5 * 4 * 2 + 4, found: [] });
+  });
+
+  it("goes on through a failing read, and names a foreign row in either business", async () => {
+    const small = reads((operation) => (operation === "sales" ? { id: FOREIGN } : {}));
+    const large = reads((operation) => (operation === "receipts" ? { id: OWN } : {}));
+    large.stock = async () => { throw new Error("receiving_read_truncated"); };
+    const result = await drive({ small: { reads: small, other }, large: { reads: large, other: fingerprint([OWN], MARKERS.small) }, workers: 1, rounds: 1 });
+    expect(result.large.stock).toMatchObject({ p50: null, reasons: ["receiving_read_truncated"] });
+    expect(result.found).toEqual(["small business sales, answer.id", "small business sales, answer.id", "large business receipts, answer.id"]);
+  });
+});
+
+describe("the measured clients", () => {
+  it("only read, and only from the local API", () => {
+    expect(isLocalRead(API, `${API}/rest/v1/receipts?select=id`, "GET")).toBe(true);
+    expect(isLocalRead(API, `${API}/rest/v1/rpc/pilot_stock_summary`, "POST")).toBe(true);
+    for (const [url, method] of [
+      [`${API}/rest/v1/receipts`, "POST"], [`${API}/rest/v1/receipts?id=eq.1`, "DELETE"], [`${API}/rest/v1/rpc/pilot_commit_receipt`, "POST"],
+      [`${API}/rest/v1/rpc/pilot_stock_summary/../pilot_commit_receipt`, "POST"], [`${API}/auth/v1/token`, "POST"],
+      ["http://127.0.0.1:54321/rest/v1/receipts", "GET"], ["https://example.test/", "GET"],
+    ]) expect(isLocalRead(API, url, method), `${method} ${url}`).toBe(false);
+  });
+
+  it("send a read on and stop a write before it is sent", async () => {
+    const sent = vi.fn<typeof fetch>(async () => new Response("[]"));
+    const guarded = readOnlyFetch(API, sent);
+    await guarded(`${API}/rest/v1/receipts`);
+    await expect(guarded(`${API}/rest/v1/receipts`, { method: "PATCH" })).rejects.toThrow("the load only reads, from the local API; refused PATCH /rest/v1/receipts");
+    await expect(guarded(new Request(`${API}/rest/v1/receipts`, { method: "DELETE" }))).rejects.toThrow("refused DELETE");
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["http://127.0.0.1.attacker.example:58321", "http://127.0.0.1:54321", "https://project.supabase.co"])("refuse %s", async (url) => {
+    const sent = vi.fn<typeof fetch>();
+    await expect(readOnlyClient(url, "key", { access_token: "a", refresh_token: "r" }, sent)).rejects.toThrow(/REFUSING/);
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it("use the paged receipt read where the screen has one", async () => {
+    const readReceiptPage = vi.fn(async () => "page"), at = { businessId: "b", venueId: "v" }, client = {} as SupabaseClient;
+    const paged = screenReceiptRead({ readReceiptPage });
+    expect([paged.name, await paged.read(client, at)]).toEqual(["readReceiptPage", "page"]);
+    expect(readReceiptPage).toHaveBeenCalledWith(client, at, { filter: { search: "", from: null, before: null, receiptId: null }, after: null });
+    expect(screenReceiptRead({}).name).toBe("readReceiptHistory");
+  });
+});
+
+describe("the assistant turns", () => {
+  const good = { kind: "answer", text: "Two.", grounded: true, refusals: [], evidence: [], evidenceTrimmed: false, reads: [], readState: "rows" } as unknown as TurnResult;
+
+  it("count only a clean answer from records", () => {
+    expect(answered(good)).toBe(good);
+    for (const bad of [{ kind: "failed", reason: "timeout" }, { kind: "refused", reason: "injection" }, { ...good, readState: "empty" }, { ...good, lookupFaults: 1 },
+      { ...good, refusals: [{ code: "permission_denied" }] }, { kind: "proposal" }]) expect(() => answered(bad as unknown as TurnResult)).toThrow(/^assistant /);
+  });
+
+  it.each(["large", "small"] as const)("ask the %s business questions the guided assistant answers from records", async (tenant) => {
+    const [{ producer, wine }] = wineLines(tenant, 1);
+    const world = JSON.parse(JSON.stringify(WORLD).replaceAll(RESERVE.producerName, producer).replaceAll(RESERVE.wineName, wine)) as typeof WORLD;
+    const asked = questions(tenant);
+    for (const says of asked) {
+      const { result, toolCalls } = await runTurnCase({ id: "load", says, world, expect: {} } as unknown as LaneTurnCase, GUIDED_LANE);
+      expect(toolCalls.length, says).toBeGreaterThan(0);
+      expect(answered(result), says).toMatchObject({ kind: "answer", readState: "rows" });
+      if (says === asked[0]) expect(JSON.stringify(result)).toContain(wine);
+    }
+  });
+});

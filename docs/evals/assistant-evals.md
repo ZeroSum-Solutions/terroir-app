@@ -582,3 +582,56 @@ bottle cited under a `delivery` or `count` context; a context whose entity kind
 is `invoice`, `constructor` or `__proto__`, or with no entity; and a second group
 that reuses call c1 over the turn limit, which must cite every listed key instead
 of borrowing c1's share (N-a).
+
+## Large venue load
+
+`scripts/local/load-large-venue.ts` measures what a small restaurant gets while a very
+large one is busy. It runs only on the local stack: it takes the stack lock, makes the
+same target checks as the live suites and refuses any other API or database. It calls
+no provider.
+
+```bash
+bash scripts/local/candidate-env.sh pnpm exec tsx scripts/local/load-large-venue.ts run --size trial
+bash scripts/local/candidate-env.sh pnpm exec tsx scripts/local/load-large-venue.ts run --record src/test/agent-evals/load-thresholds.json
+bash scripts/local/candidate-env.sh pnpm exec tsx scripts/local/load-large-venue.ts run --compare src/test/agent-evals/load-thresholds.json
+bash scripts/local/candidate-env.sh pnpm exec tsx scripts/local/load-large-venue.ts cleanup
+```
+
+Run `--size trial` first: it is small and proves every step. `--workers` (default 4) is
+the number of people at the large business, `--rounds` (default 30) how often each
+small-business read is timed. Exit code 0 is a pass, 1 a problem, 2 a run that could
+not finish. The JSON report goes to `test-results/load-large-venue.json` or `--out`.
+
+What a full run does:
+
+1. Signs up two made-up owners. Each makes a restaurant and a wine list.
+2. Seeds the large one with 6,200 receipt lines, 12,400 bottles (10,400 finished),
+   31,280 bottle events and 2,000 sales, and the small one with 40 receipts. Every
+   write goes through the product's own database functions as the signed-in owner. It
+   then stops unless the database holds exactly those totals.
+3. Times four reads through the adapters the app uses: stock, sales, the receipt
+   screen's read, and a guided assistant turn. First the small business alone, then
+   again while the large business repeats the same four reads.
+4. Looks for any id or name of one business in the other's answers, and asks eight
+   tables and views directly for the other's rows.
+5. Reports p50, p95 and errors for each read, then blocks both sign-ins.
+
+A run fails on any error, any row of the other business, or, with `--compare`, a
+small-business p50 or p95 over its limit. A limit is 1.5 times the recorded time plus
+50 ms. Record it from a first clean full run; a trial or a failed run is refused, and
+an existing file is never overwritten.
+
+**Rows stay.** Stock history cannot be deleted by any role, so the cleanup blocks the
+two accounts and prints how many rows remain in each table. If a run is stopped with
+Ctrl-C, run `cleanup`: it finds and blocks every load account left open. Reset the
+local database when the rows are no longer wanted.
+
+What it does not show:
+
+- The database stamps each bottle event with the time it is saved, so all of them fall
+  on one day. The sales screen reads at most 5,000 pours in a window, so 4,040 of the
+  large business's bottles are poured and 6,400 are finished as recorded waste.
+- The reads and the load share one process. The report prints how late timers ran, so
+  a slow process can be told from a slow database.
+- It times the adapters, not the pages or routes. Saving the conversation is left out,
+  because the measured clients can only read.
