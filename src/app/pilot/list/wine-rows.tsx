@@ -5,7 +5,8 @@ import { wineDetails, wineWords, type ListPage, type ListRow } from "@/domains/p
 import type { MarginRow } from "@/domains/pilot/pricing/contract";
 import { MARGIN_UNAVAILABLE_WORDS, marginLine } from "@/domains/pilot/pricing/margin";
 import { formatMinor, priceCurrencySchema } from "@/domains/pilot/pricing/money";
-import { inServingOrder, NO_PRICE, packageWords, pricesInEffect, priceWithTax, servingWords, venueTime } from "@/domains/pilot/pricing/words";
+import { packageWords } from "@/domains/pilot/pricing/package-words";
+import { inServingOrder, NO_PRICE, pricesInEffect, priceWithTax, servingWords, venueTime } from "@/domains/pilot/pricing/words";
 
 export type RowAction = "prices" | "replace" | "remove" | "put_back";
 type Props = {
