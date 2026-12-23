@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 import path from "node:path";
+import { STATIC_SECURITY_HEADERS } from "./src/lib/security/response-headers";
 
 const nextConfig: NextConfig = {
   allowedDevOrigins: ["127.0.0.1"],
@@ -13,6 +14,10 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["puppeteer", "@anthropic-ai/sdk", "exceljs"],
   turbopack: {
     root: path.resolve(__dirname),
+  },
+  // Every response starts from these; the proxy replaces the content policy on pages.
+  async headers() {
+    return [{ source: "/:path*", headers: STATIC_SECURITY_HEADERS }];
   },
   /**
    * v5 IA redesign (.council/specs/2026-04-24-ux-ia-redesign.md):

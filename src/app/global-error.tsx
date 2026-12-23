@@ -18,9 +18,8 @@
 
 import * as Sentry from "@sentry/nextjs";
 import { useEffect } from "react";
+import { GLOBAL_ERROR_SCRIPT } from "@/lib/security/inline-scripts";
 import { STANDALONE_PALETTE, type StandalonePalette } from "@/lib/theme/theme-colors";
-
-const themeInitScript = `try{var t=localStorage.getItem("terroir-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}`;
 
 const vars = (p: StandalonePalette) => `--ge-canvas:${p.canvas};--ge-ink:${p.ink};--ge-grey:${p.grey};--ge-primary:${p.primary};--ge-primary-ink:${p.primaryInk}`;
 const palette = `
@@ -54,7 +53,7 @@ export default function GlobalError({
           padding: "32px",
         }}
       >
-        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+        <script dangerouslySetInnerHTML={{ __html: GLOBAL_ERROR_SCRIPT }} />
         <style dangerouslySetInnerHTML={{ __html: palette }} />
         <div style={{ maxWidth: "420px" }}>
           <h1
