@@ -15,7 +15,7 @@ afterEach(async()=>{for(const root of roots.splice(0))await act(async()=>root.un
 async function mount(){const container=document.createElement("div");document.body.append(container);const root=createRoot(container);roots.push(root);await act(async()=>root.render(<CollectionClient selector={`?tenantId=${id(3)}`}/>));return {root,container};}
 function button(container:ParentNode,text:string){const found=[...container.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent?.trim()===text);if(!found)throw new Error(`Missing ${text}`);return found;}
 describe("private collection presentation",()=>{
- it("says so in words, with no stand-in picture, when this owner has no photograph",async()=>{vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json({...data,photos:[]})));const {container}=await mount();expect(container.textContent).toContain("No owner photograph yet");expect(container.textContent).toContain("1 recorded bottle · 1 confirmed place");expect(container.querySelector("figcaption")?.className).toContain("photoCaption");const identifier=container.querySelector<HTMLDetailsElement>("article details")!;expect(identifier.querySelector("p")?.textContent).toBe(id(5));expect(identifier.querySelector("summary")?.textContent).toBe("Full bottle ID");await act(async()=>identifier.querySelector("summary")!.click());expect(identifier.open).toBe(true);expect(container.querySelector("img")).toBeNull();expect(container.querySelector("figure > div")).toBeNull();expect(container.textContent).toContain("Cool room");});
+ it("shows no picture and no stand-in when this owner has no photograph",async()=>{vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json({...data,photos:[]})));const {container}=await mount();expect(container.textContent).toContain("1 recorded bottle · 1 confirmed place");expect(container.querySelector("figure")).toBeNull();const identifier=container.querySelector<HTMLDetailsElement>("article details")!;expect(identifier.querySelector("p")?.textContent).toBe(id(5));expect(identifier.querySelector("summary")?.textContent).toBe("Full bottle ID");await act(async()=>identifier.querySelector("summary")!.click());expect(identifier.open).toBe(true);expect(container.querySelector("img")).toBeNull();expect(container.querySelector("figure > div")).toBeNull();expect(container.textContent).toContain("Cool room");});
 
  it("prefers the exact bottle association and replaces a failed private image with an honest state",async()=>{vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json(data)));const {container}=await mount();const image=container.querySelector("img")!;expect(image.alt).toContain("Photograph of this bottle");expect(container.querySelector("figcaption")?.className).toContain("photoCaption");expect(image.src).toContain(`photoId=${id(10)}`);expect(container.textContent).toContain("Cool room");expect(container.textContent).toContain("Showing 1 of 1 bottle");await act(async()=>image.dispatchEvent(new Event("error")));expect(container.textContent).toContain("Photograph unavailable");expect(container.querySelector("figcaption")?.textContent).not.toContain("Exact bottle photograph");expect(container.querySelector("figcaption")?.textContent).not.toContain("captured");expect(container.querySelector("figcaption")?.textContent).toBe("Photograph unavailable");expect(container.querySelector("img")).toBeNull();});
  it("purges private data on session change while retaining only a generic recovery notice",async()=>{vi.stubGlobal("fetch",vi.fn().mockResolvedValueOnce(Response.json(data)).mockResolvedValue(Response.json({message:"signed out"},{status:401})));const {container}=await mount();const request=collectionRequestSchema.parse({version:1,actorUserId:data.actorUserId,scope:data.scope,operationKey:id(20),command:{version:1,kind:"location",name:"Secret place",parentLocationId:null,locationKind:"personal_cellar"}});beginCollectionOperation(localStorage,request,null);advanceCollectionOutcome(localStorage,request,{status:"uncertain"});await act(async()=>window.dispatchEvent(new Event("terroir:session-changed")));expect(container.textContent).not.toContain("Private Cuvée");expect(container.textContent).not.toContain("Private Grower");expect(container.textContent).not.toContain("Secret place");expect(container.querySelector("img")).toBeNull();expect(container.textContent).toContain("unconfirmed change from your previous session");expect(localStorage.getItem(collectionStorageKey(data.actorUserId,data.scope.tenantId,data.scope.actorId))).not.toBeNull();});
@@ -25,7 +25,7 @@ describe("private collection presentation",()=>{
 describe("private collection transitions", () => {
  it("persists selection of a contract-valid fixture bottle without trapping navigation", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json(data))); const { container } = await mount();
-  await act(async () => button(container, "Select this bottle").click());
+  await act(async () => button(container, "Move or add a photo").click());
   const key = `${collectionStorageKey(data.actorUserId, data.scope.tenantId, data.scope.actorId)}:bottle-form`;
   expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ selected: id(5), expectedVersion: 0 });
   const leave = new Event("terroir:workspace-navigation", { cancelable: true }); await act(async () => window.dispatchEvent(leave));
@@ -48,7 +48,7 @@ describe("private collection transitions", () => {
   const transport = vi.fn(async (url: string) => Response.json(url.includes("view=recovery-access") ? { actorUserId: data.actorUserId, scope: data.scope } : data)); vi.stubGlobal("fetch", transport);
   const { container } = await mount();
   const leave = new Event("terroir:workspace-navigation", { cancelable: true }); await act(async () => window.dispatchEvent(leave));
-  expect(leave.defaultPrevented).toBe(false); expect(button(container, "Select this bottle").disabled).toBe(true);
+  expect(leave.defaultPrevented).toBe(false); expect(button(container, "Move or add a photo").disabled).toBe(true);
   await act(async () => button(container, "Grow your collection").click());
   expect(button(container, "Keep a copy and start fresh").disabled).toBe(false);
   await act(async () => button(container, "Keep a copy and start fresh").click());
@@ -57,7 +57,7 @@ describe("private collection transitions", () => {
   expect(copies.map(key => localStorage.getItem(key)).sort()).toEqual(["{ malformed bottle details", "{ malformed collection form"]);
   expect(JSON.parse(localStorage.getItem(`${base}:bottle-form`)!)).toMatchObject({ selected: null, photoRights: false });
   expect(JSON.parse(localStorage.getItem(`${base}:form`)!)).toMatchObject({ producer: "", consent: false });
-  expect(button(container, "Select this bottle").disabled).toBe(false);
+  expect(button(container, "Move or add a photo").disabled).toBe(false);
   expect(transport).toHaveBeenCalledTimes(3);
   expect(transport.mock.calls.some(call => (call as unknown[])[1] && ((call as unknown[])[1] as RequestInit).method === "POST")).toBe(false);
  });
@@ -65,7 +65,7 @@ describe("private collection transitions", () => {
   const base=collectionStorageKey(data.actorUserId,data.scope.tenantId,data.scope.actorId);
   for(const kind of ["form","bottle-form"])localStorage.setItem(`${base}:${kind}`,"");
   vi.stubGlobal("fetch",vi.fn(async(url:string)=>Response.json(url.includes("view=recovery-access")?{actorUserId:data.actorUserId,scope:data.scope}:data)));const {container}=await mount();
-  expect(button(container,"Select this bottle").disabled).toBe(true);await act(async()=>button(container,"Grow your collection").click());
+  expect(button(container,"Move or add a photo").disabled).toBe(true);await act(async()=>button(container,"Grow your collection").click());
   expect(localStorage.getItem(`${base}:form`)).toBe("");expect(localStorage.getItem(`${base}:bottle-form`)).toBe("");
   await act(async()=>button(container,"Keep a copy and start fresh").click());
   await act(async()=>button(container,"Keep a copy and start fresh").click());
@@ -84,7 +84,7 @@ describe("private collection transitions", () => {
   await act(async () => button(container, "Grow your collection").click());
   await act(async () => button(container, "Check again").click());
   await act(async () => button(container, "Check again").click());
-  expect(button(container, "Select this bottle").disabled).toBe(false); expect(actual.length).toBe(0);
+  expect(button(container, "Move or add a photo").disabled).toBe(false); expect(actual.length).toBe(0);
  });
  it("keeps navigation guarded when an in-memory edit cannot be persisted", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json(data))); const { container } = await mount();
@@ -140,14 +140,12 @@ describe("private collection transitions", () => {
   beginCollectionOperation(localStorage,request,null);advanceCollectionOutcome(localStorage,request,{status:"uncertain"});
   const fetchMock = vi.fn().mockResolvedValue(Response.json(data)); vi.stubGlobal("fetch", fetchMock);
   const { container } = await mount();
-  expect(button(container,"Select this bottle").disabled).toBe(true);
+  expect(button(container,"Move or add a photo").disabled).toBe(true);
   const identifier=container.querySelector<HTMLDetailsElement>("article details")!;
   await act(async()=>identifier.querySelector("summary")!.click());
   expect(identifier.open).toBe(true);expect(identifier.querySelector("p")?.textContent).toBe(id(5));
-  const cellarIdentifier=container.querySelector<HTMLDetailsElement>('[aria-labelledby="cellar-heading"] details')!;
-  expect(cellarIdentifier.closest("button,label")).toBeNull();
-  await act(async()=>cellarIdentifier.querySelector("summary")!.click());
-  expect(cellarIdentifier.open).toBe(true);expect(cellarIdentifier.querySelector("p")?.textContent).toBe(id(5));
+  // A place is a way into the list, so its bottles are not listed twice.
+  expect(container.querySelectorAll('[aria-labelledby="cellar-heading"] details')).toHaveLength(0);
   const file = new File([new Uint8Array(8)], "original.png", { type: "image/png" });
   Object.defineProperty(file, "arrayBuffer", { value: vi.fn().mockRejectedValue(new Error("unreadable")) });
   const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
@@ -194,7 +192,7 @@ describe("private collection visibility revalidation",()=>{
   let resolve!:(response:Response)=>void,checking=false;
   const posts:FormData[]=[];
   vi.stubGlobal("fetch",vi.fn(async(_url:string,init?:RequestInit)=>{if(init?.method==="POST"){posts.push(init.body as FormData);return Response.json({error:"stop"},{status:503});}return checking?new Promise<Response>(done=>{resolve=done;}):Response.json(data);}));
-  const {container}=await mount();await act(async()=>button(container,"Select this bottle").click());await act(async()=>button(container,"Bottle details · Private Cuvée").click());
+  const {container}=await mount();await act(async()=>button(container,"Move or add a photo").click());expect(button(container,"Bottle details · Private Cuvée").getAttribute("aria-expanded")).toBe("true");
   const time=collectionField(container,"When the photo was taken");await collectionFill(time,"2026-10-10T12:00");
   await act(async()=>collectionField(container,"I created this still image").click());
   const file=new File([new Uint8Array([1,2,3])],"owner-original.png",{type:"image/png"});const read=vi.fn(async()=>new Uint8Array([1,2,3]).buffer);Object.defineProperty(file,"arrayBuffer",{value:read});
@@ -217,7 +215,7 @@ describe("private collection visibility revalidation",()=>{
   let resolve!:(response:Response)=>void,release!:(value:ArrayBuffer)=>void,validate!:(response:Response)=>void,checking=false;
   const posts:FormData[]=[];
   const transport=vi.fn(async(_url:string,init?:RequestInit)=>{if(init?.method==="POST"){posts.push(init.body as FormData);return new Promise<Response>(done=>{validate=done;});}return checking?new Promise<Response>(done=>{resolve=done;}):Response.json(data);});vi.stubGlobal("fetch",transport);
-  const {container}=await mount();await act(async()=>button(container,"Select this bottle").click());await act(async()=>button(container,"Bottle details · Private Cuvée").click());
+  const {container}=await mount();await act(async()=>button(container,"Move or add a photo").click());expect(button(container,"Bottle details · Private Cuvée").getAttribute("aria-expanded")).toBe("true");
   await collectionFill(collectionField(container,"When the photo was taken"),"2026-10-10T12:00");await act(async()=>collectionField(container,"I created this still image").click());
   const file=new File([new Uint8Array([1,2,3])],"pending.png",{type:"image/png"});Object.defineProperty(file,"arrayBuffer",{value:()=>phase==="file"?new Promise<ArrayBuffer>(done=>{release=done;}):Promise.resolve(new Uint8Array([1,2,3]).buffer)});
   if(phase==="digest")vi.spyOn(crypto.subtle,"digest").mockImplementationOnce(()=>new Promise<ArrayBuffer>(done=>{release=done;}));

@@ -98,7 +98,7 @@ describe("capability-aware pilot home", () => {
     await act(async () => announcePilotSessionChange()); expect(press().disabled).toBe(false);
     await act(async () => press().click()); await act(async () => replies[0](new Response(null, { status: 503 })));
     // The page asks again who is here, and that read waits for their own sign-out: nothing to press meanwhile.
-    expect(press()).toBeUndefined(); expect(container.textContent).toContain("Opening your venues…");
+    expect(press()).toBeUndefined(); expect(container.textContent).toContain("Opening your wine…");
     await act(async () => replies[1](new Response(null, { status: 503 })));
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("still signed in");
   });

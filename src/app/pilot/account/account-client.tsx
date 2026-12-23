@@ -59,7 +59,7 @@ export function AccountClient() {
           <p data-testid="account-email" className="mt-xs font-serif text-subheading wrap-anywhere">
             {state.kind === "loading" ? "Checking…" : email ?? "An account without an email address"}
           </p>
-          <p className="mt-xs text-control text-ink-soft">Pours, counts and deliveries saved on this device are recorded under this account.</p>
+          <p className="mt-xs text-control text-ink-soft">What you save on this device is recorded under this account.</p>
         </section>
       )}
       {known === null ? null : !known.hasEmail

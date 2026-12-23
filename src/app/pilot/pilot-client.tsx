@@ -83,7 +83,7 @@ export function PilotClient() {
   if (state.kind === "loading") {
     return (
       <section className={CARD}>
-        <p role="status" className="text-control text-ink-soft">Opening your venues…</p>
+        <p role="status" className="text-control text-ink-soft">Opening your wine…</p>
       </section>
     );
   }
