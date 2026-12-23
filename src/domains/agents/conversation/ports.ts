@@ -39,6 +39,8 @@ export type TurnInput = {
    * (`proposal_unavailable`) before any write.
    */
   writer: ProposalWriter & Partial<CountProposalWriter>;
+  /** The person's Stop. Seen before the proposal write it fails the turn (`stopped`); after it, the outcome stands. */
+  signal?: AbortSignal;
 };
 
 /** Why a turn asked for something it may not have. Nothing was written. */
@@ -59,6 +61,7 @@ export type TurnFailure =
   | "tool_error"
   | "model_unavailable"
   | "proposal_unavailable"
+  | "stopped"
   | "context_invalid"
   | "tools_unavailable";
 
