@@ -7,6 +7,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import { selectedWorkspace, workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import type { VenueSettingsView } from "@/domains/pilot/venue-settings/contract";
+import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "../held-screen";
 import { CARD, clearSetupStorage, INPUT, PRIMARY_LINK, sendSetup, useSessionRevision, type Refused } from "../setup-api";
@@ -99,6 +100,7 @@ export function VenueSettingsClient() {
           return;
         }
         if (refused || settings.status === 401 || mayPass(settings)) { fail(settings); return; }
+        if (settings.code === ACCOUNT_CHANGED) close({ kind: "loading" });
         refused = { ...settings, accountId };
       }
     })();

@@ -383,6 +383,16 @@ describe("someone else signs in between the page's reads", () => {
     expect(alert(page)).toContain("Busy.");
   });
 
+  it("closes the earlier account's form as soon as the settings name another one, also when nothing answers after that", async () => {
+    const page = await mount();
+    await choose(page, "Currency", "EUR");
+    onRead = (read) => { account = id(people + 1); readFails = true; return read(); };
+    await returnToTab("visibility");
+    expect(page.querySelector("select, h2")).toBeNull();
+    expect(alert(page)).not.toContain("Anything you typed");
+    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
+  });
+
   it("saves nothing as another account, and takes the first one's choices off the screen", async () => {
     const page = await mount();
     await choose(page, "Currency", "EUR");
