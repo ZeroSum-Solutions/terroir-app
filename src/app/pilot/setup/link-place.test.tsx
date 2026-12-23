@@ -112,6 +112,17 @@ describe("Team from a link", () => {
     expect(container.textContent).not.toContain("Second Bistro");
     expect(container.textContent).toContain("Loading your team");
   });
+  it("hides the restaurants when someone comes back to the tab, until the check says whose they are", async () => {
+    nav.query = `businessId=${id(77)}`;
+    const container = await mount(<TeamClient />);
+    let answer!: (response: Response) => void;
+    vi.mocked(fetch).mockImplementationOnce(async () => new Promise<Response>((done) => { answer = done; }));
+    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+    expect(container.textContent).not.toContain("Second Bistro");
+    await act(async () => { answer(Response.json(status)); });
+    await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+    expect(container.textContent).toContain("Second Bistro");
+  });
   it("starts the access form at the venue the link names", async () => {
     nav.query = `businessId=${id(1)}&venueId=${id(3)}`;
     const container = await mount(<TeamClient />);

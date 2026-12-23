@@ -14,7 +14,7 @@ type Owned = SetupStatusView["owned"];
 type Load =
   | { kind: "loading" } | { kind: "signed-out" } | { kind: "no-restaurant"; works: boolean } | { kind: "disabled" }
   | { kind: "unavailable"; message: string }
-  | { kind: "choose"; owned: Owned; session: number }
+  | { kind: "choose"; owned: Owned; session: number; check: number }
   | { kind: "ready"; account: string; owned: Owned; businessId: string; businessName: string; team: TeamList | null; confirmed: Confirmed; session: number; version: number; asked: string };
 
 /**
@@ -48,7 +48,7 @@ export function TeamClient() {
       const owned = status.data.owned;
       const business = owned.find((item) => item.businessId === businessId) ?? (businessId !== null && businessId === link.businessId ? undefined : owned[0]);
       // The link names a restaurant this account doesn't own: read no team until one is picked.
-      if (!business && owned.length > 0) { setLoad({ kind: "choose", owned, session: session.changes }); return; }
+      if (!business && owned.length > 0) { setLoad({ kind: "choose", owned, session: session.changes, check: session.checks }); return; }
       if (!business) { setLoad({ kind: "no-restaurant", works: status.data.otherAccess }); return; }
       const { accountId } = status.data, { businessName } = business;
       // Before the next read: another account's page goes now, and so does the list of another restaurant.
@@ -66,7 +66,9 @@ export function TeamClient() {
     return () => controller.abort();
   }, [session.checks, session.changes, asked, businessId, link.businessId, again]);
 
-  if (load.kind === "loading" || ((load.kind === "ready" || load.kind === "choose") && load.session !== session.changes)) return <p role="status" className="text-control text-ink-soft">Loading your team…</p>;
+  if (load.kind === "loading" || ((load.kind === "ready" || load.kind === "choose") && load.session !== session.changes)
+    // A return to the tab may be someone else's, so the names go until the check answers.
+    || (load.kind === "choose" && load.check !== session.checks)) return <p role="status" className="text-control text-ink-soft">Loading your team…</p>;
   if (load.kind === "signed-out") return <p className="text-control">Sign in to manage your team. <Link href="/login" className="underline focus-ring">Sign in</Link></p>;
   if (load.kind === "unavailable") return (
     <div className="grid justify-items-start gap-md">
