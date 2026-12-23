@@ -121,14 +121,15 @@ export function saveDraft(account: string, slot: string, value: string | null): 
 
 /**
  * Removes stored setup typing and keys. With an account, only that account's are kept: what another account left in
- * this tab (or an older unscoped entry) is removed before anything is shown.
+ * this tab (or an older unscoped entry) is removed before anything is shown. A save an earlier version of the venue
+ * settings page kept under `pending` goes too: nothing reads it now.
  */
 export function clearSetupStorage(keepAccount?: string): void {
   const keep = keepAccount === undefined ? null : `${PREFIX}${keepAccount}:`;
   try {
     for (let index = sessionStorage.length - 1; index >= 0; index -= 1) {
       const name = sessionStorage.key(index);
-      if (name?.startsWith(PREFIX) && (keep === null || !name.startsWith(keep))) sessionStorage.removeItem(name);
+      if (name?.startsWith(PREFIX) && (keep === null || !name.startsWith(keep) || name.startsWith(`${keep}pending:`))) sessionStorage.removeItem(name);
     }
   } catch { /* Storage is optional. */ }
 }
