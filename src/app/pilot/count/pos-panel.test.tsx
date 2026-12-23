@@ -4,6 +4,7 @@ import { beforeEach,afterEach,describe,it,expect,vi } from "vitest";
 import { StockWorkspaceLoader } from "../service/stock-workspace";
 import { canonicalPosRequest } from "@/domains/pilot/pos/contract";
 import { PosPanel } from "./pos-panel";
+import { SALES_REFUSED } from "./pos-api";
 import { toLocalInput } from "@/lib/pilot/local-datetime";
 import { actorUserId,scope,workspace,observe,receipt,event,observation,id } from "@/domains/pilot/pos/fixtures.test-helper";
 import { beginPosOperation,clearPosOperation,advancePosOutcome,readPosRecovery,emptyPosDraft,posKey } from "@/domains/pilot/pos/recovery";
@@ -30,7 +31,7 @@ describe("manual POS source workflow",()=>{
   await click("Match sale to pour");
   expect(readPosRecovery(actorUserId,scope).journal?.label).toContain(`pour ref ${shown} ·`);
  });
- it("shows no rows or write controls without capability and never reads until explicitly opened",async()=>{const fetchMock=vi.fn().mockResolvedValue(Response.json({actorUserId,scope,permission:false,packages:[],observations:[],events:[],links:[]}));vi.stubGlobal("fetch",fetchMock);await act(async()=>root.render(<PosPanel actorUserId={actorUserId} scope={scope}/>));expect(fetchMock).not.toHaveBeenCalled();await click("Sales records");expect(container.textContent).toContain("Nothing was read");expect(container.textContent).not.toContain("Enter a sale by hand");});
+ it("shows no rows or write controls without capability and never reads until explicitly opened",async()=>{const fetchMock=vi.fn().mockResolvedValue(Response.json({actorUserId,scope,permission:false,packages:[],observations:[],events:[],links:[]}));vi.stubGlobal("fetch",fetchMock);await act(async()=>root.render(<PosPanel actorUserId={actorUserId} scope={scope}/>));expect(fetchMock).not.toHaveBeenCalled();await click("Sales records");expect(container.textContent).toContain(SALES_REFUSED);expect(container.textContent).not.toContain("Enter a sale by hand");});
  it("blocks scope navigation on corrupt storage without erasing a retained attempt",async()=>{localStorage.setItem(posKey(actorUserId,scope),"corrupt");vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json(workspace)));await mount();expect(window.dispatchEvent(new CustomEvent("terroir:workspace-navigation",{cancelable:true}))).toBe(false);await click("Try saving sales edits again");expect(localStorage.getItem(posKey(actorUserId,scope))).toBe("corrupt");});
 });
 
@@ -57,7 +58,7 @@ it("purges old POS evidence when only reconciliation permission is revoked while
  await act(async()=>root.render(<StockWorkspaceLoader preserveOnRefresh>{()=> <PosPanel actorUserId={actorUserId} scope={scope}/>}</StockWorkspaceLoader>));
  await click("Sales records");expect(container.textContent).toContain(observation.sourceEventId);checking=true;
  await act(async()=>window.dispatchEvent(new CustomEvent("terroir:session-changed",{detail:{reason:"visibility"}})));
- expect(container.textContent).not.toContain(observation.sourceEventId);expect(container.textContent).toContain("You no longer have access to sales records here");expect(container.querySelector("article")).toBeNull();
+ expect(container.textContent).not.toContain(observation.sourceEventId);expect(container.textContent).toContain(SALES_REFUSED);expect(container.querySelector("article")).toBeNull();
 });
 
 it.each([413,503])("says the access check failed, and offers a retry, when returning to the tab gets a %i that doesn't confirm access",async status=>{

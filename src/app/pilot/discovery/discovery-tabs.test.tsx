@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import { adviceStorageKey, emptyAssertion, readAdviceDraft, type AdviceDraft } from "@/domains/pilot/advice/recovery";
 import { assertion, candidate, id, scope } from "@/domains/pilot/advice/fixtures.test-helper";
+import { DISCOVER_TOO_LARGE_MESSAGE } from "@/domains/pilot/advice/limits";
 import { emitProposalChanged } from "@/lib/pilot/assistant-events";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("motion/react", () => { const element = (tag: string) => function MockMotion(props: Record<string, unknown>) { const { children, initial: _i, layout: _l, layoutId: _id, layoutDependency: _d, onLayoutAnimationComplete: _o, animate: _a, transition: _t, whileTap: _w, ...dom } = props; return createElement(tag, dom, children as ReactNode); }; return { motion: { button: element("button"), section: element("section"), span: element("span") } }; });
@@ -81,7 +82,7 @@ describe("two tabs that changed the same saved work", () => {
 });
 
 describe("work held in this tab while stock can't be read", () => {
-  const refuse = (status: number) => () => Response.json({ message: "No" }, { status });
+  const refuse = (status: number) => () => Response.json(status === 413 ? { message: DISCOVER_TOO_LARGE_MESSAGE, scope } : { message: "No" }, { status });
   /** Coming back to this tab reads stock again. */
   const comeBack = () => act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
   /** Two tabs differ, and then the stock behind the page stops loading. */
@@ -92,12 +93,12 @@ describe("work held in this tab while stock can't be read", () => {
     load = refuse(status); await comeBack();
     expect(field("Which label, tasting or document")).toBeNull(); expect(mayLeave()).toBe(false);
   }
-  it.each([[413, "more wines or recorded facts than Discover can show"], [403, "This account can't see stock here"]])("lets the person choose a version and leave after a %s", async (status, words) => {
-    await lockedOut(status); await press("Check saved work again");
-    expect(container.textContent).toContain("Saved: Label B"); expect(container.textContent).toContain("This tab: Label A"); expect(container.textContent).not.toContain("no longer in stock");
+  it("lets the person choose a version and leave when their own list is too large to show", async () => {
+    await lockedOut(413); await press("Check saved work again");
+    expect(container.textContent).toContain("Saved: Label B"); expect(container.textContent).toContain("This tab: Label A"); expect(container.textContent).toContain("can’t be named while stock can’t be read"); expect(container.textContent).not.toContain("Wine 20");
     await press("Use this tab’s version");
     expect(readAdviceDraft(scope).assertion.sourceRef).toBe("Label A"); expect(mayLeave()).toBe(true);
-    expect(container.textContent).toContain(words); expect(container.textContent).not.toContain("Loading wines"); expect(container.textContent).toContain("You can leave this page.");
+    expect(container.textContent).toContain("more wines or recorded facts than Discover can show"); expect(container.textContent).not.toContain("Loading wines"); expect(container.textContent).toContain("You can leave this page.");
   });
   it("saves the held work without a question when the saved version did not change", async () => {
     await show(); await openForm();
@@ -107,9 +108,9 @@ describe("work held in this tab while stock can't be read", () => {
     expect(readAdviceDraft(scope).assertion.sourceRef).toBe("Label A"); expect(mayLeave()).toBe(true); expect(container.textContent).not.toContain("Two versions");
   });
   it("never shows held work after someone else may have signed in", async () => {
-    await lockedOut(403); await act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); });
-    await press("Check saved work again");
-    expect(container.textContent).not.toContain("Label A"); expect(container.textContent).not.toContain("Label B"); expect(container.textContent).toContain("signed in to the same account");
+    await lockedOut(413); await press("Check saved work again"); expect(container.textContent).toContain("This tab: Label A");
+    load = () => new Promise(() => {}); await act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); });
+    expect(container.textContent).not.toContain("Label A"); expect(container.textContent).not.toContain("Label B"); expect(container.textContent).toContain("Loading wines in stock");
     expect(mayLeave()).toBe(false); expect(readAdviceDraft(scope)).toEqual(draft("Label B"));
   });
 });
@@ -189,6 +190,24 @@ describe("stock that moved while Discover was open", () => {
     await act(async () => emitProposalChanged({ businessId: scope.tenantId, venueId: id(99) })); expect(loads).toBe(1);
     await act(async () => emitProposalChanged({ businessId: scope.tenantId, venueId: scope.venueId! }));
     expect(loads).toBe(2); expect(card("Wine 20").textContent).toContain("12sealed bottles");
+  });
+  it("doesn't read another place's stock again for a change that waited here", async () => {
+    const other = { ...scope, venueId: id(98) }, at = (s: typeof scope) => `?businessId=${s.tenantId}&venueId=${s.venueId}`;
+    const stockAt = (s: typeof scope) => () => Response.json({ scope: s, title: "Authorized venue", observedAt: "2026-10-11T12:00:00Z", canAssertFacts: true, providerStatus: "configured", candidates: stock });
+    load = stockAt(scope); await act(async () => root.render(<DiscoveryClient selectionQuery={at(scope)} />));
+    let late: (r: Response) => void = () => {}; post = () => new Promise(r => { late = r; }); await press("Check stock again", card("Wine 20"));
+    await act(async () => emitProposalChanged({ businessId: scope.tenantId, venueId: scope.venueId! })); expect(loads).toBe(1);
+    load = stockAt(other); await act(async () => root.render(<DiscoveryClient selectionQuery={at(other)} />)); expect(loads).toBe(2);
+    await act(async () => late(Response.json({ scope, packageId: id(20), checkedAt: new Date().toISOString(), available: false, sealedPackages: 0, openBottles: 0, destination: null, seller: "unavailable" })));
+    expect(card("Wine 20").textContent).toContain("6sealed bottles"); expect(container.textContent).not.toContain("no longer available"); expect(loads).toBe(2);
+    post = () => Response.json({ message: "x" }, { status: 503 }); await press("Check stock again", card("Wine 20")); expect(loads).toBe(2);
+  });
+  it("ignores a refusal from before the person went to another place and came back", async () => {
+    const other = { ...scope, venueId: id(98) }, at = (s: typeof scope) => `?businessId=${s.tenantId}&venueId=${s.venueId}`;
+    const stockAt = (s: typeof scope) => () => Response.json({ scope: s, title: "Authorized venue", observedAt: "2026-10-11T12:00:00Z", canAssertFacts: true, providerStatus: "configured", candidates: stock });
+    const go = async (s: typeof scope) => { load = stockAt(s); await act(async () => root.render(<DiscoveryClient selectionQuery={at(s)} />)); };
+    await go(scope); let late: (r: Response) => void = () => {}; post = () => new Promise(r => { late = r; }); await press("Check stock again", card("Wine 20"));
+    await go(other); await go(scope); await act(async () => late(Response.json({ message: "No" }, { status: 403 }))); expect(card("Wine 20").textContent).toContain("sealed bottles");
   });
   it("lets a send that is on its way finish before it reads stock again", async () => {
     let answer: (r: Response) => void = () => {};
