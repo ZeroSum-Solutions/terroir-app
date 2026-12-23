@@ -1,5 +1,5 @@
 import { describe,it,expect,vi,afterEach } from "vitest";
-import { submitAssertion,recheckWine,requestAdvice,loadDiscovery } from "./discovery-api";
+import { submitAssertion,recheckWine,requestAdvice,loadDiscovery,DiscoveryRefusedError } from "./discovery-api";
 import { assertion,receipt,scope,candidate,request,id } from "@/domains/pilot/advice/fixtures.test-helper";
 afterEach(()=>vi.unstubAllGlobals());
 describe("discovery client strict receipts and handoff",()=>{
@@ -23,5 +23,9 @@ describe("discovery client strict receipts and handoff",()=>{
   vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json({private:"SYNTHETIC_NOT_FOR_ERROR_COPY"})));
   await expect(loadDiscovery("")).rejects.toThrow("The stock list couldn't be read. Try again.");
  });
-
+ it("does not blame the chosen place when the stock itself can't be read",async()=>{
+  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({message:"x"},{status:503})));const failed=await loadDiscovery("").catch((e:Error)=>e) as Error;
+  expect(failed.message).toBe("The stock list can't be read right now. Nothing has changed. Try again in a moment.");expect(failed).not.toBeInstanceOf(DiscoveryRefusedError);
+  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({message:"x"},{status:400})));await expect(loadDiscovery("")).rejects.toThrow("Choose where to look");
+ });
 });
