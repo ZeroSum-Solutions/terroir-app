@@ -137,6 +137,18 @@ it("tells the server when something else was asked since the last answer and ref
   ]);
 });
 
+it.each(["fails", "is stopped"])("still tells the server so when the short answer itself %s and is asked again", async (how) => {
+  await sheet.ask(RECEIVE);
+  sheet.server.turn.mockImplementationOnce(() => jsonResponse({ message: "Wait, then ask again." }, 429));
+  await sheet.ask("I counted two cases.");
+  sheet.server.turn.mockImplementationOnce(() => (how === "fails" ? jsonResponse({ message: "Not available." }, 503) : never()));
+  await sheet.ask("12");
+  if (how === "is stopped") await sheet.click("Stop");
+  await sheet.settle(4000);
+  await sheet.ask("12");
+  expect(sheet.asked().slice(2).map((body) => [body.turn, body.message, body.interrupted])).toEqual([[2, "12", true], [2, "12", true]]);
+});
+
 it("says what Retry sends when a starter failed while other words wait in the box", async () => {
   await sheet.type(RECEIVE);
   sheet.server.turn.mockImplementationOnce(() => jsonResponse({ message: "Not available." }, 429));

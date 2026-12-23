@@ -81,12 +81,15 @@ export function remember(open: readonly OpenQuestion[], attempt: TurnAttempt, se
 
 /**
  * After looking for a stopped question that the server doesn't hold. In a chat
- * that had started, the next question takes its number, so it can't be taken
- * twice and is let go. A first question is kept as missing, with every earlier
- * try under the same key.
+ * that had started, the next question takes its number, so none of those asked
+ * under it can be taken twice: they are only kept as said. A first question is
+ * kept as missing, with every earlier try under the same key.
  */
 export function notFound(open: readonly OpenQuestion[], attempt: TurnAttempt, sentAt: number): OpenQuestion[] {
-  if (attempt.conversationId) return remember(withoutTurn(open, attempt), attempt, sentAt, false);
+  if (attempt.conversationId) {
+    const said = open.map((item) => (sameTurn(item.attempt, attempt) ? { attempt: item.attempt, sentAt: item.sentAt, unsure: false, held: false } : item));
+    return remember(said, attempt, sentAt, false);
+  }
   return remember(open, attempt, sentAt, true).map((item) => (item.unsure && sameTurn(item.attempt, attempt) ? { ...item, missing: true } : item));
 }
 
