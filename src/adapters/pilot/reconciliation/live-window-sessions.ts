@@ -31,6 +31,16 @@ export const MISSING_OPENING_ONE =
   "Opening count is missing for this package, so expected stock and variance are unavailable.";
 export const MISSING_OPENING_ALL =
   "Opening count is missing for every package in the closing count, so expected stock and variance are unavailable.";
+export const NO_POS_ACCESS =
+  "POS reconciliation access is not assigned, so POS sales, voids, links, and commercial variance are unavailable.";
+export const HISTORY_TOO_LONG =
+  "The count before this one is too far back, or the venue too busy since then, to read safely, so expected stock and variance are unavailable.";
+export const SAME_CUTOFF =
+  "Two counts of this wine carry the same time, so expected stock and variance are unavailable.";
+export const UNDONE_CLOSING =
+  "This closing count was undone, so expected stock and variance are unavailable for it.";
+export const UNDONE_LIST_FULL =
+  "This venue has more recorded counts than the undo list can show, so it cannot be confirmed that these counts still stand. Expected stock and variance are unavailable.";
 
 export function unmappedCompleteness(includePos: boolean): UnmappedPosCompleteness {
   return includePos

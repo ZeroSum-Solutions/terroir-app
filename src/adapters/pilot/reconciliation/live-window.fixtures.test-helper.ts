@@ -10,6 +10,8 @@ export const OPEN_AT = "2026-12-20T16:00:00.000000Z";
 export const CLOSE_AT = "2026-12-20T23:30:00.000000Z";
 export const NOW = () => new Date("2026-12-20T23:35:00.000Z");
 
+export const UNDONE_LIST_RPC = "pilot_agent_list_proposals_by_kind";
+
 export type TableMap = Record<string, { data: unknown; error: unknown }>;
 export type RecordedQuery = {
   table: string;
@@ -29,10 +31,18 @@ function compareBound(value: unknown, bound: string): number {
   return str < bound ? -1 : str > bound ? 1 : 0;
 }
 
-export function stubDb(tables: TableMap) {
+/** The caller's own grant: a venue grant that may view the catalog, unless a test supplies another. */
+const DEFAULT_GRANTS = [{
+  actor_id: SCOPE.actorId, tenant_id: SCOPE.tenantId, tenant_kind: "business",
+  scope_kind: "venue", venue_id: SCOPE.venueId, can_view_catalog: true, revoked_at: null,
+}];
+
+export function stubDb(given: TableMap) {
+  const tables: TableMap = { scope_grants: { data: DEFAULT_GRANTS, error: null }, ...given };
   const queried: string[] = [];
   const queries: RecordedQuery[] = [];
-  const rpc = vi.fn(async () => ({ data: null, error: null }));
+  // RPC answers are looked up by function name; the only one this reader calls lists count proposals.
+  const rpc = vi.fn(async (name: string) => tables[name] ?? { data: name === UNDONE_LIST_RPC ? [] : null, error: null });
   const client = {
     rpc,
     from(table: string) {
@@ -45,6 +55,7 @@ export function stubDb(tables: TableMap) {
       const chain: Record<string, unknown> = {};
       chain.select = () => chain;
       chain.eq = (col: string, val: unknown) => { record.eqs.push([col, val]); return chain; };
+      chain.is = (col: string, val: unknown) => { record.eqs.push([col, val]); return chain; };
       chain.order = (col: string) => { orderBy = col; return chain; };
       chain.range = (from: number, to: number) => { rangeLimit = [from, to]; return chain; };
       chain.in = (col: string, vals: string[]) => { record.ins.push([col, vals]); return chain; };

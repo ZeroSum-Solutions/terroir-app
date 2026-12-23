@@ -25,6 +25,18 @@ export type ReconciliationCandidateView = {
   citations: EvidenceCitation[];
 };
 
+/** The two counts one package was compared between. Live reads only. */
+export type PackageWindow = {
+  /** Null when no opening count exists. */
+  openingAt: string | null;
+  cutoff: string;
+  /** `first_delivery`: the wine had no stock at openingAt because all of it arrived later. */
+  openingBasis: "count" | "first_delivery" | "none";
+  /** Every part of each count, oldest first. */
+  openingSessionIds: string[];
+  closingSessionIds: string[];
+};
+
 export type ScopedPackageAvailable = {
   status: "available";
   packageId: string;
@@ -44,6 +56,7 @@ export type ScopedPackageAvailable = {
   candidates: ReconciliationCandidateView[];
   citations: EvidenceCitation[];
   count: Balance["count"];
+  window?: PackageWindow;
 };
 
 export type ScopedPackageUnavailable = {
@@ -63,6 +76,7 @@ export type ScopedPackageUnavailable = {
   evidenceIds: string[];
   citations: EvidenceCitation[];
   count: Unavailable["count"];
+  window?: PackageWindow;
 };
 
 export type ScopedPackageReconciliation = ScopedPackageAvailable | ScopedPackageUnavailable;
