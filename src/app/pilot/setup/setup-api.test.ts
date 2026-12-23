@@ -1,5 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { clearSetupStorage, readDraft, requestKeyFor, saveDraft, settleRequestKey, type Sent } from "./setup-api";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { READ_LIMIT_MS, READ_TIMEOUT_MESSAGE } from "@/lib/pilot/read-fetch";
+import { clearSetupStorage, readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, type Sent } from "./setup-api";
 
 const ACCOUNT = "00000000-0000-4000-8000-0000000000a1";
 const OTHER = "00000000-0000-4000-8000-0000000000b2";
@@ -8,6 +10,45 @@ const body = { businessName: "North", venueName: "Bar", places: [] };
 const refused = (status: number, code: string): Sent<unknown> => ({ ok: false, status, code, message: "" });
 
 afterEach(() => sessionStorage.clear());
+
+describe("a slow connection", () => {
+  const URL = "/api/pilot/setup";
+  const never = () => new Promise<never>(() => undefined);
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it.each([
+    ["never answers", never],
+    ["stops halfway through its answer", async () => ({ ok: true, status: 200, json: never })],
+  ])("ends a read that %s at the limit and says why", async (_how, answer) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(answer));
+    const settled = vi.fn();
+    void sendSetup(URL, z.object({})).then(settled);
+    await vi.advanceTimersByTimeAsync(READ_LIMIT_MS - 1);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toHaveBeenCalledWith({ ok: false, status: 0, code: "TIMEOUT", message: READ_TIMEOUT_MESSAGE });
+  });
+
+  it("never cuts a write short, because it may already be saved", async () => {
+    vi.useFakeTimers();
+    const send = vi.fn((_url: string, _init?: RequestInit) => never());
+    vi.stubGlobal("fetch", send);
+    const settled = vi.fn();
+    void sendSetup(URL, z.object({}), { body: {} }).then(settled);
+    await vi.advanceTimersByTimeAsync(READ_LIMIT_MS * 10);
+    expect(settled).not.toHaveBeenCalled();
+    expect(send.mock.calls[0][1]?.signal?.aborted ?? false).toBe(false);
+  });
+
+  it("stays quiet when the page stops the read itself", async () => {
+    vi.stubGlobal("fetch", vi.fn(never));
+    const page = new AbortController();
+    const sent = sendSetup(URL, z.object({}), { signal: page.signal });
+    page.abort();
+    expect(await sent).toMatchObject({ ok: false, code: "ABORTED", message: "" });
+  });
+});
 
 describe("request keys after an answer", () => {
   it("drops the key after a refusal, so a lost-access replay is never sent again", () => {

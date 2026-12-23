@@ -2,6 +2,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { announcePilotSessionChange, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { READ_LIMIT_MS, READ_TIMEOUT_MESSAGE } from "@/lib/pilot/read-fetch";
 import { TeamClient } from "./team-client";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
@@ -59,6 +60,29 @@ function type(element: Element | null, value: string) {
 const button = (container: Element, text: string) => [...container.querySelectorAll("button")].find((item) => item.textContent === text);
 
 describe("team access", () => {
+  it("says a list that never answers is taking too long, and tries again when asked", async () => {
+    vi.useFakeTimers();
+    try {
+      routes = { "GET /api/pilot/setup": () => new Promise<Response>(() => undefined) };
+      const container = document.createElement("div"); document.body.append(container);
+      const root = createRoot(container); roots.push(root);
+      await act(async () => root.render(<TeamClient />));
+      await act(async () => { await vi.advanceTimersByTimeAsync(READ_LIMIT_MS); });
+      expect(container.querySelector("[role=alert]")?.textContent).toBe(READ_TIMEOUT_MESSAGE);
+      routes = { "GET /api/pilot/setup": () => Response.json(status), "GET /api/pilot/team": () => Response.json(listed([me, server])) };
+      await act(async () => button(container, "Try again")!.click());
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(container.textContent).toContain("owner@example.test (you)");
+      // A return to the tab on weak Wi-Fi must not take away a page someone is typing in.
+      routes = { "GET /api/pilot/setup": () => new Promise<Response>(() => undefined) };
+      const field = container.querySelector("input[type=email]") as HTMLInputElement;
+      await act(async () => type(field, "Half typed"));
+      await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(READ_LIMIT_MS); });
+      expect((container.querySelector("input[type=email]") as HTMLInputElement | null)?.value).toBe("Half typed");
+    } finally { vi.useRealTimers(); }
+  });
+
   it("lists access with venue-style dates and never offers to change your own", async () => {
     routes = { "GET /api/pilot/setup": () => Response.json(status), "GET /api/pilot/team": () => Response.json(listed([me, server])) };
     const container = await mount();

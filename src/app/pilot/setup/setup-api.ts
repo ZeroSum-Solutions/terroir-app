@@ -3,24 +3,32 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { z } from "zod";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
+import { limitRead, ReadTimeoutError } from "@/lib/pilot/read-fetch";
 
 export const INPUT = "mt-xs min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
 export const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card";
 export const PRIMARY_LINK = "inline-flex min-h-11 items-center gap-sm rounded-pill [background:var(--t-merlot-gradient)] [box-shadow:var(--t-shadow-merlot)] px-lg text-control font-semibold text-white transition-colors hover:[background:var(--t-merlot-gradient-hover)] focus-ring";
 
-export type Sent<T> =
-  | { ok: true; data: T }
-  | { ok: false; status: number; code: string; message: string };
+export type Refused = { ok: false; status: number; code: string; message: string };
+export type Sent<T> = { ok: true; data: T } | Refused;
 
 const OFFLINE = "We couldn't reach Terroir. Check the connection and try again. Nothing new was saved unless the page says so.";
 
-/** Sends one request and reads the route's `{ code, message }` refusal shape. Never throws. */
+type Answer = { response: Response; payload: unknown };
+async function answerOf(url: string, init: RequestInit): Promise<Answer> {
+  const response = await fetch(url, init);
+  return { response, payload: await response.json().catch(() => null) };
+}
+
+/**
+ * Sends one request and reads the route's `{ code, message }` refusal shape. Never throws. Without a body it is a
+ * read, which ends at the shared time limit. A send never does: it may already be saved.
+ */
 export async function sendSetup<T>(url: string, schema: z.ZodType<T>, options: { body?: unknown; signal?: AbortSignal } = {}): Promise<Sent<T>> {
   try {
-    const response = await fetch(url, options.body === undefined
-      ? { cache: "no-store", signal: options.signal }
-      : { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(options.body), signal: options.signal });
-    const payload: unknown = await response.json().catch(() => null);
+    const { response, payload } = options.body === undefined
+      ? await limitRead((signal) => answerOf(url, { cache: "no-store", signal }), options.signal)
+      : await answerOf(url, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(options.body), signal: options.signal });
     if (response.ok) {
       const parsed = schema.safeParse(payload);
       return parsed.success ? { ok: true, data: parsed.data } : { ok: false, status: 502, code: "SETUP_UNREADABLE", message: "Terroir sent an answer this page can't read. Reload to see what was saved." };
@@ -30,6 +38,7 @@ export async function sendSetup<T>(url: string, schema: z.ZodType<T>, options: {
     return { ok: false, status: response.status, code: typeof body.code === "string" ? body.code : `HTTP_${response.status}`, message };
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") return { ok: false, status: 0, code: "ABORTED", message: "" };
+    if (error instanceof ReadTimeoutError) return { ok: false, status: 0, code: "TIMEOUT", message: error.message };
     return { ok: false, status: 0, code: "OFFLINE", message: OFFLINE };
   }
 }

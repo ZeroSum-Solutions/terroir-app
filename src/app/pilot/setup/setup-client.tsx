@@ -1,20 +1,21 @@
 "use client";
 
 import Link from "next/link";
+import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import { useEffect, useState } from "react";
 import { setupStatusViewSchema, type SetupStatusView } from "@/domains/setup/onboarding-contract";
 import { workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { CreateRestaurantForm } from "./create-restaurant-form";
 import { NextSteps } from "./next-steps";
-import { CARD, INPUT, PRIMARY_LINK, clearSetupStorage, sendSetup, useSessionRevision } from "./setup-api";
+import { CARD, INPUT, PRIMARY_LINK, clearSetupStorage, sendSetup, useSessionRevision, type Refused } from "./setup-api";
 import { AddVenueForm, VenueEditor } from "./venue-panel";
 import { WineEntry } from "./wine-entry";
 
 type Load =
   | { kind: "loading" } | { kind: "signed-out" }
   | { kind: "unavailable"; message: string }
-  | { kind: "ready"; status: SetupStatusView; contexts: WorkspaceContext[]; session: number };
+  | { kind: "ready"; status: SetupStatusView; contexts: WorkspaceContext[]; session: number; asked: number };
 
 /**
  * The page follows what the server says the account has, so a reload, another tab or a lost answer resumes at the
@@ -28,22 +29,24 @@ export function SetupClient() {
   const [businessId, setBusinessId] = useState<string | null>(null);
   const [venueId, setVenueId] = useState<string | null>(null);
   useEffect(() => {
+    // Coming back to the tab only reads again: when that takes too long, the page someone may be typing in stays.
+    const failed = (sent: Refused) => setLoad((shown) => sent.code === "TIMEOUT" && shown.kind === "ready" && shown.session === session.changes && shown.asked === reload ? shown
+      : sent.status === 401 ? { kind: "signed-out" } : { kind: "unavailable", message: sent.message });
     const controller = new AbortController();
     void (async () => {
       const status = await sendSetup("/api/pilot/setup", setupStatusViewSchema, { signal: controller.signal });
       if (controller.signal.aborted) return;
       if (status.ok) clearSetupStorage(status.data.accountId);
-      if (!status.ok) {
-        setLoad(status.status === 401 ? { kind: "signed-out" } : { kind: "unavailable", message: status.message });
-        return;
-      }
-      let contexts: WorkspaceContext[] = [];
+      if (!status.ok) { failed(status); return; }
+      let contexts: WorkspaceContext[] | null = [];
       if (status.data.owned.length > 0) {
         const workspaces = await sendSetup("/api/pilot/workspaces", workspacesSchema, { signal: controller.signal });
         if (controller.signal.aborted) return;
-        if (workspaces.ok) contexts = workspaces.data.contexts;
+        contexts = workspaces.ok ? workspaces.data.contexts : null;
       }
-      setLoad({ kind: "ready", status: status.data, contexts, session: session.changes });
+      // When only the workspaces can't be read, the next steps already on the page stay as they were.
+      setLoad((shown) => ({ kind: "ready", status: status.data, session: session.changes, asked: reload,
+        contexts: contexts ?? (shown.kind === "ready" && shown.session === session.changes && shown.status.accountId === status.data.accountId ? shown.contexts : []) }));
     })();
     return () => controller.abort();
   }, [session.checks, session.changes, reload]);
@@ -51,7 +54,12 @@ export function SetupClient() {
 
   if (load.kind === "loading" || (load.kind === "ready" && load.session !== session.changes)) return <p role="status" className="text-control text-ink-soft">Loading your setup…</p>;
   if (load.kind === "signed-out") return <p className="text-control">Sign in to set up your restaurant. <Link href="/login" className="underline focus-ring">Sign in</Link></p>;
-  if (load.kind === "unavailable") return <p role="alert" className="text-control text-risk-ink">{load.message} Reload the page to try again.</p>;
+  if (load.kind === "unavailable") return (
+    <div className="grid justify-items-start gap-md">
+      <p role="alert" className="text-control text-risk-ink">{load.message}</p>
+      <PressButton onClick={() => { setLoad({ kind: "loading" }); refresh(); }}>Try again</PressButton>
+    </div>
+  );
   const { status, contexts } = load;
   const account = status.accountId;
   if (status.actor === "disabled") return <p role="alert" className={CARD}>This account is turned off. Ask the restaurant&apos;s owner to check it.</p>;
