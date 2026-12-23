@@ -60,7 +60,8 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
         const record = await readPrivateCost(partition, pointer?.id); if (token !== generation.current || epoch !== validation.current) return;
         if (pointer && !record) throw new Error("cost_record_missing");
         if (record && record.state !== "abandoned") {
-          if (legacyRef.current || !keepRecoveredPointer(record, pointer)) throw new Error("cost_recovery_conflict");
+          if (legacyRef.current || !await keepRecoveredPointer(record, pointer)) throw new Error("cost_recovery_conflict");
+          if (token !== generation.current || epoch !== validation.current) return;
           recordId.current = record.id; restoreRef.current(costFreeDraft(record.draft));
           update({ verification: "verified", checking: false, allowed: true, record, draft: record.draft, boundPending: record.state !== "draft", notice: NOTE.costBack });
         } else {
@@ -89,7 +90,8 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
         const pointer = readCostPointer(partition), recovered = await readPrivateCost(partition, pointer?.id); if (!matches()) return false;
         if (pointer && !recovered) throw new Error("cost_record_missing");
         if (recovered && recovered.state !== "abandoned") {
-          if (legacyRef.current || !keepRecoveredPointer(recovered, pointer)) throw new Error("cost_recovery_conflict");
+          if (legacyRef.current || !await keepRecoveredPointer(recovered, pointer)) throw new Error("cost_recovery_conflict");
+          if (!matches()) return false;
           recordId.current = recovered.id; restoreRef.current(costFreeDraft(recovered.draft));
           update({ record: recovered, draft: recovered.draft, boundPending: recovered.state !== "draft" });
         } else if (recovered) finishDiscard(recovered, pointer);
@@ -128,11 +130,12 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
       if (current.current.blocked || current.current.verification !== "verified") throw new Error("cost_retention_unresolved");
       const existing = current.current.record;
       if (existing && (existing.id !== id || existing.state !== "draft")) throw new Error("cost_pending_immutable");
-      const asked = readCostPointer(partition);
+      const believed = existing ? { id: existing.id, revision: existing.revision } : null;
       const record = await writePrivateCost(partition, { action: "save", id, expectedRevision: existing?.revision ?? 0, draft });
       if (!valid()) throw new Error("cost_identity_changed"); intentCheck();
       await authorization.current.promise; if (!valid()) throw new Error("cost_identity_changed"); intentCheck();
-      if (!keepRecoveredPointer(record, asked)) throw new Error("cost_pointer_unavailable");
+      if (!await keepRecoveredPointer(record, believed)) throw new Error("cost_pointer_unavailable");
+      if (!valid()) throw new Error("cost_identity_changed");
       savedVersion.current = version; update({ record }); return record;
     });
     serial.current = request.catch(error => { fail(error, token); }).finally(() => settle(token)); return request;
@@ -190,19 +193,18 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
         return value.record;
       }
       if (!value.draft.costConfirmed) throw new Error("cost_review_required");
-      let asked: CostPointer | null = null;
       const normalized = { ...value.draft, costAmount: value.draft.costAmount.trim(), sourceRef: submission.sourceRef };
       update({ draft: normalized }); const record = await enqueue(normalized, intent.check); intent.check(); await serial.current; intent.check();
       const request = serial.current.then(() => {
         intent.check(); if (current.current.record?.id !== intent.id || current.current.blocked) throw new Error("cost_intent_cancelled");
-        asked = readCostPointer(intent.partition); update({ boundPending: true });
+        update({ boundPending: true });
         return writePrivateCost(intent.partition, { action: "prepare", id: intent.id, expectedRevision: record.revision,
           submission: expectedSubmission });
       });
       serial.current = request.catch(error => { fail(error, intent.token, intent.epoch); });
       const prepared = await request; intent.check();
       if (!["prepared", "recorded"].includes(prepared.state) || JSON.stringify(prepared.submission) !== JSON.stringify(expectedSubmission) || JSON.stringify(prepared.draft) !== JSON.stringify(costDraftSchema.parse(normalized))) throw new Error("cost_request_changed");
-      if (!keepRecoveredPointer(prepared, asked)) throw new Error("cost_pointer_unavailable");
+      if (!await keepRecoveredPointer(prepared, { id: intent.id, revision: record.revision })) throw new Error("cost_pointer_unavailable");
       update({ record: prepared, draft: prepared.draft }); return prepared;
     } catch (error) { fail(error, intent.token, intent.epoch); throw new Error("cost_prepare_unavailable"); }
     finally { if (intent.sameLifetime()) update({ phase: "idle", retentionUncertain: current.current.blocked || current.current.outstanding > 0 || savedVersion.current !== localVersion.current }); }
@@ -218,11 +220,11 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
       if (remote && remote.state !== "draft") {
         if (JSON.stringify(remote.draft) !== JSON.stringify(desired)) throw new Error("cost_prepared_review_conflict");
         if (remote.state === "abandoned") return finishDiscard(remote, asked, NOTE.costDiscarded);
-        if (!keepRecoveredPointer(remote, asked)) throw new Error("cost_pointer_unavailable"); update({ record: remote, draft: remote.draft, blocked: false, boundPending: true, notice: NOTE.sendingBack });
+        if (!await keepRecoveredPointer(remote, asked)) throw new Error("cost_pointer_unavailable"); update({ record: remote, draft: remote.draft, blocked: false, boundPending: true, notice: NOTE.sendingBack });
         savedVersion.current = localVersion.current; return true;
       }
       intent.check(); const retained = await writePrivateCost(intent.partition, { action: "save", id: intent.id, expectedRevision: remote?.revision ?? 0, draft: desired }); intent.check();
-      if (!keepRecoveredPointer(retained, asked)) throw new Error("cost_pointer_unavailable");
+      if (!await keepRecoveredPointer(retained, asked)) throw new Error("cost_pointer_unavailable");
       savedVersion.current = localVersion.current; update({ record: retained, draft: desired, blocked: false, boundPending: false, notice: NOTE.costKept }); return true;
     } catch (error) { fail(error, intent.token, intent.epoch); return false; }
     finally { if (intent.sameLifetime()) update({ phase: "idle", retentionUncertain: current.current.blocked || current.current.outstanding > 0 || savedVersion.current !== localVersion.current }); }

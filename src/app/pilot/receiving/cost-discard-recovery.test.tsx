@@ -118,9 +118,10 @@ const extra: Root[] = [];
 async function closeAll() { for (const item of extra.splice(0)) await act(async () => item.unmount()); await unmount(); }
 /** The server answers at once, but every answer to a check of a cost arrives only when the returned function runs. */
 function delayCostChecks() {
-  let arrive = () => {}, asked = 0; const wait = new Promise<void>(resolve => { arrive = resolve; });
-  vi.mocked(fetch).mockImplementation(async (raw, init) => { const answer = await server(raw, init); if (String(raw).includes("/cost-draft") && !init?.body) { asked++; await wait; } return answer; });
-  return { asked: () => asked, arrive: async () => { await act(async () => arrive()); await settle(); } };
+  let arrive = () => {}, asked = 0, delaying = true; const wait = new Promise<void>(resolve => { arrive = resolve; });
+  vi.mocked(fetch).mockImplementation(async (raw, init) => { const answer = await server(raw, init); if (delaying && String(raw).includes("/cost-draft") && !init?.body) { asked++; await wait; } return answer; });
+  // Checks asked after this one are answered at once: only the ones already out are late.
+  return { asked: () => asked, onlyThese: () => { delaying = false; }, arrive: async () => { await act(async () => arrive()); await settle(); } };
 }
 const UNFINISHED = "The unsent cost was discarded, but this browser couldn’t open its row for changes again. Finish discarding before you go on.";
 const CHANGED = "This receipt changed in another window. Reload this page before you go on.";
@@ -231,7 +232,7 @@ describe("a cost discard with a second window open", () => {
     ["try at keeping the cost", async () => { const other = await openSecond(), late = delayCostChecks(); await act(async () => { void other.value.cost.retryRetention(); }); await settle(); return late; }],
   ] as const;
   it.each(checks)("keeps the cost added after the discard when the other window’s %s is answered late", async (_name, ask) => {
-    await prepareSix("lost"); const first = record!.id, late = await ask(); expect(late.asked()).toBeGreaterThan(0);
+    await prepareSix("lost"); const first = record!.id, late = await ask(); expect(late.asked()).toBeGreaterThan(0); late.onlyThese();
     await act(async () => { expect(await value.cost.abandon()).toBe(true); });
     await act(async () => value.delivery.confirm()); await act(async () => value.cost.enable()); await act(async () => value.cost.setAmount("20.00")); await act(async () => value.cost.setConfirmed(true));
     await sendSix("answer lost"); const second = record!.id, kept = pointer(); expect(second).not.toBe(first); expect(JSON.parse(kept!).id).toBe(second);

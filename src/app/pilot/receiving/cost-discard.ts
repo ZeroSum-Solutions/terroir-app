@@ -1,7 +1,7 @@
 import { readDeliveryDraft } from "@/domains/pilot/receiving/delivery-storage";
 import type { PrivateCostRecord } from "@/domains/pilot/receiving/cost-contract";
 import type { ReceivingScope } from "@/domains/pilot/receiving/review-draft";
-import { clearCostPointer, readCostPointer, saveCostPointer, type CostPointer } from "./cost-api";
+import { clearCostPointer, readCostPointer, readPrivateCost, saveCostPointer, type CostPointer } from "./cost-api";
 import { readPendingReceipt } from "./pending-receipt";
 
 export const DISCARD_UNFINISHED = "The unsent cost was discarded, but this browser couldn’t open its row for changes again. Finish discarding before you go on.";
@@ -10,14 +10,23 @@ export const CHANGED_ELSEWHERE = "This receipt changed in another window. Reload
 export const comesFirst = (notice: string | null) => notice === DISCARD_UNFINISHED || notice === CHANGED_ELSEWHERE;
 export class CostChangedElsewhere extends Error { constructor() { super("cost_changed_elsewhere"); this.name = "CostChangedElsewhere"; } }
 
-/** An answer about a cost counts only while the pointer is still the one it was asked about. Another window may have moved on since. */
-function unchanged(scope: ReceivingScope, asked: CostPointer | null) {
-  const now = readCostPointer(scope); return now?.id === asked?.id && now?.revision === asked?.revision;
+/** The reference a window believes is stored: the one for the cost it holds, or none for a cost it saves first. */
+type Believed = { id: string; revision: number } | null;
+/** An answer about a cost counts only while the stored reference is still the one it was asked about. Another window may have moved on since. */
+function unchanged(scope: ReceivingScope, believed: Believed) {
+  const now = readCostPointer(scope); return believed ? now?.id === believed.id && now.revision === believed.revision : now === null;
 }
-/** Points at a recovered record, unless the pointer changed since `asked` was read. */
-export function keepRecoveredPointer(record: PrivateCostRecord, asked: CostPointer | null): boolean {
-  if (!unchanged(record.scope, asked)) throw new CostChangedElsewhere();
-  return saveCostPointer(record);
+/**
+ * Points at a recovered or saved record, unless the stored reference is no longer the one believed. What is believed comes from the cost being kept, never from what happens to be stored.
+ * An empty reference can't tell "never set" from "set, discarded and cleared", so once it is stored the server is asked whether
+ * the cost was discarded meanwhile. A discard marks the server first and clears the reference after, so this can't miss one.
+ */
+export async function keepRecoveredPointer(record: PrivateCostRecord, believed: Believed): Promise<boolean> {
+  if (!unchanged(record.scope, believed)) throw new CostChangedElsewhere();
+  if (!saveCostPointer(record)) return false;
+  if (believed) return true;
+  if ((await readPrivateCost(record.scope, record.id))?.state === "abandoned") { clearCostPointer(record.scope, record); throw new CostChangedElsewhere(); }
+  return true;
 }
 /**
  * Finishes a discard on this device, also when its answer was lost. Decided from what the browser has kept, never from what a window shows,
