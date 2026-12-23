@@ -163,4 +163,27 @@ describe("matchDeliveryRows", () => {
     expect(result).toHaveLength(100);
     expect(new Set(result.flatMap((row) => row.suggestions.map((item) => item.candidate.packageId)))).toEqual(new Set([red19.packageId]));
   });
+
+  describe("takes a wine without asking only on the full identity, word for word", () => {
+    it.each([
+      ["a repeated word counted once", "Casa Del Sol Sol", "Casa Del Sol", "Red"],
+      ["the name's own word Bottle taken for the package", "Example Estate Red Bottle 2019 750 ml", "Example Estate", "Red"],
+    ])("asks about %s", async (_why, text, producer, wineName) => {
+      const named = wine(producer, wineName, 2019);
+      expect((await match(text.includes("Sol Sol") ? "Casa Del Sol Sol Red 2019 750 ml" : text, [named])).preselected).toBe(false);
+    });
+    it("asks when the words come in another order, or are shortened", async () => {
+      expect((await match("RIVER RED, Example Estate 2019 12x750ml", [red19])).preselected).toBe(false);
+      expect((await match("Example Estate River 2019 750 ml", [wine("Example Estate River", "Red", 2019)])).preselected).toBe(false);
+      expect((await match("Ch Exemple Cabernet Sauvignon 2018 750 ml", [wine("Château Exemple", "Cabernet Sauvignon", 2018)])).preselected).toBe(false);
+    });
+    it("asks when the columns split the name differently from the catalog", async () => {
+      const hill = wine("Hill Farm", "Red", 2019);
+      const [result] = await matchDeliveryRows({ scope, rows: [{ id: "row", text: "Hill Farm Red 2019 750 ml", producer: "Hill", wine: "Farm Red" }] }, { catalog: { listApproved: async () => [hill] } });
+      expect(result.preselected).toBe(false);
+    });
+    it("takes the same words, vintage and size", async () => {
+      expect((await match("Example Estate River Red 2019 750 ml", [red19])).preselected).toBe(true);
+    });
+  });
 });
