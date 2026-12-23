@@ -2,6 +2,7 @@ import {placeNameLength} from "@/domains/custody/place-name";
 import { z } from "zod";
 import type { ReceivingDb } from "./receiving-catalog";
 import { readLiveBottleAnswer } from "./stock-query/live-bottles";
+import { readSetUpHistory } from "./stock-query/set-up-history";
 import { custodyId, type CustodyScope } from "@/domains/custody/contract";
 import { parsePhysicalBottle } from "@/domains/custody/physical-command";
 import { locatedBottleSchema, stockIdentitySchema, stockLotSchema, stockObservationSchema, STOCK_ROW_CAP, StockTooLargeError, type LocatedBottle, type StockLot } from "@/domains/custody/stock-read";
@@ -136,6 +137,7 @@ async function readBalances(client: ReceivingDb, scope: CustodyScope, bottles: r
     if (data.length === 0) {
       if (new Set(sealed.map(row => `${row.lot_id}:${row.account.custody_location_id}`)).size !== sealed.length) throw new Error("stock_cursor_invalid");
       const materialized = countMaterialized(bottles, opened);
+      for (const lotId of await readSetUpHistory(client, scope, sealed.filter(row => row.quantity === 0 && !materialized.has(row.lot_id)))) materialized.set(lotId, 1);
       return { lots: sealed.map(row => projectSealedBalance(row, scope, materialized)), versions };
     }
     const last = balanceRowSchema.parse(data[data.length - 1]);
