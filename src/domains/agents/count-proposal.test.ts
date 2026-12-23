@@ -51,6 +51,11 @@ describe("count proposal view", () => {
     expect(countProposalViewSchema.parse(undone).undoResult?.commitOperationKey).toBe(OPERATION);
   });
 
+  it("reads why an undo is blocked, and accepts a view without it", () => {
+    expect(countProposalViewSchema.parse({ ...countProposalView(), undoBlock: "delivery_reversed" }).undoBlock).toBe("delivery_reversed");
+    expect(countProposalViewSchema.safeParse({ ...countProposalView(), undoBlock: "other" }).success).toBe(false);
+    expect(countProposalViewSchema.parse(countProposalView()).undoBlock).toBeUndefined();
+  });
   it("says when an undo restores sealed bottles as new rows", () => {
     expect(countProposalViewSchema.parse(countProposalView()).summary.undoRestoresWithNewBottles).toBe(true);
   });
@@ -87,7 +92,7 @@ describe("count intent", () => {
   it("names the count refusals in plain words", () => {
     expect(proposalFailureMessage("AGENT_COUNT_UNDO_UNAVAILABLE")).toMatch(/stock changed after the count/);
     expect(proposalFailureMessage("AGENT_COUNT_ITEM_UNAVAILABLE")).toMatch(/can’t be counted/);
-    expect(proposalFailureMessage("PHYSICAL_COUNT_DELIVERY_REVERSED")).toBe("This delivery was taken back out of stock. Count it as zero, or receive the bottles as a new delivery.");
+    expect(proposalFailureMessage("PHYSICAL_COUNT_DELIVERY_REVERSED")).toBe("A delivery in this count was taken back out of stock, so nothing can be added to it. Count again, or receive the bottles as a new delivery.");
     expect(proposalFailureMessage("AGENT_COUNT_NOT_EXECUTED")).toBe("Only a confirmed count can be undone.");
     expect(proposalFailureMessage("AGENT_PROPOSAL_NOT_EXECUTED")).toBe("Only a confirmed delivery can be undone.");
   });

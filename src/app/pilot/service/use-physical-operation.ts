@@ -11,10 +11,10 @@ export function operationStorage():RecoveryStorage|null{try{return window.localS
 export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|"count",onConfirmed:(request?:PhysicalRequest)=>void){
  const accessCurrent=useWorkspaceAccess();
  const {actorUserId,scope:{actorId,tenantId,venueId}}=workspace;
- const [presentation,setPresentation]=useState<{journal:PhysicalJournal|null;snapshot:PhysicalSnapshot|null}>({journal:null,snapshot:null}),[said,setNotice]=useState<string|{discarded:PhysicalRequest|undefined}>(""),[blocked,setBlocked]=useState(true),[busy,setBusy]=useState(false);
+ const [presentation,setPresentation]=useState<{journal:PhysicalJournal|null;snapshot:PhysicalSnapshot|null}>({journal:null,snapshot:null}),[said,setNotice]=useState<string|{discarded:PhysicalJournal|null}>(""),[blocked,setBlocked]=useState(true),[busy,setBusy]=useState(false);
  const {journal,snapshot:displayedSnapshot}=presentation;
  // With nothing newer to say, a refused entry explains itself, also after a reload or when another window stored the refusal.
- const notice=typeof said!=="string"?discardedWords(said.discarded,workspace):said||(journal?.status==="stale"||journal?.status==="conflict"?refusedWords(journal.request,journal.status,workspace):"");
+ const notice=typeof said!=="string"?discardedWords(said.discarded,workspace):said||(journal?.status==="stale"||journal?.status==="conflict"?refusedWords(journal,workspace):"");
  const busyRef=useRef(false),generation=useRef(0),snapshot=useRef<PhysicalSnapshot|null>(null),callback=useRef(onConfirmed);
  useEffect(()=>{callback.current=onConfirmed;},[onConfirmed]);
  useLayoutEffect(()=>{
@@ -60,7 +60,7 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
    if(!accessCurrent()||epoch!==generation.current)return;
    if(outcome.kind==="blocked")throw new Error("dispatch_blocked");
    if(!guard(pendingRequest))throw new Error("review_changed");
-   const next=settlePhysicalSnapshot(storage,pending,pendingRequest,outcome.kind,outcome.kind==="confirmed"?outcome.receipt:undefined);
+   const next=settlePhysicalSnapshot(storage,pending,pendingRequest,outcome.kind,outcome.kind==="confirmed"?outcome.receipt:undefined,outcome.kind==="confirmed"?undefined:outcome.refusalCode);
    restore(next,storage);
    setNotice(next.journal?.status==="confirmed"?(request.action==="begin_count"?"Count started. Stock has not changed yet.":request.action==="materialize"?"Bottles set up. Stock has not changed.":"Recorded.")
     :next.journal?.status==="uncertain"?"We couldn’t confirm this was recorded. Check and send again: it won’t be recorded twice.":"");
@@ -76,7 +76,7 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
    restore(token,storage);setNotice(stored.status==="confirmed"?"Recorded.":"");if(stored.status==="confirmed")callback.current(stored.request);return true;
   }catch{return false;}
  }
- function abandonRejected(){if(!accessCurrent()||busyRef.current||!snapshot.current)return;try{const discarded=snapshot.current.journal?.request,next=clearPhysicalSnapshot(operationStorage(),snapshot.current);restore(next,operationStorage());setNotice({discarded});callback.current();}catch{setBlocked(true);setNotice("The entry is still saved; this device couldn’t remove it. Reload the page.");}}
+ function abandonRejected(){if(!accessCurrent()||busyRef.current||!snapshot.current)return;try{const discarded=snapshot.current.journal,next=clearPhysicalSnapshot(operationStorage(),snapshot.current);restore(next,operationStorage());setNotice({discarded});callback.current();}catch{setBlocked(true);setNotice("The entry is still saved; this device couldn’t remove it. Reload the page.");}}
  function isRetainedCurrent(){try{if(!accessCurrent()||!snapshot.current)return false;assertPhysicalSnapshot(operationStorage(),snapshot.current);return true;}catch{return false;}}
  return {journal,snapshot:displayedSnapshot,notice,blocked,busy,submit,abandonRejected,isRetainedCurrent,pending:journal!==null&&journal.status!=="confirmed"};
 }

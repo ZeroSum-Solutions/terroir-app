@@ -4,7 +4,7 @@ import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import { createServiceCommand } from "@/domains/custody/physical-command";
 import type { PhysicalRequest } from "@/domains/custody/physical-request";
 import { sendPhysicalRequest } from "./physical-client-api";
-import { refusalKind, refusalNotice } from "./physical-refusals";
+import { refusalKind, refusalWords } from "./physical-refusals";
 
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
 
@@ -29,10 +29,18 @@ describe("what a refusal means for the entry", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code, message: "x" }, { status: 409 })));
     expect(await sendPhysicalRequest(request)).toMatchObject({ kind: kind ?? "uncertain" });
   });
-  it("says why when reloading alone would not help", async () => {
+  it("keeps the code only when the screen has words for it", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code: "PHYSICAL_COUNT_DELIVERY_REVERSED", message: "x" }, { status: 409 })));
-    expect(await sendPhysicalRequest(request)).toEqual({ kind: "stale", notice: expect.stringContaining("count that delivery as zero") });
-    expect(refusalNotice("PHYSICAL_COUNT_STALE_CUTOFF")).toBeUndefined(); expect(refusalNotice("toString")).toBeUndefined();
+    expect(await sendPhysicalRequest(request)).toEqual({ kind: "stale", refusalCode: "PHYSICAL_COUNT_DELIVERY_REVERSED" });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code: "PHYSICAL_COUNT_STALE_CUTOFF", message: "x" }, { status: 409 })));
+    expect(await sendPhysicalRequest(request)).toEqual({ kind: "stale" });
+    expect(refusalWords("PHYSICAL_COUNT_STALE_CUTOFF")).toBeUndefined(); expect(refusalWords("toString")).toBeUndefined(); expect(refusalWords(undefined)).toBeUndefined();
+  });
+  it("never tells anyone to count a reversed delivery as zero, or that stock changed first", () => {
+    const words = refusalWords("PHYSICAL_COUNT_DELIVERY_REVERSED")!;
+    expect(Object.values(words).join(" ")).not.toMatch(/zero|changed/);
+    // The card shows the heading only when the notice does not already open with it.
+    expect(words.notice.startsWith(words.title)).toBe(true);
   });
   it("never guesses about a code it does not know", () => {
     for (const code of ["PHYSICAL_UNAVAILABLE", "toString", ""]) expect(refusalKind(code)).toBeNull();

@@ -125,6 +125,28 @@ describe("frozen open and sealed count workflow", () => {
     expect(restored.container.textContent).toContain("Start a count");
     const replayed = await mount(); expect(replayed.container.textContent).not.toContain("Counting now");
   });
+  it("says a delivery was taken back everywhere, also after a reload, until a new count is planned", async () => {
+    const base = fetcher([], false);
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => init?.method === "POST" && String(init.body).includes('"physical_count"')
+      ? Response.json({ code: "PHYSICAL_COUNT_DELIVERY_REVERSED", message: "x" }, { status: 409 }) : base(url, init)));
+    const first = await mount(); await click(button(first.container, "Start counting (2 lines)"));
+    await reviewAll(first.container); await click(button(first.container, "Record count"));
+    for (let turn = 0; turn < 100 && !first.container.textContent!.includes("Discard and reload stock"); turn++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 2)); });
+    const says = (text: string) => {
+      expect(text).toContain("Not recorded: a delivery in this count was taken back out of stock");
+      expect(text).toContain("The count wasn’t recorded because a delivery in it was taken back out of stock.");
+      expect(text).not.toMatch(/stock changed first|changed since you started|as zero/);
+    };
+    says(first.container.textContent!);
+    await act(async () => first.root.unmount()); roots.splice(roots.indexOf(first.root), 1);
+    const { container } = await mount(); says(container.textContent!);
+    expect(button(container, "Discard this count and start over").disabled).toBe(true);
+    await click(button(container, "Discard and reload stock"));
+    expect(container.textContent).toContain("Now choose “Discard this count and start over” and plan a new count from current stock.");
+    expect(container.textContent).not.toContain("enter it again");
+    await click(button(container, "Discard this count and start over"));
+    expect(button(container, "Plan a new count from current stock").disabled).toBe(false);
+  });
   it("excludes only an oversized exact place and preserves the other place in the slice", async () => {
     const requests: unknown[] = [], base = fetcher([], false);
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {

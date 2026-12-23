@@ -192,6 +192,10 @@ describe("count walk", () => {
     expect(rejected.textContent).not.toContain("waiting to hear back");
     expect(rejected.textContent).not.toContain("then record the count");
 
+    const reversed = await render(<CountEndSummary lines={colliding} tails={tails} status="rejected" refused="a delivery in it was taken back out of stock" />);
+    expect(reversed.textContent).toContain("wasn’t recorded because a delivery in it was taken back out of stock. See the message at the top.");
+    expect(reversed.textContent).not.toContain("changed first");
+
     const blocked = await render(<CountEndSummary lines={colliding} tails={tails} status="blocked" />);
     expect(blocked.textContent).toContain("Recording is paused");
     expect(blocked.textContent).not.toContain("then record the count");

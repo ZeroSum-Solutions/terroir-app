@@ -158,7 +158,7 @@ const FAILURE_MESSAGES: Partial<Record<ProposalErrorCode, string>> = {
   AGENT_COUNT_ITEM_UNAVAILABLE: "One of these bottles can’t be counted here now. Look at stock again, then count again.",
   AGENT_COUNT_BASIS_CHANGED: "Stock changed after this count was made, so it wasn’t saved. Count again.",
   AGENT_COUNT_UNDO_UNAVAILABLE: "This stock changed after the count, so the count cannot be undone.",
-  PHYSICAL_COUNT_DELIVERY_REVERSED: "This delivery was taken back out of stock. Count it as zero, or receive the bottles as a new delivery.",
+  PHYSICAL_COUNT_DELIVERY_REVERSED: "A delivery in this count was taken back out of stock, so nothing can be added to it. Count again, or receive the bottles as a new delivery.",
   AGENT_COUNT_NOT_EXECUTED: "Only a confirmed count can be undone.",
 };
 
@@ -223,6 +223,8 @@ export const countProposalSummarySchema = proposalViewSchema.omit({ kind: true, 
   kind: z.literal(COUNT_PROPOSAL_KIND),
   result: countResultSchema.nullable(),
   undoResult: countResultSchema.nullable(),
+  /** Only there when an undo would put stock back on a delivery that was taken back. */
+  undoBlock: z.literal("delivery_reversed").optional(),
   summary: z.strictObject({
     itemCount: z.number().int().min(1).max(100),
     bottleCount: z.number().int().min(0).max(100),

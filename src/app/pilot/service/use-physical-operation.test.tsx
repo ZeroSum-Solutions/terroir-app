@@ -112,7 +112,8 @@ function CountHarness({data=workspace,onConfirmed=()=>{}}:{data?:StockWorkspace;
 }
 it("shows a refusal's own words, and the general ones when it has none",async()=>{
  const mounted=async()=>{const container=document.createElement("div");document.body.append(container);const root=createRoot(container);roots.push(root);await act(async()=>root.render(<CountHarness/>));await click(container,"Count");for(let n=0;n<100&&!container.textContent!.includes("stale busy:false");n++)await act(async()=>{await new Promise(resolve=>setTimeout(resolve,2));});return container.textContent;};
- send.mockResolvedValueOnce({kind:"stale",notice:"Its own words."});expect(await mounted()).toContain("Its own words.");
+ send.mockResolvedValueOnce({kind:"stale",refusalCode:"PHYSICAL_COUNT_DELIVERY_REVERSED"});expect(await mounted()).toContain("was taken back out of stock");
+ expect(readPhysicalJournal(localStorage,workspace.actorUserId,scope,"count")).toMatchObject({ok:true,journal:{status:"stale",refusalCode:"PHYSICAL_COUNT_DELIVERY_REVERSED"}});
  localStorage.clear();send.mockResolvedValueOnce({kind:"stale"});expect(await mounted()).toContain("stock changed since you started");
 });
 it("checks count generation before any old journal read or settlement after ACK",async()=>{

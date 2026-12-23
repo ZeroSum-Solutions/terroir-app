@@ -23,7 +23,7 @@ export function CountZeroFold({ location, lines, filter, children }: {
   return <div className="rounded-card border border-rule p-md">
     <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
       <summary className="flex min-h-11 cursor-pointer items-center text-control focus-ring">Nothing expected here ({lines.length})</summary>
-      <p className="mb-md text-control text-ink-soft">Terroir expects none of these at {location}. Tick each wine you found none of. If you find a bottle, change its number first.</p>
+      <p className="mb-md text-control text-ink-soft">Terroir expects none of these at {location}. Tick each wine you found none of. If you find a bottle, change its number first. A bottle from a delivery that was taken back can’t be counted; receive it as a new delivery.</p>
       <div className="space-y-md">{children}</div>
     </details>
     <p className="text-control text-ink-soft">{notes.join(" · ")}</p>
