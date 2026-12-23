@@ -43,24 +43,24 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
  useEffect(()=>{if(takenOff>0)noticeRef.current?.focus();},[takenOff]);
  const invalidateGeneration=useCallback(()=>{generation.current++;},[]);
  const key=`${selectionQuery}:${revision}`;const workspace=loaded?.key===key?loaded.workspace:null;
- const failed=failure?.key===key?failure:null;/** Who and where the server last confirmed. Null while it is asked, and after it refused. */
+ const failed=!workspace&&failure?.key===key?failure:null;/** Who and where the server last confirmed. Null while it is asked, and after it refused. */
  const confirmed=workspace?.scope??failed?.scope??null;const ownHeld=heldFor.some(s=>confirmed!==null&&sameAdviceScope(s,confirmed));const otherHeld=heldFor.filter(s=>confirmed===null||!sameAdviceScope(s,confirmed));
  const now=useRef({key,selectionQuery,confirmed});useLayoutEffect(()=>{now.current={key,selectionQuery,confirmed};},[key,selectionQuery,confirmed]);
  const resetAdvice=useCallback(()=>{setConsent(false);setConsentedBinding(null);setAssertConsent(false);setAssertWord("");setResult(null);setAvailability(null);},[]);
  /** Takes everything typed or said beside the stock off the screen. What is held or saved stays as it is. */
  const clearScreen=useCallback(()=>{setError("");setAsked(null);setBlocked(false);setStockQuery("");setEvidenceFilter("all");setChoiceNotice(null);resetAdvice();setDraft(null);draftRef.current=null;draftRawRef.current=undefined;gone.current=null;busyRef.current=false;setBusy(false);},[resetAdvice]);
  /** Shows why there is no stock. Answers still on their way were asked for before this, so they no longer count. */
- const fail=useCallback((e:unknown)=>{generation.current++;clearScreen();setLoaded(null);const refused=e instanceof DiscoveryRefusedError;setFailure({key:now.current.key,words:e instanceof Error?e.message:"Wines in stock can't load right now.",refused,scope:refused?e.scope:null});},[clearScreen]);
+ const fail=useCallback((e:unknown)=>{if(e instanceof AccessEndedError)refusals.current++;generation.current++;clearScreen();setLoaded(null);const refused=e instanceof DiscoveryRefusedError;setFailure({key:now.current.key,words:e instanceof Error?e.message:"Wines in stock can't load right now.",refused,scope:refused?e.scope:null});},[clearScreen]);
  /** Starts over for whoever is here now. */
  const restart=useCallback(()=>{sessionEpoch.current++;generation.current++;clearScreen();setLoaded(null);setFailure(null);setRevision(v=>v+1);},[clearScreen]);
  /** For one request: whether the same sign-in and place are still here when it is answered, whatever happened to the draft. */
  function stillHere(){const session=sessionEpoch.current;return()=>session===sessionEpoch.current&&selectionQuery===now.current.selectionQuery;}
  /** The one rule for every request: once access has ended, nothing stays on screen. */
- function accessEnded(e:unknown,here:()=>boolean){if(!(e instanceof AccessEndedError)||!here())return false;refusals.current++;fail(e);return true;}
+ function accessEnded(e:unknown,here:()=>boolean){if(!(e instanceof AccessEndedError)||!here())return false;fail(e);return true;}
  function persist(next:AdviceDraft){const basis=draftRawRef.current;if(!saveAdviceDraft(next,adviceStorage(),draftRef.current??undefined)){draftRef.current=next;setDraft(next);holdDraft(next,basis);setBlocked(true);return false;}try{const snapshot=readAdviceDraftSnapshot(next.scope);const retained=snapshot.draft;if(next.journal?.status==="uncertain"&&!sameAdviceJournalIdentity(next.journal,retained.journal))throw new Error("journal_changed");draftRef.current=retained;draftRawRef.current=snapshot.raw;setDraft(retained);releaseDraft(retained);setBlocked(false);return true;}catch{draftRef.current=next;setDraft(next);holdDraft(next,basis);setBlocked(true);return false;}}
  useEffect(()=>{window.addEventListener("terroir:session-changed",restart);return()=>window.removeEventListener("terroir:session-changed",restart);},[restart]);
  useEffect(()=>{const epoch=++generation.current;const controller=new AbortController();void Promise.resolve().then(()=>{if(epoch!==generation.current)return;clearScreen();
-   return loadDiscovery(selectionQuery,controller.signal);}).then(w=>{if(!w||epoch!==generation.current)return;setLoaded({key,workspace:w});const held=heldDrafts.current.get(adviceStorageKey(w.scope));if(held){draftRef.current=held.draft;setDraft(held.draft);setBlocked(true);return;}try{const snapshot=openDraft(w.scope);const d=snapshot.draft;draftRef.current=d;draftRawRef.current=snapshot.raw;setDraft(d);setBlocked(false);}catch{setBlocked(true);}}).catch(e=>{if(epoch!==generation.current)return;if(e instanceof AccessEndedError)refusals.current++;fail(e);});return()=>{controller.abort();invalidateGeneration();};},[selectionQuery,key,invalidateGeneration,openDraft,clearScreen,fail]);
+   return loadDiscovery(selectionQuery,controller.signal);}).then(w=>{if(!w||epoch!==generation.current)return;setLoaded({key,workspace:w});const held=heldDrafts.current.get(adviceStorageKey(w.scope));if(held){draftRef.current=held.draft;setDraft(held.draft);setBlocked(true);return;}try{const snapshot=openDraft(w.scope);const d=snapshot.draft;draftRef.current=d;draftRawRef.current=snapshot.raw;setDraft(d);setBlocked(false);}catch{setBlocked(true);}}).catch(e=>{if(epoch===generation.current)fail(e);});return()=>{controller.abort();invalidateGeneration();};},[selectionQuery,key,invalidateGeneration,openDraft,clearScreen,fail]);
  useEffect(()=>{const guard=(e:Event)=>{if(heldDrafts.current.size>0)e.preventDefault();};window.addEventListener("terroir:workspace-navigation",guard);window.addEventListener("beforeunload",guard);return()=>{window.removeEventListener("terroir:workspace-navigation",guard);window.removeEventListener("beforeunload",guard);};},[]);
  useEffect(()=>{if(!confirmed)return;const changed=(event:StorageEvent)=>{
    if(event.key!==null&&event.key!==adviceStorageKey(confirmed))return;
@@ -140,7 +140,7 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
    if(epoch===generation.current){if(!saved)setBlocked(true);else{draftRef.current=retained;setDraft(retained);}busyRef.current=false;setBusy(false);if(outcome.status==="confirmed"&&saved)setRevision(v=>v+1);}
  }
  useStockRefresh({scope:loaded?.workspace.scope,shown:workspace?key:null,busy,isBusy:()=>busyRef.current,read:signal=>loadDiscovery(selectionQuery,signal),onFresh:applyFresh,reload:()=>{if(!failed?.refused)setRevision(v=>v+1);},
-   onFailed:e=>{if(e instanceof AccessEndedError)refusals.current++;if(e instanceof DiscoveryRefusedError)fail(e);else setError(OUT_OF_DATE);}});
+   onFailed:e=>{if(e instanceof DiscoveryRefusedError)fail(e);else setError(OUT_OF_DATE);}});
  useRetryOnReconnect(failed!==null&&!failed.refused&&!heldFor.length,()=>setRevision(v=>v+1));
  const wayBack=confirmed&&otherHeld.find(s=>s.actorUserId===confirmed.actorUserId&&s.actorId===confirmed.actorId&&adviceQuery(s)!==adviceQuery(confirmed));
  const heldWork=<>{(heldFor.length>0&&!confirmed||ownHeld||blocked)&&<PressButton className="mt-sm" disabled={busy} onClick={()=>void checkSaved()}>Check saved work again</PressButton>}
