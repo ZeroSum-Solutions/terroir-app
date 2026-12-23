@@ -22,9 +22,13 @@ type Load =
  * for another account or restaurant and leaves the page whenever the list can't be shown.
  */
 export function TeamClient() {
+  const { businessId, venueId } = useLinkedPlace();
+  return <TeamAt key={`${businessId}:${venueId}`} link={{ businessId, venueId }} />;
+}
+
+function TeamAt({ link }: { link: ReturnType<typeof useLinkedPlace> }) {
   const session = useSessionRevision();
   const [reload, setReload] = useState(0);
-  const link = useLinkedPlace();
   const [businessId, setBusinessId] = useState<string | null>(link.businessId);
   const [again, setAgain] = useState(0);
   const [cleared, setCleared] = useState(0);

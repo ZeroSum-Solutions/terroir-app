@@ -71,6 +71,16 @@ describe("Set up from a link", () => {
     const second = await mount(<SetupClient />);
     expect(second.querySelector("h2")?.textContent).toBe("Second Bistro");
   });
+  it.each([["setup", SetupClient], ["team", TeamClient]])("follows the link to another restaurant on the same page: %s", async (_name, Client) => {
+    nav.query = `businessId=${id(11)}&venueId=${id(12)}`;
+    const container = await mount(<Client />);
+    expect(container.querySelector("h2")?.textContent).toContain("Second Bistro");
+    nav.query = `businessId=${id(1)}&venueId=${id(3)}`;
+    await act(async () => roots.at(-1)!.render(<Client />));
+    await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+    expect(container.querySelector("h2")?.textContent).toContain("First Bistro");
+    expect(container.querySelector("h2")?.textContent).not.toContain("Second Bistro");
+  });
   it("opens nothing for a restaurant the person does not own, and asks them to choose", async () => {
     nav.query = `businessId=${id(77)}&venueId=${id(78)}`;
     const container = await mount(<SetupClient />);

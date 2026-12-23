@@ -27,10 +27,14 @@ type Load =
  * anything another account left is removed first, and the forms start over whenever the account differs.
  */
 export function SetupClient() {
+  const { businessId, venueId } = useLinkedPlace();
+  return <SetupAt key={`${businessId}:${venueId}`} link={{ businessId, venueId }} />;
+}
+
+function SetupAt({ link }: { link: ReturnType<typeof useLinkedPlace> }) {
   const session = useSessionRevision();
   const [reload, setReload] = useState(0);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
-  const link = useLinkedPlace();
   const [businessId, setBusinessId] = useState<string | null>(link.businessId);
   const [venueId, setVenueId] = useState<string | null>(link.venueId);
   const [again, setAgain] = useState(0);
