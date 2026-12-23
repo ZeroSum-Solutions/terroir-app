@@ -59,13 +59,17 @@ export async function postDecision(action: "confirm" | "reject" | "undo", scope:
   }
 }
 
-export async function loadCost(scope: VenueSelection, proposalId: string): Promise<ProposalCost | null> {
+/** "refused" is the server's answer about this person. "unavailable" says nothing about access, so it can be asked again. */
+export type CostLoad = { kind: "loaded"; cost: ProposalCost } | { kind: "refused" } | { kind: "unavailable" };
+
+export async function loadCost(scope: VenueSelection, proposalId: string): Promise<CostLoad> {
   try {
     const response = await readFetch(`${BASE}/cost${scopeQuery(scope)}&proposalId=${encodeURIComponent(proposalId)}`, { cache: "no-store" });
-    if (!response.ok) return null;
+    if (response.status === 401 || response.status === 403) return { kind: "refused" };
+    if (!response.ok) return { kind: "unavailable" };
     const parsed = z.object({ cost: proposalCostSchema }).safeParse(await response.json());
-    return parsed.success ? parsed.data.cost : null;
+    return parsed.success ? { kind: "loaded", cost: parsed.data.cost } : { kind: "unavailable" };
   } catch {
-    return null;
+    return { kind: "unavailable" };
   }
 }

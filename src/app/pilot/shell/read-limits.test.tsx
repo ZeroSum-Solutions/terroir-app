@@ -14,6 +14,7 @@ vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, u
 vi.mock("@/components/terroir-ui/press-button", () => ({ PressButton: ({ children, tone: _tone, busy: _busy, ...props }: Record<string, unknown>) => createElement("button", props, children as ReactNode) }));
 const { StartClient } = await import("../start/start-client");
 const { BottleHistory } = await import("../service/bottle-history");
+const { HistoricalBottleBrowser } = await import("../service/historical-bottle-browser");
 const { CountAgentExtras } = await import("../count/count-agent-extras");
 
 /** Every request hangs; the signal each one was given is kept. */
@@ -51,6 +52,17 @@ describe("smaller reads that never answer", () => {
     expect(signals.length).toBeGreaterThan(0); expect(signals.some((signal) => signal?.aborted)).toBe(false); const waiting = container.textContent;
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(signals.every((signal) => signal?.aborted)).toBe(true); expect(container.textContent !== waiting).toBe(says);
+    await act(async () => root.unmount());
+  });
+
+  it("ends the list of past bottles at the limit and says how to try again", async () => {
+    const container = document.createElement("div"); document.body.append(container); const root = createRoot(container);
+    await act(async () => root.render(<HistoricalBottleBrowser actorUserId={actorUserId} scope={scope} />));
+    await act(async () => container.querySelector("button")!.click());
+    expect(signals).toHaveLength(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(READ_LIMIT_MS - 1); }); expect(document.body.textContent).toContain("Loading bottles…");
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(document.body.textContent).toContain("The bottle list couldn’t load. Refresh the list to try again."); expect(signals[0]?.aborted).toBe(true);
     await act(async () => root.unmount());
   });
 });

@@ -21,6 +21,7 @@ vi.mock("../receiving/receive-access-api", async (original) => ({ ...await origi
 vi.mock("../receiving/cost-api", async (original) => ({ ...await original<typeof import("../receiving/cost-api")>(), loadCostPermission: async () => false }));
 const { WorkspaceNavigation } = await import("../workspace-navigation");
 const { TodayClient } = await import("../today/today-client");
+const { ProposalCard } = await import("../today/proposal-card");
 const { CollectionClient } = await import("../collection/collection-client");
 const { DiscoveryClient } = await import("../discovery/discovery-client");
 const { ReceivingClient } = await import("../receiving/receiving-client");
@@ -131,8 +132,24 @@ describe("Today with a half-typed reason", () => {
     await show(<TodayClient initialScope={venue} />);
     answer = never; await press("Show cost"); await press("Check the amounts");
     await pass(READ_LIMIT_MS);
-    expect(container.textContent).toContain("Cost is not available to you."); expect(container.textContent).toContain("The amounts couldn’t load. Try again.");
-    expect(button("Check the amounts").disabled).toBe(false);
+    expect(container.textContent).toContain("The cost couldn’t load. Try again."); expect(container.textContent).not.toContain("Cost is not available to you.");
+    expect(container.textContent).toContain("The amounts couldn’t load. Try again.");
+    expect(button("Check the amounts").disabled).toBe(false); expect(button("Show cost").disabled).toBe(false);
+    const costReads = () => sent.filter(({ url }) => url.includes("/cost?")); expect(costReads()).toHaveLength(1);
+    answer = () => Response.json({ cost: { version: 1, id: receipt.id, cost: { costMinor: "1250", currency: "EUR", basis: "per_package" } } });
+    await press("Show cost"); expect(costReads()).toHaveLength(2);
+    expect(container.textContent).toContain("EUR 12.50 per package"); expect(container.textContent).not.toContain("The cost couldn’t load.");
+  });
+  it.each<[string, Reply, boolean]>([
+    ["401", () => Response.json({}, { status: 401 }), true], ["403", () => Response.json({}, { status: 403 }), true],
+    ["503", () => Response.json({}, { status: 503 }), false], ["unreadable", () => new Response("<html>"), false],
+    ["network failure", () => { throw new TypeError("network"); }, false],
+  ])("says the cost is not theirs to see only when the server refuses: %s", async (_name, reply, refused) => {
+    await show(<ProposalCard proposal={proposalView({ summary: { ...receipt.summary, hasCost: true } })} scope={venue} onChange={vi.fn()} />);
+    answer = reply; await press("Show cost");
+    expect(container.textContent!.includes("Cost is not available to you.")).toBe(refused);
+    expect(container.textContent!.includes("The cost couldn’t load. Try again.")).toBe(!refused);
+    expect([...container.querySelectorAll("button")].some((node) => node.textContent?.trim() === "Show cost")).toBe(!refused);
   });
 });
 
@@ -192,6 +209,11 @@ describe("Service and Count after a stalled start", () => {
     expect(container.textContent).toContain("Stock couldn’t load right now.");
     answer = working; await reconnect(); await pass(100);
     expect(container.querySelector(action)).not.toBeNull(); expect(container.textContent).not.toContain("We couldn’t check what you can do");
+  });
+  it.each([[401, false], [403, false], [503, true]])("checks access again on reconnect after a %s answer: %s", async (status, reloads) => {
+    answer = (url) => url.includes("/workspaces") ? Response.json({}, { status }) : working(url);
+    await show(<VenueAccessProvider>{screens[0][1]}</VenueAccessProvider>); expect(container.textContent).toContain("We couldn’t check what you can do");
+    const reads = sent.length; await reconnect(); expect(sent.length > reads).toBe(reloads);
   });
   it("keeps a typed pour while only the access check is read again", async () => {
     answer = working; await show(<VenueAccessProvider>{screens[0][1]}</VenueAccessProvider>);
