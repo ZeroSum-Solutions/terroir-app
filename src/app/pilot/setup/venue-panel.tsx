@@ -71,9 +71,11 @@ export function AddVenueForm({ account, businessId, venueCount, onAdded }: { acc
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const answerGuard = useAnswerGuard();
-  useLeaveGuard(busy || name.trim() !== "" || rooms.trim() !== "");
+  // At the limit the form is gone, so typing nobody can reach or empty holds nothing. A send still does.
+  const full = venueCount >= SETUP_VENUE_LIMIT;
+  useLeaveGuard(busy || (!full && (name.trim() !== "" || rooms.trim() !== "")));
   const roomsBad = placesProblem(rooms);
-  if (venueCount >= SETUP_VENUE_LIMIT) return <p className="text-control text-ink-soft">This restaurant has {SETUP_VENUE_LIMIT} venues, the most allowed here.</p>;
+  if (full) return <p className="text-control text-ink-soft">This restaurant has {SETUP_VENUE_LIMIT} venues, the most allowed here.</p>;
 
   async function submit(event: FormEvent) {
     event.preventDefault();

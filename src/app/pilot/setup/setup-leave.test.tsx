@@ -1,0 +1,72 @@
+import { act, createElement, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { SetupClient } from "./setup-client";
+
+vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+
+const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
+const venues = (count: number) => Array.from({ length: count }, (_, n) => ({ venueId: id(100 + n), venueName: `Room ${n + 1}`, places: [], listedWines: 0 }));
+const owning = (count: number) => ({ version: 1, actor: "active", owned: [{ businessId: id(1), businessName: "Synthetic Bistro", venues: venues(count) }], otherAccess: false, accountId: id(90) });
+
+let status: () => Response;
+let sent: () => Response | Promise<Response>;
+let root: Root, container: HTMLDivElement;
+beforeEach(() => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  sessionStorage.clear();
+  sent = () => new Promise<Response>(() => undefined);
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => (
+    init?.method === "POST" ? sent() : url === "/api/pilot/setup" ? status() : Response.json({ contexts: [] }))));
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  document.body.innerHTML = "";
+  vi.unstubAllGlobals();
+});
+
+const settle = async () => { for (let turn = 0; turn < 3; turn += 1) await act(async () => { await new Promise((done) => setTimeout(done, 0)); }); };
+async function open(first: unknown) {
+  status = () => Response.json(first);
+  await act(async () => root.render(<SetupClient />));
+  await settle();
+}
+const comeBack = async () => { await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); }); await settle(); };
+const field = (label: string) => [...container.querySelectorAll("label")].find((item) => item.textContent?.startsWith(label))!.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea")!;
+const button = (text: string) => [...container.querySelectorAll("button")].find((item) => item.textContent?.includes(text));
+const press = async (text: string) => { await act(async () => button(text)!.click()); await settle(); };
+async function fill(label: string, value: string) {
+  const element = field(label);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")!.set!.call(element, value);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+const mayLeave = () => requestWorkspaceNavigation("/pilot");
+
+describe("the venue limit", () => {
+  it("lets someone leave when another owner adds the last venue while they type one", async () => {
+    await open(owning(19));
+    await fill("New venue name", "Terrace");
+    await fill("Its rooms", "Back store");
+    expect(mayLeave()).toBe(false);
+    status = () => Response.json(owning(20));
+    await comeBack();
+    expect(container.textContent).toContain("This restaurant has 20 venues, the most allowed here.");
+    expect(mayLeave()).toBe(true);
+  });
+
+  it("still holds the page while the last venue is being added", async () => {
+    await open(owning(19));
+    await fill("New venue name", "Terrace");
+    await press("Add this venue");
+    status = () => Response.json(owning(20));
+    await comeBack();
+    expect(container.textContent).toContain("the most allowed here");
+    expect(mayLeave()).toBe(false);
+  });
+});
