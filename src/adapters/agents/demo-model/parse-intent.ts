@@ -1,7 +1,8 @@
 /**
  * Deterministic intent parser for the keyless guided demo model.
- * Classifies a user message into a wine search, a stock read, a count proposal, or help.
+ * Classifies a user message into a wine search, a stock read, a count, or help. `count/read-count.ts` reads the counts.
  */
+import { readCount, type CountIntentDraft } from "./count/read-count";
 import { alsoAWineQuestion, parseWineQuestion, type FindWinesIntent } from "./wine-finder/parse-wine-question";
 
 export type StockIntent = {
@@ -9,23 +10,16 @@ export type StockIntent = {
   rawQuery: string;
   wineTokens: string[];
   placeTokens: string[];
+  /** The place without the "left" that ended it. It stands only when no place here is called "Bar Left". */
+  placeShort?: string[];
   isThisRef: boolean;
   /** "Which bottles are open?": only open bottles are wanted. */
   openOnly: boolean;
 };
 
-export type CountIntentDraft = {
-  kind: "count";
-  quantity: number;
-  rawQuantity: string;
-  unit: "sealed" | "ml";
-  rawQuery: string;
-  wineTokens: string[];
-  placeTokens: string[];
-  isThisRef: boolean;
-};
+export type { CountIntentDraft };
 
-export type GuidedIntent = StockIntent | FindWinesIntent | CountIntentDraft | { kind: "help" };
+export type GuidedIntent = StockIntent | FindWinesIntent | CountIntentDraft | { kind: "count_unclear" } | { kind: "help" };
 
 const STOP_WORDS = new Set([
   "a", "an", "any", "are", "as", "at", "bottle", "bottles", "can", "case", "cases",
@@ -38,18 +32,15 @@ const STOP_WORDS = new Set([
 ]);
 
 const QUESTION_PREFIX = /^\s*(?:what(?:'s|s|\s+is)?|how|is|are|do|does|show|list|check|tell)\b/i;
-/** Every way a count is said. One pattern for all: a form known in one place only would be read as something else in another. */
-export const COUNT_VERB = "(?:exact\\s+count|counted|count(?:\\s+as)?)(?:\\s+(?:just|only|exactly))*";
-const COUNT_PATTERN = new RegExp(`\\b${COUNT_VERB}\\s+(-?\\d+(?:\\.\\d+)?)(?:\\s*(ml|milliliters?|millilitres?)\\b|\\b)(.*)`, "i");
-/** "4 bottles of this", "of that bottle": what is on the page, never a wine named before. */
-const PAGE_REF = /\bof\s+(?:this|that|these|it)(?:\s+(?:bottle|wine|one)s?)?\s*$/i;
 const HELP_PREFIX = /^\s*(?:help|hi|hello|hey|thanks|thank\s+you|\?)\b/i;
 const UNSUPPORTED_ACTION = /^\s*(?:order|transfer|delete|remove|pour|open|close|undo|confirm|reject)\b/i;
 const STOCK_SIGNAL = /\b(?:stock|inventory|on\s+hand|how\s+many|how\s+much|what(?:'s|s|\s+is)\s+here|what\s+do\s+we\s+have|do\s+we\s+have|any\b.+\bleft|in\s+bin|in\s+rack|in\s+cellar|in\s+bar|at\s+bin|at\s+rack|at\s+cellar|at\s+bar|bin|rack|cellar|bar|wine|wines|bottle|bottles|sealed|open|packages?|lots?|count)\b/i;
 const OPEN_ONLY = /\bopen\b/i;
 const NOT_OPEN_ONLY = /\b(?:sealed|unopened|closed)\b/i;
-const THIS_REF = /\b(?:this|selected|current)\b/i;
-const PLACE_CLAUSE = /\b(?:in|at)\s+(?!the\s+bottle\b|this\s+bottle\b|bottle\b|stock\b|hand\b|total\b)([^?,.;!]+)$/i;
+/** Points at the wine on the page. "This morning" is a time, and "the current wine stock" is the whole venue's; what is selected never is. */
+const THIS_REF = /\bthis\b(?!\s+(?:morning|afternoon|evening|week|month|year|time)\b)|\bselected\s+(?:wine|bottle|package)\b|\bcurrent\s+(?:wine|bottle|package)\b(?!\s+(?:stock|lists?|counts?|inventory|levels?|totals?|selection|range|menu|cellar)\b)/i;
+/** A comma belongs to the place only before another numbered part: "Bin 1, Rack 2". */
+const PLACE_CLAUSE = /\b(?:in|at)\s+(?!the\s+bottle\b|this\s+bottle\b|bottle\b|stock\b|hand\b|total\b)([^?,.;!]+(?:,\s*[a-z]+\s+(?:\d+|[a-z])\b)*)$/i;
 
 export function normalizeText(text: string): string {
   return text
@@ -62,10 +53,17 @@ export function normalizeText(text: string): string {
     .trim();
 }
 
-export function tokenize(text: string): string[] {
+/** What an article stands before after a name, so "Chablis a week ago" holds no "Chablis A". A "Cuvée A bottle" does hold one. */
+const PER_NOUN = /^(?:glass|day|week|month|year|hour|night)$/;
+
+/** The words that can name a wine. `notNames`: words the question itself uses, on top of the everyday ones. */
+export function tokenize(text: string, notNames: ReadonlySet<string> = new Set()): string[] {
   const normalized = normalizeText(text);
   if (!normalized) return [];
-  return normalized.split(" ").filter((word) => word.length > 0 && !STOP_WORDS.has(word));
+  const isNameWord = (word: string | undefined) => word !== undefined && !STOP_WORDS.has(word) && !notNames.has(word);
+  // "Cuvée A" is not "Cuvée": a letter after a name's word belongs to it, as in "Block A Shiraz". Anywhere else "a" is an article.
+  const inName = (at: number, all: readonly string[]) => isNameWord(all[at - 1]) && !PER_NOUN.test(all[at + 1] ?? "");
+  return normalized.split(" ").filter((word, at, all) => isNameWord(word) || (word === "a" && inName(at, all)));
 }
 
 export function tokenizePlace(text: string): string[] {
@@ -74,8 +72,11 @@ export function tokenizePlace(text: string): string[] {
   return normalized.split(" ").filter((word) => word.length > 0 && word !== "the" && word !== "my" && word !== "our");
 }
 
+const LEFT = /\s+(?:left|remaining)$/i;
+
 function splitPlace(clause: string): { winePart: string; placePart: string } {
-  const cleaned = clause.replace(/[?!.,;]+$/g, "").trim();
+  // "In the cellar are left": the place is the cellar.
+  const cleaned = clause.replace(/[?!.,;\s]+$/g, "").replace(/(\b(?:in|at)\s.*?)\s+(?:are|is)\s+(?:left|remaining)$/i, "$1").trim();
   const match = PLACE_CLAUSE.exec(cleaned);
   if (!match) return { winePart: cleaned, placePart: "" };
   return {
@@ -88,25 +89,8 @@ export function parseGuidedIntent(raw: string): GuidedIntent {
   const trimmed = raw.trim();
   if (!trimmed) return { kind: "help" };
 
-  if (!QUESTION_PREFIX.test(trimmed)) {
-    const countMatch = COUNT_PATTERN.exec(trimmed);
-    if (countMatch) {
-      const rawQuantity = countMatch[1];
-      const unit: "sealed" | "ml" = countMatch[2] ? "ml" : "sealed";
-      const rest = countMatch[3] ?? "";
-      const { winePart, placePart } = splitPlace(rest);
-      return {
-        kind: "count",
-        quantity: Number(rawQuantity),
-        rawQuantity,
-        unit,
-        rawQuery: trimmed,
-        wineTokens: PAGE_REF.test(winePart) ? [] : tokenize(winePart),
-        placeTokens: tokenizePlace(placePart),
-        isThisRef: THIS_REF.test(trimmed) || PAGE_REF.test(winePart),
-      };
-    }
-  }
+  const count = QUESTION_PREFIX.test(trimmed) ? null : readCount(trimmed);
+  if (count) return count;
 
   if (HELP_PREFIX.test(trimmed) || /\bwhat\s+can\s+you\s+do\b/i.test(trimmed) || UNSUPPORTED_ACTION.test(trimmed)) {
     return { kind: "help" };
@@ -124,7 +108,8 @@ export function parseGuidedIntent(raw: string): GuidedIntent {
       rawQuery: trimmed,
       wineTokens: tokenize(winePart),
       placeTokens: tokenizePlace(placePart),
-      isThisRef: THIS_REF.test(trimmed),
+      ...(LEFT.test(placePart) ? { placeShort: tokenizePlace(placePart.replace(LEFT, "")) } : {}),
+      isThisRef: THIS_REF.test(winePart),
       openOnly: OPEN_ONLY.test(trimmed) && !NOT_OPEN_ONLY.test(trimmed),
     };
   }

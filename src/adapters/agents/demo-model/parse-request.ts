@@ -1,16 +1,16 @@
+import { readCount } from "./count/read-count";
 import { parseLookup, type LookupRequest } from "./lookups/parse-lookup";
-import { COUNT_VERB, parseGuidedIntent, type GuidedIntent } from "./parse-intent";
+import { parseGuidedIntent, type GuidedIntent } from "./parse-intent";
 import { parseReceivingIntent, type ReceivingIntentDraft } from "./receiving/receiving-handler";
 import { ungroupNumbers } from "./receiving/said-amount";
 import { namesNothing } from "./receiving/same-name";
+import { COUNT_VERB } from "./said-words";
 import { isVarianceQuestion } from "./variance";
 import { parseWineQuestion, speaksFirst } from "./wine-finder/parse-wine-question";
 
 export type GuidedRequest = { kind: "variance" } | { kind: "receive_unnamed" } | ReceivingIntentDraft | LookupRequest | GuidedIntent;
 
 const LEAD = "^\\s*(?:(?:and|so|ok|okay|but|also|hey|please|actually|no|sorry)[\\s,]+)*";
-/** A count said outright is a count, whatever the wine is called: "I counted 4 bottles of History". */
-const COUNTS = new RegExp(`${LEAD}(?:(?:i|we)(?:['’]ve)?\\s+)?(?:(?:have|just|only|also)\\s+)*${COUNT_VERB}\\s+-?\\d`, "i");
 /** "I counted 4 bottles short" says how many are missing. "4 bottles of Short Hill" doesn't. */
 const COUNTED_SHORT = new RegExp(`${COUNT_VERB}\\s+-?\\d+(?:\\.\\d+)?\\s*(?:(?:sealed\\s+)?(?:bottles?|btls?|cans?|kegs?|cases?|packages?|ml)\\s+)?(?:too\\s+(?:few|many)|short|missing)\\b`, "i");
 /** What is left is a question about stock, even for a wine called "Special Delivery". */
@@ -24,7 +24,8 @@ const FROM_DELIVERY = /\s+(?:from|after|since|of)\s+(?:(?:the|our|my|this|that|l
 
 /** What one message asks for, read on its own. */
 export function parseRequest(text: string): GuidedRequest {
-  if (COUNTS.test(text) && !COUNTED_SHORT.test(text)) return parseGuidedIntent(text);
+  // A count said outright is a count, whatever the wine is called: "I counted 4 bottles of History".
+  if (readCount(text)?.kind === "count" && !COUNTED_SHORT.test(text)) return parseGuidedIntent(text);
   const wine = speaksFirst(text) ? parseWineQuestion(text) : null;
   if (wine) return wine;
   if (isVarianceQuestion(text)) return { kind: "variance" };

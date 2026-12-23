@@ -29,25 +29,31 @@ export function namesBin(text: string, options: readonly Option[]): boolean {
   return PLACE_NOUN.has(words[0]) && /^\d+$/.test(words[1] ?? "") && !options.some((option) => holdsPhrase(option.place, words.slice(0, 2)));
 }
 
-function takeSize(text: string): { volumeMl?: number; rest: string } {
+/** A bottle size said as a measure, "750 ml" or "1.5 l", and the text without it. */
+export function takeMeasured(text: string): { volumeMl?: number; rest: string } {
   const found = /\b(\d+(?:\.\d+)?)\s*(ml|millilit(?:er|re)s?|cl|l|lit(?:er|re)s?)\b/i.exec(text);
-  if (found) {
-    const unit = found[2].toLowerCase();
-    const volumeMl = Math.round(Number(found[1]) * (unit.startsWith("m") ? 1 : unit === "cl" ? 10 : 1000));
-    return volumeMl > 0 && volumeMl <= 100_000 ? { volumeMl, rest: text.replace(found[0], " ") } : { rest: text };
-  }
+  if (!found) return { rest: text };
+  const unit = found[2].toLowerCase();
+  const volumeMl = Math.round(Number(found[1]) * (unit.startsWith("m") ? 1 : unit === "cl" ? 10 : 1000));
+  return volumeMl > 0 && volumeMl <= 100_000 ? { volumeMl, rest: text.replace(found[0], " ") } : { rest: text };
+}
+
+/** The same, with "magnum" as a size too. */
+export function takeSize(text: string): { volumeMl?: number; rest: string } {
+  const measured = takeMeasured(text);
+  if (measured.volumeMl !== undefined) return measured;
   return /\bmagnums?\b/i.test(text) ? { volumeMl: 1500, rest: text.replace(/\bmagnums?\b/i, " ") } : { rest: text };
 }
 
-function takeKind(text: string, options: readonly Option[]): { kind?: ReceivingPackageKind; rest: string } {
+function takeKind(text: string, { options, inMl }: Reading): { kind?: ReceivingPackageKind; rest: string } {
   const found = /\b(cans?|kegs?|bag[\s-]*in[\s-]*box(?:es)?)\b/i.exec(text);
   if (found) {
     const said = found[1].toLowerCase();
     return { kind: said.startsWith("can") ? "can" : said.startsWith("keg") ? "keg" : "bag_in_box", rest: text.replace(found[0], " ") };
   }
-  // "The bottle" says something only beside a can or a keg.
-  const mixed = options.some((option) => option.kind !== "bottle") && options.some((option) => option.kind === "bottle");
-  return mixed && /\bbottles?\b/i.test(text) ? { kind: "bottle", rest: text } : { rest: text };
+  // "The bottle" says something only where a can or a keg could be meant. What is poured from is called a bottle, whatever it is.
+  const other = options.some((option) => option.kind !== "bottle") && (!inMl || options.some((option) => option.kind === "bottle"));
+  return other && /\bbottles?\b/i.test(text) ? { kind: "bottle", rest: text } : { rest: text };
 }
 
 /** Sorts the words into the parts of a label. Null when one of them is no part of any. */
@@ -131,8 +137,9 @@ const withoutApostrophes = (text: string) => text.replace(/\bI['’](?:d|m|ve|ll
 function readPart(text: string, reading: Reading): Answer | null {
   const answer = blank();
   const rest = text.replace(/\bnon[\s-]*vintage\b/gi, " NV ");
-  const size = takeSize(rest);
-  const kind = takeKind(size.rest, reading.options);
+  // "Magnum Red" may be a listed name, and then it is held against the names and the sizes both. "Magnums" is only ever a size.
+  const size = !/\bmagnums\b/i.test(rest) && reading.options.some((option) => option.name.includes("magnum")) ? takeMeasured(rest) : takeSize(rest);
+  const kind = takeKind(size.rest, reading);
   // While ml is counted, "750 ml" may be the bottle's size or what is left in it.
   if (size.volumeMl !== undefined && reading.inMl) answer.problem = "unclear";
   else if (size.volumeMl !== undefined) answer.volumeMl = size.volumeMl;

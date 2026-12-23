@@ -33,8 +33,16 @@ export const CONFIRM_WHY = {
   differs: "This one differs from the vintage, size or container you said first.",
   partial: "Nothing on your wine list has exactly the name you said.",
   name_year: "That year is in its name, but isn’t its recorded vintage.",
+  bare_number: "That number isn’t in its name, but it is its bottle size.",
   refused: "You said no to this one, but your answer fits it.",
   amount: "The amount is changed.",
+  unnamed: "You didn’t name a wine.",
+  wine_short: "“Left” or “remaining” isn’t in its name.",
+  magnum: "“Magnum” is in its name, but it isn’t a 1,500 ml bottle.",
+  open: "“Open” is in its name, but it can also say the bottles were opened.",
+  letter_apart: "The single letter you said is somewhere else in its name.",
+  other_letter: "The single letter in its name isn’t the one you said.",
+  place_word: "Some of the words you said are only in its place, not in its name.",
 } as const;
 export type ConfirmWhy = keyof typeof CONFIRM_WHY;
 

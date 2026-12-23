@@ -3,6 +3,8 @@ import { z } from "zod";
 import { custodyId, custodyScopeSchema, parseContract, wholeMl } from "./contract";
 import { physicalBottleSchema } from "./physical-command";
 
+/** A container that is not a bottle. It stands beside the identity, which screens compare whole. */
+export const stockContainerSchema = z.enum(["can", "bag_in_box", "keg"]);
 export const stockIdentitySchema = z.object({
   wineId: custodyId, packageId: custodyId, producerName: z.string().max(300),
   wineName: z.string().min(1).max(300), vintageKind: z.enum(["unknown", "non_vintage", "year"]),
@@ -11,6 +13,8 @@ export const stockIdentitySchema = z.object({
 export const locatedBottleSchema = z.strictObject({
   bottle: physicalBottleSchema, custodyLocationId: custodyId,
   locationLabel: placeNameLength, identity: stockIdentitySchema,
+  /** Left out for a bottle, and by a read that doesn't carry it. */
+  packageKind: stockContainerSchema.optional(),
 }).refine((row) => row.bottle.wineId === row.identity.wineId
   && row.bottle.capturedCapacityMl === row.identity.volumeMl);
 export const stockLotSchema = z.strictObject({
@@ -19,6 +23,7 @@ export const stockLotSchema = z.strictObject({
   packageVolumeMl: wholeMl.min(1), materializedCount: wholeMl, identity: stockIdentitySchema,
   /** When the delivery arrived. Left out by a read that doesn't carry it. */
   receivedAt: z.string().datetime({ offset: true }).optional(),
+  packageKind: stockContainerSchema.optional(),
 }).refine((row) => row.packageVolumeMl === row.identity.volumeMl);
 export const stockObservationSchema = z.strictObject({
   startedAt: z.string().datetime({ offset: true }), completedAt: z.string().datetime({ offset: true }),
