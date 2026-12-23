@@ -13,9 +13,27 @@ import { requireSupabasePublicConfig } from "@/lib/supabase/config";
  */
 type SessionCookie = { name: string; value: string; options: CookieOptions };
 
-async function createCookieClient(deferWrites: boolean, transport?: typeof fetch) {
+/**
+ * The Auth client drops its session for any renewal Auth refuses, a throttled or failing Auth included, and would then
+ * delete the sign-in cookie of someone who is still signed in. This notes whether the last renewal ended that way.
+ */
+function watchRenewals(send: typeof fetch) {
+  let undecided = false;
+  const transport: typeof fetch = async (input, init) => {
+    const response = await send(input, init);
+    if (/\/auth\/v1\/token\?grant_type=refresh_token$/.test(input instanceof Request ? input.url : String(input))) {
+      undecided = response.status === 408 || response.status === 429 || response.status >= 500;
+    }
+    return response;
+  };
+  return { transport, undecided: () => undecided };
+}
+
+async function createCookieClient(deferWrites: boolean, given?: typeof fetch) {
   const cookieStore = await cookies();
   const config = requireSupabasePublicConfig();
+
+  const { transport, undecided } = watchRenewals((input, init) => (given ?? fetch)(input, init));
 
   const pending = new Map<string, SessionCookie>();
   const apply = (items: SessionCookie[]) => {
@@ -33,7 +51,8 @@ async function createCookieClient(deferWrites: boolean, transport?: typeof fetch
           pending.forEach((item) => current.set(item.name, item));
           return [...current.values()];
         },
-        setAll(cookiesToSet) {
+        setAll(changes) {
+          const cookiesToSet = undecided() ? changes.filter(({ options }) => options.maxAge !== 0) : changes;
           try {
             if (deferWrites) {
               cookiesToSet.forEach((item) => pending.set(item.name, item));
