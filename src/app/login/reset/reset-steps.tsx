@@ -129,13 +129,13 @@ export function ResetSteps() {
         <form ref={form} action="/login/reset" method="post" onSubmit={save} aria-busy={pending} className="mt-lg flex flex-col gap-md">
           <div className="flex flex-col gap-xs">
             <label htmlFor="reset-password" className={labelClassName}>New password</label>
-            <input id="reset-password" type="password" name="password" autoComplete="new-password" required minLength={NEW_PASSWORD_MIN} maxLength={256}
+            <input id="reset-password" readOnly={pending} type="password" name="password" autoComplete="new-password" required minLength={NEW_PASSWORD_MIN} maxLength={256}
               autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-describedby={describedBy} className={inputClassName} />
             <p id="reset-hint" className="text-body-sm text-ink-soft">At least {NEW_PASSWORD_MIN} characters.</p>
           </div>
           <div className="flex flex-col gap-xs">
             <label htmlFor="reset-confirm" className={labelClassName}>New password again</label>
-            <input id="reset-confirm" type="password" name="confirm" autoComplete="new-password" required maxLength={256}
+            <input id="reset-confirm" readOnly={pending} type="password" name="confirm" autoComplete="new-password" required maxLength={256}
               autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-describedby={error ? "reset-error" : undefined} className={inputClassName} />
           </div>
           {error && <FormError id="reset-error">{error}</FormError>}

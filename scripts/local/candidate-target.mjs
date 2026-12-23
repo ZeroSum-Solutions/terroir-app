@@ -181,6 +181,8 @@ export function assertCleanProcessEnvironment() {
   if (process.env.CI === "1") allowed.add("CI");
   // candidate-env.sh forwards TERROIR_AGENT_MODEL only for the keyless guided demo.
   if (process.env.TERROIR_AGENT_MODEL === "guided-demo") allowed.add("TERROIR_AGENT_MODEL");
+  // And the password reset switch only as its exact opt-in value.
+  if (process.env.TERROIR_PASSWORD_RESET === "on") allowed.add("TERROIR_PASSWORD_RESET");
   if (Object.keys(process.env).some((key) => !allowed.has(key))) {
     throw new Error("REFUSING: launch through candidate-env.sh with a clean process environment.");
   }

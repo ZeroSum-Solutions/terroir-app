@@ -72,7 +72,7 @@ export function ForgotForm() {
           If <span className="font-medium text-ink [overflow-wrap:anywhere]">{sentTo}</span> has a Terroir account, we&apos;ll email it a link to set a new password. The link works once, for {RESET_LINK_MINUTES} minutes.
         </p>
         <p className="mt-sm text-body-sm text-ink-soft">
-          We limit how many links we send, so if you asked more than once, use the newest email. Nothing after a few minutes? Check your spam folder, or ask the owner of your venue&apos;s account.
+          We send at most one link a minute, and only a few in a quarter of an hour. If you asked more than once, use the newest email. If that link is already used, wait a few minutes and ask again. Nothing arrived? Check your spam folder, or ask the owner of your venue&apos;s account.
         </p>
         <button type="button" onClick={() => { again.current = true; setSentTo(undefined); }} className={`mt-sm ${linkClassName}`}>Use another email</button>
       </div>
@@ -86,7 +86,7 @@ export function ForgotForm() {
       <form action="/login/forgot" method="post" onSubmit={send} aria-busy={pending} className="mt-lg flex flex-col gap-md">
         <div className="flex flex-col gap-xs">
           <label htmlFor="forgot-email" className={labelClassName}>Work email</label>
-          <input ref={field} id="forgot-email" type="email" name="email" autoComplete="email" inputMode="email" required maxLength={320} autoCapitalize="none" spellCheck={false}
+          <input ref={field} id="forgot-email" readOnly={pending} type="email" name="email" autoComplete="email" inputMode="email" required maxLength={320} autoCapitalize="none" spellCheck={false}
             aria-describedby={error ? "forgot-error" : undefined} placeholder="you@restaurant.com" className={inputClassName} />
         </div>
         {error && <FormError id="forgot-error">{error}</FormError>}
