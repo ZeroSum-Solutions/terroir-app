@@ -117,6 +117,17 @@ describe("sales and pours read in a window of dates", () => {
     expect(Date.parse(olderPosUntil(read.period!))).toBeLessThan(Date.parse(read.period!.to));
   });
 
+  it("still reaches older dates when the hours repeated from the newer ones are too many", async () => {
+    const cutOff = "2026-12-21T12:00:00.000Z", until = olderPosUntil({ from: cutOff });
+    const tables = { pilot_pos_observations: [...many(2_500, 100_000, n => saleRow(n, "2026-12-21T13:00:00Z")), ...many(2_501, 200_000, n => saleRow(n, "2026-12-21T11:00:00Z"))] };
+    const older = await readPosWorkspace(database(tables).client, actorUserId, scope, until, now);
+    expect(older.observations).toHaveLength(2_501);
+    expect(older.period).toEqual({ from: "2026-12-20T12:00:00.000Z", to: cutOff, latest: false, shortened: true, noOverlap: true });
+    expect(Date.parse(olderPosUntil(older.period!))).toBeLessThan(Date.parse(until));
+    tables.pilot_pos_observations.push(...many(2_500, 300_000, n => saleRow(n, "2026-12-21T11:00:00Z")));
+    await expect(readPosWorkspace(database(tables).client, actorUserId, scope, until, now)).rejects.toThrow("pos_read_too_large");
+  });
+
   it("reads fewer days when the records that belong with the dates' own are too many", async () => {
     const versions = many(3_500, 100_000, n => saleRow(n, "2026-11-20T20:00:00Z"));
     const earlier = [1, 2].flatMap(v => many(3_500, 100_000 + v * 10_000, n => saleRow(n, old, { source_event_id: `Till-${n - v * 10_000}`, source_revision: `old-${v}` })));

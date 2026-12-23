@@ -39,11 +39,25 @@ describe("local date and time field", () => {
     for (const value of ["2026-03-08T01:59", "2026-03-08T03:00", "0002-12-22T19:30", "2026-03-08T07:30:00Z", ""]) expect(localTimeProblem(value)).toBeNull();
   });
   it("keeps a skipped or repeated time as typed until it is settled, then keeps the chosen side", () => {
-    expect(readLocalInput("2026-03-08T02:30")).toBe("2026-03-08T02:30"); expect(shownLocalInput("2026-03-08T02:30")).toBe("2026-03-08T02:30");
-    expect(readLocalInput("2026-11-01T01:30", "2026-11-01T18:00:00.000Z")).toBe("2026-11-01T01:30");
+    expect(readLocalInput("2026-03-08T02:30")).toBe("2026-03-08T02:30[America/New_York]"); expect(shownLocalInput("2026-03-08T02:30[America/New_York]")).toBe("2026-03-08T02:30");
+    expect(readLocalInput("2026-11-01T01:30", "2026-11-01T18:00:00.000Z")).toBe("2026-11-01T01:30[America/New_York]");
     expect(readLocalInput("2026-11-01T01:45", "2026-11-01T06:30:00.000Z")).toBe("2026-11-01T06:45:00.000Z");
     expect(readLocalInput("2026-11-01T01:45", "2026-11-01T05:30:00.000Z")).toBe("2026-11-01T05:45:00.000Z");
     expect(readLocalInput("2026-10-31T19:30")).toBe("2026-10-31T23:30:00.000Z");
+  });
+  it("never reads an unsettled time in another time zone, and reads it again back in its own", () => {
+    const twice = "2026-11-01T01:30[America/New_York]", never = "2026-03-08T02:30[America/New_York]";
+    expect([twice, never].map(localTimeProblem)).toEqual(["repeated", "skipped"]);
+    try {
+      process.env.TZ = "Europe/London";
+      for (const value of [twice, never]) { expect(localTimeProblem(value)).toBe("moved"); expect(readInstant(value)).toBeNaN(); expect(shownLocalInput(value)).toBe(""); }
+      expect(readLocalInput("2026-11-01T01:30", twice)).toBe("2026-11-01T01:30:00.000Z");
+      expect(readLocalInput("2026-10-25T01:30", twice)).toBe("2026-10-25T01:30[Europe/London]");
+    } finally { process.env.TZ = "America/New_York"; }
+    expect(shownLocalInput(twice)).toBe("2026-11-01T01:30"); expect(repeatedHour(twice)?.after).toBe("2026-11-01T06:30:00.000Z");
+  });
+  it("fits the longest time zone name in the 50 characters a saved draft may hold", () => {
+    expect("2026-11-01T01:30[America/Argentina/ComodRivadavia]").toHaveLength(50);
   });
   it("does not move a day the calendar doesn't have, and limits the year to four digits", () => {
     for (const value of ["2026-02-30T12:00:00Z", "2026-02-29T12:00", "2026-04-31T12:00"]) { expect(readInstant(value)).toBeNaN(); expect(toLocalInput(value)).toBe(""); expect(fromLocalInput(value)).toBe(""); }

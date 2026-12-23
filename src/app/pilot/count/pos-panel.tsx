@@ -15,7 +15,7 @@ import { actionablePosSales,matchingPosPours } from "@/domains/pilot/pos/excepti
 import { PosExceptions } from "./pos-exceptions";
 import { readableTime, refsFor, shortRef } from "../service/service-words";
 import { CONFIRM_WORD_INPUT,confirmWord } from "@/lib/pilot/confirm-word";
-import { checkSale,SALE_KIND_WORDS,savedVersions } from "./pos-sale-fields";
+import { checkSale,DIFFERENT_SALE,isSentSale,SALE_KIND_WORDS,savedVersions } from "./pos-sale-fields";
 import { PosSaleForm,POS_INPUT as INPUT } from "./pos-sale-form";
 import { PosPeriodChoice } from "./pos-period";
 import { PosTestFiles } from "./pos-test-files";
@@ -29,7 +29,7 @@ export function PosPanel({actorUserId,scope}:{actorUserId:string;scope:CustodySc
 }
 type Period={until:string|null};
 const LATEST:Period={until:null};
-const SAME_SALE="If it is the same sale, clear this and do not enter it again. Only use a new version for a later void, refund or correction.";
+const SAME_SALE=`If it is the same sale, clear this and do not enter it again. Only use a new version for a later void, refund or correction. ${DIFFERENT_SALE}`;
 function PosWorkspacePanel({actorUserId,scope,authority,onUntil}:{actorUserId:string;scope:CustodyScope;authority?:PosWorkspace;onUntil:(value:string|null)=>void}){
  const accessCurrent=useWorkspaceAccess();
  const[opened,setOpened]=useState(false);const[revision,setRevision]=useState(0);const[loaded,setLoaded]=useState<{key:string;value:PosWorkspace;authority?:PosWorkspace}|null>(null);const[period,setPeriod]=useState<Period>(LATEST);const[settled,setSettled]=useState<Period>(LATEST);const periodRef=useRef<Period>(LATEST);const shownUntil=useRef<string|null>(null);const putBack=useRef<{key:string;period:Period}|null>(null);const[state,setState]=useState<PosRecovery|null>(null);const stateRef=useRef<PosRecovery|null>(null);const[blocked,setBlocked]=useState(false);const[notice,setNotice]=useState("");const[busy,setBusy]=useState(false);const busyRef=useRef(false);const generation=useRef(0);const[reviewed,setReviewed]=useState(false);const[word,setWord]=useState("");
@@ -60,7 +60,7 @@ function PosWorkspacePanel({actorUserId,scope,authority,onUntil}:{actorUserId:st
  if(!opened)return<SectionRow className={SECTION_ROW_SURFACE} label="Sales records" hint="Enter sales by hand and match them to pours. Stock never changes here." onClick={()=>setOpened(true)}/>;
  if(!workspace)return<section aria-live="polite" className="rounded-card border border-rule bg-surface p-md shadow-card">
 <p>{notice||"Loading sales records…"}</p>{notice&&<PressButton onClick={()=>setRevision(v=>v+1)}>Try loading sales records again</PressButton>}{notice&&period.until&&<PressButton className="mt-sm" onClick={()=>choosePeriod(null)}>Show the latest sales</PressButton>}</section>;
- const pending=state?.journal?.status==="uncertain";const locked=busy||blocked||pending||periodLoading||!workspace.permission;const saved=state?.journal?.status==="confirmed"&&state.journal.request.command.kind==="observe"?state.journal.request.command:null;const refused=state?.journal?.status==="rejected"&&state.journal.request.command.kind==="observe"?state.journal.request.command:null;const refusedCopy=refused?savedVersions(workspace.observations,refused.sourceEventId).find(o=>o.sourceRevision===refused.sourceRevision):undefined;const savedId=state?.journal?.status==="confirmed"?state.journal.receipt?.observationId:undefined;const shown=workspace.period;const savedElsewhere=!!saved&&!!shown&&(Date.parse(saved.occurredAt)<Date.parse(shown.from)||!shown.latest&&Date.parse(saved.occurredAt)>=Date.parse(shown.to));const sales=actionablePosSales(workspace);const selectedSale=sales.some(o=>o.id===state?.draft.observationId);const matches=selectedSale?matchingPosPours(workspace,state?.draft.observationId??""):[];const pourRef=refsFor(matches.map(e=>e.id));const selectedPour=matches.some(e=>e.id===state?.draft.physicalEventId);
+ const pending=state?.journal?.status==="uncertain";const locked=busy||blocked||pending||periodLoading||!workspace.permission;const saved=state?.journal?.status==="confirmed"&&state.journal.request.command.kind==="observe"?state.journal.request.command:null;const refused=state?.journal?.status==="rejected"&&state.journal.request.command.kind==="observe"?state.journal.request.command:null;const refusedCopy=refused?savedVersions(workspace.observations,refused.sourceEventId).find(o=>o.sourceRevision===refused.sourceRevision):undefined;const savedId=saved&&state&&isSentSale(state.draft,saved)?state.journal?.receipt?.observationId:undefined;const shown=workspace.period;const savedElsewhere=!!saved&&!!shown&&(Date.parse(saved.occurredAt)<Date.parse(shown.from)||!shown.latest&&Date.parse(saved.occurredAt)>=Date.parse(shown.to));const sales=actionablePosSales(workspace);const selectedSale=sales.some(o=>o.id===state?.draft.observationId);const matches=selectedSale?matchingPosPours(workspace,state?.draft.observationId??""):[];const pourRef=refsFor(matches.map(e=>e.id));const selectedPour=matches.some(e=>e.id===state?.draft.physicalEventId);
  return<section className="space-y-md rounded-card border border-rule bg-surface p-md shadow-card">
 <header>
 <h3 className="font-serif text-subheading">Sales entered by hand</h3>

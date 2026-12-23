@@ -57,3 +57,12 @@ it.each(["Clear final v2 attempt","Refresh mapping heads and v2 recovery"])("sho
  else{await click(action);await until(()=>{const b=[...container.querySelectorAll("button")].find(x=>x.textContent===action);return !!b&&!b.disabled;});}
  expect(container.querySelector('[role="alert"]')).toBeNull();
 });
+it("finds another tab's unfinished v2 send after the tools are turned off over unparsed text",async()=>{
+ vi.stubGlobal("fetch",vi.fn(async(_url:string,init?:RequestInit)=>{if(init?.method==="POST")throw new Error("lost");return Response.json({mappings:mappingCatalog,catalog});}));
+ await mountV2();await parse();await reviewMapped();await click("Retain and commit reviewed v2 batch");await until(()=>container.textContent?.includes("CSV v2 batch uncertain")===true);
+ const key=v2RecoveryKey(actorUserId,scope),sent=localStorage.getItem(key)!;await act(async()=>root.unmount());root=createRoot(container);localStorage.clear();
+ await mountV2();await fill("Synthetic CSV v2 source","not parsed yet");localStorage.setItem(key,sent);
+ await act(async()=>root.render(<PosMappingImportPanel recoveryOnly actorUserId={actorUserId} scope={scope} priorRevisions={[]} onConfirmed={confirmed}/>));
+ await click("Refresh mapping heads and v2 recovery");await until(()=>container.textContent?.includes("Retry exact saved v2 batch")===true);
+ expect(container.querySelector('[aria-label="Synthetic CSV v2 source"]')).toBeNull();expect(localStorage.getItem(key)).toBe(sent);
+});

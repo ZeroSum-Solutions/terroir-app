@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ReceivingDb } from "./receiving-catalog";
 import { custodyId, type CustodyScope } from "@/domains/custody/contract";
 import { posObservationSchema, type PosPeriod } from "@/domains/pilot/pos/contract";
+import { POS_OVERLAP_HOURS } from "@/domains/pilot/pos/period";
 import { posSourceFamily } from "@/domains/pilot/pos/mapping-source-family";
 
 export const POS_WINDOW_DAYS = 45;
@@ -155,6 +156,14 @@ async function readDays(client: ReceivingDb, scope: CustodyScope, until: string 
 export async function readPosWindow(client: ReceivingDb, scope: CustodyScope, until: string | null, now: Date) {
   for (const days of NARROWER_DAYS) {
     try { return await readDays(client, scope, until, now, days); } catch (error) { if (!(error instanceof PosWindowTooLarge)) throw error; }
+  }
+  // The hours repeated from the newer dates may be what makes one day too much, and then no older day could ever be reached.
+  if (until) {
+    const cutOff = new Date(Date.parse(until) - POS_OVERLAP_HOURS * 3_600_000).toISOString();
+    try {
+      const read = await readDays(client, scope, cutOff, now, 1);
+      return { ...read, period: { ...read.period, noOverlap: true as const } };
+    } catch (error) { if (!(error instanceof PosWindowTooLarge)) throw error; }
   }
   throw new PosWindowTooLarge("pos_read_too_large");
 }

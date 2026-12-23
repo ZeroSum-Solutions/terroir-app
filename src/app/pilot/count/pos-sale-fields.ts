@@ -1,4 +1,4 @@
-import { posObservationSchema, type PosWorkspace } from "@/domains/pilot/pos/contract";
+import { posObservationSchema, type PosRequest, type PosWorkspace } from "@/domains/pilot/pos/contract";
 import { localTimeProblem, readInstant } from "@/lib/pilot/local-datetime";
 import type { PosRecovery } from "@/domains/pilot/pos/recovery";
 
@@ -15,15 +15,21 @@ const EARLIEST = Date.parse("2000-01-01T00:00:00Z");
 const hidden = /[\u0000-\u001f\u007f]/;
 export const FUTURE_TIME = "This time hasn’t happened yet. Choose a time in the past.";
 export const SKIPPED_TIME = "The clocks went forward past this time, so it never happened. Choose another time.";
+export const MOVED_TIME = "This device’s time zone changed before this time was settled. Choose the date and time again.";
 
 export function saleTimeError(iso: string, now: number): string | undefined {
   const at = readInstant(iso);
-  if (localTimeProblem(iso) === "skipped") return SKIPPED_TIME;
+  const problem = localTimeProblem(iso);
+  if (problem === "moved") return MOVED_TIME;
+  if (problem === "skipped") return SKIPPED_TIME;
   if (Number.isNaN(at)) return "Choose the date and time of the sale.";
   if (at > now) return FUTURE_TIME;
   if (at < EARLIEST) return "Check the year.";
   return undefined;
 }
+
+/** What to do when a till starts its numbers again, so a real sale isn't left out or entered as a new version. */
+export const DIFFERENT_SALE = "If it is a different sale with the same number, add the date to the number, for example 42 22-Dec-2026.";
 
 /** The text a draft kept, when the server takes it as it is; otherwise the same moment in the form it takes. */
 function sentTime(value: string): string {
@@ -35,6 +41,13 @@ function sentTime(value: string): string {
 export function savedVersions(observations: PosWorkspace["observations"], tillNumber: string) {
   const number = tillNumber.trim();
   return number ? observations.filter(o => o.sourceSystem === "manual_pos" && o.sourceEventId === number) : [];
+}
+
+/** Whether the form still holds exactly the sale that was sent, with nothing edited since. */
+export function isSentSale(draft: SaleDraft, sent: Extract<PosRequest["command"], { kind: "observe" }>) {
+  return draft.packageId === sent.packageId && draft.sourceEventId.trim() === sent.sourceEventId && draft.financialStatus === sent.financialStatus
+    && (draft.sourceRevision.trim() || DEFAULT_VERSION) === sent.sourceRevision && (draft.sourceRef.trim() || DEFAULT_SOURCE) === sent.sourceRef
+    && Number(draft.quantityMl) === sent.quantityMl && readInstant(draft.occurredAt) === readInstant(sent.occurredAt);
 }
 
 /** What is wrong with each field, in words that name the field, and the values to save when nothing is. */

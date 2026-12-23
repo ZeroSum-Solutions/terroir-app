@@ -21,7 +21,7 @@ export const posObservationSchema=z.strictObject({id:custodyId,packageId:custody
 export const posEventSchema=z.strictObject({id:custodyId,packageId:custodyId,bottleId:custodyId,quantityMl:z.number().int().min(1).max(30000),occurredAt:z.string().datetime({offset:true}),undone:z.boolean()});
 export const posLinkSchema=z.strictObject({id:custodyId,observationId:custodyId,physicalEventId:custodyId,linkedAt:z.string().datetime({offset:true})});
 /** The dates a read covers, so a window is never taken for the venue's whole history. */
-export const posPeriodSchema=z.strictObject({from:z.string().datetime({offset:true}),to:z.string().datetime({offset:true}),latest:z.boolean(),shortened:z.boolean()});
+export const posPeriodSchema=z.strictObject({from:z.string().datetime({offset:true}),to:z.string().datetime({offset:true}),latest:z.boolean(),shortened:z.boolean(),/** Set when these dates stop where the newer ones start, because repeating the usual hours was too much for one read. */noOverlap:z.literal(true).optional()});
 export type PosPeriod=z.infer<typeof posPeriodSchema>;
 export const posWorkspaceSchema=z.strictObject({actorUserId:custodyId,scope:custodyScopeSchema,permission:z.boolean(),packages:z.array(posPackageSchema).max(1000),observations:z.array(posObservationSchema).max(10000),events:z.array(posEventSchema).max(10000),links:z.array(posLinkSchema).max(10000),period:posPeriodSchema.optional(),testFiles:z.boolean().optional()}).refine(w=>w.permission||[w.packages,w.observations,w.events,w.links].every(a=>a.length===0));
 export type PosWorkspace=z.infer<typeof posWorkspaceSchema>;

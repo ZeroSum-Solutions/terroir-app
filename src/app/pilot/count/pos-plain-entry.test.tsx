@@ -127,12 +127,32 @@ describe("a till record that is already saved", () => {
     await save(); expect(sent).toHaveLength(1);
     const outcome = [...container.querySelectorAll("h4")].find(h => h.textContent === "Sales record refused")!.parentElement!.textContent!;
     expect(outcome).toContain("This till record is already saved: Producer · Wine · 2021 · 750 ml · Sale · 150 ml"); expect(outcome).toContain("version 1");
-    expect(outcome).toContain("If it is the same sale, clear this and do not enter it again. Only use a new version for a later void, refund or correction.");
+    expect(outcome).toContain("If it is the same sale, clear this and do not enter it again. Only use a new version for a later void, refund or correction. If it is a different sale with the same number, add the date to the number, for example 42 22-Dec-2026.");
     expect(outcome.indexOf("same sale")).toBeLessThan(outcome.indexOf("new version"));
   });
   it("is not called a repeat right after it is saved", async () => {
     await saleForm(); await fill("Till record number", "Register-sale-42"); await fill("When it happened", "2026-12-20T19:30"); expect(has("This till record is already saved")).toBe(true);
-    await save(); expect(has("Sales record saved")).toBe(true); expect(has("This till record is already saved")).toBe(false);
+    await save(); expect(has("Sales record saved")).toBe(true); await click("Enter a sale by hand"); expect(field("Till record number").value).toBe("Register-sale-42"); expect(has("This till record is already saved")).toBe(false);
+  });
+  it("says what to do when a till starts its numbers again, by the number and under More details", async () => {
+    const different = "If it is a different sale with the same number, add the date to the number, for example 42 22-Dec-2026.";
+    await enter("Till-9"); expect(container.textContent!.split(different)).toHaveLength(2); expect(field("Till record version").closest("details")!.textContent).toContain(different);
+    await fill("Till record number", "Register-sale-42"); expect(container.textContent!.split(different)).toHaveLength(3);
+    await fill("Till record number", "Register-sale-42 20-Dec-2026"); expect(has("This till record is already saved")).toBe(false);
+  });
+  it("is named after it is matched to a pour, whatever version it has", async () => {
+    await open({ ...workspace, observations: [{ ...observation, sourceRevision: "2" }] });
+    await click("Match a sale to a pour"); await fill("Sale not matched yet", observation.id); await fill("Pour that matches", workspace.events[0].id);
+    await tick("I checked this sale and this pour"); await fill("Type LINK to confirm", "link"); await click("Match sale to pour"); expect(has("Sales record saved")).toBe(true);
+    await click("Enter a sale by hand"); await fill("Till record number", "Register-sale-42");
+    expect(has("This till record is already saved:")).toBe(true); expect(has("version 2")).toBe(true);
+  });
+  it("is named again as soon as the form no longer holds the sale just saved", async () => {
+    await saleForm(); await fill("Till record number", "Register-sale-42"); await fill("When it happened", "2026-12-20T19:30"); await save(); await click("Enter a sale by hand");
+    expect(has("This till record is already saved")).toBe(false);
+    await fill("ml sold", "175"); expect(has("This till record is already saved:")).toBe(true);
+    await fill("ml sold", "150"); expect(has("This till record is already saved")).toBe(false);
+    await fill("Till record version", "2"); expect(has("This till record is already saved:")).toBe(true);
   });
   it("may be on other dates when it isn't on screen", async () => {
     await enter("Till-9"); expect(has("This till record is already saved")).toBe(false); await save();
@@ -164,6 +184,18 @@ describe("the time of a sale", () => {
     await save(); expect(sent).toEqual([]); expect(document.activeElement).toBe(field("When it happened"));
     await fill("When it happened", "2026-03-08T03:30"); expect(has("so it never happened")).toBe(false);
   });
+  it("asks for an unsettled time again when the device's time zone changes, and sends nothing until then", async () => {
+    await saleForm(); await fill("When it happened", "2026-11-01T01:30"); expect(readPosRecovery(actorUserId, scope).draft.occurredAt).toBe("2026-11-01T01:30[America/New_York]");
+    await act(async () => root.unmount()); root = createRoot(container);
+    try {
+      process.env.TZ = "Europe/London";
+      await open(); await click("Enter a sale by hand");
+      expect(field("When it happened").value).toBe(""); expect(has("time zone changed before this time was settled")).toBe(true); expect(container.querySelector(`[aria-label="${side}"]`)).toBeNull();
+      await save(); expect(sent).toEqual([]); expect(document.activeElement).toBe(field("When it happened"));
+      await fill("When it happened", "2026-11-01T01:30"); expect(has("time zone changed")).toBe(false); await save();
+      expect(sent[0].command).toMatchObject({ occurredAt: "2026-11-01T01:30:00.000Z" });
+    } finally { process.env.TZ = "America/New_York"; }
+  });
   it("sends an older draft's time in a form the server takes, and stops one that isn't a real date", async () => {
     for (const [kept, instant] of [["2026-10-11T19:30+01:00", "2026-10-11T18:30:00.000Z"], ["2026-10-11T19:30:00.1234567Z", "2026-10-11T19:30:00.123Z"], ["2026-10-11T19:30:00.123456Z", "2026-10-11T19:30:00.123456Z"], ["2026-02-30T12:00:00Z", null]] as const) {
       sent.length = 0;
@@ -187,6 +219,12 @@ describe("dates shown", () => {
     await click("Show older sales"); expect(reads.at(-1)).toContain(until); expect(has("overlap these by 12 hours")).toBe(true);
     expect(has("Old-sale")).toBe(true); expect(has("Showing sales and pours from")).toBe(true); expect(has("fewer days are shown")).toBe(true);
     await click("Show the latest sales"); expect(reads.at(-1)).not.toContain("until="); expect(has("Old-sale")).toBe(false);
+  });
+
+  it("says when older dates could not repeat the newer hours", async () => {
+    await openPeriods(url => url.includes("until=") ? Response.json({ ...older, period: { ...older.period, noOverlap: true } }) : undefined);
+    expect(has("too many records to repeat")).toBe(false); await click("Show older sales");
+    expect(has("There were too many records to repeat 12 hours of the newer dates here.")).toBe(true); expect(has("may not be shown together")).toBe(true);
   });
 
   it("keeps the older dates through an access check", async () => {
