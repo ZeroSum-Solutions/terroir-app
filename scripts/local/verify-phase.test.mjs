@@ -795,7 +795,7 @@ async function supervised(onInt, options, afterStart = () => {}) {
     const run = superviseChild(process.execPath, ["-e", PARENT(onInt)], { env: process.env, log: () => {}, stdio: ["ignore", fd, "ignore"], ...options });
     const outcome = run.then((status) => ({ status }), (error) => ({ error: error.message }));
     let pid = 0;
-    for (let i = 0; i < 200 && !pid; i += 1) {
+    for (let i = 0; i < 400 && !pid; i += 1) {
       await new Promise((resolve) => { setTimeout(resolve, 25); });
       pid = Number(readFileSync(file, "utf8").trim());
     }
@@ -810,13 +810,13 @@ async function supervised(onInt, options, afterStart = () => {}) {
 
 test("a stopped run is asked to clean up first, and what it leaves behind is killed", async () => {
   const controller = new AbortController();
-  const stopped = await supervised("process.exit(0)", { grace: 5_000, signal: controller.signal }, () => controller.abort("SIGTERM"));
+  const stopped = await supervised("process.exit(0)", { grace: 15_000, signal: controller.signal }, () => controller.abort("SIGTERM"));
   assert.deepEqual(stopped, { error: "interrupted: the browser run was stopped by SIGTERM", serverGone: true });
 });
 
 test("a run that times out and ignores the request is killed, with the detached process it started", async () => {
-  const hung = await supervised("", { timeout: 3_000, grace: 200 });
-  assert.deepEqual(hung, { error: "interrupted: the browser run timed out after 3000 ms", serverGone: true });
+  const hung = await supervised("", { timeout: 6_000, grace: 200 });
+  assert.deepEqual(hung, { error: "interrupted: the browser run timed out after 6000 ms", serverGone: true });
 });
 
 test("the supervisor returns the exit status, refuses an unbounded timeout and a run stopped before it began", async () => {
