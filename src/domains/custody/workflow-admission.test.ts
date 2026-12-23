@@ -3,6 +3,7 @@ import { captureWorkflowAdmission, assertWorkflowAdmissionCurrent, verifyWorkflo
 import { user, scope, bottle, id, createRequest, receipt } from "./venue-place.fixtures.test-helper";
 import { createServiceCommand, canonicalServicePayload, previewServiceCommand } from "./physical-command";
 import { canonicalPhysicalRequest, type PhysicalRequest } from "./physical-request";
+import { createDisposalCommand, createPourCompCommand } from "./write-off";
 import { physicalRecoveryKey } from "./physical-recovery";
 import { serviceFormKey, type ServiceForm, MAX_SERVICE_FORM_BYTES } from "./service-form";
 import { venuePlaceRecoveryKey, emptyVenuePlaceDraft, venuePlaceSha256 } from "./venue-place-recovery";
@@ -105,6 +106,17 @@ describe("fixed three-key cross-workflow admission", () => {
     const wrong = JSON.stringify({ version: 1, request: changed, canonicalRequest: canonicalPhysicalRequest(changed), status: "uncertain" });
     s.values.set(keys.service, wrong);
     expect(() => assertWorkflowAdmissionCurrent(token, s, value, wrong)).toThrow("own_pending");
+  });
+  it("binds a write-off to its bottle and lot, and a comp to its bottle and pour", () => {
+    const writeOff = createDisposalCommand(open, scope, { operationKey: id(80), kind: "write_off", reason: "broken", note: null });
+    const comp = createPourCompCommand({ eventId: id(81), bottleId: open.bottleId, kind: "pour", before: { ...open, remainingMl: 600 }, after: open }, scope, { operationKey: id(80), reason: "guest", note: null });
+    for (const own of [{ ...request, action: "write_off", command: writeOff }, { ...request, action: "comp", command: comp }] as PhysicalRequest[]) {
+      const s = store(), value = { ...frame("service"), request: own } as AdmissionFrame, token = captureWorkflowAdmission(s, value);
+      const raw = JSON.stringify({ version: 1, request: own, canonicalRequest: canonicalPhysicalRequest(own), status: "uncertain" });
+      s.values.set(keys.service, raw);
+      expect(() => assertWorkflowAdmissionCurrent(token, s, value, raw)).not.toThrow();
+      expect(() => assertWorkflowAdmissionCurrent(token, s, frame("service"), raw)).toThrow();
+    }
   });
   it("fails closed on storage read exceptions both before preparation and in final validation", () => {
     const unavailable = { getItem(): never { throw new Error("Storage access denied"); } };

@@ -68,7 +68,7 @@ export interface StockReadPort {
   countUnseenBottles(scope: ToolScope, filter: { wineId?: string }, seenLocationIds: string[]): Promise<UnseenCount>;
 }
 
-export type BottleEventKind = "open" | "pour" | "waste" | "close" | "undo" | "count" | "move";
+export type BottleEventKind = "open" | "pour" | "waste" | "close" | "undo" | "count" | "move" | "write_off";
 
 export type BottleEventRow = {
   eventId: string;

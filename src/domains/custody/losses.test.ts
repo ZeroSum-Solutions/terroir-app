@@ -1,0 +1,35 @@
+import { describe, expect, it } from "vitest";
+import { id, scope } from "./fixtures.test-helper";
+import { lossesRangeSchema, lossesSchema } from "./losses";
+
+const identity = { wineId: id(4), packageId: id(9), producerName: "Synthetic Producer", wineName: "Synthetic Syrah", vintageKind: "year", vintageYear: 2020, volumeMl: 750 };
+const entry = (n: number, change: Record<string, unknown> = {}) => ({ eventId: id(100 + n), bottleId: id(6), kind: "write_off", reason: "broken", note: null,
+  occurredAt: "2026-10-14T12:00:00.000001Z", amountMl: 750, wholeBottle: true, identity, ...change });
+const losses = {
+  version: 1, actorUserId: id(90), scope, from: "2026-10-14T00:00:00.000000Z", to: "2026-10-15T00:00:00.000000Z", entryCount: 3,
+  totals: [{ kind: "comp", reason: "guest", entries: 1, wholeBottles: 0, amountMl: 150 }, { kind: "waste", reason: null, entries: 1, wholeBottles: 0, amountMl: 50 },
+    { kind: "write_off", reason: "broken", entries: 1, wholeBottles: 1, amountMl: 750 }],
+  entries: [entry(1), entry(2, { kind: "comp", reason: "guest", amountMl: 150, wholeBottle: false }), entry(3, { kind: "waste", reason: null, note: "oxidised", amountMl: 50, wholeBottle: false })],
+  truncated: false,
+};
+describe("losses and comps for a period", () => {
+  it("accepts totals that match their entries, an empty period and a shortened list", () => {
+    expect(lossesSchema.parse(losses)).toEqual(losses);
+    expect(lossesSchema.safeParse({ ...losses, entryCount: 0, totals: [], entries: [] }).success).toBe(true);
+    expect(lossesSchema.safeParse({ ...losses, entries: [entry(1)], truncated: true }).success).toBe(true);
+  });
+  it("refuses totals, counts and kinds that do not fit", () => {
+    for (const change of [{ entryCount: 4 }, { entries: [entry(1)] }, { truncated: true }, { totals: losses.totals.slice(1) },
+      { totals: losses.totals.map((row) => ({ ...row, amountMl: row.amountMl + 1 })) }, { entries: [entry(1), entry(1), losses.entries[2]] },
+      { entries: [entry(1, { reason: "guest" }), ...losses.entries.slice(1)] }, { entries: [entry(1, { occurredAt: "2026-10-16T12:00:00.000000Z" }), ...losses.entries.slice(1)] },
+      { entries: [entry(1, { amountMl: 900 })], truncated: true }]) {
+      expect(lossesSchema.safeParse({ ...losses, ...change }).success, JSON.stringify(change).slice(0, 80)).toBe(false);
+    }
+  });
+  it("takes a forward range of at most 400 days", () => {
+    const from = "2026-01-01T00:00:00Z";
+    expect(lossesRangeSchema.parse({ from, to: "2026-02-01T00:00:00-05:00" }).limit).toBe(200);
+    for (const range of [{ from, to: from }, { from, to: "2025-01-01T00:00:00Z" }, { from, to: "2028-01-01T00:00:00Z" }, { from, to: "tomorrow" },
+      { from, to: "2026-02-01T00:00:00Z", limit: 501 }]) expect(lossesRangeSchema.safeParse(range).success).toBe(false);
+  });
+});

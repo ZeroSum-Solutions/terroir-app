@@ -13,7 +13,7 @@ type Props = { actorUserId: string; scope: CustodyScope; bottleId: string } & (
   { readOnly: true; stateVersion?: never; locked?: never; onUndo?: never }
   | { readOnly?: false; stateVersion: number; locked: boolean; onUndo: (request: PhysicalRequest) => Promise<void> }
 );
-const EVENT_WORD: Record<BottleHistoryEvent["kind"], string> = { open: "Opened", pour: "Pour", waste: "Waste", close: "Closed", undo: "Undo", count: "Count", move: "Moved" };
+const EVENT_WORD: Record<BottleHistoryEvent["kind"], string> = { open: "Opened", pour: "Pour", waste: "Waste", close: "Closed", undo: "Undo", count: "Count", move: "Moved", write_off: "Written off" };
 const REASONS: Record<string, string> = {
   "Service permission is not assigned.": "You can’t undo here: your account doesn’t include Service.",
   "Only the same open, active bottle can receive an undo.": "Can’t undo: this bottle is no longer open.",
