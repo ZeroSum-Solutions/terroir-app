@@ -1,7 +1,7 @@
 // Test-only VM loader: actual adapter/NextRequest/NextURL/header modules;
 // instrumentation, tracing and async stores are inert stubs, listed in audit.
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -63,6 +63,7 @@ export function fixture(which = 'successor') {
     setTimeout: (fn, ms) => { assert.equal(ms, 0); queueMicrotask(fn); },
     fetch: () => { throw new Error('fetch forbidden'); } });
   const cache = new Map();
+  const redirects = { getAppOrigin: () => 'http://127.0.0.1:3130' };
   let definition;
   function evaluate(file, source) {
     const evaluatedModule = { exports: {} }; cache.set(file, evaluatedModule);
@@ -80,6 +81,12 @@ export function fixture(which = 'successor') {
       if (['path', 'node:path'].includes(id)) return path;
       // The not-found document's one application dependency: a constant colour table.
       if (id === '@/lib/theme/theme-colors') return load(path.join(TREE, 'src/lib/theme/theme-colors.ts'));
+      // The security header modules are pure constants and string builders.
+      if (['./src/lib/security/response-headers', './inline-scripts'].includes(id)) {
+        return load(path.join(TREE, 'src/lib/security', path.basename(id) + '.ts'));
+      }
+      if (id === 'node:crypto' && file.startsWith(path.join(TREE, 'src/lib/security') + path.sep)) return { createHash, randomBytes };
+      if (id === '@/lib/auth/redirects' && file === path.join(TREE, 'src/lib/security/content-policy.ts')) return redirects;
       if (id === 'os') return { cpus: () => [{}], availableParallelism: () => 1 };
       const resolved = createRequire(file).resolve(id);
       assert.ok(resolved.startsWith(NEXT + path.sep), `unexpected dependency ${id}: ${resolved}`);
@@ -132,7 +139,6 @@ export function fixture(which = 'successor') {
   const { NextResponse } = load(path.join(NEXT, 'dist/server/web/spec-extension/response.js'));
   const route = evaluate(path.join(TREE, 'src/lib/pilot/route-policy.ts'), capture(path.join(TREE, 'src/lib/pilot/route-policy.ts')));
   const notFoundDocument = load(path.join(TREE, 'src/lib/pilot/not-found-document.ts'));
-  const redirects = { getAppOrigin: () => 'http://127.0.0.1:3130' };
   const proxyPath = path.join(TREE, 'src/proxy.ts');
   const proxySource = ts.transpileModule(capture(proxyPath), { compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -146,6 +152,7 @@ export function fixture(which = 'successor') {
     if (id === '@/lib/pilot/route-policy') return route;
     if (id === '@/lib/pilot/not-found-document') return notFoundDocument;
     if (id === '@/lib/auth/redirects') return redirects;
+    if (id === '@/lib/security/content-policy') return load(path.join(TREE, 'src/lib/security/content-policy.ts'));
     throw new Error('unexpected application dependency ' + id);
   });
   return { audit, async request(headers = {}, method = 'GET', pathname = '/login') {

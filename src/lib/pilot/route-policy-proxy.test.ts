@@ -226,19 +226,12 @@ describe("candidate proxy containment", () => {
     expect(getRedirectUrl(response)).toBeNull();
   });
 
-  it("denies the destination of an inherited legacy-page redirect", async () => {
-    const response = await unstable_getResponseFromNextConfig({
-      nextConfig,
-      url: "http://127.0.0.1:3100/scanner",
-    });
-    const destination = getRedirectUrl(response);
+  it("denies an old page address itself, with no redirect in front", async () => {
+    const url = "http://127.0.0.1:3100/scanner";
+    const response = await unstable_getResponseFromNextConfig({ nextConfig, url });
 
-    expect(response.status).toBe(307);
-    expect(destination).toBe("http://127.0.0.1:3100/scan");
-    expect(
-      proxy(new NextRequest(destination ?? "http://127.0.0.1:3100/scan"))
-        .status,
-    ).toBe(404);
+    expect(getRedirectUrl(response)).toBeNull();
+    expect(proxy(new NextRequest(url)).status).toBe(404);
   });
 
   it.each([
