@@ -191,7 +191,9 @@ export function buildPhysicalEvents(
   const out: ReconciliationInput["events"] = [];
   const validTargets = new Set<string>();
   for (const ev of raw.events) {
-    if ((ev.event_kind !== "pour" && ev.event_kind !== "waste") || !ev.bottle_id) continue;
+    // A write-off is waste of all that was left: it leaves both balances.
+    const kind = ev.event_kind === "write_off" ? "waste" : ev.event_kind;
+    if ((kind !== "pour" && kind !== "waste") || !ev.bottle_id) continue;
     const meta = lotMeta.get(ev.lot_id);
     if (!meta || !packageIds.has(meta.packageId)) continue;
     const before = remainingSchema.safeParse(ev.before_state);
@@ -201,7 +203,8 @@ export function buildPhysicalEvents(
     if (quantityMl < 1) continue;
     out.push({
       id: ev.id, packageId: meta.packageId, bottleId: ev.bottle_id,
-      kind: ev.event_kind, occurredAt: parseInstant(ev.occurred_at), quantityMl,
+      kind, occurredAt: parseInstant(ev.occurred_at), quantityMl,
+      ...(ev.event_kind === "write_off" ? { endedBottle: true as const } : {}),
     });
     validTargets.add(ev.id);
   }

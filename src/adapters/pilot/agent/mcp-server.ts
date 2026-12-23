@@ -6,7 +6,9 @@ import { runReadCommand } from "./run-command";
 
 export const SERVER_INSTRUCTIONS = [
   "Terroir read-only tools for one restaurant's wine inventory, signed in as an agent viewer.",
-  "Start with workspaces_list to get businessId and venueId, then pass both to stock_list or catalog_list.",
+  "Start with workspaces_list to get businessId and venueId, then pass both to every other tool.",
+  "stock_list searches and pages through stock; bottles_list takes a packageId from it, and bottle_history takes a bottleId.",
+  "In stock_list, add up only rows whose addToTotal is true: sealed group rows repeat bottles the lot rows already count, and closed group rows are finished bottles.",
   "These tools cannot receive, count, move or sell stock, and they never return costs.",
 ].join(" ");
 

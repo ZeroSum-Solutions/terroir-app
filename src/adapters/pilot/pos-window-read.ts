@@ -27,6 +27,7 @@ const eventRow = z.object({
   id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, bottle_id: custodyId.nullable(), lot_id: custodyId,
   event_kind: z.string(), before_state: z.unknown(), after_state: z.unknown(), occurred_at: z.string(), reverses_event_id: custodyId.nullable(),
 });
+const compRow = z.object({ id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, pour_event_id: custodyId });
 export type PosObservationRow = z.infer<typeof observationRow>;
 export type PosLinkRow = z.infer<typeof linkRow>;
 export type PosEventRow = z.infer<typeof eventRow>;
@@ -34,6 +35,7 @@ export type PosEventRow = z.infer<typeof eventRow>;
 const OBSERVATIONS = { table: "pilot_pos_observations", columns: "id,owner_tenant_id,venue_id,package_id,source_system,source_event_id,source_revision,quantity_ml,financial_status,occurred_at,recorded_at,source_ref,provenance", row: observationRow };
 const LINKS = { table: "pilot_pos_links", columns: "id,owner_tenant_id,venue_id,observation_id,physical_event_id,linked_at", row: linkRow };
 const EVENTS = { table: "physical_stock_events", columns: "id,owner_tenant_id,venue_id,bottle_id,lot_id,event_kind,before_state,after_state,occurred_at,reverses_event_id", row: eventRow };
+const COMPS = { table: "pilot_pour_comps", columns: "id,owner_tenant_id,venue_id,pour_event_id", row: compRow };
 
 type Base = { id: string; owner_tenant_id: string; venue_id: string };
 type Source<T extends Base> = { table: string; columns: string; row: z.ZodType<T> };
@@ -107,13 +109,13 @@ async function readWindow(client: ReceivingDb, scope: CustodyScope, until: strin
 
 /**
  * Sales and pours in a window, plus every older or newer record they depend on: other versions of
- * the same till number, matches, matched sales and pours, and undos. Without those, a matched or
+ * the same till number, matches, matched sales and pours, undos, and glasses given away. Without those, a matched or
  * undone record at the edge of the window would look open.
  */
 async function readDays(client: ReceivingDb, scope: CustodyScope, until: string | null, now: Date, days: number) {
   const window = await readWindow(client, scope, until, now, days);
   const observations = new Map<string, PosObservationRow>(), pours = new Map<string, PosEventRow>(), links = new Map<string, PosLinkRow>();
-  const undone = new Set<string>(), askedTills = new Set<string>();
+  const undone = new Set<string>(), comped = new Set<string>(), askedTills = new Set<string>();
   let newSales = window.observations;
   let newPours = window.events.filter(event => event.event_kind === "pour");
   for (const event of window.events) if (event.event_kind === "undo" && event.reverses_event_id) undone.add(event.reverses_event_id);
@@ -128,12 +130,17 @@ async function readDays(client: ReceivingDb, scope: CustodyScope, until: string 
     const tills = new Set(newSales.map(tillKey).filter(key => !askedTills.has(key)));
     for (const key of tills) askedTills.add(key);
     const numbers = [...new Set(newSales.filter(sale => tills.has(tillKey(sale))).map(sale => sale.source_event_id))];
-    const [versions, undos, pourLinks] = await Promise.all([
+    const [versions, undos, pourLinks, comps] = await Promise.all([
       inTurns(tillNumberLists(numbers).map(list => () => readRows(client, scope, OBSERVATIONS, query => query.filter("source_event_id", "in", list), TOTAL_ROWS))),
       readByIds(client, scope, EVENTS, "reverses_event_id", pourIds),
       readByIds(client, scope, LINKS, "physical_event_id", pourIds),
+      readByIds(client, scope, COMPS, "pour_event_id", pourIds),
     ]);
     for (const undo of undos) if (undo.event_kind === "undo" && undo.reverses_event_id) undone.add(undo.reverses_event_id);
+    for (const comp of comps) {
+      if (comped.has(comp.pour_event_id)) throw new Error("pos_comp_invalid");
+      comped.add(comp.pour_event_id);
+    }
     const newVersions = versions.filter(sale => tills.has(tillKey(sale)) && !observations.has(sale.id));
     for (const sale of newVersions) observations.set(sale.id, sale);
     const saleLinks = await readByIds(client, scope, LINKS, "observation_id", [...newSales, ...newVersions].map(sale => sale.id));
@@ -149,7 +156,7 @@ async function readDays(client: ReceivingDb, scope: CustodyScope, until: string 
     if (newSales.length !== missingSales.length || newPours.length !== missingPours.length || newPours.some(event => event.event_kind !== "pour")) throw new Error("pos_link_invalid");
     if (observations.size + newSales.length > TOTAL_ROWS || pours.size + newPours.length > TOTAL_ROWS || links.size > TOTAL_ROWS) throw new PosWindowTooLarge("pos_read_unavailable");
   }
-  return { period: window.period, observations: [...observations.values()], pours: [...pours.values()], links: [...links.values()], undone };
+  return { period: window.period, observations: [...observations.values()], pours: [...pours.values()], links: [...links.values()], undone, comped };
 }
 
 /** The most days that fit in one read, counting the related records as well as the days' own. */
