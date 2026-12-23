@@ -83,7 +83,7 @@ export function ServiceActionForm({ row, refusal, draft, recorded, awaiting, sto
       {awaiting && !busy ? <p className="text-control">Sent, but not confirmed yet. It may already be recorded, so don’t enter it again: use “Check and send again” above.</p> : null}
       {outdated && draft ? <p className="text-control text-risk-ink">This bottle changed since you started this entry (it had {draft.bottle.remainingMl} ml, now {row.bottle.remainingMl} ml), so it can’t be recorded as it is. Check this bottle’s history, then cancel and enter it again only if it’s missing.</p> : null}
       {undoGone ? <p className="text-control text-risk-ink">Another entry was recorded since, so “Undo last” no longer applies. Cancel, then undo it from this bottle’s history.</p> : null}
-      {refusal ? <p className="text-control text-risk-ink">{refusal}</p> : null}
+      {refusal && !outdated && !undoGone && !stockBehind ? <p className="text-control text-risk-ink">{refusal}</p> : null}
       <div className="flex flex-wrap gap-sm">
         {action ? <PressButton type="submit" tone="primary" busy={busy} disabled={locked || outdated || undoGone}>{SUBMIT_NAME[action]}</PressButton> : null}
         <PressButton disabled={clearDisabled} onClick={onClear}>{recorded ? "Done" : "Cancel"}</PressButton>

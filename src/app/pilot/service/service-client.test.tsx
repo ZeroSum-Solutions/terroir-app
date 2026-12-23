@@ -9,6 +9,7 @@ import { saveServiceForm, serviceFormKey } from "@/domains/custody/service-form"
 import { emptyVenuePlaceDraft, venuePlaceRecoveryKey, venuePlaceSha256 } from "@/domains/custody/venue-place-recovery";
 import { canonicalVenuePlaceRequest, venuePlaceRequestSchema } from "@/domains/custody/venue-place-contract";
 import { historyFixture } from "@/domains/custody/bottle-history.test-helper";
+import { ServiceActionForm } from "./service-bottle-card";
 import { ServiceClient } from "./service-client";
 
 vi.mock("motion/react", () => {
@@ -179,6 +180,18 @@ describe("real-data service workflow", () => {
     await click(button(container, "Discard and reload stock"));
     await vi.waitFor(() => expect(container.textContent).not.toContain("this entry was refused"));
     expect(container.textContent).not.toContain("Something changed in another tab");
+  });
+  it.each([
+    ["nothing newer to say", {}, true],
+    ["the bottle changed since", { draft: { action: "pour", bottle: { ...bottle, stateVersion: bottle.stateVersion - 1 } } }, false],
+    ["there is nothing left to undo", { draft: { action: "undo", bottle } }, false],
+    ["stock is behind the last entry", { stockBehind: true }, false],
+  ] as const)("shows a refusal in the entry only until its card says something newer: %s", async (_what, props, shown) => {
+    const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root);
+    const entry = { bottle, action: "pour", amount: "0", reason: "", sameBottlePresent: false, preservationMethod: "none" } as const;
+    const draft = "draft" in props ? { ...entry, ...props.draft } : entry;
+    await act(async () => root.render(<ServiceActionForm row={workspace.bottles[0]} refusal="Check the entry" recorded={false} awaiting={false} stockBehind={"stockBehind" in props} locked={false} busy={false} undoable={false} clearDisabled={false} onChange={vi.fn()} onSubmit={vi.fn()} onClear={vi.fn()} draft={draft} />));
+    expect(container.textContent!.includes("Check the entry")).toBe(shown);
   });
   it("keeps a failure to set up received bottles out of the chosen bottle's entry, and leaves the focus alone", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...workspace, lots: [{ lotId: id(40), tenantId: scope.tenantId, venueId: scope.venueId, packageVolumeMl: bottle.capturedCapacityMl, custodyLocationId: id(15), locationLabel: "Bin A5", identity: workspace.bottles[0].identity, packageCount: 2, materializedCount: 0 }] })));
