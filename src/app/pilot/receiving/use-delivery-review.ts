@@ -122,7 +122,11 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
   function prepare(submission: ReceiptSubmission) { try { const row = current().rows.find(item => item.operationKey === submission.operationKey); return row ? changeRow(prepareDeliveryRow(row, safeDeliverySubmission(submission))) : false; } catch { return false; } }
   /** True when nothing needed releasing or the released row was retained; false when retention failed. */
   function release(operationKey: string) {
-    try { const row = current().rows.find(item => item.operationKey === operationKey); if (!row || row.status !== "prepared" && row.status !== "legacy_pending") return true; return changeRow(releaseDeliveryRow(row)); } catch { return false; }
+    try { const draft = current(), row = draft.rows.find(item => item.operationKey === operationKey); if (!row || row.status !== "prepared" && row.status !== "legacy_pending") return true;
+      // A list keeps 100 rows, and only a row restored with its request may be the 101st. Once opened it has no place left, so it leaves the list.
+      if (draft.rows.length > 100) { const here = draft.activeRowId === row.id;
+        return retain({ ...draft, activeRowId: here ? null : draft.activeRowId, rows: draft.rows.filter(item => item.id !== row.id) }) && (!here || restoreRef.current(null) !== false); }
+      return changeRow(releaseDeliveryRow(row)); } catch { return false; }
   }
   function acknowledge(submission: ReceiptSubmission, receipt: ReceiptView) {
     try { const draft = current(), row = draft.rows.find(item => item.operationKey === submission.operationKey); if (!row) return false;
