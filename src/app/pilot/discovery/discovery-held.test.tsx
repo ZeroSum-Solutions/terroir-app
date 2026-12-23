@@ -110,6 +110,19 @@ describe("held work after access was refused", () => {
     await refused(); answer = refuse(403); await press(CHECK); expect(container.textContent).not.toContain("Nothing was replaced."); nothingShown();
   });
 
+  it("doesn't load stock again when the connection returns after the check already loaded it", async () => {
+    await holdUnsaved(); answer = offline; await comeBack(); answer = stockOf(scope); await press(CHECK);
+    expect(readAdviceDraft(scope)).toEqual(draft("Label A")); expect(container.textContent).toContain(candidate.wineName);
+    const reads = vi.mocked(fetch).mock.calls.length; await act(async () => { window.dispatchEvent(new Event("online")); }); expect(vi.mocked(fetch).mock.calls).toHaveLength(reads);
+  });
+
+  it.each([["the same list that is too large", refuse(413, scope)], ["the owner's stock", stockOf(scope)]])("asks again before it compares, after another try is answered with %s", async (_name, next) => {
+    await hold(); answer = refuse(413, scope); await comeBack(); await press(CHECK);
+    localStorage.setItem(key, JSON.stringify(draft("Label C"))); await press("Use this tab’s version"); expect(container.textContent).toContain("Nothing was replaced."); expect(container.textContent).toContain("This tab: Label A");
+    answer = next; await press("Try again"); expect(container.textContent).not.toContain("This tab: Label A"); expect(container.textContent).not.toContain("Nothing was replaced.");
+    await press(CHECK); expect(container.textContent).toContain("Saved: Label C");
+  });
+
   it("isn't brought back by itself after what was saved is cleared", async () => {
     await holdUnsaved(); localStorage.removeItem(key); await press(CHECK);
     expect(localStorage.getItem(key)).toBeNull(); expect(container.textContent).toContain("This tab’s copy isn’t saved in this browser.");
