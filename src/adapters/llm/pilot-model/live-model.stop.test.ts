@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { createLivePilotModel } from "./index";
+import { buildRedactedOutboundPayload, createLivePilotModel, DEFAULT_ALLOWED_DATA_CLASSES, executeProviderStep } from "./index";
 import { ANTHROPIC_CFG, jsonResponse, makeFallback, makeModelInput, makePolicy } from "./pilot-model.test-helper";
 import type { TenantProviderPolicy } from "./policy";
 
@@ -49,5 +49,15 @@ describe("createLivePilotModel: Stop", () => {
     controller.abort();
     await expect(step).rejects.toMatchObject({ name: "AbortError" });
     expect(fallback.spy).not.toHaveBeenCalled();
+  });
+
+  it("rejects with the Stop, not a timeout, while the reply is still being read", async () => {
+    const controller = new AbortController();
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(new ReadableStream({ start() { /* never ends */ } }), { status: 200 }));
+    const payload = buildRedactedOutboundPayload(makeModelInput(), { allowedDataClasses: DEFAULT_ALLOWED_DATA_CLASSES, maxOutboundChars: 12_000 });
+    const step = executeProviderStep({ config: ANTHROPIC_CFG, payload, deadlineMs: 5_000, fetchImpl, signal: controller.signal });
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalled());
+    controller.abort();
+    await expect(step).rejects.toMatchObject({ name: "AbortError" });
   });
 });
