@@ -16,18 +16,16 @@ describe("a message that was never answered", () => {
     const chat = guidedConversation(DATA);
     expect((await chat.say("Receive 6 bottles of Nebbiolo")).text).toMatch(/^More than one wine matches/);
     chat.lose("Receive 12 bottles of Chablis", status);
-    await chat.say("2019");
-    expect(cards(chat)).toEqual([]);
-    await chat.say("the 2019 one");
+    await chat.say("1");
     expect(cards(chat)).toEqual([]);
   });
 
   it("keeps the question open when it was the answer and is sent again", async () => {
     const chat = guidedConversation(DATA);
     await chat.say("Receive 6 bottles of Nebbiolo");
-    chat.lose("2019");
-    chat.lose("2019");
-    await chat.say(" 2019 ");
+    chat.lose("1");
+    chat.lose("1");
+    await chat.say(" 1 ");
     expect(cards(chat)).toEqual([WINES[0].packageId]);
   });
 
@@ -36,7 +34,7 @@ describe("a message that was never answered", () => {
     await chat.say("Receive 6 bottles of Nebbiolo");
     chat.lose("Receive 12 bottles of Chablis");
     await chat.say("Receive 3 bottles of Nebbiolo");
-    await chat.say("2020");
+    await chat.say("2");
     expect(cards(chat)).toEqual([WINES[1].packageId]);
   });
 
@@ -44,7 +42,7 @@ describe("a message that was never answered", () => {
     const chat = guidedConversation(DATA);
     expect((await chat.say("I counted 3 bottles of Nebbiolo")).text).toMatch(/Which one did you count/);
     chat.lose("I counted 5 bottles of Chablis");
-    await chat.say("2019");
+    await chat.say("1");
     expect(chat.counts).toEqual([]);
   });
 });

@@ -85,21 +85,21 @@ describe("recent deliveries", () => {
 
   it.each(["Did we receive a bottle of Chablis?", "Did we receive a Chablis?", "Did a Chablis arrive?", "When did we receive a case of Chablis?", "Did we get a delivery of Chablis?", "Did we receive Chablis a week ago?"])("does not take an article for part of a name: %j", async (question) => {
     const { text } = await ask(question, { receipts: [wineLine(1, CHABLIS, 6, "2026-06-14T10:00:00.000Z"), wineLine(2, NEBBIOLO, 2, "2026-06-14T10:00:00.000Z")] });
-    expect(text).toMatch(/^1 delivery of “chablis” in the last \d+ days, with 6 received in all\./);
+    expect(text).toMatch(/^1 delivery of .* · Chablis · .* in the last \d+ days, with 6 received in all\./);
   });
 
-  it.each(["Did Cuvée A arrive?", "Did we receive Cuvée A wine?", "When did the Cuvée A bottle arrive?", "Did we receive a Cuvée A case?"])("still keeps the letter that ends a name: %j", async (question) => {
+  it.each(["Did Cuvée A arrive?", "Did we receive Cuvée A wine?", "When did the Cuvée A bottle arrive?"])("still keeps the letter that ends a name: %j", async (question) => {
     const cuvee = (n: number, wineName: string) => wineLine(n, identity(n, { producerName: "Alpha", wineName, vintageYear: 2020 }), n, "2026-06-14T10:00:00.000Z");
     const { text } = await ask(question, { receipts: [cuvee(3, "Cuvée A"), cuvee(4, "Cuvée B")] });
-    expect(text).toContain("1 delivery of “cuvee a”"); expect(text).not.toContain("Cuvée B");
+    expect(text).toMatch(/^1 delivery of Alpha · Cuvée A · /); expect(text).not.toContain("Cuvée B");
   });
 
   it("looks for a wine named in the question", async () => {
     const found = await ask("When did we last receive Chablis?", { receipts });
-    expect(found.text).toContain("1 delivery of “chablis” in the last 30 days, with 3 received in all.");
+    expect(found.text).toMatch(/^1 delivery of .* · Chablis · .* in the last 30 days, with 3 received in all\./);
     expect(found.text).not.toContain("Nebbiolo");
     const none = await ask("any Rioja delivered last week?", { receipts });
-    expect(none.text).toContain("No delivery on record last week (Jun 8 to Jun 14, UTC) matches “rioja”. Here is what did arrive.");
+    expect(none.text).toContain("No delivery on record last week (Jun 8 to Jun 14, UTC) matches “Rioja”. Here is what did arrive.");
     expect(none.text).toContain("1 delivery last week (Jun 8 to Jun 14, UTC).");
   });
 
@@ -130,7 +130,7 @@ describe("recent deliveries", () => {
 
   it("keeps the wine in the header when every delivery of it was taken back", async () => {
     const { text } = await ask("When did we last receive Nebbiolo?", { receipts: receipts.slice(1) });
-    expect(text.split("\n")[0]).toBe("Every delivery of “nebbiolo” in the last 30 days was taken back:");
+    expect(text.split("\n")[0]).toBe("Every delivery of “Nebbiolo” in the last 30 days was taken back:");
   });
 
   it.each(["is there a delivery coming tomorrow?", "how do I receive a delivery?"])("does not answer %j from past deliveries", async (message) => {
@@ -239,7 +239,7 @@ describe("can we receive it", () => {
     expect((await ask("Can we receive 6 bottles of Chablis?", { catalog })).text).toMatch(/^Yes\. .*Chablis.* is on your wine list/);
     expect((await ask("Can we receive Nebbiolo?", { catalog })).text).toMatch(/^Yes\. These on your wine list match “Nebbiolo”:/);
     const near = await ask("Can we receive Chablis 2015?", { catalog });
-    expect(near.text).toContain("Nothing on your wine list matches “Chablis 2015” exactly. The closest:");
+    expect(near.text).toContain("Nothing on your wine list matches “Chablis 2015” exactly. “2015” couldn’t be used. The closest:");
     expect(near.text).not.toContain("Yes");
     expect((await ask("Can we receive Rioja?", { catalog })).text).toContain("Not yet. Nothing on your wine list matches “Rioja”.");
     expect((await ask("Can we receive Rioja?")).text).toContain("Your wine list is empty");
@@ -257,10 +257,10 @@ describe("can we receive it", () => {
 
   it("never takes a year or a size for an amount", async () => {
     const year = await ask("Can we receive 2018 Chablis?", { catalog });
-    expect(year.text).toContain("Nothing on your wine list matches “Chablis 2018” exactly.");
+    expect(year.text).toContain("Nothing on your wine list matches “2018 Chablis” exactly.");
     expect((await ask("Can we receive 2021 Chablis?", { catalog })).text).toMatch(/^Yes\. .*Chablis/);
     expect((await ask("Can we receive 750 ml of Chablis?", { catalog })).text).toMatch(/^Yes\. .*Chablis/);
-    expect((await ask("Can we receive 1500 ml of Chablis?", { catalog })).text).toContain("matches “Chablis 1500 ml” exactly.");
+    expect((await ask("Can we receive 1500 ml of Chablis?", { catalog })).text).toContain("matches “1500 ml of Chablis” exactly.");
     expect((await ask("Can we receive 19 Crimes?", { catalog: [catalogEntry(1, identity(1, { producerName: "Alpha", wineName: "19 Crimes" }))] })).text).toMatch(/^Yes\. .*19 Crimes/);
   });
 

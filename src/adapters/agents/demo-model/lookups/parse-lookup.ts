@@ -1,11 +1,13 @@
 import { normalizeText, tokenize } from "../parse-intent";
 import { DAYS_TO_READ, type CalendarPeriod } from "./calendar";
-import { parseUnitToken, parseWineDetails, sizeInWords, type ReceivingPackageKind, type WineDetails } from "../receiving/receiving-handler";
+import { amountIn, withAmount } from "../said/statement";
+import { tokensIn, type Token } from "../said/tokens";
+import type { Amount } from "../said/unused";
 
-export type DeliveriesRequest = { kind: "deliveries"; days: number; /** "in the last 7 days", or the calendar days that were named. */ period: string | CalendarPeriod; /** What about the time that was named can't be looked up. */ note?: string; wineTokens: string[]; /** "375ml", held to the size of a wine and never to a number in its name. */ sizeMl?: number };
+export type DeliveriesRequest = { kind: "deliveries"; days: number; /** "in the last 7 days", or the calendar days that were named. */ period: string | CalendarPeriod; /** What about the time that was named can't be looked up. */ note?: string; /** The question without its time. */ said: Token[] };
 export type HistoryRequest = { kind: "history"; /** The question names a wine instead of the bottle on the page. */ named: boolean };
 export type DescribeRequest = { kind: "describe" };
-export type CatalogRequest = { kind: "catalog"; details: WineDetails & { packageKind?: ReceivingPackageKind }; /** "Can we receive this?" */ unnamed: boolean };
+export type CatalogRequest = { kind: "catalog"; /** What may be received. Nothing: "What can we receive?" */ said: Token[]; amount?: Amount; /** "Can we receive this?" */ unnamed: boolean };
 export type LookupRequest = DeliveriesRequest | HistoryRequest | DescribeRequest | CatalogRequest;
 
 const LEAD = "^\\s*(?:(?:and|so|ok|okay|but|also|hey|please|actually)[\\s,]+)*";
@@ -15,10 +17,7 @@ const DESCRIBE = new RegExp(`${LEAD}(?:(?:what(?:['’]?s|\\s+is)|tell\\s+me\\s+
 const CAN_RECEIVE = new RegExp(`${LEAD}(?:(?:can|could|may)\\s+(?:we|i|you)|(?:are\\s+we|am\\s+i)\\s+(?:able|allowed)\\s+to)\\s+(?:receive|accept|take\\s+in)\\b(.*)$`, "i");
 const WHAT_CAN_RECEIVE = new RegExp(`${LEAD}(?:what|which)(?:\\s+(?:wines?|bottles?))?\\s+can\\s+(?:we|i)\\s+receive\\s*[?.!]*\\s*$`, "i");
 const ON_LIST = new RegExp(`${LEAD}(?:is|are|do\\s+we\\s+have|have\\s+we\\s+got)\\s+(.+?)\\s+(?:on|in)\\s+(?:our|the|my|your)\\s+(?:wine\\s+)?(?:list|catalogu?e?)\\s*[?.!]*\\s*$`, "i");
-const UNIT = "(?:bottles?|btls?|cases?|cs|packages?|pkgs?|cans?|kegs?|bag[\\s_-]*in[\\s_-]*box(?:es)?)\\b";
-/** "6 bottles of", "some", "a case of". A number is an amount only with a unit after it: "19 Crimes" is a name. */
-const AMOUNT_LEAD = new RegExp(`^\\s*(?:(?:(?:more|some|any|an?|the)\\b|\\d+(?:\\.\\d+)?(?=\\s*(?:more\\s+)?${UNIT}))\\s*)*(?:(${UNIT})\\s*(?:of\\s+)?)?`, "i");
-const UNNAMED = /^(?:(?:this|that|it|these|those|one)(?:\s+(?:one|wine|bottle|package))?)?$/i;
+const UNNAMED = /^\s*(?:(?:some|more|any|a|the)\s+)?(?:\d+\s+)?(?:(?:bottles?|cases?)\s+of\s+)?(?:this|that|it|these|those|one)(?:\s+(?:one|wine|bottle|package))?\s*[?.!]*\s*$|^[\s?.!]*$/i;
 
 const HAPPENED = /\bwhat(?:['’]?s|\s+has|\s+have)?\s+happened\s+(?:to|with)\b/i;
 const HISTORY = /\bhistory\b/i;
@@ -37,10 +36,13 @@ const ARRIVED = /\b(?:c[ao]me\s+in|delivered|arrived?|received?|deliver(?:y|ies)
 const NOT_PAST = /\b(?:tomorrow|next|coming|expect(?:ed|ing)?|due|will|going\s+to|should|orders?|ordered|how\s+(?:do|can|should|to))\b/i;
 const DELIVERY_ASK = new RegExp(`${LEAD}(?:what(?:['’]?s)?|which|when|did|has|have|how\\s+(?:many|much)|any(?:thing)?|show|list|tell|check|were|was)\\b`, "i");
 const DELIVERY_NAME = new RegExp(`${LEAD}(?:(?:the|our|my)\\s+)?(?:(?:recent|latest|last|newest|today['’]?s|yesterday['’]?s|this\\s+week['’]?s)\\s+(?:deliver(?:y|ies)|receipts?|shipments?|arrivals?)|deliveries|shipments|arrivals)\\b`, "i");
-const DELIVERY_WORDS = new Set(["came", "come", "been", "was", "were", "delivered", "arrive", "arrived", "receive", "received", "delivery", "deliveries", "receipt",
+/** Words a question about deliveries is made of. */
+export const DELIVERY_WORDS: ReadonlySet<string> = new Set(["came", "come", "been", "was", "were", "delivered", "arrive", "arrived", "receive", "received", "delivery", "deliveries", "receipt",
   "receipts", "shipment", "shipments", "arrival", "arrivals", "did", "has", "anything", "everything", "new", "recent", "latest", "newest", "last", "previous",
   "when", "our", "my", "get", "s", "and", "so", "ok", "okay", "but", "also", "with", "by", "that", "total",
-  "had", "before", "every", "each", "just", "already", "deliver", "supplier", "suppliers", "currently", ...TIME_WORDS]);
+  "had", "before", "every", "each", "just", "already", "deliver", "supplier", "suppliers", "currently",
+  "what", "whats", "which", "how", "many", "much", "show", "me", "us", "list", "tell", "check", "we", "i", "have", "got", "get", "gotten", "any", "all", "is", "are", "there", "this", "in", "on", "the", "for", "from", "to",
+  "about", "up", "date", "details", "a", "an", "it", "stock", "hey", "please", "actually", "next", "recorded", "order", "case", "cases", ...TIME_WORDS]);
 
 const MAX_DAYS = 365;
 const UNIT_DAYS: Readonly<Record<string, number>> = { day: 1, week: 7, month: 31 };
@@ -49,7 +51,8 @@ const PERIOD = /\b(?:last|past|previous)\s+(\d{1,4})\s+(day|week|month)s?\b/i;
 const MONTH = "(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)";
 const WEEKDAY = "(?:mon|tues|wednes|thurs|fri|satur|sun)day";
 /** Times this can't look up. Each is named in the answer, and never taken for a wine: "in November", "3 days ago", "on Monday". A month after "of" or "from" can start a wine's name, so it has to end the phrase. */
-const UNREAD = new RegExp(`\\b(?:between\\s+${MONTH}.*?\\s+and\\s+${MONTH}(?:\\s+\\d{1,2}(?:st|nd|rd|th)?)?|(?:from|for|of|by)\\s+${MONTH}(?=\\s*(?:\\d|[?.!,]|$))(?:\\s+\\d{1,4}(?:st|nd|rd|th)?)?`
+const UNREAD = new RegExp(`\\b(?:(?:not|except)\\s+(?:today|yesterday|(?:this|last)\\s+(?:week|month))|(?:(?:in|over|during|within)\\s+)?(?:the\\s+)?(?:last|past|previous)\\s+(?:\\d+\\s+hours?|(?:hour|few|couple\\s+of|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?:\\s+(?:hour|day|week|month)s?)?)`
+  + `|between\\s+${WEEKDAY}\\s+and\\s+${WEEKDAY}|(?:on\\s+)?\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?|between\\s+${MONTH}.*?\\s+and\\s+${MONTH}(?:\\s+\\d{1,2}(?:st|nd|rd|th)?)?|(?:from|for|of|by)\\s+${MONTH}(?=\\s*(?:\\d|[?.!,]|$))(?:\\s+\\d{1,4}(?:st|nd|rd|th)?)?`
   + `|(?:in|since|during|last|this|early|late|until|before)\\s+(?:(?:the\\s+)?(?:start|end|middle)\\s+of\\s+)?${MONTH}(?:\\s+(?:\\d{4}|\\d{1,2}(?:st|nd|rd|th)?))?`
   + `|(?<!\\bday\\s)before\\s+(?:today|yesterday|(?:this|last)\\s+(?:week|month))|(?:the\\s+)?(?:week|month)\\s+before\\s+last`
   + `|(?:on\\s+)?(?:(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH}|${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?)(?:,?\\s+\\d{4})?|on\\s+the\\s+\\d{1,2}(?:st|nd|rd|th)|\\d{4}-\\d{2}-\\d{2}`
@@ -96,19 +99,12 @@ function periodOf(text: string): { days: number; period: string | CalendarPeriod
 }
 
 function parseCatalog(text: string): CatalogRequest | null {
-  if (WHAT_CAN_RECEIVE.test(text)) return { kind: "catalog", details: { wineQuery: "" }, unnamed: false };
+  if (WHAT_CAN_RECEIVE.test(text)) return { kind: "catalog", said: [], unnamed: false };
   const found = CAN_RECEIVE.exec(text) ?? ON_LIST.exec(text);
   if (!found) return null;
-  // The vintage and the size come out first, so neither is ever taken for an amount.
-  const { wineQuery: named, vintage, volumeMl, oddSize } = parseWineDetails(found[1]);
-  const lead = AMOUNT_LEAD.exec(named)!;
-  const { packageKind } = parseUnitToken(lead[1]);
-  // "A magnum of Chablis" leaves "of Chablis" once the size is out.
-  const wineQuery = named.slice(lead[0].length).replace(/^(?:\d+\s+)?of\s+/i, "");
-  // "Can we receive cans?" says what is wanted; "a bottle of this" doesn't.
-  const unnamed = UNNAMED.test(wineQuery) && vintage === undefined && volumeMl === undefined && oddSize === undefined && !(wineQuery === "" && packageKind !== undefined);
-  return { kind: "catalog", unnamed, details: { wineQuery: UNNAMED.test(wineQuery) ? "" : wineQuery,
-    ...(vintage === undefined ? {} : { vintage }), ...(volumeMl === undefined ? {} : { volumeMl }), ...(oddSize === undefined ? {} : { oddSize }), ...(packageKind ? { packageKind } : {}) } };
+  // An amount says nothing of which wine, but its container has to be the wine's.
+  const read = withAmount(tokensIn(found[1]), false);
+  return { kind: "catalog", said: read.tokens, amount: amountIn(read), unnamed: UNNAMED.test(found[1]) };
 }
 
 function parseHistory(text: string): HistoryRequest | null {
@@ -122,8 +118,7 @@ function parseHistory(text: string): HistoryRequest | null {
 function parseDeliveries(text: string): DeliveriesRequest | null {
   if (NOT_PAST.test(text) || !(DELIVERY_NAME.test(text) || (DELIVERY_ASK.test(text) && ARRIVED.test(text)))) return null;
   const { rest, ...window } = windowOf(text);
-  const words = sizeInWords(rest), size = /\b(\d+) ml\b/.exec(words);
-  return { kind: "deliveries", ...window, wineTokens: tokenize(size ? words.replace(size[0], " ") : words, DELIVERY_WORDS), ...(size ? { sizeMl: Number(size[1]) } : {}) };
+  return { kind: "deliveries", ...window, said: tokensIn(rest) };
 }
 
 /** Questions that one read tool answers: recent deliveries, a bottle's history, what is on the page, what can be received. */

@@ -1,9 +1,9 @@
 import type { AgentContext } from "@/domains/agents/context";
 import type { ModelInput, ModelPort, ModelStep } from "@/domains/agents/model";
 import { EXPLAIN_VARIANCE_TOOL, FIND_WINES_TOOL } from "@/domains/agents/tools";
-import { COUNT_UNCLEAR_TEXT, missingCountCapabilities, missingCountText, resolveCountStep, type CountRequest } from "./count/count-step";
+import { COUNT_UNCLEAR_TEXT, missingCountCapabilities, missingCountText, resolveCountStep } from "./count/count-step";
 import { resolveRequest, type StandsAlone } from "./follow-up/resolve-request";
-import { formatStockAnswer, isNotInStock } from "./format-stock";
+import { formatStockAnswer, isNotInStock, namesNoWine } from "./format-stock";
 import { handleHistoryStep } from "./lookups/bottle-history";
 import { handleCatalogStep } from "./lookups/catalog";
 import { handleDeliveriesStep } from "./lookups/deliveries";
@@ -11,6 +11,8 @@ import { handleDescribeStep } from "./lookups/describe";
 import { isOffered } from "./lookups/run-lookup";
 import type { StockIntent } from "./parse-intent";
 import { handleReceivingStep } from "./receiving";
+import type { Asked } from "./said/settle";
+import { nameWordsIn } from "./said/unused";
 import { CATALOG_TOOL_NAME, missingReceiveCapabilities } from "./receiving/receiving-handler";
 import { readCurrentTurnStock } from "./stock-reader";
 import { handleVarianceStep } from "./variance";
@@ -36,7 +38,7 @@ export const GUIDED_DEMO_NO_TOOLS_TEXT = "Looking up wines, counting and receivi
 
 function helpWith(questions: readonly string[], actions: readonly string[]): string {
   const asks = questions.length > 0 ? ["Here’s what you can ask:", ...questions.map((question) => `- ${question}`)] : [];
-  const says = actions.length > 0 ? [`You can ${asks.length > 0 ? "also " : ""}say ${actions.join(" or ")}. You check it first, and nothing changes until you confirm.`] : [];
+  const says = actions.length > 0 ? [`You can ${asks.length > 0 ? "also " : ""}say ${actions.join(" or ")}. You check it first, and nothing changes until you confirm. When I ask which one, answer with its number.`] : [];
   if (asks.length + says.length === 0) return GUIDED_DEMO_NO_TOOLS_TEXT;
   return [...asks, ...(asks.length > 0 && says.length > 0 ? [""] : []), ...says].join("\n");
 }
@@ -67,7 +69,12 @@ function stockCall(context: AgentContext, scopedToEntity: boolean): ModelStep {
 
 const hasStockTool = (input: ModelInput) => input.tools.some((tool) => tool.name === STOCK_TOOL_NAME);
 
+/** What is left in the one bottle on the page. Stock only knows it together with the other open bottles of its wine. */
+const asksOneBottle = ({ rawQuery, isThisRef }: StockIntent, { screen }: AgentContext) =>
+  isThisRef && screen.entity?.kind === "bottle" && !/\bhow\s+many\b/i.test(rawQuery) && /\bbottle\b|\bhow\s+much\b|\bleft\b/i.test(rawQuery) && namesNoWine(rawQuery);
+
 function handleStockStep(input: ModelInput, intent: StockIntent): ModelStep {
+  if (asksOneBottle(intent, input.context)) return handleDescribeStep(input);
   const stock = readCurrentTurnStock(input.messages);
   // Stock knows names and places. "Which reds are low" has neither, so the finder says what it can't check.
   const wines = stock.status !== "none" && !ASKS_HOW_MANY.test(intent.rawQuery) && isOffered(input, FIND_WINES_TOOL) && isNotInStock(stock, intent, input.context.screen.entity) ? alsoAWineQuestion(intent.rawQuery) : null;
@@ -76,25 +83,21 @@ function handleStockStep(input: ModelInput, intent: StockIntent): ModelStep {
   if (!hasStockTool(input)) {
     return { kind: "say", text: "Looking up wines is not assigned to you here, so stock can’t be shown. Ask the restaurant’s owner if you need it." };
   }
-  return stockCall(input.context, intent.wineTokens.length === 0 && intent.isThisRef);
+  return stockCall(input.context, intent.isThisRef && namesNoWine(intent.rawQuery));
 }
 
 /** "How many Merlot are left": none on record is the answer. */
 const ASKS_HOW_MANY = /\bhow\s+(?:many|much)\b|\bleft\b|\bremain(?:s|ing)?\b/i;
 
-/** For words that name no wine here: what they ask on their own, or help. */
-const strayStep = (input: ModelInput, instead: StandsAlone | undefined): ModelStep => (instead ? answerAlone(input, instead) : { kind: "say", text: helpText(input) });
-
-function handleCountStep(input: ModelInput, request: CountRequest): ModelStep {
+function handleCountStep(input: ModelInput, asked: Asked): ModelStep {
   const stock = readCurrentTurnStock(input.messages);
-  if (stock.status !== "none") return resolveCountStep(input.context, request, stock, strayStep(input, request.instead));
+  if (stock.status !== "none") return resolveCountStep(input.context, asked, stock);
   if (!hasStockTool(input)) {
     const missing = missingCountCapabilities(input.context.actor.capabilities);
     return { kind: "say", text: missingCountText(missing.length > 0 ? missing : ["can_view_catalog"]) };
   }
-  // Once a reply has named what could be meant, the page may have moved on to another wine.
-  const named = request.followUp !== undefined && request.followUp.listed.length > 0;
-  return stockCall(input.context, !named && request.intent.wineTokens.length === 0 && request.intent.placeTokens.length === 0);
+  // Once a line was picked, the page may have moved on to another wine.
+  return stockCall(input.context, asked.picked === undefined && nameWordsIn(asked.statement.tokens).length === 0);
 }
 
 /** A request that needs nothing said before it. */
@@ -119,8 +122,8 @@ function answerAlone(input: ModelInput, request: StandsAlone): ModelStep {
 /**
  * Keyless, deterministic guided model for the live demo. It reads the records
  * in this turn before every answer and every proposal, and never invents
- * numbers or entity ids. A short answer to one of its own questions is read
- * together with the request it belongs to; only words come from history.
+ * numbers or entity ids. A listed choice or an amount it asked for is
+ * read together with the request it belongs to; only words come from history.
  */
 export function createGuidedDemoModel(): ModelPort {
   return {
@@ -130,11 +133,7 @@ export function createGuidedDemoModel(): ModelPort {
       if (!request) return { kind: "say", text: helpText(input) };
       switch (request.kind) {
         case "cancelled": return { kind: "say", text: request.about === "count" ? "OK, no count was prepared." : "OK, no delivery was prepared." };
-        case "receive": return handleReceivingStep(input, request.intent, {
-          followUp: request.followUp, repeated: request.repeated,
-          ...(request.tentative || request.followUp?.answer?.tentative ? { stray: strayStep(input, request.instead) } : {}),
-        });
-        case "count": return handleCountStep(input, request);
+        case "asked": return request.asked.statement.kind === "count" ? handleCountStep(input, request.asked) : handleReceivingStep(input, request.asked);
         default: return answerAlone(input, request);
       }
     },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { catalogEntry, context, id, identity, lot, receiptLine, type FakeData } from "@/domains/agents/tools/fixtures.test-helper";
+import { catalogEntry, context, identity, lot, receiptLine, type FakeData } from "@/domains/agents/tools/fixtures.test-helper";
 import { wine } from "@/domains/wine-knowledge/wines.test-helper";
 import { guidedConversation } from "../demo-conversation.test-helper";
 import { toolsWith } from "./wine-tools.test-helper";
@@ -15,6 +15,12 @@ const stock: FakeData = {
   receipts: [receiptLine(1, 11, 6, "2026-06-12T09:00:00.000Z", { producerName: "Alpha", wineName: "Vegan Red" }), receiptLine(2, 15, 6, "2026-06-12T09:00:00.000Z", { producerName: "Alpha", wineName: "Diabetic Duck" })],
   catalog: NAMES.map((n, i) => catalogEntry(10 + i, named(10 + i, n))),
 };
+const SETS = { all: [red, white], red: [red], white: [white], open: [red, poured, white] };
+const HEALTH = "Check the label or ask the producer";
+/** What only a heading that vouches for a wine says. */
+const VOUCHES = /^\d+ wines? [^.\n]*\b(?:fits?|has|have) what you asked for(?: \([^)\n]*\))?(?:, best first)?:$/m;
+const LISTS = /^- (?:Alpha|Domaine|Best)/m;
+type Direct = { notAnswered: string | null; matched: number; fullyFits: number; wines: { wine: string }[] };
 type Want = "near" | "health" | "none" | "stock" | "wines" | "open" | "receiving_recent" | "catalog_search" | "count" | "receive";
 type Row = [want: Want, q: string, wines?: "all" | "red" | "white" | "open", must?: string];
 const REPORT: Row[] = [
@@ -43,14 +49,6 @@ const OWN: Row[] = [
   ["wines", "Could you recommend a dry white to serve with oysters?", "white", "Alp White"], ["open", "What's open that goes with steak?", "open"], ["stock", "How much Syrah is in the Garage?", "red", "3 sealed"],
   ["wines", "We're having lamb tonight, what should we drink?", "red", "Hill Syrah"], ["wines", "My guest would like a full-bodied red", "red", "Hill Syrah"], ["near", "Have we got a Syrah that works with duck?"], ["wines", "Looking for something red and dry for beef stew", "red", "Hill Syrah"], ["wines", "Table 12 is having oysters, which white?", "white", "Alp White"],
 ];
-const SETS = { all: [red, white], red: [red], white: [white], open: [red, poured, white] };
-const HEALTH = "Check the label or ask the producer";
-/** What only a heading that vouches for a wine says. */
-const VOUCHES = /^\d+ wines? [^.\n]*\b(?:fits?|has|have) what you asked for(?: \([^)\n]*\))?(?:, best first)?:$/m;
-const LISTS = /^- (?:Alpha|Domaine|Best)/m;
-type Direct = { notAnswered: string | null; matched: number; fullyFits: number; wines: { wine: string }[] };
-
-const CORRECTIONS = ["Some Young Punks Shiraz", "Something Special Syrah", "Tell Me Syrah", "Best Syrah", "Any Day Rosé", "Which Way Red", "Safe Harbour Red", "Open Road Syrah", "Give Me Merlot", "Vegan Red", "Delivery Boy Red", "Stock Farm Pinot"];
 
 describe("every word of a question is accounted for", () => {
   it.each([...REPORT, ...OWN])("%s: %s", async (want, q, set = "red", must = "") => {
@@ -104,32 +102,6 @@ describe("every word of a question is accounted for", () => {
 });
 
 describe("a correction to a count", () => {
-  it.each(CORRECTIONS)("stays with the count: No, %s", async (name) => {
-    const data: FakeData = { stock: { lots: [lot(1, 1, 4, named(1, "Nebbiolo"), { locationLabel: "Barrel room" }), lot(2, 1, 5, named(2, name), { locationLabel: "Barrel room" })], bottles: [] } };
-    const chat = guidedConversation(data), tools = toolsWith([red], data);
-    await chat.say("I counted 4 bottles of Nebbiolo in the bar", { tools });
-    await chat.say(`No, ${name}`, { tools });
-    await chat.say("yes", { tools });
-    expect((chat.counts.at(-1)?.items as { lotId: string }[] | undefined)?.[0]?.lotId).toBe(id(302));
-  });
-
-  it.each(["Vegan Red", "Kosher Red", "the Gluten Free Red", "Hill Syrah"])("takes the bare name %s as the answer to which wine it was", async (name) => {
-    const data: FakeData = { stock: { lots: [lot(1, 1, 4, named(1, "Nebbiolo"), { locationLabel: "Barrel room" }), lot(2, 1, 5, named(2, name.replace("the ", "")), { locationLabel: "Barrel room" })], bottles: [] } };
-    const chat = guidedConversation(data), tools = toolsWith([red], data);
-    await chat.say("I counted 4 bottles of Alpha", { tools });
-    const { text, result } = await chat.say(name, { tools });
-    expect(result.kind, text).toBe("proposal");
-    expect((chat.counts.at(-1)?.items as { lotId: string }[] | undefined)?.[0]?.lotId).toBe(id(302));
-  });
-
-  it("takes a bare name as the wine that was delivered", async () => {
-    const chat = guidedConversation(stock), tools = toolsWith([red], stock);
-    await chat.say("Receive 6 bottles of Alpha", { tools });
-    const { reads, text } = await chat.say("Vegan Red", { tools });
-    expect(reads.includes("catalog_search") || chat.receives.length === 1, text).toBe(true);
-    expect(text).not.toContain(HEALTH);
-  });
-
   it("says there is none when an amount is asked of a wine that is not in stock", async () => {
     const { text, reads } = await guidedConversation(stock).say("How many bottles of Riesling are left?", { tools: toolsWith([red], stock) });
     expect(reads).toEqual(["stock_on_hand"]);

@@ -79,10 +79,10 @@ describe("the wine a delivery question names", () => {
   const bin = wine(4, "Bin 375"), half = wine(5, "Bin 389", { volumeMl: 375 }), cab = wine(6, "Cabernet Sauvignon");
 
   it("holds a size to the size, never to a number in the name", async () => {
-    expect(await ask("How much 375ml Bin arrived?", { receipts: [line(1, 2, at, bin)] })).toMatch(/^No delivery on record in the last 30 days matches “bin 375 ml”/);
+    expect(await ask("How much 375ml Bin arrived?", { receipts: [line(1, 2, at, bin)] })).toMatch(/^No delivery on record in the last 30 days matches “375ml Bin”/);
     const both = await ask("How much 375ml Bin arrived?", { receipts: [line(1, 2, at, bin), line(2, 5, at, half)] });
-    expect(both).toMatch(/^1 delivery of “bin 375 ml” in the last 30 days, with 5 received in all\./);
-    expect(await ask("How much Bin 375 arrived?", { receipts: [line(1, 2, at, bin), line(2, 5, at, half)] })).toMatch(/^1 delivery of “bin 375” .* with 2 received in all\./);
+    expect(both).toMatch(/^1 delivery of .*Bin 389 · .*375 ml in the last 30 days, with 5 received in all\./);
+    expect(await ask("How much Bin 375 arrived?", { receipts: [line(1, 2, at, bin), line(2, 5, at, half)] })).toMatch(/^1 delivery of .*Bin 375 · .* with 2 received in all\./);
   });
 
   it.each([["Cuvée A", "A Mano", "Cuvée B"], ["Cuvée 2", "Block 2", "Cuvée 1"]])("never takes a letter or number from elsewhere in the name, not even as the closest match: %s, %s %s", async (words, producerName, name) => {
@@ -92,8 +92,8 @@ describe("the wine a delivery question names", () => {
 
   it("offers the closest match for the start of a word, and says that it is one", async () => {
     const said = await ask("How much Cab did we receive?", { receipts: [line(1, 6, at, cab), line(2, 3, at, PROSECCO)] });
-    expect(said).toMatch(/^1 delivery close to “cab” in the last 30 days, with 6 received in all\./);
-    expect(said).toContain("No delivery has “cab” as a whole word, so this is the closest match.");
+    expect(said).toMatch(/^1 delivery close to “Cab” in the last 30 days, with 6 received in all\./);
+    expect(said).toContain("No delivery has “Cab” as a whole word, so this is the closest match.");
     expect(said).not.toContain("Prosecco");
     expect(await ask("How much Ca did we receive?", { receipts: [line(1, 6, at, cab)] })).toMatch(/^No delivery on record/);
     expect(await ask("How much Rosé did we receive?", { receipts: [line(1, 3, at, PROSECCO)] })).toMatch(/^No delivery on record/);
@@ -125,7 +125,7 @@ describe("a time that is only partly understood", () => {
   });
 
   it("isn't all of the year when its first day was only partly read", () => {
-    const request = { kind: "deliveries" as const, days: 365, period: { name: "this year" as const }, wineTokens: [] };
+    const request = { kind: "deliveries" as const, days: 365, period: { name: "this year" as const }, said: [] };
     const read = (since: string) => periodIn({ asOf: "2028-12-31T12:00:00.000Z", since, receipts: [], totals: { receipts: 0, packagesReceived: 0, reversedReceipts: 0 } }, false, request, "UTC");
     expect(read("2028-01-01T12:00:00.000Z").whole).toBe(false);
     expect(read("2027-12-31T12:00:00.000Z").whole).toBe(true);
@@ -143,13 +143,13 @@ describe("what a delivery total covers", () => {
   const at = "2026-06-14T10:00:00.000Z";
   it("leaves another wine out of the one that was asked for", async () => {
     const text = await ask("How many bottles of Rosé did we receive recently?", { receipts: [line(1, 2, at), line(1, 9, at, PROSECCO)] });
-    expect(text).toContain("1 delivery of “rose” in the last 30 days, with 2 received in all.");
+    expect(text).toMatch(/^1 delivery of .*Rosé · .*750 ml in the last 30 days, with 2 received in all\./);
     expect(text).not.toContain("Prosecco");
   });
 
   it.each(["Rosé 750ml", "750 ml Rosé", "75cl Rosé"])("finds a size however it is written: %s", async (named) => {
     const text = await ask(`How much ${named} did we receive recently?`, { receipts: [line(1, 2, at), line(1, 9, at, MAGNUM)] });
-    expect(text).toMatch(/^1 delivery of “.*” in the last 30 days, with 2 received in all\./);
+    expect(text).toMatch(/^1 delivery of .*Rosé · .*750 ml in the last 30 days, with 2 received in all\./);
   });
 
   it("never adds different wines or sizes together", async () => {

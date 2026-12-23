@@ -1,25 +1,19 @@
 /**
  * Deterministic intent parser for the keyless guided demo model.
- * Classifies a user message into a wine search, a stock read, a count, or help. `count/read-count.ts` reads the counts.
+ * Classifies a user message into a wine search, a stock read, or help. `said/statement.ts` reads counts and deliveries.
  */
-import { readCount, type CountIntentDraft } from "./count/read-count";
+import { readCount } from "./said/statement";
 import { alsoAWineQuestion, parseWineQuestion, type FindWinesIntent } from "./wine-finder/parse-wine-question";
 
 export type StockIntent = {
   kind: "stock";
   rawQuery: string;
-  wineTokens: string[];
-  placeTokens: string[];
-  /** The place without the "left" that ended it. It stands only when no place here is called "Bar Left". */
-  placeShort?: string[];
   isThisRef: boolean;
   /** "Which bottles are open?": only open bottles are wanted. */
   openOnly: boolean;
 };
 
-export type { CountIntentDraft };
-
-export type GuidedIntent = StockIntent | FindWinesIntent | CountIntentDraft | { kind: "count_unclear" } | { kind: "help" };
+export type GuidedIntent = StockIntent | FindWinesIntent | { kind: "count_unclear" } | { kind: "help" };
 
 const STOP_WORDS = new Set([
   "a", "an", "any", "are", "as", "at", "bottle", "bottles", "can", "case", "cases",
@@ -38,9 +32,8 @@ const STOCK_SIGNAL = /\b(?:stock|inventory|on\s+hand|how\s+many|how\s+much|what(
 const OPEN_ONLY = /\bopen\b/i;
 const NOT_OPEN_ONLY = /\b(?:sealed|unopened|closed)\b/i;
 /** Points at the wine on the page. "This morning" is a time, and "the current wine stock" is the whole venue's; what is selected never is. */
-const THIS_REF = /\bthis\b(?!\s+(?:morning|afternoon|evening|week|month|year|time)\b)|\bselected\s+(?:wine|bottle|package)\b|\bcurrent\s+(?:wine|bottle|package)\b(?!\s+(?:stock|lists?|counts?|inventory|levels?|totals?|selection|range|menu|cellar)\b)/i;
-/** A comma belongs to the place only before another numbered part: "Bin 1, Rack 2". */
-const PLACE_CLAUSE = /\b(?:in|at)\s+(?!the\s+bottle\b|this\s+bottle\b|bottle\b|stock\b|hand\b|total\b)([^?,.;!]+(?:,\s*[a-z]+\s+(?:\d+|[a-z])\b)*)$/i;
+const THIS_REF = /\bthis\b(?!\s+(?:morning|afternoon|evening|week|month|year|time)\b)|\bselected\s+(?:wine|bottle|package)s?\b|\bcurrent\s+(?:wine|bottle|package)\b(?!\s+(?:stock|lists?|counts?|inventory|levels?|totals?|selection|range|menu|cellar)\b)/i;
+const SAYS_PLACE = /\b(?:in|at)\s+(?!(?:the\s+|this\s+)?bottle\b|stock\b|hand\b|total\b)[^?,.;!]+[?.!\s]*$/i;
 
 export function normalizeText(text: string): string {
   return text
@@ -66,31 +59,11 @@ export function tokenize(text: string, notNames: ReadonlySet<string> = new Set()
   return normalized.split(" ").filter((word, at, all) => isNameWord(word) || (word === "a" && inName(at, all)));
 }
 
-export function tokenizePlace(text: string): string[] {
-  const normalized = normalizeText(text);
-  if (!normalized) return [];
-  return normalized.split(" ").filter((word) => word.length > 0 && word !== "the" && word !== "my" && word !== "our");
-}
-
-const LEFT = /\s+(?:left|remaining)$/i;
-
-function splitPlace(clause: string): { winePart: string; placePart: string } {
-  // "In the cellar are left": the place is the cellar.
-  const cleaned = clause.replace(/[?!.,;\s]+$/g, "").replace(/(\b(?:in|at)\s.*?)\s+(?:are|is)\s+(?:left|remaining)$/i, "$1").trim();
-  const match = PLACE_CLAUSE.exec(cleaned);
-  if (!match) return { winePart: cleaned, placePart: "" };
-  return {
-    winePart: cleaned.slice(0, match.index).trim(),
-    placePart: match[1].trim(),
-  };
-}
-
 export function parseGuidedIntent(raw: string): GuidedIntent {
   const trimmed = raw.trim();
   if (!trimmed) return { kind: "help" };
 
-  const count = QUESTION_PREFIX.test(trimmed) ? null : readCount(trimmed);
-  if (count) return count;
+  if (!QUESTION_PREFIX.test(trimmed) && readCount(trimmed) !== null) return { kind: "count_unclear" };
 
   if (HELP_PREFIX.test(trimmed) || /\bwhat\s+can\s+you\s+do\b/i.test(trimmed) || UNSUPPORTED_ACTION.test(trimmed)) {
     return { kind: "help" };
@@ -100,16 +73,13 @@ export function parseGuidedIntent(raw: string): GuidedIntent {
   const wineQuestion = parseWineQuestion(trimmed);
   if (wineQuestion) return wineQuestion;
 
-  const { winePart, placePart } = splitPlace(trimmed.replace(/^no\s*,\s*/i, "")), byKind = alsoAWineQuestion(trimmed);
+  const byKind = alsoAWineQuestion(trimmed);
   // "Which Syrah is in the garage": a place makes it about stock.
-  if (STOCK_SIGNAL.test(trimmed) || (byKind && placePart)) {
+  if (STOCK_SIGNAL.test(trimmed) || (byKind && SAYS_PLACE.test(trimmed))) {
     return {
       kind: "stock",
       rawQuery: trimmed,
-      wineTokens: tokenize(winePart),
-      placeTokens: tokenizePlace(placePart),
-      ...(LEFT.test(placePart) ? { placeShort: tokenizePlace(placePart.replace(LEFT, "")) } : {}),
-      isThisRef: THIS_REF.test(winePart),
+      isThisRef: THIS_REF.test(trimmed),
       openOnly: OPEN_ONLY.test(trimmed) && !NOT_OPEN_ONLY.test(trimmed),
     };
   }

@@ -19,8 +19,7 @@ const LABEL = "(.+ · .+ · (?:\\d{4}|NV) · [\\d,]+ ml)";
 /**
  * How an answer ends when it shows no figures: refused, not found, not read, or
  * a question back. Each is the product's own sentence, whole, so a claim of the
- * opposite never matches. The question tails with "Answer with" and the wine on
- * its own line are the ones the assistant asks once it takes short answers.
+ * opposite never matches.
  */
 const ENDINGS: readonly Shape[] = [
   [whole("Nothing on record here matches “([^”]+)”\\."), (asked) => [`no stock matches ${asked}`]],
@@ -34,10 +33,10 @@ const ENDINGS: readonly Shape[] = [
   says(`Your account can’t compare counts here. ${OWNER}`, "not allowed to compare counts"),
   [whole("Nothing on your wine list matches “([^”]+)”, so no delivery was prepared\\. Check the name or vintage, or add the wine to your list first\\."), (asked) => [`not on the wine list: ${asked}`]],
   says(`Receiving is not assigned to you here, so a delivery can’t be prepared. ${OWNER}`, "not allowed to receive"),
-  [whole("More than one wine matches “([^”]+)”\\. Which one arrived\\? (?:Say it again with the vintage and bottle size|Answer with more of its name, its vintage or its size):"), (asked) => [`asks which ${asked} arrived`]],
+  [whole("More than one wine matches “([^”]+)”\\. Which one arrived\\? Answer with its number, or with its whole line:"), (asked) => [`asks which ${asked} arrived`]],
   [whole(`That’s ${LABEL}\\. Cases hold different numbers, so say how many bottles arrived\\.`), (label) => ["asks how many bottles arrived", `${label}: offered`]],
   says("Cases hold different numbers, so say how many bottles arrived. The wine is:", "asks how many bottles arrived"),
-  [whole("More than one matches\\. Which one did you count\\? (?:Say it again with the wine, vintage and place|Answer with the vintage, the place or the code in brackets):"), () => ["asks which was counted"]],
+  [whole("More than one matches\\. Which one did you count\\? Answer with its number, or with its whole line:"), () => ["asks which was counted"]],
   says("No sealed stock here matches that, so no count was prepared. Ask what’s in stock to see the names and places.", "no stock to count"),
   says(`Counting is not assigned to you here, so a count can’t be prepared. ${OWNER}`, "not allowed to count"),
   says("OK, no count was prepared.", "count dropped"),
@@ -48,9 +47,8 @@ const TIME = "[A-Z][a-z]{2} \\d{1,2}(?:, \\d{4})?, \\d{1,2}:\\d{2} [AP]M";
 const WHEN = "in the last (?:\\d+ days|24 hours)|(?:since )?(?:today|yesterday|(?:this|last) (?:week|month|year)) \\([^()]+\\)";
 /** Lines about the whole answer. */
 const SUMMARIES: readonly Shape[] = [
-  [whole(`${N} sealed and ${N} open, with ${N} ml left in (?:it|them)\\.`), (sealed, open, left) => [`all: ${sealed} sealed`, `all: ${open} open`, `all: ${left} ml left`]],
-  [whole(`${N} sealed and ${N} open(?: in all)?\\.`), (sealed, open) => [`all: ${sealed} sealed`, `all: ${open} open`]],
-  [whole(`${N} (sealed|open) in all\\.`), (n, state) => [`all: ${n} ${state}`]],
+  [whole(`${LABEL}: ${N} sealed and ${N} open in all\\.`), (label, sealed, open) => [`${label} in all: ${sealed} sealed`, `${label} in all: ${open} open`]],
+  [whole(`${LABEL}: ${N} (sealed|open) in all\\.`), (label, n, state) => [`${label} in all: ${n} ${state}`]],
   [whole(`${N} wines? of ${N} differs? between the counts on (${TIME})(?: UTC)? and (${TIME})(?: UTC)?\\.`), (some, all, from, to) => [`all: ${some} of ${all} differ, ${from} to ${to}`]],
   [whole(`${N} (?:delivery|deliveries) (${WHEN})(?:, with ${N} received in all)?\\.`), (count, when, received) => [`all: ${count} delivered ${when}`, ...(received === undefined ? [] : [`all: ${received} received`])]],
 ];
@@ -68,7 +66,8 @@ const CAUSES: readonly Shape[] = [
   [whole(`  Not explained yet: ${N} ml\\.`), (n) => [`not explained ${n} ml`]],
 ];
 
-const WINE_LINE = new RegExp(`^- ${LABEL}(.*)$`);
+/** A choice has a number in front of it, and anything else a dash. */
+const WINE_LINE = new RegExp(`^(?:-|\\d+\\.) ${LABEL}(.*)$`);
 const OPTION = /^, (Rack \d+) \((sealed, delivery [0-9a-f]{6}|open bottle [0-9a-f]{6})\)$/;
 /** The synthetic world's places. */
 const PLACE = /^Rack \d+$/;

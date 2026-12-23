@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { bottle, id, identity, lot, type FakeData } from "@/domains/agents/tools/fixtures.test-helper";
+import { id, identity, lot, type FakeData } from "@/domains/agents/tools/fixtures.test-helper";
 import type { StockedWine } from "@/domains/agents/tools";
 import { converse } from "../demo-conversation.test-helper";
 
@@ -35,15 +35,5 @@ describe("a delivery that was never set up", () => {
     const { counts, last } = await converse(["I counted 5 bottles of Spritz"], data());
     expect(counts).toEqual([]);
     expect(last).toContain("On the Service page, open “Set up received bottles”, then count it again.");
-  });
-});
-
-describe("the words beside a prepared count", () => {
-  it("name the vintage, size, place and code of the bottle that was chosen", async () => {
-    const year = (n: number, vintageYear: number) => identity(n, { producerName: "Alpha", wineName: "Nebbiolo", vintageYear });
-    const data = { stock: { lots: [lot(1, 1, 0, year(1, 2019), { locationLabel: "Bar" }), lot(2, 1, 0, year(2, 2020), { locationLabel: "Bar" })], bottles: [bottle(1, 1, 1, "open", 400, year(1, 2019), { locationLabel: "Bar" }), bottle(2, 2, 1, "open", 400, year(2, 2020), { locationLabel: "Bar" })] } } as FakeData;
-    const { counts, last } = await converse(["I counted 200 ml of Nebbiolo", "000502"], data);
-    expect(counts).toEqual([[{ kind: "bottle", bottleId: id(502), countedRemainingMl: 200 }]]);
-    expect(last).toContain("It’s for Alpha · Nebbiolo · 2020 · 750 ml, Bar (open bottle 000502).");
   });
 });

@@ -76,8 +76,7 @@ describe("createGuidedDemoModel: stock reads", () => {
     expect(after.kind).toBe("answer");
     if (before.kind !== "answer" || after.kind !== "answer") return;
     expect(before.grounded).toBe(true);
-    expect(before.text).toContain("4 sealed and 1 open, with 450 ml left in it.");
-    expect(before.text).toMatch(/\nBin A\n- .*Reserve Barolo.*: 4 sealed, 1 open \(450 ml left\)$/);
+    expect(before.text).toMatch(/^Bin A\n- .*Reserve Barolo.*: 4 sealed, 1 open \(450 ml left\)$/);
     for (const code of ["active_places", "coverage", OBSERVED]) expect(before.text).not.toContain(code);
     expect(after.text).toContain(": 9 sealed");
     expect(after.text).not.toContain("4 sealed");
@@ -87,7 +86,7 @@ describe("createGuidedDemoModel: stock reads", () => {
     const stock = { lots: [lot(1, 1, 4, RESERVE, { locationLabel: "Bin A" }), lot(2, 2, 7, RESERVE, { locationLabel: "Rack 2" }), lot(3, 1, 9, BLANC, { locationLabel: "Bin A" })], bottles: [] };
     const one = await runDemoTurn("How many bottles of Barolo are left?", { stock }).result;
     if (one.kind !== "answer") throw new Error(one.kind);
-    expect(one.text.split("\n")[0]).toBe("11 sealed in all.");
+    expect(one.text.split("\n")[0]).toMatch(/^Domaine Alpha · Reserve Barolo · .*: 11 sealed in all\.$/);
     const place = (at: number, label: string) => ({ packageId: RESERVE.packageId, wineId: RESERVE.wineId, wine: "Domaine Alpha Reserve Barolo 2020, 750 ml",
       locationId: id(at), place: label, evidenceIds: [`stock_lot:${id(301)}@${id(at)}`] });
     const whole = (at: number, label: string) => ({ ...place(at, label), coverage: "complete", sealedPackages: 4, openBottles: 0, openRemainingMl: 0 });
@@ -299,7 +298,7 @@ describe("createGuidedDemoModel: count proposals, variance, receiving, and help"
     expect(ok.receiveCalls[0].request).toMatchObject({ kind: "receive.commit", payload: { approvalId: id(803), packageId: pomerol.packageId, packageCount: "6", sourceRef: "Ask Terroir" } });
     const partial = runDemoTurn("Received 6 bottles of Pomerol Reserve", { catalog: [pomerolEntry] });
     const partialDone = await partial.result;
-    expect(partialDone.kind === "answer" && partialDone.text.includes("only partly matches")).toBe(true);
+    expect(partialDone.kind === "answer" && partialDone.text.includes("“Reserve” couldn’t be used")).toBe(true);
     expect(partial.receiveCalls).toHaveLength(0);
   });
 

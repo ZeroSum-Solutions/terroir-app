@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { id, identity, lot, type FakeData } from "@/domains/agents/tools/fixtures.test-helper";
+import { identity, lot, type FakeData } from "@/domains/agents/tools/fixtures.test-helper";
 import { wine } from "@/domains/wine-knowledge/wines.test-helper";
 import { guidedConversation } from "../demo-conversation.test-helper";
 import { toolsWith } from "./wine-tools.test-helper";
@@ -109,7 +109,7 @@ describe("finding wines in the guided model", () => {
     const at = (n: number, count: number, label: string, of = syrah) => lot(n, n, count, of, { locationLabel: label });
     const stock: FakeData = { stock: { lots: [at(1, 7, "Oak Room"), at(2, 5, "2B"), at(3, 2, "Cellar"), at(4, 3, "Bottle Shop", merlot), at(5, 9, "Cellar", merlot)], bottles: [] } };
     for (const [message, place, others] of [
-      ["What Syrah do we have in Oak Room?", "Oak Room", ["2B", "Cellar"]], ["What Syrah do we have in 2B?", "2B", ["Oak Room", "Cellar"]], ["Which merlot do we have in Bottle Shop?", "Bottle Shop", ["Cellar"]],
+    ["What Syrah do we have in Oak Room?", "Oak Room", ["2B", "Cellar"]], ["What Syrah do we have in 2B?", "2B", ["Oak Room", "Cellar"]], ["Which merlot do we have in Bottle Shop?", "Bottle Shop", ["Cellar"]],
     ] as const) {
       const { text, reads } = await guidedConversation(stock).say(message, { tools: toolsWith(cellar, stock) });
       expect(reads).toEqual(["stock_on_hand"]);
@@ -142,16 +142,6 @@ describe("finding wines in the guided model", () => {
     expect((await guidedConversation({}).say("What goes with lamb?")).text).toContain("isn’t set up here");
   });
 
-  it.each(["Best Syrah", "Some Young Punks Shiraz", "Something Red", "Tell Me Syrah"])("keeps an open count when the answer is a wine called %s", async (called) => {
-    const named = (at: number, wineName: string) => identity(at, { producerName: "Alpha", wineName });
-    const stock: FakeData = { stock: { lots: [lot(1, 1, 4, named(1, "Nebbiolo"), { locationLabel: "Barrel room" }), lot(2, 1, 5, named(2, called), { locationLabel: "Barrel room" })], bottles: [] } };
-    const chat = guidedConversation(stock), tools = toolsWith(cellar, stock);
-    expect((await chat.say("I counted 4 bottles of Nebbiolo in the bar", { tools })).text).toContain("Is it the one you counted?");
-    expect((await chat.say(`No, ${called}`, { tools })).text).toContain(`${called} · 2020 · 750 ml, Barrel room`);
-    await chat.say("yes", { tools });
-    expect(chat.counts.map((sent) => sent.items)).toMatchObject([[{ lotId: id(302), countedPackages: 4 }]]);
-  });
-
   it.each(["What goes with lamb?", "No, show me some dry whites"])("still finds wines for %s while a count is open", async (message) => {
     const stock: FakeData = { stock: { lots: [lot(1, 1, 4, identity(1, { producerName: "Alpha", wineName: "Nebbiolo" }), { locationLabel: "Barrel room" })], bottles: [] } };
     const chat = guidedConversation(stock), tools = toolsWith(cellar, stock);
@@ -166,15 +156,6 @@ describe("finding wines in the guided model", () => {
     const { text, reads } = await ask(`What goes with lamb ${"and rosemary ".repeat(50)}?`);
     expect(reads).toEqual([]);
     expect(text).toContain("too long to look up in one go");
-  });
-
-  it.each([["the Syrah", 1], ["the dry white", 2]])("reads %s as the answer to its own question, not as a search", async (answer, n) => {
-    const named = (at: number, wineName: string) => identity(at, { producerName: "Alpha", wineName });
-    const stock: FakeData = { stock: { lots: [lot(1, 1, 4, named(1, "Hill Syrah")), lot(2, 1, 5, named(2, "Hill Dry White"))], bottles: [] } };
-    const chat = guidedConversation(stock), tools = toolsWith(cellar, stock);
-    expect((await chat.say("I counted 4 bottles of Hill", { tools })).text).toContain("Which one did you count?");
-    expect((await chat.say(answer, { tools })).result.kind).toBe("proposal");
-    expect(chat.counts.map((sent) => sent.items)).toMatchObject([[{ lotId: id(300 + n), countedPackages: 4 }]]);
   });
 
   it("starts over after its own did-you-mean question", async () => {

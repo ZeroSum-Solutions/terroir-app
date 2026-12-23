@@ -6,8 +6,8 @@ import {
   CATALOG_TOOL_NAME,
   DEFAULT_RECEIVE_SOURCE_REF,
   handleReceivingStep,
-  parseReceivingIntent,
 } from "./index";
+import { readDelivery } from "../said/statement";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const CATALOG_SPEC = { name: CATALOG_TOOL_NAME, description: "catalog", inputJsonSchema: {} };
@@ -58,47 +58,33 @@ function withCatalogResult(text: string, payload: unknown, overrides: Partial<Mo
   });
 }
 
-describe("parseReceivingIntent", () => {
-  it("parses bottle, case, vintage, volume, and reference tokens cleanly", () => {
-    expect(parseReceivingIntent("Receive 6 bottles of Barolo")).toEqual({
-      kind: "receive", quantity: 6, rawQuantity: "6", unit: "bottle", wineQuery: "Barolo",
-      packageKind: "bottle", rawQuery: "Receive 6 bottles of Barolo",
-    });
-    expect(parseReceivingIntent("received 2 cases of Chablis")).toEqual({
-      kind: "receive", quantity: 2, rawQuantity: "2", unit: "case", wineQuery: "Chablis",
-      rawQuery: "received 2 cases of Chablis",
-    });
-    expect(parseReceivingIntent("I received 12 bottles of Domaine Alpha Reserve Barolo 2020 750ml ref INV-42")).toEqual({
-      kind: "receive", quantity: 12, rawQuantity: "12", unit: "bottle", wineQuery: "Domaine Alpha Reserve Barolo",
-      vintage: 2020, volumeMl: 750, packageKind: "bottle", sourceRef: "INV-42",
-      rawQuery: "I received 12 bottles of Domaine Alpha Reserve Barolo 2020 750ml ref INV-42",
-    });
-  });
+const asked = (text: string) => ({ statement: readDelivery(text)! });
 
-  it("ignores non-receiving queries", () => {
+describe("readDelivery", () => {
+  it("ignores questions and counts", () => {
     for (const text of ["What's in stock?", "I counted 6 bottles of Barolo", "Why are we short?", "What did we receive?"]) {
-      expect(parseReceivingIntent(text)).toBeNull();
+      expect(readDelivery(text)).toBeNull();
     }
   });
 });
 
 describe("handleReceivingStep", () => {
-  it("calls catalog_search on step 1 with separated wine query, vintage, volume, and packageKind", () => {
-    const intent = parseReceivingIntent("Receive 6 bottles of Barolo 2020 750ml")!;
-    expect(handleReceivingStep(makeInput(intent.rawQuery), intent)).toEqual({
+  it("calls catalog_search on step 1 with the words of the name, the vintage and the size", () => {
+    const intent = "Receive 6 bottles of Barolo 2020 750ml";
+    expect(handleReceivingStep(makeInput(intent), asked(intent))).toEqual({
       kind: "tool",
       callId: CATALOG_CALL_ID,
       name: CATALOG_TOOL_NAME,
-      input: { query: "Barolo", vintage: 2020, volumeMl: 750, packageKind: "bottle" },
+      input: { query: "barolo", vintage: 2020, volumeMl: 750 },
     });
   });
 
   it("proposes receive.commit on a single non-truncated match without fabricating private cost", () => {
-    const intent = parseReceivingIntent("Receive 6 bottles of Barolo")!;
-    const step = handleReceivingStep(withCatalogResult(intent.rawQuery, {
+    const intent = "Receive 6 bottles of Barolo";
+    const step = handleReceivingStep(withCatalogResult(intent, {
       data: { asOf: "2026-12-20T12:00:00Z", match: "close", wines: [BAROLO], matched: 1, approvedPackages: 2 },
       truncated: false,
-    }), intent);
+    }), asked(intent));
     expect(step).toEqual({
       kind: "propose",
       intent: {
@@ -116,53 +102,53 @@ describe("handleReceivingStep", () => {
   });
 
   it("asks to clarify when catalog results are truncated, ambiguous, mismatched, or in cases", () => {
-    const bottleIntent = parseReceivingIntent("Receive 6 bottles of Barolo")!;
-    const truncated = handleReceivingStep(withCatalogResult(bottleIntent.rawQuery, {
+    const bottleIntent = "Receive 6 bottles of Barolo";
+    const truncated = handleReceivingStep(withCatalogResult(bottleIntent, {
       data: { asOf: "2026-12-20T12:00:00Z", match: "close", wines: [BAROLO], matched: 2, approvedPackages: 10 },
       truncated: true,
-    }), bottleIntent);
+    }), asked(bottleIntent));
     expect(truncated.kind).toBe("say");
     if (truncated.kind === "say") expect(truncated.text).toContain("2 wines match that. Which one arrived?");
 
-    const mismatchIntent = parseReceivingIntent("Receive 6 bottles of Barolo 2018")!;
-    const mismatched = handleReceivingStep(withCatalogResult(mismatchIntent.rawQuery, {
+    const mismatchIntent = "Receive 6 bottles of Barolo 2018";
+    const mismatched = handleReceivingStep(withCatalogResult(mismatchIntent, {
       data: { asOf: "2026-12-20T12:00:00Z", match: "partial", wines: [BAROLO], matched: 1, approvedPackages: 2 },
       truncated: false,
-    }), mismatchIntent);
+    }), asked(mismatchIntent));
     expect(mismatched.kind).toBe("say");
-    if (mismatched.kind === "say") expect(mismatched.text).toContain("its vintage, size or container differs from what you said");
+    if (mismatched.kind === "say") expect(mismatched.text).toContain("“2018” couldn’t be used");
 
-    const caseIntent = parseReceivingIntent("Received 2 cases of Chablis")!;
-    const caseStep = handleReceivingStep(withCatalogResult(caseIntent.rawQuery, {
+    const caseIntent = "Received 2 cases of Chablis";
+    const caseStep = handleReceivingStep(withCatalogResult(caseIntent, {
       data: { asOf: "2026-12-20T12:00:00Z", match: "close", wines: [CHABLIS], matched: 1, approvedPackages: 2 },
       truncated: false,
-    }), caseIntent);
+    }), asked(caseIntent));
     expect(caseStep.kind).toBe("say");
     if (caseStep.kind === "say") expect(caseStep.text).toContain("so say how many bottles arrived");
   });
 
   it("refuses invalid quantities, refused tool output, and missing receiving permission", () => {
-    const zeroIntent = parseReceivingIntent("Receive 0 bottles of Barolo")!;
-    const zeroStep = handleReceivingStep(withCatalogResult(zeroIntent.rawQuery, {
+    const zeroIntent = "Receive 0 bottles of Barolo";
+    const zeroStep = handleReceivingStep(withCatalogResult(zeroIntent, {
       data: { asOf: "2026-12-20T12:00:00Z", match: "close", wines: [BAROLO], matched: 1, approvedPackages: 2 },
       truncated: false,
-    }), zeroIntent);
+    }), asked(zeroIntent));
     expect(zeroStep.kind).toBe("say");
     if (zeroStep.kind === "say") expect(zeroStep.text).toContain("whole number, 1 or more");
 
-    const validIntent = parseReceivingIntent("Receive 6 bottles of Barolo")!;
-    const refusedTool = handleReceivingStep(withCatalogResult(validIntent.rawQuery, { refused: "forbidden" }), validIntent);
+    const validIntent = "Receive 6 bottles of Barolo";
+    const refusedTool = handleReceivingStep(withCatalogResult(validIntent, { refused: "forbidden" }), asked(validIntent));
     expect(refusedTool).toEqual({ kind: "say", text: "The wine list couldn’t be read, so no delivery was prepared." });
 
-    const unreadable = handleReceivingStep(withCatalogResult(validIntent.rawQuery, { data: { asOf: 1 }, truncated: false }), validIntent);
+    const unreadable = handleReceivingStep(withCatalogResult(validIntent, { data: { asOf: 1 }, truncated: false }), asked(validIntent));
     expect(unreadable).toEqual({ kind: "say", text: "The wine list couldn’t be read just now, so no delivery was prepared. Try again in a moment." });
 
-    const noPerm = handleReceivingStep(withCatalogResult(validIntent.rawQuery, {
+    const noPerm = handleReceivingStep(withCatalogResult(validIntent, {
       data: { asOf: "2026-12-20T12:00:00Z", match: "close", wines: [BAROLO], matched: 1, approvedPackages: 2 },
       truncated: false,
     }, {
-      context: { ...makeInput(validIntent.rawQuery).context, actor: { ...makeInput(validIntent.rawQuery).context.actor, capabilities: ["can_view_catalog"] } },
-    }), validIntent);
+      context: { ...makeInput(validIntent).context, actor: { ...makeInput(validIntent).context.actor, capabilities: ["can_view_catalog"] } },
+    }), asked(validIntent));
     expect(noPerm).toEqual({ kind: "say", text: "Receiving is not assigned to you here, so a delivery can’t be prepared. Ask the restaurant’s owner if you need it." });
   });
 });

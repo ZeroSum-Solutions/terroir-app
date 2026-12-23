@@ -195,7 +195,7 @@ describe("POST /api/pilot/agent/turn over the real context resolver and read too
     expect(asked.result.kind).toBe("answer");
     expect(proposals.size).toBe(0);
 
-    const answered = await (await POST(post({ conversationId: asked.conversation.id, turn: 2, message: "2019", screen: { route: "/pilot/stock" } }))).json();
+    const answered = await (await POST(post({ conversationId: asked.conversation.id, turn: 2, message: "1", screen: { route: "/pilot/stock" } }))).json();
     expect(answered.message).toBe("Here’s a delivery of 6 bottles of Synthetic Reserve 2019 to check. Nothing is in stock until you confirm it.");
     expect(answered.result).toMatchObject({ kind: "proposal", proposal: { status: "pending", summary: { packageId: wine(1, 2019).packageId, packageCount: "6" } } });
     expect(proposals.size).toBe(1);

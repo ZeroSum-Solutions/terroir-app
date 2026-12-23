@@ -1,5 +1,4 @@
-import { isYear } from "../follow-up/amounts";
-import { sizeInWords } from "../receiving/parse-receiving";
+import { isYear, millilitres } from "../said/tokens";
 
 /** The sizes wine comes in, in ml. Any other number of ml said beside a wine is how much is short of it. */
 const SOLD_SIZES = new Set([187, 200, 250, 330, 375, 500, 620, 700, 720, 750, 1000, 1500, 2250, 3000, 4500, 5000, 6000, 9000, 12000, 15000, 18000]);
@@ -20,7 +19,7 @@ export function withoutShortAmounts(text: string): string {
   return text.replace(PACKAGES, (whole, number: string) => (isYear(number) ? whole : " "))
     .replace(ML, (whole, value: string, unit: string, at: number, all: string) => {
       const before = all.slice(0, at), after = all.slice(at + whole.length);
-      const ml = Number(/\d+/.exec(sizeInWords(`${value} ${unit}`))?.[0]);
+      const ml = millilitres(value, unit);
       const odd = !SOLD_SIZES.has(ml);
       const amount = WE_ARE.test(before) || /^\s*of\b/i.test(after) || (GAP_AFTER.test(after) && /\b(?:the|an?|our|this|that)\s*$/i.test(before))
         || (SHORT_BEFORE.test(before) && (odd || ENDS_AMOUNT.test(after))) || (odd && SHORT_AFTER.test(after));

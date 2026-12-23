@@ -1,4 +1,4 @@
-import { isYear } from "../follow-up/amounts";
+import { isYear } from "../said/tokens";
 
 const LINK = "(?:-(?=note\\b)|(?<=-)note\\b|\\s*[:#]|\\s*\\.(?=\\s|\\d)|\\s+(?:note|number|num|no|nr|code|is|was)\\b(?![._/-]\\w)\\.?)*";
 const KEYED = new RegExp(`\\b(purchase\\s+order|reference|ref|invoice|inv|delivery|po)\\b(?![-_/]\\s*\\d)(${LINK})\\s*(?:(purchase\\s+order|reference|ref|invoice)\\b${LINK}\\s*)?`, "gi");
@@ -11,6 +11,8 @@ const NO_CODE = new Set(["a", "an", "and", "for", "from", "in", "later", "missin
 /** What a reference is said not to be: "not INV-9", "no longer invoice 9". */
 const DENIED = /\b(?:not|no\s+longer|never|without|instead\s+of|rather\s+than|(?:is|was|do|did|does)n['’]?t)\s+(?:(?:use|the|an?|under|its?|with|for)\s+)*$/i;
 const MAX_LENGTH = 64;
+/** "ref 1,234" goes on after its comma, so "1" is not the whole code. */
+const CODE_ENDS = /^(?:$|\s|[,;.)!?]+(?:\s|$))/;
 
 type Found = { start: number; end: number; ref?: string };
 
@@ -38,13 +40,13 @@ function findReference(text: string): Found | null {
     const next = /^\s+([a-z0-9._/-]*\d[a-z0-9._/-]*)([\s\S]*)$/i.exec(after);
     const another = next !== null && !MEASURED.test(next[2]) && !MEASURED.test(next[1].replace(/^[\d.]+/, "")) && (!isYear(next[1]) || !/[a-z]/i.test(code));
     // With no digit in it, only capitals tell a code from a word: "BETA", and not "pending".
-    const clean = !DENIED.test(before) && (/\d/.test(code) || code === code.toUpperCase()) && !NO_CODE.has(code.toLowerCase()) && code.length <= MAX_LENGTH && !another && /^(?:$|[\s,;.)!?])/.test(after);
+    const clean = !DENIED.test(before) && (/\d/.test(code) || code === code.toUpperCase()) && !NO_CODE.has(code.toLowerCase()) && code.length <= MAX_LENGTH && !another && CODE_ENDS.test(after);
     return { start: match.index, end: at + token.length, ...(clean ? { ref: code } : {}) };
   }
   const code = CODE.exec(text);
   if (!code) return null;
   const end = code.index + code[0].length, ref = code[0].replace(/[._/-]+$/, "");
-  const clean = !DENIED.test(text.slice(0, code.index)) && ref.length <= MAX_LENGTH && /^(?:$|[\s,;.)!?])/.test(text.slice(end));
+  const clean = !DENIED.test(text.slice(0, code.index)) && ref.length <= MAX_LENGTH && CODE_ENDS.test(text.slice(end));
   return { start: code.index, end, ...(clean ? { ref } : {}) };
 }
 

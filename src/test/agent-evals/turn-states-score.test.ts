@@ -78,12 +78,12 @@ describe("an answer that shows no figures", () => {
   });
 
   it("fails when it looked for another wine than the person named", async () => {
-    expect(await forged("stock.a-wine-that-is-not-here", (text) => text.replace("barolo", "synthetic"))).toEqual([missing("no stock matches barolo"), extra("no stock matches synthetic")]);
-    expect(await forged("receive.a-wine-that-is-not-approved", (text) => text.replace("Barolo", "Rosé"))).toHaveLength(2);
+    expect(await forged("stock.a-wine-that-is-not-here", (text) => text.replace("Barolo", "synthetic"))).toEqual([missing("no stock matches Barolo"), extra("no stock matches synthetic")]);
+    expect(await forged("receive.a-wine-that-is-not-approved", (text) => text.replace("barolo", "Rosé"))).toHaveLength(2);
   });
 
   it("fails when a question back leaves out one of the choices", async () => {
-    expect(await forged("receive.two-sizes-fit-so-nothing-is-prepared", (text) => text.replace(/\n- .* 1500 ml/, ""))).toEqual([missing("Sample Estate · Synthetic Reserve · 2019 · 1500 ml: offered")]);
+    expect(await forged("receive.two-sizes-fit-so-nothing-is-prepared", (text) => text.replace(/\n\d\. .* 1500 ml/, ""))).toEqual([missing("Sample Estate · Synthetic Reserve · 2019 · 1500 ml: offered")]);
     expect(await forged("count.two-places-fit-so-nothing-is-prepared", (text) => text.replace("Rack 2", "Rack 1"))).toHaveLength(2);
   });
 });

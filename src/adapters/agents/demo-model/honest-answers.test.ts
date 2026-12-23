@@ -47,7 +47,7 @@ describe("stock answers never claim more than was read", () => {
     expect(unseen).toContain("2 more bottles are at places that aren’t covered here.");
     expect(await stock("Which bottles are open?", [whole(401, "Bar", 3)], {}, true)).toContain("Some records didn’t fit in this lookup, so there may be more.");
     expect(await stock("What's in stock?", [], { uncountedBottles: { count: null } }, true)).toContain("No stock turned up in the places this could read.");
-    expect(await stock("How many bottles of Rosso are left?", [whole(401, "Bar", 3)], {}, true)).toContain("Nothing this could read matches “rosso”.");
+    expect(await stock("How many bottles of Rosso are left?", [whole(401, "Bar", 3)], {}, true)).toContain("Nothing this could read matches “Rosso”.");
   });
 
   it("adds up one wine only when every bottle is covered, and never says none are left in all", async () => {

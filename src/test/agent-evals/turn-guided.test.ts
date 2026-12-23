@@ -24,7 +24,7 @@ const MUST_RUN = [
   "count.a-wine-that-is-not-here", "count.not-allowed-to-count",
   "help.an-action-it-does-not-do-changes-nothing",
   "deliveries.recent", "deliveries.last-week", "deliveries.nothing-came-in", "deliveries.not-allowed-to-look-up-wines",
-  "followup.the-size-completes-a-receive", "followup.the-place-completes-a-count", "followup.never-mind-prepares-nothing",
+  "followup.the-number-completes-a-receive", "followup.the-number-completes-a-count", "followup.never-mind-prepares-nothing",
 ];
 const CANNOT_RUN_YET: string[] = [];
 
