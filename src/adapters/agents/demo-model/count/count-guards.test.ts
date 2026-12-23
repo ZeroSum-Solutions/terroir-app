@@ -25,6 +25,17 @@ describe("“this” with a bottle or wine on screen", () => {
   });
 });
 
+describe("what still counts", () => {
+  it("counts \u201cthis\u201d when stock of the wine on screen is in the place said", async () => {
+    const { counts } = await converse(["I counted 4 bottles of this in the bar"], service(), { entity: { kind: "package", id: NEW.packageId } });
+    expect(counts).toHaveLength(1);
+  });
+  it("counts single bottles of a wine said by name", async () => {
+    const { counts } = await converse(["I counted 24 bottles of Nebbiolo"], { stock: { lots: [lot(3, 1, 24, NEBBIOLO)], bottles: [] } });
+    expect(counts).toHaveLength(1);
+  });
+});
+
 describe("a count in cases, or of open bottles", () => {
   it("never counts 2 of the 6-packs of this as 2 bottles", async () => {
     const { last, counts } = await converse(["I counted 2 of the 6-packs of this in the bar"], service(), { entity: { kind: "package", id: NEW.packageId } });

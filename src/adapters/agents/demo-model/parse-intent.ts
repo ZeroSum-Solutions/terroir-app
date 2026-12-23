@@ -23,6 +23,8 @@ export type CountIntentDraft = {
   wineTokens: string[];
   placeTokens: string[];
   isThisRef: boolean;
+  /** The amount was said in cases or packs ("2 cases", "2 of the 6-packs"), which the stock records don't count. */
+  packed?: true;
 };
 
 export type GuidedIntent = StockIntent | FindWinesIntent | CountIntentDraft | { kind: "help" };
@@ -43,6 +45,7 @@ export const COUNT_VERB = "(?:exact\\s+count|counted|count(?:\\s+as)?)(?:\\s+(?:
 const COUNT_PATTERN = new RegExp(`\\b${COUNT_VERB}\\s+(-?\\d+(?:\\.\\d+)?)(?:\\s*(ml|milliliters?|millilitres?)\\b|\\b)(.*)`, "i");
 /** "4 bottles of this", "of that bottle": what is on the page, never a wine named before. */
 const PAGE_REF = /\bof\s+(?:this|that|these|it)(?:\s+(?:bottle|wine|one)s?)?\s*$/i;
+const PACKED = /^\s*(?:of\s+)?(?:the\s+)?(?:\d+[\s-]*)?(?:cases?|packs?|six[\s-]?packs?|boxes|crates?|cartons?)\b/i;
 const HELP_PREFIX = /^\s*(?:help|hi|hello|hey|thanks|thank\s+you|\?)\b/i;
 const UNSUPPORTED_ACTION = /^\s*(?:order|transfer|delete|remove|pour|open|close|undo|confirm|reject)\b/i;
 const STOCK_SIGNAL = /\b(?:stock|inventory|on\s+hand|how\s+many|how\s+much|what(?:'s|s|\s+is)\s+here|what\s+do\s+we\s+have|do\s+we\s+have|any\b.+\bleft|in\s+bin|in\s+rack|in\s+cellar|in\s+bar|at\s+bin|at\s+rack|at\s+cellar|at\s+bar|bin|rack|cellar|bar|wine|wines|bottle|bottles|sealed|open|packages?|lots?|count)\b/i;
@@ -104,6 +107,7 @@ export function parseGuidedIntent(raw: string): GuidedIntent {
         wineTokens: PAGE_REF.test(winePart) ? [] : tokenize(winePart),
         placeTokens: tokenizePlace(placePart),
         isThisRef: THIS_REF.test(trimmed) || PAGE_REF.test(winePart),
+        ...(!countMatch[2] && PACKED.test(rest) ? { packed: true as const } : {}),
       };
     }
   }
