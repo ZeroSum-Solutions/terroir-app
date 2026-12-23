@@ -65,7 +65,9 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
     try{if(archiveBlocked||!archiveGate.snapshot||!countConflictSnapshotCurrent(operationStorage(),archiveGate.snapshot,()=>identityCurrent(epoch)))throw new Error("archive_unverified");return true;}
     catch{if(identityCurrent(epoch))setArchiveGate({binding:archiveBinding,state:"error"});return false;}
   }
-  const locked = !canAct || readState !== "current" || operation.busy || checking || operation.pending || operation.blocked || storageBlocked || retired || unsupportedForm || attemptMismatch || archiveBlocked;
+  /** The database refused this session as out of date and always will. Known until the page is reloaded. */
+  const discarded = operation.discarded?.stale ? operation.discarded.discarded : null, outOfDate = !!form && discarded?.action === "count" && discarded.command.sessionId === form.session.sessionId;
+  const locked = outOfDate || !canAct || readState !== "current" || operation.busy || checking || operation.pending || operation.blocked || storageBlocked || retired || unsupportedForm || attemptMismatch || archiveBlocked;
   const reviewLocked=!canAct||readState!=="current"||operation.busy||checking||operation.blocked||storageBlocked||retired||unsupportedForm||attemptMismatch||archiveBlocked;
   const recorded = !archiveBlocked && operation.journal?.status === "confirmed" && !!countAttempt && countRequestMatchesForm(form,countAttempt);
   const currentFormRetained = useCallback(() => {
