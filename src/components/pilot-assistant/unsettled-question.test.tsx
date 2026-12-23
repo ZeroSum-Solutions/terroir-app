@@ -316,3 +316,34 @@ it("treats a chat as forgotten when only the reply was lost, so Retry can't brin
   expect(button("Retry")).toBeUndefined();
   expect(input().value).toBe("");
 });
+
+describe("the link to Today beside a question the server hasn't finished", () => {
+  const link = () => [...container.querySelectorAll("a")].find((item) => item.textContent === "Open it on Today");
+  beforeEach(async () => {
+    server.held.set(CHAT, { chat: pastChat(CHAT, RECEIVE), turns: [storedTurn(1, PREPARED)] });
+    // The proposal can't be read, so the chat shows a note and its link instead of the card.
+    server.proposal.mockImplementation(() => jsonResponse({ message: "Unavailable." }, 503));
+    await openPastChat(CHAT);
+    expect(link()).toBeDefined();
+    loseAnswer(PENDING);
+    await ask(OPEN);
+    await click("Stop");
+    await settle(6_000);
+  });
+
+  it("waits, also once the question is overdue and can be sent again", async () => {
+    expect(link()).toBeUndefined();
+    await settle(STALE_PENDING_MS + 10_000);
+    expect(button("Send again")).toBeDefined();
+    expect(link()).toBeUndefined();
+    await click("Send again");
+    expect(link()).toBeDefined();
+  });
+
+  it("comes back when a look after the next answer shows the question was answered", async () => {
+    finish(2, {});
+    await ask("What's in stock here?");
+    expect(container.textContent).toContain("Reply 2.");
+    expect(link()).toBeDefined();
+  });
+});

@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "generatorVersion": 1,
   "sourceRoot": "src/app/api",
-  "routeFileCount": 148,
-  "discoveredOperationCount": 178,
+  "routeFileCount": 149,
+  "discoveredOperationCount": 180,
   "discoveredOperations": [
     {
       "operationId": "api:GET:/api/assistant",
@@ -1122,6 +1122,28 @@
       "path": "/api/pilot/setup",
       "source": {
         "file": "src/app/api/pilot/setup/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/setup/venue-settings",
+      "method": "GET",
+      "path": "/api/pilot/setup/venue-settings",
+      "source": {
+        "file": "src/app/api/pilot/setup/venue-settings/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/setup/venue-settings",
+      "method": "POST",
+      "path": "/api/pilot/setup/venue-settings",
+      "source": {
+        "file": "src/app/api/pilot/setup/venue-settings/route.ts",
         "exportKind": "function-declaration",
         "localName": "POST",
         "moduleSpecifier": null

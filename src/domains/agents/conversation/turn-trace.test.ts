@@ -39,6 +39,12 @@ describe("turn trace", () => {
     for (const id of [context.place.businessId, context.place.venueId, context.actor.userId, context.conversation.id]) expect(line).not.toContain(id);
   });
 
+  it("still says when the model it watches never repeats what was said", () => {
+    const next = async () => null as never;
+    expect(startTurnTrace("t").model({ next, repeatsHistory: false }).repeatsHistory).toBe(false);
+    expect(startTurnTrace("t").model({ next })).not.toHaveProperty("repeatsHistory");
+  });
+
   it("names a refusal or a failure by its code", async () => {
     expect((await traced([{ kind: "propose", intent: PLANTED }])).outcome).toBe("refused:intent_invalid");
     expect((await traced([null, null])).outcome).toBe("failed:invalid_step");

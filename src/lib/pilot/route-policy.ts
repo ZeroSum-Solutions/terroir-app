@@ -7,7 +7,7 @@ export type PilotRouteKind =
 const CANDIDATE_PAGES = new Set([
   "/pilot", "/pilot/receiving", "/pilot/design", "/pilot/start",
   "/pilot/service", "/pilot/count", "/pilot/collection", "/pilot/discovery",
-  "/pilot/today", "/pilot/tour", "/pilot/setup", "/pilot/team", "/pilot/purchasing", "/pilot/account",
+  "/pilot/today", "/pilot/tour", "/pilot/setup", "/pilot/setup/venue", "/pilot/team", "/pilot/purchasing", "/pilot/account",
 ]);
 
 /** Pages served as whole documents only: GET, never HEAD, a router fetch or an action. */
@@ -71,6 +71,7 @@ const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
   ["/api/pilot/setup", new Set(["GET", "POST"])],
   ["/api/pilot/setup/venues", new Set(["POST"])],
   ["/api/pilot/setup/wines", new Set(["POST"])],
+  ["/api/pilot/setup/venue-settings", new Set(["GET", "POST"])],
   ["/api/pilot/team", new Set(["GET", "POST"])],
   ["/api/pilot/team/revoke", new Set(["POST"])],
 ]);

@@ -19,6 +19,13 @@ export type PosMappingCatalog=z.infer<typeof mappingCatalogSchema>;
 export const mappingCommandSchema=z.strictObject({version:z.literal(1),kind:z.literal("mapping"),sourceNamespace:z.literal("synthetic_csv"),seriesId:custodyId,
  expectedHeadVersionId:custodyId.nullable(),sourceItemId:mappingText(200),sourceUnit:mappingUnit,effectiveFrom:mappingTime,packageId:custodyId,
  recipeNumeratorMl:recipeTerm,recipeDenominatorUnits:recipeTerm,evidence:mappingText(200)});
+export type MappingField="sourceItemId"|"sourceUnit"|"effectiveFrom"|"packageId"|"recipeNumeratorMl"|"recipeDenominatorUnits"|"evidence";
+/** What is wrong with each field, in words. Checked before anything is kept as a send, so a typing mistake never looks like a lost one. */
+export function mappingProblems(draft:Record<MappingField,string|null>):Partial<Record<MappingField,string>>{
+ const number="Enter a whole number from 1 to 2147483647, with no zero in front.",text="Enter up to 200 plain characters, with no commas, quotes or spaces at either end.";
+ const checks:readonly [MappingField,z.ZodType,string][]=[["sourceItemId",mappingText(200),text],["sourceUnit",mappingUnit,"Enter a unit in lowercase letters, such as glass."],["effectiveFrom",mappingTime,"Enter a real UTC time like 2026-10-12T00:00:00Z."],["packageId",custodyId,"Choose an approved format."],["recipeNumeratorMl",recipeTerm,number],["recipeDenominatorUnits",recipeTerm,number],["evidence",mappingText(200),text]];
+ return Object.fromEntries(checks.flatMap(([field,schema,message])=>schema.safeParse(draft[field]).success?[]:[[field,message]]));
+}
 export const mappingRequestSchema=z.strictObject({actorUserId:custodyId,scope:custodyScopeSchema,operationKey:custodyId,command:mappingCommandSchema});
 export type PosMappingRequest=z.infer<typeof mappingRequestSchema>;
 export const mappingReceiptSchema=z.strictObject({version:z.literal(1),kind:z.literal("pos_mapping"),operationKey:custodyId,tenantId:custodyId,venueId:custodyId,actorId:custodyId,

@@ -1,4 +1,7 @@
-import type { AdviceCandidate, AdviceExclusionReason, AdviceNoteReason } from "@/domains/pilot/advice/contract";
+import { sizeWords, type AdviceCandidate, type AdviceExclusionReason, type AdviceNoteReason } from "@/domains/pilot/advice/contract";
+import { ADVICE_RECORD_LIMIT } from "@/domains/pilot/advice/limits";
+import { readInstant, repeatedHour, type localTimeProblem } from "@/lib/pilot/local-datetime";
+import { venueTimeInSentence } from "../today/venue-time";
 import type { EvidenceFilter } from "./shortlist";
 
 /** Plain words for Discover. Kept apart from the views so every screen says the same thing. */
@@ -6,8 +9,11 @@ export const INPUT = "min-h-12 w-full rounded-[14px] border border-edge bg-surfa
 
 export function wineLabel(c: AdviceCandidate) {
   const vintage = c.vintageYear ?? (c.vintageKind === "non_vintage" ? "NV" : "vintage unknown");
-  return `${c.producerName} · ${c.wineName} · ${vintage} · ${c.volumeMl} ml`;
+  return `${c.producerName} · ${c.wineName} · ${vintage} · ${sizeWords(c)}`;
 }
+
+/** Why a wine with a very long record can't be asked about. */
+export const tooManyFactsWords = (c: AdviceCandidate) => `${wineLabel(c)} has ${c.evidence.length} records of wine facts. Advice takes up to ${ADVICE_RECORD_LIMIT} for one wine, so it can’t be asked about.`;
 
 export function plural(n: number, one: string, many: string) { return `${n} ${n === 1 ? one : many}`; }
 
@@ -57,4 +63,14 @@ const NOTES: Record<AdviceNoteReason, string> = { grapes_differ: "its sources li
 export const noteWords = (reason: AdviceNoteReason) => NOTES[reason];
 export function reasonWords(reason: string) { return REASONS[reason] ?? "Advice couldn't be given for this request."; }
 
-export { fromLocalInput, toLocalInput } from "@/lib/pilot/local-datetime";
+/** A noted time in words. A time the clocks showed twice also says which of the two it was. Null when it can't be read. */
+export function notedWords(iso: string): string | null {
+  const words = venueTimeInSentence(iso), hour = words && repeatedHour(iso);
+  return hour ? `${words}, ${readInstant(iso) === readInstant(hour.after) ? "after" : "before"} the clocks went back` : words;
+}
+
+/** Why a noted time can't be used yet: the clocks changed around it, so it is not one moment. */
+export const notedTimeProblem = (problem: NonNullable<ReturnType<typeof localTimeProblem>>) => problem === "repeated"
+  ? "The clocks went back at this time, so it happened twice. Choose whether you noted it before or after."
+  : problem === "skipped" ? "The clocks went forward past this time, so it never happened. Choose another time."
+  : "This device’s time zone changed before this time was settled. Choose the date and time again.";

@@ -82,6 +82,8 @@ export const actionRows: readonly ActionRow[] = [
     domainFunction: "`addVenue`, `updateVenue` (`pilot_setup_add_venue`, `pilot_setup_update_venue`)", pages: "`/pilot/setup`", assistantCanPropose: false, kinds: [], note: "Owner only." },
   { action: "Add wines to the list", handler: "src/app/api/pilot/setup/wines/route.ts", method: "POST", changes: ["catalog"],
     domainFunction: "`addWines` (`pilot_setup_add_wines`)", pages: "`/pilot/setup`", assistantCanPropose: false, kinds: [], note: "Owner only; up to 200 wines, approved at one venue." },
+  { action: "Change a venue's settings", handler: "src/app/api/pilot/setup/venue-settings/route.ts", method: "POST", changes: ["other"],
+    domainFunction: "`saveVenueSettings` (`pilot_setup_save_venue_settings`)", pages: "`/pilot/setup/venue`", assistantCanPropose: false, kinds: [], note: "Owner only; time zone, start of day and currency." },
   { action: "Give or change access", handler: "src/app/api/pilot/team/route.ts", method: "POST", changes: ["permissions"],
     domainFunction: "`setTeamAccess` (`pilot_team_set_access`)", pages: "`/pilot/team`", assistantCanPropose: false, kinds: [], note: "Owner only; existing accounts by email." },
   { action: "Remove access", handler: "src/app/api/pilot/team/revoke/route.ts", method: "POST", changes: ["permissions"],
