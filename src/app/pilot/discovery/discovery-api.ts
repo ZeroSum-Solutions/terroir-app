@@ -17,8 +17,9 @@ export async function requestAdvice(value:AdviceRequest){
   const response=await fetch(`/api/pilot/discovery/advice${adviceQuery(request.scope)}`,{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body});
   if(!response.ok)throw new Error("Advice is unavailable. Your stock remains unchanged.");
   const message="Advice response does not match this request.";const result=await responseValue(response,adviceResultSchema,message);
-  const sent=new Set(request.context.map(c=>c.packageId));
-  if(!sameAdviceScope(result.scope,request.scope)||result.requestId!==request.requestId||result.canonicalRequest!==body||!result.candidatePackageIds.every(id=>sent.has(id))||(result.packageId!==null&&!sent.has(result.packageId)))throw new Error(message);return result;
+  const sent=new Map(request.context.map(c=>[c.packageId,new Set(c.assertionIds)]));const answered=[...result.candidatePackageIds,...result.excluded.map(e=>e.packageId)];
+  const recommended=result.packageId===null?undefined:sent.get(result.packageId);
+  if(!sameAdviceScope(result.scope,request.scope)||result.requestId!==request.requestId||result.canonicalRequest!==body||!answered.every(id=>sent.has(id))||(result.packageId!==null&&!recommended)||!result.supportingAssertionIds.every(id=>recommended?.has(id)))throw new Error(message);return result;
 }
 export async function recheckWine(scope:AdviceScope,packageId:string){
   const parsed=recheckRequestSchema.safeParse({scope,packageId});if(!parsed.success)throw new Error("Choose a wine in this stock list.");

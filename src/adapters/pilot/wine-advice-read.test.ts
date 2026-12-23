@@ -5,7 +5,14 @@ import { scope,candidate,id } from "@/domains/pilot/advice/fixtures.test-helper"
 const identity={package_id:candidate.packageId,producer_name:candidate.producerName,wine_name:candidate.wineName,vintage_kind:candidate.vintageKind,vintage_year:candidate.vintageYear,volume_ml:750};
 const lot={lot_id:id(20),custody_location_id:id(30),owner_tenant_id:scope.tenantId,venue_id:scope.venueId,package_count:2,identity_snapshot:identity,cost:900};
 const bottle={bottle_id:id(21),owner_tenant_id:scope.tenantId,venue_id:scope.venueId,package_id:candidate.packageId,status:"sealed",remaining_ml:750,identity_snapshot:identity,location_label:"private bin"};
-function db(lots:unknown[],bottles:unknown[],assertions:unknown[]=[]){const calls:string[][]=[];const client={from:(table:string)=>{const values=table==="pilot_stock_lots"?lots:table==="pilot_stock_bottles"?bottles:assertions;const q={select:(columns:string)=>{calls.push([table,columns]);return q;},eq:vi.fn(()=>q),is:vi.fn(()=>q),order:()=>q,range:()=>q,gt:()=>{keyset=true;return q;},or:()=>{keyset=true;return q;},then:(resolve:(v:unknown)=>unknown)=>Promise.resolve({data:keyset?[]:values,error:null}).then(resolve)};let keyset=false;return q;}};return {client:client as unknown as ReceivingDb,calls};}
+type Row=Record<string,unknown>;
+/** Applies the equality filters it is sent, so a test sees what the database would really return. */
+function db(lots:unknown[],bottles:unknown[],assertions:unknown[]=[]){const calls:string[][]=[];const filters:Record<string,[string,unknown][]>={};
+ const read=(row:Row,column:string)=>{const [key,path]=column.split("->>");return path?(row[key] as Row)[path]:row[key];};
+ const client={from:(table:string)=>{const values=(table==="pilot_stock_lots"?lots:table==="pilot_stock_bottles"?bottles:assertions) as Row[];let keyset=false;const sent:[string,unknown][]=[];filters[table]=sent;
+  const q={select:(columns:string)=>{calls.push([table,columns]);return q;},eq:(column:string,value:unknown)=>{sent.push([column,value]);return q;},is:vi.fn(()=>q),order:()=>q,range:()=>q,gt:()=>{keyset=true;return q;},or:()=>{keyset=true;return q;},
+   then:(resolve:(v:unknown)=>unknown)=>Promise.resolve({data:keyset?[]:values.filter(row=>sent.every(([column,value])=>column==="owner_tenant_id"||column==="venue_id"||read(row,column)===value)),error:null}).then(resolve)};return q;}};
+ return {client:client as unknown as ReceivingDb,calls,filters};}
 describe("authorized cost-free advice stock",()=>{
  it("counts sealed lots once, includes only nonempty open bottles, and omits photos/cost/locations",async()=>{const {client,calls}=db([lot],[bottle,{...bottle,bottle_id:id(22),status:"open",remaining_ml:30},{...bottle,bottle_id:id(23),status:"closed",remaining_ml:0}]);const result=await readAdviceCandidates(client,scope);expect(result).toHaveLength(1);expect(result[0]).toMatchObject({sealedPackages:2,openBottles:1,evidence:[]});expect(JSON.stringify(result)).not.toContain("private bin");expect(JSON.stringify(calls)).not.toContain("cost");expect(JSON.stringify(calls)).not.toContain("location_label");});
  it("keeps reading when a hosted row cap returns pages shorter than 1000",async()=>{let page=0;const pages=[[1001,1002],[1003]].map(ids=>ids.map(n=>({...lot,custody_location_id:id(n),package_count:1})));
@@ -18,5 +25,24 @@ describe("authorized cost-free advice stock",()=>{
    if(malformed){await expect(readAdviceCandidates(client,scope)).rejects.toThrow();expect(predicates).toEqual([]);}else{const r=await readAdviceCandidates(client,scope);expect(r[0].sealedPackages).toBe(1001);expect(orders.slice(0,2)).toEqual(["lot_id","custody_location_id"]);expect(predicates).toEqual([`lot_id.gt.${lot.lot_id},and(lot_id.eq.${lot.lot_id},custody_location_id.gt.${id(1999)})`,`lot_id.gt.${lot.lot_id},and(lot_id.eq.${lot.lot_id},custody_location_id.gt.${id(2000)})`]);}
   }
  });
- it("rejects foreign, duplicate or mismatched identity data rather than supplying model candidates",async()=>{for(const row of [{...lot,owner_tenant_id:id(99)},{...lot,venue_id:null},{...lot,package_count:1.2}]){const {client}=db([row],[]);await expect(readAdviceCandidates(client,scope)).rejects.toThrow();}await expect(readAdviceCandidates(db([lot,lot],[]).client,scope)).rejects.toThrow();await expect(readAdviceCandidates(db([],[{...bottle,package_id:id(99)}]).client,scope)).rejects.toThrow();});
+ it("rejects foreign, duplicate or mismatched identity data rather than supplying model candidates",async()=>{for(const row of [{...lot,owner_tenant_id:id(99)},{...lot,venue_id:null},{...lot,package_count:1.2}]){const {client}=db([row],[]);await expect(readAdviceCandidates(client,scope)).rejects.toThrow();}await expect(readAdviceCandidates(db([lot,lot],[]).client,scope)).rejects.toThrow();await expect(readAdviceCandidates(db([],[{...bottle,status:"open",package_id:id(99)}]).client,scope)).rejects.toThrow();});
+ it("asks only for open bottles, so tracked history never reaches the row limit and sealed counts stay the same",async()=>{
+  const closed=Array.from({length:10_001},(_,i)=>({...bottle,bottle_id:id(5000+i),status:"closed",remaining_ml:0}));
+  const {client,filters}=db([lot],[...closed,bottle,{...bottle,bottle_id:id(22),status:"open",remaining_ml:30}]);
+  expect((await readAdviceCandidates(client,scope))[0]).toMatchObject({sealedPackages:2,openBottles:1});
+  expect(filters.pilot_stock_bottles).toEqual([["owner_tenant_id",scope.tenantId],["venue_id",scope.venueId],["status","open"]]);
+  expect(filters.pilot_stock_lots).toEqual([["owner_tenant_id",scope.tenantId],["venue_id",scope.venueId]]);
+ });
+ it("limits every read to one wine for a recheck and refuses any other wine that comes back",async()=>{
+  const other={...identity,package_id:id(99),wine_name:"Another wine"};
+  const {client,filters}=db([lot,{...lot,lot_id:id(24),identity_snapshot:other}],[{...bottle,status:"open"},{...bottle,bottle_id:id(25),status:"open",package_id:id(99),identity_snapshot:other}]);
+  const result=await readAdviceCandidates(client,scope,candidate.packageId);
+  expect(result).toHaveLength(1);expect(result[0]).toMatchObject({packageId:candidate.packageId,sealedPackages:2,openBottles:1});
+  expect(filters.pilot_stock_lots).toContainEqual(["identity_snapshot->>package_id",candidate.packageId]);
+  expect(filters.pilot_stock_bottles).toContainEqual(["package_id",candidate.packageId]);
+  expect(filters.pilot_wine_fact_assertions).toContainEqual(["package_id",candidate.packageId]);
+  let page=0;const unfiltered={from:(table:string)=>{const q={select:()=>q,eq:()=>q,is:()=>q,order:()=>q,range:()=>q,gt:()=>q,or:()=>q,then:(resolve:(v:unknown)=>unknown)=>Promise.resolve({data:table==="pilot_stock_lots"&&page++===0?[{...lot,identity_snapshot:other}]:[],error:null}).then(resolve)};return q;}} as unknown as ReceivingDb;
+  await expect(readAdviceCandidates(unfiltered,scope,candidate.packageId)).rejects.toThrow("advice_identity_mismatch");
+  await expect(readAdviceCandidates(client,scope,"not-a-package")).rejects.toThrow();
+ });
 });

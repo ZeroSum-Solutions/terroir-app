@@ -32,8 +32,11 @@ export function evidenceWords(status: "ready" | "missing_evidence" | "conflictin
 }
 
 const REASONS: Record<string, string> = {
-  missing_evidence: "Some chosen wines need more facts.",
-  conflicting_evidence: "Sources disagree about a chosen wine.",
+  missing_evidence: "The chosen wines need more recorded facts.",
+  conflicting_evidence: "Sources disagree about the chosen wines.",
+  too_much_evidence: "The chosen wines have too many recorded facts to send.",
+  no_wine_ready: "None of the chosen wines has enough agreed facts.",
+  no_wines_chosen: "No wine was chosen.",
   provisional_thresholds: "This is an early estimate.",
   missing_token: "The advice service isn't signed in, so no wine was ranked.",
   private_context_denied: "Sharing these wines wasn't allowed, so no wine was ranked.",

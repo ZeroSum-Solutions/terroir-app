@@ -19,7 +19,30 @@ export const adviceWorkspaceSchema = z.strictObject({ scope: adviceScopeSchema, 
 export type AdviceWorkspace = z.infer<typeof adviceWorkspaceSchema>;
 export const adviceRequestSchema = z.strictObject({ scope: adviceScopeSchema, requestId: adviceId, task: z.enum(["pairing", "occasion"]), query: z.string().trim().min(1).max(500), consent: z.literal(true), consentVersion: z.literal("wine-advice-private-v1"), context:z.array(z.strictObject({packageId:adviceId,assertionIds:z.array(adviceId).max(100),labelBinding:z.string().max(12300).optional()})).max(8) }).refine(r => new Set(r.context.map(c=>c.packageId)).size === r.context.length && r.context.every(c=>new Set(c.assertionIds).size===c.assertionIds.length));
 export type AdviceRequest = z.infer<typeof adviceRequestSchema>;
-export const adviceResultSchema = z.strictObject({ scope: adviceScopeSchema, requestId: adviceId, canonicalRequest: z.string(), checkedAt: z.string().datetime(), status: z.enum(["recommendation", "manual_review", "unavailable"]), reason: z.string().max(200), packageId: adviceId.nullable(), confidence: z.number().min(0).max(1).nullable(), candidatePackageIds: z.array(adviceId).max(8), seller: z.literal("unavailable") }).refine(r => new Set(r.candidatePackageIds).size === r.candidatePackageIds.length && (r.status === "recommendation" ? r.packageId !== null && r.candidatePackageIds.includes(r.packageId) && r.confidence !== null : r.packageId === null && r.confidence === null));
+/** Why a chosen wine was not ranked. The others are still ranked without it. */
+export const adviceExclusionReasonSchema = z.enum(["missing_evidence", "conflicting_evidence", "too_much_evidence"]);
+export type AdviceExclusionReason = z.infer<typeof adviceExclusionReasonSchema>;
+/** Something the sources disagree about that did not stop a wine being ranked. */
+export const adviceNoteReasonSchema = z.enum(["grapes_differ", "sweetness_differs"]);
+export type AdviceNoteReason = z.infer<typeof adviceNoteReasonSchema>;
+const unique = (values: string[]) => new Set(values).size === values.length;
+export const adviceResultSchema = z.strictObject({
+  scope: adviceScopeSchema, requestId: adviceId, canonicalRequest: z.string(), checkedAt: z.string().datetime(),
+  status: z.enum(["recommendation", "manual_review", "unavailable"]), reason: z.string().max(200),
+  packageId: adviceId.nullable(), confidence: z.number().min(0).max(1).nullable(),
+  /** The wines that were ranked. A chosen wine is either here or in `excluded`, never in both. */
+  candidatePackageIds: z.array(adviceId).max(8),
+  excluded: z.array(z.strictObject({ packageId: adviceId, reason: adviceExclusionReasonSchema })).max(8),
+  notes: z.array(z.strictObject({ packageId: adviceId, reason: adviceNoteReasonSchema })).max(16),
+  /** The recorded facts behind the recommended wine. Empty when nothing is recommended. */
+  supportingAssertionIds: z.array(adviceId).max(100),
+  seller: z.literal("unavailable"),
+}).refine(r => unique([...r.candidatePackageIds, ...r.excluded.map(e => e.packageId)]) && unique(r.supportingAssertionIds)
+  && r.notes.every(n => r.candidatePackageIds.includes(n.packageId))
+  && (r.status === "recommendation"
+    ? r.packageId !== null && r.candidatePackageIds.includes(r.packageId) && r.confidence !== null && r.supportingAssertionIds.length > 0
+    : r.packageId === null && r.confidence === null && r.supportingAssertionIds.length === 0));
+export type AdviceResult = z.infer<typeof adviceResultSchema>;
 export const recheckRequestSchema = z.strictObject({ scope: adviceScopeSchema, packageId: adviceId });
 export const recheckResultSchema = z.strictObject({ scope: adviceScopeSchema, packageId: adviceId, checkedAt: z.string().datetime(), available: z.boolean(), destination: z.string().nullable(), seller: z.literal("unavailable") });
 export function sameAdviceScope(a: AdviceScope, b: AdviceScope) { return a.actorUserId === b.actorUserId && a.actorId === b.actorId && a.tenantId === b.tenantId && a.venueId === b.venueId; }
