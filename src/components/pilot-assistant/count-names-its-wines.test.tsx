@@ -70,6 +70,20 @@ describe("a count in the chat", () => {
     expect(names()[0]).toContain("2019 · 750 ml");
   });
 
+  const [bottle, sealed] = countProposalRead().items;
+  const LISTS = [["leaves one out", [bottle]], ["repeats one", [bottle, bottle]], ["has two bottles for one lot", [bottle, { ...bottle, bottleId: BUSINESS }]], ["has one too many", [bottle, sealed, { ...sealed, custodyLocationId: BUSINESS }]]] as const;
+  it.each(LISTS.flatMap(([name, items]) => ([["Confirm", {}], ["Undo", executed]] as const).map(([action, state]) => [action, name, items, state] as const)))("holds %s while the list %s", async (action, _name, items, state) => {
+    reads(countProposalRead({ ...state, items }));
+    await show(countProposalRead({ ...state, items }));
+    expect(button(action)!.disabled).toBe(true);
+    expect(container.textContent).toContain("This list doesn’t match the count");
+    await press(action);
+    expect(posts()).toEqual([]);
+    reads(countProposalRead(state));
+    await press("Check the wines again");
+    expect(button(action)!.disabled).toBe(false);
+  });
+
   it("still lets it be rejected", async () => {
     reads(unnamed());
     await show(unnamed());

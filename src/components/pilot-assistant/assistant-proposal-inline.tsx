@@ -2,7 +2,7 @@
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { carryCountItems, countItemKey, countItemLabel, everyWineKnown } from "@/app/pilot/count/variance-review/count-items";
+import { carryCountItems, countItemKey, countItemLabel, heldBecause } from "@/app/pilot/count/variance-review/count-items";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import {
   COUNT_PROPOSAL_KIND, countBasisItemSchema, countDifference, countedThings, mlWords, proposalFailureMessage,
@@ -111,9 +111,9 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
   const fail = (message: string) => setProblem({ at: moment(), standing, message });
   const isCount = current.kind === COUNT_PROPOSAL_KIND;
   const countItems = hasCountItems(current) ? current.items : null;
-  const winesKnown = countItems === null || everyWineKnown(countItems);
-  /** A count is confirmed or undone only once it says which wines it is about, as on Today. */
-  const detailsReady = !isCount || (countItems !== null && winesKnown);
+  const held = hasCountItems(current) ? heldBecause(current) : null;
+  /** A count is confirmed or undone only once it lists all of it and says which wines they are, as on Today. */
+  const detailsReady = !isCount || (countItems !== null && held === null);
   const pending = current.status === "pending";
   const canUndo = current.canUndo && current.status === "executed" && current.undoState === "not_undone";
   const receivingMeta = current.kind === COUNT_PROPOSAL_KIND ? null : formatReceivingMeta(current);
@@ -144,7 +144,7 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
 
   // An answer lists the wines by name alone, so a card that can be decided looks up the rest once by itself.
   // Never while a decision is being sent, which it would end, nor over what became of one.
-  const namesMissing = !winesKnown && (pending || canUndo);
+  const namesMissing = held !== null && (pending || canUndo);
   const lookUpWines = useEffectEvent(async () => { if (namesMissing && busyAction === null && !errorMessage) await readDetails(); });
   useEffect(() => void lookUpWines(), [current.id, namesMissing, busyAction]);
 
@@ -220,7 +220,7 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
 
       {namesMissing ? (
         <div className={styles.countReviewBox} role="status">
-          <p className={styles.proposalMeta}>{looked || errorMessage ? `The producer, vintage and size of these wines aren’t shown, so this can’t be ${pending ? "confirmed" : "undone"} yet.` : "Looking up which wines these are."}</p>
+          <p className={styles.proposalMeta}>{looked || errorMessage ? `${held}, so this can’t be ${pending ? "confirmed" : "undone"} yet.` : "Looking up which wines these are."}</p>
           <PressButton tone="secondary" className={styles.glassActionBtn} busy={loadingDetail} disabled={busyAction !== null || loadingDetail} onClick={() => void handleLoadDetails()}>
             Check the wines again
           </PressButton>

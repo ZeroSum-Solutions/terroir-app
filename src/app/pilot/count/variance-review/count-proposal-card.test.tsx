@@ -241,6 +241,17 @@ describe("CountProposalCard", () => {
     expect(button("Undo count")!.disabled).toBe(true);
   });
 
+  it("holds confirm and undo while the list leaves one out or repeats one", async () => {
+    const [bottle] = viewFixture().items;
+    for (const items of [[bottle], [bottle, bottle]]) {
+      await renderCard(viewFixture({ items }));
+      expect(button("Confirm count")!.disabled).toBe(true);
+      expect(text()).toContain("This list doesn’t match the count, so this can’t be confirmed yet.");
+      await renderCard(viewFixture({ ...executed, items }));
+      expect(button("Undo count")!.disabled).toBe(true);
+    }
+  });
+
   it("asks for the amounts before undo, then says exactly what undoing changes", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer(200, { scope, proposal: viewFixture(executed) })));
     await renderCard(summaryFixture(executed));

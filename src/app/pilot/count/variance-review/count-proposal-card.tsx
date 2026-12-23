@@ -23,7 +23,7 @@ import {
   countItemKey,
   countItemLabel,
   countedAmount,
-  everyWineKnown,
+  heldBecause,
   hasCountItems,
   recordedAmount,
   undoEffect,
@@ -76,7 +76,8 @@ export function CountProposalCard({ proposal, scope, onChange, onRead, canDecide
   // Only the items come from what was opened here. Whether it is decided or undone is always as the screen last read it.
   const current = carryCountItems(loadedDetail?.scopeKey === scopeKey ? loadedDetail.proposal : null, proposal);
   const items = hasCountItems(current) ? current.items : null;
-  const winesKnown = items !== null && everyWineKnown(items);
+  const held = hasCountItems(current) ? heldBecause(current) : null;
+  const ready = items !== null && held === null;
   const { summary } = current;
   // A message is about the state it was said in. Once another state shows, it is dropped, so it can't come back later.
   const about = decisionState(current);
@@ -93,7 +94,7 @@ export function CountProposalCard({ proposal, scope, onChange, onRead, canDecide
   if (noReason && !pending && !undoable) setNoReason(false);
 
   async function act(action: "confirm" | "reject" | "undo") {
-    if (action !== "reject" && !winesKnown) return;
+    if (action !== "reject" && !ready) return;
     if (action !== "confirm" && reason.trim() === "") {
       setNoReason(true);
       return;
@@ -185,9 +186,9 @@ export function CountProposalCard({ proposal, scope, onChange, onRead, canDecide
           {pending || undoable ? <span className="text-xs text-ink-soft">Look at the amounts before you {pending ? "confirm" : "undo"}.</span> : null}
         </div>
       )}
-      {items && !winesKnown && (pending || undoable) ? (
+      {held && (pending || undoable) ? (
         <div role="status" className="flex flex-wrap items-center gap-sm rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-body-sm text-risk-ink">
-          <p>The producer, vintage and size of these wines aren’t shown, so this can’t be {pending ? "confirmed" : "undone"} yet.</p>
+          <p>{held}, so this can’t be {pending ? "confirmed" : "undone"} yet.</p>
           <PressButton size="sm" busy={loadingDetail} onClick={() => readAgain("amounts")}>Check the wines again</PressButton>
         </div>
       ) : null}
@@ -241,9 +242,9 @@ export function CountProposalCard({ proposal, scope, onChange, onRead, canDecide
 
       {pending || undoable ? (
         <div className="flex flex-wrap gap-sm pt-2xs">
-          {pending ? <PressButton tone="primary" busy={busy} disabled={!winesKnown} onClick={() => act("confirm")}>Confirm count</PressButton> : null}
+          {pending ? <PressButton tone="primary" busy={busy} disabled={!ready} onClick={() => act("confirm")}>Confirm count</PressButton> : null}
           {pending ? <PressButton busy={busy} onClick={() => act("reject")}>Reject</PressButton> : null}
-          {undoable ? <PressButton tone="danger" busy={busy} disabled={!winesKnown} onClick={() => act("undo")}>Undo count</PressButton> : null}
+          {undoable ? <PressButton tone="danger" busy={busy} disabled={!ready} onClick={() => act("undo")}>Undo count</PressButton> : null}
         </div>
       ) : null}
 

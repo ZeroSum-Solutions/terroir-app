@@ -35,6 +35,19 @@ export function withDecision(shown: AnyCountProposal, answer: CountProposalView)
 
 export const countItemKey = (item: CountItem) => (item.kind === "bottle" ? `b:${item.bottleId}` : `s:${item.lotId}:${item.custodyLocationId}`);
 
+/** True when the list is the whole count its summary speaks of: as many items, bottles and lots, and none twice. */
+function matchesSummary({ items, summary }: CountProposalView): boolean {
+  const bottles = items.filter((item) => item.kind === "bottle").length;
+  return items.length === summary.itemCount && bottles === summary.bottleCount && items.length - bottles === summary.sealedCount
+    && new Set(items.map((item) => countItemKey(item).toLowerCase())).size === items.length;
+}
+
+/** What keeps a listed count from being confirmed or undone, or null. A decision is about all of it, so all of it must show. */
+export function heldBecause(proposal: CountProposalView): string | null {
+  if (!matchesSummary(proposal)) return "This list doesn’t match the count";
+  return everyWineKnown(proposal.items) ? null : "The producer, vintage and size of these wines aren’t shown";
+}
+
 const reading = (item: CountItem) => [
   item.identity ? wineLabel(item.identity) : item.wineName?.trim() || "Unknown wine",
   item.locationLabel?.trim(),
