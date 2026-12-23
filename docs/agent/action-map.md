@@ -1,6 +1,6 @@
 # Pilot action map
 
-Assistant can propose: 2 of 29 write actions.
+Assistant can propose: 2 of 30 write actions.
 
 Each row of the table below is marked "assistant can propose: yes" or "no". This file is generated from
 `src/test/contracts/agent-action-map.data.ts` by `src/test/contracts/agent-action-map.render.ts`,
