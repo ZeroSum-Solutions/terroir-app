@@ -1,3 +1,5 @@
+export { VarianceReviewLive } from "./variance-review-live";
+
 export {
   VarianceReviewPanel,
   type VarianceReviewPanelProps,

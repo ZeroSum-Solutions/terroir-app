@@ -15,12 +15,12 @@ export function TourDemoPreviews() {
 
   return (
     <section
-      aria-label="Sample technical previews"
+      aria-label="More samples"
       className="mx-auto w-full max-w-[1440px] border-t border-rule/80 px-md py-xl lg:px-xl"
     >
       <div className="mb-md flex items-center justify-between gap-sm">
         <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-grey">
-          Interactive technical previews
+          More samples
         </p>
       </div>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-md lg:grid-cols-2">
@@ -28,16 +28,16 @@ export function TourDemoPreviews() {
           <summary className="focus-ring flex min-h-14 cursor-pointer items-center justify-between gap-sm rounded-[24px] px-lg py-md">
             <span className="flex min-w-0 flex-col gap-0.5">
               <span className="text-body font-semibold text-ink">
-                Closing-shift variance review (sample window)
+                How two counts compare (sample)
               </span>
-              <span className="text-caption text-grey">Reconciliation ledger preview</span>
+              <span className="text-caption text-grey">What was expected, what was counted and what may explain the gap</span>
             </span>
             <span aria-hidden="true" className="prism-glass-btn inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-pill text-ink-soft">
               <ChevronDown size={16} className="tour-chevron transition-transform" />
             </span>
           </summary>
           <div className="border-t border-rule/80 px-lg pb-lg pt-md">
-            <VarianceReviewPanel view={demoShiftView} />
+            <VarianceReviewPanel view={demoShiftView} timeZone="UTC" />
           </div>
         </details>
 
