@@ -1,6 +1,6 @@
 import { posObservationSchema, type PosRequest, type PosWorkspace } from "@/domains/pilot/pos/contract";
 import { localTimeProblem, readInstant } from "@/lib/pilot/local-datetime";
-import type { PosRecovery } from "@/domains/pilot/pos/recovery";
+import { emptyPosDraft, type PosRecovery } from "@/domains/pilot/pos/recovery";
 
 export type SaleDraft = PosRecovery["draft"];
 export type SaleField = "packageId" | "sourceEventId" | "occurredAt" | "clocks" | "quantityMl" | "sourceRevision" | "sourceRef";
@@ -43,11 +43,23 @@ export function savedVersions(observations: PosWorkspace["observations"], tillNu
   return number ? observations.filter(o => o.sourceSystem === "manual_pos" && o.sourceEventId === number) : [];
 }
 
+type SentSale = Pick<Extract<PosRequest["command"], { kind: "observe" }>, "packageId" | "sourceEventId" | "sourceRevision" | "quantityMl" | "financialStatus" | "occurredAt" | "sourceRef">;
 /** Whether the form still holds exactly the sale that was sent, with nothing edited since. */
-export function isSentSale(draft: SaleDraft, sent: Extract<PosRequest["command"], { kind: "observe" }>) {
+export function isSentSale(draft: SaleDraft, sent: SentSale) {
   return draft.packageId === sent.packageId && draft.sourceEventId.trim() === sent.sourceEventId && draft.financialStatus === sent.financialStatus
     && (draft.sourceRevision.trim() || DEFAULT_VERSION) === sent.sourceRevision && (draft.sourceRef.trim() || DEFAULT_SOURCE) === sent.sourceRef
     && Number(draft.quantityMl) === sent.quantityMl && readInstant(draft.occurredAt) === readInstant(sent.occurredAt);
+}
+
+/**
+ * What stays in the forms once a saved result is put away. Only details that are already saved are
+ * emptied: anything a person has typed or chosen since is kept.
+ */
+export function withoutSent(draft: SaleDraft, sent: PosRequest["command"], saved: PosWorkspace["observations"]): SaleDraft {
+  const match = { observationId: draft.observationId, physicalEventId: draft.physicalEventId };
+  const matched = sent.kind === "link" && match.observationId === sent.observationId && match.physicalEventId === sent.physicalEventId;
+  const recorded = sent.kind === "observe" && isSentSale(draft, sent) || saved.some(o => o.sourceSystem === "manual_pos" && isSentSale(draft, o));
+  return { ...(recorded ? emptyPosDraft() : draft), ...(matched ? { observationId: null, physicalEventId: null } : match) };
 }
 
 /** What is wrong with each field, in words that name the field, and the values to save when nothing is. */

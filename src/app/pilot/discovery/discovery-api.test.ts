@@ -1,5 +1,6 @@
 import { describe,it,expect,vi,afterEach } from "vitest";
-import { submitAssertion,recheckWine,requestAdvice,loadDiscovery } from "./discovery-api";
+import { submitAssertion,recheckWine,requestAdvice,loadDiscovery,DiscoveryRefusedError } from "./discovery-api";
+import { DISCOVER_TOO_LARGE_MESSAGE } from "@/domains/pilot/advice/limits";
 import { assertion,receipt,scope,candidate,request,id } from "@/domains/pilot/advice/fixtures.test-helper";
 afterEach(()=>vi.unstubAllGlobals());
 describe("discovery client strict receipts and handoff",()=>{
@@ -23,5 +24,15 @@ describe("discovery client strict receipts and handoff",()=>{
   vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json({private:"SYNTHETIC_NOT_FOR_ERROR_COPY"})));
   await expect(loadDiscovery("")).rejects.toThrow("The stock list couldn't be read. Try again.");
  });
-
+ it("does not blame the chosen place when the stock itself can't be read",async()=>{
+  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({message:"x"},{status:503})));const failed=await loadDiscovery("").catch((e:Error)=>e) as Error;
+  expect(failed.message).toBe("The stock list can't be read right now. Nothing has changed. Try again in a moment.");expect(failed).not.toBeInstanceOf(DiscoveryRefusedError);
+  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({message:"x"},{status:400})));await expect(loadDiscovery("")).rejects.toThrow("Choose where to look");
+  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({message:"x"},{status:413})));await expect(loadDiscovery("")).rejects.toThrow("more wines or recorded facts than Discover can show");
+ });
+ it("says when stock is too large to read, and keeps that apart from a request that is too long",async()=>{
+  const answer=(message:string)=>vi.stubGlobal("fetch",vi.fn(async()=>Response.json({message},{status:413})));
+  answer(DISCOVER_TOO_LARGE_MESSAGE);await expect(requestAdvice(request)).rejects.toThrow(DISCOVER_TOO_LARGE_MESSAGE);await expect(recheckWine(scope,candidate.packageId)).rejects.toThrow(DISCOVER_TOO_LARGE_MESSAGE);
+  answer("Operation is too large.");await expect(requestAdvice(request)).rejects.toThrow("Advice is unavailable.");await expect(recheckWine(scope,candidate.packageId)).rejects.toThrow("Availability cannot be confirmed.");
+ });
 });

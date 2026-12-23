@@ -1,11 +1,10 @@
 import { z } from "zod";
 import type { ReceivingDb } from "./receiving-catalog";
 import { custodyId,type CustodyScope } from "@/domains/custody/contract";
-import { posWorkspaceSchema,posObservationSchema,posEventSchema,posLinkSchema,posPackageSchema } from "@/domains/pilot/pos/contract";
-import { readPhysicalStock } from "./physical-stock";
+import { posWorkspaceSchema,posObservationSchema,posEventSchema,posLinkSchema } from "@/domains/pilot/pos/contract";
+import { readPosImportCatalog } from "./pos-import";
+import { readReceivedNames } from "./pos-read-names";
 import { chunked,inTurns,readPosWindow } from "./pos-window-read";
-async function pages(client:ReceivingDb,table:string,columns:string,key:string,scope:CustodyScope,ownerColumn="owner_tenant_id",venueColumn="venue_id"){
- const rows:unknown[]=[];let cursor:string|undefined;for(;;){let q=client.from(table).select(columns).eq(ownerColumn,scope.tenantId).eq(venueColumn,scope.venueId).order(key).range(0,999);if(cursor)q=q.gt(key,cursor);const{data,error}=await q;if(error||!Array.isArray(data)||rows.length+data.length>10000)throw new Error("pos_read_unavailable");rows.push(...data);if(data.length===0)return rows;const next=custodyId.parse(z.record(z.string(),z.unknown()).parse(data[data.length-1])[key]);if(cursor&&next<=cursor)throw new Error("pos_cursor_invalid");cursor=next;}}
 
 const historicalLotProjection = "id,owner_tenant_id,package_id,origin_disposition_id,"
  + "disposition:receipt_line_dispositions!stock_lots_origin_disposition_id_owner_tenant_id_fkey!inner(id,owner_tenant_id,receipt_line_id,"
@@ -34,16 +33,17 @@ async function historicalLotChunk(client:ReceivingDb,scope:CustodyScope,lotIds:s
  if(data.length===0)return rows;
  }
 }
-async function assertFreshPosRead(client:ReceivingDb,scope:CustodyScope){
+/** Throws unless the person still has sales access now. A long read can outlast it. */
+export async function assertFreshPosRead(client:ReceivingDb,scope:CustodyScope){
  const{data,error}=await client.from("scope_grants").select("actor_id,tenant_id,tenant_kind,scope_kind,venue_id,can_reconcile_pos,revoked_at")
  .eq("actor_id",scope.actorId).eq("tenant_id",scope.tenantId).is("revoked_at",null);
  const grants=z.array(z.object({actor_id:custodyId,tenant_id:custodyId,tenant_kind:z.literal("business"),scope_kind:z.enum(["business_all","venue"]),venue_id:custodyId.nullable(),can_reconcile_pos:z.boolean(),revoked_at:z.null()})).safeParse(data);
  if(error||!grants.success||!grants.data.some(g=>g.actor_id===scope.actorId&&g.tenant_id===scope.tenantId&&g.can_reconcile_pos&&(g.scope_kind==="business_all"||g.venue_id===scope.venueId)))throw new Error("pos_read_denied");
 }
 /** `until` ends an older window; without it the read covers the latest days. */
-export async function readPosWorkspace(client:ReceivingDb,actorUserId:string,scope:CustodyScope,until:string|null=null,now=new Date()){const [read,rawCatalog,stock]=await Promise.all([
- readPosWindow(client,scope,until,now),
- pages(client,"pilot_v1_approved_catalog","approval_id,business_id,venue_id,package_id,producer_name,wine_name,volume_ml","approval_id",scope,"business_id"),readPhysicalStock(client,scope)]);
+export async function readPosWorkspace(client:ReceivingDb,actorUserId:string,scope:CustodyScope,until:string|null=null,now=new Date()){
+ // Every wine on the list can be chosen, in stock or not: the last bottle may be sold before its sale is entered.
+ const [read,{packages}]=await Promise.all([readPosWindow(client,scope,until,now),readPosImportCatalog(client,actorUserId,scope)]);
  const rawLots=await historicalLots(client,scope,[...new Set(read.pours.map(e=>e.lot_id))]);
  const seen=new Set<string>();function check(id:string,tenant:string,venue:string|null){if(tenant!==scope.tenantId||venue!==scope.venueId||seen.has(id))throw new Error("pos_scope_mismatch");seen.add(id);}
  const observations=read.observations.map(r=>{check(r.id,r.owner_tenant_id,r.venue_id);return posObservationSchema.parse({id:r.id,packageId:r.package_id,sourceSystem:r.source_system,sourceEventId:r.source_event_id,sourceRevision:r.source_revision,quantityMl:r.quantity_ml,financialStatus:r.financial_status,occurredAt:r.occurred_at,recordedAt:r.recorded_at,sourceRef:r.source_ref,provenance:r.provenance});});
@@ -54,7 +54,7 @@ export async function readPosWorkspace(client:ReceivingDb,actorUserId:string,sco
  const events=read.pours.map(e=>{check(e.id,e.owner_tenant_id,e.venue_id);const quantity=state.parse(e.before_state).remainingMl-state.parse(e.after_state).remainingMl;return posEventSchema.parse({id:e.id,packageId:lotPackages.get(e.lot_id),bottleId:e.bottle_id,quantityMl:quantity,occurredAt:e.occurred_at,undone:read.undone.has(e.id),...(read.comped.has(e.id)?{comped:true}:{})});});
  const observationIds=new Set(observations.map(o=>o.id)),eventIds=new Set(events.map(e=>e.id));
  if(new Set(links.map(l=>l.observationId)).size!==links.length||new Set(links.map(l=>l.physicalEventId)).size!==links.length||links.some(l=>!observationIds.has(l.observationId)||!eventIds.has(l.physicalEventId)))throw new Error("pos_link_invalid");
- const available=new Map<string,{label:string;volumeMl:number}>();for(const i of [...stock.lots.filter(l=>l.packageCount>0).map(l=>l.identity),...stock.bottles.filter(b=>b.bottle.status==="open"&&b.bottle.remainingMl>0).map(b=>b.identity)])available.set(i.packageId,{label:`${i.producerName} · ${i.wineName} · ${i.vintageYear??i.vintageKind} · ${i.volumeMl} ml`,volumeMl:i.volumeMl});
- const packages=new Map<string,z.infer<typeof posPackageSchema>>();for(const v of rawCatalog){const r=z.object({approval_id:custodyId,business_id:custodyId,venue_id:custodyId,package_id:custodyId,producer_name:z.string(),wine_name:z.string(),volume_ml:z.number().int()}).parse(v);check(r.approval_id,r.business_id,r.venue_id);const stocked=available.get(r.package_id);if(stocked){if(stocked.volumeMl!==r.volume_ml)throw new Error("pos_format_mismatch");packages.set(r.package_id,posPackageSchema.parse({packageId:r.package_id,...stocked}));}}
+ const listed=new Set(packages.map(p=>p.packageId)),unlisted=[...new Set([...observations,...events].map(r=>r.packageId))].filter(id=>!listed.has(id));
+ const names=await readReceivedNames(client,scope,unlisted);
  await assertFreshPosRead(client,scope);
- return posWorkspaceSchema.parse({actorUserId,scope,permission:true,packages:[...packages.values()].sort((a,b)=>a.label.localeCompare(b.label)||a.packageId.localeCompare(b.packageId)),observations,events,links,period:read.period});}
+ return posWorkspaceSchema.parse({actorUserId,scope,permission:true,packages,...(names.length?{names}:{}),observations,events,links,period:read.period});}
