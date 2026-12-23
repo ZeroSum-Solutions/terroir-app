@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installPilotSessionBridge, isPilotVisibilityCheck } from "./navigation-events";
-import { confirmAccount, confirmedAccountId, recheckAccount, recheckEveryTab } from "./page-account";
+import { accountCheck, checkedAccountId, confirmAccount, confirmedAccountId, onAccountChecked, recheckAccount, recheckEveryTab } from "./page-account";
 
 type Message = { type: string; sender: string };
 /** What this page told the other tabs, and a way for another tab to say something here. */
@@ -39,6 +39,19 @@ describe("who this page is about", () => {
     expect(told).toEqual([]); expect(events).toEqual(["recheck"]);
     recheckEveryTab();
     expect(told).toEqual(["account-recheck"]); expect(events).toEqual(["recheck", "recheck"]); expect(confirmedAccountId()).toBe("a1");
+  });
+
+  it("has checked nobody after a return to the tab until an answer asked for since, and tells who listens", () => {
+    const listener = vi.fn(), stop = onAccountChecked(listener), asked = accountCheck();
+    confirmAccount("a1", asked); expect(checkedAccountId()).toBe("a1");
+    recheckAccount();
+    expect(checkedAccountId()).toBeNull(); expect(confirmedAccountId()).toBe("a1");
+    confirmAccount("a1", asked); expect(checkedAccountId()).toBeNull();
+    confirmAccount("a1", accountCheck()); expect(checkedAccountId()).toBe("a1");
+    expect(listener).toHaveBeenCalledTimes(3);
+    stop();
+    window.dispatchEvent(new Event("terroir:session-changed"));
+    expect(checkedAccountId()).toBeNull(); expect(listener).toHaveBeenCalledTimes(3);
   });
 
   it("takes another tab's request as a soft check that forgets nobody, and passes it to no one", () => {

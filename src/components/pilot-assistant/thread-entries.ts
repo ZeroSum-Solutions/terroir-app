@@ -42,11 +42,12 @@ export function withNewer(read: AssistantThreadEntry[], before: readonly Assista
   return read.map((entry) => {
     const old = before.find((item) => item.id === entry.id), current = now.find((item) => item.id === entry.id);
     if (!current || (!current.proposal && !current.reloadedProposal)) return entry;
+    // Nothing comes after an undo, so one that was read is never older than a decision shown here.
+    if (entry.reloadedProposal?.status === "undone" && standing(current) !== "undone") return entry;
     const kept = { ...entry, proposal: current.proposal, reloadedProposal: current.reloadedProposal, detailsMissing: current.detailsMissing };
     if (current.proposal !== old?.proposal || current.reloadedProposal !== old?.reloadedProposal) return kept;
     const { proposal } = current;
-    const same = proposal && !entry.proposal && entry.reloadedProposal?.id === proposal.id
-      && entry.reloadedProposal.status === decisionOf({ proposalStatus: proposal.status, proposalUndoState: proposal.undoState });
+    const same = proposal && !entry.proposal && entry.reloadedProposal?.id === proposal.id && entry.reloadedProposal.status === standing(current);
     return same ? kept : entry;
   });
 }
@@ -54,6 +55,11 @@ export function withNewer(read: AssistantThreadEntry[], before: readonly Assista
 /** How a decision stands, in one word. The database keeps an undo apart from the status, which stays `executed`. */
 export function decisionOf(turn: Pick<ReloadedTurn, "proposalStatus" | "proposalUndoState">): string | null {
   return turn.proposalUndoState === "undone" ? "undone" : turn.proposalStatus;
+}
+
+/** The same for what a thread shows, from its card or its note. */
+function standing({ proposal, reloadedProposal }: AssistantThreadEntry): string | null {
+  return proposal ? decisionOf({ proposalStatus: proposal.status, proposalUndoState: proposal.undoState }) : reloadedProposal?.status ?? null;
 }
 
 function storedReply(turn: ReloadedTurn): string {

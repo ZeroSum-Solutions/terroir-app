@@ -50,8 +50,10 @@ export async function currentDecisions(
     if (proposal) {
       if (turn.proposalId !== proposal.id) return null;
       const same = now === decisionOf({ proposalStatus: proposal.status, proposalUndoState: proposal.undoState });
-      if (same && !entry.detailsMissing) return null;
+      // The chat doesn't say whether an undo is still allowed, so a card that offers one is read again.
+      if (same && !entry.detailsMissing && !proposal.canUndo) return null;
       const card = await proposalCard(proposal.id, scope, signal);
+      if (same && !entry.detailsMissing && card?.canUndo) return null;
       if (card?.id === proposal.id) return { entryId: entry.id, proposal: { was: proposal, now: card } };
       return now === null || same ? null : { entryId: entry.id, proposal: { was: proposal, now: decidedElsewhere(proposal, turn), detailsMissing: true } };
     }

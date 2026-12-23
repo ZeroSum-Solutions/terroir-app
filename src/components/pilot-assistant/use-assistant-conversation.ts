@@ -9,14 +9,13 @@ import {
   type AssistantEntityContext, type AssistantScope, type PastChat,
 } from "./assistant-api";
 import type { AssistantThreadEntry } from "./assistant-thread-item";
-import type { Kept } from "./kept-questions";
 import { lostTurn } from "./lost-turn";
 import { proposalCard, readChat, type ChatTarget, type ShownChat } from "./read-chat";
 import { alsoAlone, askedIn, findOpen, goneFrom, heldBefore, leaveBehind, mayBeTaken, notFound, remember, settleWith, unanswered, wasLeft, withoutTurn, type OpenQuestion } from "./open-questions";
 import { findStoppedTurn } from "./stopped-turn";
 import { entriesFromReload, entryFromTurnResponse, withEntry, withNewer } from "./thread-entries";
 import {
-  ANSWERED_BEFORE, LEFT_UNCHECKED, NOT_CHECKED, NOT_FOUND, OTHER_CAME_FIRST, stillFinishing, type RemovedEntity, type TurnAttempt,
+  ANSWERED_BEFORE, CHECKING_ACCOUNT, LEFT_UNCHECKED, NOT_CHECKED, NOT_FOUND, OTHER_CAME_FIRST, stillFinishing, type RemovedEntity, type TurnAttempt,
 } from "./turn-attempt";
 import { useCurrentDecisions } from "./use-current-decisions";
 import { useDrafts, type Gone } from "./use-drafts";
@@ -56,14 +55,21 @@ export function useAssistantConversation(params: {
   const [nextTurn, setNextTurn] = useState(1);
   const [entries, setEntries] = useState<AssistantThreadEntry[]>([]);
   const [pending, setPending] = useState<PendingQuestion | null>(null);
-  const { kept, keep, sending } = useKeptQuestions(scopeKey);
-  const drafts = useDrafts(kept?.drafts), { draft } = drafts;
+  const drafts = useDrafts(), { draft } = drafts;
   const [phase, setPhase] = useState<Phase>("idle");
   const {
     alert, setAlert, notice, setNotice, failedAttempt, setFailedAttempt, edited, setEdited, clearMessages,
-  } = useThreadMessages(kept?.unknown ? LEFT_UNCHECKED : null);
+  } = useThreadMessages();
   // Questions without a known end. The server may hold one whose text is back in the message box.
-  const [open, setOpen] = useState<OpenQuestion[]>(kept?.open ?? []);
+  const [open, setOpen] = useState<OpenQuestion[]>([]);
+  const { waiting, keep, sending } = useKeptQuestions(scopeKey, {
+    idle: phase === "idle" && !held, conversationId,
+    onBack(kept) {
+      setOpen((now) => [...kept.open, ...now]);
+      drafts.join(conversationId, kept.drafts);
+      setNotice((now) => now ?? kept.notice);
+    },
+  });
 
   const waitingRef = useRef<WaitingTurns>(new Map());
   const waitingIn = (id: string) => waitingTurns(waitingRef.current, id);
@@ -82,11 +88,10 @@ export function useAssistantConversation(params: {
     clearMessages();
   }
 
-  function resetAll(stays: Kept | null = null) {
+  function resetAll() {
     resetThread();
-    drafts.reset(stays?.drafts);
-    setOpen(stays?.open ?? []);
-    if (stays?.unknown) setNotice(LEFT_UNCHECKED);
+    drafts.reset();
+    setOpen([]);
     setPhase("idle");
   }
 
@@ -103,7 +108,7 @@ export function useAssistantConversation(params: {
     // What it would find is out of date once anything else is asked or read.
     onStart: earlierEnds.abort,
     onEpoch: () => { earlierEnds.abort(); waitingRef.current.clear(); },
-    onSessionChange: (event) => resetAll(keep(event, { open, drafts: drafts.all, conversationId })),
+    onSessionChange: (event) => { keep(event, { open, drafts: drafts.all, conversationId }); resetAll(); },
   });
   const locked = () => request.running() || phase !== "idle" || held;
 
@@ -281,7 +286,9 @@ export function useAssistantConversation(params: {
     setPhase("reloading");
     clearMessages();
     try {
-      const outcome = await readChat({ scope, target, waitingIn, signal });
+      // A card that offers Undo is read again too: the chat doesn't say whether that is still allowed.
+      const undoable = target.id === conversationId ? entries.filter((entry) => entry.proposal?.canUndo).map((entry) => entry.turn) : [];
+      const outcome = await readChat({ scope, target, waitingIn: (id) => [...waitingIn(id), ...undoable], signal });
       if (request.outOfDate(running)) return;
       setPhase("idle");
       if (outcome.kind === "ok") {
@@ -366,7 +373,7 @@ export function useAssistantConversation(params: {
     onProposalChanged?.();
   }
 
-  const said = notice ?? (phase === "idle" ? stillFinishing(entries, overdue?.attempt.turn ?? null, lost?.turn ?? null) : null);
+  const said = notice ?? (phase === "idle" ? stillFinishing(entries, overdue?.attempt.turn ?? null, lost?.turn ?? null) : null) ?? (waiting ? CHECKING_ACCOUNT : null);
   return {
     conversationId, entries, earlier, pending, draft, alert, notice: said,
     setDraft: (text: string) => { setEdited(true); drafts.setDraft(text); },
@@ -386,7 +393,7 @@ export function useAssistantConversation(params: {
     alsoAlone: (words: string) => phase === "idle" && alsoAlone(open, asAsked(words.trim())),
     /** False once a new chat was started since: it wouldn't ask the same words afresh. */
     canAskAfresh: (attempt: TurnAttempt | null) => attempt !== null && !wasLeft(open, attempt),
-    canStartNew: conversationId !== null || entries.length > 0 || alert !== null || notice !== null,
+    canStartNew: conversationId !== null || entries.length > 0 || alert !== null || notice !== null || open.some((item) => item.missing && !item.left),
     sendText, stop, reload, newChat, chatForgotten, retry, act, updateProposal,
   };
 }

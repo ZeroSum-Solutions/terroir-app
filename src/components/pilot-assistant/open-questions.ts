@@ -1,3 +1,4 @@
+import { TURN_UNSURE_TEXT } from "@/domains/agents/conversation/conversation-state";
 import type { AssistantApiErrorOutcome, ReloadConversationData } from "./assistant-api";
 import type { FailedAttempt, TurnAttempt } from "./turn-attempt";
 import type { Gone } from "./use-drafts";
@@ -16,6 +17,8 @@ export type OpenQuestion = Readonly<{
    * under the key it was asked with: under a new one, it could be prepared twice.
    */
   missing?: boolean;
+  /** Missing because a check of who is here cut it off, so nobody has looked for it yet. */
+  cutOff?: boolean;
   /** The person left the chat it was asked in, and was told that nobody knows how it ended. */
   left?: boolean;
   /** The server refused it as `changed`: what it holds under this number came from somewhere else. */
@@ -62,11 +65,14 @@ export function mayBeTaken(outcome: AssistantApiErrorOutcome): boolean {
   return outcome.status !== 400 && outcome.status !== 429 && !(outcome.code !== undefined && NOT_TAKEN.has(outcome.code));
 }
 
-/** Adds a question, or updates it. An earlier try that may have been taken still may have been, so what it sent is kept. */
+/**
+ * Adds a question, or updates it. An earlier try that may have been taken still may have been, so what it sent is kept. So is a refusal:
+ * a later try that fails says nothing about whose question the server holds.
+ */
 export function remember(open: readonly OpenQuestion[], attempt: TurnAttempt, sentAt: number, unsure: boolean, refused = false): OpenQuestion[] {
   const before = findOpen(open, attempt);
   return [...open.filter((item) => item !== before),
-    { ...before, attempt: before?.unsure ? before.attempt : attempt, sentAt, unsure: unsure || before?.unsure === true, held: before?.held === true, refused }];
+    { ...before, attempt: before?.unsure ? before.attempt : attempt, sentAt, unsure: unsure || before?.unsure === true, held: before?.held === true, refused: refused || before?.refused === true }];
 }
 
 /**
@@ -77,7 +83,7 @@ export function remember(open: readonly OpenQuestion[], attempt: TurnAttempt, se
  */
 export function notFound(open: readonly OpenQuestion[], attempt: TurnAttempt, sentAt: number): OpenQuestion[] {
   if (attempt.conversationId) return remember(withoutTurn(open, attempt), attempt, sentAt, false);
-  return remember(open, attempt, sentAt, true).map((item) => (item.unsure && sameTurn(item.attempt, attempt) ? { ...item, missing: true } : item));
+  return remember(open, attempt, sentAt, true).map((item) => (item.unsure && sameTurn(item.attempt, attempt) ? { ...item, missing: true, cutOff: undefined } : item));
 }
 
 /**
@@ -89,17 +95,23 @@ export function notFound(open: readonly OpenQuestion[], attempt: TurnAttempt, se
  * is not taken as answered, so what was removed from it stays removed. One that
  * is unfinished isn't kept as ours either: sent again it would only be refused.
  *
- * A question the chat doesn't hold is let go, and its words asked again are a
- * new question about what is on screen. If the first request still arrives
- * before that one, the server refuses the second as `changed` and says so.
+ * A question the chat doesn't hold yet may still arrive. Its words asked again
+ * are a new question about what is on screen, and take the same number, so the
+ * server accepts only one of them. It is remembered until then, so that a later
+ * read that finds it still takes its words out of the box. It is let go once
+ * something else has its number.
+ *
+ * A failed one gives its words back, unless something may have been prepared.
  */
 export function settleWith(open: readonly OpenQuestion[], chat: ReloadConversationData, startKey?: string): { open: OpenQuestion[]; answered: TurnAttempt[]; taken: Gone[] } {
   const id = chat.conversation.id, taken: Gone[] = [], answered: TurnAttempt[] = [];
   const left = open.flatMap((item): OpenQuestion[] => {
     if (!askedIn(item.attempt, { id, startKey })) return [item];
     const stored = chat.turns.find((turn) => turn.turn === item.attempt.turn && turn.personText === item.attempt.message);
-    if (!stored || stored.status === "failed") return [];
+    if (!stored) return item.attempt.turn > chat.conversation.lastTurn ? [{ attempt: item.attempt, sentAt: item.sentAt, unsure: false, held: false }] : [];
+    if (stored.status === "failed" && stored.replyText !== TURN_UNSURE_TEXT) return [];
     taken.push(goneFrom(item.attempt));
+    if (stored.status === "failed") return [];
     if (stored.status !== "pending") {
       if (item.unsure && !item.refused) answered.push(item.attempt);
       return [];
@@ -119,7 +131,7 @@ export function settleWith(open: readonly OpenQuestion[], chat: ReloadConversati
  */
 export function leaveBehind(open: readonly OpenQuestion[]): { open: OpenQuestion[]; gone: Gone[]; unknown: boolean } {
   const settled = (item: OpenQuestion) => item.held || !item.unsure;
-  const lost = open.filter((item) => !settled(item) && !item.missing && !item.left);
+  const lost = open.filter((item) => !settled(item) && (!item.missing || item.cutOff) && !item.left);
   return {
     open: open.map((item) => (settled(item) ? item : { ...item, left: true, missing: item.attempt.conversationId ? undefined : true })),
     gone: lost.filter((item) => !item.attempt.conversationId).map((item) => goneFrom(item.attempt)),
@@ -128,10 +140,24 @@ export function leaveBehind(open: readonly OpenQuestion[]): { open: OpenQuestion
 }
 
 /**
+ * A check of who is here closes the sheet, which isn't leaving a chat: the person did nothing. A first question without a
+ * known end keeps its words in the box and goes again only under its own key, whatever is on screen by then. A follow-up
+ * waits in its chat, since the sheet comes back empty.
+ */
+export function interrupted(open: readonly OpenQuestion[]): { open: OpenQuestion[]; /** A follow-up waits in its chat. */ unknown: boolean; /** A first question can be asked again as it was. */ cutOff: boolean } {
+  const behind = leaveBehind(open.filter((item) => item.attempt.conversationId));
+  const first = open.filter((item) => !item.attempt.conversationId)
+    .map((item): OpenQuestion => (item.unsure && !item.missing ? { ...item, missing: true, cutOff: true } : item));
+  return { open: [...first, ...behind.open], unknown: behind.unknown, cutOff: first.some((item) => item.cutOff && !item.left) };
+}
+
+/**
  * Whether the chat on screen still has a question without an answer, which leaving for another venue would drop: one
  * that Retry or Check again keeps, or one the server may have. One the server holds counts only while the thread shows
  * it unfinished: a later look can show its answer, and one held in another chat is found again there. One that was left,
- * or looked for and not found, is no longer the last question of this chat, and is kept until its own is opened or asked.
+ * or looked for and not found, is no longer the last question of this chat, and doesn't count. It is kept until its own
+ * chat is opened or it is asked again, but only as long as the sheet: following a link from a venue picked in the drawer
+ * to that venue's own page starts the sheet over and drops it, as Stop has always done there.
  */
 export function unanswered(
   open: readonly OpenQuestion[], conversationId: string | null, entries: readonly { turn: number; pending?: boolean }[], failed: FailedAttempt | null,

@@ -57,8 +57,20 @@ describe("a proposal decided somewhere else", () => {
     detail({ status: "executed", undoEligible: true, canUndo: true });
     await reopen();
     expect(sheet.button("Undo")).toBeDefined();
-    const looked = sheet.server.sent("GET", "/api/pilot/agent/proposals").length;
+  });
+
+  it.each([["the sheet is shown again", reopen], ["the chat is reloaded", () => sheet.click("Reload chat")]])("stops offering an undo that is no longer allowed when %s", async (_, look) => {
+    decided("executed");
+    detail({ status: "executed", undoEligible: true, canUndo: true });
     await reopen();
+    await look();
+    expect(sheet.button("Undo")).toBeDefined();
+    detail({ status: "executed", undoEligible: false, canUndo: false });
+    await look();
+    expect(sheet.text()).toContain("Receipt confirmed");
+    expect(sheet.button("Undo")).toBeUndefined();
+    const looked = sheet.server.sent("GET", "/api/pilot/agent/proposals").length;
+    await look();
     expect(sheet.server.sent("GET", "/api/pilot/agent/proposals")).toHaveLength(looked);
   });
 

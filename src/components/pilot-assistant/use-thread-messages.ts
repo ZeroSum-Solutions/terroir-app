@@ -8,9 +8,9 @@ import type { FailedAttempt, ThreadNotice } from "./turn-attempt";
 export type AlertBanner = { kind: AssistantApiErrorKind; message: string };
 
 /** What is said above the thread: what went wrong, what there is to know, and what Retry would do about it. */
-export function useThreadMessages(first: ThreadNotice | null) {
+export function useThreadMessages() {
   const [alert, setAlert] = useState<AlertBanner | null>(null);
-  const [notice, setNotice] = useState<ThreadNotice | null>(first);
+  const [notice, setNotice] = useState<ThreadNotice | null>(null);
   const [failedAttempt, setFailedAttempt] = useState<FailedAttempt | null>(null);
   // Whether the person typed since it failed. A starter button can fail while other words wait in the box.
   const [edited, setEdited] = useState(false);

@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STALE_PENDING_MS, TURN_STOPPED_TEXT, TURN_UNSURE_TEXT } from "@/domains/agents/conversation/conversation-state";
 import { PROPOSAL, proposalView } from "@/domains/agents/proposal-view.test-helper";
 import { answerJson, jsonResponse, pastChat, scopeOf, storedTurn } from "./chat-fetch.test-helper";
+import type { AssistantThreadEntry } from "./assistant-thread-item";
 import { CHAT, OTHER, PENDING, never, openSheet } from "./sheet-harness.test-helper";
+import { withNewer } from "./thread-entries";
 
 const PREPARED = { replyText: "Here’s a delivery to check.", resultKind: "proposal", proposalId: PROPOSAL, proposalStatus: "pending" } as const;
 const YEAR = "2019";
@@ -101,6 +103,59 @@ describe("a follow-up nobody knows the end of", () => {
     await sheet.settle(STALE_PENDING_MS + 5_000);
     await sheet.click("Send again");
     expect(sheet.asked()[1]).toEqual(sheet.asked()[0]);
+  });
+});
+
+describe("a follow-up whose answer was lost", () => {
+  const RECEIVE = "Receive six bottles";
+  const first = storedTurn(1);
+  beforeEach(async () => {
+    hold(CHAT, first);
+    await sheet.openPast(CHAT);
+  });
+
+  it("leaves the box once it arrives, even when its chat was opened again before that", async () => {
+    sheet.server.turn.mockImplementationOnce(() => jsonResponse({ message: "Not available." }, 503));
+    await sheet.ask(RECEIVE);
+    await sheet.click("New chat");
+    await sheet.openPast(CHAT);
+    expect(sheet.input().value).toBe(RECEIVE);
+    hold(CHAT, first, storedTurn(2, { personText: RECEIVE, ...PREPARED }));
+    await sheet.click("Reload chat");
+    expect(sheet.text()).toContain(PREPARED.replyText);
+    expect(sheet.input().value).toBe("");
+  });
+
+  it("stays in the box when another question took its number", async () => {
+    sheet.server.turn.mockImplementationOnce(() => jsonResponse({ message: "Not available." }, 503));
+    await sheet.ask(RECEIVE);
+    await sheet.click("Reload chat");
+    hold(CHAT, first, storedTurn(2, { personText: "From another tab?" }));
+    await sheet.click("Reload chat");
+    expect(sheet.input().value).toBe(RECEIVE);
+    await sheet.click("Ask");
+    expect(sheet.asked()[1]).toMatchObject({ conversationId: CHAT, turn: 3, message: RECEIVE });
+  });
+
+  it.each([[TURN_UNSURE_TEXT, ""], [TURN_STOPPED_TEXT, RECEIVE]])("that failed with “%s” leaves “%s” in the box", async (replyText, box) => {
+    sheet.loseAnswer({ status: "failed", replyText, resultKind: "failed" }, 503);
+    await sheet.ask(RECEIVE);
+    expect(sheet.input().value).toBe(RECEIVE);
+    await sheet.click("Reload chat");
+    expect(sheet.text()).toContain(replyText);
+    expect(sheet.input().value).toBe(box);
+  });
+
+  it("that was refused as asked differently can still be ended after a Retry that failed", async () => {
+    sheet.server.turn.mockImplementationOnce(() => {
+      hold(CHAT, first, storedTurn(2, { personText: RECEIVE, ...PENDING, overdue: true }));
+      return jsonResponse({ code: "changed", message: "Another question was asked here." }, 409);
+    });
+    await sheet.ask(RECEIVE);
+    sheet.server.turn.mockImplementationOnce(() => jsonResponse({ message: "Not available." }, 503));
+    await sheet.click("Retry");
+    await sheet.click("Reload chat");
+    expect(sheet.button("See how it ended")).toBeDefined();
   });
 });
 
@@ -206,4 +261,12 @@ it("offers to end an unfinished turn that the server says was asked differently"
   sheet.server.turn.mockImplementationOnce(() => jsonResponse(answerJson(CHAT, 2, "Found.")));
   await sheet.click("See how it ended");
   expect(sheet.asked()[1]).toEqual({ conversationId: CHAT, turn: 2, recover: true });
+});
+
+it("shows an undo that was read even when an older look changed the card meanwhile", () => {
+  const entry = (over: Partial<AssistantThreadEntry>): AssistantThreadEntry => ({ id: `${CHAT}:1`, turn: 1, personText: YEAR, replyText: PREPARED.replyText, ...over });
+  const before = [entry({ proposal: proposalView({ id: PROPOSAL, status: "pending" }) })], now = [entry({ proposal: proposalView({ id: PROPOSAL, status: "executed" }) })];
+  const read = (status: string) => [entry({ reloadedProposal: { id: PROPOSAL, status } })];
+  expect(withNewer(read("undone"), before, now)).toEqual(read("undone"));
+  expect(withNewer(read("pending"), before, now)[0].proposal?.status).toBe("executed");
 });
