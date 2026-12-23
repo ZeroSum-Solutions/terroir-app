@@ -28,6 +28,23 @@ describe("stock levels adapter", () => {
   it.each([{ venueId: id(5) }, { businessId: id(5) }])("never uses another venue's levels", async (other) => {
     await expect(readStockLevels(database({ data: { ...levels, ...other }, error: null }).client, venue)).rejects.toBeInstanceOf(SetupUnavailable);
   });
+  it("takes ids in either case, and one wine's answer only for that wine", async () => {
+    const upper = { businessId: "ABCDEF00-0000-4000-8000-000000000001", venueId: id(2) }, stored = { ...levels, businessId: upper.businessId.toLowerCase() };
+    expect(await readStockLevels(database({ data: stored, error: null }).client, upper)).toEqual(stored);
+    for (const answered of [[{ ...levels.levels[0], packageId: id(4) }], [levels.levels[0], levels.levels[0]]]) {
+      await expect(readStockLevels(database({ data: { ...levels, levels: answered }, error: null }).client, venue, id(3))).rejects.toBeInstanceOf(SetupUnavailable);
+    }
+    expect((await readStockLevels(database({ data: { ...levels, levels: [] }, error: null }).client, venue, id(3))).levels).toEqual([]);
+  });
+  it.each([
+    { businessId: id(5) }, { venueId: id(5) }, { packageId: id(5) }, { minPackages: 6 }, { levelVersion: 1 }, { levelVersion: 3 }, { outcome: "unchanged" },
+  ])("does not take %j for the answer to this save", async (other) => {
+    await expect(saveStockLevel(database({ data: { ...saved, ...other }, error: null }).client, input, quick)).rejects.toMatchObject({ retryable: false });
+  });
+  it("takes an unchanged answer at the version it was made from", async () => {
+    const same = { ...saved, outcome: "unchanged", levelVersion: 1 };
+    expect(await saveStockLevel(database({ data: same, error: null }).client, input, quick)).toEqual(same);
+  });
   it("sends a clear as null, and the same request again while the database is busy", async () => {
     const { rpc, client } = database(failure("40001", "SCOPE_GRANTS_RETRY_TRANSACTION"), { data: saved, error: null });
     expect(await saveStockLevel(client, input, quick)).toEqual(saved);

@@ -51,7 +51,44 @@ describe("saving a stock level", () => {
     mocks.rpc.mockResolvedValue({ data: saved, error: null });
     const response = await post(body);
     expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toEqual(saved);
+    expect(mocks.rpc.mock.calls).toEqual([["pilot_save_stock_level", { p_request_key: id(9), p_business_id: id(1), p_venue_id: id(2), p_package_id: id(3), p_expected_version: 0, p_min_packages: 6 }]]);
+  });
+  it("sends a clear as null", async () => {
+    mocks.rpc.mockResolvedValue({ data: { ...saved, minPackages: null, levelVersion: 3 }, error: null });
+    expect((await post({ ...body, expectedVersion: 2, minPackages: null })).status).toBe(200);
+    expect(mocks.rpc.mock.calls[0][1]).toMatchObject({ p_expected_version: 2, p_min_packages: null });
+  });
+  it("sends ids in lower case however they were typed", async () => {
+    const letters = "abcdef00-0000-4000-8000-000000000003";
+    mocks.rpc.mockResolvedValue({ data: { ...saved, packageId: letters }, error: null });
+    expect((await post({ ...body, packageId: letters.toUpperCase() })).status).toBe(200);
+    expect(mocks.rpc.mock.calls[0][1]).toMatchObject({ p_package_id: letters });
+    mocks.rpc.mockResolvedValue({ data: stored, error: null });
+    await get(`${VENUE}&packageId=${letters.toUpperCase()}`);
+    expect(mocks.rpc).toHaveBeenLastCalledWith("pilot_read_stock_levels", expect.objectContaining({ p_package_id: letters }));
+  });
+  it("saves nothing for a signed-out request", async () => {
+    mocks.getUser.mockResolvedValue({ data: { user: null }, error: { status: 401 } });
+    expect((await post(body)).status).toBe(401);
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+  it("gives no answer to a session that changed while it was working", async () => {
+    mocks.rpc.mockImplementation(async () => {
+      mocks.getUser.mockResolvedValue({ data: { user: { id: id(91) } }, error: null });
+      return { data: saved, error: null };
+    });
+    const response = await post(body);
+    expect(response.status).toBe(401);
+    expect(await response.json()).not.toHaveProperty("levelVersion");
+  });
+  it("answers 503 when the database's answer is about something else, or it stays busy", async () => {
+    mocks.rpc.mockResolvedValue({ data: { ...saved, venueId: id(5) }, error: null });
+    expect((await post(body)).status).toBe(503);
+    mocks.rpc.mockResolvedValue(refused("40001", "SCOPE_GRANTS_RETRY_TRANSACTION"));
+    const busy = await post(body);
+    expect([busy.status, busy.headers.get("cache-control")]).toEqual([503, "no-store"]);
   });
   it("refuses a wrong or missing number before the database", async () => {
     const { minPackages: _left, ...without } = body;
@@ -60,7 +97,7 @@ describe("saving a stock level", () => {
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
   it.each([
-    ["PT409", "STOCK_LEVEL_STALE", 409], ["55000", "STOCK_LEVEL_NOT_LISTED", 409], ["42501", "STOCK_LEVEL_DENIED", 403], ["42501", "SETUP_NOT_OWNER", 403], ["22023", "SETUP_REQUEST_INVALID", 400],
+    ["PT409", "STOCK_LEVEL_STALE", 409], ["55000", "STOCK_LEVEL_NOT_LISTED", 409], ["42501", "STOCK_LEVEL_DENIED", 403], ["42501", "SETUP_DENIED", 403], ["42501", "SETUP_ACTOR_DISABLED", 403], ["42501", "SETUP_AUTH_REQUIRED", 401], ["23505", "SETUP_KEY_CONFLICT", 409], ["22023", "SETUP_REQUEST_INVALID", 400],
   ])("answers %s %s with %i and plain words", async (code, message, status) => {
     mocks.rpc.mockResolvedValue(refused(code, message));
     const response = await post(body);

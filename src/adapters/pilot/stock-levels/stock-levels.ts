@@ -3,7 +3,7 @@ import type { z } from "zod";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { SetupUnavailable, type SetupRpcOptions } from "@/adapters/pilot/setup/onboarding";
 import {
-  isStockLevelRefusal, saveStockLevelResultSchema, stockLevelsSchema,
+  answersStockLevelSave, isStockLevelRefusal, saveStockLevelResultSchema, stockLevelsSchema,
   type SaveStockLevelRequest, type SaveStockLevelResult, type StockLevelRefusalCode, type StockLevels,
 } from "@/domains/pilot/stock-levels/contract";
 
@@ -50,19 +50,27 @@ async function call<T>(client: ReceivingDb, name: string, args: Record<string, u
 }
 
 type Venue = { businessId: string; venueId: string };
+/** An answer about something else is never used, whatever the reason for it. */
+const otherAnswer = () => new SetupUnavailable(false, { cause: new Error("stock_level_scope_mismatch") });
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** Every listed wine of the venue that has a level; or, with a package, that one wine whether or not it has one. */
 export async function readStockLevels(client: ReceivingDb, venue: Venue, packageId: string | null = null, options?: SetupRpcOptions): Promise<StockLevels> {
   const answer = await call(client, "pilot_read_stock_levels", { p_business_id: venue.businessId, p_venue_id: venue.venueId, p_package_id: packageId }, stockLevelsSchema, options);
-  // An answer about another venue is never used, whatever the reason for it.
-  if (answer.businessId !== venue.businessId || answer.venueId !== venue.venueId) throw new SetupUnavailable(false, { cause: new Error("stock_level_scope_mismatch") });
+  if (!same(answer.businessId, venue.businessId) || !same(answer.venueId, venue.venueId)) throw otherAnswer();
+  if (packageId !== null && (answer.levels.length > 1 || answer.levels.some((level) => !same(level.packageId, packageId)))) throw otherAnswer();
   return answer;
 }
 
-/** Sets or clears one wine's level, made from the version the person was looking at. */
-export function saveStockLevel(client: ReceivingDb, input: SaveStockLevelRequest, options?: SetupRpcOptions): Promise<SaveStockLevelResult> {
-  return call(client, "pilot_save_stock_level", {
+/**
+ * Sets or clears one wine's level, made from the version the person was looking at. The answer must be about that wine,
+ * that number and the version that follows; anything else says nothing certain about this save.
+ */
+export async function saveStockLevel(client: ReceivingDb, input: SaveStockLevelRequest, options?: SetupRpcOptions): Promise<SaveStockLevelResult> {
+  const answer = await call(client, "pilot_save_stock_level", {
     p_request_key: input.requestKey, p_business_id: input.businessId, p_venue_id: input.venueId, p_package_id: input.packageId,
     p_expected_version: input.expectedVersion, p_min_packages: input.minPackages,
   }, saveStockLevelResultSchema, options);
+  if (!answersStockLevelSave(input, answer)) throw otherAnswer();
+  return answer;
 }

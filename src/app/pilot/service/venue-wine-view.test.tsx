@@ -119,6 +119,19 @@ describe("read-only wine detail", () => {
   const sealedBar: LocatedBottle = { ...open, bottle: { ...open.bottle, bottleId: id(103), status: "sealed", remainingMl: 750 } };
   const withSealed: StockWorkspace = { ...data, bottles: [sealedBar, open] };
 
+  it("asks once for the level of the wine that is opened, and shows it to someone who may set it", async () => {
+    const level = { packageId: syrah.packageId, producerName: "Hillside Grower", wineName: "Syrah Réserve", vintageKind: "year", vintageYear: 2019, packageKind: "bottle", volumeMl: 750, minPackages: 6, levelVersion: 1 };
+    const fetch = vi.fn(async (_url: string) => Response.json({ version: 1, accountId: data.actorUserId, businessId: scope.tenantId, venueId: scope.venueId, canEdit: true, levels: [level] }));
+    vi.stubGlobal("fetch", fetch);
+    await render(withSealed);
+    expect(fetch).not.toHaveBeenCalled();
+    await click(button("Show places", wineRow(syrah.packageId))!);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([`${LEVELS}businessId=${scope.tenantId}&venueId=${scope.venueId}&packageId=${syrah.packageId}`]);
+    expect(panel()!.textContent).toContain("Keep at least");
+    expect(panel()!.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("6");
+  });
+
   it("opens one wine at a time with per-place quantities and prepared bottles, and closes it", async () => {
     const fetch = vi.fn(async (_url: string) => levelsUnset()); vi.stubGlobal("fetch", fetch);
     await render(withSealed);

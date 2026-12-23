@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { custodyId } from "@/domains/custody/contract";
 import { SETUP_REFUSALS } from "@/domains/setup/onboarding-contract";
 
 /**
@@ -8,7 +9,8 @@ import { SETUP_REFUSALS } from "@/domains/setup/onboarding-contract";
  */
 export const MAX_STOCK_LEVEL = 9999;
 
-const UUID = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+/** Read in either case and always given in lower case, as the database answers, so two spellings of one id are equal. */
+const UUID = custodyId;
 const versionSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const minPackagesSchema = z.number().int().min(1).max(MAX_STOCK_LEVEL).nullable();
 
@@ -53,6 +55,12 @@ export const saveStockLevelResultSchema = z.object({
 }).strict();
 export type SaveStockLevelResult = z.infer<typeof saveStockLevelResultSchema>;
 
+/** Whether an answer is the answer to this save: the same wine at the same venue, the number sent, and the version that follows. */
+export function answersStockLevelSave(sent: SaveStockLevelRequest, answer: SaveStockLevelResult): boolean {
+  const same = (["businessId", "venueId", "packageId"] as const).every((name) => sent[name].toLowerCase() === answer[name]);
+  return same && answer.minPackages === sent.minPackages && answer.levelVersion === sent.expectedVersion + (answer.outcome === "saved" ? 1 : 0);
+}
+
 const NOT_ALLOWED = { status: 403, message: "Only an owner or manager of this venue can set this. Nothing was saved." } as const;
 
 /** Every refusal the two functions raise, with the status and the plain message a route answers. */
@@ -60,7 +68,6 @@ export const STOCK_LEVEL_REFUSALS = {
   SETUP_AUTH_REQUIRED: SETUP_REFUSALS.SETUP_AUTH_REQUIRED,
   SETUP_ACTOR_DISABLED: SETUP_REFUSALS.SETUP_ACTOR_DISABLED,
   SETUP_DENIED: NOT_ALLOWED,
-  SETUP_NOT_OWNER: NOT_ALLOWED,
   SETUP_REQUEST_INVALID: SETUP_REFUSALS.SETUP_REQUEST_INVALID,
   SETUP_KEY_CONFLICT: SETUP_REFUSALS.SETUP_KEY_CONFLICT,
   STOCK_LEVEL_DENIED: NOT_ALLOWED,

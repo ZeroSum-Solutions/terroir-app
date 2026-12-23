@@ -14,7 +14,7 @@ function askedFor(request: Request): { businessId: string; venueId: string; pack
   const businessId = PILOT_UUID.safeParse(params.get("businessId")), venueId = PILOT_UUID.safeParse(params.get("venueId"));
   const packageId = PILOT_UUID.nullable().safeParse(wine);
   if (params.size !== (wine === null ? 2 : 3) || !businessId.success || !venueId.success || !packageId.success) return null;
-  return { businessId: businessId.data, venueId: venueId.data, packageId: packageId.data };
+  return { businessId: businessId.data.toLowerCase(), venueId: venueId.data.toLowerCase(), packageId: packageId.data?.toLowerCase() ?? null };
 }
 
 const NOT_VISIBLE = "You can't see this venue's stock levels. Ask the restaurant's owner for access.";
