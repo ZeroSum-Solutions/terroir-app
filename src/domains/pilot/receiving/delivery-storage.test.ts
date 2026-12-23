@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { adoptLegacyPending, readDeliveryDraft, readDeliveryDraftSnapshot, safeDeliverySubmission, saveDeliveryDraft, saveDeliveryDraftAgainst } from "./delivery-storage";
 import { deliveryDraftSchema, editDeliveryRow, emptyDelivery, prepareDeliveryRow, recordDeliveryRow, rechooseDeliveryRow, releaseDeliveryRow } from "./delivery-review";
 import { scopeStorageKey } from "./review-draft";
+import { importDeliveryList } from "./delivery-import";
 import { deliveryCandidate, deliveryId, deliveryScope, reviewedDelivery, deliverySubmission } from "./delivery.fixtures.test-helper";
 beforeEach(() => localStorage.clear());
 describe("C9 retained version/scope/request integrity", () => {
@@ -97,5 +98,15 @@ describe("C9 retained version/scope/request integrity", () => {
   it("projects no cost/currency/private request/digest into public delivery retention", () => {
     const input = { ...deliverySubmission(), cost: { costMinor: "12345", currency: "USD", basis: "per_package" }, costRecord: { id: deliveryId(50), revision: 2 } };
     expect(safeDeliverySubmission(input)).toEqual(deliverySubmission()); expect(JSON.stringify(safeDeliverySubmission(input))).not.toMatch(/cost|currency|hash|12345|USD/);
+  });
+  it("lets a restored request leave a list of 101 rows, and keeps it in a list of 100", () => {
+    let key = 200; const text = (count: number) => `product,package_count,source_ref\n${Array.from({ length: count }, (_, index) => `Wine ${index},1,INV-${index}`).join("\n")}`;
+    const pending = { candidate: deliveryCandidate, submission: deliverySubmission() };
+    for (const [count, leaves] of [[100, true], [99, false]] as const) {
+      localStorage.clear(); const restored = adoptLegacyPending(importDeliveryList(deliveryScope, text(count), () => deliveryId(key++)), pending);
+      expect(saveDeliveryDraft(restored)).toBe(true);
+      const basis = readDeliveryDraftSnapshot(deliveryScope, () => deliveryId(99)), without = { ...restored, activeRowId: null, rows: restored.rows.slice(0, count) };
+      expect(saveDeliveryDraftAgainst(basis, without) !== null).toBe(leaves);
+    }
   });
 });
