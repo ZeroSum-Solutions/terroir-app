@@ -7,6 +7,8 @@ import { inWindow, prepareEvidence, type Evidence } from "./evidence";
 import { countGroup, explain, suggest } from "./explain";
 import { inputSha256 } from "./hash";
 
+export * from "./plain-words";
+
 type Package = ReconciliationInput["packages"][number];
 
 function start({ opening, count, ...identity }: Package): Balance {

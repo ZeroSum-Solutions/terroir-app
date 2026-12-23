@@ -2,6 +2,9 @@ import { z } from "zod";
 
 import type { ModelInput, ModelMessage, ModelStep } from "@/domains/agents/model";
 import { EXPLAIN_VARIANCE_TOOL, type ExplainVarianceOutput } from "@/domains/agents/tools";
+import {
+  causeWords, gapWords as gap, NO_SALES_ACCESS, plainReason, reportNotes, SALES_UNCHECKED, TWO_COUNTS_NEEDED, venueTime, wineCount as wines,
+} from "@/domains/pilot/reconciliation/plain-words";
 import { fitReply, replyLength } from "../fit-reply";
 import { ml } from "../format-stock";
 
@@ -145,47 +148,7 @@ function readCurrentTurnVariance(messages: readonly ModelMessage[]): VarianceTur
 
 type VariancePackage = ExplainVarianceOutput["packages"][number];
 
-/** What may explain part of a difference, in the words of the count screen's readers. */
-const CAUSE: Readonly<Record<string, string>> = {
-  sale_in_earlier_window: "a sale from before the first count",
-  comp_in_earlier_window: "a comped glass from before the first count",
-  pour_in_earlier_window: "a pour from before the first count",
-  pour_after_cutoff: "a pour after the last count",
-  receipt_reversed_after_cutoff: "a delivery taken back after the last count",
-  reversal_of_earlier_window: "an entry undone from before the first count",
-  transfer_booked_in_earlier_window: "a transfer recorded before the first count",
-  unmatched_pour: "a pour with no matching sale",
-  void_or_refund: "a voided or refunded sale",
-  duplicate_import: "a sale recorded twice",
-  late_receipt: "a delivery recorded late",
-  transfer_not_received: "a transfer that hasn’t arrived",
-  unmapped_sale: "a sale that isn’t matched to a wine",
-  wrong_package_or_vintage: "a different size or vintage",
-};
-
-/** "Dec 22, 3:24 AM" at the venue. A time that can't be read is left out rather than shown raw. */
-function venueTime(iso: string, timeZone: string): string | null {
-  const at = new Date(iso);
-  if (Number.isNaN(at.getTime())) return null;
-  const show = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" } as const;
-  try { return new Intl.DateTimeFormat("en-US", { ...show, timeZone }).format(at); } catch { return null; }
-}
-
-const gap = (value: number) => (value < 0 ? `${ml(-value)} short` : `${ml(value)} over`);
-const wines = (count: number) => `${count} ${count === 1 ? "wine" : "wines"}`;
-
 const MAX_REASONS = 4;
-/** The reader's own reason, without the part every reason ends in. */
-const plainReason = (message: string) => message
-  .replace(/,? so expected stock and variance are unavailable(?: for it)?\./gi, ".")
-  .replace(/ ?Expected stock and variance are unavailable\./gi, "").trim();
-
-/** What the report says about itself, beyond the reasons its wines already give. */
-function reportNotes(reason: string | undefined, rows: readonly { message: string }[]): string[] {
-  let left = plainReason(reason ?? "").replace(/^Reconciliation is unavailable because [^.]*\./, "");
-  for (const row of rows) left = left.replace(plainReason(row.message), "");
-  return left.trim() ? [left.trim()] : [];
-}
 
 /** Each different reason once, with how many wines it holds for. */
 function describeUncompared(rows: readonly Extract<VariancePackage, { status: "unavailable" }>[]): string[] {
@@ -202,7 +165,7 @@ function describeUncompared(rows: readonly Extract<VariancePackage, { status: "u
 function describeDifference(pkg: Extract<VariancePackage, { status: "available" }>): string {
   return [
     `- ${pkg.label}: ${gap(pkg.varianceMl)}. Expected ${ml(pkg.expectedMl)}, counted ${ml(pkg.countedMl)}.`,
-    ...pkg.candidates.slice(0, 5).map((item) => `  May be ${CAUSE[item.kind] ?? "another entry"}: ${ml(Math.abs(item.attributedMl))}.`),
+    ...pkg.candidates.slice(0, 5).map((item) => `  May be ${causeWords(item.kind)}: ${ml(Math.abs(item.attributedMl))}.`),
     ...(pkg.unexplainedMl !== 0 && pkg.candidates.length > 0 ? [`  Not explained yet: ${ml(Math.abs(pkg.unexplainedMl))}.`] : []),
     ...(pkg.candidates.length === 0 ? ["  Nothing on record explains it."] : []),
   ].join("\n");
@@ -218,14 +181,14 @@ function formatVarianceAnswer(result: Exclude<VarianceTurnResult, { status: "non
   const conflicted = unknown.filter((pkg) => pkg.reason === "ambiguous_revision").length;
   const uncovered = describeUncompared(unknown.filter((pkg) => pkg.reason !== "ambiguous_revision"));
   const report = reportNotes(output.unavailableReason, unknown);
-  const sales = output.unmappedCount === null ? ["Sales that aren’t matched to a wine couldn’t be checked."]
+  const sales = output.unmappedCount === null ? [SALES_UNCHECKED]
     : output.unmappedCount ? [`${output.unmappedCount} ${output.unmappedCount === 1 ? "sale isn’t" : "sales aren’t"} matched to a wine yet.`] : [];
   const clipped = truncated ? ["This isn’t everything: some records didn’t fit."] : [];
   if (compared.length === 0) {
-    if (!output.posIncluded) return "Your account can’t see sales here, and a difference can’t be worked out without them. Ask the restaurant’s owner if you need it.";
+    if (!output.posIncluded) return NO_SALES_ACCESS;
     const why = conflicted > 0 ? `${truncated ? "None of the wines this could read can be compared" : "The counts can’t be compared"}, because some sales records for this time don’t agree with each other.`
       : `${truncated ? "None of the wines this could read can be compared yet." : "There’s nothing to compare yet."} ${uncovered.length + report.length > 0 ? [...uncovered, ...report].join(" ")
-        : "It takes two counts that cover the same bottles in the same places, such as one before service and one after."}`;
+        : TWO_COUNTS_NEEDED}`;
     return fitReply(why, [...(conflicted > 0 ? [...uncovered, ...report] : []), ...sales, ...clipped], MAX_VARIANCE_REPLY_CHARS);
   }
 
