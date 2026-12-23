@@ -225,6 +225,10 @@ end $$;
 
 drop function list_internal.price_standing(uuid,uuid,uuid[],timestamptz);
 drop function list_internal.named_bottle(uuid,uuid,jsonb,uuid);
+create or replace function list_internal.fold(p text) returns text
+language sql immutable set search_path='' as $$
+ select setup_internal.norm(regexp_replace(normalize(coalesce(p,''),NFKD),'[\u0300-\u036f]','','g')) $$;
+
 drop function list_internal.name_key(text);
 drop function list_internal.answers_from_before_0184(public.pilot_list_requests,jsonb);
 drop function list_internal.request_before_0184(jsonb);

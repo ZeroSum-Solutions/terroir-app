@@ -22956,7 +22956,7 @@ notify pgrst,'reload schema';
 -- Replace
 --   The request says what the corrected wine was on this list when the person looked ("target"): new, listed or
 --   removed, with the approval. Another state now is refused. The approval that results is checked to be in force.
---   The corrected wine is found by its names among this venue's own approvals, as the page finds it (name_key).
+--   The corrected wine is found by its names among this venue's own approvals, as the page finds it (name_key). The list's search and order (fold) use that rule too.
 -- Requests
 --   One key is one request, whatever the action. Answers already stored are kept, also where one key was used for two
 --   actions: the same request gets its answer, and any other use of the key is refused.
@@ -22971,6 +22971,7 @@ notify pgrst,'reload schema';
 -- nobody saving. Undo with the down file only after the application is back on the version before this file.
 --
 -- Refusals (SQLSTATE, message), beside those of 0180 and 0181:
+--   PT409 LIST_PLAN_SAME           exactly this change is already planned for this price
 --   PT409 LIST_PAGE_OUTDATED       the request has the shape used before this file
 --   PT409 LIST_TARGET_CHANGED      the corrected wine is no longer what the person saw
 --   PT409 LIST_TIME_ZONE_CHANGED   the venue's time zone is not the one on the line
@@ -23085,6 +23086,12 @@ create function list_internal.name_key(p text) returns text
 language sql immutable set search_path='' as $$
  select replace(replace(lower(btrim(regexp_replace(p,'[\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+',' ','g'),' ')),
   chr(962),chr(963)),'i'||chr(775),'i') $$;
+
+-- The search and the order of the list go through the same rule, so names that are one name here are found and sorted as
+-- one by the page too. 0180 used setup_internal.norm, which keeps a last tab and tells the two small sigmas apart.
+create or replace function list_internal.fold(p text) returns text
+language sql immutable set search_path='' as $$
+ select list_internal.name_key(regexp_replace(normalize(coalesce(p,''),NFKD),'[\u0300-\u036f]','','g')) $$;
 
 -- What a named wine is on this list, by the page's own rule: a bottle of the same size and vintage whose producer and
 -- wine have the same name_key. A listed one comes first. No row: it was never here. With p_only, whether it is that package.
@@ -23322,6 +23329,9 @@ begin
    starts:=list_internal.venue_instant(line->>'startsAt',terms.time_zone);
    if starts<=at_time or starts>at_time+interval '366 days' then raise exception using errcode='22023',message='LIST_START_INVALID';end if;
   end if;
+  if line->>'startsAt' is not null and item.next_id=item.head_id and item.next_from=starts
+  and (head.amount_minor,head.currency,head.tax_basis) is not distinct from (amount,case when amount is not null then terms.currency end,line->>'taxBasis') then
+   raise exception using errcode='PT409',message='LIST_PLAN_SAME';end if;
   -- With nothing planned the newest row is the one in effect, or there is no row at all.
   if line->>'startsAt' is null and item.next_id is null
   and (head.amount_minor,head.currency,head.tax_basis) is not distinct from (amount,case when amount is not null then terms.currency end,line->>'taxBasis') then

@@ -69,6 +69,11 @@ insert into public.pilot_catalog_approvals(id,package_id,business_id,venue_id,so
  select case p when pg_temp.key(900) then pg_temp.key(910) else pg_temp.key(911) end,p,pg_temp.id('business'),pg_temp.id('venue'),'synthetic','fix',pg_temp.user_id(1) from unnest(array[pg_temp.key(900),pg_temp.key(904)]) p;
 insert into s_ids values('can',pg_temp.key(910)),('can-package',pg_temp.key(900)),('imported',pg_temp.key(911)),('imported-package',pg_temp.key(904));
 
+-- The search finds a name by the rule a correction finds it with, whatever its spaces are.
+set local role authenticated;
+select is(pg_temp.names(pg_temp.page('listed','Synthetic Imported'||chr(65279)||'Wine')),array['Imported'||chr(160)||chr(9)||'Wine'||chr(9)],'a pasted mark between two words is a space to the search too');
+reset role;
+
 -- What each row means: a row of 0181 as before, a row that replaced plans as 0184 says.
 select pg_temp.versions('alpha',201,array[[-3,-3,0],[-2,1,0],[-1,3,0]]);
 select pg_temp.versions('alpha',202,array[[-3,-3,0],[-2,1,0],[-1,3,1]]);
@@ -94,6 +99,8 @@ select is(pg_temp.save(10,pg_temp.line(150,'1000',null)),'saved','a first price'
 select is(pg_temp.save(11,pg_temp.line(150,'1100',pg_temp.local_time('5 days'))),'saved','a plan');
 select is(pg_temp.save(12,pg_temp.line(150,'1200',pg_temp.local_time('10 days'))),'saved','a later plan over it');
 select is(pg_temp.standing(150),'1000/1200','leaves only the later plan');
+select throws_ok($$select pg_temp.save(17,pg_temp.line(150,'1200',to_char((pg_temp.price(150)#>>'{next,from}')::timestamptz at time zone 'Europe/Paris','YYYY-MM-DD"T"HH24:MI')))$$,
+ 'PT409','LIST_PLAN_SAME','the same plan is not saved twice');
 select is(pg_temp.save(13,pg_temp.line(150,'1300',pg_temp.local_time('2 days'))),'saved','an earlier plan over that');
 select is(pg_temp.standing(150),'1000/1300','leaves only the earlier one');
 select is(pg_temp.save(14,pg_temp.line(150,'1000',null)),'saved','today''s price from now is a save while something is planned');
@@ -289,6 +296,9 @@ reset role;
 -- One rule for names. The page has the same one (answers.ts).
 select is(list_internal.name_key(c.name),c.answer,'the name '||c.label) from (values (' Clos  Vougeot ','clos vougeot','with spaces'),('Clos'||chr(160)||chr(8239)||'Vougeot'||chr(9),'clos vougeot','with other spaces and a tab at its end'),
  (chr(65279)||chr(12288)||'CLOS'||chr(10)||'Vougeot','clos vougeot','with a mark before it and a line break'),('Clos-Vougeot','clos-vougeot','with a hyphen, which counts'),(chr(931)||chr(962)||chr(963),repeat(chr(963),3),'with each kind of sigma')) c(name,answer,label);
+select is(list_internal.fold(c.one),list_internal.fold(c.other),'the search and the order take as one name two that differ in '||c.label) from (values
+ ('Imported'||chr(160)||chr(9)||'Wine'||chr(9),'Imported Wine','a tab at the end'),(chr(913)||chr(931)||chr(931)||chr(927)||chr(931),chr(913)||chr(963)||chr(963)||chr(959)||chr(962),'the sigma at the end'),
+ ('Clos'||chr(65279)||'Vougeot','clos vougeot','a mark between words'),('Clos'||chr(8232)||'Vougeot','clos vougeot','a line separator')) c(one,other,label);
 
 -- History and reach.
 select throws_ok($$truncate public.pilot_list_replacements$$,'23514','STOCK_HISTORY_IMMUTABLE','the record of replacements cannot be truncated');
