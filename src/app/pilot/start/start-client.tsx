@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { PersonaOnboarding } from "@/components/terroir-ui/persona-onboarding";
-import { readPreference, savePreference, type PersonaPreference } from "@/domains/personas/preferences";
+import { PERSONA_MODES, readPreference, savePreference, type PersonaPreference } from "@/domains/personas/preferences";
 import { selectedWorkspace, workspacesSchema, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { preferredWorkspace } from "@/domains/personas/workspace-start";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
@@ -47,7 +47,9 @@ export function StartClient() {
   const selected = selectedWorkspace(state.contexts, params);
   if (!selected) return <section><p>Choose a workspace first.</p><div className="mt-md flex flex-wrap gap-sm">{state.contexts.map((context) => <Link className="inline-flex min-h-11 items-center rounded-pill border border-rule px-md focus-ring" key={workspaceKey(context)} href={workspaceHref("/pilot/start", context)}>{context.tenantName}{context.kind === "business" ? ` · ${context.venueName}` : " · Personal"}</Link>)}</div>{state.contexts.length === 0 ? <p className="mt-md">No workspace is assigned to this account.</p> : null}</section>;
   if (result?.workspace === workspaceKey(selected)) return <section role="status"><p>{result.message}</p><Link href={result.href} onClick={(event) => { if (!requestWorkspaceNavigation(result.href)) event.preventDefault(); }} className={`mt-md inline-flex items-center ${PRIMARY}`}>Open available view</Link></section>;
-  return <PersonaOnboarding key={workspaceKey(selected)} initial={state.initial} completionLabel="Open my workspace" onComplete={(preference) => {
+  // Nothing in the app opens a personal collection yet, so it is offered only in a workspace that already has one.
+  const modes = PERSONA_MODES.filter((mode) => mode !== "collector" || (selected.kind === "personal" && selected.capabilities.collection));
+  return <PersonaOnboarding key={workspaceKey(selected)} modes={modes} initial={state.initial} completionLabel="Open my workspace" onComplete={(preference) => {
     let saved = false;
     try { saved = savePreference(localStorage, preference); } catch { /* Keep the confirmed choice for this visit. */ }
     const destination = preferredWorkspace(preference, selected);

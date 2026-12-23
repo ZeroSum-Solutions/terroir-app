@@ -16,3 +16,9 @@ export class DiscoverTooLargeError extends Error {
 /** A 403 because someone else signed in, or another place was chosen. They may well have access of their own. */
 export const DISCOVER_CHANGED_MESSAGE = "Return to the original account and workspace.";
 export const DISCOVER_TOO_LARGE_MESSAGE = "This place has more wines or recorded facts than Discover can show at once. The stock itself is not affected, and trying again won’t help.";
+
+/** The member can't see this stock now. The database shows them no rows, which is no empty stock. */
+export class DiscoverAccessError extends Error {
+  constructor() { super("discover_no_access"); this.name = "DiscoverAccessError"; }
+}
+export const DISCOVER_NO_ACCESS_MESSAGE = "You don’t have access to the stock here now. Ask an owner of this place if you need it.";

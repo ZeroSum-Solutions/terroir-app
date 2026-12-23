@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ReceivingDb } from "./receiving-catalog";
 import { DISCOVER_FACT_LIMIT, DISCOVER_WINE_LIMIT, DiscoverTooLargeError } from "@/domains/pilot/advice/limits";
-import { pages, readSettledStock } from "./wine-advice-stock";
+import { pages, readSettledStock, readStockAccess } from "./wine-advice-stock";
 import { adviceCandidateSchema, adviceId, evidenceSchema, wineFactsSchema, type AdviceCandidate, type AdviceScope } from "@/domains/pilot/advice/contract";
 const identitySchema = z.object({ package_id: adviceId, producer_name: z.string().max(1000), wine_name: z.string().max(1000), vintage_kind: z.enum(["unknown", "non_vintage", "year"]), vintage_year: z.number().int().nullable(), volume_ml: z.number().int().min(50).max(30000),
   // A record that never named its container still counts as stock.
@@ -20,11 +20,12 @@ async function readFacts(client: ReceivingDb, scope: AdviceScope, only: string |
  * Cost-free stock projection. Sealed lots already include materialized sealed bottles, so only open
  * bottles with wine left are read beside them: empty, closed and sealed bottle rows never leave the database, however long
  * a venue has tracked its bottles. With `packageId` every read is limited to that one wine.
+ * Access is read once more after everything else, so nothing read before it ended is shown after.
  * `withFacts: false` leaves out the recorded facts, for a check that only needs the counts.
  */
 export async function readAdviceCandidates(client: ReceivingDb, scope: AdviceScope, packageId?: string, { withFacts = true }: { withFacts?: boolean } = {}): Promise<AdviceCandidate[]> {
   const only = packageId === undefined ? null : adviceId.parse(packageId);
-  const { lots, bottles } = await readSettledStock(client, scope, only);
+  const { lots, bottles, access } = await readSettledStock(client, scope, only);
   const candidates = new Map<string,AdviceCandidate>(); const seen = new Set<string>();
   const checkScope = (tenant: string, venue: string | null) => { if (tenant !== scope.tenantId || venue !== scope.venueId) throw new Error("advice_scope_mismatch"); };
   function candidate(value: unknown) { const i = identitySchema.parse(value); if (only !== null && i.package_id !== only) throw new Error("advice_identity_mismatch"); const current = candidates.get(i.package_id);
@@ -42,5 +43,6 @@ export async function readAdviceCandidates(client: ReceivingDb, scope: AdviceSco
   for (const raw of withFacts ? await readFacts(client, scope, only, [...candidates.keys()]) : []) { const r = z.object({ id:adviceId,owner_tenant_id:adviceId,venue_id:adviceId.nullable(),package_id:adviceId,source_kind:evidenceSchema.shape.sourceKind,source_ref:z.string(),observed_at:z.string(),recorded_at:z.string(),rights:z.literal("owner-provided"),consent:z.literal(true),facts:wineFactsSchema }).parse(raw);
     checkScope(r.owner_tenant_id,r.venue_id); if (seen.has(r.id) || Date.parse(r.observed_at) > Date.parse(r.recorded_at)) throw new Error("advice_evidence_invalid"); seen.add(r.id);
     candidates.get(r.package_id)?.evidence.push(evidenceSchema.parse({ assertionId:r.id,packageId:r.package_id,sourceKind:r.source_kind,sourceRef:r.source_ref,observedAt:r.observed_at,recordedAt:r.recorded_at,facts:r.facts })); }
+  if (await readStockAccess(client, scope) !== access) throw new Error("advice_stock_changing");
   return [...candidates.values()].sort((a,b) => a.producerName.localeCompare(b.producerName) || a.wineName.localeCompare(b.wineName) || a.packageId.localeCompare(b.packageId)).map(c => adviceCandidateSchema.parse(c));
 }
