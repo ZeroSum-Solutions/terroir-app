@@ -96,6 +96,7 @@ describe("readDeliveryList", () => {
   });
   it("adds a bottle from the unit column when the name says a can or a keg", () => {
     expect(readDeliveryList("wine,qty,unit\nRiver Red can,6,bottle\nHill White keg,1,btl\nStone Red,6,bottle").rows.map((row) => row.product)).toEqual(["River Red can bottle", "Hill White keg bottle", "Stone Red"]);
+    expect(readDeliveryList("wine,description,qty,unit\nRiver Red,330 ml can,6,bottle").rows[0].product).toBe("River Red 330 ml can bottle");
   });
   it.each([
     [",,", "nothing to load"], [",,\n,", "nothing to load"], ["bad", "The first row must name the columns"], ["", "nothing to load"], ["producer,vintage\nExample,2019", "No column names the wine"], ["wine,qty", "no wines under them"],

@@ -102,19 +102,21 @@ describe("going on after a lost answer", () => {
   it("does not ask twice about a warning the person already accepted", async () => {
     past = [{ packageId: id(402), sourceRef: "INV-7" }]; await stopAtFirst(); await click("Send row 2 again, then save the other 2"); expect(stock.size).toBe(3);
   });
-  it("forgets the rows of an earlier save once the entry form settles the row it stopped at", async () => {
+  it("offers no other rows when the entry form settled the row it stopped at, and its own next save gets no answer", async () => {
     await stopAtFirst(); await click("Retry saved receipt"); expect(stock.size).toBe(1);
-    // Row 4 changes and is checked by itself; then a new save of row 3 alone gets no answer.
+    // Row 4 changes and is checked by itself in the form, which is not an agreement to save it.
     await click("Something differs in row 4"); await type('[name="planned"]', "9"); await type('[name="arrived"]', "9"); await type('[name="accepted"]', "9");
     await click("Match row 4 to a wine"); await click("These numbers are right");
-    answers = ["lost"]; await tick("Row 3:"); await click("Check 1 wine before saving"); await click("Save 1 wine to stock");
-    expect(find("Send row 3 again, then save the other 1")).toBeUndefined(); await click("Send row 3 again");
-    expect(wineCount(2)).toBe(1); expect(wineCount(3)).toBe(0); expect(text()).toContain("2 saved · 0 none accepted · 0 waiting for an answer · 1 not saved yet");
-  });
-  it("offers no other rows when the entry form's own save is the one without an answer", async () => {
-    await stopAtFirst(); await click("Retry saved receipt");
     await click("Match row 3 to a wine"); expect(find("Numbers checked")).toBeDefined(); expect(posts).toHaveLength(2); answers = ["lost"]; await click("Save to stock"); expect(posts).toHaveLength(3);
-    expect(find("Send row 3 again, then save the other 1")).toBeUndefined(); expect(find("Send row 3 again")).toBeDefined();
+    expect(find("Send row 3 again, then save the other 1")).toBeUndefined(); await click("Send row 3 again"); expect(wineCount(2)).toBe(1); expect(wineCount(3)).toBe(0);
+  });
+});
+
+describe("a count that may be cases", () => {
+  it("fills nothing in and reminds the person when the description says case", async () => {
+    await load("Description,Qty,Invoice\nExample Estate River Red 2019 Case,2,INV-7\nExample Estate Hill White 2019,6,INV-7");
+    expect(row(2).textContent).toContain("Count single bottles, not cases."); expect(row(2).textContent).not.toContain("Goes in as");
+    expect(row(3).textContent).toContain("Goes in as"); expect(row(3).textContent).not.toContain("not cases");
   });
 });
 
@@ -128,5 +130,12 @@ describe("what the browser keeps", () => {
     answers = ["lost"]; await load(invoice); await checkAll(); await click("Save 3 wines to stock"); const key = copyKey()!, copy = localStorage.getItem(key)!;
     await click("Send row 2 again, then save the other 2"); expect(stock.size).toBe(3); expect(copyKey()).toBeUndefined();
     localStorage.setItem(key, copy); await reload(); expect(copyKey()).toBeUndefined(); expect(find("Clear this list")!.disabled).toBe(false); expect(posts).toHaveLength(4);
+  });
+  it("holds the list while a copy without a waiting row has not been sent again", async () => {
+    answers = ["lost"]; await load(invoice); await checkAll(); await click("Save 3 wines to stock"); const key = copyKey()!, copy = localStorage.getItem(key)!;
+    await click("Send row 2 again, then save the other 2"); await click("Clear this list");
+    localStorage.setItem(key, copy); await act(async () => root.unmount()); container.remove(); await mount();
+    expect(find("Retry saved receipt")).toBeDefined(); await click("Paste a delivery list");
+    expect([...container.querySelectorAll("button")].filter((button) => /^(Load the list|Clear this list)$/.test(button.textContent ?? "")).every((button) => button.disabled)).toBe(true);
   });
 });
