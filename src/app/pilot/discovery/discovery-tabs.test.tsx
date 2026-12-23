@@ -190,6 +190,15 @@ describe("stock that moved while Discover was open", () => {
     await act(async () => emitProposalChanged({ businessId: scope.tenantId, venueId: scope.venueId! }));
     expect(loads).toBe(2); expect(card("Wine 20").textContent).toContain("12sealed bottles");
   });
+  it("doesn't read another place's stock again for a change that waited here", async () => {
+    const other = { ...scope, venueId: id(98) }, at = (s: typeof scope) => `?businessId=${s.tenantId}&venueId=${s.venueId}`;
+    const stockAt = (s: typeof scope) => () => Response.json({ scope: s, title: "Authorized venue", observedAt: "2026-10-11T12:00:00Z", canAssertFacts: true, providerStatus: "configured", candidates: stock });
+    load = stockAt(scope); await act(async () => root.render(<DiscoveryClient selectionQuery={at(scope)} />));
+    post = () => new Promise(() => {}); await press("Check stock again", card("Wine 20"));
+    await act(async () => emitProposalChanged({ businessId: scope.tenantId, venueId: scope.venueId! })); expect(loads).toBe(1);
+    load = stockAt(other); await act(async () => root.render(<DiscoveryClient selectionQuery={at(other)} />)); expect(loads).toBe(2);
+    post = () => Response.json({ message: "x" }, { status: 503 }); await press("Check stock again", card("Wine 20")); expect(loads).toBe(2);
+  });
   it("lets a send that is on its way finish before it reads stock again", async () => {
     let answer: (r: Response) => void = () => {};
     post = () => new Promise(r => { answer = r; });
