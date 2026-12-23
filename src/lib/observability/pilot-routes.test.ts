@@ -3,6 +3,7 @@ import { readdirSync } from "node:fs";
 import path from "node:path";
 import type { IncomingMessage } from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { stubAppEnvironment, TOKEN_HASH } from "@/app/api/pilot/session/recovery/recovery.fixtures.test-helper";
 import { observePilotFailures, REFERENCE_HEADER } from "./failure-observer";
 import { memorySink } from "./failure-report";
 import { serve } from "./observed-server.test-helper";
@@ -14,6 +15,10 @@ const fail = vi.hoisted(() => () => Promise.reject(Object.assign(new Error("gues
 vi.mock("@/lib/supabase/server", () => ({
   createClient: fail, createVerifiedSessionClient: fail, createClientWithTransport: fail,
 }));
+/** The password reset steps use the Auth client that keeps no session. */
+vi.mock("@/lib/auth/stateless-client", () => ({ createStatelessAuthClient: () => {
+  throw Object.assign(new Error("guest@example.test sk-synthetic-token 1234.56"), { name: "AuthRetryableFetchError", code: "sk-synthetic-token" });
+} }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth/redirects", () => ({ getAppOrigin: () => "http://terroir.test" }));
 
@@ -32,6 +37,8 @@ const QUERY: Record<string, string> = { "GET team": `?businessId=${ID}`, "GET se
 const SESSION = JSON.stringify({ email: "guest@example.test", password: "synthetic" });
 const BODY: Record<string, string> = {
   "POST account/password": JSON.stringify({ accountId: ID, currentPassword: "synthetic-old", newPassword: "synthetic-new", confirmation: "synthetic-new" }),
+  "POST session/recovery": JSON.stringify({ email: "guest@example.test" }),
+  "POST session/recovery/password": JSON.stringify({ tokenHash: TOKEN_HASH, password: "synthetic", confirm: "synthetic" }),
 };
 
 async function answer(incoming: IncomingMessage): Promise<Response> {
@@ -47,6 +54,7 @@ async function answer(incoming: IncomingMessage): Promise<Response> {
 }
 
 beforeAll(async () => {
+  stubAppEnvironment();
   for (const route of routes) {
     const loaded = await import(/* @vite-ignore */ path.join(ROOT, route, "route.ts")) as Record<string, unknown>;
     for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]) {
@@ -56,7 +64,7 @@ beforeAll(async () => {
   stop = observePilotFailures(sink);
   server = await serve(answer);
 });
-afterAll(async () => { stop(); await server.close(); });
+afterAll(async () => { vi.unstubAllEnvs(); stop(); await server.close(); });
 beforeEach(() => { sink.records.length = 0; vi.spyOn(console, "error").mockImplementation(() => {}); });
 
 describe("every pilot route", () => {

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { safeNext } from "@/lib/api/safe-redirect";
+import { passwordResetOn } from "@/lib/auth/password-reset-switch";
 import { authErrorMessage } from "@/lib/auth/redirects";
 import { Bottle, SHELF, SHELF_HEIGHT } from "../pilot/red-field/bottle";
 import { PasswordForm } from "./password-form";
@@ -31,7 +32,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Search
           <div aria-hidden="true" className="flex items-end justify-between [@media(max-height:600px)]:hidden lg:order-2 lg:justify-end lg:gap-[2vw]">
             {SHELF.map((photo) => <Bottle key={photo.src} eager photo={photo} className={SHELF_HEIGHT} />)}
           </div>
-          <PasswordForm nextPath={safePostLoginPath} initialError={error} />
+          <PasswordForm nextPath={safePostLoginPath} initialError={error} passwordReset={passwordResetOn()} />
         </div>
       </div>
     </main>

@@ -33,10 +33,15 @@ agent_model=""
 if [ "${TERROIR_AGENT_MODEL:-}" = "guided-demo" ]; then
   agent_model="guided-demo"
 fi
+password_reset=""
+if [ "${TERROIR_PASSWORD_RESET:-}" = "on" ]; then
+  password_reset="on"
+fi
 exec env -i \
   HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" \
   LANG="${LANG:-en_US.UTF-8}" ${CI:+CI=1} \
   ${agent_model:+TERROIR_AGENT_MODEL=guided-demo} \
+  ${password_reset:+TERROIR_PASSWORD_RESET=on} \
   NEXT_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 \
   PUPPETEER_SKIP_DOWNLOAD=1 \
   bash --noprofile --norc -c 'set -euo pipefail; node scripts/local/candidate-target.mjs clean; exec -- "$@"' candidate-env "$@"
