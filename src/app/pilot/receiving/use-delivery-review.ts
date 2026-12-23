@@ -2,12 +2,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { receivingScopeSchema, type ReceivingDraft } from "@/domains/pilot/receiving/review-draft";
-import { confirmDeliveryRow, deliveryDraftSchema, editDeliveryRow, emptyDelivery, newDeliveryRow, prepareDeliveryRow, recordDeliveryRow, releaseDeliveryRow, zeroDeliveryRow,
+import { confirmDeliveryRow, deliveryDraftSchema, editDeliveryRow, emptyDelivery, newDeliveryRow, prepareDeliveryRow, rechooseDeliveryRow, recordDeliveryRow, releaseDeliveryRow, zeroDeliveryRow,
   type DeliveryDraft, type DeliveryPatch, type DeliveryRow } from "@/domains/pilot/receiving/delivery-review";
 import { importDeliveryList } from "@/domains/pilot/receiving/delivery-import";
 import { adoptLegacyPending, readDeliveryDraftSnapshot, safeDeliverySubmission, saveDeliveryDraftAgainst, type DeliveryDraftSnapshot } from "@/domains/pilot/receiving/delivery-storage";
+import { isRefusedReceipt } from "./pending-receipt";
 import type { LookupCandidateView, PilotScopeView, ReceiptSubmission, ReceiptView } from "./receiving-api";
 type Pending = { candidate: LookupCandidateView; submission: ReceiptSubmission } | null;
+/** Gives the list a row for the request that waits, unless the server refused it since this page read it: then nothing waits. */
+function adopt(draft: DeliveryDraft, pending: NonNullable<Pending>) {
+  return isRefusedReceipt(draft.scope, pending.submission.operationKey) ? draft : adoptLegacyPending(draft, { ...pending, submission: safeDeliverySubmission(pending.submission) });
+}
 /** `restore` shows a row in the entry form, or empties the form for null. It answers false when the browser didn't keep that. */
 export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending, restore: (row: DeliveryRow | null) => boolean | void, getBase: () => ReceivingDraft | null) {
   const actor = scope?.actorUserId, business = scope?.businessId, venue = scope?.venueId;
@@ -32,8 +37,9 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
       try {
         const partition = receivingScopeSchema.parse({ actorUserId: actor, businessId: business, venueId: venue });
         const snapshot = readDeliveryDraftSnapshot(partition, () => crypto.randomUUID());
-        let draft = snapshot.value;
-        if (pendingRef.current) draft = adoptLegacyPending(draft, { ...pendingRef.current, submission: safeDeliverySubmission(pendingRef.current.submission) });
+        // A row still waiting under a refused key can't be sent any more. The tab that got the refusal didn't open it, so it opens here.
+        let draft: DeliveryDraft = { ...snapshot.value, rows: snapshot.value.rows.map(row => row.status === "prepared" && row.operationKey && isRefusedReceipt(partition, row.operationKey) ? rechooseDeliveryRow(row) : row) };
+        if (pendingRef.current) draft = adopt(draft, pendingRef.current);
         const base = baseRef.current();
         if (!draft.rows.length && !pendingRef.current && base?.attempt) {
           const row = { ...newDeliveryRow(base.attempt.operationKey, 1, base.query, base.sourceRef), accepted: base.packageCount,
@@ -54,7 +60,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
     void Promise.resolve().then(() => {
       if (suspended.current || epoch !== generation.current || ref.current.identity !== identity || !ref.current.draft || ref.current.blocked) return;
       try {
-        const draft = adoptLegacyPending(ref.current.draft, { ...pending, submission: safeDeliverySubmission(pending.submission) });
+        const draft = adopt(ref.current.draft, pending);
         if (draft !== ref.current.draft) retain(draft);
       } catch { update({ ...ref.current, blocked: true, notice: "The saved receipt doesn’t match its row in the list. Send the saved receipt again and don’t change its numbers." }); }
     });
@@ -103,6 +109,14 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
       return restoreRef.current(row) !== false;
     } catch { return false; }
   }
+  /** Opens a prepared row for changes in one write, without the wine and key that were refused, and shows it in the entry form. */
+  function rechoose(id: string) {
+    try { const draft = current(), row = draft.rows.find(item => item.id === id); if (!row) return false;
+      const next = rechooseDeliveryRow(row);
+      if (!retain({ ...draft, activeRowId: id, rows: draft.rows.map(item => item.id === id ? next : item) })) { update({ ...ref.current, draft }); return false; }
+      return restoreRef.current(next) !== false;
+    } catch { return false; }
+  }
   function prepare(submission: ReceiptSubmission) { try { const row = current().rows.find(item => item.operationKey === submission.operationKey); return row ? changeRow(prepareDeliveryRow(row, safeDeliverySubmission(submission))) : false; } catch { return false; } }
   /** True when nothing needed releasing or the released row was retained; false when retention failed. */
   function release(operationKey: string) {
@@ -132,7 +146,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
   function purgeAccess() { ++generation.current; suspended.current = false; hidden.current = null; update({ identity: null, draft: null, snapshot: null, blocked: true, notice: "" }); }
   return { ...live, resumeAccess, purgeAccess, canLeave: () => !(ref.current.draft && (suspended.current || ref.current.blocked)), row: live.draft?.rows.find(row => row.id === live.draft?.activeRowId) ?? null,
     /** A pasted list is open but no row is chosen, so a wine has nowhere to go. */
-    needsRow: live.draft?.kind === "csv" && !live.draft.rows.some(row => row.id === live.draft?.activeRowId), bind, edit, select, changeRows, prepare, release, acknowledge,
+    needsRow: live.draft?.kind === "csv" && !live.draft.rows.some(row => row.id === live.draft?.activeRowId), bind, edit, select, rechoose, changeRows, prepare, release, acknowledge,
     /** The rows as they were last kept, also while a save is running and the screen has not caught up. */
     keptRows: () => ref.current.draft?.rows ?? [],
     confirm: () => { try { const row = active(); return row ? changeRow(confirmDeliveryRow(row)) : false; } catch { return false; } },
