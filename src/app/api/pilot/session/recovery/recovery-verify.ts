@@ -1,12 +1,15 @@
 import { z } from "zod";
 
-import { classifyAuthError, isSameOrigin } from "@/lib/auth/session-http";
+import { classifyAuthError, isSameOrigin, isSessionEnded } from "@/lib/auth/session-http";
 import { noteFailure } from "@/lib/observability/note-failure";
 
 import { createRecoveryAuth, NO_STORE, overLimit, readRecoveryBody, refuse, type RecoveryAuth } from "./recovery-http";
 import { recoveryCookie } from "./recovery-session";
 
 const verifySchema = z.object({ tokenHash: z.string().regex(/^[A-Za-z0-9_-]{16,256}$/) }).strict();
+
+/** Auth's own words for a link, or an account, that will not work again. Any other code is a fault to look into. */
+const DEAD_LINK: ReadonlySet<string | undefined> = new Set(["otp_expired", "user_banned"]);
 
 /**
  * Spends the emailed token. Only the person's own Continue press reaches this: opening the
@@ -23,8 +26,8 @@ export async function recoveryVerifyRoute(request: Request, deps: { auth: () => 
     if (error) {
       noteFailure(error);
       const kind = classifyAuthError(error);
-      // Without a code it isn't Auth's own refusal, so the link may still be good.
-      return refuse(kind === 429 ? "TOO_MANY" : kind === 503 || error.code === undefined ? "UNAVAILABLE" : "LINK_INVALID");
+      if (kind === 429) return refuse("TOO_MANY");
+      return refuse(kind !== 503 && (DEAD_LINK.has(error.code) || isSessionEnded(error)) ? "LINK_INVALID" : "UNAVAILABLE");
     }
     if (!data.session || !data.user) return refuse("LINK_INVALID");
     return Response.json({ ready: true, email: data.user.email ?? null }, {

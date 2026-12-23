@@ -27,6 +27,14 @@ const DOMAIN_CODES = [
   "STOCK_RECEIPT_UNAVAILABLE", "STOCK_REVERSAL_UNAVAILABLE",
 ] as const;
 
+/** Codes of Supabase Auth that point at its settings or at a request it should have taken. */
+const AUTH_CODES = [
+  "BAD_JSON", "BAD_JWT", "CAPTCHA_FAILED", "CONFLICT", "CURRENT_PASSWORD_INVALID", "CURRENT_PASSWORD_REQUIRED",
+  "EMAIL_NOT_CONFIRMED", "EMAIL_PROVIDER_DISABLED", "HOOK_TIMEOUT", "HOOK_TIMEOUT_AFTER_RETRY", "INSUFFICIENT_AAL",
+  "NO_AUTHORIZATION", "OTP_DISABLED", "REAUTHENTICATION_NEEDED", "REAUTHENTICATION_NOT_VALID", "REQUEST_TIMEOUT",
+  "UNEXPECTED_FAILURE", "USER_SSO_MANAGED", "VALIDATION_FAILED",
+] as const;
+
 /** Connection and file errors Node raises, by exact name. */
 const NODE_CODES = [
   "EACCES", "EADDRINUSE", "EADDRNOTAVAIL", "EAI_AGAIN", "ECONNABORTED", "ECONNREFUSED", "ECONNRESET", "EHOSTDOWN",
@@ -40,7 +48,7 @@ const NODE_CODES = [
   "ERR_STREAM_PREMATURE_CLOSE", "ERR_TLS_CERT_ALTNAME_INVALID",
 ] as const;
 
-const KNOWN: ReadonlySet<string> = new Set([...FAILURE_CODES, ...DOMAIN_CODES, ...NODE_CODES]);
+const KNOWN: ReadonlySet<string> = new Set([...FAILURE_CODES, ...DOMAIN_CODES, ...AUTH_CODES, ...NODE_CODES]);
 
 /**
  * PostgreSQL codes by exact value: the ones the pilot's functions raise and the

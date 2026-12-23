@@ -34,6 +34,11 @@ describe("spending a reset link", () => {
 
   it.each([
     ["an expired or used link", { status: 403, code: "otp_expired" }, 410, "LINK_INVALID"],
+    ["a disabled account", { status: 403, code: "user_banned" }, 410, "LINK_INVALID"],
+    ["a removed account", { status: 404, code: "user_not_found" }, 410, "LINK_INVALID"],
+    ["a request Auth calls malformed", { status: 400, code: "validation_failed" }, 503, "UNAVAILABLE"],
+    ["links switched off in Auth", { status: 422, code: "otp_disabled" }, 503, "UNAVAILABLE"],
+    ["a code nobody listed", { status: 403, code: "something_new" }, 503, "UNAVAILABLE"],
     ["a throttled address", { status: 429, code: "over_request_rate_limit" }, 429, "TOO_MANY"],
     ["a refusal that is not Auth's own", { status: 403 }, 503, "UNAVAILABLE"],
     ["an Auth outage", { status: 0, name: "AuthRetryableFetchError" }, 503, "UNAVAILABLE"],

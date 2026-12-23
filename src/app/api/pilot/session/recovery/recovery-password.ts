@@ -11,14 +11,21 @@ import { clearedRecoveryCookie, isFreshRecoveryToken, readRecoveryToken } from "
 
 const passwordSchema = z.object({ password: z.string().max(1024), confirm: z.string().max(1024) }).strict();
 
-/** `unclear` is the answer when Auth gave none of its own: a refusal without a code came from something in between. */
+/** Beside the codes for an ended session: this token, or this account, will not work again. */
+const DEAD_RESET: ReadonlySet<string | undefined> = new Set(["bad_jwt", "user_banned"]);
+
+/**
+ * `unclear` is the answer when Auth gave none of its own: a refusal without a code came from something in between. A
+ * code that is not listed is Auth's answer, so nothing changed, but it is a fault to look into and not a dead link.
+ */
 function refusalFor(error: AuthFailure, unclear: RecoveryRefusal): RecoveryRefusal {
   const kind = classifyAuthError(error);
   if (kind === 429) return "TOO_MANY";
   if (kind === 503) return unclear;
   if (error.code === "same_password") return "PASSWORD_SAME";
   if (error.code === "weak_password") return "PASSWORD_WEAK";
-  return error.code !== undefined || isSessionEnded(error) ? "LINK_INVALID" : unclear;
+  if (DEAD_RESET.has(error.code) || isSessionEnded(error)) return "LINK_INVALID";
+  return error.code === undefined ? unclear : "UNAVAILABLE";
 }
 
 /** A link that no longer works takes its cookie with it; every other refusal leaves the person able to try again. */

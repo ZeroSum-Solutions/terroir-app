@@ -72,6 +72,12 @@ describe("setting the new password", () => {
     ["a refusal that is not Auth's own", refusal(403), 503, "PASSWORD_UNCONFIRMED", false],
     ["no answer", () => Promise.reject(new Error("offline")), 503, "PASSWORD_UNCONFIRMED", false],
     ["a session Auth has ended", refusal(403, "session_not_found"), 410, "LINK_INVALID", true],
+    ["a token Auth stopped accepting", refusal(403, "bad_jwt"), 410, "LINK_INVALID", true],
+    ["an account disabled meanwhile", refusal(403, "user_banned"), 410, "LINK_INVALID", true],
+    // Auth's own answer, so nothing changed; the fault is in its settings or in this request, not in the link.
+    ["a demand for the current password", refusal(400, "current_password_required"), 503, "UNAVAILABLE", false],
+    ["a demand for a recent sign-in", refusal(400, "reauthentication_needed"), 503, "UNAVAILABLE", false],
+    ["a request Auth calls malformed", refusal(422, "validation_failed"), 503, "UNAVAILABLE", false],
   ])("explains %s and signs nobody out", async (_name, reply, status, code, cleared) => {
     await signInAs(victim);
     replies.set("PUT user", reply);
@@ -88,6 +94,7 @@ describe("setting the new password", () => {
     ["has ended its session", refusal(403, "session_not_found"), 410, "LINK_INVALID"],
     ["is down", refusal(503), 503, "UNAVAILABLE"],
     ["is behind something that refuses", refusal(403), 503, "UNAVAILABLE"],
+    ["gives a code that says nothing about the link", refusal(403, "insufficient_aal"), 503, "UNAVAILABLE"],
     ["does not answer", () => Promise.reject(new Error("offline")), 503, "UNAVAILABLE"],
   ])("sends no change when Auth %s, and never says it may have worked", async (_name, reply, status, code) => {
     replies.set("GET user", reply);

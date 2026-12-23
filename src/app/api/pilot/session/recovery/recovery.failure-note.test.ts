@@ -73,6 +73,16 @@ describe("a reset step that answers 503", () => {
   });
 });
 
+it.each([
+  ["opening the link", "POST /auth/v1/verify", "otp_disabled", "/verify", () => recoveryVerifyRoute(verify())],
+  ["saving the password", "PUT /auth/v1/user", "current_password_required", "/password", () => recoveryPasswordRoute(save())],
+])("records Auth's unexpected refusal, by its code, when %s", async (_name, call, code, step, handler) => {
+  answers.set(call, () => Response.json({ code: 422, error_code: code, msg: "synthetic" }, { status: 422 }));
+  expect(await run(step, handler)).toBe(503);
+  expect(sink.records).toMatchObject([{ errorName: "AuthApiError", errorCode: code.toUpperCase() }]);
+  expect(JSON.stringify(sink.records)).not.toContain("synthetic");
+});
+
 it("records nothing for a link that was already used", async () => {
   answers.set("POST /auth/v1/verify", () => Response.json({ code: 403, error_code: "otp_expired", msg: "synthetic" }, { status: 403 }));
   expect(await run("/verify", () => recoveryVerifyRoute(verify()))).toBe(410);
