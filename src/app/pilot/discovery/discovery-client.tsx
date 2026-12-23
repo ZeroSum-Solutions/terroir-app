@@ -27,8 +27,8 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
  const [revision,setRevision]=useState(0);const [loaded,setLoaded]=useState<{key:string;workspace:AdviceWorkspace}|null>(null);const [error,setError]=useState("");const [refused,setRefused]=useState(false);const [draft,setDraft]=useState<AdviceDraft|null>(null);const draftRef=useRef<AdviceDraft|null>(null);const [blocked,setBlocked]=useState(false);const [consent,setConsent]=useState(false);const [assertConsent,setAssertConsent]=useState(false);const [assertWord,setAssertWord]=useState("");const [busy,setBusy]=useState(false);const busyRef=useRef(false);const generation=useRef(0);const [result,setResult]=useState<z.infer<typeof adviceResultSchema>|null>(null);const [availability,setAvailability]=useState<{packageId:string;destination:string;checkedAt:string}|null>(null);
  const draftRawRef=useRef<string|null|undefined>(undefined);const sessionEpoch=useRef(0);const selectionRef=useRef(selectionQuery);
  useLayoutEffect(()=>{selectionRef.current=selectionQuery;},[selectionQuery]);
- const noticeRef=useRef<HTMLParagraphElement>(null);const focusNotice=useRef(false);
- useEffect(()=>{if(error&&focusNotice.current){focusNotice.current=false;noticeRef.current?.focus();}},[error]);
+ const noticeRef=useRef<HTMLParagraphElement>(null);const [takenOff,setTakenOff]=useState(0);
+ useEffect(()=>{if(takenOff>0)noticeRef.current?.focus();},[takenOff]);
  const invalidateGeneration=useCallback(()=>{generation.current++;},[]);
  const key=`${selectionQuery}:${revision}`;const workspace=loaded?.key===key?loaded.workspace:null;
  function persist(next:AdviceDraft){const basis=draftRawRef.current;if(!saveAdviceDraft(next,adviceStorage(),draftRef.current??undefined)){draftRef.current=next;setDraft(next);holdDraft(next,basis);setBlocked(true);return false;}try{const snapshot=readAdviceDraftSnapshot(next.scope);const retained=snapshot.draft;if(next.journal?.status==="uncertain"&&!sameAdviceJournalIdentity(next.journal,retained.journal))throw new Error("journal_changed");draftRef.current=retained;draftRawRef.current=snapshot.raw;setDraft(retained);releaseDraft(retained);setBlocked(false);return true;}catch{draftRef.current=next;setDraft(next);holdDraft(next,basis);setBlocked(true);return false;}}
@@ -68,7 +68,7 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
  function takeOff(c:AdviceCandidate){
    setLoaded(l=>l?.key===key?{key,workspace:{...l.workspace,candidates:l.workspace.candidates.filter(w=>w.packageId!==c.packageId)}}:l);
    if(draftRef.current?.selectedPackageIds?.includes(c.packageId))resetAdvice();
-   focusNotice.current=true;setError(`${wineLabel(c)} is no longer available, so it was taken off this list.`);
+   setTakenOff(n=>n+1);setError(`${wineLabel(c)} is no longer available, so it was taken off this list.`);
  }
  async function check(c:AdviceCandidate){if(!workspace||busyRef.current||blocked)return;const epoch=generation.current;busyRef.current=true;setBusy(true);setAvailability(null);setError("");try{const r=await recheckWine(workspace.scope,c.packageId);if(epoch===generation.current){if(r.available&&r.destination)setAvailability({packageId:c.packageId,destination:r.destination,checkedAt:r.checkedAt});else takeOff(c);}}catch(e){if(epoch===generation.current)setError(e instanceof Error?e.message:"Availability can't be checked right now.");}finally{if(epoch===generation.current){busyRef.current=false;setBusy(false);}}}
  function changeAssertion(patch:Partial<AdviceDraft["assertion"]>){const d=draftRef.current;if(d)change({assertion:{...d.assertion,...patch}});}
