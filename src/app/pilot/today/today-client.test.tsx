@@ -229,6 +229,8 @@ describe("TodayClient unified inbox", () => {
     await renderToday();
     await act(async () => { await Promise.resolve(); });
     expect(container.querySelector("[role='status']")?.textContent).toBe("Nothing needs a decision.");
+    expect([...container.querySelectorAll("a")].find((link) => link.textContent === "See what is running low")?.getAttribute("href"))
+      .toBe(`/pilot/purchasing?businessId=${scope.businessId}&venueId=${scope.venueId}`);
     expect(container.textContent).toContain("Deliveries saved on the Receive screen go straight into stock");
     expect(container.textContent).not.toMatch(/nothing (was|has been) received/i);
     const receive = container.querySelector<HTMLAnchorElement>("a[href^='/pilot/receiving']");

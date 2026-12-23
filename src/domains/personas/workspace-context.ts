@@ -26,7 +26,7 @@ export function selectedWorkspace(contexts: WorkspaceContext[], params: Pick<URL
 }
 
 /** Presentation links carry scope selection; the receiving route still authorizes it. */
-export type WorkspacePath = "/pilot/today" | "/pilot/service" | "/pilot/receiving" | "/pilot/count" | "/pilot/collection" | "/pilot/discovery" | "/pilot/start" | "/pilot/setup" | "/pilot/team";
+export type WorkspacePath = "/pilot/today" | "/pilot/service" | "/pilot/receiving" | "/pilot/count" | "/pilot/collection" | "/pilot/discovery" | "/pilot/start" | "/pilot/setup" | "/pilot/team" | "/pilot/purchasing";
 export function workspaceHref(path: WorkspacePath, context: WorkspaceContext): string {
   const query = context.kind === "business"
     ? new URLSearchParams({ businessId: context.tenantId, venueId: context.venueId })

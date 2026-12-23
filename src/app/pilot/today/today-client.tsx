@@ -212,6 +212,7 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
   return (
     <div className="flex min-w-0 flex-col gap-lg">
       <TodaySummary
+        scope={load.scope}
         text={summaryText(waitingReceiving, waitingCounts, countsLoaded, partial)}
         partial={partial}
         waiting={waitingReceiving + waitingCounts > 0}
