@@ -7,6 +7,7 @@ import {
   COUNT_PROPOSAL_KIND, countBasisItemSchema, countDifference, countItemCode, countedThings, mlWords, proposalFailureMessage,
   type AnyProposalSummary, type AnyProposalView, type CountProposalView,
 } from "@/domains/agents";
+import { wineLabel } from "@/domains/agents/tools/labels";
 import {
   createAssistantUuid, decideProposal, loadProposalDetail,
   type AssistantScope, type ProposalDecisionAction,
@@ -55,6 +56,13 @@ function hasCountItems(proposal: InlineProposal): proposal is CountProposalView 
     && Array.isArray(proposal.items)
     && proposal.items.length > 0
     && proposal.items.every((item) => countBasisItemSchema.safeParse(item).success);
+}
+
+/** The answer to a decision leaves out which wines were counted. A wine never changes for one delivery, so it is kept. */
+function keepWines(answer: AnyProposalView, known: readonly CountBasisItem[] | null): AnyProposalView {
+  if (!known || !hasCountItems(answer)) return answer;
+  const wines = new Map(known.map((item) => [item.lotId, item.identity]));
+  return { ...answer, items: answer.items.map((item) => ({ ...item, identity: item.identity ?? wines.get(item.lotId) })) };
 }
 
 function formatCountQuantities(item: CountBasisItem): string {
@@ -154,7 +162,7 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
       setBusyAction(null);
       if (outcome.kind === "ok") {
         setReason("");
-        onUpdated(outcome.data.proposal);
+        onUpdated(keepWines(outcome.data.proposal, countItems));
         return;
       }
       fail(outcome.message);
@@ -185,7 +193,7 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
           <ul className={styles.countItemList} aria-label="Counted items">
             {countItems.map((item) => {
               const key = item.kind === "bottle" ? `b:${item.bottleId}` : `s:${item.lotId}:${item.custodyLocationId}`;
-              const wine = item.wineName?.trim() || "Unknown wine";
+              const wine = item.identity ? wineLabel(item.identity) : item.wineName?.trim() || "Unknown wine";
               const place = item.locationLabel?.trim() || "Place not named";
               const code = countItemCode(item, countItems);
               const tag = `${item.kind === "bottle" ? "open bottle" : "sealed bottles"}${code ? ` ${code}` : ""}`;

@@ -3,8 +3,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  BUSINESS, PROPOSAL, VENUE, countProposalSummary, countProposalView, countResult, executedResult, proposalView,
+  BUSINESS, PROPOSAL, VENUE, WINE_IDENTITY, countProposalRead, countProposalSummary, countProposalView, countResult, executedResult, proposalView,
 } from "@/domains/agents/proposal-view.test-helper";
+import { wineLabel } from "@/domains/agents/tools/labels";
 import { jsonResponse, splitChatList } from "./chat-fetch.test-helper";
 import { PilotAssistantSheet, type PilotAssistantSheetProps } from "./pilot-assistant-sheet";
 
@@ -304,7 +305,7 @@ describe("PilotAssistantSheet", () => {
 
   it("disables Confirm on a summary-only count proposal until quantities are loaded via GET, while keeping Reject enabled", async () => {
     const summaryCount = countProposalSummary();
-    const fullCount = countProposalView();
+    const fullCount = countProposalRead();
     const confirmedCount = countProposalView({ status: "executed", result: countResult(), undoEligible: true, canUndo: true });
     const onProposalChanged = vi.fn();
 
@@ -334,6 +335,7 @@ describe("PilotAssistantSheet", () => {
     expect((fetchMock.mock.calls[1][1] as RequestInit).method).toBe("GET");
     expect(onProposalChanged).not.toHaveBeenCalled();
     expect(container.textContent).toContain("Sample Reserve");
+    expect(container.textContent).toContain(wineLabel(WINE_IDENTITY));
     expect(container.textContent).toContain("Synthetic shelf");
     expect(container.textContent).toContain("Records say 500 ml, you counted 400 ml (100 ml less)");
     expect(container.textContent).toContain("Records say 4 sealed, you counted 3 (1 fewer)");
@@ -342,6 +344,7 @@ describe("PilotAssistantSheet", () => {
     await clickButton("Confirm");
     expect(onProposalChanged).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain("Count confirmed");
+    expect(container.textContent).toContain(wineLabel(WINE_IDENTITY));
     expect(fetchMock.mock.calls[2][0]).toBe(`/api/pilot/agent/proposals/confirm?businessId=${BUSINESS}&venueId=${VENUE}`);
   });
 
@@ -358,6 +361,8 @@ describe("PilotAssistantSheet", () => {
     await clickButton("Which bottles are open?");
 
     expect(container.textContent).toContain("Sample Reserve");
+    // Without the vintage and size on record here, the card doesn't guess at them.
+    expect(container.textContent).not.toContain("vintage unknown");
     expect(container.textContent).toContain("Synthetic shelf");
     expect(container.textContent).toContain("Records say 500 ml, you counted 400 ml (100 ml less)");
     const confirmBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.trim() === "Confirm");
