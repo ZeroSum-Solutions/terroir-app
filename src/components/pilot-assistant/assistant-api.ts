@@ -8,7 +8,8 @@ export type AssistantEntityKind = "bottle" | "wine" | "package" | "delivery" | "
 export type AssistantEntityContext = { kind: AssistantEntityKind; id: string; label?: string };
 export type AssistantScreen = { route: string; entity?: { kind: AssistantEntityKind; id: string } };
 export type AssistantApiErrorKind = "signed-out" | "denied" | "conflict" | "unavailable";
-export type AssistantApiErrorOutcome = { kind: AssistantApiErrorKind; message: string; status?: number };
+/** `code` is the server's own name for a refusal, when it gives one. */
+export type AssistantApiErrorOutcome = { kind: AssistantApiErrorKind; message: string; status?: number; code?: string };
 export type AssistantApiOutcome<T> = { kind: "ok"; data: T } | AssistantApiErrorOutcome;
 export type ConversationRef = { id: string; turn: number };
 export type ReloadedTurn = StoredTurn & { proposalStatus: string | null };
@@ -23,6 +24,9 @@ export type ReloadConversationData = {
   conversation: { id: string; lastTurn: number };
   turns: ReloadedTurn[];
 };
+
+/** One of the person's own chats here. `startKey` is the key this browser made when it asked the first question. */
+export type PastChat = { id: string; startKey: string; createdAt: string; lastTurn: number; firstQuestion: string };
 
 export type ForgetConversationData = {
   scope: { businessId: string; venueId: string };
@@ -46,7 +50,7 @@ export type SendAgentTurnParams = {
 };
 
 const scopeSchema = z.object({ businessId: z.string(), venueId: z.string() });
-const messageSchema = z.object({ message: z.string().min(1) });
+const messageSchema = z.object({ message: z.string().min(1), code: z.string().optional().catch(undefined) });
 const storedTurnSchema = z.object({
   turn: z.number().int().min(1),
   status: z.enum(["pending", "answered", "failed"]),
@@ -59,6 +63,12 @@ const reloadResponseSchema = z.object({
   scope: scopeSchema,
   conversation: z.object({ id: z.string(), lastTurn: z.number().int().min(0) }),
   turns: z.array(storedTurnSchema.extend({ proposalStatus: z.string().nullable() })),
+});
+const listResponseSchema = z.object({
+  scope: scopeSchema,
+  conversations: z.array(z.object({
+    id: z.string(), startKey: z.string(), createdAt: z.string(), lastTurn: z.number().int().min(0), firstQuestion: z.string(),
+  })),
 });
 const forgetResponseSchema = z.object({
   scope: scopeSchema,
@@ -74,9 +84,13 @@ const DEFAULT_REASON: Record<Exclude<ProposalDecisionAction, "confirm">, string>
 };
 
 export function createAssistantUuid(): string {
-  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID()
-    : "00000000-0000-4000-8000-000000000000";
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  // Browsers leave randomUUID out on plain http. Every chat still needs its own key, or two chats would share one.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const text = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${text.slice(0, 8)}-${text.slice(8, 12)}-${text.slice(12, 16)}-${text.slice(16, 20)}-${text.slice(20)}`;
 }
 
 function scopeQuery(scope: Pick<AssistantScope, "businessId" | "venueId">): string {
@@ -94,7 +108,7 @@ function classifyFailure(status: number, body: unknown): AssistantApiErrorOutcom
   if (status === 401) return { kind: "signed-out", status, message: serverMessage ?? "Sign in to use Ask Terroir." };
   if (status === 403) return { kind: "denied", status, message: serverMessage ?? "Your account can’t use Ask Terroir at this venue." };
   if (status === 400 || status === 404 || status === 409 || status === 422) {
-    return { kind: "conflict", status, message: serverMessage ?? "This chat changed somewhere else. Reload and try again." };
+    return { kind: "conflict", status, code: parsed.data?.code, message: serverMessage ?? "This chat changed somewhere else. Reload and try again." };
   }
   return { kind: "unavailable", status, message: serverMessage ?? "Ask Terroir isn’t available right now." };
 }
@@ -116,6 +130,7 @@ async function fetchJson(
     const response = await fetch(url, { ...init, cache: "no-store", signal });
     let body: unknown = null;
     try { body = await response.json(); } catch { body = null; }
+    signal?.throwIfAborted();
     if (!response.ok) return { ok: false, outcome: classifyFailure(response.status, body) };
     return { ok: true, body };
   } catch (error) {
@@ -147,6 +162,15 @@ export async function sendAgentTurn(params: SendAgentTurnParams): Promise<Assist
   const hasResult = !raw.replay && Boolean(raw.result && typeof raw.result === "object" && "kind" in (raw.result as object));
   if (hasReplay || hasResult) return { kind: "ok", data: raw as unknown as TurnSuccessData };
   return { kind: "unavailable", message: "Ask Terroir’s answer couldn’t be read. Try again." };
+}
+
+export async function listConversations(params: {
+  scope: AssistantScope; signal?: AbortSignal;
+}): Promise<AssistantApiOutcome<PastChat[]>> {
+  const res = await fetchJson(`/api/pilot/agent/conversations${scopeQuery(params.scope)}`, { method: "GET" }, params.signal);
+  if (!res.ok) return res.outcome;
+  const parsed = listResponseSchema.safeParse(res.body);
+  return parsed.success ? { kind: "ok", data: parsed.data.conversations } : { kind: "unavailable", message: "Your past chats couldn’t be loaded." };
 }
 
 export async function reloadConversation(params: {

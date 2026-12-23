@@ -34,38 +34,43 @@ function policyAllowsConfig(policy: TenantProviderPolicy, config: ServerProvider
  * Live `ModelPort` with per-step tenant consent/budget preflight, explicit
  * outbound redaction + turn-local ref tokens, strict single-decision transport
  * validation, and clean guided fallback when live execution is unavailable.
+ * A person's Stop (`signal`) rejects before spend is reserved and before the
+ * provider is called, and cancels a call in flight.
  */
 export function createLivePilotModel(options: LivePilotModelOptions): ModelPort {
   const stepCostCents = Math.max(1, Math.floor(options.stepCostCents ?? DEFAULT_STEP_COST_CENTS));
   let proposalEmitted = false;
 
-  const runFallback = async (input: ModelInput): Promise<ModelStep> => {
-    const step = await options.fallbackModel.next(input);
+  /** The guided model, unless the person stopped the turn: then nothing more is asked of any model. */
+  const runFallback = async (input: ModelInput, signal: AbortSignal | undefined): Promise<ModelStep> => {
+    signal?.throwIfAborted();
+    const step = await options.fallbackModel.next(input, signal);
     if (step.kind === "propose") proposalEmitted = true;
     return step;
   };
 
   return {
-    async next(input: ModelInput): Promise<ModelStep> {
+    async next(input: ModelInput, signal?: AbortSignal): Promise<ModelStep> {
       if (proposalEmitted) {
         return { kind: "say", text: PROPOSAL_ALREADY_CREATED_TEXT };
       }
 
       if (!options.config) {
-        return runFallback(input);
+        return runFallback(input, signal);
       }
 
       let policy: TenantProviderPolicy;
       try {
         policy = await options.policyPort.check(input.context);
       } catch {
-        return runFallback(input);
+        return runFallback(input, signal);
       }
 
       if (!policyAllowsConfig(policy, options.config, stepCostCents)) {
-        return runFallback(input);
+        return runFallback(input, signal);
       }
 
+      signal?.throwIfAborted();
       let spendReserved = false;
       try {
         spendReserved = Boolean(await policy.reserveSpend(stepCostCents));
@@ -73,9 +78,10 @@ export function createLivePilotModel(options: LivePilotModelOptions): ModelPort 
         spendReserved = false;
       }
       if (!spendReserved) {
-        return runFallback(input);
+        return runFallback(input, signal);
       }
 
+      signal?.throwIfAborted();
       const payload = buildRedactedOutboundPayload(input, policy);
 
       let rawStep: ModelStep;
@@ -85,10 +91,11 @@ export function createLivePilotModel(options: LivePilotModelOptions): ModelPort 
           payload,
           deadlineMs: policy.deadlineMs,
           fetchImpl: options.fetchImpl,
+          signal,
         });
       } catch (error) {
         if (error instanceof ProviderTransportError && FALLBACK_TRANSPORT_CODES.has(error.code)) {
-          return runFallback(input);
+          return runFallback(input, signal);
         }
         throw error;
       }

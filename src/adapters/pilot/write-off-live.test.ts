@@ -29,6 +29,7 @@ import { readPilotLosses } from "./losses-read";
 import { commitPhysicalRequest } from "./physical-ledger";
 import { readWindowLosses } from "./reconciliation/live-window-losses";
 import { readReferencedEvents } from "./reconciliation/live-window-read-pages";
+import { readStockRecord } from "./reconciliation/live-window-stock";
 
 describe.skipIf(!runLive).sequential("write-offs, sales and comps against the live schema, RLS and Auth", () => {
   test("three bottles: a write-off and its undo, an open remainder, a sale, a comp and the losses that remain", async () => {
@@ -106,6 +107,18 @@ describe.skipIf(!runLive).sequential("write-offs, sales and comps against the li
       const written = (await history(second)).events.at(-1)!;
       const [row] = await readReferencedEvents(client, scope, [written.eventId]);
       expect(named.writeOffs.find((item) => item.id === row.movement_id)?.reason_code).toBe("corked");
+
+      // Today's stock with every later change taken back: three sealed bottles before the first write-off, one now.
+      const [firstEnd] = await readReferencedEvents(client, scope, [ended.events.at(-1)!.eventId]);
+      const start = new Date(Date.parse(firstEnd.occurred_at) - 1).toISOString();
+      const stock = await readStockRecord(client, scope, start, []);
+      const lot = { lotId, packageId: seeded.ids.catalog.packageId, packages: 3, receivedMicros: BigInt(0), recorded: true, reversedMicros: null };
+      const heldAt = (time: number) => {
+        const held = stock!(lot, BigInt(time) * BigInt(1000))!;
+        return { sealed: [...held.sealed.values()].reduce((sum, count) => sum + count, 0), open: held.openBottles.size };
+      };
+      expect(heldAt(Date.parse(start))).toEqual({ sealed: 3, open: 0 });
+      expect(heldAt(Date.parse(range.to))).toEqual({ sealed: 1, open: 0 });
 
       // Another account: no losses, no comp rows, and no write-off.
       const outsider = await signIn(seeded, "noGrant");
