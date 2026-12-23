@@ -16,8 +16,7 @@ function clearCopy(scope: PilotScopeView, operationKey: string | null): boolean 
 /**
  * Opens a prepared row for changes again. The caller must know that nothing is in stock under the row's operation key,
  * or give the row a new one with `reopenRow`. The browser's copy of the request goes first: a copy left behind for a
- * row that is open again would stop the whole list. `rechoose` also takes away a wine that can't be saved any more. That is
- * a second write, because storage takes a prepared row back only exactly as it was.
+ * row that is open again would hold up the whole list. `rechoose` also takes away a wine that can't be saved any more, in a second write.
  */
 export function releaseRow(scope: PilotScopeView, delivery: Rows, row: { id: string; operationKey: string | null }, cleared: () => void, rechoose = false): boolean {
   if (!clearCopy(scope, row.operationKey)) return false;
