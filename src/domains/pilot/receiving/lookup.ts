@@ -53,6 +53,14 @@ export function normalizeIdentityText(value: string): string {
     .trim();
 }
 
+/**
+ * One name without case, accents and punctuation, but with the letters of every script, which the lookup leaves out.
+ * Compare the producer and the wine apart: "Hill" with "Farm Red" is not "Hill Farm" with "Red", though the lookup finds one for the other.
+ */
+export function nameLetters(name: string): string {
+  return name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+}
+
 /** The canonical identity of an approved row: producer, wine, vintage, volume. */
 export function canonicalIdentityOf(row: ApprovedCatalogRow): string {
   return normalizeIdentityText(

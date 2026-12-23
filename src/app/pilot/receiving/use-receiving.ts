@@ -12,6 +12,7 @@ import { isFinishedReceipt, isRecordedReceipt } from "@/domains/pilot/receiving/
 import { isNote, NOTE } from "./receiving-notes";
 import { useReceivingCost } from "./use-receiving-cost";
 import type { ReceiptSubmission } from "./receiving-api";
+import { askWhenSplit } from "./missing-wine/details";
 import { saveRows, type SaveResult } from "./delivery-list/save-run";
 import { releaseRow, reopenRow } from "./delivery-list/release-row";
 import { clearSetupStorage } from "../setup/setup-api";
@@ -237,8 +238,8 @@ export function useReceiving(initialScope?: Selection) {
       ++generationRef.current; applyContext(outcome.state);
     } else if (outcome.kind === "error") setNotice(outcome.message);
     else {
-      setLookup(outcome.result);
-      const nextAttempt = outcome.result.kind === "exact" ? { candidate: outcome.result.candidate, operationKey: globalThis.crypto.randomUUID() } : null;
+      const found = askWhenSplit(outcome.result, query, delivery.row, delivery.draft); setLookup(found);
+      const nextAttempt = found.kind === "exact" ? { candidate: found.candidate, operationKey: globalThis.crypto.randomUUID() } : null;
       if (draftRef.current) {
         const draft = { ...draftRef.current, attempt: nextAttempt }; draftRef.current = draft;
         if (nextAttempt && !delivery.bind(nextAttempt.candidate, nextAttempt.operationKey, draft.query, draft.packageCount, draft.sourceRef)) {

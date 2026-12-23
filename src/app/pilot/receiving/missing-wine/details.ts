@@ -1,7 +1,7 @@
 import type { AddWinesResult, WineLine } from "@/domains/setup/onboarding-contract";
 import { caseWord, packNotation, readDeliveryList, VOLUME, type NamedColumns } from "@/domains/pilot/receiving/delivery-import";
 import type { DeliveryDraft, DeliveryRow } from "@/domains/pilot/receiving/delivery-review";
-import { normalizeIdentityText } from "@/domains/pilot/receiving/lookup";
+import { nameLetters, normalizeIdentityText } from "@/domains/pilot/receiving/lookup";
 import { isTruncatedLookup, type LookupCandidateView, type LookupResultView } from "../receiving-api";
 
 /** The longest search the lookup route takes. */
@@ -57,10 +57,19 @@ function endOf(wine: Identity): string {
 }
 /** What the lookup compares, at full length. */
 const identityOf = (wine: Identity) => `${normalizeIdentityText(`${wine.producer} ${wine.wine}`)} ${endOf(wine)}`.trim();
-/** The names without case, accents and punctuation, but with the letters of every script, which the lookup leaves out. The producer and the wine
- * stay apart: "Hill" with "Farm Red" is not "Hill Farm" with "Red". */
-const lettersOf = (wine: Identity) => [wine.producer, wine.wine].map((name) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim()).join("\n");
+const lettersOf = (wine: Identity) => [wine.producer, wine.wine].map(nameLetters).join("\n");
 const namesOf = (item: LookupCandidateView) => ({ ...item, producer: item.producerName, wine: item.wineName });
+
+/**
+ * An exact answer for a row's own words becomes a question when the list's columns split the producer and the wine in another
+ * way: the lookup joins the two, so it can't tell. The wine column may go on with a year or a size.
+ */
+export function askWhenSplit(result: LookupResultView, words: string, row: DeliveryRow | null, draft: DeliveryDraft | null): LookupResultView {
+  if (result.kind !== "exact" || !row || normalizeIdentityText(words) !== normalizeIdentityText(row.sourceProduct)) return result;
+  const named = namedColumns(draft).get(row.sourceRow), { candidate } = result;
+  if (!named || nameLetters(named.producer) === nameLetters(candidate.producerName) && `${nameLetters(named.wine)} `.startsWith(`${nameLetters(candidate.wineName)} `)) return result;
+  return { kind: "ambiguous", confirmable: false, reason: "no_exact_identity", candidates: [candidate] };
+}
 
 /** Every wine in an answer that the lookup takes for this one. More than one of them can't be received. */
 function sameAs(result: LookupResultView, wine: Identity): LookupCandidateView[] {

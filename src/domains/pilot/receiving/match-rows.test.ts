@@ -125,6 +125,19 @@ describe("matchDeliveryRows", () => {
     // Without the columns nobody can tell which of the two is meant.
     expect((await match("Estate Red 2019", [swapped, right])).preselected).toBe(false);
   });
+  it.each([
+    ["Casa", "Del Sol", "Casa Del", "Sol"], ["Casa", "Casa Sol", "Casa Casa", "Sol"], ["Ch. Casa", "Del Sol", "Château Casa Del", "Sol"], ["Casa", "Del Sol 2019", "Casa Del", "Sol"],
+  ])("offers but does not preselect %s / %s for %s / %s, where the producer ends elsewhere", async (producer, name, listedProducer, listedName) => {
+    const listed = wine(listedProducer, listedName, 2019);
+    const [result] = await matchDeliveryRows({ scope, rows: [{ id: "row", text: `${producer} ${name} 2019 750 ml`, producer, wine: name }] }, { catalog: { listApproved: async () => [listed] } });
+    expect(result).toMatchObject({ preselected: false, suggestions: [{ candidate: { packageId: listed.packageId }, differs: ["producer"], confirmable: true }] });
+  });
+  it("still preselects a producer that differs only in accents, case, commas or a usual short form", async () => {
+    for (const producer of ["CHATEAU, Casa del", "Ch. Casa Del"]) {
+      const [result] = await matchDeliveryRows({ scope, rows: [{ id: "row", text: `${producer} Sol 2019 750 ml`, producer, wine: "Sol" }] }, { catalog: { listApproved: async () => [wine("Château Casa Del", "Sol", 2019)] } });
+      expect(result.preselected).toBe(true);
+    }
+  });
   it("still matches when the wine column repeats the producer", async () => {
     const [result] = await matchDeliveryRows({ scope, rows: [{ id: "row", text: "Example Estate River Red 2019 750 ml", producer: "Example Estate", wine: "Example Estate River Red" }] }, { catalog: { listApproved: async () => [red19] } });
     expect(result.preselected).toBe(true);

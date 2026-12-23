@@ -1,6 +1,6 @@
 import { parseVolume } from "@/domains/setup/wine-csv";
 import { CASE_WORDS, VOLUME, withoutPack, type NamedColumns } from "./delivery-import";
-import { canonicalIdentityOf, normalizeIdentityText, type LookupCandidate, type LookupPorts } from "./lookup";
+import { canonicalIdentityOf, nameLetters, normalizeIdentityText, type LookupCandidate, type LookupPorts } from "./lookup";
 import type { PilotScope } from "./types";
 
 /**
@@ -21,7 +21,7 @@ export type RowMatch = { id: string; suggestions: RowSuggestion[]; /** The first
 /** `producer` and `wine` are given together, when the list has them in columns of their own. */
 export type MatchQuestion = { id: string; text: string } & Partial<NamedColumns>;
 
-type Entry = { candidate: LookupCandidate; producer: string[]; wine: string[]; all: string[]; names: Set<string>; label: string; confirmable: boolean };
+type Entry = { candidate: LookupCandidate; /** The producer in full, small words too. */ producerName: string; producer: string[]; wine: string[]; all: string[]; names: Set<string>; label: string; confirmable: boolean };
 /** Everything the row says about each: two answers at once are kept, because then neither is certain. */
 type Reading = { words: string[]; years: number[]; nonVintage: boolean; volumeMl: number | null; kinds: string[]; /** How often it says "case". */ cases: number };
 
@@ -44,6 +44,9 @@ const KINDS: [RegExp, string][] = [
 function wordsOf(text: string): string[] {
   return normalizeIdentityText(text).split(" ").filter((word) => word !== "" && !FILLER.has(word)).map((word) => SHORT[word] ?? word);
 }
+
+/** A producer in full, with only the usual short forms written out. Small words count here: "Casa" with "Del Sol" is not "Casa Del" with "Sol". */
+const producerOf = (name: string) => nameLetters(name).split(" ").map((word) => SHORT[word] ?? word).join(" ");
 
 /** What a supplier's own words say: the name, the vintage and the size, with bottles-per-case notation set aside. */
 export function readRowText(input: string): Reading {
@@ -139,7 +142,7 @@ function kindOf({ kinds, cases }: Reading, { candidate, all }: Entry): Said {
 
 type Scored = RowSuggestion & { score: number; label: string; unsaid: boolean; kindUnsaid: boolean };
 /** `producer` and `wine` are set when the list has them in columns of their own. */
-type Comparisons = { all: Compare; producer: Compare | null; wine: Compare | null };
+type Comparisons = { all: Compare; producer: Compare | null; producerName: string | null; wine: Compare | null };
 function score(reading: Reading, compare: Comparisons, entry: Entry): Scored | null {
   const producer = (compare.producer ?? compare.all).row(entry.producer);
   const wine = (compare.wine ?? compare.all).row(entry.wine);
@@ -150,7 +153,7 @@ function score(reading: Reading, compare: Comparisons, entry: Entry): Scored | n
   if (name < MIN_NAME_SCORE) return null;
   const vintage = vintageOf(reading, entry), size = sizeOf(reading, entry), kind = kindOf(reading, entry);
   const differs: SuggestionField[] = [];
-  if (producer < 1 || compare.producer && compare.producer.said(entry.producer) < 1) differs.push("producer");
+  if (producer < 1 || compare.producerName !== null && compare.producerName !== entry.producerName) differs.push("producer");
   if (wine < 1 || explained < 1) differs.push("wine");
   // A list that leaves the vintage out may mean any year, so a dated wine is a question for the person.
   if (vintage === "differs" || vintage === "unsaid" && entry.candidate.vintageKind === "year") differs.push("vintage");
@@ -168,7 +171,7 @@ function entriesOf(rows: LookupCandidate[]): Entry[] {
   return rows.filter((row) => !seen.has(row.canonicalIdentity) && seen.add(row.canonicalIdentity)).map((candidate) => {
     const producer = wordsOf(candidate.producerName), wine = wordsOf(candidate.wineName);
     const all = [...producer, ...wine];
-    return { candidate, producer, wine, all, names: new Set(all),
+    return { candidate, producerName: producerOf(candidate.producerName), producer, wine, all, names: new Set(all),
       label: [...new Set(all)].sort().join(" "), confirmable: times.get(candidate.canonicalIdentity) === 1 };
   });
 }
@@ -190,7 +193,7 @@ function rankSuggestions(row: MatchQuestion, entries: Entry[]): RowMatch {
   const reading = readRowText(row.text);
   if (reading.words.length === 0) return { id: row.id, preselected: false, suggestions: [] };
   const named = row.producer?.trim() && row.wine?.trim();
-  const compare: Comparisons = { all: compareWords(reading), producer: named ? compareWords(readRowText(row.producer!)) : null, wine: named ? compareWords(readRowText(row.wine!)) : null };
+  const compare: Comparisons = { all: compareWords(reading), producer: named ? compareWords(readRowText(row.producer!)) : null, producerName: named ? producerOf(row.producer!) : null, wine: named ? compareWords(readRowText(row.wine!)) : null };
   const top: Scored[] = [];
   let best: Scored | undefined;
   let agreeing = 0;

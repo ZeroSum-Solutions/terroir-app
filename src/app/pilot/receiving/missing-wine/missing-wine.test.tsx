@@ -274,6 +274,22 @@ describe("a wine the list already has under another spelling", () => {
   });
 });
 
+describe("a row searched under its own words", () => {
+  const split = "Producer,Wine,Vintage,Size,Qty,Invoice\nHill Farm,Red,2019,750 ml,6,INV-7";
+  const look = async (words?: string) => { await click("Match row 2 to a wine"); if (words) await put(container.querySelector<HTMLElement>("#receiving-query"), words); await click("Find wine"); };
+  it("asks before it takes a wine whose producer ends elsewhere, and keeps it on offer", async () => {
+    catalog = [wine(1, "Hill", "Farm Red")]; await load(split); const before = storedRows(); expect(row(2).textContent).not.toContain("Goes in as"); await look();
+    expect(row(2).textContent).not.toContain("Goes in as"); expect(container.querySelector("[data-pilot-receiving-confirm]")).toBeNull(); expect(text()).toContain("Is this the wine?"); expect(storedRows()).not.toContain("approvalId"); expect(before).not.toContain("approvalId");
+    await click("Choose this wine"); expect(row(2).textContent).toContain("Goes in as Hill Farm Red · 2019");
+  });
+  it("takes the wine at once when the producer and the name agree, also with a year in the wine column", async () => {
+    catalog = [wine(1, "Hill Farm", "Red")]; await load("Producer,Wine,Qty,Invoice\nHILL FARM,Red 2019 750 ml,6,INV-7"); await look(); expect(row(2).textContent).toContain("Goes in as Hill Farm Red"); expect(text()).not.toContain("Is this the wine?"); expect(container.querySelector("[data-pilot-receiving-confirm]")).not.toBeNull();
+  });
+  it("takes the wine at once for other words the person typed", async () => {
+    catalog = [wine(1, "Hill", "Farm Red"), wine(2, "Third House", "Another")]; await load(split); await look("Third House Another 2019 750 ml"); expect(row(2).textContent).toContain("Goes in as Third House Another");
+  });
+});
+
 describe("the missing-wine step of the single search", () => {
   it("goes away with the search when an edit in the list empties the entry form", async () => {
     await load(); await click("Something differs in row 3"); await click("Match row 3 to a wine"); await click("Find wine"); expect(find(inSearch("Add this wine for row 3"))).toBeDefined();
