@@ -1,5 +1,7 @@
 "use client";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
+import { readFetch } from "@/lib/pilot/read-fetch";
+import { useRetryOnReconnect } from "../shell/connection-notice";
 import { createWorkspaceAccess, WorkspaceAccessContext, useWorkspaceAccess } from "../service/workspace-access";
 import styles from "../service/pilot-flow.module.css";
 import Image from "next/image";
@@ -59,7 +61,7 @@ export function CollectionClient({ selector }: {
     useEffect(() => {
         const abort = new AbortController(), generation = access.generation;
         const current = () => !abort.signal.aborted && access.generation === generation;
-        void fetch(`/api/pilot/collection${selector}`, { cache: "no-store", credentials: "same-origin", signal: abort.signal }).then(async response => {
+        void readFetch(`/api/pilot/collection${selector}`, { cache: "no-store", credentials: "same-origin", signal: abort.signal }).then(async response => {
             const body: unknown = await response.json(); if (!current()) return;
             const parsed = collectionWorkspaceSchema.safeParse(body);
             if (response.ok && parsed.success) {
@@ -77,7 +79,9 @@ export function CollectionClient({ selector }: {
     const generation = access.generation;
     useLayoutEffect(() => { access.grant(available); }, [access, available, generation]);
     const lease = useMemo(() => ({ access, generation, allowed: available }), [access, generation, available]);
-    if (!data || data.identity !== identity)
+    const empty = !data || data.identity !== identity;
+    useRetryOnReconnect(empty && block === "unavailable", refresh);
+    if (empty)
         return <CollectionGate block={data ? null : block} retained={retained} refresh={refresh}/>;
     const hidden = request.visibility && !available;
     return <><section hidden={available}><p role="status">{notice || "Checking your access…"}</p>{resolved?.revision === request.revision && <PressButton onClick={refresh}>Try again</PressButton>}</section>
