@@ -40,7 +40,8 @@ const selection = (client: ReceivingDb, source: Source<Base>, scope: CustodyScop
   client.from(source.table).select(source.columns).eq("owner_tenant_id", scope.tenantId).eq("venue_id", scope.venueId);
 type Query = ReturnType<typeof selection>;
 
-class PosWindowTooLarge extends Error {}
+/** More rows than one read may return. Trying again can't help. */
+export class PosWindowTooLarge extends Error {}
 
 /** Pages by id until an empty page: the server may cap a page below what was asked for. */
 async function readRows<T extends Base>(client: ReceivingDb, scope: CustodyScope, source: Source<T>, narrow: (query: Query) => Query, limit: number): Promise<T[]> {
@@ -155,5 +156,5 @@ export async function readPosWindow(client: ReceivingDb, scope: CustodyScope, un
   for (const days of NARROWER_DAYS) {
     try { return await readDays(client, scope, until, now, days); } catch (error) { if (!(error instanceof PosWindowTooLarge)) throw error; }
   }
-  throw new Error("pos_read_unavailable");
+  throw new PosWindowTooLarge("pos_read_too_large");
 }

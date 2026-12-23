@@ -124,6 +124,10 @@ describe("sales and pours read in a window of dates", () => {
     expect(ids(read.observations)).toEqual([id(100)]); expect(read.period!.shortened).toBe(true);
   });
 
+  it("says a day with too many sales can't be read, not that the read failed", async () => {
+    await expect(readPosWorkspace(database({ pilot_pos_observations: many(5_001, 100_000, n => saleRow(n, "2026-12-22T09:00:00Z")) }).client, actorUserId, scope, null, now)).rejects.toThrow("pos_read_too_large");
+  });
+
   it("refuses the read when sales access is taken away before it ends", async () => {
     await expect(readPosWorkspace(database({ scope_grants: [] }).client, actorUserId, scope, null, now)).rejects.toThrow("pos_read_denied");
   });

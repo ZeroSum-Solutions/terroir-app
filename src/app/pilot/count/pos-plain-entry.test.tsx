@@ -130,6 +130,10 @@ describe("a till record that is already saved", () => {
     expect(outcome).toContain("If it is the same sale, clear this and do not enter it again. Only use a new version for a later void, refund or correction.");
     expect(outcome.indexOf("same sale")).toBeLessThan(outcome.indexOf("new version"));
   });
+  it("is not called a repeat right after it is saved", async () => {
+    await saleForm(); await fill("Till record number", "Register-sale-42"); await fill("When it happened", "2026-12-20T19:30"); expect(has("This till record is already saved")).toBe(true);
+    await save(); expect(has("Sales record saved")).toBe(true); expect(has("This till record is already saved")).toBe(false);
+  });
   it("may be on other dates when it isn't on screen", async () => {
     await enter("Till-9"); expect(has("This till record is already saved")).toBe(false); await save();
     expect(has("This till record may already be saved, perhaps on dates not shown below. If it is the same sale, clear this and do not enter it again.")).toBe(true);
@@ -212,6 +216,11 @@ describe("dates shown", () => {
     serve(() => Response.json({ ...latest, scope: other })); await act(async () => root.render(<PosPanel actorUserId={actorUserId} scope={other} />));
     await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
     expect(reads.length).toBeGreaterThan(before); expect(reads.slice(before).join()).not.toContain("until=");
+  });
+
+  it("says trying again won't help when older dates hold too many records", async () => {
+    await openPeriods(url => url.includes("until=") ? Response.json({}, { status: 413 }) : undefined); await click("Show older sales");
+    expect(has("Trying again won’t help.")).toBe(true); expect(has("Showing sales and pours since")).toBe(true);
   });
 
   it("says when a saved sale is from other dates than the ones shown", async () => {

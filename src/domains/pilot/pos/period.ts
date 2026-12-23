@@ -6,5 +6,7 @@ import type { PosPeriod } from "./contract";
  */
 export const POS_OVERLAP_HOURS = 12;
 
+export const POS_TOO_LARGE_MESSAGE = "This venue has more records than this screen can load at once, so sales can’t be shown. Trying again won’t help. Your records are kept and stock is not affected.";
+
 /** The end of the next older period. */
 export const olderPosUntil = (period: Pick<PosPeriod, "from">) => new Date(Date.parse(period.from) + POS_OVERLAP_HOURS * 3_600_000).toISOString();
