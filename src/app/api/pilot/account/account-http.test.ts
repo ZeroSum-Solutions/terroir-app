@@ -140,6 +140,15 @@ describe("whose password", () => {
     expect(calls).toEqual([]);
   });
 
+  it("refuses with 403 when either origin is null or unusable, and never throws", async () => {
+    for (const from of ["null", "not an origin", ""]) expect((await change(typed, from)).status).toBe(403);
+    for (const app of ["foo://localhost/", "not a url", "http://app.example.test", `${origin}/path`]) {
+      vi.stubEnv("NEXT_PUBLIC_APP_URL", app);
+      for (const from of ["null", app, origin]) expect((await change(typed, from)).status, `${app} ${from}`).toBe(403);
+    }
+    expect(calls).toEqual([]);
+  });
+
   it("answers 401 when signed out and 503 when Auth cannot say, changing nothing and leaving the cookie", async () => {
     expect((await change()).status).toBe(401);
     for (const [reply, status] of [[refusal(403, "session_not_found"), 401], [refusal(403), 503], [refusal(502), 503], [unreachable, 503]] as const) {

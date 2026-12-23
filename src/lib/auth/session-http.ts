@@ -3,9 +3,18 @@ import { getAppOrigin } from "@/lib/auth/redirects";
 /** What Auth calls report. Their own words never reach a person or a response. */
 export type AuthFailure = { status?: number; code?: string; name?: string };
 
+/**
+ * False, never an exception, when either origin is missing or unusable. "null" is what a sandboxed page sends, and
+ * also the origin of an app address with an odd scheme, so it never counts as a match.
+ */
 export function isSameOrigin(request: Request): boolean {
   const origin = request.headers.get("origin");
-  return origin !== null && origin === getAppOrigin();
+  if (origin === null || origin === "null") return false;
+  try {
+    return origin === getAppOrigin();
+  } catch {
+    return false;
+  }
 }
 
 /** 429: Auth is throttling. 503: Auth gave no usable answer. 401: Auth answered and refused. */

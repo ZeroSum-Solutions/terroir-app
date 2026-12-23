@@ -57,6 +57,15 @@ describe("DELETE /api/pilot/session", () => {
     expect(sent().map(([what]) => what)).toEqual(["GET user", "GET user"]); expect(written).toEqual([]);
   });
 
+  it("refuses with 403 when either origin is null or unusable, and never throws", async () => {
+    for (const from of ["null", "not an origin", ""]) expect((await leave("", from)).status).toBe(403);
+    for (const app of ["foo://localhost/", "not a url", "http://app.example.test", `${origin}/path`]) {
+      vi.stubEnv("NEXT_PUBLIC_APP_URL", app);
+      for (const from of ["null", app, origin]) expect((await leave("", from)).status, `${app} ${from}`).toBe(403);
+    }
+    expect(calls).toEqual([]);
+  });
+
   it("never reports every device signed out unless Auth said so", async () => {
     for (const [reply, status] of [[refusal(401), 401], [refusal(403, "session_not_found"), 401], [refusal(404, "user_not_found"), 401], [refusal(403), 503], [refusal(404), 503], [refusal(503), 503], [refusal(429), 503], [unreachable, 503]] as const) {
       await signInAs(alice); replies.set(EVERYWHERE, reply);
