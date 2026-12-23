@@ -3,7 +3,7 @@ import { z } from "zod";
 import { SETUP_REFUSALS } from "@/domains/setup/onboarding-contract";
 
 /**
- * Stock levels (migration 0184): how many sealed packages of one wine a venue wants to keep at least. A level is
+ * Stock levels (migration 0183): how many sealed packages of one wine a venue wants to keep at least. A level is
  * advice: nothing that reads one may create an order, a receipt or a proposal. Null means no level, never zero.
  */
 export const MAX_STOCK_LEVEL = 9999;

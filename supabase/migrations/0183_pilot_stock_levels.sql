@@ -1,4 +1,4 @@
--- 0184: stock levels. For one wine (package) at one venue, how many sealed packages people want to keep at least.
+-- 0183: stock levels. For one wine (package) at one venue, how many sealed packages people want to keep at least.
 -- Additive. Requires 0175 (setup_internal), 0167 (can_manage_places), 0164 (grant gate), 0154 (stock scope) and
 -- 0153 (stock_internal.immutable_history). Changes no earlier object.
 --

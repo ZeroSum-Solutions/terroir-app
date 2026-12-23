@@ -1,4 +1,4 @@
--- 0184 stock levels. Run as postgres against the bootstrapped candidate; rollback-only, synthetic rows only.
+-- 0183 stock levels. Run as postgres against the bootstrapped candidate; rollback-only, synthetic rows only.
 -- Single-session behaviour: who reads and who writes by role, set, change and clear, stale saves, request-key replay,
 -- the venue's list, history, row security and grants. Two saves at once need two sessions and are not covered here.
 -- The runner (scripts/db/sql-suites.mjs) wraps this file in BEGIN ... ROLLBACK.

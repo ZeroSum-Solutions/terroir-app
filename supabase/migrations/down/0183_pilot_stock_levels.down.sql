@@ -1,4 +1,4 @@
--- Down 0184: refuse while any wine has a level or a history of one. A person chose them and they cannot be worked out again.
+-- Down 0183: refuse while any wine has a level or a history of one. A person chose them and they cannot be worked out again.
 -- Without them the objects go, with the stored replies of saves that changed nothing.
 lock table public.pilot_stock_levels,public.pilot_stock_level_changes,public.pilot_stock_level_requests in access exclusive mode;
 do $$begin

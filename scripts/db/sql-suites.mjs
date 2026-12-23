@@ -91,8 +91,8 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
   name: "0177_write_off_guards", up: "supabase/migrations/0177_write_off_guards.sql",
   down: "supabase/migrations/down/0177_write_off_guards.down.sql",
 }, {
-  name: "0184_pilot_stock_levels", up: "supabase/migrations/0184_pilot_stock_levels.sql",
-  down: "supabase/migrations/down/0184_pilot_stock_levels.down.sql",
+  name: "0183_pilot_stock_levels", up: "supabase/migrations/0183_pilot_stock_levels.sql",
+  down: "supabase/migrations/down/0183_pilot_stock_levels.down.sql",
 }];
 
 /** Python source-contract suites governing multi-session concurrency folders. */
