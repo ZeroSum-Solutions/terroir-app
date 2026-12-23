@@ -10,6 +10,7 @@ import { useDeliveryReview } from "./use-delivery-review";
 import { deliveryIssues, zeroDeliveryRow } from "@/domains/pilot/receiving/delivery-review";
 import { isFinishedReceipt, isRecordedReceipt } from "@/domains/pilot/receiving/delivery-storage";
 import { isNote, NOTE } from "./receiving-notes";
+import { comesFirst } from "./cost-discard";
 import { useReceivingCost } from "./use-receiving-cost";
 import { saveRows, type SaveResult } from "./delivery-list/save-run";
 import { rechooseRefused, releaseRow, reopenRow } from "./delivery-list/release-row";
@@ -163,7 +164,10 @@ export function useReceiving(initialScope?: Selection) {
   }, legacyPending !== null, () => setRecorded(previous => {
     if (!previous) return null;
     try { return Object.prototype.hasOwnProperty.call(JSON.parse(previous.canonicalSubmission), "cost") ? null : previous; } catch { return null; }
-  }));
+  }), (operationKey) => { // The caller reads the kept list afterwards, so nothing is answered here. A list this browser couldn’t keep is tried once more first.
+    const rows = accessActions.current?.delivery; rows?.resumeAccess();
+    if (rows && !rows.release(operationKey) && rows.retryRetention()) rows.release(operationKey);
+  });
   const privateRecord = cost.record && (cost.record.state === "prepared" || cost.record.state === "recorded") ? cost.record : null;
   const privateSubmission = privateRecord?.submission && privateRecord.draft.attempt ? { version: 1 as const, scope: privateRecord.scope,
     candidate: privateRecord.draft.attempt.candidate,
@@ -340,7 +344,7 @@ export function useReceiving(initialScope?: Selection) {
     }
   }
 
-  const costOpen = Boolean(cost.draft) || privateRecord !== null || cost.hasBoundPending;
+  const costOpen = Boolean(cost.draft) && cost.record?.state !== "abandoned" || privateRecord !== null || cost.hasBoundPending;
   /** Saves checked rows of the delivery list, each as its own receipt, through the same steps as `confirm` without a cost. */
   async function saveList(ids: readonly string[], goOn?: () => Promise<boolean>) {
     if (!scope?.actorUserId || recoveryBlocked || costBlocked || costOpen || selectingRef.current || workingRef.current !== null) return;
@@ -382,14 +386,9 @@ export function useReceiving(initialScope?: Selection) {
     canReviewRow: () => draftRef.current !== null && !pending && !recoveryBlocked && !costBlocked && !selectingRef.current && workingRef.current === null,
     reviewRow: (row: { product: string; packageCount: string; sourceRef: string }) => { edit({ query: row.product, packageCount: row.packageCount, sourceRef: row.sourceRef, attempt: null }); setLookup(null); setRecorded(null); },
     receiveAnother: () => { edit({ query: "", packageCount: "1", sourceRef: "", attempt: null }); setLookup(null); setRecorded(null); },
-    cost: { ...cost, abandon: async () => {
-      const prepared = cost.record?.state === "prepared" ? cost.record.submission?.operationKey ?? null : null;
-      const ok = await cost.abandon();
-      if (ok && prepared && !delivery.release(prepared)) { setRecoveryBlocked(true); setNotice("The unsent cost was discarded, but this browser couldn’t open its row for changes again."); }
-      return ok;
-    }, retryRetention: async () => { const generation = generationRef.current; const saved = await cost.retryRetention(); if (saved && generation === generationRef.current && draftRef.current && saveReceivingDraft(draftRef.current)) { setRecoveryBlocked(false); setNotice(null); } return saved; } },
+    cost: { ...cost, retryRetention: async () => { const generation = generationRef.current; const saved = await cost.retryRetention(); if (saved && generation === generationRef.current && draftRef.current && saveReceivingDraft(draftRef.current)) { setRecoveryBlocked(false); setNotice(null); } return saved; } },
     // A search from before the list was loaded belongs to no row of it.
-    delivery: { ...delivery, importText: (text: string) => { const loaded = delivery.importText(text); if (loaded) setLookup(null); return loaded; } }, notice: notice ?? cost.notice ?? delivery.notice, recorded: access !== "verified" || recorded && (() => { try { return "cost" in JSON.parse(recorded.canonicalSubmission) && !cost.canExposePrivate; } catch { return true; } })() ? null : recorded, busy, pending: access === "verified" && (!cost.hasBoundPending || cost.canExposePrivate) ? pending : null, hasBoundPending: cost.hasBoundPending || legacyPending !== null, recoveryBlocked: recoveryBlocked || costBlocked, interacted, selectingKey, search, confirm,
+    delivery: { ...delivery, importText: (text: string) => { const loaded = delivery.importText(text); if (loaded) setLookup(null); return loaded; } }, notice: (comesFirst(cost.notice) ? null : notice) ?? cost.notice ?? delivery.notice, recorded: access !== "verified" || recorded && (() => { try { return "cost" in JSON.parse(recorded.canonicalSubmission) && !cost.canExposePrivate; } catch { return true; } })() ? null : recorded, busy, pending: access === "verified" && (!cost.hasBoundPending || cost.canExposePrivate) ? pending : null, hasBoundPending: cost.hasBoundPending || legacyPending !== null, recoveryBlocked: recoveryBlocked || costBlocked, interacted, selectingKey, search, confirm,
     selectContext: (chosen: PilotScopeView) => loadContext(chosen, true),
     reloadContext: () => loadContext(initialScope),
   };
