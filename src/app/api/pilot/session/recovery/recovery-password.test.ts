@@ -41,6 +41,15 @@ describe("saving the new password", () => {
     expect(response.headers.has("set-cookie")).toBe(false);
   });
 
+  it.each(["", "off", "true"])("refuses a link while the switch is %j, and never asks Auth about it", async (value) => {
+    vi.stubEnv("TERROIR_PASSWORD_RESET", value);
+    const refused = await save();
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toMatchObject({ code: "NOT_OFFERED" });
+    expect(fake.calls.verifyOtp).not.toHaveBeenCalled();
+    expect(sent()).toEqual([]);
+  });
+
   it.each([
     ["different passwords", { ...good, confirm: "another-password" }, "PASSWORD_MISMATCH"],
     ["seven characters", { ...good, password: "seven77", confirm: "seven77" }, "PASSWORD_SHORT"],

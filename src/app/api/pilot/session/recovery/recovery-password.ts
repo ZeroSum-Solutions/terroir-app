@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { clearSessionCookies, endOwnSession, endSessions, pinSession, setPassword } from "@/lib/auth/pinned-session";
+import { passwordResetOn } from "@/lib/auth/password-reset-switch";
 import { classifyAuthError, isSameOrigin, isSessionEnded, type AuthFailure } from "@/lib/auth/session-http";
 import type { FailureCode } from "@/lib/observability/failure-codes";
 import { reportFailure } from "@/lib/observability/failure-report";
@@ -69,6 +70,8 @@ export async function recoveryPasswordRoute(request: Request, deps: { auth: () =
   let token: string | undefined;
   try {
     if (!isSameOrigin(request)) return refuse("NOT_ALLOWED");
+    // The switch closes both steps, so a link that was sent before it went off stops working too.
+    if (!passwordResetOn()) return refuse("NOT_OFFERED");
     const body = await readRecoveryBody(request, passwordSchema, "REQUEST_INVALID");
     if ("response" in body) return body.response;
     const problem = newPasswordProblem(body.data.password, body.data.confirm);
