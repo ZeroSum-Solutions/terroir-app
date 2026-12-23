@@ -21,6 +21,7 @@ export const SIMULATED_UNKNOWN_ITEM = { itemKey: "sim-901", itemLabel: "Tonight'
 
 export type SimulatedTillOptions = {
   venueId: string;
+  /** Up to 40 characters. It is part of every line id, so two seeds never share one. */
   seed: string;
   /** The date the evening starts, YYYY-MM-DD. */
   serviceDate: string;
@@ -50,6 +51,7 @@ function simulateEvening({ venueId, seed, serviceDate, timeZone, currency = "USD
   const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(serviceDate);
   const clock = venueClock(timeZone);
   if (!day || !clock) throw new Error("The simulated till needs a date (YYYY-MM-DD) and a named time zone.");
+  if (seed.length > 40 || /[\u0000-\u001f\u007f-\u009f]/.test(seed)) throw new Error("The simulated till's seed can be up to 40 characters, with no line breaks or tabs.");
   const roll = dice(JSON.stringify([venueId, seed, serviceDate]));
   const glasses = SIMULATED_TILL_ITEMS.filter((item) => item.unit === "glass");
   const bottles = SIMULATED_TILL_ITEMS.filter((item) => item.unit === "bottle");
@@ -61,13 +63,12 @@ function simulateEvening({ venueId, seed, serviceDate, timeZone, currency = "USD
     if (time.kind !== "exact") throw new Error("The simulated evening falls on a date or a clock change it can't use.");
     return time.instant;
   };
-  // Another seed, zone or currency is another evening, so its checks must not share ids with this one.
-  const evening = hash(JSON.stringify([seed, timeZone, currency])).toString(36);
   let check = 0;
+  // Another seed, zone or currency is another evening, so all three are in the id: its checks must not share ids with this one.
   const ring = (item: Item, change: Partial<SalesLine> = {}): SalesLine => {
     check += 1;
     return salesLineSchema.parse({
-      sourceEventId: sourceLineId(`sim-${serviceDate}-${evening}-${check}`, "1"), idOrigin: "source", revision: "r1", revisionSequence: 1,
+      sourceEventId: sourceLineId(`sim-${serviceDate}`, seed, timeZone, currency, String(check), "1"), idOrigin: "source", revision: "r1", revisionSequence: 1,
       itemKey: item.itemKey, itemKeyOrigin: "source", itemLabel: item.itemLabel, quantity: 1, unit: item.unit, status: "sale",
       occurredAt: at(check), unitPrice: { amountMinor: item.price, currency }, ...change,
     });

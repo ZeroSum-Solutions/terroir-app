@@ -7,7 +7,7 @@ export type PilotRouteKind =
 const CANDIDATE_PAGES = new Set([
   "/pilot", "/pilot/receiving", "/pilot/design", "/pilot/start",
   "/pilot/service", "/pilot/count", "/pilot/collection", "/pilot/discovery",
-  "/pilot/today", "/pilot/tour", "/pilot/setup", "/pilot/team",
+  "/pilot/today", "/pilot/tour", "/pilot/setup", "/pilot/team", "/pilot/purchasing",
 ]);
 
 const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
