@@ -71,6 +71,13 @@ describe("who is signed in, in the settings menu", () => {
     answers.workspaces = () => new Response(null, { status: 401 });
     const container = await mount();
     expect(menu(container)).toBeNull(); expect(container.querySelector('a[href="/login"]')).not.toBeNull();
+    // A return to the tab asks again, and nobody is named or offered a sign-out meanwhile.
+    let done!: (response: Response) => void;
+    answers.workspaces = () => new Promise<Response>((resolve) => { done = resolve; });
+    await cameBack();
+    expect(menu(container)).toBeNull(); expect(container.querySelector('a[href="/login"]')).not.toBeNull();
+    await act(async () => done(Response.json({ contexts: [venue] })));
+    expect(email(container)).toBe("first@example.test");
   });
 
   it("still signs out when the venue list or the email can't be read", async () => {

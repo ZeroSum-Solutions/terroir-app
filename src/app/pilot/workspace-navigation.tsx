@@ -49,7 +49,8 @@ export function WorkspaceNavigation() {
     const changed = (event: Event) => {
       // Someone else may be signed in now, so the home page may be left again.
       if (!isPilotVisibilityCheck(event)) attempted.current = null;
-      setState({ kind: "loading" }); setSessionRevision((value) => value + 1);
+      // Signed out stays shown while a return to the tab asks again: there is no one to hide, and no one to sign out.
+      setState((previous) => previous.kind === "signed-out" && isPilotVisibilityCheck(event) ? previous : { kind: "loading" }); setSessionRevision((value) => value + 1);
     };
     window.addEventListener("terroir:session-changed", changed);
     return () => { disposeBridge(); window.removeEventListener("terroir:session-changed", changed); };
