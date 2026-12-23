@@ -39,10 +39,12 @@ export type PilotAssistantSheetProps = {
   onOpenChange?: (open: boolean) => void;
   /** False while the panel around this sheet is hidden, when nothing can be scrolled into place. */
   visible?: boolean;
+  /** Told whether closing this sheet for good would lose anything: words, a chat, or something still under way. */
+  onHoldsWork?: (holds: boolean) => void;
 };
 
 export function PilotAssistantSheet({
-  scope, route, selectedEntity = null, onDropEntity, dropped = null, onDropUsed, onProposalChanged, open, defaultOpen = true, onOpenChange, visible = true,
+  scope, route, selectedEntity = null, onDropEntity, dropped = null, onDropUsed, onProposalChanged, open, defaultOpen = true, onOpenChange, visible = true, onHoldsWork,
 }: PilotAssistantSheetProps) {
   const headingId = useId();
   const inputId = useId();
@@ -55,6 +57,8 @@ export function PilotAssistantSheet({
   });
   const onScreen = { route, entity: selectedEntity };
   const { locked, pending } = state;
+  const holdsWork = locked || state.canStartNew || state.hasQuestions || chats.problem !== null;
+  useEffect(() => onHoldsWork?.(holdsWork), [onHoldsWork, holdsWork]);
   // A starter sends its own words, so it says for itself when they would go again as they were. The message box's note speaks for the same words.
   const inBox = state.resendOf(state.draft), boxNoteId = `${inputId}-resend`;
   const starters = STARTER_PROMPTS.map((starter, index) => {

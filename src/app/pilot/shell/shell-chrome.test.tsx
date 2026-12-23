@@ -83,7 +83,7 @@ describe("pilot shell chrome", () => {
     expect(drawer.hidden).toBe(false);
     expect(drawer.closest("header")).toBeNull();
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
-    expect(drawer.hidden).toBe(true);
+    expect(drawer.isConnected).toBe(false);
     expect(document.activeElement).toBe(trigger);
   });
 

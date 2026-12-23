@@ -22,6 +22,23 @@ describe("time-limited read", () => {
     expect(fetch.mock.calls[0]).toEqual([URL_PATH, { cache: "no-store", credentials: "same-origin", signal: expect.any(AbortSignal) }]);
   });
 
+  it("tells the caller right before every request, also one sent again after a pause, and keeps that from fetch", async () => {
+    const steps: string[] = [];
+    const fetch = vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_, reject) => {
+      steps.push("fetch"); init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason));
+    }));
+    vi.stubGlobal("fetch", fetch);
+    const caller = new AbortController();
+    watch(readFetch(URL_PATH, { cache: "no-store", signal: caller.signal, onSend: () => { steps.push("told"); } }));
+    expect(steps).toEqual(["told", "fetch"]);
+    const resume = pauseReads();
+    await vi.advanceTimersByTimeAsync(0); expect(steps).toHaveLength(2);
+    resume(); await vi.advanceTimersByTimeAsync(0);
+    expect(steps).toEqual(["told", "fetch", "told", "fetch"]);
+    expect(Object.keys(fetch.mock.calls[0][1]!).sort()).toEqual(["cache", "signal"]);
+    caller.abort(); await vi.advanceTimersByTimeAsync(0);
+  });
+
   it("fails a read that never answers at the limit, not before, and stops the request", async () => {
     const fetch = never(); vi.stubGlobal("fetch", fetch);
     const seen = watch(readFetch(URL_PATH));

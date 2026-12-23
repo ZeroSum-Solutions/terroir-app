@@ -1,8 +1,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
-import { confirmedAccountId } from "@/lib/pilot/page-account";
+import { announcePilotSessionChange, isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
+import { confirmAccount, confirmedAccountId } from "@/lib/pilot/page-account";
 import { pauseReads } from "@/lib/pilot/read-fetch";
 import { AccountScreen } from "./account-screen";
 
@@ -180,7 +180,7 @@ describe("another person on the same device", () => {
 
 describe("answers that arrive after the person changed", () => {
   const second = person("b2", "second@example.test");
-  const held = () => { let done!: (response: Response) => void; return { answer: () => new Promise<Response>((resolve) => { done = resolve; }), reply: (code: number, body: unknown = null) => act(async () => done(status(code, body)() as Response)) }; };
+  const held = () => { let done!: (response: Response) => void; return { answer: () => new Promise<Response>((resolve) => { done = resolve; }), reply: (code: number, body: unknown = null) => act(async () => done(status(code, body)() as Response)), now: (response: Response) => done(response) }; };
 
   it("ignores the earlier person's account when it lands before the page has drawn the change", async () => {
     let done!: (response: Response) => void;
@@ -196,6 +196,43 @@ describe("answers that arrive after the person changed", () => {
     });
     expect(sessionStorage.getItem(draft)).toBe("typed"); sessionStorage.clear();
     expect(container.querySelector('[data-testid="account-email"]')?.textContent).toBe("second@example.test");
+  });
+
+  describe("when it lands after a return to the tab, before the page has drawn it", () => {
+    /** Mounts with an unanswered read, returns to the tab, answers the old read at once and leaves the new one open. */
+    async function overtaken(late: Response, before?: string) {
+      if (before) confirmAccount(before);
+      const first = held(); answers.account = first.answer;
+      const container = await mount();
+      const draft = "terroir:pilot-setup:b2:draft"; sessionStorage.setItem(draft, "typed");
+      const real = vi.fn(); const listen = (event: Event) => { if (!isPilotVisibilityCheck(event)) real(); };
+      answers.account = () => new Promise<Response>(() => {});
+      window.addEventListener("terroir:session-changed", listen);
+      await act(async () => {
+        window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } }));
+        first.now(late);
+        await new Promise((settled) => setTimeout(settled));
+      });
+      window.removeEventListener("terroir:session-changed", listen);
+      const kept = sessionStorage.getItem(draft); sessionStorage.clear();
+      return { container, kept, changes: real.mock.calls.length };
+    }
+
+    it("confirms nobody, cleans up nothing and shows no one", async () => {
+      const { container, kept } = await overtaken(Response.json({ accountId: "a1", email: "first@example.test" }));
+      expect.soft(confirmedAccountId()).toBeNull(); expect.soft(kept).toBe("typed");
+      expect.soft(container.textContent).toContain("Checking who is signed in"); expect.soft(container.textContent).not.toContain("first@example.test");
+    });
+
+    it("announces no change of person", async () => {
+      const { changes } = await overtaken(Response.json({ accountId: "a1", email: "first@example.test" }), "b2");
+      expect(changes).toBe(0); expect(confirmedAccountId()).toBe("b2");
+    });
+
+    it.each([503, 401])("doesn't show a late %s", async (code) => {
+      const { container } = await overtaken(new Response(null, { status: code }));
+      expect(container.textContent).toContain("Checking who is signed in");
+    });
   });
 
   it("empties the typed passwords at once when someone else is here or the sign-in has ended", async () => {

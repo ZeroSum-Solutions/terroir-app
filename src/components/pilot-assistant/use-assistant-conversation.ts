@@ -394,6 +394,6 @@ export function useAssistantConversation(params: {
     /** False once a new chat was started since: it wouldn't ask the same words afresh. */
     canAskAfresh: (attempt: TurnAttempt | null) => attempt !== null && !wasLeft(open, attempt),
     canStartNew: conversationId !== null || entries.length > 0 || alert !== null || notice !== null || open.some((item) => item.missing && !item.left),
-    sendText, stop, reload, newChat, chatForgotten, retry, act, updateProposal,
+    hasQuestions: drafts.any || open.length > 0, sendText, stop, reload, newChat, chatForgotten, retry, act, updateProposal,
   };
 }

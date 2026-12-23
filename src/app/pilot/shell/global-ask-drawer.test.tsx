@@ -81,16 +81,15 @@ describe("GlobalAskDrawer", () => {
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
-    const hiddenAfterEsc = container.querySelector<HTMLElement>('[data-testid="global-ask-drawer"]');
-    expect(hiddenAfterEsc?.hidden).toBe(true);
-    expect(hiddenAfterEsc?.getAttribute("aria-hidden")).toBe("true");
+    // Nothing was typed or asked, so nothing is kept.
+    expect(container.querySelector('[data-testid="global-ask-drawer"]')).toBeNull();
     expect(document.activeElement).toBe(container.querySelector('[data-testid="global-ask-trigger"]'));
 
     await clickButton("Ask Terroir");
     expect(container.querySelector<HTMLElement>('[data-testid="global-ask-drawer"]')?.hidden).toBe(false);
 
     await clickButton("Close Ask Terroir");
-    expect(container.querySelector<HTMLElement>('[data-testid="global-ask-drawer"]')?.hidden).toBe(true);
+    expect(container.querySelector('[data-testid="global-ask-drawer"]')).toBeNull();
     expect(document.activeElement).toBe(container.querySelector('[data-testid="global-ask-trigger"]'));
   });
 
