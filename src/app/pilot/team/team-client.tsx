@@ -16,7 +16,7 @@ type Load =
   | { kind: "loading" } | { kind: "signed-out" } | { kind: "no-restaurant"; works: boolean } | { kind: "disabled" }
   | { kind: "unavailable"; message: string }
   /** `businessId` is empty when the link names a restaurant that isn't theirs, or a venue that isn't that restaurant's. */
-  | { kind: "ready"; account: string; owned: Owned; businessId: string; businessName: string; team: TeamList | null; confirmed: Confirmed; session: number; version: number; asked: string };
+  | { kind: "ready"; account: string; owned: Owned; businessId: string; businessName: string; team: TeamList | null; confirmed: Confirmed; session: number; version: number; asked: number };
 
 /**
  * Reads who has access to the owner's restaurant. Everything typed or in flight lives in the panel, which starts over
@@ -33,12 +33,10 @@ export function TeamClient() {
   const { businessId, venueId } = link;
   const readFor = useRef<string | null>(null);
 
-  // Another venue of the same restaurant has the same team, so what was typed there survives a check that fails.
-  const asked = `${reload}:${businessId ?? "none"}`;
-
   useEffect(() => {
     // Coming back to the tab only reads again. Until that says whose list this is, the list is held out of sight.
-    const failed = (sent: Refused) => setLoad((shown) => mayPass(sent) && shown.kind === "ready" && shown.team && shown.session === session.changes && shown.asked === asked && ownedTeam(shown.owned, { businessId, venueId })
+    // Another venue of the same restaurant has the same team, however the address names it, so its typing is kept too.
+    const failed = (sent: Refused) => setLoad((shown) => mayPass(sent) && shown.kind === "ready" && shown.team && shown.session === session.changes && shown.asked === reload && ownedTeam(shown.owned, { businessId, venueId })?.businessId === shown.businessId
       ? { ...shown, confirmed: failedAt(session.checks, sent.message) }
       : sent.status === 401 ? { kind: "signed-out" } : { kind: "unavailable", message: sent.message });
     const controller = new AbortController();
@@ -57,7 +55,7 @@ export function TeamClient() {
       const business = ownedTeam(owned, { businessId, venueId });
       if (!business) {
         // The header may name that other restaurant, so no team is shown in its place until someone chooses.
-        setLoad({ kind: "ready", account: accountId, owned, businessId: "", businessName: "", team: null, confirmed: confirmedAt(session.checks), session: session.changes, version: 0, asked });
+        setLoad({ kind: "ready", account: accountId, owned, businessId: "", businessName: "", team: null, confirmed: confirmedAt(session.checks), session: session.changes, version: 0, asked: reload });
         return;
       }
       const { businessName } = business;
@@ -69,11 +67,11 @@ export function TeamClient() {
       if (!team.ok) { failed(team); return; }
       setLoad((previous) => ({
         kind: "ready", account: accountId, owned, businessId: business.businessId, businessName, team: team.data, confirmed: confirmedAt(session.checks),
-        session: session.changes, version: previous.kind === "ready" ? previous.version + 1 : 0, asked,
+        session: session.changes, version: previous.kind === "ready" ? previous.version + 1 : 0, asked: reload,
       }));
     })();
     return () => controller.abort();
-  }, [session.checks, session.changes, asked, businessId, venueId, again]);
+  }, [session.checks, session.changes, reload, businessId, venueId, again]);
 
   if (load.kind === "loading" || (load.kind === "ready" && load.session !== session.changes)) return <p role="status" className="text-control text-ink-soft">Loading your team…</p>;
   if (load.kind === "signed-out") return <p className="text-control">Sign in to manage your team. <Link href="/login" className="underline focus-ring">Sign in</Link></p>;

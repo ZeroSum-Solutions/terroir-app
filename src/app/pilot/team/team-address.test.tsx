@@ -214,8 +214,8 @@ describe("Back and Forward on team", () => {
 });
 
 describe("a check that fails after the venue in the address changed", () => {
-  const goThenType = async (href: string) => {
-    await open(at(1, 11));
+  const goThenType = async (href: string, from = at(1, 11)) => {
+    await open(from);
     let fail: (value: Response) => void = () => undefined;
     setup = () => new Promise<Response>((done) => { fail = done; });
     await act(async () => goBackTo(href));
@@ -224,8 +224,10 @@ describe("a check that fails after the venue in the address changed", () => {
     await act(async () => fail(Response.json({ message: "Setup is busy." }, { status: 503 })));
     await settle();
   };
-  it("keeps an email typed for another venue of the same restaurant", async () => {
-    await goThenType(at(1, 12));
+  it.each([
+    ["from the same link", at(1, 11)], ["from a link in capitals", `/pilot/team?businessId=${id(1).toUpperCase()}&venueId=${id(11).toUpperCase()}`], ["from the bare address", "/pilot/team"],
+  ])("keeps an email typed for another venue of the same restaurant, %s", async (_from, from) => {
+    await goThenType(at(1, 12), from);
     expect(container.textContent).toContain("Setup is busy. Anything you typed is still here.");
     await act(async () => button("Try again")!.click());
     await settle();
@@ -233,14 +235,24 @@ describe("a check that fails after the venue in the address changed", () => {
     expect(email()!.closest("[hidden]")).toBeNull();
     expect(select("Venue")!.value).toBe(id(12));
   });
-  it("keeps no team on the page for a venue of another restaurant", async () => {
-    await goThenType(at(1, 21));
+  it.each([["a venue of another restaurant", at(1, 21), at(1, 11)], ["another restaurant", at(2, 21), at(1, 11)], ["another restaurant than the bare address opened", at(2, 21), "/pilot/team"]])("keeps no team on the page for %s", async (_what, href, from) => {
+    await goThenType(href, from);
     expect(email()).toBeNull();
     expect(container.textContent).not.toContain("example.test");
   });
 });
 
 describe("another account found while a selection is kept", () => {
+  it("keeps nothing of the earlier account's when its own list can't be read", async () => {
+    await open(at(1, 11));
+    await typeEmail("new@example.test");
+    let reads = 0;
+    setup = () => (reads += 1) === 1 ? Response.json({ ...status, accountId: id(91) }) : Response.json({ message: "Setup is busy." }, { status: 503 });
+    await comeBack();
+    await settle();
+    expect(email()).toBeNull();
+    expect(container.textContent).not.toContain("example.test");
+  });
   const handOver = async (href: string) => {
     await open(at(1, 11));
     await typeEmail("new@example.test");
