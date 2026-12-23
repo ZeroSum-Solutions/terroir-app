@@ -1,12 +1,15 @@
 import { z } from "zod";
+import { readFetch } from "@/lib/pilot/read-fetch";
 import { adviceWorkspaceSchema,adviceResultSchema,recheckResultSchema,assertionReceiptSchema,adviceScopeSchema,sameAdviceScope,matchesAssertion,adviceQuery,adviceRequestSchema,recheckRequestSchema,assertionRequestSchema,type AdviceScope,type AdviceRequest,type AssertionRequest } from "@/domains/pilot/advice/contract";
 async function responseValue<T>(response:Response,schema:z.ZodType<T>,message:string):Promise<T>{
   const parsed=schema.safeParse(await response.json().catch(()=>null));
   if(!parsed.success)throw new Error(message);return parsed.data;
 }
+/** The server answered and said no: signed out, no access, or no place chosen. Asking again gets the same answer. */
+export class DiscoveryRefusedError extends Error {}
 export async function loadDiscovery(query:string,signal?:AbortSignal){
-  const response=await fetch(`/api/pilot/discovery${query}`,{cache:"no-store",signal});
-  if(!response.ok)throw new Error(response.status===401?"Sign in to see the wines in stock.":response.status===403?"This account can't see stock here. Ask an owner to check your role.":"Choose where to look in the menu, then try again.");
+  const response=await readFetch(`/api/pilot/discovery${query}`,{cache:"no-store",signal});
+  if(!response.ok)throw new (response.status<500?DiscoveryRefusedError:Error)(response.status===401?"Sign in to see the wines in stock.":response.status===403?"This account can't see stock here. Ask an owner to check your role.":"Choose where to look in the menu, then try again.");
   const value=await responseValue(response,adviceWorkspaceSchema,"The stock list couldn't be read. Try again.");
   const params=new URLSearchParams(query);const expected=value.scope.venueId===null?{tenantId:value.scope.tenantId}:{businessId:value.scope.tenantId,venueId:value.scope.venueId};
   for(const key of ["tenantId","businessId","venueId"]){const selected=params.getAll(key);if(selected.length&&(selected.length!==1||selected[0]!==expected[key as keyof typeof expected]))throw new Error("The stock list came back for a different place. Try again.");}return value;

@@ -3,6 +3,7 @@ import type { WorkspaceContext } from "@/domains/personas/workspace-context";
 import { collectionStorageKey } from "@/domains/pilot/collection/recovery";
 import { preparePendingReceipt } from "../receiving/pending-receipt";
 import * as receivingApi from "../receiving/receiving-api";
+import { READ_LIMIT_MS } from "@/lib/pilot/read-fetch";
 import { loadRecoveryOverview } from "./recovery-api";
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const personal: WorkspaceContext = { kind: "personal", tenantId: id(1), tenantName: "Owner", venueId: null, capabilities: { collection: true, count: false, service: false, receive: false, correct: false } };
@@ -69,5 +70,19 @@ describe("recovery overview fresh authorization", () => {
   });
   it("does not publish summaries after abortion", async () => {
     const controller = new AbortController(); vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => { controller.abort(); return Promise.resolve(Response.json(url.startsWith("/api/pilot/collection") ? collection : discovery())); })); expect(await loadRecoveryOverview(personal, controller.signal)).toEqual([]);
+  });
+  it("finishes with the sales row unknown when only the sales read never answers", async () => {
+    vi.useFakeTimers();
+    try {
+      const context: WorkspaceContext = { kind: "business", tenantId: id(1), tenantName: "Business", venueId: id(4), venueName: "Venue", capabilities: { collection: false, count: true, service: false, receive: false, correct: false } };
+      const stock = { actorUserId: id(2), scope: { actorId: id(3), tenantId: id(1), venueId: id(4) }, context: { businessName: "Business", venueName: "Venue" }, bottles: [], lots: [] };
+      const fetch = vi.fn((url: string, _init?: RequestInit) => url.startsWith("/api/pilot/pos") ? new Promise<Response>(() => undefined)
+        : Promise.resolve(Response.json(url.startsWith("/api/pilot/stock") ? stock : discovery(id(2), id(1), id(4))))); vi.stubGlobal("fetch", fetch);
+      const settled = vi.fn(); void run(context).then(settled);
+      await vi.advanceTimersByTimeAsync(READ_LIMIT_MS - 1); expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled.mock.calls[0]?.[0].map((r: { label: string; status: string }) => [r.label, r.status])).toEqual([["Count", "none"], ["Sales records", "unknown"], ["Discover", "none"]]);
+      expect(fetch.mock.calls.find(([url]) => url.startsWith("/api/pilot/pos"))?.[1]?.signal?.aborted).toBe(true);
+    } finally { vi.useRealTimers(); }
   });
 });

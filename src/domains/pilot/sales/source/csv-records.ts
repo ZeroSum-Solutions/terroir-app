@@ -11,10 +11,20 @@ const UNCLOSED = "A quote mark is opened and never closed, so the columns can't 
 const AFTER_QUOTE = "There is text after a closing quote mark, so the columns can't be told apart. Put the whole value inside the quotes.";
 const MANY_LINES = "A value in quote marks runs over more than one line, so separate sales may have been joined. Remove the stray quote mark, or put the value on one line.";
 
+/**
+ * Some exports start with a line such as "sep=;" that tells a spreadsheet how to split the columns. It is not a heading or a sale.
+ * Only a tab, a mark or a symbol can be a separator, so "sep=a" is an ordinary first line.
+ */
+export function separatorLine(text: string): { mark: string; length: number } | null {
+  const match = /^("?)sep=([\t\p{P}\p{S}])\1[,; \t]*(?:\r\n|\n|\r|$)/iu.exec(text);
+  return match ? { mark: match[2], length: match[0].length } : null;
+}
+
 /** A quote opens only at the start of a value; anywhere else it is an ordinary character, as in 5" pour. */
 export function* csvRecords(text: string, separator: Separator): Generator<CsvRecord> {
-  let index = 0;
-  let row = 1;
+  const preamble = separatorLine(text);
+  let index = preamble?.length ?? 0;
+  let row = preamble ? 2 : 1;
   while (index < text.length) {
     const cells: string[] = [];
     let cell = "";

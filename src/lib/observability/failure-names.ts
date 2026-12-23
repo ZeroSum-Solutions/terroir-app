@@ -19,8 +19,9 @@ const ERROR_NAMES: ReadonlySet<string> = new Set([
   "AgentContextSourceError", "BottleReadUnavailable", "CatalogReadUnavailable", "ConversationRefusal",
   "ConversationStoreFault", "CustodyContractError", "LastCountError", "OpenBottleAgeError", "PhysicalLedgerError", "PilotBodyError", "PosImportAlreadyMapped",
   "ProposalAdapterError", "ProposalError", "ProposalOnlyTransportError", "ProviderTransportError",
+  "PurchasingHistoryError", "PurchasingReadError",
   "ReceiptCostUnavailable", "ReceivingAdapterError", "ReceivingError", "ReconciliationError", "ReconciliationReadError",
-  "ScriptExhaustedError", "SetupInputError", "SetupRefusal", "SetupUnavailable", "StockCursorError",
+  "ScriptExhaustedError", "SetupInputError", "SetupRefusal", "SetupUnavailable", "StockCursorError", "StockTooLargeError",
   "SupabaseStorageError", "ToolRefusal", "UnknownTurnRefError", "UnseenBottleUnavailable",
 ]);
 
