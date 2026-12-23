@@ -1,6 +1,7 @@
 import { describe,it,expect,vi,beforeEach } from "vitest";
 import { actorUserId,scope,observe,link,receipt,linkReceipt,workspace,id } from "@/domains/pilot/pos/fixtures.test-helper";
-const mocks=vi.hoisted(()=>({context:vi.fn(),read:vi.fn(),commit:vi.fn()}));vi.mock("@/adapters/pilot/pos-context",()=>({posContext:mocks.context}));vi.mock("@/adapters/pilot/pos-read",()=>({readPosWorkspace:mocks.read}));vi.mock("@/adapters/pilot/pos-ledger",()=>({commitPos:mocks.commit}));
+const mocks=vi.hoisted(()=>({context:vi.fn(),read:vi.fn(),commit:vi.fn(),version:vi.fn()}));vi.mock("@/adapters/pilot/pos-context",()=>({posContext:mocks.context}));vi.mock("@/adapters/pilot/pos-read",()=>({readPosWorkspace:mocks.read}));vi.mock("@/adapters/pilot/pos-ledger",()=>({commitPos:mocks.commit}));
+vi.mock("@/adapters/pilot/pos-read-link",()=>({assertOneSaleVersion:mocks.version}));
 import { GET,POST } from "./route";
 import { PosWindowTooLarge } from "@/adapters/pilot/pos-window-read";
 import { StockTooLargeError } from "@/domains/custody/stock-read";
@@ -23,5 +24,10 @@ describe("business POS admission",()=>{
   mocks.read.mockClear();const bad=await get("&until=soon");expect(bad.status).toBe(400);expect(mocks.read).not.toHaveBeenCalled();
   vi.stubEnv("TERROIR_AGENT_MODEL","guided-demo");vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL","http://127.0.0.1:54321");
   try{expect(await(await get()).json()).toEqual({...workspace,testFiles:true});}finally{vi.unstubAllEnvs();}
+ });
+ it("refuses a match whose sale changed, keeps an unreadable one unconfirmed, and writes neither",async()=>{
+  mocks.version.mockRejectedValueOnce(new Error("pos_rejected"));const refused=await POST(request(link));expect(refused.status).toBe(409);expect(await refused.json()).toEqual({code:"pos_rejected"});
+  mocks.version.mockRejectedValueOnce(new Error("pos_uncertain"));expect((await POST(request(link))).status).toBe(503);
+  expect(mocks.commit).not.toHaveBeenCalled();expect(mocks.version).toHaveBeenLastCalledWith({},link);
  });
 });
