@@ -66,13 +66,17 @@ update public.actors set disabled_at=now() where id=pg_temp.person(10);
 insert into public.pilot_catalog_approvals(id,package_id,business_id,venue_id,source_system,source_ref,approved_by)
 values(pg_temp.k(901),pg_temp.package(1),pg_temp.business(1),pg_temp.venue(2),'synthetic','Synthetic approval','f1531000-0000-4000-8000-000000000001');
 
--- A delivery with a cost and its tracked bottles, so an unwanted write to stock would show.
+-- A delivery with a cost and its tracked bottles, so an unwanted write to stock would show. Only the rows of
+-- the fixture's two businesses are compared: other sessions use the same stack.
 create function pg_temp.ledger() returns text language plpgsql stable security definer as $f$
 declare t text;one text;every text:='';
 begin
  foreach t in array array['stock_operations','receipts','receipt_lines','receipt_line_dispositions','receipt_money_components','stock_lots',
   'stock_accounts','stock_movements','stock_postings','stock_balances','stock_conversions','stock_adjustments','physical_bottles','physical_stock_events'] loop
-  execute format('select count(*)||'':''||md5(coalesce(string_agg(x::text,'','' order by x::text),'''')) from public.%I x',t) into one;
+  execute format('select count(*)||'':''||md5(coalesce(string_agg(x::text,'','' order by x::text),'''')) from public.%I x where %s',t,
+   case t when 'stock_adjustments' then 'true'
+    when 'stock_conversions' then 'x.movement_id in(select m.id from public.stock_movements m where m.owner_tenant_id=any($1))'
+    else 'x.owner_tenant_id=any($1)' end) into one using array[pg_temp.business(1),pg_temp.business(2)];
   every:=every||t||'='||one||' ';
  end loop;
  return every;
@@ -223,7 +227,7 @@ select is(pg_temp.levels(2),'1:12:v1','a wine listed again has its level back');
 reset role;
 select results_eq($$select version,min_packages_before,min_packages_after,changed_by_actor_id from public.pilot_stock_level_changes
  where venue_id=pg_temp.venue(1) and package_id=pg_temp.package(1) order by version$$,
- $$values(1::bigint,null::integer,6,pg_temp.person(5)),(2,6,8,pg_temp.person(6)),(3,8,6,pg_temp.person(12)),(4,6,null,pg_temp.person(5)),(5,null,2,pg_temp.person(5))$$,
+ $$values (1::bigint,null::integer,6,pg_temp.person(5)),(2,6,8,pg_temp.person(6)),(3,8,6,pg_temp.person(12)),(4,6,null,pg_temp.person(5)),(5,null,2,pg_temp.person(5))$$,
  'the history holds every change and no unchanged save');
 select is((select set_by_actor_id from public.pilot_stock_levels where venue_id=pg_temp.venue(1) and package_id=pg_temp.package(1)),pg_temp.person(5),'the row names who set it');
 select throws_ok($$update public.pilot_stock_level_changes set min_packages_after=1$$,'23514','STOCK_HISTORY_IMMUTABLE','history cannot be edited');

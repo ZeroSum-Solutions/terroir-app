@@ -382,6 +382,16 @@ it("admits one method on each exact purchasing, brief, open-age, chat list and d
   }
 });
 
+it("admits reading and saving on the exact stock levels path only", () => {
+  const path = "/api/pilot/stock/levels";
+  for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+    expect(classifyPilotRoute(path, method), method).toBe(method === "GET" || method === "POST" ? "candidate-api" : "denied");
+  }
+  for (const variant of [path + "/", path.toUpperCase(), path + "/export", path + ".csv"]) {
+    for (const method of ["GET", "POST"]) expect(classifyPilotRoute(variant, method), `${method} ${variant}`).toBe("denied");
+  }
+});
+
 it("admits only the exact account page, account read and password change", () => {
   for (const [path, allowed] of [["/api/pilot/account", "GET"], ["/api/pilot/account/password", "POST"]]) {
     for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {

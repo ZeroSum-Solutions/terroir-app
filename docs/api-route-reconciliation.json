@@ -9,7 +9,7 @@
     "concreteRequirementCount": 32,
     "exactDiscoveredCount": 17,
     "plannedPromiseCount": 15,
-    "extensionDiscoveredCount": 157,
+    "extensionDiscoveredCount": 159,
     "crossCuttingRequirementCount": 6,
     "ter020LeafCount": 8
   },
@@ -932,6 +932,18 @@
     },
     {
       "operationId": "api:GET:/api/pilot/stock/export",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/stock/levels",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/stock/levels",
       "classification": "extension",
       "concreteRequirementId": null,
       "semanticAliasContext": []

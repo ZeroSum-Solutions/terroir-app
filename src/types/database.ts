@@ -3432,6 +3432,144 @@ export type Database = {
           },
         ]
       }
+      pilot_stock_level_changes: {
+        Row: {
+          changed_at: string
+          changed_by_actor_id: string
+          min_packages_after: number | null
+          min_packages_before: number | null
+          package_id: string
+          venue_id: string
+          version: number
+        }
+        Insert: {
+          changed_at: string
+          changed_by_actor_id: string
+          min_packages_after?: number | null
+          min_packages_before?: number | null
+          package_id: string
+          venue_id: string
+          version: number
+        }
+        Update: {
+          changed_at?: string
+          changed_by_actor_id?: string
+          min_packages_after?: number | null
+          min_packages_before?: number | null
+          package_id?: string
+          venue_id?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pilot_stock_level_changes_changed_by_actor_id_fkey"
+            columns: ["changed_by_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pilot_stock_level_changes_venue_id_package_id_fkey"
+            columns: ["venue_id", "package_id"]
+            referencedRelation: "pilot_stock_levels"
+            referencedColumns: ["venue_id", "package_id"]
+          },
+        ]
+      }
+      pilot_stock_level_requests: {
+        Row: {
+          actor_id: string
+          business_id: string
+          created_at: string
+          request: Json
+          request_key: string
+          result: Json
+        }
+        Insert: {
+          actor_id: string
+          business_id: string
+          created_at?: string
+          request: Json
+          request_key: string
+          result: Json
+        }
+        Update: {
+          actor_id?: string
+          business_id?: string
+          created_at?: string
+          request?: Json
+          request_key?: string
+          result?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pilot_stock_level_requests_actor_id_fkey"
+            columns: ["actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pilot_stock_level_requests_business_id_fkey"
+            columns: ["business_id"]
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      pilot_stock_levels: {
+        Row: {
+          min_packages: number | null
+          owner_tenant_id: string
+          package_id: string
+          set_by_actor_id: string
+          updated_at: string
+          venue_id: string
+          version: number
+        }
+        Insert: {
+          min_packages?: number | null
+          owner_tenant_id: string
+          package_id: string
+          set_by_actor_id: string
+          updated_at: string
+          venue_id: string
+          version: number
+        }
+        Update: {
+          min_packages?: number | null
+          owner_tenant_id?: string
+          package_id?: string
+          set_by_actor_id?: string
+          updated_at?: string
+          venue_id?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pilot_stock_levels_package_id_fkey"
+            columns: ["package_id"]
+            referencedRelation: "pilot_packages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pilot_stock_levels_package_id_fkey"
+            columns: ["package_id"]
+            referencedRelation: "pilot_v1_approved_catalog"
+            referencedColumns: ["package_id"]
+          },
+          {
+            foreignKeyName: "pilot_stock_levels_set_by_actor_id_fkey"
+            columns: ["set_by_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pilot_stock_levels_venue_id_owner_tenant_id_fkey"
+            columns: ["venue_id", "owner_tenant_id"]
+            referencedRelation: "venues"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
       pilot_venue_place_creations: {
         Row: {
           actor_id: string
@@ -6908,6 +7046,14 @@ export type Database = {
         Args: { p_business_id: string; p_id?: string; p_venue_id: string }
         Returns: Json
       }
+      pilot_read_stock_levels: {
+        Args: {
+          p_business_id: string
+          p_package_id: string
+          p_venue_id: string
+        }
+        Returns: Json
+      }
       pilot_read_venue_settings: {
         Args: { p_business_id: string; p_venue_id: string }
         Returns: Json
@@ -6927,6 +7073,17 @@ export type Database = {
         Args: {
           p_business_id: string
           p_package_ids: string[]
+          p_venue_id: string
+        }
+        Returns: Json
+      }
+      pilot_save_stock_level: {
+        Args: {
+          p_business_id: string
+          p_expected_version: number
+          p_min_packages: number
+          p_package_id: string
+          p_request_key: string
           p_venue_id: string
         }
         Returns: Json

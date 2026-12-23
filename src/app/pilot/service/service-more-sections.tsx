@@ -10,6 +10,7 @@ import { HistoricalBottleBrowser } from "./historical-bottle-browser";
 import { InventoryExportControl } from "./inventory-export-control";
 import { MoreSection } from "./service-more";
 import { plural, vintageWord } from "./service-words";
+import { LevelsYouKeep } from "./stock-levels/levels-you-keep";
 import { VenuePlacesPanel } from "./venue-places-panel";
 import { VenueWineView } from "./venue-wine-view";
 
@@ -43,6 +44,7 @@ export function ServiceMore({ data, canAct, viewOnly, setupLots, setupDisabled, 
     <HistoricalBottleBrowser key={`history:${key}`} actorUserId={actorUserId} scope={scope} />
     {places.needsAttention ? <p role="alert" className="text-control text-risk-ink">A place change is still open under “Places”. Finish or clear it before recording pours.</p> : null}
     <VenuePlacesPanel key={`places:${key}`} actorUserId={actorUserId} scope={scope} selected={places.selected} choices={places.choices} onChoose={places.onChoose} refText={places.refText} getServiceWork={places.getServiceWork} locked={places.locked} lockedHint={places.lockedHint} onCommitted={places.onCommitted} onDirty={places.onDirty} />
+    <LevelsYouKeep key={`levels:${key}`} actorUserId={actorUserId} businessId={tenantId} venueId={venueId} />
     <MoreSection title="Download stock list" hint="A file of what is here now, for a spreadsheet."><InventoryExportControl key={key} actorUserId={actorUserId} scope={scope} venueName={data.context.venueName} /></MoreSection>
   </section>;
 }

@@ -572,7 +572,7 @@ describe("real-data service workflow", () => {
 
 it("preserves an in-memory failed-save edit and storage block through successful same-identity refresh", async () => {
   saveServiceForm(localStorage,{version:1,actorUserId:workspace.actorUserId,scope,selectedId:bottle.bottleId,forms:{[bottle.bottleId]:{bottle,action:"pour",amount:"125",reason:"",sameBottlePresent:false,preservationMethod:"none"}}});
-  const transport=vi.fn(async()=>Response.json(workspace)); vi.stubGlobal("fetch",transport);
+  const transport=vi.fn(async(url:string)=>Response.json(url.startsWith("/api/pilot/stock/levels")?{}:workspace)); vi.stubGlobal("fetch",transport);
   const {container}=await mount();
   const original=window.localStorage;
   vi.spyOn(window,"localStorage","get").mockReturnValue({getItem:original.getItem.bind(original),setItem:()=>{throw new Error("full");},removeItem:original.removeItem.bind(original),clear:original.clear.bind(original),key:original.key.bind(original),get length(){return original.length;}});
@@ -582,7 +582,7 @@ it("preserves an in-memory failed-save edit and storage block through successful
   expect(container.querySelector('input[inputmode="numeric"]')).toBe(amount); expect(amount.value).toBe("100");
   expect(button(container,"Record pour").disabled).toBe(true);
   expect(container.textContent).toContain("couldn’t save the entry");
-  expect(transport.mock.calls).toHaveLength(2);
+  expect(transport.mock.calls.filter(([url])=>!url.startsWith("/api/pilot/stock/levels"))).toHaveLength(2);
 });
 
 

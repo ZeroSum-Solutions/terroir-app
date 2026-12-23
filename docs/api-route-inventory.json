@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "generatorVersion": 1,
   "sourceRoot": "src/app/api",
-  "routeFileCount": 145,
-  "discoveredOperationCount": 174,
+  "routeFileCount": 146,
+  "discoveredOperationCount": 176,
   "discoveredOperations": [
     {
       "operationId": "api:GET:/api/assistant",
@@ -1124,6 +1124,28 @@
         "file": "src/app/api/pilot/stock/export/route.ts",
         "exportKind": "function-declaration",
         "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/stock/levels",
+      "method": "GET",
+      "path": "/api/pilot/stock/levels",
+      "source": {
+        "file": "src/app/api/pilot/stock/levels/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/stock/levels",
+      "method": "POST",
+      "path": "/api/pilot/stock/levels",
+      "source": {
+        "file": "src/app/api/pilot/stock/levels/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
         "moduleSpecifier": null
       }
     },
