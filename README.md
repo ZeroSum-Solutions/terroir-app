@@ -12,3 +12,5 @@ This is a working repository, not a finished product. No licence is granted: all
 - `bash scripts/local/candidate-env.sh pnpm exec vitest run`
 
 Commands run through `scripts/local/candidate-env.sh` so that no hosted database key reaches a test.
+
+What is open and what comes next: [docs/NEXT.md](docs/NEXT.md).

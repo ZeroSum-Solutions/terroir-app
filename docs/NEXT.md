@@ -1,0 +1,61 @@
+# Start here
+
+Where the work stood on 2026-12-23 and what comes next. Rules are in [AGENTS.md](../AGENTS.md).
+Replace this page when it is out of date; git keeps the old one.
+
+## What the app is now
+
+One app for three kinds of people: Service (a restaurant's floor), Collection (a cellar at home)
+and Discovery (choosing a wine). [persona-flows.md](design/persona-flows.md) lists what each
+person needs first and the taps each job takes. [DESIGN.md](../DESIGN.md) holds the look: a grey
+field, black ink, one red next step on a screen. Keep it that way: few buttons, titles of six
+words or fewer, large rows split by rules, phone first.
+
+## Working on a fresh machine or in a cloud session
+
+- Node 24 and pnpm 10. In a Claude cloud session Node 22 is the default, so put Node 24 first:
+  `export PATH=/opt/node24/bin:$PATH`.
+- Install and check with the commands in AGENTS.md, "Run and check". Source tests, the type
+  check, lint and the build need no database.
+- The database stack needs Docker and the Supabase CLI. `pnpm db:bootstrap` builds it from empty;
+  [local-stack.md](runbooks/local-stack.md) has the steps. This has not been tried on Linux or in
+  a cloud session.
+- `pnpm db:types` is pinned to an arm64 image and refuses on another architecture. Change that
+  pin on purpose, in its own commit, or run that one command on an arm64 machine.
+- A fresh machine has no accounts and no wine. `pnpm demo:restaurant provision` adds a made-up
+  restaurant.
+
+## Do next, in this order
+
+1. **#219, a late count can overwrite newer stock.** The fix is written, but its database tests
+   have never run. They need a clean database built from `main`. The steps are on the pull request.
+2. **#196, undo and corrections that contradict a count.** Start again from its three database
+   guards only, on top of #219. The owner first decides whether a counted delivery may be corrected.
+3. **#193, the allergy sentence.** Ask Terroir must not answer allergy questions from guesswork.
+   Finish this before a live language model is connected.
+4. **#198 and #188**, small fixes in Venue settings and in Ask when two people share a device.
+5. **#165, keep at least a set number of each wine.** The strongest parked feature.
+
+The other open drafts are parked. Each one says why at the top of its description.
+
+## Switched off or missing
+
+- Password reset is built but off until the site has its final address and a mail service.
+  See "Turning password reset on" in [rebuild-release.md](runbooks/rebuild-release.md).
+- There is no public hosting, live language model, till connection or invoice photo reading.
+  Hosting and paid services need the owner's approval.
+
+## Known faults that are still open
+
+- Two tabs can write a stored place change at the same moment; the later one wins
+  (`src/domains/custody/venue-place-recovery.ts`).
+- Losing access while an edit lives only in memory drops that edit
+  (`src/app/pilot/service/feature-access.tsx`).
+- A damaged stored sales record keeps offering the same retry
+  (`src/app/pilot/count/pos-panel.tsx`).
+- Ask refuses some fair questions about names such as "Open Road" or "Box Room".
+- Many supplier lists now ask which wine a row means, because a wine is filled in only when its
+  full identity matches.
+
+Not checked: a screen reader, the iOS keyboard, a real reset email, and the live-database suites
+on a clean database.
