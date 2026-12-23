@@ -5,6 +5,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import { summarizeAvailability, type AvailabilityRow } from "@/domains/custody/availability";
 import { unconfirmedLots } from "@/domains/custody/batch-move";
+import { sameScope } from "@/domains/custody/contract";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import type { VenuePlacesWorkspace } from "@/domains/custody/venue-place-contract";
 import { filterVenueWines, sortVenueWines, summarizeVenueWines, venuePlaces, venueWineTotals, vintageText,
@@ -45,7 +46,8 @@ export function VenueWineView({ data, batch }: { data: StockWorkspace; batch?: B
   const [query, setQuery] = useState("");
   const [placeId, setPlaceId] = useState("");
   // Stock names only the places that hold some; bottles can also go to an empty one.
-  const [read, setRead] = useState<VenuePlacesWorkspace | null>(null);
+  const [lastRead, setRead] = useState<VenuePlacesWorkspace | null>(null);
+  const read = lastRead?.actorUserId === data.actorUserId && sameScope(lastRead.scope, data.scope) ? lastRead : null;
   const [order, setOrder] = useState<VenueWineOrder>("name");
   // Typing in the filter re-runs only the filter and sort, not the stock roll-up.
   const rows = useMemo(() => readRows(data), [data]);

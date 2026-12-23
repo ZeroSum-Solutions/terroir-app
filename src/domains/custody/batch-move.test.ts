@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { summarizeAvailability } from "./availability";
 import { batchRequestSchema, createBatchMoveRequest, createSetupRequests, lotsToSetUp, matchBatchReceipt, olderNotSetUp, SETUP_LOTS_MAX, unconfirmedLots } from "./batch-move";
 import { batchReceipt, moveRequest, setupRequest, stock, waitingLot } from "./batch-move.test-helper";
-import { batchKey, keepPendingBatch, readPendingBatch, settlePendingBatch } from "./batch-move.recovery";
+import { batchKey, clearBatchRecord, isBatchKept, keepPendingBatch, readBatchRecord, readPendingBatch, settlePendingBatch } from "./batch-move.recovery";
 import { TestStorage } from "./fixtures.test-helper";
 import { id, scope, user, workspace } from "./venue-place.fixtures.test-helper";
 
@@ -66,7 +66,7 @@ describe("batch commands", () => {
 describe("the unanswered batch kept on this device", () => {
   it("keeps one request until it is settled and never replaces another", () => {
     const storage = new TestStorage(), other = { ...moveRequest, operationKey: id(62) };
-    keepPendingBatch(moveRequest, storage); keepPendingBatch(moveRequest, storage);
+    keepPendingBatch(moveRequest, storage); expect(() => keepPendingBatch(moveRequest, storage)).toThrow("batch_already_pending");
     expect(readPendingBatch("move", user, scope, storage)).toEqual(moveRequest);
     expect(readPendingBatch("setup", user, scope, storage)).toBeNull();
     expect(readPendingBatch("move", user, { ...scope, venueId: id(99) }, storage)).toBeNull();
@@ -76,23 +76,12 @@ describe("the unanswered batch kept on this device", () => {
     settlePendingBatch(moveRequest, storage);
     expect(storage.length).toBe(0);
   });
-  it("never loses a request when two tabs keep one at the same moment", () => {
-    const shared = new TestStorage(), other = { ...moveRequest, operationKey: id(62) }, sent: string[] = [];
-    const acquire = (request: typeof moveRequest, storage: Storage) => { try { keepPendingBatch(request, storage); sent.push(request.operationKey); } catch { /* Not sent. */ } };
-    // The other tab does all of its work after this tab saw nothing waiting and before this tab saves.
-    let raced = false;
-    const tab = new Proxy(shared, { get: (target, name) => {
-      if (name === "setItem" && !raced) { raced = true; acquire(other, shared); }
-      const value: unknown = Reflect.get(target, name, target);
-      return typeof value === "function" ? value.bind(target) : value;
-    } });
-    acquire(moveRequest, tab);
-    expect(sent).toEqual([other.operationKey]);
-    expect(readPendingBatch("move", user, scope, shared)).toEqual(other);
-    // An answer to one request never removes the other's entry.
-    settlePendingBatch(moveRequest, shared);
-    expect(readPendingBatch("move", user, scope, shared)).toEqual(other);
-    settlePendingBatch(other, shared); expect(shared.length).toBe(0);
+  it("sends again only what is still kept, and never puts back what another tab settled", () => {
+    const storage = new TestStorage();
+    keepPendingBatch(moveRequest, storage); expect(isBatchKept(moveRequest, storage)).toBe(true);
+    expect(isBatchKept({ ...moveRequest, command: { ...moveRequest.command, quantity: 1 } } as typeof moveRequest, storage)).toBe(false);
+    settlePendingBatch(moveRequest, storage);
+    expect(isBatchKept(moveRequest, storage)).toBe(false); expect(storage.length).toBe(0);
   });
   it("offers the oldest request first, starting with one kept under the earlier single key", () => {
     const storage = new TestStorage(), [first, second, third] = [id(63), id(62), id(61)].map((operationKey) => ({ ...moveRequest, operationKey }));
@@ -101,19 +90,39 @@ describe("the unanswered batch kept on this device", () => {
     keepPendingBatch(second, storage); clock.mockRestore();
     storage.values.set(...firstEntry); storage.values.set(batchKey("move", user, scope), JSON.stringify(third));
     expect(() => keepPendingBatch(moveRequest, storage)).toThrow("batch_already_pending");
-    // Sending a kept request again is allowed while others wait, and never drops it.
-    keepPendingBatch(second, storage); keepPendingBatch(third, storage);
+    for (const request of [first, second, third]) expect(isBatchKept(request, storage)).toBe(true);
     for (const request of [third, first, second]) { expect(readPendingBatch("move", user, scope, storage)).toEqual(request); settlePendingBatch(request, storage); }
     expect(storage.length).toBe(0);
   });
-  it("refuses when storage fails, drops a write or holds something else", () => {
+  it("refuses when storage fails or drops a write", () => {
     const storage = new TestStorage();
     storage.writeMode = "drop"; expect(() => keepPendingBatch(moveRequest, storage)).toThrow("batch_storage_refused");
     storage.writeMode = "throw"; expect(() => keepPendingBatch(moveRequest, storage)).toThrow();
     expect(() => keepPendingBatch(moveRequest, null)).toThrow("batch_storage_unavailable");
-    storage.values.set(batchKey("move", user, scope), "{}"); expect(() => readPendingBatch("move", user, scope, storage)).toThrow();
-    storage.values.set(batchKey("move", user, scope), JSON.stringify({ ...moveRequest, actorUserId: id(99) }));
-    expect(() => readPendingBatch("move", user, scope, storage)).toThrow("batch_storage_mismatch");
+    expect(() => readBatchRecord("move", user, scope, null)).toThrow("batch_storage_unavailable");
+  });
+  it("still offers a request whose entry couldn’t be removed after its answer", () => {
+    const storage = new TestStorage(); keepPendingBatch(moveRequest, storage);
     storage.removeFails = true; expect(() => settlePendingBatch(moveRequest, storage)).not.toThrow();
+    expect(readPendingBatch("move", user, scope, storage)).toEqual(moveRequest); expect(clearBatchRecord({ request: moveRequest }, storage)).toBe(false);
+  });
+  it("ignores another person’s entry under this key, and never removes it", () => {
+    const storage = new TestStorage(), key = batchKey("move", user, scope), theirs = JSON.stringify({ ...moveRequest, actorUserId: id(99) });
+    storage.values.set(key, theirs);
+    storage.values.set(`${key}:${id(77)}`, JSON.stringify({ savedAt: 1, request: { ...moveRequest, operationKey: id(77), scope: { ...scope, venueId: id(98) } } }));
+    expect(readBatchRecord("move", user, scope, storage)).toEqual({ pending: null, unreadable: [] });
+    keepPendingBatch(moveRequest, storage); expect(readPendingBatch("move", user, scope, storage)).toEqual(moveRequest);
+    settlePendingBatch(moveRequest, storage); clearBatchRecord({ unreadable: [] }, storage);
+    expect(storage.values.get(key)).toBe(theirs); expect(storage.length).toBe(2);
+  });
+  it("reports what it can’t read, holds back only its own kind, and clears exactly what was shown", () => {
+    const storage = new TestStorage(), key = `${batchKey("move", user, scope)}:${id(77)}`;
+    storage.values.set(key, "{half");
+    const { unreadable } = readBatchRecord("move", user, scope, storage);
+    expect(unreadable).toEqual([{ key, raw: "{half" }]);
+    expect(() => keepPendingBatch(moveRequest, storage)).toThrow("batch_storage_unreadable"); keepPendingBatch(setupRequest, storage);
+    storage.values.set(key, "{other"); clearBatchRecord({ unreadable }, storage); expect(storage.values.get(key)).toBe("{other");
+    expect(clearBatchRecord({ unreadable: readBatchRecord("move", user, scope, storage).unreadable }, storage)).toBe(true);
+    expect(storage.values.has(key)).toBe(false); expect(readPendingBatch("setup", user, scope, storage)).toEqual(setupRequest);
   });
 });

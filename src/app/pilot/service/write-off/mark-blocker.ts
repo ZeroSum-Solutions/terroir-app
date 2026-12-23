@@ -1,9 +1,8 @@
 import type { AvailabilityReadState } from "@/domains/custody/availability";
 import type { VenueAbility } from "../venue-access";
-import { BATCH_WAITING, type BatchWork } from "../service-more-sections";
 
 export type MarkConditions = { ability: VenueAbility["state"]; readState: AvailabilityReadState; editorConflict: boolean; storageBlocked: boolean; operationBlocked: boolean;
-  otherPending: boolean; placementOpen: boolean; batchWork: BatchWork };
+  otherPending: boolean; placementOpen: boolean; batchSending: boolean };
 
 /** What is holding up marking a recorded pour, and what to press. Null when it can be sent now. The button and the words both come from this. */
 export function markBlocker(now: MarkConditions): string | null {
@@ -17,6 +16,5 @@ export function markBlocker(now: MarkConditions): string | null {
   if (now.operationBlocked) return "This page can’t send anything until it is reloaded. Reload it, then mark it.";
   if (now.otherPending) return "Settle the last entry above first, then mark it.";
   if (now.placementOpen) return "A place change is still open under “Places and moving bottles”. Finish or clear it, then mark it.";
-  if (now.batchWork === "sending") return "Several bottles are being moved or set up. You can mark it once that’s done.";
-  return now.batchWork === "waiting" ? BATCH_WAITING : null;
+  return now.batchSending ? "Several bottles are being moved or set up. You can mark it once that’s done." : null;
 }

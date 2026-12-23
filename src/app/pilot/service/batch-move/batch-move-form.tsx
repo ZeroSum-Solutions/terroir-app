@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import type { AvailabilityRow } from "@/domains/custody/availability";
-import { createBatchMoveRequest, createSetupRequests, DEFAULT_MOVE_REASON, lotsToSetUp, MOVE_BOTTLES_MAX, olderNotSetUp, unconfirmedLots, type BatchRequest } from "@/domains/custody/batch-move";
+import { createBatchMoveRequest, createSetupRequests, DEFAULT_MOVE_REASON, lotsToSetUp, MOVE_BOTTLES_MAX, olderNotSetUp, setupSteps, unconfirmedLots, type BatchRequest } from "@/domains/custody/batch-move";
 import { sameScope } from "@/domains/custody/contract";
 import { canonicalPlaceName } from "@/domains/custody/place-name";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
@@ -12,6 +12,7 @@ import type { VenuePlacesWorkspace } from "@/domains/custody/venue-place-contrac
 import { plural } from "../service-words";
 import { destinationChoices, placeInUse, tidy } from "../venue-place-missing";
 import { loadVenuePlaces } from "../venue-places-api";
+import { stepsWords } from "./batch-words";
 import { namePlaces } from "./place-names";
 import type { BatchCommand } from "./use-batch-command";
 
@@ -60,7 +61,8 @@ function MoveForm({ data, rows, packageId, placeId, wineName, places, move, setu
   const destinations = source ? destinationChoices(places.places, source.custodyLocationId) : [];
   const destination = destinations.some(place => place.placeId === chosenDestination) ? chosenDestination : "";
   const here = (lots: ReturnType<typeof lotsToSetUp>) => lots.filter(lot => lot.identity.packageId === packageId && lot.custodyLocationId === source?.custodyLocationId);
-  const waiting = here(lotsToSetUp(data, setup.pending)), older = source ? olderNotSetUp(data, packageId, source.custodyLocationId) : "none";
+  const waiting = here(lotsToSetUp(data, setup.pending)), older = source ? olderNotSetUp(data, packageId, source.custodyLocationId, setup.pending) : "none";
+  const unanswered = here(unconfirmedLots(data, setup.pending));
   const waitingBottles = waiting.reduce((sum, lot) => sum + lot.packageCount, 0);
   const most = source && !source.conflicting ? Math.min(source.preparedSealed, MOVE_BOTTLES_MAX) : 0;
   const quantity = /^[0-9]{1,3}$/.test(amount.trim()) ? Number(amount.trim()) : 0;
@@ -68,7 +70,7 @@ function MoveForm({ data, rows, packageId, placeId, wineName, places, move, setu
   const missing = !source ? "Choose where the bottles are now."
     : source.conflicting ? "Stock changed while loading. Refresh stock."
       : !placeInUse(places.places, source.custodyLocationId) ? "The place these bottles are in is no longer used, so they can’t be moved from it here."
-      : most === 0 ? waiting.length ? "Set these bottles up first." : here(unconfirmedLots(data, setup.pending)).length ? "These bottles are waiting for confirmation. Check again above first." : "No sealed bottles here can be moved."
+      : most === 0 ? unanswered.length ? "These bottles are waiting for an answer. Check again above first." : waiting.length ? "Set these bottles up first." : "No sealed bottles here can be moved."
         : quantity < 1 || quantity > most ? `Enter how many to move, from 1 to ${most}.`
           : !destination ? "Choose where they go." : tooLong ? "Use a shorter reason, up to 200 characters." : null;
   const busy = move.busy || setup.busy, blocked = locked || move.locked || setup.locked;
@@ -91,8 +93,8 @@ function MoveForm({ data, rows, packageId, placeId, wineName, places, move, setu
         aria-invalid={amount !== "" && (quantity < 1 || quantity > most) ? true : undefined} onChange={event => setAmount(event.target.value)} /></label>
       <label className="block min-w-0 text-control font-medium">Reason (optional)<input className={INPUT} autoComplete="off" maxLength={200} disabled={busy} placeholder={DEFAULT_MOVE_REASON} value={reason} onChange={event => setReason(event.target.value)} /></label>
     </div>
-    {source && !source.conflicting ? <p className="text-control text-ink-soft">{plural(source.preparedSealed, "sealed bottle")} ready to move at {name(source.custodyLocationId)}.{source.preparedSealed > MOVE_BOTTLES_MAX ? ` Up to ${MOVE_BOTTLES_MAX} move at a time.` : ""} The oldest set-up delivery goes first.{older === "older" ? " Some older bottles here aren’t set up yet, so newer ones may go before them." : older === "unknown" ? " Some bottles here aren’t set up yet and may be older." : ""}</p> : null}
-    {waiting.length ? <div className="text-control"><p>{plural(waitingBottles, "bottle")} here {waitingBottles === 1 ? "isn’t" : "aren’t"} set up yet, so {waitingBottles === 1 ? "it" : "they"} can’t be moved. Setting up doesn’t change stock.</p>
+    {source && !source.conflicting ? <p className="text-control text-ink-soft">{plural(source.preparedSealed, "sealed bottle")} ready to move at {name(source.custodyLocationId)}.{source.preparedSealed > MOVE_BOTTLES_MAX ? ` Up to ${MOVE_BOTTLES_MAX} move at a time.` : ""} The oldest set-up delivery goes first.{older === "older" ? " Some older bottles here aren’t set up yet, so newer ones may go before them." : older === "unknown" ? " Some bottles here aren’t set up yet and may be older." : ""}{unanswered.length ? " Some bottles here are waiting for an answer and may be older." : ""}</p> : null}
+    {waiting.length ? <div className="text-control"><p>{plural(waitingBottles, "bottle")} here {waitingBottles === 1 ? "isn’t" : "aren’t"} set up yet, so {waitingBottles === 1 ? "it" : "they"} can’t be moved. Setting up doesn’t change stock. {stepsWords(setupSteps(waiting))}</p>
       <PressButton className="mt-xs" busy={setup.busy} disabled={blocked} onClick={() => void setup.send(createSetupRequests(data.actorUserId, data.scope, waiting, () => crypto.randomUUID()))}>Set up {plural(waitingBottles, "bottle")}</PressButton></div> : null}
     {locked && lockedHint ? <p role="status" className="text-control text-ink-soft">{lockedHint}</p> : null}
     {refused ? <p role="alert" className="text-control text-risk-ink">This move can’t be sent as it is, and nothing was sent. Refresh stock, then choose again.</p> : null}

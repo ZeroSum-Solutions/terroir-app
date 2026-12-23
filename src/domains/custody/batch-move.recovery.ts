@@ -15,51 +15,74 @@ export function batchKey(action: BatchAction, user: string, scope: CustodyScope)
   const at = custodyScopeSchema.parse(scope);
   return `terroir:batch-stock:v1:${action}:${custodyId.parse(user)}:${at.actorId}:${at.tenantId}:${at.venueId}`;
 }
-type Kept = { key: string; savedAt: number; request: BatchRequest };
+type Kept = { key: string; raw: string; savedAt: number; request: BatchRequest };
+/** `unreadable` holds the exact text of entries under this person's key that say nothing usable. */
+export type BatchRecord = { pending: BatchRequest | null; unreadable: readonly { key: string; raw: string }[] };
 const entrySchema = z.strictObject({ savedAt: z.number().int().nonnegative(), request: batchRequestSchema });
+const named = z.object({ actorUserId: z.string(), scope: custodyScopeSchema });
+
 /**
- * Every unanswered request, oldest first. Each has its own entry, so two tabs can't overwrite each other's. One kept
- * under the single key of an earlier version comes first. Throws when an entry can't be read or is someone else's.
+ * Every unanswered request, oldest first. Each has its own entry; one kept under the single key of an earlier version
+ * comes first. An entry that names another person or venue is left alone: it isn't offered here and never removed.
  */
-function keptBatches(action: BatchAction, user: string, scope: CustodyScope, storage: BatchStorage | null): Kept[] {
+function kept(action: BatchAction, user: string, scope: CustodyScope, storage: BatchStorage | null): { requests: Kept[]; unreadable: { key: string; raw: string }[] } {
   if (!storage) throw new Error("batch_storage_unavailable");
-  const single = batchKey(action, user, scope), keys: string[] = [], kept: Kept[] = [];
+  const single = batchKey(action, user, scope), keys: string[] = [], requests: Kept[] = [], unreadable: { key: string; raw: string }[] = [];
   for (let index = 0; index < storage.length; index++) { const key = storage.key(index); if (key === single || key?.startsWith(`${single}:`)) keys.push(key); }
   for (const key of keys) {
     const raw = storage.getItem(key);
     if (raw === null) continue;
-    const value: unknown = JSON.parse(raw);
-    const { savedAt, request } = key === single ? { savedAt: -1, request: batchRequestSchema.parse(value) } : entrySchema.parse(value);
-    if (request.action !== action || request.actorUserId !== user || !sameScope(request.scope, scope) || key !== single && key !== entryKey(request)) throw new Error("batch_storage_mismatch");
-    kept.push({ key, savedAt, request });
+    let value: unknown = null;
+    try { value = JSON.parse(raw); } catch { /* Counted as unreadable below. */ }
+    const owner = named.safeParse(key === single ? value : (value as { request?: unknown } | null)?.request);
+    if (owner.success && (owner.data.actorUserId !== user || !sameScope(owner.data.scope, scope))) continue;
+    const entry = key === single ? batchRequestSchema.transform(request => ({ savedAt: -1, request })).safeParse(value) : entrySchema.safeParse(value);
+    if (entry.success && entry.data.request.action === action && (key === single || key === entryKey(entry.data.request))) requests.push({ key, raw, ...entry.data });
+    else unreadable.push({ key, raw });
   }
-  return kept.sort((a, b) => a.savedAt - b.savedAt || (a.key < b.key ? -1 : 1));
+  return { requests: requests.sort((a, b) => a.savedAt - b.savedAt || (a.key < b.key ? -1 : 1)), unreadable };
 }
 const entryKey = (request: BatchRequest) => `${batchKey(request.action, request.actorUserId, request.scope)}:${request.operationKey}`;
-/** The oldest unanswered request, or null. Throws when what is stored can't be read or belongs to someone else. */
+const entriesOf = (request: BatchRequest, storage: BatchStorage | null) => {
+  const raw = canonicalBatchRequest(request);
+  return kept(request.action, request.actorUserId, request.scope, storage).requests.filter(entry => canonicalBatchRequest(entry.request) === raw);
+};
+
+/** What this device keeps for one kind of batch. Throws only when storage can't be read at all. */
+export function readBatchRecord(action: BatchAction, user: string, scope: CustodyScope, storage = batchStorage()): BatchRecord {
+  const { requests, unreadable } = kept(action, user, scope, storage);
+  return { pending: requests[0]?.request ?? null, unreadable };
+}
+/** The oldest unanswered request that can be read, or null. */
 export function readPendingBatch(action: BatchAction, user: string, scope: CustodyScope, storage = batchStorage()): BatchRequest | null {
-  return keptBatches(action, user, scope, storage)[0]?.request ?? null;
+  return readBatchRecord(action, user, scope, storage).pending;
+}
+/** Only a request that is still kept, exactly as it was sent, may be sent again. */
+export function isBatchKept(request: BatchRequest, storage = batchStorage()): boolean {
+  return entriesOf(request, storage).length > 0;
 }
 /**
- * Keeps a request before it is sent, and refuses a new one while another is unanswered. It looks again after saving:
- * of two tabs saving at once, at least one then sees the other and takes its own request back, unsent.
+ * Keeps a new request before it is sent, and refuses while another of its kind is kept. Call it while holding the
+ * person's stock turn: that is what stops two tabs from both finding nothing kept.
  */
 export function keepPendingBatch(request: BatchRequest, storage = batchStorage()): void {
-  const kept = () => keptBatches(request.action, request.actorUserId, request.scope, storage), raw = canonicalBatchRequest(request);
-  const same = (entry: Kept) => canonicalBatchRequest(entry.request) === raw;
-  const before = kept();
-  // One that is kept already may have been sent, so it is never taken back.
-  if (before.some(same)) return;
-  if (before.length) throw new Error("batch_already_pending");
+  const raw = canonicalBatchRequest(request), before = kept(request.action, request.actorUserId, request.scope, storage);
+  if (before.requests.length) throw new Error("batch_already_pending");
+  if (before.unreadable.length) throw new Error("batch_storage_unreadable");
   const key = entryKey(request), entry = JSON.stringify({ savedAt: Date.now(), request: JSON.parse(raw) as unknown });
   storage!.setItem(key, entry);
   if (storage!.getItem(key) !== entry) throw new Error("batch_storage_refused");
-  if (kept().some(other => !same(other))) { storage!.removeItem(key); throw new Error("batch_already_pending"); }
 }
 /** Forgets this request once its answer is known. Every other request stays. If it can't be forgotten, sending it again only repeats the answer. */
 export function settlePendingBatch(request: BatchRequest, storage = batchStorage()): void {
+  try { for (const entry of entriesOf(request, storage)) storage!.removeItem(entry.key); } catch { /* Kept: the next visit offers to check it again. */ }
+}
+/** A person looked at the stock and gives up on finding out. Removes exactly what they were shown; true when it is gone. */
+export function clearBatchRecord(shown: { request: BatchRequest } | { unreadable: BatchRecord["unreadable"] }, storage = batchStorage()): boolean {
+  if (!storage) return false;
   try {
-    const raw = canonicalBatchRequest(request);
-    for (const entry of keptBatches(request.action, request.actorUserId, request.scope, storage)) if (canonicalBatchRequest(entry.request) === raw) storage!.removeItem(entry.key);
-  } catch { /* Kept: the next visit offers to check it again. */ }
+    const entries: readonly { key: string; raw: string }[] = "request" in shown ? entriesOf(shown.request, storage) : shown.unreadable;
+    for (const { key, raw } of entries) if (storage.getItem(key) === raw) storage.removeItem(key);
+    return entries.every(({ key, raw }) => storage.getItem(key) !== raw);
+  } catch { return false; }
 }

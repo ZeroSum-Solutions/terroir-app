@@ -4,6 +4,7 @@ import type {StockWorkspace} from "@/domains/custody/stock-read";
 import {prepareCountDispatch,countDispatchCurrent} from "@/domains/custody/count-dispatch";
 import {canonicalPhysicalRequest,type PhysicalRequest} from "@/domains/custody/physical-request";
 import {assertPhysicalSnapshot,clearPhysicalSnapshot,freezePhysicalSnapshot,settlePhysicalSnapshot,readPhysicalJournalSnapshot,physicalRecoveryKey,type PhysicalSnapshot,type PhysicalJournal,type RecoveryStorage} from "@/domains/custody/physical-recovery";
+import {takeStockTurn} from "@/domains/custody/stock-turn";
 import {useWorkspaceAccess} from "./workspace-access";
 import {sendPhysicalRequest} from "./physical-client-api";
 import {COMP_DISCARDED,COMP_NOTICE,REFUSED,REFUSED_AGAIN,UNCONFIRMED} from "./write-off/write-off-words";
@@ -61,10 +62,17 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
    // Obsolete generations never read or mutate any recovery journal after ACK.
    if(!accessCurrent()||epoch!==generation.current)return;
    if(outcome.kind==="blocked")throw new Error("dispatch_blocked");
-   if(!guard(pendingRequest))throw new Error("review_changed");
    const refused=channel==="service"&&outcome.kind==="refused",kind=outcome.kind==="refused"?refused&&!sentBefore?"conflict":"uncertain":outcome.kind;
-   const next=settlePhysicalSnapshot(storage,pending,pendingRequest,kind,outcome.kind==="confirmed"?outcome.receipt:undefined);
-   restore(next,storage);setRefusal("code" in outcome&&outcome.code?{operationKey:request.operationKey,code:outcome.code}:null);
+   // Service entries share one turn with batches and place changes; the sender gave its own turn up when the request left.
+   const turn=channel==="service"?await takeStockTurn(actorUserId,{actorId,tenantId,venueId}):null;
+   let next:PhysicalSnapshot;
+   try{
+    if(turn&&(!accessCurrent()||epoch!==generation.current))return;
+    if(!guard(pendingRequest))throw new Error("review_changed");
+    next=settlePhysicalSnapshot(storage,pending,pendingRequest,kind,outcome.kind==="confirmed"?outcome.receipt:undefined);
+    restore(next,storage);
+   }finally{turn?.release();}
+   setRefusal("code" in outcome&&outcome.code?{operationKey:request.operationKey,code:outcome.code}:null);
    setNotice(refused&&(sentBefore||request.action!=="comp")?sentBefore?REFUSED_AGAIN:REFUSED:request.action==="comp"&&next.journal&&next.journal.status!=="prepared"?COMP_NOTICE[next.journal.status]:next.journal?.status==="confirmed"?(request.action==="begin_count"?"Count started. Stock has not changed yet.":request.action==="materialize"?"Bottles set up. Stock has not changed.":"Recorded.")
     :next.journal?.status==="uncertain"?UNCONFIRMED:next.journal?.status==="stale"?"Not recorded: stock changed since you started. Discard it and reload to try again.":"Not recorded: this entry doesn’t match what is stored. Discard it and reload to try again.");
    if(next.journal?.status==="confirmed")callback.current(next.journal.request);

@@ -13,10 +13,10 @@ import { refsFor } from "./service-words";
 const known = (value: number | null) => value ?? "Unknown";
 const CONFLICT = "Stock changed while loading. Refresh stock.";
 
-/** `unsure` of them are in a set-up request without an answer, so they may be set up already. */
+/** `unsure` of them are in a set-up request without an answer, so they may be set up already and aren't counted as "not set up". */
 export function NotSetUp({ count, unsure }: { count: number | null; unsure: number }) {
   return count === null ? <span className="font-mono">Unknown</span>
-    : <><span className="font-mono">{Math.max(count - unsure, 0)}</span>{unsure ? ` · ${unsure} waiting for confirmation` : ""}</>;
+    : <>{unsure && count <= unsure ? null : <span className="font-mono">{Math.max(count - unsure, 0)}</span>}{unsure ? `${count > unsure ? " · " : ""}${unsure} waiting for an answer` : ""}</>;
 }
 
 type Props = {

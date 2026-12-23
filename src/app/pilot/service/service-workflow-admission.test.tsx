@@ -12,6 +12,7 @@ import { canonicalServicePayload, previewServiceCommand } from "@/domains/custod
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { batchAnswer, moveRequest as batchMove } from "@/domains/custody/batch-move.test-helper";
 import { keepPendingBatch, readPendingBatch } from "@/domains/custody/batch-move.recovery";
+import { installTestLocks } from "@/domains/custody/stock-turn.test-helper";
 import * as admission from "@/domains/custody/workflow-admission";
 const { send, commitBarrier, committedForm } = vi.hoisted(() => ({ send: vi.fn(), commitBarrier: { hold: null as null | { bottleId: string; promise: Promise<void>; entered: () => void } }, committedForm: { submit: null as null | ((event: { preventDefault: () => void }) => void) } }));
 vi.mock("./bottle-action-panel", async importOriginal => {
@@ -161,7 +162,7 @@ describe("two visible clients and absent/delayed storage events", () => {
     const serviceRaw = localStorage.getItem(serviceFormKey(user, scope)), journalRaw = localStorage.getItem(physicalRecoveryKey(user, scope, "service"));
     await act(async () => { await finish(); await checked.promise; });
     expect(readVenuePlaceRecovery(user, scope).journal?.status).toBe("uncertain");
-    expect(a.textContent).toContain("Your text is still here. Reload the page to check");
+    expect(a.textContent).toContain("nothing was sent just now. Your text is still here.");
     expect(localStorage.getItem(serviceFormKey(user, scope))).toBe(serviceRaw);
     expect(localStorage.getItem(physicalRecoveryKey(user, scope, "service"))).toBe(journalRaw);
     expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
@@ -230,15 +231,48 @@ describe("two visible clients and absent/delayed storage events", () => {
     expect(reopened.querySelector<HTMLInputElement>('form input[inputmode="numeric"]')!.value).toBe("75");
     expect(localStorage.getItem(serviceFormKey(user, scope))).toBe(edited);
   });
-  it("records no pour and changes no place while a batch move has no answer, and says where to check it", async () => {
-    const c = await service(); await selectPour(c);
-    keepPendingBatch(batchMove); // Another tab: this screen hasn't heard of it.
-    await click(c, "Record pour");
-    expect(send).not.toHaveBeenCalled(); expect(c.textContent).toContain("still has no answer");
-    const reopened = await service();
-    expect(reopened.textContent).toContain("still has no answer"); expect(button(reopened, "Record pour").disabled).toBe(true);
-    await click(reopened, "Check again");
-    expect(readPendingBatch("move", user, scope)).toBeNull(); expect(button(reopened, "Record pour").disabled).toBe(false);
+  const closed = { ...sealed, bottleId: id(200) };
+  const withSealed: StockWorkspace = { ...data, bottles: [...data.bottles, { ...data.bottles[0], bottle: closed }] };
+  const answering = (stock: () => Response) => vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.startsWith("/api/pilot/places/batch")) return batchAnswer(String(init?.body));
+    if (init?.method === "POST") throw new Error("Unexpected placement transport");
+    return url.startsWith("/api/pilot/places") ? Response.json(places) : stock();
+  }));
+  it("holds only the sealed bottles an unanswered move may have moved, in two tabs that were already open", async () => {
+    answering(() => Response.json(withSealed)); const locks = installTestLocks();
+    try {
+      const a = await service(), b = await service();
+      await act(async () => quick(a, closed.bottleId, "open").click());
+      keepPendingBatch(batchMove); // From tab B; A hasn't heard of it.
+      await click(a, "Open this bottle");
+      expect(send).not.toHaveBeenCalled(); expect(a.textContent).toContain("still has no answer");
+      await act(async () => window.dispatchEvent(new StorageEvent("storage", { key: null })));
+      expect(button(a, "Open this bottle").disabled).toBe(true);
+      send.mockImplementation(async (_request: PhysicalRequest, _count: unknown, beforeSend: () => boolean) => { expect(beforeSend()).toBe(true); return { kind: "uncertain" }; });
+      await click(a, "Cancel"); await selectPour(a); expect(button(a, "Record pour").disabled).toBe(false);
+      await click(b, "Check again"); expect(readPendingBatch("move", user, scope)).toBeNull();
+      await click(a, "Record pour"); await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1)); expect(locks.held()).toEqual([]);
+    } finally { locks.remove(); }
+  });
+  it("moves no single bottle of a wine whose move has no answer, but still names a place", async () => {
+    answering(() => Response.json(withSealed));
+    const selected = withSealed.bottles[2], c = await mount(<VenuePlacesPanel actorUserId={user} scope={scope} selected={selected} locked={false} onCommitted={() => {}} />); await click(c, "Places and moving bottles");
+    await value(c.querySelector<HTMLSelectElement>('[aria-label="Place action"]')!, "move"); await click(c, "Use this bottle");
+    await value(c.querySelector<HTMLSelectElement>('[aria-label="Destination place"]')!, id(13)); await value(c.querySelector<HTMLInputElement>('[aria-label="Move reason"]')!, "For service");
+    keepPendingBatch(batchMove);
+    await act(async () => c.querySelector<HTMLInputElement>('[aria-label="I checked this place change"]')!.click());
+    await click(c, "Move bottle"); await vi.waitFor(() => expect(c.textContent).toContain("still has no answer"));
+    expect(readVenuePlaceRecovery(user, scope).journal).toBeNull(); expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+    await value(c.querySelector<HTMLSelectElement>('[aria-label="Place action"]')!, "create"); await create(c); await click(c, "Add place");
+    await vi.waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1));
+  });
+  it("records nothing while access is being checked again", async () => {
+    let hold = false; answering(() => hold ? new Response(null, { status: 503 }) : Response.json(withSealed));
+    const c = await service(); await selectPour(c); hold = true;
+    const press = committedForm.submit!;
+    await act(async () => window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })));
+    await act(async () => press({ preventDefault() {} }));
+    expect(send).not.toHaveBeenCalled(); expect(readPhysicalJournal(localStorage, user, scope, "service")).toMatchObject({ ok: true, journal: null });
   });
   it("preserves its own completed form and receipt until an explicit exact-byte clear", async () => {
     const a = await service(); await selectPour(a);

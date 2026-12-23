@@ -2,25 +2,25 @@
 
 import { useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { createSetupRequests, lotsToSetUp, unconfirmedLots } from "@/domains/custody/batch-move";
+import { createSetupRequests, lotsToSetUp, setupSteps, unconfirmedLots } from "@/domains/custody/batch-move";
 import { sameScope } from "@/domains/custody/contract";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { loadStock } from "../physical-client-api";
 import { plural } from "../service-words";
 import { useWorkspaceAccess } from "../workspace-access";
 import { BatchStatus } from "./batch-status";
-import { useBatchCommand, type BatchResult } from "./use-batch-command";
+import { stepsWords } from "./batch-words";
+import type { BatchCommand, BatchResult } from "./use-batch-command";
 
 /**
  * Sets up every waiting delivery, then hands freshly read stock to the count plan. `canPlan` is false once a part of
  * the saved plan has started: that plan names exact deliveries, so it is finished first. `onPlan` answers with the
  * deliveries the new plan counts, or null when it couldn't be planned.
  */
-export function CountSetup({ data, disabled, canPlan, onPlan, onWorking }: {
-  data: StockWorkspace; disabled: boolean; canPlan: boolean; onPlan: (fresh: StockWorkspace) => ReadonlySet<string> | null; onWorking: (working: boolean) => void;
+export function CountSetup({ data, setup, disabled, canPlan, onPlan, onWorking }: {
+  data: StockWorkspace; setup: BatchCommand; disabled: boolean; canPlan: boolean; onPlan: (fresh: StockWorkspace) => ReadonlySet<string> | null; onWorking: (working: boolean) => void;
 }) {
   const { actorUserId, scope } = data, accessCurrent = useWorkspaceAccess();
-  const setup = useBatchCommand("setup", actorUserId, scope);
   // The stock on this page is from before the set-up, so what was just set up is left out here.
   const [confirmed, setConfirmed] = useState<ReadonlySet<string>>(new Set());
   const [reading, setReading] = useState(false), [note, setNote] = useState(""), [unplanned, setUnplanned] = useState(false);
@@ -54,14 +54,15 @@ export function CountSetup({ data, disabled, canPlan, onPlan, onWorking }: {
   }
   const send = () => work(async () => finish(await setup.send(createSetupRequests(actorUserId, scope, waiting, () => crypto.randomUUID()))));
   const retry = () => work(async () => finish(await setup.retry()));
-  if (!waiting.length && !setup.pending && !setup.result) return null;
+  if (!waiting.length && !setup.pending && !setup.result && !setup.unreadable) return null;
+  const elsewhere = setup.result?.kind === "elsewhere" || setup.result?.kind === "cleared", steps = stepsWords(setupSteps(waiting));
   const bottles = waiting.reduce((sum, lot) => sum + lot.packageCount, 0);
   return <section aria-label="Deliveries to set up" className="space-y-sm rounded-card border border-rule bg-surface p-md shadow-card">
-    {waiting.length ? <p className="text-control">{plural(waiting.length, "delivery has", "deliveries have")} {plural(bottles, "bottle")} that {bottles === 1 ? "isn’t" : "aren’t"} set up yet, so {bottles === 1 ? "it" : "they"} can’t be counted. Setting up doesn’t change stock.</p> : null}
+    {waiting.length ? <p className="text-control">{plural(waiting.length, "delivery has", "deliveries have")} {plural(bottles, "bottle")} that {bottles === 1 ? "isn’t" : "aren’t"} set up yet, so {bottles === 1 ? "it" : "they"} can’t be counted. Setting up doesn’t change stock.{canPlan && !setup.pending && steps ? ` ${steps}` : ""}</p> : null}
     {waiting.length && canPlan && !setup.pending ? <PressButton tone="primary" busy={setup.busy || reading} disabled={disabled || setup.locked} onClick={() => void send()}>Set up {plural(waiting.length, "delivery", "deliveries")} and plan the count</PressButton> : null}
     {waiting.length && !canPlan ? <p className="text-control text-ink-soft">Finish or set aside every part of the count below first.</p> : null}
-    <BatchStatus action="setup" command={setup} onRetry={() => void retry()} />
-    {unplanned && canPlan ? <PressButton busy={reading} disabled={disabled || setup.busy} onClick={() => void work(() => plan(confirmed, waiting.length + unconfirmedLots(data, setup.pending).length))}>Plan the count from current stock</PressButton> : null}
+    <BatchStatus action="setup" command={setup} onRetry={() => void retry()} disabled={reading} />
+    {(unplanned || elsewhere && !setup.pending) && canPlan ? <PressButton busy={reading} disabled={disabled || setup.busy} onClick={() => void work(() => plan(confirmed, waiting.length + unconfirmedLots(data, setup.pending).length))}>Plan the count from current stock</PressButton> : null}
     {note ? <p role="status" className="text-control text-ink-soft">{note}</p> : null}
   </section>;
 }
