@@ -5,6 +5,7 @@ import { Sparkles } from "lucide-react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { workspacesSchema } from "@/domains/personas/workspace-context";
+import { readFetch } from "@/lib/pilot/read-fetch";
 import { requestOpenAssistant } from "@/lib/pilot/assistant-events";
 import type { VenueSelection } from "./variance-review";
 
@@ -33,7 +34,7 @@ export function CountAgentExtras({ initialScope }: { initialScope?: VenueSelecti
   useEffect(() => {
     if (!businessId || !venueId) return;
     const controller = new AbortController();
-    void fetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal })
+    void readFetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
         if (controller.signal.aborted) return;
         if (!response.ok) {

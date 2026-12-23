@@ -31,7 +31,8 @@ export async function servePrivate({ args = process.argv.slice(2), probe = probe
   const origin = parsePrivateOrigin(args);
   const status = verifiedCandidateStatus();
   await probe(PRIVATE_PORT, "127.0.0.1");
-  const env = appEnvironment(status, origin);
+  // `tailscale serve` overwrites this header, and nothing else can reach the loopback port from outside.
+  const env = { ...appEnvironment(status, origin), TERROIR_CLIENT_ADDRESS_HEADER: "x-forwarded-for" };
   // The origin is fixed at build time, so every start builds for the origin it serves.
   const build = spawnSync("pnpm", ["exec", "next", "build"], { stdio: "inherit", env });
   if (build.status !== 0) throw new Error("The production build failed; nothing was started.");

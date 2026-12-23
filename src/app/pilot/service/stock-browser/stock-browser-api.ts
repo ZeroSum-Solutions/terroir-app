@@ -5,6 +5,7 @@ import {
   type ExactPackageBottlesResponse,
   type PagedStockResponse,
 } from "@/domains/custody/stock-page";
+import { readFetch } from "@/lib/pilot/read-fetch";
 
 export type PagedStockLoad =
   | { kind: "loaded"; data: PagedStockResponse }
@@ -36,7 +37,7 @@ export async function fetchPagedStock(params: {
   if (params.expectedFingerprint) search.set("expectedFingerprint", params.expectedFingerprint);
 
   try {
-    const response = await fetch(`/api/pilot/stock?${search.toString()}`, {
+    const response = await readFetch(`/api/pilot/stock?${search.toString()}`, {
       cache: "no-store",
       signal: params.signal,
     });
@@ -73,7 +74,7 @@ export async function fetchExactPackageBottles(params: {
   if (params.afterBottleId) search.set("afterBottleId", params.afterBottleId);
 
   try {
-    const response = await fetch(`/api/pilot/stock?${search.toString()}`, {
+    const response = await readFetch(`/api/pilot/stock?${search.toString()}`, {
       cache: "no-store",
       signal: params.signal,
     });

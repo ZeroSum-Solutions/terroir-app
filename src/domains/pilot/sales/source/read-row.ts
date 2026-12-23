@@ -31,7 +31,8 @@ export function readSalesRow(cell: (column: string) => string, profile: SalesFil
     if (column === null) return null;
     const raw = cell(column).trim();
     if (CONTROL.test(raw)) return problem(field, `The ${name} has characters that can't be saved, such as a tab.`);
-    const value = tidyText(raw);
+    // Two till ids can differ only in the spaces inside them, so those stay as they are.
+    const value = field === "check" || field === "line" ? raw.normalize("NFC") : tidyText(raw);
     if (value === "") return required ? problem(field, `The ${name} is missing.`) : null;
     return value.length > max ? problem(field, `The ${name} is longer than ${max} characters.`) : value;
   };
@@ -47,7 +48,8 @@ export function readSalesRow(cell: (column: string) => string, profile: SalesFil
   const { identity } = profile;
   const check = identity.kind === "line" ? null : read("check", identity.check, "check number", 90, identity.kind === "check_and_line");
   const line = identity.kind === "derived" ? null : read("line", identity.line, "line id", 90);
-  if (sourceLineId(...[check, line].filter((part) => part !== null)).length > MAX_LINE_ID) problem("line", "The check number and line id are too long together.");
+  // A derived id is a digest, so the length of its check number does not matter there.
+  if (identity.kind !== "derived" && sourceLineId(...[check, line].filter((part) => part !== null)).length > MAX_LINE_ID) problem("line", "The check number and line id are too long together.");
 
   const sequenceText = read("revisionSequence", profile.revisionSequence, "revision order", 10);
   const revisionSequence = sequenceText === null ? null : Number(sequenceText);
