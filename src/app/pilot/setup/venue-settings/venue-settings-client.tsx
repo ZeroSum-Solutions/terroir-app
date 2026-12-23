@@ -161,6 +161,7 @@ export function VenueSettingsClient() {
     opening.current += 1;
     const staff = status === 403;
     const words = staff ? message + noteFor(shown.current) : message;
+    if (staff && shown.current) shown.current = { ...shown.current, settings: staffView(shown.current.settings) };
     setLoad((previous) => previous.kind === "ready" ? { ...previous, settings: staff ? staffView(previous.settings) : previous.settings, confirmed: failedAt(current.current.check, words) } : previous);
   }
   function checkAgain() {

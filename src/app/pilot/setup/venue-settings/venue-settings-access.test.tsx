@@ -463,3 +463,15 @@ describe("a save answered in the same moment as a check that closed its form", (
     expect(field("Currency").value).toBe("");
   });
 });
+
+it("never gives the form back after a save was refused with a 403, also when the next check brings an older version", async () => {
+  put({ settingsVersion: 2 });
+  await returnToTab();
+  onSave = () => refusal("SETUP_NOT_OWNER", 403, "Only an owner can.");
+  await saveCurrency("EUR");
+  onRead = () => Response.json({ ...stored, ...STAFF, settingsVersion: 1, accountId: account });
+  await press("Try again");
+  expect(page.querySelector("select, form, button")).toBeNull();
+  expect(page.textContent).toContain("Only the restaurant’s owner can change these.");
+  expect(page.textContent).not.toContain("cleared");
+});
