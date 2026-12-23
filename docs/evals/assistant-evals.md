@@ -591,10 +591,10 @@ same target checks as the live suites and refuses any other API or database. It 
 no provider.
 
 ```bash
-bash scripts/local/candidate-env.sh pnpm exec tsx scripts/local/load-large-venue.ts run --size trial
-bash scripts/local/candidate-env.sh pnpm exec tsx scripts/local/load-large-venue.ts run --record src/test/agent-evals/load-thresholds.json
-bash scripts/local/candidate-env.sh pnpm exec tsx scripts/local/load-large-venue.ts run --compare src/test/agent-evals/load-thresholds.json
-bash scripts/local/candidate-env.sh pnpm exec tsx scripts/local/load-large-venue.ts cleanup
+bash scripts/local/candidate-env.sh node --import tsx scripts/local/load-large-venue.ts run --size trial
+bash scripts/local/candidate-env.sh node --import tsx scripts/local/load-large-venue.ts run --record src/test/agent-evals/load-thresholds.json
+bash scripts/local/candidate-env.sh node --import tsx scripts/local/load-large-venue.ts run --compare src/test/agent-evals/load-thresholds.json
+bash scripts/local/candidate-env.sh node --import tsx scripts/local/load-large-venue.ts cleanup
 ```
 
 Run `--size trial` first: it is small and proves every step. `--workers` (default 4) is

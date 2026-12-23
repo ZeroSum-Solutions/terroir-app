@@ -3,9 +3,9 @@
 // small one's stock, sales, receipts and assistant while the large one is driven, looks
 // for any row of one in the other's answers, and then blocks both sign-ins.
 //
-//   bash scripts/local/candidate-env.sh pnpm exec tsx scripts/local/load-large-venue.ts \
+//   bash scripts/local/candidate-env.sh node --import tsx scripts/local/load-large-venue.ts \
 //     run [--size full|trial] [--workers 4] [--rounds 30] [--out report.json] [--record limits.json | --compare limits.json]
-//   bash scripts/local/candidate-env.sh pnpm exec tsx scripts/local/load-large-venue.ts cleanup
+//   bash scripts/local/candidate-env.sh node --import tsx scripts/local/load-large-venue.ts cleanup
 //
 // Local only: it takes the stack lock and makes the checks of a live suite before the
 // first request, and refuses any other target. No provider is called. Everything is

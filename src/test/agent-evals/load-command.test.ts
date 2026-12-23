@@ -47,6 +47,13 @@ describe("the target", () => {
     expect(result.stderr).toMatch(/REFUSING/);
     expect(result.stdout).toBe("");
   }, 60_000);
+
+  // `pnpm exec` adds variables the guard refuses, so the documented command starts node itself.
+  it("starts through candidate-env.sh as documented, and stops on a bad argument before it needs the stack", () => {
+    const result = runBounded("bash", ["scripts/local/candidate-env.sh", "node", "--import", "tsx", "scripts/local/load-large-venue.ts", "run", "--size", "huge"], 20_000, { cwd: REPO_ROOT });
+    expect(result.stderr).toMatch(/^usage/m);
+    expect(result.status).toBe(2);
+  }, 60_000);
 });
 
 describe("the end of a run", () => {
