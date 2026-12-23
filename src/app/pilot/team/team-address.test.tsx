@@ -231,6 +231,30 @@ describe("a check that fails after the venue in the address changed", () => {
   });
 });
 
+describe("another account found while a selection is kept", () => {
+  const handOver = async (href: string) => {
+    await open(at(1, 11));
+    await typeEmail("new@example.test");
+    await act(async () => goBackTo(href));
+    vi.mocked(fetch).mockClear();
+    setup = () => Response.json({ ...status, accountId: id(91) });
+    await comeBack();
+    await settle();
+    await settle();
+    return vi.mocked(fetch).mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/pilot/team?"));
+  };
+  it("reads no team when the address names a wrong pair", async () => {
+    expect(await handOver(at(2, 11))).toEqual([]);
+    expect(email()).toBeNull();
+    expect(container.textContent).toContain("This link doesn’t name a restaurant and venue you own.");
+  });
+  it("reads only the team the address names", async () => {
+    expect(await handOver(at(2, 22))).toEqual([`/api/pilot/team?businessId=${id(2)}`]);
+    expect(email()!.value).toBe("");
+    expect(select("Venue")!.value).toBe(id(22));
+  });
+});
+
 describe("the words about something unfinished", () => {
   const refusePick = async () => {
     await open(at(1, 11));

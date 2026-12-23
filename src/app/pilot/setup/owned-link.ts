@@ -41,10 +41,14 @@ export function useOwnedLink(person: string) {
   const pathname = usePathname(), live = useSearchParams().toString();
   const [shown, setShown] = useState(live);
   const [notice, setNotice] = useState<LinkNotice | null>(null);
-  // The words were about an earlier address or person. If the page is still held, the effect below says so again.
-  const about = `${person}?${live}`;
-  const [noticeFor, setNoticeFor] = useState(about);
-  if (noticeFor !== about) { setNoticeFor(about); setNotice(null); }
+  // The words were about an earlier address. If the page is still held, the effect below says so again. What was kept
+  // for an earlier person goes with them: the page starts from the address.
+  const [last, setLast] = useState({ person, live });
+  if (last.person !== person || last.live !== live) {
+    setLast({ person, live });
+    setNotice(null);
+    if (last.person !== person) setShown(live);
+  }
   /** Grows with each send refused below, so the words that say why come to the person. */
   const [refused, setRefused] = useState(0);
   const inStep = () => window.location.pathname === pathname && addressQuery() === shown;

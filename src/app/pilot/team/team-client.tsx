@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { setupStatusViewSchema, teamListSchema, type SetupStatusView, type TeamList } from "@/domains/setup/onboarding-contract";
 import { CARD, INPUT, PRIMARY_LINK, sendSetup, useSessionRevision, type Refused } from "../setup/setup-api";
 import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "../setup/held-screen";
@@ -30,6 +30,7 @@ export function TeamClient() {
   const { businessId, venueId } = link;
   const [again, setAgain] = useState(0);
   const [cleared, setCleared] = useState(0);
+  const readFor = useRef<string | null>(null);
 
   // Another venue of the same restaurant has the same team, so what was typed there survives a check that fails.
   const asked = `${reload}:${businessId ?? "none"}`;
@@ -48,6 +49,10 @@ export function TeamClient() {
       const owned = status.data.owned;
       if (owned.length === 0) { setLoad({ kind: "no-restaurant", works: status.data.otherAccess }); return; }
       const { accountId } = status.data;
+      const another = readFor.current !== null && readFor.current !== accountId;
+      readFor.current = accountId;
+      // What was kept on screen for the last account goes first, so this one's read starts from the address itself.
+      if (another) { setLoad({ kind: "loading" }); setReload((value) => value + 1); return; }
       const business = ownedTeam(owned, { businessId, venueId });
       if (!business) {
         // The header may name that other restaurant, so no team is shown in its place until someone chooses.
@@ -55,9 +60,8 @@ export function TeamClient() {
         return;
       }
       const { businessName } = business;
-      // Before the next read: another account's page goes now, and so does the list of another restaurant.
-      setLoad((shown) => shown.kind !== "ready" ? shown : shown.account !== accountId ? { kind: "loading" }
-        : shown.businessId === business.businessId ? shown
+      // Before the next read: the list of another restaurant goes now.
+      setLoad((shown) => shown.kind !== "ready" || shown.businessId === business.businessId ? shown
         : { ...shown, owned, businessId: business.businessId, businessName, team: null, confirmed: confirmedAt(session.checks) });
       const team = await sendSetup(`/api/pilot/team?businessId=${encodeURIComponent(business.businessId)}`, teamListSchema, { signal: controller.signal });
       if (controller.signal.aborted) return;
