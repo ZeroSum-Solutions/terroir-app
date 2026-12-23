@@ -152,9 +152,11 @@ describe("bottles that are recorded", () => {
     await press(a, "Add these bottles"); await press(b, "Add these bottles");
     await answer();
     expect(adds()).toHaveLength(1); expect(bottles(a)).toEqual(EMPTY);
-    if (find(b, "Check and send again")) await press(b, "Check and send again");
-    if (!button(b, "Add these bottles").disabled) await press(b, "Add these bottles");
-    expect(adds()).toHaveLength(1);
+    expect(button(b, "Check and send again").disabled).toBe(false); await press(b, "Check and send again");
+    expect(find(b, "Check and send again")).toBeUndefined(); expect(bottles(b)).toEqual(EMPTY);
+    expect(sent).toHaveLength(1); expect(button(b, "Add these bottles").disabled).toBe(false);
+    await enterBottles(b, "4"); await press(b, "Add these bottles");
+    expect(adds().map(value => JSON.parse(value).command.packageCount)).toEqual([2, 4]); expect(bottles(b)).toEqual(EMPTY);
   });
 
   it("are cleared while a place name typed in the other window meanwhile is kept", async () => {
@@ -312,14 +314,24 @@ describe("typing in two windows", () => {
     expect(stored().producer).toBe("Second"); expect(question(a)!.textContent).toContain("Second");
   });
 
-  it("still takes out bottles that are recorded while the question is open", async () => {
+  it.each([KEEP_MINE, USE_OTHER])("takes out bottles that are recorded while the question is open: %s", async choice => {
     const a = await openWindow(); await enterBottles(a); const b = await openWindow(), answer = answerLater();
-    await press(a, "Add these bottles"); await type(field(b, "Place name"), "Theirs");
-    await answer(); // A took "Theirs". Now B records nothing, but A types and B's window is behind.
-    await type(field(a, "Place name"), "Ours"); await type(field(b, "Original source"), "Back label");
-    expect(question(b)).not.toBeNull(); await press(b, KEEP_MINE);
-    expect(bottles(b)).toEqual(EMPTY); expect(stored()).toMatchObject({ locationName: "Theirs", source: "Back label", packageId: "" });
-    await press(b, "Add these bottles"); expect(adds()).toHaveLength(1);
+    await type(field(a, "Place name"), "Ours"); await press(a, "Add these bottles");
+    await type(field(b, "Original source"), "Back label"); expect(question(b)).not.toBeNull(); expect(bottles(b)).toEqual(TWO);
+    await answer(); expect(stored()).toMatchObject({ locationName: "Ours", packageId: "" }); expect(question(b)).not.toBeNull();
+    await press(b, choice); // Storage changed since, so it is asked again, now without the bottles.
+    expect(question(b)).not.toBeNull(); expect(bottles(b)).toEqual(EMPTY); expect(question(b)!.textContent).not.toContain("Whole bottles");
+    await press(b, choice); expect(question(b)).toBeNull(); expect(bottles(b)).toEqual(EMPTY);
+    expect(stored()).toMatchObject({ packageId: "", ...(choice === KEEP_MINE ? { locationName: "", source: "Back label" } : { locationName: "Ours", source: "My label" }) });
+    await press(b, "Add these bottles"); await press(b, "Add these bottles"); expect(adds()).toHaveLength(1);
+  });
+
+  it.each([KEEP_MINE, USE_OTHER])("takes out bottles that this window recorded while its own question is open: %s", async choice => {
+    const a = await openWindow(); await enterBottles(a); const b = await openWindow(), device = formCannotBeSaved();
+    await press(a, "Add these bottles"); device.recover();
+    await type(field(b, "Place name"), "Theirs"); await press(a, "Clear edited form"); expect(question(a)).not.toBeNull();
+    await press(a, choice); expect(bottles(a)).toEqual(EMPTY); expect(stored()).toMatchObject({ packageId: "", locationName: choice === KEEP_MINE ? "" : "Theirs" });
+    await press(b, "Add these bottles"); await press(b, "Add these bottles"); expect(adds()).toHaveLength(1);
   });
 
   it("asks nothing when the other window only recorded what was here", async () => {
