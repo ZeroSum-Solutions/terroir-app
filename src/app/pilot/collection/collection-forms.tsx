@@ -45,6 +45,7 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
         const result = save(patch);
         if (result.state !== "saved") return;
         if (result.kept) setNotice(KEPT); else if (result.cleared) setNotice("What was entered here is recorded already, so it was cleared. What you typed now is kept.");
+        else if (blocked) setNotice("The form is saved on this device again.");
     }
     async function send(step: CollectionStep, event: FormEvent) {
         event.preventDefault();

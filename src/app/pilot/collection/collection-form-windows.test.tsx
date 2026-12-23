@@ -92,6 +92,7 @@ describe("bottles that are recorded", () => {
     expect(a.textContent).toContain("Your change is recorded, but this device can’t save the form.");
     expect(button(a, "Add these bottles").disabled).toBe(true);
     device.recover(); await press(a, "Try saving again");
+    expect(a.textContent).not.toContain("this device can’t save the form"); expect(a.textContent).toContain("The form is saved on this device again.");
     expect(bottles(a)).toEqual(EMPTY); expect(stored()).toMatchObject({ packageId: "", count: "1", addLocation: "" });
     await press(a, "Add these bottles");
     expect(sent).toHaveLength(1);
@@ -192,6 +193,25 @@ describe("another entry in a second window", () => {
 });
 
 describe("a window that is behind", () => {
+  it("asks at the first change when it was opened before the other window typed and added", async () => {
+    const a = await openWindow(), b = await openWindow();
+    await enterBottles(a); await press(a, "Add these bottles");
+    await act(async () => (field(b, "I agree") as HTMLInputElement).click());
+    expect(question(b)).not.toBeNull(); await press(b, USE_OTHER);
+    expect(bottles(b)).toEqual(EMPTY); expect(field(b, "Original source").value).toBe("My label"); expect(adds()).toHaveLength(1);
+  });
+
+  // The device kept neither the cleared form nor the add's receipt, so the form can't know. The entry's id still stops a second record.
+  it("records bottles once when they come back after a failed save, a move and a reload", async () => {
+    const a = await openWindow(); await enterBottles(a); const device = formCannotBeSaved();
+    await press(a, "Add these bottles"); await press(a, "Select this bottle"); await press(a, "Bottle details · Private Cuvée");
+    await type(field(a, "Move this sealed bottle to"), id(16)); await press(a, "Record the move"); device.recover();
+    const again = await reload(); expect(bottles(again)).toEqual(TWO);
+    await press(again, "Add these bottles");
+    expect(sent.map(request => request.command.kind)).toEqual(["add", "move", "add"]); expect(sent[2].operationKey).toBe(sent[0].operationKey);
+    expect(adds()).toHaveLength(1); expect(bottles(again)).toEqual(EMPTY);
+  });
+
   it("catches up without locking when another window recorded something first, then sends its own entry", async () => {
     const first = await openWindow(); await enterBottles(first); await press(first, "Clear edited form"); await act(async () => (field(first, "I agree") as HTMLInputElement).click()); await type(field(first, "Original source"), "My label"); recorded.clear();
     const a = await openWindow(), b = await openWindow();
