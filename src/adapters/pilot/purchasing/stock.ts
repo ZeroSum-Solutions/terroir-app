@@ -44,6 +44,19 @@ async function readUnseenLots(client: ReceivingDb, scope: CustodyScope, seenPlac
   return [...lots];
 }
 
+type StockRead = NonNullable<Awaited<ReturnType<typeof readStockSummary>>>;
+
+/**
+ * Lots with a sealed bottle at a place where the same read has no sealed
+ * balance for them. The stock readers leave out the balance of a stock account
+ * that was switched off, but still return its bottles when the place is on.
+ */
+function lotsWithoutBalance(stock: Pick<StockRead, "lots" | "bottles">): string[] {
+  const balances = new Set(stock.lots.map((lot) => `${lot.lotId}:${lot.custodyLocationId}`));
+  return stock.bottles.filter(({ bottle, custodyLocationId }) =>
+    bottle.status === "sealed" && !balances.has(`${bottle.lotId}:${custodyLocationId}`)).map(({ bottle }) => bottle.lotId);
+}
+
 /**
  * Stock from the readers the Service and Ask screens use. A failed stock read
  * leaves stock unknown and keeps usage and cost, which do not depend on it. Two
@@ -60,7 +73,7 @@ export async function readStock(client: ReceivingDb, scope: CustodyScope, now: (
         packageCount: lot.packageCount, packageVolumeMl: lot.packageVolumeMl })),
       open: stock.bottles.filter(({ bottle }) => bottle.status === "open")
         .map(({ bottle, identity }) => ({ lotId: bottle.lotId, packageId: identity.packageId, remainingMl: bottle.remainingMl })),
-      unseenLotIds,
+      unseenLotIds: [...new Set([...unseenLotIds, ...lotsWithoutBalance(stock)])],
     };
   } catch (error) {
     if (error instanceof PurchasingReadError && (error.code === "row_limit" || error.code === "scope_mismatch")) throw error;

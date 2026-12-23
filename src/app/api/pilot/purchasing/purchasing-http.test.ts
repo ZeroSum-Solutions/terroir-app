@@ -87,6 +87,16 @@ describe("purchasingGet", () => {
     expect(body).toEqual({ message: "Your access to cost changed. Open purchasing again." });
   });
 
+  it("denies when cost access is revoked before a repeated read", async () => {
+    const { response, body } = await get({ onRead: (table, tables) => {
+      if (table !== "pilot_stock_summary" || tables.physical_stock_events.length > 1) return;
+      tables.physical_stock_events.push(pourRow(2, 100, 0));
+      tables.scope_grants = [grant({ view_cost: false })];
+    } });
+    expect(response.status).toBe(403);
+    expect(body).toEqual({ message: "Your access to cost changed. Open purchasing again." });
+  });
+
   it("says plainly that there is too much history and sends no rows", async () => {
     const events = Array.from({ length: MAX_EVENTS + 1 }, (_, n) => ({ ...pourRow(1, 1, 1), id: id(100_000 + n) }));
     const { response, body } = await get({ tables: { physical_stock_events: events } });

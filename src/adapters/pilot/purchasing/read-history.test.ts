@@ -6,7 +6,7 @@ import { readPurchasingHistory } from "./read-history";
 import { PLACES_PER_READ } from "./stock";
 import {
   balanceRow, bottleRow, BUSINESS, costRow, daysAgo, event, grant, id, LOT, lotRow, NOW, OTHER_BUSINESS, OTHER_VENUE, PACKAGE, pourRow, reversalRow, SCOPE,
-  stockPage, VENUE, venueClient, type VenueOptions,
+  sealedGroup, stockPage, VENUE, venueClient, type VenueOptions,
 } from "./venue.fixtures.test-helper";
 
 beforeEach(() => { vi.spyOn(console, "error").mockImplementation(() => undefined); });
@@ -132,6 +132,17 @@ describe("readPurchasingHistory", () => {
     }
   });
 
+  it("says stock is unknown while sealed bottles have no balance at their place", async () => {
+    // The room is on, but the stock account that holds its balance is off: the bottles come back, their balance does not.
+    const room = id(8), page = stockPage({ [LOT]: 0 });
+    const withRows = (rows: Record<string, unknown>[]) => read({ rpc: () => ({ data: { ...page, rows, total: rows.length }, error: null }),
+      tables: { physical_bottles: [bottleRow(1, room)] } }).result;
+    expect(await withRows([...page.rows, sealedGroup(3, room)]))
+      .toMatchObject({ rows: [{ usageMl: 280, onHand: { state: "unknown" }, daysOfSupply: { state: "stock_unknown" } }] });
+    const balance = { ...page.rows[0], key: `1:${LOT}:${id(901)}`, account_id: id(901), custody_location_id: room, package_count: 3 };
+    expect(await withRows([...page.rows, balance, sealedGroup(3, room)])).toMatchObject({ rows: [{ onHand: { state: "known", sealedPackages: 3 } }] });
+  });
+
   it("finds a bottle at a switched-off place among more places than one request may name", async () => {
     const places = Array.from({ length: PLACES_PER_READ * 2 + 1 }, (_, n) => id(3000 + n * 2));
     const page = stockPage({ [LOT]: 1 });
@@ -205,6 +216,62 @@ describe("a write during the reads", () => {
     const { result, stockReads } = interrupted(undoPour);
     expect(await result).toMatchObject({ status: "available", rows: [{ usageMl: 0, daysOfSupply: { state: "no_usage" }, evidence: { undone: 1 } }] });
     expect(stockReads()).toBe(2);
+  });
+
+  it("counts a pour recorded after the read started, which the stock already reflects", async () => {
+    // 10 ms: a pour that lands just before the events are read. 5 s: a database clock that runs ahead.
+    for (const lateMs of [10, 5000]) {
+      const at = new Date(NOW.getTime() + lateMs).toISOString();
+      let stockReads = 0;
+      const { result } = read({ tables: { physical_stock_events: [] }, rpc: () => ({ data: stockPage({ [LOT]: 0 }, 600), error: null }),
+        onRead: (table, tables) => {
+          if (table === "physical_stock_events" && tables[table].length === 0) tables[table].push({ ...pourRow(1, 150, 0), occurred_at: at });
+          if (table === "pilot_stock_summary") stockReads++;
+        } });
+      expect(await result).toMatchObject({ status: "available",
+        window: { days: 28, start: new Date(Date.parse(at) - 28 * 86_400_000).toISOString(), end: at },
+        rows: [{ usageMl: 150, asOf: at, windowEnd: at, onHand: { ml: 600 }, daysOfSupply: { state: "known", days: 112 }, evidence: { pours: 1 } }] });
+      expect(stockReads).toBe(1);
+    }
+  });
+
+  it("dates the answer no earlier than the newest delivery in it", async () => {
+    const at = new Date(NOW.getTime() + 10).toISOString();
+    const { result } = read({ ...twoLots, tables: { stock_lots: [lotRow(), lotRow(1, at)] } });
+    expect(await result).toMatchObject({ status: "available", window: { end: at }, rows: [{ asOf: at, evidence: { receipts: 2 } }] });
+  });
+
+  it("reads again when a hidden bottle was moved into view between the two stock reads", async () => {
+    let bottleReads = 0;
+    const { result } = read({
+      tables: { physical_bottles: [bottleRow(1, id(8))] },
+      rpc: () => ({ data: stockPage({ [LOT]: bottleReads === 0 ? 0 : 1 }), error: null }),
+      onRead: (table, tables) => {
+        if (table !== "physical_bottles" || ++bottleReads > 1) return;
+        tables.physical_bottles = [bottleRow(1)];
+        tables.physical_stock_events.push(event(2, "move", {}, {}, 0));
+      },
+    });
+    expect(await result).toMatchObject({ status: "available", rows: [{ onHand: { state: "known", ml: 750, sealedPackages: 1 } }] });
+  });
+
+  it("reads again when cost was hidden during the read and is back after it", async () => {
+    let hidden: Record<string, unknown>[] | undefined;
+    const { result } = read({ onRead: (table, tables) => {
+      if (table !== "stock_receipt_costs") return;
+      if (hidden === undefined) { hidden = tables[table]; tables[table] = []; } else tables[table] = hidden;
+    } });
+    expect(await result).toMatchObject({ status: "available", rows: [{ cost: { state: "no_comparison" } }] });
+  });
+
+  it("asks for the cost grant again before the repeat, and sends no cost query without it", async () => {
+    const { venue, result, stockReads } = interrupted((tables) => {
+      undoPour(tables);
+      tables.scope_grants = [grant({ view_cost: false })];
+    });
+    expect(JSON.stringify(await result)).not.toMatch(/cost|currency|minor/i);
+    expect(stockReads()).toBe(2);
+    expect(venue.tablesRead().lastIndexOf("stock_receipt_costs")).toBeLessThan(venue.tablesRead().indexOf("scope_grants"));
   });
 
   it("answers unavailable, with no figures, when the records change both times", async () => {

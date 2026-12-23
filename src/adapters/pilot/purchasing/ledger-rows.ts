@@ -15,7 +15,7 @@ const bottleState = z.object({ remainingMl: wholeMl });
 const sealedState = z.object({ packageCount: wholeMl });
 
 const EVENT_COLUMNS = "id,owner_tenant_id,venue_id,lot_id,event_kind,before_state,after_state,occurred_at,reverses_event_id";
-/** Opening, closing and moving a bottle use no wine, so they are not read. */
+/** Opening, closing and moving a bottle use no wine, so they are not read. Moves are counted, see `moveRows`. */
 const EVENT_KINDS = ["pour", "waste", "undo", "count", "sealed_count"] as const;
 const eventRowSchema = z.object({
   id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, lot_id: custodyId, event_kind: z.enum(EVENT_KINDS),
@@ -39,6 +39,12 @@ export const EVENTS_TABLE = "physical_stock_events";
 export const eventRows = (scope: CustodyScope, windowStart: string): VenueRelation => ({
   table: EVENTS_TABLE, columns: EVENT_COLUMNS,
   narrow: (query) => venueRows(scope).narrow(query).in("event_kind", [...EVENT_KINDS]).gte("occurred_at", windowStart),
+});
+
+/** Bottles moved since the window start. Only counted: a move changes no figure, but it can hide a bottle between two stock reads. */
+export const moveRows = (scope: CustodyScope, windowStart: string): VenueRelation => ({
+  table: EVENTS_TABLE, columns: "id",
+  narrow: (query) => venueRows(scope).narrow(query).eq("event_kind", "move").gte("occurred_at", windowStart),
 });
 
 /**
@@ -119,18 +125,21 @@ const costRowSchema = z.object({
   currency: z.string().regex(/^[A-Z]{3}$/),
 });
 
+export const costRows = (scope: CustodyScope): VenueRelation => ({
+  table: "stock_receipt_costs",
+  columns: "id,owner_tenant_id,venue_id,receipt_id,receipt_line_id,component_kind,amount_minor::text,currency,basis,normalization_status",
+  narrow: (query) => venueRows(scope).narrow(query).eq("component_kind", "product").eq("basis", "per_package")
+    .eq("normalization_status", "normalized"),
+});
+
 /**
  * Normalized product costs per package. Call only for a caller who may see
  * cost; row security on the view decides again. The amount is a bigint, so it
  * is cast to text in the select to arrive intact.
  */
 export async function readCosts(client: ReceivingDb, scope: CustodyScope): Promise<HistoryCost[]> {
-  const venue = venueRows(scope);
-  const rows = await readEveryPage({ client, table: "stock_receipt_costs",
-    columns: "id,owner_tenant_id,venue_id,receipt_id,receipt_line_id,component_kind,amount_minor::text,currency,basis,normalization_status",
-    schema: costRowSchema, maxRows: MAX_RECEIPT_ROWS, inScope: venue.inScope,
-    narrow: (query) => venue.narrow(query).eq("component_kind", "product").eq("basis", "per_package")
-      .eq("normalization_status", "normalized") });
+  const rows = await readEveryPage({ client, ...costRows(scope), schema: costRowSchema, maxRows: MAX_RECEIPT_ROWS,
+    inScope: venueRows(scope).inScope });
   return rows.map((row) => ({ receiptId: row.receipt_id, receiptLineId: row.receipt_line_id,
     amountMinor: row.amount_minor, currency: row.currency }));
 }

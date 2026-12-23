@@ -62,6 +62,11 @@ export function stockPage(packages: Record<string, number>, openMl?: number) {
   return { rows, next: null, total: rows.length, fingerprint: "f" };
 }
 
+/** Sealed tracked bottles of the lot at one place, as the summary groups them. */
+export const sealedGroup = (bottles: number, place = PLACE) => ({ key: `3:${LOT}:${place}:sealed`, kind: "group", bottles, bottle_id: id(960), ...owned,
+  lot_id: LOT, wine_id: WINE, package_id: PACKAGE, captured_capacity_ml: 750, remaining_ml: 750, state_version: 1, status: "sealed",
+  custody_location_id: place, location_label: "Room", identity_snapshot: snapshot });
+
 export type VenueOptions = {
   tables?: Record<string, Row[]>;
   leaky?: string[];

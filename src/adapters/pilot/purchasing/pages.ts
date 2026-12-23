@@ -52,16 +52,21 @@ export async function readEveryPage<T extends Row>(options: VenueRelation & {
   }
 }
 
+/** How many rows a relation has right now. No rows are returned. */
+export async function countRows(client: ReceivingDb, relation: VenueRelation): Promise<number> {
+  const { count, error } = await relation.narrow(client.from(relation.table).select(relation.columns, { count: "exact", head: true }));
+  if (error || typeof count !== "number") throw new PurchasingReadError("read_unavailable", { cause: error });
+  return count;
+}
+
 /**
  * Refuses rows that no longer match the relation. For append-only relations
  * only: their rows are never changed or removed, so an equal count means that
  * nothing was added since the first page was read, and that no row was added
- * behind the page cursor. No rows are returned.
+ * behind the page cursor.
  */
 export async function assertUnchanged(client: ReceivingDb, relation: VenueRelation, rowsRead: number): Promise<void> {
-  const { count, error } = await relation.narrow(client.from(relation.table).select(relation.columns, { count: "exact", head: true }));
-  if (error || typeof count !== "number") throw new PurchasingReadError("read_unavailable", { cause: error });
-  if (count !== rowsRead) throw new PurchasingReadError("records_changed");
+  if (await countRows(client, relation) !== rowsRead) throw new PurchasingReadError("records_changed");
 }
 
 /** For relations that carry the owner and venue on the row itself. */
