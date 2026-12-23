@@ -21,17 +21,19 @@ const HAPPENED = /\bwhat(?:['’]?s|\s+has|\s+have)?\s+happened\s+(?:to|with)\b/
 const HISTORY = /\bhistory\b/i;
 const WHEN_OR_WHO = new RegExp(`${LEAD}(?:when|who)\\b.*\\b(?:open(?:ed)?|pour(?:ed)?|closed?|moved?|count(?:ed)?)\\b`, "i");
 const THIS_BOTTLE = /\b(?:this|that|it|its|bottle)\b/i;
+const ON_PAGE = /\b(?:this|its?|that\s+(?:bottle|one))\b/i;
 const HISTORY_WORDS = new Set(["happened", "has", "history", "with", "that", "its", "was", "when", "who", "opened", "poured", "pour", "close", "closed", "move", "moved",
   "did", "last", "first", "been", "s", "and", "so", "ok", "okay", "what", "see", "full", "whole"]);
 
-const ARRIVED = /\b(?:c[ao]me\s+in|delivered|arrived?|received?|deliver(?:y|ies)|receipts?|shipments?|arrivals?)\b/i;
+const ARRIVED = /\b(?:c[ao]me\s+in|delivered|arrived?|received?|deliver(?:y|ies)?|receipts?|shipments?|arrivals?)\b/i;
 const NOT_PAST = /\b(?:tomorrow|next|coming|expect(?:ed|ing)?|due|will|going\s+to|should|orders?|ordered|how\s+(?:do|can|should|to))\b/i;
 const DELIVERY_ASK = new RegExp(`${LEAD}(?:what(?:['’]?s)?|which|when|did|has|have|how\\s+(?:many|much)|any(?:thing)?|show|list|tell|check|were|was)\\b`, "i");
 const DELIVERY_NAME = new RegExp(`${LEAD}(?:(?:the|our|my)\\s+)?(?:(?:recent|latest|last|newest|today['’]?s|yesterday['’]?s|this\\s+week['’]?s)\\s+(?:deliver(?:y|ies)|receipts?|shipments?|arrivals?)|deliveries|shipments|arrivals)\\b`, "i");
 const DELIVERY_WORDS = new Set(["came", "come", "been", "was", "were", "delivered", "arrive", "arrived", "receive", "received", "delivery", "deliveries", "receipt",
   "receipts", "shipment", "shipments", "arrival", "arrivals", "did", "has", "anything", "everything", "new", "recent", "recently", "latest", "newest", "last", "past",
   "when", "since", "during", "within", "over", "our", "my", "get", "s", "and", "so", "ok", "okay", "but", "also", "today", "yesterday", "tonight", "week", "weeks", "month",
-  "months", "year", "day", "days", "morning", "afternoon", "evening", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "far", "with", "by", "that", "total"]);
+  "months", "year", "day", "days", "morning", "afternoon", "evening", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "far", "with", "by", "that", "total",
+  "lately", "had", "every", "each", "just", "already", "deliver", "supplier", "suppliers", "currently"]);
 
 const MAX_DAYS = 365;
 const UNIT_DAYS: Readonly<Record<string, number>> = { day: 1, week: 7, month: 31 };
@@ -66,7 +68,7 @@ function parseCatalog(text: string): CatalogRequest | null {
 function parseHistory(text: string): HistoryRequest | null {
   const asks = HAPPENED.test(text) || (HISTORY.test(text) && !ARRIVED.test(text)) || (WHEN_OR_WHO.test(text) && THIS_BOTTLE.test(text));
   if (!asks) return null;
-  return { kind: "history", named: tokenize(text).some((word) => !HISTORY_WORDS.has(word)) };
+  return { kind: "history", named: !ON_PAGE.test(text) && tokenize(text).some((word) => !HISTORY_WORDS.has(word)) };
 }
 
 function parseDeliveries(text: string): DeliveriesRequest | null {

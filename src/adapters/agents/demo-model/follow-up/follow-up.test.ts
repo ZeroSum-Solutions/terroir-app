@@ -50,6 +50,7 @@ describe("a short answer to a count question", () => {
     [["6 bottles of the 2019"], [sealed(1, 1, 6)]],
     [["counted 2019"], [sealed(1, 1, 4)]],
     [["2018", "2019"], [sealed(1, 1, 4)]],
+    [["- Alpha · Nebbiolo · 2020 · 750 ml, Bin A (sealed, delivery 000303)"], [sealed(3, 2, 4)]],
   ])("reads %j as an answer", async (answers, expected) => {
     const { items } = await converse([COUNT, ...answers]);
     expect(items).toEqual([expected]);
@@ -146,6 +147,16 @@ describe("a short answer to a delivery question", () => {
     const { turns, chat } = await converse([RECEIVE, "2017", "the 2020 one"]);
     expect(turns[1].text).toContain("Nothing there fits that answer.");
     expect(sentValues(chat, "packageId")).toEqual([id(202)]);
+  });
+
+  it("takes a listed line sent back whole, and never proposes from a list that was cut", async () => {
+    const pasted = await converse([RECEIVE, "- Alpha · Nebbiolo · 2020 · 750 ml"]);
+    expect(sentValues(pasted.chat, "packageId")).toEqual([id(202)]);
+    const chat = guidedConversation(fixture());
+    await chat.say(RECEIVE);
+    const cut = await chat.say("2019", { maxRows: 1 });
+    expect(cut.text).toContain("2 wines match that. Which one arrived?");
+    expect(chat.receives).toEqual([]);
   });
 
   it("asks again when the answer still matches two", async () => {

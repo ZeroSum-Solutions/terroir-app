@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { TurnContext } from "@/domains/agents/conversation";
 import type { ModelInput } from "@/domains/agents/model";
 import {
-  bottleRecord, catalogEntry, costRow, id, identity, OBSERVED, receiptLine, reversed, type FakeData,
+  bottleRecord, catalogEntry, costRow, id, identity, lot, OBSERVED, receiptLine, reversed, type FakeData,
 } from "@/domains/agents/tools/fixtures.test-helper";
 import type { BottleRecord } from "@/domains/agents/tools/ports";
 import { ALL_CAPABILITIES, guidedConversation } from "../demo-conversation.test-helper";
@@ -83,8 +83,15 @@ describe("recent deliveries", () => {
     const found = await ask("When did we last receive Chablis?", { receipts });
     expect(found.text).toContain("1 delivery of “chablis” in the last 30 days, with 3 received in all.");
     expect(found.text).not.toContain("Nebbiolo");
-    expect((await ask("any Rioja delivered this week?", { receipts })).text).toContain("No delivery on record in the last 7 days matches “rioja”.");
+    const none = await ask("any Rioja delivered this week?", { receipts });
+    expect(none.text).toContain("No delivery on record in the last 7 days matches “rioja”. Here is what did arrive.");
+    expect(none.text).toContain("1 delivery in the last 7 days, with 9 received in all.");
   });
+
+  it.each(["Show me recent deliveries", "What came in lately?", "What have we received so far this week?", "how many deliveries have we had this month", "What did the supplier deliver this week?", "list every delivery this month please"])(
+    "takes no wine from the words of %j", async (message) => {
+      expect((await ask(message, { receipts })).text).toMatch(/^1 delivery in the last (?:7|30) days, with 9 received in all\./);
+    });
 
   it("says when there were none, and when some didn't fit", async () => {
     expect((await ask("What came in today?")).text).toContain("No deliveries were recorded in the last 24 hours.");
@@ -140,6 +147,10 @@ describe("a bottle's history", () => {
     expect(cut.text).not.toContain("poured in all");
   });
 
+  it.each(["What happened to this bottle today?", "Show me the history of this bottle", "What happened to it yesterday?", "When was this bottle last poured?"])("reads the open bottle for %j", async (message) => {
+    expect((await ask(message, { bottles: [bottleRecord({ events })] }, { entity: BOTTLE })).reads).toEqual(["bottle_history"]);
+  });
+
   it("does not answer for a wine named in the question from the bottle on the page", async () => {
     const { text, reads } = await ask("What happened to the Chablis?", { bottles: [bottleRecord()] }, { entity: BOTTLE });
     expect(text).toContain("I can only look up the bottle you have open.");
@@ -161,6 +172,23 @@ describe("what is this", () => {
     const delivery = await ask("What is this?", { receipts: [wineLine(1, NEBBIOLO, 6, "2026-06-14T10:00:00.000Z")] }, { entity: { kind: "delivery", id: id(601) } });
     expect(delivery.text).toContain("- Received Jun 14, 10:00 AM UTC");
     expect(delivery.text).toContain("- 6 received in all");
+  });
+
+  it.each([50, 1])("never shows a raw label, tool name or id for a wine or a package (%i rows)", async (maxRows) => {
+    const data = { unseenCount: 2, stock: { lots: [lot(1, 1, 4, NEBBIOLO), lot(2, 2, 3, NEBBIOLO)], bottles: [] }, catalog: [catalogEntry(1, NEBBIOLO)] };
+    for (const entity of [{ kind: "wine", id: NEBBIOLO.wineId }, { kind: "package", id: NEBBIOLO.packageId }] as Entity[]) {
+      const { text } = await ask("What is this?", data, { entity, maxRows });
+      expect(text).toContain("Nebbiolo");
+      expect(text).not.toMatch(/stock_on_hand|active places|approved|package kind|volume ml|tracked bottles at|[0-9a-f]{8}-/i);
+      if (entity.kind === "wine") expect(text).toContain(maxRows === 1 ? "Too many records to add up here." : "- 7 sealed");
+    }
+  });
+
+  it("says when a delivery was only partly read", async () => {
+    const receipts = [wineLine(1, NEBBIOLO, 6, "2026-06-14T10:00:00.000Z"), wineLine(1, CHABLIS, 3, "2026-06-14T10:00:00.000Z")];
+    const { text } = await ask("What is this?", { receipts }, { entity: { kind: "delivery", id: id(601) }, maxRows: 1 });
+    expect(text).toContain("This isn’t everything");
+    expect(text).not.toContain("received in all");
   });
 
   it("says when it isn't on record, and when the page is a count", async () => {

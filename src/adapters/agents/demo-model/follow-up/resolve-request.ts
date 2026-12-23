@@ -31,7 +31,10 @@ const ASKS_ANYWHERE = /\b(?:in\s+stock|on\s+hand|how\s+(?:many|much)|(?:do|did|c
 const STANDS_ALONE = /^\s*(?:help|hi|hello|hey|thanks|thank\s+you|\?|order|transfer|delete|remove|pour|close|undo|confirm|reject|open\b(?!\s+(?:one|bottle)\b))\b/i;
 const YEAR_ONLY = /^\s*(?:i\s+)?counted\s+(?:1[89]|2[01])\d{2}[\s.!]*$/i;
 
-function isAnswer(text: string, fresh: GuidedRequest): boolean {
+function isAnswer(text: string, fresh: GuidedRequest, reply: string): boolean {
+  // One of the listed lines sent back whole.
+  const line = text.trim().replace(/^-\s*/, "");
+  if (reply.split("\n").includes(`- ${line}`)) return true;
   if (YEAR_ONLY.test(text)) return true;
   // "The latest delivery" can be an answer; "recent deliveries" is a question of its own.
   if (fresh.kind !== "stock" && fresh.kind !== "help" && !(fresh.kind === "deliveries" && !/deliveries|receipts|shipments|arrivals/i.test(text))) return false;
@@ -70,7 +73,7 @@ function join({ request, question, reply }: Pending, text: string, fresh: Guided
     if (request.kind === "count") return said.ml && request.intent.unit !== "ml" ? null : { ...request, intent: { ...request.intent, ...amount } };
     return said.ml ? null : { kind: "receive", intent: { ...request.intent, ...amount, unit: "bottle" } };
   }
-  if (!isAnswer(text, fresh)) return null;
+  if (!isAnswer(text, fresh, reply)) return null;
   return request.kind === "count" ? joinCount(request, text, reply) : joinReceive(request.intent, text, question.wants);
 }
 
