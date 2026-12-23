@@ -204,6 +204,33 @@ describe("Back and Forward on team", () => {
   });
 });
 
+describe("a check that fails after the venue in the address changed", () => {
+  const goThenType = async (href: string) => {
+    await open(at(1, 11));
+    let fail: (value: Response) => void = () => undefined;
+    setup = () => new Promise<Response>((done) => { fail = done; });
+    await act(async () => goBackTo(href));
+    if (email()) await typeEmail("new@example.test");
+    setup = () => Response.json(status);
+    await act(async () => fail(Response.json({ message: "Setup is busy." }, { status: 503 })));
+    await settle();
+  };
+  it("keeps an email typed for another venue of the same restaurant", async () => {
+    await goThenType(at(1, 12));
+    expect(container.textContent).toContain("Setup is busy. Anything you typed is still here.");
+    await act(async () => button("Try again")!.click());
+    await settle();
+    expect(email()!.value).toBe("new@example.test");
+    expect(email()!.closest("[hidden]")).toBeNull();
+    expect(select("Venue")!.value).toBe(id(12));
+  });
+  it("keeps no team on the page for a venue of another restaurant", async () => {
+    await goThenType(at(1, 21));
+    expect(email()).toBeNull();
+    expect(container.textContent).not.toContain("example.test");
+  });
+});
+
 describe("the words about something unfinished", () => {
   const refusePick = async () => {
     await open(at(1, 11));

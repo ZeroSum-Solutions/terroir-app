@@ -31,11 +31,12 @@ export function TeamClient() {
   const [again, setAgain] = useState(0);
   const [cleared, setCleared] = useState(0);
 
-  const asked = `${reload}:${businessId ?? "none"}:${venueId ?? "none"}`;
+  // Another venue of the same restaurant has the same team, so what was typed there survives a check that fails.
+  const asked = `${reload}:${businessId ?? "none"}`;
 
   useEffect(() => {
     // Coming back to the tab only reads again. Until that says whose list this is, the list is held out of sight.
-    const failed = (sent: Refused) => setLoad((shown) => mayPass(sent) && shown.kind === "ready" && shown.team && shown.session === session.changes && shown.asked === asked
+    const failed = (sent: Refused) => setLoad((shown) => mayPass(sent) && shown.kind === "ready" && shown.team && shown.session === session.changes && shown.asked === asked && ownedTeam(shown.owned, { businessId, venueId })
       ? { ...shown, confirmed: failedAt(session.checks, sent.message) }
       : sent.status === 401 ? { kind: "signed-out" } : { kind: "unavailable", message: sent.message });
     const controller = new AbortController();
