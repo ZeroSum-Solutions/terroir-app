@@ -7,7 +7,9 @@ import { PressButton } from "./press-button";
 
 const MODE_ICONS = { service: MapPin, collector: Wine, discovery: Compass };
 
-export function PersonaOnboarding({ initial, onComplete, onCancel, completionLabel = "Open my preview" }: { initial?: PersonaPreference | null; onComplete: (preference: PersonaPreference) => void; onCancel?: () => void; completionLabel?: string }) {
+/** `modes` leaves out an experience this account can't open, so nobody picks one that leads nowhere. */
+export function PersonaOnboarding({ initial: saved, modes = PERSONA_MODES, onComplete, onCancel, completionLabel = "Open my preview" }: { initial?: PersonaPreference | null; modes?: readonly PersonaMode[]; onComplete: (preference: PersonaPreference) => void; onCancel?: () => void; completionLabel?: string }) {
+  const initial = saved && modes.includes(saved.mode) ? saved : null;
   const [step, setStep] = useState(0);
   const [mode, setMode] = useState<PersonaMode | null>(initial?.mode ?? null);
   const [goal, setGoal] = useState<PersonaGoal | null>(initial?.goal ?? null);
@@ -38,7 +40,7 @@ export function PersonaOnboarding({ initial, onComplete, onCancel, completionLab
       {step === 0 ? (
         <fieldset className="mt-lg grid gap-sm">
           <legend className="sr-only">Choose an experience</legend>
-          {PERSONA_MODES.map((option) => {
+          {modes.map((option) => {
             const Icon = MODE_ICONS[option];
             return (
               <label key={option} className="cursor-pointer">
