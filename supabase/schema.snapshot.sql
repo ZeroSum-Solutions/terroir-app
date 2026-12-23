@@ -22421,3 +22421,518 @@ revoke all on function public.pilot_read_venue_settings(uuid,uuid),public.pilot_
 grant execute on function public.pilot_read_venue_settings(uuid,uuid),public.pilot_setup_save_venue_settings(uuid,uuid,uuid,bigint,jsonb)
  to authenticated;
 notify pgrst,'reload schema';
+
+-- === 0180_wine_list_management.sql ===
+-- 0180: managing the venue's wine list. An owner removes a wine from the list, puts a removed one back, or replaces a
+-- wine that was typed wrong with the corrected one. Anyone with catalog access reads the list, searched and paged.
+-- Prices are in 0181, so that this file and the money file can each be reviewed whole.
+-- Additive. Requires 0175 (setup_internal), 0164 (private delivery drafts), 0166 (till mappings) and 0170 (proposals).
+-- No existing table, policy or function is changed.
+--
+-- What the list is: the approvals of 0151. A wine is on the list while its approval is not withdrawn and is in force
+-- today. Nothing here writes a stock row, a producer, a wine name, a release or a package of its own: bottles on hand
+-- keep the names their receipts recorded (receipt_lines.identity_snapshot), and names are never updated.
+--
+-- Remove     withdraws the approval the person saw.
+-- Put back   makes a new approval for the same package. The withdrawn one stays as it was.
+-- Replace    in one transaction: lists the corrected wine through pilot_setup_add_wines (so its identity rules hold and
+--            a wine already on the list is not listed twice), withdraws the old approval, and stores which package
+--            replaced which. A correction that is the same wine (only capitals or spaces differ) is refused.
+--
+-- Every write names the approval the person saw and is refused as LIST_CHANGED when it is no longer the current one.
+-- Order: the caller, the grant gate (shared), the owner check, the replay, the tenant row, the venue row, the approval.
+-- Receiving, till mappings, till imports, delivery drafts and proposals all lock the tenant row too, so none of them
+-- can start to depend on an approval between the checks below and this commit.
+--
+-- What depends on a live approval, and what happens to it here:
+--   refused while it exists   a till item that points to the wine now or next (0166), a delivery waiting for a yes
+--                             (0170), an unfinished delivery draft (0164)
+--   unaffected                wine facts already recorded (0160: keyed by package, immutable), bottles and counts,
+--                             imported sales already recorded (0158, 0163, 0166 read the reviewed row, not today's list)
+--   refused later, by design  a new delivery or a corrected delivery of a removed wine (0153), new wine facts (0160),
+--                             a new sale imported for it (0158, 0163, 0166). Put the wine back first.
+--
+-- Refusals (SQLSTATE, message), beside 0175's own for the session, the owner, the request and the key:
+--   42501 LIST_DENIED             a read by someone who cannot see this venue's catalog
+--   PT409 LIST_CHANGED            the approval named is not the current one any more (final: PostgREST retries 40001)
+--   55000 LIST_TILL_ITEM          a till item points to this wine
+--   55000 LIST_DELIVERY_WAITING   a proposed delivery of this wine waits for a yes or no
+--   55000 LIST_DELIVERY_OPEN      someone has an unfinished delivery of this wine. It never says who, or any cost
+--   22023 LIST_SAME_WINE          the correction is the same wine
+do $$begin
+ if to_regprocedure('setup_internal.lock_business(uuid)') is null
+ or to_regprocedure('public.pilot_setup_add_wines(uuid,uuid,uuid,jsonb)') is null
+ or to_regclass('public.pilot_receiving_cost_drafts') is null
+ or to_regclass('public.pilot_pos_mapping_versions') is null
+ or to_regclass('public.agent_proposals') is null then
+  raise exception using errcode='55000',message='WINE_LIST_REQUIRES_0175';end if;
+end $$;
+
+create schema list_internal;
+revoke all on schema list_internal from public,anon,authenticated,service_role;
+
+-- Stored answers, exactly as 0175 keeps its own.
+create table public.pilot_list_requests (
+ actor_id uuid not null references public.actors(id) on delete cascade,
+ kind text not null constraint pilot_list_requests_kind_check check(kind in ('remove','put_back','replace')),
+ request_key uuid not null,
+ business_id uuid not null,
+ request jsonb not null check(jsonb_typeof(request)='object' and octet_length(request::text)<=262144),
+ result jsonb not null check(jsonb_typeof(result)='object'),
+ created_at timestamptz not null default clock_timestamp(),
+ primary key(actor_id,kind,request_key),
+ foreign key(business_id) references public.businesses(id) on delete cascade
+);
+create index pilot_list_requests_business_idx on public.pilot_list_requests(business_id);
+alter table public.pilot_list_requests enable row level security;
+revoke all on public.pilot_list_requests from public,anon,authenticated,service_role;
+
+-- Which package took the place of which. Append-only.
+create table public.pilot_list_replacements (
+ id uuid primary key default gen_random_uuid(),
+ business_id uuid not null,venue_id uuid not null,
+ old_approval_id uuid not null unique,old_package_id uuid not null,
+ new_approval_id uuid not null,new_package_id uuid not null,
+ actor_id uuid not null references public.actors(id) on delete restrict,
+ created_at timestamptz not null default clock_timestamp(),
+ check(old_package_id<>new_package_id and old_approval_id<>new_approval_id),
+ foreign key(old_approval_id,business_id,venue_id,old_package_id)
+  references public.pilot_catalog_approvals(id,business_id,venue_id,package_id) on delete restrict,
+ foreign key(new_approval_id,business_id,venue_id,new_package_id)
+  references public.pilot_catalog_approvals(id,business_id,venue_id,package_id) on delete restrict
+);
+create index pilot_list_replacements_old_idx on public.pilot_list_replacements(old_approval_id,business_id,venue_id,old_package_id);
+create index pilot_list_replacements_new_idx on public.pilot_list_replacements(new_approval_id,business_id,venue_id,new_package_id);
+create index pilot_list_replacements_actor_idx on public.pilot_list_replacements(actor_id);
+create trigger pilot_list_replacements_immutable before update or delete on public.pilot_list_replacements
+ for each row execute function stock_internal.immutable_history();
+alter table public.pilot_list_replacements enable row level security;
+revoke all on public.pilot_list_replacements from public,anon,authenticated,service_role;
+
+create function list_internal.replay(p_actor uuid,p_kind text,p_key uuid,p_request jsonb) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare r public.pilot_list_requests%rowtype;
+begin
+ select * into r from public.pilot_list_requests x where x.actor_id=p_actor and x.kind=p_kind and x.request_key=p_key;
+ if not found then return null;end if;
+ if r.request is distinct from p_request then raise exception using errcode='23505',message='SETUP_KEY_CONFLICT';end if;
+ return r.result||jsonb_build_object('replayed',true);
+end $$;
+
+-- Whether the caller holds an owner grant on the business. For reads: no lock, no refusal.
+create function list_internal.reads_as_owner(p_business_id uuid) returns boolean
+language sql stable security definer set search_path='' as $$
+ select exists(select 1 from public.scope_grants g join public.tenants t on t.id=g.tenant_id
+  where g.actor_id=scope_internal.current_actor_id() and g.tenant_id=p_business_id and g.revoked_at is null
+   and t.archived_at is null and setup_internal.is_owner_grant(g)) $$;
+
+create function list_internal.require_reader(p_business_id uuid,p_venue_id uuid) returns void
+language plpgsql stable security definer set search_path='' as $$
+begin
+ if auth.role() is distinct from 'authenticated' or auth.uid() is null or p_business_id is null or p_venue_id is null
+ or not coalesce(scope_internal.scope_capability(p_business_id,p_venue_id,'catalog'),false) then
+  raise exception using errcode='42501',message='LIST_DENIED';end if;
+end $$;
+
+-- Letters as people type them in a search: no case, no accents, single spaces.
+create function list_internal.fold(p text) returns text
+language sql immutable set search_path='' as $$
+ select setup_internal.norm(regexp_replace(normalize(coalesce(p,''),NFKD),'[\u0300-\u036f]','','g')) $$;
+
+create function list_internal.wine(p_package uuid) returns jsonb
+language sql stable security definer set search_path='' as $$
+ select jsonb_build_object('packageId',k.id,'producer',pr.name,'wine',w.name,'vintageKind',r.vintage_kind,'vintageYear',r.vintage_year,
+  'packageKind',k.package_kind,'volumeMl',k.volume_ml)
+ from public.pilot_packages k join public.pilot_releases r on r.id=k.release_id join public.pilot_wines w on w.id=r.wine_id
+ join public.pilot_producers pr on pr.id=w.producer_id where k.id=p_package $$;
+
+-- The current approval the person saw, locked. Call it after setup_internal.lock_business.
+create function list_internal.lock_listed(p_business_id uuid,p_venue_id uuid,p_approval_id uuid) returns public.pilot_catalog_approvals
+language plpgsql volatile security definer set search_path='' as $$
+declare a public.pilot_catalog_approvals%rowtype;
+begin
+ select * into a from public.pilot_catalog_approvals x where x.id=p_approval_id and x.business_id=p_business_id and x.venue_id=p_venue_id
+  and x.withdrawn_at is null and x.effective_from<=current_date and (x.effective_to is null or x.effective_to>=current_date) for update;
+ if not found then raise exception using errcode='PT409',message='LIST_CHANGED';end if;
+ return a;
+end $$;
+
+-- Refuses while something unfinished needs this approval. Plain reads: every writer of these rows waits on the tenant row.
+create function list_internal.refuse_open_use(a public.pilot_catalog_approvals) returns void
+language plpgsql volatile security definer set search_path='' as $$
+begin
+ -- The newest version of a till item, and the one in effect now when the newest starts later.
+ if exists(select 1 from public.pilot_pos_mapping_versions v where v.owner_tenant_id=a.business_id and v.venue_id=a.venue_id and v.package_id=a.package_id
+  and not exists(select 1 from public.pilot_pos_mapping_versions n where n.series_id=v.series_id and n.ordinal>v.ordinal and n.effective_from<=clock_timestamp())) then
+  raise exception using errcode='55000',message='LIST_TILL_ITEM';end if;
+ if exists(select 1 from public.agent_proposals p where p.owner_tenant_id=a.business_id and p.venue_id=a.venue_id and p.status='pending'
+  and a.id::text in (lower(p.binding->>'approval_id'),lower(p.binding#>>'{submission,approvalId}'))) then
+  raise exception using errcode='55000',message='LIST_DELIVERY_WAITING';end if;
+ if exists(select 1 from public.pilot_receiving_cost_drafts d where d.owner_tenant_id=a.business_id and d.venue_id=a.venue_id and d.state in ('draft','prepared')
+  and a.id::text in (lower(d.submission->>'approvalId'),lower(d.draft#>>'{attempt,candidate,approvalId}'))) then
+  raise exception using errcode='55000',message='LIST_DELIVERY_OPEN';end if;
+end $$;
+
+-- 0175's opening steps for an owner write, up to and including the replay. Returns the actor and any stored answer.
+create function list_internal.begin_write(p_kind text,p_key uuid,p_business_id uuid,p_venue_id uuid,p_request jsonb,out actor uuid,out prior jsonb)
+language plpgsql volatile security definer set search_path='' as $$
+begin
+ perform setup_internal.serialize_caller();
+ perform scope_internal.grant_membership_gate(false);
+ actor:=setup_internal.owner_actor(p_business_id);
+ perform setup_internal.business_venue(p_business_id,p_venue_id);
+ if p_key is null or p_request is null or exists(select 1 from jsonb_each(p_request) e where jsonb_typeof(e.value)='null') then
+  raise exception using errcode='22023',message='SETUP_REQUEST_INVALID';end if;
+ prior:=list_internal.replay(actor,p_kind,p_key,p_request);
+ if prior is not null then return;end if;
+ perform setup_internal.lock_business(p_business_id);
+ perform 1 from public.venues v where v.id=p_venue_id and v.business_id=p_business_id and v.archived_at is null for share;
+ if not found then raise exception using errcode='42501',message='SETUP_NOT_OWNER';end if;
+end $$;
+
+create function public.pilot_list_remove(p_request_key uuid,p_business_id uuid,p_venue_id uuid,p_approval_id uuid)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare s record;req jsonb;a public.pilot_catalog_approvals%rowtype;result_value jsonb;
+begin
+ req:=jsonb_build_object('businessId',p_business_id,'venueId',p_venue_id,'approvalId',p_approval_id);
+ select * into s from list_internal.begin_write('remove',p_request_key,p_business_id,p_venue_id,req);
+ if s.prior is not null then return s.prior;end if;
+ a:=list_internal.lock_listed(p_business_id,p_venue_id,p_approval_id);
+ perform list_internal.refuse_open_use(a);
+ update public.pilot_catalog_approvals set withdrawn_at=greatest(clock_timestamp(),approved_at),withdrawn_by=auth.uid() where id=a.id;
+ result_value:=jsonb_build_object('version',1,'kind','remove','businessId',p_business_id,'venueId',p_venue_id,'approvalId',a.id,
+  'wine',list_internal.wine(a.package_id));
+ insert into public.pilot_list_requests(actor_id,kind,request_key,business_id,request,result) values(s.actor,'remove',p_request_key,p_business_id,req,result_value);
+ return result_value||jsonb_build_object('replayed',false);
+end $$;
+
+-- p_approval_id is the approval the Removed view showed: the newest one of that package here, and not in force.
+create function public.pilot_list_put_back(p_request_key uuid,p_business_id uuid,p_venue_id uuid,p_approval_id uuid)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare s record;req jsonb;package uuid;newest public.pilot_catalog_approvals%rowtype;approval uuid;result_value jsonb;
+begin
+ req:=jsonb_build_object('businessId',p_business_id,'venueId',p_venue_id,'approvalId',p_approval_id);
+ select * into s from list_internal.begin_write('put_back',p_request_key,p_business_id,p_venue_id,req);
+ if s.prior is not null then return s.prior;end if;
+ select x.package_id into package from public.pilot_catalog_approvals x where x.id=p_approval_id and x.business_id=p_business_id and x.venue_id=p_venue_id;
+ select * into newest from public.pilot_catalog_approvals x where x.package_id=package and x.business_id=p_business_id and x.venue_id=p_venue_id
+  order by x.withdrawn_at desc nulls first,x.id limit 1 for update;
+ if newest.id is distinct from p_approval_id or newest.id is null
+ or (newest.withdrawn_at is null and newest.effective_from<=current_date and (newest.effective_to is null or newest.effective_to>=current_date)) then
+  raise exception using errcode='PT409',message='LIST_CHANGED';end if;
+ -- An approval that ended by its date still holds the one-per-venue place (0151): close it, as 0175 does.
+ if newest.withdrawn_at is null then
+  update public.pilot_catalog_approvals set withdrawn_at=greatest(clock_timestamp(),approved_at),withdrawn_by=auth.uid() where id=newest.id;
+ end if;
+ insert into public.pilot_catalog_approvals(package_id,business_id,venue_id,source_system,source_ref,approved_by)
+  values(package,p_business_id,p_venue_id,'owner_entry','Put back by the owner',auth.uid()) returning id into approval;
+ result_value:=jsonb_build_object('version',1,'kind','put_back','businessId',p_business_id,'venueId',p_venue_id,'approvalId',approval,
+  'wine',list_internal.wine(package));
+ insert into public.pilot_list_requests(actor_id,kind,request_key,business_id,request,result) values(s.actor,'put_back',p_request_key,p_business_id,req,result_value);
+ return result_value||jsonb_build_object('replayed',false);
+end $$;
+
+create function public.pilot_list_replace(p_request_key uuid,p_business_id uuid,p_venue_id uuid,p_approval_id uuid,p_wine jsonb)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare s record;req jsonb;a public.pilot_catalog_approvals%rowtype;line jsonb;new_package uuid;new_approval uuid;result_value jsonb;
+begin
+ req:=jsonb_build_object('businessId',p_business_id,'venueId',p_venue_id,'approvalId',p_approval_id,'wine',p_wine);
+ select * into s from list_internal.begin_write('replace',p_request_key,p_business_id,p_venue_id,req);
+ if s.prior is not null then return s.prior;end if;
+ a:=list_internal.lock_listed(p_business_id,p_venue_id,p_approval_id);
+ perform list_internal.refuse_open_use(a);
+ -- 0175 checks the line and finds or makes the wine. Its key is derived from this one, so the two never collide with
+ -- a wine the same person adds; everything rolls back together if a later step refuses.
+ line:=public.pilot_setup_add_wines(md5('list-replace/'||p_request_key::text)::uuid,p_business_id,p_venue_id,jsonb_build_array(p_wine))#>'{wines,0}';
+ new_package:=(line->>'packageId')::uuid;new_approval:=(line->>'approvalId')::uuid;
+ if new_package=a.package_id then raise exception using errcode='22023',message='LIST_SAME_WINE';end if;
+ update public.pilot_catalog_approvals set withdrawn_at=greatest(clock_timestamp(),approved_at),withdrawn_by=auth.uid() where id=a.id;
+ insert into public.pilot_list_replacements(business_id,venue_id,old_approval_id,old_package_id,new_approval_id,new_package_id,actor_id)
+  values(p_business_id,p_venue_id,a.id,a.package_id,new_approval,new_package,s.actor);
+ -- Names as stored: an earlier spelling of the same wine is the one the list shows.
+ result_value:=jsonb_build_object('version',1,'kind','replace','businessId',p_business_id,'venueId',p_venue_id,'approvalId',new_approval,
+  'wine',list_internal.wine(new_package),'replaced',list_internal.wine(a.package_id),'outcome',line->>'outcome');
+ insert into public.pilot_list_requests(actor_id,kind,request_key,business_id,request,result) values(s.actor,'replace',p_request_key,p_business_id,req,result_value);
+ return result_value||jsonb_build_object('replayed',false);
+end $$;
+
+-- One page of the list (p_view 'listed') or of the wines no longer on it ('removed', owners only).
+-- p_search: every word must appear in producer, wine, vintage or size. p_after: the packageId of the last row seen.
+create function public.pilot_read_wine_list(p_business_id uuid,p_venue_id uuid,p_view text,p_search text,p_after uuid,p_limit integer)
+returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare owner_reads boolean;words text[];page jsonb;total bigint;more boolean;
+begin
+ perform list_internal.require_reader(p_business_id,p_venue_id);
+ owner_reads:=list_internal.reads_as_owner(p_business_id);
+ if p_view is null or p_view not in ('listed','removed') or p_limit is null or p_limit not between 1 and 100 or char_length(coalesce(p_search,''))>200
+ or (p_after is not null and not exists(select 1 from public.pilot_catalog_approvals x where x.package_id=p_after and x.business_id=p_business_id and x.venue_id=p_venue_id)) then
+  raise exception using errcode='22023',message='SETUP_REQUEST_INVALID';end if;
+ if p_view='removed' and not owner_reads then raise exception using errcode='42501',message='SETUP_NOT_OWNER';end if;
+ words:=array_remove(string_to_array(list_internal.fold(p_search),' '),'');
+ with newest as (
+  -- At most one approval per package and venue is not withdrawn (0151); it comes first, then the last one withdrawn.
+  select distinct on (x.package_id) x.id,x.package_id,x.withdrawn_at,x.effective_to,
+   x.withdrawn_at is null and x.effective_from<=current_date and (x.effective_to is null or x.effective_to>=current_date) listed
+  from public.pilot_catalog_approvals x where x.business_id=p_business_id and x.venue_id=p_venue_id
+  order by x.package_id,x.withdrawn_at desc nulls first,x.id
+ ), named as (
+  select n.*,list_internal.fold(pr.name) producer_key,list_internal.fold(w.name) wine_key,coalesce(r.vintage_year,0)::integer year_key,k.volume_ml,
+   list_internal.fold(pr.name||' '||w.name||' '||case r.vintage_kind when 'year' then r.vintage_year::text when 'non_vintage' then 'nv non-vintage' else 'vintage not known' end
+    ||' '||k.volume_ml||' ml '||k.volume_ml||'ml') haystack
+  from newest n join public.pilot_packages k on k.id=n.package_id join public.pilot_releases r on r.id=k.release_id
+  join public.pilot_wines w on w.id=r.wine_id join public.pilot_producers pr on pr.id=w.producer_id
+ ), matching as (
+  select * from named n where n.listed=(p_view='listed') and not exists(select 1 from unnest(words) q where strpos(n.haystack,q)=0)
+ ), after_cursor as (
+  select m.* from matching m where p_after is null or (m.producer_key,m.wine_key,m.year_key,m.volume_ml,m.package_id)
+   >(select c.producer_key,c.wine_key,c.year_key,c.volume_ml,c.package_id from named c where c.package_id=p_after)
+  order by m.producer_key,m.wine_key,m.year_key,m.volume_ml,m.package_id limit p_limit+1
+ ), numbered as (
+  select c.*,row_number() over(order by c.producer_key,c.wine_key,c.year_key,c.volume_ml,c.package_id) n from after_cursor c
+ )
+ select (select count(*) from matching),(select count(*)>p_limit from numbered),
+  coalesce((select jsonb_agg(list_internal.wine(c.package_id)||jsonb_build_object('approvalId',c.id,
+    'removedAt',case when not c.listed then coalesce(pg_catalog.to_char(c.withdrawn_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+     case when c.effective_to<current_date then c.effective_to::text||'T00:00:00.000Z' end) end,
+    'replacedBy',case when owner_reads and not c.listed then (select list_internal.wine(x.new_package_id) from public.pilot_list_replacements x where x.old_approval_id=c.id) end,
+    'replaces',case when owner_reads and c.listed then (select list_internal.wine(x.old_package_id) from public.pilot_list_replacements x where x.new_approval_id=c.id
+     order by x.created_at desc,x.id limit 1) end) order by c.n) from numbered c where c.n<=p_limit),'[]'::jsonb)
+  into total,more,page;
+ return jsonb_build_object('version',1,'businessId',p_business_id,'venueId',p_venue_id,'view',p_view,'canEdit',owner_reads,'total',total,
+  'wines',page,'nextCursor',case when more then page->-1->>'packageId' end);
+end $$;
+
+revoke all on all functions in schema list_internal from public,anon,authenticated,service_role;
+revoke all on function public.pilot_list_remove(uuid,uuid,uuid,uuid),public.pilot_list_put_back(uuid,uuid,uuid,uuid),
+ public.pilot_list_replace(uuid,uuid,uuid,uuid,jsonb),public.pilot_read_wine_list(uuid,uuid,text,text,uuid,integer)
+ from public,anon,authenticated,service_role;
+grant execute on function public.pilot_list_remove(uuid,uuid,uuid,uuid),public.pilot_list_put_back(uuid,uuid,uuid,uuid),
+ public.pilot_list_replace(uuid,uuid,uuid,uuid,jsonb),public.pilot_read_wine_list(uuid,uuid,text,text,uuid,integer) to authenticated;
+
+notify pgrst,'reload schema';
+
+-- === 0181_wine_prices.sql ===
+-- 0181: what the venue charges for each wine on its list. One append-only table for the bottle price and for a glass
+-- price at each pour size. Shared by the wine list, the menu and any screen that shows a price or a margin.
+-- Additive. Requires 0180 (the list, its stored answers) and 0179 (venue settings: currency and time zone).
+-- Changes to earlier objects: pilot_list_requests accepts the kind 'set_prices', and 0179's
+-- setup_internal.venue_money_currencies also counts prices (0179 asks for that), so a venue's currency cannot change
+-- once a price is recorded. The 0179 function is kept, renamed venue_cost_currencies, and called by the new one.
+--
+-- No cost and no margin is stored, computed or returned anywhere in this file. Margin is worked out by the application
+-- from the caller's own cost rows, which row security gives only to someone with view_cost.
+--
+-- Who writes: an owner of the business (setup_internal.owner_actor), through pilot_set_wine_prices only. An owner grant
+-- is one grant that carries view_cost and enter_cost. Who reads: anyone with catalog access to the venue, through
+-- pilot_read_wine_prices only. A price that starts later is shown to owners only.
+--
+-- A series is one way of selling one wine at one venue: the bottle, or a glass of an exact size. Each save adds a
+-- row with the next number. amount_minor is whole minor units (cents, yen, fils) in the row's own currency; null means
+-- "not sold this way from then on". Nothing is ever updated or deleted. Zero is refused: it is not a price.
+-- The price at a moment is the row with the highest number whose effective_from is not later than that moment, so
+-- the newest save wins and a new price from now also cancels one planned earlier. effective_from is never earlier than
+-- the save, so what was charged in the past never changes.
+--
+-- Every line names the newest row of its series that the person saw (expectedPriceId, or null for none). Another one
+-- means somebody saved in between: LIST_PRICE_STALE, and nothing in the request is saved. The names of the lines are
+-- approvals (0180), so a price is only ever set for a wine on the list today.
+--
+-- Currency and time zone are the venue's own (0179) and are never guessed. A line repeats the currency the person saw.
+--
+-- Refusals (SQLSTATE, message), beside those of 0175 and 0180:
+--   55000 LIST_CURRENCY_NOT_SET    the venue has not chosen its currency
+--   55000 LIST_TIME_ZONE_NOT_SET   a later start was asked for and the venue has not chosen its time zone
+--   PT409 LIST_CURRENCY_CHANGED    the currency on the line is not the venue's
+--   PT409 LIST_PRICE_STALE         the price changed after the person saw it
+--   22023 LIST_START_INVALID       a start in the past, more than a year away, or at an hour the clocks skip
+do $$begin
+ if to_regprocedure('list_internal.lock_listed(uuid,uuid,uuid)') is null then
+  raise exception using errcode='55000',message='WINE_PRICES_REQUIRES_0180';end if;
+ if to_regclass('public.pilot_venue_settings') is null or to_regprocedure('setup_internal.venue_currency(uuid,uuid)') is null
+ or to_regprocedure('setup_internal.venue_money_currencies(uuid,uuid)') is null then
+  raise exception using errcode='55000',message='WINE_PRICES_REQUIRES_0179';end if;
+end $$;
+
+create table public.pilot_wine_prices (
+ id uuid primary key default gen_random_uuid(),
+ owner_tenant_id uuid not null,venue_id uuid not null,
+ package_id uuid not null references public.pilot_packages(id) on delete restrict,
+ serving text not null check(serving in ('bottle','glass')),
+ pour_ml integer check(pour_ml between 10 and 2000),
+ ordinal integer not null check(ordinal between 1 and 10000),
+ previous_price_id uuid unique references public.pilot_wine_prices(id) on delete restrict,
+ amount_minor bigint check(amount_minor between 1 and 999999999999),
+ currency text check(currency in ('USD','EUR','GBP','CAD','AUD','JPY','KWD')),
+ tax_basis text check(tax_basis in ('before_tax','includes_tax')),
+ effective_from timestamptz not null,
+ created_at timestamptz not null,
+ actor_id uuid not null references public.actors(id) on delete restrict,
+ request_key uuid not null,
+ foreign key(venue_id,owner_tenant_id) references public.venues(id,business_id) on delete restrict,
+ check((serving='glass')=(pour_ml is not null)),
+ check((amount_minor is null)=(currency is null) and (amount_minor is null)=(tax_basis is null)),
+ check((ordinal=1)=(previous_price_id is null)),
+ check(effective_from>=created_at)
+);
+create unique index pilot_wine_prices_series_idx on public.pilot_wine_prices(owner_tenant_id,venue_id,package_id,serving,coalesce(pour_ml,0),ordinal);
+create index pilot_wine_prices_venue_idx on public.pilot_wine_prices(venue_id,owner_tenant_id);
+create index pilot_wine_prices_package_idx on public.pilot_wine_prices(package_id);
+create index pilot_wine_prices_actor_idx on public.pilot_wine_prices(actor_id);
+create trigger pilot_wine_prices_immutable before update or delete on public.pilot_wine_prices
+ for each row execute function stock_internal.immutable_history();
+create trigger pilot_wine_prices_no_truncate before truncate on public.pilot_wine_prices
+ for each statement execute function stock_internal.immutable_history();
+alter table public.pilot_wine_prices enable row level security;
+revoke all on public.pilot_wine_prices from public,anon,authenticated,service_role;
+
+alter table public.pilot_list_requests drop constraint pilot_list_requests_kind_check;
+alter table public.pilot_list_requests add constraint pilot_list_requests_kind_check check(kind in ('remove','put_back','replace','set_prices'));
+
+alter function setup_internal.venue_money_currencies(uuid,uuid) rename to venue_cost_currencies;
+create function setup_internal.venue_money_currencies(p_business_id uuid,p_venue_id uuid) returns text[]
+language sql stable security definer set search_path='' as $$
+ select coalesce(array_agg(distinct m.currency order by m.currency),array[]::text[]) from (
+  select unnest(setup_internal.venue_cost_currencies(p_business_id,p_venue_id)) currency
+  union all
+  select p.currency from public.pilot_wine_prices p where p.owner_tenant_id=p_business_id and p.venue_id=p_venue_id
+ ) m where m.currency is not null $$;
+
+-- The only place in this file that knows 0179. Both are null when not set.
+create function list_internal.venue_terms(p_business_id uuid,p_venue_id uuid,out currency text,out time_zone text)
+language sql stable security definer set search_path='' as $$
+ select setup_internal.venue_currency(p_business_id,p_venue_id),
+  (select s.time_zone from public.pilot_venue_settings s where s.owner_tenant_id=p_business_id and s.venue_id=p_venue_id) $$;
+
+-- One line of a save: exactly these seven fields. amountMinor is text so no reader rounds it, and is null with its
+-- tax basis when the wine is not sold this way.
+create function list_internal.price_line_valid(p jsonb) returns boolean
+language plpgsql immutable set search_path='' as $$
+declare uuid_text constant text:='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
+begin
+ if p is null or jsonb_typeof(p)<>'object' then return false;end if;
+ if not p ?& array['approvalId','serving','pourMl','expectedPriceId','amountMinor','taxBasis','startsAt'] or (select count(*) from jsonb_object_keys(p))<>7 then return false;end if;
+ if jsonb_typeof(p->'approvalId')<>'string' or (p->>'approvalId') !~ uuid_text then return false;end if;
+ if jsonb_typeof(p->'expectedPriceId')<>'null' and (jsonb_typeof(p->'expectedPriceId')<>'string' or (p->>'expectedPriceId') !~ uuid_text) then return false;end if;
+ if p->'serving'='"bottle"'::jsonb then
+  if jsonb_typeof(p->'pourMl')<>'null' then return false;end if;
+ elsif p->'serving'='"glass"'::jsonb then
+  if jsonb_typeof(p->'pourMl')<>'number' or (p->>'pourMl') !~ '^[1-9][0-9]{1,3}$' then return false;end if;
+  if (p->>'pourMl')::integer>2000 then return false;end if;
+ else return false;end if;
+ if jsonb_typeof(p->'amountMinor')='null' then
+  if jsonb_typeof(p->'taxBasis')<>'null' then return false;end if;
+ elsif jsonb_typeof(p->'amountMinor')<>'string' or (p->>'amountMinor') !~ '^[1-9][0-9]{0,11}$'
+  or jsonb_typeof(p->'taxBasis')<>'string' or (p->>'taxBasis') not in ('before_tax','includes_tax') then return false;end if;
+ return jsonb_typeof(p->'startsAt')='null'
+  or (jsonb_typeof(p->'startsAt')='string' and (p->>'startsAt') ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]$');
+end $$;
+
+-- A wall-clock time at the venue as an instant. Refuses a day that does not exist and an hour the clocks skip.
+create function list_internal.venue_instant(p_local text,p_zone text) returns timestamptz
+language plpgsql stable set search_path='' as $$
+declare wall timestamp;moment timestamptz;
+begin
+ begin wall:=p_local::timestamp;
+ exception when datetime_field_overflow or invalid_datetime_format then raise exception using errcode='22023',message='LIST_START_INVALID';end;
+ moment:=wall at time zone p_zone;
+ if moment at time zone p_zone is distinct from wall then raise exception using errcode='22023',message='LIST_START_INVALID';end if;
+ return moment;
+end $$;
+
+-- The version of a price as the API gives it. The amount is text so that no reader rounds it.
+create function list_internal.price_json(p_id uuid,p_amount bigint,p_currency text,p_tax_basis text,p_from timestamptz) returns jsonb
+language sql stable set search_path='' as $$
+ select jsonb_build_object('priceId',p_id,'amountMinor',p_amount::text,'currency',p_currency,'taxBasis',p_tax_basis,
+  'from',pg_catalog.to_char(p_from at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) $$;
+
+-- Saves 1 to 100 prices together or none of them. p_currency is the currency the person saw on the page.
+create function public.pilot_set_wine_prices(p_request_key uuid,p_business_id uuid,p_venue_id uuid,p_currency text,p_lines jsonb)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare s record;req jsonb;terms record;line jsonb;approval record;head public.pilot_wine_prices%rowtype;at_time timestamptz;starts timestamptz;
+ series_serving text;series_pour integer;amount bigint;outcome text;saved uuid;lines jsonb:='[]'::jsonb;result_value jsonb;
+begin
+ req:=jsonb_build_object('businessId',p_business_id,'venueId',p_venue_id,'currency',p_currency,'lines',p_lines);
+ select * into s from list_internal.begin_write('set_prices',p_request_key,p_business_id,p_venue_id,req);
+ if s.prior is not null then return s.prior;end if;
+ if jsonb_typeof(p_lines) is distinct from 'array' then raise exception using errcode='22023',message='SETUP_REQUEST_INVALID';end if;
+ if jsonb_array_length(p_lines) not between 1 and 100
+ or exists(select 1 from jsonb_array_elements(p_lines) x where not list_internal.price_line_valid(x.value))
+ or (select count(distinct (x.value->>'approvalId',x.value->>'serving',x.value->>'pourMl')) from jsonb_array_elements(p_lines) x)<>jsonb_array_length(p_lines) then
+  raise exception using errcode='22023',message='SETUP_REQUEST_INVALID';end if;
+ -- The tenant row is held, so the currency and time zone cannot change before this commits.
+ select * into terms from list_internal.venue_terms(p_business_id,p_venue_id);
+ if terms.currency is null then raise exception using errcode='55000',message='LIST_CURRENCY_NOT_SET';end if;
+ if terms.currency is distinct from p_currency then raise exception using errcode='PT409',message='LIST_CURRENCY_CHANGED';end if;
+ at_time:=clock_timestamp();
+ for line in select value from jsonb_array_elements(p_lines) loop
+  select a.package_id,k.volume_ml into approval from list_internal.lock_listed(p_business_id,p_venue_id,(line->>'approvalId')::uuid) a
+   join public.pilot_packages k on k.id=a.package_id;
+  series_serving:=line->>'serving';series_pour:=(line->>'pourMl')::integer;amount:=(line->>'amountMinor')::bigint;
+  if series_pour>approval.volume_ml then raise exception using errcode='22023',message='SETUP_REQUEST_INVALID';end if;
+  select * into head from public.pilot_wine_prices p where p.owner_tenant_id=p_business_id and p.venue_id=p_venue_id and p.package_id=approval.package_id
+   and p.serving=series_serving and p.pour_ml is not distinct from series_pour order by p.ordinal desc limit 1;
+  if head.id is distinct from (line->>'expectedPriceId')::uuid then raise exception using errcode='PT409',message='LIST_PRICE_STALE';end if;
+  starts:=at_time;
+  if line->>'startsAt' is not null then
+   if terms.time_zone is null then raise exception using errcode='55000',message='LIST_TIME_ZONE_NOT_SET';end if;
+   starts:=list_internal.venue_instant(line->>'startsAt',terms.time_zone);
+   if starts<=at_time or starts>at_time+interval '366 days' then raise exception using errcode='22023',message='LIST_START_INVALID';end if;
+  end if;
+  if line->>'startsAt' is null and (head.id is null or head.effective_from<=at_time)
+  and (head.amount_minor,head.currency,head.tax_basis) is not distinct from (amount,case when amount is not null then terms.currency end,line->>'taxBasis') then
+   outcome:='unchanged';saved:=head.id;
+  else
+   outcome:='saved';
+   insert into public.pilot_wine_prices(owner_tenant_id,venue_id,package_id,serving,pour_ml,ordinal,previous_price_id,amount_minor,currency,tax_basis,
+    effective_from,created_at,actor_id,request_key)
+   values(p_business_id,p_venue_id,approval.package_id,series_serving,series_pour,coalesce(head.ordinal,0)+1,head.id,amount,
+    case when amount is not null then terms.currency end,line->>'taxBasis',starts,at_time,s.actor,p_request_key) returning id into saved;
+  end if;
+  lines:=lines||jsonb_build_object('packageId',approval.package_id,'serving',series_serving,'pourMl',series_pour,'priceId',saved,'outcome',outcome);
+ end loop;
+ result_value:=jsonb_build_object('version',1,'kind','set_prices','businessId',p_business_id,'venueId',p_venue_id,'currency',terms.currency,'lines',lines);
+ insert into public.pilot_list_requests(actor_id,kind,request_key,business_id,request,result) values(s.actor,'set_prices',p_request_key,p_business_id,req,result_value);
+ return result_value||jsonb_build_object('replayed',false);
+end $$;
+
+-- Prices of up to 200 wines at one venue: every series that has a price now, and for an owner also the newest row to
+-- name in the next save and the next planned change. A wine with no row in "prices" has no price yet.
+create function public.pilot_read_wine_prices(p_business_id uuid,p_venue_id uuid,p_package_ids uuid[])
+returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare owner_reads boolean;at_time timestamptz:=clock_timestamp();terms record;found_prices jsonb;
+begin
+ perform list_internal.require_reader(p_business_id,p_venue_id);
+ if p_package_ids is null or cardinality(p_package_ids)>200 or array_position(p_package_ids,null) is not null then
+  raise exception using errcode='22023',message='SETUP_REQUEST_INVALID';end if;
+ owner_reads:=list_internal.reads_as_owner(p_business_id);
+ select * into terms from list_internal.venue_terms(p_business_id,p_venue_id);
+ with mine as (
+  select p.* from public.pilot_wine_prices p where p.owner_tenant_id=p_business_id and p.venue_id=p_venue_id and p.package_id=any(p_package_ids)
+ ), series as (
+  select distinct on (m.package_id,m.serving,m.pour_ml) m.package_id,m.serving,m.pour_ml,m.id head_id from mine m
+  order by m.package_id,m.serving,m.pour_ml,m.ordinal desc
+ ), answer as (
+  select x.*,
+   (select list_internal.price_json(m.id,m.amount_minor,m.currency,m.tax_basis,m.effective_from) from mine m where m.package_id=x.package_id and m.serving=x.serving and m.pour_ml is not distinct from x.pour_ml
+     and m.effective_from<=at_time order by m.ordinal desc limit 1) current_price,
+   -- The next planned change: a later save that starts no later cancels it.
+   (select list_internal.price_json(m.id,m.amount_minor,m.currency,m.tax_basis,m.effective_from) from mine m where owner_reads and m.package_id=x.package_id and m.serving=x.serving and m.pour_ml is not distinct from x.pour_ml
+     and m.effective_from>at_time and not exists(select 1 from mine n where n.package_id=m.package_id and n.serving=m.serving
+      and n.pour_ml is not distinct from m.pour_ml and n.ordinal>m.ordinal and n.effective_from<=m.effective_from)
+     order by m.effective_from limit 1) next_price
+  from series x
+ )
+ select coalesce(jsonb_agg(jsonb_build_object('packageId',a.package_id,'serving',a.serving,'pourMl',a.pour_ml,
+   'newestPriceId',case when owner_reads then a.head_id end,'current',a.current_price,'next',a.next_price)
+   order by a.package_id,a.serving,a.pour_ml),'[]'::jsonb) into found_prices
+ from answer a where owner_reads or a.current_price->>'amountMinor' is not null;
+ return jsonb_build_object('version',1,'businessId',p_business_id,'venueId',p_venue_id,'currency',terms.currency,'timeZone',terms.time_zone,
+  'canEdit',owner_reads,'readAt',pg_catalog.to_char(at_time at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'prices',found_prices);
+end $$;
+
+revoke all on all functions in schema list_internal from public,anon,authenticated,service_role;
+revoke all on function setup_internal.venue_money_currencies(uuid,uuid),setup_internal.venue_cost_currencies(uuid,uuid) from public,anon,authenticated,service_role;
+revoke all on function public.pilot_set_wine_prices(uuid,uuid,uuid,text,jsonb),public.pilot_read_wine_prices(uuid,uuid,uuid[]) from public,anon,authenticated,service_role;
+grant execute on function public.pilot_set_wine_prices(uuid,uuid,uuid,text,jsonb),public.pilot_read_wine_prices(uuid,uuid,uuid[]) to authenticated;
+
+notify pgrst,'reload schema';

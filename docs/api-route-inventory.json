@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "generatorVersion": 1,
   "sourceRoot": "src/app/api",
-  "routeFileCount": 146,
-  "discoveredOperationCount": 176,
+  "routeFileCount": 149,
+  "discoveredOperationCount": 181,
   "discoveredOperations": [
     {
       "operationId": "api:GET:/api/assistant",
@@ -792,6 +792,61 @@
       "path": "/api/pilot/discovery/recheck",
       "source": {
         "file": "src/app/api/pilot/discovery/recheck/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/list",
+      "method": "GET",
+      "path": "/api/pilot/list",
+      "source": {
+        "file": "src/app/api/pilot/list/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/list",
+      "method": "POST",
+      "path": "/api/pilot/list",
+      "source": {
+        "file": "src/app/api/pilot/list/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/list/margins",
+      "method": "GET",
+      "path": "/api/pilot/list/margins",
+      "source": {
+        "file": "src/app/api/pilot/list/margins/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/list/prices",
+      "method": "GET",
+      "path": "/api/pilot/list/prices",
+      "source": {
+        "file": "src/app/api/pilot/list/prices/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/list/prices",
+      "method": "POST",
+      "path": "/api/pilot/list/prices",
+      "source": {
+        "file": "src/app/api/pilot/list/prices/route.ts",
         "exportKind": "function-declaration",
         "localName": "POST",
         "moduleSpecifier": null

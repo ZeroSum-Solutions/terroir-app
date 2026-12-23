@@ -45,6 +45,8 @@ export const FORWARD_SQL_SUITES = [
   "supabase/tests/identity_merge.test.sql",
   "supabase/tests/restaurant_onboarding.test.sql",
   "supabase/tests/shared_runtime_behaviors.sql",
+  "supabase/tests/wine_list_management.test.sql",
+  "supabase/tests/wine_prices.test.sql",
   "supabase/tests/wine_profile_cellar_context.test.sql",
   "supabase/tests/wine_profile_house_profile.test.sql",
   "supabase/tests/wine_profile_reference_profile.test.sql",
@@ -97,6 +99,12 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0179_venue_settings", up: "supabase/migrations/0179_venue_settings.sql",
   down: "supabase/migrations/down/0179_venue_settings.down.sql",
+}, {
+  name: "0180_wine_list_management", up: "supabase/migrations/0180_wine_list_management.sql",
+  down: "supabase/migrations/down/0180_wine_list_management.down.sql",
+}, {
+  name: "0181_wine_prices", up: "supabase/migrations/0181_wine_prices.sql",
+  down: "supabase/migrations/down/0181_wine_prices.down.sql",
 }];
 
 /** Python source-contract suites governing multi-session concurrency folders. */
@@ -252,24 +260,34 @@ function runForward(history, stack) {
   }
 }
 
+/**
+ * Every listed migration down, newest first, then up again, oldest first, in one rolled-back transaction: a down file
+ * may count on the later ones being gone, and an earlier one refuses while they are still there. One refusal, such as
+ * rows a down file will not delete, stops the whole run; the message names the file.
+ */
+export function rollbackRoundtripScript(systemIdentifier, pairs = ROLLBACK_ROUNDTRIP_MIGRATIONS, root = REPO_ROOT) {
+  const file = (path) => `select '${path}' as running;\n${readFileSync(resolve(root, path), "utf8")}`;
+  return ["BEGIN;", clusterGuardSql(systemIdentifier), ...[...pairs].reverse().map((pair) => file(pair.down)), ...pairs.map((pair) => file(pair.up)), "ROLLBACK;"].join("\n");
+}
+
+export function runRoundtrip(read, systemIdentifier) {
+  try {
+    read.sql(rollbackRoundtripScript(systemIdentifier));
+  } catch (error) {
+    const reached = String(error.stdout ?? "").match(/^supabase\/migrations\/\S+$/gm)?.at(-1);
+    throw new Error(`rollback round trip stopped at ${reached ?? "its first step"}: ${error.message}`);
+  }
+}
+
 function runRollback(history, stack) {
   assertCleanInventory();
   const downCheck = spawnSync("node", ["scripts/check-down-migrations.mjs"], { cwd: REPO_ROOT, stdio: "inherit" });
   if (downCheck.status !== 0) throw new Error(`downs:check failed (exit ${downCheck.status ?? 1})`);
   const release = stack.lock("db:test:rollback");
   try {
-    const { read, systemIdentifier } = checkedStack(stack, history);
-    for (const pair of ROLLBACK_ROUNDTRIP_MIGRATIONS) {
-      const sql = [
-        "BEGIN;",
-        clusterGuardSql(systemIdentifier),
-        readFileSync(resolve(REPO_ROOT, pair.down), "utf8"),
-        readFileSync(resolve(REPO_ROOT, pair.up), "utf8"),
-        "ROLLBACK;",
-      ].join("\n");
-      read.sql(sql);
-      console.log(`rollback down->up smoke test ok (rolled back): ${pair.name}`);
-    }
+    const { read, systemIdentifier } = checkedStack(stack, history, forwardPsql());
+    runRoundtrip(read, systemIdentifier);
+    for (const pair of ROLLBACK_ROUNDTRIP_MIGRATIONS) console.log(`rollback down->up smoke test ok (rolled back): ${pair.name}`);
     console.log(`NOT RUN (historical down_assertions requiring step-down replay): ${ROLLBACK_DOWN_ASSERTIONS.join(", ")}`);
     console.log(`db:test:rollback ok smoke roundtrips ${ROLLBACK_ROUNDTRIP_MIGRATIONS.length}`);
   } finally {
