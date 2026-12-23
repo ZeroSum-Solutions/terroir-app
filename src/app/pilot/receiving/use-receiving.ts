@@ -4,16 +4,15 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEve
 import { readReceivingDraft, saveReceivingDraft, receivingScopeSchema, type ReceivingDraft } from "@/domains/pilot/receiving/review-draft";
 import { isLedgerText } from "@/domains/pilot/receiving/text-rules";
 import { isTruncatedLookup, loadReceivingContext, lookupProduct, submitReceipt } from "./receiving-api";
-import type { ContextState, LookupCandidateView, LookupResultView, PilotScopeView, ReceiptView } from "./receiving-api";
+import type { ContextState, LookupCandidateView, LookupResultView, PilotScopeView, ReceiptSubmission, ReceiptView } from "./receiving-api";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { useDeliveryReview } from "./use-delivery-review";
 import { deliveryIssues, zeroDeliveryRow } from "@/domains/pilot/receiving/delivery-review";
 import { isFinishedReceipt, isRecordedReceipt } from "@/domains/pilot/receiving/delivery-storage";
 import { isNote, NOTE } from "./receiving-notes";
 import { useReceivingCost } from "./use-receiving-cost";
-import type { ReceiptSubmission } from "./receiving-api";
 import { saveRows, type SaveResult } from "./delivery-list/save-run";
-import { releaseRow, reopenRow } from "./delivery-list/release-row";
+import { rechooseRefused, releaseRow, reopenRow } from "./delivery-list/release-row";
 import { clearSetupStorage } from "../setup/setup-api";
 import { completePendingReceipt, preparePendingReceipt, readPendingReceipt, type PendingReceipt } from "./pending-receipt";
 
@@ -254,8 +253,7 @@ export function useReceiving(initialScope?: Selection) {
   async function confirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!scope || !attempt || recoveryBlocked || costBlocked || selectingRef.current || workingRef.current !== null) return;
-    const count = Number(packageCount);
-    const reference = sourceRef.trim();
+    const count = Number(packageCount), reference = sourceRef.trim();
     if (!pending && packageCount === "0") {
       const row = delivery.row;
       if (!row || row.confirmedRevision !== row.revision || deliveryIssues(row).length) { setNotice("Check every number first, and say why anything differs."); return; }
@@ -273,9 +271,7 @@ export function useReceiving(initialScope?: Selection) {
       finally { if (generation === generationRef.current) { workingRef.current = null; setBusy(false); } }
       return;
     }
-    if (!pending && (!/^[0-9]{1,10}$/.test(packageCount) || !Number.isInteger(count) || count < 1 || count > 2_147_483_647 || !isLedgerText(reference, 400))) {
-      setNotice("Enter a whole number and the invoice or delivery note number."); return;
-    }
+    if (!pending && (!/^[0-9]{1,10}$/.test(packageCount) || !Number.isInteger(count) || count < 1 || count > 2_147_483_647 || !isLedgerText(reference, 400))) { setNotice("Enter a whole number and the invoice or delivery note number."); return; }
     const submission: ReceiptSubmission = pending?.submission ?? {
       operationKey: attempt.operationKey, approvalId: attempt.candidate.approvalId,
       packageId: attempt.candidate.packageId, packageCount: count, packageVolumeMl: attempt.candidate.volumeMl,
@@ -331,7 +327,11 @@ export function useReceiving(initialScope?: Selection) {
         clearEntry("The receipt is in stock, but this browser couldn’t clear its entry. Reload this page before starting another.");
       } else if (outcome.kind === "context") {
         ++generationRef.current; applyContext(outcome.state);
-      } else setNotice(outcome.message);
+      } else {
+        const refused = prepared ? null : rechooseRefused(scope, delivery, saved.submission.operationKey, outcome, () => setPending(null));
+        if (refused && !refused.opened) setRecoveryBlocked(true);
+        setNotice(refused?.message ?? outcome.message);
+      }
     } finally {
       if (generation === generationRef.current) {
         if (workingRef.current === generation) workingRef.current = null;
