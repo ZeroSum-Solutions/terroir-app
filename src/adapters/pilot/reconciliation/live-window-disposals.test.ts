@@ -244,7 +244,7 @@ describe("losses when wines have different windows", () => {
 });
 
 describe("reading today's stock while service goes on", () => {
-  it("reads undos before stock and bottles leaving after it, and never ordinary pours", async () => {
+  it("reads every change both before and after the stock, and never ordinary pours", async () => {
     const week = venueWeek();
     week.lot(1, WINE, at(1, "10:00"), 5);
     week.count(10, at(19, "23:00"), [{ lot: 1, after: 5 }]).count(11, at(20, "23:00"), [{ lot: 1, after: 5 }]);
@@ -255,10 +255,9 @@ describe("reading today's stock while service goes on", () => {
     const stockAt = queries.flatMap((query, order) => (["stock_cellar", "pilot_stock_bottles"].includes(query.table) ? [order] : []));
     const asking = (kind: string) => later.filter((query) =>
       query.eqs.some(([, value]) => value === kind) || query.ins.some(([, values]) => values.includes(kind)));
-    expect(asking("undo").every(({ order }) => order < Math.min(...stockAt))).toBe(true);
-    for (const kind of ["open", "write_off", "pour"]) {
-      expect(asking(kind)).not.toHaveLength(0);
-      expect(asking(kind).every(({ order }) => order > Math.max(...stockAt)), kind).toBe(true);
+    for (const kind of ["undo", "open", "close", "write_off", "move", "sealed_count", "pour"]) {
+      expect(asking(kind).some(({ order }) => order < Math.min(...stockAt)), kind).toBe(true);
+      expect(asking(kind).some(({ order }) => order > Math.max(...stockAt)), kind).toBe(true);
     }
     for (const { eqs } of asking("pour")) expect(eqs).toContainEqual(["before_state->>status", "sealed"]);
     for (const { eqs } of asking("undo")) expect(eqs).toContainEqual(["before_state->>status", "closed"]);

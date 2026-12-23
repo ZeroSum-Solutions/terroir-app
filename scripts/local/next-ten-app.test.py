@@ -34,6 +34,7 @@ class PreviewTargetTests(unittest.TestCase):
             first=a.environment();second=a.environment()
         self.assertEqual(first['SUPABASE_SERVICE_ROLE_KEY'],'SOURCE_ONLY_SERVICE')
         self.assertEqual(first['NEXT_PUBLIC_SUPABASE_URL'],a.p.API)
+        self.assertEqual(first['TERROIR_AGENT_MODEL'],'guided-demo')
         self.assertNotIn('OPENROUTER_API_KEY',first);self.assertNotIn('TYPESAFE_API_KEY',first)
         self.assertNotEqual(first['ACTIVE_RESTAURANT_COOKIE_SECRET'],second['ACTIVE_RESTAURANT_COOKIE_SECRET'])
         jev.assert_not_called()

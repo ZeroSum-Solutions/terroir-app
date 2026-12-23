@@ -175,9 +175,9 @@ describe("readLiveReconciliationWindow Astra regressions", () => {
     // A read asks for pages until one comes back empty, so the same question can appear twice.
     const asked = new Map(later.map((q) => [JSON.stringify([q.eqs, q.ins]), { eqs: own(q.eqs), ins: q.ins }]));
     expect([...asked.values()]).toEqual([
-      { eqs: [["event_kind", "undo"], ["before_state->>status", "closed"]], ins: [] },
       { eqs: [], ins: [["event_kind", ["open", "close", "write_off", "move", "sealed_count"]]] },
       { eqs: [["event_kind", "pour"], ["before_state->>status", "sealed"]], ins: [] },
+      { eqs: [["event_kind", "undo"], ["before_state->>status", "closed"]], ins: [] },
     ]);
     for (const q of eventQueries.filter((query) => query.ltes.length > 0)) {
       expect(q.gtes).toContainEqual(["occurred_at", OPEN_AT]);

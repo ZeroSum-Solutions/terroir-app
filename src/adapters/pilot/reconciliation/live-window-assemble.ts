@@ -61,10 +61,10 @@ export function buildLabels(raw: RawLiveWindowData): Record<string, PackageLabel
     labels[row.package_id] = { wineName: `${row.producer_name} · ${row.wine_name}` };
   }
   for (const lot of raw.lots) {
-    if (!labels[lot.package_id]) {
-      const snap = lot.disposition.line.identity_snapshot;
-      labels[lot.package_id] = { wineName: `${snap.producer_name} · ${snap.wine_name}` };
-    }
+    const snap = lot.disposition.line.identity_snapshot;
+    labels[lot.package_id] = {
+      wineName: `${snap.producer_name} · ${snap.wine_name}`, vintageKind: snap.vintage_kind, ...labels[lot.package_id],
+    };
   }
   return labels;
 }
@@ -204,6 +204,7 @@ export function buildPhysicalEvents(
     out.push({
       id: ev.id, packageId: meta.packageId, bottleId: ev.bottle_id,
       kind, occurredAt: parseInstant(ev.occurred_at), quantityMl,
+      ...(ev.event_kind === "write_off" ? { endedBottle: true as const } : {}),
     });
     validTargets.add(ev.id);
   }

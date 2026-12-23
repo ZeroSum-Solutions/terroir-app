@@ -8,7 +8,7 @@ const time = z.string().datetime({ offset: true });
 const MAX_DAYS = 400;
 /** From is included, to is not. The database refuses the same ranges (LOSSES_RANGE_INVALID). */
 export const lossesRangeSchema = z.strictObject({ from: time, to: time, limit: z.number().int().min(1).max(500).default(200) })
-  .refine(({ from, to }) => Date.parse(from) < Date.parse(to) && Date.parse(to) - Date.parse(from) <= MAX_DAYS * 86_400_000);
+  .refine(({ from, to }) => !Number.isNaN(Date.parse(from)) && !Number.isNaN(Date.parse(to)) && micros(from) < micros(to) && micros(to) - micros(from) <= BigInt(MAX_DAYS) * BigInt(86_400_000_000));
 export type LossesRange = z.input<typeof lossesRangeSchema>;
 
 const reasons = [

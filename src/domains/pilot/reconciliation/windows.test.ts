@@ -91,6 +91,13 @@ describe("two chained windows: the count at the first cutoff opens the second", 
     expect(named(second)).toEqual([["reversal_of_earlier_window", -150, ids(pour.id, undo.id)]]);
   });
 
+  it("an earlier write-off undone inside the window never explains a shortage, because the opening count left that bottle out", () => {
+    const pool = { events: [{ ...pour, kind: "waste" as const, endedBottle: true as const }, { ...undo, occurredAt: later }] };
+    const [, second] = both(chain(pool, 1350, 1350));
+    expect(table(second)).toEqual([1500, 1500, 1350, -150, -150]);
+    expect(second.candidates).toEqual([]);
+  });
+
   it("books a transfer in one window and receives it in the next", () => {
     const pool = { movements: [{ ...transfer, receivedAt: later }] };
     const [first, second] = both(chain(pool, 1500, 2250));
