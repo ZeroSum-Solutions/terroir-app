@@ -4,10 +4,9 @@ import { SelectField } from "@/components/terroir-ui/select-field";
 import { ActionIsland } from "@/components/terroir-ui/action-island";
 import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import type { AdviceDraft } from "@/domains/pilot/advice/recovery";
-import { venueTimeInSentence } from "../today/venue-time";
 import { LOCAL_INPUT_MAX, localTimeProblem, readInstant, readLocalInput, repeatedHour, shownLocalInput } from "@/lib/pilot/local-datetime";
 import { CONFIRM_WORD_INPUT, confirmWord } from "@/lib/pilot/confirm-word";
-import { INPUT, factsLine, notedTimeProblem, sourceKindLabel, wineLabel } from "./discovery-words";
+import { INPUT, factsLine, notedTimeProblem, notedWords, sourceKindLabel, wineLabel } from "./discovery-words";
 
 export const CONFIRM_WORD = "SAVE";
 type Journal = NonNullable<AdviceDraft["journal"]>;
@@ -20,7 +19,7 @@ export function FactsOutcome({ journal, busy, blocked, canAssert, onRetry, onCle
   return <section aria-live="polite" className="rounded-card border border-rule bg-surface p-md shadow-card">
     <h2 className="font-serif text-subheading">{pending ? "Not sure the wine facts were saved" : journal.status === "confirmed" ? "Wine facts saved" : "Wine facts not saved"}</h2>
     <p className="mt-xs break-words">{journal.label}</p>
-    <p className="mt-xs break-words text-control">{sourceKindLabel(command.sourceKind)} · {command.sourceRef} · noted {venueTimeInSentence(command.observedAt) ?? "on an unknown date"}</p>
+    <p className="mt-xs break-words text-control">{sourceKindLabel(command.sourceKind)} · {command.sourceRef} · noted {notedWords(command.observedAt) ?? "on an unknown date"}</p>
     <p className="mt-xs break-words text-control">{factsLine(command.facts)}</p>
     {pending && <>
       <p className="mt-xs text-control">The last send got no clear answer. Sending again sends exactly the same request.</p>

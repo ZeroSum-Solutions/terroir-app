@@ -1,5 +1,5 @@
 import { describe,it,expect } from "vitest";
-import { readAdviceDraft,saveAdviceDraft,settleAdviceJournal,beginAdviceJournal,clearAdviceJournal,emptyAssertion,adviceStorageKey,retryHeldAdviceDraft } from "./recovery";
+import { readAdviceDraft,saveAdviceDraft,settleAdviceJournal,beginAdviceJournal,clearAdviceJournal,emptyAssertion,adviceStorageKey,retryHeldAdviceDraft,openAdviceDraft,withoutInheritedFacts } from "./recovery";
 import { scope,assertion,receipt,id } from "./fixtures.test-helper";
 function store(){const map=new Map<string,string>();return {getItem:(k:string)=>map.get(k)??null,setItem:(k:string,v:string)=>{map.set(k,v);}};}
 describe("scoped immutable assertion recovery",()=>{
@@ -39,5 +39,29 @@ describe("scoped immutable assertion recovery",()=>{
   const storage=store();saveAdviceDraft(draft,storage);const basis=storage.getItem(adviceStorageKey(scope));const settled=settleAdviceJournal(journal,{status:"confirmed",receipt},storage)!;
   expect(retryHeldAdviceDraft(draft,basis,storage)).toEqual(settled);
   expect(retryHeldAdviceDraft({...draft,query:"Held edit"},basis,storage)).toEqual({...settled,query:"Held edit"});
+ });
+ const sentForm={packageId:assertion.command.packageId,sourceKind:assertion.command.sourceKind,sourceRef:assertion.command.sourceRef,observedAt:assertion.command.observedAt,grapes:"Syrah",style:"red",sweetness:"dry",body:"full"};
+ const answered=(status:"confirmed"|"rejected")=>status==="confirmed"?{request:assertion,label:"Original",status,receipt}:{request:assertion,label:"Original",status};
+ it("keeps facts typed for another wine when one wine's refusal is cleared",()=>{
+  const storage=store();const typed={...sentForm,packageId:id(21),sourceRef:"Typed for another wine"};const journal=answered("rejected");
+  saveAdviceDraft({scope,query:"",task:"pairing",assertion:typed,journal},storage);
+  expect(clearAdviceJournal(journal,storage,typed)).toMatchObject({journal:null,assertion:typed});expect(readAdviceDraft(scope,storage).assertion).toEqual(typed);
+ });
+ it("lets a receipt for the same send replace a refusal, and nothing else",()=>{
+  const storage=store();const journal=answered("rejected");saveAdviceDraft({scope,query:"",task:"pairing",assertion:sentForm,journal},storage);
+  expect(settleAdviceJournal(journal,{status:"confirmed",receipt:{...receipt,operationKey:id(77)}},storage)?.journal?.status).toBe("rejected");
+  expect(settleAdviceJournal({...journal,request:{...assertion,operationKey:id(77)}},{status:"confirmed",receipt:{...receipt,operationKey:id(77)}},storage)?.journal?.status??"rejected").toBe("rejected");
+  expect(settleAdviceJournal(journal,{status:"confirmed",receipt},storage)).toMatchObject({journal:{status:"confirmed",receipt},assertion:emptyAssertion()});
+  expect(settleAdviceJournal(journal,{status:"rejected"},storage)?.journal?.status).toBe("confirmed");
+ });
+ it("opens an older draft without the facts already sent for another wine",()=>{
+  const old={scope,query:"Dinner",task:"pairing" as const,assertion:{...sentForm,packageId:id(21)},journal:answered("confirmed")};const storage=store();storage.setItem(adviceStorageKey(scope),JSON.stringify(old));
+  const opened=openAdviceDraft(scope,storage);
+  expect(opened.draft).toEqual({...old,assertion:{...emptyAssertion(),packageId:id(21)}});expect(storage.getItem(adviceStorageKey(scope))).toBe(opened.raw);expect(readAdviceDraft(scope,storage)).toEqual(opened.draft);
+  expect(withoutInheritedFacts({...old,journal:answered("rejected")}).assertion).toEqual({...emptyAssertion(),packageId:id(21)});
+ });
+ it("keeps edited, refused and unanswered facts when an older draft opens",()=>{
+  const base={scope,query:"",task:"pairing" as const};
+  for(const kept of [{...base,assertion:{...sentForm,packageId:id(21),body:"light"},journal:answered("confirmed")},{...base,assertion:sentForm,journal:answered("rejected")},{...base,assertion:{...sentForm,packageId:id(21)},journal:{request:assertion,label:"Original",status:"uncertain" as const}},{...base,assertion:sentForm,journal:null}])expect(withoutInheritedFacts(kept)).toBe(kept);
  });
 });

@@ -139,3 +139,15 @@ describe("the advice service's choice", () => {
     expect(container.textContent).toContain("More wine facts needed");
   });
 });
+
+describe("a wine the filter hides", () => {
+  it("is said to be hidden, never missing", async () => {
+    fetchMock.mockImplementation(async () => Response.json({ ...workspace, canAssertFacts: true }));
+    await act(async () => root.render(<DiscoveryClient />));
+    const set = (e: HTMLInputElement | HTMLSelectElement, value: string) => act(async () => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), "value")!.set!.call(e, value); e.dispatchEvent(new Event(e instanceof HTMLSelectElement ? "change" : "input", { bubbles: true })); });
+    await set([...container.querySelectorAll("select")].find(s => [...s.options].some(o => o.value === "ready"))!, "ready");
+    await set(container.querySelector<HTMLInputElement>('input[type="search"]')!, "Fred");
+    expect(container.textContent).toContain("1 wine in stock matches this search, but the wine facts filter hides it.");
+    expect(container.textContent).not.toMatch(/No (wine|match|label)/);
+  });
+});

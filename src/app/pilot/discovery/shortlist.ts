@@ -10,19 +10,19 @@ export type EvidenceFilter = "all" | ReturnType<typeof evidenceStatus>;
 export function availableCandidates(candidates: AdviceCandidate[]): AdviceCandidate[] {
   return candidates.filter(inStock).sort(byName);
 }
-export type StockSearch = { visible: AdviceCandidate[]; /** The closest wines when none has the vintage or size asked for. */ nearest: AdviceCandidate[]; /** Null while the search box is empty. */ search: WineSearch | null };
+export type StockSearch = { visible: AdviceCandidate[]; /** The closest wines when none has the vintage or size asked for. */ nearest: AdviceCandidate[]; /** How many wines match the search when the wine facts filter leaves none of them on screen. */ hidden: number; /** Null while the search box is empty. */ search: WineSearch | null };
 /** An empty search lists the stock A to Z. Otherwise the best match comes first, with its reasons. */
 export function searchStock(candidates: AdviceCandidate[], query: string, filter: EvidenceFilter, task: AdviceRequest["task"]): StockSearch {
   const stock = availableCandidates(candidates);
   const shown = stock.filter(c => filter === "all" || evidenceStatus(c, task) === filter);
-  if (!query.trim()) return { visible: shown, nearest: [], search: null };
+  if (!query.trim()) return { visible: shown, nearest: [], hidden: 0, search: null };
   // The request is read against every wine in stock, since it is answered with words such as "no label in stock".
   const all = findWines(stock, query);
   const byId = new Map(shown.map(c => [c.packageId, c]));
   const kept = <T extends { packageId: string }>(rows: T[]) => rows.filter(r => byId.has(r.packageId));
   const search: WineSearch = { ...all, matches: kept(all.matches), leftOut: kept(all.leftOut), nearest: all.nearest && { ...all.nearest, matches: kept(all.nearest.matches) } };
   const wines = (matches: WineSearch["matches"]) => matches.flatMap(m => byId.get(m.packageId) ?? []);
-  return { visible: wines(search.matches), nearest: wines(search.nearest?.matches ?? []), search };
+  return { visible: wines(search.matches), nearest: wines(search.nearest?.matches ?? []), hidden: search.matches.length ? 0 : all.matches.length, search };
 }
 /** Selection order is shared by the consent preview and exact request context. */
 export function selectedCandidates(candidates: AdviceCandidate[], ids: readonly string[]): AdviceCandidate[] | null {

@@ -1,6 +1,7 @@
 import { sizeWords, type AdviceCandidate, type AdviceExclusionReason, type AdviceNoteReason } from "@/domains/pilot/advice/contract";
 import { ADVICE_RECORD_LIMIT } from "@/domains/pilot/advice/limits";
-import type { localTimeProblem } from "@/lib/pilot/local-datetime";
+import { readInstant, repeatedHour, type localTimeProblem } from "@/lib/pilot/local-datetime";
+import { venueTimeInSentence } from "../today/venue-time";
 import type { EvidenceFilter } from "./shortlist";
 
 /** Plain words for Discover. Kept apart from the views so every screen says the same thing. */
@@ -61,6 +62,12 @@ export const exclusionWords = (reason: AdviceExclusionReason) => EXCLUSIONS[reas
 const NOTES: Record<AdviceNoteReason, string> = { grapes_differ: "its sources list different grapes", sweetness_differs: "its sources disagree about sweetness" };
 export const noteWords = (reason: AdviceNoteReason) => NOTES[reason];
 export function reasonWords(reason: string) { return REASONS[reason] ?? "Advice couldn't be given for this request."; }
+
+/** A noted time in words. A time the clocks showed twice also says which of the two it was. Null when it can't be read. */
+export function notedWords(iso: string): string | null {
+  const words = venueTimeInSentence(iso), hour = words && repeatedHour(iso);
+  return hour ? `${words}, ${readInstant(iso) === readInstant(hour.after) ? "after" : "before"} the clocks went back` : words;
+}
 
 /** Why a noted time can't be used yet: the clocks changed around it, so it is not one moment. */
 export const notedTimeProblem = (problem: NonNullable<ReturnType<typeof localTimeProblem>>) => problem === "repeated"

@@ -16,7 +16,7 @@ import { FILTER_OPTIONS, INPUT, evidenceWords, factsLine, plural, sourceKindLabe
 export type Availability = { packageId: string; destination: string; checkedAt: string };
 
 type Props = {
-  stock: AdviceCandidate[]; visible: AdviceCandidate[]; nearest: AdviceCandidate[]; search: WineSearch | null; task: "pairing" | "occasion";
+  stock: AdviceCandidate[]; visible: AdviceCandidate[]; nearest: AdviceCandidate[]; hidden: number; search: WineSearch | null; task: "pairing" | "occasion";
   adviceOn: boolean; canFilter: boolean; selectionIds: string[]; selectionNotice: string;
   query: string; filter: EvidenceFilter; busy: boolean; blocked: boolean;
   destination: "service" | "collection"; availability: Availability | null; canChooseForFacts: boolean;
@@ -55,6 +55,7 @@ export function StockList(p: Props) {
     {p.search ? <ReadAs search={p.search} /> : null}
     <div className="mt-md space-y-md">{p.visible.map(c => <WineCard key={c.packageId} c={c} match={matches.get(c.packageId)} {...p} />)}</div>
     {!p.stock.length ? <p className="mt-sm">No wines are in stock here right now.</p>
+      : p.hidden ? <p className="mt-sm">{plural(p.hidden, "wine in stock matches", "wines in stock match")} this search, but the wine facts filter hides {p.hidden === 1 ? "it" : "them"}. Choose “All wines” in the filter to see {p.hidden === 1 ? "it" : "them"}.</p>
       : !p.visible.length && !p.nearest.length ? <p className="mt-sm">No wines match this search{p.canFilter ? " and filter" : ""}.{p.adviceOn ? " Your chosen wines are unchanged." : ""}</p> : null}
     {p.nearest.length ? <section aria-labelledby="discovery-nearest-heading" className="mt-md">
       <h3 id="discovery-nearest-heading" className="font-serif text-subheading">Nearest wines, not {listWords(missing, "or")}</h3>

@@ -2,7 +2,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
-import { emptyAssertion, readAdviceDraft } from "@/domains/pilot/advice/recovery";
+import { adviceStorageKey, emptyAssertion, readAdviceDraft } from "@/domains/pilot/advice/recovery";
 import { candidate, id, receipt, scope } from "@/domains/pilot/advice/fixtures.test-helper";
 const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
@@ -84,6 +84,23 @@ describe("facts belong to one wine", () => {
     await press("Clear and start again");
     expect(await values()).toEqual(["", "", "", ""]); expect(container.textContent).not.toContain("Wine facts not saved");
     expect(readAdviceDraft(scope)).toMatchObject({ journal: null, assertion: emptyAssertion() });
+  });
+  it("keeps facts typed for another wine when the first wine's refusal is cleared", async () => {
+    post = () => Response.json({ code: "assertion_rejected" }, { status: 409 });
+    await show(); await press("Record facts for this wine", card("Wine 20")); await filled(); await save();
+    await press("Record facts for this wine", card("Wine 21")); await filled(); await fill("Which label, tasting or document", "Label B");
+    await press("Clear and start again");
+    expect((await values())[0]).toBe("Label B"); expect(readAdviceDraft(scope)).toMatchObject({ journal: null, assertion: { packageId: id(21), sourceRef: "Label B" } });
+  });
+  /** What the version before this one left on a device: one wine's saved facts, with another wine chosen. */
+  const older = (body: string) => `{"scope":{"actorUserId":"${id(1)}","actorId":"${id(2)}","tenantId":"${id(3)}","venueId":"${id(4)}"},"query":"Dinner","task":"pairing","assertion":{"packageId":"${id(21)}","sourceKind":"owner_tasting","sourceRef":"Label A","observedAt":"2026-10-10T12:00:00.000Z","grapes":"Syrah","style":"red","sweetness":"dry","body":"${body}"},"journal":{"request":{"scope":{"actorUserId":"${id(1)}","actorId":"${id(2)}","tenantId":"${id(3)}","venueId":"${id(4)}"},"operationKey":"${id(8)}","command":{"version":1,"packageId":"${id(20)}","sourceKind":"owner_tasting","sourceRef":"Label A","observedAt":"2026-10-10T12:00:00.000Z","rights":"owner-provided","consent":true,"facts":{"grapes":["Syrah"],"style":"red","sweetness":"dry","body":"full"}}},"label":"Wine 20","status":"confirmed","receipt":{"version":1,"kind":"wine_fact_assertion","operationKey":"${id(8)}","tenantId":"${id(3)}","venueId":"${id(4)}","actorId":"${id(2)}","assertionId":"${id(9)}","recordedAt":"2026-10-11T12:00:00Z","replayed":false}}}`;
+  it("opens an older draft without another wine's saved facts, and keeps ones edited since", async () => {
+    localStorage.setItem(adviceStorageKey(scope), older("full")); await show();
+    expect(await values()).toEqual(["", "", "", ""]); expect(container.textContent).toContain("Wine facts saved");
+    expect(readAdviceDraft(scope)).toMatchObject({ query: "Dinner", journal: { status: "confirmed" }, assertion: { ...emptyAssertion(), packageId: id(21) } });
+    await act(async () => root.unmount()); root = createRoot(container);
+    localStorage.setItem(adviceStorageKey(scope), older("light")); await show();
+    expect((await values())[0]).toBe("Label A");
   });
 });
 

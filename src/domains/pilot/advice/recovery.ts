@@ -27,10 +27,29 @@ export function writeDraft(value:AdviceDraft,storage:AdviceStorage|null):AdviceD
 export function sameAdviceJournalIdentity(a:AdviceDraft["journal"],b:AdviceDraft["journal"]):boolean {
   return a===null&&b===null||a!==null&&b!==null&&a.label===b.label&&JSON.stringify(a.request)===JSON.stringify(b.request);
 }
-/** Whether the form still holds exactly the facts that were sent, with nothing edited since. */
-function isSentAssertion(form:AdviceDraft["assertion"],{command}:NonNullable<AdviceDraft["journal"]>["request"]):boolean {
+/** Whether the form holds the source, date and facts that were sent, for whichever wine it now names. */
+function hasSentFacts(form:AdviceDraft["assertion"],{command}:NonNullable<AdviceDraft["journal"]>["request"]):boolean {
   const facts=wineFactsSchema.safeParse(draftFacts(form));
-  return facts.success&&form.packageId===command.packageId&&form.sourceKind===command.sourceKind&&form.sourceRef.trim()===command.sourceRef&&readInstant(form.observedAt)===readInstant(command.observedAt)&&JSON.stringify(facts.data)===JSON.stringify(command.facts);
+  return facts.success&&form.sourceKind===command.sourceKind&&form.sourceRef.trim()===command.sourceRef&&readInstant(form.observedAt)===readInstant(command.observedAt)&&JSON.stringify(facts.data)===JSON.stringify(command.facts);
+}
+/** Whether the form still holds exactly the facts that were sent, with nothing edited since. */
+function isSentAssertion(form:AdviceDraft["assertion"],request:NonNullable<AdviceDraft["journal"]>["request"]):boolean {
+  return form.packageId===request.command.packageId&&hasSentFacts(form,request);
+}
+/**
+ * Drafts from before each wine had its own facts can hold facts that were already sent, now under another wine.
+ * Those facts go and the chosen wine stays. Refused facts still under their own wine stay too, to be corrected.
+ */
+export function withoutInheritedFacts(draft:AdviceDraft):AdviceDraft {
+  const {assertion:form,journal}=draft;if(!journal||journal.status==="uncertain"||!hasSentFacts(form,journal.request))return draft;
+  const sameWine=form.packageId===journal.request.command.packageId;if(sameWine&&journal.status==="rejected")return draft;
+  return {...draft,assertion:{...emptyAssertion(),packageId:sameWine?null:form.packageId}};
+}
+/** Reads a draft when its screen first opens, and saves it without inherited facts. If that can't be saved, the next edit finds out. */
+export function openAdviceDraft(scope:AdviceScope,storage=adviceStorage()):{draft:AdviceDraft;raw:string|null} {
+  const stored=readAdviceDraftSnapshot(scope,storage);const draft=withoutInheritedFacts(stored.draft);
+  if(draft===stored.draft)return stored;
+  const saved=writeDraft(draft,storage);return saved?{draft:saved,raw:JSON.stringify(saved)}:{draft,raw:stored.raw};
 }
 /** The facts as they are sent: a grape list instead of a line of text, and null for anything not known. */
 export function draftFacts(form:AdviceDraft["assertion"]){return {grapes:form.grapes.split(",").map(g=>g.trim()).filter(Boolean),style:form.style||null,sweetness:form.sweetness||null,body:form.body||null};}
@@ -79,11 +98,11 @@ export function saveAdviceDraft(value:AdviceDraft,storage=adviceStorage(),expect
 export function beginAdviceJournal(expected:AdviceDraft,journal:NonNullable<AdviceDraft["journal"]>,storage=adviceStorage()):AdviceDraft|null {
   try{const current=readAdviceDraft(expected.scope,storage);if(journal.status!=="uncertain"||current.journal?.status==="uncertain"||JSON.stringify(current)!==JSON.stringify(expected))return null;return writeDraft({...current,journal},storage);}catch{return null;}
 }
-/** A late response may settle only its current exact journal and preserves newer unsent edits. */
+/** A late response may settle only its current exact journal and preserves newer unsent edits. A receipt for the same send is proof it was saved, so it also replaces a refusal of a repeat. */
 export function settleAdviceJournal(original:NonNullable<AdviceDraft["journal"]>,outcome:Pick<NonNullable<AdviceDraft["journal"]>,"status"|"receipt">,storage=adviceStorage()):AdviceDraft|null {
-  try{if(!storage||storage.getItem(adviceStorageKey(original.request.scope))===null)return null;const current=readAdviceDraft(original.request.scope,storage);if(current.journal?.status!=="uncertain"||current.journal.label!==original.label||JSON.stringify(current.journal.request)!==JSON.stringify(original.request))return current;return writeDraft(withJournal(current,{...current.journal,status:outcome.status,...(outcome.status==="confirmed"?{receipt:outcome.receipt}:{})}),storage);}catch{return null;}
+  try{if(!storage||storage.getItem(adviceStorageKey(original.request.scope))===null)return null;const current=readAdviceDraft(original.request.scope,storage);const proven=current.journal?.status==="rejected"&&outcome.status==="confirmed"&&matchesAssertion(original.request,outcome.receipt);if(!current.journal||current.journal.status!=="uncertain"&&!proven||current.journal.label!==original.label||JSON.stringify(current.journal.request)!==JSON.stringify(original.request))return current;return writeDraft(withJournal(current,{...current.journal,status:outcome.status,...(outcome.status==="confirmed"?{receipt:outcome.receipt}:{})}),storage);}catch{return null;}
 }
-/** Explicit dismissal never clears a newer instance's unresolved operation. It also empties the form the person is looking at, `seen`, and never one edited elsewhere. */
+/** Explicit dismissal never clears a newer instance's unresolved operation. It also empties the refused wine's facts when they are the ones the person is looking at, `seen`, and never another wine's or ones edited elsewhere. */
 export function clearAdviceJournal(expected:NonNullable<AdviceDraft["journal"]>,storage=adviceStorage(),seen?:AdviceDraft["assertion"]):AdviceDraft|null {
-  try{const current=readAdviceDraft(expected.request.scope,storage);if(expected.status==="uncertain"||JSON.stringify(current.journal)!==JSON.stringify(expected))return current;return writeDraft({...current,assertion:seen&&JSON.stringify(seen)===JSON.stringify(current.assertion)?emptyAssertion():current.assertion,journal:null},storage);}catch{return null;}
+  try{const current=readAdviceDraft(expected.request.scope,storage);if(expected.status==="uncertain"||JSON.stringify(current.journal)!==JSON.stringify(expected))return current;return writeDraft({...current,assertion:seen&&current.assertion.packageId===expected.request.command.packageId&&JSON.stringify(seen)===JSON.stringify(current.assertion)?emptyAssertion():current.assertion,journal:null},storage);}catch{return null;}
 }

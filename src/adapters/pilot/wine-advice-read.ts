@@ -11,17 +11,18 @@ const FACT_WINES = 100;
 /** Every recorded fact about these wines, and no others: facts about wines that are gone never count towards the limit. */
 async function readFacts(client: ReceivingDb, scope: AdviceScope, only: string | null, packageIds: readonly string[]): Promise<unknown[]> {
   const groups = Array.from({ length: Math.ceil(packageIds.length / FACT_WINES) }, (_, i) => packageIds.slice(i * FACT_WINES, (i + 1) * FACT_WINES));
-  const read = await Promise.all(groups.map(ids => pages(client,"pilot_wine_fact_assertions","id,owner_tenant_id,venue_id,package_id,source_kind,source_ref,observed_at,recorded_at,rights,consent,facts","id",scope,only === null ? { packageIds:ids } : { filters:[["package_id",only]] })));
-  const facts = read.flat();
-  if (facts.length > DISCOVER_FACT_LIMIT) throw new DiscoverTooLargeError();
-  return facts;
+  // The groups share one limit, so a venue far past it stops at the limit and not after reading everything.
+  const budget = { left: DISCOVER_FACT_LIMIT };
+  const read = await Promise.all(groups.map(ids => pages(client,"pilot_wine_fact_assertions","id,owner_tenant_id,venue_id,package_id,source_kind,source_ref,observed_at,recorded_at,rights,consent,facts","id",scope,only === null ? { packageIds:ids,budget } : { filters:[["package_id",only]],budget })));
+  return read.flat();
 }
 /**
  * Cost-free stock projection. Sealed lots already include materialized sealed bottles, so only open
  * bottles with wine left are read beside them: empty, closed and sealed bottle rows never leave the database, however long
- * a venue has tracked its bottles. Both counts are from the same moment. With `packageId` every read is limited to that one wine.
+ * a venue has tracked its bottles. With `packageId` every read is limited to that one wine.
+ * `withFacts: false` leaves out the recorded facts, for a check that only needs the counts.
  */
-export async function readAdviceCandidates(client: ReceivingDb, scope: AdviceScope, packageId?: string): Promise<AdviceCandidate[]> {
+export async function readAdviceCandidates(client: ReceivingDb, scope: AdviceScope, packageId?: string, { withFacts = true }: { withFacts?: boolean } = {}): Promise<AdviceCandidate[]> {
   const only = packageId === undefined ? null : adviceId.parse(packageId);
   const { lots, bottles } = await readSettledStock(client, scope, only);
   const candidates = new Map<string,AdviceCandidate>(); const seen = new Set<string>();
@@ -38,7 +39,7 @@ export async function readAdviceCandidates(client: ReceivingDb, scope: AdviceSco
   for (const raw of bottles) { const r = z.object({ bottle_id:adviceId,owner_tenant_id:adviceId,venue_id:adviceId.nullable(),package_id:adviceId,status:z.enum(["sealed","open","closed"]),remaining_ml:z.number().int().nonnegative(),identity_snapshot:identitySchema }).parse(raw);
     checkScope(r.owner_tenant_id,r.venue_id); if (seen.has(r.bottle_id) || r.package_id !== r.identity_snapshot.package_id) throw new Error("advice_identity_mismatch"); seen.add(r.bottle_id); if (r.status === "open" && r.remaining_ml > 0) candidate(r.identity_snapshot).openBottles += 1; }
   if (candidates.size > DISCOVER_WINE_LIMIT) throw new DiscoverTooLargeError();
-  for (const raw of await readFacts(client, scope, only, [...candidates.keys()])) { const r = z.object({ id:adviceId,owner_tenant_id:adviceId,venue_id:adviceId.nullable(),package_id:adviceId,source_kind:evidenceSchema.shape.sourceKind,source_ref:z.string(),observed_at:z.string(),recorded_at:z.string(),rights:z.literal("owner-provided"),consent:z.literal(true),facts:wineFactsSchema }).parse(raw);
+  for (const raw of withFacts ? await readFacts(client, scope, only, [...candidates.keys()]) : []) { const r = z.object({ id:adviceId,owner_tenant_id:adviceId,venue_id:adviceId.nullable(),package_id:adviceId,source_kind:evidenceSchema.shape.sourceKind,source_ref:z.string(),observed_at:z.string(),recorded_at:z.string(),rights:z.literal("owner-provided"),consent:z.literal(true),facts:wineFactsSchema }).parse(raw);
     checkScope(r.owner_tenant_id,r.venue_id); if (seen.has(r.id) || Date.parse(r.observed_at) > Date.parse(r.recorded_at)) throw new Error("advice_evidence_invalid"); seen.add(r.id);
     candidates.get(r.package_id)?.evidence.push(evidenceSchema.parse({ assertionId:r.id,packageId:r.package_id,sourceKind:r.source_kind,sourceRef:r.source_ref,observedAt:r.observed_at,recordedAt:r.recorded_at,facts:r.facts })); }
   return [...candidates.values()].sort((a,b) => a.producerName.localeCompare(b.producerName) || a.wineName.localeCompare(b.wineName) || a.packageId.localeCompare(b.packageId)).map(c => adviceCandidateSchema.parse(c));

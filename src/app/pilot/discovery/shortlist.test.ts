@@ -41,7 +41,7 @@ describe("explicit authorized stock shortlist", () => {
     const ready = searchStock([fred, chablis], "fred red", "ready", "pairing").search!;
     expect(ready.notUsed).toEqual([]);
     expect([...ready.matches, ...ready.leftOut].map(w => w.packageId)).not.toContain(id(60));
-    expect(searchStock([fred, chablis], "fred", "ready", "pairing")).toMatchObject({ visible: [], nearest: [], search: { notUsed: [], matches: [] } });
+    expect(searchStock([fred, chablis], "fred", "ready", "pairing")).toMatchObject({ visible: [], nearest: [], hidden: 1, search: { notUsed: [], matches: [] } });
     expect(searchStock([fred, chablis], "fred", "missing_evidence", "pairing").visible.map(w => w.packageId)).toEqual([id(60)]);
     expect(searchStock([fred, chablis], "zzyzx", "ready", "pairing").search!.notUsed).toEqual(["zzyzx"]);
   });
