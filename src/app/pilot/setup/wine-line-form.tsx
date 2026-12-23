@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { wineLineSchema, type WineLine } from "@/domains/setup/onboarding-contract";
 import { DEFAULT_VOLUME_ML, parseVintage, parseVolume } from "@/domains/setup/wine-csv";
@@ -12,6 +12,8 @@ const NOT_ADDED = "This wine isn't on the review list yet. Add it, or clear its 
 
 type Props = {
   disabled: boolean; onAdd: (line: WineLine, assumedSize: boolean) => void;
+  /** Told whether an unfinished wine is holding the page. */
+  onTyping?: (typing: boolean) => void;
   /**
    * For a wine that goes straight to the server: the form starts from `initial`, keeps what was typed after it is
    * sent, and takes neither a blank vintage nor a blank size, so the person always states both.
@@ -20,14 +22,16 @@ type Props = {
 };
 
 /** One wine typed by hand. In Set up it goes to the review list below, not straight to the server. */
-export function WineLineForm({ disabled, onAdd, stated }: Props) {
+export function WineLineForm({ disabled, onAdd, onTyping, stated }: Props) {
   const [fields, setFields] = useState(stated?.initial ?? EMPTY);
   const [problem, setProblem] = useState<string | null>(null);
 
   // These boxes aren't kept in this tab, so leaving would lose them. A blank size is read as the usual one.
   const { reason, show } = useHeldReason();
   const typed = [fields.producer, fields.wine, fields.vintage].some((value) => value.trim() !== "") || !["", EMPTY.size].includes(fields.size.trim());
-  useLeaveGuard(!stated && !disabled && typed, () => { setProblem(NOT_ADDED); show(); return true; });
+  const holding = !stated && !disabled && typed;
+  useEffect(() => { onTyping?.(holding); }, [holding, onTyping]);
+  useLeaveGuard(holding, () => { setProblem(NOT_ADDED); show(); return true; });
 
   function change(next: WineLineFields) { setFields(next); setProblem((shown) => shown === NOT_ADDED ? null : shown); stated?.onChange(next); }
 

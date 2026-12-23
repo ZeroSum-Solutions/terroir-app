@@ -44,9 +44,12 @@ export function WineEntry({ account, businessId, venueId, venueName, onSaved }: 
   /** What the last save answered. It may have gone through, so only the next save clears it. */
   const [unsaved, setUnsaved] = useState<string | null>(null);
   const [result, setResult] = useState<AddWinesResult | null>(null);
+  const [typing, setTyping] = useState(false);
   const { reason, show } = useHeldReason();
   useLeaveGuard(busy || draft.review.length > 0 || draft.paste.trim() !== "", () => {
     if (busy) { setMessage("Your wines are still being saved. You can leave when that finishes."); show(); return true; }
+    // The half-typed wine says why itself, and comes first.
+    if (typing) return true;
     if (readDraft(account, slot) === JSON.stringify(draft)) return false;
     setMessage("This browser can't keep these wines while you're away. Save them, or remove them and clear the box, then leave.");
     show();
@@ -114,7 +117,7 @@ export function WineEntry({ account, businessId, venueId, venueName, onSaved }: 
     <div className="grid gap-lg">
       <details className="rounded-card border border-rule p-md" open={typeOpen}>
         <summary className="flex min-h-11 cursor-pointer items-center text-control font-medium focus-ring">Type one wine</summary>
-        <div className="mt-sm"><WineLineForm disabled={busy} onAdd={addTyped} /></div>
+        <div className="mt-sm"><WineLineForm disabled={busy} onAdd={addTyped} onTyping={setTyping} /></div>
       </details>
       <details className="rounded-card border border-rule p-md" open={pasteOpen}>
         <summary className="flex min-h-11 cursor-pointer items-center text-control font-medium focus-ring">Paste a list</summary>

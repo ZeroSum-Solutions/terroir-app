@@ -546,6 +546,28 @@ describe("restaurant setup", () => {
     expect(says("don't know if this was saved")).toBe(0);
   });
 
+  it("gives one reason and one scroll when a half-typed wine and full storage both hold the page, the wine first", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
+    const seen: string[] = [];
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value(this: HTMLElement) { seen.push(this.textContent ?? ""); } });
+    const full = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => { throw new Error("full"); });
+    try {
+      const container = await mount();
+      const leave = () => act(async () => { expect(requestWorkspaceNavigation("/pilot/service")).toBe(false); });
+      // Whichever box was typed in last, the order is the same.
+      for (const [label, value] of [["Rows to read", "Another"], ["Producer", "Half Typed Estate"], ["Rows to read", "Another one"], ["Wine", "Rouge"]]) {
+        await act(async () => type(field(container, label), value));
+        if (field(container, "Producer").value === "") continue;
+        seen.length = 0; await leave();
+        expect(seen).toEqual([expect.stringContaining("isn't on the review list yet")]);
+        expect(container.querySelectorAll("[role=alert]")).toHaveLength(1);
+      }
+      for (const label of ["Producer", "Wine"]) await act(async () => type(field(container, label), ""));
+      seen.length = 0; await leave();
+      expect(seen).toEqual([expect.stringContaining("can't keep these wines")]);
+    } finally { full.mockRestore(); Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); }
+  });
+
   it("lets an owner of two restaurants choose which one to set up, and names it", async () => {
     const second = { businessId: id(4), businessName: "Second Table", venues: [{ ...venue, venueId: id(5), venueName: "Patio" }] };
     routes = { "GET /api/pilot/setup": () => Response.json({ ...owned, owned: [...owned.owned, second] }), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
