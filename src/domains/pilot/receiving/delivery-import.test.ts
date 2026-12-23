@@ -77,6 +77,10 @@ describe("readDeliveryList", () => {
   it("refuses a unit it does not know, so what it says about the package is never dropped", () => {
     expect(readDeliveryList("wine,qty,unit\nRiver Red 375 ml can,2,bouteilles").problems).toMatchObject([{ sourceRow: 2, reason: expect.stringContaining('The unit is "bouteilles"') }]);
   });
+  it.each(["箱", "ケース", "-", "?"])("refuses the unit %s, which has no Latin letters or digits, and takes only a blank one as not given", (unit) => {
+    const list = readDeliveryList(sheet(["wine", "qty", "unit"], ["River Red", "2", unit], ["Hill White", "6", " "]));
+    expect(list.problems).toMatchObject([{ sourceRow: 2, reason: expect.stringContaining(`The unit is "${unit}"`) }]); expect(list.rows).toMatchObject([{ product: "Hill White", planned: "6" }]);
+  });
   it("uses a size or a can that the unit column gives, and takes a bare number there as unclear", () => {
     const list = readDeliveryList("wine,qty,unit\nRiver Red,6,1.5L\nHill White,6,can\nValley Rose,6,12\nStone Red,,case");
     expect(list.rows.map((row) => row.product)).toEqual(["River Red 1.5 L", "Hill White can", "Stone Red"]); expect(list.problems.map((item) => item.sourceRow)).toEqual([4]);

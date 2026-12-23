@@ -48,7 +48,7 @@ const FIELD_OF = new Map(Object.entries(HEADERS).flatMap(([field, names]) => nam
 const COUNTS = [["planned", "quantity"], ["arrived", "arrived number"], ["accepted", "accepted number"], ["excluded", "turned-away number"]] as const;
 const TOTALS = new Set(["total", "totals", "subtotal", "sub total", "grand total"]);
 /** Units that count what a guest is poured from, one by one. A case, a pack or a dozen is none of these. */
-const SINGLES = new Set(["", "b", "bt", "bts", "btl", "btls", "bot", "bottle", "bottles", "ea", "each", "pc", "pcs", "piece", "pieces", "unit", "units", "single", "singles", "can", "cans", "keg", "kegs"]);
+const SINGLES = new Set(["b", "bt", "bts", "btl", "btls", "bot", "bottle", "bottles", "ea", "each", "pc", "pcs", "piece", "pieces", "unit", "units", "single", "singles", "can", "cans", "keg", "kegs"]);
 /** "12x750", "6 x 75cl", "750ml x 12": how a supplier says bottles per case. It is not a number of bottles that came. */
 const PACK_BEFORE = /(?<![\d.,])\d{1,2}\s*[x×]\s*(?=\d)/gi;
 const PACK_AFTER = /\s*[x×]\s*\d{1,2}(?![\d.,])/gi;
@@ -153,7 +153,7 @@ function readRow(values: Fields, sourceRow: number): DeliveryListRow | string {
   for (const [field, words] of COUNTS) {
     if (values[field] !== "" && wholeCount(values[field]) === null) return `"${values[field]}" is not a whole number of bottles, so the ${words} can’t be read.`;
   }
-  if (COUNTS.some(([field]) => values[field] !== "") && !SINGLES.has(headerName(values.unit)) && !isSize(values.unit)) {
+  if (COUNTS.some(([field]) => values[field] !== "") && values.unit !== "" && !SINGLES.has(headerName(values.unit)) && !isSize(values.unit)) {
     return `The unit is "${values.unit}", so the number may not count single bottles. Write how many bottles came and make the unit bottle, then load the list again.`;
   }
   const disposition = dispositionSchema.safeParse(values.disposition === "" ? "none" : values.disposition);
