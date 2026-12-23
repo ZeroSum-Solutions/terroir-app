@@ -506,6 +506,30 @@ describe("team access", () => {
     expect(container.textContent).toContain("Who has access to Second Table");
   });
 
+  it("takes the earlier team away the moment another restaurant is chosen, while the first read is still waiting", async () => {
+    const two = { ...status, owned: [...status.owned, { businessId: id(4), businessName: "Second Table", venues: [] }] };
+    routes = { "GET /api/pilot/setup": () => Response.json(two), "GET /api/pilot/team": () => Response.json(listed([me, server])) };
+    const container = await mount();
+    let answer!: (response: Response) => void;
+    routes["GET /api/pilot/setup"] = () => new Promise<Response>((done) => { answer = done; });
+    const picker = container.querySelector("select") as HTMLSelectElement;
+    await act(async () => { picker.value = id(4); picker.dispatchEvent(new Event("change", { bubbles: true })); });
+    await settle();
+    expect(picker.value).toBe(id(4));
+    expect(container.querySelector("input[type=email]")).toBeNull();
+    expect(button(container, "Remove access")).toBeUndefined();
+    expect(button(container, "Change access")).toBeUndefined();
+    expect(container.textContent).not.toContain("example.test");
+    expect(container.textContent).toContain("Loading your team…");
+    routes["GET /api/pilot/team"] = () => Response.json({ ...listed([{ ...me, email: "second@example.test" }]), businessId: id(4) });
+    await act(async () => { answer(Response.json(two)); });
+    await settle();
+    await settle();
+    expect(container.textContent).toContain("Who has access to Second Table");
+    expect(container.textContent).toContain("second@example.test");
+    expect(posts).toHaveLength(0);
+  });
+
   it("sends an account without a restaurant to setup", async () => {
     routes = { "GET /api/pilot/setup": () => Response.json({ ...status, owned: [] }) };
     const container = await mount();
