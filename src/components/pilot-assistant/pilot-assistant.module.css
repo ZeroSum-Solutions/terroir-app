@@ -43,7 +43,7 @@
 }
 .orbMini {
   width: 10px; height: 10px; border-radius: 9999px; flex-shrink: 0;
-  background: #881532;
+  background: var(--t-merlot-gradient, #881532);
 }
 .title { margin: 0; font-family: var(--font-sans); font-size: 13px; font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; color: var(--t-ink); white-space: nowrap; }
 .venueBadge {
@@ -115,7 +115,7 @@
 .orbBadge {
   position: relative; display: inline-flex; align-items: center; justify-content: center;
   width: 56px; height: 56px; border-radius: 9999px; color: #ffffff; border: 1px solid rgba(255, 255, 255, 0.18);
-  background: #881532;
+  background: var(--t-merlot-gradient, #881532);
   box-shadow: var(--t-shadow-card);
 }
 .orbIcon { width: 24px; height: 24px; filter: drop-shadow(0 1px 3px rgba(94, 13, 34, 0.42)); }

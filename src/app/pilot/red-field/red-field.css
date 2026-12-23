@@ -56,7 +56,7 @@
   --t-rule: #d2d2ce; --t-rule-strong: #b4b4b0; --t-edge: #d2d2ce; --t-glass: rgb(255 255 255 / 0.82); --t-glass-solid: #ffffff; --t-glass-edge: rgb(255 255 255 / 0.6);
   --t-btn-glass-bg: #ffffff; --t-btn-glass-shadow: none; --t-shadow-card: none; --t-shadow-glass: 0 8px 30px rgb(11 10 10 / 0.14); --t-card-highlight: transparent;
   --t-surface-sunken: #dcdcd8; --t-ink-disabled: #6b6967; --t-lit: #e4290f; --t-accent: #e4290f;
-  --t-merlot: #e4290f; --t-merlot-gradient: #e4290f; --t-merlot-gradient-hover: #000000; --t-shadow-merlot: none; --color-merlot-fill: #e4290f; --color-merlot-fill-hover: #000000;
+  --t-merlot: #e4290f; --t-merlot-gradient: #e4290f; --t-merlot-gradient-hover: #000000; --t-shadow-merlot: none;
   --font-serif: "Funnel Display", ui-sans-serif, system-ui, sans-serif; --font-mono: "Host Grotesk", ui-sans-serif, system-ui, sans-serif;
   background: #e5e5e2; color: #000000; color-scheme: light; font-family: "Host Grotesk", ui-sans-serif, system-ui, sans-serif;
 }
