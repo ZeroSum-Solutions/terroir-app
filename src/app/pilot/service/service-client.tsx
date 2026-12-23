@@ -9,6 +9,7 @@ import { canonicalPhysicalRequest, type PhysicalRequest } from "@/domains/custod
 import { createServiceCommand, type ServiceCommandInput } from "@/domains/custody/physical-command";
 import { serviceFormMeaningful, type BottleForm, type ServiceForm } from "@/domains/custody/service-form";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
+import { usePublishAssistantEntity } from "@/lib/pilot/assistant-entity";
 import { AvailabilityPanel } from "./availability-panel";
 import { BottleHistory } from "./bottle-history";
 import { OperationRecovery } from "./operation-recovery";
@@ -22,7 +23,7 @@ import { serviceNamedBottles } from "./named-bottles";
 import { StockWorkspaceLoader } from "./stock-workspace";
 import { useServiceEditor } from "./use-service-editor";
 import { operationStorage, usePhysicalOperation } from "./use-physical-operation";
-import { entrySummary, refsFor } from "./service-words";
+import { entrySummary, refsFor, vintageWord } from "./service-words";
 import { AccessNote, useVenueAbility } from "./venue-access";
 
 export const SAVED = "Saved on this device. Not recorded yet.";
@@ -57,6 +58,9 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   // visible window may have added a different form while its ACK was pending.
   const operation = usePhysicalOperation(data, "service", () => refresh());
   const selected = data.bottles.find(({ bottle }) => bottle.bottleId === selectedId);
+  // Ask Terroir can be asked about the chosen bottle, while its card is on screen.
+  usePublishAssistantEntity(canAct && selected ? { businessId: tenantId, venueId, kind: "bottle", id: selected.bottle.bottleId,
+    label: [selected.identity.wineName, vintageWord(selected.identity), selected.locationLabel].join(", ") } : null);
   const anyServiceDraft = Object.values(form.forms).some(serviceFormMeaningful);
   /** Entries can't be saved, removed or sent while stock is refreshing or out of date, so no button offers it. */
   const readBehind = readState !== "current";

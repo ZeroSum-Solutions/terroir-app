@@ -5,6 +5,7 @@ import { ChevronRight, Sparkles, X } from "lucide-react";
 
 import { PilotAssistantSheet } from "@/components/pilot-assistant";
 import { workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
+import { useAssistantEntity } from "@/lib/pilot/assistant-entity";
 import { onOpenAssistant } from "@/lib/pilot/assistant-events";
 import styles from "./global-ask.module.css";
 
@@ -93,6 +94,10 @@ export function GlobalAskDrawer({
       : pickedVenue && pickedVenue.contextKey === pickerContextKey
         ? businessContexts.find((venue) => workspaceKey(venue) === pickedVenue.venueKey) ?? null
         : null;
+  // What the page has chosen, until the person drops it here. Choosing on the page again brings it back.
+  const onScreen = useAssistantEntity(activeVenue && { businessId: activeVenue.tenantId, venueId: activeVenue.venueId });
+  const [droppedChoice, setDroppedChoice] = useState<number | null>(null);
+  const selectedEntity = onScreen && onScreen.choice !== droppedChoice ? onScreen : null;
   const renderDrawer = isOpen || (sameScope && activeVenue !== null);
 
   const openDrawer = useCallback(() => {
@@ -227,6 +232,8 @@ export function GlobalAskDrawer({
                     key={`${drawerEpoch}:${activeVenue.tenantId}:${activeVenue.venueId}`}
                     scope={{ businessId: activeVenue.tenantId, venueId: activeVenue.venueId, venueName: activeVenue.venueName }}
                     route={pathname}
+                    selectedEntity={selectedEntity}
+                    onDropEntity={selectedEntity ? () => setDroppedChoice(selectedEntity.choice) : undefined}
                     open={true}
                     visible={isOpen}
                     onOpenChange={isOpen ? handleSheetOpenChange : undefined}

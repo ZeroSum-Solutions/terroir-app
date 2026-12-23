@@ -1,0 +1,141 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { BUSINESS, VENUE } from "@/domains/agents/proposal-view.test-helper";
+import { answerJson, jsonResponse, splitChatList } from "@/components/pilot-assistant/chat-fetch.test-helper";
+import type { WorkspaceContext } from "@/domains/personas/workspace-context";
+import { usePublishAssistantEntity, type ScreenEntity } from "@/lib/pilot/assistant-entity";
+import { GlobalAskDrawer } from "./global-ask-drawer";
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+const VENUE_B = "20000000-0000-4000-8000-000000000002";
+const OTHER_BUSINESS = "10000000-0000-4000-8000-0000000000ff";
+const CHAT = "c0000000-0000-4000-8000-000000000001";
+const venue = (venueId: string, venueName: string): WorkspaceContext => ({
+  kind: "business", tenantId: BUSINESS, tenantName: "Maison Cellar", venueId, venueName,
+  capabilities: { receive: true, correct: true, service: true, count: true, collection: false },
+});
+const A = venue(VENUE, "Cellar Bar North"), B = venue(VENUE_B, "Tasting Room South");
+const first: ScreenEntity = { businessId: BUSINESS, venueId: VENUE, kind: "bottle", id: "30000000-0000-4000-8000-000000000001", label: "Reserve, 2021, Bin A5" };
+const second: ScreenEntity = { ...first, id: "30000000-0000-4000-8000-000000000002", label: "Blanc, 2022, Rack 2" };
+const ROUTE = "/pilot/service";
+const withBottle = (entity: ScreenEntity) => ({ route: ROUTE, entity: { kind: "bottle", id: entity.id } });
+
+let container: HTMLDivElement;
+let root: Root;
+let fetchMock: ReturnType<typeof vi.fn>;
+
+function Page({ entity }: { entity: ScreenEntity | null }) { usePublishAssistantEntity(entity); return null; }
+const render = (entity: ScreenEntity | null, current = A) => act(async () => root.render(
+  <><Page entity={entity} /><GlobalAskDrawer pathname={ROUTE} contexts={[A, B]} current={current} sessionRevision={0} /></>));
+const find = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")]
+  .find((item) => item.textContent?.trim() === label || item.getAttribute("aria-label") === label);
+const click = (label: string) => act(async () => { const button = find(label); if (!button) throw new Error(`Button not found: ${label}`); button.click(); });
+const chip = () => container.querySelector('[data-testid="assistant-context-badge"]')?.textContent;
+const screens = () => fetchMock.mock.calls.map(([, init]) => (JSON.parse(String((init as RequestInit).body)) as { screen: unknown }).screen);
+const answers = (turn = 1, venueId = VENUE) => fetchMock.mockResolvedValueOnce(jsonResponse(answerJson(CHAT, turn, `Answer ${turn}.`, venueId)));
+const fails = () => fetchMock.mockResolvedValueOnce(jsonResponse({ message: "Unavailable." }, 503));
+
+beforeEach(() => {
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+  fetchMock = vi.fn();
+  vi.stubGlobal("fetch", splitChatList(fetchMock));
+});
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
+
+describe("asking about what is on screen", () => {
+  it("names the chosen bottle and sends its kind and id with the question", async () => {
+    answers();
+    await render(first);
+    await click("Ask Terroir");
+    expect(chip()).toBe("Service · Reserve, 2021, Bin A5");
+    await click("Which bottles are open?");
+    expect(screens()).toEqual([withBottle(first)]);
+  });
+
+  it("sends the page only once the bottle is removed, until another is chosen", async () => {
+    answers(1); answers(2); answers(3);
+    await render(first);
+    await click("Ask Terroir");
+    await click("Remove from question: Reserve, 2021, Bin A5");
+    expect(chip()).toBe("Service");
+    expect(find("Remove from question: Reserve, 2021, Bin A5")).toBeUndefined();
+    expect(document.activeElement).toBe(container.querySelector('input[type="text"]'));
+    await click("Which bottles are open?");
+    await render({ ...first });
+    await click("Open bottles");
+    await render(second);
+    expect(chip()).toBe("Service · Blanc, 2022, Rack 2");
+    await click("Open bottles");
+    expect(screens()).toEqual([{ route: ROUTE }, { route: ROUTE }, withBottle(second)]);
+  });
+
+  it("retries with the screen the question was asked from, after the choice moves on or is removed", async () => {
+    fails(); fails(); answers();
+    await render(first);
+    await click("Ask Terroir");
+    await click("Which bottles are open?");
+    await render(second);
+    await click("Retry");
+    await click("Remove from question: Blanc, 2022, Rack 2");
+    await click("Retry");
+    expect(screens()).toEqual([withBottle(first), withBottle(first), withBottle(first)]);
+  });
+
+  it("retries without a bottle when it was asked without one", async () => {
+    fails(); answers();
+    await render(first);
+    await click("Ask Terroir");
+    await click("Remove from question: Reserve, 2021, Bin A5");
+    await click("Which bottles are open?");
+    await render(second);
+    await click("Retry");
+    expect(screens()).toEqual([{ route: ROUTE }, { route: ROUTE }]);
+  });
+
+  it.each([
+    ["venue", { ...first, venueId: VENUE_B }], ["business", { ...first, businessId: OTHER_BUSINESS }],
+  ])("never sends or names a bottle from another %s", async (_where, entity) => {
+    answers();
+    await render(entity);
+    await click("Ask Terroir");
+    expect(chip()).toBe("Service");
+    await click("Which bottles are open?");
+    expect(screens()).toEqual([{ route: ROUTE }]);
+  });
+
+  it("sends none after the venue is switched", async () => {
+    answers(1, VENUE_B);
+    await render(first);
+    await click("Ask Terroir");
+    await render(first, B);
+    await click("Ask Terroir");
+    expect(chip()).toBe("Service");
+    await click("Which bottles are open?");
+    expect(screens()).toEqual([{ route: ROUTE }]);
+  });
+
+  it("sends none after signing out, and keeps the bottle when only the tab was left", async () => {
+    answers(1); answers(1);
+    await render(first);
+    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+    await click("Ask Terroir");
+    await click("Which bottles are open?");
+    await act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); });
+    await click("Ask Terroir");
+    expect(chip()).toBe("Service");
+    await click("Which bottles are open?");
+    expect(screens()).toEqual([withBottle(first), { route: ROUTE }]);
+  });
+
+  it("shows words, not an id, when the page has no name for it", async () => {
+    await render({ ...first, label: first.id });
+    await click("Ask Terroir");
+    expect(chip()).toBe("Service · This bottle");
+    expect(container.innerHTML).not.toContain(first.id);
+  });
+});

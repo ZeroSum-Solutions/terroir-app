@@ -8,6 +8,7 @@ import { emitProposalChanged } from "@/lib/pilot/assistant-events";
 import type { AssistantEntityContext, AssistantScope, PastChat } from "./assistant-api";
 import { AssistantThreadItem } from "./assistant-thread-item";
 import { AssistantPendingItem } from "./assistant-pending-item";
+import { ContextChip } from "./context-chip";
 import { PastChats } from "./past-chats";
 import { NOTICE_ACTIONS } from "./turn-attempt";
 import { useAssistantConversation } from "./use-assistant-conversation";
@@ -25,6 +26,8 @@ export type PilotAssistantSheetProps = {
   scope: AssistantScope;
   route: string;
   selectedEntity?: AssistantEntityContext | null;
+  /** Offers a way to ask without what is chosen on screen. */
+  onDropEntity?: () => void;
   onProposalChanged?: () => void;
   open?: boolean;
   defaultOpen?: boolean;
@@ -40,7 +43,7 @@ function formatRouteLabel(route: string): string {
 }
 
 export function PilotAssistantSheet({
-  scope, route, selectedEntity = null, onProposalChanged, open, defaultOpen = true, onOpenChange, visible = true,
+  scope, route, selectedEntity = null, onDropEntity, onProposalChanged, open, defaultOpen = true, onOpenChange, visible = true,
 }: PilotAssistantSheetProps) {
   const headingId = useId();
   const inputId = useId();
@@ -154,6 +157,12 @@ export function PilotAssistantSheet({
     if (event.detail === 0) inputRef.current?.focus();
   }
 
+  /** The button goes away with the chip's words, so a keyboard moves on to the message box. A tap doesn't open the phone's keyboard. */
+  function dropEntity(event: MouseEvent<HTMLButtonElement>) {
+    if (event.detail === 0) (pastOpen ? pastButtonRef : inputRef).current?.focus();
+    onDropEntity?.();
+  }
+
   if (!isOpen) {
     return (
       <div className={styles.launcherWrap}>
@@ -166,7 +175,6 @@ export function PilotAssistantSheet({
   }
 
   const venueLabel = scope.venueName?.trim() || scope.venueId;
-  const entityLabel = selectedEntity ? `${selectedEntity.kind}: ${selectedEntity.label?.trim() || selectedEntity.id}` : null;
   const isEmpty = state.entries.length === 0 && !pending;
   const lastChat = isEmpty && !state.conversationId && startedAfreshIn !== scope.venueId ? chats.chats[0] : undefined;
 
@@ -204,9 +212,7 @@ export function PilotAssistantSheet({
 
         <div className={styles.contextRow}>
           <span className={styles.venueBadge} data-testid="assistant-venue-badge">{venueLabel}</span>
-          <span className={styles.contextChip} data-testid="assistant-context-badge">
-            {formatRouteLabel(route)}{entityLabel ? ` · ${entityLabel}` : ""}
-          </span>
+          <ContextChip page={formatRouteLabel(route)} entity={selectedEntity} onDrop={onDropEntity ? dropEntity : undefined} />
         </div>
       </header>
 
