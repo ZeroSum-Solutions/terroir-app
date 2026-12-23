@@ -335,6 +335,8 @@ select ok(pg_temp.source('public.pilot_list_replace(uuid,uuid,uuid,uuid,jsonb,js
  'a replacement looks for its target under the lock');
 select ok(pg_temp.source('public.pilot_read_wine_prices(uuid,uuid,uuid[],boolean)') ~ 'statement_timestamp' and pg_temp.source('public.pilot_read_wine_prices(uuid,uuid,uuid[],boolean)') !~ 'clock_timestamp',
  'one read of prices has one moment, as a stable function must');
+select ok(pg_temp.source(f) ~ 'statement_timestamp\(\)' and pg_temp.source(f) !~ 'current_date|now\(\)',f||' takes the day of an approval from the statement too, not from the start of the transaction')
+ from unnest(array['public.pilot_read_wine_list(uuid,uuid,text,text,uuid,integer)','public.pilot_read_wine_prices(uuid,uuid,uuid[],boolean)']) f;
 select ok(coalesce(p.proconfig,'{}')@>array['search_path=""'] and not has_function_privilege('anon',p.oid,'EXECUTE') and not has_function_privilege('authenticated',p.oid,'EXECUTE')
   and not has_function_privilege('service_role',p.oid,'EXECUTE'),f||' has an empty search path and no caller from outside')
  from unnest(array['list_internal.target_valid(jsonb)','list_internal.same_name(text)','list_internal.bottle_key(text,text,text,integer,integer)','list_internal.targets(uuid,uuid,jsonb,date)','list_internal.lock_listed_on(uuid,uuid,uuid,date)']) f join pg_proc p on p.oid=f::regprocedure;

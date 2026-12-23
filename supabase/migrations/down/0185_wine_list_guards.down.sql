@@ -138,7 +138,7 @@ begin
  with mine as (
   select p.* from public.pilot_wine_prices p where p.owner_tenant_id=p_business_id and p.venue_id=p_venue_id and p.package_id=any(p_package_ids)
    and exists(select 1 from public.pilot_catalog_approvals x where x.package_id=p.package_id and x.business_id=p_business_id and x.venue_id=p_venue_id
-    and x.withdrawn_at is null and x.effective_from<=current_date and (x.effective_to is null or x.effective_to>=current_date))
+    and x.withdrawn_at is null and x.effective_from<=at_time::date and (x.effective_to is null or x.effective_to>=at_time::date))
  ), series as (
   select distinct on (m.package_id,m.serving,m.pour_ml) m.package_id,m.serving,m.pour_ml,m.id head_id from mine m
   order by m.package_id,m.serving,m.pour_ml,m.ordinal desc

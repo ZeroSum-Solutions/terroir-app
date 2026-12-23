@@ -23123,23 +23123,24 @@ begin
  return result_value||jsonb_build_object('replayed',false);
 end $$;
 
--- 0180's page of the list. Who may read comes first, and p_after must be a wine on the list for anyone but an owner.
+-- 0180's page of the list. Who may read comes first, and p_after must be a wine on the list for anyone but an owner. The day is
+-- that of the statement, not of the transaction around it.
 create or replace function public.pilot_read_wine_list(p_business_id uuid,p_venue_id uuid,p_view text,p_search text,p_after uuid,p_limit integer)
 returns jsonb language plpgsql stable security definer set search_path='' as $$
-declare owner_reads boolean;words text[];page jsonb;total bigint;more boolean;
+declare owner_reads boolean;on_day date:=statement_timestamp()::date;words text[];page jsonb;total bigint;more boolean;
 begin
  perform list_internal.require_reader(p_business_id,p_venue_id);
  owner_reads:=list_internal.reads_as_owner(p_business_id);
  if p_view='removed' and not owner_reads then raise exception using errcode='42501',message='SETUP_NOT_OWNER';end if;
  if p_view is null or p_view not in ('listed','removed') or p_limit is null or p_limit not between 1 and 100 or char_length(coalesce(p_search,''))>200
  or (p_after is not null and not exists(select 1 from public.pilot_catalog_approvals x where x.package_id=p_after and x.business_id=p_business_id and x.venue_id=p_venue_id
-  and (owner_reads or (x.withdrawn_at is null and x.effective_from<=current_date and (x.effective_to is null or x.effective_to>=current_date))))) then
+  and (owner_reads or (x.withdrawn_at is null and x.effective_from<=on_day and (x.effective_to is null or x.effective_to>=on_day))))) then
   raise exception using errcode='22023',message='SETUP_REQUEST_INVALID';end if;
  words:=array_remove(string_to_array(list_internal.fold(p_search),' '),'');
  with newest as (
   -- At most one approval per package and venue is not withdrawn (0151); it comes first, then the last one withdrawn.
   select distinct on (x.package_id) x.id,x.package_id,x.withdrawn_at,x.effective_to,
-   x.withdrawn_at is null and x.effective_from<=current_date and (x.effective_to is null or x.effective_to>=current_date) listed
+   x.withdrawn_at is null and x.effective_from<=on_day and (x.effective_to is null or x.effective_to>=on_day) listed
   from public.pilot_catalog_approvals x where x.business_id=p_business_id and x.venue_id=p_venue_id
   order by x.package_id,x.withdrawn_at desc nulls first,x.id
  ), named as (
@@ -23160,7 +23161,7 @@ begin
  select (select count(*) from matching),(select count(*)>p_limit from numbered),
   coalesce((select jsonb_agg(list_internal.wine(c.package_id)||jsonb_build_object('approvalId',c.id,
     'removedAt',case when not c.listed then coalesce(pg_catalog.to_char(c.withdrawn_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-     case when c.effective_to<current_date then c.effective_to::text||'T00:00:00.000Z' end) end,
+     case when c.effective_to<on_day then c.effective_to::text||'T00:00:00.000Z' end) end,
     'replacedBy',case when owner_reads and not c.listed then (select list_internal.wine(x.new_package_id) from public.pilot_list_replacements x where x.old_approval_id=c.id) end,
     'replaces',case when owner_reads and c.listed then (select list_internal.wine(x.old_package_id) from public.pilot_list_replacements x where x.new_approval_id=c.id
      order by x.created_at desc,x.id limit 1) end) order by c.n) from numbered c where c.n<=p_limit),'[]'::jsonb)
@@ -23258,7 +23259,7 @@ begin
  with mine as (
   select p.* from public.pilot_wine_prices p where p.owner_tenant_id=p_business_id and p.venue_id=p_venue_id and p.package_id=any(p_package_ids)
    and (p_off_list or exists(select 1 from public.pilot_catalog_approvals x where x.package_id=p.package_id and x.business_id=p_business_id and x.venue_id=p_venue_id
-    and x.withdrawn_at is null and x.effective_from<=current_date and (x.effective_to is null or x.effective_to>=current_date)))
+    and x.withdrawn_at is null and x.effective_from<=at_time::date and (x.effective_to is null or x.effective_to>=at_time::date)))
  ), series as (
   select distinct on (m.package_id,m.serving,m.pour_ml) m.package_id,m.serving,m.pour_ml,m.id head_id from mine m
   order by m.package_id,m.serving,m.pour_ml,m.ordinal desc

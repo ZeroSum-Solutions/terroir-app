@@ -266,8 +266,8 @@ create function pg_temp.source(f text) returns text language sql stable as $$ se
 select ok(pg_temp.source('list_internal.begin_write(text,uuid,uuid,uuid,jsonb)')
  ~ 'setup_internal\.serialize_caller\(.*scope_internal\.grant_membership_gate\(false\).*setup_internal\.owner_actor\(.*list_internal\.replay\(.*setup_internal\.lock_business\(.*public\.venues .*for share',
  'the caller, the grant gate, the owner, the replay, the business and then the venue');
-select ok(pg_temp.source(f) ~ 'list_internal\.begin_write\(.*list_internal\.lock_listed\(.*list_internal\.refuse_open_use\(.*set withdrawn_at=',f||' locks the approval and checks its use before it withdraws it')
- from unnest(array['public.pilot_list_remove(uuid,uuid,uuid,uuid)','public.pilot_list_replace(uuid,uuid,uuid,uuid,jsonb,jsonb)']) f;
+select ok(pg_temp.source(f) ~ ('list_internal\.begin_write\(.*list_internal\.'||helper||'\(.*list_internal\.refuse_open_use\(.*set withdrawn_at='),f||' locks the approval and checks its use before it withdraws it')
+ from (values ('public.pilot_list_remove(uuid,uuid,uuid,uuid)','lock_listed'),('public.pilot_list_replace(uuid,uuid,uuid,uuid,jsonb,jsonb)','lock_listed_on')) c(f,helper);
 
 -- The guards of supabase/migrations/down/0180_wine_list_management.down.sql, word for word: a check that needs no
 -- database (scripts/db/sql-suites.test.mjs) compares them with the file.

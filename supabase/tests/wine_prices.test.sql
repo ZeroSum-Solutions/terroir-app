@@ -214,7 +214,7 @@ select ok(coalesce(p.proconfig,'{}')@>array['search_path=""'] and pg_get_userbyi
  from unnest(array['list_internal.venue_terms(uuid,uuid)','list_internal.price_line_valid(jsonb)','list_internal.venue_instant(text,text)','list_internal.price_json(uuid,bigint,text,text,timestamptz)',
   'setup_internal.venue_money_currencies(uuid,uuid)','setup_internal.venue_cost_currencies(uuid,uuid)']) f join pg_proc p on p.oid=f::regprocedure;
 -- The business is locked before the currency, the time zone and the newest price are read. Comments are taken out first.
-select ok(regexp_replace(prosrc,'[-]{2}[^\n]*','','g') ~ 'list_internal\.begin_write\(.*list_internal\.venue_terms\(.*list_internal\.lock_listed\(.*from public\.pilot_wine_prices .*insert into public\.pilot_wine_prices',
+select ok(regexp_replace(prosrc,'[-]{2}[^\n]*','','g') ~ 'list_internal\.begin_write\(.*list_internal\.venue_terms\(.*list_internal\.lock_listed_on\(.*from public\.pilot_wine_prices .*insert into public\.pilot_wine_prices',
  'the lock comes before every value the save is checked against') from pg_proc where oid='public.pilot_set_wine_prices(uuid,uuid,uuid,text,text,jsonb)'::regprocedure;
 select is(setup_internal.venue_money_currencies(pg_temp.id('business'),pg_temp.id('venue')),array['EUR'],'a price counts as recorded money');
 select is(setup_internal.venue_cost_currencies(pg_temp.id('business'),pg_temp.id('venue')),array[]::text[],'without counting as a cost');
