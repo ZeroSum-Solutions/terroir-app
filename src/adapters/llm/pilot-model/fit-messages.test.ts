@@ -54,11 +54,18 @@ describe("fitMessages", () => {
     expect(parsed(messages[2].text).data.events.at(-1)).toEqual(rows(40).at(-1));
   });
 
-  it("cuts the question only when it alone is over the limit", () => {
-    const { messages, usedChars } = fitMessages([say("user", "\"quoted\" ".repeat(100))], 400);
-    expect(messages).toHaveLength(1);
-    expect(messages[0].text).toMatch(/^"quoted".*\.\.\.$/);
-    expect(usedChars).toBeLessThanOrEqual(400);
+  it("never cuts the question: it says so when the question alone is over the limit", () => {
+    const question = say("user", `${"\"quoted\" ".repeat(100)}Do not prepare anything.`);
+    const cost = messageCost(question.message);
+    expect(fitMessages([question], cost)).toMatchObject({ messages: [question.message], questionFits: true });
+    expect(fitMessages([question], cost - 1)).toMatchObject({ messages: [], usedChars: 0, questionFits: false });
+  });
+
+  it("names the calls whose results lost rows or were dropped, and no others", () => {
+    const items = [say("user", "now"), call("a"), result("a", { groups: rows(2) }), call("b"), result("b", { groups: rows(40) })];
+    expect(fitMessages(items, 10_000).cutCallIds).toEqual([]);
+    expect(fitMessages(items, 2_000).cutCallIds).toEqual(["b"]);
+    expect(fitMessages(items, 600).cutCallIds.sort()).toEqual(["a", "b"]);
   });
 });
 
@@ -86,11 +93,15 @@ describe("a projection that leaves rows out", () => {
     expect(sent("stock_on_hand", { groups: Array.from({ length: 40 }, () => ({ wine: "Reserve" })) }).body.truncated).toBe(false);
   });
 
-  it("shows a bottle's newest events, and gives a token to every row it read", () => {
+  it("shows a bottle's newest events, and its tokens name only the events it shows", () => {
     const events = Array.from({ length: 50 }, (_, n) => ({ eventId: uuid(100 + n), kind: "pour", remainingMlAfter: 1000 - n }));
     const { payload, body } = sent("bottle_history", { found: true, bottleId: IDS.bottleId, events });
     expect(body.data.events).toHaveLength(40);
     expect(body.data.events.at(-1)).toMatchObject({ remainingMlAfter: 951 });
-    expect(payload.refMap.idToToken.has(uuid(100))).toBe(true);
+    expect(payload.refMap.idToToken.has(uuid(110))).toBe(true);
+    // Read but not sent: the model can't have been shown this one.
+    expect(payload.refMap.idToToken.has(uuid(100))).toBe(false);
+    // Numbers go to every row read (after the screen’s record and the bottle), so a later, harder cut doesn’t move them.
+    expect(body.data.events[0].eventId).toBe("ref_13");
   });
 });

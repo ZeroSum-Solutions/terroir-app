@@ -40,7 +40,7 @@ export class ModelStepFault extends Error {
 
 /** Why the guided assistant answered a step in the live model's place. */
 export const FALLBACK_REASONS = [
-  "not_configured", "policy_unavailable", "not_permitted", "spend_refused", "timeout", "rate_limited", "unavailable", ...MODEL_FAULT_CODES,
+  "not_configured", "policy_unavailable", "not_permitted", "spend_refused", "question_too_long", "timeout", "rate_limited", "unavailable", ...MODEL_FAULT_CODES,
 ] as const;
 export type FallbackReason = (typeof FALLBACK_REASONS)[number];
 
@@ -55,6 +55,8 @@ export type ModelTurnReport = Readonly<{
   simpler: boolean;
   /** What the turn reserved for provider calls: an estimate, not a bill. */
   costCents: number;
+  /** The calls whose results the model behind the latest step didn't get in full. The person is told that records were left out. */
+  cutCallIds?: readonly string[];
 }>;
 
 /** The abort reason of a turn that ran out of time, which tells it apart from a person's Stop. */

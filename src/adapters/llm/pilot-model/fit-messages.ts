@@ -3,8 +3,9 @@ import { isRecord, type Obj } from "./title-sanitize";
 /**
  * Makes one step's messages fit the outbound limit without breaking them.
  *
- * What goes first is the oldest history. The current question always stays. A
- * tool result is cut only by whole rows, stays valid JSON and says `truncated`;
+ * What goes first is the oldest history. The current question always stays whole:
+ * a question that can't fit isn't sent at all, since its last words may be the
+ * ones that matter. A tool result is cut only by whole rows, stays valid JSON and says `truncated`;
  * a call and its result stay or go together. Tokens were given out from the
  * full results before anything is cut here, so a token the model saw in an
  * earlier step still means the same record.
@@ -15,7 +16,12 @@ export type RedactedMessage = Readonly<{ role: "user" | "assistant" | "tool"; te
 /** A message ready to send. `payload` is a tool result still open to cutting; its text is rebuilt from it. */
 export type OutboundItem = { kind: "text" | "call" | "result" | "fault"; message: RedactedMessage; payload?: Obj };
 
-export type FittedMessages = { messages: RedactedMessage[]; usedChars: number; truncatedHistory: boolean };
+export type FittedMessages = { messages: RedactedMessage[]; usedChars: number; truncatedHistory: boolean;
+  /** False when the question doesn't fit even alone. Then there is nothing to send. */
+  questionFits: boolean;
+  /** The calls of this turn whose results went without some of their rows, or not at all. */
+  cutCallIds: string[];
+};
 
 /** More than the JSON either provider's format puts around one message. */
 export const MESSAGE_FRAMING_CHARS = 130;
@@ -62,20 +68,12 @@ function blocksOf(items: readonly OutboundItem[]): OutboundItem[][] {
   return blocks;
 }
 
-/** Cuts the question itself, only when it alone is over the limit. */
-function clipText(item: OutboundItem, budget: number): OutboundItem {
-  let text = item.message.text;
-  while (text.length > 0 && messageCost({ ...item.message, text: `${text}...` }) > budget) {
-    text = text.slice(0, Math.max(0, text.length - Math.max(1, messageCost({ ...item.message, text: `${text}...` }) - budget)));
-  }
-  return { ...item, message: { ...item.message, text: `${text}...` } };
-}
-
 export function fitMessages(source: readonly OutboundItem[], budget: number): FittedMessages {
   const items = source.map((item) => ({ ...item }));
   // Everything after the last words said belongs to the question being answered now.
   const anchor = items.findLastIndex((item) => item.kind === "text");
   const question = anchor < 0 ? [] : [items[anchor]];
+  if (total(question) > budget) return { messages: [], usedChars: 0, truncatedHistory: true, questionFits: false, cutCallIds: [] };
   let turn = blocksOf(items.slice(anchor + 1));
   const used = () => total(question) + total(turn.flat());
 
@@ -85,11 +83,12 @@ export function fitMessages(source: readonly OutboundItem[], budget: number): Fi
     if (!bySize.some(dropRow)) break;
   }
   let dropped = false;
+  const gone: OutboundItem[] = [];
   while (turn.length > 0 && used() > budget) {
+    gone.push(...turn[0]);
     turn = turn.slice(1);
     dropped = true;
   }
-  if (question.length > 0 && used() > budget) question[0] = clipText(question[0], budget);
 
   const history = blocksOf(items.slice(0, Math.max(0, anchor)));
   let kept: OutboundItem[][] = [];
@@ -104,5 +103,9 @@ export function fitMessages(source: readonly OutboundItem[], budget: number): Fi
   if (kept.length < history.length) dropped = true;
 
   const messages = [...kept.flat(), ...question, ...turn.flat()].map((item) => item.message);
-  return { messages, usedChars: messages.reduce((sum, message) => sum + messageCost(message), 0), truncatedHistory: dropped };
+  const cut = [...gone, ...turn.flat().filter((item) => item.payload?.truncated === true)].filter((item) => item.kind === "result");
+  return {
+    messages, usedChars: messages.reduce((sum, message) => sum + messageCost(message), 0), truncatedHistory: dropped, questionFits: true,
+    cutCallIds: [...new Set(cut.flatMap((item) => item.message.callId ?? []))],
+  };
 }

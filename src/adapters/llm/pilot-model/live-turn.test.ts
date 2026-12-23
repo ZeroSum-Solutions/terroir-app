@@ -8,6 +8,7 @@ import { bottle, catalogEntry, fakePorts, id, identity, lot } from "@/domains/ag
 import { createLivePilotModel } from "./index";
 import { BAD_REPLIES, callOf, recordingWriter, sayOf, schemaFollower, scriptedProvider, type WireBody } from "./live-turn.test-helper";
 import { ANTHROPIC_CFG, makeFallback, makePolicy } from "./pilot-model.test-helper";
+import { ENTITY_ID_KEYS, normalizeKey } from "./ref-map";
 
 const at = { businessId: BUSINESS, venueId: VENUE };
 const RESERVE = identity(1, { producerName: "Synthetic Estate", wineName: "Synthetic Reserve" });
@@ -240,5 +241,71 @@ describe("a result too big to send", () => {
     expect(again[0].data.groups.length).toBeLessThan(first.data.groups.length);
     expect(JSON.stringify(provider.bodies[2].messages)).not.toContain(`"${last}"`);
     expect(runs[2]).toEqual({ packageId: id(5000 + first.data.groups.length - 1) });
+  });
+
+  it("doesn't let the model name a row it was never sent", async () => {
+    const provider = scriptedProvider([callOf("stock_on_hand", {}), callOf("stock_on_hand", {}, "b"), sayOf("Some of it.")]);
+    const tools = wideStock(60);
+    const run = vi.fn(tools.run);
+    // The token after the highest one on the wire belongs to the first row that was cut.
+    const fetchImpl: typeof fetch = async (url, init) => {
+      const response = await provider.fetchImpl(url, init);
+      if (provider.bodies.length !== 2) return response;
+      const highest = Math.max(...[...lastText(provider.bodies[1]).matchAll(/ref_(\d+)/g)].map(([, n]) => Number(n)));
+      return new Response(JSON.stringify(callOf("stock_on_hand", { packageId: `ref_${highest + 1}` }, "b")));
+    };
+    expect(await ask(fetchImpl, { tools: { ...tools, run } }).result).toMatchObject({ kind: "answer", text: "Some of it." });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(lastText(provider.bodies[2])).toBe('[tool output] {"error":"invalid_step","code":"unknown_ref"}');
+  });
+
+  it("tells the person that records were left out when the model got only some of them", async () => {
+    const steps = () => scriptedProvider([callOf("stock_on_hand", {}), sayOf("There are 40 racks.")]);
+    const cut = await ask(steps().fetchImpl, { tools: wideStock(60) }).result;
+    expect(cut).toMatchObject({ kind: "answer", reads: [{ callId: "toolu_a", truncated: true }] });
+    expect(turnResultMessage(cut)).toContain("Some records were left out of this read.");
+    const whole = await ask(steps().fetchImpl, { tools: wideStock(3) }).result;
+    expect(whole).toMatchObject({ kind: "answer", reads: [{ truncated: false }] });
+    expect(turnResultMessage(whole)).not.toContain("left out");
+  });
+
+  it("doesn't say so when the guided assistant answered, since it reads every record", async () => {
+    const provider = scriptedProvider([callOf("stock_on_hand", {}), BAD_REPLIES.malformed_step]);
+    const turn = ask(provider.fetchImpl, { tools: wideStock(60) }, [{ kind: "say", text: "Sixty." }]);
+    expect(await turn.result).toMatchObject({ kind: "answer", simpler: true, reads: [{ truncated: false }] });
+  });
+});
+
+describe("tokens in what the model writes", () => {
+  it.each(["ref_1", "ref_1043"])("keeps %s as the delivery reference the person gave", async (sourceRef) => {
+    const provider = scriptedProvider([callOf("catalog_search", { query: "synthetic reserve" })]);
+    const fetchImpl: typeof fetch = async (url, init) => {
+      const response = await provider.fetchImpl(url, init);
+      if (provider.bodies.length === 1) return response;
+      const [wine] = JSON.parse(lastText(provider.bodies[1])).data.wines;
+      return new Response(JSON.stringify(callOf("terroir_propose", { intent: { kind: "receive.commit", approvalId: wine.approvalId, packageId: wine.packageId, packageCount: "6", sourceRef } }, "b")));
+    };
+    const turn = ask(fetchImpl, { message: `6 bottles of synthetic reserve came in, reference ${sourceRef}.` });
+    expect(await turn.result).toMatchObject({ kind: "proposal" });
+    expect(turn.receives).toEqual([expect.objectContaining({ approvalId: id(801), packageId: RESERVE.packageId, sourceRef })]);
+  });
+
+  it("turns tokens into ids in every field the offered schemas ask for one in", async () => {
+    const provider = scriptedProvider([sayOf("Hello.")]);
+    await ask(provider.fetchImpl).result;
+    const fields = new Set<string>();
+    const walk = (value: unknown, key = ""): void => {
+      if (typeof value !== "object" || value === null) return;
+      if (Array.isArray(value)) return value.forEach((item) => walk(item, key));
+      const node = value as Record<string, unknown>;
+      if (typeof node.pattern === "string" && node.pattern.includes("ref_")) fields.add(key);
+      for (const [name, child] of Object.entries(node)) {
+        if (name === "properties") for (const [field, schema] of Object.entries(child as object)) walk(schema, field);
+        else walk(child, key);
+      }
+    };
+    walk(provider.bodies[0].tools!.map((tool) => tool.input_schema));
+    expect([...fields].sort()).toEqual(expect.arrayContaining(["approvalId", "bottleId", "custodyLocationId", "lotId", "packageId", "wineId"]));
+    for (const field of fields) expect(ENTITY_ID_KEYS).toContain(normalizeKey(field));
   });
 });

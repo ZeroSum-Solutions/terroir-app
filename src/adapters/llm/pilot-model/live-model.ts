@@ -1,5 +1,6 @@
 import { ModelStepFault, type FallbackReason, type ModelFaultCode, type TurnModel } from "@/domains/agents/conversation/ports";
 import type { ModelInput, ModelPort, ModelStep } from "@/domains/agents/model";
+import { createGuidedTakeover } from "./guided-takeover";
 import { isOfferedIntent } from "./offered-tools";
 import {
   DEFAULT_STEP_COST_CENTS,
@@ -7,7 +8,8 @@ import {
   type ServerProviderConfig,
   type TenantProviderPolicy,
 } from "./policy";
-import { buildRedactedOutboundPayload, resolveTurnRefs, UnknownTurnRefError, type RedactedOutboundPayload } from "./redact-payload";
+import { buildRedactedOutboundPayload, resolveTurnRefs, UnknownTurnRefError, type TurnRefMap } from "./redact-payload";
+import { joinRefs } from "./ref-map";
 import { executeProviderStep, ProviderTransportError } from "./transports";
 
 const PROPOSAL_ALREADY_CREATED_TEXT =
@@ -44,10 +46,10 @@ function faultCodeOf(error: unknown): ModelFaultCode {
 }
 
 /** The step with its tokens turned back into record ids, or a throw when it names a record or a kind it wasn't offered. */
-function resolveStep(step: ModelStep, payload: RedactedOutboundPayload, input: ModelInput, policy: TenantProviderPolicy): ModelStep {
-  if (step.kind === "tool") return { kind: "tool", callId: step.callId, name: step.name, input: resolveTurnRefs(step.input, payload.refMap) };
+function resolveStep(step: ModelStep, refs: TurnRefMap, input: ModelInput, policy: TenantProviderPolicy): ModelStep {
+  if (step.kind === "tool") return { kind: "tool", callId: step.callId, name: step.name, input: resolveTurnRefs(step.input, refs) };
   if (step.kind !== "propose") return step;
-  const intent = resolveTurnRefs(step.intent, payload.refMap);
+  const intent = resolveTurnRefs(step.intent, refs);
   if (!isOfferedIntent(intent, input.context, new Set(policy.allowedDataClasses))) throw new ModelStepFault("malformed_step");
   return { kind: "propose", intent };
 }
@@ -84,7 +86,9 @@ const NOT_A_STAND_IN: ReadonlySet<FallbackReason> = new Set(["not_configured", "
  * tells the model once so it can correct itself. When the turn has no fault left
  * to give, the guided model takes the step instead and finishes the turn: a
  * provider that talked nonsense twice is not asked again. Neither happens once a
- * proposal was made.
+ * proposal was made. The guided model never takes over the live model's lookups
+ * (see guided-takeover.ts). A question too long to send whole goes to it too,
+ * before anything is spent, because a cut question may lose its last instruction.
  * A person's Stop (`signal`) rejects before spend is reserved and before the
  * provider is called, and cancels a call in flight.
  */
@@ -96,19 +100,24 @@ export function createLivePilotModel(options: LivePilotModelOptions): TurnModel 
   /** Set when a second unusable reply handed the rest of the turn to the guided model. */
   let gaveUp: ModelFaultCode | null = null;
   let costCents = 0;
+  /** What this turn has shown the provider so far. */
+  let shown: TurnRefMap | null = null;
+  let cutCallIds: readonly string[] = [];
+  const guided = createGuidedTakeover(options.fallbackModel);
 
   /** The guided model, unless the person stopped the turn: then nothing more is asked of any model. */
   const runFallback = async (reason: FallbackReason, input: ModelInput, signal: AbortSignal | undefined): Promise<ModelStep> => {
     signal?.throwIfAborted();
     fallback ??= reason;
     simpler = !NOT_A_STAND_IN.has(reason);
-    const step = await options.fallbackModel.next(input, signal);
+    cutCallIds = []; // It reads every result in full.
+    const step = await guided.next(input, signal);
     if (step.kind === "propose") proposalEmitted = true;
     return step;
   };
 
   return {
-    report: () => ({ mode: "live", model: options.config?.model ?? null, fallback, simpler, costCents }),
+    report: () => ({ mode: "live", model: options.config?.model ?? null, fallback, simpler, costCents, cutCallIds }),
 
     async next(input: ModelInput, signal?: AbortSignal): Promise<ModelStep> {
       if (proposalEmitted) {
@@ -131,6 +140,8 @@ export function createLivePilotModel(options: LivePilotModelOptions): TurnModel 
       if (!hasBudget(policy, stepCostCents)) return runFallback("spend_refused", input, signal);
 
       signal?.throwIfAborted();
+      const payload = buildRedactedOutboundPayload(input, policy);
+      if (!payload.questionFits) return runFallback("question_too_long", input, signal);
       let spendReserved = false;
       try {
         spendReserved = Boolean(await policy.reserveSpend(stepCostCents));
@@ -143,13 +154,13 @@ export function createLivePilotModel(options: LivePilotModelOptions): TurnModel 
       costCents += stepCostCents;
 
       signal?.throwIfAborted();
-      const payload = buildRedactedOutboundPayload(input, policy);
+      shown = joinRefs(shown, payload.refMap);
 
       let step: ModelStep;
       try {
         step = resolveStep(await executeProviderStep({
           config: options.config, payload, deadlineMs: policy.deadlineMs, fetchImpl: options.fetchImpl, signal,
-        }), payload, input, policy);
+        }), shown, input, policy);
       } catch (error) {
         signal?.throwIfAborted();
         const outage = outageOf(error);
@@ -160,6 +171,7 @@ export function createLivePilotModel(options: LivePilotModelOptions): TurnModel 
         return runFallback(gaveUp, input, signal);
       }
       simpler = false;
+      cutCallIds = payload.cutCallIds;
       if (step.kind === "propose") proposalEmitted = true;
       return step;
     },

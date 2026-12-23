@@ -6,9 +6,11 @@ import { fitMessages, type OutboundItem, type RedactedMessage } from "./fit-mess
 import { offeredProposeTool, offeredReadTools, type RedactedToolOffer } from "./offered-tools";
 import { DEFAULT_MAX_OUTBOUND_CHARS, type AllowedDataClass, type TenantProviderPolicy } from "./policy";
 import {
+  collectShownTokens,
   createRefRegistry,
   ENTITY_ID_KEYS,
   normalizeKey,
+  onlyTokens,
   resolveTurnRefs,
   UnknownTurnRefError,
   type RefRegistry,
@@ -26,8 +28,6 @@ const SECRET_GLOBAL = /\b(?:sk-[a-zA-Z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._~+/=-]{8,}
 
 const MAX_FIELD_STRING = 400;
 const MAX_HISTORY_TEXT = 2000;
-/** The longest message a person can send (4,000) with room for the words that replace an email or an id. */
-const MAX_QUESTION = 4400;
 
 const ALLOWED_TOOL_INPUT_KEYS = new Set([
   "query", "volumeml", "vintage", "packagekind", "days", "openingat", "cutoff", "limit",
@@ -40,7 +40,12 @@ export type RedactedOutboundPayload = Readonly<{
   tools: readonly RedactedToolOffer[];
   /** Null when this person may have nothing prepared here. */
   proposeTool: RedactedToolOffer | null;
+  /** Only the tokens this payload shows. A token for a row that was read but not sent isn't in it. */
   refMap: TurnRefMap;
+  /** False when the question can't be sent whole. Then there are no messages, and nothing may be sent. */
+  questionFits: boolean;
+  /** The calls of this turn whose results the model doesn't get in full. */
+  cutCallIds: readonly string[];
   /** What `maxOutboundChars` limits: the messages and the lines about the screen, as sent. */
   totalChars: number;
   truncatedHistory: boolean;
@@ -162,7 +167,7 @@ function redactMessage(
     }
   }
   if (!allowedClasses.has("conversation_text")) return null;
-  const text = scrubString(message.text, registry, privateIds, current ? MAX_QUESTION : MAX_HISTORY_TEXT);
+  const text = scrubString(message.text, registry, privateIds, current ? Infinity : MAX_HISTORY_TEXT);
   return { kind: "text", message: { role: message.role, text, ...(callId ? { callId } : {}) } };
 }
 
@@ -205,18 +210,29 @@ export function buildRedactedOutboundPayload(
   const place = placeLines(input.context, allowedClasses, registry);
   const placeChars = place.reduce((sum, line) => sum + line.length + 1, 0);
   const question = input.messages.findLastIndex((message) => message.role === "user");
-  const items = input.messages
-    .map((message, i) => redactMessage(message, i, registry, privateIds, allowedClasses, messageToolMap, i === question))
-    .filter((item): item is OutboundItem => item !== null);
+  const redacted = input.messages.map((message, i) => redactMessage(message, i, registry, privateIds, allowedClasses, messageToolMap, i === question));
+  const items = redacted.filter((item): item is OutboundItem => item !== null);
+  const withheld = input.messages.flatMap((message, i) => (i > question && message.role === "tool" && message.callId && !redacted[i] ? [message.callId] : []));
   const fitted = fitMessages(items, Math.max(0, maxChars - placeChars));
+
+  // Every row got its number above, so a token means the same record in each step. Only the ones really shown may be used.
+  const shown = new Set<string>();
+  for (const message of fitted.messages) if (message.callId !== undefined) collectShownTokens(safeJsonParse(message.text), shown);
+  const named = [...(input.messages[question]?.text.match(UUID_GLOBAL) ?? []), ...(allowedClasses.has("entity_ref") ? [input.context.screen?.entity?.id ?? ""] : [])];
+  for (const id of named) {
+    const token = registry.lookupToken(id);
+    if (token) shown.add(token);
+  }
 
   return Object.freeze({
     systemPrompt: buildSystemPrompt(input.context, allowedClasses, place),
     messages: Object.freeze(fitted.messages),
     tools: Object.freeze(offeredReadTools(input.tools, allowedClasses)),
     proposeTool: offeredProposeTool(input.context, allowedClasses),
-    refMap: registry.freeze(),
+    refMap: onlyTokens(shown, registry),
     totalChars: fitted.usedChars + placeChars,
     truncatedHistory: fitted.truncatedHistory,
+    questionFits: fitted.questionFits,
+    cutCallIds: Object.freeze([...new Set([...fitted.cutCallIds, ...withheld])]),
   });
 }

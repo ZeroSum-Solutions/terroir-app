@@ -153,6 +153,17 @@ function simplerFrom(model: TurnInput["model"]): { simpler?: true } {
   }
 }
 
+/** The reads as the person should hear of them: one the model got only in part counts as cut, though the tool returned all of it. */
+function readsAsSeen(reads: readonly TurnRead[], model: TurnInput["model"]): TurnRead[] {
+  let cut: ReadonlySet<string>;
+  try {
+    cut = new Set(model.report?.().cutCallIds ?? []);
+  } catch {
+    cut = new Set();
+  }
+  return reads.map((entry) => (cut.has(entry.callId) ? { ...entry, truncated: true } : { ...entry }));
+}
+
 export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const context = snapshotTurnContext(input.context);
   if (!context) return { kind: "failed", reason: "context_invalid" };
@@ -204,7 +215,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     if (step.kind === "say") {
       const kept = evidence.result();
       const answer: Extract<TurnResult, { kind: "answer" }> & ReadLabels = { kind: "answer", text: step.text, grounded: kept.evidence.length > 0,
-        ...kept, refusals: refusals.map((entry) => ({ ...entry })), reads: reads.map((entry) => ({ ...entry })),
+        ...kept, refusals: refusals.map((entry) => ({ ...entry })), reads: readsAsSeen(reads, input.model),
         readState: readStateOf(reads, refusals.length, lookupFaults), ...(lookupFaults > 0 ? { lookupFaults } : {}), ...simplerFrom(input.model) };
       return answer;
     }
