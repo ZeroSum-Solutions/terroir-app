@@ -6,15 +6,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { DEFAULT_WINDOW_DAYS, type WindowDays } from "@/domains/analytics/market/history";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
-import { loadPurchasing, purchasingHref, type PurchasingLoad, type VenueSelection } from "./purchasing-api";
+import { loadPurchasing, purchasingHref, READ_LIMIT_MS, type PurchasingLoad, type VenueSelection } from "./purchasing-api";
 import { PurchasingList, type ListView } from "./purchasing-list";
 import { timeInSentence } from "./purchasing-words";
 
 const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card";
 const PERIODS: readonly WindowDays[] = [7, 28, 90];
 const EMPTY_VIEW: ListView = { query: "", open: null };
-/** A read that never answers must not leave the screen saying "working" for ever. */
-export const READ_LIMIT_MS = 45_000;
 
 function PeriodChoice({ days, onChange }: { days: WindowDays; onChange: (days: WindowDays) => void }) {
   return (

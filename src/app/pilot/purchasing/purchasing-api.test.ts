@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ACTOR, BUSINESS, grant, id, NOW, VENUE, venueClient, type VenueOptions } from "@/adapters/pilot/purchasing/venue.fixtures.test-helper";
 import { purchasingGet } from "@/app/api/pilot/purchasing/purchasing-http";
-import { loadPurchasing, purchasingHref } from "./purchasing-api";
+import { loadPurchasing, purchasingHref, READ_LIMIT_MS } from "./purchasing-api";
 import { figures, OTHER_VENUE, row, withheld } from "./purchasing.fixtures.test-helper";
 
 const mock = vi.hoisted(() => ({ create: vi.fn() }));
@@ -79,6 +79,20 @@ describe("loadPurchasing with an answer it can't use", () => {
     expect(await loadPurchasing(SCOPE, 28)).toEqual({ kind: "unavailable" });
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("offline"); }));
     expect(await loadPurchasing(SCOPE, 28)).toEqual({ kind: "unavailable" });
+  });
+
+  it("waits as long as the screen does for a slow answer, and no longer", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ now: NOW });
+    const slow = (ms: number) => vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((done) => setTimeout(() => done(Response.json(figures([row(1)]))), ms))));
+    slow(READ_LIMIT_MS - 1_000);
+    const loaded = loadPurchasing(SCOPE, 28);
+    await vi.advanceTimersByTimeAsync(READ_LIMIT_MS - 1_000);
+    expect(await loaded).toMatchObject({ kind: "loaded" });
+    slow(READ_LIMIT_MS + 1_000);
+    const late = loadPurchasing(SCOPE, 28);
+    await vi.advanceTimersByTimeAsync(READ_LIMIT_MS);
+    expect(await late).toEqual({ kind: "unavailable" });
   });
 
   it("links to the screen for one venue", () => {
