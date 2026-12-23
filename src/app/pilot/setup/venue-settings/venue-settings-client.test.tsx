@@ -248,6 +248,39 @@ describe("a save answered after a newer read", () => {
     readFails = true;
     await answer.open(mine);
     expect(field(page, "Currency").value).toBe("GBP");
+    expect(status(page)).toBe("Your earlier save went through, and the settings have changed since. This is what is saved now.");
+  });
+});
+
+describe("the only venue changes under the same address", () => {
+  it("shows the new venue's own settings, also when its version is lower", async () => {
+    put({ currency: "EUR", settingsVersion: 4 });
+    put({ currency: "GBP", settingsVersion: 1 }, 3);
+    const page = await mount();
+    expect(field(page, "Currency").value).toBe("EUR");
+    contexts = [place(3, "Terrace")];
+    await returnToTab("visibility");
+    expect(page.querySelector("h2")?.textContent).toBe("Terrace");
+    expect(field(page, "Currency").value).toBe("GBP");
+    await saveCurrency(page, "USD");
+    expect(saves[0]).toMatchObject({ venueId: id(3), expectedVersion: 1 });
+    expect(status(page)).toBe("Saved.");
+  });
+
+  it("is not undone by a save for the earlier venue that is answered meanwhile", async () => {
+    put({ currency: "EUR", settingsVersion: 4 });
+    put({ currency: "GBP", settingsVersion: 1 }, 3);
+    const page = await mount(), answer = later<Response>(), slow = later<Response>();
+    onSave = () => answer.promise;
+    await saveCurrency(page, "USD");
+    contexts = [place(3, "Terrace")];
+    onRead = () => slow.promise;
+    await returnToTab("visibility");
+    onRead = (read) => read();
+    await answer.open(commit(saves[0]));
+    await slow.open(Response.json({ ...room(3), accountId: account }));
+    expect(page.querySelector("h2")?.textContent).toBe("Terrace");
+    expect(field(page, "Currency").value).toBe("GBP");
   });
 });
 

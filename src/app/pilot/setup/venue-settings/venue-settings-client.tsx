@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import { selectedWorkspace, workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import type { VenueSettingsView } from "@/domains/pilot/venue-settings/contract";
+import { sameScope } from "@/domains/pilot/venue-settings/save-request";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { CARD, clearSetupStorage, INPUT, PRIMARY_LINK, sendSetup, useSessionRevision } from "../setup-api";
 import { readSettings } from "./settings-api";
@@ -38,10 +39,16 @@ export function VenueSettingsClient() {
   const shown = useRef<{ page: string; order: number; settings: VenueSettingsView } | null>(null);
   const current = useRef(page);
 
-  /** Takes an answer if nothing newer is shown on this page, and gives back what the page shows now. */
-  function take(on: string, order: number, settings: VenueSettingsView): VenueSettingsView {
+  /**
+   * Takes an answer if nothing newer is shown on this page, and gives back what the page shows now. The only venue can
+   * change under the same address. Versions of two venues say nothing about each other, so the venue the page has just
+   * `opened` is always taken, and a late answer about another one never is.
+   */
+  function take(on: string, order: number, settings: VenueSettingsView, opened = false): VenueSettingsView {
     const last = shown.current;
-    const newer = !last || last.page !== on || (last.order < order && (last.settings.accountId !== settings.accountId || last.settings.settingsVersion <= settings.settingsVersion));
+    const newer = !last || last.page !== on || (sameScope(last.settings, settings)
+      ? last.order < order && (last.settings.accountId !== settings.accountId || last.settings.settingsVersion <= settings.settingsVersion)
+      : opened);
     if (newer) shown.current = { page: on, order, settings };
     return newer ? settings : last.settings;
   }
@@ -69,7 +76,7 @@ export function VenueSettingsClient() {
       if (!settings.ok) { fail(settings); return; }
       // What another account left in this tab goes before anything of this one is shown.
       clearSetupStorage(settings.data.accountId);
-      setLoad({ kind: "ready", venues, venue, settings: take(page, order, settings.data), session: session.changes, query });
+      setLoad({ kind: "ready", venues, venue, settings: take(page, order, settings.data, true), session: session.changes, query });
     })();
     return () => controller.abort();
   }, [session.checks, session.changes, query, page]);
@@ -130,9 +137,11 @@ export function VenueSettingsClient() {
         <VenueSettingsPanel key={`${load.settings.accountId}:${load.venue.venueId}:${load.settings.canEdit}`} venueName={load.venue.venueName} settings={load.settings}
           refresh={() => refresh(load.settings)} onSignedOut={() => setLoad({ kind: "signed-out" })} onFinished={letGo}
           onSaved={(saved) => {
-            showSettings(take(page, asked.current += 1, saved));
+            const now = take(page, asked.current += 1, saved);
+            showSettings(now);
             // The save says nothing about recorded amounts, so those are read again; if that fails the page stays as it is.
             void refresh(saved);
+            return now;
           }} />
       ) : null}
     </div>

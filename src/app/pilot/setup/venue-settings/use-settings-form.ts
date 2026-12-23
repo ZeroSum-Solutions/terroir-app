@@ -15,7 +15,8 @@ export type FormProps = {
   settings: VenueSettingsView;
   /** Reads them again. Null when they could not be read, or the page has moved on. */
   refresh: () => Promise<VenueSettingsView | null>;
-  onSaved: (settings: VenueSettingsView) => void;
+  /** Gives back what the page shows now, which is newer than this save when it was answered late. */
+  onSaved: (settings: VenueSettingsView) => VenueSettingsView;
   onSignedOut: () => void;
 };
 /**
@@ -25,6 +26,11 @@ export type FormProps = {
 type Step = "edit" | "check" | "unconfirmed" | "unread";
 /** What the person has chosen, and the stored settings they chose it from. A save names that version. */
 type Draft = { from: VenueSettingsView; values: VenueSettingsValues };
+
+const savedNotice = (saved: { settingsVersion: number }, now: VenueSettingsView): Notice => ({
+  tone: "ok",
+  text: now.settingsVersion === saved.settingsVersion ? "Saved." : "Your earlier save went through, and the settings have changed since. This is what is saved now.",
+});
 
 export function useSettingsForm({ settings, refresh, onSaved, onSignedOut }: FormProps) {
   const account = settings.accountId;
@@ -100,9 +106,9 @@ export function useSettingsForm({ settings, refresh, onSaved, onSignedOut }: For
     }
     setPending(null);
     if (sent.ok && !sent.data.replayed) {
-      onSaved({ ...settings, ...valuesOf(sent.data), settingsVersion: sent.data.settingsVersion });
+      const now = onSaved({ ...settings, ...valuesOf(sent.data), settingsVersion: sent.data.settingsVersion });
       startOver();
-      setNotice({ tone: "ok", text: "Saved." });
+      setNotice(savedNotice(sent.data, now));
       return;
     }
     // A repeated answer says what an earlier save did, and a refusal says something else is stored. Neither is the
@@ -119,8 +125,7 @@ export function useSettingsForm({ settings, refresh, onSaved, onSignedOut }: For
     }
     rebase(own, now);
     if (!sent.ok) setNotice({ tone: "risk", text: sent.message, stored: sent.status === 409 });
-    else if (now.settingsVersion === sent.data.settingsVersion) setNotice({ tone: "ok", text: "Saved." });
-    else setNotice({ tone: "ok", text: "Your earlier save went through, and the settings have changed since. This is what is saved now." });
+    else setNotice(savedNotice(sent.data, now));
   });
 
   function save() {
