@@ -30,7 +30,7 @@ export function readSalesRow(cell: (column: string) => string, profile: SalesFil
   const read = (field: SalesFileField, column: string | null, name: string, max: number, required = true): string | null => {
     if (column === null) return null;
     const raw = cell(column).trim();
-    if (CONTROL.test(raw)) return problem(field, `The ${name} runs over more than one line or has characters that can't be saved.`);
+    if (CONTROL.test(raw)) return problem(field, `The ${name} has characters that can't be saved, such as a tab.`);
     const value = tidyText(raw);
     if (value === "") return required ? problem(field, `The ${name} is missing.`) : null;
     return value.length > max ? problem(field, `The ${name} is longer than ${max} characters.`) : value;
@@ -54,7 +54,8 @@ export function readSalesRow(cell: (column: string) => string, profile: SalesFil
   if (sequenceText !== null && (!/^\d+$/.test(sequenceText) || Number(sequenceText) > 2_147_483_647)) {
     problem("revisionSequence", "The revision order must be a whole number.", sequenceText);
   }
-  const revision = read("revision", profile.revision, "revision", 100) ?? sequenceText ?? "1";
+  // The number and not its text, so "1" and "01" are one revision.
+  const revision = read("revision", profile.revision, "revision", 100) ?? (revisionSequence === null ? "1" : String(revisionSequence));
 
   const itemLabel = read("itemLabel", profile.itemLabel, "item name", 200);
   const itemKey = read("itemKey", profile.itemKey, "item code", 200);
@@ -71,7 +72,7 @@ export function readSalesRow(cell: (column: string) => string, profile: SalesFil
     if (!amount) problem("quantity", "The quantity must be a whole number.", quantityText);
     else if (amount.amount === 0) problem("quantity", "The quantity is zero.", quantityText);
     else if (unit && amount.amount > maxQuantity(unit)) problem("quantity", `The quantity is more than ${maxQuantity(unit).toLocaleString("en-US")}. Check it on the till.`, quantityText);
-    else if (amount.negative && profile.negativeQuantity === "problem") problem("quantity", "The quantity is below zero. Say whether that means a void or a refund.", quantityText);
+    else if (amount.negative && profile.negativeQuantity === "problem" && status !== "void" && status !== "refund") problem("quantity", "The quantity is below zero. Say whether that means a void or a refund.", quantityText);
     else {
       quantity = amount.amount;
       // A void or refund already says so in its own column; the minus adds nothing.
@@ -85,7 +86,7 @@ export function readSalesRow(cell: (column: string) => string, profile: SalesFil
     const priceText = read("unitPrice", column, "price", 40, false);
     if (priceText !== null) {
       const price = readPrice(priceText, profile.decimalMark, currency);
-      if (!price) problem("unitPrice", `The price is not an amount in ${currency}.`, priceText);
+      if (!price) problem("unitPrice", `The price is not an amount in ${currency}, or it is too large.`, priceText);
       else if (price.negative && status === "sale") problem("unitPrice", "The price of a sale is below zero.", priceText);
       else unitPrice = { amountMinor: price.amountMinor, currency };
     }

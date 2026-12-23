@@ -15,6 +15,9 @@ export type DerivedIdFields = Omit<SalesLine, "sourceEventId" | "idOrigin" | "re
  * Gives each line without a till id a stable one: a digest of its own content, plus its number among identical lines.
  * The number counts identical lines only, so adding or removing other rows does not change it. A line whose content
  * changes gets a new id: a file without ids cannot say that one line corrects another.
+ *
+ * The number starts again in each file. So the same derived id in a different file can be the same sale exported again
+ * or a second, identical sale: whoever stores these must ask a person about it and never drop it silently.
  */
 export async function derivedLineIds(lines: readonly DerivedIdFields[]): Promise<string[]> {
   const digests = await Promise.all(lines.map((line) => posImportSha256(JSON.stringify([

@@ -34,5 +34,13 @@ export const semicolonProfile: SalesFileProfile = {
   occurredAt: { kind: "together", column: "Zeit", order: "dmy", clock: "24h" },
   unitPrice: { column: "Preis", currency: "EUR" },
 };
+/** The fewest columns: a line id, a full time, a quantity and an item. */
+export const plainProfile: SalesFileProfile = {
+  version: 1, separator: ",", decimalMark: ".",
+  identity: { kind: "line", line: "id" }, revision: null, revisionSequence: null,
+  itemKey: null, itemLabel: "item", quantity: "qty", negativeQuantity: "problem",
+  unit: { kind: "fixed", unit: "glass" }, status: { kind: "fixed", status: "sale" },
+  occurredAt: { kind: "with_offset", column: "at" }, unitPrice: null,
+};
 export const NEW_YORK = "America/New_York";
 export const BERLIN = "Europe/Berlin";

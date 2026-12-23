@@ -10,7 +10,7 @@ export const SALES_FILE_MAX_BYTES = 1_048_576;
 export const SALES_FILE_MAX_ROWS = 1_000;
 export const SALES_FILE_MAX_SERVINGS = 5_000;
 
-/** Rows that were not read, and why. `row` counts as a spreadsheet does; `lastRow` is later only for a broken quote. */
+/** Rows that were not read, and why. `row` and `lastRow` are lines of the file; they differ only when a quoted value has a line break. */
 export type SalesRowProblem = { row: number; lastRow: number; issues: RowIssue[] };
 export type SalesFileRefusal = { ok: false; problems: string[] };
 export type SalesFileHeadings = { ok: true; separator: Separator; headings: string[] };
@@ -19,15 +19,19 @@ export type SalesFileReading = {
   /** One per serving, in file order. */
   servings: SalesServing[];
   problems: SalesRowProblem[];
-  /** rows = readRows + problemRows, always. Blank rows are counted apart; the heading row is not counted. */
+  /** Counted in lines of the file. rows = readRows + problemRows, always. Blank rows are counted apart; the heading row is not counted. */
   summary: { rows: number; readRows: number; problemRows: number; blankRows: number; servings: number };
 };
 
 const refuse = (...problems: string[]): SalesFileRefusal => ({ ok: false, problems });
 const count = (value: number) => value.toLocaleString("en-US");
+/** Never "split it anywhere": without line ids, two identical sales are told apart only while they are in one file. */
+const SPLIT_BY_DAY = "Split it by day and add the files one at a time. If one day is still too much, split it where the time changes, so sales made at the same time stay together.";
+const HEADINGS_FIRST = "The first row should hold the column headings. If there is a title above them, delete it.";
+const unreadableHeadings = (record?: CsvRecord | null) => refuse(`The column headings can't be read. ${record?.broken ?? HEADINGS_FIRST}`);
 
 function decode(file: Uint8Array): string | SalesFileRefusal {
-  if (file.byteLength > SALES_FILE_MAX_BYTES) return refuse("This file is larger than 1 MB. Split it into smaller files, such as one for each day, and add them one at a time.");
+  if (file.byteLength > SALES_FILE_MAX_BYTES) return refuse(`This file is larger than 1 MB. ${SPLIT_BY_DAY}`);
   try {
     // Drops a leading byte order mark. Bytes that are not UTF-8 are refused, because accents would be read wrongly.
     const text = new TextDecoder("utf-8", { fatal: true }).decode(file);
@@ -46,12 +50,13 @@ function headingRecord(text: string, separator: Separator): CsvRecord | null {
 export function readSalesHeadings(file: Uint8Array, separator?: Separator): SalesFileHeadings | SalesFileRefusal {
   const text = decode(file);
   if (typeof text !== "string") return text;
-  const options = (separator ? [separator] : [",", ";"] as const).map((mark) => ({ mark, record: headingRecord(text, mark) }))
-    .filter((option) => option.record && !option.record.broken)
+  const found = (separator ? [separator] : [",", ";"] as const).map((mark) => ({ mark, record: headingRecord(text, mark) }));
+  const options = found.filter((option) => option.record && !option.record.broken)
     .sort((a, b) => (b.record?.cells.length ?? 0) - (a.record?.cells.length ?? 0));
   const [best, other] = options;
-  if (!best?.record) return refuse("The first row can't be read. It should hold the column headings.");
-  if (best.record.cells.length < 2) return refuse("Only one column was found. Use a file with commas or semicolons between the columns.");
+  const broken = found.find(({ record }) => record?.broken)?.record;
+  if (!best?.record || (best.record.cells.length < 2 && broken)) return unreadableHeadings(broken);
+  if (best.record.cells.length < 2) return refuse(`Only one column was found. Use a file with commas or semicolons between the columns. ${HEADINGS_FIRST}`);
   if (other?.record?.cells.length === best.record.cells.length) return refuse("The first row has as many commas as semicolons. Choose which one separates the columns.");
   return { ok: true, separator: best.mark, headings: best.record.cells.map(tidyText) };
 }
@@ -68,6 +73,7 @@ function placeColumns(headings: string[], profile: SalesFileProfile): Map<string
     else if (headings.indexOf(name, first + 1) !== -1) problems.push(`The file has more than one column called "${name}". Rename one of them.`);
     else places.set(name, first);
   }
+  if (profileColumns(profile).every((name) => !headings.includes(name))) problems.push(HEADINGS_FIRST);
   return problems.length > 0 ? refuse(...problems) : places;
 }
 
@@ -130,11 +136,11 @@ export async function readSalesFile(file: Uint8Array, columnProfile: SalesFilePr
     records.push(record);
     rows += record.lastRow - record.row + 1;
   }
-  if (!heading || heading.broken) return refuse("The first row can't be read. It should hold the column headings.");
+  if (!heading || heading.broken) return unreadableHeadings(heading);
   const places = placeColumns(heading.cells.map(tidyText), profile);
   if (!(places instanceof Map)) return places;
   if (rows === 0) return refuse("This file has headings but no sales.");
-  if (rows > SALES_FILE_MAX_ROWS) return refuse(`This file has ${count(rows)} rows. Split it into files of at most ${count(SALES_FILE_MAX_ROWS)} rows and add them one at a time.`);
+  if (rows > SALES_FILE_MAX_ROWS) return refuse(`This file has ${count(rows)} rows, and the most at one time is ${count(SALES_FILE_MAX_ROWS)}. ${SPLIT_BY_DAY}`);
 
   const width = heading.cells.length;
   const candidates: Candidate[] = [];
@@ -142,9 +148,13 @@ export async function readSalesFile(file: Uint8Array, columnProfile: SalesFilePr
   for (const { row, lastRow, cells, broken } of records) {
     const report = (issues: RowIssue[]) => { problems.push({ row, lastRow, issues }); };
     // No value is quoted back from a row whose columns may have shifted: it could be a guest's name.
-    if (broken) { report([{ field: null, message: broken }]); continue; }
-    if (cells.length < width || cells.slice(width).some((cell) => cell.trim() !== "")) {
-      report([{ field: null, message: `This row has ${cells.length} columns and the headings have ${width}, so the values can't be matched to their columns.` }]);
+    if (broken) {
+      report([{ field: null, message: lastRow > row ? `${broken} Rows are counted by the lines of the file, so a spreadsheet may number the rows below this one lower.` : broken }]);
+      continue;
+    }
+    // Blank extra cells count too: a stray comma in a name shifts the row and can leave only a blank cell over.
+    if (cells.length !== width) {
+      report([{ field: null, message: `This row has ${cells.length} columns and the headings have ${width}, so the values can't be matched to their columns. A value that holds the separator must be inside quote marks.` }]);
       continue;
     }
     const result = readSalesRow((name) => cells[places.get(name) ?? -1] ?? "", profile, clock);
@@ -152,10 +162,10 @@ export async function readSalesFile(file: Uint8Array, columnProfile: SalesFilePr
     else report(result.issues);
   }
 
-  const servingTotal = candidates.reduce((total, { facts }) => total + (facts.unit === "ml" ? 1 : facts.quantity), 0);
-  if (servingTotal > SALES_FILE_MAX_SERVINGS) return refuse(`This file has ${count(servingTotal)} servings. Split it into files of at most ${count(SALES_FILE_MAX_SERVINGS)} servings and add them one at a time.`);
-
   const { lines, repeated } = await buildLines(candidates, profile);
+  const servingTotal = lines.reduce((total, { unit, quantity }) => total + (unit === "ml" ? 1 : quantity), 0);
+  if (servingTotal > SALES_FILE_MAX_SERVINGS) return refuse(`This file has ${count(servingTotal)} servings, and the most at one time is ${count(SALES_FILE_MAX_SERVINGS)}. ${SPLIT_BY_DAY}`);
+
   for (const [row, message] of repeated) problems.push({ row, lastRow: row, issues: [{ field: "line", message }] });
   problems.sort((a, b) => a.row - b.row);
   const servings = expandServings(lines);

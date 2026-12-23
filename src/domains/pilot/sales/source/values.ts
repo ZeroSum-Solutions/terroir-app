@@ -1,3 +1,4 @@
+import { MAX_PRICE_MINOR } from "./contract";
 import type { LocalTime } from "./local-time";
 import type { SalesFileProfile } from "./profile";
 
@@ -8,16 +9,14 @@ type Decimal = { negative: boolean; whole: string; fraction: string };
 
 /** Reads digits only, never a float. Thousands marks are read only where the caller allows them. */
 function readDecimal(value: string, mark: DecimalMark, grouping: boolean): Decimal | null {
-  const spaced = value.trim();
-  // A space inside a number is a thousands mark or a mistake, never something to close up.
-  if (/\d\s/.test(spaced) && !(grouping && /^[-\u2212]?\d{1,3}(?:\s\d{3})+(?:\D\d+)?$/.test(spaced))) return null;
-  const compact = spaced.replace(/\s/g, "").replace(/^\u2212/, "-");
+  const text = value.trim().replace(/^[-\u2212]\s*/, "-");
   const point = mark === "." ? "\\." : ",";
   const thousands = mark === "." ? "," : "\\.";
-  const whole = grouping ? `\\d+|\\d{1,3}(?:${thousands}\\d{3})+` : "\\d+";
-  const match = new RegExp(`^(-?)(${whole})(?:${point}(\\d+))?$`).exec(compact);
+  // A space inside a number is a thousands mark or a mistake, never something to close up.
+  const whole = grouping ? `\\d+|\\d{1,3}(?:${thousands}\\d{3})+|\\d{1,3}(?:\\s\\d{3})+` : "\\d+";
+  const match = new RegExp(`^(-?)(${whole})(?:${point}(\\d+))?$`).exec(text);
   if (!match) return null;
-  return { negative: match[1] === "-", whole: match[2].replace(/[.,]/g, "").replace(/^0+(?=\d)/, ""), fraction: match[3] ?? "" };
+  return { negative: match[1] === "-", whole: match[2].replace(/[.,\s]/g, "").replace(/^0+(?=\d)/, ""), fraction: match[3] ?? "" };
 }
 
 /** "2", "2.00" or "-1". Null for a part quantity or anything else. */
@@ -35,18 +34,32 @@ export function isKnownCurrency(currency: string): boolean {
   return Intl.supportedValuesOf("currency").includes(currency);
 }
 
+/** The ways a price may name its currency, longest first so "CA$" is not read as "$". */
+function currencyMarks(currency: string): string[] {
+  const symbols = (["symbol", "narrowSymbol"] as const).map((currencyDisplay) => new Intl.NumberFormat("en", { style: "currency", currency, currencyDisplay })
+    .formatToParts(0).find((part) => part.type === "currency")?.value.replace(/\s+/g, " ") ?? currency);
+  return [currency, ...symbols].sort((a, b) => b.length - a.length);
+}
+
+/** Takes one currency mark off the start, after any minus, or off the end. Anywhere else it is a mistake and stays. */
+function withoutCurrency(value: string, currency: string): string {
+  const text = value.trim();
+  const minus = /^[-\u2212]\s*/.exec(text)?.[0] ?? "";
+  const amount = text.slice(minus.length);
+  for (const mark of currencyMarks(currency)) {
+    if (amount.startsWith(mark)) return minus + amount.slice(mark.length).trimStart();
+    if (amount.endsWith(mark)) return minus + amount.slice(0, -mark.length).trimEnd();
+  }
+  return text;
+}
+
 /** "$1,234.50" or "14,50 EUR" in whole minor units. Null when it is not a price in this currency or has a part of a cent. */
 export function readPrice(value: string, mark: DecimalMark, currency: string): { amountMinor: number; negative: boolean } | null {
-  const symbol = new Intl.NumberFormat("en", { style: "currency", currency, currencyDisplay: "narrowSymbol" })
-    .formatToParts(0).find((part) => part.type === "currency")?.value ?? currency;
-  let bare = value;
-  for (const name of [currency, symbol]) {
-    if (bare.includes(name)) { bare = bare.replace(name, " ").trim().replace(/^-\s+/, "-"); break; }
-  }
-  const decimal = readDecimal(bare, mark, true);
+  const decimal = readDecimal(withoutCurrency(value, currency), mark, true);
   const digits = minorDigits(currency);
-  if (!decimal || decimal.whole.length > 6 || /[^0]/.test(decimal.fraction.slice(digits))) return null;
-  return { amountMinor: Number(decimal.whole + decimal.fraction.slice(0, digits).padEnd(digits, "0")), negative: decimal.negative };
+  if (!decimal || /[^0]/.test(decimal.fraction.slice(digits))) return null;
+  const amountMinor = Number(decimal.whole + decimal.fraction.slice(0, digits).padEnd(digits, "0"));
+  return amountMinor > MAX_PRICE_MINOR ? null : { amountMinor, negative: decimal.negative };
 }
 
 function readDate(value: string, order: DateOrder): Pick<LocalTime, "year" | "month" | "day"> | null {

@@ -3,7 +3,7 @@ import { salesServingSchema } from "./contract";
 import type { SalesFileProfile } from "./profile";
 import { readSalesFile, readSalesHeadings, type SalesFileReading } from "./read-file";
 import {
-  BERLIN, bytes, lines, NEW_YORK, PRIVATE_WORDS, QUOTED_FILE, QUOTED_HEADINGS, quotedProfile, SEMICOLON_HEADINGS, semicolonProfile,
+  BERLIN, bytes, lines, NEW_YORK, plainProfile, PRIVATE_WORDS, QUOTED_FILE, QUOTED_HEADINGS, quotedProfile, SEMICOLON_HEADINGS, semicolonProfile,
 } from "./sales-file.fixtures.test-helper";
 
 async function reading(file: Uint8Array, profile: SalesFileProfile, zone: string): Promise<SalesFileReading> {
@@ -115,10 +115,54 @@ describe("columns nobody mapped", () => {
     expect(result.summary).toMatchObject({ rows: 6, readRows: 1, problemRows: 5 });
     for (const word of PRIVATE_WORDS) expect(JSON.stringify(result)).not.toContain(word);
   });
+
+  it.each([
+    ["a name with a comma, then a blank note", "id,at,qty,guest,item,note", "1,2026-05-01T19:30:00Z,1,PRIVATE, PRIVATE-GUEST,Merlot,"],
+    ["a name that shifts into the quantity", "id,guest,qty,item,at,note", "1,PRIVATE, PRIVATE-GUEST,2,Merlot,2026-05-01T19:30:00Z,"],
+    ["a decimal comma that shifts the price", "id,at,qty,item,price,note", "1,2026-05-01T19:30:00Z,1,Merlot,14,50,"],
+  ])("never move into a mapped one: %s", async (_name, headings, row) => {
+    const profile = { ...plainProfile, unitPrice: headings.includes("price") ? { column: "price", currency: "USD" } : null };
+    // Every row has the same blank cell over, so the file as a whole looks consistent.
+    const result = await reading(lines(headings, row, row), profile, NEW_YORK);
+    expect(result.servings).toEqual([]);
+    expect(result.problems.map((problem) => problem.row)).toEqual([2, 3]);
+    expect(result.problems[0].issues).toEqual([{ field: null, message: expect.stringContaining("7 columns and the headings have 6") }]);
+    expect(JSON.stringify(result)).not.toContain("PRIVATE");
+  });
+});
+
+describe("a quoted value that runs over more than one line", () => {
+  it.each([
+    ["an unmapped column", "id,at,qty,item,server", ['1,2026-05-01T19:30:00Z,1,Merlot,"PRIVATE', '2,2026-05-01T19:31:00Z,1,Syrah,5"']],
+    ["two sales joined into one of the right width", "id,server,item,qty,at", ['1,"PRIVATE,Wine A,1,2026-05-01T19:30:00Z', '2,PRIVATE",Wine B,2,2026-05-01T19:31:00Z']],
+  ])("is reported with every line it covers: %s", async (_name, headings, rows) => {
+    const good = headings.split(",").map((name) => ({ id: "3", at: "2026-05-01T19:32:00Z", qty: "1", item: "Rosé", server: "x" })[name]).join(",");
+    const result = await reading(lines(headings, ...rows, good), plainProfile, NEW_YORK);
+    expect(result.servings.map((serving) => serving.sourceLineId)).toEqual(["3"]);
+    expect(result.problems).toEqual([{ row: 2, lastRow: 3, issues: [{ field: null, message: expect.stringMatching(/more than one line.*counted by the lines of the file/) }] }]);
+    expect(result.summary).toEqual({ rows: 3, readRows: 1, problemRows: 2, blankRows: 0, servings: 1 });
+    expect(JSON.stringify(result)).not.toContain("PRIVATE");
+  });
+
+  it.each(["\n", "\r\n", "\r"])("counts lines of the file the same way for every kind of record, with line end %j", async (end) => {
+    const at = "2026-05-01T19:30:00Z";
+    const file = bytes(["id,at,qty,item,server", `"1"x,${at},1,Merlot,"A`, 'B"', `2,${at},1,Merlot,"A`, 'B"', `3,${at},none,Merlot,x`].join(end) + end);
+    const { problems, summary } = await reading(file, plainProfile, NEW_YORK);
+    expect(problems.map(({ row, lastRow }) => [row, lastRow])).toEqual([[2, 3], [4, 5], [6, 6]]);
+    expect(summary).toMatchObject({ rows: 5, readRows: 0, problemRows: 5 });
+  });
+
+  it("never brings a row below into the headings", async () => {
+    const file = lines('Artikel;Menge;"Kellner', '1;2;PRIVATE"');
+    for (const result of [readSalesHeadings(file), readSalesHeadings(file, ";"), await readSalesFile(file, semicolonProfile, BERLIN)]) {
+      expect(result).toEqual({ ok: false, problems: [expect.stringMatching(/headings can't be read.*more than one line/)] });
+      expect(JSON.stringify(result)).not.toContain("PRIVATE");
+    }
+  });
 });
 
 describe("rows that can't be read", () => {
-  it("are all reported with the row number a spreadsheet shows", async () => {
+  it("are all reported with their line number in the file", async () => {
     const { servings, problems, summary } = await german(
       "Rosé;1;22.06.2026 19:30;9,50;x", "", "Rosé;1,5;22.06.2026 19:30;9,50;x", ";0;22/06.2026 19:30;9.50;x",
       "Rosé;1;22.06.2026 7:30 PM;9,505;x", "Rosé;501;22.06.2026 19:30;;x", ";;;;", "Total;2;;19,00;",
@@ -153,6 +197,13 @@ describe("rows that can't be read", () => {
       { field: "quantity", message: expect.stringContaining("below zero"), value: "-1" },
     ]);
   });
+
+  it("accept a minus on a line already marked void or refund, but not on a sale", async () => {
+    const row = (line: number, status: string) => `1,${line},s,W,Wine,-1,${status},12/05/2026,7:30 PM,14,g,c`;
+    const { servings, problems } = await reading(lines(QUOTED_HEADINGS, row(1, "Voided"), row(2, "Returned"), row(3, "Sold")), quotedProfile, NEW_YORK);
+    expect(servings.map(({ status, quantity }) => [status, quantity])).toEqual([["void", 1], ["refund", 1]]);
+    expect(problems).toMatchObject([{ row: 4, issues: [{ field: "quantity" }] }]);
+  });
 });
 
 describe("line ids and revisions from the file", () => {
@@ -176,13 +227,39 @@ describe("line ids and revisions from the file", () => {
   });
 });
 
+describe("a revision order with no revision column", () => {
+  const profile: SalesFileProfile = { ...quotedProfile, revisionSequence: "Guest" };
+  const row = (quantity: number, sequence: string) => `7,1,s,W,Wine,${quantity},Sold,12/05/2026,7:30 PM,14,${sequence},c`;
+
+  it("reads 1 and 01 as one revision", async () => {
+    const repeat = await reading(lines(QUOTED_HEADINGS, row(1, "1"), row(1, "01"), row(1, "2")), profile, NEW_YORK);
+    expect(repeat.servings.map((serving) => serving.revision)).toEqual(["1", "2"]);
+    expect(repeat.problems).toMatchObject([{ row: 3, issues: [{ message: expect.stringContaining("counted once") }] }]);
+    const clash = await reading(lines(QUOTED_HEADINGS, row(1, "1"), row(2, "01")), profile, NEW_YORK);
+    expect(clash.servings).toEqual([]);
+    expect(clash.problems.map((problem) => problem.row)).toEqual([2, 3]);
+  });
+});
+
 describe("files that are refused whole", () => {
   const good = "Rosé;1;22.06.2026 19:30;9,50;x";
   it("over the size, row or serving limit, with what to do", async () => {
-    expect(await refusal(new Uint8Array(1_048_577).fill(65), semicolonProfile)).toMatch(/larger than 1 MB. Split/);
-    expect(await refusal(lines(SEMICOLON_HEADINGS, ...Array<string>(1_001).fill(good)), semicolonProfile)).toMatch(/1,001 rows. Split/);
-    expect(await refusal(lines(SEMICOLON_HEADINGS, ...Array<string>(11).fill(good.replace(";1;", ";500;"))), semicolonProfile)).toMatch(/5,500 servings. Split/);
+    expect(await refusal(new Uint8Array(1_048_577).fill(65), semicolonProfile)).toMatch(/larger than 1 MB. Split it by day/);
+    expect(await refusal(lines(SEMICOLON_HEADINGS, ...Array<string>(1_001).fill(good)), semicolonProfile)).toMatch(/1,001 rows.*1,000. Split it by day.*where the time changes/);
+    expect(await refusal(lines(SEMICOLON_HEADINGS, ...Array<string>(11).fill(good.replace(";1;", ";500;"))), semicolonProfile)).toMatch(/5,500 servings.*5,000. Split it by day.*where the time changes/);
     expect((await german(...Array<string>(1_000).fill(good))).summary.readRows).toBe(1_000);
+  });
+
+  it("but not for servings that are only repeats of one line", async () => {
+    const row = "1,1,s,W,Wine,500,Sold,12/05/2026,7:30 PM,14,g,c";
+    const { summary } = await reading(lines(QUOTED_HEADINGS, ...Array<string>(11).fill(row)), quotedProfile, NEW_YORK);
+    expect(summary).toMatchObject({ rows: 11, readRows: 1, problemRows: 10, servings: 500 });
+  });
+
+  it("when a title stands above the headings, with what to do", async () => {
+    const file = lines("Sales report", SEMICOLON_HEADINGS, good);
+    expect(readSalesHeadings(file)).toMatchObject({ ok: false, problems: [expect.stringContaining("title above them, delete it")] });
+    expect(await refusal(file, semicolonProfile)).toContain("title above them, delete it");
   });
 
   it("when a mapped column is missing or there twice, but not an unmapped one", async () => {

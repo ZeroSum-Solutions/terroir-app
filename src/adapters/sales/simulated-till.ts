@@ -1,3 +1,4 @@
+import { custodyId } from "@/domains/custody/contract";
 import {
   salesLineSchema, salesRequestSchema, SalesSourceError, type SalesLine, type SalesPage, type SalesSource,
 } from "@/domains/pilot/sales/source/contract";
@@ -60,11 +61,13 @@ function simulateEvening({ venueId, seed, serviceDate, timeZone, currency = "USD
     if (time.kind !== "exact") throw new Error("The simulated evening falls on a date or a clock change it can't use.");
     return time.instant;
   };
+  // Another seed, zone or currency is another evening, so its checks must not share ids with this one.
+  const evening = hash(JSON.stringify([seed, timeZone, currency])).toString(36);
   let check = 0;
   const ring = (item: Item, change: Partial<SalesLine> = {}): SalesLine => {
     check += 1;
     return salesLineSchema.parse({
-      sourceEventId: sourceLineId(`sim-${serviceDate}-${check}`, "1"), idOrigin: "source", revision: "r1", revisionSequence: 1,
+      sourceEventId: sourceLineId(`sim-${serviceDate}-${evening}-${check}`, "1"), idOrigin: "source", revision: "r1", revisionSequence: 1,
       itemKey: item.itemKey, itemKeyOrigin: "source", itemLabel: item.itemLabel, quantity: 1, unit: item.unit, status: "sale",
       occurredAt: at(check), unitPrice: { amountMinor: item.price, currency }, ...change,
     });
@@ -87,13 +90,15 @@ function simulateEvening({ venueId, seed, serviceDate, timeZone, currency = "USD
  * Pages come in the order the till would send them. When there is more than one page, the first is delivered twice in a
  * row, as a real connector may do after a dropped reply. A cursor only works for the period it was given for.
  */
-export function createSimulatedTill(options: SimulatedTillOptions): SalesSource {
+export function createSimulatedTill(input: SimulatedTillOptions): SalesSource {
+  // A copy, so a caller that changes its own object later does not change this till.
+  const options = { ...input, venueId: custodyId.parse(input.venueId) };
   const { venueId, pageSize = 5 } = options;
   if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 1_000) throw new Error("The page size must be from 1 to 1,000.");
   const evening = simulateEvening(options);
   return {
-    async listSales(input): Promise<SalesPage> {
-      const parsed = salesRequestSchema.safeParse(input);
+    async listSales(request): Promise<SalesPage> {
+      const parsed = salesRequestSchema.safeParse(request);
       if (!parsed.success) throw new SalesSourceError("invalid_request");
       const { from, to, cursor } = parsed.data;
       if (parsed.data.venueId !== venueId) throw new SalesSourceError("wrong_venue");

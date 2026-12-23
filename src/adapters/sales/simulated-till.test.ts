@@ -60,6 +60,23 @@ describe("the simulated till", () => {
     expect(await readAllSales(createSimulatedTill({ ...options, pageSize: 1_000 }), period)).toEqual(unique);
   });
 
+  it("never gives two evenings the same line id", async () => {
+    const ids = async (change: object) => (await readAllSales(createSimulatedTill({ ...options, ...change }), period)).map((line) => line.sourceEventId);
+    const first = new Set(await ids({}));
+    for (const change of [{ seed: "evening-2" }, { timeZone: "America/Chicago" }, { currency: "EUR" }]) expect((await ids(change)).filter((id) => first.has(id))).toEqual([]);
+  });
+
+  it("takes a venue id in capitals and keeps its own copy of the options", async () => {
+    const mixed = { ...options, venueId: "ABCDEF00-0000-4000-8000-000000000001" };
+    const asked = { ...period, venueId: mixed.venueId };
+    const till = createSimulatedTill(mixed);
+    const { nextCursor } = await till.listSales({ ...asked, cursor: null });
+    mixed.seed = "changed";
+    expect((await till.listSales({ ...asked, venueId: asked.venueId.toLowerCase(), cursor: nextCursor })).lines).not.toEqual([]);
+    const lower = createSimulatedTill({ ...options, venueId: mixed.venueId.toLowerCase() });
+    expect(await readAllSales(lower, asked)).toEqual(await readAllSales(till, asked));
+  });
+
   it("splits a period without losing or repeating a line", async () => {
     const till = createSimulatedTill(options);
     const all = await readAllSales(till, period);

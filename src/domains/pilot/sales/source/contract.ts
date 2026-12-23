@@ -19,8 +19,9 @@ export const MAX_SERVINGS_PER_LINE = 500;
 export const MAX_ML_PER_LINE = 30_000;
 export const maxQuantity = (unit: SalesUnit) => (unit === "ml" ? MAX_ML_PER_LINE : MAX_SERVINGS_PER_LINE);
 
+export const MAX_PRICE_MINOR = 1_000_000_000;
 export const unitPriceSchema = z.strictObject({
-  amountMinor: z.number().int().min(0).max(1_000_000_000),
+  amountMinor: z.number().int().min(0).max(MAX_PRICE_MINOR),
   currency: z.string().regex(/^[A-Z]{3}$/),
 });
 
@@ -61,7 +62,8 @@ export const salesServingSchema = z.strictObject({
   servingNumber: z.number().int().min(1).max(MAX_SERVINGS_PER_LINE),
   servingCount: z.number().int().min(1).max(MAX_SERVINGS_PER_LINE),
   ...lineFields,
-});
+}).refine((serving) => serving.sourceEventId === `${serving.sourceLineId}#${serving.servingNumber}` && serving.servingNumber <= serving.servingCount
+  && (serving.unit === "ml" ? serving.servingCount === 1 : serving.quantity === 1), "The serving does not match its line.");
 export type SalesServing = z.infer<typeof salesServingSchema>;
 
 export const salesRequestSchema = z.strictObject({

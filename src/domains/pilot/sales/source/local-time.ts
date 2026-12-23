@@ -15,10 +15,11 @@ const asIfUtc = (t: LocalTime) => Date.UTC(t.year, t.month - 1, t.day, t.hour, t
 
 /**
  * Converts a venue's wall-clock times to UTC. Null when the time zone is not a named zone this runtime knows:
- * a fixed offset such as "+02:00" is refused because it would hide the clock changes.
+ * it must name a place, such as "Europe/Berlin". A fixed offset ("+02:00", "EST", "Etc/GMT+5", "UTC") is refused because
+ * it would hide the clock changes. A venue with no zone at all is refused too, never read in this machine's own zone.
  */
 export function venueClock(timeZone: string): VenueClock | null {
-  if (!/^[A-Za-z]/.test(timeZone)) return null;
+  if (typeof timeZone !== "string" || !/^(?!etc\/)[a-z]+[a-z_]*\//i.test(timeZone)) return null;
   let format: Intl.DateTimeFormat;
   try {
     format = new Intl.DateTimeFormat("en-US-u-ca-gregory-nu-latn", {

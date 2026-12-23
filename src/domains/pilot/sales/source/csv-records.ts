@@ -1,12 +1,15 @@
 export type Separator = "," | ";";
 /**
- * One row of the file. `row` counts as a spreadsheet does, with the first row as 1. A row whose quotes are broken may
- * have swallowed the rows after it: `lastRow` says how far, so none of them goes missing without a word.
+ * One record of the file. `row` and `lastRow` are lines of the file, with the first line as 1. They differ only when a
+ * quoted value holds a line break. A stray quote mark looks exactly like that and joins several sales into one record,
+ * so such a record is always `broken` and its range covers every line in it: none goes missing without a word.
+ * A spreadsheet shows a value with a line break as one row, so its row numbers can be lower after such a record.
  */
 export type CsvRecord = { row: number; lastRow: number; cells: string[]; broken: string | null };
 
 const UNCLOSED = "A quote mark is opened and never closed, so the columns can't be told apart. Close it or remove it.";
 const AFTER_QUOTE = "There is text after a closing quote mark, so the columns can't be told apart. Put the whole value inside the quotes.";
+const MANY_LINES = "A value in quote marks runs over more than one line, so separate sales may have been joined. Remove the stray quote mark, or put the value on one line.";
 
 /** A quote opens only at the start of a value; anywhere else it is an ordinary character, as in 5" pour. */
 export function* csvRecords(text: string, separator: Separator): Generator<CsvRecord> {
@@ -41,9 +44,10 @@ export function* csvRecords(text: string, separator: Separator): Generator<CsvRe
       // The line break that ends the file does not start another row.
       if (/[\r\n]$/.test(text)) innerLines -= 1;
     }
+    if (innerLines > 0) broken ??= MANY_LINES;
     cells.push(cell);
     index += text[index] === "\r" && text[index + 1] === "\n" ? 2 : 1;
-    const lastRow = broken ? row + Math.max(0, innerLines) : row;
+    const lastRow = row + innerLines;
     yield { row, lastRow, cells, broken };
     row = lastRow + 1;
   }

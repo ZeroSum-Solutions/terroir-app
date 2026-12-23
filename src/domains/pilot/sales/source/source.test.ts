@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SalesSourceError, type SalesLine, type SalesPage, type SalesSource } from "./contract";
+import { salesServingSchema, SalesSourceError, type SalesLine, type SalesPage, type SalesSource } from "./contract";
 import { sourceLineId } from "./ids";
 import { venueClock } from "./local-time";
 import { profileColumns, salesFileProfileSchema } from "./profile";
@@ -17,6 +17,14 @@ describe("servings", () => {
   it("turns two glasses into two lines and leaves a measure whole", () => {
     expect(expandServings([line]).map(({ sourceEventId, quantity }) => [sourceEventId, quantity])).toEqual([["9/1#1", 1], ["9/1#2", 1]]);
     expect(expandServings([{ ...line, unit: "ml", quantity: 150 }])).toMatchObject([{ sourceEventId: "9/1#1", quantity: 150, servingCount: 1 }]);
+  });
+  it("has a schema that refuses a serving that contradicts itself", () => {
+    const [first, second] = expandServings([line]);
+    const [measure] = expandServings([{ ...line, unit: "ml", quantity: 150 }]);
+    for (const good of [first, second, measure]) expect(salesServingSchema.safeParse(good).success).toBe(true);
+    for (const bad of [
+      { ...first, servingNumber: 2 }, { ...first, sourceLineId: "9/2" }, { ...second, servingCount: 1 }, { ...first, quantity: 2 }, { ...measure, servingCount: 2 },
+    ]) expect(salesServingSchema.safeParse(bad).success).toBe(false);
   });
   it("refuses a line that is already a serving, or a part of one", () => {
     expect(() => expandServings([{ ...line, sourceEventId: "9/1#1" }])).toThrow();
@@ -50,6 +58,10 @@ describe("values", () => {
   it.each([
     ["$14", ".", "USD", 1400], ["14.5", ".", "USD", 1450], ["USD 14.50", ".", "USD", 1450], ["1 234,50 €", ",", "EUR", 123450], ["1.234,50", ",", "EUR", 123450],
     ["1500", ".", "JPY", 1500], ["1.234", ".", "KWD", 1234], ["14,50", ".", "USD", null], ["14.505", ".", "USD", null], ["€14", ".", "USD", null], ["1 4", ".", "USD", null], ["12,34.00", ".", "USD", null],
+    // Typing slips that must never become a larger or smaller amount.
+    ["1 234 50 €", ",", "EUR", null], ["$1 234 5", ".", "USD", null], ["9 500 5", ".", "USD", null], ["1$234.50", ".", "USD", null], ["1€234", ",", "EUR", null], ["1,€25", ",", "EUR", null], ["1 234 56", ".", "USD", null], ["1 234,567.00", ".", "USD", null], ["14. 50", ".", "USD", null], ["--14", ".", "USD", null], ["-$-14", ".", "USD", null], ["10000000.01", ".", "USD", null], ["9999999999999999999999999999999999999999", ".", "USD", null],
+    ["1000000", ".", "VND", 1_000_000], ["10,000,000", ".", "USD", 1_000_000_000], ["CA$14.50", ".", "CAD", 1450], ["$14.50", ".", "CAD", 1450], ["14.50 CAD", ".", "CAD", 1450],
+    ["1500 F CFA", ",", "XOF", 1500], ["1 234 567,50", ",", "EUR", 123456750], ["-$14", ".", "USD", 1400], ["$ -14", ".", "USD", 1400], ["\u2212 14", ".", "USD", 1400],
   ] as const)("price %j with %j in %s", (text, mark, currency, amount) => {
     expect(readPrice(text, mark, currency)?.amountMinor ?? null).toBe(amount);
   });
@@ -65,6 +77,10 @@ describe("values", () => {
     expect(readOffsetTime("2026-05-01 19:30Z")).toBe("2026-05-01T19:30:00Z");
     expect(readOffsetTime("2026-05-01T19:30:00")).toBeNull();
     expect(readOffsetTime("2026-02-30T19:30:00Z")).toBeNull();
+  });
+  it("takes only a time zone that names a place", () => {
+    for (const zone of ["America/New_York", "America/Port-au-Prince", "US/Eastern", "Asia/Calcutta", "Asia/Kolkata", "Europe/Kiev"]) expect(venueClock(zone)).not.toBeNull();
+    for (const zone of ["EST", "UTC", "GMT", "Etc/GMT+5", "etc/utc", "+02:00", "No/Where", undefined, null]) expect(venueClock(zone as string)).toBeNull();
   });
   it("handles a half-hour clock change and a day a zone skipped", () => {
     const at = (day: number, month: number, year: number, hour: number, minute: number) => ({ year, month, day, hour, minute, second: 0 });
@@ -82,6 +98,12 @@ describe("reading a whole period", () => {
   it("counts a repeated page once and keeps each revision", async () => {
     const later = { ...line, revision: "r2", revisionSequence: 2, quantity: 1 };
     expect(await readAllSales(pages({ lines: [line], nextCursor: "1" }, { lines: [line], nextCursor: "2" }, { lines: [later], nextCursor: null }), period)).toEqual([line, later]);
+  });
+  it("refuses a period that is not one, before it asks the source", async () => {
+    let asked = 0;
+    const source: SalesSource = { listSales: async () => { asked += 1; return { lines: [line], nextCursor: null }; } };
+    for (const bad of [{ from: "x", to: "y" }, { from: period.to, to: period.from }]) await expect(readAllSales(source, { ...period, ...bad })).rejects.toMatchObject({ code: "invalid_request" });
+    expect(asked).toBe(0);
   });
   it("takes nothing from a source that contradicts itself, strays, loops or sends something else", async () => {
     expect(await code(pages({ lines: [line, { ...line, quantity: 3 }], nextCursor: null }))).toBe("conflicting_line");
