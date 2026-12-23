@@ -38,10 +38,11 @@ export function createTurnLimiter(limits: Readonly<{ person?: number; venue?: nu
   return {
     admit(owner, now = Date.now()) {
       const place = `${owner.businessId}:${owner.venueId}`;
+      // Each kind has a group of its own, so nothing else that is limited can fill it.
       // The person is counted first, so one person asking too fast doesn't use up the venue's share.
-      const mine = rateLimit(`agent-turn:person:${place}:${owner.userId}`, person, MINUTE_MS, now);
+      const mine = rateLimit(`${place}:${owner.userId}`, person, MINUTE_MS, now, "agent-turn-person");
       if (!mine.ok) return refused(mine.retryAfterSeconds, "You’ve asked a lot in the last minute.");
-      const ours = rateLimit(`agent-turn:venue:${place}`, venue, MINUTE_MS, now);
+      const ours = rateLimit(place, venue, MINUTE_MS, now, "agent-turn-venue");
       if (!ours.ok) return refused(ours.retryAfterSeconds, "This venue has asked a lot in the last minute.");
 
       const taken = running.get(place) ?? new Map<symbol, number>();
