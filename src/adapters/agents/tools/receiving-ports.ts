@@ -6,11 +6,11 @@ import { readApprovedCatalog, ReceivingAdapterError, type ReceivingDb } from "@/
 import { readReceiptHistory } from "@/adapters/pilot/receiving-history";
 import { pilotScope } from "./stock-ports";
 
-/** Receipts over the existing `readReceiptHistory` (the whole venue, bounded at 5,000 lines by that reader). */
+/** Receipts over `readReceiptHistory`. The tools name the window or the one receipt they need, and the database applies it. */
 export function createReceivingReadPort(client: ReceivingDb, now: () => Date): ReceivingReadPort {
   return {
-    async readReceiptLines(scope) {
-      const rows = await readReceiptHistory(client, pilotScope(scope));
+    async readReceiptLines(scope, bound) {
+      const rows = await readReceiptHistory(client, pilotScope(scope), bound);
       return {
         observedAt: now().toISOString(),
         rows: rows.map((row) => ({

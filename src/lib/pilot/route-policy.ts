@@ -7,18 +7,22 @@ export type PilotRouteKind =
 const CANDIDATE_PAGES = new Set([
   "/pilot", "/pilot/receiving", "/pilot/design", "/pilot/start",
   "/pilot/service", "/pilot/count", "/pilot/collection", "/pilot/discovery",
-  "/pilot/today", "/pilot/tour", "/pilot/setup", "/pilot/team",
+  "/pilot/today", "/pilot/tour", "/pilot/setup", "/pilot/team", "/pilot/purchasing", "/pilot/account",
 ]);
 
 const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
   ["/api/health", new Set(["GET", "HEAD"])],
   ["/api/pilot/catalog", new Set(["GET", "HEAD"])],
   ["/api/pilot/session", new Set(["POST", "DELETE"])],
+  // The signed-in person's own account: who they are, and their own password.
+  ["/api/pilot/account", new Set(["GET"])],
+  ["/api/pilot/account/password", new Set(["POST"])],
   // Receiving. Each entry lists only the methods its handler exports: the
   // lookup route exports GET and the commit route exports POST, so a HEAD or a
   // GET against the commit path stays denied rather than reaching a handler
   // that would answer 405 and confirm the path exists.
   ["/api/pilot/receiving/lookup", new Set(["GET"])],
+  ["/api/pilot/receiving/match", new Set(["POST"])],
   ["/api/pilot/receiving", new Set(["POST"])],
   ["/api/pilot/receiving/cost-permission", new Set(["GET"])],
   ["/api/pilot/receiving/cost-draft", new Set(["GET", "POST"])],
@@ -27,6 +31,7 @@ const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
   ["/api/pilot/receiving/export", new Set(["GET"])],
   // Agent proposals (0170) and scoped turns (0171/0172): propose, then person-only decisions.
   ["/api/pilot/agent/turn", new Set(["POST"])],
+  ["/api/pilot/agent/conversations", new Set(["GET"])],
   ["/api/pilot/agent/proposals", new Set(["GET", "POST"])],
   ["/api/pilot/agent/proposals/confirm", new Set(["POST"])],
   ["/api/pilot/agent/proposals/reject", new Set(["POST"])],
@@ -34,6 +39,7 @@ const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
   ["/api/pilot/agent/proposals/cost", new Set(["GET"])],
   ["/api/pilot/workspaces", new Set(["GET"])],
   ["/api/pilot/stock", new Set(["GET"])],
+  ["/api/pilot/stock/open-age", new Set(["GET"])],
   ["/api/pilot/stock/export", new Set(["GET"])],
   ["/api/pilot/service", new Set(["POST"])],
   ["/api/pilot/physical/history", new Set(["GET"])],
@@ -43,6 +49,8 @@ const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
   ["/api/pilot/pos/import", new Set(["GET", "POST"])],
   ["/api/pilot/pos/mappings", new Set(["GET", "POST"])],
   ["/api/pilot/reconciliation", new Set(["GET"])],
+  ["/api/pilot/purchasing", new Set(["GET"])],
+  ["/api/pilot/brief", new Set(["GET"])],
   ["/api/pilot/places", new Set(["GET", "POST"])],
   ["/api/pilot/collection", new Set(["GET", "POST"])],
   ["/api/pilot/collection/export", new Set(["GET"])],

@@ -3,11 +3,15 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { workspacesSchema, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
-import { announcePilotSessionChange, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { announcePilotSessionChange, isPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { readFetch } from "@/lib/pilot/read-fetch";
+import { signOutOfPilot } from "@/lib/pilot/sign-out";
+import { useAnswerGuard } from "./setup/setup-api";
+import { useRetryOnReconnect } from "./shell/connection-notice";
 import { WorkspaceHome } from "./home/workspace-home";
 import { PressButton } from "@/components/terroir-ui/press-button";
 
-type ViewState = { kind: "loading" | "denied" | "unavailable" } | { kind: "signed-out"; message?: string } | { kind: "ready"; contexts: WorkspaceContext[] };
+type ViewState = { kind: "loading" | "denied" | "unavailable" } | { kind: "signed-out"; message?: string } | { kind: "sign-out-unfinished"; message: string } | { kind: "ready"; contexts: WorkspaceContext[] };
 const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card sm:p-xl";
 /** On a phone the home page is already a stack of cards, so the frame around them only appears on wider screens. */
 const HOME_FRAME = "sm:rounded-card sm:border sm:border-rule sm:bg-surface sm:p-xl sm:shadow-card";
@@ -23,12 +27,13 @@ export function PilotClient() {
   const generation = useRef(0);
   const readController = useRef<AbortController | null>(null);
   const interacted = useRef(false);
+  const answerGuard = useAnswerGuard();
   const load = useCallback(async () => {
     const epoch = ++generation.current;
     readController.current?.abort(); const controller = new AbortController(); readController.current = controller;
     setState({ kind: "loading" }); setSelection(null);
     try {
-      const response = await fetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal });
+      const response = await readFetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal });
       const parsed = response.ok ? workspacesSchema.safeParse(await response.json().catch(() => null)) : null;
       if (epoch !== generation.current) return;
       setState(response.status === 401 ? { kind: "signed-out" } : response.status === 403 ? { kind: "denied" } : response.ok && parsed?.success ? { kind: "ready", contexts: parsed.data.contexts } : { kind: "unavailable" });
@@ -37,18 +42,21 @@ export function PilotClient() {
   useEffect(() => {
     const requests = generation; const controller = readController; let active = true;
     queueMicrotask(() => { if (active) void load(); });
-    const changed = () => { void load(); };
+    const changed = (event: Event) => { if (!isPilotVisibilityCheck(event)) setSubmitting(false); void load(); };
     window.addEventListener("terroir:session-changed", changed);
     return () => { active = false; requests.current++; controller.current?.abort(); window.removeEventListener("terroir:session-changed", changed); };
   }, [load]);
+  useRetryOnReconnect(state.kind === "unavailable", () => void load());
   useEffect(() => { if (interacted.current) headingRef.current?.focus(); }, [state.kind, selection]);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); readController.current?.abort(); const epoch = ++generation.current; interacted.current = true;
     const formElement = event.currentTarget; const form = new FormData(formElement); setSubmitting(true);
     try {
-      const response = await fetch("/api/pilot/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: form.get("email"), password: form.get("password") }) });
+      const response = await fetch("/api/pilot/session", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", redirect: "error", body: JSON.stringify({ email: form.get("email"), password: form.get("password") }) });
       formElement.reset();
+      const answer: unknown = response.ok ? await response.json() : null;
+      if (response.ok && (!answer || typeof answer !== "object" || !("authenticated" in answer) || answer.authenticated !== true)) throw new Error("Sign-in rejected");
       if (response.ok) {
         const current = epoch === generation.current;
         announcePilotSessionChange();
@@ -63,14 +71,14 @@ export function PilotClient() {
     finally { setSubmitting(false); }
   }
   async function signOut() {
-    if (!requestWorkspaceNavigation("sign-out")) return;
-    readController.current?.abort(); const epoch = ++generation.current; setState({ kind: "loading" }); setSelection(null); setSubmitting(true); interacted.current = true;
-    try {
-      const response = await fetch("/api/pilot/session", { method: "DELETE" });
-      if (response.ok) { announcePilotSessionChange(); return; }
-      if (epoch === generation.current) setState({ kind: "unavailable" });
-    } catch { if (epoch === generation.current) setState({ kind: "unavailable" }); }
-    finally { setSubmitting(false); }
+    if (submitting) return;
+    setSubmitting(true); interacted.current = true;
+    const samePerson = answerGuard();
+    const result = await signOutOfPilot();
+    // Someone else may be signed in by now: this answer is not about them, and the busy button may be theirs.
+    if (result.kind === "signed-out" || !samePerson()) return;
+    setSubmitting(false);
+    readController.current?.abort(); generation.current++; setState({ kind: "sign-out-unfinished", message: result.message });
   }
   if (state.kind === "loading") {
     return (
@@ -84,7 +92,7 @@ export function PilotClient() {
       <section className={CARD}>
         <h1 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>Sign in to Terroir</h1>
         <p className="mt-xs text-control text-ink-soft">Use the email and password you were given.</p>
-        <form className="mt-lg space-y-md" onSubmit={signIn}>
+        <form method="post" className="mt-lg space-y-md" onSubmit={signIn}>
           <label className="block text-body-sm font-medium text-ink" htmlFor="pilot-email">
             Email
             <input className={INPUT} id="pilot-email" name="email" type="email" autoComplete="username" required />
@@ -102,6 +110,18 @@ export function PilotClient() {
             Sign in
           </PressButton>
         </form>
+      </section>
+    );
+  }
+  if (state.kind === "sign-out-unfinished") {
+    return (
+      <section className={CARD}>
+        <h1 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>Sign-out didn’t finish</h1>
+        <p role="alert" className="mt-xs text-control text-ink-soft">{state.message}</p>
+        <div className="mt-lg flex flex-wrap gap-sm">
+          <PressButton tone="primary" busy={submitting} onClick={() => void signOut()}>Sign out</PressButton>
+          <PressButton disabled={submitting} onClick={() => void load()}>Go back</PressButton>
+        </div>
       </section>
     );
   }

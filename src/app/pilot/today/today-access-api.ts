@@ -1,4 +1,5 @@
 import { workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
+import { readFetch } from "@/lib/pilot/read-fetch";
 import type { VenueSelection } from "./today-api";
 
 export type VenueCapabilities = WorkspaceContext["capabilities"];
@@ -9,7 +10,7 @@ export type VenueCapabilities = WorkspaceContext["capabilities"];
  */
 export async function loadVenueCapabilities(scope: VenueSelection, signal?: AbortSignal): Promise<VenueCapabilities | null> {
   try {
-    const response = await fetch("/api/pilot/workspaces", { cache: "no-store", signal });
+    const response = await readFetch("/api/pilot/workspaces", { cache: "no-store", signal });
     if (!response.ok) return null;
     const parsed = workspacesSchema.safeParse(await response.json().catch(() => null));
     if (!parsed.success) return null;

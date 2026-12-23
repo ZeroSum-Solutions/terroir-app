@@ -18,15 +18,21 @@ beforeEach(() => {
   route.pathname = "/pilot/service"; route.query = `businessId=${venue.tenantId}&venueId=${venue.venueId}`; route.push.mockReset();
 });
 afterEach(async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
+/** The shell reads two things: these answers are the workspace reads in order, and the account read is always the same. */
+function stubWorkspaces(...answers: (Response | Promise<Response>)[]) {
+  const workspaces = vi.fn();
+  for (const answer of answers) workspaces.mockReturnValueOnce(Promise.resolve(answer));
+  vi.stubGlobal("fetch", vi.fn((url: string) => url === "/api/pilot/account" ? Promise.resolve(Response.json({ accountId: id(9), email: "person@example.test" })) : workspaces(url)));
+}
 async function mount() { const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root); await act(async () => root.render(<WorkspaceNavigation />)); return container; }
 
 describe("authenticated workspace navigation", () => {
   it("shows Today first alongside only authorized business capabilities and preserves exact scope", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ contexts: [venue, personal] })));
+    stubWorkspaces(Response.json({ contexts: [venue, personal] }));
     const container = await mount();
     expect(container.querySelector('a[aria-current="page"]')?.getAttribute("href")).toBe(`/pilot/service?businessId=${venue.tenantId}&venueId=${venue.venueId}`);
     const labels = [...container.querySelectorAll("nav a")].map((link) => link.textContent);
-    expect(labels).toEqual(["Today", "Service", "Discover"]);
+    expect(labels).toEqual(["Today", "Service", "Discover", "Purchasing"]);
     expect(container.querySelector('nav a')?.getAttribute("href")).toBe(`/pilot/today?businessId=${venue.tenantId}&venueId=${venue.venueId}`);
     expect(container.querySelector('a[href*="tenantId="]')).toBeNull();
     expect(container.querySelectorAll('[data-testid="global-ask-trigger"]')).toHaveLength(1);
@@ -35,7 +41,7 @@ describe("authenticated workspace navigation", () => {
     vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(Response.json({ contexts: [fullVenue, personal] }))));
     const businessContainer = await mount();
     expect([...businessContainer.querySelectorAll("nav a")].map((link) => link.textContent))
-      .toEqual(["Today", "Service", "Receive", "Count", "Discover"]);
+      .toEqual(["Today", "Service", "Receive", "Count", "Discover", "Purchasing"]);
 
     route.pathname = "/pilot/collection";
     route.query = `tenantId=${personal.tenantId}`;
@@ -50,7 +56,7 @@ describe("authenticated workspace navigation", () => {
     expect(signedOut.querySelector("nav")).toBeNull();
     expect(signedOut.querySelector('[data-testid="global-ask-trigger"]')).toBeNull();
 
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ contexts: [venue] })));
+    stubWorkspaces(Response.json({ contexts: [venue] }));
     route.pathname = "/pilot/tour";
     const tour = await mount();
     expect(tour.querySelector('[data-testid="global-ask-trigger"]')).toBeNull();
@@ -61,7 +67,7 @@ describe("authenticated workspace navigation", () => {
     expect(design.innerHTML).toBe("");
   });
   it("lets an unsafe recovery store cancel a workspace switch", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ contexts: [venue, personal] })));
+    stubWorkspaces(Response.json({ contexts: [venue, personal] }));
     const container = await mount();
     const refuse = (event: Event) => event.preventDefault(); window.addEventListener("terroir:workspace-navigation", refuse);
     try {
@@ -71,7 +77,7 @@ describe("authenticated workspace navigation", () => {
   });
   it("keeps the focused section link mounted across same-session navigation", async () => {
     let resolve!: (response: Response) => void;
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ contexts: [venue] })).mockReturnValueOnce(new Promise<Response>((done) => { resolve = done; })));
+    stubWorkspaces(Response.json({ contexts: [venue] }), new Promise<Response>((done) => { resolve = done; }));
     const container = await mount(); const link = container.querySelector<HTMLAnchorElement>('nav a')!; link.focus();
     const root = roots[roots.length - 1]; route.pathname = "/pilot/count";
     await act(async () => root.render(<WorkspaceNavigation />));
@@ -83,7 +89,7 @@ describe("authenticated workspace navigation", () => {
     class Channel { onmessage: ((event: MessageEvent) => void) | null = null; close = vi.fn(); postMessage = vi.fn(); constructor() { channels.push(this); } }
     vi.stubGlobal("BroadcastChannel", Channel);
     let resolve!: (response: Response) => void;
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ contexts: [venue] })).mockReturnValueOnce(new Promise<Response>((done) => { resolve = done; })));
+    stubWorkspaces(Response.json({ contexts: [venue] }), new Promise<Response>((done) => { resolve = done; }));
     const container = await mount(); expect(container.textContent).toContain("Dining room");
     await act(async () => channels[0].onmessage?.(new MessageEvent("message", { data: { type: "session-changed", sender: "another-tab" } })));
     expect(container.textContent).not.toContain("Dining room");
@@ -93,7 +99,7 @@ describe("authenticated workspace navigation", () => {
     route.pathname = "/pilot/collection"; route.query = `tenantId=${personal.tenantId}`;
     let resolve!: (response: Response) => void;
     const pending = new Promise<Response>((done) => { resolve = done; });
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ contexts: [personal] })).mockReturnValueOnce(pending));
+    stubWorkspaces(Response.json({ contexts: [personal] }), pending);
     const container = await mount(); expect(container.textContent).toContain("Private owner");
     await act(async () => announcePilotSessionChange());
     expect(container.textContent).not.toContain("Private owner"); expect(container.querySelector("select")).toBeNull();
@@ -101,12 +107,11 @@ describe("authenticated workspace navigation", () => {
     expect(container.querySelector("nav")).toBeNull();
   });
   it("still hard-hides navigation labels on the bridge's soft visibility reason", async () => {
-    let release!: (response: Response) => void, entered!: () => void;
-    const pending = new Promise<Response>(resolve => { release = resolve; }), requested = new Promise<void>(resolve => { entered = resolve; });
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ contexts: [personal] })).mockImplementationOnce(() => { entered(); return pending; }));
+    let release!: (response: Response) => void;
+    stubWorkspaces(Response.json({ contexts: [personal] }), new Promise<Response>(resolve => { release = resolve; }));
     route.pathname = "/pilot/collection"; route.query = `tenantId=${personal.tenantId}`;
     const container = await mount(); expect(container.textContent).toContain("Private owner");
-    await act(async () => { Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" }); document.dispatchEvent(new Event("visibilitychange")); }); await requested;
+    await act(async () => { Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" }); document.dispatchEvent(new Event("visibilitychange")); });
     expect(container.textContent).not.toContain("Private owner"); expect(container.querySelector("select")).toBeNull();
     await act(async () => release(Response.json({ contexts: [personal] }))); expect(container.textContent).toContain("Private owner");
   });

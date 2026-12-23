@@ -1,38 +1,115 @@
-# Candidate local setup
+# Local setup
 
-This is the canonical local setup runbook for `ZeroSum-Solutions/terroir-app`.
-It replaces the inherited reset-and-seed instructions. The legacy checkout and its
-running stack must remain untouched.
+The guide to the local stack `terroir-rebuild-local`: one Supabase stack, shared by every
+checkout on the machine, holding made-up data only. Run every command from the repository
+root. The commands were checked against the scripts they name; a script's own refusal
+text wins over this page, with one exception: a refusal that suggests `--recreate` is not
+permission to reset. The warning below still applies.
 
-## Current admission
+> **Never reset without cause.** `pnpm db:bootstrap --recreate` stops this project's stack
+> and deletes its volumes. Every row goes, for every checkout and for the private address
+> below. Read the refusal first; most have a smaller fix. Do not recreate while the ownership
+> check fails or its cause is unknown: first find out whose stack it is and why it was refused.
+> Tell anyone else who is using the stack. If a row matters, make a backup and verify it first
+> ([backup-restore.md](backup-restore.md) says how far those commands are proven). Never stop,
+> reset or reuse another project's stack to clear a conflict.
 
-The owner-started overnight session at `2026-09-06T07:49:33Z` admits the bounded
-candidate-only local operations in the
-[audited overnight contract](../plans/2026-09-06-overnight-session/README.md):
-branch/worktree edits, conventional commits, guarded builds/tests, creation and
-operation of only the verified `terroir-rebuild-local` services on their assigned
-583xx ports and loopback-only network, additive local migrations, candidate local
-type generation, and dedicated synthetic fixtures/rehearsals. It does not admit
-legacy, hosted, real-user, merge, deployment, paid-service, or external-contact
-operations. No live result is inferred from this admission; each layer still needs
-captured proof.
+## What works today
 
-Earlier V0 local isolation rails were source-verified on
-`rebuild/pilot-contract-local-isolation`. Clean dependency installation with the
-frozen lockfile and lifecycle scripts disabled completed there, along with pure
-guard tests, static TypeScript/ESLint checks and focused non-live contracts.
+| To do this | Run | Rows left behind |
+|---|---|---|
+| Check the stack | `pnpm db:migrate --dry-run` | None |
+| Start the app on `http://127.0.0.1:3140` | `bash scripts/local/dev-local.sh` | Whatever you do in the app |
+| Add a restaurant to show | `pnpm demo:restaurant provision` | All of it. `pnpm demo:restaurant retire` blocks the sign-ins; the stock history stays |
+| Serve a private address | `bash scripts/local/serve-private.sh --origin=https://<name>.ts.net:<port>` | Whatever people do in the app |
+| Run every forward SQL suite | `pnpm db:test:forward` | None from a run that passes |
+| Prove the listed down migrations | `pnpm db:test:rollback` | None |
+| Run the concurrency source contracts | `pnpm db:test:concurrency` | None; it uses no database |
+| Run one SQL suite | `pnpm verify:phase supabase/tests/<name>.test.sql` | None from a forward suite |
+| Run one live suite | `pnpm verify:phase src/<path>-live.test.ts` | Some. A run that commits stock or makes an agent proposal keeps its people, venue and rows |
+| Run a browser spec | `pnpm verify:phase e2e/pilot-scope.test.ts` | None when it finishes |
+| | `pnpm verify:phase e2e/pilot-receiving.test.ts` | Stock history, with its people and venue |
+| | `pnpm verify:phase e2e/pilot-proposal-receiving.test.ts` | Stock history, with its people and venue |
+| Measure a very large venue | `scripts/local/load-large-venue.mts`, as [assistant-evals.md](../evals/assistant-evals.md#large-venue-load) says | Thousands of stock rows, for good. Not yet proven on this stack |
 
-The [activation plan](../plans/2026-09-05-rebuild-activation/README.md) and
-[state ledger](../plans/2026-09-05-rebuild-activation/state.json) own scope, timing
-and operation admission. They distinguish the approved supervised pilot from
-complete-release acceptance. This runbook does not activate a later operation.
+A SQL suite can also advance a sequence, which no rollback puts back. A run stopped part way
+can leave more than the table says; see
+[Maintenance of retained and leftover runs](#maintenance-of-retained-and-leftover-runs).
+[sql-suites.md](sql-suites.md) explains the SQL modes.
+
+### Check the stack
+
+`pnpm db:migrate --dry-run` is the fullest check that writes nothing to the database. It
+takes the stack lock, checks the status, network, containers and database address, then
+compares the recorded migrations with this checkout. It needs `psql` on `PATH`. A healthy
+stack ends with `nothing to apply; schema_migrations matches all N migrations of this
+checkout`.
+
+| What it says | What to do |
+|---|---|
+| The stack is locked | Wait. Clear the lock only as [the stack lock](#the-stack-lock) says |
+| It plans one to three migrations | This checkout is ahead. Read [local-migrate.md](local-migrate.md) before you apply them |
+| The history is not an exact prefix of this checkout | Update the checkout first; the stack may be ahead of it. Another checkout may have applied its own migration for a live session: wait, and never revert it ([local-migrate.md](local-migrate.md)). A stack built before file text was recorded is refused the same way; see [Migration history](#migration-history) |
+| More than three are pending | The stack is too old to bring forward here. A rebuild is the way on; read the warning above |
+| The status, network or a container cannot be verified | The stack is stopped, missing or not this project's. Find out which before anything else; this is not a reason to recreate. See [Build the stack](#build-the-stack) |
+
+To check the configuration alone, with no stack running:
+
+```bash
+bash scripts/local/candidate-env.sh node scripts/local/candidate-target.mjs config
+```
+
+### Build the stack
+
+`pnpm db:bootstrap` starts the stack and applies every migration, on a machine that has none.
+It refuses anything that is not empty: a stopped stack, leftover volumes, or any recorded
+migration, table, account or stored file. No command in this repository starts a stopped
+stack again and keeps its data. `--recreate` is the only flag, and it deletes that data first,
+so use it only when the warning at the top is met. If the stack is stopped, check first that no
+other program holds its 583xx ports: the volumes are deleted before the start can fail on a
+busy port.
+
+After a schema change, `pnpm db:types` writes `src/types/database.ts` from the running stack
+and `pnpm db:types --check` only compares. Both need the pinned generator image; the refusal
+names it. Do not use the older `types:gen` and `types:check:local` scripts for this file:
+the installed CLI writes a different shape that fails the type check.
+
+### Start the app
+
+```bash
+bash scripts/local/dev-local.sh
+TERROIR_AGENT_MODEL=guided-demo bash scripts/local/dev-local.sh   # Ask Terroir answers from the keyless demo
+```
+
+The launcher takes no arguments. It checks that the running stack is this one, that its API
+and database listen on this machine only, and that port 3140 is free. Then it runs
+`next dev`. Sign in with one of the accounts from the [demo restaurant](#demo-restaurant).
+
+### The stack lock
+
+These commands share one lock for the whole machine, `~/.cache/terroir-rebuild/db.lock`:
+`db:bootstrap`, `db:migrate`, `db:types`, `db:test:forward`, `db:test:rollback`,
+`demo:restaurant`, `agent:viewer`, `scripts/backup/backup-local.mjs`,
+`scripts/local/load-large-venue.mts`, and `verify:phase` when it is given SQL, a live suite
+or a browser spec. A busy lock is never taken over. The refusal names its owner and the one
+`rm -rf` command that clears it. Use that command only when the owner is gone, and read
+"A kept lock" below first if the owner was a browser run.
+
+### What `verify:phase` accepts
+
+Exact file paths, in any mix but one: browser specs and live suites need separate commands.
+SQL files must be under `supabase/tests/`, and not down assertions, fixtures or concurrency
+scripts. Any other file is run as a unit test, without the stack. A directory is refused.
+`--project=<name>` is accepted with a browser spec, but `playwright.config.ts` declares no
+projects, so leave it out. For `--allow-legacy-history`, see
+[Migration history](#migration-history).
 
 ## Candidate identity
 
 [scripts/local/candidate-target.mjs](../../scripts/local/candidate-target.mjs)
 checks the declared identity against [supabase/config.toml](../../supabase/config.toml).
-These are configured targets, not evidence of running services or free ports.
-Recheck availability before any admitted process binds them.
+These are configured addresses, not proof that a service runs. `pnpm db:bootstrap` asks
+the Supabase CLI to leave out Studio, analytics, the edge runtime and the pooler.
 
 | Service | Candidate target |
 |---|---|
@@ -47,65 +124,31 @@ Recheck availability before any admitted process binds them.
 | Edge inspector | Port `58328` |
 | Pooler | Port `58329` (disabled in configuration) |
 
-The old `terroir-vw-local` identity and its 573xx endpoints are forbidden targets.
-A loopback hostname alone is insufficient. API and direct PostgreSQL destinations
-must both match the candidate; an approved API URL cannot bless a different SQL
-connection. The SQL guard also rejects `PG*` environment overrides.
+The old `terroir-vw-local` stack and its 573xx addresses are forbidden targets. A loopback
+name alone is not enough: the API and the database must both be this stack's, so an approved
+API address does not excuse another database. `PG*` environment variables are refused too.
+
+Never link the Supabase CLI to a hosted project (`supabase link`), never run a hosted
+`db push`, and never write to a hosted database. [AGENTS.md](../../AGENTS.md), "Local
+database", has the rule. Apply a schema change to this stack only with `pnpm db:migrate`
+or `pnpm db:bootstrap`.
 
 ## Clean execution
 
-Run admitted commands from the repository root through
-[scripts/local/candidate-env.sh](../../scripts/local/candidate-env.sh).
-The wrapper supplies a small environment allowlist, omits inherited provider and
-Sentry credentials, and refuses runtime dotenv files. It is an environment boundary,
-not authorization to execute an arbitrary command.
-
-Do not create or copy runtime dotenv files. The two committed templates contain
-empty values and are not a bootstrap configuration. Do not inherit legacy database
-keys, provider keys, hosted project links or Sentry destinations. The old Sentry
-build upload target has been removed; no replacement telemetry destination is
-admitted.
-
-With the already-installed dependencies, these checks are admitted:
+Run other tools through [scripts/local/candidate-env.sh](../../scripts/local/candidate-env.sh).
+The `pnpm` commands and shell scripts in the table above already do. The wrapper passes on a
+short list of variables, drops provider and Sentry keys, and refuses to run while a runtime
+dotenv file exists. Do not create one, or copy the two committed templates: their values are
+empty on purpose. The wrapper is a clean environment, not permission for any command.
 
 ```bash
-bash scripts/local/candidate-env.sh node scripts/local/candidate-target.mjs config
-bash scripts/local/candidate-env.sh node --test scripts/local/candidate-target.test.mjs
 bash scripts/local/candidate-env.sh pnpm exec tsc --noEmit
 bash scripts/local/candidate-env.sh pnpm lint
+bash scripts/local/candidate-env.sh pnpm exec vitest run <test files>
 ```
 
-After an admitted candidate schema change, generate and compare the local types
-through the same clean wrapper:
-
-```bash
-bash scripts/local/candidate-env.sh node scripts/generate-supabase-types.mjs --local --candidate
-bash scripts/local/candidate-env.sh pnpm run types:check:local -- --candidate
-```
-
-Candidate generation requires both flags, pins the database destination to the
-guarded candidate on port 58322, rejects inherited provider and PostgreSQL
-variables, and does not pass linked or project-ID selection. The drift check uses the
-same candidate mode and restores the generated file after comparison. Record the
-generated-file hash before and after both commands.
-
-Record command results and explicit skips in the activation evidence. Do not turn
-these static/pure checks into a claim that Docker, database permissions, restore or
-the application works. Focused non-live contract checks must use the task's reviewed
-file list; the full live suite is not admitted by this section.
-
-## Prepared wrappers and disabled bootstrap
-
-[scripts/local/dev-stack.sh](../../scripts/local/dev-stack.sh) now refuses to run.
-It no longer creates dotenv files, resets the database or seeds users. Do not
-restore its old all-in-one behavior or follow the inherited teardown/reset recipe.
-
-[scripts/local/dev-local.sh](../../scripts/local/dev-local.sh) and its
-[Node launcher](../../scripts/local/dev-local.mjs) are prepared for a later admitted
-start. They require clean execution, verify API/SQL values returned by local status,
-check the database container's project label and loopback-only SQL bindings, and reserve app
-port 3140 without accepting port overrides. Their startup tests use mocked CLIs,
-so a passing test does not prove an actual Next.js, Docker or Supabase launch.
+Run this way, Vitest has no live variables, so every live suite is skipped. Never report such
+a run as proof of database behavior.
 
 ## Private production-mode address
 
@@ -118,6 +161,8 @@ bash scripts/local/serve-private.sh --origin=https://<name>.ts.net:<port>
 tailscale serve --bg --https=<port> http://127.0.0.1:3145
 ```
 
+- Sign-in tries are counted by the address `tailscale serve` writes in `X-Forwarded-For`.
+  The start script sets this. Do not put another proxy in front.
 - The origin is fixed when the app is built. A different address needs a new start.
 - Use `tailscale serve` only. Never use `tailscale funnel`: it makes the address public.
 - Put `TERROIR_AGENT_MODEL=guided-demo` in front to answer Ask Terroir from the keyless demo.
@@ -144,14 +189,7 @@ as a live suite.
   empties everything else in it too.
 - Every name is invented. Never add a real producer, supplier or person to the plan.
 
-**Phase 0 commands** (`pnpm db:bootstrap [--recreate]`, `pnpm db:types [--check]`,
-`pnpm verify:phase <paths> [--project=<name>]`) share one host-wide lock,
-`~/.cache/terroir-rebuild/db.lock`. A busy lock is never taken over: the refusal
-names its owner and the one `rm -rf` command that clears it. A plain
-`db:bootstrap` only builds from empty (no `schema_migrations`, nothing in `public`,
-no `auth.users` rows, no `storage.objects`); `--recreate` first stops this
-project's stack and removes its volumes. After a `pilot_commit_receipt` run the
-ledger keeps immutable rows, so run `supabase/tests/*.sql` right after a bootstrap.
+## Live suites and browser specs
 
 Live Vitest suites (`src/**/*-live.test.ts` that import the shared pilot fixture and pass
 the admission scan below) run only through `pnpm verify:phase <file>`; `pnpm agent:viewer`
@@ -242,6 +280,20 @@ What a browser run does not cover:
 - The two receiving specs commit stock history, which no role can delete, so their rows
   stay when they pass.
 - The other e2e files and `e2e/next-ten` have no way onto this stack.
+
+## Prepared wrappers and disabled bootstrap
+
+[scripts/local/dev-stack.sh](../../scripts/local/dev-stack.sh) refuses to run. It used to
+write dotenv files, reset the database and seed users. Do not bring that back, and do not
+follow the old teardown and reset recipes.
+
+The older seeders are not admitted for this stack: the `supabase:seed:local*` and
+`prodshape:*` scripts in `package.json`, and
+[seed-lwin-catalog.sh](../../scripts/local/seed-lwin-catalog.sh),
+[seed-xwines-ratings.sh](../../scripts/local/seed-xwines-ratings.sh),
+[relink-demo-identities.sh](../../scripts/local/relink-demo-identities.sh) and
+[seed-catalog-imagery.mjs](../../scripts/local/seed-catalog-imagery.mjs). For data to look at,
+use the demo restaurant.
 
 Withheld from the stack, and refused by `pnpm verify:phase` before it takes the lock:
 
@@ -458,6 +510,8 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
 - `scripts/run-live-import-timing.ts`, which takes the same exact target check and has no
   runner that issues it a marker.
 
+## Fixture checks and the undo journal
+
 The fixture refuses live variables without a marker that matches the runner's record
 ([live-verification.mjs](../../scripts/local/live-verification.mjs)). Before every
 owner SQL statement it re-checks the record, the lock holder and the URLs, and each
@@ -532,8 +586,8 @@ scope rows stay. Leftovers accumulate, so on the local stack only, under the loc
    only while the run's operating group is absent; a group that exists means the
    provisioning committed, and the record is refused.
 4. Retained runs are not removed piecemeal: their ledger rows are immutable. When they
-   get in the way, rebuild the local stack with `pnpm db:bootstrap --recreate` (this
-   project's stack only), then rerun the live suites.
+   block work and the warning at the top of this page is met, rebuild the local stack with
+   `pnpm db:bootstrap --recreate` (this project's stack only), then rerun the live suites.
 5. A witness whose token the agent viewer run record lists is removed by
    `pnpm agent:viewer cleanup`: it checks that the user still holds the witness email
    (or is gone) and that no one but the witness user is a member of a restaurant with
@@ -566,98 +620,6 @@ any field is refused. To clear it, on the local stack only and while holding the
    entry in place.
 5. Run `pnpm verify:phase` again and confirm the journal line reads `restored 0`.
 
-Details and gate results: [STATUS.md](../plans/2026-11-22-ai-forward-build/STATUS.md).
-
-All catalog, prodshape and demo seeders remain unadmitted. Repairs to the direct
-SQL guards in [seed-lwin-catalog.sh](../../scripts/local/seed-lwin-catalog.sh),
-[seed-xwines-ratings.sh](../../scripts/local/seed-xwines-ratings.sh),
-[relink-demo-identities.sh](../../scripts/local/relink-demo-identities.sh) and
-[seed-catalog-imagery.mjs](../../scripts/local/seed-catalog-imagery.mjs) do not authorize loading
-catalog data or creating pilot records. The inherited seed and backup runbooks are
-reference material until their actual candidate consumers are reviewed.
-
-## Admitted overnight foundation steps
-
-The overnight admission permits guarded candidate builds, Supabase local start,
-additive local migrations, local candidate type generation and synthetic local tests
-under this runbook. The active run is forward-only and does not plan or need a reset.
-The audited plan preserves one contingency: a candidate reset may be separately
-admitted only for this run's exact manifest-verified stack and disposable synthetic
-data after ownership, target and recovery/checkpoint implications are recorded. The
-inherited reset/seed bootstrap remains forbidden. This runbook does not permit
-`supabase link`, hosted `db push`, arbitrary seeders, hosting connections or GitHub
-Actions activation. Before the synthetic start, verify candidate ports, container identity,
-configuration, exclusive lease and a clean environment. Verify loopback publication
-before fixtures or an application launch. The app launcher refuses wildcard/LAN SQL
-bindings. Do not stop or reset another stack to clear a conflict.
-
-The controlled first start enables live permission and restore testing; those tests
-are not prerequisites to starting the stack that must run them. After that start,
-prove two-business/two-venue denial, revocation, identity handling and recovery
-against the named candidate destination. Record exact source/environment identity,
-commands, results and limitations before admitting receiving work or real users.
-The [foundation checklist](../plans/2026-09-05-rebuild-activation/README.md#3-prove-the-candidate-foundation)
-owns those exit criteria. No live recovery or pilot acceptance is claimed here.
-
-## September 6 overnight runtime checkpoint
-
-O2 started at `2026-09-06T07:54:31Z` and reached `VERIFIED_LOCAL` at
-`2026-09-06T07:56:57Z`. The run disabled automatic seed, started the candidate
-through `candidate-env.sh` on `terroir-rebuild-local-loopback`, and verified the
-project labels, exact network, loopback publication, server-reported API/SQL targets,
-Auth/API health and SQL roundtrip. The inherited migrations replayed through `0150`;
-the empty candidate had zero restaurants, memberships, reason codes and wine notes,
-22 descriptors, two storage buckets and one local cleanup cron job. No application,
-pilot Auth user, arbitrary seeder or legacy mutation ran.
-
-Storage required Postgres Meta and analytics as transitive services despite their
-requested exclusions. The observed eight-container stack used about 1.11 GiB. The
-exact IDs, images, bindings and private-log hashes are in the
-[run resource manifest](../plans/2026-09-06-overnight-session/runs/20260906T074933Z/resource-manifest.json).
-O1 later proved the candidate route containment boundary. O3 then applied the
-`0151` schema locally and recorded 42 forward SQL assertions, 12 transactional
-down assertions, rollback, and a repeated 42-assertion forward run. Its guarded
-real-Auth fixture passed five selected tests with real local GoTrue sign-in and
-PostgREST user JWTs. Three failed setup attempts and five passing batches retained
-56 synthetic Auth users, restaurants, and memberships plus 392 reason codes. The
-run also recorded that it missed the required re-plan after the first two failures;
-later passes do not erase that process deviation.
-
-The candidate type commands above passed 19 focused contracts and left
-`src/types/database.ts` unchanged. The generated output contains all ten `0151`
-tables, both approved-catalog views, and four `vintage_kind` declarations.
-
-The Auth proof remains valid. Its Vitest registration
-(`src/test/fixtures/pilot-live.test.ts`) is gated behind `RUN_PILOT_LIVE_TESTS=1`
-(commit 553b810): without that opt-in Vitest still loads the file but every live
-assertion reports as skipped, so ordinary discovery never executes a live
-assertion. To confirm, run
-`bash scripts/local/candidate-env.sh pnpm exec vitest run src/test/fixtures/pilot-live.test.ts`
-and check that every test is reported skipped. Do not run or cite a broad
-`pnpm test` as an O3 integration pass; the integration closes only with an
-opted-in run against an admitted candidate runtime.
-
-O4 proceeded under the controller's narrower dependency disposition because its
-targeted route tests and Playwright path import the frozen fixture helper directly;
-they do not execute the quarantined Vitest file. Its static checks passed, but the
-browser checkpoint did not. Four attempts each failed one test and strict-skipped
-five. The final attempt reached session 200, catalog 200, assigned A1 scope, and
-five rows without proving the visible catalog. No approved post-login screenshot
-was captured, and the visual review adapter did not run. O4 runtime and visual
-acceptance are quarantined or unverified. Independent source review also found that
-the shared browser sign-in helper expects a catalog 200 response for actors whose
-correct result is 403, so the denied-actor case cannot pass as written. The source
-checkpoint is `2f136375a663badc2a2a938460e810d6f90fea0e`; it is not a browser or
-pilot acceptance checkpoint.
-
-At shutdown, the run verified the exact eight candidate container IDs and twelve
-legacy IDs before stopping seven non-database candidate services and then the
-candidate database. All candidate containers, volumes, and the loopback network
-were retained. The twelve legacy containers remained running with the same IDs and
-`StartedAt` values, and port 3140 was free. No restart or restore was run or claimed.
-Recovery, hosted pilot, broad test integration, full-gate, merge, deployment, and
-production acceptance remain pending.
-
 ## Migration 0166 under `supabase start`
 
 Supabase CLI 2.121 `supabase start` failed on `0166_pos_effective_mappings.sql`: the file
@@ -688,9 +650,9 @@ them. Rebuild them rather than editing the recorded hash.
 past 0166 (`supabase db reset` applied 0001 to 0169 on 2026-12-16), but it records each
 migration as split statements, which the bootstrap history check and
 `scripts/local/verify-phase.mjs` do not accept. A stack the bootstrap built before this
-change records the old text of 0166 and is refused the same way. Rebuild either with
-`pnpm db:bootstrap --recreate`, which removes this project's volumes and any synthetic
-data in them.
+change records the old text of 0166 and is refused the same way. Once the warning at the top
+of this page is met, rebuild either with `pnpm db:bootstrap --recreate`, which removes this
+project's volumes and any synthetic data in them.
 
 ### Migration history
 

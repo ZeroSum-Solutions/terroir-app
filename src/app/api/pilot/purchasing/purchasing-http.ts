@@ -4,6 +4,7 @@ import {
   DEFAULT_WINDOW_DAYS, purchasingResponseSchema, windowDaysSchema, type WindowDays,
 } from "@/domains/analytics/market/history";
 import { sameScope } from "@/domains/custody/contract";
+import { noteFailure } from "@/lib/observability/note-failure";
 import { NO_STORE, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
 
 const TOO_MUCH_HISTORY = "There is too much history here to add up in one go, so no figures are shown. A shorter period may work.";
@@ -63,6 +64,7 @@ export async function purchasingGet(request: Request): Promise<Response> {
     }
     return Response.json(body, { headers: NO_STORE });
   } catch (error) {
+    noteFailure(error);
     console.error("[pilot/purchasing] read failed", error instanceof Error ? error.name : "unknown");
     return pilotJson("Purchasing figures are temporarily unavailable. Try again.", 503);
   }

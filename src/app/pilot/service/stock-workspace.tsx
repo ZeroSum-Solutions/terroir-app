@@ -7,6 +7,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { sameScope, type CustodyScope } from "@/domains/custody/contract";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import type { AvailabilityReadState } from "@/domains/custody/availability";
+import { useRetryOnReconnect } from "../shell/connection-notice";
 import { StockBrowserPanel } from "./stock-browser";
 import { loadStock, loadStockNaming, type FinishedUnread, type StockLoad, type VenueSelection } from "./physical-client-api";
 
@@ -79,12 +80,13 @@ export function StockWorkspaceLoader({ initialScope, children, preserveOnRefresh
   const failed = current?.kind === "unavailable" || current?.kind === "too-large";
   const data = current?.kind === "loaded" ? current.data
     : (!current || failed) ? retained : undefined;
+  useRetryOnReconnect(!data && current?.kind === "unavailable", refresh);
   // Stock past the cap is refused only after access is confirmed, so it ends the check as well.
   const hidden = request.verifyVisibility && current?.kind !== "loaded" && current?.kind !== "too-large";
   const currentGeneration = access.generation;
   useLayoutEffect(() => { access.grant(current?.kind === "loaded"); }, [access, current, currentGeneration]);
   const allowed = current?.kind === "loaded";
-  const lease = useMemo(() => ({ access, generation: currentGeneration, allowed }), [access, currentGeneration, allowed]);
+  const lease = useMemo(() => ({ access, generation: currentGeneration, allowed, hidden }), [access, currentGeneration, allowed, hidden]);
   const finishedUnread = current?.kind === "loaded" ? current.finishedUnread : undefined;
   if (data) {
     const readState = current?.kind === "loaded" ? "current" : failed ? "stale" : "refreshing";

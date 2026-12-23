@@ -38,7 +38,8 @@ const requiredContracts = [
   "src/test/contracts/playwright-safety.test.ts",
 ];
 const lintPaths = [
-  "src/app/login", "src/app/api/pilot", "src/adapters/pilot", "src/adapters/agents", "src/lib/pilot", "src/lib/auth",
+  "src/app/login", "src/app/api/pilot", "src/adapters/pilot", "src/adapters/agents", "src/adapters/sales",
+  "src/lib/pilot", "src/lib/auth", "src/lib/security",
   "src/lib/api-route-inventory", "src/components/terroir-ui", "src/test/next-ten", "src/test/contracts", "src/app/pilot",
   "src/domains/personas", "src/domains/pilot", "src/domains/custody", "src/domains/agents",
   "scripts/release/rebuild-preflight.mjs", "scripts/release/rebuild-preflight.test.mjs",
