@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { packNotation } from "./delivery-import";
 import { matchDeliveryRows, readRowText } from "./match-rows";
 import type { ApprovedCatalogRow } from "./types";
 
@@ -30,6 +31,11 @@ describe("readRowText", () => {
   });
 });
 
+it("reads each row by itself, whatever row came before", () => {
+  for (const [text, volumeMl, pack] of [["Example Estate Very Long Name Red 2019 12x750ml", 750, true], ["Red 6x750", 750, true], ["Red 750ml x 6", 750, true], ["Red 2019", null, false], ["Red 6x375", 375, true]] as const) {
+    expect(readRowText(text).volumeMl).toBe(volumeMl); expect(packNotation(text) !== null).toBe(pack);
+  }
+});
 it("reads no size out of a name with an apostrophe", () => {
   for (const text of ["No 1 L'Eglise 2019", "No 1 L’Eglise 2019"]) expect(readRowText(text)).toMatchObject({ volumeMl: null, words: ["no", "1", "eglise"] });
 });

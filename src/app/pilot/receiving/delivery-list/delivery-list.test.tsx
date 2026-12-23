@@ -199,6 +199,8 @@ describe("a delivery the server or the list says no to", () => {
     expect(row(2).textContent).toContain("Choose the wine that came instead."); expect(row(2).textContent).not.toContain("Goes in as"); expect(row(3).textContent).toContain("Goes in as");
     await reload(); expect(row(2).textContent).not.toContain("Goes in as");
     await click("Use Example Estate River Red · 2019 · 750 ml bottle for row 2"); expect(row(2).textContent).toContain("Goes in as");
+    // The person chose that one, so it stays.
+    await reload(); expect(row(2).textContent).toContain("Goes in as");
   });
   it("offers wines for the supplier's own words, and fills nothing in once the person searched for something else", async () => {
     matchStatus = 404; await load(invoice); await click("Match row 2 to a wine"); await type("#receiving-query", "Hill White"); await click("Match row 3 to a wine");

@@ -11,6 +11,9 @@ import { loadMatches, type RowMatchView } from "./match-api";
 type Delivery = ReturnType<typeof useDeliveryReview>;
 export type Suggestions = { state: "loading" | "ready" | "unavailable"; of: (row: DeliveryRow) => RowMatchView | null; retry: () => void };
 
+/** The key each row got with a wine that was filled in for it. Kept while the page is open, because the list can close and open again. */
+const FILLED = new Map<string, string>();
+
 /** The supplier's own words. What a person typed into the entry form is a search, not what the list says. */
 const listed = (row: DeliveryRow) => (row.sourceProduct.trim() ? row.sourceProduct : row.product).trim();
 
@@ -32,7 +35,7 @@ function questions({ draft }: Delivery): MatchQuestion[] {
 export function useSuggestions(scope: PilotScopeView, delivery: Delivery, hold: boolean): Suggestions {
   const [answer, setAnswer] = useState<{ matches: Map<string, RowMatchView> | null } | null>(null);
   const [round, setRound] = useState(0);
-  const deliveryRef = useRef(delivery), scopeRef = useRef(scope), filled = useRef(new Map<string, string>());
+  const deliveryRef = useRef(delivery), scopeRef = useRef(scope);
   useEffect(() => { deliveryRef.current = delivery; scopeRef.current = scope; });
   useEffect(() => {
     let live = true;
@@ -41,12 +44,12 @@ export function useSuggestions(scope: PilotScopeView, delivery: Delivery, hold: 
       if (!live) return;
       const { draft, changeRows } = deliveryRef.current, sure = (row: DeliveryRow) => { const match = matches?.get(row.id); return match?.preselected ? match.suggestions[0].candidate : null; };
       const open = (draft?.rows ?? []).filter((row) => row.status === "review");
-      // A wine filled in before the page was reloaded is known by being the same one.
-      for (const row of open) if (row.operationKey && row.candidate && row.candidate.approvalId === sure(row)?.approvalId) filled.current.set(row.id, row.operationKey);
+      // A wine filled in before the page was reloaded is known by being the same one. On a substituted row it is the person's own choice.
+      for (const row of open) if (row.disposition !== "substitution" && row.operationKey && row.candidate && row.candidate.approvalId === sure(row)?.approvalId) FILLED.set(row.id, row.operationKey);
       const fill = open.filter((row) => row.candidate === null && row.id !== draft?.activeRowId && row.disposition !== "substitution" && row.product === row.sourceProduct && sure(row));
       if (fill.length) {
         const keys = new Map(fill.map((row) => [row.id, crypto.randomUUID() as string]));
-        if (changeRows(fill.map((row) => row.id), (row) => editDeliveryRow(row, { candidate: sure(row), operationKey: keys.get(row.id)! }))) for (const [id, key] of keys) filled.current.set(id, key);
+        if (changeRows(fill.map((row) => row.id), (row) => editDeliveryRow(row, { candidate: sure(row), operationKey: keys.get(row.id)! }))) for (const [id, key] of keys) FILLED.set(id, key);
       }
       setAnswer({ matches });
     });
@@ -55,7 +58,7 @@ export function useSuggestions(scope: PilotScopeView, delivery: Delivery, hold: 
   const draft = delivery.draft;
   useEffect(() => {
     if (hold || !answer) return;
-    const wrong = (draft?.rows ?? []).filter((row) => row.status === "review" && row.disposition === "substitution" && row.operationKey !== null && filled.current.get(row.id) === row.operationKey);
+    const wrong = (draft?.rows ?? []).filter((row) => row.status === "review" && row.disposition === "substitution" && row.operationKey !== null && FILLED.get(row.id) === row.operationKey);
     if (!wrong.length) return;
     let live = true;
     void Promise.resolve().then(() => { if (live) deliveryRef.current.changeRows(wrong.map((row) => row.id), (row) => editDeliveryRow(row, { candidate: null, operationKey: null })); });
