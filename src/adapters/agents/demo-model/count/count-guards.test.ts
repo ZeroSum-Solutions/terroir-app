@@ -108,6 +108,13 @@ describe("a count in cases, or of open bottles", () => {
     }
   });
 
+  it.each([
+    "I counted 24 bottles (2 cases) of Nebbiolo", "I counted 2 cases and 3 bottles of Nebbiolo", "I counted 2 full cases of Nebbiolo", "I counted 2 Nebbiolo cases",
+    "I counted 3 of the open Nebbiolo bottles", "I counted 3 bottles of Nebbiolo that are open", "I counted 2 of the cases of Nebbiolo", "I counted 12 bottles in 1 case of Nebbiolo",
+  ])("prepares nothing for “%s”", async (said) => {
+    expect((await converse([said], only(lot(3, 1, 24, NEBBIOLO)))).counts).toEqual([]);
+  });
+
   it("takes the number of bottles said next", async () => {
     for (const next of ["24", "24 bottles", "it was 24 bottles"]) {
       expect((await converse(["I counted 2 cases of Nebbiolo", next], nebbiolo)).counts, next).toEqual([sealed(3, 1, 24)]);
@@ -124,6 +131,18 @@ describe("a count in cases, or of open bottles", () => {
     const data = only(lot(1, 1, 5, OLD), lot(2, 1, 6, NEW));
     for (const next of ["2 cases of the 2020", "the 2020, 2 cases", "I counted 2 cases of the 2020", "2 crates of the 2020", "I counted 2 crates of the 2020", "2 boxes of the 2020", "I counted 3 open bottles of the 2020", "3 open bottles of the 2020", "I counted 2 cases of Reserve"]) {
       expect((await converse(["I counted 4 bottles of Reserve", next], data)).counts, next).toEqual([]);
+    }
+  });
+
+  it("never takes a number of cans or cases for bottles later on", async () => {
+    const data = only(lot(1, 1, 5, OLD), lot(2, 1, 6, NEW));
+    for (const unit of ["cans", "kegs", "boxes", "cases", "crates"]) {
+      for (const said of [`2 ${unit}`, `2 ${unit} of the 2020`, `no, it was 2 ${unit}`, `yes, 2 ${unit}`]) {
+        for (const first of ["I counted 4 bottles of Reserve", "I counted 9999 bottles of Reserve"]) {
+          const { counts } = await converse([first, said, "the 2020", "yes"], data);
+          expect(counts.flat().filter((item) => "countedPackages" in item && item.countedPackages === 2), `${first} / ${said}`).toEqual([]);
+        }
+      }
     }
   });
 
@@ -151,6 +170,10 @@ describe("a wine with such a word in its name", () => {
     expect(cases.counts).toEqual([sealed(lotN, 1, 24)]);
   });
 
+  it("takes such a name said while another count is open as a new count", async () => {
+    expect((await converse(["I counted 2 cases of Syrah", "I counted 4 bottles of Case"], cellar)).counts).toEqual([sealed(4, 1, 4)]);
+  });
+
   it("asks when the word could be the unit", async () => {
     const { last, counts } = await converse(["I counted 4 Open Road"], cellar);
     expect(counts).toEqual([]);
@@ -167,6 +190,14 @@ describe("a wine with such a word in its name", () => {
     }
     const onPage = await converse(["I counted 4 bottles of Case"], cellar, { entity: { kind: "wine", id: BASSE.wineId } });
     expect(onPage.counts).toEqual([sealed(4, 1, 4)]);
+  });
+
+  it("asks when the word is there twice, once as the unit", async () => {
+    for (const said of ["I counted 2 of the case of Case Basse", "I counted 2 of the open Open Road"]) {
+      const { last, counts } = await converse([said], cellar);
+      expect(counts, said).toEqual([]);
+      expect(last, said).toContain("single sealed bottles");
+    }
   });
 
   it("still counts what is left in ml", async () => {

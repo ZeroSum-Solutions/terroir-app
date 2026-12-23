@@ -67,10 +67,11 @@ function which(lead: Lead, candidates: readonly CountCandidate[]): ModelStep {
   return { kind: "say", text: [`${opening} Answer with the vintage, the place or the code in brackets:`, ...listOf(candidates)].join("\n") };
 }
 
-/** Whether the wine's name has each of these as a word of its own: "Case Basse" has "case". */
+/** Whether the wine's name has each of these as a word of its own, as often as it was said: "Case Basse" has one "case", not two. */
 function holdsWords({ group }: CountCandidate, words: readonly string[]): boolean {
   const name = normalizeText(group.wine).split(" ");
-  return words.every((word) => name.includes(word));
+  const times = (list: readonly string[], word: string) => list.filter((item) => item === word).length;
+  return words.every((word) => times(name, word) >= times(words, word));
 }
 
 /** Whether the last reply named what could be meant. From then on the page is not asked. */

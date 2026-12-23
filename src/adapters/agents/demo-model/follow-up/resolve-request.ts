@@ -50,9 +50,9 @@ function withQuantity<T extends { quantity: number; rawQuantity: string }>(inten
   return amount ? { ...intent, rawQuantity: amount.value, quantity: Number(amount.value) } : intent;
 }
 
-/** A new amount replaces the one said before it. One in cases or cans is no better than the first. */
+/** A new amount replaces the one said before it. One in cases or cans is not used: `readAnswer` or `joinAmount` turns it down, or no sealed bottle fits it. */
 const countWith = (intent: CountIntentDraft, amount: SaidAmount | undefined): CountIntentDraft =>
-  (amount ? { ...withQuantity(intent, amount), notSingles: intent.unit === "sealed" && amount.unit !== null && amount.unit !== "bottle", nameWords: [] } : intent);
+  (amount ? { ...withQuantity(intent, amount), notSingles: false, nameWords: [] } : intent);
 
 /** The container an amount was said in. A bare number or cases name none. */
 const containerOf = (amount: SaidAmount | undefined) => (!amount || amount.unit === null || amount.unit === "case" || amount.unit === "ml" ? undefined : amount.unit);
