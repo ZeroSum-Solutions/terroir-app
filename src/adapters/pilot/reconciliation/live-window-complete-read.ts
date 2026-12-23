@@ -22,11 +22,22 @@ export type CompleteRead<T> = {
   refuse: (reason: ReadRefusal) => Error;
 };
 
+export type CountedRead = Pick<CompleteRead<unknown>, "client" | "table" | "columns" | "narrow" | "refuse">;
+
+/** How many rows match now. An answer without a number is refused: it proves nothing. */
+export async function countRows({ client, table, columns, narrow, refuse }: CountedRead): Promise<number> {
+  const { count, error } = await narrow(client.from(table).select(columns, { count: "exact", head: true }));
+  if (error || typeof count !== "number") throw refuse("unavailable");
+  return count;
+}
+
 /**
  * Every row that matches, or an error: never a part of them. A server may cap a page below
  * what was asked for, so a short page is not the end. Paging by id also passes over a row
  * added behind the cursor, so the rows are counted once more when the last page is read.
- * These tables only ever gain rows, so an equal count proves none was missed.
+ * An equal count proves none was missed in a table that only gains rows, and almost all of them
+ * do. The one list that also loses rows, the open bottles, is read between two equal reads of the
+ * stock events that change it.
  */
 export async function readComplete<T>(read: CompleteRead<T>): Promise<T[]> {
   const { client, table, columns, narrow, parse, key, keyOf, maxRows, refuse } = read;
@@ -57,9 +68,7 @@ export async function readComplete<T>(read: CompleteRead<T>): Promise<T[]> {
       if (complete) return rows;
       if (data.length === 0) break;
     }
-    const { count, error } = await narrow(client.from(table).select(columns, { count: "exact", head: true }));
-    if (error) throw refuse("unavailable");
-    if (totalOf(count) === rows.length) return rows;
+    if (await countRows(read) === rows.length) return rows;
   }
   throw refuse("changed");
 }

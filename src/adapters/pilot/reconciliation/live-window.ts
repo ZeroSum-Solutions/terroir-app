@@ -11,6 +11,7 @@ import { readCountHistory, type CountHistory } from "./live-window-history";
 import { readWindowLosses } from "./live-window-losses";
 import { COUNT_PARTS_MAX_SPAN_MICROS } from "./live-window-parts";
 import {
+  assertSameDeliveries,
   fetchCommittedSessions,
   fetchVenueRecords,
   hasAnyVenueReconciliationRows,
@@ -159,6 +160,18 @@ export async function readLiveReconciliationWindow(
   params: LiveReconciliationParams = {},
   now: () => Date = () => new Date(),
 ): Promise<LiveReconciliationView> {
+  try {
+    return await readWindow(client, scope, params, now);
+  } catch (error) {
+    // Someone saved a record during the read. One more look usually finds the records still.
+    if (!(error instanceof ReconciliationReadError) || error.code !== "reconciliation_records_changed") throw error;
+    return readWindow(client, scope, params, now);
+  }
+}
+
+async function readWindow(
+  client: ReceivingDb, scope: CustodyScope, params: LiveReconciliationParams, now: () => Date,
+): Promise<LiveReconciliationView> {
   const includePos = params.includePos ?? true;
   const packageFilter = params.packageId?.toLowerCase();
   const closingId = params.closingSessionId?.toLowerCase();
@@ -229,6 +242,7 @@ export async function readLiveReconciliationWindow(
   }
   // Without POS access every wine is refused before its stock matters, so nothing more is read.
   const stock = includePos ? await readStockRecord(client, scope, closing.cutoff, history.events) : null;
+  if (includePos) await assertSameDeliveries(client, scope, venue.movements.length);
   const wines = select(history, stock);
   const oldestReadMicros = history.examined.at(-1)!.cutoffMicros;
   const cutShort = !requestedOpening && !history.exhausted

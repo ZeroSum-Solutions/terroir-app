@@ -1,11 +1,13 @@
 import type { CustodyScope } from "@/domains/custody/contract";
 import type { ReceivingDb } from "../receiving-catalog";
+import { countRows } from "./live-window-complete-read";
 import {
   EVENT_COLUMNS,
   LOT_PROJECTION,
   readHistoricalLots,
   readScopedPages,
   readSessionReconciliations,
+  refuseRead,
 } from "./live-window-read-pages";
 import {
   catalogRowSchema,
@@ -64,18 +66,22 @@ export async function hasAnyVenueReconciliationRows(
   return false;
 }
 
+const MOVEMENTS = "stock_movements";
+const MOVEMENT_COLUMNS = "id,owner_tenant_id,venue_id,receipt_id,kind,occurred_at,reverses_movement_id";
+const DELIVERY_KINDS = ["receive", "reverse"] as const;
+
 /** Phase 2: the venue rows that every comparison shares. Stock events and sales are read by date instead. */
 export async function fetchVenueRecords(
   client: ReceivingDb,
   scope: CustodyScope,
 ): Promise<Pick<RawLiveWindowData, "lots" | "movements" | "catalog">> {
-  const [lots, movements, catalog] = await Promise.all([
+  // A delivery is saved with its lot in one step, so the lots of every movement read are there after it.
+  const movements = await readScopedPages(
+    client, MOVEMENTS, MOVEMENT_COLUMNS, "id", movementRowSchema, scope,
+    { narrow: (query) => query.in("kind", DELIVERY_KINDS) },
+  );
+  const [lots, catalog] = await Promise.all([
     readHistoricalLots(client, scope),
-    readScopedPages(
-      client, "stock_movements",
-      "id,owner_tenant_id,venue_id,receipt_id,kind,occurred_at,reverses_movement_id",
-      "id", movementRowSchema, scope, { narrow: (query) => query.in("kind", ["receive", "reverse"]) },
-    ),
     readScopedPages(
       client, "pilot_v1_approved_catalog",
       "approval_id,business_id,venue_id,package_id,wine_id,producer_name,wine_name,vintage_year,volume_ml",
@@ -83,6 +89,18 @@ export async function fetchVenueRecords(
     ),
   ]);
   return { lots, movements, catalog };
+}
+
+/**
+ * Refuses the read when a delivery arrived or was taken back since the movements were read. That
+ * changes the stock without a stock event, so the stock read later would not fit the movements.
+ */
+export async function assertSameDeliveries(client: ReceivingDb, scope: CustodyScope, known: number): Promise<void> {
+  const now = await countRows({
+    client, table: MOVEMENTS, columns: "id", refuse: refuseRead,
+    narrow: (query) => query.eq("owner_tenant_id", scope.tenantId).eq("venue_id", scope.venueId).in("kind", DELIVERY_KINDS),
+  });
+  if (now !== known) throw refuseRead("changed");
 }
 
 /** Every stock event from one count cutoff to another, both included. */
