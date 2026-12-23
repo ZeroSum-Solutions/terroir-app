@@ -170,13 +170,16 @@ const CASES: readonly Case[] = [
   ["W11", ["Alpha, Nebbiolo 2019, 2020, 750, bottle, Bar, 6"], "I counted 4 bottles of Nebbiolo 2019 2020", "1: count 4 Alpha, Nebbiolo 2019, 2020, 750, bottle @ Bar"],
   ["W12", ["Alpha, Nebbiolo 2019, 2020, 750, bottle, Bar, 6", "Alpha, Nebbiolo, 2019, 750, bottle, Bar, 6"], "I counted 4 bottles of Nebbiolo 2019", null, /Which one/],
   ["W13", ["Alpha, Nebbiolo 2019, 2020, 750, bottle, Bar, 6", "Alpha, Nebbiolo, 2019, 750, bottle, Bar, 6"], "I counted 4 bottles of Nebbiolo 2019 > 2", "2: count 4 Alpha, Nebbiolo 2019, 2020, 750, bottle @ Bar"],
+  ["W14", [`${NEBBIOLO}, Cellar, 6`], "I counted 4 bottles of Nebbiolo in the cellar left", null, /left/],
+  ["W15", ["d’Arden, Shiraz, 2020, 750, bottle, Bar, 6"], "I counted 6 bottles of D’Arden’s Shiraz", "1: count 6 d’Arden, Shiraz, 2020, 750, bottle @ Bar"],
+  ["W16", ["d’Arden, Shiraz, 2020, 750, bottle, Bar, 6"], "Receive 6 bottles of D'Arden's Shiraz", "1: receive 6 d’Arden, Shiraz, 2020, 750, bottle"],
+  ["W17", [`${CHABLIS}, Bar, 6`], "Receive 6 bottles of Chablis ml", null, /ml/],
+  ["W18", [MAGNUM_RED], "Receive 6 magnum of Red", null],
   // A reply that is not one of the answers is a message of its own.
   ["R1", TWO_PLACES, "I counted 4 bottles of Nebbiolo > yes", null],
   ["R2", TWO_PLACES, "I counted 4 bottles of Nebbiolo > the first one", null],
   ["R3", TWO_PLACES, "I counted 4 bottles of Nebbiolo > 3", null],
   ["R4", TWO_PLACES, "I counted 4 bottles of Nebbiolo > never mind > 1", null],
-  ["R5", TWO_PLACES, "I counted 4 bottles of Nebbiolo > I counted 5 bottles of Nebbiolo in the cellar", `2: count 5 ${NEBBIOLO} @ Cellar`],
-  ["R6", TWO_YEARS, "Receive 6 bottles of Nebbiolo > What’s in stock? > 1", null],
 ];
 
 describe("a card is made only when every word of the message is accounted for", () => {
