@@ -11,12 +11,14 @@ import { inServingOrder, NO_PRICE, pricesInEffect, priceWithTax, servingWords, v
 export type RowAction = "prices" | "replace" | "remove" | "put_back";
 type Props = {
   page: ListPage; margins: MarginRow[] | null;
+  /** No price is shown, and none can be set, until the access of the person looking is checked. */
+  money: "shown" | "checking" | "hidden";
   /** True while an earlier change has no clear answer: nothing else can be changed. */
   held: boolean; selected: ReadonlySet<string>;
   onSelect: (row: ListRow, on: boolean) => void; onAction: (action: RowAction, row: ListRow) => void;
 };
 
-export function WineRows({ page, margins, held, selected, onSelect, onAction }: Props) {
+export function WineRows({ page, margins, money, held, selected, onSelect, onAction }: Props) {
   const { list, prices } = page;
   return (
     <ul className="grid gap-md">
@@ -32,6 +34,7 @@ export function WineRows({ page, margins, held, selected, onSelect, onAction }: 
               <h3 className="text-control font-semibold break-words">{row.producer} {row.wine}</h3>
               <p className="text-control text-ink-soft">{wineDetails(row)}</p>
               {list.view === "removed" ? <p className="text-control">{row.removedAt ? `Removed ${venueTime(row.removedAt, prices.timeZone, { dateOnly: true })}` : "Not on the list yet"}{row.replacedBy ? `. Replaced by ${wineWords(row.replacedBy)}` : ""}</p>
+                : money !== "shown" ? <p className="mt-xs text-control text-ink-soft">{money === "checking" ? "Checking the price…" : "The price is hidden until your access is checked."}</p>
                 : <Prices page={page} row={row} margins={margins} />}
               {row.replaces ? <p className="mt-xs text-caption text-ink-soft break-words">Replaced {wineWords(row.replaces)}</p> : null}
             </div>
@@ -39,7 +42,7 @@ export function WineRows({ page, margins, held, selected, onSelect, onAction }: 
           {list.canEdit ? (
             <div className="mt-sm flex flex-wrap gap-sm">
               {list.view === "listed" ? <>
-                <PressButton size="sm" disabled={held || prices.currency === null} aria-label={`Set prices for ${wineWords(row)}`} onClick={() => onAction("prices", row)}>Set prices</PressButton>
+                <PressButton size="sm" disabled={held || money !== "shown" || prices.currency === null} aria-label={`Set prices for ${wineWords(row)}`} onClick={() => onAction("prices", row)}>Set prices</PressButton>
                 {row.packageKind === "bottle" ? <PressButton size="sm" disabled={held} aria-label={`Correct ${wineWords(row)}`} onClick={() => onAction("replace", row)}>Correct</PressButton> : null}
                 <PressButton size="sm" disabled={held} aria-label={`Remove ${wineWords(row)}`} onClick={() => onAction("remove", row)}>Remove</PressButton>
               </> : <PressButton size="sm" disabled={held} aria-label={`Put back ${wineWords(row)}`} onClick={() => onAction("put_back", row)}>Put back</PressButton>}

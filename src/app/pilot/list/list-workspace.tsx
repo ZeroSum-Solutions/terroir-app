@@ -32,8 +32,8 @@ export function ListWorkspace({ venue, checks }: { venue: VenueChoice; checks: n
   const turn = useRef(0);
 
   const close = () => { turn.current += 1; setOpen(null); };
-  const list = useListPage(venue, checks, () => { close(); setSelected(new Map()); setNotice(null); });
-  const { page, problem, loading, view } = list;
+  const list = useListPage(venue, checks, (why) => { close(); setSelected(new Map()); setNotice(why ? { text: why, alert: true } : null); });
+  const { page, problem, loading, view, confirmed } = list;
   const canEdit = page?.list.canEdit ?? false;
   const asked = page ? { ...venue, accountId: page.accountId } : null;
   const unclear: Kept | null = asked && canEdit ? unclearRequest(asked) : null;
@@ -133,9 +133,11 @@ export function ListWorkspace({ venue, checks }: { venue: VenueChoice; checks: n
         {page ? <p className="text-control text-ink-soft break-words">{page.businessName}, {page.venueName}</p> : null}
         {notice ? <p role={notice.alert ? "alert" : "status"} className={`mt-xs text-control ${notice.alert ? "text-risk-ink" : ""}`}>{notice.text}</p> : null}
         {problem ? <p role="alert" className="mt-xs text-control text-risk-ink">This list may be out of date. {problem.message}</p> : null}
+        {problem && page ? <PressButton size="sm" className="mt-xs" busy={loading} onClick={list.refresh}>Check again</PressButton> : null}
+        {open?.kind === "prices" && !confirmed ? <p role="status" className="mt-xs text-control">{loading ? "Checking your access again." : "The prices are hidden until your access is checked."} What you typed is kept.</p> : null}
       </div>
       {unclear && !open ? <UnclearNotice key={unclear.request.requestKey} kept={unclear} onAnswer={(outcome) => answered(unclear, outcome)} /> : null}
-      {open?.kind === "prices" ? <PriceEditor key={open.id} sheet={open.sheet} onClose={close} onUnclear={becameUnclear} onRefused={refused} onSaved={(answer, later) => priced(answer.replayed, later)} /> : null}
+      {open?.kind === "prices" ? <div hidden={!confirmed} inert={!confirmed}><PriceEditor key={open.id} sheet={open.sheet} onClose={close} onUnclear={becameUnclear} onRefused={refused} onSaved={(answer, later) => priced(answer.replayed, later)} /></div> : null}
       {change?.kind === "replace" ? <ReplaceForm key={change.id} asked={change.asked} row={change.row} onClose={close} onRefused={refused} onUnclear={becameUnclear} onDone={(answer) => changed(answer, change)} /> : null}
       {change?.kind === "remove" ? <RemoveDialog key={change.id} asked={change.asked} row={change.row} onClose={close} onRefused={refused} onUnclear={becameUnclear} onDone={(answer) => changed(answer)} /> : null}
       {change?.kind === "put_back" ? <PutBackDialog key={change.id} asked={change.asked} row={change.row} onClose={close} onRefused={refused} onUnclear={becameUnclear} onDone={(answer) => changed(answer)} /> : null}
@@ -153,13 +155,13 @@ export function ListWorkspace({ venue, checks }: { venue: VenueChoice; checks: n
           ) : null}
           <p role="status" className="text-control text-ink-soft">{loading ? "Looking…" : `${page.list.total} ${page.list.total === 1 ? "wine" : "wines"}`}</p>
           <div className="flex flex-wrap gap-sm">
-            {canEdit && selected.size > 0 && page.prices.currency && page.list.view === "listed" ? <PressButton tone="primary" disabled={unclear !== null} onClick={() => void openPrices([...selected.values()])}>Set prices for {selected.size} {selected.size === 1 ? "wine" : "wines"}</PressButton> : null}
+            {canEdit && selected.size > 0 && page.prices.currency && page.list.view === "listed" ? <PressButton tone="primary" disabled={unclear !== null || !confirmed} onClick={() => void openPrices([...selected.values()])}>Set prices for {selected.size} {selected.size === 1 ? "wine" : "wines"}</PressButton> : null}
             {page.canSeeMargin && page.list.view === "listed" && page.list.wines.length > 0 && !list.margins ? <PressButton busy={list.marginsBusy} disabled={loading} onClick={() => void list.showMargins().then((text) => { if (text) setNotice({ text, alert: true }); })}>Show margins</PressButton> : null}
           </div>
           {list.margins ? <p className="text-caption text-ink-soft">Margin is the list price less the latest recorded cost. It is not what you earned on sales. {COST_TAX_WORDS}</p> : null}
         </div>
         {page.list.wines.length === 0 ? <Empty list={page.list} searched={list.searched} />
-          : <WineRows page={page} margins={list.margins} held={unclear !== null} selected={new Set(selected.keys())} onSelect={select} onAction={act} />}
+          : <WineRows page={page} money={confirmed ? "shown" : loading ? "checking" : "hidden"} margins={list.margins} held={unclear !== null} selected={new Set(selected.keys())} onSelect={select} onAction={act} />}
         {page.list.nextCursor ? <div><PressButton busy={loading} onClick={() => void list.more()}>Show more wines</PressButton></div> : null}
       </>}
     </div>
