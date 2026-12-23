@@ -6,6 +6,7 @@ vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, u
 vi.mock("next/navigation", () => ({ usePathname: () => "/pilot/setup/venue", useRouter: () => ({ replace: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
 
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { READ_LIMIT_MS, READ_TIMEOUT_MESSAGE } from "@/lib/pilot/read-fetch";
 import { VenueSettingsClient } from "./venue-settings-client";
 
 /** Who may see and change the settings, when that changes while the page's own reads and saves are still on their way. */
@@ -27,6 +28,8 @@ const commit: Send = (body) => {
   put({ ...body.settings as object, settingsVersion: stored.settingsVersion + 1 });
   return Response.json({ version: 1, kind: "venue_settings", businessId: id(1), venueId: id(2), settingsVersion: stored.settingsVersion, ...body.settings as object, outcome: "saved", replayed: false });
 };
+const as = (who: object) => Response.json({ ...stored, ...who, accountId: account });
+const DROPPED = "Your unsaved choices were dropped when your access was checked.";
 const lost: Send = () => { throw new TypeError("offline"); };
 
 let page: HTMLElement, close: () => void;
@@ -57,11 +60,14 @@ beforeEach(async () => {
 afterEach(async () => { await act(async () => close()); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
 
 const field = (label: string) => [...page.querySelectorAll("label")].find((item) => item.textContent?.startsWith(label))!.querySelector("select")!;
-const press = async (text: string) => { await act(async () => [...page.querySelectorAll("button")].find((item) => item.textContent?.startsWith(text))!.click()); await settle(); };
+const press = async (text: string) => { await act(async () => button(text)!.click()); await settle(); };
 const choose = (label: string, value: string) => act(async () => { const select = field(label); select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); });
 const saveCurrency = async (code: string) => { await choose("Currency", code); await press("Check changes"); await press("Save these settings"); };
 const returnToTab = async () => { await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); }); await settle(); };
 const alert = () => page.querySelector("[role=alert]")?.textContent;
+const button = (text: string) => [...page.querySelectorAll("button")].find((item) => item.textContent?.startsWith(text));
+/** What can be read on the page: nothing inside a hidden part. */
+const readable = () => { const copy = page.cloneNode(true) as Element; copy.querySelectorAll("[hidden]").forEach((part) => part.remove()); return copy; };
 const shown = () => [...page.querySelectorAll("dd")].map((item) => item.textContent);
 const free = () => requestWorkspaceNavigation("/pilot");
 function later() {
@@ -105,13 +111,13 @@ describe("two reads on their way at once that disagree about who may edit", () =
     await save.open(saved);
     return { check, after };
   }
-  const as = (who: object) => Response.json({ ...stored, ...who, accountId: account });
 
-  it.each(["the staff answer", "the owner's answer"])("shows only what staff may see when %s comes first, and asks once more", async (first) => {
+  it.each([["the staff answer", "check"], ["the owner's answer", "check"], ["the staff answer", "read after the save"], ["the owner's answer", "read after the save"]])("shows only what staff may see when %s comes first and the %s says staff, and asks once more", async (first, asker) => {
     const { check, after } = await overlap(), again = later(), asked = reads;
+    const [staff, owner] = asker === "check" ? [check, after] : [after, check];
     onRead = again.wait;
-    if (first === "the staff answer") { await check.open(as(STAFF)); await after.open(as(OWNER)); }
-    else { await after.open(as(OWNER)); await check.open(as(STAFF)); }
+    if (first === "the staff answer") { await staff.open(as(STAFF)); await owner.open(as(OWNER)); }
+    else { await owner.open(as(OWNER)); await staff.open(as(STAFF)); }
     expect(page.querySelector("select, button")).toBeNull();
     expect(shown()).toEqual(["Not set", "Euro (EUR)"]);
     expect(page.textContent).not.toContain("USD");
@@ -131,14 +137,25 @@ describe("two reads on their way at once that disagree about who may edit", () =
     expect(reads).toBe(asked + 1);
   });
 
-  it("never shows the owner's view when the read asked once more gets no answer, and tries again when asked", async () => {
+  it.each(["is refused for now", "is never answered"])("shows no settings when the read asked once more %s, and tries again when asked", async (how) => {
     const { check, after } = await overlap(), asked = reads;
-    onRead = busy;
+    const limits: (() => void)[] = [], real = window.setTimeout.bind(window);
+    if (how === "is never answered") vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, wait?: number) => wait === READ_LIMIT_MS ? limits.push(run) : real(run, wait)) as typeof window.setTimeout);
+    onRead = how === "is never answered" ? () => new Promise(() => {}) : busy;
     await check.open(as(STAFF));
     await after.open(as(OWNER));
+    if (how === "is never answered") {
+      expect(alert()).toBeUndefined();
+      expect(page.querySelector("select")).toBeNull();
+      await act(async () => limits.forEach((end) => end()));
+      await settle();
+      vi.restoreAllMocks();
+    }
     expect(page.querySelector("select")).toBeNull();
-    expect(page.textContent).not.toContain("USD");
-    expect(alert()).toContain("Busy.");
+    expect(readable().querySelector("select, dd, h2")).toBeNull();
+    expect(readable().textContent).not.toMatch(/USD|Euro|Dining room/);
+    expect(alert()).toBe(how === "is never answered" ? READ_TIMEOUT_MESSAGE : "Busy.");
+    expect(button("Clear what I typed")).toBeUndefined();
     expect(reads).toBe(asked + 1);
     onRead = () => as(OWNER);
     await press("Try again");
@@ -197,12 +214,28 @@ it("closes the form when the settings are refused, also when nothing answers aft
   onRead = () => { onList = busy; return denied(); };
   await returnToTab();
   expect(page.querySelector("select, h2")).toBeNull();
-  expect(alert()).not.toContain("Anything you typed");
+  expect(alert()).toBe(`Busy. ${DROPPED}`);
   expect(free()).toBe(true);
   onList = list;
   onRead = now;
   await press("Try again");
   expect(field("Currency").value).toBe("");
+  expect(page.textContent).toContain(DROPPED);
+  await choose("Currency", "GBP");
+  expect(page.textContent).not.toContain(DROPPED);
+});
+
+it("does not tell another account that choices were dropped", async () => {
+  await choose("Currency", "EUR");
+  const list = onList;
+  onRead = () => { onList = busy; return denied(); };
+  await returnToTab();
+  onList = list;
+  onRead = now;
+  account = id(people + 1);
+  await press("Try again");
+  expect(field("Currency").value).toBe("");
+  expect(page.textContent).not.toContain(DROPPED);
 });
 
 it.each(["undone after it got no answer", "cleared while it was being sent"])("never brings back a choice that was %s", async (how) => {
@@ -226,4 +259,112 @@ it.each(["undone after it got no answer", "cleared while it was being sent"])("n
   expect(field("Currency").value).toBe("EUR");
   await press("Check changes");
   expect(shown()).toEqual(["Not set becomes Paris, Europe"]);
+  onSave = (body) => { sent.push(body); return commit(body); };
+  await press("Save these settings");
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toEqual({ accountId: account, requestKey: expect.any(String), businessId: id(1), venueId: id(2), expectedVersion: 1, settings: { timeZone: "Europe/Paris", dayStartHour: null, currency: "EUR" } });
+  expect(page.textContent).toContain("Saved.");
+});
+
+/** A save whose own read afterwards is still on its way, while a later check has shown the owner's page. */
+async function slowRead() {
+  const slow = later();
+  onRead = slow.wait;
+  await saveCurrency("EUR");
+  onRead = now;
+  await returnToTab();
+  return slow;
+}
+
+it("takes no notice of an older version that arrives late, also not for what it says about who may edit", async () => {
+  const slow = await slowRead(), check = later(), old = now();
+  put({ settingsVersion: 2 });
+  await returnToTab();
+  onRead = check.wait;
+  await returnToTab();
+  await slow.open(old);
+  const asked = reads;
+  onRead = busy;
+  await check.open(as(STAFF));
+  expect(reads).toBe(asked);
+  expect(readable().querySelector("h2")?.textContent).toBe("Dining room");
+  expect(alert()).toBeUndefined();
+});
+
+it("closes the form after a save is refused with a 403, and says the choices were dropped", async () => {
+  onSave = () => refusal("SETUP_NOT_OWNER", 403, "Only an owner can.");
+  await saveCurrency("EUR");
+  onRead = busy;
+  for (const words of ["Only an owner can.", "Busy."]) {
+    expect(page.querySelector("select, form")).toBeNull();
+    expect(alert()).toBe(`${words} ${DROPPED}`);
+    expect(button("Clear what I typed")).toBeUndefined();
+    await press("Try again");
+  }
+  onRead = now;
+  await press("Try again");
+  expect(field("Currency").value).toBe("");
+  expect(page.textContent).toContain(DROPPED);
+});
+
+it("is not changed or checked again by an earlier read once a save was refused with a 401", async () => {
+  const slow = await slowRead();
+  onSave = () => refusal("HTTP_401", 401, "Sign in again.");
+  await choose("Time zone", "Europe/Paris");
+  await press("Check changes");
+  await press("Save these settings");
+  const asked = reads;
+  await slow.open(as(STAFF));
+  expect(reads).toBe(asked);
+  expect(alert()).toBe("Sign in again. Anything you typed is still here.");
+  await press("Try again");
+  expect(field("Time zone").value).toBe("Europe/Paris");
+});
+
+it("is not closed by a refusal of a read from before it was closed and opened again", async () => {
+  const slow = await slowRead();
+  onRead = denied;
+  await returnToTab();
+  expect(page.querySelector("select")).toBeNull();
+  onRead = now;
+  await press("Try again");
+  await choose("Currency", "GBP");
+  await slow.open(denied());
+  expect(field("Currency").value).toBe("GBP");
+});
+
+it("never shows settings older than a confirmed save, also when the person was staff meanwhile", async () => {
+  put({ settingsVersion: 1, currency: "USD", recordedCurrencies: ["EUR"] });
+  await returnToTab();
+  const save = later(), sent: Record<string, unknown>[] = [];
+  onSave = (body) => { sent.push(body); return save.wait(); };
+  await saveCurrency("EUR");
+  onRead = () => as(STAFF);
+  await returnToTab();
+  onRead = busy;
+  await save.open(await commit(sent[0]));
+  expect(page.querySelector("select, dd")).toBeNull();
+  expect(page.textContent).not.toMatch(/USD|US dollar|dropped/);
+  onRead = now;
+  await press("Check what is saved now");
+  expect(field("Currency").value).toBe("EUR");
+});
+
+it("says that new choices were dropped when two reads disagreed, also once the owner's page is back", async () => {
+  const slow = await slowRead();
+  await choose("Time zone", "Europe/Paris");
+  await slow.open(as(STAFF));
+  expect(field("Time zone").value).toBe("");
+  expect(page.textContent).toContain(DROPPED);
+  await choose("Time zone", "Europe/Rome");
+  expect(page.textContent).not.toContain(DROPPED);
+});
+
+it.each(["a check", "a save"])("acts on a 403 for %s when the rest of the answer never comes", async (what) => {
+  const stalled = () => ({ ok: false, status: 403, json: () => new Promise(() => {}) }) as unknown as Response;
+  await choose("Currency", "EUR");
+  if (what === "a save") { onSave = stalled; await press("Check changes"); await press("Save these settings"); }
+  else { onRead = stalled; await returnToTab(); }
+  await vi.waitFor(async () => { await settle(); expect(page.querySelector("select, form")).toBeNull(); expect(alert()).toContain(DROPPED); }, 4000);
+  expect(free()).toBe(true);
 });

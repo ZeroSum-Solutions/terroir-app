@@ -16,7 +16,9 @@ export type FormProps = {
   /** Another account is signed in now, so this one's page has to go. */
   onSomeoneElse: (message: string) => void;
   /** This account may not save here now, so the page is hidden until the server says what it may see. */
-  onRefused: (message: string) => void;
+  onRefused: (message: string, status: number) => void;
+  /** A save was confirmed, so its choices were not lost. */
+  onSaved: () => void;
   /** Grows when the person asks to drop their choices while the page is hidden. A save on its way still holds the page. */
   cleared: number;
 };
@@ -47,13 +49,15 @@ function savedNotice(version: number, settings: VenueSettingsView): Notice {
   return { tone: "ok", text, stored: false, canCheck: version > settings.settingsVersion };
 }
 
-export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, cleared }: FormProps) {
+export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, onSaved, cleared }: FormProps) {
   const [step, setStep] = useState<"edit" | "check">("edit");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   /** The version the last save was confirmed as. */
   const [saved, setSaved] = useState<number | null>(null);
+  /** The highest version any save was confirmed as. It outlives the note: nothing older is ever shown as what is stored. */
+  const [confirmed, setConfirmed] = useState(0);
   const [clearedAt, setClearedAt] = useState(cleared);
   const working = useRef(false);
   const answerGuard = useAnswerGuard();
@@ -129,6 +133,8 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
       setProblem(null);
       setStep("edit");
       setSaved(sent.data.settingsVersion);
+      setConfirmed(sent.data.settingsVersion);
+      onSaved();
       // An answer to a save doesn't say what this person may see or change by now. Only a read does.
       void refresh();
     } else if (sent.code === ACCOUNT_CHANGED) onSomeoneElse(sent.message);
@@ -138,11 +144,11 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
       // "Nothing you entered was saved" is about this save only, and the earlier one may be what is stored.
       const silent = unknown || (earlier && sent.code === "VENUE_SETTINGS_STALE");
       const after = { refusal: silent ? null : sent.message, unknown: unknown || earlier, version: settingsVersion, unread: false };
-      // Choices cleared while the save was on its way stay cleared, and a 403 says this person is no longer an owner.
-      setDraft((mine) => mine && sent.status !== 403 ? { ...mine, sent: [...earlier ? mine.sent : [], ...changes] } : null);
+      // Choices cleared while the save was on its way stay cleared.
+      setDraft((mine) => mine ? { ...mine, sent: [...earlier ? mine.sent : [], ...changes] } : null);
       if (sent.status === 401 || sent.status === 403) {
         setProblem(after.unknown ? { ...after, refusal: null } : null);
-        onRefused(sent.message);
+        onRefused(sent.message, sent.status);
       } else await look(after, here);
       if (here()) setStep("edit");
     }
@@ -150,7 +156,8 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
   const checkStored = () => work(async (here) => { if (problem) await look(problem, here); else await refresh(); });
 
   /** The last save is newer than anything read so far, so there is nothing true to show yet. */
-  const unread = saved !== null && saved > settings.settingsVersion;
-  const notice = problem ? problemNotice(problem, settings) : saved === null ? null : savedNotice(saved, settings);
+  const unread = confirmed > settings.settingsVersion;
+  const notice = problem ? problemNotice(problem, settings) : saved !== null ? savedNotice(saved, settings)
+    : unread ? { tone: "ok" as const, text: "These settings have changed since they were last read here.", stored: false, canCheck: true } : null;
   return { step, moveOn, from, values, changes, busy, notice, unfinished, unread, edit, startOver, save, checkStored };
 }

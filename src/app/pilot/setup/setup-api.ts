@@ -23,22 +23,23 @@ export const UNREADABLE = {
 };
 
 type Answer = { response: Response; payload: unknown };
-async function answerOf(sent: Promise<Response>): Promise<Answer> {
-  const response = await sent;
-  return { response, payload: await response.json().catch(() => null) };
+async function answerOf(sent: Promise<Response>, refusalWait?: number): Promise<Answer> {
+  const response = await sent, body = response.json().catch(() => null);
+  if (response.status !== 403 || refusalWait === undefined) return { response, payload: await body };
+  return { response, payload: await Promise.race([body, new Promise<null>((done) => setTimeout(done, refusalWait, null))]) };
 }
 
 /**
  * Sends one request and reads the route's `{ code, message }` refusal shape. Never throws. Without a body it is a
  * read, which ends at the shared time limit and waits while someone signs out. A send does neither: it may already
- * be saved.
+ * be saved. With `refusalWait`, a 403 counts after that many milliseconds even if its words never arrive.
  */
-export async function sendSetup<T>(url: string, schema: z.ZodType<T>, options: { body?: unknown; signal?: AbortSignal } = {}): Promise<Sent<T>> {
+export async function sendSetup<T>(url: string, schema: z.ZodType<T>, options: { body?: unknown; signal?: AbortSignal; refusalWait?: number } = {}): Promise<Sent<T>> {
   const kind = options.body === undefined ? "read" : "send";
   try {
     const { response, payload } = options.body === undefined
-      ? await limitRead((signal) => answerOf(readFetch(url, { cache: "no-store", signal })), options.signal)
-      : await answerOf(fetch(url, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(options.body), signal: options.signal }));
+      ? await limitRead((signal) => answerOf(readFetch(url, { cache: "no-store", signal }), options.refusalWait), options.signal)
+      : await answerOf(fetch(url, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(options.body), signal: options.signal }), options.refusalWait);
     if (response.ok) {
       const parsed = schema.safeParse(payload);
       return parsed.success ? { ok: true, data: parsed.data } : { ok: false, status: 502, code: "SETUP_UNREADABLE", message: UNREADABLE[kind] };
