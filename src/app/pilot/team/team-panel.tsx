@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { revokeResultSchema, setAccessResultSchema, type AccessRole, type TeamList } from "@/domains/setup/onboarding-contract";
-import { CARD, INPUT, sendSetup, useAnswerGuard, useLeaveGuard } from "../setup/setup-api";
+import { CARD, INPUT, sendSetup, useAnswerGuard, useLeaveGuard, useUnfinished } from "../setup/setup-api";
 import { sameId } from "../setup/owned-link";
 import { AccessFields } from "./access-fields";
 import { MemberRow, type MemberAction } from "./member-row";
@@ -36,7 +36,9 @@ export function TeamPanel({ businessName, team, linkedVenue, version, cleared, m
   useLayoutEffect(() => { latestVersion.current = version; }, [version]);
   const answerGuard = useAnswerGuard();
   const busy = sending || waitingFor === version;
-  useLeaveGuard(busy || email.trim() !== "" || role !== "server" || venueId !== start);
+  const unsent = email.trim() !== "" || role !== "server" || venueId !== start;
+  useLeaveGuard(busy || unsent);
+  useUnfinished(unsent, busy || unsent);
   // A chosen venue that has closed has to be chosen again, never swapped for another one.
   const chosenVenue = team.venues.some((venue) => venue.venueId === venueId) ? venueId : "";
 

@@ -11,7 +11,7 @@ import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } fr
 import { LinkNotice } from "./link-notice";
 import { guarded, NextSteps } from "./next-steps";
 import { ownedBusiness, ownedVenue, useOwnedLink } from "./owned-link";
-import { CARD, INPUT, PRIMARY_LINK, clearSetupStorage, sendSetup, useSessionRevision, type Refused } from "./setup-api";
+import { CARD, INPUT, NOTHING_UNFINISHED, PRIMARY_LINK, UnfinishedContext, clearSetupStorage, sendSetup, useSessionRevision, type Refused } from "./setup-api";
 import { AddVenueForm, VenueEditor } from "./venue-panel";
 import { WineEntry } from "./wine-entry";
 
@@ -35,6 +35,7 @@ export function SetupClient() {
   const [again, setAgain] = useState(0);
   /** Grows when the person asks to drop what they typed. */
   const [cleared, setCleared] = useState(0);
+  const [unfinished, setUnfinished] = useState(NOTHING_UNFINISHED);
   useEffect(() => {
     // Coming back to the tab only reads again. Until that says whose page this is, the page is held out of sight.
     const failed = (sent: Refused) => setLoad((shown) => mayPass(sent) && shown.kind === "ready" && shown.session === session.changes
@@ -94,9 +95,9 @@ export function SetupClient() {
     </div>
   );
   const { status, contexts, links } = load;
-  const page = (content: ReactNode, forms = true) => <HeldScreen held={heldBy(load.confirmed, session.checks)} onRetry={checkAgain} onClear={forms ? () => setCleared((value) => value + 1) : undefined}><LinkNotice link={link} />{content}</HeldScreen>;
+  const page = (content: ReactNode) => <UnfinishedContext value={setUnfinished}><HeldScreen held={heldBy(load.confirmed, session.checks)} onRetry={checkAgain} onClear={unfinished.typed > 0 ? () => setCleared((value) => value + 1) : undefined}><LinkNotice link={link} />{content}</HeldScreen></UnfinishedContext>;
   const account = status.accountId;
-  if (status.actor === "disabled") return page(<p role="alert" className={CARD}>This account is turned off. Ask the restaurant&apos;s owner to check it.</p>, false);
+  if (status.actor === "disabled") return page(<p role="alert" className={CARD}>This account is turned off. Ask the restaurant&apos;s owner to check it.</p>);
 
   if (status.owned.length === 0) {
     return page(
@@ -132,7 +133,6 @@ export function SetupClient() {
           </label>
         ) : null}
       </div>,
-      false,
     );
   }
   const team = `/pilot/team?${new URLSearchParams({ businessId: business.businessId, venueId: venue.venueId })}`;

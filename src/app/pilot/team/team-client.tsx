@@ -5,7 +5,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import { useEffect, useRef, useState } from "react";
 import { setupStatusViewSchema, teamListSchema, type SetupStatusView, type TeamList } from "@/domains/setup/onboarding-contract";
-import { CARD, INPUT, PRIMARY_LINK, sendSetup, useSessionRevision, type Refused } from "../setup/setup-api";
+import { CARD, INPUT, NOTHING_UNFINISHED, PRIMARY_LINK, sendSetup, UnfinishedContext, useSessionRevision, type Refused } from "../setup/setup-api";
 import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "../setup/held-screen";
 import { LinkNotice } from "../setup/link-notice";
 import { ownedBusiness, ownedTeam, useOwnedLink } from "../setup/owned-link";
@@ -30,6 +30,7 @@ export function TeamClient() {
   const { businessId, venueId } = link;
   const [again, setAgain] = useState(0);
   const [cleared, setCleared] = useState(0);
+  const [unfinished, setUnfinished] = useState(NOTHING_UNFINISHED);
   const readFor = useRef<string | null>(null);
 
   // Another venue of the same restaurant has the same team, so what was typed there survives a check that fails.
@@ -103,7 +104,7 @@ export function TeamClient() {
   };
   const wanted = ownedTeam(load.owned, link)?.businessId ?? "";
   return (
-    <HeldScreen held={heldBy(load.confirmed, session.checks)} onRetry={checkAgain} onClear={wanted === "" ? undefined : () => setCleared((value) => value + 1)}>
+    <UnfinishedContext value={setUnfinished}><HeldScreen held={heldBy(load.confirmed, session.checks)} onRetry={checkAgain} onClear={unfinished.typed > 0 ? () => setCleared((value) => value + 1) : undefined}>
       <LinkNotice link={link} />
       <div className="grid gap-xl">
         {load.owned.length > 1 || wanted === "" ? (
@@ -121,6 +122,6 @@ export function TeamClient() {
         ) : wanted === "" ? <p role="alert" className={CARD}>This link doesn’t name a restaurant and venue you own. Choose whose team to manage.</p>
           : <p role="status" className="text-control text-ink-soft">Loading your team…</p>}
       </div>
-    </HeldScreen>
+    </HeldScreen></UnfinishedContext>
   );
 }

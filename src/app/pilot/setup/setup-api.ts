@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { z } from "zod";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { limitRead, readFetch, ReadTimeoutError } from "@/lib/pilot/read-fetch";
@@ -210,6 +210,22 @@ export function useHeldReason() {
     reason.current.scrollIntoView?.({ block: "nearest" });
   }, [refusals]);
   return { reason, show: useCallback(() => setRefusals((value) => value + 1), []) };
+}
+
+/** What the forms on a page hold now: typing or choices that can be cleared, and anything that keeps the page where it is. */
+export type Unfinished = { typed: number; held: number };
+export const NOTHING_UNFINISHED: Unfinished = { typed: 0, held: 0 };
+export const UnfinishedContext = createContext<Dispatch<SetStateAction<Unfinished>>>(() => undefined);
+
+/** Counts a form in while it is mounted and unfinished. Pages that don't ask aren't told. */
+export function useUnfinished(typed: boolean, held: boolean): void {
+  const count = useContext(UnfinishedContext);
+  useEffect(() => {
+    if (!typed && !held) return;
+    const add = (by: number) => count((now) => ({ typed: now.typed + (typed ? by : 0), held: now.held + (held ? by : 0) }));
+    add(1);
+    return () => add(-1);
+  }, [count, typed, held]);
 }
 
 /**

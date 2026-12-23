@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { accessRoleSchema, ROLE_LABELS, type AccessRole, type TeamList, type TeamMember } from "@/domains/setup/onboarding-contract";
 import { readingTime } from "@/domains/setup/reading-time";
-import { useLeaveGuard, useOnClear } from "../setup/setup-api";
+import { useLeaveGuard, useOnClear, useUnfinished } from "../setup/setup-api";
 import { AccessFields } from "./access-fields";
 
 export type MemberAction =
@@ -43,6 +43,7 @@ export function MemberRow({ member, venues, busy, cleared, onAction }: {
 
   const changed = mode === "change" && (role !== start.role || venueId !== start.venueId);
   useLeaveGuard(changed);
+  useUnfinished(changed, changed);
   useOnClear(cleared, () => setOpened("view"));
 
   // Focus follows the inline form: into it when it opens, back to the button that opened it when it closes. After a

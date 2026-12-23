@@ -374,3 +374,28 @@ describe("a failed account check on set up", () => {
     expect(button("Try again")).toBeDefined();
   });
 });
+
+describe("the offer to clear what was typed on set up", () => {
+  const failCheck = async () => {
+    vi.mocked(fetch).mockImplementation(async () => Response.json({ message: "Setup is busy." }, { status: 503 }));
+    await comeBack();
+  };
+  it.each([
+    ["nothing", null, "", false], ["rooms", "Add rooms", "Back store", true], ["a new venue", "New venue name", "Terrace", true],
+    ["a wine", "Producer", "Domaine Example", true], ["rows of wines", "Rows to read", "Domaine Example,Village Rouge,2020,750 ml", true],
+  ])("is made only while a form here holds typing: %s", async (_what, label, value, offered) => {
+    await open(at(1, 11));
+    if (label) await fill(label, value);
+    await failCheck();
+    expect(container.textContent).toContain("Try again");
+    expect(!!button("Clear what I typed")).toBe(offered);
+    expect(container.textContent!.includes("Anything you typed is still here.")).toBe(offered);
+  });
+  it("goes with the typing", async () => {
+    await open(at(1, 11));
+    await fill("Add rooms", "Back store");
+    await fill("Add rooms", "");
+    await failCheck();
+    expect(button("Clear what I typed")).toBeUndefined();
+  });
+});

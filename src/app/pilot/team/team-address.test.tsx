@@ -324,6 +324,19 @@ describe("a choice on team that isn't sent yet", () => {
   });
 });
 
+describe("the offer to clear what was typed on team", () => {
+  it.each([["nothing", false], ["an email", true]])("is made only while something here is unfinished: %s", async (what, offered) => {
+    await open(at(1, 11));
+    if (what === "an email") await typeEmail("new@example.test");
+    setup = () => Response.json({ message: "Setup is busy." }, { status: 503 });
+    await comeBack();
+    await settle();
+    expect(container.textContent).toContain("Setup is busy.");
+    expect(!!button("Clear what I typed")).toBe(offered);
+    expect(container.textContent!.includes("Anything you typed is still here.")).toBe(offered);
+  });
+});
+
 describe("the words about something unfinished", () => {
   const refusePick = async () => {
     await open(at(1, 11));

@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { wineLineSchema, type WineLine } from "@/domains/setup/onboarding-contract";
 import { DEFAULT_VOLUME_ML, parseVintage, parseVolume } from "@/domains/setup/wine-csv";
-import { INPUT, useHeldReason, useLeaveGuard } from "./setup-api";
+import { INPUT, useHeldReason, useLeaveGuard, useUnfinished } from "./setup-api";
 
 export type WineLineFields = { producer: string; wine: string; vintage: string; size: string };
 const EMPTY: WineLineFields = { producer: "", wine: "", vintage: "", size: "750 ml" };
@@ -31,6 +31,7 @@ export function WineLineForm({ disabled, onAdd, onTyping, stated }: Props) {
   const typed = [fields.producer, fields.wine, fields.vintage].some((value) => value.trim() !== "") || !["", EMPTY.size].includes(fields.size.trim());
   const holding = !stated && !disabled && typed;
   useEffect(() => { onTyping?.(holding); }, [holding, onTyping]);
+  useUnfinished(!stated && typed, holding);
   useLeaveGuard(holding, () => { setProblem(NOT_ADDED); show(); return true; });
 
   function change(next: WineLineFields) { setFields(next); setProblem((shown) => shown === NOT_ADDED ? null : shown); stated?.onChange(next); }

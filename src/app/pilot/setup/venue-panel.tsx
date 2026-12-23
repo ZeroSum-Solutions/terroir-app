@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SETUP_VENUE_LIMIT, setupNameSchema, venueResultSchema, type SetupStatus } from "@/domains/setup/onboarding-contract";
 import { placesProblem } from "./create-restaurant-form";
-import { INPUT, placeLines, requestKeyFor, sendSetup, settleRequestKey, useAnswerGuard, useLeaveGuard, useOnClear } from "./setup-api";
+import { INPUT, placeLines, requestKeyFor, sendSetup, settleRequestKey, useAnswerGuard, useLeaveGuard, useOnClear, useUnfinished } from "./setup-api";
 
 type Venue = SetupStatus["owned"][number]["venues"][number];
 
@@ -21,7 +21,9 @@ export function VenueEditor({ businessId, venue, cleared, maySend, onSaved }: { 
   const answerGuard = useAnswerGuard();
   const name = edited ?? venue.venueName;
   const renamed = name.trim() !== venue.venueName;
-  useLeaveGuard(busy || renamed || rooms.trim() !== "");
+  const typed = renamed || rooms.trim() !== "";
+  useLeaveGuard(busy || typed);
+  useUnfinished(typed, busy || typed);
   useOnClear(cleared, () => { setEdited(null); setRooms(""); setTried(false); setMessage(null); });
   const roomsBad = placesProblem(rooms);
   const nameBad = !setupNameSchema.safeParse(name).success;
@@ -74,7 +76,9 @@ export function AddVenueForm({ account, businessId, venueCount, cleared, maySend
   const answerGuard = useAnswerGuard();
   // At the limit the form is gone, so typing nobody can reach or empty holds nothing. A send still does.
   const full = venueCount >= SETUP_VENUE_LIMIT;
-  useLeaveGuard(busy || (!full && (name.trim() !== "" || rooms.trim() !== "")));
+  const typed = !full && (name.trim() !== "" || rooms.trim() !== "");
+  useLeaveGuard(busy || typed);
+  useUnfinished(typed, busy || typed);
   useOnClear(cleared, () => { setName(""); setRooms(""); setMessage(null); });
   const roomsBad = placesProblem(rooms);
   if (full) return <p className="text-control text-ink-soft">This restaurant has {SETUP_VENUE_LIMIT} venues, the most allowed here.</p>;

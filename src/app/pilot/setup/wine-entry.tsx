@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { addWinesResultSchema, SETUP_WINE_BATCH_LIMIT, wineLineSchema, type AddWinesResult, type WineLine } from "@/domains/setup/onboarding-contract";
 import { describeVintage, describeVolume, keptRows, parseWineList, wineIdentity, type WineProblem } from "@/domains/setup/wine-csv";
-import { INPUT, readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, useAnswerGuard, useHeldReason, useLeaveGuard, useOnClear } from "./setup-api";
+import { INPUT, readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, useAnswerGuard, useHeldReason, useLeaveGuard, useOnClear, useUnfinished } from "./setup-api";
 import { WineLineForm } from "./wine-line-form";
 
 type Reviewed = { line: WineLine; assumedSize: boolean };
@@ -46,7 +46,10 @@ export function WineEntry({ account, businessId, venueId, venueName, cleared, ma
   const [result, setResult] = useState<AddWinesResult | null>(null);
   const [typing, setTyping] = useState(false);
   const { reason, show } = useHeldReason();
-  useLeaveGuard(busy || draft.review.length > 0 || draft.paste.trim() !== "", () => {
+  const waiting = draft.review.length > 0 || draft.paste.trim() !== "";
+  // Wines this tab keeps don't hold the page, only signing out.
+  useUnfinished(waiting, busy);
+  useLeaveGuard(busy || waiting, () => {
     if (busy) { setMessage("Your wines are still being saved. Wait for the result."); show(); return true; }
     // The half-typed wine says why itself, and comes first.
     if (typing) return true;

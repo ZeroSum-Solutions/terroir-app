@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { createRestaurantResultSchema, SETUP_PLACE_LIMIT, setupNameSchema, setupPlacesSchema } from "@/domains/setup/onboarding-contract";
-import { CARD, INPUT, placeLines, readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, useAnswerGuard, useLeaveGuard, useOnClear } from "./setup-api";
+import { CARD, INPUT, placeLines, readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, useAnswerGuard, useLeaveGuard, useOnClear, useUnfinished } from "./setup-api";
 
 type Draft = { businessName: string; venueName: string; places: string };
 const EMPTY: Draft = { businessName: "", venueName: "", places: "" };
@@ -36,8 +36,9 @@ export function CreateRestaurantForm({ account, cleared, maySend, onCreated }: {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [tried, setTried] = useState(false);
-  const dirty = busy || draft.businessName !== "" || draft.venueName !== "" || draft.places !== "";
-  useLeaveGuard(dirty);
+  const typed = draft.businessName !== "" || draft.venueName !== "" || draft.places !== "";
+  useLeaveGuard(busy || typed);
+  useUnfinished(typed, busy || typed);
 
   function edit(change: Partial<Draft>) {
     const next = { ...draft, ...change };
