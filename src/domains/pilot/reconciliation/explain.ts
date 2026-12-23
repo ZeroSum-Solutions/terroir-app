@@ -34,7 +34,8 @@ export function explain(rows: Balance[], unavailable: Set<string>) {
   // A row with any attributed amount is not a swap: its gap is already partly
   // explained, and a second explanation would overclaim the variance. An
   // unavailable row in the same wine and session could be the real
-  // counterpart, so its group offers no swap.
+  // counterpart, so its group offers no swap. No record shows a swap, so it is
+  // named as possible with 0 ml and the whole gap stays unexplained.
   const buckets = new Map<string, Balance[]>();
   function key(row: Balance, variance: number) {
     return JSON.stringify([row.wineId, row.count.sessionId, variance]);
@@ -55,8 +56,7 @@ export function explain(rows: Balance[], unavailable: Set<string>) {
     const other = opposite[0];
     const evidence = [...row.count.eventIds, ...other.count.eventIds].sort();
     for (const match of [row, other]) {
-      suggest(match, "wrong_package_or_vintage", match.varianceMl, ...evidence);
-      match.unexplainedMl = 0;
+      suggest(match, "wrong_package_or_vintage", 0, ...evidence);
     }
   }
 }

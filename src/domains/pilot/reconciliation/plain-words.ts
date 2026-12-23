@@ -24,6 +24,10 @@ const CAUSE: Readonly<Record<string, string>> = {
 /** What may explain part of a difference. A kind added later still reads as words. */
 export const causeWords = (kind: string): string => (Object.hasOwn(CAUSE, kind) ? CAUSE[kind] : "another entry");
 
+/** A possible mix-up in counting is a guess from two equal gaps, so it is told apart from the records and given no amount. */
+export const isPossibleSwap = (item: { kind: string }): boolean => item.kind === "wrong_package_or_vintage";
+export const POSSIBLE_SWAP = "It’s possible this wine was mixed up with another size or vintage of it during the count. That’s only a guess.";
+
 export const NO_SALES_ACCESS = "Your account can’t see sales here, and a difference can’t be worked out without them. Ask the restaurant’s owner if you need it.";
 export const TWO_COUNTS_NEEDED = "It takes two counts that cover the same bottles in the same places, such as one before service and one after.";
 export const SALES_UNCHECKED = "Sales that aren’t matched to a wine couldn’t be checked.";

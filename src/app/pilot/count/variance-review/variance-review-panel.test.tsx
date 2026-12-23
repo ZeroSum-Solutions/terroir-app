@@ -83,6 +83,18 @@ describe("VarianceReviewPanel", () => {
     expect(text(container)).toContain("on this device’s clock");
   });
 
+  it("calls a mix-up with another size or vintage possible, with no amount, and leaves the whole gap open", async () => {
+    const container = await mount(<VarianceReviewPanel view={view([
+      compared("Short", 3750, 3000, { unexplained: -750, candidates: [{ kind: "late_receipt", attributedMl: 0 }, { kind: "wrong_package_or_vintage", attributedMl: 0 }] }),
+    ])} />);
+    const said = text(row(container, "Short"));
+    expect(said).toContain("Nothing on record explains it.Not explained yet750 ml");
+    expect(said).toContain("none of the gap is put down to it: a delivery recorded late.");
+    expect(said).toContain("It’s possible this wine was mixed up with another size or vintage of it during the count. That’s only a guess.");
+    expect(said).not.toMatch(/\b0 ml/);
+    expect(row(container, "Short").querySelectorAll("[data-variance-cause]")).toHaveLength(0);
+  });
+
   it("calls a second record of a kind already given an amount another one", async () => {
     const container = await mount(<VarianceReviewPanel view={view([
       compared("A", 750, 600, { unexplained: 0, candidates: [{ kind: "unmatched_pour", attributedMl: -150 }, { kind: "unmatched_pour", attributedMl: 0 }] }),
