@@ -20,9 +20,10 @@ describe("migration 0191", () => {
     expect(moved).toBeGreaterThan(replay); expect(newer).toBeGreaterThan(replay);
     expect(call).toBeGreaterThan(Math.max(moved, newer));
   });
-  it("locks the place's sealed account before it reads, with a lock that a delivery waits for", () => {
-    const lock = up.indexOf("for no key update;"), read = up.indexOf("PHYSICAL_COUNT_SUPERSEDED");
+  it("takes the venue lock before it reads, so no delivery is recorded between the check and the count", () => {
+    const lock = up.indexOf("stock_internal.lock_exact_count_scope("), read = up.indexOf("from public.pilot_count_sessions");
     expect(lock).toBeGreaterThan(0); expect(lock).toBeLessThan(read);
+    expect(up).not.toMatch(/for (no key )?update/);
   });
   it("keeps rights as they were: one public command for signed-in people and a private inner one", () => {
     expect(up).toContain(`revoke all on function ${INNER}(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;`);

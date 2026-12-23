@@ -5,8 +5,9 @@
 -- 2. A newer count of the same delivery at that place stands, including one that found no difference and posted nothing.
 -- Both leave nothing behind: no key kept, the session still open. The person starts a new count and sends a corrected number.
 -- A session that was already recorded is passed on untouched, so a replayed key is answered as before. Wraps the public command (the 0168 version) and changes nothing inside it.
--- The place's sealed account is locked first, the same lock a delivery takes, so a delivery cannot slip in between
--- the check and the count. Install with callers quiesced.
+-- Every stock command of a venue holds that venue's row, and a delivery holds it exclusively (0153), so nothing can be recorded
+-- between the check and the count. One gap remains: a delivery whose request started a few milliseconds before the count began, and
+-- waited for the venue, is stamped with its start time, which is before the snapshot, and is not seen. Install with callers quiesced.
 alter function public.pilot_commit_count(uuid,uuid,uuid,jsonb) set schema stock_internal;
 alter function stock_internal.pilot_commit_count(uuid,uuid,uuid,jsonb) rename to pilot_commit_count_before_moved_stock;
 revoke all on function stock_internal.pilot_commit_count_before_moved_stock(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
@@ -22,8 +23,6 @@ begin
  select * into ses from public.pilot_count_sessions where id=(p_command->>'sessionId')::uuid and owner_tenant_id=p_tenant_id
  and venue_id is not distinct from p_venue_id and actor_ref=g.actor_id;
  if found and not exists(select 1 from public.pilot_count_reconciliations where session_id=ses.id) then
- perform 1 from public.stock_accounts a where a.id in(select s.account_id from public.pilot_count_lot_snapshots s where s.session_id=ses.id)
- order by a.id for no key update;
  if exists(select 1 from public.pilot_count_lot_snapshots s join public.pilot_count_lot_snapshots t on t.lot_id=s.lot_id and t.account_id=s.account_id and t.session_id<>s.session_id
  join public.pilot_count_reconciliations r on r.session_id=t.session_id where s.session_id=ses.id and r.observed_at>ses.cutoff) then
  raise exception using errcode='PT409',message='PHYSICAL_COUNT_SUPERSEDED'; end if;

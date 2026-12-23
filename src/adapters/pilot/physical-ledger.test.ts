@@ -28,4 +28,8 @@ describe.each(cases)("physical ledger: $action", ({ action, command, rpc, receip
     const fake = fakeSupabase({ rpc: { data: null, error: { code: "22023", message } } });
     await expect(commitPhysicalRequest(fake.client, { ...base, action, command })).rejects.toThrow(message);
   });
+  it.each(["PHYSICAL_COUNT_STOCK_MOVED", "PHYSICAL_COUNT_SUPERSEDED"])("names the count refusal %s that the database raises as PT409", async (message) => {
+    const fake = fakeSupabase({ rpc: { data: null, error: { code: "PT409", message } } });
+    await expect(commitPhysicalRequest(fake.client, { ...base, action, command })).rejects.toThrow(message);
+  });
 });

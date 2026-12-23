@@ -44,6 +44,22 @@ create function pg_temp.commit_count(n integer,p_target integer) returns jsonb l
  'operationKey',pg_temp.k(n+1),'sessionId',s->'sessionId','entries','[]'::jsonb,'sealedEntries',jsonb_build_array(jsonb_build_object('lotId',l->'lotId',
  'custodyLocationId',l->'custodyLocationId','expectedPostingVersion',l->'postingVersion','expectedPackages',l->'packageCount','targetPackages',p_target,'note',null))))
  from (select pg_temp.r('session-'||n) s,pg_temp.r('session-'||n)->'lots'->0 l) x$$;
+-- One session over two deliveries of a wine at their place, and the count that sets them to t1 and t2 under key n+1.
+create function pg_temp.begin_two(n integer,k1 text,k2 text) returns void language plpgsql as $$begin
+ insert into moved_results values('session-'||n,public.pilot_begin_count('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n),
+ jsonb_build_object('version',2,'bottleIds','[]'::jsonb,'lotLocations',(select jsonb_agg(jsonb_build_object('lotId',pg_temp.lot(k),'custodyLocationId',
+ (select custody_location_id from public.physical_bottles where lot_id=pg_temp.lot(k) limit 1))) from unnest(array[k1,k2]) k))));end $$;
+create function pg_temp.commit_two(n integer,k1 text,t1 integer,k2 text,t2 integer) returns jsonb language sql as $$select public.pilot_commit_count('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n+1),
+ jsonb_build_object('version',2,'kind','physical_count','actorId','f1532000-0000-4000-8000-000000000001','tenantId','f1534000-0000-4000-8000-000000000001','venueId','f1535000-0000-4000-8000-000000000001',
+ 'operationKey',pg_temp.k(n+1),'sessionId',pg_temp.r('session-'||n)->'sessionId','entries','[]'::jsonb,'sealedEntries',(select jsonb_agg(jsonb_build_object('lotId',l->'lotId',
+ 'custodyLocationId',l->'custodyLocationId','expectedPostingVersion',l->'postingVersion','expectedPackages',l->'packageCount',
+ 'targetPackages',case when (l->>'lotId')::uuid=pg_temp.lot(k1) then t1 else t2 end,'note',null)) from jsonb_array_elements(pg_temp.r('session-'||n)->'lots') l)))$$;
+-- One sealed bottle of a delivery opened for service, as the service screen sends it.
+create function pg_temp.open_one(n integer,p_key text) returns jsonb language sql as $$select public.pilot_commit_physical_service('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n),
+ jsonb_build_object('version',1,'operationKey',pg_temp.k(n),'actorId','f1532000-0000-4000-8000-000000000001','tenantId','f1534000-0000-4000-8000-000000000001','venueId','f1535000-0000-4000-8000-000000000001',
+ 'bottleId',s.bottle_id,'lotId',s.lot_id,'wineId',s.wine_id,'capturedCapacityMl',s.captured_capacity_ml,'expectedVersion',s.state_version,'expectedRemainingMl',s.remaining_ml,
+ 'expectedStatus',s.status,'kind','open','preservationMethod','none'))
+ from (select * from public.pilot_stock_bottles where lot_id=pg_temp.lot(p_key) and status='sealed' order by bottle_id limit 1) s$$;
 grant select on public.physical_bottles to authenticated;
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"f1531000-0000-4000-8000-000000000001","role":"authenticated"}',true);
@@ -83,6 +99,18 @@ select is(pg_temp.stock('plain'),'4 4','other wine: a delivery of another wine d
 select pg_temp.deliver(230,'plain2',3,2);
 select is(pg_temp.commit_count(210,4)-'replayed',pg_temp.r('plain-count')-'replayed','replay: the acknowledged count is answered again after stock of its wine moved');
 select is(pg_temp.stock('plain'),'4 4','replay: nothing was recorded twice');
+-- A bottle opened outside the count is stock of the wine that moved too; a count of two deliveries together is not outside itself.
+select pg_temp.deliver(301,'open1',2,3);
+select pg_temp.deliver(311,'open2',2,3);
+select pg_temp.begin_count(320,'open1');
+insert into moved_results values('opened',pg_temp.open_one(330,'open2'));
+select throws_ok($$select pg_temp.commit_count(320,3)$$,'PT409','PHYSICAL_COUNT_STOCK_MOVED','opened bottle: a count is refused when a bottle of another delivery of the wine was opened after its snapshot');
+select is(pg_temp.stock('open1'),'3 3','opened bottle: the counted delivery is unchanged');
+select pg_temp.deliver(401,'two1',3,2);
+select pg_temp.deliver(411,'two2',3,2);
+select pg_temp.begin_two(420,'two1','two2');
+select is(jsonb_array_length(pg_temp.commit_two(420,'two1',3,'two2',1)->'sealedEntries'),2,'two deliveries: a count of both, changing both, is recorded');
+select is(pg_temp.stock('two1')||' '||pg_temp.stock('two2'),'3 3 1 1','two deliveries: each is set to its own number');
 
 reset role;
 select lives_ok('set constraints all immediate','deferred integrity');
