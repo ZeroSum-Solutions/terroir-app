@@ -3,6 +3,7 @@ import type { ReceivingDb } from "../receiving-catalog";
 export const PAGE_SIZE = 1000;
 /** Rows can arrive while they are read. This many tries to see a set that stood still. */
 const READ_TRIES = 3;
+const PARALLEL = 6;
 
 export type ReadQuery = ReturnType<ReturnType<ReceivingDb["from"]>["select"]>;
 export type ReadRefusal = "unavailable" | "too_many" | "cursor" | "changed";
@@ -20,9 +21,41 @@ export type CompleteRead<T> = {
   keyOf: (row: T) => string;
   maxRows: number;
   refuse: (reason: ReadRefusal) => Error;
+  /**
+   * False for rows that `readsStoodStill` must not count again: those that service changes all the
+   * time and that have a check of their own, and lookups by id, whose answer can never change.
+   */
+  recount?: false;
 };
 
 export type CountedRead = Pick<CompleteRead<unknown>, "client" | "table" | "columns" | "narrow" | "refuse">;
+
+export async function inTurns<T>(jobs: readonly (() => Promise<T[]>)[]): Promise<T[]> {
+  const results: T[] = [];
+  for (let n = 0; n < jobs.length; n += PARALLEL) for (const rows of await Promise.all(jobs.slice(n, n + PARALLEL).map((job) => job()))) results.push(...rows);
+  return results;
+}
+
+const logs = new WeakMap<ReceivingDb, { read: CountedRead; rows: number }[]>();
+
+/** The same client for one report. Every read made with it is remembered, for `readsStoodStill`. */
+export function withReadLog(client: ReceivingDb): ReceivingDb {
+  const logged = Object.create(client) as ReceivingDb;
+  logs.set(logged, []);
+  return logged;
+}
+
+/**
+ * Whether every read remembered for this client would find the same rows now. Ask it last. One
+ * report takes many questions, and an import, an undo or a delivery saved between two of them is
+ * seen by one and missed by the other. These tables only gain rows, so equal counts after the
+ * last read prove that all of them show one moment.
+ */
+export async function readsStoodStill(client: ReceivingDb): Promise<boolean> {
+  const log = logs.get(client);
+  if (!log) throw new Error("read_log_missing");
+  return (await inTurns(log.map(({ read, rows }) => async () => [await countRows(read) === rows]))).every(Boolean);
+}
 
 /** How many rows match now. An answer without a number is refused: it proves nothing. */
 export async function countRows({ client, table, columns, narrow, refuse }: CountedRead): Promise<number> {
@@ -40,6 +73,12 @@ export async function countRows({ client, table, columns, narrow, refuse }: Coun
  * stock events that change it.
  */
 export async function readComplete<T>(read: CompleteRead<T>): Promise<T[]> {
+  const rows = await readAll(read);
+  if (read.recount !== false) logs.get(read.client)?.push({ read, rows: rows.length });
+  return rows;
+}
+
+async function readAll<T>(read: CompleteRead<T>): Promise<T[]> {
   const { client, table, columns, narrow, parse, key, keyOf, maxRows, refuse } = read;
   const totalOf = (count: number | null | undefined) => {
     if (typeof count !== "number") throw refuse("unavailable");

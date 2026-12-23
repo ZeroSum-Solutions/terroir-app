@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ReceivingDb } from "./receiving-catalog";
-import { countRows, readComplete, type ReadQuery, type ReadRefusal } from "./reconciliation/live-window-complete-read";
+import { countRows, inTurns, readComplete, type ReadQuery, type ReadRefusal } from "./reconciliation/live-window-complete-read";
 import { custodyId, type CustodyScope } from "@/domains/custody/contract";
 import { posObservationSchema, type PosPeriod } from "@/domains/pilot/pos/contract";
 import { POS_OVERLAP_HOURS } from "@/domains/pilot/pos/period";
@@ -13,7 +13,6 @@ const WINDOW_ROWS = 5_000;
 const TOTAL_ROWS = 10_000;
 const CHUNK_IDS = 100;
 const CHUNK_TEXT = 4_000;
-const PARALLEL = 6;
 const DAY_MS = 86_400_000;
 /** Sales and pours can be saved while they are read. This many tries to see the days stand still. */
 const WINDOW_TRIES = 3;
@@ -75,11 +74,6 @@ function readRows<T extends Base>(client: ReceivingDb, scope: CustodyScope, sour
 
 export function chunked(values: readonly string[], size = CHUNK_IDS): string[][] {
   return Array.from({ length: Math.ceil(values.length / size) }, (_, n) => values.slice(n * size, (n + 1) * size));
-}
-export async function inTurns<T>(jobs: readonly (() => Promise<T[]>)[]): Promise<T[]> {
-  const results: T[] = [];
-  for (let n = 0; n < jobs.length; n += PARALLEL) for (const rows of await Promise.all(jobs.slice(n, n + PARALLEL).map(job => job()))) results.push(...rows);
-  return results;
 }
 function readByIds<T extends Base>(client: ReceivingDb, scope: CustodyScope, source: Source<T>, column: string, ids: readonly string[]) {
   return inTurns(chunked(ids).map(chunk => () => readRows(client, scope, source, query => query.in(column, chunk), TOTAL_ROWS)));

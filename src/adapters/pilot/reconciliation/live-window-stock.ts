@@ -183,7 +183,7 @@ export async function readStockRecord(
 ): Promise<StockRecord | null> {
   const readLater = (kinds: (query: ReadQuery) => ReadQuery) =>
     readScopedPages(client, "physical_stock_events", EVENT_COLUMNS, "id", eventRowSchema, scope, {
-      narrow: (query) => kinds(query).gte("occurred_at", closingCutoff), maxRows: MAX_LATER_CHANGES,
+      narrow: (query) => kinds(query).gte("occurred_at", closingCutoff), maxRows: MAX_LATER_CHANGES, recount: false,
     });
   // Ordinary pours and their undos change nothing here and are many, so only the others are asked for.
   const readChanges = async () => (await Promise.all([
@@ -198,7 +198,7 @@ export async function readStockRecord(
         readCellar(client, scope),
         readScopedPages(
           client, "pilot_stock_bottles", "bottle_id,owner_tenant_id,venue_id,lot_id", "bottle_id",
-          openBottleSchema, scope, { narrow: (query) => query.eq("status", "open") },
+          openBottleSchema, scope, { narrow: (query) => query.eq("status", "open"), recount: false },
         ),
       ]);
       const after = await readChanges(), known = new Set(before.map((row) => row.id));

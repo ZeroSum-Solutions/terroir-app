@@ -79,10 +79,16 @@ describe("a refund gives back only a sale whose wine stayed", () => {
     expect(causes(row)).toEqual([]);
   });
 
-  it("uses it once that pour was taken back before the counts", async () => {
-    const week = bar().service("pour", at(18, "20:00"), 1, BOTTLE, 750, 600).sale(at(18, "20:01"), WINE, 150, "till-1")
-      .match(at(18, "20:05"), "till-1", BOTTLE).takeBack(at(18, "20:30"), BOTTLE);
-    expect(causes(await compared(refunded(week)))).toEqual([["void_or_refund", 150]]);
+  it("uses it once that pour was taken back between the same two counts", async () => {
+    const week = counted(bar(), 10, 19, 750).service("pour", at(20, "19:00"), 1, BOTTLE, 750, 600).sale(at(20, "19:01"), WINE, 150, "till-1")
+      .match(at(20, "19:05"), "till-1", BOTTLE).takeBack(at(20, "19:30"), BOTTLE).refund(at(20, "20:00"), WINE, 150);
+    expect(causes(await compared(counted(week, 11, 20, 750)))).toEqual([["void_or_refund", 150]]);
+  });
+
+  it("does not use an earlier one: a count between the pour and the sale may have used it already", async () => {
+    const row = await compared(refunded(poured().match(at(18, "20:05"), "till-1", BOTTLE).takeBack(at(18, "20:30"), BOTTLE)));
+    expect(row).toMatchObject({ variance: 150, unexplained: 150 });
+    expect(causes(row)).toEqual([]);
   });
 
   it("does not use a sale whose till record has another version, whatever its date or wine", async () => {
@@ -159,11 +165,14 @@ describe("a venue with many sales", () => {
   it("asks for matches and other versions only for the days compared, not for every day read", async () => {
     const { client, queries } = stubDb(nights(24, 100).tables());
     await readLiveReconciliationWindow(client, SCOPE, {}, NOW);
-    const ids = (table: string, column: string) => queries.filter((query) => query.table === table)
+    const reads = queries.filter((query) => !query.head);
+    const ids = (table: string, column: string) => reads.filter((query) => query.table === table)
       .flatMap((query) => query.ins.flatMap(([name, values]) => (name === column ? values : [])));
     // Refunds look back seven days before the opening count: 8 of the 22 days, 100 sales each.
     expect(ids("pilot_pos_links", "observation_id").length).toBeLessThanOrEqual(900);
-    expect(queries.filter((query) => query.table === "pilot_pos_links").length).toBeLessThan(15);
+    expect(reads.filter((query) => query.table === "pilot_pos_links").length).toBeLessThan(15);
+    // The check at the end asks each question at most once more.
+    expect(queries.length - reads.length).toBeLessThanOrEqual(reads.length);
     expect(ids("pilot_pos_observations", "package_id")).toEqual([]);
   }, 30_000);
 

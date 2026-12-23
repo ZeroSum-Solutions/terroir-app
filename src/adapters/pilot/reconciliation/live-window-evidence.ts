@@ -1,10 +1,10 @@
 import type { CustodyScope } from "@/domains/custody/contract";
 import { micros } from "@/domains/pilot/reconciliation/contract";
-import { chunked, inTurns, tillNumberLists } from "../pos-window-read";
+import { tillNumberLists } from "../pos-window-read";
 import type { ReceivingDb } from "../receiving-catalog";
 import { instantOf, parseInstant, tillKey } from "./live-window-assemble";
-import { countRows, type CountedRead, type ReadQuery } from "./live-window-complete-read";
-import { EVENT_COLUMNS, MAX_ROWS_PER_STRETCH, readReferencedEvents, readScopedByValues, readScopedPages, refuseRead } from "./live-window-read-pages";
+import { inTurns, type ReadQuery } from "./live-window-complete-read";
+import { EVENT_COLUMNS, MAX_ROWS_PER_STRETCH, readReferencedEvents, readScopedByValues, readScopedPages } from "./live-window-read-pages";
 import {
   eventRowSchema,
   linkRowSchema,
@@ -58,14 +58,8 @@ export function fetchObservationsBetween(
   });
 }
 
-/** The question how many rows `fetchObservationsBetween` would read now. */
-export const countObservationsBetween = (client: ReceivingDb, scope: CustodyScope, from: string, through: string): CountedRead => ({
-  client, table: OBSERVATIONS, columns: "id", refuse: refuseRead,
-  narrow: (query) => between(from, through)(query.eq("owner_tenant_id", scope.tenantId).eq("venue_id", scope.venueId)),
-});
-
 /** Sales, voids and refunds from before the days already read. */
-type EarlierSales = { sales: PosObservationRow[]; returnsFrom: string; /** How many of them there are now. */ recount: () => Promise<number> };
+type EarlierSales = { sales: PosObservationRow[]; returnsFrom: string };
 
 /**
  * Sales from before the days already read, only of wines with a void or refund in a window that
@@ -74,7 +68,7 @@ type EarlierSales = { sales: PosObservationRow[]; returnsFrom: string; /** How m
 async function readReturnableSales(
   client: ReceivingDb, scope: CustodyScope, observations: readonly PosObservationRow[], readFrom: string, spans: readonly Span[],
 ): Promise<EarlierSales> {
-  const none = { sales: [], returnsFrom: readFrom, recount: async () => 0 };
+  const none = { sales: [], returnsFrom: readFrom };
   const from = at(readFrom);
   const reaching = spans.filter((span) => returnsFloor(span) < from);
   if (reaching.length === 0) return none;
@@ -83,15 +77,11 @@ async function readReturnableSales(
     && reaching.some((span) => at(row.occurred_at) >= span.opening && at(row.occurred_at) <= span.closing)).map((row) => row.package_id);
   const returnsFrom = instantOf(oldest);
   const earlier = (query: ReadQuery) => query.gte("occurred_at", returnsFrom).lt("occurred_at", readFrom);
-  const recount = async () => (await inTurns(chunked([...new Set(returned)].sort()).map((wines) => async () => [await countRows({
-    client, table: OBSERVATIONS, columns: "id", refuse: refuseRead,
-    narrow: (query) => earlier(query.eq("owner_tenant_id", scope.tenantId).eq("venue_id", scope.venueId).in("package_id", wines)),
-  })]))).reduce((sum, count) => sum + count, 0);
   try {
     const sales = await readScopedByValues(
       client, OBSERVATIONS, OBSERVATION_COLUMNS, observationRowSchema, scope, "package_id", returned, earlier,
     );
-    return { sales, returnsFrom, recount };
+    return { sales, returnsFrom };
   } catch (error) {
     if (!(error instanceof ReconciliationReadError) || error.code !== "reconciliation_limit_exceeded") throw error;
     return none;
@@ -109,10 +99,7 @@ async function readTillVersions(client: ReceivingDb, scope: CustodyScope, sales:
 }
 
 export type EvidenceBase = Pick<RawLiveWindowData, "events" | "observations" | "comps">;
-export type RelatedEvidence = Pick<RawLiveWindowData, "events" | "observations" | "links" | "returnsFrom"> & {
-  /** Refuses the read when a sale or refund was saved since for the earlier days that refunds look back to. */
-  assertEarlierSales: () => Promise<void>;
-};
+export type RelatedEvidence = Pick<RawLiveWindowData, "events" | "observations" | "links" | "returnsFrom">;
 
 /**
  * Adds to the rows between the oldest and the newest count every record that the compared windows
@@ -128,11 +115,9 @@ export async function readRelatedEvidence(
   const observations = new Map(base.observations.map((row) => [row.id, row]));
   const links = new Map<string, PosLinkRow>();
   let returnsFrom = readFrom;
-  let assertEarlierSales = async () => {};
   if (spans.length > 0) {
     const prior = await readReturnableSales(client, scope, base.observations, readFrom, spans);
     returnsFrom = prior.returnsFrom;
-    assertEarlierSales = async () => { if (await prior.recount() !== prior.sales.length) throw refuseRead("changed"); };
     for (const row of prior.sales) observations.set(row.id, row);
     const all = [...observations.values()];
     const tests = spans.map((span) => lookedAt(all, span, returnsFloor(span)));
@@ -174,7 +159,7 @@ export async function readRelatedEvidence(
     readScopedByValues(client, "physical_stock_events", EVENT_COLUMNS, eventRowSchema, scope, "reverses_event_id", matchedPours),
   ]);
   for (const row of [...referenced, ...undos]) events.set(row.id, row);
-  return { events: [...events.values()], observations: [...observations.values()], links: [...links.values()], returnsFrom, assertEarlierSales };
+  return { events: [...events.values()], observations: [...observations.values()], links: [...links.values()], returnsFrom };
 }
 
 /**

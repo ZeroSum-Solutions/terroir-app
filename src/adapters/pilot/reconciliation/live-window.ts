@@ -5,13 +5,13 @@ import { canonicalInstant, micros } from "@/domains/pilot/reconciliation/contrac
 import type { ReceivingDb } from "../receiving-catalog";
 import { buildCountLines, buildLabels, buildLotMeta, parseInstant } from "./live-window-assemble";
 import { summarizePackageStatus } from "./live-window-checks";
+import { withReadLog } from "./live-window-complete-read";
 import { COVERAGE_MESSAGES, findCoverageProblem, SPLIT_COUNT_MESSAGE } from "./live-window-coverage";
 import { readRelatedEvidence, type Span } from "./live-window-evidence";
 import { readCountHistory, type CountHistory } from "./live-window-history";
 import { readWindowLosses } from "./live-window-losses";
 import { COUNT_PARTS_MAX_SPAN_MICROS } from "./live-window-parts";
 import {
-  assertSameDeliveries,
   fetchCommittedSessions,
   fetchVenueRecords,
   hasAnyVenueReconciliationRows,
@@ -49,7 +49,7 @@ import {
   REPORT_DELIVERY_SINCE_COUNT,
   uncountedDeliveries,
 } from "./live-window-uncounted";
-import { assertCountsStand, assertSameHistory, countsUsed } from "./live-window-unchanged";
+import { assertNothingChanged, countsUsed } from "./live-window-unchanged";
 import { readUndoneCounts, type UndoneCounts } from "./live-window-undone";
 import type { PackageWindow, ScopedPackageReconciliation } from "./scoped-reconciliation";
 
@@ -182,8 +182,9 @@ export async function readLiveReconciliationWindow(
 }
 
 async function readWindow(
-  client: ReceivingDb, scope: CustodyScope, params: LiveReconciliationParams, now: () => Date,
+  source: ReceivingDb, scope: CustodyScope, params: LiveReconciliationParams, now: () => Date,
 ): Promise<LiveReconciliationView> {
+  const client = withReadLog(source);
   const includePos = params.includePos ?? true;
   const packageFilter = params.packageId?.toLowerCase();
   const closingId = params.closingSessionId?.toLowerCase();
@@ -254,14 +255,15 @@ async function readWindow(
   }
   // Without POS access every wine is refused before its stock matters, so nothing more is read.
   const stock = includePos ? await readStockRecord(client, scope, closing.cutoff, history.events) : null;
-  if (includePos) await assertSameDeliveries(client, scope, venue.movements.length);
   const wines = select(history, stock);
   const oldestReadMicros = history.examined.at(-1)!.cutoffMicros;
   const cutShort = !requestedOpening && !history.exhausted
     && closing.cutoffMicros - oldestReadMicros <= reportSpanMicros;
   const refuseRead = (reason: string) =>
     refuse(openingBefore(closing.cutoff, requestedOpening, previous?.cutoff), closing.cutoff, reason);
+  const assertUnchanged = async () => { if (includePos) await assertNothingChanged(client, scope, { committed, undone, wines }); };
   if (wines.length === 0) {
+    await assertUnchanged();
     return refuseRead(cutShort ? HISTORY_TOO_LONG : "The closing count session has no counted packages in scope.");
   }
 
@@ -270,12 +272,8 @@ async function readWindow(
   const losses = includePos
     ? await readWindowLosses(client, scope, { openingAt: readFrom, cutoff: closing.cutoff })
     : { writeOffs: [], comps: [] };
-  const { assertEarlierSales, ...related } = await readRelatedEvidence(client, scope, { ...history, ...losses }, readFrom, includePos ? comparedSpans(wines) : []);
-  if (includePos) {
-    await assertSameHistory(client, scope, history, closing.cutoff);
-    await assertEarlierSales();
-    await assertCountsStand(client, scope, undone, wines);
-  }
+  const related = await readRelatedEvidence(client, scope, { ...history, ...losses }, readFrom, includePos ? comparedSpans(wines) : []);
+  await assertUnchanged();
   const raw: RawLiveWindowData = { ...venue, ...losses, ...related };
   const labels = buildLabels(raw);
   const wineEvents = eventsByPackage(raw, lotMeta);

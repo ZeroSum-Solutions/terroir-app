@@ -1,9 +1,9 @@
 import type { z } from "zod";
 
 import type { CustodyScope } from "@/domains/custody/contract";
-import { chunked, inTurns } from "../pos-window-read";
+import { chunked } from "../pos-window-read";
 import type { ReceivingDb } from "../receiving-catalog";
-import { readComplete, type ReadQuery, type ReadRefusal } from "./live-window-complete-read";
+import { inTurns, readComplete, type ReadQuery, type ReadRefusal } from "./live-window-complete-read";
 import {
   eventRowSchema,
   lotRowSchema,
@@ -45,6 +45,7 @@ export type ScopedPageOptions = {
   /** Filters beside the owner and venue ones, which are always applied. */
   narrow?: (query: ReadQuery) => ReadQuery;
   maxRows?: number;
+  recount?: false;
 };
 
 function parseRow<T>(schema: z.ZodType<T>, raw: unknown): T {
@@ -67,7 +68,7 @@ export async function readScopedPages<T extends Record<string, unknown>>(
   const venueColumn = options.venueColumn ?? "venue_id";
   return readComplete({
     client, table, columns, key, keyOf: (row) => String(row[key]), maxRows: options.maxRows ?? MAX_ROWS_PER_TABLE,
-    refuse: refuseRead,
+    refuse: refuseRead, recount: options.recount,
     narrow: (query) => {
       const own = query.eq(ownerColumn, scope.tenantId).eq(venueColumn, scope.venueId);
       return options.narrow ? options.narrow(own) : own;
@@ -115,7 +116,7 @@ export async function readSessionReconciliations(
   const allowed = new Set(sessionIds);
   return inTurns(chunked(sessionIds).map((chunk) => () => readComplete({
     client, table: "pilot_count_reconciliations", columns: "session_id,operation_id,observed_at",
-    key: "session_id", keyOf: (row) => row.session_id, maxRows: MAX_ROWS_PER_TABLE, refuse: refuseRead,
+    key: "session_id", keyOf: (row) => row.session_id, maxRows: MAX_ROWS_PER_TABLE, refuse: refuseRead, recount: false,
     narrow: (query) => query.in("session_id", chunk),
     parse: (item) => {
       const row = parseRow(reconciliationRowSchema, item);
@@ -132,7 +133,9 @@ export async function readScopedByValues<T extends Record<string, unknown>>(
 ): Promise<T[]> {
   const allowed = new Set(values);
   const rows = await inTurns(chunked([...allowed].sort()).map((chunk) => () =>
-    readScopedPages(client, table, columns, "id", schema, scope, { narrow: (query) => narrow(query.in(column, chunk)) })));
+    readScopedPages(client, table, columns, "id", schema, scope, {
+      narrow: (query) => narrow(query.in(column, chunk)), ...(column === "id" ? { recount: false } : {}),
+    })));
   if (rows.some((row) => !allowed.has(String(row[column])))) throw new ReconciliationReadError("reconciliation_scope_mismatch");
   return rows;
 }
