@@ -15,6 +15,14 @@ const MAX_SEALED_COUNT = 1000;
 const MAX_ML_COUNT = 999_999_999;
 const MAX_OPTIONS = 6;
 
+/** Words that narrow a wine down but name none. */
+const NOT_A_NAME = new Set(["nv", "non", "vintage", "nonvintage"]);
+
+const REFUSALS = {
+  packed: "Cases, packs, sizes and parts of a bottle aren’t counted here, so no count was prepared. Say how many single sealed bottles there are, for example “I counted 24 bottles of Nebbiolo”.",
+  open: "An open bottle is counted by the ml left in it, not by number, so no count was prepared. Say it for one bottle, for example “I counted 450 ml of Nebbiolo”.",
+} as const;
+
 export type CountRequest = Extract<ResolvedRequest, { kind: "count" }>;
 
 const CAPABILITY_LABELS: Readonly<Record<string, string>> = {
@@ -100,6 +108,12 @@ function renamed({ intent, followUp }: CountRequest, groups: readonly StockGroup
   return extractCountCandidates(groups, intent.unit).filter((item) => fitsWords(item.group.wine, phraseWords(said)));
 }
 
+/** What stops a count before any stock is read: an amount that isn't single bottles. A missing right is told after the read, as before. */
+export function countRefusal(context: AgentContext, { intent }: CountRequest): ModelStep | undefined {
+  if (!intent.refuse || missingCountCapabilities(context.actor.capabilities).length > 0) return undefined;
+  return { kind: "say", text: REFUSALS[intent.refuse] };
+}
+
 /**
  * Turns a count and this turn's stock read into one proposal, or into a
  * question. Every id comes from `stock`. `stray` is what to say when the
@@ -124,6 +138,16 @@ export function resolveCountStep(context: AgentContext, request: CountRequest, s
   const choice: Choice<CountCandidate> = swapped ? { kind: "confirm", row: chosen.row, why: "elsewhere" } : chosen;
   const open = choice.kind === "which" ? choice.rows : choice.kind === "none" ? [] : [choice.row];
 
+  const screen = context.screen.entity;
+  if (!followUp && intent.isThisRef) {
+    // Before anything is listed: a bad amount must not name a wine that "this" is not.
+    const away = (item: CountCandidate) => !screen || !groupMatchesEntity(item.group, screen);
+    if (screen ? (choice.kind === "which" ? open.every(away) : open.some(away)) : !intent.wineTokens.some((word) => /\p{L}/u.test(word) && !NOT_A_NAME.has(word))) {
+      const shown = screen ? stock.output.groups.find((group) => groupMatchesEntity(group, screen))?.wine : undefined;
+      const text = !screen ? "“This” is the wine on screen, and none is open" : `“This” is the wine on screen${shown ? ` (${shown})` : ""}, and no ${intent.unit === "sealed" ? "sealed stock" : "open bottle"} of it matches that`;
+      return { kind: "say", text: `${text}, so no count was prepared. Name the wine, vintage and place you counted.` };
+    }
+  }
   const maxAllowed = intent.unit === "sealed" ? MAX_SEALED_COUNT : MAX_ML_COUNT;
   if (!Number.isInteger(intent.quantity) || intent.quantity < 0 || intent.quantity > maxAllowed) {
     const unitLabel = intent.unit === "sealed" ? `sealed bottles, from 0 to ${MAX_SEALED_COUNT.toLocaleString("en-US")}` : "the ml left in the bottle";
