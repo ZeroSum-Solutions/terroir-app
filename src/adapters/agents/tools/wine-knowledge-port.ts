@@ -1,5 +1,6 @@
 import { ToolRefusal, type FoundWineRow, type ToolScope, type WineFactSource, type WineFindings, type WineKnowledgeReadPort, type WineStatement } from "@/domains/agents/tools";
 import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
+import { DiscoverAccessError } from "@/domains/pilot/advice/limits";
 import { findWines, inStock, type LeftOutWine, type WineMatch } from "@/domains/wine-knowledge/find-wines";
 import { asTyped, nameIndex, plainText } from "@/domains/wine-knowledge/name-match";
 import { PAIRING_GUIDE } from "@/domains/wine-knowledge/pairing-guide";
@@ -78,6 +79,7 @@ export function createWineKnowledgePort(client: ReceivingDb, now: () => Date): W
     } catch (error) {
       // A row from somewhere else is a refusal, never an empty or a partial answer.
       if (error instanceof Error && error.message === "advice_scope_mismatch") throw new ToolRefusal("scope_mismatch", "A record from another venue was returned and refused.");
+      if (error instanceof DiscoverAccessError) throw new ToolRefusal("forbidden", "Access to this venue's stock has ended.");
       throw error;
     }
   };

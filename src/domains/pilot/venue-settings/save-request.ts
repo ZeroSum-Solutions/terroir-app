@@ -23,19 +23,26 @@ export const saveVenueSettingsRequestSchema = z.object({
   settings: venueSettingsValuesSchema,
 }).strict();
 export type SaveVenueSettingsRequest = z.infer<typeof saveVenueSettingsRequestSchema>;
+/** What the page sends: a save, and the account whose page it is. That account can only stop the save, never choose whose it is. */
+export const saveVenueSettingsBodySchema = saveVenueSettingsRequestSchema.extend({ accountId: UUID }).strict();
 
 type Scope = { businessId: string; venueId: string };
 export function sameScope(one: Scope, other: Scope): boolean {
   return one.businessId.toLowerCase() === other.businessId.toLowerCase() && one.venueId.toLowerCase() === other.venueId.toLowerCase();
 }
 
+const sameValues = (one: VenueSettingsValues, other: VenueSettingsValues) =>
+  one.timeZone === other.timeZone && one.dayStartHour === other.dayStartHour && one.currency === other.currency;
+
 /**
  * Whether an answer proves that this save was made: the same venue, the same three values, and the one version it can
- * lead to. Any other answer leaves the outcome unknown.
+ * lead to. With `base`, the values stored at the version it was made from, "unchanged" is only believed when it asked for
+ * those same values, and "saved" only when it did not. Any other answer leaves the outcome unknown.
  */
-export function matchesSave(request: SaveVenueSettingsRequest, result: SaveVenueSettingsResult): boolean {
+export function matchesSave(request: SaveVenueSettingsRequest, result: SaveVenueSettingsResult, base?: VenueSettingsValues): boolean {
   const { settings, expectedVersion } = request;
   return sameScope(request, result)
-    && result.timeZone === settings.timeZone && result.dayStartHour === settings.dayStartHour && result.currency === settings.currency
+    && sameValues(result, settings)
+    && (base === undefined || sameValues(base, settings) === (result.outcome === "unchanged"))
     && result.settingsVersion === expectedVersion + (result.outcome === "saved" ? 1 : 0);
 }
