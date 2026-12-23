@@ -49,5 +49,31 @@ describe("saved sales details without permission for sales records",()=>{
   expect(container.textContent).not.toContain("couldn’t save your last change");expect(labels()).not.toContain("Use what is saved");expect(leaves()).toBe(true);
  });
 });
+describe("saved sales edits this device can't read",()=>{
+ const LEAVE="Leave without sales edits";
+ const unloads=()=>window.dispatchEvent(new Event("beforeunload",{cancelable:true}));
+ it("lets the person leave after saying so, and keeps the unreadable record exactly as it is",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();expect(leaves()).toBe(false);expect(unloads()).toBe(false);
+  const write=vi.spyOn(localStorage,"setItem"),remove=vi.spyOn(localStorage,"removeItem");
+  await click("Try saving sales edits again");expect(leaves()).toBe(false);
+  await click(LEAVE);expect(leaves()).toBe(true);expect(unloads()).toBe(true);
+  expect(container.textContent).toContain("You can leave this screen");expect(labels()).not.toContain("Enter a sale by hand");
+  expect(write).not.toHaveBeenCalled();expect(remove).not.toHaveBeenCalled();expect(localStorage.getItem(key)).toBe("corrupt");
+ });
+ it("lets the person leave when the browser's storage can't be opened, and takes edits again once it can",async()=>{
+  const read=vi.spyOn(localStorage,"getItem").mockImplementation(()=>{throw new Error("unavailable");});await mount();expect(leaves()).toBe(false);
+  await click(LEAVE);expect(leaves()).toBe(true);
+  read.mockRestore();await click("Try saving sales edits again");expect(labels()).toContain("Enter a sale by hand");expect(labels()).not.toContain(LEAVE);
+ });
+ it("warns about a send with no answer before letting the person leave",async()=>{
+  keepSend();await mount();localStorage.setItem(key,"corrupt");await click("Check and send the sales record again");
+  expect(leaves()).toBe(false);expect(container.textContent).toContain("Check your sales records before you enter it again");
+  await click(LEAVE);expect(leaves()).toBe(true);expect(localStorage.getItem(key)).toBe("corrupt");
+ });
+ it("still holds the person for an edit that isn't saved",async()=>{
+  await mount();await click("Enter a sale by hand");vi.spyOn(localStorage,"setItem").mockImplementation(()=>{throw new Error("full");});
+  await fill("Till record number","Synthetic-78");expect(leaves()).toBe(false);expect(labels()).not.toContain(LEAVE);
+ });
+});
 /** Whether the workspace menu may leave this screen. */
 function leaves(){return window.dispatchEvent(new CustomEvent("terroir:workspace-navigation",{cancelable:true}));}
