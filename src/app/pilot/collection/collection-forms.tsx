@@ -65,16 +65,18 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, r
         setNotice("The form saved on this device can’t be read. Check again, or keep a copy and start fresh. Nothing was sent.");
       }
     }, [key]);
+    // Another window's form was put in place of this one. The next send only asks for a look, so nobody sends what they never saw.
+    const unseen = useRef(false);
     /** True when the saved form is still the one this window holds. Otherwise another window changed it: show it again and do nothing else. */
     const formCurrent = useCallback(() => {
         let same = false;
         try { same = localStorage.getItem(key) === lastRaw.current; } catch { /* Unreadable storage is shown by the recheck. */ }
-        if (!same) { setNotice("This form changed in another window, so nothing was saved or sent. It is shown again now; check it, then go on."); recheckSavedForm(); reread(); }
+        if (!same) { unseen.current = true; setNotice("This form changed in another window, so nothing was saved or sent. It is shown again now; check it, then go on."); recheckSavedForm(); reread(); }
         return same;
     }, [key, recheckSavedForm, reread]);
     /** True when another window recorded something after this confirmation. The saved form may then hold that window's next entry, so it is not cleared. */
     const superseded = useCallback((operationKey: string) => {
-        try { const saved = readCollectionJournal(localStorage, data); return saved !== null && saved.request.operationKey !== operationKey; } catch { return true; }
+        try { const saved = readCollectionJournal(localStorage, data); return saved?.request.operationKey !== operationKey; } catch { return true; }
     }, [data]);
     useEffect(() => { let alive = true; queueMicrotask(() => { if (alive) recheckSavedForm(); }); return () => { alive = false; }; }, [recheckSavedForm]);
     useEffect(() => { const cancel = () => { repairController.current?.abort(); repairController.current = null; setRepairBusy(false); }; window.addEventListener("terroir:session-changed", cancel); return () => { cancel(); window.removeEventListener("terroir:session-changed", cancel); }; }, []);
@@ -113,7 +115,8 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, r
         event.preventDefault();
         if (!accessCurrent() || locked || blocked || !ready || repairBusy) return;
         // Another window may have recorded this form and cleared or changed it since it was read here.
-        if (!formCurrent()) return;
+        if (!formCurrent()) { unseen.current = false; return; }
+        if (unseen.current) { unseen.current = false; setNotice("This form changed in another window, so nothing was sent. Check every field, then send it again."); return; }
         const checked = checkCollectionStep(step, draft, data, id => place(id).available);
         setNotice("");
         if ("problems" in checked) { focusFirstProblem.current = true; setProblems(checked.problems); return; }

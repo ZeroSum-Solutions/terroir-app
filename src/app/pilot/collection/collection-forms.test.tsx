@@ -263,6 +263,19 @@ describe("moving a bottle", () => {
     expect(sent).toHaveLength(0);
   });
 
+  it("never sends the entry another window put here until the person has been asked to look at it", async () => {
+    const { container, sent } = await openForms({ packageId: id(8), count: "2", addLocation: id(6) });
+    localStorage.setItem(`${base}:form`, JSON.stringify({ ...savedForm, packageId: id(8), count: "6", addLocation: id(6) }));
+    await type(field(container, "Whole bottles (1–100)"), "3");
+    await press(container, "Add these bottles");
+    expect(sent).toHaveLength(0);
+    expect(container.textContent).toContain("Check every field");
+    await type(field(container, "Whole bottles (1–100)"), "3");
+    await press(container, "Add these bottles");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].command).toMatchObject({ kind: "add", packageCount: 3 });
+  });
+
   it("keeps the next entry another window started when this window still holds an older confirmation", async () => {
     const done = (key: number) => {
       const recorded = collectionRequestSchema.parse({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey: id(key), command: { version: 1, kind: "location", name: `Cellar ${key}`, parentLocationId: null, locationKind: "personal_cellar" } });

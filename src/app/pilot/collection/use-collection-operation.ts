@@ -36,11 +36,18 @@ export function useCollectionOperation(data: CollectionWorkspace, refresh: () =>
         try { const saved = readCollectionJournal(localStorage, data); setJournal(saved); setNotice("Another window changed this. What is saved is shown now; check it, then go on. Nothing was sent."); if (saved?.status === "confirmed") refresh(); return true; }
         catch { setBlocked(true); return false; }
     }
+    const held = useRef<string | undefined>(undefined);
+    useEffect(() => { held.current = journal?.status === "confirmed" ? journal.request.operationKey : undefined; }, [journal]);
     /** The saved form moved on in another window, so read its saved operation too: both then show the same moment. */
     const reread = useCallback(() => {
         if (!alive.current || !accessCurrent() || activeIdentity.current !== identity || busyRef.current) return;
-        try { setJournal(readCollectionJournal(localStorage, identity)); } catch { setBlocked(true); }
-    }, [accessCurrent, identity]);
+        try {
+            const saved = readCollectionJournal(localStorage, identity);
+            setJournal(saved);
+            // What the other window recorded is not in the list shown here yet.
+            if (saved?.status === "confirmed" && saved.request.operationKey !== held.current) refresh();
+        } catch { setBlocked(true); }
+    }, [accessCurrent, identity, refresh]);
     /** Calls `onDispatch` only when the request really leaves this screen, just before it does. */
     async function send(request: CollectionRequest, file?: File, onDispatch?: () => void) {
         if (!current() || busyRef.current || blocked)
@@ -136,6 +143,9 @@ export function useCollectionOperation(data: CollectionWorkspace, refresh: () =>
         setJournal(null);
         refresh();
     }
-    catch { showOtherWindow(); } }
+    catch (error) {
+        if (error instanceof Error && error.message === "collection_journal_changed") { showOtherWindow(); return; }
+        setBlocked(true); setNotice("This device can’t save changes, so nothing can be sent.");
+    } }
     return { journal, busy, blocked, notice, pending: !!journal && journal.status !== "confirmed", send, discardRejected, reread };
 }
