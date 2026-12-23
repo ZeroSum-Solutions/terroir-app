@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "generatorVersion": 1,
   "sourceRoot": "src/app/api",
-  "routeFileCount": 147,
-  "discoveredOperationCount": 177,
+  "routeFileCount": 148,
+  "discoveredOperationCount": 178,
   "discoveredOperations": [
     {
       "operationId": "api:GET:/api/assistant",
@@ -1166,6 +1166,17 @@
       "path": "/api/pilot/stock/open-age",
       "source": {
         "file": "src/app/api/pilot/stock/open-age/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/stock/operation",
+      "method": "GET",
+      "path": "/api/pilot/stock/operation",
+      "source": {
+        "file": "src/app/api/pilot/stock/operation/route.ts",
         "exportKind": "function-declaration",
         "localName": "GET",
         "moduleSpecifier": null
