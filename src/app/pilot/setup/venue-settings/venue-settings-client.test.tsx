@@ -16,7 +16,7 @@ type Room = Record<string, unknown> & { settingsVersion: number };
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const API = "/api/pilot/setup/venue-settings", capabilities = { receive: true, correct: true, service: true, count: true, collection: false };
 const place = (n: number, venueName: string) => ({ kind: "business", tenantId: id(1), tenantName: "Synthetic Bistro", venueId: id(n), venueName, capabilities });
-const at = "2026-12-22T18:42:00.000000Z", UNKNOWN = "We don’t know if this was saved", CHECK = "Check what is saved now";
+const at = "2026-12-22T18:42:00.000000Z", UNKNOWN = "We don’t know if this was saved", CHECK = "Check what is saved now", UNSURE = "We couldn’t confirm that save. Look at what is saved now.";
 const refusal = (code: string, message: string, status = 409) => Response.json({ code, message }, { status });
 
 let people = 90;
@@ -269,11 +269,12 @@ describe("a save that changed underneath", () => {
   });
 });
 
-it("says that the choices match when someone else saved the same ones first", async () => {
+it("says a save was refused, and shows what is saved, when someone else saved the same choices first", async () => {
   const page = await mount();
   put({ settingsVersion: 1, currency: "GBP" });
   await saveCurrency(page, "GBP");
-  expect(alert(page)).toBe("These settings changed after you opened them. Nothing you entered was saved. Your choices match what is saved now.");
+  expect(alert(page)).toBe("These settings changed after you opened them. Nothing you entered was saved.");
+  expect(shown(page)).toEqual(["Not set", "British pound (GBP)"]);
   expect(requestWorkspaceNavigation("/pilot")).toBe(true);
 });
 
@@ -532,7 +533,7 @@ describe("a save with no answer", () => {
     expect(field(page, "Currency").value).toBe("EUR");
     expect(field(page, "Currency").disabled).toBe(false);
     if (room().settingsVersion === 1) {
-      expect(status(page)).toBe("Your choices are saved.");
+      expect(alert(page)).toBe(UNSURE);
       expect(requestWorkspaceNavigation("/pilot")).toBe(true);
     } else {
       expect(alert(page)).toContain(UNKNOWN);
@@ -562,7 +563,7 @@ describe("a save with no answer", () => {
     // The first save arrives late, just before the second.
     onSave = (body) => { commit(saves[0]); return commit(body); };
     await press(page, "Save these settings");
-    expect(alert(page)).toBe("These settings changed after you sent that save.");
+    expect(alert(page)).toBe(UNSURE);
     expect(shown(page)).toEqual(["Rome, Europe", "Not set"]);
     expect(field(page, "Time zone").value).toBe("Europe/Lisbon");
     onSave = commit;
@@ -572,7 +573,7 @@ describe("a save with no answer", () => {
     expect(status(page)).toBe("Saved.");
   });
 
-  it.each([["the same choice", "EUR", "Your choices are saved.", ""], ["another choice", "GBP", undefined, "These settings changed after you sent that save."]])("never says nothing was saved when the first save arrives just before a second with %s", async (_name, second, good, bad) => {
+  it.each([["the same choice", "EUR"], ["another choice", "GBP"]])("never says nothing was saved when the first save arrives just before a second with %s", async (_name, second) => {
     const page = await mount();
     onSave = lost[1][1];
     await saveCurrency(page, "EUR");
@@ -580,8 +581,7 @@ describe("a save with no answer", () => {
     await saveCurrency(page, second);
     expect(page.textContent).not.toContain("Nothing you entered was saved.");
     expect(shown(page)).toEqual(["Not set", "Euro (EUR)"]);
-    expect(status(page)).toBe(good);
-    expect(alert(page) ?? "").toBe(bad);
+    expect(alert(page)).toBe(UNSURE);
   });
 
   it("still says the first save may arrive when a second one is refused for another reason", async () => {
@@ -593,7 +593,7 @@ describe("a save with no answer", () => {
     expect(alert(page)).toBe("The currency can't change. We also don’t know if your earlier save was made. It may still go through.");
     commit(saves[0]);
     await press(page, CHECK);
-    expect(alert(page)).toBe("These settings changed after you sent that save.");
+    expect(alert(page)).toBe(UNSURE);
   });
 
   it("says what became of it as soon as any read shows a newer version", async () => {
@@ -602,13 +602,80 @@ describe("a save with no answer", () => {
     await saveCurrency(page, "EUR");
     commit(saves[0]);
     await returnToTab("visibility");
-    expect(status(page)).toBe("Your choices are saved.");
+    expect(alert(page)).toBe(UNSURE);
     await saveCurrency(page, "GBP");
     put({ settingsVersion: 5, currency: "USD" });
     await press(page, CHECK);
-    expect(alert(page)).toContain("These settings changed after you sent that save.");
+    expect(alert(page)).toBe(UNSURE);
     expect(shown(page)).toEqual(["Not set", "US dollar (USD)"]);
     expect(field(page, "Currency").value).toBe("GBP");
+  });
+
+  it.each([["one of two choices", "Europe/Paris"], ["the only choice", ""]])("keeps %s as undone when the save that made it arrives after all", async (_name, zone) => {
+    const page = await mount();
+    onSave = lost[1][1];
+    if (zone) await choose(page, "Time zone", zone);
+    await saveCurrency(page, "EUR");
+    await choose(page, "Currency", "");
+    commit(saves[0]);
+    await returnToTab("visibility");
+    expect(alert(page)).toBe(UNSURE);
+    expect(shown(page)[1]).toBe("Euro (EUR)");
+    expect(field(page, "Time zone").value).toBe(zone);
+    expect(field(page, "Currency").value).toBe("");
+    await press(page, "Check changes");
+    expect(shown(page)).toEqual(["Euro (EUR) becomes Not set"]);
+  });
+
+  it("does not call a choice saved that was never sent, when someone else saves the same", async () => {
+    const page = await mount();
+    onSave = lost[1][1];
+    await saveCurrency(page, "EUR");
+    await choose(page, "Currency", "GBP");
+    put({ settingsVersion: 1, timeZone: "Europe/Rome", currency: "GBP" });
+    await returnToTab("visibility");
+    expect(alert(page)).toBe(UNSURE);
+    expect(shown(page)).toEqual(["Rome, Europe", "British pound (GBP)"]);
+  });
+
+  it.each([["the same", "EUR"], ["other", "GBP"]])("shows the newest settings each time they change again, with %s choices", async (_name, choice) => {
+    const page = await mount();
+    onSave = lost[1][1];
+    await saveCurrency(page, "EUR");
+    await choose(page, "Currency", choice);
+    commit(saves[0]);
+    await returnToTab("visibility");
+    expect(shown(page)).toEqual(["Not set", "Euro (EUR)"]);
+    put({ settingsVersion: 2, timeZone: "Europe/Rome", currency: "USD" });
+    await returnToTab("visibility");
+    expect(alert(page)).toBe(UNSURE);
+    expect(shown(page)).toEqual(["Rome, Europe", "US dollar (USD)"]);
+    expect(field(page, "Time zone").value).toBe("Europe/Rome");
+    onSave = commit;
+    await saveCurrency(page, "GBP");
+    expect(saves[1]).toMatchObject({ expectedVersion: 2, settings: { timeZone: "Europe/Rome", currency: "GBP" } });
+    expect(status(page)).toBe("Saved.");
+  });
+
+  it.each([["changed", (page: Element) => choose(page, "Currency", "USD")], ["undone", (page: Element) => press(page, "Undo my changes")]])("drops the words of a refusal once the choices are %s, and keeps the doubt", async (_name, change) => {
+    const page = await mount();
+    onSave = lost[1][1];
+    await saveCurrency(page, "EUR");
+    onSave = () => refusal("VENUE_CURRENCY_IN_USE", "The currency can't change.");
+    await saveCurrency(page, "GBP");
+    expect(alert(page)).toContain("The currency can't change.");
+    await change(page);
+    expect(alert(page)).not.toContain("The currency can't change.");
+    expect(alert(page)).toContain(UNKNOWN);
+  });
+
+  it("does not say nothing was saved while an earlier save is in doubt and nothing can be read", async () => {
+    const page = await mount();
+    onSave = lost[1][1];
+    await saveCurrency(page, "EUR");
+    onSave = (body) => { commit(saves[0]); readFails = true; return commit(body); };
+    await saveCurrency(page, "GBP");
+    expect(alert(page)).toBe(`${UNKNOWN}, and we can’t show what is saved now.`);
   });
 
   it("says when what is stored can't be read either, and looks again on request", async () => {
@@ -618,7 +685,7 @@ describe("a save with no answer", () => {
     expect(alert(page)).toBe(`${UNKNOWN}, and we can’t show what is saved now.`);
     readFails = false;
     await press(page, CHECK);
-    expect(status(page)).toBe("Your choices are saved.");
+    expect(alert(page)).toBe(UNSURE);
   });
 
   it("can always be let go: undoing the choices frees the page, and still says the save may arrive", async () => {
@@ -635,7 +702,7 @@ describe("a save with no answer", () => {
     await returnToTab("visibility");
     expect(field(page, "Currency").value).toBe("EUR");
     // The choices were given up, so it does not call them saved.
-    expect(alert(page)).toBe("These settings changed after you sent that save.");
+    expect(alert(page)).toBe(UNSURE);
   });
 
   it("stops waiting for a save that never answers", async () => {

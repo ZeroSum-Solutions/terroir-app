@@ -68,7 +68,7 @@ export function VenueSettingsPanel({ venueName, hidden, onFinished, ...props }: 
       <div className="mt-md rounded-card border border-rule bg-surface-sunken p-md">
         {message}
         <p className="mt-sm text-control">Saved now:</p>
-        <Stored settings={from} />
+        <Stored settings={settings} />
         {changes.length > 0 ? <p className="mt-sm text-control text-ink-soft">Your own choices are still below. Check them before you save again.</p> : null}
       </div>
     ) : message ? <div className="mt-md">{message}</div> : null}
