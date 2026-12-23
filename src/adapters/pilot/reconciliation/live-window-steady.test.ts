@@ -91,6 +91,20 @@ describe("a stock page filled by one lot", () => {
     tables.stock_cellar = { data: [...spots.map((spot) => cell(1, spot.place, 1)), cell(2, CELLAR, 6)], error: null };
     for (const rowCap of [1, 3, 7, 1000]) expect(rowFor(await read(tables, { rowCap }), WINE)).toMatchObject(LEFT_OUT);
   });
+
+  it("reads every place of one lot when a page ends inside it", async () => {
+    const week = venueWeek();
+    week.lot(1, WINE, at(1, "10:00"), 7);
+    const spots = Array.from({ length: 6 }, (_, n) => ({ lot: 1, place: BAR + n, after: 1 }));
+    week.count(10, at(19, "23:00"), spots).count(11, at(20, "23:00"), spots);
+    const tables = week.tables();
+    tables.stock_cellar = {
+      data: Array.from({ length: 7 }, (_, n) => ({
+        owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, lot_id: id(1), custody_location_id: id(BAR + n), package_count: 1,
+      })), error: null,
+    };
+    for (const rowCap of [1, 3, 6, 1000]) expect(rowFor(await read(tables, { rowCap }), WINE)).toMatchObject(LEFT_OUT);
+  });
 });
 
 describe("rows added while pages are read", () => {

@@ -66,6 +66,16 @@ describe("a refund gives back only a sale whose wine stayed", () => {
     for (const week of [older, later, elsewhere]) expect((await compared(refunded(week))).unexplained).toBe(150);
   });
 
+  it("does not use a sale from before the days read, even when a later match brings it in", async () => {
+    // The refund on the 11th already gave this sale back, and nothing in the read says so.
+    const week = bar().sale(at(10, "20:00"), WINE, 150, "till-1").refund(at(11, "20:00"), WINE, 150)
+      .service("pour", at(18, "20:00"), 1, BOTTLE, 750, 600);
+    counted(week, 10, 19, 600).match(at(20, "12:00"), "till-1", BOTTLE).takeBack(at(20, "13:00"), BOTTLE).refund(at(20, "20:00"), WINE, 150);
+    const row = await compared(counted(week.service("pour", at(20, "21:00"), 1, BOTTLE, 750, 600), 11, 20, 750));
+    expect(row).toMatchObject({ variance: 150 });
+    expect(causes(row)).toEqual([]);
+  });
+
   it("leaves the gap unexplained when the sale is older than the days read before the first count", async () => {
     expect(causes(await compared(refunded(bar().sale(at(10, "20:00"), WINE, 150))))).toEqual([]);
   });
