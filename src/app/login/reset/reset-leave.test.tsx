@@ -47,7 +47,6 @@ async function submit(answer?: Response) {
 function typePassword() {
   for (const input of container.querySelectorAll<HTMLInputElement>('input[type="password"]')) input.value = "synthetic-new-password";
 }
-const text = () => container.textContent;
 const button = (label: string) => [...container.querySelectorAll("button")].find((one) => one.textContent === label);
 const pageEvent = (type: string, persisted: boolean) => act(async () => { window.dispatchEvent(Object.assign(new Event(type), { persisted })); });
 const heading = () => container.querySelector("h1")!.textContent;
@@ -121,12 +120,12 @@ describe("a reset that is left open", () => {
     expect(leave).not.toHaveBeenCalled();
   });
 
-  it("closes the same way when Continue was never pressed", async () => {
+  it("forgets a link that was not used by then, and sends the person back to the email", async () => {
     await atContinue();
     await pass(299);
     expect(button("Continue")).toBeDefined();
     await pass(2);
-    expect(heading()).toBe("Time ran out");
+    expect(heading()).toBe("Open the link in your email");
     expect(container.querySelector("form")).toBeNull();
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -219,25 +218,10 @@ describe("a page that is left, and the browser brings back from its memory", () 
   });
 });
 
-describe("leaving before Continue", () => {
-  it("forgets the link, ends an older reset if one is open, and goes to sign-in", async () => {
-    await atContinue();
-    fetch.mockResolvedValueOnce(Response.json({ closed: true }));
-    await press();
-    expect(fetch).toHaveBeenCalledExactlyOnceWith(...ENDS);
-    expect(leave).toHaveBeenCalledExactlyOnceWith("/login");
-    await submit();
-    expect(fetch).toHaveBeenCalledOnce();
-  });
-
-  it("does not offer Continue again when the server gives no answer, and says what may be left", async () => {
-    await atContinue();
-    fetch.mockRejectedValueOnce(new TypeError("offline"));
-    await press();
-    expect(leave).not.toHaveBeenCalled();
-    expect(button("Continue")).toBeUndefined();
-    expect(text()).toContain("no longer has your link");
-    expect(text()).toContain("an older reset, which may stay open on this device for up to 5 minutes");
-    expect(container.querySelector('a[href="/login"]')).not.toBeNull();
-  });
+it("forgets the link when the person leaves before Continue, and asks the server nothing", async () => {
+  await atContinue();
+  await press();
+  expect(leave).toHaveBeenCalledExactlyOnceWith("/login");
+  await submit();
+  expect(fetch).not.toHaveBeenCalled();
 });

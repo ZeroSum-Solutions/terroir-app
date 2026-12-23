@@ -147,6 +147,9 @@ email was sent. **Continue** and **Save password** ask the person to wait a minu
 
 - The new email has not been opened from a real mail app. Some may change a link, and one that
   drops the part after `#` leaves the person at "Open the link in your email".
+- The browser's own history keeps the address a link was opened with, token included (seen in
+  Chromium). The page cannot remove that. Until the link is used, replaced or an hour old, someone
+  who looks there on a shared device can open it. Open reset links on your own device, or finish.
 - A copied token of an open reset keeps working for the times above. Nothing calls it back.
 - There is no limit for one email address across many network addresses. Someone who controls
   many can keep asking for links for one person. Each new link ends the earlier one, so that

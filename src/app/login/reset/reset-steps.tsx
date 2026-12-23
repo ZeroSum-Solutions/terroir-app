@@ -20,9 +20,8 @@ type Step =
 const SIGN_IN_AGAIN = "/login?reset_done=1";
 const NO_LINK = { name: "ended", heading: "Open the link in your email", message: "This page needs the link from your newest password email. If you used that link already, ask for a new one." } as const;
 const MINUTES = RECOVERY_SECONDS / 60;
-const TIME_RAN_OUT = { name: "ended", heading: "Time ran out", message: `A reset stays open for only ${MINUTES} minutes, so nobody else can finish it on this device.` } as const;
+const TIME_RAN_OUT = { name: "ended", heading: "Time ran out", message: `A reset closes ${MINUTES} minutes after you continue, so nobody else can finish it on this device.` } as const;
 const MAYBE_SAVED = `Your last save may have gone through, so try signing in with the new password first. Other devices may still be signed in: ${END_OTHER_SESSIONS}.`;
-const FORGOTTEN = { ...NO_LINK, message: `This page no longer has your link. We couldn't check for an older reset, which may stay open on this device for up to ${MINUTES} minutes.` } as const;
 const NOT_CLOSED = `We couldn't close this reset. It may stay open on this device for up to ${MINUTES} minutes. Try again, or wait here until it closes.`;
 const endsIn = (seconds: number) => Date.now() + seconds * 1000;
 /** Refusals after which only a new link helps. */
@@ -84,9 +83,9 @@ export function ResetSteps() {
       // A save, or leaving, that has begun gives its own answer.
       if (inFlight.current) return wait(1000);
       // The cookie runs out by itself, and the server refuses it a minute later.
-      link.current = null;
       setError(undefined);
-      setStep({ ...TIME_RAN_OUT, message: withSaved(TIME_RAN_OUT.message) });
+      setStep(link.current ? NO_LINK : { ...TIME_RAN_OUT, message: withSaved(TIME_RAN_OUT.message) });
+      link.current = null;
     };
     wait(Math.max(endsAt - Date.now(), 0));
     return () => window.clearTimeout(timer);
@@ -167,9 +166,9 @@ export function ResetSteps() {
   function backToSignIn() {
     void run(async () => {
       setBusy("leaving");
+      // Before Continue nothing is open yet, so forgetting the link is all there is to do.
+      const end = link.current ? "closed" : await closeRecovery();
       link.current = null;
-      const end = await closeRecovery();
-      if (end === "unknown" && step.name === "continue") { setStep(FORGOTTEN); return null; }
       if (end === "unknown") { setError(NOT_CLOSED); return null; }
       if (end === "let-go") { setStep({ name: "let-go", maybeSaved: maybeSaved.current }); return null; }
       // Replaced, so the browser's Back does not lead to this form again.
