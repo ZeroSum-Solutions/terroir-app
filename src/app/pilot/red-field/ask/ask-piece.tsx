@@ -74,11 +74,11 @@ function Feature({ reply, wine, wines, persona, currentYear, onConfirm }: PieceP
           <span className={cn("rf-display -ml-[0.04em] block font-extrabold tracking-[-0.04em] tabular-nums", fact.length > 3 ? "text-[21vw] lg:text-[10rem]" : "text-[27vw] lg:text-[13rem]", "leading-[0.82]", change ? "" : "text-(--rf-red)")}>{fact}</span>
           <span className="mt-2 block text-lg font-semibold leading-tight">{unit}</span>
         </p> : null}
-        <h3 className={cn("rf-display font-bold tracking-tight", fact ? "mt-3 text-xl" : "text-[2.5rem] font-extrabold leading-[0.95] lg:text-7xl")}>{wine.name} {wine.vintage}</h3>
-        <p className="mt-1 text-[15px] leading-snug text-(--rf-soft)">{persona === "discover" ? `${wine.grape}, ${wine.region}. ${usd.format(wine.price)}.` : reply.piece === "place" ? `${wine.grape}, ${wine.region}` : `Bin ${wine.bin}`}</p>
+        <h3 className={cn("rf-display font-bold tracking-tight", fact ? "mt-3 text-xl" : "text-[2.5rem] font-extrabold leading-none lg:text-7xl")}>{wine.name} {wine.vintage}</h3>
+        <p className="mt-2 text-[15px] leading-snug text-(--rf-soft)">{persona === "discover" ? `${wine.grape}, ${wine.region}. ${usd.format(wine.price)}.` : reply.piece === "place" ? `${wine.grape}, ${wine.region}` : `Bin ${wine.bin}`}</p>
       </div>
       <motion.div layoutId={`bottle-${wine.id}`} className="mix-blend-multiply" initial={reduced ? false : { y: 50, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={reduced ? { duration: 0 } : SPRING}>
-        <Bottle eager photo={photoFor(wine.colour, wine.id)} className={cn("w-auto max-w-none lg:h-[52svh]", reply.wines.length > 1 && move ? "h-[31svh]" : "h-[41svh]")} />
+        <Bottle eager photo={photoFor(wine.colour, wine.id)} className={cn("w-auto max-w-none", reply.wines.length > 1 ? "lg:h-[42svh]" : "lg:h-[52svh]", reply.wines.length > 1 && move ? "h-[31svh]" : "h-[41svh]")} />
       </motion.div>
 
       <div className="col-span-2 grid gap-3 lg:col-span-1 lg:pb-1">

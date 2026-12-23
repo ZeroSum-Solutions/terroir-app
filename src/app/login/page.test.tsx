@@ -3,6 +3,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import LoginPage from "./page";
 import { classifyPilotRoute } from "@/lib/pilot/route-policy";
 
+// Vitest imports a photo as a plain path, so next/image has no size to read.
+vi.mock("next/image", () => ({ default: ({ src, alt }: { src: string; alt: string }) => (
+  // eslint-disable-next-line @next/next/no-img-element
+  <img src={src} alt={alt} />
+) }));
+
 async function render(searchParams: Record<string, string | undefined> = {}) {
   vi.stubEnv("NODE_ENV", "test");
   vi.stubEnv("DEV_BYPASS_EMAIL", "");
@@ -24,6 +30,13 @@ describe("candidate password sign-in", () => {
     for (const path of ["/login", "/auth/callback", "/auth/confirm", "/auth/reset-password", "/api/dev-login"]) {
       expect(classifyPilotRoute(path, "POST")).toBe("denied");
     }
+  });
+
+  it("offers the sample tour and treats the bottles as decoration", async () => {
+    const html = await render();
+    expect(html).toContain('href="/pilot/tour"');
+    expect(html.match(/<img /g)).toHaveLength(5);
+    expect(html.match(/<img [^>]*alt=""/g)).toHaveLength(5);
   });
 
   it("renders an accessible password sign-in form", async () => {

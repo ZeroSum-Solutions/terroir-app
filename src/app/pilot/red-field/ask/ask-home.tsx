@@ -54,7 +54,7 @@ export function AskHome({ persona, start, onWine, onDish }: {
   if (persona === "discover") {
     const wine = start.wines[near] ?? start.wines[0];
     return (
-      <section className="relative isolate mx-auto flex min-h-dvh max-w-[72rem] flex-col overflow-hidden bg-(--rf-field) px-5 pb-32 pt-28 lg:px-10 lg:pt-36">
+      <section className="relative isolate mx-auto flex min-h-dvh max-w-[90rem] flex-col overflow-hidden bg-(--rf-field) px-5 pb-32 pt-28 lg:px-10 lg:pt-36">
         <h1 className={TITLE}>{title}</h1>
         {wine ? <motion.div key={wine.id} aria-hidden="true" className="pointer-events-none absolute -right-6 bottom-28 -z-10 mix-blend-multiply lg:right-24" initial={reduced ? false : { x: 60, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={SPRING}>
           <Bottle eager photo={photoFor(wine.colour, wine.id)} className="h-[52svh] w-auto max-w-none lg:h-[66svh]" />

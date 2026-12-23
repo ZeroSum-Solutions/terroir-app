@@ -18,9 +18,22 @@ const contrast = (a: string, b: string) => {
 };
 
 it.each([
-  ["white", "red"], ["ink", "red"], ["ink", "field"], ["ink", "white"], ["ink", "pink"], ["white", "ink"], ["soft", "field"], ["soft", "white"],
+  ["white", "red"], ["ink", "red"], ["ink", "field"], ["ink", "white"], ["ink", "pink"], ["white", "ink"], ["soft", "field"], ["soft", "white"], ["red", "white"],
 ])("sets %s text on %s at 4.5:1 or better", (text, ground) => {
   expect(contrast(colour(text), colour(ground))).toBeGreaterThanOrEqual(4.5);
+});
+/* The app's own components take these colours on the live screen and on sign-in. */
+const block = (marker: string) => css.slice(css.indexOf(marker), css.indexOf("}", css.indexOf(marker)));
+const token = (from: string, name: string) => new RegExp(`--t-${name}:\\s*(#[0-9a-f]{6})`, "iu").exec(from)?.[1] ?? "";
+const shared = block('.lit-rack-shell:has([data-look="red-field"][data-chrome="app"]),');
+const page = block("/* Sign-in:");
+it.each([["ink", "canvas"], ["ink", "surface"], ["ink-soft", "canvas"], ["ink-soft", "surface"], ["grey", "canvas"], ["grey", "surface"], ["ink-disabled", "surface"]])("sets app %s text on %s at 4.5:1 or better", (text, ground) => {
+  expect(contrast(token(shared, text), token(shared, ground))).toBeGreaterThanOrEqual(4.5);
+});
+it("keeps the sign-in button, its hover and its messages readable, and the field edges visible", () => {
+  for (const [text, ground] of [["seal-ink", "primary"], ["seal-ink", "primary-hover"], ["risk-ink", "risk-wash"]]) expect(contrast(token(page, text), token(page, ground))).toBeGreaterThanOrEqual(4.5);
+  expect(contrast(token(page, "edge"), "#ffffff")).toBeGreaterThanOrEqual(3);
+  expect(token(page, "risk-ink")).not.toBe(colour("red"));
 });
 it("keeps the red total, always display size, at 3:1 on the field", () => {
   expect(contrast(colour("red"), colour("field"))).toBeGreaterThanOrEqual(3);

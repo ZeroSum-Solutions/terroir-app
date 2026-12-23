@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { sampleCellar } from "../../tour/sample-cellar";
 import type { Change } from "../../tour/stock";
 import type { TourWine } from "../../tour/types";
+import { Bottle, photoFor } from "../bottle";
 import { bottles } from "../model";
 import { AskBar } from "./ask-bar";
 import { AskHome, PersonaPicker } from "./ask-home";
@@ -108,11 +109,13 @@ export function AskStudio({ currentYear, initialPersona }: { currentYear: number
 function Done({ change, undo }: { change: Change; undo: () => void }) {
   const pour = change.action === "pour" || change.action === "open";
   return (
-    <div className="mt-auto flex items-end justify-between gap-6">
-      <p className="rf-display -ml-[0.04em] text-[27vw] font-extrabold leading-[0.82] tracking-[-0.04em] tabular-nums text-(--rf-red) lg:text-[16rem]">
-        {pour ? change.next.remaining : change.next.bottles}<span className="mt-2 ml-[0.04em] block text-lg font-semibold leading-tight tracking-normal text-(--rf-ink)">{pour ? "ml left" : change.next.bottles === 1 ? "bottle left" : "bottles left"}</span>
+    <div className="mt-auto grid grid-cols-[1fr_auto] items-end gap-3 lg:grid-cols-[1fr_auto_22rem] lg:gap-14">
+      <p>
+        <span className="rf-display -ml-[0.04em] block text-[27vw] font-extrabold leading-[0.82] tracking-[-0.04em] tabular-nums text-(--rf-red) lg:text-[13rem]">{pour ? change.next.remaining : change.next.bottles}</span>
+        <span className="mt-2 block text-lg font-semibold leading-tight">{pour ? "ml left" : change.next.bottles === 1 ? "bottle left" : "bottles left"}</span>
       </p>
-      <button type="button" onClick={undo} className="min-h-14 rounded-full bg-(--rf-white) px-7 text-[17px] font-semibold transition active:scale-95">Undo</button>
+      <motion.div layoutId={`bottle-${change.wine.id}`} className="mix-blend-multiply"><Bottle eager photo={photoFor(change.wine.colour, change.wine.id)} className="h-[41svh] w-auto max-w-none lg:h-[52svh]" /></motion.div>
+      <button type="button" onClick={undo} className="col-span-2 min-h-14 lg:col-span-1 rounded-full bg-(--rf-white) px-7 text-[17px] font-semibold transition active:scale-95">Undo</button>
     </div>
   );
 }

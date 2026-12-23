@@ -1,70 +1,45 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ListChecks, PackageOpen, Wine } from "lucide-react";
-import { LitRackMark } from "@/components/terroir-ui/lit-rack-mark";
 import { safeNext } from "@/lib/api/safe-redirect";
 import { authErrorMessage } from "@/lib/auth/redirects";
+import { Bottle } from "../pilot/red-field/bottle";
+import red from "../pilot/red-field/media/red.webp";
+import red2 from "../pilot/red-field/media/red2.webp";
+import rose from "../pilot/red-field/media/rose.webp";
+import sparkling from "../pilot/red-field/media/sparkling.webp";
+import white from "../pilot/red-field/media/white.webp";
 import { PasswordForm } from "./password-form";
+import "../pilot/red-field/red-field.css";
 
-export const metadata: Metadata = { title: "Sign in" };
+export const metadata: Metadata = {
+  title: "Sign in",
+  other: { "design-source": "Stash House: Vintry in motion, m_e8b2445765fc4bb28c4e54a07cd932ea, revision 2" },
+};
 
 type SearchParams = Promise<{ error?: string; next?: string; [key: string]: string | undefined }>;
 
-// What the product does today, in the words a floor team uses. No claims beyond the shipped flows.
-const JOBS = [
-  { Icon: PackageOpen, title: "Receive deliveries", body: "Check what arrived, then record it." },
-  { Icon: Wine, title: "Pour during service", body: "Find the bottle, then record each pour." },
-  { Icon: ListChecks, title: "Count the cellar", body: "Count the bottles and review what differs." },
-] as const;
+const SHELF = [red, white, red2, rose, sparkling];
 
+/** The front door: one shelf, one heading and one thing to do. */
 export default async function LoginPage({ searchParams }: { searchParams: SearchParams }) {
   const { error: errorCode, next } = await searchParams;
   const safePostLoginPath = safeNext(next, "/pilot");
   const error = authErrorMessage(errorCode);
 
   return (
-    <main className="min-h-dvh bg-canvas text-ink">
-      <div className="mx-auto grid min-h-dvh w-full max-w-(--container-page) content-start gap-xl px-md py-lg sm:px-lg sm:py-xl lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] lg:content-center lg:gap-x-3xl lg:gap-y-xl lg:px-xl">
-        <p className="flex items-center gap-xs font-serif text-heading-sm tracking-tight text-ink lg:col-start-1 lg:row-start-1 lg:self-end">
-          <LitRackMark className="size-8 shrink-0" />
-          <span>terroir</span>
-        </p>
-
-        <section aria-labelledby="login-heading" className="w-full max-w-[440px] justify-self-center rounded-card border border-rule bg-surface p-lg shadow-card sm:p-xl lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:self-center">
-          <h1 id="login-heading" className="font-serif text-heading-sm tracking-tight text-ink">Sign in to Terroir</h1>
-          <p className="mt-xs text-body-sm text-ink-soft">Use the work email and password your venue gave you.</p>
-          <div className="mt-lg">
-            <PasswordForm nextPath={safePostLoginPath} initialError={error} />
+    <main data-look="red-field" data-chrome="page" className="min-h-dvh">
+      <div className="relative isolate mx-auto flex min-h-dvh max-w-[90rem] flex-col bg-(--rf-field) px-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-[calc(1rem+env(safe-area-inset-top))] lg:px-10 lg:pb-10 lg:pt-6">
+        <div className="flex min-h-11 items-center justify-between gap-4">
+          <p className="rf-display text-2xl font-extrabold tracking-tight">Terroir</p>
+          <Link href="/pilot/tour" className="inline-flex min-h-11 items-center text-[15px] font-semibold text-(--rf-soft) transition hover:text-(--rf-ink)">Take the sample tour</Link>
+        </div>
+        <h1 className="rf-display mt-4 max-w-[5em] text-[clamp(2.75rem,13vw,4rem)] font-extrabold leading-[0.95] tracking-[-0.03em] lg:mt-16 lg:text-8xl">Sign in to Terroir</h1>
+        <div className="mt-auto grid items-end gap-6 pt-6 lg:grid-cols-[26rem_1fr] lg:gap-20">
+          <div aria-hidden="true" className="flex items-end justify-between mix-blend-multiply lg:order-2 lg:justify-end lg:gap-10">
+            {SHELF.map((photo) => <Bottle key={photo.src} eager photo={photo} className="h-[25svh] w-auto max-w-none lg:h-[54svh] [@media(max-height:640px)]:h-[17svh]" />)}
           </div>
-          <div className="mt-lg border-t border-rule pt-md">
-            <p className="text-body-sm text-ink-soft">New to Terroir? Look around with sample wines first. Nothing in the tour is real or saved.</p>
-            <Link href="/pilot/tour" className="mt-xs inline-flex min-h-11 items-center rounded-pill px-sm -ml-sm text-body-sm font-medium text-ink underline decoration-rule-strong underline-offset-4 hover:decoration-ink focus-ring">
-              Take the sample tour
-            </Link>
-          </div>
-        </section>
-
-        <section aria-labelledby="login-about" className="grid gap-lg lg:col-start-1 lg:row-start-2 lg:self-start">
-          <div className="grid gap-xs">
-            <p className="text-caption uppercase text-grey">For restaurant wine programs</p>
-            <h2 id="login-about" className="max-w-[18ch] font-serif text-heading-sm tracking-tight text-ink lg:text-heading">
-              Wine inventory for the whole team.
-            </h2>
-          </div>
-          <ul className="grid gap-md sm:grid-cols-3 lg:grid-cols-1">
-            {JOBS.map(({ Icon, title, body }) => (
-              <li key={title} className="flex gap-sm">
-                <span className="inline-flex size-11 shrink-0 items-center justify-center rounded-pill border border-rule bg-surface text-mark">
-                  <Icon size={20} strokeWidth={1.75} aria-hidden="true" />
-                </span>
-                <span className="grid gap-3xs">
-                  <span className="text-control font-medium text-ink">{title}</span>
-                  <span className="text-body-sm text-ink-soft">{body}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
+          <PasswordForm nextPath={safePostLoginPath} initialError={error} />
+        </div>
       </div>
     </main>
   );
