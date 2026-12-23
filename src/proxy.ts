@@ -4,6 +4,7 @@ import { getAppOrigin } from "@/lib/auth/redirects";
 import { NOT_FOUND_DOCUMENT, NOT_FOUND_DOCUMENT_CSP } from "@/lib/pilot/not-found-document";
 import { classifyPilotRoute } from "@/lib/pilot/route-policy";
 import { createNonce, pageContentPolicy, strictTransportSecurity } from "@/lib/security/content-policy";
+import { NON_PAGE_CSP } from "@/lib/security/response-headers";
 
 const ROUTER_TRANSPORT_HEADERS = [
   "next-action", "rsc", "next-router-state-tree", "next-router-prefetch",
@@ -41,7 +42,7 @@ function notFound(request: NextRequest): NextResponse {
   }
   return new NextResponse("Not found.", {
     status: 404,
-    headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" },
+    headers: { ...headers, "Content-Type": "text/plain; charset=utf-8", "Content-Security-Policy": NON_PAGE_CSP },
   });
 }
 
