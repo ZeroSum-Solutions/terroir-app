@@ -2,6 +2,7 @@ import { ConversationStoreFault } from "@/adapters/agents/conversation-store";
 import { isProposalError } from "@/domains/agents";
 import { ConversationRefusal, type StoredTurn } from "@/domains/agents/conversation";
 import { pilotJson } from "@/lib/pilot/scope-context";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 export const CONVERSATION_UNAVAILABLE = "This conversation is not available here. Start a new conversation.";
 export const ASSISTANT_UNAVAILABLE = "The assistant is temporarily unavailable.";
@@ -14,6 +15,7 @@ export const TURN_CLOSED = "This message was already answered. Reload the conver
  * proposal route does; anything else is a 503 fault.
  */
 export function conversationErrorResponse(error: unknown): Response {
+  noteFailure(error);
   if (error instanceof ConversationRefusal) {
     if (error.code === "unavailable") return pilotJson(CONVERSATION_UNAVAILABLE, 409);
     if (error.code === "turn_closed") return pilotJson(TURN_CLOSED, 409);
