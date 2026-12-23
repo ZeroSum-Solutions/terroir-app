@@ -217,6 +217,11 @@ describe("a row that changes while its add is on its way", () => {
     await put(container.querySelector<HTMLElement>("#receiving-query"), "Example"); await search("Other House Unknown");
     expect(find("Adding…")!.disabled).toBe(true); held!(); await settle(); expect(adds).toEqual([]); expect(find("Add this wine")!.disabled).toBe(false);
   });
+  it("still says what became of the wine when no row is open any more", async () => {
+    await load("Producer,Wine,Vintage,Size,Qty,Invoice\nOther House,Unknown Wine,2015,750 ml,4,INV-7"); await click("Add this wine for row 2"); await fill("2015", "750"); addAnswers = ["never"]; await click("Add to the wine list");
+    await click("Match row 2 to a wine"); await search("Example Estate River Red 2019 750 ml"); await tick("Row 2:"); await click("All arrived as ordered"); await click("Check 1 wine before saving"); await click("Save 1 wine to stock"); expect(receipts).toHaveLength(1); expect(row(2).textContent).toContain("Saved to stock");
+    held!(); await settle(); expect(text()).toContain("Other House Unknown Wine is on the wine list now, but it was not chosen for row 2, because row 2 changed first.");
+  });
   it.each([["accepted", "1"], ["sourceRef", "INV-8"]])("does not choose the wine after the row's %s changed", async (name, value) => {
     await send(); await put(row(3).querySelector<HTMLElement>(`[name="${name}"]`), value); await settle(); const before = storedRows(); held!(); await settle();
     expect(storedRows()).toBe(before); expect(row(3).textContent).not.toContain("Goes in as"); expect(text()).toContain(NOT_CHOSEN);

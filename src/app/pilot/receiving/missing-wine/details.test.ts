@@ -91,13 +91,13 @@ describe("a wine that is on the list before it is added", () => {
   });
   it("is not the same wine when the names are split differently between producer and wine", async () => {
     const wine = added({ producer: "Hill", wine: "Farm Red" }), result = await look(wine, [listed(wine)]);
-    expect(alreadyListed(result, { ...wine, producer: "Hill Farm", wine: "Red" })).toEqual({ alike: "Hill Farm Red" });
+    expect(alreadyListed(result, { ...wine, producer: "Hill Farm", wine: "Red" })).toEqual({ alike: "producer Hill, wine Farm Red" });
     expect(alreadyListed(result, { ...wine, producer: "HILL", wine: "Farm, Red" })).toMatchObject({ approvalId: wine.approvalId });
   });
   it("is never a can or another wine that the search reads the same way", async () => {
     const wine = added(), can = await look(wine, [listed(wine, { packageKind: "can" })]);
-    expect(alreadyListed(can, line)).toEqual({ alike: "Château Example Côte d’Or 1er" });
-    const greek = added({ producer: "Κτήμα", wine: "Άλφα" }); expect(alreadyListed(await look(greek, [listed(greek)]), { ...greek, wine: "Βήτα" })).toEqual({ alike: "Κτήμα Άλφα" });
+    expect(alreadyListed(can, line)).toEqual({ alike: "producer Château Example, wine Côte d’Or 1er, as a can" });
+    const greek = added({ producer: "Κτήμα", wine: "Άλφα" }); expect(alreadyListed(await look(greek, [listed(greek)]), { ...greek, wine: "Βήτα" })).toEqual({ alike: "producer Κτήμα, wine Άλφα" });
     expect(alreadyListed(await look(greek, [listed(greek)]), { ...greek, wine: "άλφα" })).toMatchObject({ approvalId: greek.approvalId });
   });
 });

@@ -10,6 +10,7 @@ import type { ApprovedCatalogRow } from "@/domains/pilot/receiving/types";
 import { matchDeliveryRows } from "@/domains/pilot/receiving/match-rows";
 import { receiptSubmissionSchema, reviewedPackageSchema } from "@/domains/pilot/receiving/review-draft";
 import { ReceivingClient } from "../receiving-client";
+import { READ_LIMIT_MS } from "@/lib/pilot/read-fetch";
 import { answerHistory, type Past } from "./past-receipts.test-helper";
 
 const scope = { actorUserId: id(90), businessId: id(1), venueId: id(2), businessName: "Business", venueName: "Venue", role: "staff" };
@@ -158,8 +159,20 @@ describe("receiving a whole delivery", () => {
   });
   it("explains a list it can't load at all", async () => { await load("6,River Red\n12,Hill White"); expect(text()).toContain("The first row must name the columns"); expect(container.querySelector("[data-delivery-row]")).toBeNull(); });
   it("still matches by hand when suggestions are not available", async () => {
-    matchStatus = 404; await load(invoice); expect(text()).toContain("Suggestions can’t load right now."); expect(find("Match row 2 to a wine")!.disabled).toBe(false);
+    matchStatus = 404; await load(invoice); expect(text()).toContain("Suggestions can’t load right now."); expect(row(2).textContent).toContain("Suggestions couldn’t load. Match it by hand."); expect(text()).not.toContain("No suggestion for this row"); expect(find("Match row 2 to a wine")!.disabled).toBe(false);
     matchStatus = 200; await click("Try suggestions again"); expect(row(2).textContent).toContain("Goes in as");
+  });
+  it("keeps what the retry filled in when the first request, long given up, then answers with another wine", async () => {
+    let late: (() => void) | null = null; const usual = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (late || !String(url).includes("/receiving/match")) return usual(url, init);
+      await new Promise<void>((resolve) => { late = resolve; }); const right = catalog; catalog = [wine(9, "River Red")];
+      try { return await usual(url, init); } finally { catalog = right; }
+    });
+    await mount(); await click("Paste a delivery list"); await type("textarea", invoice); vi.useFakeTimers();
+    try { await act(async () => find("Load the list")!.click()); expect(late).not.toBeNull(); await act(async () => { await vi.advanceTimersByTimeAsync(READ_LIMIT_MS); }); } finally { vi.useRealTimers(); }
+    expect(text()).toContain("Suggestions can’t load right now."); await click("Try suggestions again"); expect(row(2).textContent).toContain("Goes in as Example Estate River Red"); const kept = JSON.stringify(localStorage); expect(kept).toContain(id(401));
+    late!(); await settle(); expect(matchCalls).toBe(2); expect(JSON.stringify(localStorage)).toBe(kept); expect(kept).not.toContain(id(409)); expect(text()).not.toContain("Suggestions can’t load");
   });
   it("keeps every control at a 44px or larger touch target", async () => {
     await load("Wine,Vintage,Qty,Invoice\nExample Estate River Red,2021,6,INV-7\nExample Estate Hill White,2019,2,INV-7"); await click("Something differs in row 2"); await click("Something differs in row 3"); await tick("Row 3:"); await click("All arrived as ordered"); await click("Check 1 wine before saving");

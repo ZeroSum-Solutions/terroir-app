@@ -11,7 +11,7 @@ import { countWords, differsWords, hasDifference, wineWords } from "./list-words
 import { isWaiting } from "./save-run";
 
 type Props = {
-  row: DeliveryRow; match: RowMatchView | null; looking: boolean; ticked: boolean; locked: boolean; inForm: boolean;
+  row: DeliveryRow; match: RowMatchView | null; looking: boolean; /** Suggestions could not be had, so nothing is known about this wine. */ unavailable: boolean; ticked: boolean; locked: boolean; inForm: boolean;
   onTick: (ticked: boolean) => void; onChange: (patch: DeliveryPatch) => void; onChoose: (candidate: LookupCandidateView) => void; onSearch: () => void;
   /** What to do when the wine is not on the wine list. */ missing?: ReactNode;
 };
@@ -23,14 +23,14 @@ function finished(row: DeliveryRow): string | null {
   return isWaiting(row) ? "Not confirmed as saved yet. Send this receipt again." : null;
 }
 
-function Suggestions({ row, match, looking, locked, inForm, onChoose, onSearch, missing }: Omit<Props, "ticked" | "onTick" | "onChange">) {
+function Suggestions({ row, match, looking, unavailable, locked, inForm, onChoose, onSearch, missing }: Omit<Props, "ticked" | "onTick" | "onChange">) {
   const others = (match?.suggestions ?? []).filter(({ candidate }) => candidate.packageId !== row.candidate?.packageId || candidate.approvalId !== row.candidate?.approvalId);
   const chosen = match?.suggestions.find(({ candidate }) => candidate.packageId === row.candidate?.packageId);
   const [changing, setChanging] = useState(false);
   const warning = chosen ? differsWords(chosen.differs) : null;
   return <div className="mt-sm space-y-sm">
     {row.candidate ? <p tabIndex={-1} data-row-wine className="break-words text-control focus-ring">Goes in as <span className="font-medium">{wineWords(row.candidate)}</span></p>
-      : <p className="text-body-sm text-grey">{looking ? "Looking for this wine…" : row.disposition === "substitution" ? "Choose the wine that came instead." : others.length ? "Which wine is it?" : "No suggestion for this row. Match it by hand."}</p>}
+      : <p className="text-body-sm text-grey">{looking ? "Looking for this wine…" : row.disposition === "substitution" ? "Choose the wine that came instead." : others.length ? "Which wine is it?" : unavailable ? "Suggestions couldn’t load. Match it by hand." : "No suggestion for this row. Match it by hand."}</p>}
     {warning ? <p className="text-body-sm text-risk-ink">{warning}</p> : null}
     {row.candidate && others.length && !changing ? <PressButton className="mr-sm" aria-expanded={false} disabled={locked} onClick={() => setChanging(true)}>Other suggestions for row {row.sourceRow}</PressButton> : null}
     {!row.candidate || changing ? others.length ? <ul aria-label={`Suggested wines for row ${row.sourceRow}`} className="grid gap-sm">{others.map(({ candidate, differs, confirmable }) => <li key={`${candidate.approvalId}:${candidate.packageId}`} className="min-w-0 rounded-card border border-rule bg-surface p-sm">

@@ -182,8 +182,8 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
         <PressButton disabled={still || ticked.length === 0} onClick={arrived}>All arrived as ordered</PressButton>
       </div>
       <p role="status" className="text-body-sm text-ink-soft">{note || `${ticked.length} of ${open.length} selected.`}</p>
-    </> : null}
-    <div className="grid gap-sm">{rows.map((row) => <ListRow key={row.id} row={row} match={suggestions.of(row)} looking={suggestions.state === "loading"} ticked={ticks.has(row.id)} locked={still} inForm={delivery.draft?.activeRowId === row.id}
+    </> : note && !running ? <p role="status" className="text-body-sm text-ink-soft">{note}</p> : null}
+    <div className="grid gap-sm">{rows.map((row) => <ListRow key={row.id} row={row} match={suggestions.of(row)} looking={suggestions.state === "loading"} unavailable={suggestions.state === "unavailable"} ticked={ticks.has(row.id)} locked={still} inForm={delivery.draft?.activeRowId === row.id}
       onTick={(on) => tick([row.id], on)} onChange={(patch) => change([row.id], () => patch)} onSearch={() => { setCheck(null); delivery.select(row.id); }}
       onChoose={(candidate) => change([row.id], () => ({ candidate, operationKey: crypto.randomUUID() }))}
       missing={isMissing(row) ? <MissingWine key={String(isSubstitution(row))} scope={scope} ownership={ownership} facts={factsOf(row, named, Boolean(suggestions.of(row)?.suggestions.length))} locked={still} slot={slotFor(scope.venueId, row.id, isSubstitution(row))}

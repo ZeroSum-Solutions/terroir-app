@@ -2,6 +2,7 @@ import type { AddWinesResult, WineLine } from "@/domains/setup/onboarding-contra
 import { caseWord, packNotation, readDeliveryList, VOLUME, type NamedColumns } from "@/domains/pilot/receiving/delivery-import";
 import type { DeliveryDraft, DeliveryRow } from "@/domains/pilot/receiving/delivery-review";
 import { nameLetters, normalizeIdentityText } from "@/domains/pilot/receiving/lookup";
+import { packageWord } from "@/lib/pilot/package-words";
 import { isTruncatedLookup, type LookupCandidateView, type LookupResultView } from "../receiving-api";
 
 /** The longest search the lookup route takes. */
@@ -95,7 +96,7 @@ export function alreadyListed(result: LookupResultView, wine: Identity): LookupC
   const same = sameAs(result, wine), [found] = same;
   if (!found) return null;
   if (same.length > 1) return "twice";
-  return found.packageKind === "bottle" && lettersOf(namesOf(found)) === lettersOf(wine) ? found : { alike: `${found.producerName} ${found.wineName}` };
+  return found.packageKind === "bottle" && lettersOf(namesOf(found)) === lettersOf(wine) ? found : { alike: `producer ${found.producerName}, wine ${found.wineName}${found.packageKind === "bottle" ? "" : `, as a ${packageWord(found.packageKind, 1)}`}` };
 }
 
 /** The search that finds this wine by its full identity, shortened in the names only when it would be too long to send. */
