@@ -115,7 +115,7 @@ function CollectionWorkspaceView({ data, refresh, available }: {
     const detailRaw = useRef<string | undefined>(undefined);
     const [hasDetailRaw, setHasDetailRaw] = useState(false);
     const operationStarted = useRef(false);
-    // The last change this screen sent. Another open tab shares the saved record, but not this.
+    // The last change this screen really sent. Another open tab shares the saved record, but not this.
     const sentKey = useRef<string | null>(null);
     const [operationInitiated, setOperationInitiated] = useState(false);
     const detailRepair = useRef<AbortController | null>(null);
@@ -169,6 +169,7 @@ function CollectionWorkspaceView({ data, refresh, available }: {
     const bottleChanged = !!bottle && expectedVersion !== null && expectedVersion < bottle.stateVersion;
     const confirmedRequest = operation.journal?.status === "confirmed" ? operation.journal.request : null;
     // A move confirmed from this screen also changes the bottle. Follow it once, so the next move isn't called out of date.
+    // A different destination here is a newer choice, perhaps from another tab: keep it and let the change be shown.
     // The saved details are shared between tabs, so leave them alone if another tab has replaced them.
     function followMove(movedVersion: number) {
         const next = { destination: "", expectedVersion: movedVersion };
@@ -182,7 +183,7 @@ function CollectionWorkspaceView({ data, refresh, available }: {
     }
     useEffect(() => {
         const confirmed = confirmedRequest?.command;
-        if (confirmedRequest?.operationKey !== sentKey.current || confirmed?.kind !== "move" || !detailReady || detailBlocked || selected !== confirmed.bottleId || expectedVersion !== confirmed.expectedVersion || !accessCurrent()) return;
+        if (confirmedRequest?.operationKey !== sentKey.current || confirmed?.kind !== "move" || !detailReady || detailBlocked || selected !== confirmed.bottleId || destination !== confirmed.locationId || expectedVersion !== confirmed.expectedVersion || !accessCurrent()) return;
         queueMicrotask(() => { if (accessCurrent()) followMove(confirmed.expectedVersion + 1); });
     });
     const visible = filterInventory(data, query, locationFilter, statusFilter, sort);
@@ -193,7 +194,7 @@ function CollectionWorkspaceView({ data, refresh, available }: {
     useEffect(() => { if (!operation.pending)
         return; const guard = (e: BeforeUnloadEvent) => e.preventDefault(); window.addEventListener("beforeunload", guard); return () => window.removeEventListener("beforeunload", guard); }, [operation.pending]);
     async function submit(command: CollectionCommand) { if (!accessCurrent() || locked)
-        return; setNotice("");const request = collectionRequestSchema.parse({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey: crypto.randomUUID(), command }); sentKey.current = request.operationKey; operationStarted.current = true; setOperationInitiated(true); await operation.send(request); }
+        return; setNotice("");const request = collectionRequestSchema.parse({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey: crypto.randomUUID(), command }); operationStarted.current = true; setOperationInitiated(true); await operation.send(request, undefined, () => { sentKey.current = request.operationKey; }); }
     async function upload() { if (!accessCurrent() || !bottle || !file || locked || !photoRights || photoBusy.current)
         return; photoBusy.current = true;setNotice(""); setPhotoPreparing(true); try {
         if (file.size < 1 || file.size > 10485760 || !["image/png", "image/jpeg", "image/webp"].includes(file.type))
@@ -228,7 +229,7 @@ function CollectionWorkspaceView({ data, refresh, available }: {
                     return;
                 }
             }
-            sentKey.current = r.operationKey; operationStarted.current = true; setOperationInitiated(true); await operation.send(r, retryFile);
+            operationStarted.current = true; setOperationInitiated(true); await operation.send(r, retryFile, () => { sentKey.current = r.operationKey; });
         } catch {
             if (accessCurrent()) setNotice("The photo file can’t be read. Your change is kept; choose the same file again to retry.");
         }

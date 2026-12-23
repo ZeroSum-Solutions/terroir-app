@@ -132,8 +132,8 @@ describe("moving a bottle", () => {
   const move = collectionRequestSchema.parse({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey: id(50), command: { version: 1, kind: "move", bottleId: id(5), locationId: id(16), expectedVersion: 0 } });
   const movedData: CollectionWorkspace = { ...data, bottles: [{ ...bottle, locationId: id(16), stateVersion: 1 }, { ...bottle, id: id(15) }] };
   const otherTabDraft = JSON.stringify({ selected: id(15), destination: "", expectedVersion: 0, photoKind: "label", photoRights: true, photoTime: "2026-10-10T12:00" });
-  const openBottle = async (current: () => CollectionWorkspace, answer?: (request: CollectionRequest) => Response) => {
-    localStorage.setItem(`${base}:bottle-form`, JSON.stringify(savedBottle));
+  const openBottle = async (current: () => CollectionWorkspace, answer?: (request: CollectionRequest) => Response, saved = JSON.stringify(savedBottle)) => {
+    localStorage.setItem(`${base}:bottle-form`, saved);
     const view = await open(current, answer); await press(view.container, "Bottle details · Private Cuvée"); return view;
   };
   const changedText = "This bottle changed. Check where it is now, then try again.";
@@ -204,6 +204,36 @@ describe("moving a bottle", () => {
     expect(container.textContent).toContain("Now in Warm room");
     expect(container.textContent).not.toContain(changedText);
     expect(JSON.parse(localStorage.getItem(`${base}:bottle-form`)!)).toMatchObject({ destination: "", expectedVersion: 1 });
+  });
+
+  it("keeps another tab's new destination for the same bottle when an earlier move is sent again after a reload", async () => {
+    let moved = false;
+    const threeRooms = (from: CollectionWorkspace): CollectionWorkspace => ({ ...from, locations: [...data.locations, { id: id(26), name: "Far room", parentId: null, kind: "personal_cellar" }] });
+    beginCollectionOperation(localStorage, move, null);
+    advanceCollectionOutcome(localStorage, move, { status: "uncertain" });
+    const otherDestination = JSON.stringify({ ...savedBottle, destination: id(26) });
+    const { container, sent } = await openBottle(() => threeRooms(moved ? movedData : data), request => { moved = true; return Response.json(moveReply(request)); }, otherDestination);
+    await press(container, "Check and send again");
+    expect(sent).toEqual([move]);
+    expect(container.textContent).toContain("Now in Warm room");
+    expect(localStorage.getItem(`${base}:bottle-form`)).toBe(otherDestination);
+    expect((field(container, "Move this sealed bottle to") as HTMLSelectElement).value).toBe(id(26));
+    expect(container.textContent).toContain(changedText);
+  });
+
+  it("still says the bottle changed when a retry sends nothing because another tab already confirmed it", async () => {
+    let moved = false;
+    beginCollectionOperation(localStorage, move, null);
+    advanceCollectionOutcome(localStorage, move, { status: "uncertain" });
+    const { container, sent } = await openBottle(() => moved ? movedData : data);
+    moved = true;
+    advanceCollectionOutcome(localStorage, move, { status: "confirmed", receipt: moveReply(move).receipt });
+    await press(container, "Check and send again");
+    expect(sent).toEqual([]);
+    await act(async () => window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })));
+    expect(container.textContent).toContain("Now in Warm room");
+    expect(localStorage.getItem(`${base}:bottle-form`)).toBe(JSON.stringify(savedBottle));
+    expect(container.textContent).toContain(changedText);
   });
 
   it("tells two places with the same name apart where the bottle is shown", async () => {
