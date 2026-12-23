@@ -57,13 +57,23 @@ describe.skipIf(!runLive).sequential("batch set-up and move are closed on the li
       }
       expect(lotIds).toHaveLength(2);
 
-      // The single commands: one delivery is set up and a bin is made.
+      // The single commands: one delivery is set up, a bin is made and one bottle moves there.
       await commitPhysicalRequest(costPerson.client, { version: 1, actorUserId: costPerson.actorUserId, scope: costPerson.scope, operationKey: randomUUID(),
         action: "materialize", command: { version: 1, lotId: lotIds[0] } });
       const [home] = ownerQuery(`select distinct custody_location_id from public.physical_bottles where lot_id = ${sqlLiteral(lotIds[0])}`);
       const bin = randomUUID();
       await commitVenuePlace(stockPerson.client, venuePlaceRequestSchema.parse({ actorUserId: stockPerson.actorUserId, scope: stockPerson.scope, operationKey: randomUUID(),
         command: { version: 1, kind: "create", placeId: bin, parentId: home, placeKind: "bin", name: "Closed batch bin" } }));
+      const bottleOf = (id: string) => stockPerson.session.from("pilot_stock_bottles")
+        .select("bottle_id,lot_id,wine_id,captured_capacity_ml,remaining_ml,state_version,custody_location_id").eq("bottle_id", id).single();
+      const [bottleId] = ownerQuery(`select id from public.physical_bottles where lot_id = ${sqlLiteral(lotIds[0])} order by lot_ordinal limit 1`);
+      const { data: bottle, error: unread } = await bottleOf(bottleId);
+      expect(unread).toBeNull();
+      await commitVenuePlace(stockPerson.client, venuePlaceRequestSchema.parse({ actorUserId: stockPerson.actorUserId, scope: stockPerson.scope, operationKey: randomUUID(),
+        command: { version: 1, kind: "move", bottleId, lotId: bottle?.lot_id, packageId, wineId: bottle?.wine_id, capturedCapacityMl: bottle?.captured_capacity_ml,
+          expectedVersion: bottle?.state_version, expectedRemainingMl: bottle?.remaining_ml, expectedStatus: "sealed", expectedRetired: false,
+          sourcePlaceId: home, destinationPlaceId: bin, reason: "Closed batch single move", confirmsSameBottlePresent: true } }));
+      expect((await bottleOf(bottleId)).data?.custody_location_id).toBe(bin);
 
       const stock = () => ownerQuery(["stock_operations", "stock_movements", "stock_postings", "stock_balances", "physical_bottles", "physical_stock_events"]
         .map((table) => `select '${table} ' || count(*) || ' ' || coalesce(md5(string_agg(t::text, '|' order by t::text)), '-')
@@ -71,7 +81,7 @@ describe.skipIf(!runLive).sequential("batch set-up and move are closed on the li
       const before = stock();
       const commands: Record<BatchRequest["action"], object> = {
         setup: { version: 1, lotIds: [lotIds[1]] },
-        move: { version: 1, kind: "batch_move", packageId, sourcePlaceId: home, destinationPlaceId: bin, quantity: 2, expectedSourceCount: 3, confirmsBottlesPresent: true },
+        move: { version: 1, kind: "batch_move", packageId, sourcePlaceId: home, destinationPlaceId: bin, quantity: 2, expectedSourceCount: 2, confirmsBottlesPresent: true },
       };
       const signedOut = seeded.createAnonymousClient();
       for (const action of ["setup", "move"] as const) {
