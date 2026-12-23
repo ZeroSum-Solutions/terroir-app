@@ -8,6 +8,7 @@ import { isFiller } from "@/domains/wine-knowledge/vocabulary";
 import type { CitedReason } from "@/domains/wine-knowledge/weigh-wine";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { readAdviceCandidates } from "@/adapters/pilot/wine-advice-read";
+import { withoutPrices } from "./wine-knowledge-port.prices";
 
 const sourcesOf = (sources: readonly FactSource[]): WineFactSource[] => sources.map(({ assertionId, sourceKind, observedAt }) => ({ assertionId, sourceKind, observedAt }));
 const statement = ({ basis, text, sources }: CitedReason): WineStatement => ({ basis, text, sources: sourcesOf(sources) });
@@ -32,6 +33,7 @@ function leftOutSources(wine: AdviceCandidate, { reason, fields }: LeftOutWine):
 
 /** The ranking Discover uses, in the agent tools' words. It reads nothing and leaves out every source's free-text reference. */
 export function rankWines(candidates: readonly AdviceCandidate[], query: string, scope: Pick<ToolScope, "businessId" | "venueId">, observedAt: string): WineFindings {
+  const { asked, prices } = withoutPrices(query);
   const at = { businessId: scope.businessId, venueId: scope.venueId };
   const stock = candidates.filter(inStock);
   const byId = new Map(stock.map((wine) => [wine.packageId, wine]));
@@ -43,16 +45,16 @@ export function rankWines(candidates: readonly AdviceCandidate[], query: string,
     const { sealedPackages, openBottles } = byId.get(match.packageId)!;
     return {
       ...named(match.packageId), sealedPackages, openBottles,
-      foundBy: match.kind === "suggested" ? "recorded_facts" : "label_only", matchedOnLabel: [...new Set(match.matchedName.flatMap((said) => said === query.trim() ? wordsOnLabel(byId.get(match.packageId)!, said) : [said]))],
+      foundBy: match.kind === "suggested" ? "recorded_facts" : "label_only", matchedOnLabel: [...new Set(match.matchedName.flatMap((said) => said === asked.trim() ? wordsOnLabel(byId.get(match.packageId)!, said) : [said]))],
       reasons: match.reasons.map(statement), cautions: match.cautions.map(statement),
       conflicts: match.disagreements.map(({ field, text, sources }) => ({ field, text, sources: sourcesOf(sources) })),
       unknown: match.unknown, grapesUnclear: match.grapesUnclear,
     };
   };
-  const search = findWines(stock, query);
+  const search = findWines(stock, asked);
   return {
     ...at, observedAt, winesInStock: stock.length, winesWithFacts: stock.filter((wine) => wine.evidence.length > 0).length,
-    understood: search.understood, notUsed: search.notUsed, unclear: search.unclear, didYouMean: search.didYouMean,
+    understood: search.understood, notUsed: [...prices, ...search.notUsed], unclear: search.unclear, didYouMean: search.didYouMean,
     guide: search.usesGuide ? { label: PAIRING_GUIDE.label, version: PAIRING_GUIDE.version } : null,
     missing: search.nearest?.missing ?? [],
     wines: (search.nearest?.matches ?? search.matches).map(row),

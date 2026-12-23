@@ -12,6 +12,7 @@ describe("which questions are about finding a wine", () => {
     "Do we have any dry whites without oak?", "Which wines contain Montepulciano?", "What wine goes with short ribs?", "Any red for short ribs?", "Which open wines go with lamb?",
     "What goes with lamb in the cellar?", "best red for steak", "What's the best dry white?", "What cheap red goes with lamb?", "What goes with vegan curry?", "Any reds in magnum?",
     "Table 4 ordered steak, any red for it?", "What goes with Lamb Shank?", "What red would you serve with duck in a cherry sauce?",
+    "Which dry whites do we have in oak?", "Which reds do we have in 2018?", "Any reds in 1.5 L?", "Any dry reds in bottle?", "What wines go with lamb for under $20?",
   ])("%s", (text) => {
     expect(parseRequest(text)).toMatchObject({ kind: "find_wines" });
   });
@@ -25,6 +26,9 @@ describe("which questions are about finding a wine", () => {
     "Which red is most expensive?", "Which red is cheapest?", "Which reds are running low?", "Which reds do we need to reorder?", "What does red wine go for?", "Need 6 bottles of Syrah",
     "Which wines should we order for lamb?", "How many bottles of wine go with lamb?", "How many bottles go with lamb?", "Which red is most popular?", "Which red is our best seller?",
     "Which reds are missing?", "Did we lose any Syrah?", "Need six bottles of red for steak", "What’s our stock health?", "How healthy is our stock?",
+    "What Syrah do we have in Oak Room?", "What Syrah do we have in 2B?", "Which merlot do we have in Bottle Shop?",
+    "Do we need more Syrah?", "Which red wines are low in stock?", "Which reds are over $50?", "Which reds under $30 do we have?", "What reds should we buy?", "Which red do we have the most of?",
+    "Which red do we have the least of?", "What should we buy to go with lamb?", "Which reds are under 30 dollars?",
   ])("leaves %s to the others", (text) => {
     expect(parseRequest(text).kind).not.toBe("find_wines");
   });
@@ -52,8 +56,18 @@ describe("which questions are about finding a wine", () => {
     "Is the Syrah vegan?", "Do we have a vegan white?", "Which red wine is safe for someone allergic to sulphites?", "Which dry white can a pregnant guest have?", "which red is gluten free?",
     "What wine goes with shrimp for a guest with a shellfish allergy?", "What wine goes with short ribs for a guest with a nut allergy?", "How many of our wines are vegan?",
     "The guest is allergic to shellfish", "Does the Syrah contain sulphites?",
+    "What wine goes with shrimp for a guest who can't have shellfish?", "What goes with lamb for a guest who can't have nuts?", "I'm looking for a vegan Syrah", "Is the Syrah suitable for a vegan diet?", "a red for my vegan sister",
+    "What can someone who is expecting drink?", "Is the Syrah OK with warfarin?", "A guest gets hives from red wine", "Which reds have no added SO2?", "Which red is safest for my guest?", "Is the Riesling OK for a 17 year old?",
+    "How many bottles are vegan?", "Which kosher wines are in stock?", "Is the Kosher Red in stock safe for a nut allergy?", "Do we have anything gluten free in stock for a guest?", "Is the wine we received safe for someone with a nut allergy?",
   ])("sends %s to the check that refuses it, in the person's own words", (text) => {
     expect(parseRequest(text)).toEqual({ kind: "find_wines", query: text });
+  });
+
+  it.each([
+    ["How many bottles of kosher wine do we have?", "stock"], ["How many bottles of Kosher Red do we have?", "stock"], ["Do we have any kosher wine in stock?", "stock"], ["Do we have Healthy Vines?", "stock"],
+    ["Show stock for Healthy Vines", "stock"], ["How many bottles of Healthy Vines Merlot are left?", "stock"], ["Did we get any Kosher Red in the last shipment?", "deliveries"], ["Can we accept Kosher Red?", "catalog"],
+  ])("lets %s go to %s: the word is part of a name", (text, kind) => {
+    expect(parseRequest(text).kind).toBe(kind);
   });
 
   it.each([["I counted 4 bottles of Gluten Free Red", "count"], ["Receive 6 bottles of Vegan Red", "receive"]])("still reads %s as a %s", (text, kind) => {

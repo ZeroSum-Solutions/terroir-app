@@ -1,8 +1,10 @@
 import type { ModelMessage } from "@/domains/agents/model";
+import { asksAboutHealthOrDiet } from "@/domains/agents/tools";
 import { latestUserIndex } from "../current-turn";
 import type { CountIntentDraft } from "../parse-intent";
 import { parseRequest, type GuidedRequest } from "../parse-request";
 import type { ReceivingIntentDraft } from "../receiving/receiving-handler";
+import type { FindWinesIntent } from "../wine-finder/parse-wine-question";
 import { bareAmount, isYear, spellNumbers, withoutThanks, type SaidAmount } from "./amounts";
 import { asksSomething, blank, identifies, namesWine, phraseWords, readAnswer, type Answer, type ReadAnswer } from "./answer";
 import { listedFits, type FollowUp } from "./choose";
@@ -20,10 +22,10 @@ export type ResolvedRequest =
   | CountJoined | ReceiveJoined
   | { kind: "cancelled"; about: OpenQuestion["about"] };
 
-/** `before`: the request as it was before this answer, for when the answer turns out not to fit. */
-type CountJoined = { kind: "count"; intent: CountIntentDraft; followUp?: FollowUp; before?: CountIntentDraft };
+/** `instead`: the search these words are when they turn out to name no wine here. `before`: the request as it was before this answer, for when the answer turns out not to fit. */
+type CountJoined = { kind: "count"; intent: CountIntentDraft; followUp?: FollowUp; before?: CountIntentDraft; instead?: FindWinesIntent };
 type ReceiveJoined = {
-  kind: "receive"; intent: ReceivingIntentDraft; followUp?: FollowUp; before?: ReceivingIntentDraft;
+  kind: "receive"; intent: ReceivingIntentDraft; followUp?: FollowUp; before?: ReceivingIntentDraft; instead?: FindWinesIntent;
   /** Holds words only the wine list can vouch for. */
   tentative?: true;
   /** The wine was said over again. `declined`: the line shown before it, when that was said no to. */
@@ -171,6 +173,9 @@ const COUNTED = /\bcount(?:ed|ing)?\b/i;
 /** A number that is the point of the message, and not part of a question about stock. */
 const HOLDS_AMOUNT = /^\s*(?:(?:about|maybe|around|roughly|it\s+was|i\s+think|there\s+were|between)\s+)*-?\d/i;
 
+/** "No, Some Young Punks Shiraz" reads as a search until the wines here are known. What goes with a dish, or is safe for someone, is never an answer. */
+const mayBeAName = (fresh: GuidedRequest): fresh is FindWinesIntent => fresh.kind === "find_wines" && !asksAboutHealthOrDiet(fresh.query) && !/\b(?:with|for)\b|\?\s*$/i.test(fresh.query);
+
 /** The request with the answer joined to it, or null when the message isn't an answer. */
 function join(pending: Pending, raw: string, fresh: GuidedRequest): Joinable | null {
   const { request, question, listed } = pending;
@@ -182,7 +187,7 @@ function join(pending: Pending, raw: string, fresh: GuidedRequest): Joinable | n
   if (bare) return joinAmount(pending, bare);
 
   const inMl = request.kind === "count" && request.intent.unit === "ml";
-  const openWords = (listed.cut || question.wants === "new_words" || question.wants === "confirm") && fresh.kind === "help" && text.trim().split(/\s+/).length <= MAX_OPEN_WORDS;
+  const openWords = (listed.cut || question.wants === "new_words" || question.wants === "confirm") && (fresh.kind === "help" || mayBeAName(fresh)) && text.trim().split(/\s+/).length <= MAX_OPEN_WORDS;
   const read = readAnswer(text, { about: request.kind, options: listed.options, quantity: request.intent.quantity, inMl, openWords });
   if (!read) return unreadable(pending, text, fresh, wantsAmount);
   if (wantsAmount) {
@@ -206,7 +211,7 @@ function resolveOne(text: string, pending: Pending | null): ResolvedRequest {
   if (pending && CANCEL.test(text)) return { kind: "cancelled", about: pending.question.about };
   const fresh = parseRequest(text);
   const joined = pending ? join(pending, text, fresh) : null;
-  if (joined) return joined;
+  if (joined) return mayBeAName(fresh) ? { ...joined, instead: fresh } : joined;
   return fresh.kind === "count" ? { kind: "count", intent: fresh } : fresh.kind === "receive" ? { kind: "receive", intent: fresh } : fresh;
 }
 

@@ -263,7 +263,7 @@ function projectStatements(value: unknown, scrub: Scrubber): Obj[] {
 function projectWineFacts(data: Obj, registry: RefRegistry, scrub: Scrubber): Obj {
   const words = (value: unknown) => asArray(value).filter((item): item is string => typeof item === "string").map((item) => sanitizePrivateTitle(scrub(item)));
   const out: Obj = {};
-  for (const k of ["asOf", "notAnswered", "winesInStock", "winesWithFacts", "matched", "labelOnly", "notConfirmed", "matchedNotOpen"]) copyPrimitive(out, data, k, scrub);
+  for (const k of ["asOf", "notAnswered", "winesInStock", "winesWithFacts", "matched", "labelOnly", "notConfirmed", "againstGuide", "matchedNotOpen"]) copyPrimitive(out, data, k, scrub);
   for (const k of ["understood", "notUsed", "unclear", "didYouMean", "missing"]) out[k] = words(data[k]);
   if (isRecord(data.guide)) {
     const guide: Obj = {};

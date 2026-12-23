@@ -13,7 +13,7 @@ import { handleReceivingStep } from "./receiving";
 import { CATALOG_TOOL_NAME, missingReceiveCapabilities } from "./receiving/receiving-handler";
 import { readCurrentTurnStock } from "./stock-reader";
 import { handleVarianceStep } from "./variance";
-import { handleFindWinesStep } from "./wine-finder";
+import { handleFindWinesStep, type FindWinesIntent } from "./wine-finder";
 
 export const GUIDED_DEMO_MODEL_ID = "guided-demo" as const;
 
@@ -75,9 +75,12 @@ function handleStockStep(input: ModelInput, intent: StockIntent): ModelStep {
   return stockCall(input.context, intent.wineTokens.length === 0 && intent.placeTokens.length === 0 && intent.isThisRef);
 }
 
+/** For words that name no wine here: the search they also read as, or help. */
+const strayStep = (input: ModelInput, instead: FindWinesIntent | undefined): ModelStep => (instead ? handleFindWinesStep(input, instead) : { kind: "say", text: helpText(input) });
+
 function handleCountStep(input: ModelInput, request: CountRequest): ModelStep {
   const stock = readCurrentTurnStock(input.messages);
-  if (stock.status !== "none") return resolveCountStep(input.context, request, stock, { kind: "say", text: helpText(input) });
+  if (stock.status !== "none") return resolveCountStep(input.context, request, stock, strayStep(input, request.instead));
   if (!hasStockTool(input)) {
     const missing = missingCountCapabilities(input.context.actor.capabilities);
     return { kind: "say", text: missingCountText(missing.length > 0 ? missing : ["can_view_catalog"]) };
@@ -104,7 +107,7 @@ export function createGuidedDemoModel(): ModelPort {
         case "variance": return handleVarianceStep(input);
         case "receive": return handleReceivingStep(input, request.intent, {
           followUp: request.followUp, repeated: request.repeated,
-          ...(request.tentative || request.followUp?.answer?.tentative ? { stray: { kind: "say", text: helpText(input) } } : {}),
+          ...(request.tentative || request.followUp?.answer?.tentative ? { stray: strayStep(input, request.instead) } : {}),
         });
         case "receive_unnamed": return { kind: "say", text: "Say which wine arrived, such as “Receive 6 bottles of Nebbiolo”. No delivery was prepared." };
         case "deliveries": return handleDeliveriesStep(input, request);

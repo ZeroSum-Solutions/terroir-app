@@ -65,7 +65,8 @@ describe("finding wines in the guided model", () => {
     expect(text).toContain("25 more wines match.");
   });
 
-  it.each(["Which red is safe for a guest with a nut allergy?", "Do we have a vegan red?", "What goes with lamb for a pregnant guest?"])("names no wine for %s", async (message) => {
+  it.each(["Which red is safe for a guest with a nut allergy?", "Do we have a vegan red?", "What goes with lamb for a pregnant guest?",
+    "What wine goes with shrimp for a guest who can't have shellfish?", "What goes with lamb for a guest who can't have nuts?", "I'm looking for a vegan Syrah", "Is the Syrah OK with warfarin?"])("names no wine for %s", async (message) => {
     const { text, reads } = await ask(message);
     expect(text).toContain("Check the label or ask the producer");
     for (const { wineName } of cellar) expect(text).not.toContain(wineName);
@@ -77,8 +78,50 @@ describe("finding wines in the guided model", () => {
     const { text } = await ask("Which open wines go with lamb?", [hill, poured]);
     expect(text).toContain("1 wine with a bottle open fits what you asked for (for lamb):\n- Domaine Test · Poured");
     expect(text).not.toContain("Hill Red");
-    expect(text).toContain("1 more wine matches but has no bottle open.");
-    expect((await ask("Which open wines go with lamb?", [hill])).text).toContain("No bottle that is open now fits what you asked for (for lamb). 1 wine with no bottle open matches");
+    expect(text).toContain("1 more wine comes up but has no bottle open.");
+    expect((await ask("Which open wines go with lamb?", [hill])).text).toContain("No bottle that is open now fits what you asked for (for lamb). 1 wine with no bottle open comes up");
+  });
+
+  it("doesn’t say a closed wine matches when it lacks the vintage asked for", async () => {
+    const { text } = await ask("What open 2018 red goes with lamb?", [hill]);
+    expect(text).toContain("None is 2018, open or not. 1 wine with no bottle open is the closest: ask again without “open” to see it.");
+    expect(text).not.toMatch(/match|1 wine[^.]*fits/);
+  });
+
+  it("doesn’t say a wine fits when the guide is against it", async () => {
+    const { text } = await ask("Which Syrah goes with oysters?", [hill, alp]);
+    expect(text).toContain("1 wine in stock has what you asked for (syrah grapes), but the pairing guide is against it for oysters:\n- Domaine Test · Hill Red");
+    expect(text).not.toContain("fits what you asked for");
+    const pink = wine(8, { wineName: "White Syrah" }, { style: "white", body: "light", sweetness: "dry", grapes: ["Syrah"] });
+    expect((await ask("Which Syrah goes with oysters?", [hill, pink])).text).toContain("best first. The pairing guide is against 1 of them for oysters:");
+  });
+
+  it("never takes a price or a headcount for a vintage", async () => {
+    const { text } = await ask("What wines go with lamb for under $20?");
+    expect(text).toMatch(/^Not used: “under \$20”\./);
+    expect(text).not.toContain("The label says");
+    expect((await ask("What goes with lamb for 20 guests?")).text).not.toContain("The label says");
+  });
+
+  it("answers a wine at a named place from stock", async () => {
+    const syrah = identity(1, { producerName: "Alpha", wineName: "Hill Syrah" }), merlot = identity(2, { producerName: "Alpha", wineName: "Hill Merlot" });
+    const at = (n: number, count: number, label: string, of = syrah) => lot(n, n, count, of, { locationLabel: label });
+    const stock: FakeData = { stock: { lots: [at(1, 7, "Oak Room"), at(2, 5, "2B"), at(3, 2, "Cellar"), at(4, 3, "Bottle Shop", merlot), at(5, 9, "Cellar", merlot)], bottles: [] } };
+    for (const [message, place, others] of [
+      ["What Syrah do we have in Oak Room?", "Oak Room", ["2B", "Cellar"]], ["What Syrah do we have in 2B?", "2B", ["Oak Room", "Cellar"]], ["Which merlot do we have in Bottle Shop?", "Bottle Shop", ["Cellar"]],
+    ] as const) {
+      const { text, reads } = await guidedConversation(stock).say(message, { tools: toolsWith(cellar, stock) });
+      expect(reads).toEqual(["stock_on_hand"]);
+      expect(text).toContain(place);
+      for (const other of others) expect(text).not.toContain(other);
+    }
+  });
+
+  it("answers stock for a wine whose name has a diet word in it", async () => {
+    const stock: FakeData = { stock: { lots: [lot(1, 1, 4, identity(1, { producerName: "Hagafen", wineName: "Kosher Red" }), { locationLabel: "Cellar" }), lot(2, 1, 3, identity(2, { producerName: "Healthy Vines", wineName: "Merlot" }), { locationLabel: "Cellar" })], bottles: [] } };
+    const say = async (message: string) => (await guidedConversation(stock).say(message, { tools: toolsWith(cellar, stock) })).text;
+    for (const message of ["How many bottles of kosher wine do we have?", "How many bottles of Kosher Red do we have?", "Do we have any kosher wine in stock?"]) expect(await say(message)).toMatch(/Kosher Red[^]*4 sealed/);
+    for (const message of ["Show stock for Healthy Vines", "How many bottles of Healthy Vines Merlot are left?"]) expect(await say(message)).toMatch(/Healthy Vines[^]*3 sealed/);
   });
 
   it("says first which words of the question it couldn’t use", async () => {
@@ -96,14 +139,24 @@ describe("finding wines in the guided model", () => {
     expect((await guidedConversation({}).say("What goes with lamb?")).text).toContain("isn’t set up here");
   });
 
-  it("keeps an open count when the answer is a wine called Best", async () => {
+  it.each(["Best Syrah", "Some Young Punks Shiraz", "Something Red", "Tell Me Syrah"])("keeps an open count when the answer is a wine called %s", async (called) => {
     const named = (at: number, wineName: string) => identity(at, { producerName: "Alpha", wineName });
-    const stock: FakeData = { stock: { lots: [lot(1, 1, 4, named(1, "Nebbiolo"), { locationLabel: "Barrel room" }), lot(2, 1, 5, named(2, "Best Syrah"), { locationLabel: "Barrel room" })], bottles: [] } };
+    const stock: FakeData = { stock: { lots: [lot(1, 1, 4, named(1, "Nebbiolo"), { locationLabel: "Barrel room" }), lot(2, 1, 5, named(2, called), { locationLabel: "Barrel room" })], bottles: [] } };
     const chat = guidedConversation(stock), tools = toolsWith(cellar, stock);
     expect((await chat.say("I counted 4 bottles of Nebbiolo in the bar", { tools })).text).toContain("Is it the one you counted?");
-    expect((await chat.say("No, Best Syrah", { tools })).text).toContain("Best Syrah · 2020 · 750 ml, Barrel room");
+    expect((await chat.say(`No, ${called}`, { tools })).text).toContain(`${called} · 2020 · 750 ml, Barrel room`);
     await chat.say("yes", { tools });
     expect(chat.counts.map((sent) => sent.items)).toMatchObject([[{ lotId: id(302), countedPackages: 4 }]]);
+  });
+
+  it.each(["What goes with lamb?", "No, show me some dry whites"])("still finds wines for %s while a count is open", async (message) => {
+    const stock: FakeData = { stock: { lots: [lot(1, 1, 4, identity(1, { producerName: "Alpha", wineName: "Nebbiolo" }), { locationLabel: "Barrel room" })], bottles: [] } };
+    const chat = guidedConversation(stock), tools = toolsWith(cellar, stock);
+    await chat.say("I counted 4 bottles of Nebbiolo in the bar", { tools });
+    const { text, reads } = await chat.say(message, { tools });
+    expect(reads).toContain("find_wines");
+    expect(text).toMatch(/Hill Red|Alp White/);
+    expect(chat.counts).toEqual([]);
   });
 
   it("asks for a shorter question instead of cutting a long one", async () => {

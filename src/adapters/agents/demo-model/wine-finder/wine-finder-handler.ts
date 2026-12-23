@@ -17,7 +17,7 @@ const dataSchema: z.ZodType<FindWinesOutput> = z.object({
   asOf: z.string(), notAnswered: z.enum(["health_or_diet"]).nullable(), winesInStock: z.number(), winesWithFacts: z.number(),
   understood: z.array(z.string()), notUsed: z.array(z.string()), unclear: z.array(z.string()), didYouMean: z.array(z.string()),
   guide: z.object({ label: z.string(), version: z.number() }).nullable(), missing: z.array(z.string()), matched: z.number(),
-  labelOnly: z.number(), notConfirmed: z.number(), matchedNotOpen: z.number().nullable(),
+  labelOnly: z.number(), notConfirmed: z.number(), againstGuide: z.number(), matchedNotOpen: z.number().nullable(),
   wines: z.array(z.object({
     packageId: z.string(), wine: z.string(), sealedPackages: z.number(), openBottles: z.number(), foundBy: z.enum(["recorded_facts", "label_only"]),
     matchedOnLabel: z.array(z.string()), reasons: z.array(statement), cautions: z.array(statement),
@@ -40,7 +40,9 @@ const LEFT_OUT: Readonly<Record<FindWinesOutput["leftOut"][number]["reason"], st
 };
 const quoted = (words: readonly string[]) => listWords(words.map((word) => `“${word}”`), "and");
 const wines = (n: number) => `${n} ${n === 1 ? "wine" : "wines"}`;
-const more = (n: number) => `${n} more ${n === 1 ? "wine matches" : "wines match"}.`;
+/** "Matches" only when every wine counted is what was asked for. */
+const more = (n: number, { missing, notConfirmed, againstGuide }: FindWinesOutput) =>
+  missing.length + notConfirmed + againstGuide > 0 ? `${n} more ${n === 1 ? "wine comes" : "wines come"} up.` : `${n} more ${n === 1 ? "wine matches" : "wines match"}.`;
 
 /** "Nov 1, 2026" at the venue. */
 function dateAt(iso: string, timeZone: string): string {
@@ -108,20 +110,33 @@ function noWine(data: FindWinesOutput): string {
   if (data.understood.length === 0) return fitReply(`${notUsed(data)}That can’t be answered from your labels or recorded facts.`, notes, MAX_LOOKUP_REPLY_CHARS);
   if (data.matchedNotOpen) {
     const closed = data.matchedNotOpen;
-    return fitReply(`${notUsed(data)}No bottle that is open now fits what you asked for (${data.understood.join(", ")}). ${wines(closed)} with no bottle open ${closed === 1 ? "matches" : "match"}: ask again without “open” to see ${closed === 1 ? "it" : "them"}.`, notes, MAX_LOOKUP_REPLY_CHARS);
+    const without = data.missing.length > 0 ? `None is ${listWords(data.missing, "or")}, open or not. ` : "";
+    const how = without ? `${closed === 1 ? "is" : "are"} the closest` : `${closed === 1 ? "comes" : "come"} up`;
+    return fitReply(`${notUsed(data)}No bottle that is open now fits what you asked for (${data.understood.join(", ")}). ${without}${wines(closed)} with no bottle open ${how}: ask again without “open” to see ${closed === 1 ? "it" : "them"}.`, notes, MAX_LOOKUP_REPLY_CHARS);
   }
   return fitReply(`${notUsed(data)}No wine in stock is recorded as fitting: ${data.understood.join(", ")}.`, [...notes, ...(data.leftOut.some((left) => left.reason === "facts_not_recorded") ? [NOTHING_CAN_ANSWER] : [])], MAX_LOOKUP_REPLY_CHARS);
 }
 
+/** The dishes asked about, and everything else that was asked for. */
+const dishesOf = ({ understood }: FindWinesOutput) => understood.filter((said) => said.startsWith("for "));
+const besidesDish = ({ understood }: FindWinesOutput) => understood.filter((said) => !said.startsWith("for "));
+
+/** What the list is, in whole sentences. The last one leads into it. */
 function header(data: FindWinesOutput): string {
+  const { matched, againstGuide, missing } = data, one = matched === 1;
   const asked = data.understood.length > 0 ? ` (${data.understood.join(", ")})` : "";
-  const open = data.matchedNotOpen === null ? "in stock" : "with a bottle open";
-  const doubt = data.notConfirmed > 0 ? " Not all are confirmed by a recorded fact:" : "";
-  if (data.missing.length > 0) return `No wine ${open} that fits is ${listWords(data.missing, "or")}. ${doubt ? "These are the closest without it." : "The closest without it:"}${doubt}`;
-  if (data.labelOnly === data.matched) return `No recorded fact confirms what you asked for${asked}. ${data.matched === 1 ? "This one comes" : "These come"} up by the label:`;
-  if (data.matched === 1 && doubt) return `1 wine ${open} comes up for what you asked for${asked}, but its sources disagree:`;
-  if (doubt) return `${wines(data.matched)} ${open} come up for what you asked for${asked}, best first.${doubt}`;
-  return `${wines(data.matched)} ${open} ${data.matched === 1 ? "fits" : "fit"} what you asked for${asked}${data.matched === 1 ? "" : ", best first"}:`;
+  const open = data.matchedNotOpen === null ? "in stock" : "with a bottle open", dish = listWords(dishesOf(data), "and");
+  const doubt = data.notConfirmed > 0 ? ["Not all are confirmed by a recorded fact"] : [];
+  const against = againstGuide > 0 ? [`The pairing guide is against ${againstGuide < matched ? `${againstGuide} of them` : one ? "it" : "all of them"} ${dish}`] : [];
+  const leadIn = (...sentences: string[]) => `${[...sentences, ...against].join(". ")}:`;
+  if (missing.length > 0) return leadIn(`No wine ${open} that fits is ${listWords(missing, "or")}`, doubt.length > 0 ? "These are the closest without it" : "The closest without it", ...doubt);
+  if (data.labelOnly === matched) return leadIn(`No recorded fact confirms what you asked for${asked}`, `${one ? "This one comes" : "These come"} up by the label`);
+  if (one && doubt.length > 0) return leadIn(`1 wine ${open} comes up for what you asked for${asked}, but its sources disagree`);
+  if (againstGuide === matched && doubt.length === 0 && besidesDish(data).length > 0) {
+    return `${wines(matched)} ${open} ${one ? "has" : "have"} what you asked for (${besidesDish(data).join(", ")}), but the pairing guide is against ${one ? "it" : "them"} ${dish}:`;
+  }
+  if (doubt.length + against.length > 0) return leadIn(`${wines(matched)} ${open} ${one ? "comes" : "come"} up for what you asked for${asked}${one ? "" : ", best first"}`, ...doubt);
+  return `${wines(matched)} ${open} ${one ? "fits" : "fit"} what you asked for${asked}${one ? "" : ", best first"}:`;
 }
 
 export const NO_HEALTH_ANSWER = "Terroir doesn’t record allergens, ingredients or what is safe for a health condition, a pregnancy or a diet, so I can’t suggest a wine for that. "
@@ -133,9 +148,9 @@ export function formatFoundWines(data: FindWinesOutput, timeZone: string): strin
   const unread = data.matched - data.wines.length;
   const guide = data.guide && data.wines.some((wine) => [...wine.reasons, ...wine.cautions].some((said) => said.basis === "pairing_guide"))
     ? [`The pairing guide is the ${data.guide.label}, version ${data.guide.version}: general rules from a dish to a style, body and sweetness, not a tasting of these bottles.`] : [];
-  return fitEntries(`${notUsed(data)}${header(data)}`, data.wines.map((wine) => wineEntry(wine, timeZone)), (left) => `${more(left + unread)} Ask for a style, a grape or a body to narrow it down.`,
-    [...(unread > 0 && data.wines.length <= MAX_WINES ? [more(unread)] : []),
-      ...(data.matchedNotOpen ? [`${data.matchedNotOpen} more ${data.matchedNotOpen === 1 ? "wine matches but has" : "wines match but have"} no bottle open.`] : []), ...guide, ...readNotes(data), ...leftOutNote(data)], MAX_WINES, MAX_LOOKUP_REPLY_CHARS);
+  return fitEntries(`${notUsed(data)}${header(data)}`, data.wines.map((wine) => wineEntry(wine, timeZone)), (left) => `${more(left + unread, data)} Ask for a style, a grape or a body to narrow it down.`,
+    [...(unread > 0 && data.wines.length <= MAX_WINES ? [more(unread, data)] : []),
+      ...(data.matchedNotOpen ? [`${data.matchedNotOpen} more ${data.matchedNotOpen === 1 ? "wine comes up but has" : "wines come up but have"} no bottle open.`] : []), ...guide, ...readNotes(data), ...leftOutNote(data)], MAX_WINES, MAX_LOOKUP_REPLY_CHARS);
 }
 
 /** Finds wines for a dish, style or grape. It only reads: nothing is prepared or changed. */

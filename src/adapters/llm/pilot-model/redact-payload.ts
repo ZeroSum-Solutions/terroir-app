@@ -1,5 +1,5 @@
 import { canonicalId, type AgentContext } from "@/domains/agents/context";
-import { usedWineFacts } from "@/domains/agents/conversation/read-labels";
+import { wineFactReplies } from "@/domains/agents/conversation/read-labels";
 import type { ModelInput, ModelMessage, ModelToolSpec } from "@/domains/agents/model";
 import { DEFAULT_MAX_OUTBOUND_CHARS, type AllowedDataClass, type TenantProviderPolicy } from "./policy";
 import {
@@ -135,6 +135,7 @@ function redactMessage(
   privateIds: ReadonlySet<string>,
   allowedClasses: ReadonlySet<AllowedDataClass>,
   messageToolMap: ReadonlyMap<number, string>,
+  withheld: ReadonlySet<number>,
 ): RedactedMessage | null {
   if (message.role === "tool") {
     const parsed = safeJsonParse(message.text);
@@ -156,8 +157,7 @@ function redactMessage(
   }
   if (!allowedClasses.has("conversation_text")) return null;
   // Data a venue keeps here stays here after it was said in an earlier answer too.
-  const kept = message.role === "assistant" && usedWineFacts(message.text) && !allowedClasses.has("wine_facts");
-  const cleanText = kept ? WITHHELD_WINE_ANSWER : scrubString(message.text, registry, privateIds, 2000);
+  const cleanText = withheld.has(index) ? WITHHELD_WINE_ANSWER : scrubString(message.text, registry, privateIds, 2000);
   return message.callId ? { role: message.role, text: cleanText, callId: message.callId } : { role: message.role, text: cleanText };
 }
 
@@ -208,8 +208,9 @@ export function buildRedactedOutboundPayload(
   let systemPrompt = buildSystemPrompt(input.context, allowedClasses, registry);
   if (systemPrompt.length > maxChars) systemPrompt = systemPrompt.slice(0, maxChars);
 
+  const withheld = allowedClasses.has("wine_facts") ? new Set<number>() : wineFactReplies(input.messages);
   const allRedacted = input.messages
-    .map((m, i) => redactMessage(m, i, registry, privateIds, allowedClasses, messageToolMap))
+    .map((m, i) => redactMessage(m, i, registry, privateIds, allowedClasses, messageToolMap, withheld))
     .filter((m): m is RedactedMessage => m !== null);
 
   const budgetForMessages = Math.max(0, maxChars - systemPrompt.length);

@@ -93,6 +93,32 @@ describe("find_wines", () => {
     expect(JSON.stringify(result)).not.toContain("Maker");
   });
 
+  it.each([
+    ["shrimp, nothing with nuts in", ["not nuts"]], ["shrimp for a table that said no shellfish", ["not shellfish"]], ["red for a guest on zorbamine", ["zorbamine"]], ["she has a flibbert, which red", ["flibbert"]],
+  ])("lists no wine when a word about a food or a person went unused: %s", async (query, notUsed) => {
+    expect(await run(findings([row(1)], { notUsed }), { query })).toMatchObject({ ok: true, data: { notAnswered: "health_or_diet", wines: [], matched: 0 } });
+  });
+
+  it.each([
+    ["dry white without oak", ["not oak"]], ["cheap red for a guest", ["cheap"]], ["the guest ordered lamb tacos", ["ordered", "tacos"]], ["steak medium rare for a guest", ["medium rare"]],
+    ["red for 20 guests under $30", ["under $30", "20"]], ["red with zorbamine", ["zorbamine"]],
+  ])("still answers when what went unused is harmless: %s", async (query, notUsed) => {
+    expect(await run(findings([row(1)], { notUsed }), { query })).toMatchObject({ ok: true, data: { notAnswered: null, matched: 1 } });
+  });
+
+  it("reads “open” in the question itself, and an explicit choice wins", async () => {
+    const two = findings([row(1), row(2, 1, { openBottles: 0 })]);
+    expect(await run(two, { query: "Which open wines go with lamb?" })).toMatchObject({ data: { matched: 1, matchedNotOpen: 1 } });
+    expect(await run(two, { query: "Which open wines go with lamb?", openOnly: false })).toMatchObject({ data: { matched: 2, matchedNotOpen: null } });
+    for (const query of ["What red should I open for lamb?", "Which unopened reds go with lamb?"]) expect(await run(two, { query })).toMatchObject({ data: { matched: 2, matchedNotOpen: null } });
+  });
+
+  it("counts the wines the guide argues against and never for", async () => {
+    const said = (text: string) => ({ basis: "pairing_guide" as const, text, sources: [] });
+    const wines = [row(1), row(2, 1, { cautions: [said("The guide prefers white.")] }), row(3, 1, { reasons: [said("Red suits lamb.")], cautions: [said("The guide prefers full.")] })];
+    expect(await run(findings(wines))).toMatchObject({ data: { matched: 3, againstGuide: 1 } });
+  });
+
   it("says its rules in the 400 characters a live provider is sent", () => {
     const { description } = findWinesTool(fakePorts({}).ports);
     expect(description.length).toBeLessThan(400);

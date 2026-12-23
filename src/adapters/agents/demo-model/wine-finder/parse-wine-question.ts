@@ -1,4 +1,5 @@
-import { asksAboutHealthOrDiet } from "@/domains/agents/tools";
+import { withoutPrices } from "@/adapters/agents/tools/wine-knowledge-port.prices";
+import { asksAboutHealthOrDiet, readOpenOnly } from "@/domains/agents/tools";
 import { parseQuery, type Term } from "@/domains/wine-knowledge/parse-query";
 import { firmKind } from "@/domains/wine-knowledge/name-match";
 
@@ -33,10 +34,11 @@ const ASKS_AMOUNT = new RegExp("\\bhow\\s+many\\b|\\bcount(?:ed|ing|s)?\\b|\\ble
   + `|\\b(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve|(?:a\\s+)?dozen)\\s+${CONTAINER}\\b`, "i");
 /** Money, deliveries, where a wine is and what happened to it are other questions, whatever wine they name. */
 const ASKS_OTHER = new RegExp("\\b(?:cost(?:s|ing)?|pric(?:e|es|ed|ing)|paid|margins?|invoices?|receipts?|receiv\\w*|arriv\\w*|deliver\\w*|came\\s+in|sold|moved|happened|history|corked|lose|losing|lost)\\b"
+  + "|\\b(?:should|do|can|could|must|to)\\s+(?:we|i)\\s+(?:buy|purchase)\\b|\\bneed\\s+(?:any\\s+)?more\\b|\\b(?:most|least|fewest)\\s+of\\b|\\blow\\s+(?:in|on)\\s+stock\\b"
   + `|\\bgo(?:es)?\\s+for\\b(?!\\s+with\\b)|${LEAD}(?:where|when|who)\\b`, "i");
 /** These may be too, but a pairing settles it: "the table ordered lamb, what goes with it?". */
-const MAY_ASK_OTHER = new RegExp("\\b(?:(?:re-?)?order(?:s|ed|ing)?|sell(?:s|ers?|ing)?|worth|value|pay|move|broken?|add|remove|delete|change|rename|write|wrote"
-  + "|expensive|cheap(?:er|est)?|popular|missing)\\b|\\blow\\b(?!\\s+(?:in|tannins?|acid\\w*|alcohol|sugar)\\b)|\\brunning\\s+out\\b", "i");
+const MAY_ASK_OTHER = new RegExp("\\b(?:(?:re-?)?order(?:s|ed|ing)?|sell(?:s|ers?|ing)?|buy(?:ing)?|purchas(?:e|ing)|worth|value|pay|move|broken?|add|remove|delete|change|rename|write|wrote"
+  + "|expensive|cheap(?:er|est)?|popular|missing)\\b|\\blow\\b(?!\\s+(?:in(?!\\s+stock)|tannins?|acid\\w*|alcohol|sugar)\\b)|\\brunning\\s+out\\b", "i");
 /** What a guest ordered is what they are eating, not something to buy. */
 const GUEST_ORDERED = /\b(?:table(?:\s+\d+)?|guests?|customers?|diners?|they|he|she|someone)\s+(?:(?:has|have|is|are|just)\s+)*order(?:s|ed|ing)\b/gi;
 /** These words belong to the stock answer, which knows places and open bottles. A pairing still goes to the wine finder. */
@@ -45,13 +47,11 @@ const ON_PAGE = /\b(?:this|that|these|those|selected|current)\b/i;
 
 /** "In stock" and "right now" say when, not where, and a wine finder only ever looks at what is in stock. */
 const NOW = /\b(?:in\s+stock|on\s+hand|right\s+now|at\s+the\s+(?:moment|minute)|currently|here|still)\b/gi;
-/** "In the Wine Room", "at the bar". What follows "in" can also be a size, a year, an oak barrel, a sauce or how a wine tastes. */
-const NAMES_A_PLACE = /(?<!\b(?:made|aged|comes?|coming|rich|high|low)\s+)\b(?:in|at)\s+(?!(?:an?\s+)?(?:magnums?|half|halves|\d|general|total|all\b|bottles?\b|oak|style|body|(?:\p{L}+\s+){0,3}(?:sauce|gravy|broth|butter|cream|jus|pastry)\b))\p{L}/iu;
-
-/** "Should I open" asks what to do. "Open wines" asks for bottles that already are. */
-const TO_OPEN = /\b(i|we|you|to|should|can|could)\s+open\b/gi;
-const OPEN_BOTTLES = /\b(?:already\s+)?open(?:ed)?\b(?!\s+(?:up|to)\b)/i;
-const NOT_OPEN = /\b(?:sealed|unopened|closed|not\s+open(?:ed)?)\b/i;
+/** What follows "in" and is not a place: how a wine was made or is sold when that ends the clause, a year, a size, a sauce or how it tastes. */
+const NOT_A_PLACE = "(?:(?:an?|the)\\s+)?(?:(?:magnums?|half(?:\\s+bottles?)?|halves|bottles?|oak(?:\\s+(?:barrels?|casks?))?)(?=\\s*(?:$|[?.!,;])|\\s+(?:or|and|for|with|that|which|under|over|from)\\b)"
+  + "|(?:1[89]|20)\\d\\d\\b|(?:187|375|500|750|1500)(?=\\s*(?:$|[?.!,;]))|\\d+(?:[.,]\\d+)?\\s*(?:ml|cl|l|lt|litres?|liters?)\\b|(?:general|total|all|style|body)\\b|(?:\\p{L}+\\s+){0,3}(?:sauce|gravy|broth|butter|cream|jus|pastry)\\b)";
+/** "In the Wine Room", "at the bar", "in 2B". */
+const NAMES_A_PLACE = new RegExp(`(?<!\\b(?:made|aged|comes?|coming|rich|high|low)\\s+)\\b(?:in|at)\\s+(?!${NOT_A_PLACE})[\\p{L}\\p{N}]`, "iu");
 
 /** Words of the question itself. Left in, "which" would be looked for on every label. */
 const AROUND: readonly (readonly [RegExp, string])[] = [
@@ -72,9 +72,26 @@ export function speaksFirst(text: string): boolean {
 
 const SAYS_WHO = /\b(?:guests?|customers?|diners?|someone|somebody|table|person|people|safe|wines?)\b/i;
 const IS_ASKED = /^\s*(?:is|are|does|do|will|would|should|has|have)\b/i;
-/** Someone's health or diet. A wine named after it, counted or received, is not a question about it. */
-const asksHealth = (text: string) => asksAboutHealthOrDiet(text) && (!ASKS_OTHER.test(text) || PAIRS.test(text))
-  && (/\?\s*$/.test(text) || ASKS.test(text) || IS_ASKED.test(text) || PAIRS.test(text) || SAYS_WHO.test(text));
+/** Diet words a wine can be named after: "Kosher Red", "Healthy Vines". */
+const IN_A_NAME = "(?:vegan|vegetarian|kosher|halal|keto|health(?:y|ier|iest)?|(?:gluten|sul(?:ph|f)ite|sugar|histamine)[\\s-]+free)";
+const NAME_WORDS = new RegExp(`\\b${IN_A_NAME}\\b`, "gi");
+/** Stock, amounts, deliveries and what may be received, asked of a wine by its name. */
+const OF_THE_WINE = new RegExp(`\\bin\\s+stock\\b|\\bstock\\s+(?:of|for)\\b|\\bon\\s+hand\\b|\\b(?:left|remaining)\\b|\\bshipments?\\b|\\baccept\\b|\\bcatalog(?:ue)?\\b|\\bhow\\s+many\\b.*\\b${CONTAINER}\\b`, "i");
+/** "Do we have Healthy Vines?": written as a name. */
+const WRITTEN_AS_A_NAME = /^\s*(?:[Dd]o\s+(?:we|you)\s+have|[Hh]ave\s+we\s+got|[Ss]how|[Ff]ind)\b.*\b(?:Vegan|Vegetarian|Kosher|Halal|Keto|Healthy|(?:Gluten|Sul(?:ph|f)ite|Sugar)[\s-]Free)\s+\p{Lu}/u;
+/** Asks for a wine that is that way, or whether one is. No stock count can answer it. */
+const ASKS_WHETHER = new RegExp(`${LEAD}(?:which|what(?!(?:['’]?s|\\s+is)?\\s+(?:left|in\\s+stock)\\b|\\s+stock\\b)|is(?!\\s+there\\b)|are(?!\\s+there\\b)|suggest|recommend)\\b`
+  + `|\\b(?:safe|suit(?:s|ed|able)?|okay|ok|fine)\\b|\\b(?:guests?|customers?|diners?|someone|somebody|person|people)\\b|\\b(?:is|are|be|it['’]?s|that['’]?s)\\s+(?:(?:all|both|certified|fully|really|actually|not|also)\\s+)*${IN_A_NAME}\\b`, "i");
+
+/** Someone's health or diet. A wine named after it, counted, stocked or received, is not a question about it. */
+function asksHealth(text: string): boolean {
+  if (PAIRS.test(text)) return true;
+  const asked = /\?\s*$/.test(text) || ASKS.test(text) || IS_ASKED.test(text) || SAYS_WHO.test(text) || WINE_FOR.test(text);
+  if (!asked) return false;
+  // Whatever is left once the names are gone is about a person: "safe", "allergic", "pregnant".
+  if (asksAboutHealthOrDiet(text.replace(NAME_WORDS, " "))) return !ASKS_OTHER.test(text) || ASKS_WHETHER.test(text);
+  return !ASKS_OTHER.test(text) && (ASKS_WHETHER.test(text) || !OF_THE_WINE.test(text) && !WRITTEN_AS_A_NAME.test(text));
+}
 
 const escaped = (words: string) => words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+");
 /** "Oyster Bay" is a label. A dish word written as part of a longer name is not something to eat. */
@@ -89,13 +106,12 @@ const isPartOfAName = (text: string, term: Term) => term.kind === "dish" && term
  * bare "the Syrah" answers something this model asked and is left alone.
  */
 export function parseWineQuestion(said: string): FindWinesIntent | null {
-  if (asksHealth(said)) return { kind: "find_wines", query: said.trim() };
-  const text = said.replace(TO_OPEN, "$1");
+  if (asksAboutHealthOrDiet(said)) return asksHealth(said) ? { kind: "find_wines", query: said.trim() } : null;
+  const { openOnly, text: rest } = readOpenOnly(said), text = openOnly ? said : rest;
   if (ASKS_FOR_FOOD.test(text) || ASKS_OTHER.test(text) || ASKS_BOTTLES.test(text)) return null;
   const pairs = PAIRS.test(text), asks = ASKS.test(text) || ASKS_FOR_BEST.test(text);
-  if (!pairs && (ASKS_AMOUNT.test(text) || MAY_ASK_OTHER.test(text.replace(GUEST_ORDERED, " ")))) return null;
-  const openOnly = OPEN_BOTTLES.test(text) && !NOT_OPEN.test(text);
-  const query = AROUND.reduce((left, [pattern, by]) => left.replace(pattern, by), openOnly ? text.replace(OPEN_BOTTLES, " ") : text)
+  if (!pairs && (ASKS_AMOUNT.test(text) || MAY_ASK_OTHER.test(text.replace(GUEST_ORDERED, " ")) || withoutPrices(text).prices.length > 0)) return null;
+  const query = AROUND.reduce((left, [pattern, by]) => left.replace(pattern, by), rest)
     .replace(/\s+/g, " ").trim();
   if (query === "") return null;
   const { terms, ignored, unclear } = parseQuery(query, new Set(), () => false);
