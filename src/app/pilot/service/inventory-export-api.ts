@@ -1,10 +1,15 @@
 import { custodyScopeSchema, type CustodyScope } from "@/domains/custody/contract";
 import { MAX_INVENTORY_CSV_BYTES } from "@/domains/custody/inventory-export";
-import { stockObservationSchema } from "@/domains/custody/stock-read";
+import { EXPORT_TOO_LARGE_MESSAGE, stockObservationSchema } from "@/domains/custody/stock-read";
 import { scopeQuery } from "./physical-client-api";
+/** The stock list can't be made at this size: its message is for the person, and trying again won't help. */
+export class InventoryExportTooLargeError extends Error {
+  constructor() { super(EXPORT_TOO_LARGE_MESSAGE); this.name = "InventoryExportTooLargeError"; }
+}
 export async function loadInventoryCsv(actorUserId: string, scope: CustodyScope, signal: AbortSignal) {
   const response = await fetch(`/api/pilot/stock/export${scopeQuery({ businessId: scope.tenantId, venueId: scope.venueId })}`,
     { method: "GET", cache: "no-store", signal, headers: { "X-Terroir-Actor-User": actorUserId } });
+  if (response.status === 413) throw new InventoryExportTooLargeError();
   if (!response.ok) throw new Error(response.status === 401 || response.status === 403 ? "inventory_export_denied" : "inventory_export_unavailable");
   const headers = response.headers;
   if (headers.get("X-Terroir-Export-Actor") !== actorUserId || headers.get("X-Terroir-Export-Ledger-Actor") !== scope.actorId

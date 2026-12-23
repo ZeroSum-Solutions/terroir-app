@@ -24,7 +24,8 @@ const actorUserId = id(90);
 const identity = { wineId: bottle.wineId, packageId: id(16), producerName: "Producer", wineName: "Wine",
   vintageKind: "year" as const, vintageYear: 2021, volumeMl: 750 };
 const workspace: StockWorkspace = { actorUserId, scope, context: { businessName: "Business A", venueName: "Venue A" },
-  bottles: [{ bottle, custodyLocationId: id(15), locationLabel: "Shelf 2", identity }], lots: [] };
+  bottles: [{ bottle: { ...bottle, lotId: id(299) }, custodyLocationId: id(15), locationLabel: "Shelf 2", identity }], lots: [] };
+// Stock no longer has the lots below, so every line keeps the name captured when the count started.
 // Synthetic cutoff: input order is deliberately not walk order. "Shelf 2" must precede "Shelf 10".
 const session: CountSession = { version: 1, kind: "count_session", sessionId: id(50), operationKey: id(51), scope, cutoff: "2026-10-11T23:00:00Z",
   bottles: [{ ...bottle, bottleId: id(101), remainingMl: 300 }, { ...bottle, bottleId: id(102), remainingMl: 400 }],

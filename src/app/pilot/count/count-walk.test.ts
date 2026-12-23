@@ -20,6 +20,11 @@ describe("orderCountWalk", () => {
     ];
     expect(orderCountWalk(lines).map(item => item.key)).toEqual(["lot:a", "bottle:b", "bottle:y", "bottle:a", "bottle:z", "lot:c"]);
   });
+  it("puts wines with nothing expected last within their own place", () => {
+    const empty = { nothingExpected: true, expected: 0, value: "0" };
+    const lines = [line("lot:a", { wine: "Alpha", ...empty }), line("lot:b", { wine: "Beta" }), line("lot:g", { wine: "Gamma", ...empty }), line("lot:s", { wine: "Syrah" }), line("lot:n", { location: "Shelf 2", wine: "Aglianico" })];
+    expect(orderCountWalk(lines).map(item => item.key)).toEqual(["lot:b", "lot:s", "lot:a", "lot:g", "lot:n"]);
+  });
   it("does not mutate its input and is deterministic for any input order", () => {
     const lines = [line("lot:b", { location: "B" }), line("bottle:a", { location: "A" }), line("lot:a", { location: "A" })];
     const copy = [...lines];
@@ -87,6 +92,10 @@ describe("summarizeCountWalk", () => {
       { key: "lot:far", wine: "Chablis", location: "Shelf 10", kind: "lot", expected: 6, observed: 4, difference: -2 },
     ]);
     expect(summary.invalidLines.map(item => item.key)).toEqual(["bottle:bad"]);
+  });
+  it("lists a line whose deliveries change stock although the total agrees", () => {
+    const summary = summarizeCountWalk([line("lot:a", { uneven: true })]);
+    expect(summary.discrepancies).toBe(1); expect(summary.discrepancyLines[0]).toMatchObject({ expected: 1, observed: 1, uneven: true });
   });
   it("is ready only when there are lines and every line is reviewed and valid", () => {
     expect(summarizeCountWalk([]).ready).toBe(false);
