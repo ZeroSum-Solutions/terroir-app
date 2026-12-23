@@ -47,7 +47,7 @@ const FIXED_LINES: readonly string[] = [
   "The answer is declared in the data, with the proposal kinds the action creates, and reviewed by a person.",
   "A yes row must name at least one kind, a no row none, and every kind in `PROPOSAL_KINDS` (`receive.commit`, `receive.commit_prepared_cost`) must be named by some yes row.",
   "Today 2 routes create a proposal: `agent/proposals` (the direct channel) and `agent/turn` (a conversation turn that ends in at most one proposal).",
-  "`agent/turn` is not in the route policy on main (`src/lib/pilot/route-policy.ts`), so it answers 404 until that policy entry lands.",
+  "`agent/turn` is in the route policy (`src/lib/pilot/route-policy.ts`), so people reach it from Ask Terroir.",
   "The receiving route is a person's direct commit, so it is `no`. `confirm`, `reject` and `undo` are person actions on a proposal and are `no`.",
   "## Write actions",
   "| Action | Handler file | Method | Changes | Calls | Triggered from | Assistant can propose | Kinds | Note |",

@@ -88,12 +88,12 @@ export const actionRows: readonly ActionRow[] = [
     kinds: [...ASSISTANT_BOTH, COUNT_PROPOSAL_KIND],
     note: "Creates one proposal row through the propose-only writer, a receive or an exact count (`count.commit`, outside `PROPOSAL_KINDS`). No stock change." },
   { action: "Confirm a proposal", handler: "src/app/api/pilot/agent/proposals/confirm/route.ts", method: "POST", changes: ["stock", "money"],
-    domainFunction: "`createAnyProposalDesk`", pages: "`/pilot/today`", assistantCanPropose: false, kinds: [],
+    domainFunction: "`createAnyProposalDesk`", pages: "`/pilot/today`, and any `/pilot` page where Ask Terroir opens (`isAskAvailable`)", assistantCanPropose: false, kinds: [],
     note: "Person action; executes a receiving proposal, or a count proposal through the exact count writers." },
   { action: "Reject a proposal", handler: "src/app/api/pilot/agent/proposals/reject/route.ts", method: "POST", changes: ["other"],
-    domainFunction: "`createAnyProposalDesk`", pages: "`/pilot/today`", assistantCanPropose: false, kinds: [], note: "Person action; sets proposal state." },
+    domainFunction: "`createAnyProposalDesk`", pages: "`/pilot/today`, and any `/pilot` page where Ask Terroir opens (`isAskAvailable`)", assistantCanPropose: false, kinds: [], note: "Person action; sets proposal state." },
   { action: "Undo a proposal", handler: "src/app/api/pilot/agent/proposals/undo/route.ts", method: "POST", changes: ["stock"],
-    domainFunction: "`createAnyProposalDesk`", pages: "`/pilot/today`", assistantCanPropose: false, kinds: [],
+    domainFunction: "`createAnyProposalDesk`", pages: "`/pilot/today`, and any `/pilot` page where Ask Terroir opens (`isAskAvailable`)", assistantCanPropose: false, kinds: [],
     note: "Person action; undoes an executed receiving proposal, or a count proposal through a compensating exact count." },
 ];
 

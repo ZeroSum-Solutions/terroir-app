@@ -90,6 +90,7 @@ describe("PublishModal unpublish confirmation", () => {
     };
     expect(await linkFor("dinner-list")).toBe(`${window.location.origin}/list/dinner-list`);
     expect(await linkFor('../x?y="><b>#z')).toBe(`${window.location.origin}/list/..%2Fx%3Fy%3D%22%3E%3Cb%3E%23z`);
+    for (const dots of [".", ".."]) expect(await linkFor(dots)).toBe("#");
   });
 
   it("retains the failed unpublish target, reports the error, and retries", async () => {
