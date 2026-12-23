@@ -832,11 +832,15 @@ describe("ReceivingClient", () => {
     expect(mintedKeys).toEqual(KEYS.slice(1));
   });
 
-  it("doesn’t hold the page for an empty delivery list the browser couldn’t keep", async () => {
+  it("lets the person check access again and close the list panel when the browser couldn’t keep an empty delivery list", async () => {
     grant.canReceive = false; const real = localStorage.setItem.bind(localStorage);
     vi.spyOn(localStorage, "setItem").mockImplementation((name, value) => { if (name.includes(":delivery:")) throw new Error("quota"); real(name, value); });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(CONTEXT_OK()));
     const container = await mount(<ReceivingClient />);
-    expect(container.querySelector("[data-pilot-receiving-no-receive]")).not.toBeNull();
+    const again = [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Check my access again")!;
+    expect(again.disabled).toBe(false);
+    const panel = [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("Paste a delivery list"))!;
+    await act(async () => panel.click()); expect(panel.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => panel.click()); expect(panel.getAttribute("aria-expanded")).toBe("false");
   });
 });
