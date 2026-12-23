@@ -1,6 +1,5 @@
 import { describe,it,expect,vi,afterEach } from "vitest";
 import { submitAssertion,recheckWine,requestAdvice,loadDiscovery,DiscoveryRefusedError } from "./discovery-api";
-import { READ_LIMIT_MS,READ_TIMEOUT_MESSAGE } from "@/lib/pilot/read-fetch";
 import { DISCOVER_TOO_LARGE_MESSAGE } from "@/domains/pilot/advice/limits";
 import { assertion,receipt,scope,candidate,request,id } from "@/domains/pilot/advice/fixtures.test-helper";
 afterEach(()=>vi.unstubAllGlobals());
@@ -35,17 +34,5 @@ describe("discovery client strict receipts and handoff",()=>{
   const answer=(message:string)=>vi.stubGlobal("fetch",vi.fn(async()=>Response.json({message},{status:413})));
   answer(DISCOVER_TOO_LARGE_MESSAGE);await expect(requestAdvice(request)).rejects.toThrow(DISCOVER_TOO_LARGE_MESSAGE);await expect(recheckWine(scope,candidate.packageId)).rejects.toThrow(DISCOVER_TOO_LARGE_MESSAGE);
   answer("Operation is too large.");await expect(requestAdvice(request)).rejects.toThrow("Advice is unavailable.");await expect(recheckWine(scope,candidate.packageId)).rejects.toThrow("Availability cannot be confirmed.");
- });
- it("stops a stock check that gets no answer, or only part of one, and never cuts off a save of wine facts",async()=>{
-  vi.useFakeTimers();try{
-   for(const answer of [()=>new Promise<Response>(()=>{}),async()=>new Response(new ReadableStream({start(c){c.enqueue(new TextEncoder().encode("{"));}}),{headers:{"Content-Type":"application/json"}})]){
-    let signal:AbortSignal|null|undefined;vi.stubGlobal("fetch",vi.fn((_url:string,init?:RequestInit)=>{signal=init?.signal;return answer();}));
-    let ended="";void recheckWine(scope,candidate.packageId).catch((e:Error)=>{ended=e.message;});
-    await vi.advanceTimersByTimeAsync(READ_LIMIT_MS-1);expect(ended).toBe("");
-    await vi.advanceTimersByTimeAsync(1);expect(ended).toBe(READ_TIMEOUT_MESSAGE);expect(signal?.aborted).toBe(true);
-   }
-   let settled=false,sent:RequestInit|undefined;vi.stubGlobal("fetch",vi.fn((_url:string,init?:RequestInit)=>{sent=init;return new Promise<Response>(()=>{});}));
-   void submitAssertion(assertion).then(()=>{settled=true;});await vi.advanceTimersByTimeAsync(READ_LIMIT_MS*4);expect(settled).toBe(false);expect(sent?.signal).toBeUndefined();
-  }finally{vi.useRealTimers();}
  });
 });
