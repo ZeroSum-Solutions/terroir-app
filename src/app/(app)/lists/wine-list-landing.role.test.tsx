@@ -116,6 +116,11 @@ describe("WineListLanding role affordance", () => {
     vi.unstubAllGlobals();
   });
 
+  it("offers no public link to a list guests could not open", async () => {
+    const container = await mount(<WineListLanding lists={[{ ...published(), slug: "d" }]} archivedLists={[]} canManage={false} />);
+    expect(container.textContent).toContain(published().name); expect(container.textContent).not.toContain("Copy link"); expect(container.querySelector('a[target="_blank"]')).toBeNull();
+  });
+
   it("does not invite a staff member to create the first list", async () => {
     const container = await mount(
       <WineListLanding lists={[]} archivedLists={[]} canManage={false} />,

@@ -95,11 +95,24 @@ describe("PublishModal unpublish confirmation", () => {
   it("keeps the public link on the list path, whatever the slug holds", async () => {
     const linkFor = async (slug: string) => {
       const { container } = await mount(<PublishModal listId="list-42" listName="Dinner List" currentSlug={slug} isPublished onClose={vi.fn()} />);
-      return [...container.querySelectorAll("a")].find((node) => node.textContent?.trim() === "Open in new tab")!.getAttribute("href");
+      return [...container.querySelectorAll("a")].find((node) => node.textContent?.trim() === "Open in new tab")?.getAttribute("href");
     };
     expect(await linkFor("dinner-list")).toBe(`${window.location.origin}/list/dinner-list`);
     expect(await linkFor('../x?y="><b>#z')).toBe(`${window.location.origin}/list/..%2Fx%3Fy%3D%22%3E%3Cb%3E%23z`);
-    for (const dots of [".", ".."]) expect(await linkFor(dots)).toBe("#");
+    // No link at all where guests would find no list.
+    for (const unusable of [".", "..", "d"]) expect(await linkFor(unusable), unusable).toBeUndefined();
+  });
+
+  it("says why a slug was refused, in the words the server gives", async () => {
+    const refusal = () => jsonResponse({ error: { code: "invalid_slug", message: "Slug must be at least 3 characters." } }, 422);
+    for (const [isPublished, press] of [[false, "Publish"], [true, "Save"]] as const) {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(refusal()));
+      const { container } = await mount(<PublishModal listId="list-42" listName="Dinner List" currentSlug="dinner" isPublished={isPublished} onClose={vi.fn()} />);
+      const input = container.querySelector<HTMLInputElement>("input")!;
+      await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "ab"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+      await act(async () => [...container.querySelectorAll("button")].find((node) => node.textContent?.trim() === press)!.click());
+      expect(container.querySelector('[role="alert"]')?.textContent, press).toBe("Slug must be at least 3 characters.");
+    }
   });
 
   it("retains the failed unpublish target, reports the error, and retries", async () => {

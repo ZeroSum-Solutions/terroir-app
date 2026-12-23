@@ -94,6 +94,7 @@ export default async function WineListPreviewPage({
   const restaurant =
     list.restaurants as { name: string; eightysix_strategy: string } | null;
   const restaurantName = restaurant?.name ?? "";
+  const publicPath = list.is_published ? publicListPath(list.slug) : null;
   const eightysixStrategy: EightysixStrategy =
     restaurant?.eightysix_strategy === "mark" ? "mark" : "hide";
 
@@ -125,8 +126,8 @@ export default async function WineListPreviewPage({
         <p className="mt-2xs text-[12px] text-grey">
           This is how guests will see the list.
           {" "}
-          {list.is_published && list.slug && (
-            <a href={publicListPath(list.slug)} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">
+          {publicPath && (
+            <a href={publicPath} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">
               Open live version
             </a>
           )}

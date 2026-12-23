@@ -1,3 +1,4 @@
+import { SLUG_MIN } from "@/lib/wine-list/public-path";
 import { notFound } from "next/navigation";
 import { WineThumb } from "@/components/wine-thumb";
 import type { Metadata } from "next";
@@ -77,7 +78,7 @@ export async function generateMetadata({
   params: Params;
 }): Promise<Metadata> {
   const { slug } = await params;
-  if (!slug || slug.length < 3) return { title: "Wine List" };
+  if (!slug || slug.length < SLUG_MIN) return { title: "Wine List" };
 
   const supabase = createAnonClient();
   if (!supabase) return { title: "Wine List" };
@@ -123,7 +124,7 @@ export default async function PublicWineListPage({
   params: Params;
 }) {
   const { slug } = await params;
-  if (!slug || slug.length < 3) notFound();
+  if (!slug || slug.length < SLUG_MIN) notFound();
 
   const supabase = createAnonClient();
   if (!supabase) notFound();

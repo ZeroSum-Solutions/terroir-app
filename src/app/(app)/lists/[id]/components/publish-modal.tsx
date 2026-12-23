@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionDialog } from "@/components/action-dialog";
 import { useFocusTrap } from "@/lib/hooks/use-focus-trap";
+import { readApiError } from "@/lib/api/client-error";
 import { publicListPath } from "@/lib/wine-list/public-path";
 
 interface QrCodeProps {
@@ -56,10 +57,8 @@ export function PublishModal({ listId, listName, currentSlug, isPublished, onClo
     paused: unpublishOpen,
   });
 
-  // "." and ".." stay as they are when encoded, and a browser would resolve them away from /list.
-  const publicUrl = slug && slug !== "." && slug !== ".."
-    ? `${typeof window !== "undefined" ? window.location.origin : ""}${publicListPath(slug)}`
-    : null;
+  const publicPath = publicListPath(slug);
+  const publicUrl = publicPath && `${typeof window !== "undefined" ? window.location.origin : ""}${publicPath}`;
 
   const publish = useCallback(async () => {
     setPublishing(true);
@@ -80,7 +79,7 @@ export function PublishModal({ listId, listName, currentSlug, isPublished, onClo
         setSlugInput((data as { slug: string }).slug);
         setPublished(true);
       } else {
-        setSlugError((data as { error?: string }).error ?? "Publish failed.");
+        setSlugError(readApiError(data, "Publish failed.").message);
       }
     } finally {
       setPublishing(false);
@@ -95,14 +94,7 @@ export function PublishModal({ listId, listName, currentSlug, isPublished, onClo
         method: "DELETE",
       });
       if (!res.ok) {
-        let serverMessage: string | undefined;
-        try {
-          const data = (await res.json()) as { error?: unknown };
-          if (typeof data.error === "string") serverMessage = data.error;
-        } catch {
-          // non-JSON body — fall through to the existing error state
-        }
-        setSlugError(serverMessage ?? "Unpublish failed.");
+        setSlugError(readApiError(await res.json().catch(() => null), "Unpublish failed.").message);
         return;
       }
       setPublished(false);
@@ -141,7 +133,7 @@ export function PublishModal({ listId, listName, currentSlug, isPublished, onClo
         setTimeout(() => setSlugSuccess(false), 2000);
       } else {
         const data = await res.json();
-        setSlugError((data as { error?: string }).error ?? "Failed to update slug.");
+        setSlugError(readApiError(data, "Failed to update slug.").message);
       }
     } finally {
       setPublishing(false);
@@ -329,15 +321,17 @@ export function PublishModal({ listId, listName, currentSlug, isPublished, onClo
             </div>
 
             <div className="mt-lg flex justify-between items-center">
-              <a
-                href={publicUrl ?? "#"}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-11 items-center text-[13px] font-medium text-accent hover:underline"
-              >
-                Open in new tab
-              </a>
-              <div className="flex gap-sm">
+              {publicUrl && (
+                <a
+                  href={publicUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-11 items-center text-[13px] font-medium text-accent hover:underline"
+                >
+                  Open in new tab
+                </a>
+              )}
+              <div className="ml-auto flex gap-sm">
                 <button
                   type="button"
                   onClick={() => {
