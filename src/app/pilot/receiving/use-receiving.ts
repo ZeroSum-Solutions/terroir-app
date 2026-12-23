@@ -11,7 +11,7 @@ import { deliveryIssues, zeroDeliveryRow } from "@/domains/pilot/receiving/deliv
 import { isFinishedReceipt, isRecordedReceipt } from "@/domains/pilot/receiving/delivery-storage";
 import { isNote, NOTE } from "./receiving-notes";
 import { useReceivingCost } from "./use-receiving-cost";
-import { CostCurrencyError, reopenAfterCurrencyRefusal } from "./cost-refusal";
+import { CostCurrencyError, reopenAfterCurrencyRefusal, wordsForUnsaved } from "./cost-refusal";
 import type { ReceiptSubmission } from "./receiving-api";
 import { saveRows, type SaveResult } from "./delivery-list/save-run";
 import { releaseRow, reopenRow } from "./delivery-list/release-row";
@@ -333,8 +333,7 @@ export function useReceiving(initialScope?: Selection) {
       } else if (outcome.kind === "context") {
         ++generationRef.current; applyContext(outcome.state);
       } else {
-        const words = outcome.kind === "error" && outcome.refused === "currency" && prepared ? await reopenAfterCurrencyRefusal(outcome.message, saved.submission.operationKey, true, cost, delivery) : outcome.message;
-        if (generation === generationRef.current) setNotice(words);
+        const words = await wordsForUnsaved(outcome, saved.submission.operationKey, Boolean(prepared), cost, delivery); if (generation === generationRef.current) setNotice(words);
       }
     } finally {
       if (generation === generationRef.current) {
