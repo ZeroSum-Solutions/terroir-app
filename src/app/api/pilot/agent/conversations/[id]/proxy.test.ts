@@ -22,6 +22,17 @@ describe("proxy policy for /api/pilot/agent/conversations/[id]", () => {
     expect(delRes.headers.get("x-middleware-next")).toBe("1");
   });
 
+  it("forwards only GET on the list, and forgetting still needs one conversation id", () => {
+    const list = "/api/pilot/agent/conversations";
+    expect(proxy(makeRequest(list, "GET")).headers.get("x-middleware-next")).toBe("1");
+    for (const method of ["DELETE", "POST", "PUT", "PATCH", "HEAD", "OPTIONS"]) {
+      const res = proxy(makeRequest(list, method, origin));
+      expect(res.status, method).toBe(404);
+      expect(res.headers.get("x-middleware-next")).toBeNull();
+    }
+    expect(proxy(makeRequest(`${list}/`, "GET")).status).toBe(404);
+  });
+
   it("rejects cross-origin DELETE with 403", () => {
     const res = proxy(makeRequest(`/api/pilot/agent/conversations/${ID}`, "DELETE", "https://evil.example"));
     expect(res.status).toBe(403);
