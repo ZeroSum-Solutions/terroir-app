@@ -1,14 +1,14 @@
 "use client";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
-import type { AdviceCandidate, adviceResultSchema } from "@/domains/pilot/advice/contract";
+import type { AdviceCandidate, AdviceResult as Result } from "@/domains/pilot/advice/contract";
 import type { AdviceDraft } from "@/domains/pilot/advice/recovery";
-import type { z } from "zod";
+import { explainWine } from "@/domains/wine-knowledge/find-wines";
 import { venueTimeInSentence } from "../today/venue-time";
 import { SHORTLIST_LIMIT } from "./shortlist";
-import { INPUT, factsLine, reasonWords, sourceKindLabel, wineLabel } from "./discovery-words";
+import { INPUT, exclusionWords, factsLine, needsFacts, noteWords, reasonWords, sourceKindLabel, wineLabel } from "./discovery-words";
+import { GuideNote, SourceLines, WhyMatch } from "./why-match";
 
-type Result = z.infer<typeof adviceResultSchema>;
 type Props = {
   draft: AdviceDraft | null; shortlist: AdviceCandidate[] | null; selectionIds: string[];
   hasConsent: boolean; busy: boolean; blocked: boolean;
@@ -53,13 +53,37 @@ export function AdvicePanel(p: Props) {
   </section>;
 }
 
-export function AdviceResult({ result, recommended }: { result: Result; recommended: AdviceCandidate | null | undefined }) {
+type ResultProps = { result: Result; recommended: AdviceCandidate | null | undefined; chosen: readonly AdviceCandidate[]; /** Every wine in stock, for the grape names they record. */ stock: readonly AdviceCandidate[]; query: string };
+
+export function AdviceResult({ result, recommended, chosen, stock, query }: ResultProps) {
   const heading = result.status === "recommendation" ? "Suggestion" : result.status !== "manual_review" ? "Advice unavailable"
-    : result.reason === "missing_evidence" || result.reason === "conflicting_evidence" ? "More wine facts needed" : "No clear suggestion";
+    : needsFacts(result.reason) ? "More wine facts needed" : "No clear suggestion";
+  const label = (packageId: string) => { const wine = chosen.find(c => c.packageId === packageId); return wine ? wineLabel(wine) : "A chosen wine"; };
   return <section aria-live="polite" className="rounded-card border border-rule bg-surface p-md shadow-card">
     <h2 className="font-serif text-subheading">{heading}</h2>
     <p className="mt-xs break-words">{recommended ? wineLabel(recommended) : "No wine was ranked. Choose from the stock list yourself."}</p>
     <p className="mt-xs text-control">{reasonWords(result.reason)}{result.confidence !== null ? ` Confidence ${Math.round(result.confidence * 100)}%.` : ""}</p>
+    {recommended ? <Support wine={recommended} assertionIds={result.supportingAssertionIds} stock={stock} query={query} /> : null}
+    {result.excluded.length ? <div className="mt-sm text-control">
+      <h3 className="font-medium">Chosen but not ranked</h3>
+      <ul className="mt-xs space-y-xs">{result.excluded.map(e => <li key={e.packageId} className="break-words">{label(e.packageId)}: {exclusionWords(e.reason)}.</li>)}</ul>
+    </div> : null}
+    {result.notes.length ? <ul className="mt-sm space-y-xs text-control">{result.notes.map(n => <li key={`${n.packageId} ${n.reason}`} className="break-words">{label(n.packageId)}: {noteWords(n.reason)}.</li>)}</ul> : null}
     <p className="mt-xs text-control">A suggestion doesn&apos;t hold a bottle. Buying isn&apos;t available here.</p>
   </section>;
+}
+
+/** The records behind the service's choice. The service gives no reasons of its own, so none are claimed for it. */
+function Support({ wine, assertionIds, stock, query }: { wine: AdviceCandidate; assertionIds: readonly string[]; stock: readonly AdviceCandidate[]; query: string }) {
+  const { match, usesGuide, notUsed, unclear } = explainWine(wine, query, stock);
+  const quoted = (words: readonly string[]) => [...new Set(words)].map(word => `“${word}”`).join(", ");
+  const facts = wine.evidence.filter(e => assertionIds.includes(e.assertionId));
+  return <div className="mt-sm text-control">
+    <h3 className="font-medium">What your records say about it</h3>
+    {facts.map(e => <p key={e.assertionId} className="mt-xs break-words">{factsLine(e.facts)}<SourceLines sources={[e]} /></p>)}
+    <WhyMatch match={match} />
+    {notUsed.length ? <p className="mt-xs break-words text-ink-soft">Not checked against your records: {quoted(notUsed)}.</p> : null}
+    {unclear.length ? <p className="mt-xs break-words text-ink-soft">It isn’t clear whether the request wants {quoted(unclear)} or not, so your records weren’t checked for it.</p> : null}
+    {usesGuide ? <GuideNote /> : null}
+  </div>;
 }

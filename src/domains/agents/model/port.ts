@@ -42,7 +42,8 @@ export type ModelInput = {
 };
 
 export interface ModelPort {
-  next(input: ModelInput): Promise<ModelStep>;
+  /** `signal` aborts when the person stops the turn; a model that can cancel its work should then do so. */
+  next(input: ModelInput, signal?: AbortSignal): Promise<ModelStep>;
 }
 
 /** Validates a step a model returned before the caller acts on it. */
