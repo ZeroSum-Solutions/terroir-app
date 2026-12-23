@@ -123,4 +123,11 @@ describe("delivery dates", () => {
     const dates = await readDeliveryDates(client, scope, [receipt(3, 5, 1), receipt(4, 6, 5)]);
     expect([...dates.values()]).toEqual([undefined, undefined]);
   });
+  it("gives no date, rather than a later correction's, when only part of the way back could be read", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {}); let requests = 0;
+    const { client } = fake({ receipts: [receipt(3, 5, 1), receipt(1, 1)] as Row[] }), failing = { from: (table: string) => { const query = client.from(table) as unknown as Row;
+      if (++requests === 2) query.then = (resolve: (value: unknown) => unknown) => Promise.resolve({ data: null, error: { message: "unavailable" } }).then(resolve); return query; } } as unknown as ReceivingDb;
+    const dates = await readDeliveryDates(failing, scope, [receipt(2, 3), receipt(4, 6, 3)]);
+    expect(requests).toBe(2); expect([dates.get(id(2)), dates.get(id(4))]).toEqual(["2026-12-03T09:00:00+00:00", undefined]); log.mockRestore();
+  });
 });
