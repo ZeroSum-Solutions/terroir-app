@@ -7,6 +7,7 @@ import { nextStepsPlan } from "./next-steps-plan";
 import { SetupClient } from "./setup-client";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+vi.mock("next/navigation", async () => (await import("./address.test-helper")).navigation);
 
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
 const venue = { venueId: id(2), venueName: "Dining room", places: ["Cellar"], listedWines: 0 };
@@ -35,6 +36,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await act(async () => root.unmount());
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
 });
 
 async function mount() {

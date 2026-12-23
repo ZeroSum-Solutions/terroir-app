@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "re
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { revokeResultSchema, setAccessResultSchema, type AccessRole, type TeamList } from "@/domains/setup/onboarding-contract";
 import { CARD, INPUT, sendSetup, useAnswerGuard, useLeaveGuard } from "../setup/setup-api";
+import { sameId } from "../setup/owned-link";
 import { AccessFields } from "./access-fields";
 import { MemberRow, type MemberAction } from "./member-row";
 
@@ -14,7 +15,7 @@ type Outcome = { ok: true; text: string } | { ok: false; text: string };
  * One owner's team for one restaurant. After a change the buttons stay busy until the list has been read again
  * (`version` moves on); an answer that arrives after the account changed or the panel left is ignored.
  */
-export function TeamPanel({ businessName, team, version, cleared, onChanged }: { businessName: string; team: TeamList; version: number; /** Grows when the person asks to drop what they typed. A change on its way still holds the page. */ cleared: number; onChanged: () => void }) {
+export function TeamPanel({ businessName, team, linkedVenue, version, cleared, onChanged }: { businessName: string; team: TeamList; /** The venue the address names, offered first; null when it names none. */ linkedVenue: string | null; version: number; /** Grows when the person asks to drop what they typed. A change on its way still holds the page. */ cleared: number; onChanged: () => void }) {
   const [sending, setSending] = useState(false);
   const [waitingFor, setWaitingFor] = useState<number | null>(null);
   const [notice, setNotice] = useState<{ tone: "ok" | "risk"; text: string } | null>(null);
@@ -22,7 +23,10 @@ export function TeamPanel({ businessName, team, version, cleared, onChanged }: {
   const [clearedAt, setClearedAt] = useState(cleared);
   if (clearedAt !== cleared) { setClearedAt(cleared); setEmail(""); }
   const [role, setRole] = useState<AccessRole>("server");
-  const [venueId, setVenueId] = useState(team.venues[0]?.venueId ?? "");
+  const offered = () => (linkedVenue === null ? team.venues[0] : team.venues.find((venue) => sameId(venue.venueId, linkedVenue)))?.venueId ?? "";
+  const [venueId, setVenueId] = useState(offered);
+  const [linkedAt, setLinkedAt] = useState(linkedVenue);
+  if (linkedAt !== linkedVenue) { setLinkedAt(linkedVenue); setVenueId(offered()); }
   const listHeading = useRef<HTMLHeadingElement>(null);
   const acted = useRef(false);
   const latestVersion = useRef(version);

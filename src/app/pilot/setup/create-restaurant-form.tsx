@@ -30,7 +30,7 @@ export function placesProblem(text: string): string | null {
   return null;
 }
 
-export function CreateRestaurantForm({ account, cleared, onCreated }: { account: string; cleared: number; onCreated: () => void }) {
+export function CreateRestaurantForm({ account, cleared, onCreated }: { account: string; cleared: number; /** Given the new restaurant, or nothing when one made elsewhere has to be looked for. */ onCreated: (created?: { businessId: string; venueId: string }) => void }) {
   const [draft, setDraft] = useState<Draft>(() => storedDraft(account));
   const answerGuard = useAnswerGuard();
   const [busy, setBusy] = useState(false);
@@ -66,7 +66,7 @@ export function CreateRestaurantForm({ account, cleared, onCreated }: { account:
     if (sent.ok) {
       saveDraft(account, "create", null);
       setDraft(EMPTY);
-      onCreated();
+      onCreated(sent.data);
       return;
     }
     if (sent.code !== "SETUP_ALREADY_OWNS") { setMessage(sent.message); return; }

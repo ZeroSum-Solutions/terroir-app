@@ -6,6 +6,7 @@ import { READ_LIMIT_MS, READ_TIMEOUT_MESSAGE } from "@/lib/pilot/read-fetch";
 import { TeamClient } from "./team-client";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+vi.mock("next/navigation", async () => (await import("../setup/address.test-helper")).navigation);
 
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
 const status = { version: 1, actor: "active", owned: [{ businessId: id(1), businessName: "Synthetic Bistro", venues: [] }], otherAccess: false, accountId: id(90) };
@@ -34,6 +35,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await act(async () => root.unmount());
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
 });
 async function settle() { await act(async () => { await new Promise((done) => setTimeout(done, 0)); }); }
 async function mount() {

@@ -6,9 +6,11 @@ import { SelectField } from "@/components/terroir-ui/select-field";
 import { useEffect, useState, type ReactNode } from "react";
 import { setupStatusViewSchema, type SetupStatusView } from "@/domains/setup/onboarding-contract";
 import { workspaceHref, workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
+import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { CreateRestaurantForm } from "./create-restaurant-form";
 import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "./held-screen";
 import { NextSteps } from "./next-steps";
+import { ownedBusiness, ownedVenue, UNFINISHED, useOwnedLink } from "./owned-link";
 import { CARD, INPUT, PRIMARY_LINK, clearSetupStorage, sendSetup, useSessionRevision, type Refused } from "./setup-api";
 import { AddVenueForm, VenueEditor } from "./venue-panel";
 import { WineEntry } from "./wine-entry";
@@ -29,8 +31,7 @@ export function SetupClient() {
   const session = useSessionRevision();
   const [reload, setReload] = useState(0);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
-  const [businessId, setBusinessId] = useState<string | null>(null);
-  const [venueId, setVenueId] = useState<string | null>(null);
+  const link = useOwnedLink();
   const [again, setAgain] = useState(0);
   /** Grows when the person asks to drop what they typed. */
   const [cleared, setCleared] = useState(0);
@@ -64,6 +65,8 @@ export function SetupClient() {
     return () => controller.abort();
   }, [session.checks, session.changes, reload, again]);
   const refresh = () => setReload((value) => value + 1);
+  // The header lists only what it read before, so it has to read again too, or it would name nothing.
+  const openNew = (made: { businessId: string; venueId: string }) => { link.open(made.businessId, made.venueId); requestPilotVisibilityCheck(); };
   // Unlike `refresh`, this follows no change, so what was typed is kept if it fails too.
   const checkAgain = () => {
     setLoad((shown) => shown.kind !== "ready" ? shown : { ...shown, confirmed: { ...shown.confirmed, failed: null }, links: { kind: "reading", again: true } });
@@ -83,8 +86,7 @@ export function SetupClient() {
   const account = status.accountId;
   if (status.actor === "disabled") return page(<p role="alert" className={CARD}>This account is turned off. Ask the restaurant&apos;s owner to check it.</p>);
 
-  const business = status.owned.find((item) => item.businessId === businessId) ?? status.owned[0];
-  if (!business) {
+  if (status.owned.length === 0) {
     return page(
       <div key={account} className="grid gap-lg">
         {status.otherAccess ? (
@@ -96,13 +98,30 @@ export function SetupClient() {
         ) : (
           <p className="text-control text-ink-soft">Joining a restaurant that already uses Terroir? Ask its owner to give your email address access, then reload this page. Only create one here if it&apos;s yours.</p>
         )}
-        <CreateRestaurantForm account={account} cleared={cleared} onCreated={refresh} />
+        <CreateRestaurantForm account={account} cleared={cleared} onCreated={(made) => (made ? openNew(made) : refresh())} />
       </div>,
     );
   }
 
-  const venue = business.venues.find((item) => item.venueId === venueId) ?? business.venues[0];
-  if (!venue) return page(<p role="alert" className="text-control text-risk-ink">This restaurant has no venue this page can show. Reload the page to try again.</p>);
+  const business = ownedBusiness(status.owned, link.businessId);
+  const venue = ownedVenue(business, link.venueId);
+  if (!business || !venue) {
+    // The header may name another restaurant here, so nothing is opened in its place until someone chooses.
+    const choices = status.owned.flatMap((item) => item.venues.map((place) => ({ ...place, business: item })));
+    return page(
+      <div className="grid gap-md">
+        <p role="alert" className={CARD}>{business?.venues.length === 0 ? "This restaurant has no venue this page can show. Reload the page to try again." : "This link doesn’t name a venue you own. Choose the one to set up."}</p>
+        {choices.length > 0 ? (
+          <label className="block text-control">Venue
+            <SelectField className={INPUT} value="" onChange={(event) => { const next = choices.find((item) => item.venueId === event.target.value); if (next) link.choose(next.business.businessId, next.venueId); }}>
+              <option value="" disabled>Choose a venue</option>
+              {choices.map((item) => <option key={item.venueId} value={item.venueId}>{status.owned.length > 1 ? `${item.venueName}, ${item.business.businessName}` : item.venueName}</option>)}
+            </SelectField>
+          </label>
+        ) : null}
+      </div>,
+    );
+  }
   const context = contexts.find((item) => item.kind === "business" && item.tenantId === business.businessId && item.venueId === venue.venueId);
   return page(
     <div key={account} className="grid gap-xl">
@@ -111,22 +130,23 @@ export function SetupClient() {
         <h2 id="setup-restaurant" className="mt-xs font-serif text-subheading break-words">{business.businessName}</h2>
         {status.owned.length > 1 ? (
           <label className="mt-md block text-control">Restaurant
-            <SelectField className={INPUT} value={business.businessId} onChange={(event) => { setBusinessId(event.target.value); setVenueId(null); }}>
+            <SelectField className={INPUT} value={business.businessId} onChange={(event) => link.choose(event.target.value, ownedBusiness(status.owned, event.target.value)?.venues[0]?.venueId)}>
               {status.owned.map((item) => <option key={item.businessId} value={item.businessId}>{item.businessName}</option>)}
             </SelectField>
           </label>
         ) : null}
         {business.venues.length > 1 ? (
           <label className="mt-md block text-control">Venue
-            <SelectField className={INPUT} value={venue.venueId} onChange={(event) => setVenueId(event.target.value)}>
+            <SelectField className={INPUT} value={venue.venueId} onChange={(event) => link.choose(business.businessId, event.target.value)}>
               {business.venues.map((item) => <option key={item.venueId} value={item.venueId}>{item.venueName}</option>)}
             </SelectField>
           </label>
         ) : null}
+        {link.held ? <p role="status" className="mt-md text-control text-ink-soft">{UNFINISHED}</p> : null}
         <div className="mt-md"><VenueEditor key={venue.venueId} businessId={business.businessId} venue={venue} cleared={cleared} onSaved={refresh} /></div>
         <details className="mt-lg border-t border-rule pt-md">
           <summary className="flex min-h-11 cursor-pointer items-center text-control font-medium focus-ring">Add another venue</summary>
-          <div className="mt-sm"><AddVenueForm key={business.businessId} account={account} businessId={business.businessId} venueCount={business.venues.length} cleared={cleared} onAdded={(id) => { setVenueId(id); refresh(); }} /></div>
+          <div className="mt-sm"><AddVenueForm key={business.businessId} account={account} businessId={business.businessId} venueCount={business.venues.length} cleared={cleared} onAdded={(id) => openNew({ businessId: business.businessId, venueId: id })} /></div>
         </details>
       </section>
 
@@ -155,7 +175,7 @@ export function SetupClient() {
             </div>
           )}
         {context ? <Link href={workspaceHref("/pilot/setup/venue", context)} className="inline-flex min-h-11 items-center text-control underline focus-ring">Set this venue&apos;s time zone and currency</Link> : null}
-        <Link href="/pilot/team" className="inline-flex min-h-11 items-center text-control underline focus-ring">Give your team access</Link>
+        <Link href={`/pilot/team?${new URLSearchParams({ businessId: business.businessId, venueId: venue.venueId })}`} className="inline-flex min-h-11 items-center text-control underline focus-ring">Give your team access</Link>
       </section>
     </div>,
   );

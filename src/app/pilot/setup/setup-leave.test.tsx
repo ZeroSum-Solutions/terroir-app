@@ -5,6 +5,7 @@ import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { SetupClient } from "./setup-client";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+vi.mock("next/navigation", async () => (await import("./address.test-helper")).navigation);
 
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
 const venues = (count: number) => Array.from({ length: count }, (_, n) => ({ venueId: id(100 + n), venueName: `Room ${n + 1}`, places: [], listedWines: 0 }));
@@ -28,6 +29,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
 });
 
 const settle = async () => { for (let turn = 0; turn < 3; turn += 1) await act(async () => { await new Promise((done) => setTimeout(done, 0)); }); };

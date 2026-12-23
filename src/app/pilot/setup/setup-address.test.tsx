@@ -1,0 +1,161 @@
+import { act, createElement, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { namedNow, openAt } from "./address.test-helper";
+import { SetupClient } from "./setup-client";
+
+vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+vi.mock("next/navigation", async () => (await import("./address.test-helper")).navigation);
+
+const id = (value: number) => `abcdef00-0000-4000-8000-${String(value).padStart(12, "0")}`;
+const venue = (n: number, venueName: string) => ({ venueId: id(n), venueName, places: [], listedWines: 1 });
+const first = { businessId: id(1), businessName: "First Table", venues: [venue(11, "Dining room"), venue(12, "Bar")] };
+const second = { businessId: id(2), businessName: "Second Table", venues: [venue(21, "Patio"), venue(22, "Cellar door")] };
+const capabilities = { receive: true, correct: true, service: true, count: true, collection: false };
+const contexts = () => status.owned.flatMap((item) => item.venues.map((place) => ({ kind: "business", tenantId: item.businessId, tenantName: item.businessName, venueId: place.venueId, venueName: place.venueName, capabilities, owner: true })));
+const at = (business: number, place: number) => `/pilot/setup?businessId=${id(business)}&venueId=${id(place)}`;
+
+let status: { version: 1; actor: string; owned: (typeof first)[]; otherAccess: boolean; accountId: string };
+let posts: { url: string; body: Record<string, unknown> }[];
+let answer: (url: string, body: Record<string, unknown>) => Response | Promise<Response>;
+let root: Root, container: HTMLDivElement;
+
+beforeEach(() => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  sessionStorage.clear();
+  status = { version: 1, actor: "active", owned: [first, second], otherAccess: false, accountId: id(90) };
+  posts = [];
+  answer = () => Response.json({ message: "Not now." }, { status: 400 });
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") { const body = JSON.parse(String(init.body)); posts.push({ url, body }); return answer(url, body); }
+    return Response.json(url === "/api/pilot/setup" ? status : { contexts: contexts() });
+  }));
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  document.body.innerHTML = "";
+  vi.unstubAllGlobals();
+  openAt("/");
+  vi.restoreAllMocks();
+});
+
+const settle = async () => { for (let turn = 0; turn < 3; turn += 1) await act(async () => { await new Promise((done) => setTimeout(done, 0)); }); };
+async function open(href: string) {
+  openAt(href);
+  await act(async () => root.render(<SetupClient />));
+  await settle();
+}
+const field = (label: string) => [...container.querySelectorAll("label")].find((item) => item.textContent?.startsWith(label))?.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input, select, textarea");
+const button = (text: string) => [...container.querySelectorAll("button")].find((item) => item.textContent?.includes(text))!;
+async function fill(label: string, value: string) {
+  const element = field(label)!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")!.set!.call(element, value);
+    element.dispatchEvent(new Event(element.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+  });
+}
+const heading = () => container.querySelector("#setup-restaurant")?.textContent;
+
+describe("set up opens what its link names", () => {
+  it.each([["as written", at(2, 22)], ["in capitals", `/pilot/setup?businessId=${id(2).toUpperCase()}&venueId=${id(22).toUpperCase()}`]])("adds wines at the named venue of the second restaurant, with ids %s", async (_how, href) => {
+    await open(href);
+    expect(heading()).toBe("Second Table");
+    expect(field("Venue")!.value).toBe(id(22));
+    await fill("Producer", "Example Estate");
+    await fill("Wine", "Rouge");
+    await act(async () => button("Add to the review list").click());
+    await act(async () => button("Save 1 wine").click());
+    await settle();
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({ url: "/api/pilot/setup/wines", body: { businessId: id(2), venueId: id(22) } });
+  });
+
+  it.each([
+    ["a restaurant they don't own", at(7, 71)],
+    ["an owned restaurant with another one's venue", at(2, 11)],
+    ["an owned restaurant and no venue", `/pilot/setup?businessId=${id(2)}`],
+    ["a venue and no restaurant", `/pilot/setup?venueId=${id(22)}`],
+    ["a personal collection", `/pilot/setup?tenantId=${id(7)}`],
+    ["two restaurants", `${at(2, 22)}&businessId=${id(1)}`],
+  ])("opens nothing for %s, and lets them choose", async (_what, href) => {
+    await open(href);
+    expect(container.querySelector("form")).toBeNull();
+    expect(container.querySelector("textarea")).toBeNull();
+    expect(container.textContent).toContain("This link doesn’t name a venue you own.");
+    expect(field("Venue")!.value).toBe("");
+    await fill("Venue", id(12));
+    await settle();
+    expect(heading()).toBe("First Table");
+    expect(field("Venue")!.value).toBe(id(12));
+    expect(namedNow()).toEqual({ businessId: id(1), venueId: id(12) });
+  });
+
+  it("moves the address with the pickers, and gives the team link the same ids", async () => {
+    await open(at(1, 11));
+    await fill("Restaurant", id(2));
+    expect(heading()).toBe("Second Table");
+    expect(namedNow()).toEqual({ businessId: id(2), venueId: id(21) });
+    await fill("Venue", id(22));
+    expect(namedNow()).toEqual({ businessId: id(2), venueId: id(22) });
+    const team = [...container.querySelectorAll("a")].find((link) => link.textContent === "Give your team access");
+    expect(team?.getAttribute("href")).toBe(`/pilot/team?businessId=${id(2)}&venueId=${id(22)}`);
+  });
+
+  it("stays put while something typed is unsaved, and says so until it is gone", async () => {
+    await open(at(1, 11));
+    await fill("Add rooms", "Back store");
+    await fill("Restaurant", id(2));
+    expect(heading()).toBe("First Table");
+    expect(field("Restaurant")!.value).toBe(id(1));
+    expect(namedNow()).toEqual({ businessId: id(1), venueId: id(11) });
+    expect(container.textContent).toContain("This page has something unfinished.");
+    await fill("Add rooms", "");
+    await fill("Restaurant", id(2));
+    expect(heading()).toBe("Second Table");
+    expect(container.textContent).not.toContain("This page has something unfinished.");
+  });
+
+  it("opens a venue just added, and has the header read it too", async () => {
+    await open(at(1, 11));
+    const checks = vi.fn();
+    window.addEventListener("terroir:session-changed", checks);
+    answer = () => {
+      status = { ...status, owned: [{ ...first, venues: [...first.venues, venue(13, "Terrace")] }, second] };
+      return Response.json({ version: 1, kind: "add_venue", businessId: id(1), venueId: id(13), venueName: "Terrace", places: [], replayed: false });
+    };
+    await fill("New venue name", "Terrace");
+    await act(async () => button("Add this venue").click());
+    await settle();
+    window.removeEventListener("terroir:session-changed", checks);
+    expect(namedNow()).toEqual({ businessId: id(1), venueId: id(13) });
+    expect(field("Venue")!.value).toBe(id(13));
+    expect(checks).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens a restaurant just created, even from a link to somewhere they only work", async () => {
+    status = { ...status, owned: [], otherAccess: true };
+    await open(at(7, 71));
+    answer = () => {
+      status = { ...status, owned: [second] };
+      return Response.json({ version: 1, kind: "create_restaurant", businessId: id(2), businessName: "Second Table", venueId: id(21), venueName: "Patio", places: [], replayed: false });
+    };
+    await fill("Restaurant name", "Second Table");
+    await fill("First venue", "Patio");
+    await act(async () => button("Create my restaurant").click());
+    await settle();
+    expect(namedNow()).toEqual({ businessId: id(2), venueId: id(21) });
+    expect(heading()).toBe("Second Table");
+  });
+
+  it("does not move to another restaurant when the named one stops being theirs", async () => {
+    await open(at(2, 21));
+    status = { ...status, owned: [first] };
+    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+    await settle();
+    expect(container.querySelector("form")).toBeNull();
+    expect(container.textContent).toContain("This link doesn’t name a venue you own.");
+  });
+});

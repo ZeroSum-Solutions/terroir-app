@@ -7,12 +7,14 @@ import { useEffect, useState } from "react";
 import { setupStatusViewSchema, teamListSchema, type SetupStatusView, type TeamList } from "@/domains/setup/onboarding-contract";
 import { CARD, INPUT, PRIMARY_LINK, sendSetup, useSessionRevision, type Refused } from "../setup/setup-api";
 import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "../setup/held-screen";
+import { ownedBusiness, UNFINISHED, useOwnedLink } from "../setup/owned-link";
 import { TeamPanel } from "./team-panel";
 
 type Owned = SetupStatusView["owned"];
 type Load =
   | { kind: "loading" } | { kind: "signed-out" } | { kind: "no-restaurant"; works: boolean } | { kind: "disabled" }
   | { kind: "unavailable"; message: string }
+  /** `businessId` is empty when the link names a restaurant that isn't theirs. */
   | { kind: "ready"; account: string; owned: Owned; businessId: string; businessName: string; team: TeamList | null; confirmed: Confirmed; session: number; version: number; asked: string };
 
 /**
@@ -22,12 +24,13 @@ type Load =
 export function TeamClient() {
   const session = useSessionRevision();
   const [reload, setReload] = useState(0);
-  const [businessId, setBusinessId] = useState<string | null>(null);
+  const link = useOwnedLink();
+  const { businessId } = link;
   const [again, setAgain] = useState(0);
   const [cleared, setCleared] = useState(0);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
 
-  const asked = `${reload}:${businessId ?? ""}`;
+  const asked = `${reload}:${businessId ?? "none"}`;
 
   useEffect(() => {
     // Coming back to the tab only reads again. Until that says whose list this is, the list is held out of sight.
@@ -41,9 +44,15 @@ export function TeamClient() {
       if (!status.ok) { failed(status); return; }
       if (status.data.actor === "disabled") { setLoad({ kind: "disabled" }); return; }
       const owned = status.data.owned;
-      const business = owned.find((item) => item.businessId === businessId) ?? owned[0];
-      if (!business) { setLoad({ kind: "no-restaurant", works: status.data.otherAccess }); return; }
-      const { accountId } = status.data, { businessName } = business;
+      if (owned.length === 0) { setLoad({ kind: "no-restaurant", works: status.data.otherAccess }); return; }
+      const { accountId } = status.data;
+      const business = ownedBusiness(owned, businessId);
+      if (!business) {
+        // The header may name that other restaurant, so no team is shown in its place until someone chooses.
+        setLoad({ kind: "ready", account: accountId, owned, businessId: "", businessName: "", team: null, confirmed: confirmedAt(session.checks), session: session.changes, version: 0, asked });
+        return;
+      }
+      const { businessName } = business;
       // Before the next read: another account's page goes now, and so does the list of another restaurant.
       setLoad((shown) => shown.kind !== "ready" ? shown : shown.account !== accountId ? { kind: "loading" }
         : shown.businessId === business.businessId ? shown
@@ -86,22 +95,25 @@ export function TeamClient() {
     setLoad((shown) => shown.kind === "ready" ? { ...shown, confirmed: { ...shown.confirmed, failed: null } } : shown);
     setAgain((value) => value + 1);
   };
-  const wanted = load.owned.some((item) => item.businessId === businessId) ? businessId : load.businessId;
+  const wanted = ownedBusiness(load.owned, businessId)?.businessId ?? "";
   return (
     <HeldScreen held={heldBy(load.confirmed, session.checks)} onRetry={checkAgain} onClear={() => setCleared((value) => value + 1)}>
       <div className="grid gap-xl">
-        {load.owned.length > 1 ? (
+        {load.owned.length > 1 || wanted === "" ? (
           <label className="block text-control">Restaurant
-            <SelectField className={INPUT} value={wanted ?? ""} onChange={(event) => setBusinessId(event.target.value)}>
+            <SelectField className={INPUT} value={wanted} onChange={(event) => link.choose(event.target.value, ownedBusiness(load.owned, event.target.value)?.venues[0]?.venueId)}>
+              {wanted === "" ? <option value="" disabled>Choose a restaurant</option> : null}
               {load.owned.map((item) => <option key={item.businessId} value={item.businessId}>{item.businessName}</option>)}
             </SelectField>
           </label>
         ) : null}
+        {link.held ? <p role="status" className="text-control text-ink-soft">{UNFINISHED}</p> : null}
         {/* From the moment another restaurant is chosen, nothing here may still change the earlier one. */}
         {load.team && load.businessId === wanted ? (
-          <TeamPanel key={`${load.account}:${load.businessId}`} businessName={load.businessName} team={load.team} version={load.version} cleared={cleared}
+          <TeamPanel key={`${load.account}:${load.businessId}`} businessName={load.businessName} team={load.team} linkedVenue={link.venueId} version={load.version} cleared={cleared}
             onChanged={() => setReload((value) => value + 1)} />
-        ) : <p role="status" className="text-control text-ink-soft">Loading your team…</p>}
+        ) : wanted === "" ? <p role="alert" className={CARD}>This link doesn’t name a restaurant you own. Choose whose team to manage.</p>
+          : <p role="status" className="text-control text-ink-soft">Loading your team…</p>}
       </div>
     </HeldScreen>
   );

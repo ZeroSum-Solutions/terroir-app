@@ -1,0 +1,145 @@
+import { act, createElement, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { namedNow, openAt } from "../setup/address.test-helper";
+import { TeamClient } from "./team-client";
+
+vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+vi.mock("next/navigation", async () => (await import("../setup/address.test-helper")).navigation);
+
+const id = (value: number) => `abcdef00-0000-4000-8000-${String(value).padStart(12, "0")}`;
+const venue = (n: number, venueName: string) => ({ venueId: id(n), venueName, places: [], listedWines: 0 });
+const first = { businessId: id(1), businessName: "First Table", venues: [venue(11, "Dining room"), venue(12, "Bar")] };
+const second = { businessId: id(2), businessName: "Second Table", venues: [venue(21, "Patio"), venue(22, "Cellar door")] };
+const status = { version: 1, actor: "active", owned: [first, second], otherAccess: false, accountId: id(90) };
+const person = (n: number, email: string) => ({ grantId: id(n), email, role: "server", scope: "venue", venueId: id(n === 31 ? 11 : 21), venueName: "Room", self: false, disabled: false, grantedAt: "2026-12-20T18:42:00Z" });
+const teams: Record<string, unknown> = {
+  [id(1)]: { version: 1, businessId: id(1), venues: first.venues.map(({ venueId, venueName }) => ({ venueId, venueName })), members: [person(31, "first@example.test")] },
+  [id(2)]: { version: 1, businessId: id(2), venues: second.venues.map(({ venueId, venueName }) => ({ venueId, venueName })), members: [person(32, "second@example.test")] },
+};
+const at = (business: number, place: number) => `/pilot/team?businessId=${id(business)}&venueId=${id(place)}`;
+
+let posts: Record<string, unknown>[];
+let setup: () => Response | Promise<Response>;
+let sent: () => Response | Promise<Response>;
+let root: Root, container: HTMLDivElement;
+
+beforeEach(() => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  sessionStorage.clear();
+  posts = [];
+  setup = () => Response.json(status);
+  sent = () => Response.json({ message: "Not now." }, { status: 400 });
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") { posts.push(JSON.parse(String(init.body))); return sent(); }
+    if (url === "/api/pilot/setup") return setup();
+    return Response.json(teams[new URL(url, "http://local.test").searchParams.get("businessId")!]);
+  }));
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  document.body.innerHTML = "";
+  vi.unstubAllGlobals();
+  openAt("/");
+  vi.restoreAllMocks();
+});
+
+const settle = async () => { for (let turn = 0; turn < 3; turn += 1) await act(async () => { await new Promise((done) => setTimeout(done, 0)); }); };
+async function open(href: string) {
+  openAt(href);
+  await act(async () => root.render(<TeamClient />));
+  await settle();
+}
+const select = (label: string) => [...container.querySelectorAll("label")].find((item) => item.textContent?.startsWith(label))?.querySelector("select");
+const button = (text: string) => [...container.querySelectorAll("button")].find((item) => item.textContent === text);
+const email = () => container.querySelector<HTMLInputElement>("input[type=email]");
+async function pick(label: string, value: string) {
+  const element = select(label)!;
+  await act(async () => { element.value = value; element.dispatchEvent(new Event("change", { bubbles: true })); });
+}
+async function typeEmail(value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(email(), value);
+    email()!.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+describe("team opens what its link names", () => {
+  it.each([["as written", at(2, 22)], ["in capitals", `/pilot/team?businessId=${id(2).toUpperCase()}&venueId=${id(22).toUpperCase()}`]])("gives access at the named venue of the second restaurant, with ids %s", async (_how, href) => {
+    await open(href);
+    expect(container.textContent).toContain("Give someone access to Second Table");
+    expect(container.textContent).not.toContain("first@example.test");
+    await typeEmail("new@example.test");
+    await act(async () => button("Give access")!.click());
+    await settle();
+    expect(posts).toEqual([{ businessId: id(2), venueId: id(22), email: "new@example.test", role: "server" }]);
+  });
+
+  it.each([
+    ["a restaurant they don't own", at(7, 71)],
+    ["a venue and no restaurant", `/pilot/team?venueId=${id(22)}`],
+    ["a personal collection", `/pilot/team?tenantId=${id(7)}`],
+    ["two restaurants", `${at(2, 22)}&businessId=${id(1)}`],
+  ])("shows nobody's team for %s, and lets them choose", async (_what, href) => {
+    await open(href);
+    expect(email()).toBeNull();
+    expect(container.textContent).not.toContain("example.test");
+    expect(container.textContent).toContain("This link doesn’t name a restaurant you own.");
+    expect(select("Restaurant")!.value).toBe("");
+    await pick("Restaurant", id(2));
+    await settle();
+    expect(container.textContent).toContain("Who has access to Second Table");
+    expect(namedNow()).toEqual({ businessId: id(2), venueId: id(21) });
+  });
+
+  it("asks for the venue when the link's one isn't at that restaurant", async () => {
+    await open(at(2, 11));
+    expect(container.textContent).toContain("Give someone access to Second Table");
+    await typeEmail("new@example.test");
+    await act(async () => button("Give access")!.click());
+    await settle();
+    expect(container.textContent).toContain("Choose the venue they work at.");
+    expect(posts).toEqual([]);
+  });
+
+  it("stays put while an email is typed, and says so until it is gone", async () => {
+    await open(at(1, 11));
+    await typeEmail("new@example.test");
+    await pick("Restaurant", id(2));
+    expect(select("Restaurant")!.value).toBe(id(1));
+    expect(namedNow()).toEqual({ businessId: id(1), venueId: id(11) });
+    expect(email()!.value).toBe("new@example.test");
+    expect(container.textContent).toContain("This page has something unfinished.");
+    await typeEmail("");
+    await pick("Restaurant", id(2));
+    await settle();
+    expect(container.textContent).toContain("Who has access to Second Table");
+    expect(container.textContent).not.toContain("This page has something unfinished.");
+  });
+
+  it("doesn't move to another restaurant when the named one stops being theirs", async () => {
+    await open(at(2, 21));
+    setup = () => Response.json({ ...status, owned: [first] });
+    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+    await settle();
+    expect(email()).toBeNull();
+    expect(container.textContent).not.toContain("example.test");
+    expect(container.textContent).toContain("This link doesn’t name a restaurant you own.");
+  });
+});
+
+describe("choosing another restaurant's team", () => {
+  it("does not leave a team while a change to it is being sent", async () => {
+    await open("/pilot/team");
+    await typeEmail("new@example.test");
+    sent = () => new Promise<Response>(() => undefined);
+    await act(async () => button("Give access")!.click());
+    await pick("Restaurant", id(2));
+    await settle();
+    expect(select("Restaurant")!.value).toBe(id(1));
+    expect(container.textContent).toContain("Give someone access to First Table");
+  });
+});
