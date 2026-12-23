@@ -3,6 +3,7 @@ import { useId, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import type { PosWorkspace } from "@/domains/pilot/pos/contract";
+import { SALE_KIND_WORDS } from "./pos-sale-fields";
 import { readableTime, shortRef } from "../service/service-words";
 import { buildPosExceptions, filterPosExceptions, POS_EXCEPTION_FILTERS, type PosExceptionFilter, type PosEvidenceRow } from "@/domains/pilot/pos/exceptions";
 const PLAIN: Record<string, string> = {
@@ -24,7 +25,7 @@ function EvidenceRow({row,workspace}:{row:PosEvidenceRow;workspace:PosWorkspace}
   const format = workspace.packages.find(p => p.packageId === packageId);
   return <article className="min-w-0 break-words rounded-card border border-rule p-sm text-control" data-classification={row.classification}>
     <p className="font-serif">{format?.label ?? "Wine name not available"}</p>
-    {o ? <><p className="mt-xs">Till record {o.sourceEventId} (version {o.sourceRevision}) · {o.financialStatus} · {o.quantityMl} ml</p><p className="mt-xs">{readableTime(o.occurredAt)} · {o.provenance === "manual" ? "entered by hand" : "test data from a file"} · ref {shortRef(o.id)}</p></> : <><p className="mt-xs">Pour · {pour!.quantityMl} ml · {readableTime(pour!.occurredAt)}</p><p className="mt-xs">Bottle ref {shortRef(pour!.bottleId)} · pour ref {shortRef(pour!.id)}</p></>}
+    {o ? <><p className="mt-xs">Till record {o.sourceEventId} (version {o.sourceRevision}) · {SALE_KIND_WORDS[o.financialStatus]} · {o.quantityMl} ml</p><p className="mt-xs">{readableTime(o.occurredAt)} · {o.provenance === "manual" ? "entered by hand" : "test data from a file"} · ref {shortRef(o.id)}</p></> : <><p className="mt-xs">Pour · {pour!.quantityMl} ml · {readableTime(pour!.occurredAt)}</p><p className="mt-xs">Bottle ref {shortRef(pour!.bottleId)} · pour ref {shortRef(pour!.id)}</p></>}
     {row.reasons.map(reason=><p key={reason} className={`mt-xs ${pour?.undone && link ? "text-risk-ink" : ""}`}>{plain(reason)}</p>)}
     {link && pour && <details className="mt-sm"><summary className="flex min-h-11 cursor-pointer items-center rounded-[14px] focus-ring">Match details</summary><div className="space-y-xs"><p>Matched {readableTime(link.linkedAt)} · ref {shortRef(link.id)}</p><p>Pour ref {shortRef(pour.id)} · bottle ref {shortRef(pour.bottleId)}</p><p>{pour.quantityMl} ml poured {readableTime(pour.occurredAt)}</p><p>{pour.undone ? "Pour undone" : "Pour not undone"}</p></div></details>}
   </article>;
@@ -40,7 +41,7 @@ export function PosExceptions({workspace}:{workspace:PosWorkspace}) {
     <p className="text-control">Filters only change what you see. Looking here doesn’t match anything or change stock.</p>
     <label htmlFor={selectId} className="block text-control">Show sales and pours<SelectField id={selectId} aria-label="Show sales and pours" value={filter} onChange={e=>setFilter(e.target.value as PosExceptionFilter)} className="mt-xs min-h-12 w-full rounded-[14px] border border-rule bg-surface px-sm py-xs text-base focus-ring">{POS_EXCEPTION_FILTERS.map(value=><option key={value} value={value}>{LABELS[value]} ({summary.counts[value]})</option>)}</SelectField></label>
     <p role="status" className="text-control">{rows.length} {rows.length === 1 ? "record" : "records"} · {LABELS[filter]}</p>
-    {!summary.rows.length ? <p className="text-control">No sales or pours are recorded at this venue yet.</p> : !rows.length ? <p className="text-control">Nothing matches this filter.</p> : <div className="space-y-sm">{rows.map(row=><EvidenceRow key={row.key} row={row} workspace={workspace}/>)}</div>}
+    {!summary.rows.length ? <p className="text-control">{workspace.period ? "No sales or pours are recorded on these dates." : "No sales or pours are recorded at this venue yet."}</p> : !rows.length ? <p className="text-control">Nothing matches this filter.</p> : <div className="space-y-sm">{rows.map(row=><EvidenceRow key={row.key} row={row} workspace={workspace}/>)}</div>}
     {filter !== "all" && <PressButton onClick={()=>setFilter("all")}>Clear filters</PressButton>}
     <p className="text-control text-grey">Voids and refunds stay in the sales history. This view can’t tell which version of a till record is the latest.</p>
   </section>;
