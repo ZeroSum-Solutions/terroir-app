@@ -7,7 +7,7 @@ import { parseReceiptCost, type CostCurrency } from "@/domains/pilot/receiving/c
 import { receivingScopeSchema, type ReceivingDraft, type ReceivingScope } from "@/domains/pilot/receiving/review-draft";
 import type { PilotScopeView, ReceiptSubmission } from "./receiving-api";
 import { CHANGED_ELSEWHERE, CostChangedElsewhere, DISCARD_UNFINISHED, finishCostDiscard, keepRecoveredPointer } from "./cost-discard";
-import { clearCostPointer, CostAccessError, loadCostPermission, readCostPointer, readPrivateCost, saveCostPointer, writePrivateCost, type CostPointer } from "./cost-api";
+import { clearCostPointer, CostAccessError, loadCostPermission, readCostPointer, readPrivateCost, writePrivateCost, type CostPointer } from "./cost-api";
 type Verification = "checking" | "verified" | "unavailable" | "denied";
 const partitionKey = (scope: ReceivingScope) => `${scope.actorUserId}:${scope.businessId}:${scope.venueId}`;
 function gate() { let release = () => {}; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; }
@@ -126,10 +126,11 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
       if (current.current.blocked || current.current.verification !== "verified") throw new Error("cost_retention_unresolved");
       const existing = current.current.record;
       if (existing && (existing.id !== id || existing.state !== "draft")) throw new Error("cost_pending_immutable");
+      const asked = readCostPointer(partition);
       const record = await writePrivateCost(partition, { action: "save", id, expectedRevision: existing?.revision ?? 0, draft });
       if (!valid()) throw new Error("cost_identity_changed"); intentCheck();
       await authorization.current.promise; if (!valid()) throw new Error("cost_identity_changed"); intentCheck();
-      if (!saveCostPointer(record)) throw new Error("cost_pointer_unavailable");
+      if (!keepRecoveredPointer(record, asked)) throw new Error("cost_pointer_unavailable");
       savedVersion.current = version; update({ record }); return record;
     });
     serial.current = request.catch(error => { fail(error, token); }).finally(() => settle(token)); return request;
@@ -185,18 +186,19 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
         return value.record;
       }
       if (!value.draft.costConfirmed) throw new Error("cost_review_required");
+      let asked: CostPointer | null = null;
       const normalized = { ...value.draft, costAmount: value.draft.costAmount.trim(), sourceRef: submission.sourceRef };
       update({ draft: normalized }); const record = await enqueue(normalized, intent.check); intent.check(); await serial.current; intent.check();
       const request = serial.current.then(() => {
         intent.check(); if (current.current.record?.id !== intent.id || current.current.blocked) throw new Error("cost_intent_cancelled");
-        update({ boundPending: true });
+        asked = readCostPointer(intent.partition); update({ boundPending: true });
         return writePrivateCost(intent.partition, { action: "prepare", id: intent.id, expectedRevision: record.revision,
           submission: expectedSubmission });
       });
       serial.current = request.catch(error => { fail(error, intent.token, intent.epoch); });
       const prepared = await request; intent.check();
       if (!["prepared", "recorded"].includes(prepared.state) || JSON.stringify(prepared.submission) !== JSON.stringify(expectedSubmission) || JSON.stringify(prepared.draft) !== JSON.stringify(costDraftSchema.parse(normalized))) throw new Error("cost_request_changed");
-      if (!saveCostPointer(prepared)) throw new Error("cost_pointer_unavailable");
+      if (!keepRecoveredPointer(prepared, asked)) throw new Error("cost_pointer_unavailable");
       update({ record: prepared, draft: prepared.draft }); return prepared;
     } catch (error) { fail(error, intent.token, intent.epoch); throw new Error("cost_prepare_unavailable"); }
     finally { if (intent.sameLifetime()) update({ phase: "idle", retentionUncertain: current.current.blocked || current.current.outstanding > 0 || savedVersion.current !== localVersion.current }); }
