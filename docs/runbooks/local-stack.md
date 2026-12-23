@@ -686,6 +686,12 @@ Retained next-ten journals and stacks (`terroir-next-ten-20261014`) recorded the
 of 0166, so `scripts/local/next-ten-fixture.py` and `next-ten/fixture_completion.py` refuse
 them. Rebuild them rather than editing the recorded hash.
 
+`scripts/local/next-ten-verify.test.py` can't pass in this repository: 17 of its 59 tests stop
+with an error. It checks a finished run against pins that did not come along when the source was
+imported (`docs/contracts/`), Node 24.18.0 at a fixed place, and the exact package folders of that
+run. It is a record of that run, so CI doesn't run it. Don't write new pins to make it pass: they
+would vouch for a run nobody made. Retire it together with the rest of the next-ten harness.
+
 `pnpm db:bootstrap` stays the supported way to build the local stack. The CLI now gets
 past 0166 (`supabase db reset` applied 0001 to 0169 on 2026-12-16), but it records each
 migration as split statements, which the bootstrap history check and
