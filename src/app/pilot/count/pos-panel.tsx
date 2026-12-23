@@ -40,6 +40,8 @@ type Period={until:string|null};
 const LATEST:Period={until:null};
 const SAME_SALE=`If it is the same sale, clear this and do not enter it again. Only use a new version for a later void, refund or correction. ${DIFFERENT_SALE}`;
 type Kind="observe"|"link";
+/** Sales with a request still on its way, also from before this panel was last put on the page. */
+const running=new Set<string>();
 const CONFIRM:Record<Kind,string>={observe:"RECORD",link:"LINK"};
 /** What a person ticked and typed, for one action and the exact details that were on screen. */
 type Confirmation={kind:Kind;basis:string;reviewed:boolean;word:string};
@@ -94,8 +96,8 @@ function PosWorkspacePanel({actorUserId,scope,authority,onUntil}:{actorUserId:st
    }else{const observation=actionablePosSales(workspace).find(o=>o.id===d.observationId);const pours=matchingPosPours(workspace,d.observationId??"");const event=pours.find(e=>e.id===d.physicalEventId);if(!observation||!event){setNotice("Choose a sale that isn’t matched yet and the pour that matches it.");return;}command={version:1,kind:"link",observationId:observation.id,physicalEventId:event.id};label=`Till record ${observation.sourceEventId} (version ${observation.sourceRevision}) · ${observation.quantityMl} ml sale · pour ref ${refsFor(pours.map(e=>e.id))(event.id)} · ${event.quantityMl} ml poured`;}
    const p=posRequestSchema.safeParse({actorUserId,scope,operationKey:crypto.randomUUID(),command});if(!p.success){setNotice("This record can’t be sent. Check it and try again.");return;}journal={request:p.data,label,status:"uncertain"};const begun=beginPosOperation({...current,journal},current.journal);if(!begun){refusedSend(current,"The sales details changed in another tab, so nothing was sent. Check what is shown now and confirm it again.");return;}restore(begun);journal=begun.journal;if(!journal||journal.status!=="uncertain")return;
   }
-  else{const fresh=beginPosOperation(current,current.journal);if(!fresh){refusedSend(current,"The saved sales record changed in another tab. Check it before sending again.");return;}restore(fresh);journal=fresh.journal;if(!journal||journal.status!=="uncertain")return;}
-  const epoch=generation.current;busyRef.current=true;setBusy(true);setConfirmation(null);setNotice("");const outcome=await submitPos(journal.request);if(outcome.status==="refused"){refuse(outcome.message);return;}if(!accessCurrent()||epoch!==generation.current)return;const advanced=advancePosOutcome(journal.request,outcome);
+  else{if(running.has(journal.request.operationKey)){setNotice("This sales record is still being sent. Wait a moment and try again. If this message stays, reload the page.");return;}const fresh=beginPosOperation(current,current.journal);if(!fresh){refusedSend(current,"The saved sales record changed in another tab. Check it before sending again.");return;}restore(fresh);journal=fresh.journal;if(!journal||journal.status!=="uncertain")return;}
+  const epoch=generation.current;busyRef.current=true;setBusy(true);setConfirmation(null);setNotice("");const operation=journal.request.operationKey;running.add(operation);const outcome=await submitPos(journal.request);running.delete(operation);if(outcome.status==="refused"){refuse(outcome.message);return;}if(!accessCurrent()||epoch!==generation.current)return;const advanced=advancePosOutcome(journal.request,outcome);
   if(accessCurrent()&&epoch===generation.current){busyRef.current=false;setBusy(false);if(!advanced){restoreFresh();setBlocked(true);setNotice("The reply couldn’t be saved on this device. Reload the page before continuing.");return;}stateRef.current=advanced;setState(advanced);if(advanced.journal?.status!=="uncertain")setRevision(v=>v+1);
    // A save closes both forms, so the next one starts from the lists that include it.
    if(advanced.journal?.status==="confirmed")setSaves(v=>v+1);}

@@ -11,7 +11,8 @@ beforeEach(()=>{localStorage.clear();(globalThis as typeof globalThis&{IS_REACT_
 /** The test storage keeps a spy's behaviour after restoreAllMocks, so each is put back by hand. */
 const spied:{mockRestore():void}[]=[];
 function onStorage(method:"getItem"|"setItem"|"removeItem"){const spy=vi.spyOn(localStorage,method);spied.push(spy);return spy;}
-afterEach(async()=>{for(const spy of spied.splice(0))spy.mockRestore();await act(async()=>root.unmount());document.body.innerHTML="";vi.restoreAllMocks();vi.unstubAllGlobals();});
+/** Every request ends with its test, so none counts as still running in the next one. */
+afterEach(async()=>{await act(async()=>{for(const answer of [...sends,...reads])answer(Response.json({},{status:503}));});for(const spy of spied.splice(0))spy.mockRestore();await act(async()=>root.unmount());document.body.innerHTML="";vi.restoreAllMocks();vi.unstubAllGlobals();});
 const labels=()=>[...container.querySelectorAll("button")].map(b=>b.textContent?.trim());
 async function click(label:string){const b=[...container.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent?.trim()===label);if(!b)throw new Error(`Missing ${label}`);await act(async()=>b.click());}
 async function mount(){await act(async()=>root.render(<PosPanel actorUserId={actorUserId} scope={scope}/>));await click("Sales records");}
@@ -97,3 +98,15 @@ describe("an access answer asked for before a refusal",()=>{
   await reply(sends[0],Response.json({},{status:403}));await reply(reads.at(-1),Response.json(allowed));gone();expect(localStorage.getItem(key)).toBe(raw);
  });
 });
+describe("a sale whose request is still running",()=>{
+ it.each(["visibility","signed-in"])("isn't sent a second time after the panel starts again (%s), and can be once the answer is in",async reason=>{
+  keepSend();const raw=localStorage.getItem(key);await mount();await click(RETRY);expect(sends).toHaveLength(1);
+  await act(async()=>window.dispatchEvent(new CustomEvent("terroir:session-changed",{detail:{reason}})));if(!labels().includes(RETRY))await click("Sales records");
+  await click(RETRY);expect(sends).toHaveLength(1);expect(container.textContent).toContain("still being sent");expect(leaves()).toBe(true);expect(unloads()).toBe(true);
+  await reply(sends[0],acknowledged());expect(localStorage.getItem(key)).toBe(raw);
+  await click(RETRY);expect(sends).toHaveLength(2);expect(container.textContent).not.toContain("still being sent");await reply(sends[1],acknowledged());expect(container.textContent).toContain("Sales record saved");
+ });
+});
+/** Whether the workspace menu, or closing the page, may leave this screen. */
+function leaves(){return window.dispatchEvent(new CustomEvent("terroir:workspace-navigation",{cancelable:true}));}
+function unloads(){return window.dispatchEvent(new Event("beforeunload",{cancelable:true}));}
