@@ -29,8 +29,12 @@ export function recoveryCookie(accessToken: string): string {
   return `${RECOVERY_COOKIE}=${accessToken}; ${attributes(RECOVERY_SECONDS)}`;
 }
 
+/**
+ * The past date is needed as well: when a route has also changed cookies through `next/headers`,
+ * Next writes this header again and leaves out a Max-Age of zero, and the cookie would stay.
+ */
 export function clearedRecoveryCookie(): string {
-  return `${RECOVERY_COOKIE}=; ${attributes(0)}`;
+  return `${RECOVERY_COOKIE}=; ${attributes(0)}; Expires=${new Date(0).toUTCString()}`;
 }
 
 /** Every cookie on the request, in order. */
