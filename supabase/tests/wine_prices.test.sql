@@ -182,14 +182,14 @@ begin
 end $$;
 select pg_temp.versions(201,array[[-3,-3],[-2,-2]]);
 select pg_temp.versions(202,array[[-3,-3],[-2,2]]);
-select pg_temp.versions(203,array[[-3,-3],[-2,1],[-1,3]]);
+select pg_temp.versions(203,array[[-3,-3],[-2,2],[-1,2]]);
 select pg_temp.versions(204,array[[-3,-3],[-2,3],[-1,1]]);
 select pg_temp.versions(205,array[[-4,-4],[-3,-1],[-2,-2]]);
 select pg_temp.versions(206,array[[-3,-3],[-2,2],[-1,-1]]);
 select pg_temp.versions(207,array[[-3,2]]);
 set local role authenticated;
 select is(coalesce(pg_temp.beta(c.pour)#>>'{current,amountMinor}','none')||'/'||coalesce(pg_temp.beta(c.pour)#>>'{next,amountMinor}','none'),c.answer,c.label)
-from (values (201,'200/none','the newest of two past prices'),(202,'100/200','a planned change'),(203,'100/200','the nearer of two planned changes'),
+from (values (201,'200/none','the newest of two past prices'),(202,'100/200','a planned change'),(203,'100/300','a later save with the same start takes the place of the planned one'),
  (204,'100/300','a later save that starts sooner takes the place of the planned one'),(205,'300/none','a newer save wins over one that started after it'),
  (206,'300/none','a save from now cancels what was planned'),(207,'none/100','only a planned price')) c(pour,answer,label);
 

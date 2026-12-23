@@ -418,6 +418,14 @@ for (const [migration, [name, messages]] of Object.entries(DOWN_GUARDS)) {
 const migrationText = (file) => readFileSync(join(REPO_ROOT, "supabase/migrations", file), "utf8");
 const functionsIn = (sql) => new Map([...sql.matchAll(/^create (?:or replace )?function ([a-z_.]+)\((?:(?!\ncreate )[\s\S])*?\nend \$\$;$/gm)].map((match) => [match[1], match[0].replace("create or replace", "create")]));
 
+test("0185 takes the grant gate and makes the checks its suite proves before it changes anything", () => {
+  const up = migrationText("0185_wine_list_guards.sql").replace(/^--.*\n/gm, "");
+  const copies = [...readFileSync(join(REPO_ROOT, "supabase/tests/wine_list_guards.test.sql"), "utf8").matchAll(/\$up\$([\s\S]*?)\$up\$/g)].map((match) => match[1]);
+  assert.equal(copies.length, 2);
+  assert.ok(up.startsWith(`select scope_internal.grant_membership_gate(true);\n${copies.join("\n")}\ndrop function `));
+  assert.match(copies[1], /ONE_PLAN: [^']*Save that price again to start now, which cancels all of them/);
+});
+
 test("going back from 0185 gives the functions of 0180 and 0181 again, and still hides removed wines", () => {
   const down = migrationText("down/0185_wine_list_guards.down.sql"), restored = functionsIn(down);
   const earlier = new Map([...functionsIn(migrationText("0180_wine_list_management.sql")), ...functionsIn(migrationText("0181_wine_prices.sql"))]);

@@ -11,6 +11,21 @@
 -- No row is changed. A request stored before this file has another shape. The same change sent again as the server code now
 -- sends it answers SETUP_KEY_CONFLICT; an old price request sent as it was stored, with no time zone, gets its stored
 -- answer. Neither saves anything twice.
+-- The grant gate comes first: every write of 0180 and 0181 holds it, so none is halfway through the older functions while
+-- they are replaced. A busy gate answers 40001 and this file is applied again. Nothing is changed before both checks.
+select scope_internal.grant_membership_gate(true);
+do $$begin
+ if not exists(select 1 from pg_catalog.pg_trigger t where t.tgrelid='auth.users'::regclass and t.tgname='on_auth_account_unusable' and t.tgenabled<>'D') then
+ raise exception using errcode='55000',message='WINE_LIST_GUARDS_REQUIRES_0182: apply 0182 first. Without it a deleted account still reads the list and its prices.';end if;
+end $$;
+do $$declare venue uuid;package uuid;begin
+ select p.venue_id,p.package_id into venue,package from public.pilot_wine_prices p where p.effective_from>statement_timestamp()
+  and not exists(select 1 from public.pilot_wine_prices n where n.owner_tenant_id=p.owner_tenant_id and n.venue_id=p.venue_id and n.package_id=p.package_id
+   and n.serving=p.serving and n.pour_ml is not distinct from p.pour_ml and n.ordinal>p.ordinal and n.effective_from<=p.effective_from)
+  group by p.owner_tenant_id,p.venue_id,p.package_id,p.serving,p.pour_ml having count(*)>1 limit 1;
+ if found then raise exception using errcode='55000',message='WINE_LIST_GUARDS_REQUIRES_ONE_PLAN: a price has more than one planned change, and only the next one would be shown. Save that price again to start now, which cancels all of them, plan the one change to keep, then apply this file again.',
+  detail=format('One of them: venue %s, package %s.',venue,package);end if;
+end $$;
 drop function public.pilot_read_wine_prices(uuid,uuid,uuid[]);
 drop function public.pilot_set_wine_prices(uuid,uuid,uuid,text,jsonb);
 drop function public.pilot_list_replace(uuid,uuid,uuid,uuid,jsonb);

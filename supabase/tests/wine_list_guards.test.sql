@@ -344,4 +344,27 @@ end $$;$guard$),c.answer,c.label) from (values
  ('update public.pilot_list_requests set request=request-''target'' where kind=''replace'';
    update public.pilot_list_requests set request=jsonb_set(request,''{lines}'',(select jsonb_agg(l.value-''expectedCurrentPriceId'') from jsonb_array_elements(request->''lines'') l)) where kind=''set_prices''','NOT_REFUSED','with only answers the older functions gave the way back is open')) c(setup,answer,label);
 
+-- What 0185 checks before it changes anything, word for word (compared in scripts/db/sql-suites.test.mjs), on the prices of
+-- this suite and with one more. Its own functions never made a second plan above.
+select is(split_part(pg_temp.guard_after(c.setup,$up$do $$begin
+ if not exists(select 1 from pg_catalog.pg_trigger t where t.tgrelid='auth.users'::regclass and t.tgname='on_auth_account_unusable' and t.tgenabled<>'D') then
+ raise exception using errcode='55000',message='WINE_LIST_GUARDS_REQUIRES_0182: apply 0182 first. Without it a deleted account still reads the list and its prices.';end if;
+end $$;$up$),':',1),c.answer,c.label) from (values
+ ('select 1','NOT_REFUSED','with the rule of 0182 it goes on'),
+ ('drop function setup_internal.disable_actor_with_account() cascade','WINE_LIST_GUARDS_REQUIRES_0182','without it nothing is applied')) c(setup,answer,label);
+select is(split_part(pg_temp.guard_after(c.setup,$up$do $$declare venue uuid;package uuid;begin
+ select p.venue_id,p.package_id into venue,package from public.pilot_wine_prices p where p.effective_from>statement_timestamp()
+  and not exists(select 1 from public.pilot_wine_prices n where n.owner_tenant_id=p.owner_tenant_id and n.venue_id=p.venue_id and n.package_id=p.package_id
+   and n.serving=p.serving and n.pour_ml is not distinct from p.pour_ml and n.ordinal>p.ordinal and n.effective_from<=p.effective_from)
+  group by p.owner_tenant_id,p.venue_id,p.package_id,p.serving,p.pour_ml having count(*)>1 limit 1;
+ if found then raise exception using errcode='55000',message='WINE_LIST_GUARDS_REQUIRES_ONE_PLAN: a price has more than one planned change, and only the next one would be shown. Save that price again to start now, which cancels all of them, plan the one change to keep, then apply this file again.',
+  detail=format('One of them: venue %s, package %s.',venue,package);end if;
+end $$;$up$),':',1),c.answer,c.label) from (values
+ ('select 1','NOT_REFUSED','no save of this suite left two plans for one price'),
+ ('select pg_temp.versions(131,array[[-3,-3],[-2,1]])','NOT_REFUSED','one planned change is fine'),
+ ('select pg_temp.versions(131,array[[-3,-3],[-2,1],[-1,3]])','WINE_LIST_GUARDS_REQUIRES_ONE_PLAN','two that will both start are refused'),
+ ('select pg_temp.versions(131,array[[-3,1],[-2,3]])','WINE_LIST_GUARDS_REQUIRES_ONE_PLAN','also without a price now'),
+ ('select pg_temp.versions(131,array[[-3,-3],[-2,3],[-1,1]])','NOT_REFUSED','a plan that a later save cancelled does not count'),
+ ('select pg_temp.versions(131,array[[-4,-4],[-3,1],[-2,3],[-1,-1]])','NOT_REFUSED','and a save from now cancels both, as the message says')) c(setup,answer,label);
+
 select * from finish();
