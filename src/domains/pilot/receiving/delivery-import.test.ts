@@ -93,6 +93,20 @@ describe("readDeliveryList", () => {
     const list = readDeliveryList(sheet(["wine", "qty", "Unit price", "Unit (\u5186)", "Type", "Units per case"], ["Reserve Red", "2", "14.50 / case", "", "Red", "12"]));
     expect(list.problems).toEqual([]); expect(list.rows).toHaveLength(1);
   });
+  it.each([["Units per case", "12"], ["Units/case", "12"], ["Unit price", "14.50 / case"], ["Unit (\u5186)", "1500"], ["Variety", "CS"], ["Wine type", "CS"], ["Unit net", "$12.50"], ["Per unit", "$12.50"], ["Per unit", "12.50 EUR"], ["Unit discount", "10%"], ["Type", "Red"], ["Pack size", "12x750 ml"], ["Unit (cases)", ""]])("loads a list whose unread column %s says %s", (header, cell) => {
+    const text = sheet(["wine", "qty", header], ["Reserve Red", "6", cell]), list = readDeliveryList(text);
+    expect(list.problems).toEqual([]); expect(list.rows).toMatchObject([{ planned: "6" }]);
+    expect([...doubtfulRows({ kind: "csv", sourceText: text, rows: load(text).rows })]).toEqual([]);
+  });
+  it.each([["Unit (cases)", "2"], ["Units (cases)", "12"], ["Packaging", "case of 12"], ["Packaging", "12/cs"], ["Pack", "6-pack"], ["Type", "CS12"], ["Sold by", "case"], ["\u5358\u4f4d", "\u7bb1"], ["U/M", "CS12"], ["U/M", "case of 12"]])("refuses a row, and doubts one that is already loaded, when the column %s says %s", (header, cell) => {
+    const text = sheet(["wine", "qty", header], ["Reserve Red", "2", cell], ["Hill White", "3", ""]), list = readDeliveryList(text);
+    expect(list.rows.map((row) => row.sourceRow)).toEqual([3]); expect(list.problems).toMatchObject([{ sourceRow: 2, reason: expect.stringContaining("may not count single bottles") }]);
+    expect([...doubtfulRows({ kind: "csv", sourceText: text, rows: [{ sourceRow: 2 }, { sourceRow: 3 }] as Parameters<typeof doubtfulRows>[0]["rows"] })].map(([sourceRow]) => sourceRow)).toEqual([2]);
+  });
+  it("trusts a unit column that says single bottles over any other column", () => {
+    expect(readDeliveryList("wine,qty,unit,Variety,invoice\nRed,6,bottle,CS,INV-7").rows).toMatchObject([{ planned: "6" }]);
+    expect(readDeliveryList("wine,qty,unit,Packaging\nRed,6,btl,case of 12").rows).toHaveLength(1); expect(readDeliveryList("wine,qty,unit,Packaging\nRed,6,,case of 12\nWhite,1,,").rows.map((row) => row.sourceRow)).toEqual([3]);
+  });
   it("uses a size or a can that the unit column gives, and takes a bare number there as unclear", () => {
     const list = readDeliveryList("wine,qty,unit\nRiver Red,6,1.5L\nHill White,6,can\nValley Rose,6,12\nStone Red,,case");
     expect(list.rows.map((row) => row.product)).toEqual(["River Red 1.5 L", "Hill White can", "Stone Red"]); expect(list.problems.map((item) => item.sourceRow)).toEqual([4]);

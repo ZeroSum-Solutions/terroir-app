@@ -42,7 +42,7 @@ const HEADERS: Record<Field, readonly string[]> = {
   disposition: ["disposition"],
   note: ["note", "notes", "reason"],
   invoice: ["invoice", "invoice number", "invoice no", "invoice num", "delivery note", "delivery note number", "source ref", "reference", "ref"],
-  unit: ["unit", "uom", "unit of measure", "unit of measurement", "unit type", "qty unit", "quantity unit"],
+  unit: ["unit", "uom", "u m", "um", "unit of measure", "unit of measurement", "unit type", "qty unit", "quantity unit"],
 };
 const FIELD_OF = new Map(Object.entries(HEADERS).flatMap(([field, names]) => names.map((name) => [name, field as Field] as const)));
 const COUNTS = [["planned", "quantity"], ["arrived", "arrived number"], ["accepted", "accepted number"], ["excluded", "turned-away number"]] as const;
@@ -81,20 +81,37 @@ function headerName(cell: string): string {
 /** Only an empty cell says nothing about the count. A dash or a mark is a unit nobody can read. */
 const countsSingles = (unit: string) => unit.trim() === "" || /^[\p{L}\p{M}\p{N}\s./(),]+$/u.test(unit) && (SINGLES.has(headerName(unit)) || isSize(unit));
 
-/** A cell that says nothing but a case, a pack or a dozen, whatever its column is called. */
-const PACKED = new Set(["case", "cases", "cs", "carton", "cartons", "ctn", "ctns", "pack", "packs", "pk", "pks", "dozen", "dozens", "doz", "dz", "箱", "ケース"]);
-/** A heading about units that isn't about money or the size of a bottle. */
-const namesUnit = (heading: string) => { const words = headerName(heading).split(" "); return words.some((word) => ["unit", "units", "uom", "measure"].includes(word)) && !words.some((word) => ["price", "cost", "value", "total", "amount", "size", "volume"].includes(word)); };
+/** Words for more than one bottle at a time. */
+const PACK_WORDS = ["case", "cases", "cs", "carton", "cartons", "ctn", "ctns", "pack", "packs", "pk", "pks", "dozen", "dozens", "doz", "dz", "箱", "ケース"];
+/** "case of 12", "CS12", "12/cs" and "6-pack", read the way `headerName` spells them. */
+const STARTS_PACKED = new RegExp(`^(?:(?:\\d+|half)\\s*)?(?:(?:${PACK_WORDS.filter((word) => /^[a-z]/.test(word)).join("|")})(?!\\p{L})|箱|ケース)`, "u");
+const UNIT_WORDS = new Set(["unit", "units", "uom", "measure"]);
+const PACKAGING_WORDS = new Set(["packaging", "package", "packages", "packing", "pack", "packs", "container", "containers", "type", "sold"]);
+/** "Type" may also say what kind of wine it is, where CS is a grape. */
+const WINE_WORDS = new Set(["wine", "grape", "grapes", "variety", "varietal", "colour", "color", "style"]);
+const MONEY_WORDS = new Set(["price", "cost", "value", "total", "amount", "net", "gross", "discount", "tax", "vat", "deposit", "usd", "eur", "gbp", "cad", "aud", "chf", "jpy", "cny", "krw", "kwd"]);
+const CURRENCY = /[\p{Sc}円元圓원]/u;
+/** An amount of money or a percentage says nothing about what the count counts. */
+const isAmount = (cell: string) => /\d/.test(cell) && (CURRENCY.test(cell) || cell.includes("%") || headerName(cell).split(" ").some((word) => /^[a-z]{3}$/.test(word) && MONEY_WORDS.has(word) && !["net", "tax", "vat"].includes(word)));
 /** Words of another script in a heading may say what the number counts, so nothing under it can be taken as bottles. */
 const hasOtherScript = (heading: string) => /[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(heading);
 
-/** Why the count of a row may not be bottles, going by a column that receiving doesn't read. */
+/** True when a column that receiving doesn't read may say that the count is of cases or packs. */
+function mayCountPacks(heading: string, cell: string): boolean {
+  const words = headerName(heading).split(" "), has = (set: ReadonlySet<string>) => words.some((word) => set.has(word));
+  if (cell.trim() === "" || has(MONEY_WORDS) || CURRENCY.test(heading) || isAmount(cell)) return false;
+  const packed = STARTS_PACKED.test(headerName(cell)), other = hasOtherScript(heading);
+  if (packed && (has(UNIT_WORDS) || other || has(PACKAGING_WORDS) && !has(WINE_WORDS))) return true;
+  if (!has(UNIT_WORDS) || words.includes("size") || words.includes("volume")) return false;
+  // "Unit (cases)" counts cases. "Units per case" and "Units/case" say how many bottles are in one.
+  if (!words.includes("per") && !heading.includes("/") && words.some((word) => PACK_WORDS.includes(word))) return true;
+  return other || !countsSingles(cell) && !/^[\d.,\s]+$/.test(cell);
+}
+/** Why the count of a row may not be bottles, going by a column that receiving doesn't read. A unit column that says single bottles settles it. */
 function unreadUnit(columns: Columns, header: string[], cells: string[]): string | null {
-  const index = header.findIndex((heading, column) => {
-    const cell = cells[column] ?? "";
-    if (columns.fields[column] !== null || cell.trim() === "") return false;
-    return PACKED.has(headerName(cell)) || namesUnit(heading) && (hasOtherScript(heading) || !countsSingles(cell) && !/^[\d.,\s]+$/.test(cell));
-  });
+  const unit = cells[columns.fields.indexOf("unit")] ?? "";
+  if (unit.trim() !== "" && countsSingles(unit)) return null;
+  const index = header.findIndex((heading, column) => columns.fields[column] === null && mayCountPacks(heading, cells[column] ?? ""));
   if (index < 0) return null;
   return `The column "${header[index]}" says "${cells[index]}", so the number may not count single bottles. Write how many bottles came and take that column out, then load the list again.`;
 }
