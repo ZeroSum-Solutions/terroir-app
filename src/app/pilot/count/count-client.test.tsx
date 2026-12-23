@@ -645,5 +645,22 @@ describe("numbers that could not be saved here while another window saved its ow
     expect(leave.defaultPrevented).toBe(false);
     expect(readCountForm(localStorage, workspace.actorUserId, scope)!.openTargets[bottle.bottleId]).toBe("300");
   });
+  it("cannot open and edit the saved count when another window already sent it", async () => {
+    let full = false; const backing = window.localStorage, formKey = countFormKey(workspace.actorUserId, scope), sent: string[] = [];
+    const wrapped = { getItem: (key: string) => backing.getItem(key), removeItem: (key: string) => backing.removeItem(key), key: (index: number) => backing.key(index),
+      get length() { return backing.length; }, clear: () => backing.clear(),
+      setItem: (key: string, value: string) => { if (full && key === formKey) throw new Error("full"); backing.setItem(key, value); } };
+    vi.spyOn(window, "localStorage", "get").mockReturnValue(wrapped as Storage);
+    vi.stubGlobal("fetch", fetcher(sent, true));
+    const a = await mount(); await click(button(a.container, "Start counting (2 lines)"));
+    const field = (view: { container: ParentNode }) => view.container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!;
+    const b = await mount(); full = true; await type(field(b), "111"); full = false;
+    await type(field(a), "350"); await reviewAll(a.container); await click(button(a.container, "Record count")); expect(sent).toHaveLength(1);
+    const before = localStorage.getItem(formKey);
+    await click(button(b.container, "Discard my unsaved numbers and open the saved count"));
+    expect(b.container.textContent).toContain("another tab");
+    await type(field(b), "222"); expect(localStorage.getItem(formKey)).toBe(before);
+    await click(button(a.container, "Check and send again")); expect(sent).toHaveLength(2);
+  });
 });
 

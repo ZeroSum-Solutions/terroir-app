@@ -251,11 +251,14 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
   /** The numbers this tab holds were never saved and the saved count moved on: give up this tab's copy, never the saved one. */
   function abandonUnsaved() {
     if (archiveBlocked || !archiveCurrent()) return;
+    // As in newSession: another tab may have sent the count, and this tab's form is not its latest word.
+    if (!operation.isRetainedCurrent()) { setNotice({ message: "This count was sent from another tab, so it can’t be changed here. Nothing was changed. Reload the page.", tone: "risk" }); return; }
     try {
       const saved = readCountRecoverySnapshot(operationStorage(), data.actorUserId, scope);
       retainedRaw.current = saved.raw; reviewToInvalidate.current = null; editEpoch.current += 1;
       setForm(saved.form, saved.raw); setRetired(saved.retired); setStorageBlocked(false);
-      setNotice({ message: "The numbers that couldn’t be saved in this tab were dropped. The count saved on this device is open.", tone: "retained" });
+      const state = saved.form === null ? "is empty" : saved.retired ? "was closed" : "is open";
+      setNotice({ message: `The numbers that couldn’t be saved in this tab were dropped. The count saved on this device ${state}.`, tone: "retained" });
     } catch (error) { setStorageBlocked(true); setNotice({ message: recoveryMessage(error), tone: "risk" }); }
   }
   function retryReading() {
