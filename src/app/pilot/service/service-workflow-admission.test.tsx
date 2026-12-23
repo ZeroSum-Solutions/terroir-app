@@ -174,11 +174,13 @@ describe("two visible clients and absent/delayed storage events", () => {
     await click(a, "Record pour"); await entered.promise;
     await create(b);
     if (mode === "journal") localStorage.setItem(venuePlaceRecoveryKey(user, scope), JSON.stringify({ version: 1, actorUserId: user, scope, draft: { ...emptyVenuePlaceDraft(), name: "New room review" }, journal: { request: createRequest, requestSha256: await venuePlaceSha256(JSON.stringify(createRequest)), status: "uncertain" } }));
-    const placementRaw = localStorage.getItem(venuePlaceRecoveryKey(user, scope)), serviceRaw = localStorage.getItem(physicalRecoveryKey(user, scope, "service"));
+    const placementRaw = localStorage.getItem(venuePlaceRecoveryKey(user, scope)), sentKeys = () => Object.keys(localStorage).filter(key => key.includes(":service-sent:"));
+    expect(sentKeys()).toHaveLength(1);
     await act(async () => { release.resolve(); await checked.promise; });
-    expect(posted).toBe(0); expect(a.textContent).toContain("couldn’t keep track of the entry");
+    // Nothing left, so nothing may look sent and this tab isn't stopped.
+    expect(posted).toBe(0); expect(a.textContent).toContain("nothing was sent"); expect(a.textContent).not.toContain("couldn’t keep track"); expect(sentKeys()).toEqual([]);
     expect(localStorage.getItem(venuePlaceRecoveryKey(user, scope))).toBe(placementRaw);
-    expect(localStorage.getItem(physicalRecoveryKey(user, scope, "service"))).toBe(serviceRaw);
+    expect(localStorage.getItem(physicalRecoveryKey(user, scope, "service"))).toBeNull();
   });
   it("settles a dispatched valid ACK without deleting B's newer Y; stale explicit clear/edit also preserve Y", async () => {
     const a = await service(); await selectPour(a); const b = await service();

@@ -19,9 +19,11 @@ export const physicalRequestSchema = z.discriminatedUnion("action", [
 ]).refine((request) => request.action === "materialize" || request.action === "begin_count"
   || (request.operationKey === request.command.operationKey && sameScope(request.scope, request.command)));
 export type PhysicalRequest = z.infer<typeof physicalRequestSchema>;
+/** The most bottles one delivery can be set up with; the database refuses more. */
+export const SETUP_MAX_BOTTLES = 1000;
 export const materializeReceiptSchema = z.strictObject({
   version: z.literal(1), kind: z.literal("physical_materialize"), ...custodyScopeSchema.shape,
-  operationKey: custodyId, lotId: custodyId, bottleIds: z.array(custodyId).min(1).max(1000), replayed: z.boolean(),
+  operationKey: custodyId, lotId: custodyId, bottleIds: z.array(custodyId).min(1).max(SETUP_MAX_BOTTLES), replayed: z.boolean(),
 }).refine((receipt) => new Set(receipt.bottleIds).size === receipt.bottleIds.length);
 export function canonicalPhysicalRequest(value: unknown): string {
   return JSON.stringify(parseContract(physicalRequestSchema, value));

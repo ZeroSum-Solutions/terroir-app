@@ -41,7 +41,7 @@ export const actionRows: readonly ActionRow[] = [
   { action: "Begin or commit a count", handler: "src/app/api/pilot/count/route.ts", method: "POST", changes: ["stock"],
     domainFunction: "`physicalPost`, `commitPhysicalRequest`", pages: "`/pilot/count`, `/pilot/service`", assistantCanPropose: false, kinds: [], note: "" },
   { action: "Record service or materialize", handler: "src/app/api/pilot/service/route.ts", method: "POST", changes: ["stock"],
-    domainFunction: "`physicalPost`, `commitPhysicalRequest`", pages: "`/pilot/service`", assistantCanPropose: false, kinds: [], note: "" },
+    domainFunction: "`physicalPost`, `commitPhysicalRequest`", pages: "`/pilot/service`", assistantCanPropose: false, kinds: [], note: "Also records a write-off, a whole-bottle sale, a comp, and undoing them." },
   { action: "Create or move a place", handler: "src/app/api/pilot/places/route.ts", method: "POST", changes: ["catalog", "stock"],
     domainFunction: "`commitVenuePlace` (`pilot_commit_venue_place`)", pages: "`/pilot/service`", assistantCanPropose: false, kinds: [], note: "" },
   { action: "Add, move or identify a bottle", handler: "src/app/api/pilot/collection/route.ts", method: "POST", changes: ["catalog", "stock"],

@@ -30,10 +30,15 @@ describe("physical operation HTTP boundary", () => {
   it("separates deterministic stale/conflict refusals from permission/transport uncertainty", async () => {
     for (const [code, kind] of [["PHYSICAL_STALE_STATE", "stale"], ["PHYSICAL_OPERATION_CONFLICT", "conflict"], ["PHYSICAL_IDENTITY_MISMATCH","conflict"], ["arbitrary", "uncertain"]]) {
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ code }, { status: 409 })));
-      expect(await sendPhysicalRequest(operation())).toEqual({ kind });
+      expect(await sendPhysicalRequest(operation())).toEqual(kind === "uncertain" ? { kind } : { kind, code });
     }
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ message: "denied" }, { status: 403 })));
     expect(await sendPhysicalRequest(operation())).toEqual({ kind: "uncertain" });
+  });
+  it("takes a 400 from this service as a refusal of the request, and any other 400 as no answer", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code: "PHYSICAL_COMMAND_INVALID", message: "Check the entry." }, { status: 400 })));
+    expect(await sendPhysicalRequest(operation())).toEqual({ kind: "refused" });
+    for (const body of ["<html>", "{}", "null"]) { vi.stubGlobal("fetch", vi.fn(async () => new Response(body, { status: 400 }))); expect(await sendPhysicalRequest(operation())).toEqual({ kind: "uncertain" }); }
   });
   it("never treats a 503 as a workspace, even when its body is a valid one", async () => {
     const workspace = { actorUserId: id(90), scope, context: { venueName: "A", businessName: "A" }, bottles: [], lots: [] };

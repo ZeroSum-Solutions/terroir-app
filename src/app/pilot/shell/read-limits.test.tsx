@@ -2,15 +2,15 @@ import { act, createElement, type ReactElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { collectionAccessSchema } from "@/domains/pilot/collection/contract";
-import { id, scope } from "@/domains/custody/fixtures.test-helper";
+import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import { READ_LIMIT_MS, ReadTimeoutError } from "@/lib/pilot/read-fetch";
 import { preserveAndResetCollectionDraft } from "../collection/draft-repair";
 import { loadPos } from "../count/pos-api";
 import { loadPosImportCatalog } from "../count/pos-import-api";
 import { loadMappingWorkspace } from "../count/pos-mappings-api";
 import { lookupProduct } from "../receiving/receiving-api";
-import { fetchExactPackageBottles, fetchPagedStock } from "../service/stock-browser/stock-browser-api";
 import { loadLosses } from "../service/losses/losses-client-api";
+import { fetchExactPackageBottles, fetchPagedStock } from "../service/stock-browser/stock-browser-api";
 import { loadVenuePlaces } from "../service/venue-places-api";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/pilot/start", useSearchParams: () => new URLSearchParams(), useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
@@ -39,10 +39,10 @@ describe("smaller reads that never answer", () => {
     ["the bottles of one wine", () => fetchExactPackageBottles({ actorUserId, scope, packageId: id(16) }), (outcome) => expect(outcome).toEqual({ kind: "unavailable" })],
     ["the receiving search", () => lookupProduct(receivingScope, "Clos"), (outcome) => expect(outcome).toMatchObject({ kind: "error" })],
     ["the list of places", () => loadVenuePlaces(actorUserId, scope), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],
-    ["losses and comps", () => loadLosses(actorUserId, scope, { from: "2026-10-13T00:00:00.000Z", to: "2026-10-14T00:00:00.000Z" }, new AbortController().signal), (outcome) => expect(outcome).toEqual({ kind: "failed" })],
     ["the sales records", () => loadPos(actorUserId, scope), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],
     ["the choices for a sales file", () => loadPosImportCatalog(actorUserId, scope), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],
     ["the matched menu items", () => loadMappingWorkspace(actorUserId, scope), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],
+    ["losses and comps", () => loadLosses(actorUserId, scope, { from: "2026-10-13T00:00:00.000Z", to: "2026-10-14T00:00:00.000Z" }, new AbortController().signal), (outcome) => expect(outcome).toEqual({ kind: "failed" })],
     ["the check before a form starts over", () => preserveAndResetCollectionDraft(collection as never, "form", "{", "{}", localStorage, new AbortController().signal), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],
   ])("ends %s at the limit", async (_name, read, check) => {
     const settled = vi.fn(); void read().then(settled, settled);
@@ -52,7 +52,7 @@ describe("smaller reads that never answer", () => {
 
   it.each<[string, ReactElement, boolean]>([
     ["the start page", <StartClient key="start" />, true],
-    ["a bottle's history", <BottleHistory key="history" actorUserId={actorUserId} scope={scope} bottleId={id(12)} stateVersion={1} locked={false} onUndo={async () => undefined} />, true],
+    ["a bottle's history", <BottleHistory key="history" actorUserId={actorUserId} scope={scope} bottleId={id(12)} shown={{ bottle, custodyLocationId: id(5) }} locked={false} onUndo={async () => undefined} />, true],
     ["the count helper", <CountAgentExtras key="extras" initialScope={{ businessId: id(1), venueId: id(2) }} />, false], // An optional shortcut: it stays hidden until access is known.
   ])("stops the request behind %s at the limit", async (_name, screen, says) => {
     const container = document.createElement("div"); document.body.append(container); const root = createRoot(container);

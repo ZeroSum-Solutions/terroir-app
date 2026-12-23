@@ -1,6 +1,6 @@
 /** Plain words shared by the Service and Count screens. One term per thing: bottle, open bottle, place, count, pour. */
 
-import type { ServiceCommand } from "@/domains/custody/physical-command";
+import type { BottleCommand } from "./write-off/entry-state";
 
 const DAY_MS = 86_400_000;
 
@@ -58,17 +58,24 @@ export function plural(count: number, one: string, many = `${one}s`): string {
 }
 
 /** What a confirmed entry did, for the card that reports it: "150 ml poured from Rosé". */
-export function entrySummary(command: ServiceCommand, wineName: string): string {
+export function entrySummary(command: BottleCommand, wineName: string): string {
   switch (command.kind) {
     case "pour": return `${command.amountMl} ml poured from ${wineName}`;
     case "waste": return `${command.amountMl} ml of ${wineName} wasted`;
     case "undo": return `${command.restoreMl} ml put back in ${wineName}`;
     case "open": return `${wineName} opened`;
     case "close": return `${wineName} closed`;
+    case "write_off": return `${wineName} written off`;
+    case "sell_bottle": return `Whole bottle of ${wineName} sold`;
   }
 }
 
 /** The same time inside a sentence: "today, 6:42 PM". */
 export function timeInSentence(iso: string | null | undefined, now: Date = new Date()): string {
   return readableTime(iso, now).replace(/^(Today|Yesterday),/, word => word.toLowerCase());
+}
+
+/** To the second, for telling apart two entries made in the same minute: "Mon 21 Dec, 6:42:07 PM". */
+export function exactTime(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", second: "2-digit" });
 }

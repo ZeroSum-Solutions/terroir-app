@@ -74,8 +74,9 @@ function answer(data: StockWorkspace, named: (data: StockWorkspace) => string[],
 }
 const replySchema = z.strictObject({ actorUserId: custodyId, scope: custodyScopeSchema,
   operationKey: custodyId, canonicalRequest: z.string(), receipt: z.unknown() });
+/** `refused`: the server read the request and won't take it (400). It says nothing about an earlier try of the same request. */
 export type TransportOutcome = { kind: "confirmed"; receipt: unknown }
-  | { kind: "uncertain" | "stale" | "conflict" | "blocked" };
+  | { kind: "uncertain" | "blocked" } | { kind: "stale" | "conflict" | "refused"; code?: string };
 export async function sendPhysicalRequest(request: PhysicalRequest, count?: { token: CountDispatch; guard: () => boolean; sha?: typeof countRequestSha256 }, beforeSend?:()=>boolean): Promise<TransportOutcome> {
   const endpoint = request.action === "count" || request.action === "begin_count" ? "count" : "service";
   try {
@@ -96,8 +97,9 @@ export async function sendPhysicalRequest(request: PhysicalRequest, count?: { to
     if (response.status === 409) {
       const code = z.object({ code: z.string() }).safeParse(body);
       const kind = code.success ? refusalKind(code.data.code) : null;
-      if (kind) return { kind };
+      if (kind && code.success) return { kind, code: code.data.code };
     }
+    if (response.status === 400 && z.object({ message: z.string() }).safeParse(body).success) return { kind: "refused" };
     const result = replySchema.safeParse(body);
     if (!response.ok || !result.success) return { kind: "uncertain" };
     if (result.data.actorUserId !== request.actorUserId || !sameScope(result.data.scope, request.scope)
