@@ -152,7 +152,7 @@ export function raiseGrantFlags(
  */
 export function insertBusinessGrant(fixture: PilotFreshFixture, input: {
   actor: PilotFreshActorName; businessId: string; role: "owner" | "staff";
-  viewCost?: boolean; canCount?: boolean; grantedBy: PilotFreshActorName;
+  viewCost?: boolean; canCount?: boolean; canReceive?: boolean; canService?: boolean; grantedBy: PilotFreshActorName;
 }): string {
   const id = freshId(fixture.runId, `business-grant-${randomUUID()}`);
   const grantedBy = actorIdOf(fixture, input.grantedBy);
@@ -163,11 +163,12 @@ export function insertBusinessGrant(fixture: PilotFreshFixture, input: {
     { kind: "business_grant", grantId: id, revokedBy: grantedBy, prior: at, changed: null },
     `insert into public.scope_grants (
       id, actor_id, tenant_id, tenant_kind, scope_kind, venue_id, role_label,
-      can_view_catalog, view_cost, can_count, granted_by_actor_id, granted_at
+      can_view_catalog, view_cost, can_count, can_receive, can_service, granted_by_actor_id, granted_at
     ) values (
       ${sqlLiteral(id)}, ${sqlLiteral(actorIdOf(fixture, input.actor))}, ${sqlLiteral(input.businessId)},
       'business', 'business_all', null, ${sqlLiteral(input.role)},
       true, ${input.viewCost ? "true" : "false"}, ${input.canCount ? "true" : "false"},
+      ${input.canReceive ? "true" : "false"}, ${input.canService ? "true" : "false"},
       ${sqlLiteral(grantedBy)}, ${sqlLiteral(at)}::timestamptz
     );`,
   );

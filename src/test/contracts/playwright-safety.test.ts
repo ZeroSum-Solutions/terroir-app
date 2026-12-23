@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import type { FullResult, TestCase, TestResult } from "@playwright/test/reporter";
@@ -133,5 +133,14 @@ describe("Playwright safety contract", () => {
     reporter.onTestEnd(testCase, { status: "passed" } as TestResult);
 
     await expect(reporter.onEnd({ status: "passed" } as FullResult)).resolves.toBeUndefined();
+  });
+
+  test("every spec under e2e/ is one that can run", () => {
+    // A spec nobody admits never runs, so it goes stale unseen. e2e/next-ten has its own runner.
+    const specs = readdirSync(path.join(repoRoot, "e2e"), { recursive: true, encoding: "utf8" })
+      .map((name) => name.split(path.sep).join("/"))
+      .filter((name) => !name.startsWith("next-ten/") && /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(name));
+
+    expect(specs.map((name) => `e2e/${name}`).sort()).toEqual([...BROWSER_SPECS].sort());
   });
 });
