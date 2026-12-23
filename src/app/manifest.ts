@@ -6,6 +6,8 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "Terroir",
     short_name: "Terroir",
     description: "Wine management for upscale restaurants.",
+    id: "/",
+    scope: "/",
     start_url: "/",
     display: "standalone",
     background_color: THEME_COLORS.light,
