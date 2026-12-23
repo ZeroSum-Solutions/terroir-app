@@ -141,6 +141,28 @@ describe("POST /api/pilot/agent/turn: a turn run again after its first attempt w
     expect(TURN_UNSURE_TEXT).not.toContain("Nothing was prepared");
   });
 
+  // The first attempt's proposal may still land, whatever became of the second one.
+  it.each([
+    ["turned down for now", { code: "40001", message: "not now" }], ["refused", { code: "P0001", message: "STOCK_OPERATION_CONFLICT" }],
+  ])("points to Today when the second try is %s and the first one can't be looked up", async (_name, error) => {
+    await loseFirstAttempt();
+    view.mockReturnValueOnce({ data: null, error: { code: "42501", message: "STOCK_PERMISSION_DENIED" } });
+    view.mockReturnValue({ data: null, error: { code: "57014", message: "timeout" } });
+    rpc.mockImplementation((async () => ({ data: null, error })) as never);
+    assistant([LOOKUP, PROPOSE]);
+    expect((await (await ask(FIRST_TURN)).json()).message).toBe(TURN_UNSURE_TEXT);
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(stored()).toMatchObject({ status: "failed", replyText: TURN_UNSURE_TEXT, proposalId: null });
+  });
+
+  it("still says why the second try was refused when no first proposal exists", async () => {
+    await loseFirstAttempt();
+    view.mockReturnValue({ data: null, error: { code: "42501", message: "STOCK_PERMISSION_DENIED" } });
+    rpc.mockImplementation((async () => ({ data: null, error: { code: "P0001", message: "STOCK_OPERATION_CONFLICT" } })) as never);
+    assistant([LOOKUP, PROPOSE]);
+    expect(await (await ask(FIRST_TURN)).json()).toMatchObject({ result: { kind: "refused", reason: "STOCK_OPERATION_CONFLICT" } });
+  });
+
   it("points to Today, and asks the model nothing, when it couldn't be looked up and the model would only have answered", async () => {
     await loseFirstAttempt();
     view.mockReturnValue({ data: null, error: { code: "57014", message: "timeout" } });
