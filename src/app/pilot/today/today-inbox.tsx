@@ -6,6 +6,7 @@ import type { CountProposalSummary, CountProposalView, ProposalView } from "@/do
 import { wineLabel } from "@/domains/agents/tools/labels";
 import { CountProposalCard, countStatusText, hasCountItems } from "../count/variance-review";
 import { ProposalCard, formatProposalWine, statusText } from "./proposal-card";
+import { sameId } from "./opened-proposal";
 import type { VenueSelection } from "./today-api";
 import { UnsearchedCounts } from "./unsearched-counts";
 
@@ -129,6 +130,8 @@ export function buildUnifiedInbox(
 }
 
 type TodayInboxProps = {
+  /** One a link asked for. It leads the page, whatever the filters say. */
+  openedId?: string;
   proposals: readonly ProposalView[];
   countProposals: readonly CountProposalItem[];
   scope: VenueSelection;
@@ -150,8 +153,9 @@ export const FILTER_MIN_ITEMS = 4;
 
 /** Decisions first, then what happened, in one stable order. Filters appear once the list is long. */
 export function TodayInbox({
-  proposals,
-  countProposals,
+  openedId,
+  proposals: allProposals,
+  countProposals: allCounts,
   scope,
   canDecideReceiving,
   canDecideCounts,
@@ -166,6 +170,10 @@ export function TodayInbox({
   const [statusFilter, setStatusFilter] = useState<InboxStatusFilter>("all");
   const [search, setSearch] = useState("");
 
+  const isOpened = (item: { id: string }) => openedId !== undefined && sameId(item.id, openedId);
+  const opened: InboxEntry[] = buildUnifiedInbox(allProposals.filter(isOpened), allCounts.filter(isOpened), { kind: "all", status: "all", search: "" });
+  const proposals = useMemo(() => allProposals.filter((item) => openedId === undefined || !sameId(item.id, openedId)), [allProposals, openedId]);
+  const countProposals = useMemo(() => allCounts.filter((item) => openedId === undefined || !sameId(item.id, openedId)), [allCounts, openedId]);
   const totalCount = proposals.length + countProposals.length;
   const entries = useMemo(
     () => buildUnifiedInbox(proposals, countProposals, { kind: kindFilter, status: statusFilter, search }),
@@ -208,6 +216,13 @@ export function TodayInbox({
 
   return (
     <div className="flex min-w-0 flex-col gap-lg" data-testid="unified-today-inbox">
+      {opened.length > 0 ? (
+        <section aria-labelledby="today-opened-heading" className="flex min-w-0 flex-col gap-md">
+          <h2 id="today-opened-heading" className="font-serif text-subheading text-ink">The one you opened</h2>
+          {opened.map(card)}
+        </section>
+      ) : null}
+
       {showFilters ? (
         <details className="group min-w-0 rounded-card border border-rule bg-surface p-md shadow-card sm:px-lg">
           <summary className="flex min-h-11 cursor-pointer items-center text-control font-medium text-ink focus-ring">

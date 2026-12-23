@@ -198,4 +198,22 @@ describe("Past chats", () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("not available here");
     expect(named("Retry")).toBeUndefined();
   });
+
+  it("links a receipt or count from an old chat to Today by its id, and steps aside only when the page may be left", async () => {
+    const PROPOSAL = "a0000000-0000-0000-0000-000000000009";
+    server.held.get(OLD)!.turns = [storedTurn(1, { resultKind: "proposal", proposalId: PROPOSAL, proposalStatus: "pending" })];
+    const onOpenChange = vi.fn();
+    await render({ onOpenChange });
+    await click("Past chats");
+    await open(OLD);
+    const link = [...container.querySelectorAll("a")].find((item) => item.textContent === "Open it on Today")!;
+    expect(link.getAttribute("href")).toBe(`/pilot/today?businessId=${SCOPE.businessId}&venueId=${SCOPE.venueId}&proposalId=${PROPOSAL}`);
+    const hold = (event: Event) => event.preventDefault();
+    window.addEventListener("terroir:workspace-navigation", hold);
+    await press(link);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    window.removeEventListener("terroir:workspace-navigation", hold);
+    await press(link);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
 });

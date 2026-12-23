@@ -1,7 +1,10 @@
 "use client";
 
+import Link from "next/link";
+
 import type { AnyProposalSummary, AnyProposalView } from "@/domains/agents";
 import type { EvidenceGroup, ReadLabels, TurnResult } from "@/domains/agents/conversation";
+import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import type { AssistantScope } from "./assistant-api";
 import { AssistantProposalInline } from "./assistant-proposal-inline";
 import styles from "./pilot-assistant.module.css";
@@ -77,9 +80,28 @@ type Props = {
   entry: AssistantThreadEntry;
   scope: AssistantScope;
   onProposalUpdated: (entryId: string, proposal: AnyProposalView) => void;
+  /** The link to Today was followed, so a panel over the page can step aside. */
+  onLeave?: () => void;
 };
 
-export function AssistantThreadItem({ entry, scope, onProposalUpdated }: Props) {
+/** Opens this one on Today by its id, so it is reachable however old it is. */
+function TodayLink({ scope, proposalId, onLeave }: { scope: AssistantScope; proposalId: string; onLeave?: () => void }) {
+  const href = `/pilot/today?${new URLSearchParams({ businessId: scope.businessId, venueId: scope.venueId, proposalId })}`;
+  return (
+    <Link
+      href={href}
+      className="mt-xs inline-flex min-h-11 items-center text-body-sm font-medium text-ink underline underline-offset-4 focus-ring"
+      onClick={(event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        if (requestWorkspaceNavigation(href)) onLeave?.(); else event.preventDefault();
+      }}
+    >
+      Open it on Today
+    </Link>
+  );
+}
+
+export function AssistantThreadItem({ entry, scope, onProposalUpdated, onLeave }: Props) {
   const badge = entry.readStateBadge ? BADGE[entry.readStateBadge] : undefined;
   const evidence = entry.evidence && entry.evidence.length > 0 ? summarizeEvidence(entry.evidence) : null;
 
@@ -118,9 +140,12 @@ export function AssistantThreadItem({ entry, scope, onProposalUpdated }: Props) 
             onUpdated={(updated) => onProposalUpdated(entry.id, updated)}
           />
         ) : entry.reloadedProposal ? (
-          <p className={styles.reloadedProposalNote} role="status">
-            {reloadedNote(entry.reloadedProposal.status)}
-          </p>
+          <>
+            <p className={styles.reloadedProposalNote} role="status">
+              {reloadedNote(entry.reloadedProposal.status)}
+            </p>
+            <TodayLink scope={scope} proposalId={entry.reloadedProposal.id} onLeave={onLeave} />
+          </>
         ) : null}
       </div>
     </li>

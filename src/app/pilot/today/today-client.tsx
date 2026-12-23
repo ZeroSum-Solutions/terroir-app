@@ -4,84 +4,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CountProposalView, ProposalView } from "@/domains/agents";
-import { carryCountItems, loadCountProposals } from "../count/variance-review";
 import { AdvisorySection } from "./advisory/advisory-section";
 import { useBrief } from "./advisory/use-brief";
-import { loadProposals, scopeQuery, type ProposalLoad, type VenueSelection } from "./today-api";
+import { OpenedNote, sameId } from "./opened-proposal";
+import { scopeQuery, type VenueSelection } from "./today-api";
 import { useRetryOnReconnect } from "../shell/connection-notice";
 import { TodayInbox, type CountProposalItem } from "./today-inbox";
 import { useVenueCapabilities } from "./today-access";
-import { LIST_LIMIT, TodayEmpty, TodaySummary, summaryText } from "./today-summary";
-
-type LoadedToday = {
-  kind: "loaded";
-  scope: VenueSelection;
-  proposals: ProposalView[];
-  countStatus: "loaded" | "unavailable";
-  countProposals: CountProposalItem[];
-  /** The last refresh failed, so this is the list from before it. */
-  stale?: boolean;
-};
-
-type TodayLoad = Exclude<ProposalLoad, { kind: "loaded" }> | LoadedToday;
-
-function combineTodayLoad(
-  receiving: ProposalLoad,
-  counts: Awaited<ReturnType<typeof loadCountProposals>>,
-): TodayLoad {
-  if (receiving.kind !== "loaded") return receiving;
-  if (counts.kind === "signed-out" || counts.kind === "denied") return counts;
-  const countsOk = counts.kind === "loaded"
-    && counts.scope.businessId === receiving.scope.businessId
-    && counts.scope.venueId === receiving.scope.venueId;
-  return {
-    kind: "loaded",
-    scope: receiving.scope,
-    proposals: receiving.proposals,
-    countStatus: countsOk ? "loaded" : "unavailable",
-    countProposals: countsOk ? counts.proposals : [],
-  };
-}
-
-/** Amounts already opened stay with their count through a refresh. Its decision is always as `next` says. */
-function keepOpenedItems(shown: readonly CountProposalItem[], next: readonly CountProposalItem[]): CountProposalItem[] {
-  const known = new Map(shown.map((item) => [item.id, item]));
-  return next.map((item) => carryCountItems(known.get(item.id), item));
-}
-
-/**
- * A refresh that fails keeps the cards already shown, because a reason may be half typed in one.
- * A lost sign-in or lost access is an answer, so it still replaces the list.
- */
-function keepShownCards(shown: TodayLoad | null, next: TodayLoad): TodayLoad {
-  if (shown?.kind !== "loaded") return next;
-  if (next.kind === "unavailable") {
-    return shown.proposals.length + shown.countProposals.length > 0 ? { ...shown, stale: true } : next;
-  }
-  if (next.kind !== "loaded" || !sameVenue(shown.scope, next.scope)) return next;
-  return { ...next, countProposals: next.countStatus === "loaded" ? keepOpenedItems(shown.countProposals, next.countProposals) : shown.countProposals };
-}
-
-async function loadToday(selection: VenueSelection | undefined, signal: AbortSignal): Promise<TodayLoad> {
-  if (selection) {
-    const [receiving, counts] = await Promise.all([
-      loadProposals(selection, signal),
-      loadCountProposals(selection, signal),
-    ]);
-    return combineTodayLoad(receiving, counts);
-  }
-  const receiving = await loadProposals(undefined, signal);
-  if (receiving.kind !== "loaded") return receiving;
-  const counts = await loadCountProposals(receiving.scope, signal);
-  return combineTodayLoad(receiving, counts);
-}
-
-function sameVenue(a: VenueSelection, b: { businessId?: string; venueId?: string }): boolean {
-  return typeof b.businessId === "string"
-    && typeof b.venueId === "string"
-    && a.businessId.toLowerCase() === b.businessId.toLowerCase()
-    && a.venueId.toLowerCase() === b.venueId.toLowerCase();
-}
+import { keepOpenedItems, keepShownCards, loadToday, sameVenue, type TodayLoad } from "./today-load";
+import { TodayEmpty, TodaySummary, summaryText } from "./today-summary";
 
 /** True when a card came back decided or undone. Opening its details also returns it, with nothing changed. */
 function hasMoved(items: readonly (ProposalView | CountProposalItem)[] | undefined, next: ProposalView | CountProposalView): boolean {
@@ -89,8 +20,8 @@ function hasMoved(items: readonly (ProposalView | CountProposalItem)[] | undefin
   return before !== undefined && (before.status !== next.status || before.undoState !== next.undoState);
 }
 
-/** Today at one venue: what needs a decision, what is worth a look, then what happened recently. */
-export function TodayClient({ initialScope }: { initialScope?: VenueSelection }) {
+/** Today at one venue: what needs a decision, what is worth a look, then what happened recently. `openedId` is one a link asked for. */
+export function TodayClient({ initialScope, openedId }: { initialScope?: VenueSelection; openedId?: string }) {
   const businessId = initialScope?.businessId;
   const venueId = initialScope?.venueId;
   const scopeKey = businessId && venueId ? `${businessId}:${venueId}` : "";
@@ -120,7 +51,7 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
   useEffect(() => {
     const controller = new AbortController();
     const selection = businessId && venueId ? { businessId, venueId } : undefined;
-    loadToday(selection, controller.signal).then(
+    loadToday(selection, openedId, controller.signal).then(
       (next) => {
         if (controller.signal.aborted) return;
         setState((shown) => ({
@@ -131,7 +62,7 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
       () => undefined,
     );
     return () => controller.abort();
-  }, [businessId, venueId, scopeKey, sessionEpoch, attempt]);
+  }, [businessId, venueId, scopeKey, openedId, sessionEpoch, attempt]);
 
   const load = state && state.scopeKey === scopeKey && state.sessionEpoch === sessionEpoch ? state.load : null;
   useEffect(() => {
@@ -242,7 +173,8 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
   const empty = load.proposals.length + load.countProposals.length === 0;
   const noAdvice = brief.kind === "unavailable" || (brief.kind === "loaded" && brief.brief.cards.length === 0);
 
-  const partial = load.proposals.length >= LIST_LIMIT || load.countProposals.length >= LIST_LIMIT;
+  const { partial } = load;
+  const openedShown = openedId !== undefined && [...load.proposals, ...load.countProposals].some((item) => sameId(item.id, openedId));
   return (
     <div className="flex min-w-0 flex-col gap-lg">
       {load.stale ? (
@@ -261,7 +193,9 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
         onRetry={refresh}
       />
       {empty && countsLoaded && noAdvice ? <TodayEmpty scope={load.scope} capabilities={capabilities} /> : null}
+      {openedId ? <OpenedNote openedId={openedId} shown={openedShown} last={load.opened} stale={load.stale === true} onRetry={refresh} /> : null}
       <TodayInbox
+        openedId={openedId}
         proposals={load.proposals}
         countProposals={load.countProposals}
         scope={load.scope}
