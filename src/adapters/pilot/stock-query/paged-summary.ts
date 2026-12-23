@@ -109,6 +109,7 @@ function projectSummaryItem(row: SummaryRow, scope: CustodyScope): PagedStockIte
   });
 }
 
+/** Only what a person can read on the row: an id holds digits, so matching one would answer a vintage with the wrong wine. */
 function matchesSearch(item: PagedStockItem, tokens: readonly string[]): boolean {
   if (tokens.length === 0) return true;
   const vintage = item.identity.vintageKind === "non_vintage"
@@ -122,9 +123,6 @@ function matchesSearch(item: PagedStockItem, tokens: readonly string[]): boolean
     vintage,
     item.locationLabel,
     item.status,
-    item.lotId,
-    item.identity.packageId,
-    item.identity.wineId,
   ].join(" ").toLowerCase();
   return tokens.every((token) => haystack.includes(token));
 }

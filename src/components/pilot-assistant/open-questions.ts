@@ -21,6 +21,15 @@ const sameTurn = (a: TurnAttempt, b: TurnAttempt) => a.turn === b.turn && a.conv
 const same = (a: TurnAttempt, b: TurnAttempt) => sameTurn(a, b) && a.message === b.message;
 
 export const findOpen = (open: readonly OpenQuestion[], attempt: TurnAttempt) => open.find((item) => same(item.attempt, attempt));
+/**
+ * The earlier try of this question that the server may hold, or null. It has to
+ * go again exactly as it was: the server compares the screen it was asked from
+ * too, so a bottle chosen since would make it a different question.
+ */
+export function heldBefore(open: readonly OpenQuestion[], attempt: TurnAttempt): TurnAttempt | null {
+  const before = findOpen(open, attempt);
+  return before?.unsure ? before.attempt : null;
+}
 /** Once a turn is answered, nothing else can take it. */
 export const withoutTurn = (open: readonly OpenQuestion[], attempt: TurnAttempt) => open.filter((item) => !sameTurn(item.attempt, attempt));
 
@@ -30,28 +39,46 @@ export function mayBeTaken(outcome: AssistantApiErrorOutcome): boolean {
   return outcome.status !== 400 && outcome.status !== 429 && !(outcome.code !== undefined && NOT_TAKEN.has(outcome.code));
 }
 
-/** Adds a question, or updates it. An earlier try that may have been taken still may have been. */
+/** Adds a question, or updates it. An earlier try that may have been taken still may have been, so what it sent is kept. */
 export function remember(open: readonly OpenQuestion[], attempt: TurnAttempt, sentAt: number, unsure: boolean): OpenQuestion[] {
   const before = findOpen(open, attempt);
   return [...open.filter((item) => item !== before),
-    { attempt, sentAt, unsure: unsure || before?.unsure === true, held: before?.held === true }];
+    { attempt: before?.unsure ? before.attempt : attempt, sentAt, unsure: unsure || before?.unsure === true, held: before?.held === true }];
 }
 
-/** What a chat read from the server says about the questions asked in it, and the texts that must leave the message box. */
-export function settleWith(open: readonly OpenQuestion[], chat: ReloadConversationData, startKey?: string): { open: OpenQuestion[]; taken: string[] } {
-  const id = chat.conversation.id, taken: string[] = [];
+/**
+ * What a chat read from the server says about the questions asked in it: those
+ * still open, those answered, and the texts that must leave the message box.
+ *
+ * Stored turns carry no screen, so one the server refused as `changed` can look
+ * like its own although another tab asked it. Its words leave the box, but it
+ * is not taken as answered, so what was removed from it stays removed.
+ *
+ * A question the chat doesn't hold is let go, and its words asked again are a
+ * new question about what is on screen. If the first request still arrives
+ * before that one, the server refuses the second as `changed` and says so.
+ */
+export function settleWith(open: readonly OpenQuestion[], chat: ReloadConversationData, startKey?: string): { open: OpenQuestion[]; answered: TurnAttempt[]; taken: string[] } {
+  const id = chat.conversation.id, taken: string[] = [], answered: TurnAttempt[] = [];
   const left = open.flatMap((item): OpenQuestion[] => {
     if (!askedIn(item.attempt, { id, startKey })) return [item];
     const stored = chat.turns.find((turn) => turn.turn === item.attempt.turn && turn.personText === item.attempt.message);
     if (!stored || stored.status === "failed") return [];
     taken.push(item.attempt.message);
-    if (stored.status !== "pending") return [];
-    return [{ ...item, unsure: true, held: true, attempt: { ...item.attempt, conversationId: id, startKey: undefined } }];
+    if (stored.status !== "pending") {
+      if (item.unsure) answered.push(item.attempt);
+      return [];
+    }
+    return [{ ...item, unsure: true, held: true, attempt: { ...item.attempt, conversationId: id, startKey: undefined, removed: item.unsure ? item.attempt.removed : null } }];
   });
-  return { open: left, taken };
+  return { open: left, answered, taken };
 }
 
-/** Leaving a chat: the questions that nobody can settle from the next one, and the rest. */
+/**
+ * Leaving a chat: the questions that nobody can settle from the next one, and
+ * the rest. A removal made for a lost one then lasts one more question, even if
+ * its answer turns up later. The chip shows that, and nothing extra is sent.
+ */
 export function leaveBehind(open: readonly OpenQuestion[]): { open: OpenQuestion[]; lost: string[] } {
   const stays = (item: OpenQuestion) => item.held || !item.unsure;
   return { open: open.filter(stays), lost: open.filter((item) => !stays(item)).map((item) => item.attempt.message) };
