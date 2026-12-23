@@ -332,6 +332,8 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
   function newSession() {
     if (operation.pending || operation.busy || checking || !form || archiveBlocked || !archiveCurrent()) return;
     if (!currentFormRetained()) { setStorageBlocked(true); setNotice({ message: "This count changed in another tab. Reload the page before clearing it.", tone: "risk" }); return; }
+    // This tab may not have heard that another one sent the count: its form is the only way to retry or read what became of it.
+    if (!operation.isRetainedCurrent()) { setNotice({ message: "This count was sent from another tab, so it can’t be discarded here. Nothing was changed. Reload the page.", tone: "risk" }); return; }
     if (!retireCountSession(operationStorage(), data.actorUserId, scope, form.session.sessionId)) {
       setStorageBlocked(true); setNotice({ message: "The count couldn’t be closed. Your numbers are still saved.", tone: "risk" }); return;
     }
