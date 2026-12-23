@@ -9,4 +9,12 @@ describe("business POS admission",()=>{
  it("authenticates before reads/writes and binds actual actor/scope despite client presentation",async()=>{mocks.context.mockResolvedValueOnce({kind:"response",response:Response.json({}, {status:401})});expect((await GET(request())).status).toBe(401);expect(mocks.read).not.toHaveBeenCalled();for(const r of [{...observe,actorUserId:id(99)},{...observe,scope:{...scope,actorId:actorUserId}},{...observe,scope:{...scope,venueId:id(99)}}])expect((await POST(request(r))).status).toBe(403);expect(mocks.commit).not.toHaveBeenCalled();});
  it("commits one canonical command and echoes exact payload; link creates no physical operation",async()=>{expect(await(await POST(request())).json()).toEqual({actorUserId,scope,canonicalRequest:JSON.stringify(observe),receipt});expect(mocks.commit).toHaveBeenCalledWith({},observe);mocks.commit.mockResolvedValue(linkReceipt);expect(await(await POST(request(link))).json()).toMatchObject({receipt:{stockEffect:"none",action:"link",physicalEventId:workspace.events[0].id}});expect(mocks.commit).toHaveBeenCalledTimes(2);});
  it("rejects future/synthetic/malformed observations and streaming requests above 16KiB before writing",async()=>{for(const command of [{...observe.command,occurredAt:"2200-01-01T00:00:00Z"},{...observe.command,provenance:"synthetic",sourceSystem:"synthetic_toast"},{...observe.command,quantityMl:1.5}])expect((await POST(request({...observe,command}))).status).toBe(400);expect((await POST(new Request("http://localhost/api/pilot/pos",{method:"POST",body:"x".repeat(16385)}))).status).toBe(413);expect(mocks.commit).not.toHaveBeenCalled();});
+ it("passes an older period to the read, refuses a bad one, and names the test file tools only when they are on",async()=>{
+  const get=(query="")=>GET(new Request(`http://localhost/api/pilot/pos?businessId=${scope.tenantId}&venueId=${scope.venueId}${query}`));
+  expect(await(await get()).json()).toEqual(workspace);expect(mocks.read).toHaveBeenLastCalledWith({},actorUserId,scope,null);
+  await get("&until=2026-01-01T00:00:00.000Z");expect(mocks.read).toHaveBeenLastCalledWith({},actorUserId,scope,"2026-01-01T00:00:00.000Z");
+  mocks.read.mockClear();const bad=await get("&until=soon");expect(bad.status).toBe(400);expect(mocks.read).not.toHaveBeenCalled();
+  vi.stubEnv("TERROIR_AGENT_MODEL","guided-demo");vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL","http://127.0.0.1:54321");
+  try{expect(await(await get()).json()).toEqual({...workspace,testFiles:true});}finally{vi.unstubAllEnvs();}
+ });
 });
