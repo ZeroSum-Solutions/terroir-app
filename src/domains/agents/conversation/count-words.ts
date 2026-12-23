@@ -17,11 +17,11 @@ export function countedThings({ bottleCount, sealedCount, itemCount }: CountProp
 }
 
 /**
- * Which one was counted, always with its short code, in the words the person chose it by in chat
- * ("sealed, delivery 0abcde"). Two vintages of a wine can share every other word on the card.
+ * The short code of the bottle or delivery that was counted. Always shown: two vintages of a wine can share
+ * every other word on the card, and `_items` is only what this proposal holds, not what else is in stock.
  */
-export function countItemTag(item: CountItem): string {
-  return item.kind === "bottle" ? `open bottle ${item.bottleId.slice(-6)}, holds ${mlWords(item.capturedCapacityMl)}` : `sealed, delivery ${item.lotId.slice(-6)}`;
+export function countItemCode(item: CountItem, _items?: readonly CountItem[]): string {
+  return (item.kind === "bottle" ? item.bottleId : item.lotId).slice(-6);
 }
 
 /** Said beside Undo when `undoRestoresWithNewBottles` is set. */

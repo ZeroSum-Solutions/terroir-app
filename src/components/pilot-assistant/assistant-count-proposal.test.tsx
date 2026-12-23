@@ -21,7 +21,7 @@ function show(proposal: CountProposalView): string {
 describe("a count in the chat", () => {
   it("always says which bottle and which delivery is counted", () => {
     const proposal = countProposalView() as CountProposalView, text = show(proposal);
-    for (const item of proposal.items) expect(text).toContain(item.kind === "bottle" ? `open bottle ${item.bottleId.slice(-6)}` : `sealed, delivery ${item.lotId.slice(-6)}`);
+    for (const item of proposal.items) expect(text).toContain(item.kind === "bottle" ? `open bottle ${item.bottleId.slice(-6)}` : `sealed bottles ${item.lotId.slice(-6)}`);
   });
 
   it("says beside Undo that sealed bottles come back as new entries, only when they do", () => {

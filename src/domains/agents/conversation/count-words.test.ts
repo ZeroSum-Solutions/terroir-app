@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { countProposalView } from "../proposal-view.test-helper";
 import type { CountProposalView } from "../proposal";
-import { countDifference, countItemTag, countedThings } from "./count-words";
+import { countDifference, countItemCode, countedThings } from "./count-words";
 import { endedText } from "./propose-count-step";
 
 const [bottle, sealed] = (countProposalView() as CountProposalView).items;
@@ -15,10 +15,10 @@ describe("count wording", () => {
     expect(things(0, 1)).toBe("sealed stock");
   });
 
-  it("always says which bottle or delivery was counted", () => {
+  it("always gives the code of the bottle or delivery, even for the only item", () => {
     if (bottle.kind !== "bottle" || sealed.kind !== "sealed") throw new Error("fixture order changed");
-    expect(countItemTag({ ...bottle, bottleId: "20000000-0000-4000-8000-0000000abcde", capturedCapacityMl: 1500 })).toBe("open bottle 0abcde, holds 1,500 ml");
-    expect(countItemTag({ ...sealed, lotId: "20000000-0000-4000-8000-0000000def45" })).toBe("sealed, delivery 0def45");
+    expect(countItemCode(bottle, [bottle])).toBe(bottle.bottleId.slice(-6));
+    expect(countItemCode(sealed, [bottle, sealed])).toBe(sealed.lotId.slice(-6));
   });
 
   it("gives a difference its direction", () => {

@@ -8,15 +8,17 @@ import { locatedBottleSchema, stockContainerSchema, stockIdentitySchema, stockLo
 const identitySnapshotSchema = z.object({
   wine_id: custodyId, package_id: custodyId, producer_name: z.string(), wine_name: z.string(),
   vintage_kind: z.enum(["unknown", "non_vintage", "year"]), vintage_year: z.number().int().nullable(), volume_ml: z.number().int(),
-  package_kind: z.string().optional(),
 });
 export function stockIdentityFromSnapshot(value: unknown) {
   const row = identitySnapshotSchema.parse(value);
-  const container = stockContainerSchema.safeParse(row.package_kind);
   return stockIdentitySchema.parse({ wineId: row.wine_id, packageId: row.package_id,
     producerName: row.producer_name, wineName: row.wine_name, vintageKind: row.vintage_kind,
-    vintageYear: row.vintage_year, volumeMl: row.volume_ml,
-    ...(container.success ? { packageKind: container.data } : {}) });
+    vintageYear: row.vintage_year, volumeMl: row.volume_ml });
+}
+/** The container recorded with the delivery (0153). A bottle, or a kind this doesn't know, is left out. */
+function containerOf(snapshot: unknown): Pick<StockLot, "packageKind"> {
+  const kind = z.object({ package_kind: stockContainerSchema }).safeParse(snapshot);
+  return kind.success ? { packageKind: kind.data.package_kind } : {};
 }
 const bottleRowSchema = z.object({
   bottle_id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, lot_id: custodyId,
@@ -39,7 +41,7 @@ export function projectPhysicalStockRow(value: unknown, scope: CustodyScope): Lo
       bottleId: row.bottle_id, lotId: row.lot_id, wineId: row.wine_id,
       capturedCapacityMl: row.captured_capacity_ml, remainingMl: row.remaining_ml,
       stateVersion: row.state_version, status: row.status }),
-    custodyLocationId: row.custody_location_id, locationLabel: row.location_label, identity: wine,
+    custodyLocationId: row.custody_location_id, locationLabel: row.location_label, identity: wine, ...containerOf(row.identity_snapshot),
   });
 }
 export function projectPhysicalLot(value: unknown, scope: CustodyScope): StockLot {
@@ -49,6 +51,7 @@ export function projectPhysicalLot(value: unknown, scope: CustodyScope): StockLo
     custodyLocationId: row.custody_location_id, locationLabel: row.location_label,
     packageCount: row.package_count, packageVolumeMl: row.package_volume_ml,
     materializedCount: row.materialized_count, identity: stockIdentityFromSnapshot(row.identity_snapshot),
+    ...containerOf(row.identity_snapshot),
     // Only the order of deliveries rests on this date: one that can't be read is left out, not a reason to lose the stock.
     ...(stockLotSchema.shape.receivedAt.safeParse(row.received_at).success && row.received_at ? { receivedAt: row.received_at } : {}) });
 }

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
+import { parseStockWorkspace } from "@/domains/custody/stock-read";
+import { summarizeAvailability } from "@/domains/custody/availability";
+import { summarizeVenueWines } from "@/domains/custody/venue-wines";
 import type { ReceivingDb } from "./receiving-catalog";
 import { readPhysicalStock, projectPhysicalStockRow } from "./physical-stock";
 
@@ -51,6 +54,20 @@ function pagedClient(pages: unknown[][]) {
     return query;
   } } as unknown as ReceivingDb };
 }
+describe("stock in a can or a keg", () => {
+  it("names the container beside the identity, so every screen that compares or re-reads it still works", async () => {
+    const plain = lotRow(id(5), id(30)), canned = (view: typeof plain) => ({ ...view, identity_snapshot: { ...view.identity_snapshot, package_kind: "can" } });
+    // One package at two places: a screen that compares its two identities must find them the same.
+    const { lots, observation } = await readPhysicalStock(pagedClient([[canned(plain), lotRow(id(6), id(31))]]).client, scope);
+    expect(lots.map((lot) => lot.packageKind)).toEqual(["can", undefined]);
+    expect(lots[0].identity).toEqual(lots[1].identity);
+    const located = projectPhysicalStockRow(canned({ ...plain, ...row() }), scope);
+    expect(located.packageKind).toBe("can");
+    const workspace = parseStockWorkspace(JSON.parse(JSON.stringify({ actorUserId: id(1), scope, context: { businessName: "Business", venueName: "Venue" }, bottles: [located], lots, observation })));
+    expect(workspace.lots[0].packageKind).toBe("can");
+    expect(summarizeVenueWines(summarizeAvailability(workspace)).length).toBe(1);
+  });
+});
 describe("location-composite stock pagination", () => {
   it("keeps the next location of the final lot across a 1000-row page boundary with fresh exact scope", async () => {
     const first = Array.from({ length: 1000 }, (_, index) => lotRow(id(100 + Math.floor(index / 2)), id(30 + index % 2)));
