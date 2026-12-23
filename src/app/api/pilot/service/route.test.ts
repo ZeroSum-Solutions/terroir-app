@@ -46,4 +46,21 @@ describe("authenticated physical service route", () => {
     const response = await POST(request()); expect(response.status).toBe(409);
     expect((await response.json()).code).toBe("PHYSICAL_STALE_STATE");
   });
+  // pilot_materialize_bottles replays a used operation key before it looks at the delivery, and the refusal rolls
+  // the call back, so this answer proves that nothing is recorded under the key.
+  it("answers a delivery that can't be set up as a refusal, not as an outage", async () => {
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: { code: "22023", message: "PHYSICAL_LOT_UNAVAILABLE" } });
+    const response = await POST(request()); expect(response.status).toBe(409);
+    expect((await response.json()).code).toBe("PHYSICAL_LOT_UNAVAILABLE");
+  });
+  it.each([
+    ["another database error", { code: "40P01", message: "deadlock detected" }],
+    ["the same words under another code", { code: "P0001", message: "PHYSICAL_LOT_UNAVAILABLE" }],
+    ["the same words with no code", { message: "PHYSICAL_LOT_UNAVAILABLE" }],
+    ["a longer message that only contains them", { code: "22023", message: "PHYSICAL_LOT_UNAVAILABLE: retry" }],
+  ])("keeps %s unanswered", async (_, error) => {
+    mocks.rpc.mockResolvedValueOnce({ data: null, error });
+    const response = await POST(request()); expect(response.status).toBe(503);
+    expect((await response.json()).code).toBe("PHYSICAL_UNAVAILABLE");
+  });
 });
