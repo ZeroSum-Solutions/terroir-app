@@ -118,7 +118,7 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
   const detailsReady = !isCount || countItems !== null;
   const pending = current.status === "pending";
   const canUndo = current.canUndo && current.status === "executed" && current.undoState === "not_undone";
-  const wineOf = useCountWines({ proposalId: current.id, items: countItems, open: pending || canUndo, scope });
+  const wineOf = useCountWines({ proposalId: current.id, digest: current.digest, items: countItems, open: pending || canUndo, scope });
   // The wines can arrive while a decision is on its way.
   const wineOfRef = useRef(wineOf);
   useEffect(() => { wineOfRef.current = wineOf; });

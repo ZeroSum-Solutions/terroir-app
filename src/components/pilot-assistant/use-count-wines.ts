@@ -19,8 +19,8 @@ const placeOf = (businessId: string, venueId: string | null, proposalId: string)
  * confirmed or undone. Quiet when they can't be read: the card then shows the
  * names it has, and no decision waits for this.
  */
-export function useCountWines({ proposalId, items, open, scope: { businessId, venueId } }: {
-  proposalId: string; items: readonly CountItem[] | null;
+export function useCountWines({ proposalId, digest, items, open, scope: { businessId, venueId } }: {
+  proposalId: string; /** What the card shows. Wines read for another version of the count are not used. */ digest: string; items: readonly CountItem[] | null;
   /** It can still be confirmed or undone. */
   open: boolean; scope: AssistantScope;
 }): (item: CountItem) => Wine | undefined {
@@ -35,11 +35,11 @@ export function useCountWines({ proposalId, items, open, scope: { businessId, ve
     void loadProposalDetail({ scope: { businessId, venueId }, proposalId, signal: controller.signal }).then((outcome) => {
       if (outcome.kind !== "ok") return;
       const { proposal } = outcome.data;
-      if (!("items" in proposal) || placeOf(proposal.businessId, proposal.venueId, proposal.id) !== place) return;
+      if (!("items" in proposal) || placeOf(proposal.businessId, proposal.venueId, proposal.id) !== place || proposal.digest !== digest) return;
       setRead({ place, wines: winesIn(proposal.items) });
     }).catch(() => undefined);
     return () => controller.abort();
-  }, [missing, place, proposalId, businessId, venueId]);
+  }, [missing, place, proposalId, digest, businessId, venueId]);
 
   const known = items === null ? null : winesIn(items);
   return (item) => item.identity ?? wines?.get(item.lotId) ?? known?.get(item.lotId);

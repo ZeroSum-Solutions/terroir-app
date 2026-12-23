@@ -85,6 +85,13 @@ describe("a count card on its own", () => {
     expect(text()).toContain(NEW);
   });
 
+  it("uses no wines read for another version of the count", async () => {
+    await show(count());
+    await held[0].answer(answerOf(readAs(LATER, { digest: "f".repeat(64) })));
+    expect(text()).not.toContain(NEW);
+    expect(text()).toContain("Sample Reserve");
+  });
+
   it("gives up a read when another count takes its place, and takes nothing from it later", async () => {
     await show(count());
     await show(count({ id: OTHER_PROPOSAL }));
@@ -174,6 +181,14 @@ describe("a count card in the chat", () => {
     expect(sheet.text()).toContain(OLD);
     await reopen();
     expect(sheet.text()).toContain(OLD);
+  });
+
+  it("shows them again when a card still waiting for a decision is closed and opened", async () => {
+    await sheet.ask("I counted some bottles.");
+    expect(sheet.text()).toContain(OLD);
+    await reopen();
+    expect(sheet.text()).toContain(OLD);
+    expect(sheet.button("Confirm")).toBeDefined();
   });
 
   it("keeps them after Confirm, then Undo, and after the sheet is closed and opened", async () => {

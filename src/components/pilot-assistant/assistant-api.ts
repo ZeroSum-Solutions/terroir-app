@@ -132,7 +132,7 @@ async function fetchJson(
 ): Promise<{ ok: true; body: unknown } | { ok: false; outcome: AssistantApiErrorOutcome }> {
   try {
     // A read has a time limit and waits out a sign-out; a write is never cut short.
-    const response = init.method === "GET" ? await readFetch(url, { ...init, method: "GET", cache: "no-store", signal }) : await fetch(url, { ...init, cache: "no-store", signal });
+    const response = init.method === "GET" ? await readFetch(url, { method: "GET", headers: init.headers, cache: "no-store", signal }) : await fetch(url, { ...init, cache: "no-store", signal });
     let body: unknown = null;
     try { body = await response.json(); } catch { body = null; }
     signal?.throwIfAborted();
