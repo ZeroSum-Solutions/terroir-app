@@ -691,3 +691,14 @@ it("loads history after reload and retries a historical undo with the exact reta
   expect(container.textContent).toContain("Recorded.");
   const command=physicalRequestSchema.parse(JSON.parse(sent[0]));expect(command.command).toMatchObject({kind:"undo",expectedVersion:4,restoreMl:125,reversalOfOperationKey:history.events[0].operationKey});
 });
+
+describe("Service when this device's saved bytes can't be read", () => {
+  it.each([["the saved entries", (): string => serviceFormKey(id(90), scope)], ["the saved place changes", (): string => venuePlaceRecoveryKey(id(90), scope)]])(
+    "lets a person leave when %s are unreadable and nothing was typed", async (_what, keyOf) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(workspace)));
+      localStorage.setItem(keyOf(), "{corrupt");
+      await mount(); await vi.waitFor(() => expect(localStorage.getItem(keyOf())).toBe("{corrupt"));
+      const navigation = new Event("terroir:workspace-navigation", { cancelable: true }); window.dispatchEvent(navigation);
+      expect(navigation.defaultPrevented).toBe(false); expect(localStorage.getItem(keyOf())).toBe("{corrupt");
+    });
+});
