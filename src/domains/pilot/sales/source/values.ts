@@ -86,9 +86,9 @@ export function splitDateAndTime(value: string): [date: string, time: string] | 
   return match ? [match[1], match[2]] : null;
 }
 
-/** A time that states its own offset, in UTC to the second. Null without an offset or for a date that does not exist. */
+/** A time that states its own offset, in UTC to the second. Null without an offset, outside 2000 to 2099 or for a date that does not exist. */
 export function readOffsetTime(value: string): string | null {
-  const match = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(:\d{2})?(?:\.\d+)?\s?(Z|[+-]\d{2}:?\d{2})$/.exec(value);
+  const match = /^(20\d{2}-\d{2}-\d{2})[T ](\d{2}:\d{2})(:\d{2})?(?:\.\d+)?\s?(Z|[+-]\d{2}:?\d{2})$/.exec(value);
   if (!match) return null;
   const local = `${match[1]}T${match[2]}${match[3] ?? ":00"}`;
   const naive = Date.parse(`${local}Z`);

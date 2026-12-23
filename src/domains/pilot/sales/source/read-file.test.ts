@@ -139,6 +139,13 @@ describe("rows that can't be read", () => {
     expect(closedLater.summary).toMatchObject({ rows: 3, readRows: 1, problemRows: 2 });
   });
 
+  it("report a time with its own offset in a year no till has", async () => {
+    const profile: SalesFileProfile = { ...semicolonProfile, occurredAt: { kind: "with_offset", column: "Zeit" } };
+    const { servings, problems } = await reading(lines(SEMICOLON_HEADINGS, "Rosé;1;0026-05-01T19:30:00Z;9,50;x", "Rosé;1;2026-05-01T19:30:00+02:00;9,50;x"), profile, BERLIN);
+    expect(problems).toMatchObject([{ row: 2, issues: [{ field: "occurredAt" }] }]);
+    expect(servings.map((serving) => serving.occurredAt)).toEqual(["2026-05-01T17:30:00Z"]);
+  });
+
   it("report a word with no meaning set and a minus with none", async () => {
     const { problems } = await reading(lines(QUOTED_HEADINGS, "1,1,s,W,Wine,-1,Comped,12/05/2026,7:30 PM,14,g,c"), quotedProfile, NEW_YORK);
     expect(problems[0].issues).toEqual([
