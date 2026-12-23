@@ -21,9 +21,16 @@ import { readFileSync } from "node:fs";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
+import { actorIdOf, raiseGrantFlags, signIn, withLedgerFixture } from "@/adapters/agents/context/live.test-helper";
+import { readBottleHistory } from "@/adapters/pilot/bottle-history";
+import { commitPhysicalRequest } from "@/adapters/pilot/physical-ledger";
+import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
+import { createServiceCommand } from "@/domains/custody/physical-command";
 import { createPilotFreshFixture, type PilotFreshFixture } from "@/test/fixtures/pilot-fresh";
 import { liveRunRequested, loadFreshRuntimeEnv, ownerTargetFor, type VerifiedRuntime } from "@/test/fixtures/pilot-fresh-env";
 import { runOwnerQuery, sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
+
+import { findReadCommand } from "./read-commands";
 
 const runLive = liveRunRequested();
 
@@ -420,6 +427,75 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
       expect((await seeded.cleanup()).kind).toBe("retained");
     }
   }, 30_000);
+
+  // The database reads behind stock_list, bottles_list and bottle_history, made as the viewer. The app
+  // routes in front of them are not run here: live-suite admission does not allow the modules they import,
+  // so agent-stock.test.ts covers the routes with a synthetic database client.
+  test("the agent reads the stock summary, one package's bottles and a bottle's history in its own venue only", async () => {
+    await withLedgerFixture(createPilotFreshFixture, async (seeded, markCommitted) => {
+      const business = seeded.ids.businesses.a;
+      const { a1, a2 } = seeded.ids.venues;
+      const { approvalId, packageId } = seeded.ids.catalog;
+      const operator = await signIn(seeded, "a1Cost");
+      const receipt = await operator.rpc("pilot_commit_receipt", {
+        p_business_id: business, p_venue_id: a1, p_operation_key: randomUUID(),
+        p_command: { version: 1, kind: "receive", source_ref: "agent viewer reads", cost: null,
+          approval_id: approvalId, package_id: packageId, package_count: "2" },
+      });
+      expect(receipt.error).toBeNull();
+      markCommitted();
+      raiseGrantFlags(seeded, "a1Cost", a1, ["can_service"]);
+      const [lotId] = ownerQuery(`select l.id from public.stock_lots l
+        join public.receipt_line_dispositions d on d.id = l.origin_disposition_id
+        join public.receipt_lines rl on rl.id = d.receipt_line_id
+        where rl.receipt_id = ${sqlLiteral((receipt.data as { receipt_id: string }).receipt_id)} order by l.id limit 1`);
+      const made = await operator.rpc("pilot_materialize_bottles", {
+        p_tenant_id: business, p_venue_id: a1, p_operation_key: randomUUID(), p_command: { version: 1, lotId },
+      });
+      expect(made.error).toBeNull();
+      const [bottleId] = (made.data as { bottleIds: string[] }).bottleIds;
+
+      // The operator opens one bottle through the real command, so its history has an event.
+      const operatorScope = { actorId: actorIdOf(seeded, "a1Cost"), tenantId: business, venueId: a1 };
+      const operatorUserId = seeded.actors.a1Cost.id;
+      const sealed = await readBottleHistory(operator as unknown as ReceivingDb, operatorUserId, operatorScope, bottleId);
+      const operationKey = randomUUID();
+      await commitPhysicalRequest(operator as unknown as ReceivingDb, {
+        version: 1, action: "service", actorUserId: operatorUserId, scope: operatorScope, operationKey,
+        command: createServiceCommand(sealed.bottle, operatorScope, { kind: "open", operationKey, preservationMethod: "none" }),
+      });
+
+      const before = mutableRowSnapshot(seeded);
+      const viewer = await signIn(seeded, "agent");
+      const summary = await viewer.rpc("pilot_stock_summary", { p_business_id: business, p_venue_id: a1, p_after: null, p_limit: 100 });
+      expect(summary.error).toBeNull();
+      const rows = (summary.data as { rows: { kind: string; lot_id: string; package_count?: number; bottles?: number; bottle_id?: string }[] }).rows
+        .filter((row) => row.lot_id === lotId);
+      // One sealed bottle left in the lot; the sealed group is that same bottle, not another one.
+      expect(rows.map((row) => [row.kind, row.package_count ?? row.bottles ?? row.bottle_id])).toEqual([["lot", 1], ["open", bottleId], ["group", 1]]);
+      expect(JSON.stringify(summary.data)).not.toMatch(/cost/i);
+
+      const bottles = await viewer.from("pilot_stock_bottles").select("bottle_id,status")
+        .eq("owner_tenant_id", business).eq("venue_id", a1).eq("package_id", packageId).order("bottle_id");
+      expect(bottles.error).toBeNull();
+      expect(bottles.data?.map((row) => row.status).sort()).toEqual(["open", "sealed"]);
+
+      const viewerScope = { actorId: actorIdOf(seeded, "agent"), tenantId: business, venueId: a1 };
+      const viewerDb = viewer as unknown as ReceivingDb;
+      const history = await readBottleHistory(viewerDb, seeded.actors.agent.id, viewerScope, bottleId);
+      const command = findReadCommand("bottle_history");
+      const shown = command?.interpret(200, history, { businessId: business, venueId: a1, bottleId } as never);
+      expect(shown).toMatchObject({ kind: "ok", data: { bottle: { bottleId, status: "open" }, events: [{ kind: "open", after: { status: "open" } }] } });
+      for (const actor of [operatorScope.actorId, viewerScope.actorId, operatorUserId]) expect(JSON.stringify(shown)).not.toContain(actor);
+
+      // Another venue of the same business gives the viewer nothing.
+      const elsewhere = await viewer.rpc("pilot_stock_summary", { p_business_id: business, p_venue_id: a2, p_after: null, p_limit: 100 });
+      expect(elsewhere.error).toBeNull();
+      expect(elsewhere.data).toMatchObject({ rows: [], total: 0 });
+      await expect(readBottleHistory(viewerDb, seeded.actors.agent.id, { ...viewerScope, venueId: a2 }, bottleId)).rejects.toThrow();
+      expect(mutableRowSnapshot(seeded)).toEqual(before);
+    });
+  }, 60_000);
 
   test("the agent can begin, complete and forget its own conversation, and no stock, fact, draft or proposal row changes", async () => {
     const business = fixture.ids.businesses.a;
