@@ -488,8 +488,21 @@ describe("real-data service workflow", () => {
     await click(quick(container, "pour", secondBottle.bottleId)); await type(container.querySelector('input[inputmode="numeric"]')!, "50"); await click(button(container, "Record pour"));
     await vi.waitFor(() => expect(card(container, secondBottle.bottleId).textContent).toContain("Your last entry for this bottle is recorded."));
     await click(quick(container, "history"));
-    expect(card(container).textContent).toContain("“Undo last” no longer applies"); expect(button(container, "Undo last pour or waste").disabled).toBe(true);
+    expect(card(container).textContent).toContain("“Undo last” no longer applies to this bottle. Cancel, then look at its history."); expect(button(container, "Undo last pour or waste").disabled).toBe(true);
     await click(button(container, "Cancel")); expect(card(container).textContent).not.toContain("no longer applies"); expect(sent).toHaveLength(2);
+  });
+  it.each([["the same amount", 0, ""], ["less", 50, ` (it had ${bottle.remainingMl - 125} ml, now ${bottle.remainingMl - 175} ml)`]])("sends a kept Undo last to the bottle's history after a count that found %s", async (_found, less, change) => {
+    let stock = workspace;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return Response.json(stock);
+      const { postState, response } = answer(physicalRequestSchema.parse(JSON.parse(String(init.body)))); stock = withBottle(postState); return response();
+    }));
+    const { container } = await mount(); await selectPour(container); await click(button(container, "Record pour"));
+    await vi.waitFor(() => expect(button(container, "Undo last").disabled).toBe(false)); await click(button(container, "Undo last"));
+    stock = withBottle({ ...bottle, remainingMl: bottle.remainingMl - 125 - less, stateVersion: bottle.stateVersion + 2 }); await click(button(container, "Refresh stock"));
+    await vi.waitFor(() => expect(card(container).textContent).toContain("This bottle changed since"));
+    expect(card(container).textContent).toContain(`This bottle changed since you chose “Undo last”${change}, so it can’t be recorded. Cancel, then look at this bottle’s history.`);
+    expect(card(container).textContent).not.toMatch(/enter it again|undo it from/); expect(button(container, "Undo last pour or waste").disabled).toBe(true);
   });
   it("offers Undo last only while that pour is the bottle's latest change", async () => {
     let stock = workspace;
