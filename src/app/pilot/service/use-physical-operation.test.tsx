@@ -85,12 +85,20 @@ describe("identity-bound operation lifecycle across stock refresh", () => {
       expect(view.container.textContent).not.toMatch(/enter it again|new count/);
     }
   });
+  const opened: PhysicalRequest = { ...first, operationKey: id(28), command: createServiceCommand({ ...bottle, status: "sealed", remainingMl: 750 }, scope, { kind: "open", operationKey: id(28), preservationMethod: "none" }) };
+  const wasted: PhysicalRequest = { ...first, operationKey: id(29), command: createServiceCommand(bottle, scope, { kind: "waste", operationKey: id(29), amountMl: 125, reason: "Spill" }) };
   it("keeps the words for any other refused entry, also after a reload", async () => {
     send.mockResolvedValue({ kind: "stale" });
-    const view = await mount(); await click(view.container, "First"); expect(view.container.textContent).toContain("Not recorded: stock changed since you started. Discard it and reload to try again.");
+    const view = await mount(); await act(async () => view.root.render(<Harness request={opened} />)); await click(view.container, "First"); expect(view.container.textContent).toContain("Not recorded: stock changed since you started. Discard it and reload to try again.");
     await act(async () => view.root.unmount()); roots.splice(roots.indexOf(view.root), 1);
     const again = await mount(); expect(again.container.textContent).toContain("Not recorded: stock changed since you started. Discard it and reload to try again.");
     await click(again.container, "Clear"); expect(again.container.textContent).toContain("Discarded. Stock is reloading; enter it again once it shows.");
+  });
+  it.each([["pour", first, "stale", "stock changed since you started"], ["pour", first, "conflict", "this entry doesn’t match what is stored"], ["waste", wasted, "stale", "stock changed since you started"]] as const)("asks to check for a later count before a refused %s is entered again (%#)", async (_kind, request, kind, why) => {
+    send.mockResolvedValue({ kind }); const CHECK = "Before you enter it again, check this bottle’s history: a later count may already include it.";
+    const view = await mount(); await act(async () => view.root.render(<Harness request={request} />)); await click(view.container, "First");
+    expect(view.container.textContent).toContain(`Not recorded: ${why}. Discard it and reload. ${CHECK}`); expect(view.container.textContent).not.toContain("try again");
+    await click(view.container, "Clear"); expect(view.container.textContent).toContain(`Discarded. ${CHECK}`); expect(view.container.textContent).not.toContain("enter it again once");
   });
   it("keeps a late old-identity acknowledgement out of the new UI and its busy state", async () => {
     const settles: Array<(value: TransportOutcome) => void> = [];
