@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { reviewedPackageSchema } from "@/domains/pilot/receiving/review-draft";
 import { MAX_SUGGESTIONS, SUGGESTION_FIELDS, type MatchQuestion } from "@/domains/pilot/receiving/match-rows";
+import { limitRead } from "@/lib/pilot/read-fetch";
 import { receivingScopeQuery } from "../history-api";
 import type { PilotScopeView } from "../receiving-api";
 
@@ -15,9 +16,12 @@ export type RowMatchView = z.infer<typeof matchSchema>;
 /** Suggestions per row id, or null when they can't be had right now: matching by hand still works. */
 export async function loadMatches(scope: PilotScopeView, rows: MatchQuestion[]): Promise<Map<string, RowMatchView> | null> {
   try {
-    const response = await fetch(`/api/pilot/receiving/match${receivingScopeQuery(scope)}`, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rows }) });
-    if (!response.ok) return null;
-    const body = bodySchema.safeParse(await response.json());
+    // A POST that only reads. The limit covers the body too.
+    const answer = await limitRead(async (signal) => {
+      const response = await fetch(`/api/pilot/receiving/match${receivingScopeQuery(scope)}`, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rows }), signal });
+      return response.ok ? await response.json() as unknown : null;
+    });
+    const body = bodySchema.safeParse(answer);
     if (!body.success || body.data.scope.actorUserId !== scope.actorUserId || body.data.scope.businessId !== scope.businessId || body.data.scope.venueId !== scope.venueId) return null;
     const asked = new Set(rows.map((row) => row.id));
     return new Map(body.data.matches.filter((match) => asked.has(match.id)).map((match) => [match.id, match]));

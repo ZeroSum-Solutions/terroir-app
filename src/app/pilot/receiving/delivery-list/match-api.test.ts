@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { deliveryCandidate, deliveryId as id, deliveryScope } from "@/domains/pilot/receiving/delivery.fixtures.test-helper";
 import { FAKE_BUSINESS_A, FAKE_USER, FAKE_VENUE_A1, fakeScopeClient } from "@/test/fixtures/pilot-scope-client";
 import { matchDelivery } from "@/app/api/pilot/receiving/match/match-http";
+import { READ_LIMIT_MS } from "@/lib/pilot/read-fetch";
 import { loadMatches } from "./match-api";
 
 const listApproved = vi.hoisted(() => vi.fn());
@@ -27,6 +28,15 @@ describe("loading suggestions", () => {
   });
   it("is unavailable for a missing route, a bad answer, another venue or no network", async () => {
     for (const response of [Response.json({}, { status: 404 }), Response.json({ matches: "x" }), answer({}, { ...scope, venueId: id(99) }), new Error("offline")]) expect(await ask(response).result).toBeNull();
+  });
+  it.each(["the answer", "its body"])("is unavailable when %s never comes, so a row doesn't wait for good", async (part) => {
+    vi.useFakeTimers();
+    try {
+      const never = new Promise<never>(() => {}), fetcher = vi.fn((_url: string, _init: RequestInit) => part === "the answer" ? never : Promise.resolve({ ok: true, json: () => never })); vi.stubGlobal("fetch", fetcher);
+      let result: unknown = "waiting"; void loadMatches(scope, [{ id: id(10), text: "Same label" }]).then((value) => { result = value; });
+      await vi.advanceTimersByTimeAsync(READ_LIMIT_MS - 1); expect(result).toBe("waiting");
+      await vi.advanceTimersByTimeAsync(1); expect(result).toBeNull(); expect(fetcher.mock.calls[0][1].signal?.aborted).toBe(true);
+    } finally { vi.useRealTimers(); }
   });
   it("reads what the real handler answers", async () => {
     listApproved.mockResolvedValue([{ ...deliveryCandidate, vintageKind: "year", vintageYear: 2019, businessId: FAKE_BUSINESS_A, venueId: FAKE_VENUE_A1, releaseId: id(20), wineId: id(21), producerId: id(22) }]);
