@@ -29,11 +29,11 @@ export function LeftoverWork({ leftover, busy, onKeep, onDiscard }: { leftover: 
   return <section aria-labelledby="discovery-leftover-heading" className="mt-md border-t border-rule pt-md">
     <h2 id="discovery-leftover-heading" className="font-serif text-subheading">Work only this tab has</h2>
     <p className="mt-xs">{earlier
-      ? "It was typed before the last sign-in, so it isn’t shown here. To keep it, leave this tab open and sign in to that account in another tab."
+      ? "It was typed before the last sign-in, so it isn’t shown here. To keep it, leave this tab open and sign in to that account in another tab. It comes back here once that account’s stock loads."
       : unreadable !== null
         ? "The copy saved in this browser can’t be read. You can save this tab’s copy in its place. The unreadable one is kept in this browser too."
         : "It isn’t saved in this browser."}</p>
-    <p className="mt-xs">Discarding it can’t be undone.{drafts.some(d => d.journal?.status === "uncertain") ? " It holds wine facts that were sent and got no clear answer. Check that wine’s recorded facts before sending them again." : ""}</p>
+    <p className="mt-xs">Discarding it can’t be undone.{!earlier && drafts.some(d => d.journal?.status === "uncertain") ? " It holds wine facts that were sent and got no clear answer. Check that wine’s recorded facts before sending them again." : ""}</p>
     <div className="mt-sm flex flex-wrap gap-sm">
       {unreadable !== null && <PressButton disabled={busy} onClick={onKeep}>Save this tab’s copy</PressButton>}
       <PressButton disabled={busy} onClick={onDiscard}>{signIn ? "Discard it and go to sign-in" : "Discard this tab’s copy"}</PressButton>

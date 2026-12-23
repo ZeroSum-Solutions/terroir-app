@@ -140,6 +140,20 @@ describe("work held in this tab that nothing can save", () => {
     await press("Check saved work again"); expect(container.textContent).not.toContain("Label A"); expect(all().some(b => b.textContent?.startsWith("Save this tab"))).toBe(false);
     await press("Discard this tab’s copy"); expect(mayLeave()).toBe(true); expect(readAdviceDraft(scope)).toEqual(draft("Label B"));
   });
+  it("gives the work back once the server says the first person is signed in again", async () => {
+    await hold(JSON.stringify(draft("Label B"))); load = refuse(403); await elsewhere(); await press("Check saved work again");
+    expect(container.textContent).toContain("before the last sign-in"); expect(container.textContent).not.toContain("Label A");
+    load = null; await elsewhere(); await press("Check saved work again");
+    expect(container.textContent).toContain("This tab: Label A"); expect(container.textContent).not.toContain("before the last sign-in"); expect(all().some(b => b.textContent?.startsWith("Discard"))).toBe(false);
+    await press("Use this tab’s version"); expect(readAdviceDraft(scope)).toEqual(draft("Label A")); expect(mayLeave()).toBe(true);
+  });
+  it.each([401, 403, 413])("keeps unsaved typing when stock is refused with a %s behind it", async status => {
+    await hold(JSON.stringify(draft("Label B"))); load = refuse(status);
+    await act(async () => emitProposalChanged({ businessId: scope.tenantId, venueId: scope.venueId! }));
+    expect(card("Wine 20")).toBeUndefined(); expect(mayLeave()).toBe(false);
+    await press("Check saved work again"); expect(container.textContent).toContain("This tab: Label A");
+    await press("Use this tab’s version"); expect(readAdviceDraft(scope)).toEqual(draft("Label A")); expect(mayLeave()).toBe(true);
+  });
   it.each([["shown", 0], ["refused", 413]] as const)("asks what to keep when the saved copy can't be read and stock is %s", async (_what, status) => {
     const again = async () => { await hold(CORRUPT); if (status) { load = refuse(status); await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); }); } await press("Check saved work again"); expect(localStorage.getItem(key)).toBe(CORRUPT); };
     await again(); await press("Save this tab’s copy");
