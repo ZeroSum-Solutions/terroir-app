@@ -319,6 +319,37 @@ describe("a choice on team that isn't sent yet", () => {
     await act(async () => goBackTo(at(2, 21)));
     expect(held()).toBe(false);
   });
+  const teamNow = (venues: typeof first.venues) => vi.mocked(fetch).mockImplementation(async (url) => Response.json(String(url) === "/api/pilot/setup"
+    ? { ...status, owned: [{ ...first, venues }, second] } : { ...teams[id(1)] as object, venues: venues.map(({ venueId, venueName }) => ({ venueId, venueName })) }));
+  it.each([
+    ["the venue it started with closed", "/pilot/team", first.venues, [first.venues[1]], id(12)],
+    ["the restaurant started with no open venue", "/pilot/team", [], [first.venues[1]], id(12)],
+  ])("can be cleared, and then lets go of the page and sign-out, when %s", async (_what, href, before, after, venueThen) => {
+    teamNow(before);
+    openAt(href);
+    await act(async () => root.render(<TeamClient />));
+    await settle();
+    expect(button("Clear")).toBeUndefined();
+    teamNow(after);
+    await comeBack();
+    await settle();
+    await pick("Venue", id(12));
+    await typeEmail("new@example.test");
+    await choose(container.querySelector("form")!, "manager");
+    expect(requestWorkspaceNavigation("sign-out")).toBe(false);
+    await act(async () => button("Clear")!.click());
+    expect([email()!.value, checked(), select("Venue")!.value]).toEqual(["", "new-access-server", venueThen]);
+    for (const place of ["/pilot", "sign-out"]) expect(requestWorkspaceNavigation(place)).toBe(true);
+    expect(button("Clear")).toBeUndefined();
+  });
+  it("offers no Clear while the invitation is being sent", async () => {
+    sent = () => new Promise<Response>(() => undefined);
+    await open(at(1, 11));
+    await typeEmail("new@example.test");
+    expect(button("Clear")).toBeDefined();
+    await act(async () => button("Give access")!.click());
+    expect(button("Clear")).toBeUndefined();
+  });
   it("can be cleared when a check fails", async () => {
     await open(at(1, 11));
     await choose(container.querySelector("form")!, "manager");

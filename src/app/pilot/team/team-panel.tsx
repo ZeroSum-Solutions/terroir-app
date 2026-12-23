@@ -27,7 +27,8 @@ export function TeamPanel({ businessName, team, linkedVenue, version, cleared, m
   const [start, setStart] = useState(offered);
   const [linkedAt, setLinkedAt] = useState(linkedVenue);
   if (linkedAt !== linkedVenue) { setLinkedAt(linkedVenue); setVenueId(offered()); setStart(offered()); }
-  const reset = () => { setEmail(""); setRole("server"); setVenueId(start); };
+  // The venue it started with may have closed, so it starts again from one offered now, or none.
+  const reset = () => { setEmail(""); setRole("server"); setVenueId(offered()); setStart(offered()); };
   const [clearedAt, setClearedAt] = useState(cleared);
   if (clearedAt !== cleared) { setClearedAt(cleared); reset(); }
   const listHeading = useRef<HTMLHeadingElement>(null);
@@ -100,7 +101,10 @@ export function TeamPanel({ businessName, team, linkedVenue, version, cleared, m
         </label>
         <AccessFields idPrefix="new-access" role={role} venueId={chosenVenue} venues={team.venues} disabled={busy}
           onChange={(change) => { if (change.role) setRole(change.role); if (change.venueId) setVenueId(change.venueId); }} />
-        <div><PressButton type="submit" tone="primary" busy={busy}>Give access</PressButton></div>
+        <div className="flex flex-wrap gap-xs">
+          <PressButton type="submit" tone="primary" busy={busy}>Give access</PressButton>
+          {unsent && !busy ? <PressButton type="button" onClick={reset}>Clear</PressButton> : null}
+        </div>
       </form>
       {notice ? <p role={notice.tone === "risk" ? "alert" : "status"} className={`text-control ${notice.tone === "risk" ? "text-risk-ink" : "text-ready-ink"}`}>{notice.text}</p> : null}
       <section aria-labelledby="team-list">
