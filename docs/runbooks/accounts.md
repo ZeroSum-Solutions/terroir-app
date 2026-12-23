@@ -18,25 +18,28 @@ from one network address. When no email was sent, the app log has "A password re
 sent." with Auth's status and code, and no address.
 
 The link's token is in the part of the address after `#`, which a browser never sends to a
-server, and the page removes it from the address as soon as it opens.
+server, and the page removes it from the address as soon as it opens. The page keeps the token
+only while it is open: it forgets it when the person leaves, chooses **Back to sign in**, or has
+not pressed **Continue** within 5 minutes. The link in the email still works after that.
 
 ### When someone leaves a reset open
 
 **Continue** opens a session at Auth for this one purpose. Its token is only in a cookie that
 scripts cannot read, and nothing in the browser can renew it. These end it and remove the cookie:
 
-- **Back to sign in** on the page, or the page itself when the 5 minutes are nearly over
-- anyone's successful sign-in or sign-out in the same browser
+- **Back to sign in** on the page
+- anyone's successful sign-in or sign-out in the same browser, just after it has succeeded
 - saving the new password
 
-If the browser is closed with the form open, the cookie goes after 5 minutes. The app itself
-refuses the token 6 minutes after **Continue**, which allows a minute for clocks that differ.
+If nobody does any of these, the page takes the form away after 5 minutes and the cookie runs
+out, but the session at Auth is not ended. The app itself refuses the token 6 minutes after **Continue**, which allows a minute for clocks that differ.
 
-When Auth cannot be reached to end the session, the cookie is still removed. The page then says
+When Auth does not end the session within 5 seconds, the cookie is still removed. The page then says
 that it could not confirm the end; after a sign-in or sign-out the app log has "A password reset
 left open on this device was not ended." No browser holds the token any more. A copy of it
 would still work in the app for those 6 minutes, and at Auth itself until it expires: one hour
-after **Continue** with `jwt_expiry` as in `supabase/config.toml`. The same is true of a browser that was closed.
+after **Continue** with `jwt_expiry` as in `supabase/config.toml`. The same is true when
+the time ran out or the browser was closed.
 Do not set `jwt_expiry` below 10 minutes on any project, or a reset has less than its 5 minutes.
 
 ## The operator command
@@ -140,6 +143,9 @@ email was sent. **Continue** and **Save password** ask the person to wait a minu
 
 ## Known limits
 
+- The new email has not been opened from a real mail app. Some may change a link, and one that
+  drops the part after `#` leaves the person at "Open the link in your email".
+- A copied token of an open reset keeps working for the times above. Nothing calls it back.
 - There is no limit for one email address across many network addresses. Someone who controls
   many can keep asking for links for one person. Each new link ends the earlier one, so that
   person may find only the newest link works, and the project's email allowance is used up. They

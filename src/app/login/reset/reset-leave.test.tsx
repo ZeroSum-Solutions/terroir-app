@@ -8,6 +8,7 @@ let root: Root;
 let container: HTMLElement;
 let fetch: ReturnType<typeof vi.fn>;
 let leave: ReturnType<typeof vi.spyOn>;
+let reload: ReturnType<typeof vi.spyOn>;
 
 beforeEach(async () => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -17,6 +18,7 @@ beforeEach(async () => {
   fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   leave = vi.spyOn(window.location, "replace").mockImplementation(() => {});
+  reload = vi.spyOn(window.location, "reload").mockImplementation(() => {});
   window.history.replaceState(null, "", "/login/reset");
 });
 afterEach(async () => {
@@ -33,7 +35,21 @@ async function reopen(secondsLeft = 200) {
   await act(async () => root.render(<ResetView />));
   fetch.mockClear();
 }
-const open = (secondsLeft: number) => Response.json({ ready: true, email: null, secondsLeft });
+/** The page an emailed link opens, before Continue is pressed. */
+async function atContinue() {
+  window.history.replaceState(null, "", "/login/reset#token_hash=synthetic_hash_0123456789");
+  await act(async () => root.render(<ResetView />));
+}
+async function submit(answer?: Response) {
+  if (answer) fetch.mockResolvedValueOnce(answer);
+  await act(async () => { container.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+}
+function typePassword() {
+  for (const input of container.querySelectorAll<HTMLInputElement>('input[type="password"]')) input.value = "synthetic-new-password";
+}
+const text = () => container.textContent;
+const button = (label: string) => [...container.querySelectorAll("button")].find((one) => one.textContent === label);
+const pageEvent = (type: string, persisted: boolean) => act(async () => { window.dispatchEvent(Object.assign(new Event(type), { persisted })); });
 const heading = () => container.querySelector("h1")!.textContent;
 const alert = () => container.querySelector('[role="alert"]')?.textContent;
 const back = () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Back to sign in")!;
@@ -93,35 +109,36 @@ describe("leaving a reset without a new password", () => {
 });
 
 describe("a reset that is left open", () => {
-  it("closes by itself just before its time is up, and says why", async () => {
+  it("takes the form away when its time is up, and says why. The cookie runs out by itself", async () => {
     await reopen(60);
-    await pass(54);
-    expect(fetch).not.toHaveBeenCalled();
-    fetch.mockResolvedValueOnce(open(5)).mockResolvedValueOnce(Response.json({ closed: true }));
+    await pass(59);
+    expect(heading()).toBe("Choose a new password");
     await pass(2);
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(fetch).toHaveBeenLastCalledWith(...ENDS);
     expect(heading()).toBe("Time ran out");
     expect(container.querySelector("form")).toBeNull();
     expect(container.querySelector('a[href="/login/forgot"]')).not.toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
     expect(leave).not.toHaveBeenCalled();
   });
 
-  it("leaves a newer reset alone that was opened in another tab meanwhile", async () => {
-    await reopen(60);
-    fetch.mockResolvedValueOnce(open(240));
-    await pass(56);
+  it("closes the same way when Continue was never pressed", async () => {
+    await atContinue();
+    await pass(299);
+    expect(button("Continue")).toBeDefined();
+    await pass(2);
     expect(heading()).toBe("Time ran out");
-    expect(fetch).toHaveBeenCalledOnce();
-    expect(fetch.mock.calls[0][1]).not.toHaveProperty("method");
+    expect(container.querySelector("form")).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it.each<[string, () => Promise<unknown>]>([
-    ["time runs out", () => { fetch.mockResolvedValueOnce(open(5)).mockResolvedValueOnce(Response.json({ closed: true })); return pass(196); }],
+    ["time runs out", () => pass(201)],
     ["the person leaves and Auth does not confirm it", () => { fetch.mockResolvedValueOnce(Response.json({ code: "RESET_NOT_ENDED" }, { status: 503 })); return press(); }],
+    ["a second try finds the reset over", () => { typePassword(); return submit(Response.json({ code: "LINK_INVALID" }, { status: 410 })); }],
+    ["a second try finds the reset closed here", () => { typePassword(); return submit(Response.json({ code: "LINK_REQUIRED" }, { status: 403 })); }],
   ])("still says that a save without an answer may have gone through, when %s", async (_name, end) => {
     await reopen();
-    for (const input of container.querySelectorAll<HTMLInputElement>('input[type="password"]')) input.value = "synthetic-new-password";
+    typePassword();
     fetch.mockResolvedValueOnce(new Response("<html>", { status: 502 }));
     await act(async () => { container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
     await end();
@@ -130,53 +147,97 @@ describe("a reset that is left open", () => {
     expect(container.textContent).toContain("Other devices may still be signed in");
   });
 
-  it("takes the form away even when the server cannot be reached", async () => {
-    await reopen(60);
-    fetch.mockRejectedValueOnce(new TypeError("offline"));
-    await pass(56);
-    expect(heading()).toBe("Time ran out");
-  });
-
   it("gives a link opened just now the whole time", async () => {
-    window.history.replaceState(null, "", "/login/reset#token_hash=synthetic_hash_0123456789");
-    await act(async () => root.render(<ResetView />));
-    fetch.mockResolvedValueOnce(Response.json({ ready: true, email: null }));
-    await act(async () => { container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
-    await pass(290);
+    await atContinue();
+    await pass(200);
+    await submit(Response.json({ ready: true, email: null }));
+    await pass(299);
     expect(heading()).toBe("Choose a new password");
-    fetch.mockResolvedValueOnce(open(5)).mockResolvedValueOnce(Response.json({ closed: true }));
-    await pass(6);
+    await pass(2);
     expect(heading()).toBe("Time ran out");
   });
 
   it("lets a save that is under way finish first", async () => {
     let answer = (_response: Response) => {};
     await reopen(60);
-    for (const input of container.querySelectorAll<HTMLInputElement>('input[type="password"]')) input.value = "synthetic-new-password";
+    typePassword();
     fetch.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
     await act(async () => { container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
-    await pass(58);
+    await pass(63);
     expect(fetch).toHaveBeenCalledOnce();
     await act(async () => answer(Response.json({ changed: true, signedOut: false })));
     await pass(10);
     expect(heading()).toBe("Your password is changed");
     expect(fetch).toHaveBeenCalledOnce();
   });
+});
 
+describe("a page that is left, and the browser brings back from its memory", () => {
+  const UNAVAILABLE = () => Response.json({ code: "UNAVAILABLE" }, { status: 503 });
   it.each<[string, () => Promise<void>]>([
-    ["a refreshed page", () => reopen()],
-    ["a page that used its link", async () => {
-      window.history.replaceState(null, "", "/login/reset#token_hash=synthetic_hash_0123456789");
-      await act(async () => root.render(<ResetView />));
-      fetch.mockResolvedValueOnce(Response.json({ ready: true, email: null }));
-      await act(async () => { container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
-    }],
-  ])("asks again when the browser brings back %s from its memory, with nothing typed left in it", async (_name, begin) => {
+    ["at Continue", atContinue],
+    ["after Continue got no answer", async () => { await atContinue(); await submit(UNAVAILABLE()); }],
+    ["after too many tries", async () => { await atContinue(); await submit(Response.json({ code: "TOO_MANY" }, { status: 429 })); }],
+    ["with the form open", async () => { await atContinue(); await submit(Response.json({ ready: true, email: null })); container.querySelector<HTMLInputElement>('[name="password"]')!.value = "typed-by-someone"; }],
+    ["with a refreshed form open", () => reopen()],
+  ])("shows nothing of what it had and loads again: left %s", async (_name, begin) => {
     await begin();
-    container.querySelector<HTMLInputElement>('[name="password"]')!.value = "typed-by-someone";
-    fetch.mockResolvedValueOnce(Response.json({ ready: false, email: null, secondsLeft: 0 }));
-    await act(async () => { window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })); });
-    expect(heading()).toBe("Open the link in your email");
+    fetch.mockClear();
+    await pageEvent("pagehide", true);
+    await pageEvent("pageshow", true);
+    expect(reload).toHaveBeenCalledOnce();
+    expect([container.querySelector("form"), button("Continue")]).toEqual([null, undefined]);
     expect(container.innerHTML).not.toContain("typed-by-someone");
+    // Until the page has loaded again, nothing can start with what it knew.
+    await pass(400);
+    expect([container.querySelector("form"), fetch.mock.calls.length]).toEqual([null, 0]);
+  });
+
+  it("has forgotten the link once it is left, even before it is shown again", async () => {
+    await atContinue();
+    await pageEvent("pagehide", true);
+    await submit();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(heading()).toBe("Open the link in your email");
+  });
+
+  it("does not load twice when it opens as usual", async () => {
+    await atContinue();
+    await pageEvent("pageshow", false);
+    expect(reload).not.toHaveBeenCalled();
+    expect(button("Continue")).toBeDefined();
+  });
+
+  it("starts over for another link that is pasted into it", async () => {
+    await atContinue();
+    window.history.replaceState(null, "", "/login/reset#token_hash=another_hash_0123456789");
+    await act(async () => { window.dispatchEvent(new Event("hashchange")); });
+    expect(reload).toHaveBeenCalledOnce();
+    window.history.replaceState(null, "", "/login/reset#top");
+    await act(async () => { window.dispatchEvent(new Event("hashchange")); });
+    expect(reload).toHaveBeenCalledOnce();
+  });
+});
+
+describe("leaving before Continue", () => {
+  it("forgets the link, ends an older reset if one is open, and goes to sign-in", async () => {
+    await atContinue();
+    fetch.mockResolvedValueOnce(Response.json({ closed: true }));
+    await press();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(...ENDS);
+    expect(leave).toHaveBeenCalledExactlyOnceWith("/login");
+    await submit();
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("does not offer Continue again when the server gives no answer, and says what may be left", async () => {
+    await atContinue();
+    fetch.mockRejectedValueOnce(new TypeError("offline"));
+    await press();
+    expect(leave).not.toHaveBeenCalled();
+    expect(button("Continue")).toBeUndefined();
+    expect(text()).toContain("no longer has your link");
+    expect(text()).toContain("an older reset, which may stay open on this device for up to 5 minutes");
+    expect(container.querySelector('a[href="/login"]')).not.toBeNull();
   });
 });

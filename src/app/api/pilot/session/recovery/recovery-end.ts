@@ -1,3 +1,5 @@
+import { after } from "next/server";
+
 import { endSessions } from "@/lib/auth/pinned-session";
 import { isSameOrigin, isSessionEnded, type AuthFailure } from "@/lib/auth/session-http";
 import { noteFailure } from "@/lib/observability/note-failure";
@@ -5,14 +7,23 @@ import { noteFailure } from "@/lib/observability/note-failure";
 import { NO_STORE, refuse } from "./recovery-http";
 import { clearedRecoveryCookie, readRecoveryToken, readsAsToken } from "./recovery-session";
 
-/**
- * Ends the session that Continue opened, however old it is: Auth accepts its token for longer than the password route
- * does. Null when it is over. "bad_jwt" counts as over, because no refresh token was ever kept to renew it with.
- */
-async function endRecovery(request: Request): Promise<AuthFailure | null> {
+const WAIT_MS = 5000;
+
+/** Whatever the cookie holds, however old: Auth accepts the token for longer than the password route does. */
+function openRecovery(request: Request): string | null {
   const token = readRecoveryToken(request);
-  if (!token || !readsAsToken(token)) return null;
-  const error = await endSessions(token, "local");
+  return token && readsAsToken(token) ? token : null;
+}
+
+/**
+ * Ends the session that Continue opened. Null when it is over. "bad_jwt" counts as over, because no refresh token was
+ * ever kept to renew it with. It never throws, and gives up on an Auth that does not answer.
+ */
+async function endRecovery(token: string): Promise<AuthFailure | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const silence = new Promise<AuthFailure>((resolve) => { timer = setTimeout(() => resolve({ code: "request_timeout" }), WAIT_MS); });
+  const error = await Promise.race([endSessions(token, "local").catch((error: AuthFailure) => error), silence]);
+  clearTimeout(timer);
   return error && error.code !== "bad_jwt" && !isSessionEnded(error) ? error : null;
 }
 
@@ -20,27 +31,23 @@ async function endRecovery(request: Request): Promise<AuthFailure | null> {
 export async function recoveryEndRoute(request: Request): Promise<Response> {
   if (!isSameOrigin(request)) return refuse("NOT_ALLOWED");
   const cleared = { "Set-Cookie": clearedRecoveryCookie() };
-  try {
-    const error = await endRecovery(request);
-    if (!error) return Response.json({ closed: true }, { headers: { ...NO_STORE, ...cleared } });
-    noteFailure(error);
-  } catch (error) {
-    noteFailure(error);
-  }
+  const token = openRecovery(request);
+  const error = token && await endRecovery(token);
+  if (!error) return Response.json({ closed: true }, { headers: { ...NO_STORE, ...cleared } });
+  noteFailure(error);
   return refuse("RESET_NOT_ENDED", cleared);
 }
 
 /**
- * For a sign-in or sign-out that has just succeeded: a reset someone left open on this device ends with it. Returns the
- * header that takes the cookie away. It never throws, so it cannot spoil what succeeded; the operator's log has the rest.
+ * For an answer that leaves nobody, or somebody new, signed in here: a reset someone left open on this device goes with
+ * it. Returns the header that takes the cookie away. Auth is asked after the answer was sent, so it cannot hold up or
+ * spoil what succeeded; the operator's log has the rest.
  */
-export async function closeAbandonedRecovery(request: Request): Promise<{ "Set-Cookie": string }> {
-  let failure: AuthFailure | null;
-  try {
-    failure = await endRecovery(request);
-  } catch {
-    failure = { code: "request_failed" };
-  }
-  if (failure) console.error("A password reset left open on this device was not ended.", { status: failure.status ?? null, code: failure.code ?? null });
+export function closeAbandonedRecovery(request: Request): { "Set-Cookie": string } {
+  const token = openRecovery(request);
+  if (token) after(async () => {
+    const failure = await endRecovery(token);
+    if (failure) console.error("A password reset left open on this device was not ended.", { status: failure.status ?? null, code: failure.code ?? null });
+  });
   return { "Set-Cookie": clearedRecoveryCookie() };
 }

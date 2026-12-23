@@ -10,7 +10,7 @@ import { takeLinkToken } from "./link-token";
 
 type Step =
   | { name: "checking" }
-  | { name: "continue"; tokenHash: string }
+  | { name: "continue"; endsAt: number }
   | { name: "password"; email: string; endsAt: number }
   | { name: "unread" }
   | { name: "ended"; heading?: string; message: string }
@@ -20,17 +20,11 @@ type Step =
 const SIGN_IN_AGAIN = "/login?reset_done=1";
 const NO_LINK = { name: "ended", heading: "Open the link in your email", message: "This page needs the link from your newest password email. If you used that link already, ask for a new one." } as const;
 const MINUTES = RECOVERY_SECONDS / 60;
-const TIME_RAN_OUT = { name: "ended", heading: "Time ran out", message: `A reset closes ${MINUTES} minutes after you continue, so nobody else can finish it on this device.` } as const;
+const TIME_RAN_OUT = { name: "ended", heading: "Time ran out", message: `A reset stays open for only ${MINUTES} minutes, so nobody else can finish it on this device.` } as const;
 const MAYBE_SAVED = `Your last save may have gone through, so try signing in with the new password first. Other devices may still be signed in: ${END_OTHER_SESSIONS}.`;
+const FORGOTTEN = { ...NO_LINK, message: `This page no longer has your link. We couldn't check for an older reset, which may stay open on this device for up to ${MINUTES} minutes.` } as const;
 const NOT_CLOSED = `We couldn't close this reset. It may stay open on this device for up to ${MINUTES} minutes. Try again, or wait here until it closes.`;
-/** The page closes the reset this long before its cookie runs out, while the server can still end it. */
-const CLOSE_EARLY_SECONDS = 5;
-/** Ends the reset this page had, unless another tab of this browser has opened a newer one since. */
-async function closeExpired() {
-  const open = await readRecovery();
-  if (open && open.secondsLeft <= 2 * CLOSE_EARLY_SECONDS) await closeRecovery();
-}
-const endsIn = (seconds: number) => Date.now() + (seconds - CLOSE_EARLY_SECONDS) * 1000;
+const endsIn = (seconds: number) => Date.now() + seconds * 1000;
 /** Refusals after which only a new link helps. */
 const ENDED: ReadonlySet<RecoveryRefusal> = new Set(["LINK_INVALID", "LINK_REQUIRED"]);
 const headingClassName = "font-serif text-heading-sm tracking-tight text-ink outline-none";
@@ -38,7 +32,6 @@ const bodyClassName = "mt-xs text-body-sm text-ink-soft";
 
 export function ResetSteps() {
   const [step, setStep] = useState<Step>({ name: "checking" });
-  const [checks, setChecks] = useState(0);
   const [busy, setBusy] = useState<"form" | "leaving" | null>(null);
   const pending = busy === "form";
   const [error, setError] = useState<string>();
@@ -47,50 +40,42 @@ export function ResetSteps() {
   const maybeSaved = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const opened = useRef(step.name);
-  /** Read once: the address is clean from then on, also when React runs the effect again. */
+  /**
+   * The link's token, and the only place this page keeps it. Undefined until the address was read, which happens once.
+   * Null when there is none, and from the moment the page is left.
+   */
   const link = useRef<string | null>(undefined);
 
   useEffect(() => {
     if (link.current === undefined) link.current = takeLinkToken();
-    if (link.current) { setStep({ name: "continue", tokenHash: link.current }); return; }
-    let current = true;
-    void readRecovery().then((open) => {
-      if (!current) return;
-      if (!open) setStep({ name: "unread" });
-      else setStep(open.ready ? { name: "password", email: open.email, endsAt: endsIn(open.secondsLeft) } : NO_LINK);
-    });
-    return () => { current = false; };
-  }, [checks]);
-
-  // A link pasted into this page changes only the fragment, so the page does not load again.
-  useEffect(() => {
-    const pasted = () => {
-      const tokenHash = takeLinkToken();
-      if (!tokenHash) return;
-      link.current = tokenHash;
-      setError(undefined);
-      setStep({ name: "continue", tokenHash });
-    };
-    window.addEventListener("hashchange", pasted);
-    return () => window.removeEventListener("hashchange", pasted);
+    if (link.current) setStep({ name: "continue", endsAt: endsIn(RECOVERY_SECONDS) });
+    else void check();
   }, []);
 
-  // The browser can bring this page back as it was left, with what was typed. Then it starts over.
   useEffect(() => {
+    // Whoever picks up the device can press Back. The browser may then show this page as it was left, so it keeps
+    // nothing: it forgets the link when it is left, and loads again when it comes back.
+    const left = () => { link.current = null; };
     const restored = (event: PageTransitionEvent) => {
       if (!event.persisted) return;
-      inFlight.current = false;
-      setBusy(null);
-      setError(undefined);
+      left();
       setStep({ name: "checking" });
-      setChecks((count) => count + 1);
+      window.location.reload();
     };
+    // Another link, pasted into this page, changes only the fragment, and the page would not load again by itself.
+    const pasted = () => { if (window.location.hash.includes("token_hash=")) window.location.reload(); };
+    window.addEventListener("pagehide", left);
     window.addEventListener("pageshow", restored);
-    return () => window.removeEventListener("pageshow", restored);
+    window.addEventListener("hashchange", pasted);
+    return () => {
+      window.removeEventListener("pagehide", left);
+      window.removeEventListener("pageshow", restored);
+      window.removeEventListener("hashchange", pasted);
+    };
   }, []);
 
-  // Someone may walk away with the form open.
-  const endsAt = step.name === "password" ? step.endsAt : null;
+  // Someone may walk away with the page open.
+  const endsAt = "endsAt" in step ? step.endsAt : null;
   useEffect(() => {
     if (endsAt === null) return;
     let timer: number;
@@ -98,10 +83,10 @@ export function ResetSteps() {
     const close = () => {
       // A save, or leaving, that has begun gives its own answer.
       if (inFlight.current) return wait(1000);
-      // The form goes at once and the cookie runs out by itself, so the answer changes nothing here.
-      void closeExpired();
+      // The cookie runs out by itself, and the server refuses it a minute later.
+      link.current = null;
       setError(undefined);
-      setStep(maybeSaved.current ? { ...TIME_RAN_OUT, message: `${TIME_RAN_OUT.message} ${MAYBE_SAVED}` } : TIME_RAN_OUT);
+      setStep({ ...TIME_RAN_OUT, message: withSaved(TIME_RAN_OUT.message) });
     };
     wait(Math.max(endsAt - Date.now(), 0));
     return () => window.clearTimeout(timer);
@@ -114,9 +99,13 @@ export function ResetSteps() {
     heading.current?.focus();
   }, [step.name]);
 
-  function checkAgain() {
+  const withSaved = (message: string) => maybeSaved.current ? `${message} ${MAYBE_SAVED}` : message;
+
+  async function check() {
     setStep({ name: "checking" });
-    setChecks((count) => count + 1);
+    const open = await readRecovery();
+    if (!open) setStep({ name: "unread" });
+    else setStep(open.ready ? { name: "password", email: open.email, endsAt: endsIn(open.secondsLeft) } : NO_LINK);
   }
 
   /** One request at a time. Work that ends in "leaving" keeps the page busy until the browser is gone. */
@@ -130,15 +119,16 @@ export function ResetSteps() {
     inFlight.current = false;
     setBusy(null);
     if (!refusal) return;
-    if (ENDED.has(refusal)) setStep({ name: "ended", message: RECOVERY_REFUSALS[refusal].message });
+    if (ENDED.has(refusal)) setStep({ name: "ended", message: withSaved(RECOVERY_REFUSALS[refusal].message) });
     else setError(RECOVERY_REFUSALS[refusal].message);
   }
 
-  function openLink(event: FormEvent<HTMLFormElement>, token: string) {
+  function openLink(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void run(async () => {
-      const answer = await postRecovery("/verify", { tokenHash: token });
-      // Used up or dead: a page that starts over must not offer it again.
+      if (!link.current) { setStep(NO_LINK); return null; }
+      const answer = await postRecovery("/verify", { tokenHash: link.current });
+      // Used up, or dead.
       if (answer.ok || ENDED.has(answer.code)) link.current = null;
       if (!answer.ok) return answer.code;
       if (answer.body.ready !== true) return "UNAVAILABLE";
@@ -177,7 +167,9 @@ export function ResetSteps() {
   function backToSignIn() {
     void run(async () => {
       setBusy("leaving");
+      link.current = null;
       const end = await closeRecovery();
+      if (end === "unknown" && step.name === "continue") { setStep(FORGOTTEN); return null; }
       if (end === "unknown") { setError(NOT_CLOSED); return null; }
       if (end === "let-go") { setStep({ name: "let-go", maybeSaved: maybeSaved.current }); return null; }
       // Replaced, so the browser's Back does not lead to this form again.
@@ -185,6 +177,12 @@ export function ResetSteps() {
       return "leaving";
     });
   }
+
+  const leave = (
+    <div className="mt-lg border-t border-rule pt-md">
+      <button type="button" onClick={backToSignIn} disabled={busy !== null} className={linkClassName}>Back to sign in</button>
+    </div>
+  );
 
   if (step.name === "checking") {
     return (
@@ -200,10 +198,11 @@ export function ResetSteps() {
       <>
         <h1 ref={heading} tabIndex={-1} className={headingClassName}>Set a new password</h1>
         <p className={bodyClassName}>Continue to choose a new password. The link works once, so finish on this device.</p>
-        <form action="/login/reset" method="post" onSubmit={(event) => openLink(event, step.tokenHash)} aria-busy={pending} className="mt-lg flex flex-col gap-md">
+        <form action="/login/reset" method="post" onSubmit={openLink} aria-busy={busy !== null} className="mt-lg flex flex-col gap-md">
           {error && <FormError id="reset-error">{error}</FormError>}
-          <SubmitButton pending={pending} pendingLabel="Checking the link…">Continue</SubmitButton>
+          <SubmitButton pending={pending} disabled={busy !== null} pendingLabel="Checking the link…">Continue</SubmitButton>
         </form>
+        {leave}
       </>
     );
   }
@@ -234,9 +233,7 @@ export function ResetSteps() {
           {error && <FormError id="reset-error">{error}</FormError>}
           <SubmitButton pending={pending} disabled={busy !== null} pendingLabel="Saving…">Save password</SubmitButton>
         </form>
-        <div className="mt-lg border-t border-rule pt-md">
-          <button type="button" onClick={backToSignIn} disabled={busy !== null} className={linkClassName}>Back to sign in</button>
-        </div>
+        {leave}
       </>
     );
   }
@@ -246,7 +243,7 @@ export function ResetSteps() {
       <>
         <h1 ref={heading} tabIndex={-1} className={headingClassName}>We couldn&apos;t check your reset</h1>
         <p className={bodyClassName}>It may still be open in this browser. Check your connection, then try again.</p>
-        <button type="button" onClick={checkAgain} className={`mt-lg w-full ${primaryClassName}`}>Try again</button>
+        <button type="button" onClick={() => void check()} className={`mt-lg w-full ${primaryClassName}`}>Try again</button>
         <a href="/login/forgot" className={`mt-sm ${linkClassName}`}>Ask for a new link</a>
       </>
     );

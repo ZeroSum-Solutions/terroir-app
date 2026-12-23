@@ -13,6 +13,7 @@ export function takeLinkToken(): string | null {
   // With the state it has, or Next no longer knows this history entry as its own.
   window.history.replaceState(window.history.state, "", ADDRESS);
   // Next's router remembers the first address and may write it again. It listens only after this page's first effects.
-  window.setTimeout(() => { if (!window.location.hash) window.history.replaceState(null, "", ADDRESS); }, 0);
+  // Another link may have been pasted by then, and that one stays.
+  window.setTimeout(() => { if (!window.location.hash || window.location.hash === hash) window.history.replaceState(null, "", ADDRESS); }, 0);
   return found.length === 1 && TOKEN_HASH.test(found[0]) ? found[0] : null;
 }

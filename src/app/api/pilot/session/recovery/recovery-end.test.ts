@@ -6,6 +6,9 @@ import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
 import { alice, calls, COOKIE, jar, recognise, refusal, replies, resetFakeAuth, sent, signInAs, signedInCookie, victim, written } from "@/lib/auth/fake-auth.test-helper";
 
 const noteFailure = vi.hoisted(() => vi.fn());
+/** What a route left to do after its answer was sent. */
+const later = vi.hoisted(() => [] as (() => Promise<void>)[]);
+vi.mock("next/server", async (original) => ({ ...await original<object>(), after: (work: () => Promise<void>) => { later.push(work); } }));
 vi.mock("next/headers", () => ({ cookies: async () => jar }));
 vi.mock("@/lib/observability/note-failure", () => ({ noteFailure }));
 import { DELETE, POST } from "../route";
@@ -15,6 +18,8 @@ import { accessToken, APP, recoveryCookieHeader, stubAppEnvironment } from "./re
 const LOCAL = "POST logout?scope=local";
 const CLEARED = "terroir-recovery=; Path=/api/pilot/session; Max-Age=0; HttpOnly; SameSite=Strict; Expires=Thu, 01 Jan 1970 00:00:00 GMT";
 const unreachable = () => { throw new TypeError("transport detail"); };
+const silent = () => new Promise<Response>(() => {});
+const afterwards = () => Promise.all(later.splice(0).map((work) => work()));
 let token: string;
 let log: ReturnType<typeof vi.spyOn>;
 
@@ -26,12 +31,12 @@ const end = (options?: Parameters<typeof ask>[2]) => END(ask("DELETE", "/recover
 const signIn = (person = victim, password = person.password) => POST(ask("POST", "", { body: { email: person.email, password } }));
 
 beforeEach(() => {
-  stubAppEnvironment(); resetFakeAuth(); __resetRateLimitForTests(); noteFailure.mockClear();
+  stubAppEnvironment(); resetFakeAuth(); __resetRateLimitForTests(); noteFailure.mockClear(); later.length = 0;
   log = vi.spyOn(console, "error").mockImplementation(() => {});
   token = accessToken("otp");
   recognise(token, alice);
 });
-afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("ending an open reset", () => {
   it("ends that one session at Auth, takes the cookie away and leaves an ordinary sign-in alone", async () => {
@@ -72,6 +77,15 @@ describe("ending an open reset", () => {
     expect(noteFailure).toHaveBeenCalledOnce();
   });
 
+  it("gives up on an Auth that never answers", async () => {
+    vi.useFakeTimers();
+    replies.set(LOCAL, silent);
+    const answer = end();
+    await vi.advanceTimersByTimeAsync(5000);
+    const response = await answer;
+    expect([response.status, response.headers.getSetCookie()]).toEqual([503, [CLEARED]]);
+  });
+
   it.each([["another site", "https://example.test"], ["no origin", null]])("refuses %s, and changes nothing", async (_name, origin) => {
     const response = await end({ origin });
     expect([response.status, response.headers.getSetCookie(), calls]).toEqual([403, [], []]);
@@ -82,6 +96,8 @@ describe("a reset that someone left open", () => {
   it("ends when another person signs in, who is then signed in as usual", async () => {
     const response = await signIn();
     expect([response.status, await response.json(), response.headers.getSetCookie()]).toEqual([200, { authenticated: true }, [CLEARED]]);
+    expect(sent().filter(([what]) => what === LOCAL)).toEqual([]);
+    await afterwards();
     expect(sent().filter(([what]) => what === LOCAL)).toEqual([[LOCAL, token]]);
     expect(signedInCookie()).toBe(true);
     expect((await (await GET(ask("GET", "/recovery", { cookie: null }))).json()).ready).toBe(false);
@@ -91,25 +107,58 @@ describe("a reset that someone left open", () => {
     const { access } = await signInAs(victim);
     const response = await DELETE(ask("DELETE", `?account=${victim.id}`));
     expect([response.status, response.headers.getSetCookie()]).toEqual([204, [CLEARED]]);
-    expect(sent()).toEqual([["GET user", access], [LOCAL, access], [LOCAL, token]]);
+    expect(sent()).toEqual([["GET user", access], [LOCAL, access]]);
+    await afterwards();
+    expect(sent().slice(2)).toEqual([[LOCAL, token]]);
     expect(signedInCookie()).toBe(false);
   });
 
   it("ends when nobody was signed in and sign-out is pressed", async () => {
     expect((await DELETE(ask("DELETE"))).headers.getSetCookie()).toEqual([CLEARED]);
+    await afterwards();
     expect(sent()).toEqual([[LOCAL, token]]);
+  });
+
+  it.each([["nobody is signed in", null], ["the sign-in has ended", refusal(403, "session_not_found")]])("ends when “every device” is pressed but %s, which is a 401", async (_name, reply) => {
+    if (reply) { await signInAs(victim); replies.set("POST logout?scope=global", reply); }
+    const response = await DELETE(ask("DELETE", `?scope=everywhere&account=${victim.id}`));
+    expect([response.status, response.headers.getSetCookie(), written]).toEqual([401, [CLEARED], []]);
+    await afterwards();
+    expect(sent().filter(([what]) => what === LOCAL)).toEqual([[LOCAL, token]]);
+  });
+
+  it("does not hold up a sign-in or a sign-out when Auth never answers for it", async () => {
+    replies.set(LOCAL, silent);
+    const signedIn = await signIn();
+    expect([signedIn.status, signedIn.headers.getSetCookie(), signedInCookie()]).toEqual([200, [CLEARED], true]);
+    replies.set(LOCAL, [() => new Response(null, { status: 204 }), silent]);
+    const out = await DELETE(ask("DELETE", `?account=${victim.id}`));
+    expect([out.status, out.headers.getSetCookie(), signedInCookie()]).toEqual([204, [CLEARED], false]);
+    replies.set(LOCAL, silent);
+    vi.useFakeTimers();
+    const work = afterwards();
+    await vi.advanceTimersByTimeAsync(5000);
+    await work;
+    expect(lines()).toHaveLength(2);
+  });
+
+  it("leaves nothing to do afterwards when no reset is open", async () => {
+    expect((await POST(ask("POST", "", { cookie: null, body: { email: victim.email, password: victim.password } }))).status).toBe(200);
+    expect(later).toEqual([]);
   });
 
   it.each([["down", refusal(502)], ["unreachable", unreachable]])("never stops a sign-in or a sign-out while Auth is %s for it, and tells the operator", async (_name, reply) => {
     replies.set(LOCAL, reply);
     const signedIn = await signIn();
     expect([signedIn.status, signedIn.headers.getSetCookie(), signedInCookie()]).toEqual([200, [CLEARED], true]);
+    await afterwards();
     expect(lines()).toHaveLength(1);
     expect(log).toHaveBeenCalledWith(LEFT_OPEN, { status: expect.toSatisfy((status) => status === null || typeof status === "number"), code: expect.toSatisfy((code) => code === null || typeof code === "string") });
     expect(JSON.stringify(log.mock.calls)).not.toContain(token);
     replies.set(LOCAL, [() => new Response(null, { status: 204 }), reply as () => Response]);
     const out = await DELETE(ask("DELETE", `?account=${victim.id}`));
     expect([out.status, out.headers.getSetCookie(), signedInCookie()]).toEqual([204, [CLEARED], false]);
+    await afterwards();
     expect(lines()).toHaveLength(2);
   });
 

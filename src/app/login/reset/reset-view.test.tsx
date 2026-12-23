@@ -79,18 +79,19 @@ describe("the page an emailed link opens", () => {
     try {
       await open();
       const replace = vi.spyOn(window.history, "replaceState");
-      vi.runOnlyPendingTimers();
+      vi.advanceTimersByTime(0);
       expect(replace).toHaveBeenCalledExactlyOnceWith(null, "", "/login/reset");
     } finally { vi.useRealTimers(); }
   });
 
-  it("takes a link that is pasted into the open page, which does not load again", async () => {
-    fetch.mockResolvedValueOnce(Response.json({ ready: false, email: null }));
-    await open("");
-    window.history.replaceState(null, "", `/login/reset${LINK}`);
-    await act(async () => { window.dispatchEvent(new Event("hashchange")); });
-    expect(address()).toBe("/login/reset");
-    expect(container.querySelector('button[type="submit"]')!.textContent).toBe("Continue");
+  it.each([["the same token, written back by the router, goes", LINK, "/login/reset"], ["another link, pasted since, stays", "#token_hash=another_hash_0123456789", "/login/reset#token_hash=another_hash_0123456789"]])("looks at the address once more after it opened: %s", async (_name, now, left) => {
+    vi.useFakeTimers();
+    try {
+      await open();
+      window.history.replaceState(null, "", `/login/reset${now}`);
+      vi.advanceTimersByTime(0);
+      expect(address()).toBe(left);
+    } finally { vi.useRealTimers(); }
   });
 
   it.each(["", "#token_hash=short", `#token_hash=${TOKEN}&token_hash=${TOKEN}`, "#token_hash=%3Cscript%3Ealert(1)%3C/script%3E"])("asks for the email's link when the address has no usable token and no reset is open: %s", async (link) => {

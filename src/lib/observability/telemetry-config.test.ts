@@ -43,6 +43,25 @@ describe("telemetry configuration", () => {
     expect(beforeSend(event(), {})).toMatchObject({ transaction: "GET /login/reset", request: { query_string: "token_hash=[removed]&next=1" } });
   });
 
+  it("finds a token beside its name, and copies what it may not change", async () => {
+    await import("../../../sentry.server.config");
+    const { beforeSend, beforeSendLog } = sentry.init.mock.calls[0][0];
+    const circle: Record<string, unknown> = { note: `?token_hash=${TOKEN}` };
+    circle.self = circle;
+    const event = Object.freeze({
+      request: Object.freeze({ query_string: Object.freeze([Object.freeze(["token_hash", TOKEN]), Object.freeze(["next", "1"])]), data: TOKEN }),
+      extra: Object.freeze({ fields: [{ name: "token_hash", value: TOKEN }, { key: "access_token", value: TOKEN }, { name: "table", value: "4" }], get address() { return `/login/reset?token_hash=${TOKEN}`; }, page: new URL(`https://app.example.test/?token_hash=${TOKEN}`), at: new Date(0), none: null }),
+    });
+    const sent = beforeSend(event, {});
+    expect(JSON.stringify(sent)).not.toContain(TOKEN);
+    expect(sent).toEqual({
+      request: { query_string: [["token_hash", "[removed]"], ["next", "1"]] },
+      extra: { fields: [{ name: "token_hash", value: "[removed]" }, { key: "access_token", value: "[removed]" }, { name: "table", value: "4" }], address: "/login/reset?token_hash=[removed]", page: "https://app.example.test/?token_hash=[removed]", at: "1970-01-01T00:00:00.000Z", none: null },
+    });
+    const log = beforeSendLog(circle);
+    expect([log.note, log.self === log]).toEqual(["?token_hash=[removed]", true]);
+  });
+
   it("starts the local observer once on the Node server and forwards uncaught errors to it", async () => {
     vi.stubEnv("NEXT_RUNTIME", "nodejs");
     const { register, onRequestError } = await import("../../../instrumentation");
