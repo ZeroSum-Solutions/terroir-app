@@ -3,7 +3,7 @@
 // older). No helper prints a key or a connection secret.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { CANDIDATE, REPO_ROOT, assertCandidateApiUrl, assertCandidateDbUrl } from "../local/candidate-target.mjs";
@@ -21,7 +21,7 @@ export const DB_CONTAINER = `supabase_db_${CANDIDATE.project}`;
 // REST, Kong, Realtime and the mailbox stay on.
 export const EXCLUDED_SERVICES = ["studio", "edge-runtime", "imgproxy", "vector", "logflare", "supavisor", "postgres-meta"];
 
-/** Staged Supabase workdir: the exact config and an empty migrations folder. */
+/** Staged Supabase workdir: the exact config, the email templates it names and an empty migrations folder. */
 export function workdirFor(home) {
   return resolve(home, ".cache/terroir-rebuild/bootstrap-workdir");
 }
@@ -36,6 +36,8 @@ export function materializeWorkdir(home) {
   if (!readFileSync(source).equals(readFileSync(target))) {
     throw new Error("REFUSING: the staged config.toml differs from supabase/config.toml.");
   }
+  // The CLI refuses the whole config when a template that it names is missing.
+  cpSync(resolve(REPO_ROOT, "supabase/templates"), resolve(workdir, "supabase/templates"), { recursive: true });
   return workdir;
 }
 

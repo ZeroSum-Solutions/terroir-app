@@ -87,7 +87,7 @@ const DESTINATION_FIELDS = new Set([
 
 // SHA-256 of the ordered active section/assignment projection. Comments and blank
 // lines are excluded; every active key and value is pinned for review.
-const EXPECTED_ACTIVE_CONFIG_SHA256 = "3d16563df9859ac00bc8e6551d9f7277d0a1096bf0e0a69730eb902950328e05";
+const EXPECTED_ACTIVE_CONFIG_SHA256 = "b8014efca975d692ad10ca504f4c6cd6584d00b523eab1c81cf4b1ab8941b79f";
 
 function isSecurityRelevantConfigField(field) {
   return field === "enabled" || field === "port" || field.endsWith("_port") ||
@@ -181,6 +181,8 @@ export function assertCleanProcessEnvironment() {
   if (process.env.CI === "1") allowed.add("CI");
   // candidate-env.sh forwards TERROIR_AGENT_MODEL only for the keyless guided demo.
   if (process.env.TERROIR_AGENT_MODEL === "guided-demo") allowed.add("TERROIR_AGENT_MODEL");
+  // And the password reset switch only as its exact opt-in value.
+  if (process.env.TERROIR_PASSWORD_RESET === "on") allowed.add("TERROIR_PASSWORD_RESET");
   if (Object.keys(process.env).some((key) => !allowed.has(key))) {
     throw new Error("REFUSING: launch through candidate-env.sh with a clean process environment.");
   }

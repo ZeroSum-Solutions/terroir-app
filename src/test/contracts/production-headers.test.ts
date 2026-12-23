@@ -96,5 +96,10 @@ describe("headers a client receives from a production build", () => {
     const link = await get("/auth/confirm");
     expect(link.status).toBe(404);
     expectSharedHeaders(link, "no-referrer");
+    for (const pathname of ["/login/reset", "/login/reset/?token_hash=x", "/login/reset/x?token_hash=x"]) {
+      const reset = await get(pathname, { "Sec-Fetch-Dest": "document" });
+      expect(reset.status, pathname).toBe(pathname === "/login/reset" ? 200 : 404);
+      expectSharedHeaders(reset, "no-referrer");
+    }
   });
 });

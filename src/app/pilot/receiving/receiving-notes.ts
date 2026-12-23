@@ -9,6 +9,8 @@ export const NOTE = {
   wineAdded: "The wine is on the wine list now and chosen for this receipt. Nothing is in stock yet.",
   noneAccepted: "None accepted. Nothing was added to stock.",
 } as const;
+/** A warning, not a note: the list holds as many receipts as it keeps. */
+export const LIST_FULL = "The list already holds 100 receipts, the most it keeps. Clear the list before adding another.";
 
 const NOTES = new Set<string>(Object.values(NOTE));
 export const isNote = (notice: string) => NOTES.has(notice);

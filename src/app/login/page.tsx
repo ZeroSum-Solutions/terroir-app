@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ListChecks, PackageOpen, Wine } from "lucide-react";
 import { LitRackMark } from "@/components/terroir-ui/lit-rack-mark";
 import { safeNext } from "@/lib/api/safe-redirect";
+import { passwordResetOn } from "@/lib/auth/password-reset-switch";
 import { authErrorMessage } from "@/lib/auth/redirects";
 import { PasswordForm } from "./password-form";
 
@@ -34,7 +35,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Search
           <h1 id="login-heading" className="font-serif text-heading-sm tracking-tight text-ink">Sign in to Terroir</h1>
           <p className="mt-xs text-body-sm text-ink-soft">Use the work email and password your venue gave you.</p>
           <div className="mt-lg">
-            <PasswordForm nextPath={safePostLoginPath} initialError={error} />
+            <PasswordForm nextPath={safePostLoginPath} initialError={error} passwordReset={passwordResetOn()} />
           </div>
           <div className="mt-lg border-t border-rule pt-md">
             <p className="text-body-sm text-ink-soft">New to Terroir? Look around with sample wines first. Nothing in the tour is real or saved.</p>

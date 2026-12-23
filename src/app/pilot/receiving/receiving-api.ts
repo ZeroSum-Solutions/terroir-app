@@ -249,3 +249,13 @@ export async function submitReceipt(
     return { kind: "error", message: UNAVAILABLE_MESSAGE };
   }
 }
+
+/**
+ * A search typed by hand or taken from a list. The lookup knows sizes but not packages, so a last "bottle" after the size is
+ * left out of what is asked, and a can or a pouch of that size is then not what was asked for.
+ */
+export async function searchByHand(scope: PilotScopeView, query: string): Promise<LookupOutcome> {
+  const words = query.replace(/(\d\s*(?:ml|l))\s+bottle\s*$/i, "$1"), outcome = await lookupProduct(scope, words);
+  const wrongPackage = words !== query && outcome.kind === "result" && outcome.result.kind === "exact" && outcome.result.candidate.packageKind !== "bottle";
+  return wrongPackage ? { kind: "result", result: { kind: "not_found", confirmable: false } } : outcome;
+}

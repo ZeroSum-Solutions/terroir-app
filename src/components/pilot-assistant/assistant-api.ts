@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { anyProposalViewSchema, type AnyProposalView } from "@/domains/agents";
 import type { StoredTurn, TurnResult } from "@/domains/agents/conversation";
+import { readFetch } from "@/lib/pilot/read-fetch";
 
 export type AssistantScope = { businessId: string; venueId: string; venueName?: string };
 export type AssistantEntityKind = "bottle" | "wine" | "package" | "delivery" | "count";
@@ -130,7 +131,8 @@ async function fetchJson(
   signal?: AbortSignal,
 ): Promise<{ ok: true; body: unknown } | { ok: false; outcome: AssistantApiErrorOutcome }> {
   try {
-    const response = await fetch(url, { ...init, cache: "no-store", signal });
+    // A read has a time limit and waits out a sign-out; a write is never cut short.
+    const response = init.method === "GET" ? await readFetch(url, { method: "GET", headers: init.headers, cache: "no-store", signal }) : await fetch(url, { ...init, cache: "no-store", signal });
     let body: unknown = null;
     try { body = await response.json(); } catch { body = null; }
     signal?.throwIfAborted();
