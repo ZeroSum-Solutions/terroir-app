@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { readFetch } from "@/lib/pilot/read-fetch";
 import { scopeQuery } from "./physical-client-api";
 
 /**
@@ -27,7 +28,7 @@ export function VenueAccessProvider({ children }: { children: ReactNode }) {
   }, [retry]);
   useEffect(() => {
     const controller = new AbortController();
-    void fetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal }).then(async response => {
+    void readFetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal }).then(async response => {
       const parsed = workspacesSchema.safeParse(await response.json().catch(() => null));
       if (controller.signal.aborted) return;
       setResult({ epoch, read: response.ok && parsed.success ? { state: "ready", contexts: parsed.data.contexts } : { state: "unavailable" } });

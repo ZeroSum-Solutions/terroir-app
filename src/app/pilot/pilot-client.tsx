@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { workspacesSchema, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { announcePilotSessionChange, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { readFetch } from "@/lib/pilot/read-fetch";
+import { useRetryOnReconnect } from "./shell/connection-notice";
 import { WorkspaceHome } from "./home/workspace-home";
 import { PressButton } from "@/components/terroir-ui/press-button";
 
@@ -28,7 +30,7 @@ export function PilotClient() {
     readController.current?.abort(); const controller = new AbortController(); readController.current = controller;
     setState({ kind: "loading" }); setSelection(null);
     try {
-      const response = await fetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal });
+      const response = await readFetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal });
       const parsed = response.ok ? workspacesSchema.safeParse(await response.json().catch(() => null)) : null;
       if (epoch !== generation.current) return;
       setState(response.status === 401 ? { kind: "signed-out" } : response.status === 403 ? { kind: "denied" } : response.ok && parsed?.success ? { kind: "ready", contexts: parsed.data.contexts } : { kind: "unavailable" });
@@ -41,6 +43,7 @@ export function PilotClient() {
     window.addEventListener("terroir:session-changed", changed);
     return () => { active = false; requests.current++; controller.current?.abort(); window.removeEventListener("terroir:session-changed", changed); };
   }, [load]);
+  useRetryOnReconnect(state.kind === "unavailable", () => void load());
   useEffect(() => { if (interacted.current) headingRef.current?.focus(); }, [state.kind, selection]);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {

@@ -6,6 +6,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CountProposalView, ProposalView } from "@/domains/agents";
 import { loadCountProposals } from "../count/variance-review";
 import { loadProposals, scopeQuery, type ProposalLoad, type VenueSelection } from "./today-api";
+import { useRetryOnReconnect } from "../shell/connection-notice";
 import { TodayInbox, type CountProposalItem } from "./today-inbox";
 import { useVenueCapabilities } from "./today-access";
 import { LIST_LIMIT, TodayEmpty, TodaySummary, summaryText } from "./today-summary";
@@ -131,6 +132,7 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
   }, []);
 
   const refresh = useCallback(() => setAttempt((n) => n + 1), []);
+  useRetryOnReconnect(load?.kind === "unavailable", refresh);
   const openAssistant = useCallback(() => {
     window.dispatchEvent(new CustomEvent("terroir:open-assistant"));
   }, []);

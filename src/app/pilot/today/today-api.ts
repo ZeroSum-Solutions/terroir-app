@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { proposalCostSchema, proposalListSchema, proposalViewSchema, type ProposalCost, type ProposalView } from "@/domains/agents";
+import { readFetch } from "@/lib/pilot/read-fetch";
 
 export type VenueSelection = { businessId: string; venueId: string };
 const contextSchema = z.object({ businessId: z.string(), venueId: z.string(), businessName: z.string(), venueName: z.string() });
@@ -23,7 +24,7 @@ export function scopeQuery(selection?: VenueSelection): string {
 
 export async function loadProposals(selection?: VenueSelection, signal?: AbortSignal): Promise<ProposalLoad> {
   try {
-    const response = await fetch(`${BASE}${scopeQuery(selection)}`, { signal, cache: "no-store" });
+    const response = await readFetch(`${BASE}${scopeQuery(selection)}`, { signal, cache: "no-store" });
     if (response.status === 401) return { kind: "signed-out" };
     if (response.status === 403) return { kind: "denied" };
     const body: unknown = await response.json();

@@ -8,6 +8,8 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { selectedWorkspace, workspacesSchema, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { installPilotSessionBridge, isPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { readFetch } from "@/lib/pilot/read-fetch";
+import { useRetryOnReconnect } from "./shell/connection-notice";
 import { AskTerroirButton, GlobalAskDrawer, firstPath, isAskAvailable, manageEntries, workEntries, type NavigationEntry } from "./shell";
 import { useSettingsMenu } from "./shell/settings-menu";
 import { useWideLayout } from "./shell/use-wide-layout";
@@ -56,7 +58,7 @@ export function WorkspaceNavigation() {
   useEffect(() => {
     if (pathname === "/pilot/design" || pathname.startsWith("/pilot/design/")) return;
     const controller = new AbortController();
-    void fetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal }).then(async (response) => {
+    void readFetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal }).then(async (response) => {
       if (controller.signal.aborted) return;
       if (response.status === 401) { setState({ kind: "signed-out" }); return; }
       // Signed in, with no access to anything yet: an answer, not a failure.
@@ -67,6 +69,8 @@ export function WorkspaceNavigation() {
     }).catch(() => { if (!controller.signal.aborted) setState({ kind: "unavailable" }); });
     return () => controller.abort();
   }, [pathname, sessionRevision]);
+
+  useRetryOnReconnect(state.kind === "unavailable", () => setSessionRevision((value) => value + 1));
 
   const ready = state.kind === "ready" && state.sessionRevision === sessionRevision;
   const contexts = ready ? state.contexts : [];

@@ -3,6 +3,7 @@ import { workspaceHref } from "@/domains/personas/workspace-context";
 import { collectionWorkspaceSchema } from "@/domains/pilot/collection/contract";
 import { receivingScopeSchema } from "@/domains/pilot/receiving/review-draft";
 import { adviceWorkspaceSchema } from "@/domains/pilot/advice/contract";
+import { readFetch } from "@/lib/pilot/read-fetch";
 import { loadStock } from "../service/physical-client-api";
 import { loadReceivingContext } from "../receiving/receiving-api";
 import { readPendingReceipt } from "../receiving/pending-receipt";
@@ -17,7 +18,7 @@ export async function loadRecoveryOverview(context: WorkspaceContext, signal: Ab
   const query = workspaceHref("/pilot/discovery", context).split("?")[1];
   const storage = () => { try { return readOnlyStorage(globalThis.localStorage); } catch { return null; } };
   const work: Promise<Group>[] = [];
-  async function readJson(path: string) { const response = await fetch(`${path}?${query}`, { cache: "no-store", signal }); if (!response.ok) throw new Error("recovery_access_unavailable"); return response.json(); }
+  async function readJson(path: string) { const response = await readFetch(`${path}?${query}`, { cache: "no-store", signal }); if (!response.ok) throw new Error("recovery_access_unavailable"); return response.json(); }
   if (context.kind === "business" && (context.capabilities.service || context.capabilities.count)) {
     work.push((async () => {
       const defaults = [ ...(context.capabilities.service ? [row("Service", "/pilot/service")] : []), ...(context.capabilities.count ? [row("Count", "/pilot/count"), row("Sales records", "/pilot/count")] : []) ];

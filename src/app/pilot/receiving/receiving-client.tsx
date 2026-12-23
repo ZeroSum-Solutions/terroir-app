@@ -3,6 +3,7 @@ import styles from "../service/pilot-flow.module.css";
 
 import { useEffect, useRef } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { useRetryOnReconnect } from "../shell/connection-notice";
 import { CsvReview } from "./csv-review";
 import { ReceiptHistory } from "./receipt-history";
 import { isNote } from "./receiving-notes";
@@ -43,6 +44,8 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
   const resultHeadingRef = useRef<HTMLHeadingElement>(null);
   const resultKey = recorded ? "recorded" : attempt ? "attempt" : lookup?.kind === "ambiguous" ? "ambiguous" : null;
   useEffect(() => { if (resultKey) resultHeadingRef.current?.focus(); }, [resultKey]);
+
+  useRetryOnReconnect(context.kind === "unavailable" && !accessSuspended, () => void reloadContext());
 
   if (accessSuspended) return <section aria-label="Checking receiving access" className={PANEL}>
     <p role="status" className="text-body text-grey">{context.kind === "loading" ? "Checking your access…" : "Your access can’t be checked right now. Your latest entries are kept on this screen."}</p>

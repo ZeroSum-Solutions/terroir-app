@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readFetch } from "@/lib/pilot/read-fetch";
 import type { ReceiptCost } from "@/domains/pilot/receiving/cost";
 import { receiptSubmissionSchema } from "@/domains/pilot/receiving/review-draft";
 
@@ -131,7 +132,7 @@ export async function loadReceivingContext(
   context?: { businessId: string; venueId: string },
 ): Promise<ContextState> {
   try {
-    const response = await fetch(`/api/pilot/catalog${scopeQuery(context, "limit=1")}`, {
+    const response = await readFetch(`/api/pilot/catalog${scopeQuery(context, "limit=1")}`, {
       method: "GET",
       cache: "no-store",
     });

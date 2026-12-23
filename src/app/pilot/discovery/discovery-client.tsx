@@ -9,6 +9,7 @@ import { availableCandidates, searchCandidates, selectedCandidates, shortlistCon
 import { loadDiscovery,requestAdvice,recheckWine,submitAssertion } from "./discovery-api";
 import type { z } from "zod";
 import { venueTimeInSentence } from "../today/venue-time";
+import { useRetryOnReconnect } from "../shell/connection-notice";
 import { wineLabel } from "./discovery-words";
 import { StockList } from "./stock-list";
 import { AdvicePanel, AdviceResult } from "./advice-panel";
@@ -71,6 +72,7 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
    if(saved&&sameSession&&!heldDrafts.current.has(adviceStorageKey(journal.request.scope))&&draftRef.current&&sameAdviceScope(draftRef.current.scope,journal.request.scope)&&sameAdviceJournalIdentity(draftRef.current.journal,journal)){draftRef.current=retained;draftRawRef.current=JSON.stringify(retained);setDraft(retained);releaseDraft(retained);}
    if(epoch===generation.current){if(!saved)setBlocked(true);else{draftRef.current=retained;setDraft(retained);}busyRef.current=false;setBusy(false);if(outcome.status==="confirmed"&&saved)setRevision(v=>v+1);}
  }
+ useRetryOnReconnect(!workspace&&Boolean(error)&&!unretained,()=>setRevision(v=>v+1));
  if(!workspace)return <section aria-live="polite" className="rounded-card border border-rule bg-surface p-md shadow-card">
 <p className="break-words">{error||"Loading wines in stock…"}</p>{unretained&&<p className="mt-xs">{UNRETAINED}</p>}{error&&<div className="mt-sm flex flex-wrap gap-sm"><PressButton onClick={()=>setRevision(v=>v+1)}>Try again</PressButton><PressButton onClick={()=>{if(requestWorkspaceNavigation("/pilot"))router.push("/pilot");}}>Go to sign-in</PressButton></div>}</section>;
  const pending=draft?.journal?.status==="uncertain";

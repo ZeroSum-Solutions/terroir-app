@@ -1,9 +1,10 @@
 import { z } from "zod";
+import { readFetch } from "@/lib/pilot/read-fetch";
 import { correctionSubmissionSchema, matchingCorrection, operationResultViewSchema, receiptHistorySchema, type CorrectionSubmission } from "@/domains/pilot/receiving/history";
 import { receivingScopeSchema, type ReceivingScope } from "@/domains/pilot/receiving/review-draft";
 export function receivingScopeQuery(scope: { businessId: string; venueId: string }) { return `?businessId=${encodeURIComponent(scope.businessId)}&venueId=${encodeURIComponent(scope.venueId)}`; }
 export async function loadReceiptHistory(scope: ReceivingScope, signal?: AbortSignal) {
-  const response = await fetch(`/api/pilot/receiving/history${receivingScopeQuery(scope)}`, { cache: "no-store", signal });
+  const response = await readFetch(`/api/pilot/receiving/history${receivingScopeQuery(scope)}`, { cache: "no-store", signal });
   if (!response.ok) throw new Error("history_unavailable"); const value = receiptHistorySchema.parse(await response.json());
   if (JSON.stringify(value.scope) !== JSON.stringify(scope) || value.rows.some((row) => row.businessId !== scope.businessId || row.venueId !== scope.venueId)) throw new Error("history_scope_mismatch"); return value;
 }
