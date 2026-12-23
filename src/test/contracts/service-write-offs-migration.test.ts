@@ -81,3 +81,26 @@ describe("migration 0176 against its sources", () => {
     expect(count(list(COMP_REASONS))).toBe(3);
   });
 });
+
+/** 0177 replaces three 0176 functions. Everything outside the named guards must stay 0176, word for word. */
+describe("migration 0177 against 0176", () => {
+  const next = sql("migrations", "0177_write_off_guards.sql"), back = sql("migrations", "down", "0177_write_off_guards.down.sql");
+  const body = (text: string, name: string, end: string) => section(text, `function ${name}(`, end);
+  const replaced: [string, string, string[]][] = [
+    ["stock_internal.reason_note_valid", "$$;", ["p_command->>'note' ~ '[^[:space:]]'"]],
+    ["public.pilot_commit_write_off", "end $$;", ["counted.event_kind='sealed_count'", "counted.recorded_at>original.recorded_at"]],
+    ["stock_internal.check_bottle_disposal", "end $$;", ["public.stock_conversions", "m.receipt_id is distinct from lineage", "e.occurred_at is distinct from o.committed_at"]],
+  ];
+  it.each(replaced)("%s adds only its guard, and the down file puts 0176 back", (name, end, guards) => {
+    const before = body(up, name, end), after = body(next, name, end);
+    expect(body(back, name, end)).toBe(before);
+    for (const guard of guards) { expect(after).toContain(guard); expect(before).not.toContain(guard); }
+    // The guards add lines or widen a line; no other 0176 line may go.
+    const kept = new Set(after.split("\n")), gone = before.split("\n").filter((line) => !kept.has(line));
+    expect(gone.length).toBeLessThanOrEqual(4);
+  });
+  it("restores the 0176 comp note check", () => {
+    expect(back).toContain(section(up, "check(note is null or", ",\n"));
+    expect(next).toContain("check(note is null or (note ~ '[^[:space:]]' and char_length(note)<=500))");
+  });
+});

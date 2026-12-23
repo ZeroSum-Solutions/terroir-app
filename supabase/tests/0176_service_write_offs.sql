@@ -211,6 +211,28 @@ select throws_ok($$insert into public.pilot_pour_comps(id,owner_tenant_id,venue_
 select throws_ok($$update public.pilot_pour_comps set reason_code='staff'$$,'23514','STOCK_HISTORY_IMMUTABLE','a comp row cannot change');
 select throws_ok($$delete from public.pilot_pour_comps$$,'23514','STOCK_HISTORY_IMMUTABLE','a comp row cannot be deleted');
 
+-- Every reason commits, not only the ones the cases above needed.
+insert into loss_results values('spoiled',pg_temp.dispose(80,pg_temp.command(80,6,'write_off','{"reason":"spoiled","note":null}')));
+select is(pg_temp.r('spoiled')->'postState'->>'status','closed','spoiled is a reason');
+insert into loss_results values('spilled',pg_temp.dispose(81,pg_temp.command(81,5,'write_off','{"reason":"spilled","note":"Synthetic tray"}')));
+select is(pg_temp.r('spilled')->'postState'->>'remainingMl','0','spilled is a reason, and any reason may carry a note');
+insert into loss_results values('staff',pg_temp.comp(82,'late-pour',50,'staff'));
+select is((select reason_code from public.pilot_pour_comps where pour_event_id=(pg_temp.r('late-pour')->>'eventId')::uuid),'staff','staff is a comp reason');
+
+-- A person with service access in two venues still cannot reach one venue's bottles through the other.
+insert into public.scope_grants(id,actor_id,tenant_id,tenant_kind,scope_kind,venue_id,role_label,can_service,granted_by_actor_id)
+ select 'f1768000-0000-4000-8000-0000000000f2',actor_id,tenant_id,tenant_kind,scope_kind,'f1535000-0000-4000-8000-000000000002',role_label,true,granted_by_actor_id
+ from public.scope_grants where id='f1536000-0000-4000-8000-000000000001';
+create function pg_temp.elsewhere(n integer,c jsonb) returns jsonb language sql as $$select public.pilot_commit_write_off('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000002',pg_temp.k(n),
+ c||'{"venueId":"f1535000-0000-4000-8000-000000000002"}'::jsonb)$$;
+select is(stock_internal.lock_physical_scope('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000002','service') is null,false,'the person has service access in the second venue');
+select throws_ok($$select pg_temp.elsewhere(90,pg_temp.command(90,7,'write_off','{"reason":"broken","note":null}'))$$,'22023','PHYSICAL_IDENTITY_MISMATCH','a bottle of another venue cannot be written off');
+select throws_ok($$select pg_temp.elsewhere(91,pg_temp.command(91,6,'undo',pg_temp.undo_extra(80,375,'sealed')))$$,'22023','PHYSICAL_IDENTITY_MISMATCH','a write-off of another venue cannot be undone');
+insert into loss_results values('other-venue-pour',pg_temp.dispose(92,pg_temp.command(92,7,'sell_bottle')));
+select throws_ok($$select public.pilot_commit_pour_comp('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000002',pg_temp.k(93),pg_temp.scope(93)||
+ jsonb_build_object('venueId','f1535000-0000-4000-8000-000000000002','bottleId',pg_temp.bottle(7),'pourEventId',pg_temp.r('other-venue-pour')->'eventId','amountMl',375,'kind','comp','reason','guest','note',null))$$,
+ '22023','POUR_COMP_UNAVAILABLE','a pour of another venue cannot be comped');
+
 -- The down migration refuses while rows exist. This is the guard of supabase/migrations/down/0176_service_write_offs.down.sql, word for word
 -- (src/test/contracts/service-write-offs-migration.test.ts compares them). db:test:rollback runs the whole file on a database without rows.
 select throws_ok($down$
