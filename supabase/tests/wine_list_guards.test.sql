@@ -205,7 +205,9 @@ select throws_ok(format($$select pg_temp.replace_with(51,'gamma',pg_temp.wine(%L
  ('Imported Rouge','an imported wine on the list is not listed a second time'),('imported  ROUGE','whatever the case and spaces'),('Imported Blanc','a removed one is not listed again past its removal'),
  ('Beta','nor is a wine somebody typed'),('οίνος','the two forms of a Greek letter are one name'),('ΟΊΝΟΣ','in capitals too'),('Two Words','and one kind of space is as good as another'),
  ('Cuvee Rouge No 1','accents, a dash and a digit next to a letter do not make another wine: Receiving could not tell the two apart'),('L Ete','nor past a removal'),
- ('Béta','nor against a wine somebody typed')) c(wine,label);
+ ('Béta','nor against a wine somebody typed'),('Cuvée－Rouge No1','a full-width dash is a dash'),('（Cuvée） Rouge！ No1','so are full-width brackets'),
+ ('Cuvée ★ Rouge 🍷 No1 €','and a symbol is no name')) c(wine,label);
+select throws_ok($$select pg_temp.replace_with(51,'gamma',pg_temp.wine('House Red')||'{"volumeMl":20000}','{"state":"new"}')$$,'PT409','LIST_TARGET_EXISTS','nor does a bottle of the size of a keg that is here: Receiving does not see the difference');
 select throws_ok($$select pg_temp.replace_with(51,'gamma',pg_temp.wine('Estate Beta')||'{"producer":"Guard"}','{"state":"new"}')$$,'PT409','LIST_TARGET_EXISTS','nor does moving a word from the producer to the wine');
 reset role;
 select is((select count(*)::integer from list_internal.targets(pg_temp.id('business'),pg_temp.id('venue'),c.wine,current_date)),c.found,c.label) from (values
@@ -215,7 +217,8 @@ select is((select count(*)::integer from list_internal.targets(pg_temp.id('busin
  (pg_temp.wine('Κρασί'),0,'two names in Greek letters are two wines'),(pg_temp.wine('Ο ί ν ο σ'),0,'and so are other words of the same letters')) c(wine,found,label);
 -- The name as Receiving makes it (answers.test.ts has the same cases for its side).
 select is(list_internal.bottle_key(c.producer,c.wine,c.kind,c.year,750),c.answer,'a bottle reads as '||c.answer) from (values
- ('Domaine d’Été','Cuvée "No1"','year',2020,'domaine d ete cuvee no 1 2020 750 ml'),(' A&B ','3B1','non_vintage',null,'a b 3 b 1 nv 750 ml'),('X','Y','unknown',null,'x y unknown 750 ml')) c(producer,wine,kind,year,answer);
+ ('Domaine d’Été','Cuvée "No1"','year',2020,'domaine d ete cuvee no 1 2020 750 ml'),(' A&B ','3B1','non_vintage',null,'a b 3 b 1 nv 750 ml'),('X','Y','unknown',null,'x y unknown 750 ml'),
+ ('Viña 1ª','Nº2－（Tinto）★🍷€','year',2020,'vina 1 n 2 tinto 2020 750 ml')) c(producer,wine,kind,year,answer);
 set local role authenticated;
 select throws_ok($$select pg_temp.replace_with(51,'gamma',pg_temp.wine('Imported Rouge'),jsonb_build_object('state','listed','approvalId',pg_temp.id('import')))$$,'PT409','LIST_TARGET_EXISTS','a target seen as it is says so');
 select throws_ok($$select pg_temp.replace_with(51,'gamma',pg_temp.wine('Imported Blanc'),jsonb_build_object('state','removed','approvalId',pg_temp.id('import-off')))$$,'PT409','LIST_TARGET_EXISTS','a removed one as well');

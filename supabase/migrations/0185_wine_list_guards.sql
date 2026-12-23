@@ -80,26 +80,28 @@ language sql immutable set search_path='' as $$
   else p->'state' in ('"listed"'::jsonb,'"removed"'::jsonb) and jsonb_typeof(p->'approvalId')='string'
    and p->>'approvalId' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' end $$;
 
--- A bottle as Receiving finds it (src/domains/pilot/receiving/lookup.ts): producer, name, vintage and size in one line, without
--- case, accents or punctuation, digits apart from letters. Two that read the same here cannot be told apart there. Letters that
--- do not reduce to a to z (Greek, but also ø, æ or ß) are kept, unlike there: two wines with Greek names are not the same
--- wine. One sigma.
+-- A wine as Receiving finds it (src/domains/pilot/receiving/lookup.ts): producer, name, vintage and size in one line, without
+-- case or accents, digits apart from letters, and a space for every other character: punctuation, symbols, full-width forms of
+-- them, ª, º and raised letters. Two that read the same here cannot be told apart there. Letters that do not reduce to a to z
+-- (Greek, but also ø, æ or ß) are kept, unlike there: two wines with Greek names are not the same wine. One sigma. What is a
+-- letter is asked of ICU, so the answer does not depend on the locale of the database.
 create function list_internal.bottle_key(p_producer text,p_wine text,p_vintage_kind text,p_vintage_year integer,p_volume_ml integer) returns text
 language sql immutable set search_path='' as $$
  select btrim(regexp_replace(regexp_replace(regexp_replace(
-  replace(lower(regexp_replace(normalize(p_producer||' '||p_wine||' '||case p_vintage_kind when 'year' then p_vintage_year::text when 'non_vintage' then 'nv' else 'unknown' end
-   ||' '||p_volume_ml::text||' ml',NFD),'[\u0300-\u036f]','','g')),chr(962),chr(963)),
+  replace(lower(regexp_replace(normalize((p_producer||' '||p_wine||' '||case p_vintage_kind when 'year' then p_vintage_year::text when 'non_vintage' then 'nv' else 'unknown' end
+   ||' '||p_volume_ml::text||' ml') collate pg_catalog."und-x-icu",NFD),'[\u0300-\u036f]','','g')),chr(962),chr(963)),
   '([0-9])([a-z])','\1 \2','g'),'([a-z])([0-9])','\1 \2','g'),
-  '[\u0001-\u002f\u003a-\u0060\u007b-\u00bf\u00d7\u00f7\u02b0-\u02ff\u1680\u2000-\u2bff\u2e00-\u2e7f\u3000-\u303f\ufeff]+',' ','g')) $$;
+  '([^[:alpha:]0-9]|[\u00aa\u00ba\u02b0-\u02ff])+',' ','g')) $$;
 
--- Every bottle that reads the same with an approval at the venue, from every source, past ones too, and what it is on that day.
+-- Every package that reads the same with an approval at the venue, from every source, past ones too, and what it is on that
+-- day. Of any kind: Receiving does not look at it, so a keg and a bottle of one size are one wine there.
 create function list_internal.targets(p_business_id uuid,p_venue_id uuid,p_wine jsonb,p_on date) returns table(package_id uuid,approval_id uuid,state text)
 language sql stable security definer set search_path='' as $$
  select distinct on (x.package_id) x.package_id,x.id,
   case when x.withdrawn_at is null and x.effective_from<=p_on and (x.effective_to is null or x.effective_to>=p_on) then 'listed' else 'removed' end
  from public.pilot_catalog_approvals x join public.pilot_packages k on k.id=x.package_id join public.pilot_releases r on r.id=k.release_id
  join public.pilot_wines w on w.id=r.wine_id join public.pilot_producers pr on pr.id=w.producer_id
- where x.business_id=p_business_id and x.venue_id=p_venue_id and k.package_kind='bottle' and k.volume_ml=(p_wine->>'volumeMl')::integer
+ where x.business_id=p_business_id and x.venue_id=p_venue_id and k.volume_ml=(p_wine->>'volumeMl')::integer
   and list_internal.bottle_key(pr.name,w.name,r.vintage_kind,r.vintage_year::integer,k.volume_ml::integer)
    =list_internal.bottle_key(p_wine->>'producer',p_wine->>'wine',p_wine->>'vintageKind',(p_wine->>'vintageYear')::integer,(p_wine->>'volumeMl')::integer)
  order by x.package_id,x.withdrawn_at desc nulls first,x.id $$;
@@ -135,7 +137,7 @@ begin
  and setup_internal.norm(normalize(old->>'wine',NFC))=setup_internal.norm(normalize(p_wine->>'wine',NFC))
  and old->>'vintageKind'=p_wine->>'vintageKind' and old->>'vintageYear' is not distinct from p_wine->>'vintageYear' and old->>'volumeMl'=p_wine->>'volumeMl' then
   raise exception using errcode='22023',message='LIST_SAME_WINE';end if;
- -- Every bottle this venue lists or ever listed, from every source. One that is here is never replaced into: the person
+ -- Everything this venue lists or ever listed, from every source and of every kind. One that is here is never replaced into: the person
  -- removes the wrong wine instead. What they saw decides only which refusal they get.
  select t.state,t.approval_id into target_state,target_approval from list_internal.targets(p_business_id,p_venue_id,p_wine,at_time::date) t where t.package_id<>a.package_id
   order by (t.state=p_target->>'state' and t.approval_id::text=p_target->>'approvalId') desc nulls last limit 1;

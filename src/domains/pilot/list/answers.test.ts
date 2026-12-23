@@ -27,7 +27,8 @@ describe("the same wine", () => {
 // 0185 refuses a correction that Receiving could not tell from another bottle. Its rule is written again in SQL
 // (list_internal.bottle_key): wine_list_guards.test.sql expects these same answers.
 describe("a bottle as Receiving reads it", () => {
-  it.each([["Domaine d’Été", "Cuvée \"No1\"", "year", 2020, "domaine d ete cuvee no 1 2020 750 ml"], [" A&B ", "3B1", "non_vintage", null, "a b 3 b 1 nv 750 ml"], ["X", "Y", "unknown", null, "x y unknown 750 ml"]] as const)(
+  it.each([["Domaine d’Été", "Cuvée \"No1\"", "year", 2020, "domaine d ete cuvee no 1 2020 750 ml"], [" A&B ", "3B1", "non_vintage", null, "a b 3 b 1 nv 750 ml"], ["X", "Y", "unknown", null, "x y unknown 750 ml"],
+    ["Viña 1ª", "Nº2－（Tinto）★🍷€", "year", 2020, "vina 1 n 2 tinto 2020 750 ml"]] as const)(
     "%s %s", (producerName, wineName, vintageKind, vintageYear, answer) => {
       expect(canonicalIdentityOf({ producerName, wineName, vintageKind, vintageYear, volumeMl: 750 } as Parameters<typeof canonicalIdentityOf>[0])).toBe(answer);
     });
