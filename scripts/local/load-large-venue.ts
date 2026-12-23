@@ -100,7 +100,8 @@ async function openBusiness(ops: GuardedOps, run: string, tenant: TenantName, wi
   const { data, error } = await client.from("scope_grants").select("actor_id").eq("tenant_id", made.businessId).is("revoked_at", null).limit(1);
   const actorId = (data as { actor_id?: unknown }[] | null)?.[0]?.actor_id;
   if (error || typeof actorId !== "string") throw new Error(`the ${tenant} load account has no access to its business`);
-  const listed = added.wines.map(({ packageId, approvalId }) => ({ packageId, approvalId }));
+  // In the order they were asked for: the first is the wine the questions name.
+  const listed = [...added.wines].sort((a, b) => a.line - b.line).map(({ packageId, approvalId }) => ({ packageId, approvalId }));
   return { client, userId, email, password, listed, scope: { actorId, tenantId: made.businessId, venueId: made.venueId } };
 }
 

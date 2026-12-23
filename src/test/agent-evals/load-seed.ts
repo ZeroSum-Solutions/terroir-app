@@ -2,7 +2,7 @@ import { custodyId } from "@/domains/custody/contract";
 import { sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
 
 import {
-  batches, matchItems, materializeItems, plannedTotals, receiptItems, saleItems, serviceGroups,
+  batches, leaveOpen, matchItems, materializeItems, plannedTotals, receiptItems, saleItems, serviceGroups,
   type Listed, type Scope, type SeedItem, type SeededBottle, type TenantName, type TenantSize, type Totals,
 } from "./load-plan";
 
@@ -107,7 +107,7 @@ export function seedTenant({ db, run, tenant, size, userId, scope, listed, now =
   };
   send("receipts", "receipt", batches(receiptItems(run, tenant, size, listed), 250));
   send("lots given bottles", "materialize", batches(materializeItems(run, tenant, readTrackedLots(db, scope, size)), Math.max(1, Math.floor(BOTTLES_PER_BATCH / size.tracked.packages))));
-  const bottles = readBottles(db, scope);
+  const bottles = leaveOpen(size, readBottles(db, scope), listed[0].packageId);
   send("bottle events", "service", batches(serviceGroups(run, tenant, size, scope, bottles), 150).map((group) => group.flat()));
   send("sales", "pos", batches(saleItems(run, tenant, size, bottles, now()), 500));
   send("matched sales", "pos", batches(matchItems(run, tenant, readMatches(db, scope, run, tenant, size, bottles)), 500));

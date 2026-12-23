@@ -86,6 +86,7 @@ describe("the seed", () => {
     expect(of(WRITES.materialize)).toHaveLength(input.size.tracked.receipts);
     expect(of(WRITES.service)).toHaveLength(plannedTotals(input.size).events);
     for (const batch of sent.filter((one) => one.write === WRITES.service)) expect(batch.items[0].command.kind).toBe("open");
+    expect(of(WRITES.service, "open")).toHaveLength(plannedTotals(input.size).finishedBottles + input.size.open);
     const pours = new Map(of(WRITES.service, "pour").map((item) => [item.key, item.command.bottleId]));
     const links = of(WRITES.pos, "link");
     expect(links).toHaveLength(input.size.matched);

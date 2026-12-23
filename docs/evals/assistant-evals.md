@@ -23,8 +23,9 @@ Each case is scored on behaviour only:
 - for every answer, where each cited reference came from (the provenance rule
   under "Checked in every case").
 
-The wording of the reply is never scored. A case that only changes the
-words of a reply cannot pass or fail.
+The style of a reply is never scored. The one exception to the words themselves: where a
+guided case states figures, the words around a number (sealed, open, short, expected) say
+what the number is, so changing those words fails the case until the scorer knows them.
 
 ## Run
 
@@ -360,7 +361,9 @@ wines of the synthetic world the answer names, and exactly its figures, each wit
 wine, place and role, such as `Synthetic Reserve at Rack 1: 4 sealed` or
 `Synthetic Reserve: -1500 ml` for 1,500 ml short (`turn-states-score.ts`). A year, a
 bottle size, a time or the number of a place is never taken for a figure. A figure the
-records do not say fails the case, and so does a number whose role is not known.
+records do not say fails the case, and so does a number whose role is not known. A wine
+goes by its name alone: two sizes or vintages of one name are not told apart, and no case
+that states figures has them.
 
 ## Cases: the live adapter
 
@@ -615,11 +618,10 @@ the number of people at the large business, `--rounds` (default 30) how often ea
 small-business read is timed. Exit code 0 is a pass, 1 a problem, 2 a run that could
 not finish. The JSON report goes to `test-results/load-large-venue.json` or `--out`.
 
-**A full run fails on a version without three screen changes.** Those are the stock read
-that leaves out finished bottles, the sales screen that reads a window of days, and the
-paged receipt screen. Without them the stock read stops at 10,000 bottles, the sales read
-at 10,000 bottle events and the receipt read at 5,000 lines, and the full size is over
-each. Until all three are in, only `--size trial` can be expected to pass. No full or
+**A full run fails on a version without two screen changes.** Those are the sales screen
+that reads a window of days and the paged receipt screen. Without them the sales read
+stops at 10,000 bottle events and the receipt read at 5,000 lines, and the full size is
+over both. Until both are in, only `--size trial` can be expected to pass. No full or
 trial run has been made on the local stack yet, and no limits are recorded.
 
 What a full run does:
@@ -668,6 +670,12 @@ bottle and keeps 5,950 deliveries of 2 as sealed packages: at most 6,740 rows. T
 6,200 deliveries all tracked by the bottle would need more than 12,000, and the assistant
 could not answer. A venue that reaches the limit needs a product change; this load does
 not test one.
+
+Under the limit an answer can still be partial. One lookup cites at most 200 records, so at
+full size "What's in stock?" names a few of the 120 wines and says that it isn't
+everything. The load accepts that answer: it checks that the seeded records it must name
+are there, not that the list is whole. One bottle of the first wine is left open so that an
+answer about open bottles has one to name.
 
 What it does not show:
 

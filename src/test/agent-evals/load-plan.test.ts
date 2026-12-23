@@ -7,7 +7,7 @@ import { SUMMARY_MAX_ROWS } from "@/domains/analytics/stock";
 import { SETUP_WINE_BATCH_LIMIT, wineLineSchema } from "@/domains/setup/onboarding-contract";
 
 import {
-  MARKERS, SIZES, batches, businessName, loadId, matchItems, materializeItems, mostSummaryRows, plannedTotals, receiptItems, saleItems, serviceGroups, wineLines,
+  MARKERS, SIZES, batches, businessName, leaveOpen, loadId, matchItems, materializeItems, mostSummaryRows, plannedTotals, receiptItems, saleItems, serviceGroups, wineLines,
   type Scope, type SeededBottle, type TenantName, type TenantSize,
 } from "./load-plan";
 
@@ -98,6 +98,16 @@ describe("the generator", () => {
     });
     expect(ends.filter((bottle) => bottle.status === "closed" && bottle.remainingMl === 0)).toHaveLength(size.poured + size.wasted);
     expect(ends.filter((bottle) => bottle.status === "open" && bottle.remainingMl === 600)).toHaveLength(size.open);
+  });
+
+  it("leaves a bottle of the first wine open, and loses no bottle", () => {
+    const size = SIZES.full.large, bottles = bottlesFor(size), first = listed[0].packageId;
+    const others = bottles.filter((bottle) => bottle.packageId !== first), mine = bottles.filter((bottle) => bottle.packageId === first);
+    const order = leaveOpen(size, [...others, ...mine], first);
+    expect(new Set(order.map((bottle) => bottle.bottleId)).size).toBe(bottles.length);
+    expect(order[size.poured + size.wasted].packageId).toBe(first);
+    expect(serviceGroups(RUN, "large", size, scope, order)[size.poured + size.wasted].map((item) => item.command.kind)).toEqual(["open", "pour"]);
+    expect(() => leaveOpen(size, others, first)).toThrow("no bottle of its first wine");
   });
 
   it("refuses a business with too few bottles or no wines", () => {

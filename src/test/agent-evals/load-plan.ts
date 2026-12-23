@@ -125,6 +125,19 @@ function bottleItems(run: string, tenant: TenantName, scope: Scope, bottle: Seed
 }
 
 /**
+ * The same bottles, with one of the given wine as the first to be left open. At
+ * full size the assistant shows only the first few wines of its answer, so an
+ * open bottle of the first wine is what an answer about open bottles must name.
+ */
+export function leaveOpen(size: TenantSize, bottles: readonly SeededBottle[], packageId: string): SeededBottle[] {
+  const at = size.poured + size.wasted, from = bottles.findIndex((bottle) => bottle.packageId === packageId);
+  if (from < 0 || at >= bottles.length) throw new Error("the load business has no bottle of its first wine to leave open");
+  const order = [...bottles];
+  [order[at], order[from]] = [order[from], order[at]];
+  return order;
+}
+
+/**
  * Opens and finishes bottles, then leaves a few open. One group per bottle, so
  * a batch never splits a bottle. The product stamps an event with the moment it
  * is saved, so every event of a load lands on one day. A sales read that covers a

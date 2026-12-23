@@ -6,11 +6,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
 
 import type { TurnResult } from "@/domains/agents/conversation";
-import { catalogEntry, lot } from "@/domains/agents/tools/fixtures.test-helper";
+import { bottle, catalogEntry, lot } from "@/domains/agents/tools/fixtures.test-helper";
 
+import { shortAnswer } from "./load-answers";
 import { drive, type Driven, type Reads } from "./load-drive";
 import { PROBES, fingerprint, foreignPaths, probeOtherTenant } from "./load-isolation";
-import { MARKERS, SIZES, loadId, wineLines } from "./load-plan";
+import { MARKERS, SIZES, loadId, receiptCount, wineLines } from "./load-plan";
 import { READ_FUNCTIONS, answered, isLocalRead, questions, readOnlyClient, readOnlyFetch, screenReceiptRead } from "./load-reads";
 import { OPERATIONS, parseThresholds, percentile, problemsOf, reportLines, summarise, thresholdsFrom, type LoadReport, type OperationStats } from "./load-stats";
 import type { LaneTurnCase } from "./turn-case";
@@ -223,6 +224,18 @@ describe("the assistant turns", () => {
         expect(text).toContain(`${producer} · ${wine}`);
         expect(text.split("\n").filter((line) => line.startsWith("- ") && !line.includes(`${producer} · ${wine}`))).toEqual([]);
       }
+    }
+  });
+  it.each(["large", "small"] as const)("give the %s business a whole answer with every delivery and open bottle of the full size", async (tenant) => {
+    const size = SIZES.full[tenant], at = { businessId: BUSINESS, venueId: VENUE };
+    const catalog = wineLines(tenant, size.wines).map((line, n) => catalogEntry(3000 + n, { ...at, producerName: line.producer, wineName: line.wine, vintageYear: line.vintageYear }));
+    // An empty lot keeps its row, as in the database.
+    const lots = Array.from({ length: receiptCount(size) }, (_, n) => lot(3000 + n, 1, n < size.tracked.receipts ? 0 : size.sealed.packages, catalog[n % catalog.length], at));
+    const bottles = Array.from({ length: size.open }, (_, n) => bottle(3000 + n, 3000 + n, 1, "open", 600, catalog[n % catalog.length], at));
+    const world = { ...WORLD, catalog, stock: { ...WORLD.stock, lots, bottles } } as typeof WORLD;
+    for (const [n, says] of questions(tenant, false).entries()) {
+      const { result } = await runTurnCase({ id: "load", says, world, expect: {} } as unknown as LaneTurnCase, GUIDED_LANE);
+      expect(shortAnswer(tenant, size)("assistant", n, answered(result)), says).toBeNull();
     }
   });
 });

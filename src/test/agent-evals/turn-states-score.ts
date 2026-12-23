@@ -32,7 +32,9 @@ const PLACE = /^Rack \d+$/;
  * Every figure of a guided answer as `<whose>: <figure and role>`, such as
  * `Synthetic Reserve at Rack 1: 4 sealed` or `Synthetic Reserve: -1500 ml`; a
  * figure of the whole answer starts with `all`. A number with no role this
- * reader knows comes back as `unread`, so it can never pass unseen.
+ * reader knows comes back as `unread`, so it can never pass unseen. A wine goes
+ * by its name alone, so two sizes or vintages of one name are not told apart; no
+ * case that states figures has them.
  */
 export function figuresIn(text: string): string[] {
   const figures: string[] = [];

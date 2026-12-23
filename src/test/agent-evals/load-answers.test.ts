@@ -1,16 +1,24 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
+import type { readPhysicalStock } from "@/adapters/pilot/physical-stock";
+import type { readPosWorkspace } from "@/adapters/pilot/pos-read";
+import type { readReceiptHistory } from "@/adapters/pilot/receiving-history";
+
 import { RECEIPT_PAGE, shortAnswer } from "./load-answers";
 import { MARKERS, SIZES, receiptCount, wineLines } from "./load-plan";
 
 const size = SIZES.trial.large, short = shortAnswer("large", size), marker = MARKERS.large;
 const [first] = wineLines("large", 1);
-const many = (count: number, row: (n: number) => object = () => ({})) => Array.from({ length: count }, (_, n) => row(n));
+// The names are held to what the adapters return, so a renamed field fails here and not in a long run.
+type Stock = Awaited<ReturnType<typeof readPhysicalStock>>;
+type Sales = Awaited<ReturnType<typeof readPosWorkspace>>;
+type Receipt = Awaited<ReturnType<typeof readReceiptHistory>>[number];
+const many = <T extends object = object>(count: number, row: (n: number) => T = () => ({}) as T) => Array.from({ length: count }, (_, n) => row(n));
 
-const stock = { lots: many(120, () => ({ identity: { producerName: first.producer, wineName: first.wine } })), bottles: many(40) };
-const sales = { observations: many(40, (n) => ({ sourceRef: `${marker} check ${n + 1}` })), events: many(85), links: many(20) };
-const receipts = many(receiptCount(size), (n) => ({ sourceRef: `${marker} delivery ${n + 1}` }));
+const stock = { lots: many<{ identity: Pick<Stock["lots"][number]["identity"], "producerName" | "wineName"> }>(120, () => ({ identity: { producerName: first.producer, wineName: first.wine } })), bottles: many(40) } satisfies Partial<Record<keyof Stock, object[]>>;
+const sales = { observations: many<Pick<Sales["observations"][number], "sourceRef">>(40, (n) => ({ sourceRef: `${marker} check ${n + 1}` })), events: many(85), links: many(20) } satisfies Partial<Record<keyof Sales, object[]>>;
+const receipts = many<Pick<Receipt, "sourceRef">>(receiptCount(size), (n) => ({ sourceRef: `${marker} delivery ${n + 1}` }));
 const answer = { text: `- ${first.producer} · ${first.wine} · 2012 · 750 ml: 3 sealed`, evidence: [{}] };
 
 describe("what a measured answer must hold", () => {
