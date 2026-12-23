@@ -58,10 +58,35 @@ export function matchBatchReceipt(request: BatchRequest, value: unknown): BatchR
     && distinct(receipt.moved.map(row => row.movementId)) ? receipt : null;
 }
 
-/** Received deliveries whose bottles do not exist one by one yet. */
-export function lotsToSetUp(data: StockWorkspace): StockLot[] {
+function notSetUp(data: StockWorkspace): StockLot[] {
   const known = new Set(data.bottles.map(row => row.bottle.lotId));
-  return data.lots.filter(lot => lot.materializedCount === 0 && !known.has(lot.lotId) && lot.packageCount > 0 && lot.packageCount <= SETUP_BOTTLES_MAX);
+  return data.lots.filter(lot => lot.materializedCount === 0 && !known.has(lot.lotId) && lot.packageCount > 0);
+}
+const lotsOf = (request: BatchRequest | null) => new Set(request?.action === "setup" ? request.command.lotIds : []);
+/** Received deliveries whose bottles do not exist one by one yet. Those in an unanswered request may, so they are left out. */
+export function lotsToSetUp(data: StockWorkspace, pending: BatchRequest | null = null): StockLot[] {
+  const unsure = lotsOf(pending);
+  return notSetUp(data).filter(lot => lot.packageCount <= SETUP_BOTTLES_MAX && !unsure.has(lot.lotId));
+}
+/** Deliveries that this stock shows as not set up, but that an unanswered request may have set up. */
+export function unconfirmedLots(data: StockWorkspace, pending: BatchRequest | null): StockLot[] {
+  const unsure = lotsOf(pending);
+  return unsure.size ? notSetUp(data).filter(lot => unsure.has(lot.lotId)) : [];
+}
+/** Only set-up bottles move, oldest delivery first. Says when one that isn't set up is older, or may be. */
+export function olderNotSetUp(data: StockWorkspace, packageId: string, placeId: string): "none" | "older" | "unknown" {
+  const received = new Map(data.lots.map(lot => [lot.lotId, lot.receivedAt]));
+  const ready = new Set(data.bottles.filter(row => row.identity.packageId === packageId && row.custodyLocationId === placeId && row.bottle.status === "sealed").map(row => row.bottle.lotId));
+  let answer: "none" | "unknown" = "none";
+  for (const lot of notSetUp(data)) {
+    if (lot.identity.packageId !== packageId || lot.custodyLocationId !== placeId) continue;
+    for (const lotId of ready) {
+      const other = received.get(lotId);
+      if (!lot.receivedAt || !other) answer = "unknown";
+      else if (Date.parse(lot.receivedAt) < Date.parse(other)) return "older";
+    }
+  }
+  return answer;
 }
 /** One request per 50 deliveries or 1000 bottles. Each request is all or nothing on its own. */
 export function createSetupRequests(actorUserId: string, scope: CustodyScope, lots: readonly StockLot[], uuid: () => string): BatchRequest[] {

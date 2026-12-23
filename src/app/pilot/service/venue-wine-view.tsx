@@ -4,12 +4,13 @@ import { useId, useMemo, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import { summarizeAvailability, type AvailabilityRow } from "@/domains/custody/availability";
+import { unconfirmedLots } from "@/domains/custody/batch-move";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { filterVenueWines, sortVenueWines, summarizeVenueWines, venuePlaces, venueWineTotals, vintageText,
   type VenuePlaceOption, type VenueWine, type VenueWineOrder } from "@/domains/custody/venue-wines";
 import { BatchMove, type BatchMoveControls } from "./batch-move/batch-move-form";
 import { BatchStatus } from "./batch-move/batch-status";
-import { VenueWineDetail } from "./venue-wine-detail";
+import { NotSetUp, VenueWineDetail } from "./venue-wine-detail";
 import { refsFor } from "./service-words";
 
 // Same input classes as the service search and action controls.
@@ -49,8 +50,8 @@ export function VenueWineView({ data, batch }: { data: StockWorkspace; batch?: B
   const clear = () => { setQuery(""); setPlaceId(""); setOrder("name"); };
   return <section aria-labelledby="venue-wines-heading" className="@container rounded-card border border-rule bg-surface shadow-card p-md">
     <h3 id="venue-wines-heading" className="font-serif text-subheading">Every wine here</h3>
-    {batch ? <><BatchStatus action="move" command={batch.move} disabled={batch.locked} placeName={(id) => view?.places.find((place) => place.id === id)?.text ?? "the new place"} />
-      <BatchStatus action="setup" command={batch.setup} disabled={batch.locked} /></> : null}
+    {batch ? <><BatchStatus action="move" command={batch.move} placeName={(id) => view?.places.find((place) => place.id === id)?.text ?? "the new place"} />
+      <BatchStatus action="setup" command={batch.setup} /></> : null}
     {!view ? <p role="status" className="mt-sm text-control text-risk-ink">Wines can’t be listed: stock changed while it was loading. Refresh stock.</p>
       : <VenueWineList data={data} batch={batch} view={view} query={query} order={order} setQuery={setQuery} setPlaceId={setPlaceId} setOrder={setOrder} clear={clear} />}
   </section>;
@@ -73,6 +74,9 @@ function VenueWineList({ data, batch, view, query, order, setQuery, setPlaceId, 
   const wineDesc = (wine: VenueWine) => `${wine.identity.producerName} ${wine.identity.wineName} ${vintageText(wine.identity)} ${wine.identity.volumeMl} ml`;
   const descCounts = new Map<string, number>();
   for (const wine of view.shown) { const desc = wineDesc(wine); descCounts.set(desc, (descCounts.get(desc) ?? 0) + 1); }
+  // Bottles in an unanswered set-up may be set up already, so they aren't counted as "not set up yet".
+  const unsure = unconfirmedLots(data, batch?.setup.pending ?? null).filter((lot) => !view.activePlace || lot.custodyLocationId === view.activePlace);
+  const unsureOf = (packageId: string) => unsure.reduce((sum, lot) => sum + (lot.identity.packageId === packageId ? lot.packageCount : 0), 0);
   const wineRef = refsFor(view.shown.map((wine) => wine.packageId));
   const buttonLabel = (wine: VenueWine) => {
     const desc = wineDesc(wine);
@@ -107,7 +111,7 @@ function VenueWineList({ data, batch, view, query, order, setQuery, setPlaceId, 
             <div><dt className={LABEL}>On hand</dt><dd className="font-mono">{known(wine.onHand)}</dd></div>
             {wine.conflicting ? <div className="col-span-2"><dt className="sr-only">Sealed bottles</dt><dd className="text-risk-ink">Stock changed while loading. Refresh stock.</dd></div> : <>
               <div><dt className={LABEL}>Sealed bottles</dt><dd className="font-mono">{known(wine.sealedPackages)}</dd></div>
-              <div><dt className={LABEL}>Not set up yet</dt><dd className="font-mono">{known(wine.unpreparedPackages)}</dd></div>
+              <div><dt className={LABEL}>Not set up yet</dt><dd><NotSetUp count={wine.unpreparedPackages} unsure={unsureOf(wine.packageId)} /></dd></div>
             </>}
             <div><dt className={LABEL}>Open bottles</dt><dd><span className="font-mono">{wine.openBottles}</span> · {wine.remainingOpenMl} ml left</dd></div>
             <div className="col-span-2 min-w-0 @4xl:col-span-1"><dt className={LABEL}>Places</dt><dd className="break-words text-mark">{wine.places.map((place) => placeText.get(place.custodyLocationId) ?? place.label).join(", ")}</dd></div>
@@ -120,7 +124,7 @@ function VenueWineList({ data, batch, view, query, order, setQuery, setPlaceId, 
           {batch && selected === wine.packageId && wine.sealedPackages !== 0 ? <BatchMove {...batch} data={data} rows={view.rows} packageId={wine.packageId}
             placeId={view.activePlace} wineName={buttonLabel(wine)} /> : null}
           {selected === wine.packageId ? <VenueWineDetail data={data} rows={view.rows} packageId={wine.packageId} placeId={view.activePlace}
-            panelId={`${prefix}-detail-${wine.packageId}`} placeText={placeText} onClose={() => close(wine.packageId)} /> : null}
+            unsure={unsure} panelId={`${prefix}-detail-${wine.packageId}`} placeText={placeText} onClose={() => close(wine.packageId)} /> : null}
         </li>)}
       </ul>
     </> : null}

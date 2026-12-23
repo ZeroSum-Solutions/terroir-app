@@ -1,13 +1,15 @@
 import { act, createElement, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { batchAnswer, moveRequest, stock, waitingLot } from "@/domains/custody/batch-move.test-helper";
+import { batchAnswer, moveRequest, setupRequest, stock, waitingLot } from "@/domains/custody/batch-move.test-helper";
 import { batchRequestSchema } from "@/domains/custody/batch-move";
 import { keepPendingBatch, readPendingBatch } from "@/domains/custody/batch-move.recovery";
 import { countPlanKey, readCountPlan } from "@/domains/custody/count-plan-recovery";
 import { id, scope, user, workspace } from "@/domains/custody/venue-place.fixtures.test-helper";
 import { CountSlicePlanner } from "../../count/count-slice-planner";
 import { ServiceMore } from "../service-more-sections";
+import { StockWorkspaceLoader } from "../stock-workspace";
+import { createWorkspaceAccess, WorkspaceAccessContext } from "../workspace-access";
 
 vi.mock("motion/react", () => { const element = (tag: string) => function MockMotion(props: Record<string, unknown>) {
   const { children, initial: _i, layout: _l, layoutId: _id, layoutDependency: _d, animate: _a, transition: _t, whileTap: _w, ...dom } = props; return createElement(tag, dom, children as ReactNode); };
@@ -27,6 +29,8 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+/** One more than a single request takes. */
+const many = Array.from({ length: 51 }, (_, index) => waitingLot(id(1000 + index), 4));
 const settle = () => act(async () => { for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setTimeout(resolve, 0)); });
 const button = (start: string) => [...container.querySelectorAll("button")].find((node) => node.textContent?.startsWith(start));
 async function click(start: string) { const node = button(start); if (!node) throw new Error(`no button ${start}`); await act(async () => node.click()); await settle(); }
@@ -40,9 +44,13 @@ function More({ initial, locked = false }: { initial: ReturnType<typeof stock>; 
     places={{ selected: null, choices: null, onChoose: vi.fn(), refText: (value: string) => value, getServiceWork: () => ({ state: "clear" }) as never, locked, lockedHint: locked ? "Finish the pour first." : "",
       onCommitted: () => { committed(); setData(fresh); }, onDirty: vi.fn(), needsAttention: false } as never} />;
 }
+const access = createWorkspaceAccess({});
+function Lease({ allowed, children }: { allowed: boolean; children: ReactNode }) {
+  return <WorkspaceAccessContext.Provider value={{ access, generation: access.generation, allowed }}>{children}</WorkspaceAccessContext.Provider>;
+}
 async function open(title: string) { const summary = [...container.querySelectorAll("summary, button")].find((node) => node.textContent?.includes(title)) as HTMLElement; await act(async () => summary.click()); await settle(); }
-async function openMove(locked = false) {
-  await act(async () => root.render(<More initial={stock()} locked={locked} />)); await settle();
+async function openMove(locked = false, initial = stock()) {
+  await act(async () => root.render(<More initial={initial} locked={locked} />)); await settle();
   await open("Stock by wine"); await click("Show places"); await click("Move bottles");
 }
 
@@ -76,6 +84,24 @@ describe("moving many bottles from Stock by wine", () => {
     expect(new Set(posts).size).toBe(1); expect(posts).toHaveLength(3);
     expect(container.textContent).toContain("2 bottles moved to"); expect(container.textContent).toContain("it wasn’t recorded twice"); expect(localStorage.length).toBe(0);
   });
+  it("closes the form when checking again confirms its move, so it can’t be pressed twice", async () => {
+    reply = () => { throw new Error("offline"); };
+    await openMove(); await fill("How many", "2"); await fill("To", id(13)); await click("Move 2 bottles");
+    reply = (body) => batchAnswer(body, { replayed: true }); await click("Check again");
+    expect(button("Move 2 bottles")).toBeUndefined(); expect(container.textContent).not.toContain("How many");
+    await click("Move bottles"); expect(field("How many").value).toBe(""); expect(posts).toHaveLength(2);
+  });
+  it("says that set-up deliveries go first, and when older bottles here are not set up", async () => {
+    const data = stock(); data.lots[0].receivedAt = "2026-12-08T10:00:00Z"; data.lots[1].receivedAt = "2026-12-07T10:00:00Z";
+    await openMove(false, data);
+    expect(container.textContent).toContain("The oldest set-up delivery goes first."); expect(container.textContent).toContain("Some older bottles here aren’t set up yet, so newer ones may go before them.");
+  });
+  it("can check an unanswered move while stock is out of date, but sends nothing new", async () => {
+    keepPendingBatch(moveRequest);
+    await act(async () => root.render(<Lease allowed={false}><More initial={stock()} locked /></Lease>)); await settle();
+    await click("Check again");
+    expect(posts).toHaveLength(1); expect(container.textContent).toContain("2 bottles moved to"); expect(localStorage.length).toBe(0);
+  });
   it("opens Stock by wine for a move left unanswered by an earlier visit, without sending it", async () => {
     keepPendingBatch(moveRequest);
     await act(async () => root.render(<More initial={stock()} />)); await settle();
@@ -97,6 +123,36 @@ describe("moving many bottles from Stock by wine", () => {
     expect(posts.map((body) => JSON.parse(body).command)).toEqual([{ version: 1, lotIds: [id(25), id(26)] }]);
     expect(container.textContent).toContain("8 bottles set up from 2 deliveries.");
   });
+  it("shows an unanswered set-up as waiting for confirmation, not as bottles to set up", async () => {
+    keepPendingBatch(setupRequest);
+    await act(async () => root.render(<More initial={stock([waitingLot(id(25), 4), waitingLot(id(26), 4), waitingLot(id(27), 4)])} />)); await settle();
+    expect(container.textContent).toContain("Set up received bottles (1)");
+    expect(container.textContent).toContain("We couldn’t confirm that 2 deliveries were set up, so they’re waiting for confirmation.");
+    expect([...container.querySelectorAll("button")].filter((node) => node.textContent === "Set up 4 bottles")).toHaveLength(1);
+    const cell = [...container.querySelectorAll("dt")].find((node) => node.textContent === "Not set up yet")!.nextElementSibling!;
+    expect(cell.textContent).toBe("4 · 8 waiting for confirmation");
+  });
+  it("stops between two set-up requests when access is being checked again", async () => {
+    access.grant(true);
+    reply = (body) => { access.invalidate(); return batchAnswer(body); };
+    await act(async () => root.render(<Lease allowed><More initial={stock(many)} /></Lease>)); await settle();
+    await open("Set up received bottles"); await click("Set up all 51 deliveries");
+    expect(posts).toHaveLength(1); expect(readPendingBatch("setup", user, scope)).toBeNull();
+    expect(container.textContent).toContain("50 of 51 deliveries are set up. 1 isn’t."); expect(container.textContent).toContain("your access was being checked again");
+  });
+});
+
+describe("an unanswered request when stock can’t be read in full", () => {
+  it("can still be checked beside the page by page browser", async () => {
+    keepPendingBatch(moveRequest);
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => url.startsWith("/api/pilot/places/batch") ? inner(url, init)
+      : Response.json({ code: "stock_too_large", message: "Too many records.", actorUserId: user, scope }, { status: 413 })));
+    await act(async () => root.render(<StockWorkspaceLoader initialScope={{ businessId: scope.tenantId, venueId: scope.venueId }} preserveOnRefresh>{() => null}</StockWorkspaceLoader>)); await settle();
+    expect(container.textContent).toContain("Too many records."); expect(posts).toEqual([]);
+    await click("Check again");
+    expect(posts).toHaveLength(1); expect(container.textContent).toContain("2 bottles moved to"); expect(localStorage.length).toBe(0);
+  });
 });
 
 describe("setting up deliveries before a count", () => {
@@ -109,6 +165,35 @@ describe("setting up deliveries before a count", () => {
     await planner(); await click("Set up 2 deliveries and plan the count");
     expect(posts).toHaveLength(1); expect(container.textContent).toContain("8 bottles set up from 2 deliveries."); expect(container.textContent).toContain("The count below includes them.");
     expect(planned()).toContain(id(25)); expect(planned()).toContain(id(26)); expect(button("Set up 2")).toBeUndefined(); expect(container.textContent).not.toContain("Not set up yet");
+  });
+  it("says what is done and what isn’t when only the first of two requests is confirmed", async () => {
+    let sent = 0; reply = (body) => { if (++sent === 2) throw new Error("offline"); return batchAnswer(body); };
+    fresh = stock(many.map((item, index) => index < 50 ? lot(item.lotId) : item));
+    await planner(stock(many)); await click("Set up 51 deliveries");
+    expect(posts).toHaveLength(2); expect(posts.map((body) => JSON.parse(body).command.lotIds.length)).toEqual([50, 1]);
+    expect(container.textContent).toContain("200 bottles set up from 50 deliveries."); expect(container.textContent).toContain("50 of 51 deliveries are set up. 1 is waiting for confirmation.");
+    expect(container.textContent).not.toContain("The count below includes them."); expect(container.textContent).toContain("The count below may not include everything: 1 delivery isn’t confirmed as set up.");
+    expect(container.textContent).not.toContain("so they can’t be counted");
+    expect(planned()).toContain(many[49].lotId); expect(planned()).not.toContain(many[50].lotId);
+    reply = (body) => batchAnswer(body, { replayed: true }); fresh = stock(many.map((item) => lot(item.lotId))); await click("Check again");
+    expect(new Set(posts).size).toBe(2); expect(container.textContent).toContain("The count below includes them."); expect(planned()).toContain(many[50].lotId);
+  });
+  it("keeps the rest on offer when the second request is refused", async () => {
+    let sent = 0; reply = (body) => ++sent === 2 ? Response.json({ code: "batch_rejected" }, { status: 409 }) : batchAnswer(body);
+    fresh = stock(many.map((item, index) => index < 50 ? lot(item.lotId) : item));
+    await planner(stock(many)); await click("Set up 51 deliveries");
+    expect(container.textContent).toContain("50 of 51 deliveries are set up. 1 isn’t."); expect(container.textContent).toContain("The rest weren’t set up.");
+    expect(container.textContent).not.toContain("The count below includes them."); expect(button("Set up 1 delivery and plan the count")).toBeDefined();
+  });
+  it("doesn’t call bottles both not set up and maybe set up when the reply is lost", async () => {
+    reply = () => { throw new Error("offline"); };
+    await planner(); await click("Set up 2 deliveries");
+    expect(container.textContent).toContain("waiting for confirmation"); expect(container.textContent).not.toContain("aren’t set up yet, so they can’t be counted");
+  });
+  it("doesn’t say the count includes a delivery that the new plan can’t count", async () => {
+    fresh = stock([lot(id(25))]);
+    await planner(); await click("Set up 2 deliveries");
+    expect(container.textContent).toContain("8 bottles set up"); expect(container.textContent).not.toContain("The count below includes them."); expect(container.textContent).toContain("1 delivery isn’t in the count below.");
   });
   it("replaces nothing once a part has started", async () => {
     await planner(stock([]));

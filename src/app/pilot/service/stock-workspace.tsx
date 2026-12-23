@@ -7,6 +7,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { sameScope, type CustodyScope } from "@/domains/custody/contract";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import type { AvailabilityReadState } from "@/domains/custody/availability";
+import { BatchRecovery } from "./batch-move/batch-recovery";
 import { StockBrowserPanel } from "./stock-browser";
 import { loadStock, loadStockNaming, type FinishedUnread, type StockLoad, type VenueSelection } from "./physical-client-api";
 
@@ -98,6 +99,6 @@ export function StockWorkspaceLoader({ initialScope, children, preserveOnRefresh
   }
   if (!current) return <p role="status" className="text-body">Loading stock…</p>;
   if (current.kind === "choices") return <section><h2 className="font-serif text-subheading">Choose a venue</h2><div className="mt-md grid gap-sm">{current.contexts.map((context) => <PressButton key={`${context.businessId}:${context.venueId}`} onClick={() => setChoice({ initialKey, selection: context })}>{context.businessName} · {context.venueName}</PressButton>)}</div></section>;
-  if (current.kind === "too-large") return <section className="space-y-md"><p role="status">{current.message}</p><PressButton onClick={refresh}>Try again</PressButton><StockBrowserPanel actorUserId={current.actorUserId} scope={current.scope} /></section>;
+  if (current.kind === "too-large") return <section className="space-y-md"><p role="status">{current.message}</p><PressButton onClick={refresh}>Try again</PressButton><BatchRecovery actorUserId={current.actorUserId} scope={current.scope} /><StockBrowserPanel actorUserId={current.actorUserId} scope={current.scope} /></section>;
   return <section><p role="status">{current.kind === "signed-out" ? "Sign in to see stock." : current.kind === "denied" ? "Your account doesn’t have access to this venue." : "Stock couldn’t load right now."}</p><PressButton className="mt-md" onClick={refresh}>Try again</PressButton></section>;
 }

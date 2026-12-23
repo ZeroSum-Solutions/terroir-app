@@ -3,7 +3,7 @@
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { LocalServiceWork } from "@/domains/custody/workflow-admission";
 import type { LocatedBottle, StockLot, StockWorkspace } from "@/domains/custody/stock-read";
-import { createSetupRequests, lotsToSetUp } from "@/domains/custody/batch-move";
+import { createSetupRequests, lotsToSetUp, unconfirmedLots } from "@/domains/custody/batch-move";
 import { BatchStatus } from "./batch-move/batch-status";
 import { useBatchCommand } from "./batch-move/use-batch-command";
 import { HistoricalBottleBrowser } from "./historical-bottle-browser";
@@ -24,21 +24,23 @@ export function ServiceMore({ data, canAct, viewOnly, setupLots, setupDisabled, 
   const key = `${actorUserId}:${actorId}:${tenantId}:${venueId}`;
   const move = useBatchCommand("move", actorUserId, scope, places.onCommitted), setup = useBatchCommand("setup", actorUserId, scope, places.onCommitted);
   // A delivery too large for one batch keeps its own button below.
-  const together = lotsToSetUp(data);
+  const together = lotsToSetUp(data, setup.pending);
+  // One in an unanswered request may be set up already: it waits for that answer instead of being offered again.
+  const unsure = new Set(unconfirmedLots(data, setup.pending).map(lot => lot.lotId)), offered = setupLots.filter(lot => !unsure.has(lot.lotId));
   return <section aria-labelledby="service-more" className="space-y-sm">
     <h3 id="service-more" className="border-t border-rule pt-lg text-control font-medium text-ink-soft">Stock, places and past bottles</h3>
-    <MoreSection key={viewOnly ? "view-only" : "full"} title="Stock by wine" hint="Every wine here, with open and sealed bottles by place." defaultOpen={viewOnly} forceOpen={move.pending !== null}>
+    <MoreSection key={viewOnly ? "view-only" : "full"} title="Stock by wine" hint="Every wine here, with open and sealed bottles by place." defaultOpen={viewOnly} forceOpen={move.pending !== null || !canAct && setup.pending !== null}>
       <VenueWineView data={data} batch={{ move, setup, locked: places.locked, lockedHint: places.lockedHint }} /></MoreSection>
-    {canAct ? <MoreSection title={`Set up received bottles (${setupLots.length})`} hint="Received bottles need setting up once before you can open or count them. This doesn’t change stock." forceOpen={false}>
-      {setupHint && setupLots.length ? <p role="status" className="mb-sm text-control text-ink-soft">{setupHint}</p> : null}
-      <BatchStatus action="setup" command={setup} disabled={setupDisabled} />
+    {canAct ? <MoreSection title={`Set up received bottles (${offered.length})`} hint="Received bottles need setting up once before you can open or count them. This doesn’t change stock." forceOpen={setup.pending !== null}>
+      {setupHint && offered.length ? <p role="status" className="mb-sm text-control text-ink-soft">{setupHint}</p> : null}
+      <BatchStatus action="setup" command={setup} />
       {together.length > 1 ? <PressButton className="mb-sm" busy={setup.busy} disabled={setupDisabled || setup.locked}
-        onClick={() => void setup.send(createSetupRequests(actorUserId, scope, together, () => crypto.randomUUID()))}>Set up {together.length === setupLots.length ? "all " : ""}{together.length} deliveries</PressButton> : null}
-      {setupLots.length ? <ul aria-label="Received bottles to set up" className="grid gap-sm">{setupLots.map(lot => <li key={`${lot.lotId}:${lot.custodyLocationId}`} className="rounded-card border border-rule p-md">
+        onClick={() => void setup.send(createSetupRequests(actorUserId, scope, together, () => crypto.randomUUID()))}>Set up {together.length === offered.length ? "all " : ""}{together.length} deliveries</PressButton> : null}
+      {offered.length ? <ul aria-label="Received bottles to set up" className="grid gap-sm">{offered.map(lot => <li key={`${lot.lotId}:${lot.custodyLocationId}`} className="rounded-card border border-rule p-md">
         <p className="text-control font-medium">{lot.identity.wineName}</p>
         <p className="text-control text-ink-soft">{lot.identity.producerName} · {vintageWord(lot.identity)} · {lot.locationLabel} · {plural(lot.packageCount, "bottle")}</p>
         <PressButton className="mt-sm" disabled={setupDisabled} onClick={() => onPrepare(lot.lotId)}>Set up {plural(lot.packageCount, "bottle")}</PressButton></li>)}</ul>
-        : <p className="text-control text-ink-soft">Every received bottle is set up.</p>}
+        : unsure.size ? null : <p className="text-control text-ink-soft">Every received bottle is set up.</p>}
     </MoreSection> : null}
     <HistoricalBottleBrowser key={`history:${key}`} actorUserId={actorUserId} scope={scope} />
     {places.needsAttention ? <p role="alert" className="text-control text-risk-ink">A place change is still open under “Places”. Finish or clear it before recording pours.</p> : null}

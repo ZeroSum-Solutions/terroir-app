@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { summarizeAvailability } from "./availability";
-import { batchRequestSchema, createBatchMoveRequest, createSetupRequests, lotsToSetUp, matchBatchReceipt, SETUP_LOTS_MAX } from "./batch-move";
+import { batchRequestSchema, createBatchMoveRequest, createSetupRequests, lotsToSetUp, matchBatchReceipt, olderNotSetUp, SETUP_LOTS_MAX, unconfirmedLots } from "./batch-move";
 import { batchReceipt, moveRequest, setupRequest, stock, waitingLot } from "./batch-move.test-helper";
 import { batchKey, keepPendingBatch, readPendingBatch, settlePendingBatch } from "./batch-move.recovery";
 import { TestStorage } from "./fixtures.test-helper";
@@ -42,6 +42,15 @@ describe("batch commands", () => {
     expect(sizes([600, 400, 1])).toEqual([2, 1]);
     expect(sizes([])).toEqual([]);
   });
+  it("leaves an unanswered set-up out of what is not set up, and says which older deliveries are not", () => {
+    const data = stock([waitingLot(id(25), 4), waitingLot(id(26), 4), waitingLot(id(27), 4)]);
+    expect(lotsToSetUp(data, setupRequest).map((lot) => lot.lotId)).toEqual([id(27)]);
+    expect(unconfirmedLots(data, setupRequest).map((lot) => lot.lotId)).toEqual([id(25), id(26)]);
+    expect(unconfirmedLots(data, moveRequest)).toEqual([]); expect(unconfirmedLots(data, null)).toEqual([]);
+    const at = (known: string | undefined, waiting: string | undefined) => { const now = stock([{ ...waitingLot(id(25), 4), receivedAt: waiting }]); now.lots[0].receivedAt = known; return olderNotSetUp(now, id(23), id(12)); };
+    expect(at("2026-12-08T10:00:00Z", "2026-12-07T10:00:00Z")).toBe("older"); expect(at("2026-12-07T10:00:00Z", "2026-12-08T10:00:00Z")).toBe("none");
+    expect(at("2026-12-07T10:00:00Z", undefined)).toBe("unknown"); expect(olderNotSetUp(stock([]), id(23), id(12))).toBe("none");
+  });
   it("builds a move from the row on screen, with its count of set-up bottles", () => {
     const input = { quantity: 2, destinationPlaceId: id(13), reason: " \tBar\nrestock " };
     expect(createBatchMoveRequest(user, workspace, row(), input, id(60)).command).toEqual({ ...moveRequest.command, reason: "Bar restock" });
@@ -63,6 +72,36 @@ describe("the unanswered batch kept on this device", () => {
     settlePendingBatch(other, storage);
     expect(readPendingBatch("move", user, scope, storage)).toEqual(moveRequest);
     settlePendingBatch(moveRequest, storage);
+    expect(storage.length).toBe(0);
+  });
+  it("never loses a request when two tabs keep one at the same moment", () => {
+    const shared = new TestStorage(), other = { ...moveRequest, operationKey: id(62) }, sent: string[] = [];
+    const acquire = (request: typeof moveRequest, storage: Storage) => { try { keepPendingBatch(request, storage); sent.push(request.operationKey); } catch { /* Not sent. */ } };
+    // The other tab does all of its work after this tab saw nothing waiting and before this tab saves.
+    let raced = false;
+    const tab = new Proxy(shared, { get: (target, name) => {
+      if (name === "setItem" && !raced) { raced = true; acquire(other, shared); }
+      const value: unknown = Reflect.get(target, name, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    } });
+    acquire(moveRequest, tab);
+    expect(sent).toEqual([other.operationKey]);
+    expect(readPendingBatch("move", user, scope, shared)).toEqual(other);
+    // An answer to one request never removes the other's entry.
+    settlePendingBatch(moveRequest, shared);
+    expect(readPendingBatch("move", user, scope, shared)).toEqual(other);
+    settlePendingBatch(other, shared); expect(shared.length).toBe(0);
+  });
+  it("offers the oldest request first, starting with one kept under the earlier single key", () => {
+    const storage = new TestStorage(), [first, second, third] = [id(63), id(62), id(61)].map((operationKey) => ({ ...moveRequest, operationKey }));
+    const clock = vi.spyOn(Date, "now").mockReturnValueOnce(1).mockReturnValueOnce(2);
+    keepPendingBatch(first, storage); const [firstEntry] = [...storage.values]; storage.clear();
+    keepPendingBatch(second, storage); clock.mockRestore();
+    storage.values.set(...firstEntry); storage.values.set(batchKey("move", user, scope), JSON.stringify(third));
+    expect(() => keepPendingBatch(moveRequest, storage)).toThrow("batch_already_pending");
+    // Sending a kept request again is allowed while others wait, and never drops it.
+    keepPendingBatch(second, storage); keepPendingBatch(third, storage);
+    for (const request of [third, first, second]) { expect(readPendingBatch("move", user, scope, storage)).toEqual(request); settlePendingBatch(request, storage); }
     expect(storage.length).toBe(0);
   });
   it("refuses when storage fails, drops a write or holds something else", () => {

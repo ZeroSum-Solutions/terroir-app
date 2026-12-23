@@ -8,13 +8,16 @@ import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { useWorkspaceAccess, useWorkspaceAllowed } from "../workspace-access";
 import { submitBatch } from "./batch-api";
 
-export type BatchResult = { kind: "confirmed"; receipts: BatchReceipt[] }
-  | { kind: "review" | "rejected" | "refused" | "uncertain" | "blocked"; receipts: BatchReceipt[] };
+/** `requests` is everything that was asked for and `receipts` what is confirmed. "paused": access was being checked again before the next one. */
+export type BatchResult = { kind: "confirmed" | "review" | "rejected" | "refused" | "uncertain" | "blocked" | "paused";
+  requests: readonly BatchRequest[]; receipts: BatchReceipt[] };
 export type BatchCommand = ReturnType<typeof useBatchCommand>;
 
 /**
  * Sends batch stock requests one after the other and stops at the first one that is not confirmed. `pending` is a
  * request whose answer never arrived: only sending the same one again can settle it, so nothing new is sent before that.
+ * A refusal of the repeat (409) settles it too, as in the single stock commands. Its limit: a first send that is still
+ * on its way at that moment could be recorded later, if stock returns to the expected count.
  */
 export function useBatchCommand(action: BatchAction, actorUserId: string, input: CustodyScope, onRecorded?: () => void) {
   const { actorId, tenantId, venueId } = input;
@@ -46,11 +49,14 @@ export function useBatchCommand(action: BatchAction, actorUserId: string, input:
   }, [busy]);
 
   const run = useCallback(async (requests: readonly BatchRequest[], repeat: boolean): Promise<BatchResult | null> => {
-    if (sending.current || !requests.length || !accessCurrent()) return null;
     const generation = epoch.current, receipts: BatchReceipt[] = [];
+    // Checking an unanswered request asks for nothing new and the server checks access itself, so it needs no fresh stock.
+    const current = () => generation === epoch.current && (repeat || accessCurrent());
+    if (sending.current || !requests.length || !current()) return null;
     let kind: BatchResult["kind"] = "confirmed", unanswered: BatchRequest | null = null;
     sending.current = true; setBusy(true); setResult(null);
     for (const request of requests) {
+      if (!current()) { kind = "paused"; break; }
       try { keepPendingBatch(request); } catch { kind = "blocked"; break; }
       const outcome = await submitBatch(request);
       if (outcome.status === "uncertain" || outcome.status === "refused" && repeat) { kind = "uncertain"; unanswered = request; break; }
@@ -61,8 +67,9 @@ export function useBatchCommand(action: BatchAction, actorUserId: string, input:
       if (generation !== epoch.current) return null;
     }
     if (generation !== epoch.current) return null;
-    if (kind === "blocked") { try { unanswered = readPendingBatch(action, actorUserId, scope); } catch { setReady(false); } }
-    const next: BatchResult = { kind, receipts };
+    // Another tab may have left one too.
+    if (!unanswered) { try { unanswered = readPendingBatch(action, actorUserId, scope); } catch { setReady(false); } }
+    const next: BatchResult = { kind, requests, receipts };
     sending.current = false; setBusy(false); setPending(unanswered); setResult(next);
     // Stock on screen is behind after a record, and also when the server says it changed.
     if (receipts.length || kind === "review" || kind === "rejected") recorded.current?.();

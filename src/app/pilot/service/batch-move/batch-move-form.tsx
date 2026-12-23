@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import type { AvailabilityRow } from "@/domains/custody/availability";
-import { createBatchMoveRequest, createSetupRequests, DEFAULT_MOVE_REASON, lotsToSetUp, MOVE_BOTTLES_MAX, type BatchRequest } from "@/domains/custody/batch-move";
+import { createBatchMoveRequest, createSetupRequests, DEFAULT_MOVE_REASON, lotsToSetUp, MOVE_BOTTLES_MAX, olderNotSetUp, unconfirmedLots, type BatchRequest } from "@/domains/custody/batch-move";
 import { canonicalPlaceName } from "@/domains/custody/place-name";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import type { VenuePlacesWorkspace } from "@/domains/custody/venue-place-contract";
@@ -33,6 +33,9 @@ export function BatchMove({ data, ...props }: Props) {
   const toggleId = useId(), wasOpen = useRef(false);
   // The form and its button take turns, so closing the form gives focus back to the button.
   useEffect(() => { if (wasOpen.current && !open) document.getElementById(toggleId)?.focus(); wasOpen.current = open; }, [open, toggleId]);
+  // Also when the answer came from checking again: a form left open would move as many a second time.
+  const { result } = props.move;
+  if (open && result?.kind === "confirmed" && result.requests.some(request => request.action === "move" && request.command.packageId === props.packageId)) setOpen(false);
   if (places === "failed") return <div className="mt-sm @4xl:col-span-2"><p role="status" className="text-control text-ink-soft">Places couldn’t load, so bottles can’t be moved from here yet.</p>
     <PressButton className="mt-xs" onClick={() => { setPlaces(null); setAttempt(value => value + 1); }}>Load places again</PressButton></div>;
   if (!places?.permissions.placeSealed) return null;
@@ -53,14 +56,15 @@ function MoveForm({ data, rows, packageId, placeId, wineName, places, move, setu
   const source = sources.find(row => row.custodyLocationId === chosenSource) ?? (sources.length === 1 ? sources[0] : null);
   const destinations = source ? destinationChoices(places.places, source.custodyLocationId) : [];
   const destination = destinations.some(place => place.placeId === chosenDestination) ? chosenDestination : "";
-  const waiting = source ? lotsToSetUp(data).filter(lot => lot.identity.packageId === packageId && lot.custodyLocationId === source.custodyLocationId) : [];
+  const here = (lots: ReturnType<typeof lotsToSetUp>) => lots.filter(lot => lot.identity.packageId === packageId && lot.custodyLocationId === source?.custodyLocationId);
+  const waiting = here(lotsToSetUp(data, setup.pending)), older = source ? olderNotSetUp(data, packageId, source.custodyLocationId) : "none";
   const waitingBottles = waiting.reduce((sum, lot) => sum + lot.packageCount, 0);
   const most = source && !source.conflicting ? Math.min(source.preparedSealed, MOVE_BOTTLES_MAX) : 0;
   const quantity = /^[0-9]{1,3}$/.test(amount.trim()) ? Number(amount.trim()) : 0;
   const tooLong = reason.trim() !== "" && !canonicalPlaceName.safeParse(reason.trim().replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")).success;
   const missing = !source ? "Choose where the bottles are now."
     : source.conflicting ? "Stock changed while loading. Refresh stock."
-      : most === 0 ? waiting.length ? "Set these bottles up first." : "No sealed bottles here can be moved."
+      : most === 0 ? waiting.length ? "Set these bottles up first." : here(unconfirmedLots(data, setup.pending)).length ? "These bottles are waiting for confirmation. Check again above first." : "No sealed bottles here can be moved."
         : quantity < 1 || quantity > most ? `Enter how many to move, from 1 to ${most}.`
           : !destination ? "Choose where they go." : tooLong ? "Use a shorter reason, up to 200 characters." : null;
   const busy = move.busy || setup.busy, blocked = locked || move.locked || setup.locked;
@@ -69,8 +73,7 @@ function MoveForm({ data, rows, packageId, placeId, wineName, places, move, setu
     if (!source || missing || blocked) return;
     let request: BatchRequest;
     try { request = createBatchMoveRequest(data.actorUserId, places, source, { quantity, destinationPlaceId: destination, reason }, crypto.randomUUID()); } catch { return; }
-    const result = await move.send([request]);
-    if (result?.kind === "confirmed") close();
+    await move.send([request]);
   }
   return <section ref={section} tabIndex={-1} aria-labelledby={headingId} className="min-w-0 space-y-sm rounded-card border border-rule bg-surface-raised p-sm focus-ring">
     <h5 id={headingId} className="break-words font-serif text-subheading">Move bottles of {wineName}</h5>
@@ -83,7 +86,7 @@ function MoveForm({ data, rows, packageId, placeId, wineName, places, move, setu
         aria-invalid={amount !== "" && (quantity < 1 || quantity > most) ? true : undefined} onChange={event => setAmount(event.target.value)} /></label>
       <label className="block min-w-0 text-control font-medium">Reason (optional)<input className={INPUT} autoComplete="off" maxLength={200} disabled={busy} placeholder={DEFAULT_MOVE_REASON} value={reason} onChange={event => setReason(event.target.value)} /></label>
     </div>
-    {source && !source.conflicting ? <p className="text-control text-ink-soft">{plural(source.preparedSealed, "sealed bottle")} ready to move at {name(source.custodyLocationId)}.{source.preparedSealed > MOVE_BOTTLES_MAX ? ` Up to ${MOVE_BOTTLES_MAX} move at a time.` : ""} The oldest delivery goes first.</p> : null}
+    {source && !source.conflicting ? <p className="text-control text-ink-soft">{plural(source.preparedSealed, "sealed bottle")} ready to move at {name(source.custodyLocationId)}.{source.preparedSealed > MOVE_BOTTLES_MAX ? ` Up to ${MOVE_BOTTLES_MAX} move at a time.` : ""} The oldest set-up delivery goes first.{older === "older" ? " Some older bottles here aren’t set up yet, so newer ones may go before them." : older === "unknown" ? " Some bottles here aren’t set up yet and may be older." : ""}</p> : null}
     {waiting.length ? <div className="text-control"><p>{plural(waitingBottles, "bottle")} here {waitingBottles === 1 ? "isn’t" : "aren’t"} set up yet, so {waitingBottles === 1 ? "it" : "they"} can’t be moved. Setting up doesn’t change stock.</p>
       <PressButton className="mt-xs" busy={setup.busy} disabled={blocked} onClick={() => void setup.send(createSetupRequests(data.actorUserId, data.scope, waiting, () => crypto.randomUUID()))}>Set up {plural(waitingBottles, "bottle")}</PressButton></div> : null}
     {locked && lockedHint ? <p role="status" className="text-control text-ink-soft">{lockedHint}</p> : null}

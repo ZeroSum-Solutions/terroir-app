@@ -76,13 +76,16 @@ export function CountSlicePlanner({ data, disabled, begin }: { data: StockWorksp
   /** A plan nobody has started yet names no count on the server, so it can take in what was just set up. */
   const unstarted = !!state && state.plan.currentIndex === 0 && state.plan.slices.every(slice => slice.status === "planned");
   const replaceable = !!state && (unstarted || state.plan.currentIndex === state.plan.slices.length);
-  function planWith(fresh: StockWorkspace): boolean {
-    if (!accessCurrent() || !state || !replaceable) return false;
+  /** Answers with the deliveries this plan counts in full, or null when nothing was planned. */
+  function planWith(fresh: StockWorkspace): ReadonlySet<string> | null {
+    if (!accessCurrent() || !state || !replaceable) return null;
     try {
       const plan = createCountPlan(fresh, () => crypto.randomUUID(), new Date().toISOString());
       const raw = (unstarted ? saveCountPlan : replaceResolvedCountPlan)(operationStorage(), plan, state.raw);
-      setState({ plan, raw }); setError(""); return true;
-    } catch { return false; }
+      setState({ plan, raw }); setError("");
+      const left = new Set(plan.targets.filter(target => target.disposition === "unsupported").map(target => target.lotId));
+      return new Set(plan.targets.filter(target => target.disposition === "planned" && !left.has(target.lotId)).map(target => target.lotId));
+    } catch { return null; }
   }
   if (!state || error) return <p role="status" className="text-control text-risk-ink">{error || "Loading the count plan…"}</p>;
   const { plan } = state; const slice = plan.slices[plan.currentIndex];
