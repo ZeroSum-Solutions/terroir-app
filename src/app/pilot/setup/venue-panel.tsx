@@ -82,7 +82,7 @@ export function AddVenueForm({ account, businessId, venueCount, cleared, onAdded
     : "This new venue isn’t added yet. Press Add this venue, or clear its name and rooms, then leave.");
   useOnClear(cleared, () => { setName(""); setRooms(""); setMessage(null); });
   const roomsBad = placesProblem(rooms);
-  if (full) return <p className="text-control text-ink-soft">This restaurant has {SETUP_VENUE_LIMIT} venues, the most allowed here.</p>;
+  if (full) return <><p className="text-control text-ink-soft">This restaurant has {SETUP_VENUE_LIMIT} venues, the most allowed here.</p>{held}</>;
 
   async function submit(event: FormEvent) {
     event.preventDefault();

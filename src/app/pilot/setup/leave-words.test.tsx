@@ -42,6 +42,18 @@ describe("a tab that is turned away says why", () => {
     await act(async () => type(page.querySelector("input"), ""));
     expect(words(page)).toBe("");
   });
+  it("when another tab fills the venue limit while this one's add is still on its way", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)));
+    const form = (count: number) => <details open><summary>Add another venue</summary><AddVenueForm account="a" businessId={id(1)} venueCount={count} cleared={0} onAdded={() => undefined} /></details>;
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container); roots.push(root);
+    await act(async () => root.render(form(19)));
+    await act(async () => type(container.querySelector("input"), "Terrace"));
+    await act(async () => { container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    await act(async () => root.render(form(20)));
+    expect(await tryTab()).toBe(true);
+    expect(words(container)).toContain("still being added");
+  });
   it("in Venue settings", async () => {
     const settings = { version: 1, businessId: id(1), venueId: id(2), settingsVersion: 0, timeZone: null, dayStartHour: null, currency: null, updatedAt: null, canEdit: true, recordedCurrencies: [], accountId: id(90) } as unknown as VenueSettingsView;
     const page = await show(<VenueSettingsPanel settings={settings} refresh={async () => null} onSomeoneElse={() => undefined} onRefused={() => undefined} cleared={0} venueName="Dining room" hidden={false} onFinished={() => undefined} />);
