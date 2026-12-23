@@ -131,7 +131,6 @@ select throws_ok($$select list_internal.venue_instant('2027-03-28T02:30','Europe
 set local role authenticated;
 
 -- One planned change per price. Glass 102 costs 100 now and 200 in nine days.
-insert into s_results select 'plan',jsonb_build_object('at',to_char((pg_temp.glass(102)#>>'{next,from}')::timestamptz at time zone 'Europe/Paris','YYYY-MM-DD"T"HH24:MI'));
 select throws_ok($$select pg_temp.save(30,'Europe/Paris',pg_temp.line('beta',102,pg_temp.id('g102-2'),pg_temp.id('g102-1'),'300',pg_temp.local_time('20 days')))$$,'PT409','LIST_PLAN_WAITING','a second plan behind the first is refused');
 insert into s_ids select 'g102-3',(pg_temp.save(31,'Europe/Paris',pg_temp.line('beta',102,pg_temp.id('g102-2'),pg_temp.id('g102-1'),'300',pg_temp.local_time('5 days')))#>>'{lines,0,priceId}')::uuid;
 select is(pg_temp.glass(102)#>>'{next,amountMinor}','300','an earlier start takes the place of the plan');

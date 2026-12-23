@@ -22994,11 +22994,13 @@ begin
 end $$;
 
 -- What the person saw of the corrected wine: exactly {"state":"new"}, or listed or removed with its approval.
+-- CASE keeps every step that could raise behind the check of its type, as in 0175.
 create function list_internal.target_valid(p jsonb) returns boolean
 language sql immutable set search_path='' as $$
- select coalesce(p='{"state":"new"}'::jsonb or (jsonb_typeof(p)='object' and p ?& array['state','approvalId'] and p-'state'-'approvalId'='{}'::jsonb
-  and p->'state' in ('"listed"'::jsonb,'"removed"'::jsonb) and jsonb_typeof(p->'approvalId')='string'
-  and p->>'approvalId' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),false) $$;
+ select case when p is null or jsonb_typeof(p)<>'object' then false when p='{"state":"new"}'::jsonb then true
+  when not p ?& array['state','approvalId'] or p-'state'-'approvalId'<>'{}'::jsonb then false
+  else p->'state' in ('"listed"'::jsonb,'"removed"'::jsonb) and jsonb_typeof(p->'approvalId')='string'
+   and p->>'approvalId' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' end $$;
 
 -- A name for finding a wine that is here already: no case, one kind of space, one way to write an accent, one sigma.
 -- Wider than 0175's rule on purpose: it only ever refuses a second listing of the same bottle.
