@@ -16,7 +16,7 @@ const can = (n: number) => wine(n, "Alpha", "Spritz", { volumeMl: 250, packageKi
 
 describe("a bottle size at the end of a count", () => {
   const data = (): FakeData => ({ stock: { lots: [lot(1, 1, 6, CHABLIS, { locationLabel: "Bar" })], bottles: [bottle(1, 1, 1, "open", 450, CHABLIS, { locationLabel: "Bar" })] } });
-  it.each(["I counted 4 Chablis 750 ml", "I counted 4 Chablis, 750 ml", "I counted 4 Beta Chablis 2021 750 ml", "I counted 4 Chablis bottles 750 ml", "I counted 4 bottles of Chablis 750 ml", "I counted 4 Chablis 750ml", "I counted 4 Chablis 750"])("never makes it what is left in a bottle: %j", async (words) => {
+  it.each(["I counted 4 Chablis 750 ml", "I counted 4 Chablis, 750 ml", "I counted 4 Beta Chablis 2021 750 ml", "I counted 4 Chablis bottles 750 ml", "I counted 4 bottles of Chablis 750 ml", "I counted 4 Chablis 750ml", "I counted 4 Chablis 750", "I counted 4 Chablis in the bar 750 ml", "I counted 4 bottles of Chablis in the bar, 750 ml"])("never makes it what is left in a bottle: %j", async (words) => {
     expect((await converse([words], data())).counts).toEqual([sealed(1)]);
   });
   it("is not taken from a number that belongs to a name", async () => {

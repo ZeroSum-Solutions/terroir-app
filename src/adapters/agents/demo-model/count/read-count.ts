@@ -65,6 +65,8 @@ const TAIL = new RegExp(`(?:^|[\\s,]+)(?:${ENDING})[\\s,]*$`, "i");
 const LEFT = /(?:^|[\s,]+)(?:left|remaining)[\s,]*$/i;
 /** Never ml: at the end of a count of bottles, "750 ml" is their size. */
 const UNIT_LAST = new RegExp(`(?:^|\\s+)(?!ml\\b|milli)(${UNIT_WORD})[\\s,]*$`, "i");
+/** A size said after everything else, the place too, is still the wine's. */
+const SIZE_LAST = /^(.*?)[\s,]+(\d+(?:\.\d+)?\s*(?:ml|cl|millilit(?:er|re)s?))$/i;
 /** A single container's word that no "of" follows can be part of a name. */
 const MAY_BE_NAME = /^(?:can|keg|case)$/i;
 const PLACE_CLAUSE = /(?:^|\s)(?:in|at|on)\s+([^?.;!]+)$/i;
@@ -109,7 +111,7 @@ export function readCount(raw: string): CountIntentDraft | { kind: "count_unclea
   const first = unitFirst(without(after, TAIL));
   const inMl = unitOf(first.said) === "ml";
   const bottle = inMl ? IN_BOTTLE.exec(first.rest) : null;
-  const said = without(first.rest.slice(bottle?.[0].length ?? 0).replace(inMl ? IN_BOTTLE_LAST : /$^/, ""), TAIL);
+  const said = without(first.rest.slice(bottle?.[0].length ?? 0).replace(inMl ? IN_BOTTLE_LAST : /$^/, ""), TAIL).replace(SIZE_LAST, " $2 $1");
 
   const placed = PLACE_CLAUSE.exec(said), place = placed?.[1] ?? "", short = without(place, LEFT, TAIL);
   const winePart = without(placed ? said.slice(0, placed.index) : said, TAIL, LEFT).replace(/\bnon[\s-]*vintage\b/gi, " NV ");
