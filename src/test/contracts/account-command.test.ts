@@ -1,7 +1,7 @@
 // @vitest-environment node
 // scripts/ops/account.mjs with no stack: its arguments, what a dry run leaves alone, where
 // the link goes and what it refuses. The writes themselves run only against the local stack.
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -99,7 +99,7 @@ describe("a confirmed run", () => {
   });
 
   it.each([
-    ["create", [account], /already has an account/], ["recovery-link", [], /has no account/],
+    ["create", [account], /use recovery-link/], ["create", [disabled], /is disabled\. This command cannot enable/], ["recovery-link", [], /has no account/],
     ["recovery-link", [disabled], /is disabled/], ["disable", [], /has no account/],
   ])("refuses %s when the account is not in the right state", async (action, users, words) => {
     const { run, writes } = setUp(users);
@@ -119,6 +119,21 @@ describe("the link file", () => {
     expect(readdirSync(folder)).toHaveLength(2);
     expect(first).not.toContain("staff");
     expect(() => writeLinkFile("relative", LINK)).toThrow(/absolute/);
+  });
+
+  it("is not written to a folder that others can open or that is a link to another", () => {
+    const parent = join(home, ".cache/terroir-rebuild");
+    const folder = join(parent, "account-links");
+    mkdirSync(folder, { recursive: true });
+    chmodSync(folder, 0o755);
+    expect(() => writeLinkFile(home, LINK)).toThrow(/only you can open/);
+    expect(readdirSync(folder)).toEqual([]);
+    rmSync(folder, { recursive: true });
+    const elsewhere = join(home, "elsewhere");
+    mkdirSync(elsewhere, { mode: 0o700 });
+    symlinkSync(elsewhere, folder);
+    expect(() => writeLinkFile(home, LINK)).toThrow(/only you can open/);
+    expect(readdirSync(elsewhere)).toEqual([]);
   });
 });
 

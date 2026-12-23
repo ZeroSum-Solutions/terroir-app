@@ -6,7 +6,7 @@
 // is written to a new file that only this user can read; it is never printed, and no
 // password is ever made. See docs/runbooks/accounts.md.
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, mkdirSync, openSync, realpathSync, writeSync } from "node:fs";
+import { closeSync, constants, lstatSync, mkdirSync, openSync, realpathSync, writeFileSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -50,15 +50,20 @@ async function findAccount(admin, email) {
   }
 }
 
-/** Writes the link to a new file: mode 0600, no overwrite, no symlink. Returns its path. */
+/** Writes the link to a new file in a private folder: mode 0600, no overwrite, no symlink. Returns its path. */
 export function writeLinkFile(home, link) {
   if (!home || !isAbsolute(home)) throw new Error("REFUSING: HOME must be an absolute path for the link file.");
   const folder = resolve(home, ".cache/terroir-rebuild/account-links");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
+  // mkdir leaves a folder that was already there as it is, so what is there is checked.
+  const found = lstatSync(folder);
+  if (!found.isDirectory() || found.uid !== process.getuid() || (found.mode & 0o077) !== 0) {
+    throw new Error(`REFUSING: ${folder} must be a real folder that only you can open (mode 0700).`);
+  }
   const path = resolve(folder, `link-${randomBytes(8).toString("hex")}.txt`);
   const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   try {
-    writeSync(fd, `${link}\n`);
+    writeFileSync(fd, `${link}\n`);
   } finally {
     closeSync(fd);
   }
@@ -77,6 +82,7 @@ async function makeLink(admin, email, writeLink) {
 const HANDOVER = "It works once, for one hour. Give it to that person only, then delete the file.";
 
 async function create({ admin, email, confirm, account, writeLink, say }) {
+  if (account?.disabled) throw new Error(`REFUSING: ${email} already has an account, and it is disabled. This command cannot enable it again.`);
   if (account) throw new Error(`REFUSING: ${email} already has an account. To let them back in, use recovery-link.`);
   if (!confirm) return say(`Would create a confirmed account for ${email} with no password, and write a one-time link to choose one.`);
   const { error } = await admin.createUser({ email, email_confirm: true });
