@@ -29,7 +29,7 @@ function answer(data: CatalogSearchOutput, truncated: boolean, { details }: Cata
   const exact = data.wines.filter((wine) => agrees(wine) && (data.match === "close" || data.match === "all" || fitsWords(wine.wine, details.wineQuery)));
   const wines = exact.length > 0 ? exact : data.wines;
   if (exact.length === 1 && !cut) {
-    const how = canReceive ? ["When it arrives, say “Receive 6 bottles of” and its name, with your own number."] : access;
+    const how = canReceive ? [`When it arrives, say “Receive 6 ${PLURAL_KIND[wines[0].packageKind] ?? "bottles"} of” and its name, with your own number.`] : access;
     return fitReply(`Yes. ${label(wines[0])} is on your wine list, so it can be received.`, how, MAX_LOOKUP_REPLY_CHARS);
   }
   const header = exact.length === 0 && cut ? `${partly} exactly. The closest there:`

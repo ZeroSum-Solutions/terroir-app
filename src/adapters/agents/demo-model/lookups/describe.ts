@@ -58,9 +58,15 @@ function answer(data: z.infer<typeof describeDataSchema>, truncated: boolean, ti
     return said === null ? [] : [`- ${said}`];
   });
   const unseen = data.uncountedBottles;
-  const notes = unseen === undefined ? (truncated ? ["This isn’t everything: some records didn’t fit."] : [])
-    : [unseen.count === null ? "There may be bottles at places that aren’t covered here."
-      : `${plural(unseen.count, "more bottle is at a place that isn’t", "more bottles are at places that aren’t")} covered here.`];
+  // Bottles at places this can't see always mark a read as cut, so with them a cut in the records shows only in what is missing.
+  const fact = (label: string) => data.facts.find((said) => said.label === label)?.value;
+  const partly = truncated && (unseen === undefined || String(fact("on hand at active places")).startsWith("too many")
+    || (fact("approved at this venue") !== undefined && fact("approved packages") === undefined));
+  const notes = [
+    ...(partly ? ["This isn’t everything: some records didn’t fit."] : []),
+    ...(unseen === undefined ? [] : [unseen.count === null ? "There may be bottles at places that aren’t covered here."
+      : `${plural(unseen.count, "more bottle is at a place that isn’t", "more bottles are at places that aren’t")} covered here.`]),
+  ];
   // A delivery has no name of its own, and its title is a record code.
   return fitReply([data.kind === "delivery" ? "A recorded delivery" : data.title, ...facts].join("\n"), notes, MAX_LOOKUP_REPLY_CHARS);
 }

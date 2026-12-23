@@ -197,6 +197,17 @@ describe("what is this", () => {
     }
   });
 
+  it("says both that records were cut and that some bottles aren't covered, and only what is true", async () => {
+    const data = { unseenCount: 2, stock: { lots: [lot(1, 1, 4, NEBBIOLO), lot(2, 2, 3, NEBBIOLO)], bottles: [] }, catalog: [catalogEntry(1, NEBBIOLO)] };
+    const entity: Entity = { kind: "wine", id: NEBBIOLO.wineId };
+    const whole = await ask("What is this?", data, { entity });
+    expect(whole.text).toContain("2 more bottles are at places that aren’t covered here.");
+    expect(whole.text).not.toContain("This isn’t everything");
+    const cut = await ask("What is this?", data, { entity, maxRows: 1 });
+    expect(cut.text).toContain("2 more bottles are at places that aren’t covered here.");
+    expect(cut.text).toContain("This isn’t everything");
+  });
+
   it("says when a delivery was only partly read", async () => {
     const receipts = [wineLine(1, NEBBIOLO, 6, "2026-06-14T10:00:00.000Z"), wineLine(1, CHABLIS, 3, "2026-06-14T10:00:00.000Z")];
     const { text } = await ask("What is this?", { receipts }, { entity: { kind: "delivery", id: id(601) }, maxRows: 1 });
