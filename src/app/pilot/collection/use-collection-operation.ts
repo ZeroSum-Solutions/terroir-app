@@ -42,8 +42,8 @@ export function useCollectionOperation(data: CollectionWorkspace, refresh: () =>
             const parsed = collectionRequestSchema.parse(request);
             if (parsed.actorUserId !== actorUserId || parsed.scope.actorId !== actorId || parsed.scope.tenantId !== tenantId) throw new Error("collection_scope_changed");
             frozen = beginCollectionOperation(localStorage, parsed, journal);
+            if(frozen.status==="confirmed"||frozen.status==="rejected"){showOutcome(frozen);busyRef.current=false;setBusy(false);return;}
             setJournal(frozen);
-            if(frozen.status==="confirmed"||frozen.status==="rejected"){busyRef.current=false;setBusy(false);return;}
         }
         catch {
             if (!current()) return;
