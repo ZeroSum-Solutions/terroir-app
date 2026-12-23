@@ -157,7 +157,7 @@ describe("counting by place and wine", () => {
     expect(visited).toEqual(drawn);
   });
   it.each([
-    ["offsetting numbers", ["4", "5"], "9", "5 (expected 6), 4 (expected 3)", "As expected"],
+    ["offsetting numbers", ["4", "5"], "9", "5 (expected 6), 4 (expected 3)", "Same total, but split differently"],
     ["a shortage on the newest delivery", ["1", "6"], "7", "6 (expected 6), 1 (expected 3)", "2 bottles fewer than expected"],
   ])("shows %s saved per delivery, counts the line as different, and spreads it only when asked", async (_name, numbers, total, words, compared) => {
     const form = freshCountForm(user, session);

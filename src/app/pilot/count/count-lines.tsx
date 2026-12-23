@@ -7,7 +7,7 @@ import { CountObservationFields } from "./count-observation-fields";
 function expectation(line: CountGroupLine): string {
   const unit = line.kind === "bottle" ? "ml" : "bottle";
   const wanted = unit === "ml" ? `${line.expected} ml` : plural(line.expected, "sealed bottle");
-  return `Expected ${wanted} · ${line.valid ? differenceWords(Number(line.value), line.expected, unit) : "enter a whole number to compare"}`;
+  return `Expected ${wanted} · ${line.valid ? line.uneven && line.difference === 0 ? "Same total, but split differently" : differenceWords(Number(line.value), line.expected, unit) : "enter a whole number to compare"}`;
 }
 /** Says that one number covers several deliveries, and where a difference goes. */
 function spreadWords(line: CountGroupLine): string {
