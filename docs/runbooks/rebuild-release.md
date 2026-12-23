@@ -229,12 +229,52 @@ environment variable shapes (`NEXT_PUBLIC_SUPABASE_URL`,
   when it was applied or later, stay off. Only a backup made before 0182 ran has the earlier values, and restoring
   all of it also drops every later change.
 
+### Migration 0187 on a database in use
+
+0187 replaces the function behind pours, waste and their undo. It changes no table, right or stored row. Applying it
+doesn't wait for calls that are already running, and `pnpm db:migrate` doesn't either.
+
+- **What an old call can still do.** An undo that started before 0187 committed finishes by the old rule. At worst it
+  puts one poured or wasted amount back on a bottle that was counted after that pour, as every such undo could before
+  0187. The ledger stays consistent. A call that started later uses the new rule. If it happens, count that bottle again.
+- **Before you apply it,** stop the app, the assistant and jobs. That doesn't stop someone who calls the database API
+  directly with a valid sign-in, so old calls are checked for afterwards too.
+- **After it is applied,** wait until every old call has ended. Run this as `postgres`, and take the time from its first
+  row, not from your own clock. `sees_all` must be `true`, or the second query hides other users' sessions:
+
+  ```sql
+  select clock_timestamp() as applied_by, pg_has_role(current_user, 'pg_read_all_stats', 'USAGE') as sees_all;
+  select pid, backend_type, usename, state, xact_start from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() and xact_start is not null;
+  select gid, prepared from pg_prepared_xacts where database = current_database();
+  ```
+
+  Keep the first `applied_by`. Repeat the other two until the second shows no row that started before it and the third
+  shows no row at all. A prepared transaction shows when it was prepared, not when it started, so any one can be old.
+  Background workers are listed too; an `autovacuum worker` makes no calls and can be ignored.
+- **Only then look for an undo that slipped through.** The query has no start time on purpose: an old undo keeps the time
+  at which it began, which can be earlier than the moment 0187 was applied. So it also lists the ones from long before:
+
+  ```sql
+  select u.bottle_id, u.recorded_at from public.physical_stock_events u join public.physical_stock_events o on o.id = u.reverses_event_id
+  where u.event_kind = 'undo' and o.event_kind in ('pour', 'waste') and exists (select 1 from public.physical_stock_events c where c.bottle_id = u.bottle_id and c.event_kind = 'count'
+   and (c.after_state->>'stateVersion')::bigint > (o.after_state->>'stateVersion')::bigint and (c.after_state->>'stateVersion')::bigint < (u.after_state->>'stateVersion')::bigint)
+  order by u.recorded_at desc;
+  ```
+
+  Count each listed bottle again if it is still in stock. Skip one only if it was counted after that undo and that count
+  was not undone itself. The list also holds undos that were allowed because the assistant's count between was undone;
+  counting such a bottle again does no harm. Start the app, the assistant and jobs again when the old calls are gone.
+- **App and database can go in either order,** forward and back. An older app already treats this refusal as final; it
+  only gives the general reason. To go back, run the down file first and then the app, so the newer words stay for as
+  long as the refusal can appear. The down file brings the old undo back and changes no stored row.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184` and `0186`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186` and `0187`) applied cleanly on the isolated candidate database.
+- [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
 - [ ] Explicit product-owner approval recorded before promotion or enabling any live LLM provider.

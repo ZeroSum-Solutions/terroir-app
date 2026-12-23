@@ -20,3 +20,6 @@ const REFUSALS: Readonly<Record<string, "stale" | "conflict">> = {
   PHYSICAL_IDENTITY_MISMATCH: "conflict",
 };
 export const refusalKind = (code: string): "stale" | "conflict" | null => Object.hasOwn(REFUSALS, code) ? REFUSALS[code] : null;
+/** What to say when the answer arrives, for a refusal of which "stock changed, try again" is not true. It is not saved. */
+export const refusalNotice = (code: string | undefined): string | undefined => code === "PHYSICAL_REVERSAL_INVALID"
+  ? "Not recorded: this can’t be undone. The bottle may have been counted or changed since. Discard this to see stock as it is now." : undefined;

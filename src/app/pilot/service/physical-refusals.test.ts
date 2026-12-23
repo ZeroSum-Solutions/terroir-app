@@ -4,7 +4,7 @@ import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import { createServiceCommand } from "@/domains/custody/physical-command";
 import type { PhysicalRequest } from "@/domains/custody/physical-request";
 import { sendPhysicalRequest } from "./physical-client-api";
-import { refusalKind } from "./physical-refusals";
+import { refusalKind, refusalNotice } from "./physical-refusals";
 
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
 
@@ -27,7 +27,14 @@ describe("what a refusal means for the entry", () => {
   it.each(PHYSICAL_ERRORS.map((code) => [code, EXPECTED[code]] as const))("%s is %s", async (code, kind) => {
     expect(refusalKind(code)).toBe(kind);
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code, message: "x" }, { status: 409 })));
-    expect(await sendPhysicalRequest(request)).toEqual({ kind: kind ?? "uncertain" });
+    const told = refusalNotice(code) ? { refusalCode: code } : {};
+    expect(await sendPhysicalRequest(request)).toEqual({ kind: kind ?? "uncertain", ...told });
+  });
+  it("has words of its own only for a refused undo, claims no cause for certain and never says to enter it again", () => {
+    expect(PHYSICAL_ERRORS.filter(code => refusalNotice(code))).toEqual(["PHYSICAL_REVERSAL_INVALID"]);
+    expect(refusalNotice("toString")).toBeUndefined(); expect(refusalNotice(undefined)).toBeUndefined();
+    // The same code answers an undo whose pour isn't found, so a count or a change since is only ever possible.
+    expect(refusalNotice("PHYSICAL_REVERSAL_INVALID")).toBe("Not recorded: this can’t be undone. The bottle may have been counted or changed since. Discard this to see stock as it is now.");
   });
   it("never guesses about a code it does not know", () => {
     for (const code of ["PHYSICAL_UNAVAILABLE", "toString", ""]) expect(refusalKind(code)).toBeNull();
