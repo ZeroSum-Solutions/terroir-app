@@ -1,7 +1,7 @@
 import { micros } from "@/domains/pilot/reconciliation/contract";
 import { mergePackageCounts, parseInstant, type PackageCount } from "./live-window-assemble";
 import { COUNT_PARTS_MAX_SPAN_MICROS, groupCountParts, type CountGroup } from "./live-window-parts";
-import { lotsHeldBy, type LotReceipt } from "./live-window-receipts";
+import { hadNoStockAt, type LotReceipt } from "./live-window-receipts";
 import type { PhysicalEventRow, PosObservationRow } from "./live-window-schemas";
 import type { CommittedSession } from "./live-window-sessions";
 
@@ -71,13 +71,11 @@ function side(group: CountGroup<WinePart>): CountSide {
   };
 }
 
-/** The newest earlier count at which the wine had no stock, because every lot arrived after it. */
+/** The newest earlier count at which the wine had no stock, because no lot was held then. */
 function emptyBefore(sessions: readonly CommittedSession[], lots: readonly LotReceipt[], closing: CountSide) {
-  const held = lotsHeldBy(lots, closing.cutoff.cutoffMicros);
-  if (held.length === 0) return null;
-  const earliest = held.reduce((min, lot) => (lot.receivedMicros < min ? lot.receivedMicros : min), held[0].receivedMicros);
   const firstPart = closing.sessions[0].cutoffMicros;
-  return sessions.find((session) => session.cutoffMicros < earliest && session.cutoffMicros < firstPart) ?? null;
+  return sessions.find((session) => session.cutoffMicros < firstPart
+    && hadNoStockAt(lots, session.cutoffMicros, closing.cutoff.cutoffMicros)) ?? null;
 }
 
 /**

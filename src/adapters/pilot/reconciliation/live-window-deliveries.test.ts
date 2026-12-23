@@ -103,6 +103,19 @@ describe("variance after a delivery", () => {
     expect(rowFor(await read(week), WINE)).toMatchObject({ status: "available", expected: 7500, variance: 0 });
   });
 
+  it("does not open a wine at zero when a delivery it held then was reversed later", async () => {
+    const week = venueWeek();
+    week.lot(1, 301, at(1, "10:00"), 4);
+    const uncounted = week.lot(2, WINE, at(19, "10:00"), 12);
+    week.count(10, OPENED, [{ lot: 1, after: 4 }]);
+    week.reverse(uncounted, at(20, "18:00"));
+    week.lot(3, WINE, at(20, "18:00"), 6);
+    week.count(11, CLOSED, [{ lot: 1, after: 4 }, { lot: 3, after: 6 }]);
+    expect(rowFor(await read(week), WINE)).toMatchObject({
+      status: "unavailable", variance: null, message: expect.stringMatching(/opening count is missing/i), window: { openingBasis: "none" },
+    });
+  });
+
   it("follows a correction: the old delivery reversed and a new one received at the same moment", async () => {
     const week = venueWeek();
     const wrong = week.lot(1, WINE, at(19, "10:00"), 12);

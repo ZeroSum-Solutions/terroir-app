@@ -45,10 +45,12 @@ export function buildLotReceipts(
 }
 
 /**
- * Lots that arrived by the closing cutoff and were still in stock then. A wine whose every
- * such lot arrived after some instant had none before it: that is an opening of zero.
+ * True when none of the lots that arrived by the closing cutoff was in stock at an earlier
+ * instant: each arrived after it, or had already been reversed. That is an opening of zero.
+ * A lot reversed later still counts as held, because its reversal then takes stock away.
  */
-export function lotsHeldBy(lots: readonly LotReceipt[], cutoffMicros: bigint): LotReceipt[] {
-  return lots.filter((lot) => lot.receivedMicros <= cutoffMicros
-    && (lot.reversedMicros === null || lot.reversedMicros > cutoffMicros));
+export function hadNoStockAt(lots: readonly LotReceipt[], atMicros: bigint, cutoffMicros: bigint): boolean {
+  const arrived = lots.filter((lot) => lot.receivedMicros <= cutoffMicros);
+  return arrived.length > 0 && arrived.every((lot) => lot.receivedMicros > atMicros
+    || (lot.reversedMicros !== null && lot.reversedMicros <= atMicros));
 }
