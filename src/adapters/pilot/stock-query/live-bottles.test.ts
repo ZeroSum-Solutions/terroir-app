@@ -131,6 +131,7 @@ describe("when the live bottle read fails", () => {
     ["the same bottle twice", { count: 2, rows: [good().rows[0], good().rows[0]] }],
     ["bottles out of order", { count: 2, rows: [...good().rows].reverse() }],
     ["a row without a bottle", { count: 1, rows: [{}] }],
+    ["a finished bottle", { ...good(), rows: good().rows.map((row, n) => (n === 0 ? { ...row, status: "closed", remaining_ml: 0 } : row)) }],
     ["a field it should not have", { ...good(), next: null }],
   ])("refuses an answer with %s", async (_name, data) => {
     const run = reading(venueOf(2), {}, () => ({ data, error: null }));

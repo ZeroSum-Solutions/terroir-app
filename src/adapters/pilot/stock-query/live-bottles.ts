@@ -9,7 +9,7 @@ const READ = "pilot_stock_live_bottles";
 /** Up to the cap, every bottle once in id order and their number; past it, one more than the cap and no bottles. */
 const answerSchema = z.strictObject({
   count: z.number().int().min(0).max(STOCK_ROW_CAP + 1),
-  rows: z.array(z.looseObject({ bottle_id: custodyId })).max(STOCK_ROW_CAP),
+  rows: z.array(z.looseObject({ bottle_id: custodyId, status: z.enum(["sealed", "open"]) })).max(STOCK_ROW_CAP),
 }).refine(({ count, rows }) => rows.length === (count > STOCK_ROW_CAP ? 0 : count), "count and rows disagree")
   .refine(({ rows }) => rows.every((row, n) => n === 0 || rows[n - 1].bottle_id < row.bottle_id), "bottles repeat or are out of order");
 
