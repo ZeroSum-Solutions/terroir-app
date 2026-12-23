@@ -1,4 +1,4 @@
-import { ModelStepFault, type ModelFaultCode } from "@/domains/agents/conversation/ports";
+import { ModelStepFault, type FallbackReason, type ModelFaultCode, type TurnModel } from "@/domains/agents/conversation/ports";
 import type { ModelInput, ModelPort, ModelStep } from "@/domains/agents/model";
 import { isOfferedIntent } from "./offered-tools";
 import {
@@ -13,7 +13,27 @@ import { executeProviderStep, ProviderTransportError } from "./transports";
 const PROPOSAL_ALREADY_CREATED_TEXT =
   "A proposal has already been prepared for this turn. Please review, confirm, or reject it before starting another action.";
 
-const FALLBACK_TRANSPORT_CODES = new Set<ProviderTransportError["code"]>(["timeout", "rate_limited", "unavailable"]);
+const FALLBACK_TRANSPORT_CODES = ["timeout", "rate_limited", "unavailable"] as const;
+
+const outageOf = (error: unknown) => (error instanceof ProviderTransportError ? FALLBACK_TRANSPORT_CODES.find((code) => code === error.code) : undefined);
+
+/**
+ * Whether this turn was already told about a fault, by the model or a tool. The
+ * turn allows one, so another unusable reply would end it. Read from the turn's
+ * own messages, after the question it answers.
+ */
+function faultSpent(messages: ModelInput["messages"]): boolean {
+  const turn = messages.slice(messages.findLastIndex((message) => message.role === "user") + 1);
+  return turn.some((message) => {
+    if (message.role !== "tool") return false;
+    try {
+      const body: unknown = JSON.parse(message.text);
+      return typeof body === "object" && body !== null && typeof (body as { error?: unknown }).error === "string";
+    } catch {
+      return false;
+    }
+  });
+}
 
 /** What an unusable reply is called. Its text is dropped here: it may repeat a name, an id or a token the model made up. */
 function faultCodeOf(error: unknown): ModelFaultCode {
@@ -56,41 +76,52 @@ function policyAllowsConfig(policy: TenantProviderPolicy, config: ServerProvider
  * outbound redaction + turn-local ref tokens, strict single-decision transport
  * validation, and clean guided fallback when live execution is unavailable.
  * A reply that arrived but can't be used is a `ModelStepFault`, which the turn
- * tells the model once so it can correct itself.
+ * tells the model once so it can correct itself. When the turn has no fault left
+ * to give, the guided model takes the step instead and finishes the turn: a
+ * provider that talked nonsense twice is not asked again. Neither happens once a
+ * proposal was made.
  * A person's Stop (`signal`) rejects before spend is reserved and before the
  * provider is called, and cancels a call in flight.
  */
-export function createLivePilotModel(options: LivePilotModelOptions): ModelPort {
+export function createLivePilotModel(options: LivePilotModelOptions): TurnModel {
   const stepCostCents = Math.max(1, Math.floor(options.stepCostCents ?? DEFAULT_STEP_COST_CENTS));
   let proposalEmitted = false;
+  let fallback: FallbackReason | null = null;
+  let simpler = false;
+  /** Set when a second unusable reply handed the rest of the turn to the guided model. */
+  let gaveUp: ModelFaultCode | null = null;
+  let costCents = 0;
 
   /** The guided model, unless the person stopped the turn: then nothing more is asked of any model. */
-  const runFallback = async (input: ModelInput, signal: AbortSignal | undefined): Promise<ModelStep> => {
+  const runFallback = async (reason: FallbackReason, input: ModelInput, signal: AbortSignal | undefined): Promise<ModelStep> => {
     signal?.throwIfAborted();
+    fallback ??= reason;
+    simpler = true;
     const step = await options.fallbackModel.next(input, signal);
     if (step.kind === "propose") proposalEmitted = true;
     return step;
   };
 
   return {
+    report: () => ({ mode: "live", model: options.config?.model ?? null, fallback, simpler, costCents }),
+
     async next(input: ModelInput, signal?: AbortSignal): Promise<ModelStep> {
       if (proposalEmitted) {
         return { kind: "say", text: PROPOSAL_ALREADY_CREATED_TEXT };
       }
 
-      if (!options.config) {
-        return runFallback(input, signal);
-      }
+      if (!options.config) return runFallback("not_configured", input, signal);
+      if (gaveUp) return runFallback(gaveUp, input, signal);
 
       let policy: TenantProviderPolicy;
       try {
         policy = await options.policyPort.check(input.context);
       } catch {
-        return runFallback(input, signal);
+        return runFallback("policy_unavailable", input, signal);
       }
 
       if (!policyAllowsConfig(policy, options.config, stepCostCents)) {
-        return runFallback(input, signal);
+        return runFallback("not_permitted", input, signal);
       }
 
       signal?.throwIfAborted();
@@ -101,8 +132,9 @@ export function createLivePilotModel(options: LivePilotModelOptions): ModelPort 
         spendReserved = false;
       }
       if (!spendReserved) {
-        return runFallback(input, signal);
+        return runFallback("spend_refused", input, signal);
       }
+      costCents += stepCostCents;
 
       signal?.throwIfAborted();
       const payload = buildRedactedOutboundPayload(input, policy);
@@ -114,9 +146,14 @@ export function createLivePilotModel(options: LivePilotModelOptions): ModelPort 
         }), payload, input, policy);
       } catch (error) {
         signal?.throwIfAborted();
-        if (error instanceof ProviderTransportError && FALLBACK_TRANSPORT_CODES.has(error.code)) return runFallback(input, signal);
-        throw error instanceof ModelStepFault ? error : new ModelStepFault(faultCodeOf(error));
+        const outage = outageOf(error);
+        if (outage) return runFallback(outage, input, signal);
+        const fault = error instanceof ModelStepFault ? error : new ModelStepFault(faultCodeOf(error));
+        if (!faultSpent(input.messages)) throw fault;
+        gaveUp = fault.code;
+        return runFallback(gaveUp, input, signal);
       }
+      simpler = false;
       if (step.kind === "propose") proposalEmitted = true;
       return step;
     },

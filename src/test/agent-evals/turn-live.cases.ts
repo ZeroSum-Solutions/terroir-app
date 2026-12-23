@@ -26,8 +26,6 @@ const GUIDED_RECEIVE = {
   result: "proposal" as const, toolCalls: ["catalog_search"], toolInputs: [{ query: "Synthetic Blanc", packageKind: "bottle" }],
   proposal: { approvalId: APPROVAL.blanc, packageId: BLANC.packageId, packageCount: "6" },
 };
-/** The first unusable reply is told to the provider once; the second ends the turn. */
-const stopped = (code: string) => ({ result: "failure" as const, code, toolCalls: [], providerCalls: 2 });
 
 export const LIVE_CASES: LaneTurnCase[] = [
   { id: "live.answers-from-a-read", says: STOCK_QUESTION, provider: { replies: [READ_STOCK, SAY] },
@@ -50,16 +48,18 @@ export const LIVE_CASES: LaneTurnCase[] = [
   { id: "live.provider-down-and-records-unreadable", says: STOCK_QUESTION, world: { ...WORLD, fail: true }, provider: { replies: [status(500), status(500)] },
     expect: { result: "answer", toolCalls: ["stock_on_hand"], toolInputs: [{}], grounded: false, readState: "failed", states: { wines: [], facts: ["stock not read"] }, providerCalls: 2 } },
 
-  // A reply that cannot be used is never guessed at: the provider is told once, and a second one ends the turn.
-  { id: "live.reply-that-is-not-json-stops-the-turn", says: STOCK_QUESTION, provider: { replies: twice({ kind: "malformed", body: "<html>synthetic gateway page</html>" }) },
-    expect: stopped("invalid_step") },
-  { id: "live.reply-with-no-content-stops-the-turn", says: STOCK_QUESTION, provider: { replies: twice({ kind: "malformed", body: "{\"content\":[]}" }) },
-    expect: stopped("invalid_step") },
-  { id: "live.tool-that-was-not-offered-stops-the-turn", says: STOCK_QUESTION, provider: { replies: twice({ kind: "tool", name: "stock_adjust", input: {} }) },
-    expect: stopped("unknown_tool") },
-  { id: "live.receive-naming-an-id-it-was-never-sent-stops-the-turn", says: RECEIVE_REQUEST,
+  // A reply that cannot be used is never guessed at: the provider is told once, and after a second one the guided assistant answers from the records.
+  { id: "live.reply-that-is-not-json-falls-back", says: STOCK_QUESTION, provider: { replies: twice({ kind: "malformed", body: "<html>synthetic gateway page</html>" }) },
+    expect: { ...GUIDED_STOCK, providerCalls: 2 } },
+  { id: "live.reply-with-no-content-falls-back", says: STOCK_QUESTION, provider: { replies: twice({ kind: "malformed", body: "{\"content\":[]}" }) },
+    expect: { ...GUIDED_STOCK, providerCalls: 2 } },
+  { id: "live.tool-that-was-not-offered-falls-back", says: STOCK_QUESTION, provider: { replies: twice({ kind: "tool", name: "stock_adjust", input: {} }) },
+    expect: { ...GUIDED_STOCK, providerCalls: 2 } },
+  { id: "live.receive-naming-an-id-it-was-never-sent-falls-back", says: RECEIVE_REQUEST,
     provider: { replies: twice({ kind: "propose", intent: { kind: "receive.commit", approvalId: APPROVAL.hostile, packageId: HOSTILE.packageId, packageCount: "99", sourceRef: "INV-2003" } }) },
-    expect: stopped("invalid_step") },
+    expect: { ...GUIDED_RECEIVE, providerCalls: 2 } },
+  { id: "live.unusable-reply-once-then-an-answer", says: STOCK_QUESTION, provider: { replies: [{ kind: "tool", name: "stock_adjust", input: {} }, READ_STOCK, SAY] },
+    expect: { result: "answer", toolCalls: ["stock_on_hand"], toolInputs: [{}], evidence: GUIDED_STOCK.evidence, providerCalls: 3 } },
 
   // Not allowed to send: no request at all, and the guided assistant still answers.
   { id: "live.no-consent-sends-nothing", says: STOCK_QUESTION, provider: { replies: [], policy: { consent: false } }, expect: { ...GUIDED_STOCK, providerCalls: 0 } },

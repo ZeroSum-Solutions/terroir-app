@@ -13,7 +13,10 @@ import type { ToolCallRefusal } from "./tool-outcome";
  * own words; there is no second shape to keep in step.
  */
 export type TurnContext = AgentContext;
-export type TurnModel = ModelPort;
+export type TurnModel = ModelPort & {
+  /** What the model did in this turn so far. A model that says nothing is taken as it is. */
+  report?(): ModelTurnReport;
+};
 export type TurnTools = ToolRegistry;
 export type { EvidenceRef, ModelMessage, ModelStep, ModelToolSpec };
 
@@ -33,6 +36,38 @@ export class ModelStepFault extends Error {
     this.name = "ModelStepFault";
     this.code = code;
   }
+}
+
+/** Why the guided assistant answered a step in the live model's place. */
+export const FALLBACK_REASONS = [
+  "not_configured", "policy_unavailable", "not_permitted", "spend_refused", "timeout", "rate_limited", "unavailable", ...MODEL_FAULT_CODES,
+] as const;
+export type FallbackReason = (typeof FALLBACK_REASONS)[number];
+
+export const MODEL_MODES = ["offline", "guided", "live"] as const;
+export type ModelTurnReport = Readonly<{
+  mode: (typeof MODEL_MODES)[number];
+  /** The configured provider model, or null when none is connected. */
+  model: string | null;
+  /** Why the live model was first replaced in this turn, or null. */
+  fallback: FallbackReason | null;
+  /** Whether the latest step came from the simpler, guided assistant standing in for the live one. */
+  simpler: boolean;
+  /** What the turn reserved for provider calls: an estimate, not a bill. */
+  costCents: number;
+}>;
+
+/** The abort reason of a turn that ran out of time, which tells it apart from a person's Stop. */
+export class TurnTimedOut extends Error {
+  constructor() {
+    super("turn_timed_out");
+    this.name = "TurnTimedOut";
+  }
+}
+
+/** The result of a turn whose signal aborted before anything was sent: it ran out of time, or the person stopped it. */
+export function endedTurn(signal: AbortSignal | undefined): Extract<TurnResult, { kind: "failed" }> {
+  return { kind: "failed", reason: signal?.reason instanceof TurnTimedOut ? "timed_out" : "stopped" };
 }
 
 /**
@@ -57,7 +92,7 @@ export type TurnInput = {
    * (`proposal_unavailable`) before any write.
    */
   writer: ProposalWriter & Partial<CountProposalWriter>;
-  /** The person's Stop. Seen before the proposal write it fails the turn (`stopped`); after it, the outcome stands. */
+  /** The person's Stop, or the turn's time limit (`TurnTimedOut`). Seen before the proposal write it fails the turn; after it, the outcome stands. */
   signal?: AbortSignal;
 };
 
@@ -80,6 +115,7 @@ export type TurnFailure =
   | "model_unavailable"
   | "proposal_unavailable"
   | "stopped"
+  | "timed_out"
   | "context_invalid"
   | "tools_unavailable";
 
@@ -97,8 +133,10 @@ export type TurnResult =
     reads?: TurnRead[];
     /** What the reads add up to (see `ReadState`). `runTurn` always sets it; without it no text is added to the answer. */
     readState?: ReadState;
+    /** Set when the simpler, guided assistant answered in the live model's place. The person is told. */
+    simpler?: true;
   }
-  | { kind: "proposal"; proposal: ProposalView | CountProposalView; text: string }
+  | { kind: "proposal"; proposal: ProposalView | CountProposalView; text: string; simpler?: true }
   | {
     kind: "refused";
     reason: TurnRefusal;

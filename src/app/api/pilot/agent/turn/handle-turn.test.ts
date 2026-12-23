@@ -1,0 +1,241 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createProposalOnlyWriter } from "@/adapters/agents/proposal-only-client";
+import { DEFAULT_ALLOWED_DATA_CLASSES, type ServerProviderConfig } from "@/adapters/llm/pilot-model";
+import { TURN_UNSURE_TEXT, deriveConversationId, type ModelStep, type TurnContext } from "@/domains/agents/conversation";
+import { APPROVAL, PACKAGE, fakeTools } from "@/domains/agents/conversation/turn-fakes.test-helper";
+import { proposalView } from "@/domains/agents/proposal-view.test-helper";
+import { FAKE_BUSINESS_B, FAKE_VENUE_B1, fakeScopeClient, fakeVenueGrant } from "@/test/fixtures/pilot-scope-client";
+import { resetConversationStore, type MemoryConversationStore } from "./conversation-store.test-helper";
+import { FIRST_TURN, ISSUED, OWNER, START_KEY, placedContext } from "./turn-route.test-helper";
+
+const createClientMock = vi.hoisted(() => vi.fn());
+const transportClientMock = vi.hoisted(() => vi.fn());
+const resolveAssistantMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/supabase/server", () => ({ createClient: createClientMock, createClientWithTransport: transportClientMock }));
+vi.mock("@/lib/supabase/config", () => ({ requireSupabasePublicConfig: () => ({ url: "http://127.0.0.1:58321", publishableKey: "test" }) }));
+vi.mock("./assistant", () => ({ resolveTurnAssistant: resolveAssistantMock }));
+vi.mock("@/adapters/agents/conversation-store", async (importOriginal) =>
+  (await import("./conversation-store.test-helper")).mockedStoreModule(importOriginal as never));
+
+import { handleTurn, type TurnHandlerOptions } from "./handle-turn";
+import { createTurnLimiter } from "./turn-limits";
+import { memoryTraceSink } from "./turn-trace-sink";
+
+const LOOKUP = { kind: "tool", callId: "c1", name: "catalog.find", input: {} } as ModelStep;
+const PROPOSE = { kind: "propose", intent: { kind: "receive.commit", approvalId: APPROVAL, packageId: PACKAGE, packageCount: "6", sourceRef: "DEL-6" } } as ModelStep;
+const SIX: ModelStep = { kind: "say", text: "Six." };
+const TIMED_OUT = "That took too long, so it was stopped. Nothing was prepared or changed. Ask again, or ask about one wine or place.";
+const never = () => new Promise<never>(() => {});
+
+let store: MemoryConversationStore;
+let trace: ReturnType<typeof memoryTraceSink>;
+let options: TurnHandlerOptions;
+const rpc = vi.fn();
+const view = vi.fn();
+
+const ask = (body: unknown = FIRST_TURN, more: TurnHandlerOptions & { signal?: AbortSignal } = {}) => handleTurn(
+  new Request("http://127.0.0.1:3140/api/pilot/agent/turn", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: more.signal }),
+  createProposalOnlyWriter, { ...options, ...more });
+const turnNumber = (turn: number, message = "Which bottles are open?") => ({ conversationId: ISSUED, turn, message, screen: { route: "/pilot/today" } });
+const stored = (turn = 1) => store.held.get(ISSUED)?.turns.get(turn);
+
+function assistant(next: (index: number) => unknown, contextFor: (turn: number) => TurnContext | Promise<TurnContext> = placedContext) {
+  let index = 0;
+  const model = vi.fn(async () => next(index++));
+  resolveAssistantMock.mockReturnValue({ model: { next: model }, tools: fakeTools(),
+    buildContext: async ({ conversation }: { conversation: { turn: number } }) => contextFor(conversation.turn) });
+  return model;
+}
+const plays = (...steps: ModelStep[]) => assistant((index) => steps[index]);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  store = resetConversationStore();
+  trace = memoryTraceSink();
+  options = { trace, limiter: createTurnLimiter() };
+  view.mockReturnValue({ data: null, error: { code: "42501", message: "STOCK_PERMISSION_DENIED" } });
+  createClientMock.mockImplementation(async () => ({ ...fakeScopeClient(), rpc: async (_name: string, args: unknown) => view(args) }));
+  rpc.mockImplementation(async (_name, args) => ({ data: proposalView({ id: args.p_id, businessId: args.p_business_id, venueId: args.p_venue_id,
+    operationKey: args.p_payload.operationKey }), error: null }));
+  transportClientMock.mockResolvedValue({ rpc });
+});
+
+describe("limits", () => {
+  it("answers 429 at venue A's limit and leaves no turn, while venue B still gets its answer", async () => {
+    options = { trace, limiter: createTurnLimiter({ venue: 1 }) };
+    const model = assistant(() => SIX);
+    expect((await ask()).status).toBe(200);
+    const refused = await ask(turnNumber(2));
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect(await refused.json()).toEqual({ code: "limited", message: expect.stringMatching(/^This venue has asked a lot in the last minute\. Your question wasn’t sent\. Wait \d+ seconds?, then ask again\.$/) });
+    expect(store.begin).toHaveBeenCalledTimes(1);
+    expect(store.held.get(ISSUED)!.lastTurn).toBe(1);
+    expect(model).toHaveBeenCalledTimes(1);
+    expect(trace.records).toHaveLength(1);
+
+    const place = { businessId: FAKE_BUSINESS_B, venueId: FAKE_VENUE_B1 };
+    const id = await deriveConversationId({ ...OWNER, ...place }, START_KEY);
+    createClientMock.mockResolvedValue(fakeScopeClient({
+      grants: { data: [fakeVenueGrant({ tenant_id: FAKE_BUSINESS_B, venue_id: FAKE_VENUE_B1 })], error: null },
+      businesses: { data: [{ id: FAKE_BUSINESS_B, name: "Business B" }], error: null },
+      venues: { data: [{ id: FAKE_VENUE_B1, business_id: FAKE_BUSINESS_B, name: "Venue B1" }], error: null },
+    }));
+    assistant(() => SIX, () => ({ ...placedContext(), place: { ...place, timezone: "UTC" }, conversation: { id, turn: 1 } }));
+    const other = await ask();
+    expect(other.status).toBe(200);
+    expect(await other.json()).toMatchObject({ conversation: { id }, result: { kind: "answer", text: "Six." } });
+  });
+
+  it("still gives a finished turn its outcome at the limit, and not a changed one", async () => {
+    options = { trace, limiter: createTurnLimiter({ person: 1 }) };
+    const model = plays(SIX);
+    await ask();
+    expect(await (await ask()).json()).toMatchObject({ replay: true, turn: { turn: 1, status: "answered" } });
+    const changed = await ask({ ...FIRST_TURN, message: "Something else." });
+    expect(changed.status).toBe(409);
+    expect((await ask({ ...FIRST_TURN, startKey: "5a000000-0000-4000-8000-000000000009" })).status).toBe(429);
+    expect(model).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers 429 for a finished turn it can't look up", async () => {
+    options = { trace, limiter: createTurnLimiter({ person: 1 }) };
+    plays(SIX);
+    await ask();
+    store.read.mockRejectedValueOnce(new Error("down"));
+    expect((await ask()).status).toBe(429);
+  });
+
+  it("holds one place while a turn runs, and frees it after an answer, a refusal and a throw", async () => {
+    options = { trace, limiter: createTurnLimiter({ atOnce: 1 }) };
+    let finish!: (step: ModelStep) => void;
+    assistant(() => new Promise((resolve) => { finish = resolve; }));
+    const running = ask();
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    const busy = await ask({ ...FIRST_TURN, startKey: "5a000000-0000-4000-8000-000000000009" });
+    expect(busy.status).toBe(429);
+    expect(busy.headers.get("Retry-After")).toBe("5");
+    finish(SIX);
+    expect((await running).status).toBe(200);
+
+    assistant(() => SIX, () => { throw new Error("context failed"); });
+    expect((await ask(turnNumber(2))).status).toBe(503);
+    expect(stored(2)).toMatchObject({ status: "failed" });
+    store.begin.mockRejectedValueOnce(new Error("down"));
+    await ask(turnNumber(3)).catch(() => {});
+    expect((await ask(turnNumber(9))).status).toBe(409);
+    plays(SIX);
+    expect((await ask(turnNumber(3))).status).toBe(200);
+  });
+});
+
+describe("deadline", () => {
+  const CONFIG: ServerProviderConfig = { provider: "anthropic", model: "claude-test-1", baseUrl: "https://api.anthropic.com", apiKey: "sk-ant-route-test" };
+  const policyPort = { check: async () => ({ allowed: true, provider: "anthropic" as const, model: CONFIG.model, consentRevision: "c-1",
+    allowedDataClasses: DEFAULT_ALLOWED_DATA_CLASSES, maxOutboundChars: 12_000, deadlineMs: 5_000, budgetRemainingCents: 50, reserveSpend: () => true }) };
+
+  /** The real live model over a fake provider. */
+  async function live(fetchImpl: typeof fetch) {
+    const actual = await vi.importActual<typeof import("./assistant")>("./assistant");
+    resolveAssistantMock.mockImplementation((client) => ({
+      ...actual.resolveTurnAssistant(client, { tools: fakeTools(), providerConfig: CONFIG, policyPort, fetchImpl })!, buildContext: async () => placedContext() }));
+  }
+
+  it("ends a turn whose provider hangs, stores it as failed, and asks nothing more", async () => {
+    vi.stubEnv("TERROIR_AGENT_MODEL", "live");
+    try {
+      let cancelled = false;
+      const fetchImpl = vi.fn<typeof fetch>((_url, init) => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => { cancelled = true; reject(init.signal!.reason); });
+      }));
+      await live(fetchImpl);
+      const response = await ask(FIRST_TURN, { deadlineMs: 40 });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ result: { kind: "failed", reason: "timed_out" }, message: TIMED_OUT });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(cancelled).toBe(true);
+      expect(stored()).toMatchObject({ status: "failed", replyText: TIMED_OUT, proposalId: null });
+      expect(trace.records).toEqual([expect.objectContaining({ mode: "live", model: "claude-test-1", outcome: "failed:timed_out", steps: 1 })]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("covers history and context too", async () => {
+    assistant(() => SIX, never);
+    expect(await (await ask(FIRST_TURN, { deadlineMs: 20 })).json()).toMatchObject({ result: { reason: "timed_out" } });
+    store = resetConversationStore();
+    store.history.mockImplementationOnce(never);
+    plays(SIX);
+    expect(await (await ask(FIRST_TURN, { deadlineMs: 20 })).json()).toMatchObject({ result: { reason: "timed_out" } });
+    expect(stored()).toMatchObject({ status: "failed" });
+  });
+
+  it("still says stopped when the person's Stop came first", async () => {
+    const controller = new AbortController();
+    assistant(() => { controller.abort(); return never(); });
+    expect(await (await ask(FIRST_TURN, { signal: controller.signal, deadlineMs: 5_000 })).json()).toMatchObject({ result: { reason: "stopped" } });
+  });
+
+  it("waits only so long for a write that hangs, and doesn't say that nothing was prepared", async () => {
+    plays(LOOKUP, PROPOSE);
+    rpc.mockImplementation(never);
+    const body = await (await ask(FIRST_TURN, { writeMs: 20 })).json();
+    expect(body.message).toBe(TURN_UNSURE_TEXT);
+    expect(stored()).toMatchObject({ status: "failed", replyText: TURN_UNSURE_TEXT });
+  });
+
+  it("shows a proposal whose write was saved but never answered", async () => {
+    plays(LOOKUP, PROPOSE);
+    rpc.mockImplementation(never);
+    view.mockImplementation((args) => ({ data: proposalView({ id: args.p_id, businessId: args.p_business_id, venueId: args.p_venue_id }), error: null }));
+    expect(await (await ask(FIRST_TURN, { writeMs: 20 })).json()).toMatchObject({ result: { kind: "proposal" } });
+  });
+
+  it("never sends a write that wasn't ready in time", async () => {
+    plays(LOOKUP, PROPOSE);
+    let ready!: (client: unknown) => void;
+    transportClientMock.mockReturnValue(new Promise((resolve) => { ready = resolve; }));
+    const body = await (await ask(FIRST_TURN, { writeMs: 20 })).json();
+    expect(body.message).toContain("Send the same message again");
+    ready({ rpc });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(rpc).not.toHaveBeenCalled();
+  });
+});
+
+describe("trace", () => {
+  it("writes one line for an admitted turn and none for a replay or a refusal", async () => {
+    plays(LOOKUP, PROPOSE);
+    await ask();
+    await ask();
+    await ask({ ...FIRST_TURN, message: "Changed." });
+    expect(trace.records).toEqual([{ event: "agent_turn", trace: expect.stringMatching(/^[0-9a-f]{12}$/), mode: "unknown", model: null, steps: 2,
+      tools: [{ name: "catalog.find", ms: expect.any(Number) }], outcome: "proposal", fallback: null, evidence: expect.any(Number), costCents: 0 }]);
+  });
+
+  it("keeps planted words, keys and ids out of the server's own output", async () => {
+    const planted = ["guest.person@example.test", "sk-test-0123456789abcdefghij", "9a000000-0000-4000-8000-00000000000a", "Planted Grand Reserve"];
+    const text = planted.join(" ");
+    const log = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      plays(LOOKUP, { kind: "say", text });
+      await ask({ ...FIRST_TURN, message: text }, { trace: undefined });
+      expect(log).toHaveBeenCalledTimes(1);
+      const line = String(log.mock.calls[0][0]);
+      expect(JSON.parse(line)).toMatchObject({ event: "agent_turn", outcome: "answer" });
+      for (const value of [...planted, ...Object.values(OWNER), ISSUED, APPROVAL, PACKAGE, "Sample Reserve"]) expect(line).not.toContain(value);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("records an error, and a sink that throws changes nothing", async () => {
+    assistant(() => SIX, () => { throw new Error("context failed"); });
+    expect((await ask()).status).toBe(503);
+    expect(trace.records).toEqual([expect.objectContaining({ outcome: "error" })]);
+    plays(SIX);
+    expect((await ask(turnNumber(2), { trace: { write: () => { throw new Error("sink"); } } })).status).toBe(200);
+  });
+});

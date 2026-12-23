@@ -5,6 +5,7 @@ import {
   ConversationRefusal, HISTORY_TURN_LIMIT, chatQuestion, decideAdmission, type BeginResult, type BeginTurn, type CompleteTurn,
   type ConversationScope, type StoredChat, type StoredTurn, type StoredTurnStatus,
 } from "@/domains/agents/conversation";
+import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
 
 type Row = { turn: number; requestHash: string; status: StoredTurnStatus; admittedAt: number; personText: string;
   replyText: string | null; resultKind: StoredTurn["resultKind"]; proposalId: string | null };
@@ -91,7 +92,9 @@ export type MemoryConversationStore = ReturnType<typeof memoryConversationStore>
 /** The store the mocked `createConversationStore` hands to routes; replace it in `beforeEach`. */
 export const conversationStores: { current: MemoryConversationStore } = { current: memoryConversationStore() };
 
+/** A new store, and no turns counted against anyone yet. */
 export function resetConversationStore(): MemoryConversationStore {
+  __resetRateLimitForTests();
   conversationStores.current = memoryConversationStore();
   return conversationStores.current;
 }

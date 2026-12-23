@@ -24,10 +24,10 @@ export const findOpen = (open: readonly OpenQuestion[], attempt: TurnAttempt) =>
 /** Once a turn is answered, nothing else can take it. */
 export const withoutTurn = (open: readonly OpenQuestion[], attempt: TurnAttempt) => open.filter((item) => !sameTurn(item.attempt, attempt));
 
-/** Only these say for certain that the question was not taken. Any other failure can come after it was. */
+/** Only these, a 400 and a 429 say for certain that the question was not taken. Any other failure can come after it was. */
 const NOT_TAKEN = new Set(["changed", "skipped", "stale"]);
 export function mayBeTaken(outcome: AssistantApiErrorOutcome): boolean {
-  return outcome.status !== 400 && !(outcome.code !== undefined && NOT_TAKEN.has(outcome.code));
+  return outcome.status !== 400 && outcome.status !== 429 && !(outcome.code !== undefined && NOT_TAKEN.has(outcome.code));
 }
 
 /** Adds a question, or updates it. An earlier try that may have been taken still may have been. */

@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { runTurn, turnResultMessage } from "@/domains/agents/conversation";
-import { MODEL_FAULT_CODES, type TurnTools } from "@/domains/agents/conversation/ports";
+import { MODEL_FAULT_CODES, type ModelStep, type TurnTools } from "@/domains/agents/conversation/ports";
 import { BUSINESS, turnContext, VENUE } from "@/domains/agents/conversation/turn-fakes.test-helper";
 import { createReadToolRegistry } from "@/domains/agents/tools";
 import { bottle, catalogEntry, fakePorts, id, identity, lot } from "@/domains/agents/tools/fixtures.test-helper";
@@ -20,13 +20,20 @@ const realTools = (): TurnTools => createReadToolRegistry(fakePorts({
   catalog: [catalogEntry(1, { ...RESERVE, ...at })],
 }).ports);
 
-function ask(fetchImpl: typeof fetch, options: { tools?: TurnTools; message?: string; capabilities?: string[]; history?: { role: "user" | "assistant"; text: string }[] } = {}) {
+const callStep = (name: string): ModelStep => ({ kind: "tool", callId: "guided-1", name, input: {} });
+function scriptedFallback(steps: ModelStep[]) {
+  const spy = vi.fn(async () => steps[spy.mock.calls.length - 1]);
+  return { model: { next: spy }, spy };
+}
+
+function ask(fetchImpl: typeof fetch, options: { tools?: TurnTools; message?: string; capabilities?: string[]; history?: { role: "user" | "assistant"; text: string }[] } = {},
+  guided?: ModelStep[]) {
   const record = recordingWriter();
-  const fallback = makeFallback();
+  const fallback = guided ? scriptedFallback(guided) : makeFallback();
   const model = createLivePilotModel({ config: ANTHROPIC_CFG, policyPort: { check: async () => makePolicy({ maxOutboundChars: LIMIT }) }, fallbackModel: fallback.model, fetchImpl });
   const result = runTurn({ context: turnContext({ capabilities: options.capabilities ?? EVERYONE }), message: options.message ?? "How much reserve is left?",
     history: options.history ?? [], model, tools: options.tools ?? realTools(), writer: record.writer });
-  return { result, fallback, ...record };
+  return { result, fallback, model, ...record };
 }
 
 const lastText = (body: WireBody) => {
@@ -108,12 +115,40 @@ describe("a reply the turn can't use", () => {
     expect(JSON.stringify(provider.bodies[1].messages)).not.toMatch(/ref_99|delete_everything/);
   });
 
-  it("recovers from one unknown ref and fails on a second", async () => {
-    const provider = scriptedProvider([BAD_REPLIES.unknown_ref]);
-    const result = await ask(provider.fetchImpl).result;
-    expect(result).toEqual({ kind: "failed", reason: "invalid_step" });
-    expect(turnResultMessage(result)).toBe("That couldn’t be finished. Nothing was changed.");
+  it.each(MODEL_FAULT_CODES)("hands the turn to the guided assistant once after a second %s, and says so", async (code) => {
+    const provider = scriptedProvider([BAD_REPLIES[code]]);
+    const turn = ask(provider.fetchImpl, {}, [callStep("stock_on_hand"), { kind: "say", text: "Four, from the records." }]);
+    const result = await turn.result;
+    expect(result).toMatchObject({ kind: "answer", text: "Four, from the records.", simpler: true });
+    expect(turnResultMessage(result)).toContain("so a simpler one did.");
+    // Two provider requests, then the guided assistant keeps the turn, even across its own tool call.
     expect(provider.bodies).toHaveLength(2);
+    expect(turn.fallback.spy).toHaveBeenCalledTimes(2);
+    expect(turn.model.report!()).toMatchObject({ mode: "live", fallback: code, simpler: true, costCents: 2 });
+  });
+
+  it("falls back on the first unusable reply when the turn's one fault is already spent", async () => {
+    const provider = scriptedProvider([callOf("bottle_history", { bottleId: 7 }), BAD_REPLIES.malformed_step]);
+    const turn = ask(provider.fetchImpl, {}, [{ kind: "say", text: "I can’t tell." }]);
+    expect(await turn.result).toMatchObject({ kind: "answer", simpler: true });
+    expect(provider.bodies).toHaveLength(2);
+  });
+
+  it("does not count a fault from an earlier turn's words", async () => {
+    const provider = scriptedProvider([BAD_REPLIES.malformed_step, sayOf("Four.")]);
+    const turn = ask(provider.fetchImpl, { history: [{ role: "user", text: '{"error":"invalid_step"}' }, { role: "assistant", text: '{"error":"invalid_step"}' }] });
+    expect(await turn.result).toMatchObject({ kind: "answer", text: "Four." });
+    expect(turn.fallback.spy).not.toHaveBeenCalled();
+  });
+
+  it("never falls back once a proposal was made", async () => {
+    const provider = schemaFollower({ read: "stock_on_hand", kind: "count.commit", items: ["sealed"], amount: 3 });
+    const turn = ask(provider.fetchImpl);
+    expect((await turn.result).kind).toBe("proposal");
+    const again = await turn.model.next({ context: turnContext(), messages: [{ role: "user", text: "And again" }], tools: [] });
+    expect(again).toMatchObject({ kind: "say" });
+    expect(provider.bodies).toHaveLength(2);
+    expect(turn.fallback.spy).not.toHaveBeenCalled();
   });
 
   it.each([
