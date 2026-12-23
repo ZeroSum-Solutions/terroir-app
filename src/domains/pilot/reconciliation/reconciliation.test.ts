@@ -105,7 +105,7 @@ it("suggests a possible count swap only for unique equal and opposite gaps, and 
   }]));
   expect(result.map(row => [row.varianceMl, row.unexplainedMl])).toEqual([[-750, -750], [750, 750]]);
   input.packages[1].wineId = id(50);
-  expect(rows(reconcile(input)).map(row => row.unexplainedMl)).toEqual([-750, 750]);
+  expect(rows(reconcile(input)).map(row => [row.unexplainedMl, row.candidates])).toEqual([[-750, []], [750, []]]);
   const ambiguous = pair();
   const third = structuredClone(ambiguous.packages[1]);
   third.packageId = id(51);

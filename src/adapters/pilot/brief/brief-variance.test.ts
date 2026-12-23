@@ -97,13 +97,14 @@ describe("variance card over the real comparison", () => {
     week.count(10, at(18, "23:00"), [{ lot: 1, after: 5 }, { lot: 2, after: 5 }]);
     week.count(11, at(19, "23:00"), [{ lot: 1, before: 5, after: 4 }, { lot: 2, before: 5, after: 6 }]);
     const tables: TableMap = { ...week.tables(), [COUNT_LIST]: { data: [], error: null } };
-    // Two packages of one wine.
-    for (const lot of tables.stock_lots.data as { disposition: { line: { identity_snapshot: { wine_id: string } } } }[]) lot.disposition.line.identity_snapshot.wine_id = id(5300);
+    // Two vintages of one wine.
+    (tables.stock_lots.data as { disposition: { line: { identity_snapshot: object } } }[]).forEach((lot, index) => Object.assign(lot.disposition.line.identity_snapshot, { wine_id: id(5300), wine_name: "Hill Red", vintage_year: 2021 + index }));
     const view = await readLiveReconciliationWindow(stubDb(tables).client, SCOPE, { includePos: true }, NOW);
     expect(view.packages.map((row) => row.status === "available" && [row.variance, row.attributed, row.unexplained, row.candidates.map((item) => item.kind)]))
       .toEqual([[-750, 0, -750, ["wrong_package_or_vintage"]], [750, 0, 750, ["wrong_package_or_vintage"]]]);
     const [card] = (await readBrief(stubDb(tables).client, SCOPE, ACCESS, NOW)).cards;
     expect(card?.title).toBe("2 count results don't match the records");
+    expect(card?.evidence.map((item) => item.label)).toEqual(["Domaine Test · Hill Red · 2021 · 750 ml", "Domaine Test · Hill Red · 2022 · 750 ml"]);
     expect(card?.evidence.map((item) => item.detail)).toEqual([
       "Counted 3,000 ml, 750 ml less than records explain", "Counted 4,500 ml, 750 ml more than records explain",
     ]);

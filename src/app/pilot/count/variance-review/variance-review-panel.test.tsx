@@ -90,7 +90,7 @@ describe("VarianceReviewPanel", () => {
     const said = text(row(container, "Short"));
     expect(said).toContain("Nothing on record explains it.Not explained yet750 ml");
     expect(said).toContain("none of the gap is put down to it: a delivery recorded late.");
-    expect(said).toContain("It’s possible this wine was mixed up with another size or vintage of it during the count. That’s only a guess.");
+    expect(said).toContain("It’s possible this wine was mixed up with another size or vintage of it. That’s only a guess.");
     expect(said).not.toMatch(/\b0 ml/);
     expect(row(container, "Short").querySelectorAll("[data-variance-cause]")).toHaveLength(0);
   });

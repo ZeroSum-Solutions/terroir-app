@@ -31,8 +31,8 @@ export const countGroup = (row: { wineId: string; count: { sessionId: string } }
 export function explain(rows: Balance[], unavailable: Set<string>) {
   // Count confusion requires a unique, reciprocal match of the original
   // variances in the same wine and session. Never reuse a count across pairs.
-  // A row with any attributed amount is not a swap: its gap is already partly
-  // explained, and a second explanation would overclaim the variance. An
+  // A row with any attributed amount is not a swap: what is left of its gap is
+  // no longer the variance the other row has to match. An
   // unavailable row in the same wine and session could be the real
   // counterpart, so its group offers no swap. No record shows a swap, so it is
   // named as possible with 0 ml and the whole gap stays unexplained.
