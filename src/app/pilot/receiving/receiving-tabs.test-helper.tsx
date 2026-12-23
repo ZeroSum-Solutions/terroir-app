@@ -36,6 +36,7 @@ export function receivingTabs() {
       await act(async () => tab.v.setPackageCount(count)); await act(async () => tab.v.setSourceRef(invoice));
       await act(async () => { tab.v.delivery.edit({ planned: count, arrived: count, excluded: "0" }); }); await act(async () => { tab.v.delivery.confirm(); });
     },
+    async checked(tab: Tab, count: string) { await act(async () => { tab.v.delivery.edit({ planned: count, arrived: count, excluded: "0" }); }); await act(async () => { tab.v.delivery.confirm(); }); },
     async price(tab: Tab, amount: string, tick = true) {
       await act(async () => tab.v.cost.enable()); await act(async () => { tab.v.cost.setAmount(amount); if (tick) tab.v.cost.setConfirmed(true); }); await wait();
     },

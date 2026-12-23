@@ -81,7 +81,7 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
   const rest = waiting && result?.stopped?.sourceRow === waiting.sourceRow && batch.rows.has(waiting.id) ? open.filter((row) => agreed(row) && isChecked(row) && isReady(row)) : [];
   // Any row that changes, here or in the entry form, can turn another one into a repeat.
   const checking = check && check.stamp === stampOf(rows) ? check : null;
-  const stuck = result?.stopped?.stuck && waiting?.status === "prepared" && waiting.sourceRow === result.stopped.sourceRow ? waiting : null;
+  const stuck = result?.stopped?.stuck && waiting && waiting.sourceRow === result.stopped.sourceRow ? waiting : null;
   const latest = useRef({ delivery, save, rows, blocked: false });
   useEffect(() => { latest.current = { delivery, save, rows, blocked: locked || delivery.blocked || costOpen || waiting !== null }; });
   const numbers = new Set(open.map((row) => row.sourceRef.trim()));
