@@ -1,6 +1,6 @@
 # Pilot action map
 
-Assistant can propose: 2 of 34 write actions.
+Assistant can propose: 2 of 32 write actions.
 
 Each row of the table below is marked "assistant can propose: yes" or "no". This file is generated from
 `src/test/contracts/agent-action-map.data.ts` by `src/test/contracts/agent-action-map.render.ts`,
@@ -62,13 +62,11 @@ The receiving route is a person's direct commit, so it is `no`. `confirm`, `reje
 | Assert wine facts | `src/app/api/pilot/discovery/facts/route.ts` | POST | catalog | `commitWineAssertion` (`pilot_assert_wine_facts`) | `/pilot/discovery` | no |  |  |
 | Ask for stock advice | `src/app/api/pilot/discovery/advice/route.ts` | POST | other | `evaluateStockAdvice` | `/pilot/discovery` | no |  | Read in effect; no database write seen. |
 | Recheck advice candidates | `src/app/api/pilot/discovery/recheck/route.ts` | POST | other | `readAdviceCandidates` | `/pilot/discovery` | no |  | Read in effect; no database write seen. |
-| Sign in | `src/app/api/pilot/session/route.ts` | POST | permissions | Supabase `createClient` | `/login` (`src/app/login/password-form.tsx`), `/pilot` | no |  | Sets the session cookie; ends a password reset left open on the device. |
-| Sign out | `src/app/api/pilot/session/route.ts` | DELETE | permissions | `endSessions`, `clearSessionCookies` | `/pilot`, `/pilot/account`, and the settings menu on every `/pilot` page | no |  | Ends this device's session, or with `scope=everywhere` every session of the account, then clears the session cookie. Ends a password reset left open on the device. |
+| Sign in | `src/app/api/pilot/session/route.ts` | POST | permissions | Supabase `createClient` | `/login` (`src/app/login/password-form.tsx`), `/pilot` | no |  | Sets the session cookie. |
+| Sign out | `src/app/api/pilot/session/route.ts` | DELETE | permissions | `endSessions`, `clearSessionCookies` | `/pilot`, `/pilot/account`, and the settings menu on every `/pilot` page | no |  | Ends this device's session, or with `scope=everywhere` every session of the account, then clears the session cookie. |
 | Change your password | `src/app/api/pilot/account/password/route.ts` | POST | permissions | `setPassword`, `endSessions` | `/pilot/account` | no |  | The signed-in person's own password only, after checking the current one. Signs out their other devices. |
 | Ask for a password link | `src/app/api/pilot/session/recovery/route.ts` | POST | other | `recoveryRequestRoute` (Supabase `resetPasswordForEmail`) | `/login/forgot` | no |  | Signed-out person; the same answer for every address. |
-| Open a password link | `src/app/api/pilot/session/recovery/verify/route.ts` | POST | permissions | `recoveryVerifyRoute` (Supabase `verifyOtp`) | `/login/reset` | no |  | Uses up the link; sets the recovery cookie only. |
-| Leave a password reset | `src/app/api/pilot/session/recovery/route.ts` | DELETE | permissions | `recoveryEndRoute`, `endSessions` | `/login/reset` | no |  | Ends the recovery session and clears its cookie; no password changes. |
-| Set a new password | `src/app/api/pilot/session/recovery/password/route.ts` | POST | permissions | `setPassword`, `endSessions`, `clearSessionCookies` | `/login/reset` | no |  | Needs the recovery cookie; signs the account out everywhere and this browser out. |
+| Set a new password | `src/app/api/pilot/session/recovery/password/route.ts` | POST | permissions | Supabase `verifyOtp`, `setPassword`, `endSessions` | `/login/reset` | no |  | Uses up the link and sets the password in one request; keeps nothing, signs the account out everywhere and this browser out. |
 | Create a restaurant | `src/app/api/pilot/setup/route.ts` | POST | permissions, other | `createRestaurant` (`pilot_setup_create_restaurant`) | `/pilot/setup` | no |  | Person action; one business, its first venue and places, and the creator's owner access. Keyed for retries. |
 | Add or rename a venue | `src/app/api/pilot/setup/venues/route.ts` | POST | other | `addVenue`, `updateVenue` (`pilot_setup_add_venue`, `pilot_setup_update_venue`) | `/pilot/setup` | no |  | Owner only. |
 | Add wines to the list | `src/app/api/pilot/setup/wines/route.ts` | POST | catalog | `addWines` (`pilot_setup_add_wines`) | `/pilot/setup` | no |  | Owner only; up to 200 wines, approved at one venue. |

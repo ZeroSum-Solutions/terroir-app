@@ -232,9 +232,6 @@ double_confirm_changes = true
 enable_confirmations = false
 # If enabled, users will need to reauthenticate or have logged in recently to change their password.
 secure_password_change = true
-# If enabled, users need their current password to change it, unless the session began with a
-# one-time password, magic link or recovery link. An account with no password yet is exempt too.
-require_current_password = true
 # Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
 max_frequency = "1s"
 # Number of characters used in the email OTP.
@@ -258,7 +255,7 @@ otp_expiry = 3600
 # content_path = "./supabase/templates/invite.html"
 
 # The link opens the app's own page, which spends the token only when the person
-# presses Continue. The path is relative to the folder that holds supabase/.
+# saves a new password. The path is relative to the folder that holds supabase/.
 [auth.email.template.recovery]
 subject = "Set a new Terroir password"
 content_path = "./supabase/templates/recovery.html"

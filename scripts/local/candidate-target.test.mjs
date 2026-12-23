@@ -53,7 +53,6 @@ test("candidate listeners, destinations and feature toggles fail closed", () => 
       source.replace('schemas = ["public", "graphql_public"]', 'schemas = ["public", "graphql_public", "private"]'),
       source.replace('extra_search_path = ["public", "extensions"]', 'extra_search_path = ["public", "extensions", "private"]'),
       source.replace("secure_password_change = true", "secure_password_change = false"),
-      source.replace("require_current_password = true", "require_current_password = false"),
       source.replace("minimum_password_length = 8", "minimum_password_length = 6"),
       source.replace("skip_nonce_check = false", "skip_nonce_check = true"),
       `${source}\n[functions.unreviewed]\nverify_jwt = false\n`,

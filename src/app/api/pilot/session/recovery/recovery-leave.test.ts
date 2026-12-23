@@ -6,7 +6,7 @@ import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
 import { alice, calls, recognise, resetFakeAuth } from "@/lib/auth/fake-auth.test-helper";
 import { classifyPilotRoute } from "@/lib/pilot/route-policy";
 
-import { accessToken, fakeAuth, post, stubAppEnvironment, TOKEN_HASH } from "./recovery.fixtures.test-helper";
+import { fakeAuth, post, stubAppEnvironment, TOKEN_HASH } from "./recovery.fixtures.test-helper";
 import { recoveryPasswordRoute } from "./recovery-password";
 
 const PASSWORD = "synthetic-new-password";
@@ -16,7 +16,7 @@ beforeEach(() => {
   stubAppEnvironment();
   resetFakeAuth();
   __resetRateLimitForTests();
-  token = accessToken("otp");
+  token = "synthetic-link-session";
   recognise(token, alice);
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });

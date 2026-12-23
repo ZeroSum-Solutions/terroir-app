@@ -38,7 +38,7 @@ export async function readRecoveryBody<T>(request: Request, schema: z.ZodType<T>
 }
 
 /** The sign-in limiter with one allowance for each step, so one ordinary reset cannot use up another step or sign-in. */
-export function overLimit(request: Request, step: "request" | "verify" | "password"): Response | null {
+export function overLimit(request: Request, step: "request" | "password"): Response | null {
   const attempt = consumeAuthAttempt(request.headers, `recovery-${step}`);
   return attempt.ok ? null : refuse("TOO_MANY", { "Retry-After": String(attempt.retryAfterSeconds) });
 }

@@ -1,108 +1,90 @@
 // @vitest-environment node
-// The password step with the real Auth client over a fake Auth: which token every request carried, and what became of the cookies.
-import { NextResponse } from "next/server";
+// The one request that spends the link and saves the password, with the real Auth client over a fake Auth: which token every request carried, and what became of the browser's own sign-in.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
-import { alice, calls, COOKIE, jar, recognise, refusal, replies, resetFakeAuth, rewriteCookie, secondsFromNow, sent, signedInCookie, signInAs, victim, written } from "@/lib/auth/fake-auth.test-helper";
+import { alice, calls, COOKIE, jar, recognise, refusal, replies, resetFakeAuth, sent, signedInCookie, signInAs, victim } from "@/lib/auth/fake-auth.test-helper";
 
-import { accessToken, post, recoveryCookieHeader, stubAppEnvironment } from "./recovery.fixtures.test-helper";
+import { fakeAuth, post, stubAppEnvironment, TOKEN_HASH } from "./recovery.fixtures.test-helper";
 import { recoveryPasswordRoute } from "./recovery-password";
 
 vi.mock("next/headers", () => ({ cookies: async () => jar }));
 
 const PASSWORD = "synthetic-new-password";
-const good = { password: PASSWORD, confirm: PASSWORD };
-let token: string;
+const good = { tokenHash: TOKEN_HASH, password: PASSWORD, confirm: PASSWORD };
+const TOKEN = "synthetic-link-session";
+const GLOBAL = "POST logout?scope=global";
+const LOCAL = "POST logout?scope=local";
+let fake: ReturnType<typeof fakeAuth>;
 
 beforeEach(() => {
   stubAppEnvironment();
   resetFakeAuth();
   __resetRateLimitForTests();
-  token = accessToken("otp");
-  recognise(token, alice);
+  recognise(TOKEN, alice);
+  fake = fakeAuth();
+  fake.session.access_token = TOKEN;
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-const save = (body: unknown = good, options: Parameters<typeof post>[2] = {}) =>
-  recoveryPasswordRoute(post("/password", body, { cookie: recoveryCookieHeader(token), ...options }));
+const save = (body: unknown = good, options: Parameters<typeof post>[2] = {}) => recoveryPasswordRoute(post("/password", body, options), { auth: fake.auth });
 const changes = () => calls.filter(({ what }) => what === "PUT user");
-const GLOBAL = "POST logout?scope=global";
-const LOCAL = "POST logout?scope=local";
 
-describe("setting the new password", () => {
-  it("changes it, signs out every session and clears the recovery cookie, all with the link's own token", async () => {
+describe("saving the new password", () => {
+  it("spends the link, changes the password and signs out every session, all with the link's own token", async () => {
     const response = await save();
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ changed: true, signedOut: true });
-    expect(sent()).toEqual([["GET user", token], ["PUT user", token], [GLOBAL, token]]);
+    expect(fake.calls.verifyOtp).toHaveBeenCalledExactlyOnceWith({ type: "recovery", token_hash: TOKEN_HASH });
+    expect(sent()).toEqual([["PUT user", TOKEN], [GLOBAL, TOKEN]]);
     expect(changes()[0].body).toEqual({ password: PASSWORD });
-    expect(response.headers.getSetCookie()).toEqual(["terroir-recovery=; Path=/api/pilot/session; Max-Age=0; HttpOnly; SameSite=Strict; Expires=Thu, 01 Jan 1970 00:00:00 GMT"]);
-  });
-
-  it("still removes the recovery cookie after Next has written the headers again beside another cookie", async () => {
-    const merged = new NextResponse(null, { headers: (await save()).headers });
-    merged.cookies.set("another", "one");
-    const line = merged.headers.getSetCookie().find((cookie) => cookie.startsWith("terroir-recovery="));
-    expect(line).toContain("Path=/api/pilot/session;");
-    expect(Date.parse(/Expires=([^;]+)/.exec(line ?? "")?.[1] ?? "")).toBe(0);
+    expect(response.headers.has("set-cookie")).toBe(false);
   });
 
   it.each([
-    ["different passwords", { password: PASSWORD, confirm: "another-password" }, "PASSWORD_MISMATCH"],
-    ["seven characters", { password: "seven77", confirm: "seven77" }, "PASSWORD_SHORT"],
-    ["more bytes than Auth hashes", { password: "é".repeat(37), confirm: "é".repeat(37) }, "PASSWORD_LONG"],
-  ])("refuses %s, and the same link still works after", async (_name, body, code) => {
+    ["different passwords", { ...good, confirm: "another-password" }, "PASSWORD_MISMATCH"],
+    ["seven characters", { ...good, password: "seven77", confirm: "seven77" }, "PASSWORD_SHORT"],
+    ["more bytes than Auth hashes", { ...good, password: "é".repeat(37), confirm: "é".repeat(37) }, "PASSWORD_LONG"],
+    ["a field it does not know", { ...good, extra: 1 }, "REQUEST_INVALID"],
+    ["a token that is not a link's", { ...good, tokenHash: "short" }, "REQUEST_INVALID"],
+  ])("refuses %s before the link is spent, so the same link still works after", async (_name, body, code) => {
     // More tries than the limit allows: a typing slip must not use it up.
     for (let attempt = 0; attempt < 6; attempt += 1) {
       const refused = await save(body);
       expect(refused.status).toBe(400);
-      expect(refused.headers.get("set-cookie")).toBeNull();
       expect(await refused.json()).toMatchObject({ code });
     }
-    expect(calls).toEqual([]);
+    expect(fake.calls.verifyOtp).not.toHaveBeenCalled();
     expect((await save()).status).toBe(200);
   });
 
   it.each([
-    ["the old password again", refusal(422, "same_password"), 422, "PASSWORD_SAME", false],
-    ["a weak password", refusal(422, "weak_password"), 422, "PASSWORD_WEAK", false],
-    ["Auth's own limit", refusal(429, "over_request_rate_limit"), 429, "TOO_MANY", false],
-    ["an outage", refusal(503), 503, "PASSWORD_UNCONFIRMED", false],
-    ["a refusal that is not Auth's own", refusal(403), 503, "PASSWORD_UNCONFIRMED", false],
-    ["no answer", () => Promise.reject(new Error("offline")), 503, "PASSWORD_UNCONFIRMED", false],
-    ["a session Auth has ended", refusal(403, "session_not_found"), 410, "LINK_INVALID", true],
-    ["a token Auth stopped accepting", refusal(403, "bad_jwt"), 410, "LINK_INVALID", true],
-    ["an account disabled meanwhile", refusal(403, "user_banned"), 410, "LINK_INVALID", true],
-    // Auth's own answer, so nothing changed; the fault is in its settings or in this request, not in the link.
-    ["a demand for the current password", refusal(400, "current_password_required"), 503, "UNAVAILABLE", false],
-    ["a demand for a recent sign-in", refusal(400, "reauthentication_needed"), 503, "UNAVAILABLE", false],
-    ["a request Auth calls malformed", refusal(422, "validation_failed"), 503, "UNAVAILABLE", false],
-  ])("explains %s and signs nobody out", async (_name, reply, status, code, cleared) => {
+    ["Auth's own limit", { status: 429, code: "over_request_rate_limit" }, "TOO_MANY"],
+    ["a link already used", { status: 403, code: "otp_expired" }, "LINK_INVALID"],
+    ["an outage", { status: 503 }, "UNAVAILABLE"],
+    ["a code that says nothing about the link", { code: "otp_disabled", status: 422 }, "UNAVAILABLE"],
+  ])("says what happened when Auth answers %s for the link, and changes nothing", async (_name, error, code) => {
+    fake.calls.verifyOtp.mockResolvedValue({ data: { session: null, user: null }, error });
+    const response = await save();
+    expect(await response.json()).toMatchObject({ code });
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    ["the old password again", refusal(422, "same_password"), 422, "PASSWORD_SAME"],
+    ["a weak password", refusal(422, "weak_password"), 422, "PASSWORD_WEAK"],
+    ["an outage", refusal(503), 503, "PASSWORD_UNCONFIRMED"],
+    ["a refusal that is not Auth's own", refusal(403), 503, "PASSWORD_UNCONFIRMED"],
+    ["no answer", () => Promise.reject(new Error("offline")), 503, "PASSWORD_UNCONFIRMED"],
+    ["a demand for the current password", refusal(400, "current_password_required"), 503, "PASSWORD_UNCONFIRMED"],
+  ])("after the link is spent, answers %s with a refusal that needs a new link, ends the link's session and signs nobody out", async (_name, reply, status, code) => {
     await signInAs(victim);
     replies.set("PUT user", reply);
     const response = await save();
     expect(response.status).toBe(status);
     expect(await response.json()).toMatchObject({ code });
-    expect(response.headers.has("set-cookie")).toBe(cleared);
-    expect(calls.some(({ what }) => what.startsWith("POST logout"))).toBe(false);
+    expect(calls.filter(({ what }) => what.startsWith("POST logout")).map(({ what, token }) => [what, token])).toEqual([[LOCAL, TOKEN]]);
     expect(signedInCookie()).toBe(true);
-  });
-
-  it.each([
-    ["does not know the token", refusal(403, "bad_jwt"), 410, "LINK_INVALID"],
-    ["has ended its session", refusal(403, "session_not_found"), 410, "LINK_INVALID"],
-    ["is down", refusal(503), 503, "UNAVAILABLE"],
-    ["is behind something that refuses", refusal(403), 503, "UNAVAILABLE"],
-    ["gives a code that says nothing about the link", refusal(403, "insufficient_aal"), 503, "UNAVAILABLE"],
-    ["does not answer", () => Promise.reject(new Error("offline")), 503, "UNAVAILABLE"],
-  ])("sends no change when Auth %s, and never says it may have worked", async (_name, reply, status, code) => {
-    replies.set("GET user", reply);
-    const response = await save();
-    expect(response.status).toBe(status);
-    expect(await response.json()).toMatchObject({ code });
-    expect(response.headers.has("set-cookie")).toBe(code === "LINK_INVALID");
-    expect(changes()).toEqual([]);
   });
 
   it.each([refusal(503), refusal(403, "session_not_found"), refusal(404), () => Promise.reject(new Error("offline"))])("says the password changed but not that the other devices are out, unless Auth says so (%#)", async (reply) => {
@@ -114,13 +96,13 @@ describe("setting the new password", () => {
 
   it("refuses another site, and stops at the limit before Auth is asked", async () => {
     expect((await save(good, { origin: "https://elsewhere.example" })).status).toBe(403);
-    expect(calls).toEqual([]);
+    expect(fake.calls.verifyOtp).not.toHaveBeenCalled();
     for (let attempt = 0; attempt < 5; attempt += 1) await save();
-    calls.length = 0;
+    fake.calls.verifyOtp.mockClear();
     const limited = await save();
     expect(limited.status).toBe(429);
     expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
-    expect(calls).toEqual([]);
+    expect(fake.calls.verifyOtp).not.toHaveBeenCalled();
   });
 });
 
@@ -130,75 +112,14 @@ describe("the ordinary session in this browser", () => {
     jar.set(`${COOKIE}-code-verifier`, "left-over");
     jar.set("unrelated", "1");
     await save();
-    expect(sent().slice(3)).toEqual([["GET user", other.access], [LOCAL, other.access]]);
+    expect(sent().slice(2)).toEqual([["GET user", other.access], [LOCAL, other.access]]);
     expect(jar.getAll()).toEqual([{ name: "unrelated", value: "1" }]);
   });
 
-  it("is ended and forgotten under the name the Auth client picks when none is set, in pieces too", async () => {
-    vi.stubEnv("NEXT_PUBLIC_SUPABASE_AUTH_COOKIE_NAME", undefined);
-    const { access } = await signInAs(victim);
-    const [{ name, value }] = jar.getAll();
-    expect(name).toBe("sb-127-auth-token");
-    jar.set(name, "", { maxAge: 0 });
-    jar.set(`${name}.0`, value.slice(0, 100));
-    jar.set(`${name}.1`, value.slice(100));
-    jar.set("sb-other-auth-token", "kept");
-    await save();
-    expect(sent().slice(3)).toEqual([["GET user", access], [LOCAL, access]]);
-    expect(jar.getAll()).toEqual([{ name: "sb-other-auth-token", value: "kept" }]);
-  });
-
-  it.each<[string, () => void]>([
-    ["end it", () => { replies.set(LOCAL, refusal(503)); }],
-    // The first answer is about the link's own token.
-    ["say whose it is", () => { replies.set("GET user", [() => Response.json({ id: alice.id, aud: "authenticated" }), refusal(503)]); }],
-  ])("is forgotten here even when Auth cannot %s", async (_name, fail) => {
+  it("is forgotten here even when Auth cannot end it", async () => {
     await signInAs(victim);
-    fail();
+    replies.set(LOCAL, refusal(503));
     expect(await (await save()).json()).toEqual({ changed: true, signedOut: true });
     expect(signedInCookie()).toBe(false);
-  });
-
-  it("is not put back when it had to be renewed to be ended", async () => {
-    await signInAs(victim);
-    rewriteCookie({ expires_at: secondsFromNow(30) });
-    await save();
-    expect(calls.map(({ what }) => what)).toContain("POST token?grant_type=refresh_token");
-    expect(signedInCookie()).toBe(false);
-    expect(written.at(-1)).toMatchObject({ value: "", maxAge: 0 });
-  });
-});
-
-/** The cookie as it was once written: an access token and a refresh token together. */
-const pair = (first: string) => Buffer.from(JSON.stringify([first, "ordinary-refresh"])).toString("base64url");
-
-describe("anything but a fresh link", () => {
-  it.each<[string, () => string | undefined]>([
-    ["no cookie", () => undefined],
-    ["an ordinary signed-in session", () => "sb-synthetic-auth-token=base64-synthetic"],
-    ["a password session copied into the recovery cookie", () => recoveryCookieHeader(accessToken("password"))],
-    ["a link opened too long ago", () => recoveryCookieHeader(accessToken("otp", 20 * 60))],
-    ["a token that has expired", () => recoveryCookieHeader(accessToken("otp", 5, -1))],
-    ["a token about to expire", () => recoveryCookieHeader(accessToken("otp", 5, 60))],
-    ["a token with no expiry", () => recoveryCookieHeader(accessToken("otp", 5, null))],
-    ["a token with no sign-in record", () => recoveryCookieHeader("a.e30.c")],
-    ["an unreadable recovery cookie", () => "terroir-recovery=%%%"],
-    ["a forged token beside an ordinary refresh token", () => recoveryCookieHeader(pair(accessToken("recovery", 0)))],
-    ["a token whose header is not JSON", () => recoveryCookieHeader(accessToken("otp").replace(/^[^.]+/, "bm90LWpzb24"))],
-    ["a token whose header is not text", () => recoveryCookieHeader(accessToken("otp").replace(/^[^.]+/, "_____w"))],
-    ["a token with a part missing", () => recoveryCookieHeader(accessToken("otp").replace(/\.[^.]+$/, ""))],
-    ["a token with a part too many", () => recoveryCookieHeader(`${accessToken("otp")}.c2ln`)],
-  ])("refuses %s, asks Auth nothing and leaves the browser signed in", async (_name, cookie) => {
-    await signInAs(victim);
-    const response = await save(good, { cookie: cookie() });
-    expect(response.status).toBe(403);
-    expect(await response.json()).toMatchObject({ code: "LINK_REQUIRED" });
-    expect(calls).toEqual([]);
-    expect(signedInCookie()).toBe(true);
-  });
-
-  it("refuses a forged live token once Auth does not know it", async () => {
-    expect((await save(good, { cookie: recoveryCookieHeader(accessToken("recovery", 0)) })).status).toBe(410);
-    expect(changes()).toEqual([]);
   });
 });

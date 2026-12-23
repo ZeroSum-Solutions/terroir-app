@@ -34,6 +34,12 @@ function submit(container: HTMLElement) {
 }
 
 describe("password sign-in product form", () => {
+  it("offers the page for a forgotten password inside the form, as a link and not a button", async () => {
+    const container = await mount();
+    const link = container.querySelector('form a[href="/login/forgot"]');
+    expect(link?.textContent).toBe("Forgot your password?");
+  });
+
   it("uses an explicit POST fallback and retains accessible password bounds and targets", async () => {
     const container = await mount();
     const form = container.querySelector("form")!;

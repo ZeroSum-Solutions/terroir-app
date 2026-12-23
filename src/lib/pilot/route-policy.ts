@@ -17,10 +17,8 @@ const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
   ["/api/health", new Set(["GET", "HEAD"])],
   ["/api/pilot/catalog", new Set(["GET", "HEAD"])],
   ["/api/pilot/session", new Set(["POST", "DELETE"])],
-  // Forgotten password, for signed-out people: ask for a link or read whether a reset is open,
-  // spend the link, set the new password.
-  ["/api/pilot/session/recovery", new Set(["GET", "POST", "DELETE"])],
-  ["/api/pilot/session/recovery/verify", new Set(["POST"])],
+  // Forgotten password, for signed-out people: ask for a link, then spend it and set the new password in one request.
+  ["/api/pilot/session/recovery", new Set(["POST"])],
   ["/api/pilot/session/recovery/password", new Set(["POST"])],
   // The signed-in person's own account: who they are, and their own password.
   ["/api/pilot/account", new Set(["GET"])],

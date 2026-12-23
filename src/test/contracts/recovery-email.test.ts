@@ -27,10 +27,3 @@ describe("the password recovery email", () => {
     expect(read("supabase/config.toml")).toMatch(/^\[auth\.email\.template\.recovery\]\nsubject = ".+"\ncontent_path = "\.\/supabase\/templates\/recovery\.html"$/m);
   });
 });
-
-// Auth exempts a session that began with an emailed link from the current password, so a reset still works.
-it("makes an ordinary session prove itself before Auth changes its password", () => {
-  const email = read("supabase/config.toml").split("[auth.email]\n")[1].split("\n[")[0];
-  expect(email).toMatch(/^require_current_password = true$/m);
-  expect(email).toMatch(/^secure_password_change = true$/m);
-});

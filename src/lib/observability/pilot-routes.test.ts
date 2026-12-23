@@ -3,7 +3,7 @@ import { readdirSync } from "node:fs";
 import path from "node:path";
 import type { IncomingMessage } from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { accessToken, recoveryCookieHeader, stubAppEnvironment, TOKEN_HASH } from "@/app/api/pilot/session/recovery/recovery.fixtures.test-helper";
+import { stubAppEnvironment, TOKEN_HASH } from "@/app/api/pilot/session/recovery/recovery.fixtures.test-helper";
 import { observePilotFailures, REFERENCE_HEADER } from "./failure-observer";
 import { memorySink } from "./failure-report";
 import { serve } from "./observed-server.test-helper";
@@ -38,11 +38,8 @@ const SESSION = JSON.stringify({ email: "guest@example.test", password: "synthet
 const BODY: Record<string, string> = {
   "POST account/password": JSON.stringify({ accountId: ID, currentPassword: "synthetic-old", newPassword: "synthetic-new", confirmation: "synthetic-new" }),
   "POST session/recovery": JSON.stringify({ email: "guest@example.test" }),
-  "POST session/recovery/verify": JSON.stringify({ tokenHash: TOKEN_HASH }),
-  "POST session/recovery/password": JSON.stringify({ password: "synthetic", confirm: "synthetic" }),
+  "POST session/recovery/password": JSON.stringify({ tokenHash: TOKEN_HASH, password: "synthetic", confirm: "synthetic" }),
 };
-/** Reads its own cookie and asks nothing upstream, so it has no failure to report. */
-const NEVER_FAILS = new Set(["GET session/recovery"]);
 
 async function answer(incoming: IncomingMessage): Promise<Response> {
   const url = new URL(incoming.url ?? "/", "http://terroir.test");
@@ -52,7 +49,7 @@ async function answer(incoming: IncomingMessage): Promise<Response> {
   const chunks: Buffer[] = [];
   for await (const chunk of incoming) chunks.push(chunk as Buffer);
   const body = Buffer.concat(chunks);
-  return handler(new Request(url, { method: incoming.method, headers: { origin: "http://terroir.test", cookie: incoming.headers.cookie ?? "" },
+  return handler(new Request(url, { method: incoming.method, headers: { origin: "http://terroir.test" },
     ...(body.length > 0 ? { body } : {}) }), { params: Promise.resolve({ id: ID }) });
 }
 
@@ -74,13 +71,13 @@ describe("every pilot route", () => {
   it("is loaded", () => { expect(handlers.size).toBeGreaterThanOrEqual(routes.length); });
 
   it.each(routes)("%s reports one failure per method, with its reference in the header", async (route) => {
-    const methods = [...handlers.keys()].filter((key) => key.endsWith(` ${route}`) && !NEVER_FAILS.has(key));
+    const methods = [...handlers.keys()].filter((key) => key.endsWith(` ${route}`));
     expect(methods).not.toEqual([]);
     for (const key of methods) {
       sink.records.length = 0;
       const method = key.split(" ")[0];
       const response = await fetch(`${server.origin}/api/pilot/${route.replace("[id]", ID)}${QUERY[key] ?? ""}`,
-        { method, headers: { cookie: recoveryCookieHeader(accessToken("otp")) }, ...(method === "POST" ? { body: BODY[key] ?? SESSION } : {}) });
+        { method, ...(method === "POST" ? { body: BODY[key] ?? SESSION } : {}) });
       expect(response.status, key).toBe(503);
       expect(sink.records, key).toHaveLength(1);
       expect(sink.records[0].errorName, `${key}: call noteFailure(error) in the catch that answers 503`).toBe("AuthRetryableFetchError");

@@ -2,40 +2,29 @@ import { z } from "zod";
 
 import { clearSessionCookies, endSessions, pinSession, setPassword } from "@/lib/auth/pinned-session";
 import { classifyAuthError, isSameOrigin, isSessionEnded, type AuthFailure } from "@/lib/auth/session-http";
-import { createStatelessAuthClient } from "@/lib/auth/stateless-client";
 import { noteFailure } from "@/lib/observability/note-failure";
 
-import { NO_STORE, overLimit, readRecoveryBody, refuse } from "./recovery-http";
+import { createRecoveryAuth, NO_STORE, overLimit, readRecoveryBody, refuse, type RecoveryAuth } from "./recovery-http";
 import { newPasswordProblem, type RecoveryRefusal } from "./recovery-messages";
-import { clearedRecoveryCookie, isFreshRecoveryToken, readRecoveryToken } from "./recovery-session";
 
-const passwordSchema = z.object({ password: z.string().max(1024), confirm: z.string().max(1024) }).strict();
+const passwordSchema = z.object({
+  tokenHash: z.string().regex(/^[A-Za-z0-9_-]{16,256}$/),
+  password: z.string().max(1024),
+  confirm: z.string().max(1024),
+}).strict();
 
-/** Beside the codes for an ended session: this token, or this account, will not work again. */
-const DEAD_RESET: ReadonlySet<string | undefined> = new Set(["bad_jwt", "user_banned"]);
+/** Auth's own words for a link, or an account, that will not work again. Any other code is a fault to look into. */
+const DEAD_LINK: ReadonlySet<string | undefined> = new Set(["otp_expired", "user_banned"]);
 
-/**
- * `unclear` is the answer when Auth gave none of its own: a refusal without a code came from something in between. A
- * code that is not listed is Auth's answer, so nothing changed, but it is a fault to look into and not a dead link.
- */
-function refusalFor(error: AuthFailure, unclear: RecoveryRefusal): RecoveryRefusal {
-  const kind = classifyAuthError(error);
-  if (kind === 429) return "TOO_MANY";
-  if (kind === 503) return unclear;
+/** Once the link is spent, the person needs a new one whatever went wrong, so only these two are told apart. */
+function refusalAfterLink(error: AuthFailure): RecoveryRefusal {
   if (error.code === "same_password") return "PASSWORD_SAME";
-  if (error.code === "weak_password") return "PASSWORD_WEAK";
-  if (DEAD_RESET.has(error.code) || isSessionEnded(error)) return "LINK_INVALID";
-  return error.code === undefined ? unclear : "UNAVAILABLE";
-}
-
-/** A link that no longer works takes its cookie with it; every other refusal leaves the person able to try again. */
-function refuseChange(code: RecoveryRefusal): Response {
-  return refuse(code, code === "LINK_INVALID" || code === "LINK_REQUIRED" ? { "Set-Cookie": clearedRecoveryCookie() } : {});
+  return error.code === "weak_password" ? "PASSWORD_WEAK" : "PASSWORD_UNCONFIRMED";
 }
 
 /**
- * Signs this browser out as sign-out does, except that the cookies go whatever Auth answers. The
- * session may belong to someone else who used the same tablet.
+ * Sign out whoever else was signed in on this browser: the person at the keyboard may be a different one from the person
+ * who was signed in on this tablet.
  */
 async function signOutHere(): Promise<void> {
   try {
@@ -46,16 +35,14 @@ async function signOutHere(): Promise<void> {
 }
 
 /**
- * Sets a new password without the old one. The only way in is the recovery cookie written by
- * the verify route; the ordinary session cookies on the request are never read for it. Every
- * step sends that one token, and nothing here can renew it or trade it for another session.
+ * Sets a new password from an emailed link, in one request. Opening the link's page calls nothing and the server keeps
+ * nothing between steps: the link is spent here, the session it opens lives for this request alone and no cookie is set,
+ * so a reset that is left has nothing to come back to.
  */
-export async function recoveryPasswordRoute(request: Request): Promise<Response> {
-  let sent = false;
+export async function recoveryPasswordRoute(request: Request, deps: { auth: () => RecoveryAuth } = { auth: createRecoveryAuth }): Promise<Response> {
+  let token: string | undefined;
   try {
     if (!isSameOrigin(request)) return refuse("NOT_ALLOWED");
-    const token = readRecoveryToken(request);
-    if (!token || !isFreshRecoveryToken(token)) return refuseChange("LINK_REQUIRED");
     const body = await readRecoveryBody(request, passwordSchema, "REQUEST_INVALID");
     if ("response" in body) return body.response;
     const problem = newPasswordProblem(body.data.password, body.data.confirm);
@@ -63,25 +50,30 @@ export async function recoveryPasswordRoute(request: Request): Promise<Response>
     const limited = overLimit(request, "password");
     if (limited) return limited;
 
-    // Auth checks this exact token here, before anything is sent that could change the password.
-    const owner = await createStatelessAuthClient().auth.getUser(token);
-    if (owner.error) {
-      noteFailure(owner.error);
-      return refuseChange(refusalFor(owner.error, "UNAVAILABLE"));
+    const { data, error } = await deps.auth().verifyOtp({ type: "recovery", token_hash: body.data.tokenHash });
+    if (error) {
+      noteFailure(error);
+      const kind = classifyAuthError(error);
+      if (kind === 429) return refuse("TOO_MANY");
+      return refuse(kind !== 503 && (DEAD_LINK.has(error.code) || isSessionEnded(error)) ? "LINK_INVALID" : "UNAVAILABLE");
     }
-    sent = true;
+    if (!data.session) return refuse("LINK_INVALID");
+    token = data.session.access_token;
+
     const failure = await setPassword(token, null, body.data.password);
     if (failure) {
       noteFailure(failure);
-      return refuseChange(refusalFor(failure, "PASSWORD_UNCONFIRMED"));
+      await endSessions(token, "local").catch(() => undefined);
+      return refuse(refusalAfterLink(failure));
     }
 
     // The password is changed from here on, so nothing below may answer that it was not.
     const signedOut = await endSessions(token, "global").then((error) => error === null, () => false);
     await signOutHere().catch(() => undefined);
-    return Response.json({ changed: true, signedOut }, { headers: { ...NO_STORE, "Set-Cookie": clearedRecoveryCookie() } });
+    return Response.json({ changed: true, signedOut }, { headers: NO_STORE });
   } catch (error) {
     noteFailure(error);
-    return refuse(sent ? "PASSWORD_UNCONFIRMED" : "UNAVAILABLE");
+    if (token) await endSessions(token, "local").catch(() => undefined);
+    return refuse(token ? "PASSWORD_UNCONFIRMED" : "UNAVAILABLE");
   }
 }

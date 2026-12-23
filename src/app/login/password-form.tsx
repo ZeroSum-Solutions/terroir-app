@@ -5,7 +5,7 @@ import { Eye, EyeOff } from "lucide-react";
 import { safeNext } from "@/lib/api/safe-redirect";
 import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
 import { classifyPilotRoute } from "@/lib/pilot/route-policy";
-import { FormError, inputClassName, labelClassName, SubmitButton } from "./auth-ui";
+import { FormError, inputClassName, labelClassName, linkClassName, SubmitButton } from "./auth-ui";
 
 // Each message says only what the response showed; none repeats server detail.
 const CREDENTIALS_ERROR = "That email and password don't match an account. Check them and try again.";
@@ -98,6 +98,7 @@ export function PasswordForm({ nextPath, initialError, footer }: {
       {error && <FormError id="login-error">{error}</FormError>}
       <SubmitButton pending={pending} pendingLabel="Signing in…">Sign in</SubmitButton>
       {footer}
+      <a href="/login/forgot" className={`${linkClassName} self-start`}>Forgot your password?</a>
     </form>
   );
 }

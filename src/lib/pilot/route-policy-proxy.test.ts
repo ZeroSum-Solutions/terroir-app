@@ -101,8 +101,8 @@ describe("candidate proxy containment", () => {
     const all = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
     for (const [path, kind, allowed] of [
       ["/login/forgot", "candidate-page", ["GET"]], ["/login/reset", "candidate-page", ["GET"]],
-      ["/api/pilot/session/recovery", "candidate-api", ["GET", "POST", "DELETE"]],
-      ["/api/pilot/session/recovery/verify", "candidate-api", ["POST"]], ["/api/pilot/session/recovery/password", "candidate-api", ["POST"]],
+      ["/api/pilot/session/recovery", "candidate-api", ["POST"]],
+      ["/api/pilot/session/recovery/password", "candidate-api", ["POST"]],
     ] as const) {
       for (const method of all) expect(classifyPilotRoute(path, method), `${method} ${path}`).toBe(allowed.some((one) => one === method) ? kind : "denied");
       for (const variant of [`${path}/`, `${path}/other`, path.toUpperCase()]) for (const method of all) expect(classifyPilotRoute(variant, method)).toBe("denied");
@@ -215,7 +215,7 @@ describe("candidate proxy containment", () => {
     expect(response.headers.get("x-middleware-next")).toBe("1");
   });
 
-  it.each(["/api/pilot/receiving", "/api/pilot/receiving/match", "/api/pilot/receiving/correction", "/api/pilot/service", "/api/pilot/count", "/api/pilot/session", "/api/pilot/session/recovery", "/api/pilot/session/recovery/verify", "/api/pilot/session/recovery/password", "/api/pilot/collection", "/api/pilot/collection/photo", "/api/pilot/discovery/advice", "/api/pilot/discovery/recheck", "/api/pilot/discovery/facts", "/api/pilot/setup", "/api/pilot/setup/venues", "/api/pilot/setup/wines", "/api/pilot/setup/venue-settings", "/api/pilot/team", "/api/pilot/team/revoke", "/api/pilot/account/password"])("rejects cross-origin and missing-origin writes before routing %s", (pathname) => {
+  it.each(["/api/pilot/receiving", "/api/pilot/receiving/match", "/api/pilot/receiving/correction", "/api/pilot/service", "/api/pilot/count", "/api/pilot/session", "/api/pilot/session/recovery", "/api/pilot/session/recovery/password", "/api/pilot/collection", "/api/pilot/collection/photo", "/api/pilot/discovery/advice", "/api/pilot/discovery/recheck", "/api/pilot/discovery/facts", "/api/pilot/setup", "/api/pilot/setup/venues", "/api/pilot/setup/wines", "/api/pilot/setup/venue-settings", "/api/pilot/team", "/api/pilot/team/revoke", "/api/pilot/account/password"])("rejects cross-origin and missing-origin writes before routing %s", (pathname) => {
     for (const origin of [undefined, "http://localhost:9999", "null", "https://outside.example"]) {
       const response = proxy(new NextRequest(`http://127.0.0.1:3100${pathname}`, {
         method: "POST", headers: { "Content-Type": "text/plain", ...(origin ? { Origin: origin } : {}) }, body: "{}",

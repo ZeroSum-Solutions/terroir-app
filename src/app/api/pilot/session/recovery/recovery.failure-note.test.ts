@@ -6,10 +6,9 @@ import { observePilotFailures } from "@/lib/observability/failure-observer";
 import { memorySink } from "@/lib/observability/failure-report";
 import { serve } from "@/lib/observability/observed-server.test-helper";
 
-import { accessToken, EMAIL, post, recoveryCookieHeader, stubAppEnvironment, TOKEN_HASH } from "./recovery.fixtures.test-helper";
+import { EMAIL, post, stubAppEnvironment, TOKEN_HASH } from "./recovery.fixtures.test-helper";
 import { recoveryPasswordRoute } from "./recovery-password";
 import { recoveryRequestRoute } from "./recovery-request";
-import { recoveryVerifyRoute } from "./recovery-verify";
 
 vi.mock("next/headers", () => ({ cookies: async () => ({ getAll: () => [], set: () => undefined }) }));
 
@@ -25,6 +24,7 @@ beforeEach(async () => {
   __resetRateLimitForTests();
   sink.records.length = 0;
   answers.clear();
+  answers.set("POST /auth/v1/verify", () => Response.json({ access_token: "synthetic-access", refresh_token: "synthetic-refresh", token_type: "bearer", expires_in: 3600, user: { id: "synthetic", email: EMAIL, aud: "authenticated" } }));
   vi.spyOn(console, "error").mockImplementation(() => {});
   stop = observePilotFailures(sink);
   upstream = await serve((incoming) => {
@@ -38,9 +38,7 @@ afterEach(async () => { stop(); await upstream.close(); vi.unstubAllEnvs(); vi.r
 
 const broken = () => { throw Object.assign(new Error(`${EMAIL} ${PASSWORD}`), { name: "AuthUnknownError" }); };
 const down = () => new Response("private", { status: 502 });
-const cookie = recoveryCookieHeader(accessToken("otp"));
-const verify = () => post("/verify", { tokenHash: TOKEN_HASH });
-const save = () => post("/password", { password: PASSWORD, confirm: PASSWORD }, { cookie });
+const save = () => post("/password", { tokenHash: TOKEN_HASH, password: PASSWORD, confirm: PASSWORD });
 
 /** Runs one handler behind the real failure observer and returns its status. */
 async function run(step: string, handler: () => Promise<Response>): Promise<number> {
@@ -53,38 +51,34 @@ async function run(step: string, handler: () => Promise<Response>): Promise<numb
 }
 
 describe("a reset step that answers 503", () => {
-  it.each([
-    ["asking for a link", "", () => recoveryRequestRoute(post("", { email: EMAIL }), { auth: broken, later: () => undefined })],
-    ["opening the link", "/verify", () => recoveryVerifyRoute(verify(), { auth: broken })],
-  ])("names the error it caught while %s, and nothing private", async (_name, step, handler) => {
-    expect(await run(step, handler)).toBe(503);
+  it("names the error it caught while asking for a link, and nothing private", async () => {
+    expect(await run("", () => recoveryRequestRoute(post("", { email: EMAIL }), { auth: broken, later: () => undefined }))).toBe(503);
     expect(sink.records).toMatchObject([{ operation: "POST", errorName: "AuthUnknownError" }]);
     expect(JSON.stringify(sink.records)).not.toMatch(/guest@|synthetic/);
   });
 
   it.each([
-    ["the link check", "POST /auth/v1/verify", "AuthRetryableFetchError", "/verify", () => recoveryVerifyRoute(verify())],
-    ["the session check", "GET /auth/v1/user", "AuthRetryableFetchError", "/password", () => recoveryPasswordRoute(save())],
-    ["the password change", "PUT /auth/v1/user", "AuthApiError", "/password", () => recoveryPasswordRoute(save())],
-  ])("names %s that Auth failed to answer", async (_name, call, errorName, step, handler) => {
+    ["the link check", "POST /auth/v1/verify", "AuthRetryableFetchError"],
+    ["the password change", "PUT /auth/v1/user", "AuthApiError"],
+  ])("names %s that Auth failed to answer", async (_name, call, errorName) => {
     answers.set(call, down);
-    expect(await run(step, handler)).toBe(503);
+    expect(await run("/password", () => recoveryPasswordRoute(save()))).toBe(503);
     expect(sink.records).toMatchObject([{ errorName, errorCode: "HTTP_502" }]);
   });
 });
 
 it.each([
-  ["opening the link", "POST /auth/v1/verify", "otp_disabled", "/verify", () => recoveryVerifyRoute(verify())],
-  ["saving the password", "PUT /auth/v1/user", "current_password_required", "/password", () => recoveryPasswordRoute(save())],
-])("records Auth's unexpected refusal, by its code, when %s", async (_name, call, code, step, handler) => {
+  ["opening the link", "POST /auth/v1/verify", "otp_disabled"],
+  ["saving the password", "PUT /auth/v1/user", "current_password_required"],
+])("records Auth's unexpected refusal, by its code, when %s", async (_name, call, code) => {
   answers.set(call, () => Response.json({ code: 422, error_code: code, msg: "synthetic" }, { status: 422 }));
-  expect(await run(step, handler)).toBe(503);
+  expect(await run("/password", () => recoveryPasswordRoute(save()))).toBe(503);
   expect(sink.records).toMatchObject([{ errorName: "AuthApiError", errorCode: code.toUpperCase() }]);
   expect(JSON.stringify(sink.records)).not.toContain("synthetic");
 });
 
 it("records nothing for a link that was already used", async () => {
   answers.set("POST /auth/v1/verify", () => Response.json({ code: 403, error_code: "otp_expired", msg: "synthetic" }, { status: 403 }));
-  expect(await run("/verify", () => recoveryVerifyRoute(verify()))).toBe(410);
+  expect(await run("/password", () => recoveryPasswordRoute(save()))).toBe(410);
   expect(sink.records).toEqual([]);
 });

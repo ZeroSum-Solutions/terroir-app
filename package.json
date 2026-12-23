@@ -36,7 +36,6 @@
     "types:check": "node scripts/check-types-drift.mjs",
     "types:check:local": "node scripts/check-types-drift.mjs --local",
     "downs:check": "node scripts/check-down-migrations.mjs",
-    "ops:account": "bash scripts/local/candidate-env.sh node scripts/ops/account.mjs",
     "backup:local": "bash scripts/local/candidate-env.sh node scripts/backup/backup-local.mjs",
     "backup:verify": "bash scripts/local/candidate-env.sh node scripts/backup/backup-verify.mjs",
     "drill:restore": "node scripts/restore-drill.mjs",

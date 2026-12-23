@@ -4,8 +4,6 @@ import { ListChecks, PackageOpen, Wine } from "lucide-react";
 import { LitRackMark } from "@/components/terroir-ui/lit-rack-mark";
 import { safeNext } from "@/lib/api/safe-redirect";
 import { authErrorMessage } from "@/lib/auth/redirects";
-import { classifyPilotRoute } from "@/lib/pilot/route-policy";
-import { linkClassName } from "./auth-ui";
 import { PasswordForm } from "./password-form";
 
 export const metadata: Metadata = { title: "Sign in" };
@@ -20,12 +18,9 @@ const JOBS = [
 ] as const;
 
 export default async function LoginPage({ searchParams }: { searchParams: SearchParams }) {
-  const { error: errorCode, next, reset_done: resetDone } = await searchParams;
+  const { error: errorCode, next } = await searchParams;
   const safePostLoginPath = safeNext(next, "/pilot");
   const error = authErrorMessage(errorCode);
-  // No link to a page the route policy still refuses.
-  const forgot = classifyPilotRoute("/login/forgot", "GET") === "candidate-page"
-    ? <a href="/login/forgot" className={`${linkClassName} self-start`}>Forgot your password?</a> : null;
 
   return (
     <main className="min-h-dvh bg-canvas text-ink">
@@ -38,15 +33,12 @@ export default async function LoginPage({ searchParams }: { searchParams: Search
         <section aria-labelledby="login-heading" className="w-full max-w-[440px] justify-self-center rounded-card border border-rule bg-surface p-lg shadow-card sm:p-xl lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:self-center">
           <h1 id="login-heading" className="font-serif text-heading-sm tracking-tight text-ink">Sign in to Terroir</h1>
           <p className="mt-xs text-body-sm text-ink-soft">Use the work email and password your venue gave you.</p>
-          {resetDone === "1" && !error ? (
-            <p role="status" className="mt-md rounded-md border border-rule bg-canvas px-md py-sm text-body-sm text-ink">Your password is changed. Sign in with the new one.</p>
-          ) : null}
           <div className="mt-lg">
-            <PasswordForm nextPath={safePostLoginPath} initialError={error} footer={forgot} />
+            <PasswordForm nextPath={safePostLoginPath} initialError={error} />
           </div>
           <div className="mt-lg border-t border-rule pt-md">
             <p className="text-body-sm text-ink-soft">New to Terroir? Look around with sample wines first. Nothing in the tour is real or saved.</p>
-            <Link href="/pilot/tour" className={`mt-xs ${linkClassName}`}>
+            <Link href="/pilot/tour" className="mt-xs inline-flex min-h-11 items-center rounded-pill px-sm -ml-sm text-body-sm font-medium text-ink underline decoration-rule-strong underline-offset-4 hover:decoration-ink focus-ring">
               Take the sample tour
             </Link>
           </div>

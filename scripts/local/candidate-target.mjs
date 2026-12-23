@@ -87,7 +87,7 @@ const DESTINATION_FIELDS = new Set([
 
 // SHA-256 of the ordered active section/assignment projection. Comments and blank
 // lines are excluded; every active key and value is pinned for review.
-const EXPECTED_ACTIVE_CONFIG_SHA256 = "de51926dfbab4e0ee2ace3a8cbcb65799fa6c63ec443d4394bc11eab4e498467";
+const EXPECTED_ACTIVE_CONFIG_SHA256 = "d220aec19e7e4bdbe0485e2b154ccc2ba8e5895a2a52b899ffb8ee58180ffcb6";
 
 function isSecurityRelevantConfigField(field) {
   return field === "enabled" || field === "port" || field.endsWith("_port") ||

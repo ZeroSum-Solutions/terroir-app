@@ -15,9 +15,9 @@ export function FormError({ id, children }: { id: string; children: ReactNode })
     className="rounded-md border border-risk-ink/30 bg-risk-wash px-md py-sm text-body-sm text-risk-ink">{children}</div>;
 }
 
-export function SubmitButton({ pending, disabled = pending, pendingLabel, children }: { pending: boolean; disabled?: boolean; pendingLabel: string; children: ReactNode }) {
+export function SubmitButton({ pending, pendingLabel, children }: { pending: boolean; pendingLabel: string; children: ReactNode }) {
   return (
-    <button type="submit" disabled={disabled} aria-disabled={disabled} className={`mt-xs ${primaryClassName}`}>
+    <button type="submit" disabled={pending} aria-disabled={pending} className={`mt-xs ${primaryClassName}`}>
       {pending ? <><Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" strokeWidth={2} aria-hidden />{pendingLabel}</> : children}
     </button>
   );
