@@ -109,9 +109,14 @@ describe("what is in a wine", () => {
   });
 
   it("is refused in the middle of preparing a count", async () => {
-    const chat = guidedConversation({});
-    await chat.say("I counted 4 bottles of Syrah", { tools: toolsWith(cellar) });
-    expect((await chat.say("Any fish in the Syrah?", { tools: toolsWith(cellar) })).text).toContain(NO_INGREDIENTS_ANSWER);
+    const syrah = (n: number) => identity(n, { producerName: "Hill", wineName: "Syrah", vintageYear: 2018 + n });
+    const stock = { lots: [lot(1, 1, 6, syrah(1)), lot(2, 1, 6, syrah(2))], bottles: [] };
+    const chat = guidedConversation({ stock }), tools = toolsWith(cellar, { stock });
+    expect((await chat.say("I counted 4 bottles of Syrah", { tools })).text).toMatch(/which/i);
+    const { text, reads } = await chat.say("Any fish in the Syrah?", { tools });
+    expect(isRefused(text)).toBe(true);
+    expect(reads).toEqual([]);
+    expect(chat.counts).toEqual([]);
   });
 
   it.each(["Which wines contain Syrah?", "Which wines are made from Syrah?"])("still finds the grape in %s", async (question) => {
