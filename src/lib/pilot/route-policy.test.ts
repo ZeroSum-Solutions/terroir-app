@@ -371,6 +371,17 @@ it("admits only the exact restaurant setup and team methods", () => {
   }
 });
 
+it("admits only the methods of the three wine list routes, and no page yet", () => {
+  const routes: Record<string, string[]> = { "/api/pilot/list": ["GET", "POST"], "/api/pilot/list/prices": ["GET", "POST"], "/api/pilot/list/margins": ["GET"] };
+  for (const [path, allowed] of Object.entries(routes)) {
+    for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+      expect(classifyPilotRoute(path, method), `${method} ${path}`).toBe(allowed.includes(method) ? "candidate-api" : "denied");
+    }
+    for (const variant of [path + "/", path.toUpperCase(), path + "/export", path + ".csv"]) expect(classifyPilotRoute(variant, "GET"), variant).toBe("denied");
+  }
+  for (const path of ["/pilot/list", "/pilot/list/", "/pilot/list/prices", "/PILOT/list"]) expect(classifyPilotRoute(path, "GET"), path).toBe("denied");
+});
+
 it("admits one method on each exact purchasing, brief, open-age, chat list, losses and delivery match path", () => {
   const routes = {
     "/api/pilot/purchasing": "GET", "/api/pilot/brief": "GET", "/api/pilot/stock/open-age": "GET",

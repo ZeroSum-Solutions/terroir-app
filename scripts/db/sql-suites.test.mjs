@@ -339,13 +339,13 @@ test("the runner takes one mode; only forward and rollback take --allow-legacy-h
 });
 
 test("rollback takes one version of its list, and sends down, seed, up and check in that order", () => {
-  const { ROLLBACK_ROUNDTRIP_MIGRATIONS: pairs, parseArgs, roundtripScript } = runner;
+  const { ROLLBACK_ROUNDTRIP_MIGRATIONS: pairs, parseArgs, rollbackRoundtripScript } = runner;
   assert.deepEqual(parseArgs(["rollback", "0182"]), { mode: "rollback", allowLegacy: false, only: "0182" });
   for (const argv of [["rollback", "0001"], ["rollback", "018"], ["rollback", "0179", "0182"], ["forward", "0182"], ["inventory", "0182"]]) {
     assert.throws(() => parseArgs(argv), /usage: /, argv.join(" "));
   }
   const pair = pairs.find(({ name }) => name.startsWith("0182_"));
-  const script = roundtripScript(pair, CLUSTER);
+  const script = rollbackRoundtripScript(CLUSTER, [pair]);
   const at = [pair.down, pair.seed, pair.up, pair.check].map((file) => script.indexOf(readFileSync(join(REPO_ROOT, file), "utf8")));
   assert.ok(at[0] > 0 && at.every((place, index) => index === 0 || place > at[index - 1]), at.join(" "));
   const control = sqlStatements(script).filter((statement) => statement.control).map((statement) => statement.keyword);
@@ -382,4 +382,92 @@ test("forward and rollback refuse a history without file text before any suite, 
     assert.equal(opted.events.at(-1), "release", mode);
     assert.equal(run([mode], JSON.stringify(rows)).error, null, mode);
   }
+});
+
+test("the rollback run takes every listed migration down newest first, then up oldest first, in one transaction", () => {
+  const pairs = runner.ROLLBACK_ROUNDTRIP_MIGRATIONS;
+  const script = runner.rollbackRoundtripScript(CLUSTER);
+  const ran = [...script.matchAll(/^select '(supabase\/\S+)' as running;$/gm)].map((match) => match[1]);
+  assert.deepEqual(ran, [...[...pairs].reverse().map((pair) => pair.down), ...pairs.flatMap((pair) => [pair.seed, pair.up, pair.check].filter(Boolean))]);
+  assert.equal(ran.length, 2 * pairs.length + 2, "0182 has a seed and a check");
+  assert.ok(ran.indexOf("supabase/migrations/down/0181_wine_prices.down.sql") < ran.indexOf("supabase/migrations/down/0180_wine_list_management.down.sql"));
+  assert.ok(script.startsWith("BEGIN;\nDO $cluster_guard$"), "the transaction opens before the cluster check and the files");
+  assert.deepEqual(sqlStatements(script).filter((statement) => statement.control).map((statement) => statement.keyword), ["begin", "rollback"]);
+  // The newest migrations without a gap: a missing one would still stand on what an earlier down file removes.
+  const versions = forwardMigrations(join(REPO_ROOT, "supabase/migrations")).map(({ version, name }) => `${version}_${name}`);
+  assert.deepEqual(pairs.map((pair) => pair.name), versions.slice(-pairs.length));
+});
+
+test("a stopped rollback run names the migration file it reached", () => {
+  const stdout = "supabase/migrations/down/0181_wine_prices.down.sql\n";
+  assert.throws(() => runner.runRoundtrip({ sql: () => { throw Object.assign(new Error("psql failed: X_REQUIRES_NO_ROWS"), { stdout }); } }, CLUSTER),
+    /stopped at supabase\/migrations\/down\/0181_wine_prices\.down\.sql: psql failed: X_REQUIRES_NO_ROWS/);
+});
+
+// The suites prove what each guard answers; this proves that the down files still start with those same guards.
+const DOWN_GUARDS = {
+  "0180_wine_list_management": ["wine_list_management", "public.pilot_list_requests,public.pilot_list_replacements", ["WINE_LIST_DOWN_REQUIRES_DOWN_0181", "WINE_LIST_DOWN_REQUIRES_NO_ROWS"]],
+  "0181_wine_prices": ["wine_prices", "public.pilot_list_requests,public.pilot_wine_prices", ["WINE_PRICES_DOWN_REQUIRES_DOWN_0185", "WINE_PRICES_DOWN_REQUIRES_NO_ROWS"]],
+  "0185_wine_list_guards": ["wine_list_guards", "public.pilot_list_requests", ["WINE_LIST_GUARDS_DOWN_REQUIRES_NO_ROWS"]],
+};
+for (const [migration, [name, tables, messages]] of Object.entries(DOWN_GUARDS)) {
+  test(`the down guards of ${migration} are the ones its suite proves, and come before anything is dropped`, () => {
+    const down = readFileSync(join(REPO_ROOT, `supabase/migrations/down/${migration}.down.sql`), "utf8");
+    const tested = [...readFileSync(join(REPO_ROOT, `supabase/tests/${name}.test.sql`), "utf8").matchAll(/\$down\$\n([\s\S]*?)\n\$down\$,'55000','([A-Z0-9_]+)'/g)];
+    assert.deepEqual(tested.map((match) => match[2]), messages);
+    // The cases of each half run a copy of the row guard of their own: it must be the guard of the down file too.
+    const copies = [...readFileSync(join(REPO_ROOT, `supabase/tests/${name}.test.sql`), "utf8").matchAll(/\$guard\$([\s\S]*?)\$guard\$/g)].map((match) => match[1]);
+    assert.deepEqual(copies, [tested.at(-1)[1]]);
+    const firstDrop = down.search(/^(drop|delete|alter)\b/m);
+    for (const [, guard] of tested) {
+      const at = down.indexOf(`\n${guard}\n`);
+      assert.ok(at > 0 && at < firstDrop, guard);
+    }
+    // Rows are counted only once no write can be in progress: the grant gate every write holds, then the tables.
+    const gate = down.indexOf("\nselect scope_internal.grant_membership_gate(true);\nlock table "), rows = down.indexOf("_DOWN_REQUIRES_NO_ROWS");
+    assert.ok(gate > 0 && gate < rows && rows < firstDrop, "the grant gate and the table lock come before the row guard");
+    assert.equal(down.slice(gate + 1).split("\n")[1], `lock table ${tables} in access exclusive mode;`);
+    assert.doesNotMatch(down.replace(/^--.*$/gm, ""), /cascade/i);
+  });
+}
+
+const migrationText = (file) => readFileSync(join(REPO_ROOT, "supabase/migrations", file), "utf8");
+const functionsIn = (sql) => new Map([...sql.matchAll(/^create (?:or replace )?function ([a-z_.]+)\((?:(?!\ncreate )[\s\S])*?\nend \$\$;$/gm)].map((match) => [match[1], match[0].replace("create or replace", "create")]));
+
+test("0185 takes the grant gate and makes the checks its suite proves before it changes anything", () => {
+  const up = migrationText("0185_wine_list_guards.sql").replace(/^--.*\n/gm, "");
+  const copies = [...readFileSync(join(REPO_ROOT, "supabase/tests/wine_list_guards.test.sql"), "utf8").matchAll(/\$up\$([\s\S]*?)\$up\$/g)].map((match) => match[1]);
+  assert.equal(copies.length, 2);
+  assert.ok(up.startsWith(`select scope_internal.grant_membership_gate(true);\n${copies.join("\n")}\ndrop function `));
+  assert.match(copies[1], /ONE_PLAN: [^']*Save that price again to start now, which cancels all of them/);
+});
+
+test("going back from 0185 gives the functions of 0180 and 0181 again, and still hides removed wines", () => {
+  const down = migrationText("down/0185_wine_list_guards.down.sql"), restored = functionsIn(down);
+  const earlier = new Map([...functionsIn(migrationText("0180_wine_list_management.sql")), ...functionsIn(migrationText("0181_wine_prices.sql"))]);
+  assert.deepEqual([...restored.keys()].sort(), ["list_internal.price_line_valid", "list_internal.venue_instant", "public.pilot_list_replace", "public.pilot_read_wine_prices", "public.pilot_set_wine_prices"]);
+  // The prices of removed wines stay hidden: 0181's function, whole, with this one condition of 0185 added.
+  const packages = "p.package_id=any(p_package_ids)", listedNow = `
+   and exists(select 1 from public.pilot_catalog_approvals x where x.package_id=p.package_id and x.business_id=p_business_id and x.venue_id=p_venue_id
+    and x.withdrawn_at is null and x.effective_from<=at_time::date and (x.effective_to is null or x.effective_to>=at_time::date))`;
+  const prices = earlier.get("public.pilot_read_wine_prices");
+  assert.equal(prices.split(packages).length, 2);
+  earlier.set("public.pilot_read_wine_prices", prices.replace(packages, packages + listedNow));
+  for (const [name, body] of restored) assert.equal(body, earlier.get(name), name);
+  // Who may call them is in the file as well, for each function that anyone may call.
+  const callers = down.slice(down.indexOf("\nrevoke all on function "));
+  for (const name of ["pilot_set_wine_prices(uuid,uuid,uuid,text,jsonb)", "pilot_read_wine_prices(uuid,uuid,uuid[])", "pilot_list_replace(uuid,uuid,uuid,uuid,jsonb)"]) assert.equal(callers.split(`public.${name}`).length, 3, name);
+  assert.match(callers, /^\nrevoke all on function [^;]* from public,anon,authenticated,service_role;\ngrant execute on function [^;]* to authenticated;\n/);
+  // The page of the list is not restored: 0185's own, which refuses a place after a removed wine, stays.
+  assert.doesNotMatch(down.replace(/^--.*$/gm, ""), /pilot_read_wine_list/);
+  assert.match(down, /^-- .*pilot_read_wine_list stays as 0185 left it/m);
+  // Whatever 0185 adds goes: each function it creates is dropped or restored.
+  for (const [, name] of migrationText("0185_wine_list_guards.sql").matchAll(/^create function ([a-z_.]+)\(/gm)) assert.ok(down.includes(`\ndrop function ${name}(`), name);
+});
+
+test("the documented way back runs one transaction that stops at the first error", () => {
+  const command = /^psql "\$DATABASE_URL"(?:.*\\\n)*.*$/m.exec(migrationText("down/README.md"))?.[0] ?? "";
+  assert.match(command, /--single-transaction/);
+  assert.match(command, /-v ON_ERROR_STOP=1/);
+  assert.match(command, /-f supabase\/migrations\/down\//);
 });

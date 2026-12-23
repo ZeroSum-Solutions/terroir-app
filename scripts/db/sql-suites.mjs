@@ -48,6 +48,9 @@ export const FORWARD_SQL_SUITES = [
   "supabase/tests/identity_merge.test.sql",
   "supabase/tests/restaurant_onboarding.test.sql",
   "supabase/tests/shared_runtime_behaviors.sql",
+  "supabase/tests/wine_list_guards.test.sql",
+  "supabase/tests/wine_list_management.test.sql",
+  "supabase/tests/wine_prices.test.sql",
   "supabase/tests/wine_profile_cellar_context.test.sql",
   "supabase/tests/wine_profile_house_profile.test.sql",
   "supabase/tests/wine_profile_reference_profile.test.sql",
@@ -104,12 +107,21 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
   name: "0179_venue_settings", up: "supabase/migrations/0179_venue_settings.sql",
   down: "supabase/migrations/down/0179_venue_settings.down.sql",
 }, {
+  name: "0180_wine_list_management", up: "supabase/migrations/0180_wine_list_management.sql",
+  down: "supabase/migrations/down/0180_wine_list_management.down.sql",
+}, {
+  name: "0181_wine_prices", up: "supabase/migrations/0181_wine_prices.sql",
+  down: "supabase/migrations/down/0181_wine_prices.down.sql",
+}, {
   name: "0182_disable_actor_with_account", up: "supabase/migrations/0182_disable_actor_with_account.sql",
   down: "supabase/migrations/down/0182_disable_actor_with_account.down.sql",
   seed: "supabase/tests/0182_roundtrip_seed.sql", check: "supabase/tests/0182_roundtrip_check.sql",
 }, {
   name: "0184_close_batch_stock_commands", up: "supabase/migrations/0184_close_batch_stock_commands.sql",
   down: "supabase/migrations/down/0184_close_batch_stock_commands.down.sql",
+}, {
+  name: "0185_wine_list_guards", up: "supabase/migrations/0185_wine_list_guards.sql",
+  down: "supabase/migrations/down/0185_wine_list_guards.down.sql",
 }];
 
 /** Python source-contract suites governing multi-session concurrency folders. */
@@ -268,10 +280,24 @@ function runForward(history, stack) {
   }
 }
 
-/** One pair as sent: down, its seed if any, up, its check if any, all undone. */
-export function roundtripScript(pair, systemIdentifier, root = REPO_ROOT) {
-  const files = [pair.down, pair.seed, pair.up, pair.check].filter(Boolean);
-  return ["BEGIN;", clusterGuardSql(systemIdentifier), ...files.map((file) => readFileSync(resolve(root, file), "utf8")), "ROLLBACK;"].join("\n");
+/**
+ * Every listed migration down, newest first, then up again, oldest first, in one rolled-back transaction: a down file
+ * may count on the later ones being gone, and an earlier one refuses while they are still there. One refusal, such as
+ * rows a down file will not delete, stops the whole run; the message names the file. A pair's seed goes right before it
+ * runs again, so no other down file meets those rows, and its check right after.
+ */
+export function rollbackRoundtripScript(systemIdentifier, pairs = ROLLBACK_ROUNDTRIP_MIGRATIONS, root = REPO_ROOT) {
+  const file = (path) => `select '${path}' as running;\n${readFileSync(resolve(root, path), "utf8")}`;
+  return ["BEGIN;", clusterGuardSql(systemIdentifier), ...[...pairs].reverse().map((pair) => file(pair.down)), ...pairs.flatMap((pair) => [pair.seed, pair.up, pair.check].filter(Boolean).map(file)), "ROLLBACK;"].join("\n");
+}
+
+export function runRoundtrip(read, systemIdentifier, pairs = ROLLBACK_ROUNDTRIP_MIGRATIONS) {
+  try {
+    read.sql(rollbackRoundtripScript(systemIdentifier, pairs));
+  } catch (error) {
+    const reached = String(error.stdout ?? "").match(/^supabase\/(?:migrations|tests)\/\S+\.sql$/gm)?.at(-1);
+    throw new Error(`rollback round trip stopped at ${reached ?? "its first step"}: ${error.message}`);
+  }
 }
 
 function runRollback(history, stack, only) {
@@ -280,12 +306,10 @@ function runRollback(history, stack, only) {
   if (downCheck.status !== 0) throw new Error(`downs:check failed (exit ${downCheck.status ?? 1})`);
   const release = stack.lock("db:test:rollback");
   try {
-    const { read, systemIdentifier } = checkedStack(stack, history);
+    const { read, systemIdentifier } = checkedStack(stack, history, forwardPsql());
     const pairs = ROLLBACK_ROUNDTRIP_MIGRATIONS.filter(({ name }) => !only || name.startsWith(`${only}_`));
-    for (const pair of pairs) {
-      read.sql(roundtripScript(pair, systemIdentifier));
-      console.log(`rollback down->up ${pair.check ? "check" : "smoke test"} ok (rolled back): ${pair.name}`);
-    }
+    runRoundtrip(read, systemIdentifier, pairs);
+    for (const pair of pairs) console.log(`rollback down->up ${pair.check ? "check" : "smoke test"} ok (rolled back): ${pair.name}`);
     if (only) console.log(`NOT RUN (only ${only} was asked for): ${ROLLBACK_ROUNDTRIP_MIGRATIONS.length - pairs.length} other round trip(s)`);
     console.log(`NOT RUN (historical down_assertions requiring step-down replay): ${ROLLBACK_DOWN_ASSERTIONS.join(", ")}`);
     console.log(`db:test:rollback ok smoke roundtrips ${pairs.length}`);
