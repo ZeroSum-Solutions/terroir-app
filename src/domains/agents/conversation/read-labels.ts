@@ -16,6 +16,8 @@ export type TurnRead = {
   truncated: boolean;
   /** Tracked bottles at places the read did not cover, present only when the read reports them: a count, or null when they could not be counted. */
   uncounted?: number | null;
+  /** The question was refused before any record was read. */
+  nothingRead?: true;
 };
 
 /**
@@ -43,11 +45,15 @@ const uncountedData = z.object({
   uncountedBottles: z.union([z.strictObject({ count: z.number().int().min(1) }), z.strictObject({ count: z.null() })]),
 });
 
+/** What find_wines returns when it refused the question: it never counted the wines. */
+const unreadData = z.object({ notAnswered: z.string(), winesInStock: z.null() });
+
 export function turnRead(callId: string, tool: string, output: { data: unknown; truncated: boolean; read?: ReadOutcome }): TurnRead {
   const counted = uncountedData.safeParse(output.data);
   return {
     callId, tool, read: output.read ?? "rows", truncated: output.truncated,
     ...(counted.success ? { uncounted: counted.data.uncountedBottles.count } : {}),
+    ...(tool === WINE_FACTS_TOOL && unreadData.safeParse(output.data).success ? { nothingRead: true as const } : {}),
   };
 }
 
@@ -112,7 +118,7 @@ function countNotice(counts: readonly (number | null)[]): string | null {
  * sentence is said. An answer without labels gets no text.
  */
 export function readNotice(answer: ReadLabels): string | null {
-  const said = [recordsNotice(answer), answer.heardWineFacts || answer.reads?.some((entry) => entry.tool === WINE_FACTS_TOOL) ? WINE_FACTS_NOTICE : null].filter((part) => part !== null);
+  const said = [recordsNotice(answer), answer.heardWineFacts || answer.reads?.some((entry) => entry.tool === WINE_FACTS_TOOL && !entry.nothingRead) ? WINE_FACTS_NOTICE : null].filter((part) => part !== null);
   return said.length === 0 ? null : said.join(" ");
 }
 
