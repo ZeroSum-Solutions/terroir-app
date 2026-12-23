@@ -31,6 +31,11 @@ export function useCollectionOperation(data: CollectionWorkspace, refresh: () =>
             setNotice("This device can’t save changes, so nothing can be sent.");
         } });
     } return () => { alive.current = false; }; }, [identity, accessCurrent]);
+    /** Another window moved the saved operation on: show what it saved and let the person look. Only an unreadable save locks. */
+    function showOtherWindow() {
+        try { const saved = readCollectionJournal(localStorage, data); setJournal(saved); setNotice("Another window changed this. What is saved is shown now; check it, then go on. Nothing was sent."); return true; }
+        catch { setBlocked(true); return false; }
+    }
     /** Calls `onDispatch` only when the request really leaves this screen, just before it does. */
     async function send(request: CollectionRequest, file?: File, onDispatch?: () => void) {
         if (!current() || busyRef.current || blocked)
@@ -45,10 +50,12 @@ export function useCollectionOperation(data: CollectionWorkspace, refresh: () =>
             if(frozen.status==="confirmed"||frozen.status==="rejected"){showOutcome(frozen);busyRef.current=false;setBusy(false);return;}
             setJournal(frozen);
         }
-        catch {
+        catch (error) {
             if (!current()) return;
             busyRef.current = false;
             setBusy(false);
+            const moved = error instanceof Error && (error.message === "collection_journal_changed" || error.message === "unresolved_collection_operation");
+            if (moved && showOtherWindow()) return;
             setBlocked(true);
             try{setJournal(readCollectionJournal(localStorage,data));}catch{}
             setNotice("This device couldn’t save the change, so nothing was sent.");
@@ -124,9 +131,6 @@ export function useCollectionOperation(data: CollectionWorkspace, refresh: () =>
         setJournal(null);
         refresh();
     }
-    catch {
-        try{setJournal(readCollectionJournal(localStorage,data));}catch{}
-        setBlocked(true);
-    } }
+    catch { showOtherWindow(); } }
     return { journal, busy, blocked, notice, pending: !!journal && journal.status !== "confirmed", send, discardRejected };
 }
