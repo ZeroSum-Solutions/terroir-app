@@ -16,13 +16,15 @@ type Asked = { accountId: string; businessId: string; venueId: string };
 export const answersFor = (asked: Asked, answer: Asked): boolean =>
   answer.accountId === asked.accountId && answer.businessId === asked.businessId && answer.venueId === asked.venueId;
 
-/** Whether an answer is the answer to exactly this change. `packageId` is the wine the change was made on. */
+/**
+ * Whether an answer is the answer to exactly this change. `packageId` is the wine the change was made on. Someone may
+ * have listed the corrected wine meanwhile, so "already_listed" also settles a change confirmed for a new wine.
+ */
 export function changeAnswered(change: ListChange, packageId: string, answer: ListChangeAnswer): boolean {
   if (!answersFor(change, answer) || answer.kind !== change.action) return false;
   if (change.action === "remove") return answer.approvalId === change.approvalId && answer.wine.packageId === packageId;
   if (change.action === "put_back") return answer.approvalId !== change.approvalId && answer.wine.packageId === packageId;
   return answer.kind === "replace" && answer.replaced.packageId === packageId && answer.approvalId !== change.approvalId && sameWine(change.wine, answer.wine)
-    && (change.target.state === "listed") === (answer.outcome === "already_listed")
     && (change.target.state !== "listed" || answer.approvalId === change.target.approvalId);
 }
 

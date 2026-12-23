@@ -91,6 +91,7 @@ export const LIST_REFUSALS = {
   LIST_TARGET_CHANGED: { status: 409, message: "The corrected wine was added or removed on this list after you checked it. Nothing was saved. Check the correction again." },
   LIST_TIME_ZONE_CHANGED: { status: 409, message: "This venue's time zone changed after you opened the page. Nothing was saved. Set the prices again." },
   LIST_START_REPEATED: { status: 400, message: "The clocks go back that night, so this hour happens twice. Choose another hour." },
+  LIST_PLAN_SAME: { status: 409, message: "One of these prices is already planned exactly like this. Nothing was saved. Leave that one out, or change it." },
   LIST_PRICE_LIMIT: { status: 409, message: "One of these prices was changed too many times to change again. Nothing was saved." },
   LIST_PAGE_OUTDATED: { status: 409, message: "This page is out of date. Nothing was saved. Reload it and try again." },
   LIST_MARGIN_LIMIT: { status: 409, message: "This venue has more deliveries than margins can be worked out from here." },

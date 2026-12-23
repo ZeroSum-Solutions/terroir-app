@@ -56,19 +56,64 @@ it("says there is no price yet, and tells a failed read apart from it", async ()
   expect(text()).toContain("No price yet");
 });
 
-it.each([
-  ["a refusal", (answer: typeof last) => answer().answer(403, { code: "LIST_COST_DENIED", message: "no" })],
-  ["another account's answer", (answer: typeof last) => answer().answer(200, margins([priced(1)], id(9)))],
-])("takes every cost off the screen after %s, without asking again", async (_name, refuse) => {
+const press = (label: string, at = 0) => act(async () => [...container.querySelectorAll("button")].filter((item) => item.textContent?.startsWith(label))[at].click());
+const costReads = () => requests.filter((item) => item.url.startsWith("/api/pilot/purchasing"));
+const DENIED = { code: "LIST_COST_DENIED", message: "no" };
+
+it("takes every cost off the screen when cost access is refused, without asking again", async () => {
   await openFirst([row(1, { cost }), row(2, { cost })]);
-  expect(text()).toContain("USD 16.50");
-  await refuse(last);
+  await last().answer(403, DENIED);
   expect(text()).toContain("Your access changed, so costs and margins are no longer shown.");
   expect(text()).not.toMatch(/USD|Latest cost/);
   expect(marginReads()).toHaveLength(1);
-  await act(async () => [...container.querySelectorAll("button")].find((item) => item.textContent === "Refresh")!.click());
+  await press("Refresh");
   await last().answer(200, figures([row(1), row(2)]));
   expect(text()).not.toContain("Your access changed");
+});
+
+it("shows no cost while an opened wine's access is checked, nor after the check failed", async () => {
+  await openFirst([row(1, { cost }), row(2, { cost })]);
+  expect(text()).not.toMatch(/USD/);
+  await last().answer(503, { message: "Try again in a moment." });
+  expect(text()).not.toMatch(/USD/);
+  await press("Read the margin again");
+  expect(text()).not.toMatch(/USD/);
+  await last().answer(200, margins([priced(1)]));
+  expect(text()).toContain("USD 16.50");
+  expect(text()).toContain("Margin USD 33.50");
+});
+
+it("acts on a refusal that comes after the wine was closed", async () => {
+  await openFirst([row(1, { cost }), row(2, { cost })]);
+  const late = last();
+  await press("Hide details");
+  await late.answer(403, DENIED);
+  expect(text()).toContain("Your access changed, so costs and margins are no longer shown.");
+  expect(text()).not.toMatch(/USD|Latest cost/);
+});
+
+it("acts on a refusal for one wine after another was opened", async () => {
+  await openFirst([row(1, { cost }), row(2, { cost })]);
+  const late = last();
+  await press("Show details");
+  expect(marginReads()).toHaveLength(2);
+  await late.answer(403, DENIED);
+  expect(text()).not.toMatch(/USD|Latest cost/);
+});
+
+it.each([
+  ["a sign-in answer", 401, { message: "Sign in again." }],
+  ["a refusal of the whole venue", 403, { code: "HTTP_403", message: "Pilot access is not assigned." }],
+  ["another account's answer", 200, margins([priced(1)], id(9))],
+])("clears the screen and asks who may see it after %s, once", async (_name, status, body) => {
+  await openFirst([row(1, { cost })]);
+  await last().answer(status, body);
+  expect(costReads()).toHaveLength(2);
+  expect(text()).not.toMatch(/USD|Producer|Days left/);
+  await last().answer(200, figures([row(1, { cost })]));
+  expect(text()).toContain("Days left");
+  expect(marginReads()).toHaveLength(1);
+  expect(costReads()).toHaveLength(2);
 });
 
 it("hides costs and margins while access is checked again, and drops the late margin answer", async () => {
@@ -78,4 +123,22 @@ it("hides costs and margins while access is checked again, and drops the late ma
   expect(text()).not.toMatch(/USD|margin/i);
   await late.answer(200, margins([priced(1)]));
   expect(text()).not.toMatch(/USD|margin/i);
+});
+
+it("reads an open wine's margin again every minute, and shows no cost when that fails", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const minute = () => act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+    await openFirst();
+    await last().answer(200, margins([priced(1)]));
+    await minute();
+    expect(marginReads()).toHaveLength(2);
+    expect(text()).toContain("Margin USD 33.50");
+    await last().answer(200, margins([priced(1, { priceId: id(702), priceMinor: "6000", margin: { state: "known", profitMinor: "4350", marginPercent: "72.5%", costPercent: "27.5%" } })]));
+    expect(text()).toContain("Margin USD 43.50");
+    await minute();
+    await last().answer(503, { message: "Try again in a moment." });
+    expect(text()).not.toMatch(/USD/);
+    expect(text()).toContain("The margin couldn’t be shown.");
+  } finally { vi.useRealTimers(); }
 });

@@ -20,13 +20,14 @@ type Load =
  * The page follows what the server says the account has, so a reload, another tab or a lost answer resumes at the
  * right step. Only unsent typing and request keys are kept in this browser tab, under the account the server named:
  * anything another account left is removed first, and the forms start over whenever the account differs.
+ * `initialScope` is the venue a link named: it opens first when it is one of this owner's, and counts for nothing else.
  */
-export function SetupClient() {
+export function SetupClient({ initialScope }: { initialScope?: { businessId: string; venueId: string } }) {
   const session = useSessionRevision();
   const [reload, setReload] = useState(0);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
-  const [businessId, setBusinessId] = useState<string | null>(null);
-  const [venueId, setVenueId] = useState<string | null>(null);
+  const [businessId, setBusinessId] = useState<string | null>(initialScope?.businessId.toLowerCase() ?? null);
+  const [venueId, setVenueId] = useState<string | null>(initialScope?.venueId.toLowerCase() ?? null);
   useEffect(() => {
     const controller = new AbortController();
     void (async () => {

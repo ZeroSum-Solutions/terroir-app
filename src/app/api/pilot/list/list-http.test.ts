@@ -122,6 +122,29 @@ describe("what only an owner may read", () => {
     expect([response.status, await response.json()]).toEqual([200, { accountId: USER, ...planned }]);
   });
 
+  it("gives no price and no margin of a wine off the list to an owner either", async () => {
+    const off = { tables: { pilot_v1_approved_catalog: [] } };
+    for (const [handler, path] of [[pricesGet, "/prices"], [marginsGet, "/margins"]] as const) {
+      session({}, off);
+      const response = await handler(get(path, LISTED)), body = await response.json();
+      expect([response.status, body.prices ?? body.rows]).toEqual([200, []]);
+    }
+    session({ pilot_read_wine_list: { data: { ...list, view: "removed" }, error: null } }, off);
+    expect((await (await listGet(get("", "&view=removed"))).json()).prices.prices).toEqual([]);
+  });
+
+  it("gives an owner, and nobody else, the last prices of a wine off the list when they are asked for by name", async () => {
+    const off = { tables: { pilot_v1_approved_catalog: [] } }, asked = get("/prices", `${LISTED}&offList=yes`);
+    session({}, off);
+    expect((await (await pricesGet(asked)).json()).prices).toEqual(prices.prices);
+    session({ pilot_read_wine_prices: { data: { ...prices, canEdit: false }, error: null } }, off);
+    expect((await (await pricesGet(asked)).json()).prices).toEqual([]);
+    for (const [handler, path, more] of [[pricesGet, "/prices", "&offList=1"], [marginsGet, "/margins", "&offList=yes"]] as const) {
+      session({}, off);
+      expect((await handler(get(path, `${LISTED}${more}`))).status).toBe(400);
+    }
+  });
+
   it("does not include prices of a wine off the list for anyone else, and asks no owner question", async () => {
     const other = { ...price("bottle", null, "4000"), packageId: id(201) }, reader = { ...prices, canEdit: false, prices: [price("bottle", null, "5000"), other] };
     const { call } = session({ pilot_read_wine_prices: { data: reader, error: null } });
@@ -167,8 +190,11 @@ describe("margins", () => {
   });
 
   it("puts the lowest margin first and prices without one last", async () => {
-    session({ pilot_read_wine_prices: { data: { ...prices, prices: [price("bottle", null, "5000"), price("glass", 150, "1200"), price("glass", 90, "200")] }, error: null } });
-    expect((await (await ask()).json()).rows.map((row: { pourMl: number | null }) => row.pourMl)).toEqual([90, null, 150]);
+    const taxed = { ...price("glass", 60, "100"), current: { ...price("glass", 60, "100").current, taxBasis: "includes_tax" } };
+    session({ pilot_read_wine_prices: { data: { ...prices, prices: [price("bottle", null, "5000"), price("glass", 150, "1200"), price("glass", 90, "200"), taxed] }, error: null } });
+    const rows = (await (await ask()).json()).rows as { pourMl: number | null; margin: object }[];
+    expect(rows.map((row) => row.pourMl)).toEqual([90, null, 150, 60]);
+    expect(rows[3].margin).toEqual({ state: "unavailable", reason: "tax_included" });
   });
 
   it("reads once more when a delivery is taken back or added during the read, and then answers from one moment", async () => {
@@ -262,6 +288,12 @@ describe("changing the list and prices", () => {
     const response = await pricesPost(post("/prices", save));
     expect([response.status, (await response.json()).code]).toEqual([409, "LIST_PRICE_STALE"]);
     expect(call.mock.calls).toEqual([["pilot_set_wine_prices", { p_request_key: id(9), p_business_id: BUSINESS, p_venue_id: VENUE, p_currency: "USD", p_lines: [line] }]]);
+  });
+
+  it("passes on that a change is already planned exactly like this", async () => {
+    session({ pilot_set_wine_prices: refused("PT409", "LIST_PLAN_SAME") });
+    const response = await pricesPost(post("/prices", save));
+    expect([response.status, (await response.json()).code]).toEqual([409, "LIST_PLAN_SAME"]);
   });
 
   it("sends the time zone the person saw with a later start only", async () => {

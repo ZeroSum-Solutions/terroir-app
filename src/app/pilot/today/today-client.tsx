@@ -4,95 +4,49 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CountProposalView, ProposalView } from "@/domains/agents";
-import { loadCountProposals } from "../count/variance-review";
 import { AdvisorySection } from "./advisory/advisory-section";
 import { useBrief } from "./advisory/use-brief";
-import { loadProposals, scopeQuery, type ProposalLoad, type VenueSelection } from "./today-api";
+import { OpenedNote, sameId } from "./opened-proposal";
+import { scopeQuery, type VenueSelection } from "./today-api";
 import { useRetryOnReconnect } from "../shell/connection-notice";
 import { TodayInbox, type CountProposalItem } from "./today-inbox";
 import { useVenueCapabilities } from "./today-access";
-import { LIST_LIMIT, TodayEmpty, TodaySummary, summaryText } from "./today-summary";
+import {
+  keepShownCards, loadToday, sameVenue, takeCountRead, takeReceiptRead, withCount, withReceipt,
+  type LoadedToday, type TakenRead, type TodayLoad,
+} from "./today-load";
+import { TodayEmpty, TodaySummary, summaryText } from "./today-summary";
 
-type LoadedToday = {
-  kind: "loaded";
-  scope: VenueSelection;
-  proposals: ProposalView[];
-  countStatus: "loaded" | "unavailable";
-  countProposals: CountProposalItem[];
-  /** The last refresh failed, so this is the list from before it. */
-  stale?: boolean;
-};
+type Shown = { scopeKey: string; sessionEpoch: number; load: TodayLoad };
 
-type TodayLoad = Exclude<ProposalLoad, { kind: "loaded" }> | LoadedToday;
-
-function combineTodayLoad(
-  receiving: ProposalLoad,
-  counts: Awaited<ReturnType<typeof loadCountProposals>>,
-): TodayLoad {
-  if (receiving.kind !== "loaded") return receiving;
-  if (counts.kind === "signed-out" || counts.kind === "denied") return counts;
-  const countsOk = counts.kind === "loaded"
-    && counts.scope.businessId === receiving.scope.businessId
-    && counts.scope.venueId === receiving.scope.venueId;
-  return {
-    kind: "loaded",
-    scope: receiving.scope,
-    proposals: receiving.proposals,
-    countStatus: countsOk ? "loaded" : "unavailable",
-    countProposals: countsOk ? counts.proposals : [],
-  };
-}
-
-/**
- * A refresh that fails keeps the cards already shown, because a reason may be half typed in one.
- * A lost sign-in or lost access is an answer, so it still replaces the list.
- */
-function keepShownCards(shown: TodayLoad | null, next: TodayLoad): TodayLoad {
-  if (shown?.kind !== "loaded") return next;
-  if (next.kind === "unavailable") {
-    return shown.proposals.length + shown.countProposals.length > 0 ? { ...shown, stale: true } : next;
-  }
-  if (next.kind !== "loaded" || next.countStatus === "loaded" || !sameVenue(shown.scope, next.scope)) return next;
-  return { ...next, countProposals: shown.countProposals };
-}
-
-async function loadToday(selection: VenueSelection | undefined, signal: AbortSignal): Promise<TodayLoad> {
-  if (selection) {
-    const [receiving, counts] = await Promise.all([
-      loadProposals(selection, signal),
-      loadCountProposals(selection, signal),
-    ]);
-    return combineTodayLoad(receiving, counts);
-  }
-  const receiving = await loadProposals(undefined, signal);
-  if (receiving.kind !== "loaded") return receiving;
-  const counts = await loadCountProposals(receiving.scope, signal);
-  return combineTodayLoad(receiving, counts);
-}
-
-function sameVenue(a: VenueSelection, b: { businessId?: string; venueId?: string }): boolean {
-  return typeof b.businessId === "string"
-    && typeof b.venueId === "string"
-    && a.businessId.toLowerCase() === b.businessId.toLowerCase()
-    && a.venueId.toLowerCase() === b.venueId.toLowerCase();
-}
-
-/** True when a card came back decided or undone. Opening its details also returns it, with nothing changed. */
-function hasMoved(items: readonly (ProposalView | CountProposalItem)[] | undefined, next: ProposalView | CountProposalView): boolean {
-  const before = items?.find((item) => item.id === next.id);
-  return before !== undefined && (before.status !== next.status || before.undoState !== next.undoState);
-}
-
-/** Today at one venue: what needs a decision, what is worth a look, then what happened recently. */
-export function TodayClient({ initialScope }: { initialScope?: VenueSelection }) {
+/** Today at one venue: what needs a decision, what is worth a look, then what happened recently. `openedId` is one a link asked for. */
+export function TodayClient({ initialScope, openedId }: { initialScope?: VenueSelection; openedId?: string }) {
   const businessId = initialScope?.businessId;
   const venueId = initialScope?.venueId;
   const scopeKey = businessId && venueId ? `${businessId}:${venueId}` : "";
 
   const [sessionEpoch, setSessionEpoch] = useState(0);
   const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState<{ scopeKey: string; sessionEpoch: number; load: TodayLoad } | null>(null);
+  const [state, setState] = useState<Shown | null>(null);
+  // What is on screen, set the moment an answer is taken. Two answers can land before React redraws, and the second
+  // has to be weighed against the first.
+  const shown = useRef<Shown | null>(null);
+  const reading = useRef<AbortController | null>(null);
   const activeScopeRef = useRef<VenueSelection | null>(initialScope ?? null);
+  const show = useCallback((load: TodayLoad) => {
+    shown.current = { scopeKey, sessionEpoch, load };
+    setState(shown.current);
+  }, [scopeKey, sessionEpoch]);
+  /** The list on screen, or null once the venue or the person has changed since this was made. */
+  const loadedHere = useCallback((): LoadedToday | null => {
+    const now = shown.current;
+    return now?.scopeKey === scopeKey && now.sessionEpoch === sessionEpoch && now.load.kind === "loaded" ? now.load : null;
+  }, [scopeKey, sessionEpoch]);
+  /** Reads everything again. A read already on its way is older than whatever asked for this, so it is dropped now. */
+  const refresh = useCallback(() => {
+    reading.current?.abort();
+    setAttempt((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     const onSessionChanged = () => setSessionEpoch((n) => n + 1);
@@ -101,7 +55,7 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
       if (detail?.businessId && detail?.venueId && activeScopeRef.current && !sameVenue(activeScopeRef.current, detail)) {
         return;
       }
-      setAttempt((n) => n + 1);
+      refresh();
     };
     window.addEventListener("terroir:session-changed", onSessionChanged);
     window.addEventListener("terroir:proposal-changed", onProposalChanged);
@@ -109,23 +63,20 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
       window.removeEventListener("terroir:session-changed", onSessionChanged);
       window.removeEventListener("terroir:proposal-changed", onProposalChanged);
     };
-  }, []);
+  }, [refresh]);
 
   useEffect(() => {
     const controller = new AbortController();
+    reading.current = controller;
     const selection = businessId && venueId ? { businessId, venueId } : undefined;
-    loadToday(selection, controller.signal).then(
+    loadToday(selection, openedId, controller.signal).then(
       (next) => {
-        if (controller.signal.aborted) return;
-        setState((shown) => ({
-          scopeKey, sessionEpoch,
-          load: keepShownCards(shown?.scopeKey === scopeKey && shown.sessionEpoch === sessionEpoch ? shown.load : null, next),
-        }));
+        if (!controller.signal.aborted) show(keepShownCards(loadedHere(), next));
       },
       () => undefined,
     );
     return () => controller.abort();
-  }, [businessId, venueId, scopeKey, sessionEpoch, attempt]);
+  }, [businessId, venueId, openedId, attempt, show, loadedHere]);
 
   const load = state && state.scopeKey === scopeKey && state.sessionEpoch === sessionEpoch ? state.load : null;
   useEffect(() => {
@@ -137,36 +88,27 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
   // Its own read: advice that is slow or down never holds up a decision.
   const { brief, retry: retryBrief } = useBrief(load?.kind === "loaded" ? load.scope : initialScope ?? null, sessionEpoch, attempt);
 
-  const proposals = load?.kind === "loaded" ? load.proposals : undefined;
-  const countProposals = load?.kind === "loaded" ? load.countProposals : undefined;
-  // A decision can change what the advice rests on, so the advice is read again after one.
-  const replace = useCallback((next: ProposalView) => {
-    if (hasMoved(proposals, next)) retryBrief();
-    setState((current) => current?.load.kind === "loaded"
-      ? {
-        ...current,
-        load: {
-          ...current.load,
-          proposals: current.load.proposals.map((item) => (item.id === next.id ? next : item)),
-        },
-      }
-      : current);
-  }, [proposals, retryBrief]);
+  // One decision can change others: a confirmed count blocks a receipt's undo, and advice rests on both. So everything
+  // is read again after one.
+  const decideReceipt = useCallback((next: ProposalView, asked: ProposalView) => {
+    const now = loadedHere();
+    if (now) show(withReceipt(now, next, asked));
+    refresh();
+  }, [loadedHere, show, refresh]);
+  const decideCount = useCallback((next: CountProposalItem, asked: CountProposalItem) => {
+    const now = loadedHere();
+    if (now) show(withCount(now, next, asked));
+    refresh();
+  }, [loadedHere, show, refresh]);
 
-  const replaceCount = useCallback((next: CountProposalView) => {
-    if (hasMoved(countProposals, next)) retryBrief();
-    setState((current) => current?.load.kind === "loaded"
-      ? {
-        ...current,
-        load: {
-          ...current.load,
-          countProposals: current.load.countProposals.map((item) => (item.id === next.id ? next : item)),
-        },
-      }
-      : current);
-  }, [countProposals, retryBrief]);
-
-  const refresh = useCallback(() => setAttempt((n) => n + 1), []);
+  /** Shows what a single read gave. When it differs from the list, the list is behind and is read again. */
+  const takeRead = useCallback((taken: TakenRead | null) => {
+    if (!taken) return;
+    show(taken.load);
+    if (taken.moved) refresh();
+  }, [show, refresh]);
+  const readReceipt = useCallback((read: ProposalView, asked: ProposalView) => takeRead(takeReceiptRead(loadedHere(), read, asked)), [loadedHere, takeRead]);
+  const readCount = useCallback((read: CountProposalView, asked: CountProposalItem) => takeRead(takeCountRead(loadedHere(), read, asked)), [loadedHere, takeRead]);
   useRetryOnReconnect(load?.kind === "unavailable", refresh);
   const openAssistant = useCallback(() => {
     window.dispatchEvent(new CustomEvent("terroir:open-assistant"));
@@ -230,7 +172,8 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
   const empty = load.proposals.length + load.countProposals.length === 0;
   const noAdvice = brief.kind === "unavailable" || (brief.kind === "loaded" && brief.brief.cards.length === 0);
 
-  const partial = load.proposals.length >= LIST_LIMIT || load.countProposals.length >= LIST_LIMIT;
+  const { partial } = load;
+  const openedShown = openedId !== undefined && [...load.proposals, ...load.countProposals].some((item) => sameId(item.id, openedId));
   return (
     <div className="flex min-w-0 flex-col gap-lg">
       {load.stale ? (
@@ -249,15 +192,18 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
         onRetry={refresh}
       />
       {empty && countsLoaded && noAdvice ? <TodayEmpty scope={load.scope} capabilities={capabilities} /> : null}
+      {openedId ? <OpenedNote openedId={openedId} shown={openedShown} last={load.opened} stale={load.stale === true} onRetry={refresh} /> : null}
       <TodayInbox
+        openedId={openedId}
         proposals={load.proposals}
         countProposals={load.countProposals}
         scope={load.scope}
         canDecideReceiving={capabilities?.receive !== false}
         canDecideCounts={capabilities?.count !== false}
-        onReplaceReceiving={replace}
-        onReplaceCount={replaceCount}
-        onReload={refresh}
+        onReceiptDecided={decideReceipt}
+        onReceiptRead={readReceipt}
+        onCountDecided={decideCount}
+        onCountRead={readCount}
         advice={<AdvisorySection state={brief} scope={load.scope} onRetry={retryBrief} />}
       />
     </div>

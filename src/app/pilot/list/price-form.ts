@@ -102,8 +102,12 @@ export function reviewPrices(fields: readonly PriceField[], options: { currency:
   return review;
 }
 
+/** A wine that had a price and has no series in a new answer is not on the list any more: a price is never deleted. */
+export const leftTheList = (fields: readonly PriceField[], prices: readonly PriceSeries[]): boolean =>
+  fields.some((field) => field.newestPriceId !== null && !prices.some((item) => item.packageId === field.packageId));
+
 /**
- * After a refusal: the prices read now replace what was read before. Boxes nobody touched follow them; touched ones
+ * After a refusal or a new read: the prices read now replace what was read before. Boxes nobody touched follow them; touched ones
  * stay and are marked, so the person sees the current price next to their own before saving again. A planned price
  * that has started changes the current one without a new save, so all three ids are compared.
  */

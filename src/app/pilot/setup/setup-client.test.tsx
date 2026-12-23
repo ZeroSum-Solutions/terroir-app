@@ -36,12 +36,12 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function mount() {
+async function mount(initialScope?: { businessId: string; venueId: string }) {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
   roots.push(root);
-  await act(async () => root.render(<SetupClient />));
+  await act(async () => root.render(<SetupClient initialScope={initialScope} />));
   await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
   return container;
 }
@@ -289,6 +289,13 @@ describe("restaurant setup", () => {
     });
     expect(container.querySelector("#setup-restaurant")?.textContent).toBe("Second Table");
     expect(container.textContent).toContain("Add the wines you buy for Patio.");
+  });
+
+  it("opens the venue a link names, and the first one when that is not theirs", async () => {
+    const second = { businessId: id(4), businessName: "Second Table", venues: [{ ...venue, venueId: id(5), venueName: "Patio" }] };
+    routes = { "GET /api/pilot/setup": () => Response.json({ ...owned, owned: [...owned.owned, second] }), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
+    expect((await mount({ businessId: id(4), venueId: id(5) })).querySelector("#setup-restaurant")?.textContent).toBe("Second Table");
+    expect((await mount({ businessId: id(77), venueId: id(78) })).querySelector("#setup-restaurant")?.textContent).toBe("Synthetic Bistro");
   });
 
   it("opens the wine list of the chosen venue once it has a wine, and keeps unsent typing when asked to", async () => {

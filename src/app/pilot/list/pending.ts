@@ -26,6 +26,20 @@ const PREFIX = "terroir:pilot-list:";
 const nameOf = (asked: Asked) => `${PREFIX}${asked.accountId}:${asked.businessId}:${asked.venueId}`;
 const memory = new Map<string, Kept[]>();
 const inFlight = new Set<string>();
+/** How a request ended, until someone who shows it takes it. The form that sent it may have left the page by then. */
+const ended = new Map<string, Ended>();
+const listeners = new Set<() => void>();
+let version = 0;
+function changed(): void {
+  version += 1;
+  for (const listener of [...listeners]) listener();
+}
+/** For `useSyncExternalStore`: a page that shows what is held is drawn again whenever that changes. */
+export function subscribePending(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+export const pendingVersion = () => version;
 
 function readAll(name: string): Kept[] {
   let stored: Kept[] = [];
@@ -40,11 +54,20 @@ function writeAll(name: string, all: Kept[]): void {
   try {
     if (all.length === 0) sessionStorage.removeItem(name); else sessionStorage.setItem(name, JSON.stringify(all));
   } catch { /* It stays in memory for this visit. */ }
+  changed();
 }
 
-/** The oldest request without a clear answer. One that is being sent right now is not unclear yet. */
-export function unclearRequest(asked: Asked): Kept | null {
-  return readAll(nameOf(asked)).find((item) => !inFlight.has(item.request.requestKey)) ?? null;
+export type Pending = { kept: Kept; /** It is on its way right now. */ sending: boolean };
+/** The oldest request without a clear answer. Until it is settled nothing else may be changed. */
+export function pendingRequest(asked: Asked): Pending | null {
+  const kept = readAll(nameOf(asked))[0];
+  return kept ? { kept, sending: inFlight.has(kept.request.requestKey) } : null;
+}
+/** How this request ended, given once. */
+export function takeEnd(requestKey: string): Ended | null {
+  const outcome = ended.get(requestKey) ?? null;
+  ended.delete(requestKey);
+  return outcome;
 }
 
 /** What another account left in this tab is removed as soon as this one is known. */
@@ -57,6 +80,7 @@ export function forgetOtherAccounts(accountId: string): void {
       if (name?.startsWith(PREFIX) && !name.startsWith(mine)) sessionStorage.removeItem(name);
     }
   } catch { /* Storage is optional. */ }
+  changed();
 }
 
 export type Outcome =
@@ -64,6 +88,7 @@ export type Outcome =
   | { state: "priced"; answer: SavedPrices }
   | { state: "refused"; status: number; code: string; message: string }
   | { state: "unclear" };
+export type Ended = Exclude<Outcome, { state: "unclear" }>;
 
 /** No answer, a sign-in answer (the route checks the session again after the work), a timeout, or a busy or failed server. */
 const unclear = (sent: Extract<Sent<unknown>, { ok: false }>) => sent.status === 0 || sent.status === 401 || sent.status === 408 || sent.status === 429 || sent.status >= 500;
@@ -75,8 +100,9 @@ const unclear = (sent: Extract<Sent<unknown>, { ok: false }>) => sent.status ===
 export async function sendKept(kept: Kept, options: { again: boolean }): Promise<Outcome> {
   const name = nameOf(kept.request), key = kept.request.requestKey;
   if (!readAll(name).some((item) => item.request.requestKey === key)) writeAll(name, [...readAll(name), kept]);
-  const settle = () => writeAll(name, readAll(name).filter((item) => item.request.requestKey !== key));
+  const settle = (outcome: Ended) => { ended.set(key, outcome); writeAll(name, readAll(name).filter((item) => item.request.requestKey !== key)); };
   inFlight.add(key);
+  changed();
   try {
     let outcome: Outcome = { state: "unclear" }, sent: Sent<unknown>;
     if (kept.kind === "change") {
@@ -89,9 +115,10 @@ export async function sendKept(kept: Kept, options: { again: boolean }): Promise
       sent = answered;
     }
     if (!sent.ok && !unclear(sent)) outcome = { state: "refused", status: sent.status, code: sent.code, message: sent.message };
-    if (outcome.state !== "unclear" && !(outcome.state === "refused" && outcome.status === 403 && options.again)) settle();
+    if (outcome.state !== "unclear" && !(outcome.state === "refused" && outcome.status === 403 && options.again)) settle(outcome);
     return outcome;
   } finally {
     inFlight.delete(key);
+    changed();
   }
 }

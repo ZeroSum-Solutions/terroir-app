@@ -12,12 +12,12 @@ export async function readWinePrices(client: ReceivingDb, venue: VenueRef, packa
 }
 
 /**
- * For a caller who is not an owner, the prices of wines on the list today only. Migration 0184 does this in the database;
- * it stays here too, so that a database put back to 0181 cannot show the price of a removed wine.
+ * The prices of wines on the list today only, for owners too: a removed or corrected wine has a history but no price
+ * now. With `offList` an owner, and nobody else, gets the last prices of the others too, to offer them again.
  */
-export async function readListedPrices(client: ReceivingDb, venue: VenueRef, packageIds: readonly string[], options?: ListRpcOptions): Promise<WinePrices> {
+export async function readListedPrices(client: ReceivingDb, venue: VenueRef, packageIds: readonly string[], options?: ListRpcOptions & { offList?: boolean }): Promise<WinePrices> {
   const prices = await readWinePrices(client, venue, packageIds, options);
-  if (prices.canEdit) return prices;
+  if (options?.offList && prices.canEdit) return prices;
   const listed = new Set((await readOnList(client, venue, "package_id", packageIds)).map((wine) => wine.packageId));
   return { ...prices, prices: prices.prices.filter((series) => listed.has(series.packageId)) };
 }

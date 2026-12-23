@@ -5,7 +5,7 @@ import { ActionDialog } from "@/components/action-dialog";
 import { wineWords, type ListChange, type ListChangeAnswer, type ListRow } from "@/domains/pilot/list/contract";
 import { useAnswerGuard, useLeaveGuard } from "../setup/setup-api";
 import type { Asked } from "./list-api";
-import { sendKept, type Kept } from "./pending";
+import { sendKept, takeEnd, type Kept } from "./pending";
 
 export const STOCK_WORDS = "Bottles already here stay in stock under the old name.";
 type Refusal = { status: number; code: string; message: string };
@@ -27,6 +27,7 @@ export function useListChange({ asked, row, onDone, onRefused, onUnclear }: Omit
     const kept: Kept = { kind: "change", request: { requestKey: crypto.randomUUID(), accountId: asked.accountId, businessId: asked.businessId, venueId: asked.venueId, ...body }, packageIds: [row.packageId], words };
     const outcome = await sendKept(kept, { again: false });
     if (!current()) return;
+    takeEnd(kept.request.requestKey);
     if (outcome.state === "changed") return onDone(outcome.answer);
     if (outcome.state !== "refused") return onUnclear();
     setBusy(false);
