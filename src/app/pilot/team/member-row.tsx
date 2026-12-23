@@ -41,7 +41,7 @@ export function MemberRow({ member, venues, busy, cleared, onAction }: {
   const mode: Mode = opened === "change" && !canEdit ? "view" : opened;
   const chosenVenue = member.scope === "venue" ? (venueOpen ? member.venueId ?? "" : "") : venues.some((venue) => venue.venueId === venueId) ? venueId : "";
 
-  const changed = mode === "change" && (role !== start.role || venueId !== start.venueId);
+  const changed = mode === "change" && (role !== start.role || (role !== "owner" && venueId !== start.venueId));
   useLeaveGuard(changed);
   useUnfinished(changed, changed);
   useOnClear(cleared, () => setOpened("view"));

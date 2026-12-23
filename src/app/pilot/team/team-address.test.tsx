@@ -318,6 +318,19 @@ describe("a choice on team that isn't sent yet", () => {
     await settle();
     expect(container.textContent).toContain("Who has access to First Table");
   });
+  it("holds nothing once a member is an owner again, whatever venue was tried in between", async () => {
+    const member = { ...person(33, "owner@example.test"), role: "owner", scope: "business", venueId: null, venueName: null };
+    vi.mocked(fetch).mockImplementation(async (url) => Response.json(String(url) === "/api/pilot/setup" ? status : { ...teams[id(1)] as object, members: [member] }));
+    openAt(at(1, 11));
+    await act(async () => root.render(<TeamClient />));
+    await settle();
+    await change("manager");
+    const venues = container.querySelector<HTMLSelectElement>("[role=group] select")!;
+    await act(async () => { venues.value = id(12); venues.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(requestWorkspaceNavigation("/pilot")).toBe(false);
+    await choose(container.querySelector("[role=group]")!, "owner");
+    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
+  });
   it("holds nothing once the access is given", async () => {
     sent = () => Response.json({ version: 1, kind: "team_set_access", businessId: id(1), venueId: id(12), role: "manager", grantId: id(70), outcome: "granted" });
     await open(at(1, 11));
