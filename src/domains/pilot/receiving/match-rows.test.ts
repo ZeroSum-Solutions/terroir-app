@@ -179,8 +179,34 @@ describe("matchDeliveryRows", () => {
       const [result] = await matchDeliveryRows({ scope, rows: [{ id: "row", text: "Hill Farm Red 2019 750 ml", producer: "Hill", wine: "Farm Red" }] }, { catalog: { listApproved: async () => [hill] } });
       expect(result.preselected).toBe(false);
     });
-    it("takes the same words, vintage and size", async () => {
-      expect((await match("Example Estate River Red 2019 750 ml", [red19])).preselected).toBe(true);
+    it("takes the same words, vintage, size and package", async () => {
+      expect((await match("Example Estate River Red 2019 750 ml bottle", [red19])).preselected).toBe(true);
+      expect((await match("EXAMPLE ESTATE, River Red 2019 12x750ml btl", [red19])).preselected).toBe(true);
+      expect((await match("Example Brut NV 750 ml bottle", [wine("Example", "Brut", "nv")])).preselected).toBe(true);
+    });
+    it("asks when the row leaves out the size, the package or the vintage", async () => {
+      expect((await match("Example Estate River Red 2019 bottle", [red19])).preselected).toBe(false);
+      expect((await match("Example Estate River Red 2019 750 ml", [red19])).preselected).toBe(false);
+      expect((await match("Example Estate River Red 750 ml bottle", [red19])).preselected).toBe(false);
+      expect((await match("Example Brut 750 ml bottle", [wine("Example", "Brut", "nv")])).preselected).toBe(false);
+      expect((await match("Example Brut 750 ml bottle", [wine("Example", "Brut", null)])).preselected).toBe(false);
+      expect((await match("Example Estate River Red 750 ml bottle", [wine("Example Estate", "River Red", null)])).preselected).toBe(false);
+    });
+    it("asks when a word was dropped, folded or spelled another way", async () => {
+      const ask = async (text: string, producer: string, wineName: string) => (await match(`${text} 2019 750 ml bottle`, [wine(producer, wineName, 2019)])).preselected;
+      expect(await ask("Casa Sol Red", "Casa Del Sol", "Red")).toBe(false);
+      expect(await ask("Saint Joe Red", "St Joe", "Red")).toBe(false);
+      expect(await ask("Estate Rose", "Estate", "Rosé")).toBe(false);
+      expect(await ask("Alpha Beta", "Alpha-Beta", "Red")).toBe(false);
+      expect(await ask("Alpha Beta Red", "Alpha-Beta", "Red")).toBe(false);
+      expect(await ask("Estate Red", "Estate", "Red")).toBe(true);
+    });
+    it("asks when the size has a wrong unit or is not exactly the catalog size", async () => {
+      for (const size of ["750 L", "750 l", "749.6ml", "749.6 ml 750 ml", "0.75 ml", "7500 cl"]) {
+        expect((await match(`Example Estate River Red 2019 ${size} bottle`, [red19])).preselected).toBe(false);
+      }
+      expect((await match("Example Estate River Red 2019 75 cl bottle", [red19])).preselected).toBe(true);
+      expect((await match("Example Estate River Red 2019 0.75 L bottle", [red19])).preselected).toBe(true);
     });
   });
 });
