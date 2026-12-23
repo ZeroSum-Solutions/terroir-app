@@ -6,8 +6,11 @@ import { readDeliveryList } from "@/domains/pilot/receiving/delivery-import";
 import { receivingScopeSchema } from "@/domains/pilot/receiving/review-draft";
 import { isLedgerText } from "@/domains/pilot/receiving/text-rules";
 import { loadReceiptHistory } from "../history-api";
-import type { PilotScopeView } from "../receiving-api";
+import type { LookupCandidateView, PilotScopeView } from "../receiving-api";
 import { INPUT } from "../receiving-styles";
+import { factsOf, namedColumns } from "../missing-wine/details";
+import { MissingWine } from "../missing-wine/missing-wine";
+import { useOwnership } from "../missing-wine/use-ownership";
 import type { useDeliveryReview } from "../use-delivery-review";
 import { asOrdered, isReady, rowsWord, winesWord } from "./list-words";
 import { ListRow } from "./list-row";
@@ -59,6 +62,15 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
   useEffect(() => { if (result) outcome.current?.focus(); }, [result]);
   const open = rows.filter((row) => row.status === "review"), waiting = rows.find(isWaiting) ?? null;
   const suggestions = useSuggestions(scope, delivery);
+  const named = useMemo(() => namedColumns(delivery.draft), [delivery.draft]);
+  const isMissing = (row: DeliveryRow) => row.status === "review" && row.candidate === null && suggestions.state === "ready";
+  const ownership = useOwnership(scope, rows.some(isMissing));
+  const addedTo = useRef<number | null>(null);
+  useEffect(() => {
+    if (addedTo.current === null) return;
+    // The form that had the focus is gone; the person goes on from the wine it chose.
+    document.querySelector<HTMLElement>(`[data-delivery-row="${addedTo.current}"] [data-row-wine]`)?.focus(); addedTo.current = null;
+  }, [rows]);
   const still = locked || delivery.blocked || costOpen || waiting !== null || looking;
   const ticked = open.filter((row) => ticks.has(row.id)), ready = ticked.filter(isReady), unready = ticked.filter((row) => !isReady(row));
   // Only what the person already agreed to save together, exactly as they saw it, and only while the list's own last save is what stopped.
@@ -90,6 +102,14 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
     const reference = invoice.trim();
     if (!isLedgerText(reference, 400)) { setNote("Enter the invoice or delivery note number first."); return; }
     if (change(open.map((row) => row.id), () => ({ sourceRef: reference }))) setNote(`${reference} is now the number on ${winesWord(open.length)}.`);
+  }
+  /** Chooses a wine an owner just added, for the row it was added for and only while that row still waits for one. */
+  function chooseAdded(id: string, candidate: LookupCandidateView): string | null {
+    const row = delivery.keptRows().find((item) => item.id === id);
+    if (row?.status !== "review" || row.candidate) return "This row changed in the meantime, so it was left as it is.";
+    if (!change([id], () => ({ candidate, operationKey: crypto.randomUUID() }))) return "This browser couldn’t keep that choice.";
+    addedTo.current = row.sourceRow; setNote(`${candidate.producerName} ${candidate.wineName} is on the wine list now and chosen for row ${row.sourceRow}. Nothing is in stock yet.`);
+    return null;
   }
   async function loadPast() {
     const partition = receivingScopeSchema.parse({ actorUserId: scope.actorUserId, businessId: scope.businessId, venueId: scope.venueId });
@@ -157,7 +177,9 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
     </> : null}
     <div className="grid gap-sm">{rows.map((row) => <ListRow key={row.id} row={row} match={suggestions.of(row)} looking={suggestions.state === "loading"} ticked={ticks.has(row.id)} locked={still} inForm={delivery.draft?.activeRowId === row.id}
       onTick={(on) => tick([row.id], on)} onChange={(patch) => change([row.id], () => patch)} onSearch={() => { setCheck(null); delivery.select(row.id); }}
-      onChoose={(candidate) => change([row.id], () => ({ candidate, operationKey: crypto.randomUUID() }))} />)}</div>
+      onChoose={(candidate) => change([row.id], () => ({ candidate, operationKey: crypto.randomUUID() }))}
+      missing={isMissing(row) ? <MissingWine scope={scope} ownership={ownership} facts={factsOf(row, named, Boolean(suggestions.of(row)?.suggestions.length))} locked={still} slot={`missing:${scope.venueId}:${row.id}`}
+        onAdded={(candidate) => chooseAdded(row.id, candidate)} onLookAgain={suggestions.retry} /> : null} />)}</div>
     {open.length && !running && !waiting ? checking
       ? <SaveCheck key={checking.again} reason={checking.again > 0 ? "changed" : checking.resumed ? "resumed" : null} rows={rows.filter((row) => checking.ids.includes(row.id))} venueName={scope.venueName} warnings={checking.warnings} history={checking.history} locked={still} onSave={() => void saveChecked()} onBack={() => setCheck(null)} />
       : <div className="space-y-sm">

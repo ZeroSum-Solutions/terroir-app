@@ -202,6 +202,14 @@ export function useReceiving(initialScope?: Selection) {
       || !lookup.candidates.some((item) => JSON.stringify(item) === JSON.stringify(candidate))) return;
     edit({ attempt: { candidate, operationKey: crypto.randomUUID() } }); setLookup(null);
   }
+  /** Chooses a wine an owner just added, for the search that did not find it. Everything already entered stays. */
+  function chooseAdded(candidate: LookupCandidateView): boolean {
+    if (pending || recoveryBlocked || costBlocked || busy || attempt || lookup?.kind !== "not_found" || workingRef.current !== null) return false;
+    // Said first, so a warning that the browser could not keep the choice replaces it.
+    setNotice(NOTE.wineAdded); edit({ attempt: { candidate, operationKey: crypto.randomUUID() } });
+    if (draftRef.current?.attempt?.candidate.approvalId !== candidate.approvalId) return false;
+    setLookup(null); return true;
+  }
   async function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!scope || pending || recoveryBlocked || costBlocked || selectingRef.current || workingRef.current !== null) return;
@@ -357,7 +365,7 @@ export function useReceiving(initialScope?: Selection) {
   return {
     listSave, saveList, reopenListRow, resetListSave: () => { if (workingRef.current === null) setListSave(null); }, costOpen, context: access === "checking" ? { kind: "loading" as const } : access === "unavailable" ? { kind: "unavailable" as const } : context, accessSuspended: access !== "verified", retryCheckingAccess: verifyReceivingAccess, query, setQuery: (query: string) => edit({ query, attempt: null }), lookup, attempt,
     packageCount, setPackageCount: (packageCount: string) => edit({ packageCount }), sourceRef, setSourceRef: (sourceRef: string) => edit({ sourceRef }),
-    chooseCandidate,
+    chooseCandidate, chooseAdded,
     getCurrentReview: () => ({ product: draftRef.current?.query ?? "", packageCount: draftRef.current?.packageCount ?? "", sourceRef: draftRef.current?.sourceRef ?? "" }),
     canReviewRow: () => draftRef.current !== null && !pending && !recoveryBlocked && !costBlocked && !selectingRef.current && workingRef.current === null,
     reviewRow: (row: { product: string; packageCount: string; sourceRef: string }) => { edit({ query: row.product, packageCount: row.packageCount, sourceRef: row.sourceRef, attempt: null }); setLookup(null); setRecorded(null); },

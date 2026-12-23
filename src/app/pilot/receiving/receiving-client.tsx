@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { CsvReview } from "./csv-review";
 import { isWaiting } from "./delivery-list/save-run";
+import { MissingFromSearch } from "./missing-wine/missing-from-search";
 import { ReceiptHistory } from "./receipt-history";
 import { isNote } from "./receiving-notes";
 import { useReceiving } from "./use-receiving";
@@ -106,7 +107,10 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
       {pending && !savingList ? <PendingReceipt pending={pending} venueName={scope.venueName} /> : null}
       {lookup?.kind === "ambiguous" ? <MatchList lookup={lookup} disabled={searchLocked} headingRef={resultHeadingRef} onChoose={chooseCandidate} /> : null}
       {lookup?.kind === "not_found" ? (
-        <p className="text-body text-grey" role="status">No wine in this venue’s catalog matches that search. Try the producer’s name alone.</p>
+        <div className="space-y-md">
+          <p className="text-body text-grey" role="status">No wine in this venue’s catalog matches that search. Try the producer’s name alone.</p>
+          {attempt || denied ? null : <MissingFromSearch receiving={receiving} scope={scope} locked={searchLocked} />}
+        </div>
       ) : null}
       {denied ? <p role="status" className="text-body-sm text-grey">Your receiving access at this venue has ended. {pending || rowLocked || cost.boundPending
         ? "The save below may already be in stock. Ask an owner to restore your access, then send it again."
