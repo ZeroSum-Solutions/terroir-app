@@ -75,6 +75,8 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const readBehind = readState !== "current";
   const frozen = operation.pending || operation.busy || storageBlocked || readBehind;
   const baseLocked = frozen || operation.blocked;
+  // An entry sent from any window has its own answer, so an earlier refusal no longer describes it, nor after a discard.
+  if (formNotice.refused && (operation.pending || operation.blocked)) setFormNotice({ message: "", tone: "retained" });
   const selection = { businessId: data.scope.tenantId, venueId: data.scope.venueId };
   const sent = operation.journal?.request.action === "service" ? operation.journal.request.command : null;
   const last = operation.journal?.status === "confirmed" ? sent : null;
@@ -152,7 +154,8 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     if (!editor.current() || operation.pending || operation.busy) return;
     const forms = { ...form.forms }; delete forms[id]; persist({ ...form, forms }, true);
   }
-  async function submitScoped(request: PhysicalRequest) {
+  /** `refused` names the bottle whose own entry this is, so a failure is also said there. */
+  async function submitScoped(request: PhysicalRequest, refused?: string) {
     if (submittingRef.current || !editor.current()) return;
     submittingRef.current = true;
     const captured = editor.editor, token = captured.snapshot;
@@ -164,12 +167,14 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
       const admission = captureWorkflowAdmission(operationStorage(), makeFrame(request));
       await verifyWorkflowAdmissionDigests(admission);
       if (!editor.current()) return;
+      // This attempt is going out, so an earlier refusal no longer describes the entry.
+      setFormNotice(shown => shown.refused ? { message: "", tone: "retained" } : shown);
       await operation.submit(request, undefined, (outgoing, pending) => {
         if (!editor.current() || pending.raw === null || canonicalPhysicalRequest(outgoing) !== canonicalPhysicalRequest(request)) return false;
         assertWorkflowAdmissionCurrent(admission, operationStorage(), makeFrame(outgoing), pending.raw);
         return true;
       });
-    } catch { if (editor.current()) setFormNotice({ message: "Something changed in another tab. Reload the page before sending; your entries are kept.", tone: "risk" }); }
+    } catch { if (editor.current()) setFormNotice({ message: "Something changed in another tab. Reload the page before sending.", tone: "risk", refused }); }
     finally { submittingRef.current = false; }
   }
   async function submit() {
@@ -190,8 +195,8 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
           : { operationKey, kind: "pour", amountMl: Number(amount) };
       }
       const command = createServiceCommand(draft?.bottle ?? selected.bottle, data.scope, input);
-      await submitScoped({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey, action: "service", command });
-    } catch { if (!editor.current()) return; setFormNotice({ message: "Check the entry: amounts are whole ml above zero and no more than what’s left, waste needs a reason, and only an empty bottle can be closed.", tone: "risk" }); }
+      await submitScoped({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey, action: "service", command }, selected.bottle.bottleId);
+    } catch { if (!editor.current()) return; setFormNotice({ message: "Check the entry: amounts are whole ml above zero and no more than what’s left, waste needs a reason, and only an empty bottle can be closed.", tone: "risk", refused: selected.bottle.bottleId }); }
   }
   async function undoHistory(request: PhysicalRequest) {
     if (!editor.current() || !selected || locked || dirty || finishedEntry || request.actorUserId !== actorUserId || !sameScope(request.scope, data.scope)
@@ -215,7 +220,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     {canAct ? <ServiceBottleList bottles={data.bottles} selected={selected ?? null} hasDraft={dirty && !awaiting} query={query} onQuery={setQuery} setupWaiting={setupLots.length > 0} renderCard={(row) => <ServiceBottleCard key={row.bottle.bottleId} row={row} refText={bottleRef(row.bottle.bottleId)} selected={selectedId === row.bottle.bottleId} canAct={canAct}
       quickDisabled={frozen} undoable={!!reversible && selectedId === row.bottle.bottleId} onPick={chosen => pick(row.bottle.bottleId, chosen)}>
       {selected && selected.bottle.bottleId === row.bottle.bottleId ? <>
-        <ServiceActionForm key={selectedId} row={selected} draft={draft} recorded={recorded} awaiting={awaiting} stockBehind={stockBehind} locked={locked} busy={operation.busy && !readBehind} undoable={!!reversible} historyAhead={historyAhead} clearDisabled={frozen} onChange={update} onSubmit={() => void submit()} onClear={() => removeEntry(selected.bottle.bottleId)} />
+        <ServiceActionForm key={selectedId} refusal={!recorded && !awaiting && !storageBlocked && !editor.recoveryNotice && formNotice.refused === selectedId ? formNotice.message : ""} row={selected} draft={draft} recorded={recorded} awaiting={awaiting} stockBehind={stockBehind} locked={locked} busy={operation.busy && !readBehind} undoable={!!reversible} historyAhead={historyAhead} clearDisabled={frozen} onChange={update} onSubmit={() => void submit()} onClear={() => removeEntry(selected.bottle.bottleId)} />
         <div className="mt-sm"><ActionIsland key={`${selectedId}:${historyFor === selectedId}`} defaultOpen={historyFor === selectedId} label="Bottle history" title="This bottle’s history" dirty={operation.pending}><BottleHistory actorUserId={actorUserId} scope={data.scope} bottleId={selected.bottle.bottleId} stateVersion={selected.bottle.stateVersion} locked={locked || dirty || finishedEntry} onUndo={undoHistory} onBottle={setHistoryBottle} /></ActionIsland></div>
       </> : null}</ServiceBottleCard>} /> : null}
     <p ref={statusRef} tabIndex={-1} role="status" className={`text-control ${formNotice.tone === "risk" ? "text-risk-ink" : "text-ink-soft"}`}>{(!formNotice.urgent && editor.recoveryNotice) || ((recorded || awaiting) && formNotice.message === SAVED ? "" : formNotice.message)}</p>

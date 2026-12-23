@@ -55,8 +55,8 @@ export function entryOutdated(row: LocatedBottle, draft: BottleForm | undefined)
 
 /** The entry form for the chosen bottle: what happened, how much, then one button that records it.
     A `recorded` entry is finished: choosing what happened next starts a new one. */
-export function ServiceActionForm({ row, draft, recorded, awaiting, stockBehind, locked, busy, undoable, historyAhead, clearDisabled, onChange, onSubmit, onClear }: {
-  row: LocatedBottle; draft: BottleForm | undefined; recorded: boolean; awaiting: boolean; stockBehind: boolean; locked: boolean; busy: boolean; undoable: boolean; historyAhead: boolean; clearDisabled: boolean;
+export function ServiceActionForm({ row, refusal, draft, recorded, awaiting, stockBehind, locked, busy, undoable, historyAhead, clearDisabled, onChange, onSubmit, onClear }: {
+  row: LocatedBottle; /** Why this entry wasn't sent. The page's own status announces it, so here it is plain text. */ refusal: string; draft: BottleForm | undefined; recorded: boolean; awaiting: boolean; stockBehind: boolean; locked: boolean; busy: boolean; undoable: boolean; historyAhead: boolean; clearDisabled: boolean;
   onChange: (patch: Partial<BottleForm>) => void; onSubmit: () => void; onClear: () => void;
 }) {
   const action = recorded ? "" : draft?.action ?? "";
@@ -85,6 +85,7 @@ export function ServiceActionForm({ row, draft, recorded, awaiting, stockBehind,
       {outdated && draft ? <p className="text-control text-risk-ink">This bottle changed since you started this entry (it had {draft.bottle.remainingMl} ml, now {row.bottle.remainingMl} ml), so it can’t be recorded as it is. Check this bottle’s history, then cancel and enter it again only if it’s missing.</p> : null}
       {undoGone ? <p className="text-control text-risk-ink">Another entry was recorded since, so “Undo last” no longer applies. Cancel, then undo it from this bottle’s history.</p> : null}
       {undoWaits ? <p className="text-control text-risk-ink">This bottle’s history is newer than the stock shown. Refresh stock before you undo.</p> : null}
+      {refusal && !outdated && !undoGone && !stockBehind ? <p className="text-control text-risk-ink">{refusal}</p> : null}
       <div className="flex flex-wrap gap-sm">
         {action ? <PressButton type="submit" tone="primary" busy={busy} disabled={locked || outdated || undoGone || action === "undo" && historyAhead}>{SUBMIT_NAME[action]}</PressButton> : null}
         <PressButton disabled={clearDisabled} onClick={onClear}>{recorded ? "Done" : "Cancel"}</PressButton>
