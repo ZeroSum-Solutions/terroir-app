@@ -158,11 +158,13 @@ describe("a wine recorded after a late answer", () => {
     localStorage.setItem(`${base}:form`, next);
     await press(container, "Check and send again");
     expect(container.textContent).toContain("Recorded in your collection.");
-    expect(stored()).toBe(next);
+    // Kept as it was; only the note that this change has been dealt with is added.
+    const kept = JSON.stringify({ ...JSON.parse(next), lastConfirmedKey: id(60) });
+    expect(stored()).toBe(kept);
     expect(shown(container)).toEqual(["Next grower", "Next wine", "Next label"]);
     expect(container.textContent).toContain("This form was changed in another window, so that version is kept.");
     const again = await open(); await press(again.container, "Grow your collection");
-    expect(stored()).toBe(next);
+    expect(stored()).toBe(kept);
     expect(shown(again.container)).toEqual(["Next grower", "Next wine", "Next label"]);
   });
 
@@ -171,6 +173,96 @@ describe("a wine recorded after a late answer", () => {
     localStorage.setItem(`${base}:form`, "{not a form");
     await press(container, "Check and send again");
     expect(stored()).toBe("{not a form");
+    expect(button(container, "Keep a copy and start fresh")).toBeTruthy();
+  });
+});
+
+describe("two bottles added while another window has the same form", () => {
+  const batch = { ...savedForm, producer: "", wine: "", packageId: id(8), count: "2", addLocation: id(6) };
+  const confirm = (request: CollectionRequest) => {
+    const add = request.command as Extract<CollectionRequest["command"], { kind: "add" }>;
+    return { version: 1, kind: "collection", action: "add", operationKey: request.operationKey, tenantId: id(3), venueId: null, actorId: id(2), eventId: id(41), replayed: false, receiptId: id(42), lotId: id(7), locationId: add.locationId, bottleIds: [id(21), id(22)] };
+  };
+  const stored = () => JSON.parse(localStorage.getItem(`${base}:form`)!);
+  const store = (form: object) => localStorage.setItem(`${base}:form`, JSON.stringify(form));
+  const values = (container: ParentNode) => ["Wine", "Whole bottles", "Where the bottles are"].map((label, i) => i === 0 ? stored().packageId : (field(container, label) as HTMLInputElement).value);
+  /** Sends the batch; `meanwhile` is what another window saves before the answer comes. */
+  async function add(meanwhile?: object) {
+    store(batch);
+    const view = await open(() => data, request => {
+      if (meanwhile) store(meanwhile);
+      return Response.json({ actorUserId: request.actorUserId, scope: request.scope, operationKey: request.operationKey, canonicalRequest: canonicalCollectionRequest(request), receipt: confirm(request) });
+    });
+    await press(view.container, "Grow your collection"); await press(view.container, "Add these bottles");
+    expect(view.container.textContent).toContain("Recorded in your collection.");
+    return view;
+  }
+  const reload = async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; const view = await open(); await press(view.container, "Grow your collection"); return view; };
+
+  it("clears the recorded bottles and keeps a place name typed in the other window", async () => {
+    const { container, sent } = await add({ ...batch, locationName: "New rack" });
+    expect(values(container)).toEqual(["", "1", ""]);
+    expect(stored()).toMatchObject({ locationName: "New rack", lastConfirmedKey: sent[0].operationKey });
+    await press(container, "Add these bottles");
+    expect(sent).toHaveLength(1);
+  });
+
+  it("clears the recorded bottles, and says so, when the other window changed only the source", async () => {
+    const { container, sent } = await add({ ...batch, source: "Other label" });
+    expect(values(container)).toEqual(["", "1", ""]);
+    expect(stored().source).toBe("Other label");
+    expect(container.textContent).toContain("Recorded. The source or agreement was changed in another window, so check it before the next one.");
+    await press(container, "Add these bottles");
+    expect(sent).toHaveLength(1);
+  });
+
+  it("keeps the same wine entered again from another source over a reload, and never calls it recorded", async () => {
+    const { container, sent } = await add();
+    await press(container, "Clear edited form");
+    expect(stored().lastConfirmedKey).toBe(sent[0].operationKey);
+    const next = { ...batch, source: "Other label" };
+    store({ ...next, lastConfirmedKey: sent[0].operationKey });
+    expect(values((await reload()).container)).toEqual([id(8), "2", id(6)]);
+    // A form saved before the key was kept over a clear.
+    store(next);
+    const again = await reload();
+    expect(values(again.container)).toEqual([id(8), "2", id(6)]);
+    expect(again.container.textContent).not.toContain("ready for the next one");
+    // It is remembered, so making the entry equal to the recorded one doesn't lose it either.
+    await type(field(again.container, "Original source"), "My label");
+    expect(values((await reload()).container)).toEqual([id(8), "2", id(6)]);
+  });
+});
+
+describe("a form another window has saved since", () => {
+  const stored = () => JSON.parse(localStorage.getItem(`${base}:form`)!);
+  const newer = { ...savedForm, producer: "Next grower", wine: "Next wine", locationName: "New rack" };
+
+  it("keeps the other window's fields when this one edits", async () => {
+    const { container } = await openForms();
+    localStorage.setItem(`${base}:form`, JSON.stringify(newer));
+    await type(field(container, "Original source"), "Back label");
+    expect(stored()).toEqual({ ...newer, source: "Back label" });
+    expect((field(container, "Producer") as HTMLInputElement).value).toBe("Next grower");
+    expect(container.textContent).toContain("This form was changed in another window. That version is shown here, with your change.");
+  });
+
+  it("shows it instead of clearing it", async () => {
+    const { container } = await openForms();
+    localStorage.setItem(`${base}:form`, JSON.stringify(newer));
+    await press(container, "Clear edited form");
+    expect(stored()).toEqual(newer);
+    expect((field(container, "Producer") as HTMLInputElement).value).toBe("Next grower");
+    expect(container.textContent).toContain("Nothing was cleared.");
+    await press(container, "Clear edited form");
+    expect(stored()).toEqual({ ...savedForm, producer: "", wine: "", source: "", consent: false });
+  });
+
+  it("writes nothing over one it can't read", async () => {
+    const { container } = await openForms();
+    localStorage.setItem(`${base}:form`, "{not a form");
+    await type(field(container, "Original source"), "Back label");
+    expect(localStorage.getItem(`${base}:form`)).toBe("{not a form");
     expect(button(container, "Keep a copy and start fresh")).toBeTruthy();
   });
 });

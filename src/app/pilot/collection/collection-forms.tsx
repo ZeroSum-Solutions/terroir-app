@@ -9,17 +9,24 @@ import type { CollectionCommand, CollectionWorkspace, CollectionRequest } from "
 import { collectionDraftRepairFailure, preserveAndResetCollectionDraft } from "./draft-repair";
 import { resolveCollectionPlaces } from "./inventory-export";
 import { choiceNames, vintageWords } from "./choice-names";
-import { CHECKED_FIELDS, checkCollectionStep, holdsRecorded, type CheckedField, type CollectionStep, type FieldProblems } from "./collection-form-check";
+import { CHECKED_FIELDS, checkCollectionStep, holdsRecorded, holdsTerms, type CheckedField, type CollectionStep, type FieldProblems } from "./collection-form-check";
 import { collectionStorageKey } from "@/domains/pilot/collection/recovery";
 export const COLLECTION_INPUT = "min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
 const draftSchema = z.strictObject({ producer: z.string(), wine: z.string(), vintage: z.string(), volume: z.string(), source: z.string(), consent: z.boolean(), locationName: z.string(), parent: z.string(), locationKind: z.enum(["personal_cellar", "room", "bin"]), packageId: z.string(), count: z.string(), addLocation: z.string(), lastConfirmedKey:z.string() });
-const empty: z.infer<typeof draftSchema> = { producer: "", wine: "", vintage: "", volume: "750", source: "", consent: false, locationName: "", parent: "", locationKind: "personal_cellar", packageId: "", count: "1", addLocation: "", lastConfirmedKey:"" };
-export function CollectionForms({ data, locked, repairLocked = locked, submit, confirmed }: {
+type Form = z.infer<typeof draftSchema>;
+const empty: Form = { producer: "", wine: "", vintage: "", volume: "750", source: "", consent: false, locationName: "", parent: "", locationKind: "personal_cellar", packageId: "", count: "1", addLocation: "", lastConfirmedKey:"" };
+/** What this window holds that differs from the form it last saved, which happens only when a save failed. */
+function changedSince(raw: string | null, draft: Form): Partial<Form> {
+  const saved: Form = raw === null ? empty : draftSchema.parse(JSON.parse(raw));
+  return Object.fromEntries(Object.entries(draft).filter(([name, value]) => name !== "lastConfirmedKey" && saved[name as keyof Form] !== value));
+}
+export function CollectionForms({ data, locked, repairLocked = locked, submit, confirmed, pendingKey }: {
     data: CollectionWorkspace;
     locked: boolean;
     repairLocked?: boolean;
     submit: (command: CollectionCommand) => Promise<void>;
     confirmed: CollectionRequest|null;
+    /** The change still waiting for an answer, if any. */ pendingKey: string|null;
 }) {
     const accessCurrent = useWorkspaceAccess();
     const place = resolveCollectionPlaces(data);
@@ -83,43 +90,61 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
         event.preventDefault();
         setNotice("This device can’t save your form yet. Stay on this page until it can.");
     } }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [blocked, unreadable]);
-    function update(patch: Partial<typeof empty>) { if (!accessCurrent()) return; const next = { ...draft, ...patch }; setDraft(next); if (Object.keys(problems).length) setNotice(""); setProblems(current => Object.fromEntries(Object.entries(current).filter(([name]) => !(name in patch || name === "parent" && "locationKind" in patch)))); try {
-        const raw = JSON.stringify(next);
-        localStorage.setItem(key, raw);
-        if (localStorage.getItem(key) !== raw)
-            throw new Error();
-        savedRaw.current = raw;
-        setBlocked(false); setUnreadable(false); setReady(true);
+    /** The form as saved now, when another window saved it after this one last did. It throws when that can't be read. */
+    const savedElsewhere = useCallback((): Form | null => {
+      const raw = localStorage.getItem(key);
+      return raw === null || raw === savedRaw.current ? null : draftSchema.parse(JSON.parse(raw));
+    }, [key]);
+    const save = useCallback((next: Form) => {
+      const raw = JSON.stringify(next);
+      localStorage.setItem(key, raw);
+      if (localStorage.getItem(key) !== raw) throw new Error();
+      savedRaw.current = raw;
+    }, [key]);
+    function update(patch: Partial<Form>) {
+      if (!accessCurrent()) return;
+      let newer: Form | null;
+      try { newer = savedElsewhere(); } catch { recheckSavedForm(); return; }
+      // Another window's form stays, with only what was changed here laid over it.
+      const next = { ...(newer ? { ...newer, ...changedSince(savedRaw.current, draft) } : draft), ...patch };
+      setDraft(next);
+      if (Object.keys(problems).length) setNotice("");
+      setProblems(current => Object.fromEntries(Object.entries(current).filter(([name]) => !(name in patch || name === "parent" && "locationKind" in patch))));
+      try {
+        save(next); setBlocked(false); setUnreadable(false); setReady(true);
+        if (newer) setNotice("This form was changed in another window. That version is shown here, with your change.");
+      } catch { setBlocked(true); setNotice("This device can’t save your changes, so nothing can be sent."); }
     }
-    catch {
-        setBlocked(true);
-        setNotice("This device can’t save your changes, so nothing can be sent.");
-    } }
+    function clear() {
+      if (!accessCurrent()) return;
+      try { if (savedElsewhere()) { recheckSavedForm(true, "This form was changed in another window. That version is shown now. Nothing was cleared."); return; } } catch { recheckSavedForm(); return; }
+      // The last recorded change stays dealt with, so the next entry is never taken for it.
+      update({ ...empty, lastConfirmedKey: draft.lastConfirmedKey });
+    }
+    // Only a change seen waiting here can still be the one in the form. After a reload the form may be about something newer.
+    const seenPending = useRef("");
+    useEffect(() => { if (pendingKey) seenPending.current = pendingKey; }, [pendingKey]);
     useEffect(() => {
       if (!accessCurrent() || !ready || !confirmed || draft.lastConfirmedKey === confirmed.operationKey || settledKey.current === confirmed.operationKey) return;
       const { command, operationKey } = confirmed;
       if (command.kind !== "identity" && command.kind !== "location" && command.kind !== "add") return;
-      const patch = command.kind === "identity" ? { producer: "", wine: "", vintage: "", volume: "750" } : command.kind === "location" ? { locationName: "", parent: "" } : { packageId: "", count: "1", addLocation: "" };
+      const recorded = command.kind === "identity" ? { producer: "", wine: "", vintage: "", volume: "750" } : command.kind === "location" ? { locationName: "", parent: "" } : { packageId: "", count: "1", addLocation: "" };
       queueMicrotask(() => {
         if (!accessCurrent()) return;
+        settledKey.current = operationKey;
+        let newer: Form | null;
+        try { newer = savedElsewhere(); } catch { recheckSavedForm(); return; }
+        const latest = newer ?? draft, sameTerms = holdsTerms(command, latest);
+        const dealtWith = latest.lastConfirmedKey === operationKey;
+        const clears = !dealtWith && holdsRecorded(command, latest) && (sameTerms || seenPending.current === operationKey);
         try {
-          const stored = localStorage.getItem(key);
-          // Another window has moved on with this form: show what it saved, and write nothing.
-          if (stored !== null && stored !== savedRaw.current) {
-            settledKey.current = operationKey;
-            recheckSavedForm(true, "Recorded. This form was changed in another window, so that version is kept.");
-            return;
-          }
-          // After a reload, the saved form may already be about something newer.
-          if (!holdsRecorded(command, draft)) { settledKey.current = operationKey; return; }
-          const next = { ...draft, ...patch, lastConfirmedKey: operationKey }, raw = JSON.stringify(next);
-          localStorage.setItem(key, raw);
-          if (localStorage.getItem(key) !== raw) throw new Error();
-          savedRaw.current = raw;
-          setDraft(next); setNotice("Recorded. The form is ready for the next one.");
+          const next = { ...latest, ...(clears ? recorded : {}), lastConfirmedKey: operationKey };
+          save(next); setDraft(next);
+          if (clears) setNotice(sameTerms ? "Recorded. The form is ready for the next one." : "Recorded. The source or agreement was changed in another window, so check it before the next one.");
+          else if (newer) setNotice("Recorded. This form was changed in another window, so that version is kept.");
         } catch { setBlocked(true); setNotice("Your change is recorded, but this device can’t save the form. Fix that before the next change."); }
       });
-    }, [ready, confirmed, draft, key, accessCurrent, recheckSavedForm]);
+    }, [ready, confirmed, draft, accessCurrent, recheckSavedForm, savedElsewhere, save]);
     async function send(step: CollectionStep, event: FormEvent) {
         event.preventDefault();
         if (!accessCurrent() || locked || blocked || !ready || repairBusy) return;
@@ -164,7 +189,7 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
           <div className="grid gap-xs"><label>Where the bottles are<SelectField {...checks("addLocation")} className={COLLECTION_INPUT} value={draft.addLocation} disabled={disabled} onChange={e => update({ addLocation: e.target.value })}><option value="">Choose a place</option>{placeOptions}</SelectField></label>{problem("addLocation")}</div>
           <PressButton type="submit" disabled={disabled}>Add these bottles</PressButton>
         </fieldset></form>
-        <PressButton disabled={locked || !ready} onClick={() => update(empty)}>Clear edited form</PressButton>
+        <PressButton disabled={locked || !ready} onClick={clear}>Clear edited form</PressButton>
       </div>
     </ActionIsland>;
 }

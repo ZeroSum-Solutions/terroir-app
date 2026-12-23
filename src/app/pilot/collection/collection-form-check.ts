@@ -80,3 +80,8 @@ export function holdsRecorded(command: CollectionCommand, draft: CollectionFormD
     && (command.parentLocationId === null || draft.parent === command.parentLocationId);
   return command.kind === "add" && draft.packageId === command.packageId && Number(draft.count) === command.packageCount && draft.addLocation === command.locationId;
 }
+
+/** Whether the form still gives the source and agreement this change was sent with. A place is recorded without them. */
+export function holdsTerms(command: CollectionCommand, draft: CollectionFormDraft): boolean {
+  return !("sourceRef" in command) || draft.consent && draft.source.trim() === command.sourceRef.trim();
+}
