@@ -25,6 +25,7 @@ describe("discovery route boundaries",()=>{
  it("says in plain words that a stock list is too big, for every read of it",async()=>{
   mocks.stock.mockRejectedValue(new DiscoverTooLargeError());
   for(const response of [await GET(req({})),await advice(req(request)),await recheck(req({scope,packageId:candidate.packageId}))]){expect(response.status).toBe(413);expect((await response.json()).message).toBe(DISCOVER_TOO_LARGE_MESSAGE);}
+  const named=await GET(req({}));expect(await named.json()).toEqual({message:DISCOVER_TOO_LARGE_MESSAGE,scope});expect(named.headers.get("cache-control")).toBe("no-store");expect(named.headers.get("vary")).toBe("Cookie");
  });
  it("refuses when access ended during a read, and never answers with an empty stock or a zero",async()=>{
   mocks.stock.mockRejectedValue(new DiscoverAccessError());
