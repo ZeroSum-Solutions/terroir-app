@@ -90,6 +90,8 @@ export function CountProposalCard({ proposal, scope, onChange, onRead, canDecide
   const undoStockBlocked = executedActive && !current.undoEligible;
   const undoPermissionBlocked = executedActive && current.undoEligible && !current.canUndo;
 
+  if (noReason && !pending && !undoable) setNoReason(false);
+
   async function act(action: "confirm" | "reject" | "undo") {
     if (action !== "reject" && !winesKnown) return;
     if (action !== "confirm" && reason.trim() === "") {
@@ -235,7 +237,7 @@ export function CountProposalCard({ proposal, scope, onChange, onRead, canDecide
           />
         </label>
       ) : null}
-      {noReason && (pending || undoable) ? <p id={noReasonId} role="alert" className="text-body-sm text-risk-ink">Add a short reason first.</p> : null}
+      {noReason ? <p id={noReasonId} role="alert" className="text-body-sm text-risk-ink">Add a short reason first.</p> : null}
 
       {pending || undoable ? (
         <div className="flex flex-wrap gap-sm pt-2xs">

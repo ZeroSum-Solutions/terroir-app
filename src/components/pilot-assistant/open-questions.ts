@@ -86,8 +86,12 @@ export function leaveBehind(open: readonly OpenQuestion[]): { open: OpenQuestion
 
 /**
  * Whether the chat on screen still has a question without an answer, which leaving for another venue would drop: one
- * that Retry or Check again keeps, or one the server may have. One held in another chat is found again there.
+ * that Retry or Check again keeps, or one the server may have. One the server holds counts only while the thread shows
+ * it unfinished: a later look can show its answer, and one held in another chat is found again there.
  */
-export function unanswered(open: readonly OpenQuestion[], conversationId: string | null, failed: FailedAttempt | null): boolean {
-  return (failed !== null && failed.kind !== "reload") || open.some((item) => item.unsure && (!item.held || item.attempt.conversationId === conversationId));
+export function unanswered(
+  open: readonly OpenQuestion[], conversationId: string | null, entries: readonly { turn: number; pending?: boolean }[], failed: FailedAttempt | null,
+): boolean {
+  return (failed !== null && failed.kind !== "reload") || open.some((item) => item.unsure && (!item.held
+    || (item.attempt.conversationId === conversationId && entries.some((entry) => entry.pending && entry.turn === item.attempt.turn))));
 }

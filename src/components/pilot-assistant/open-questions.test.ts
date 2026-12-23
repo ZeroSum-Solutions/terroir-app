@@ -17,16 +17,17 @@ describe("unanswered", () => {
   const question = (over: Partial<OpenQuestion> = {}): OpenQuestion => ({ attempt, sentAt: 0, unsure: true, held: false, ...over });
 
   it("holds a question that Retry or Check again still keeps", () => {
-    expect(unanswered([], "here", attempt)).toBe(true);
-    expect(unanswered([], "here", { kind: "check", attempt, sentAt: 0 })).toBe(true);
+    expect(unanswered([], "here", [], attempt)).toBe(true);
+    expect(unanswered([], "here", [], { kind: "check", attempt, sentAt: 0 })).toBe(true);
   });
   it("holds one the server may have, and one it never finished in the chat on screen", () => {
-    expect(unanswered([question()], "here", { kind: "reload", target: { id: "here" } })).toBe(true);
-    expect(unanswered([question({ held: true })], "here", null)).toBe(true);
+    expect(unanswered([question()], "here", [], { kind: "reload", target: { id: "here" } })).toBe(true);
+    expect(unanswered([question({ held: true })], "here", [{ turn: 2, pending: true }], null)).toBe(true);
   });
-  it("lets go when only a chat failed to load, when the question was never taken, or when another chat holds it", () => {
-    expect(unanswered([], "here", { kind: "reload", target: { id: "here" } })).toBe(false);
-    expect(unanswered([question({ unsure: false })], "here", null)).toBe(false);
-    expect(unanswered([question({ held: true })], "elsewhere", null)).toBe(false);
+  it("lets go when only a chat failed to load, when the question was never taken, when it has been answered, or when another chat holds it", () => {
+    expect(unanswered([], "here", [], { kind: "reload", target: { id: "here" } })).toBe(false);
+    expect(unanswered([question({ unsure: false })], "here", [], null)).toBe(false);
+    expect(unanswered([question({ held: true })], "here", [{ turn: 2 }], null)).toBe(false);
+    expect(unanswered([question({ held: true })], "elsewhere", [{ turn: 2, pending: true }], null)).toBe(false);
   });
 });

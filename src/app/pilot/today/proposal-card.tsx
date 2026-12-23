@@ -98,6 +98,8 @@ export function ProposalCard({ proposal, scope, onChange, onRead, canDecide = tr
     ? "Receive unknown quantity"
     : `Receive ${summary.packageCount} ${packageWord(summary.packageKind, summary.packageCount)}`;
 
+  if (noReason && !pending && !undoable) setNoReason(false);
+
   async function act(action: "confirm" | "reject" | "undo") {
     if (action !== "confirm" && reason.trim() === "") { setNoReason(true); return; }
     if (action === "undo") undoKey.current ??= crypto.randomUUID();
@@ -199,7 +201,7 @@ export function ProposalCard({ proposal, scope, onChange, onRead, canDecide = tr
           />
         </label>
       ) : null}
-      {noReason && (pending || undoable) ? <p id={noReasonId} role="alert" className="text-body-sm text-risk-ink">Add a short reason first.</p> : null}
+      {noReason ? <p id={noReasonId} role="alert" className="text-body-sm text-risk-ink">Add a short reason first.</p> : null}
       {pending || undoable ? (
         <div className="flex flex-wrap gap-sm pt-2xs">
           {pending ? <PressButton tone="primary" busy={busy} onClick={() => act("confirm")}>Confirm receipt</PressButton> : null}

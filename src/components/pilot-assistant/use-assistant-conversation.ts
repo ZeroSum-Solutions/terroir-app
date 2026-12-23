@@ -384,7 +384,7 @@ export function useAssistantConversation(params: {
   return {
     conversationId, entries, pending, draft, setDraft, alert, notice: said,
     busy: phase === "asking" || phase === "stopping", stopping: phase === "stopping", locked: phase !== "idle" || held,
-    unanswered: unanswered(open, conversationId, failedAttempt), canRetry: failedAttempt !== null, retryOpensChat: failedAttempt?.kind === "reload" && failedAttempt.target.id === undefined,
+    unanswered: unanswered(open, conversationId, entries, failedAttempt), canRetry: failedAttempt !== null, retryOpensChat: failedAttempt?.kind === "reload" && failedAttempt.target.id === undefined,
     /** The very questions that Retry and Send again would send as they were first asked. */
     resends: {
       retry: failedAttempt?.kind === "turn" ? failedAttempt : null,
