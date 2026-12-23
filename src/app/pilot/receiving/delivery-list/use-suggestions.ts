@@ -25,7 +25,8 @@ function questions({ draft }: Delivery): MatchQuestion[] {
 
 /**
  * Asks for suggestions once each time the list opens. A full, single agreement is filled in for a row that has no
- * wine yet; everything else waits for the person. A substituted row is never filled in: the list names the wine that
+ * wine yet; everything else waits for the person, also a row that
+ * changed before the answer came. A substituted row is never filled in: the list names the wine that
  * was ordered, not the one that came. Nothing here is saved to stock.
  */
 export function useSuggestions(scope: PilotScopeView, delivery: Delivery): Suggestions {
@@ -35,13 +36,14 @@ export function useSuggestions(scope: PilotScopeView, delivery: Delivery): Sugge
   useEffect(() => { deliveryRef.current = delivery; scopeRef.current = scope; });
   useEffect(() => {
     let live = true;
-    const asked = questions(deliveryRef.current);
+    const asked = questions(deliveryRef.current), revisions = new Map((deliveryRef.current.draft?.rows ?? []).map((row) => [row.id, row.revision]));
     void (asked.length ? loadMatches(scopeRef.current, asked) : Promise.resolve(new Map<string, RowMatchView>())).then((matches) => {
       if (!live) return;
-      const { draft, changeRows } = deliveryRef.current, sure = (row: DeliveryRow) => { const match = matches?.get(row.id); return match?.preselected ? match.suggestions[0].candidate : null; };
-      const open = (draft?.rows ?? []).filter((row) => row.status === "review");
-      const fill = open.filter((row) => row.candidate === null && row.id !== draft?.activeRowId && row.disposition !== "substitution" && row.product === row.sourceProduct && sure(row));
-      if (fill.length) changeRows(fill.map((row) => row.id), (row) => editDeliveryRow(row, { candidate: sure(row), operationKey: crypto.randomUUID() }));
+      const { keptRow, changeRows } = deliveryRef.current, inForm = keptRow()?.id;
+      const sure = (row: DeliveryRow) => { const match = matches?.get(row.id); return match?.preselected ? match.suggestions[0].candidate : null; };
+      // Decided on each row as it is kept now, which the screen may not show yet. A row that changed since the question is the person's.
+      changeRows(asked.map((row) => row.id), (row) => row.status === "review" && row.revision === revisions.get(row.id) && row.candidate === null && row.id !== inForm
+        && row.disposition !== "substitution" && row.product === row.sourceProduct && sure(row) ? editDeliveryRow(row, { candidate: sure(row), operationKey: crypto.randomUUID() }) : row);
       setAnswer({ matches });
     });
     return () => { live = false; };
