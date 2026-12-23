@@ -94,6 +94,7 @@ export function fakeSupabase(options: FakeSupabaseOptions = {}) {
         });
       }
       chain.is = vi.fn(() => chain);
+      chain.or = vi.fn(() => chain);
       chain.order = vi.fn((column: string) => {
         calls.order.push(column);
         return chain;

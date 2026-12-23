@@ -143,19 +143,28 @@ export type ReceiptBound = { since: string } | { receiptId: string };
  * Nothing at all is not proof of an empty history: the caller checks access again.
  */
 export async function* receiptLinePages(client: ReceivingDb, scope: PilotScope, bound?: ReceiptBound): AsyncGenerator<ReceiptHistoryRow[], void> {
-  const seen = new Set<string>();
-  for (let last: z.infer<typeof rowSchema> | null = null; ;) {
+  type Line = z.infer<typeof rowSchema>;
+  /** The lines after one already read, that line itself included when `again` is set. */
+  const from = (last: Line | null, again: boolean) => {
     let query = client.from(VIEW).select(columns).eq("owner_tenant_id", scope.businessId).eq("venue_id", scope.venueId);
     if (bound && "since" in bound) query = query.gte("received_at", bound.since);
     if (bound && "receiptId" in bound) query = query.eq("receipt_id", bound.receiptId);
-    if (last) query = query.or(`${receiptsAfter({ receivedAt: last.received_at, receiptId: last.receipt_id })},`
-      + `and(received_at.eq.${quoted(last.received_at)},receipt_id.eq.${last.receipt_id},package_id.gte.${last.package_id})`);
-    const answer = rowsOf(await query.order("received_at", { ascending: false }).order("receipt_id", { ascending: false }).order("package_id")
+    return last ? query.or(`${receiptsAfter({ receivedAt: last.received_at, receiptId: last.receipt_id })},`
+      + `and(received_at.eq.${quoted(last.received_at)},receipt_id.eq.${last.receipt_id},package_id.${again ? "gte" : "gt"}.${last.package_id})`) : query;
+  };
+  const seen = new Set<string>(); let oneByOne = true;
+  for (let last: Line | null = null; ;) {
+    const answer = rowsOf(await from(last, true).order("received_at", { ascending: false }).order("receipt_id", { ascending: false }).order("package_id")
       .limit(LINE_PAGE), rowSchema, scope);
     // The last line comes first again, in the same answer as whatever follows it. Without it, the history is out of sight, not finished.
     if (last && (answer[0]?.receipt_id !== last.receipt_id || answer[0].package_id !== last.package_id)) throw new ReceivingAdapterError("receipt_history_incomplete");
-    const page: z.infer<typeof rowSchema>[] = last ? answer.slice(1) : answer;
-    if (!page.length) return;
+    if (answer.length > 1) oneByOne = false;
+    const page: Line[] = last ? answer.slice(1) : answer;
+    if (!page.length) {
+      // An answer that holds only the line already read is the end, unless the server never gave more than one row at a time.
+      if (last && oneByOne && rowsOf(await from(last, false).limit(1), rowSchema, scope).length) throw new ReceivingAdapterError("receipt_history_incomplete");
+      return;
+    }
     for (const row of page) {
       const key = `${row.receipt_id}:${row.package_id}`;
       if (seen.has(key)) throw new ReceivingAdapterError("receipt_history_scope_or_duplicate");
