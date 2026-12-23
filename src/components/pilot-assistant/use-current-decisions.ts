@@ -5,7 +5,8 @@ import { useEffect, useEffectEvent, useRef } from "react";
 import { emitProposalChanged, onProposalChanged } from "@/lib/pilot/assistant-events";
 import type { AssistantScope } from "./assistant-api";
 import type { AssistantThreadEntry } from "./assistant-thread-item";
-import { currentDecisions, withDecisions } from "./current-decisions";
+import { currentDecisions } from "./current-decisions";
+import { moment } from "./decision-order";
 
 type Update = (next: (entries: AssistantThreadEntry[]) => AssistantThreadEntry[]) => void;
 
@@ -31,8 +32,14 @@ export function useCurrentDecisions({ scope, shown, conversationId, entries, set
     if (!shown || !conversationId) return;
     const controller = new AbortController();
     lookRef.current = controller;
+    const asOf = moment();
     const decisions = await currentDecisions(scope, conversationId, entries, controller.signal).catch(() => []);
-    if (!controller.signal.aborted && decisions.length > 0) setEntries((current) => withDecisions(current, decisions));
+    if (!controller.signal.aborted && decisions.length > 0) {
+      setEntries((current) => current.map((entry) => {
+        const found = decisions.find((item) => item.id === entry.id);
+        return found ? { ...entry, ...found, asOf } : entry;
+      }));
+    }
   });
 
   useEffect(() => {

@@ -13,6 +13,8 @@ export type ReadStateBadge = "complete" | "lower_bound" | "unavailable" | "no_re
 
 export type AssistantThreadEntry = {
   id: string;
+  /** When what it says about its proposal was asked for: a `moment`. */
+  asOf: number;
   turn: number;
   personText: string;
   replyText: string;
@@ -84,7 +86,7 @@ function reloadedNote(status: string | null): string {
 type Props = {
   entry: AssistantThreadEntry;
   scope: AssistantScope;
-  onProposalUpdated: (entryId: string, proposal: AnyProposalView) => void;
+  onProposalUpdated: (entryId: string, proposal: AnyProposalView, readAt?: number) => void;
   /** The link to Today was followed, so a panel over the page can step aside. */
   onLeave?: () => void;
   /** A question is still waiting for its answer. Leaving for Today could drop it, so the link waits too. */
@@ -145,8 +147,9 @@ export function AssistantThreadItem({ entry, scope, onProposalUpdated, onLeave, 
         {entry.proposal ? (
           <AssistantProposalInline
             proposal={entry.proposal}
+            asOf={entry.asOf}
             scope={scope}
-            onUpdated={(updated) => onProposalUpdated(entry.id, updated)}
+            onUpdated={(updated, readAt) => onProposalUpdated(entry.id, updated, readAt)}
           />
         ) : entry.reloadedProposal ? (
           <>

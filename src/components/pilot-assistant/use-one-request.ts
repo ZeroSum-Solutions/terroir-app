@@ -2,7 +2,9 @@
 
 import { useEffect, useEffectEvent, useRef } from "react";
 
-export type RunningRequest = Readonly<{ epoch: number; signal: AbortSignal; at: number }>;
+import { moment } from "./decision-order";
+
+export type RunningRequest = Readonly<{ epoch: number; signal: AbortSignal; at: number; asOf: number }>;
 
 /**
  * The one request that may change the open chat. A venue change, a session
@@ -41,7 +43,7 @@ export function useOneRequest(scopeKey: string, handlers: { onStart: () => void;
       handlers.onStart();
       const controller = new AbortController();
       abortRef.current = controller;
-      return { epoch: epochRef.current, signal: controller.signal, at: Date.now() };
+      return { epoch: epochRef.current, signal: controller.signal, at: Date.now(), asOf: moment() };
     },
     outOfDate: ({ epoch }: RunningRequest) => epochRef.current !== epoch,
     settle({ signal }: RunningRequest) {

@@ -2,6 +2,7 @@ import { TURN_UNSURE_TEXT } from "@/domains/agents/conversation/conversation-sta
 import { recoverAgentTurn, type AssistantApiErrorOutcome, type AssistantScope } from "./assistant-api";
 import type { AssistantThreadEntry } from "./assistant-thread-item";
 import { RECOVER_DEADLINE_MS, TOOK_TOO_LONG, withinDeadline } from "./deadline";
+import { moment } from "./decision-order";
 import type { OpenQuestion } from "./open-questions";
 import { proposalCard } from "./read-chat";
 import { entryFromTurnResponse } from "./thread-entries";
@@ -18,10 +19,11 @@ export type EndedTurn = { kind: "ended"; entry: AssistantThreadEntry; prepared: 
 export async function endLostTurn(
   scope: AssistantScope, conversationId: string, { turn, personText }: AssistantThreadEntry, signal: AbortSignal,
 ): Promise<EndedTurn | AssistantApiErrorOutcome> {
+  const asOf = moment();
   const outcome = await withinDeadline(signal, RECOVER_DEADLINE_MS, TOOK_TOO_LONG, (within) => recoverAgentTurn({ scope, conversationId, turn, signal: within }));
   if (outcome.kind !== "ok") return outcome;
   const { data } = outcome, replayed = data.replay ? data.turn.proposalId : null;
-  const entry = entryFromTurnResponse(personText, data, replayed ? await proposalCard(replayed, scope, signal) : null);
+  const entry = entryFromTurnResponse(personText, data, asOf, replayed ? await proposalCard(replayed, scope, signal) : null);
   const failed = data.replay ? data.turn.status === "failed" : data.result.kind === "failed";
   return { kind: "ended", entry, prepared: Boolean(entry.proposal ?? entry.reloadedProposal), askAgain: failed && data.message !== TURN_UNSURE_TEXT };
 }

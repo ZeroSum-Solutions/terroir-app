@@ -9,11 +9,12 @@ import {
   type AssistantEntityContext, type AssistantScope, type PastChat,
 } from "./assistant-api";
 import type { AssistantThreadEntry } from "./assistant-thread-item";
+import { inOrder, moment, standingOf } from "./decision-order";
 import { lostTurn } from "./lost-turn";
 import { proposalCard, readChat, type ChatTarget, type ShownChat } from "./read-chat";
 import { alsoAlone, askedIn, findOpen, goneFrom, heldBefore, leaveBehind, mayBeTaken, notFound, remember, settleWith, unanswered, wasLeft, withoutTurn, type OpenQuestion } from "./open-questions";
 import { findStoppedTurn } from "./stopped-turn";
-import { entriesFromReload, entryFromTurnResponse, withEntry, withNewer } from "./thread-entries";
+import { entriesFromReload, entryFromTurnResponse, withEntry } from "./thread-entries";
 import {
   ANSWERED_BEFORE, LEFT_UNCHECKED, NOT_CHECKED, NOT_FOUND, OTHER_CAME_FIRST, stillFinishing, type RemovedEntity, type TurnAttempt,
 } from "./turn-attempt";
@@ -52,7 +53,9 @@ export function useAssistantConversation(params: {
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [startKey, setStartKey] = useState<string>(() => createAssistantUuid());
   const [nextTurn, setNextTurn] = useState(1);
-  const [entries, setEntries] = useState<AssistantThreadEntry[]>([]);
+  const [entries, putEntries] = useState<AssistantThreadEntry[]>([]);
+  /** The one way into the thread, so that what it says about a proposal never goes back in time. */
+  const setEntries = (next: (entries: AssistantThreadEntry[]) => AssistantThreadEntry[]) => putEntries((now) => inOrder(now, next(now)));
   const [pending, setPending] = useState<PendingQuestion | null>(null);
   const drafts = useDrafts(), { draft } = drafts;
   const [phase, setPhase] = useState<Phase>("idle");
@@ -74,7 +77,7 @@ export function useAssistantConversation(params: {
     setConversationId(null);
     setStartKey(createAssistantUuid());
     setNextTurn(1);
-    setEntries([]);
+    putEntries([]);
     setPending(null);
     clearMessages();
   }
@@ -124,12 +127,11 @@ export function useAssistantConversation(params: {
   }
 
   /** Puts a chat on screen as the server holds it, and settles the questions that were asked in it. */
-  function showChat({ chat, proposals }: ShownChat, questions: readonly OpenQuestion[], startKey?: string, asked?: number) {
+  function showChat({ chat, proposals, asOf }: ShownChat, questions: readonly OpenQuestion[], startKey?: string, asked?: number) {
     const settled = settleWith(questions, chat, startKey), left = leave(settled.open);
     moveTo(chat.conversation.id, startKey, [...settled.taken, ...left]);
     setNextTurn(chat.conversation.lastTurn + 1);
-    // `entries` is the thread from before the read. A decision made while it ran is newer.
-    setEntries((now) => withNewer(entriesFromReload(chat.conversation.id, chat.turns, proposals), entries, now));
+    setEntries(() => entriesFromReload(chat.conversation.id, chat.turns, asOf, proposals));
     settled.answered.forEach(answered);
     // Nothing else tells the page: the answer that would have said so was cut off.
     if (noteRead(waitingRef.current, chat, asked)) announce();
@@ -184,7 +186,7 @@ export function useAssistantConversation(params: {
       setOpen(withoutTurn(open, attempt));
       if (outcome.data.replay ? outcome.data.turn.status === "answered" : outcome.data.result.kind !== "failed") answered(attempt);
       stopWaiting(waitingRef.current, conversation.id, conversation.turn);
-      const next = entryFromTurnResponse(attempt.message, outcome.data, card);
+      const next = entryFromTurnResponse(attempt.message, outcome.data, running.asOf, card);
       setEntries((prev) => withEntry(prev, next));
       const prepared = outcome.data.replay ? replayed : outcome.data.result.kind === "proposal" && outcome.data.result.proposal.id;
       if (prepared) announce();
@@ -275,8 +277,8 @@ export function useAssistantConversation(params: {
     setPhase("reloading");
     clearMessages();
     try {
-      // A card that offers Undo is read again too: the chat doesn't say whether that is still allowed.
-      const undoable = target.id === conversationId ? entries.filter((entry) => entry.proposal?.canUndo).map((entry) => entry.turn) : [];
+      // A confirmed card is read again too: the chat doesn't say whether an undo is allowed.
+      const undoable = target.id === conversationId ? entries.filter((entry) => entry.proposal && standingOf(entry.proposal) === "executed").map((entry) => entry.turn) : [];
       const outcome = await readChat({ scope, target, waitingIn: (id) => [...waitingIn(id), ...undoable], signal });
       if (request.outOfDate(running)) return;
       setPhase("idle");
@@ -356,8 +358,11 @@ export function useAssistantConversation(params: {
     } else void reload();
   }
 
-  function updateProposal(entryId: string, updated: AnyProposalView) {
-    setEntries((prev) => prev.map((item) => (item.id === entryId ? { ...item, proposal: updated, detailsMissing: undefined } : item)));
+  /** Takes in the answer to a decision, or only a card that was read at `readAt`. */
+  function updateProposal(entryId: string, updated: AnyProposalView, readAt?: number) {
+    const asOf = readAt ?? moment();
+    setEntries((prev) => prev.map((item) => (item.id === entryId ? { ...item, proposal: updated, detailsMissing: undefined, asOf } : item)));
+    if (readAt !== undefined) return;
     announce();
     onProposalChanged?.();
   }

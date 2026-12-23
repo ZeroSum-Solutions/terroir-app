@@ -3,12 +3,11 @@ import { reloadConversation, type AssistantScope, type ReloadedTurn } from "./as
 import type { AssistantThreadEntry } from "./assistant-thread-item";
 import { READ_DEADLINE_MS, TOOK_TOO_LONG, withinDeadline } from "./deadline";
 import { proposalCard } from "./read-chat";
-import { decisionOf } from "./thread-entries";
+import { decisionOf, standingOf } from "./decision-order";
 
 type Shown = NonNullable<AssistantThreadEntry["proposal"]>;
-type Noted = NonNullable<AssistantThreadEntry["reloadedProposal"]>;
-/** What replaces a card or a note, and the very object it was compared with. */
-export type Decision = Readonly<{ entryId: string; proposal?: { was: Shown; now: Shown; detailsMissing?: boolean }; note?: { was: Noted; now: Noted } }>;
+/** What was read about the proposal of an entry: its card, or only how it stands. */
+type Decision = Pick<AssistantThreadEntry, "id" | "proposal" | "reloadedProposal" | "detailsMissing">;
 
 const preparedSomething = (entry: AssistantThreadEntry) => entry.proposal !== undefined || entry.reloadedProposal !== undefined;
 
@@ -33,9 +32,8 @@ function decidedElsewhere(proposal: Shown, turn: ReloadedTurn): Shown {
 }
 
 /**
- * How the proposals in a thread stand now, for those that changed since they
- * were shown: confirmed on Today, in another tab or on another device. Rejects
- * only when `signal` aborts.
+ * How the proposals in a thread stand now: they can be decided on Today, in
+ * another tab or on another device. Rejects only when `signal` aborts.
  */
 export async function currentDecisions(
   scope: AssistantScope, conversationId: string, entries: readonly AssistantThreadEntry[], signal: AbortSignal,
@@ -49,30 +47,18 @@ export async function currentDecisions(
     const now = decisionOf(turn), { proposal, reloadedProposal } = entry;
     if (proposal) {
       if (turn.proposalId !== proposal.id) return null;
-      const same = now === decisionOf({ proposalStatus: proposal.status, proposalUndoState: proposal.undoState });
-      // The chat doesn't say whether an undo is still allowed, so a card that offers one is read again.
-      if (same && !entry.detailsMissing && !proposal.canUndo) return null;
+      const same = now === standingOf(proposal), note = { id: entry.id, proposal: undefined, reloadedProposal: { id: proposal.id, status: now } };
+      // The chat doesn't say whether an undo is allowed, and that can change either way, so a confirmed card is read again.
+      if (same && !entry.detailsMissing && now !== "executed") return note;
       const card = await proposalCard(proposal.id, scope, signal);
-      if (same && !entry.detailsMissing && card?.canUndo) return null;
-      if (card?.id === proposal.id) return { entryId: entry.id, proposal: { was: proposal, now: card } };
-      return now === null || same ? null : { entryId: entry.id, proposal: { was: proposal, now: decidedElsewhere(proposal, turn), detailsMissing: true } };
+      if (card?.id === proposal.id) return { id: entry.id, proposal: card, detailsMissing: undefined };
+      return now === null || same ? note : { id: entry.id, proposal: decidedElsewhere(proposal, turn), detailsMissing: true };
     }
     if (!reloadedProposal) return null;
     // The chat couldn't say, so the proposal itself is asked.
     const card = now === null ? await proposalCard(reloadedProposal.id, scope, signal) : null;
-    const status = now ?? (card ? decisionOf({ proposalStatus: card.status, proposalUndoState: card.undoState }) : null);
-    if (status === null || reloadedProposal.status === status) return null;
-    return { entryId: entry.id, note: { was: reloadedProposal, now: { ...reloadedProposal, status } } };
+    const status = now ?? (card ? standingOf(card) : null);
+    return { id: entry.id, reloadedProposal: { ...reloadedProposal, status } };
   }));
   return found.filter((item) => item !== null);
-}
-
-/** Puts them in the thread. Anything decided here since is newer, so it stays. */
-export function withDecisions(entries: AssistantThreadEntry[], decisions: readonly Decision[]): AssistantThreadEntry[] {
-  return entries.map((entry) => {
-    const found = decisions.find((item) => item.entryId === entry.id);
-    if (found?.proposal && entry.proposal === found.proposal.was) return { ...entry, proposal: found.proposal.now, detailsMissing: found.proposal.detailsMissing };
-    if (found?.note && !entry.proposal && entry.reloadedProposal === found.note.was) return { ...entry, reloadedProposal: found.note.now };
-    return entry;
-  });
 }

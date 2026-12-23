@@ -26,7 +26,7 @@ export function useLookBack({ scope, waitingIn, setEntries, onRead }: {
     lookRef.current = controller;
     const outcome = await readChat({ scope, target: { id }, waitingIn, signal: controller.signal }).catch(() => null);
     if (controller.signal.aborted || outcome?.kind !== "ok") return;
-    const now = new Map(entriesFromReload(id, outcome.chat.turns, outcome.proposals).map((entry) => [entry.id, entry]));
+    const now = new Map(entriesFromReload(id, outcome.chat.turns, outcome.asOf, outcome.proposals).map((entry) => [entry.id, entry]));
     setEntries((prev) => prev.map((entry) => (entry.pending ? now.get(entry.id) ?? entry : entry)));
     onRead(outcome.chat);
   }

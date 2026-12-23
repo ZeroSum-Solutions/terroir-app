@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { reloadConversation, type AssistantScope } from "./assistant-api";
 import type { AssistantThreadEntry } from "./assistant-thread-item";
 import { READ_DEADLINE_MS, TOOK_TOO_LONG, withinDeadline } from "./deadline";
+import { moment } from "./decision-order";
 import { entriesFromReload } from "./thread-entries";
 
 type Update = (next: (entries: AssistantThreadEntry[]) => AssistantThreadEntry[]) => void;
@@ -33,13 +34,14 @@ export function useEarlierTurns({ scope, conversationId, entries, setEntries }: 
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
+    const asOf = moment();
     setReading({ from: first.id, status: "loading" });
     try {
       const read = await withinDeadline(controller.signal, READ_DEADLINE_MS, TOOK_TOO_LONG,
         (signal) => reloadConversation({ scope, conversationId, before: first.turn, signal }));
       if (controller.signal.aborted) return;
       if (read.kind !== "ok" || read.data.turns.length === 0) return setReading({ from: first.id, status: "failed" });
-      const earlier = entriesFromReload(conversationId, read.data.turns);
+      const earlier = entriesFromReload(conversationId, read.data.turns, asOf);
       setReading(null);
       setEntries((current) => (current[0]?.id === first.id ? [...earlier, ...current] : current));
     } catch {

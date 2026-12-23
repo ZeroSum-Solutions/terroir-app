@@ -11,6 +11,7 @@ import {
   createAssistantUuid, decideProposal, loadProposalDetail,
   type AssistantScope, type ProposalDecisionAction,
 } from "./assistant-api";
+import { moment, standingOf } from "./decision-order";
 import styles from "./pilot-assistant.module.css";
 
 type InlineProposal = AnyProposalView | AnyProposalSummary;
@@ -69,15 +70,21 @@ function formatReceivingMeta(proposal: Extract<InlineProposal, { kind: "receive.
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
-type Props = { proposal: InlineProposal; scope: AssistantScope; onUpdated: (proposal: AnyProposalView) => void };
+type Props = {
+  proposal: InlineProposal;
+  /** When `proposal` was asked for: a `moment`. */
+  asOf: number;
+  scope: AssistantScope;
+  /** `readAt` is given when it was only read, not decided. */
+  onUpdated: (proposal: AnyProposalView, readAt?: number) => void;
+};
 
-export function AssistantProposalInline({ proposal, scope, onUpdated }: Props) {
+export function AssistantProposalInline({ proposal: current, asOf, scope, onUpdated }: Props) {
   const [busyAction, setBusyAction] = useState<ProposalDecisionAction | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
-  const [loadedDetail, setLoadedDetail] = useState<{ forProposal: InlineProposal; detail: AnyProposalView } | null>(null);
   const [reason, setReason] = useState("");
-  // Said about the proposal as it was then: once a newer one is shown, it no longer holds.
-  const [problem, setProblem] = useState<{ forProposal: InlineProposal; message: string } | null>(null);
+  // Holds until the proposal stands differently, or was asked for since: an older read says nothing about how this ended.
+  const [problem, setProblem] = useState<{ at: number; standing: string | null; message: string } | null>(null);
   const undoKeyRef = useRef<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
@@ -94,10 +101,11 @@ export function AssistantProposalInline({ proposal, scope, onUpdated }: Props) {
   useEffect(() => {
     controllerRef.current?.abort();
     controllerRef.current = null;
-  }, [proposal.id, scope.businessId, scope.venueId]);
+  }, [current.id, scope.businessId, scope.venueId]);
 
-  const current: InlineProposal = loadedDetail?.forProposal === proposal ? loadedDetail.detail : proposal;
-  const errorMessage = problem?.forProposal === proposal ? problem.message : null;
+  const standing = standingOf(current);
+  const errorMessage = problem && problem.at > asOf && problem.standing === standing ? problem.message : null;
+  const fail = (message: string) => setProblem({ at: moment(), standing, message });
   const isCount = current.kind === COUNT_PROPOSAL_KIND;
   const countItems = hasCountItems(current) ? current.items : null;
   const detailsReady = !isCount || countItems !== null;
@@ -110,14 +118,14 @@ export function AssistantProposalInline({ proposal, scope, onUpdated }: Props) {
     const controller = new AbortController();
     controllerRef.current = controller;
     setLoadingDetail(true);
-    setProblem(null);
+    const readAt = moment();
     try {
       const outcome = await loadProposalDetail({ scope, proposalId: current.id, signal: controller.signal });
       if (!mountedRef.current || controller.signal.aborted) return;
       setLoadingDetail(false);
-      if (outcome.kind !== "ok") return setProblem({ forProposal: proposal, message: outcome.message });
-      if (outcome.data.proposal.id !== current.id) return setProblem({ forProposal: proposal, message: "The details that loaded were for something else. Try again." });
-      setLoadedDetail({ forProposal: proposal, detail: outcome.data.proposal });
+      if (outcome.kind === "ok" && outcome.data.proposal.id === current.id) return onUpdated(outcome.data.proposal, readAt);
+      // A decision whose end isn't known matters more than details that didn't load.
+      if (!errorMessage) fail(outcome.kind === "ok" ? "The details that loaded were for something else. Try again." : outcome.message);
     } catch {
       if (mountedRef.current && controllerRef.current === controller) setLoadingDetail(false);
     }
@@ -149,7 +157,7 @@ export function AssistantProposalInline({ proposal, scope, onUpdated }: Props) {
         onUpdated(outcome.data.proposal);
         return;
       }
-      setProblem({ forProposal: proposal, message: outcome.message });
+      fail(outcome.message);
     } catch {
       if (mountedRef.current && controllerRef.current === controller) setBusyAction(null);
     }
