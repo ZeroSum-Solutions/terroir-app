@@ -28,7 +28,7 @@ let server: Awaited<ReturnType<typeof serve>>;
 let stop: () => void;
 
 /** What a handler needs before it opens a session; every other one opens it first. */
-const QUERY: Record<string, string> = { "GET team": `?businessId=${ID}` };
+const QUERY: Record<string, string> = { "GET team": `?businessId=${ID}`, "GET setup/venue-settings": `?businessId=${ID}&venueId=${ID}` };
 const SESSION = JSON.stringify({ email: "guest@example.test", password: "synthetic" });
 
 async function answer(incoming: IncomingMessage): Promise<Response> {
