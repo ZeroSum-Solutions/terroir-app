@@ -23021,8 +23021,9 @@ language sql immutable set search_path='' as $$
    and p->>'approvalId' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' end $$;
 
 -- A bottle as Receiving finds it (src/domains/pilot/receiving/lookup.ts): producer, name, vintage and size in one line, without
--- case, accents or punctuation, digits apart from letters. Two that read the same here cannot be told apart there. Letters of
--- other alphabets are kept, unlike there: two wines with Greek names are not the same wine. One sigma.
+-- case, accents or punctuation, digits apart from letters. Two that read the same here cannot be told apart there. Letters that
+-- do not reduce to a to z (Greek, but also ø, æ or ß) are kept, unlike there: two wines with Greek names are not the same
+-- wine. One sigma.
 create function list_internal.bottle_key(p_producer text,p_wine text,p_vintage_kind text,p_vintage_year integer,p_volume_ml integer) returns text
 language sql immutable set search_path='' as $$
  select btrim(regexp_replace(regexp_replace(regexp_replace(
