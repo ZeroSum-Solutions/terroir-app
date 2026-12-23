@@ -94,7 +94,7 @@ export function receivingRecentTool(ports: ToolPorts): AgentTool<ReceivingRecent
       const cap = rowCap(context);
       const now = ports.now();
       const since = new Date(now.getTime() - (input.days ?? DEFAULT_DAYS) * 86_400_000).toISOString();
-      const { rows, observedAt } = await readReceiptsConsistently(ports, scope);
+      const { rows, observedAt } = await readReceiptsConsistently(ports, scope, { since });
 
       const wanted = input.packageId?.toLowerCase();
       const recent = rows.filter((row) => Date.parse(row.receivedAt) >= Date.parse(since)

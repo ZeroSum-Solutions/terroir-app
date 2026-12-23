@@ -10,12 +10,12 @@ import type { ApprovedCatalogRow } from "@/domains/pilot/receiving/types";
 import { matchDeliveryRows } from "@/domains/pilot/receiving/match-rows";
 import { receiptSubmissionSchema, reviewedPackageSchema } from "@/domains/pilot/receiving/review-draft";
 import { ReceivingClient } from "../receiving-client";
+import { answerHistory, type Past } from "./past-receipts.test-helper";
 
 const scope = { actorUserId: id(90), businessId: id(1), venueId: id(2), businessName: "Business", venueName: "Venue", role: "staff" };
 const wine = (n: number, wineName: string, vintageYear: number | null = 2019): ApprovedCatalogRow => ({ approvalId: id(300 + n), businessId: scope.businessId, venueId: scope.venueId, packageId: id(400 + n), packageKind: "bottle", volumeMl: 750,
   releaseId: id(500 + n), vintageKind: vintageYear === null ? "non_vintage" : "year", vintageYear, wineId: id(600 + n), wineName, producerId: id(700 + n), producerName: "Example Estate", countryCode: null });
 type Body = ReturnType<typeof receiptSubmissionSchema.parse>;
-type Past = { packageId: string; sourceRef: string; reversed?: boolean };
 let root: Root, container: HTMLDivElement, catalog: ApprovedCatalogRow[], past: Past[] | null, posts: Body[], stock: Map<string, Body>, answers: ("lost" | "never arrived" | "invalid" | "conflict" | "not approved" | null)[], matchStatus: number, matchCalls: number;
 
 /** The server as this screen sees it. The ledger adds stock once per operation key. */
@@ -26,9 +26,7 @@ async function server(raw: string | URL | Request, init?: RequestInit): Promise<
     const matches = await matchDeliveryRows({ scope, rows: body.rows }, { catalog: { listApproved: async () => catalog } });
     return Response.json({ scope, matches: matches.map((match) => ({ ...match, suggestions: match.suggestions.map((suggestion) => ({ ...suggestion, candidate: reviewedPackageSchema.strip().parse(suggestion.candidate) })) })) });
   }
-  if (url.includes("/receiving/history")) return past === null ? Response.json({}, { status: 503 }) : Response.json({ scope: { actorUserId: scope.actorUserId, businessId: scope.businessId, venueId: scope.venueId }, permissions: { canReceive: true, canCorrect: true, canReplace: true },
-    rows: past.map((row, index) => ({ receiptId: id(800 + index), businessId: scope.businessId, venueId: scope.venueId, sourceRef: row.sourceRef, receivedAt: "2025-03-03T10:00:00Z", correctsReceiptId: null, packageId: row.packageId, packageCount: 6, packageVolumeMl: 750,
-      producerName: "Example Estate", wineName: "Wine", vintageKind: "year", vintageYear: 2019, reversed: row.reversed ?? false, reversedAt: row.reversed ? "2025-03-04T10:00:00Z" : null, correctionEventId: row.reversed ? id(900 + index) : null })) });
+  if (url.includes("/receiving/history")) return past === null ? Response.json({}, { status: 503 }) : answerHistory(url, scope, past);
   if (init?.method === "POST") {
     const submission = receiptSubmissionSchema.parse(body); posts.push(submission); const answer = answers.shift();
     if (answer === "invalid") return Response.json({ message: "Check the product, quantity and reference, then try again." }, { status: 400 });
@@ -128,6 +126,27 @@ describe("receiving a whole delivery", () => {
     const warnings = container.querySelectorAll("[data-repeat-invoice]"); expect(warnings).toHaveLength(1); expect(warnings[0].textContent).toContain("Already received under INV-7: 6 bottles");
     expect(posts).toEqual([]); await click("Go back to the list"); expect(posts).toEqual([]);
     await click("Check 3 wines before saving"); await click("Save 3 wines to stock"); expect(posts).toHaveLength(3);
+  });
+  /** `count` newer receipts of a wine, under other invoices. */
+  const newer = (count: number, n = 401): Past[] => Array.from({ length: count }, (_, index) => ({ packageId: id(n), sourceRef: `PO ${index}` }));
+  const failFrom = (failing: (cursor: string | null) => boolean) => vi.mocked(fetch).mockImplementation(async (url, init) => String(url).includes("/receiving/history") && failing(new URL(String(url), "http://localhost").searchParams.get("cursor")) ? Response.json({}, { status: 503 }) : server(url, init));
+  it("warns about an earlier receipt that is far beyond the newest page, before saving and again when save is pressed", async () => {
+    past = [{ packageId: id(401), sourceRef: "inv 7" }, ...newer(130)]; await load(invoice); await checkAll();
+    const warnings = () => container.querySelectorAll("[data-repeat-invoice]"); expect(warnings()).toHaveLength(1); expect(warnings()[0].textContent).toContain("Already received under INV-7: 6 bottles"); expect(text()).not.toContain("Past receipts can’t be read");
+    past = [{ packageId: id(402), sourceRef: "INV 7" }, ...past, ...newer(60, 402)]; await click("Save 3 wines to stock");
+    expect(posts).toEqual([]); expect(text()).toContain("Nothing was sent: past receipts changed while this was open."); expect(warnings()).toHaveLength(2);
+  });
+  it("says past receipts can't be read when only the second page fails, also at the second look", async () => {
+    past = [{ packageId: id(401), sourceRef: "INV-7" }, ...newer(130)]; await load(invoice); failFrom((cursor) => cursor !== null); await checkAll();
+    expect(text()).toContain("Past receipts can’t be read right now, so a delivery that was already saved can’t be spotted."); await click("Go back to the list");
+    past = newer(130); failFrom(() => false); await click("Check 3 wines before saving"); expect(text()).not.toContain("Past receipts can’t be read");
+    failFrom((cursor) => cursor !== null); await click("Save 3 wines to stock"); expect(posts).toEqual([]); expect(text()).toContain("Past receipts can’t be read right now");
+  });
+  it("shows every past receipt of a stuck row's wine, or none at all", async () => {
+    answers = ["lost", "conflict"]; await load(invoice); await checkAll(); await click("Save 3 wines to stock"); await click("Send row 2 again, then save the other 2");
+    past = [{ packageId: id(401), sourceRef: "INV-7" }, ...newer(60), ...newer(200, 402)]; failFrom((cursor) => cursor !== null); await click("Look at past receipts for row 2");
+    expect(text()).toContain("so the row stays as it is"); expect(find("Open row 2 for changes")).toBeUndefined();
+    failFrom(() => false); await click("Look at past receipts for row 2"); expect(container.querySelectorAll("[data-stuck-row] li")).toHaveLength(61); expect(container.querySelector("[data-stuck-row]")!.textContent).toContain("6 bottles under INV-7");
   });
   it("says so when past receipts can't be read", async () => {
     past = null; await load(invoice); await tick("Select every row"); await click("All arrived as ordered"); await click("Check 3 wines before saving"); expect(text()).toContain("Past receipts can’t be read right now");
@@ -240,6 +259,10 @@ describe("a new restaurant entering its opening stock", () => {
     await load(cellar(2)); await enter(); await click("Save 2 wines to stock"); past = posts.map((body) => ({ packageId: body.packageId, sourceRef: body.sourceRef }));
     await click("Clear this list"); await type("textarea", cellar(2)); await click("Load the list"); await enter();
     expect(container.querySelectorAll("[data-repeat-invoice]")).toHaveLength(2); expect(text()).toContain("2 wines may already be in stock."); expect(posts).toHaveLength(2);
+  });
+  it("finds every repeat in a delivery with more wines than one request may name", async () => {
+    catalog = parcels(50); past = catalog.map((item) => ({ packageId: item.packageId, sourceRef: "Opening stock" })); await load(cellar(50)); await tick("Select every row"); await click("All arrived as ordered");
+    await type('[name="list-invoice"]', "Opening stock"); await click("Use for every row"); await click("Check 50 wines before saving"); expect(container.querySelectorAll("[data-repeat-invoice]")).toHaveLength(50); expect(text()).not.toContain("Past receipts can’t be read");
   });
   it("leaves a wine that is not in the catalog unsaved, without holding up the rest", async () => {
     catalog = parcels(1); await load(`${cellar(1)}\nOther House,Unknown Wine,2015,750 ml,4`); await tick("Select every row"); await click("All arrived as ordered"); await type('[name="list-invoice"]', "Opening stock"); await click("Use for every row");
