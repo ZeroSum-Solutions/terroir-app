@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { id, scope } from "@/domains/custody/fixtures.test-helper";
+import { bottle } from "@/domains/custody/fixtures.test-helper";
+import { createDisposalCommand, createPourCompCommand } from "@/domains/custody/write-off";
 import { POST } from "./route";
 
 const mocks = vi.hoisted(() => ({ resolve: vi.fn(), rpc: vi.fn() }));
@@ -32,6 +34,16 @@ describe("authenticated physical service route", () => {
     expect((await POST(request({ grantAccess: true }))).status).toBe(400);
     expect((await POST(request({ action: "begin_count", command: { version: 1, bottleIds: [id(31)], lotIds: [] } }))).status).toBe(400);
     expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+  it("sends a write-off and a comp to their own database functions, and nothing else", async () => {
+    const writeOff = createDisposalCommand(bottle, scope, { operationKey: id(20), kind: "write_off", reason: "corked", note: null });
+    const comp = createPourCompCommand({ eventId: id(21), bottleId: bottle.bottleId, kind: "pour", before: bottle, after: { ...bottle, remainingMl: bottle.remainingMl - 100, stateVersion: bottle.stateVersion + 1 } }, scope,
+      { operationKey: id(20), reason: "guest", note: null });
+    for (const [action, command, name] of [["write_off", writeOff, "pilot_commit_write_off"], ["comp", comp, "pilot_commit_pour_comp"]] as const) {
+      mocks.rpc.mockClear(); await POST(request({ action, command }));
+      expect(mocks.rpc).toHaveBeenCalledOnce(); expect(mocks.rpc.mock.calls[0][0]).toBe(name);
+      expect(mocks.rpc.mock.calls[0][1]).toMatchObject({ p_tenant_id: scope.tenantId, p_venue_id: scope.venueId, p_operation_key: id(20), p_command: command });
+    }
   });
   it("does not report a mismatched receipt as a successful stock effect", async () => {
     mocks.rpc.mockResolvedValue({ data: { version: 1, kind: "physical_materialize", ...scope,

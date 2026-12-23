@@ -2,11 +2,16 @@ import { z } from "zod";
 import { custodyId, custodyScopeSchema, sameScope, type CustodyScope } from "./contract";
 import { physicalBottleSchema } from "./physical-command";
 import type { RecoveryStorage } from "./physical-recovery";
+import { compReasonSchema, writeOffReasonSchema } from "./write-off";
 
 export const bottleFormSchema = z.strictObject({
-  bottle: physicalBottleSchema, action: z.enum(["", "open", "pour", "waste", "close", "undo"]),
+  bottle: physicalBottleSchema, action: z.enum(["", "open", "pour", "waste", "close", "undo", "write_off", "sell_bottle"]),
   amount: z.string().max(10), reason: z.string().max(500), sameBottlePresent: z.boolean(),
   preservationMethod: z.enum(["none", "coravin", "argon", "vacuum"]),
+  /** Why a bottle is written off. `reason` above holds its note. */
+  writeOffReason: writeOffReasonSchema.optional(),
+  /** A pour given away. Its operation key is fixed when it is chosen, so every attempt to mark that pour is the same request. */
+  comp: z.strictObject({ operationKey: custodyId, reason: compReasonSchema, note: z.string().max(500) }).optional(),
 });
 export const serviceFormSchema = z.strictObject({ version: z.literal(1), actorUserId: custodyId,
   scope: custodyScopeSchema, selectedId: custodyId.nullable(), forms: z.record(custodyId, bottleFormSchema),
@@ -59,6 +64,12 @@ export function saveServiceForm(storage: RecoveryStorage | null, value: ServiceF
   try { return saveServiceFormAgainst(storage, readServiceFormSnapshot(storage, value.actorUserId, value.scope), value) !== null; }
   catch { return false; }
 }
+/** Applies an edit. A reason belongs to the action it was chosen for, so choosing another action drops it. */
+export function changeBottleForm(current: BottleForm, patch: Partial<BottleForm>): BottleForm {
+  const { writeOffReason, comp, ...rest } = { ...current, ...patch.action !== undefined && patch.action !== current.action ? { writeOffReason: undefined, comp: undefined } : {}, ...patch };
+  return { ...rest, ...(writeOffReason ? { writeOffReason } : {}), ...(comp ? { comp } : {}) };
+}
 export function serviceFormMeaningful(form: BottleForm) {
-  return form.action !== "" || form.amount !== "" || form.reason !== "" || form.sameBottlePresent || form.preservationMethod !== "none";
+  return form.action !== "" || form.amount !== "" || form.reason !== "" || form.sameBottlePresent || form.preservationMethod !== "none"
+    || form.writeOffReason !== undefined || form.comp !== undefined;
 }
