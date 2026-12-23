@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { bottle, id, scope, TestStorage } from "./fixtures.test-helper";
-import { historyFixture } from "./bottle-history.test-helper";
+import type { BottleHistoryEvent } from "./bottle-history";
+import { historyEvent, historyFixture } from "./bottle-history.test-helper";
 import { findInHistory } from "./history-receipt";
 import { canonicalServicePayload, createServiceCommand, previewServiceCommand, type ServiceCommand } from "./physical-command";
 import { physicalRecoveryKey, readPhysicalJournalSnapshot, type PhysicalJournal } from "./physical-recovery";
 import { canonicalPhysicalRequest, type PhysicalRequest } from "./physical-request";
 import { answerEffect, applyAnswer, beginAttempt, clearRejected, isConfirmedKey, noteConfirmed, readLastConfirmed, undoAttempt } from "./service-attempts";
+import { createDisposalCommand } from "./write-off";
 
 const user = id(90), key = physicalRecoveryKey(user, scope, "service");
 const pour = (operation: number, amountMl = 125): PhysicalRequest => ({ version: 1, actorUserId: user, scope, operationKey: id(operation), action: "service",
@@ -83,4 +85,32 @@ it("finds an entry in a bottle's history only by its own key, bottle and result"
   expect(findInHistory(history, request(amount - 1))).toEqual({ state: "different" });
   expect(findInHistory(history, request(amount, id(777)))).toEqual({ state: "absent" });
   expect(findInHistory({ ...history, bottle: { ...history.bottle, bottleId: id(99) } }, request(amount)).state).toBe("different");
+});
+
+describe("an entry's history row has to be that entry", () => {
+  const at = { ...bottle, remainingMl: 625, stateVersion: 2 }, closed = { ...bottle, remainingMl: 0, status: "closed" as const, stateVersion: 3 };
+  const request = (command: ServiceCommand): PhysicalRequest => ({ version: 1, actorUserId: user, scope, operationKey: command.operationKey, action: "service", command });
+  const one = (event: Partial<BottleHistoryEvent>) => { const row = historyEvent(2, { before: at, after: { ...at, remainingMl: 500, stateVersion: 3 }, ...event }); return historyFixture({ bottle: { ...row.after }, events: [historyEvent(), row] }); };
+  const command = createServiceCommand(at, scope, { operationKey: id(202), kind: "pour", amountMl: 125 });
+  it.each([
+    ["another kind of entry", { kind: "waste" as const }],
+    ["another person's entry", { actorRef: id(77) }],
+    ["another level before it", { before: { ...at, remainingMl: 700 } }],
+    ["another version before it", { before: { ...at, stateVersion: 1 } }],
+    ["another level after it", { after: { ...at, remainingMl: 400, stateVersion: 3 } }],
+  ])("doesn't take %s for the pour", (_name, event) => {
+    expect(findInHistory(one({}), request(command)).state).toBe("recorded"); expect(findInHistory(one(event), request(command)).state).toBe("different");
+  });
+  it("tells a whole-bottle sale from a write-off with the same result", () => {
+    const sealed = { ...bottle, status: "sealed" as const, remainingMl: 750, stateVersion: 1 }, after = { ...closed, stateVersion: 2 };
+    const sale: PhysicalRequest = { version: 1, actorUserId: user, scope, operationKey: id(201), action: "write_off", command: createDisposalCommand(sealed, scope, { operationKey: id(201), kind: "sell_bottle" }) };
+    const sold = (kind: "pour" | "write_off") => historyFixture({ bottle: after, events: [historyEvent(1, { kind, before: sealed, after })] });
+    expect(findInHistory(sold("pour"), sale).state).toBe("recorded"); expect(findInHistory(sold("write_off"), sale).state).toBe("different");
+  });
+  it("takes an undo only of the entry it names", () => {
+    const later = { ...bottle, remainingMl: 500, stateVersion: 3 }, back = { ...bottle, remainingMl: 625, stateVersion: 4 };
+    const events = (reversesEventId: string) => historyFixture({ bottle: back, events: [historyEvent(), historyEvent(2, { before: at, after: later }), historyEvent(3, { kind: "undo", before: later, after: back, reversesEventId })] });
+    const undo = request(createServiceCommand(later, scope, { operationKey: id(203), kind: "undo", reversalOfOperationKey: id(202), restoreMl: 125, confirmsSameBottlePresent: true }));
+    expect(findInHistory(events(id(102)), undo).state).toBe("recorded"); expect(findInHistory(events(id(101)), undo).state).toBe("different");
+  });
 });
