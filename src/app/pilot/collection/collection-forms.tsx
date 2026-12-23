@@ -63,6 +63,13 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
         setNotice("The form saved on this device can’t be read. Check again, or keep a copy and start fresh. Nothing was sent.");
       }
     }, [key]);
+    /** True when the saved form is still the one this window holds. Otherwise another window changed it: show it again and do nothing else. */
+    const formCurrent = useCallback(() => {
+        let same = false;
+        try { same = localStorage.getItem(key) === lastRaw.current; } catch { /* Unreadable storage is shown by the recheck. */ }
+        if (!same) { setNotice("This form changed in another window, so nothing was saved or sent. It is shown again now; check it, then go on."); recheckSavedForm(); }
+        return same;
+    }, [key, recheckSavedForm]);
     useEffect(() => { let alive = true; queueMicrotask(() => { if (alive) recheckSavedForm(); }); return () => { alive = false; }; }, [recheckSavedForm]);
     useEffect(() => { const cancel = () => { repairController.current?.abort(); repairController.current = null; setRepairBusy(false); }; window.addEventListener("terroir:session-changed", cancel); return () => { cancel(); window.removeEventListener("terroir:session-changed", cancel); }; }, []);
     async function repairUnreadableForm() {
@@ -80,13 +87,6 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
         event.preventDefault();
         setNotice("This device can’t save your form yet. Stay on this page until it can.");
     } }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [blocked, unreadable]);
-    /** True when the saved form is still the one this window holds. Otherwise another window changed it: show it again and do nothing else. */
-    function formCurrent() {
-        let same = false;
-        try { same = localStorage.getItem(key) === lastRaw.current; } catch { /* Unreadable storage is shown by the recheck. */ }
-        if (!same) { setNotice("This form changed in another window, so nothing was saved or sent. It is shown again now; check it, then go on."); recheckSavedForm(); }
-        return same;
-    }
     function update(patch: Partial<typeof empty>) { if (!accessCurrent() || !formCurrent()) return; const next = { ...draft, ...patch }; setDraft(next); if (Object.keys(problems).length) setNotice(""); setProblems(current => Object.fromEntries(Object.entries(current).filter(([name]) => !(name in patch || name === "parent" && "locationKind" in patch)))); try {
         const raw = JSON.stringify(next);
         localStorage.setItem(key, raw);
@@ -102,7 +102,7 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
     useEffect(()=>{if(!accessCurrent()||!ready||!confirmed||draft.lastConfirmedKey===confirmed.operationKey)return;const kind=confirmed.command.kind;if(kind!=="identity"&&kind!=="location"&&kind!=="add")return;
       const patch=kind==="identity"?{producer:"",wine:"",vintage:"",volume:"750"}:kind==="location"?{locationName:"",parent:""}:{packageId:"",count:"1",addLocation:""};
       queueMicrotask(()=>{if(!accessCurrent()||!formCurrent())return;const next={...draft,...patch,lastConfirmedKey:confirmed.operationKey};try{const raw=JSON.stringify(next);localStorage.setItem(key,raw);if(localStorage.getItem(key)!==raw)throw new Error();lastRaw.current=raw;setDraft(next);setNotice("Recorded. The form is ready for the next one.");}catch{setBlocked(true);setNotice("Your change is recorded, but this device can’t save the form. Fix that before the next change.");}});
-    },[ready,confirmed,draft,key,accessCurrent]);
+    },[ready,confirmed,draft,key,accessCurrent,formCurrent]);
     async function send(step: CollectionStep, event: FormEvent) {
         event.preventDefault();
         if (!accessCurrent() || locked || blocked || !ready || repairBusy) return;
