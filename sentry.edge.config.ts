@@ -6,6 +6,7 @@
  * like `includeLocalVariables` aren't available here.
  */
 import * as Sentry from "@sentry/nextjs";
+import { REPORT_SCRUBBERS } from "./src/lib/observability/scrub-report";
 
 Sentry.init({
   dsn: process.env.SENTRY_DSN,
@@ -14,4 +15,5 @@ Sentry.init({
   // See sentry.server.config.ts for the sendDefaultPii=false rationale.
   sendDefaultPii: false,
   enableLogs: true,
+  ...REPORT_SCRUBBERS,
 });

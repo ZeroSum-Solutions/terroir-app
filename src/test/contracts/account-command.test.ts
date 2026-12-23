@@ -13,7 +13,7 @@ import { runBounded } from "../bounded-child";
 
 const EMAIL = "staff@example.test";
 const HASH = "synthetic_hash_0123456789";
-const LINK = `http://127.0.0.1:3140/login/reset?token_hash=${HASH}`;
+const LINK = `http://127.0.0.1:3140/login/reset#token_hash=${HASH}`;
 const ACTION_LINK = "http://127.0.0.1:58321/auth/v1/verify?token=synthetic";
 
 let home: string;

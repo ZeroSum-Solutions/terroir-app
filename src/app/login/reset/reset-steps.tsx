@@ -6,42 +6,58 @@ import { NEW_PASSWORD_MIN } from "@/lib/pilot/account-contract";
 import { announcePilotSessionChange, askOtherTabsToRecheck } from "@/lib/pilot/navigation-events";
 import { FormError, inputClassName, labelClassName, linkClassName, primaryClassName, SubmitButton } from "../auth-ui";
 import { postRecovery, readRecovery } from "../recovery-client";
+import { takeLinkToken } from "./link-token";
 
 type Step =
   | { name: "checking" }
   | { name: "continue"; tokenHash: string }
   | { name: "password"; email: string }
   | { name: "unread" }
-  | { name: "ended"; message: string }
+  | { name: "ended"; heading?: string; message: string }
   | { name: "devices" };
 
 const SIGN_IN_AGAIN = "/login?reset_done=1";
-const NO_LINK = "This page opens from the link in your password email.";
+const NO_LINK = { name: "ended", heading: "Open the link in your email", message: "This page needs the link from your newest password email. If you used that link already, ask for a new one." } as const;
 /** Refusals after which only a new link helps. */
 const ENDED: ReadonlySet<RecoveryRefusal> = new Set(["LINK_INVALID", "LINK_REQUIRED"]);
 const headingClassName = "font-serif text-heading-sm tracking-tight text-ink outline-none";
 const bodyClassName = "mt-xs text-body-sm text-ink-soft";
 
-export function ResetSteps({ tokenHash }: { tokenHash: string | null }) {
-  const [step, setStep] = useState<Step>(tokenHash ? { name: "continue", tokenHash } : { name: "checking" });
+export function ResetSteps() {
+  const [step, setStep] = useState<Step>({ name: "checking" });
   const [checks, setChecks] = useState(0);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const inFlight = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const opened = useRef(step.name);
+  /** Read once: the address is clean from then on, also when React runs the effect again. */
+  const link = useRef<string | null>(undefined);
 
-  // Continue takes the used token out of the address, so a refresh lands here without one.
   useEffect(() => {
-    if (tokenHash) return;
+    if (link.current === undefined) link.current = takeLinkToken();
+    if (link.current) { setStep({ name: "continue", tokenHash: link.current }); return; }
     let current = true;
     void readRecovery().then((open) => {
       if (!current) return;
       if (!open) setStep({ name: "unread" });
-      else setStep(open.ready ? { name: "password", email: open.email } : { name: "ended", message: NO_LINK });
+      else setStep(open.ready ? { name: "password", email: open.email } : NO_LINK);
     });
     return () => { current = false; };
-  }, [tokenHash, checks]);
+  }, [checks]);
+
+  // A link pasted into this page changes only the fragment, so the page does not load again.
+  useEffect(() => {
+    const pasted = () => {
+      const tokenHash = takeLinkToken();
+      if (!tokenHash) return;
+      link.current = tokenHash;
+      setError(undefined);
+      setStep({ name: "continue", tokenHash });
+    };
+    window.addEventListener("hashchange", pasted);
+    return () => window.removeEventListener("hashchange", pasted);
+  }, []);
 
   // A new step replaces the control that had focus, so focus moves to what it says.
   useEffect(() => {
@@ -72,8 +88,6 @@ export function ResetSteps({ tokenHash }: { tokenHash: string | null }) {
     event.preventDefault();
     void run(async () => {
       const answer = await postRecovery("/verify", { tokenHash: token });
-      // Spent or dead either way, except when Auth never answered: keep it out of history and bookmarks.
-      if (answer.ok || ENDED.has(answer.code)) window.history.replaceState(null, "", "/login/reset");
       if (!answer.ok) return answer.code;
       if (answer.body.ready !== true) return "UNAVAILABLE";
       setStep({ name: "password", email: typeof answer.body.email === "string" ? answer.body.email : "" });
@@ -186,7 +200,7 @@ export function ResetSteps({ tokenHash }: { tokenHash: string | null }) {
 
   return (
     <>
-      <h1 ref={heading} tabIndex={-1} className={headingClassName}>You need a new link</h1>
+      <h1 ref={heading} tabIndex={-1} className={headingClassName}>{step.heading ?? "You need a new link"}</h1>
       <p className={bodyClassName}>{step.message}</p>
       <a href="/login/forgot" className={`mt-lg ${primaryClassName}`}>Ask for a new link</a>
       <a href="/login" className={`mt-sm ${linkClassName}`}>Back to sign in</a>

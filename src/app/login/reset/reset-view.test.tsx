@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as navigation from "@/lib/pilot/navigation-events";
@@ -26,10 +26,12 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function open(params: Record<string, string | string[]> = { token_hash: TOKEN }) {
-  const view = await ResetView({ searchParams: Promise.resolve(params) });
-  await act(async () => root.render(view));
+const LINK = `#token_hash=${TOKEN}`;
+async function open(address = LINK) {
+  window.history.replaceState(null, "", `/login/reset${address}`);
+  await act(async () => root.render(<ResetView />));
 }
+const address = () => window.location.pathname + window.location.search + window.location.hash;
 async function submit(answer: Response) {
   fetch.mockResolvedValueOnce(answer);
   await act(async () => { container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
@@ -50,17 +52,53 @@ describe("the page an emailed link opens", () => {
     expect(resetMetadata.referrer).toBe("no-referrer");
   });
 
-  it.each([[{}], [{ token_hash: "short" }], [{ token_hash: [TOKEN, TOKEN] }], [{ token_hash: "<script>alert(1)</script>" }]])("offers a new link when the address has no usable token and no reset is open: %j", async (params) => {
+  it.each([["the email's link", LINK], ["an old link, with its token in the query", `?token_hash=${TOKEN}`]])("takes the token of %s out of the address before anything else happens, and still uses it", async (_name, link) => {
+    await open(link);
+    expect(address()).toBe("/login/reset");
+    expect(container.innerHTML).not.toContain(TOKEN);
+    expect(fetch).not.toHaveBeenCalled();
+    await submit(Response.json({ ready: true, email: null }));
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/pilot/session/recovery/verify", expect.objectContaining({ body: JSON.stringify({ tokenHash: TOKEN }) }));
+  });
+
+  it("keeps the token when React runs its effects twice", async () => {
+    window.history.replaceState(null, "", `/login/reset${LINK}`);
+    await act(async () => root.render(<StrictMode><ResetView /></StrictMode>));
+    expect(container.querySelector('button[type="submit"]')!.textContent).toBe("Continue");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("tells the router as well, once it listens, so it cannot write the token back", async () => {
+    vi.useFakeTimers();
+    try {
+      await open();
+      const replace = vi.spyOn(window.history, "replaceState");
+      vi.runOnlyPendingTimers();
+      expect(replace).toHaveBeenCalledExactlyOnceWith(null, "", "/login/reset");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("takes a link that is pasted into the open page, which does not load again", async () => {
     fetch.mockResolvedValueOnce(Response.json({ ready: false, email: null }));
-    await open(params as Record<string, string>);
-    expect(heading()).toBe("You need a new link");
+    await open("");
+    window.history.replaceState(null, "", `/login/reset${LINK}`);
+    await act(async () => { window.dispatchEvent(new Event("hashchange")); });
+    expect(address()).toBe("/login/reset");
+    expect(container.querySelector('button[type="submit"]')!.textContent).toBe("Continue");
+  });
+
+  it.each(["", "#token_hash=short", `#token_hash=${TOKEN}&token_hash=${TOKEN}`, "#token_hash=%3Cscript%3Ealert(1)%3C/script%3E"])("asks for the email's link when the address has no usable token and no reset is open: %s", async (link) => {
+    fetch.mockResolvedValueOnce(Response.json({ ready: false, email: null }));
+    await open(link);
+    expect(address()).toBe("/login/reset");
+    expect(heading()).toBe("Open the link in your email");
     expect(container.querySelector('a[href="/login/forgot"]')!.textContent).toBe("Ask for a new link");
     expect(container.querySelector("form")).toBeNull();
   });
 
   it("returns to the password step after a refresh while the reset is open", async () => {
     fetch.mockResolvedValueOnce(Response.json({ ready: true, email: "guest@example.test" }));
-    await open({});
+    await open("");
     expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/pilot/session/recovery", expect.not.objectContaining({ method: "POST" }));
     expect(heading()).toBe("Choose a new password");
     expect(container.textContent).toContain("guest@example.test");
@@ -69,7 +107,7 @@ describe("the page an emailed link opens", () => {
 
   it("says when it could not check, rather than that the link is gone", async () => {
     fetch.mockRejectedValueOnce(new Error("offline"));
-    await open({});
+    await open("");
     expect(heading()).toBe("We couldn't check your reset");
     expect(document.activeElement).toBe(container.querySelector("h1"));
     expect(container.querySelector('a[href="/login/forgot"]')).not.toBeNull();
@@ -80,11 +118,9 @@ describe("the page an emailed link opens", () => {
   });
 
   it("goes from Continue to the new password to sign-in", async () => {
-    const replace = vi.spyOn(window.history, "replaceState");
     await open();
     await submit(Response.json({ ready: true, email: "guest@example.test" }));
     expect(fetch).toHaveBeenLastCalledWith("/api/pilot/session/recovery/verify", expect.objectContaining({ method: "POST", body: JSON.stringify({ tokenHash: TOKEN }) }));
-    expect(replace).toHaveBeenCalledWith(null, "", "/login/reset");
     expect(heading()).toBe("Choose a new password");
     expect(document.activeElement).toBe(container.querySelector("h1"));
     expect(container.textContent).toContain("guest@example.test");
@@ -117,12 +153,13 @@ describe("the page an emailed link opens", () => {
   });
 
   it("keeps the link when Auth could not be reached", async () => {
-    const replace = vi.spyOn(window.history, "replaceState");
     await open();
     await submit(refusal("UNAVAILABLE", 503));
-    expect(replace).not.toHaveBeenCalled();
     expect(container.querySelector('button[type="submit"]')!.textContent).toBe("Continue");
     expect(container.querySelector('[role="alert"]')!.textContent).toMatch(/isn't available right now/);
+    await submit(Response.json({ ready: true, email: null }));
+    expect(fetch).toHaveBeenLastCalledWith("/api/pilot/session/recovery/verify", expect.objectContaining({ body: JSON.stringify({ tokenHash: TOKEN }) }));
+    expect(heading()).toBe("Choose a new password");
   });
 
   it("does not claim either way when the answer to a save is lost", async () => {

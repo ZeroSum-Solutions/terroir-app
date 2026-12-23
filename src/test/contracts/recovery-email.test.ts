@@ -11,8 +11,8 @@ const read = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8"
 const template = read("supabase/templates/recovery.html");
 
 describe("the password recovery email", () => {
-  it("links once, to the app's reset page with the token hash", () => {
-    expect([...template.matchAll(/href="([^"]+)"/g)].map((match) => match[1])).toEqual(["{{ .SiteURL }}/login/reset?token_hash={{ .TokenHash }}"]);
+  it("links once, to the app's reset page, with the token where no server sees it", () => {
+    expect([...template.matchAll(/href="([^"]+)"/g)].map((match) => match[1])).toEqual(["{{ .SiteURL }}/login/reset#token_hash={{ .TokenHash }}"]);
   });
 
   it("carries no Auth link that a mail scanner could spend, no code and no outside file", () => {

@@ -78,13 +78,13 @@ export function openLinkFolder(home) {
   };
 }
 
-/** The app's own page, never Auth's action link: that one is spent by whatever opens it first. */
+/** The app's own page, never Auth's action link: that one is spent by whatever opens it first. No server sees a fragment. */
 async function makeLink(admin, email, writeLink) {
   const { data, error } = await admin.generateLink({ type: "recovery", email });
   if (error) throw new Error(`The link was not made (${why(error)}).`);
   const token = data.properties?.hashed_token;
   if (typeof token !== "string" || !TOKEN_HASH.test(token)) throw new Error("The link was not made (Auth returned no usable token).");
-  return writeLink(`${CANDIDATE.app}/login/reset?token_hash=${token}`);
+  return writeLink(`${CANDIDATE.app}/login/reset#token_hash=${token}`);
 }
 
 const HANDOVER = "It works once, for one hour. Give it to that person only, then delete the file.";
