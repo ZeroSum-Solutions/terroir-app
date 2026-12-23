@@ -2,6 +2,7 @@ import { after } from "next/server";
 import { z } from "zod";
 
 import { isSameOrigin, type AuthFailure } from "@/lib/auth/session-http";
+import { passwordResetOn } from "@/lib/auth/password-reset-switch";
 import { noteFailure } from "@/lib/observability/note-failure";
 
 import { createRecoveryAuth, NO_STORE, overLimit, readRecoveryBody, refuse, type RecoveryAuth } from "./recovery-http";
@@ -28,6 +29,7 @@ async function sendRecoveryEmail(auth: RecoveryAuth, email: string): Promise<voi
 export async function recoveryRequestRoute(request: Request, deps: Deps = { auth: createRecoveryAuth, later: after }): Promise<Response> {
   try {
     if (!isSameOrigin(request)) return refuse("NOT_ALLOWED");
+    if (!passwordResetOn()) return refuse("NOT_OFFERED");
     const body = await readRecoveryBody(request, requestSchema, "EMAIL_INVALID");
     if ("response" in body) return body.response;
     const limited = overLimit(request, "request");

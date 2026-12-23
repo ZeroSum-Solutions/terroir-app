@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { END_OTHER_SESSIONS, newPasswordProblem, RECOVERY_REFUSALS, type RecoveryRefusal } from "@/app/api/pilot/session/recovery/recovery-messages";
-import { NEW_PASSWORD_MIN } from "@/lib/pilot/account-contract";
+import { END_OTHER_SESSIONS, newPasswordProblem, OTHER_SIGN_INS, RECOVERY_REFUSALS, type RecoveryRefusal } from "@/app/api/pilot/session/recovery/recovery-messages";
+import { ACCESS_LINGERS, NEW_PASSWORD_MIN } from "@/lib/pilot/account-contract";
 import { announcePilotSessionChange, askOtherTabsToRecheck } from "@/lib/pilot/navigation-events";
 import { FormError, inputClassName, labelClassName, linkClassName, primaryClassName, SubmitButton } from "../auth-ui";
 import { postRecovery } from "../recovery-client";
@@ -11,12 +11,17 @@ import { takeLinkToken } from "./link-token";
 type Step =
   | { name: "checking" }
   | { name: "password" }
-  | { name: "ended"; heading?: string; message: string }
+  | { name: "ended"; heading: string; message: string; signIn?: boolean }
   | { name: "done"; signedOut: boolean };
 
 const NO_LINK = { name: "ended", heading: "Open the link in your email", message: "This page needs the link from your newest password email. If you used that link already, ask for a new one." } as const;
 /** Refusals that leave the link spent or dead: only a new link helps. The others leave the form to try again. */
-const ENDED: ReadonlySet<RecoveryRefusal> = new Set(["LINK_INVALID", "PASSWORD_WEAK", "PASSWORD_SAME", "PASSWORD_UNCONFIRMED"]);
+const ENDED: ReadonlySet<RecoveryRefusal> = new Set(["LINK_INVALID", "ACCOUNT_BLOCKED", "PASSWORD_WEAK", "PASSWORD_SAME", "PASSWORD_UNCONFIRMED"]);
+/** What to do first differs: after these two, signing in may already work, so it comes before a new link. */
+const ENDED_HEADING: Partial<Record<RecoveryRefusal, string>> = {
+  PASSWORD_SAME: "That's already your password", PASSWORD_UNCONFIRMED: "Try signing in", ACCOUNT_BLOCKED: "This account can't be used",
+};
+const SIGN_IN_FIRST: ReadonlySet<RecoveryRefusal> = new Set(["PASSWORD_SAME", "PASSWORD_UNCONFIRMED", "ACCOUNT_BLOCKED"]);
 const headingClassName = "font-serif text-heading-sm tracking-tight text-ink outline-none";
 const bodyClassName = "mt-xs text-body-sm text-ink-soft";
 
@@ -94,11 +99,17 @@ export function ResetSteps() {
     // The change may have been made and this browser signed out, so other tabs ask the server.
     if (refusal === "PASSWORD_UNCONFIRMED") askOtherTabsToRecheck();
     link.current = null;
-    setStep({ name: "ended", message: RECOVERY_REFUSALS[refusal].message });
+    setStep({ name: "ended", heading: ENDED_HEADING[refusal] ?? "You need a new link", message: RECOVERY_REFUSALS[refusal].message, signIn: SIGN_IN_FIRST.has(refusal) });
   }
 
   if (step.name === "checking") {
-    return <h1 ref={heading} tabIndex={-1} className={headingClassName}>Set a new password</h1>;
+    return (
+      <>
+        <h1 ref={heading} tabIndex={-1} className={headingClassName}>Set a new password</h1>
+        <noscript><p className={bodyClassName}>This page needs JavaScript. Turn it on, then open the link in your email again.</p></noscript>
+        <a href="/login" className={`mt-sm ${linkClassName}`}>Back to sign in</a>
+      </>
+    );
   }
 
   if (step.name === "password") {
@@ -106,7 +117,7 @@ export function ResetSteps() {
     return (
       <>
         <h1 ref={heading} tabIndex={-1} className={headingClassName}>Choose a new password</h1>
-        <p className={bodyClassName}>The link works once, so finish on this device. Saving it also ends other sign-ins of this account.</p>
+        <p className={bodyClassName}>The link works once, so finish on this device. {OTHER_SIGN_INS}</p>
         <form action="/login/reset" method="post" onSubmit={save} aria-busy={pending} className="mt-lg flex flex-col gap-md">
           <div className="flex flex-col gap-xs">
             <label htmlFor="reset-password" className={labelClassName}>New password</label>
@@ -134,7 +145,7 @@ export function ResetSteps() {
       <>
         <h1 ref={heading} tabIndex={-1} className={headingClassName}>Your password is changed</h1>
         <p className={bodyClassName}>
-          {step.signedOut ? "Sign in with the new one." : `We couldn't confirm that other devices were signed out. To end them, ${END_OTHER_SESSIONS}.`}
+          {step.signedOut ? `Sign in with the new one. ${ACCESS_LINGERS}` : `We couldn't confirm that every device was signed out. To do that, ${END_OTHER_SESSIONS}.`}
         </p>
         <a href="/login" className={`mt-lg ${primaryClassName}`}>Sign in</a>
       </>
@@ -143,10 +154,19 @@ export function ResetSteps() {
 
   return (
     <>
-      <h1 ref={heading} tabIndex={-1} className={headingClassName}>{step.heading ?? "You need a new link"}</h1>
+      <h1 ref={heading} tabIndex={-1} className={headingClassName}>{step.heading}</h1>
       <p className={bodyClassName}>{step.message}</p>
-      <a href="/login/forgot" className={`mt-lg ${primaryClassName}`}>Ask for a new link</a>
-      <a href="/login" className={`mt-sm ${linkClassName}`}>Back to sign in</a>
+      {step.signIn ? (
+        <>
+          <a href="/login" className={`mt-lg ${primaryClassName}`}>Sign in</a>
+          <a href="/login/forgot" className={`mt-sm ${linkClassName}`}>Ask for a new link</a>
+        </>
+      ) : (
+        <>
+          <a href="/login/forgot" className={`mt-lg ${primaryClassName}`}>Ask for a new link</a>
+          <a href="/login" className={`mt-sm ${linkClassName}`}>Back to sign in</a>
+        </>
+      )}
     </>
   );
 }

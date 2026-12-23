@@ -280,3 +280,13 @@ doesn't wait for calls that are already running, and `pnpm db:migrate` doesn't e
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
 - [ ] Explicit product-owner approval recorded before promotion or enabling any live LLM provider.
 
+## Turning password reset on
+
+Password reset is off until `TERROIR_PASSWORD_RESET=on` is set on the server. With it off, sign-in shows no
+"Forgot your password?" link and `/login/forgot` says who to ask. Before you turn it on in an environment:
+
+1. Set Auth's site URL to the address people open. The emailed link is built from it (`supabase/templates/recovery.html`).
+2. Set the recovery email subject and template to the ones in `supabase/config.toml`. A stack that was started before
+   that template existed keeps its old email. The local bootstrap installs it only on a new, empty stack.
+3. Set up a mail service in Auth and send a reset to a test address outside your own team. The app cannot see whether
+   mail arrives: a failed send appears only in the server log.

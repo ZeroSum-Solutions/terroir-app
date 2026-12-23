@@ -98,6 +98,15 @@ describe("asking for a reset link", () => {
     expect(log).not.toHaveBeenCalled();
   });
 
+  it.each(["", "off", "true"])("is off unless the environment says it is ready (%j), and says who to ask", async (value) => {
+    vi.stubEnv("TERROIR_PASSWORD_RESET", value);
+    const { later, deps } = setUp();
+    const response = await recoveryRequestRoute(post("", { email: EMAIL }), deps);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: "NOT_OFFERED" });
+    expect(later).toHaveLength(0);
+  });
+
   it("says reset isn't available when the app has no Auth settings", async () => {
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");
     const later = vi.fn();

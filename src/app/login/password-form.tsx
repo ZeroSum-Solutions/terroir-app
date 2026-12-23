@@ -25,10 +25,12 @@ export function normalizePostLoginPath(next: string): string {
     : "/pilot";
 }
 
-export function PasswordForm({ nextPath, initialError, footer }: {
+export function PasswordForm({ nextPath, initialError, footer, passwordReset = false }: {
   nextPath: string;
   initialError?: string;
   footer?: ReactNode;
+  /** Only where reset links can be delivered. */
+  passwordReset?: boolean;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(initialError);
@@ -98,7 +100,7 @@ export function PasswordForm({ nextPath, initialError, footer }: {
       {error && <FormError id="login-error">{error}</FormError>}
       <SubmitButton pending={pending} pendingLabel="Signing in…">Sign in</SubmitButton>
       {footer}
-      <a href="/login/forgot" className={`${linkClassName} self-start`}>Forgot your password?</a>
+      {passwordReset && <a href="/login/forgot" className={`${linkClassName} self-start`}>Forgot your password?</a>}
     </form>
   );
 }

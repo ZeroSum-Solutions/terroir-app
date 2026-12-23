@@ -61,6 +61,7 @@ describe("saving the new password", () => {
   it.each([
     ["Auth's own limit", { status: 429, code: "over_request_rate_limit" }, "TOO_MANY"],
     ["a link already used", { status: 403, code: "otp_expired" }, "LINK_INVALID"],
+    ["a blocked account", { status: 403, code: "user_banned" }, "ACCOUNT_BLOCKED"],
     ["an outage", { status: 503 }, "UNAVAILABLE"],
     ["a code that says nothing about the link", { code: "otp_disabled", status: 422 }, "UNAVAILABLE"],
   ])("says what happened when Auth answers %s for the link, and changes nothing", async (_name, error, code) => {
@@ -73,6 +74,7 @@ describe("saving the new password", () => {
   it.each([
     ["the old password again", refusal(422, "same_password"), 422, "PASSWORD_SAME"],
     ["a weak password", refusal(422, "weak_password"), 422, "PASSWORD_WEAK"],
+    ["a blocked account", refusal(403, "user_banned"), 403, "ACCOUNT_BLOCKED"],
     ["an outage", refusal(503), 503, "PASSWORD_UNCONFIRMED"],
     ["a refusal that is not Auth's own", refusal(403), 503, "PASSWORD_UNCONFIRMED"],
     ["no answer", () => Promise.reject(new Error("offline")), 503, "PASSWORD_UNCONFIRMED"],
@@ -114,6 +116,12 @@ describe("the ordinary session in this browser", () => {
     await save();
     expect(sent().slice(2)).toEqual([["GET user", other.access], [LOCAL, other.access]]);
     expect(jar.getAll()).toEqual([{ name: "unrelated", value: "1" }]);
+  });
+
+  it("does not say every device is signed out when this browser could not forget its own sign-in", async () => {
+    await signInAs(victim);
+    vi.spyOn(jar, "set").mockImplementation(() => { throw new Error("no cookies here"); });
+    expect(await (await save()).json()).toEqual({ changed: true, signedOut: false });
   });
 
   it("is forgotten here even when Auth cannot end it", async () => {

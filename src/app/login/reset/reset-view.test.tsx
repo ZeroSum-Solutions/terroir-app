@@ -64,6 +64,7 @@ describe("the page an emailed link opens", () => {
   it("promises only what the server confirms: it does not say every device is signed out", async () => {
     await open();
     expect(container.textContent).not.toMatch(/everywhere/i);
+    expect(container.textContent).toContain("can keep some access for up to an hour");
   });
 
   it("takes the token out of the address", async () => {
@@ -122,6 +123,13 @@ describe("saving", () => {
     expect(container.querySelector('a[href="/login/forgot"]')).not.toBeNull();
     expect(container.querySelector("form")).toBeNull();
     expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it.each([["the password it already has", refusal("PASSWORD_SAME", 422)], ["a change it could not confirm", refusal("PASSWORD_UNCONFIRMED", 503)], ["a blocked account", refusal("ACCOUNT_BLOCKED", 403)]])("offers signing in first after %s", async (_name, answer) => {
+    await open();
+    await save(answer);
+    expect(heading()).not.toBe("You need a new link");
+    expect(container.querySelector("a")!.getAttribute("href")).toBe("/login");
   });
 
   it("asks other windows to look again when it could not tell whether the password changed", async () => {

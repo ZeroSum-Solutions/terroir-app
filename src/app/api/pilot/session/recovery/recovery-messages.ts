@@ -1,7 +1,10 @@
-import { NEW_PASSWORD_MAX_BYTES, NEW_PASSWORD_MIN } from "@/lib/pilot/account-contract";
+import { ACCESS_LINGERS, NEW_PASSWORD_MAX_BYTES, NEW_PASSWORD_MIN } from "@/lib/pilot/account-contract";
 
 /** Where to end sessions that a reset may have left. The words are the button's own, on `/pilot/account`. */
 export const END_OTHER_SESSIONS = "sign in, open Account and choose “Sign out on every device”";
+
+/** What saving does to the account's other sign-ins. A token already handed out works until it runs out. */
+export const OTHER_SIGN_INS = `Saving it also signs out your other devices. ${ACCESS_LINGERS}`;
 
 /** Every answer the password recovery routes give, in the words the pages show. The browser imports it too. */
 export const RECOVERY_REFUSALS = {
@@ -10,6 +13,8 @@ export const RECOVERY_REFUSALS = {
   EMAIL_INVALID: { status: 400, message: "Enter a valid email address." },
   TOO_MANY: { status: 429, message: "Too many attempts. Wait a minute, then try again." },
   UNAVAILABLE: { status: 503, message: "Password reset isn't available right now. Try again in a few minutes." },
+  NOT_OFFERED: { status: 503, message: "Password reset by email isn't set up here. Ask the owner of your venue's account to help you sign in." },
+  ACCOUNT_BLOCKED: { status: 403, message: "This account can't be used right now, and a new link won't change that. Ask the owner of your venue's account." },
   LINK_INVALID: { status: 410, message: "This link has expired or was already used." },
   PASSWORD_SHORT: { status: 400, message: `Use at least ${NEW_PASSWORD_MIN} characters.` },
   PASSWORD_LONG: { status: 400, message: "That password is too long. Use a shorter one." },

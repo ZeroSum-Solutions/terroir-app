@@ -13,12 +13,13 @@ const passwordSchema = z.object({
   confirm: z.string().max(1024),
 }).strict();
 
-/** Auth's own words for a link, or an account, that will not work again. Any other code is a fault to look into. */
-const DEAD_LINK: ReadonlySet<string | undefined> = new Set(["otp_expired", "user_banned"]);
+/** Auth's own word for a link that will not work again. Any other code is a fault to look into. */
+const DEAD_LINK = "otp_expired";
 
-/** Once the link is spent, the person needs a new one whatever went wrong, so only these two are told apart. */
+/** Once the link is spent, the person needs a new one whatever went wrong, so only these are told apart. */
 function refusalAfterLink(error: AuthFailure): RecoveryRefusal {
   if (error.code === "same_password") return "PASSWORD_SAME";
+  if (error.code === "user_banned") return "ACCOUNT_BLOCKED";
   return error.code === "weak_password" ? "PASSWORD_WEAK" : "PASSWORD_UNCONFIRMED";
 }
 
@@ -55,7 +56,8 @@ export async function recoveryPasswordRoute(request: Request, deps: { auth: () =
       noteFailure(error);
       const kind = classifyAuthError(error);
       if (kind === 429) return refuse("TOO_MANY");
-      return refuse(kind !== 503 && (DEAD_LINK.has(error.code) || isSessionEnded(error)) ? "LINK_INVALID" : "UNAVAILABLE");
+      if (error.code === "user_banned") return refuse("ACCOUNT_BLOCKED");
+      return refuse(kind !== 503 && (error.code === DEAD_LINK || isSessionEnded(error)) ? "LINK_INVALID" : "UNAVAILABLE");
     }
     if (!data.session) return refuse("LINK_INVALID");
     token = data.session.access_token;
@@ -69,8 +71,8 @@ export async function recoveryPasswordRoute(request: Request, deps: { auth: () =
 
     // The password is changed from here on, so nothing below may answer that it was not.
     const signedOut = await endSessions(token, "global").then((error) => error === null, () => false);
-    await signOutHere().catch(() => undefined);
-    return Response.json({ changed: true, signedOut }, { headers: NO_STORE });
+    const clearedHere = await signOutHere().then(() => true, (error: unknown) => { noteFailure(error); return false; });
+    return Response.json({ changed: true, signedOut: signedOut && clearedHere }, { headers: NO_STORE });
   } catch (error) {
     noteFailure(error);
     if (token) await endSessions(token, "local").catch(() => undefined);

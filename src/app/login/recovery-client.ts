@@ -4,7 +4,9 @@ export type RecoveryAnswer = { ok: true; body: Record<string, unknown> } | { ok:
 
 const RECOVERY_API = "/api/pilot/session/recovery";
 
-/** Posts one recovery step. Anything but a clear yes or a listed refusal is `unclear`. */
+const TIMEOUT_MS = 30_000;
+
+/** Posts one recovery step. No answer in time, and anything but a clear yes or a listed refusal is `unclear`. */
 export async function postRecovery(step: "" | "/password", payload: Record<string, string>, unclear: RecoveryRefusal = "UNAVAILABLE"): Promise<RecoveryAnswer> {
   try {
     const response = await fetch(`${RECOVERY_API}${step}`, {
@@ -13,6 +15,7 @@ export async function postRecovery(step: "" | "/password", payload: Record<strin
       credentials: "same-origin",
       cache: "no-store",
       redirect: "error",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
       body: JSON.stringify(payload),
     });
     const body: unknown = await response.json();

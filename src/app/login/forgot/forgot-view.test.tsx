@@ -10,7 +10,7 @@ beforeEach(async () => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   container = document.body.appendChild(document.createElement("div"));
   root = createRoot(container);
-  await act(async () => root.render(<ForgotView />));
+  await act(async () => root.render(<ForgotView offered />));
 });
 afterEach(async () => { await act(async () => root.unmount()); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
 
@@ -24,12 +24,14 @@ async function send(email: string, response: () => Response | Promise<Response>)
 
 describe("the forgotten-password page", () => {
   it("needs no script to stay safe: a POST form, labelled, with no server action", () => {
-    const html = renderToStaticMarkup(<ForgotView />);
+    const html = renderToStaticMarkup(<ForgotView offered />);
     expect(html).toContain('action="/login/forgot"');
     expect(html).toContain('method="post"');
     expect(html).toContain('for="forgot-email"');
     expect(html).toContain('href="/login"');
     expect(html).not.toContain("$ACTION_");
+    expect(html).toMatch(/<button type="submit" disabled=""/);
+    expect(html).toContain("needs JavaScript");
   });
 
   it("says the same thing for every accepted address and claims no account exists", async () => {
@@ -40,12 +42,28 @@ describe("the forgotten-password page", () => {
       const status = container.querySelector('[role="status"]')!;
       expect(document.activeElement).toBe(status.querySelector("h1"));
       expect(status.textContent).toContain("If ");
-      words.push(status.textContent!.replace(email, "ADDRESS"));
+      expect(status.textContent).not.toContain(email);
+      words.push(status.textContent!.replace(`${email[0]}•••`, "ADDRESS"));
       await act(async () => root.unmount());
       root = createRoot(container);
-      await act(async () => root.render(<ForgotView />));
+      await act(async () => root.render(<ForgotView offered />));
     }
     expect(words[1]).toBe(words[0]);
+  });
+
+  it("lets a person correct a wrong address, with the field in focus and empty", async () => {
+    await send("wrong@example.test", () => Response.json({ accepted: true }));
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[type="button"]')!.click(); });
+    const field = container.querySelector<HTMLInputElement>('[name="email"]')!;
+    expect(field.value).toBe("");
+    expect(document.activeElement).toBe(field);
+  });
+
+  it("offers no form where reset is off, and says who to ask", () => {
+    const html = renderToStaticMarkup(<ForgotView offered={false} />);
+    expect(html).not.toContain("<form");
+    expect(html).toContain("Ask the owner");
+    expect(html).toContain('href="/login"');
   });
 
   it.each([
