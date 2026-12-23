@@ -102,7 +102,7 @@ const historySchema = z.object({
   scope: scopeSchema, retired: z.boolean(),
   bottle: bottleStateSchema.extend({ bottleId: z.string(), lotId: z.string(), capturedCapacityMl: z.number() }),
   events: z.array(z.object({
-    eventId: z.string(), kind: z.enum(["open", "pour", "waste", "close", "undo", "count", "move"]),
+    eventId: z.string(), kind: z.enum(["open", "pour", "waste", "close", "undo", "count", "move", "write_off"]),
     custodyLocationId: z.string(), occurredAt: z.string(), recordedAt: z.string(),
     before: bottleStateSchema, after: bottleStateSchema, reversesEventId: z.string().nullable(),
   })),
