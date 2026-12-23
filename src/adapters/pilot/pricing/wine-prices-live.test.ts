@@ -52,8 +52,21 @@ describe.skipIf(!runLive).sequential("selling prices against the live schema, RL
       expect(await refusal(save(owner, "4000", null))).toBe("LIST_CURRENCY_NOT_SET");
       const settings = { timeZone: "Europe/Paris", dayStartHour: 5, currency: "EUR" as const };
       await saveVenueSettings(owner, { requestKey: randomUUID(), ...scope, expectedVersion: 0, settings });
+      // The first price and a change of currency sent together, before any price holds the currency: one of the two is
+      // refused, and never is a price in a currency the venue has left. Nothing here forces the two to overlap.
+      const [currencyChange, firstPrice] = await Promise.all([
+        refusal(saveVenueSettings(owner, { requestKey: randomUUID(), ...scope, expectedVersion: 1, settings: { ...settings, currency: "USD" } })),
+        refusal(save(partner, "4000", null)),
+      ]);
+      expect([["saved", "LIST_CURRENCY_CHANGED"], ["VENUE_CURRENCY_IN_USE", "saved"]]).toContainEqual([currencyChange, firstPrice]);
+      let version = 1;
+      if (currencyChange === "saved") {
+        await saveVenueSettings(owner, { requestKey: randomUUID(), ...scope, expectedVersion: 2, settings });
+        version = 3;
+        expect(await refusal(save(partner, "4000", null))).toBe("saved");
+      }
 
-      let newest: string | null = null;
+      let newest = (await readWinePrices(owner, scope, [wine.packageId])).prices[0].newestPriceId;
       for (let round = 0; round < ROUNDS; round += 1) {
         const amounts = [String(4000 + round * 10 + 1), String(4000 + round * 10 + 2)];
         const answers = await Promise.all([refusal(save(owner, amounts[0], newest)), refusal(save(partner, amounts[1], newest))]);
@@ -64,7 +77,7 @@ describe.skipIf(!runLive).sequential("selling prices against the live schema, RL
         newest = series.newestPriceId;
       }
       expect(ownerQuery(`select ordinal || ':' || (previous_price_id is not null) from public.pilot_wine_prices where owner_tenant_id = ${sqlLiteral(scope.businessId)}::uuid order by ordinal`))
-        .toEqual(["1:false", "2:true", "3:true", "4:true", "5:true"]);
+        .toEqual(["1:false", "2:true", "3:true", "4:true", "5:true", "6:true"]);
 
       const seen = await readWinePrices(server, scope, [wine.packageId]);
       expect(seen).toMatchObject({ canEdit: false, currency: "EUR", timeZone: "Europe/Paris" });
@@ -73,7 +86,7 @@ describe.skipIf(!runLive).sequential("selling prices against the live schema, RL
       expect(await refusal(save(server, "9900", newest))).toBe("SETUP_NOT_OWNER");
       expect(await refusal(readWinePrices(receiver, scope, [wine.packageId]))).toBe("LIST_DENIED");
       expect((await owner.from("pilot_wine_prices" as never).select("id")).error?.code).toBe("42501");
-      expect(await refusal(saveVenueSettings(owner, { requestKey: randomUUID(), ...scope, expectedVersion: 1, settings: { ...settings, currency: "USD" } }))).toBe("VENUE_CURRENCY_IN_USE");
+      expect(await refusal(saveVenueSettings(owner, { requestKey: randomUUID(), ...scope, expectedVersion: version, settings: { ...settings, currency: "USD" } }))).toBe("VENUE_CURRENCY_IN_USE");
     });
   }, 120_000);
 });
