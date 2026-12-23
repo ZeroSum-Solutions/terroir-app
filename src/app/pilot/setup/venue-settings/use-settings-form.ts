@@ -47,7 +47,8 @@ export function useSettingsForm({ settings, refresh, onSaved, onSignedOut }: For
   const from = draft?.from ?? settings;
   const values = draft?.values ?? valuesOf(settings);
   const changes = changedFields(from, values);
-  const unfinished = settings.canEdit && (busy || pending !== null || changes.length > 0 || Object.keys(carried).length > 0);
+  // An unanswered save is kept until it is certain, so it is still here after leaving, and it holds nobody on this page.
+  const unfinished = settings.canEdit && (busy || (pending === null && (changes.length > 0 || Object.keys(carried).length > 0)));
   useLeaveGuard(unfinished);
   // Someone who may no longer change these has nothing to send again.
   useEffect(() => {

@@ -24,7 +24,7 @@ let contexts: unknown[], rooms: Map<string, Room>, account: string, readFails: b
 let receipts: Map<string, object>, saves: Body[];
 const roots: Root[] = [];
 /** What the network does to a save, and to a read, after the server has handled it. */
-let onSave: (body: Body) => Response | Promise<Response>, onRead: (answer: () => Response) => Response | Promise<Response>;
+let onSave: (body: Body) => Response | Promise<Response>, onRead: (answer: () => Response) => Response | Promise<Response>, onList: typeof onRead;
 
 const room = (n = 2) => rooms.get(id(n))!;
 const put = (change: object, n = 2) => rooms.set(id(n), { ...room(n), ...change });
@@ -52,11 +52,12 @@ beforeEach(() => {
   saves = [];
   rooms = new Map([2, 3].map((n) => [id(n), { version: 1, businessId: id(1), venueId: id(n), settingsVersion: 0, timeZone: null, dayStartHour: null, currency: null, updatedAt: null, canEdit: true, recordedCurrencies: [] }]));
   onSave = commit;
-  onRead = (answer) => answer();
+  onRead = onList = (answer) => answer();
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") { const body = JSON.parse(String(init.body)) as Body; saves.push(body); return onSave(body); }
     if (readFails) throw new TypeError("offline");
-    if (url === "/api/pilot/workspaces") return Response.json({ contexts });
+    if (url === "/api/pilot/account") return Response.json({ accountId: account, email: null });
+    if (url === "/api/pilot/workspaces") return onList(() => Response.json({ contexts }));
     const venueId = new URL(url, "http://local.test").searchParams.get("venueId")!;
     return url.startsWith(`${API}?`) ? onRead(() => Response.json({ ...rooms.get(venueId), accountId: account })) : Response.json({}, { status: 500 });
   }));
@@ -342,7 +343,7 @@ describe("a save with no answer", () => {
     expect(alert(page)).toBeTruthy();
     expect(shown(page)).toEqual(["Not set becomes Euro (EUR)"]);
     expect(page.querySelector("select")).toBeNull();
-    expect(requestWorkspaceNavigation("/pilot")).toBe(false);
+    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
     onSave = commit;
     await press(page, "Send the same save again");
     expect(saves).toHaveLength(2);
@@ -373,10 +374,13 @@ describe("a save with no answer", () => {
     await saveCurrency(await mount(), "EUR");
     await leave();
     account = id(people + 1);
-    const page = await mount();
+    let page = await mount();
     expect(page.textContent).not.toContain(UNKNOWN);
     expect(field(page, "Currency").value).toBe("");
-    expect(sessionStorage).toHaveLength(0);
+    await leave();
+    account = id(people);
+    page = await mount();
+    expect(page.textContent).toContain(UNKNOWN);
   });
 
   it("does not present an old save as the current settings when someone saved after it", async () => {
@@ -416,7 +420,8 @@ describe("a save with no answer", () => {
     expect(page.textContent).toContain(UNKNOWN);
     expect(alert(page)).toBe("That save isn’t there yet, but it may still go through. Send the same save again to be sure.");
     expect(page.querySelector("select")).toBeNull();
-    expect(requestWorkspaceNavigation("/pilot")).toBe(false);
+    // It is kept for later, so nobody is held on this page, or kept from signing out, until an answer comes.
+    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
     await leave();
     page = await mount();
     expect(page.textContent).toContain(UNKNOWN);

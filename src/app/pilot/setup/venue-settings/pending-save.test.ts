@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { clearSetupStorage } from "../setup-api";
 import { clearPending, keepPending, readPending, type PendingSave } from "./pending-save";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const scope = { businessId: id(1), venueId: id(2) };
 const base = { timeZone: null, dayStartHour: null, currency: null };
 const pending = (key: number): PendingSave => ({ request: { ...scope, requestKey: id(key), expectedVersion: 0, settings: { ...base, currency: "EUR" } }, base });
-const name = (account: string) => `terroir:pilot-setup:${account}:pending:venue-settings:${id(2)}`;
+const name = (account: string) => `terroir:pilot-unanswered:${account}:venue-settings:${id(2)}`;
 
 afterEach(() => { sessionStorage.clear(); vi.restoreAllMocks(); });
 
@@ -22,6 +23,14 @@ describe("a save waiting for its answer", () => {
     clearPending(id(50), pending(9));
     expect(readPending(id(50), scope)).toBeNull();
     expect(sessionStorage).toHaveLength(0);
+  });
+  it.each([["the session changes", undefined], ["another account opens setup", id(61)]])("is still there for its own account after %s and the page is loaded again", async (_name, keep) => {
+    keepPending(id(60), pending(9));
+    clearSetupStorage(keep);
+    vi.resetModules();
+    const reloaded = await import("./pending-save");
+    expect(reloaded.readPending(id(60), scope)).toEqual(pending(9));
+    expect(reloaded.readPending(id(61), scope)).toBeNull();
   });
   it("is read from this tab's storage after a reload", () => {
     sessionStorage.setItem(name(id(52)), JSON.stringify(pending(9)));

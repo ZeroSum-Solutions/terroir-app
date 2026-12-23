@@ -8,13 +8,14 @@ import { sameScope, saveVenueSettingsRequestSchema, venueSettingsValuesSchema } 
  * until the server confirms or refuses it, so it can be sent again unchanged and is never saved twice.
  *
  * It lives in memory and in this tab's session storage, under the account that sent it. Memory covers a tab that
- * can't store anything; storage covers a reload.
+ * can't store anything; storage covers a reload. It is no unsent typing, so the clean-up of setup typing after a session
+ * change leaves it: the save may still arrive, and only the account that sent it can find out. No other one is shown it.
  */
 const pendingSchema = z.object({ request: saveVenueSettingsRequestSchema, base: venueSettingsValuesSchema }).strict();
 export type PendingSave = z.infer<typeof pendingSchema>;
 
 const memory = new Map<string, PendingSave>();
-const nameOf = (account: string, scope: VenueScope) => `terroir:pilot-setup:${account}:pending:venue-settings:${scope.venueId.toLowerCase()}`;
+const nameOf = (account: string, scope: VenueScope) => `terroir:pilot-unanswered:${account}:venue-settings:${scope.venueId.toLowerCase()}`;
 
 export function keepPending(account: string, pending: PendingSave): void {
   const name = nameOf(account, pending.request);
