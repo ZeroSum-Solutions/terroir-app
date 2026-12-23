@@ -54,16 +54,26 @@ export async function PATCH(
   if (typeof body.slug === "string") {
     const trimmed = body.slug.trim().toLowerCase();
     const problem = slugProblem(trimmed);
-    if (problem) {
-      // The address the list already has is not a new choice, so it may stay.
-      const { data: own } = await supabase
+    // The address the list already has is not a new choice, so it stays as it is.
+    let kept = false;
+    if (problem || trimmed !== body.slug) {
+      const { data: own, error: ownError } = await supabase
         .from("wine_lists")
         .select("slug")
         .eq("id", id)
         .eq("restaurant_id", restaurantId)
         .maybeSingle();
-      if (!own?.slug || own.slug !== body.slug) return Errors.unprocessable("invalid_slug", problem);
+      if (ownError) {
+        console.error("wine_lists slug read failed:", ownError);
+        Sentry.captureException(ownError, {
+          tags: { surface: "wine-list", phase: "update-read" },
+          extra: { restaurantId, list_id: id },
+        });
+        return Errors.internal("Update failed.");
+      }
+      kept = own?.slug === body.slug;
     }
+    if (problem && !kept) return Errors.unprocessable("invalid_slug", problem);
     // Check slug uniqueness within the same restaurant (BND-156: slugs are
     // scoped per-restaurant; two restaurants can each have "dinner").
     const { data: existing } = await supabase
@@ -73,13 +83,13 @@ export async function PATCH(
       .eq("restaurant_id", restaurantId)
       .neq("id", id)
       .maybeSingle();
-    if (existing) {
+    if (existing && !kept) {
       return Errors.conflict(
           "slug_collision",
           "This slug is already in use by another list in your restaurant.",
         );
     }
-    allowed.slug = problem ? body.slug : trimmed;
+    allowed.slug = kept ? body.slug : trimmed;
   }
 
   if (Object.keys(allowed).length === 0) {
