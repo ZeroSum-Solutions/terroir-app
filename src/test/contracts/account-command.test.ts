@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { REPO_ROOT } from "../../../scripts/local/candidate-target.mjs";
-import { parseAccountArgs, runAccount, writeLinkFile } from "../../../scripts/ops/account.mjs";
+import { openLinkFolder, parseAccountArgs, runAccount } from "../../../scripts/ops/account.mjs";
 import { runBounded } from "../bounded-child";
 
 const EMAIL = "staff@example.test";
@@ -29,10 +29,11 @@ function setUp(users: object[] = []) {
   };
   const said: string[] = [];
   const written: string[] = [];
+  const openLinks = vi.fn(() => (link: string) => { written.push(link); return "/private/link.txt"; });
   const run = (action: string, confirm: boolean) => runAccount({ action, email: EMAIL, confirm },
-    { admin: admin as never, say: (line: string) => { said.push(line); }, writeLink: (link: string) => { written.push(link); return "/private/link.txt"; } });
+    { admin: admin as never, say: (line: string) => { said.push(line); }, openLinks });
   const writes = () => [admin.createUser, admin.generateLink, admin.updateUserById].reduce((sum, call) => sum + call.mock.calls.length, 0);
-  return { admin, said, written, run, writes };
+  return { admin, said, written, openLinks, run, writes };
 }
 const account = { id: "user-1", email: EMAIL };
 const disabled = { ...account, banned_until: "2099-01-01T00:00:00Z" };
@@ -48,19 +49,20 @@ describe("the arguments", () => {
     expect(() => parseAccountArgs(argv)).toThrow(/usage/);
   });
 
-  it("refuses something that is not an address", () => {
-    expect(() => parseAccountArgs(["create", "--email=staff"])).toThrow(/valid address/);
+  it.each(["staff", "staff@cafe.t", "staff@cafe.xn--p1ai", "jos\u00e9@example.test"])("refuses %s, which sign-in and reset refuse too", (address) => {
+    expect(() => parseAccountArgs(["create", `--email=${address}`])).toThrow(/valid address/);
   });
 });
 
 describe("a dry run", () => {
   it.each([["create", []], ["recovery-link", [account]], ["disable", [account]]])("of %s says what it would do and writes nothing", async (action, users) => {
-    const { said, written, run, writes } = setUp(users);
+    const { said, written, openLinks, run, writes } = setUp(users);
     await run(action, false);
     expect(said[0]).toMatch(/^Would /);
     expect(said.at(-1)).toMatch(/Nothing was changed. Add --confirm/);
     expect(writes()).toBe(0);
     expect(written).toEqual([]);
+    expect(openLinks).not.toHaveBeenCalled();
   });
 });
 
@@ -78,6 +80,13 @@ describe("a confirmed run", () => {
     const { admin, run } = setUp();
     admin.generateLink.mockResolvedValue({ data: null, error: { status: 500, code: "unexpected_failure", message: "private words" } });
     await expect(run("create", true)).rejects.toThrow(/link was not made \(Auth answered 500, unexpected_failure\)\. The account exists: run recovery-link/);
+  });
+
+  it.each([["create", []], ["recovery-link", [account]]])("of %s asks Auth for nothing when the link folder cannot be used", async (action, users) => {
+    const { openLinks, run, writes } = setUp(users);
+    openLinks.mockImplementation(() => { throw new Error("REFUSING: folder"); });
+    await expect(run(action, true)).rejects.toThrow("REFUSING: folder");
+    expect(writes()).toBe(0);
   });
 
   it("writes a recovery link for an account that exists, found on any page", async () => {
@@ -110,7 +119,7 @@ describe("a confirmed run", () => {
 
 describe("the link file", () => {
   it("is new each time, readable by this user only, in a private folder", () => {
-    const [first, second] = [writeLinkFile(home, LINK), writeLinkFile(home, LINK)];
+    const [first, second] = [openLinkFolder(home)(LINK), openLinkFolder(home)(LINK)];
     expect(second).not.toBe(first);
     expect(readFileSync(first, "utf8")).toBe(`${LINK}\n`);
     expect(statSync(first).mode & 0o777).toBe(0o600);
@@ -118,7 +127,7 @@ describe("the link file", () => {
     expect(statSync(folder).mode & 0o777).toBe(0o700);
     expect(readdirSync(folder)).toHaveLength(2);
     expect(first).not.toContain("staff");
-    expect(() => writeLinkFile("relative", LINK)).toThrow(/absolute/);
+    expect(() => openLinkFolder("relative")).toThrow(/absolute/);
   });
 
   it("is not written to a folder that others can open or that is a link to another", () => {
@@ -126,13 +135,13 @@ describe("the link file", () => {
     const folder = join(parent, "account-links");
     mkdirSync(folder, { recursive: true });
     chmodSync(folder, 0o755);
-    expect(() => writeLinkFile(home, LINK)).toThrow(/only you can open/);
+    expect(() => openLinkFolder(home)).toThrow(/only you can open/);
     expect(readdirSync(folder)).toEqual([]);
     rmSync(folder, { recursive: true });
     const elsewhere = join(home, "elsewhere");
     mkdirSync(elsewhere, { mode: 0o700 });
     symlinkSync(elsewhere, folder);
-    expect(() => writeLinkFile(home, LINK)).toThrow(/only you can open/);
+    expect(() => openLinkFolder(home)).toThrow(/only you can open/);
     expect(readdirSync(elsewhere)).toEqual([]);
   });
 });

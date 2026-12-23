@@ -11,6 +11,7 @@ import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { createClient } from "@supabase/supabase-js";
+import { z } from "zod";
 
 import { acquireStackLock } from "../db/lock.mjs";
 import { CANDIDATE, REPO_ROOT, assertCandidateApiUrl, assertCandidateConfig, assertCleanProcessEnvironment } from "../local/candidate-target.mjs";
@@ -18,7 +19,8 @@ import { checkOwnedStack } from "../local/live-stack.mjs";
 
 const ACTIONS = ["create", "recovery-link", "disable"];
 const USAGE = "usage: node scripts/ops/account.mjs create|recovery-link|disable --email=<address> [--confirm]";
-const EMAIL = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]+$/;
+/** The rule of sign-in and password reset, so no account is made that they would refuse. */
+const EMAIL = z.string().trim().toLowerCase().max(320).pipe(z.email());
 const TOKEN_HASH = /^[A-Za-z0-9_-]{16,256}$/;
 /** Auth has no "disabled" flag; a block of a hundred years is its way to close an account. */
 const DISABLED_FOR = "876000h";
@@ -30,9 +32,9 @@ export function parseAccountArgs(argv) {
   const emails = rest.filter((arg) => arg.startsWith("--email="));
   const confirms = rest.filter((arg) => arg === "--confirm");
   if (!ACTIONS.includes(action) || emails.length !== 1 || confirms.length > 1 || rest.length !== emails.length + confirms.length) throw new Error(USAGE);
-  const email = emails[0].slice("--email=".length).trim().toLowerCase();
-  if (email.length > 320 || !EMAIL.test(email)) throw new Error("REFUSING: --email needs one valid address.");
-  return { action, email, confirm: confirms.length === 1 };
+  const email = EMAIL.safeParse(emails[0].slice("--email=".length));
+  if (!email.success) throw new Error("REFUSING: --email needs one valid address.");
+  return { action, email: email.data, confirm: confirms.length === 1 };
 }
 
 /** Auth's words can carry request detail, so only its status and code are shown. */
@@ -50,8 +52,12 @@ async function findAccount(admin, email) {
   }
 }
 
-/** Writes the link to a new file in a private folder: mode 0600, no overwrite, no symlink. Returns its path. */
-export function writeLinkFile(home, link) {
+/**
+ * Opens the private folder for link files and returns what writes one: mode 0600, no overwrite,
+ * no symlink. It is called before Auth is asked for anything, so a folder that cannot be used
+ * leaves no account without its link and cancels no earlier link.
+ */
+export function openLinkFolder(home) {
   if (!home || !isAbsolute(home)) throw new Error("REFUSING: HOME must be an absolute path for the link file.");
   const folder = resolve(home, ".cache/terroir-rebuild/account-links");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -60,14 +66,16 @@ export function writeLinkFile(home, link) {
   if (!found.isDirectory() || found.uid !== process.getuid() || (found.mode & 0o077) !== 0) {
     throw new Error(`REFUSING: ${folder} must be a real folder that only you can open (mode 0700).`);
   }
-  const path = resolve(folder, `link-${randomBytes(8).toString("hex")}.txt`);
-  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-  try {
-    writeFileSync(fd, `${link}\n`);
-  } finally {
-    closeSync(fd);
-  }
-  return path;
+  return (link) => {
+    const path = resolve(folder, `link-${randomBytes(8).toString("hex")}.txt`);
+    const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    try {
+      writeFileSync(fd, `${link}\n`);
+    } finally {
+      closeSync(fd);
+    }
+    return path;
+  };
 }
 
 /** The app's own page, never Auth's action link: that one is spent by whatever opens it first. */
@@ -81,10 +89,11 @@ async function makeLink(admin, email, writeLink) {
 
 const HANDOVER = "It works once, for one hour. Give it to that person only, then delete the file.";
 
-async function create({ admin, email, confirm, account, writeLink, say }) {
+async function create({ admin, email, confirm, account, openLinks, say }) {
   if (account?.disabled) throw new Error(`REFUSING: ${email} already has an account, and it is disabled. This command cannot enable it again.`);
   if (account) throw new Error(`REFUSING: ${email} already has an account. To let them back in, use recovery-link.`);
   if (!confirm) return say(`Would create a confirmed account for ${email} with no password, and write a one-time link to choose one.`);
+  const writeLink = openLinks();
   const { error } = await admin.createUser({ email, email_confirm: true });
   if (error) throw new Error(`The account was not created (${why(error)}).`);
   say(`Created the account for ${email}. It has no password yet.`);
@@ -99,11 +108,11 @@ async function create({ admin, email, confirm, account, writeLink, say }) {
   say("They can open a restaurant only after its owner gives them access on the Team page.");
 }
 
-async function recoveryLink({ admin, email, confirm, account, writeLink, say }) {
+async function recoveryLink({ admin, email, confirm, account, openLinks, say }) {
   if (!account) throw new Error(`REFUSING: ${email} has no account. Nothing was changed.`);
   if (account.disabled) throw new Error(`REFUSING: the account for ${email} is disabled, so a link would not work.`);
   if (!confirm) return say(`Would write a one-time link to set a new password for ${email}. Any earlier link would stop working.`);
-  say(`The link to set a new password for ${email} is in ${await makeLink(admin, email, writeLink)}`);
+  say(`The link to set a new password for ${email} is in ${await makeLink(admin, email, openLinks())}`);
   say(HANDOVER);
 }
 
@@ -117,11 +126,11 @@ async function disable({ admin, email, confirm, account, say }) {
   say("A screen that is already open can keep working for up to one hour. To stop it now, remove their access on the Team page.");
 }
 
-/** `admin`, `writeLink` and `say` are injectable, so the contracts need no stack. */
-export async function runAccount({ action, email, confirm }, { admin, writeLink, say = console.log }) {
+/** `admin`, `openLinks` and `say` are injectable, so the contracts need no stack. */
+export async function runAccount({ action, email, confirm }, { admin, openLinks, say = console.log }) {
   const account = await findAccount(admin, email);
   const step = { create, "recovery-link": recoveryLink, disable }[action];
-  await step({ admin, email, confirm, account, writeLink, say });
+  await step({ admin, email, confirm, account, openLinks, say });
   if (!confirm && !(action === "disable" && account?.disabled)) say("Nothing was changed. Add --confirm to do it.");
 }
 
@@ -135,7 +144,7 @@ export async function main(argv = process.argv.slice(2)) {
     const { status } = checkOwnedStack();
     assertCandidateApiUrl(status.API_URL);
     const client = createClient(CANDIDATE.api, status.SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
-    await runAccount(request, { admin: client.auth.admin, writeLink: (link) => writeLinkFile(home, link) });
+    await runAccount(request, { admin: client.auth.admin, openLinks: () => openLinkFolder(home) });
   } finally {
     release();
   }
