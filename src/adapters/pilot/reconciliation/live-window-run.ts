@@ -12,12 +12,12 @@ import {
   buildObservations,
   buildPhysicalEvents,
   parseInstant,
-  type buildLotMeta,
 } from "./live-window-assemble";
 import { buildConflictUnavailableRow, detectExternalRevisionConflicts } from "./live-window-checks";
 import { buildLossMovements } from "./live-window-losses";
 import { rowsForWindow } from "./live-window-evidence";
 import { ReconciliationReadError, type RawLiveWindowData } from "./live-window-schemas";
+import { winesWithUnseenPackages, type VenueWines } from "./live-window-siblings";
 import {
   runScopedReconciliation,
   type PackageLabelOverride,
@@ -38,7 +38,7 @@ const MAX_INPUT_ROWS = 10_000;
 export function reconcileWindow(
   scope: CustodyScope,
   venue: RawLiveWindowData,
-  lotMeta: ReturnType<typeof buildLotMeta>,
+  wines: VenueWines,
   labels: Record<string, PackageLabelOverride>,
   window: { openingAt: string; cutoff: string; packages: ReconciliationInput["packages"] },
 ): WindowRun {
@@ -58,7 +58,7 @@ export function reconcileWindow(
   if (ready.length === 0) return { packages, exceptions: external.exceptions, result: null };
 
   const readyIds = new Set(ready.map((p) => p.packageId));
-  const events = buildPhysicalEvents(raw, lotMeta, readyIds);
+  const events = buildPhysicalEvents(raw, wines.lotMeta, readyIds);
   const eventIds = new Set(events.map((e) => e.id));
   // Venue-wide observations go through reconcile() before any packageId filter, so conflicting multi-package revisions stay visible.
   const observations = buildObservations(raw.observations, readyIds, raw.returnsFrom);
@@ -78,6 +78,7 @@ export function reconcileWindow(
     const view = runScopedReconciliation({
       scope, openingAt, cutoff, packages: ready,
       movements, observations, unmapped: [], events, links,
+      unavailableCounts: winesWithUnseenPackages(ready, wines, opening, closing),
     }, { labels, countLines: buildCountLines(raw.events) });
     return {
       packages: [...packages, ...view.packages],

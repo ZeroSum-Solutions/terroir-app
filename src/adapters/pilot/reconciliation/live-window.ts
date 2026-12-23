@@ -266,6 +266,7 @@ export async function readLiveReconciliationWindow(
     pair.packages.push(toPackageInput(wine.closing.count, wine.closing.cutoff, wine.opening?.count));
     pairs.set(`${openingAt} ${cutoff}`, pair);
   }
+  const venueWines = { lotMeta, lots, stock, reported: new Set(wines.map((wine) => wine.packageId)) };
   const everyOpeningMissing = refused.length === wines.length && refused.every((item) => item.reason === MISSING_OPENING_ONE);
   const countLines = buildCountLines(history.events);
   for (const { wine, reason } of refused) {
@@ -275,7 +276,7 @@ export async function readLiveReconciliationWindow(
       [toPackageInput(wine.closing.count, wine.closing.cutoff)], labels, everyOpeningMissing ? MISSING_OPENING_ALL : reason, countLines,
     ));
   }
-  const runs = [...pairs.values()].map((pair) => reconcileWindow(scope, raw, lotMeta, labels, pair));
+  const runs = [...pairs.values()].map((pair) => reconcileWindow(scope, raw, venueWines, labels, pair));
   for (const run of runs) rows.push(...run.packages);
 
   const windows = new Map(wines.map((wine) => [wine.packageId, describeWindow(wine)]));
