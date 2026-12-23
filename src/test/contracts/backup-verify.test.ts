@@ -1,14 +1,16 @@
 // @vitest-environment node
 // `backup:verify` and the runbooks: a good backup passes with measured times, every kind
 // of damage fails, and only the container the command started is ever stopped.
-import { chmodSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { parseVerifyArgs, restoreImage } from "../../../scripts/backup/backup-verify.mjs";
-import { readBackupFolder } from "../../../scripts/backup/backup-files.mjs";
+import { parseVerifyArgs } from "../../../scripts/backup/backup-verify.mjs";
+import { readBackupFolder, restoreImage } from "../../../scripts/backup/backup-files.mjs";
 import { ledgerFailures } from "../../../scripts/backup/database-reader.mjs";
+import { DROP_EVENT_TRIGGERS_SQL } from "../../../scripts/backup/scratch-database.mjs";
 import { IMAGE, PHOTO, backUp, copyBackup, digest, fakeTools, makePlaces, makeWorld, verify, type Places, type World } from "../backup-fixture";
+import { runBounded } from "../bounded-child";
 
 let world: World;
 let places: Places;
@@ -112,6 +114,81 @@ describe("backup:verify", () => {
     expect(existsSync(join(places.temp, "outside"))).toBe(false);
   });
 
+  it("refuses an archive whose photo folder is a link, before unpacking it", async () => {
+    // A backup made by someone else: its objects/ entry points at another folder.
+    const maker = fakeTools(world);
+    const linked = await backUp(world, places, { step: ((command, args, options) => {
+      if (command === "tar") {
+        renameSync(join(args[1], "objects"), join(places.root, "elsewhere"));
+        symlinkSync(join(places.root, "elsewhere"), join(args[1], "objects"));
+      }
+      return maker.step(command, args, options);
+    }) satisfies typeof maker.step });
+    expect(linked.error).toBeNull();
+    const tools = fakeTools(world);
+    const step: typeof tools.step = (command, args, options) => {
+      const output = tools.step(command, args, options);
+      return command === "tar" && args[0] === "-tf" ? output.replace(/^objects$/m, "objects/") : output;
+    };
+    const { report, stopped } = await verify(world, places, linked.folder, { step });
+    expect(report.failures).toEqual(["REFUSING: the backup holds something other than plain files."]);
+    expect(tools.calls.some(call => call.includes(" -xf "))).toBe(false);
+    expect(stopped).toEqual([]);
+  });
+
+  it("puts the throwaway database's password in no command line", async () => {
+    const { calls, dockerEnvs } = await verify(world, places, folder);
+    const passwords = new Set(dockerEnvs.flatMap(env => [env.POSTGRES_PASSWORD, env.PGPASSWORD]).filter(Boolean));
+    expect(passwords.size).toBe(1);
+    const [password] = passwords;
+    expect(password).toMatch(/^[0-9a-f]{48}$/);
+    expect(calls.join("\n")).not.toContain(password);
+    expect(calls.filter(call => / -e (?:POSTGRES_|PG)PASSWORD /.test(call))).toHaveLength(4);
+    expect(calls.join("\n")).not.toMatch(/PASSWORD=/);
+    expect(Object.keys(process.env).filter(key => key.startsWith("PG"))).toEqual([]);
+  });
+
+  it("switches scheduled jobs off before the restore, and restores nothing when that did not work", async () => {
+    const { calls } = await verify(world, places, folder);
+    const off = calls.findIndex(call => call.includes("alter system set cron.launch_active_jobs = off"));
+    expect(off).toBeGreaterThan(calls.findIndex(call => call.startsWith("docker run")));
+    expect(off).toBeLessThan(calls.findIndex(call => call.includes("pg_restore")));
+
+    world.launchesJobs = "on";
+    const later = () => new Date("2026-12-22T11:00:00.000Z");
+    const refused = await verify(world, places, folder, { now: later });
+    expect(refused.report.failures.join()).toMatch(/could not switch off its scheduled jobs/);
+    expect(refused.calls.some(call => call.includes("pg_restore"))).toBe(false);
+    expect(refused.stopped).toHaveLength(1);
+  });
+
+  it("ends on a stop signal that arrives during the restore, and cleans up", () => {
+    const fixture = resolve(process.cwd(), "src/test/backup-fixture.ts");
+    const program = `import { backUp, fakeTools, makePlaces, makeWorld, verify } from ${JSON.stringify(fixture)};
+      const world = makeWorld(); const places = makePlaces();
+      const { folder } = await backUp(world, places);
+      const tools = fakeTools(world, call => { if (call.includes("pg_restore")) process.kill(process.pid, "SIGTERM"); });
+      console.log(places.root);
+      await verify(world, places, folder, { step: tools.step, stopContainer: () => console.log("stopped") });
+      console.log("went on");`;
+    const result = runBounded(process.execPath, ["--input-type=module", "-e", program], 60_000);
+    const [root, ...rest] = result.stdout.trim().split("\n");
+    try {
+      expect([result.status, rest], result.stderr).toEqual([143, ["stopped"]]);
+      expect(readdirSync(join(root, "temp"))).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses to write its report or decrypted files inside a repository", async () => {
+    mkdirSync(join(places.out, ".git"));
+    await expect(verify(world, places, folder)).rejects.toThrow(/the folder that holds the backup is inside a Git checkout/);
+    rmSync(join(places.out, ".git"), { recursive: true });
+    mkdirSync(join(places.temp, ".git"));
+    await expect(verify(world, places, folder)).rejects.toThrow(/the temporary folder is inside a Git checkout/);
+  });
+
   it("stops its container when the restore fails, and says so when the stop did not work", async () => {
     const tools = fakeTools(world, call => { if (call.includes("pg_restore")) throw new Error("docker exec failed: restore error"); });
     const { report, stopped } = await verify(world, places, folder, { step: tools.step });
@@ -158,6 +235,10 @@ describe("backup runbooks", () => {
     for (const text of ["scripts/backup/backup-local.mjs", "scripts/backup/backup-verify.mjs", "--recipient-file=", "--identity-file=", "scope_authorizer", "Retention", "Off-site"]) {
       expect(runbook, text).toContain(text);
     }
+    // The recovery steps repeat the drill's own statement and restore flags.
+    const flat = (text: string) => text.replace(/\s+/g, " ");
+    expect(flat(runbook)).toContain(flat(DROP_EVENT_TRIGGERS_SQL));
+    for (const text of ["--clean --if-exists --exit-on-error", "x-upsert: true"]) expect(flat(runbook), text).toContain(text);
     for (const text of [runbook, read("docs/RESTORE-DRILL.md")]) {
       expect(text).not.toMatch(/supabase\.co\b|[a-z]{20}\b|@[a-z]+\.[a-z]+|\/Users\/|gh run|age_identity/);
     }

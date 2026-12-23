@@ -24,7 +24,7 @@ function wineImagePath(url) {
   }
 }
 
-/** Invoice and wine images named by rows that carry no digest. */
+/** Invoice, wine and catalog images named by rows that carry no digest. */
 export function legacyReferences(inventory) {
   return [
     ...inventory.invoice_paths.map((path) => ({ bucket: "invoice-images", path })),
@@ -76,8 +76,11 @@ export function storedFileFailures({ inventory, entries, accepted = [] }) {
 
 /** Downloads one stored file, hashing it on the way. The key is sent as a header and never printed. */
 export async function downloadObject({ bucket, path, bytes }, target, { serviceKey, fetchImpl = fetch }) {
-  const encoded = [bucket, ...path.split("/")].map(encodeURIComponent).join("/");
   const label = `${bucket}/${path}`;
+  const segments = label.split("/");
+  // An address resolves "." and ".." before it is sent, so such a name would fetch something else with the key.
+  if (segments.some((segment) => ["", ".", ".."].includes(segment))) throw new Error(`REFUSING: a stored file has an unsafe path: ${label}`);
+  const encoded = segments.map(encodeURIComponent).join("/");
   let response;
   try {
     response = await fetchImpl(`${CANDIDATE.api}/storage/v1/object/authenticated/${encoded}`, {

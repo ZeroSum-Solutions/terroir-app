@@ -48,6 +48,8 @@ export function makeWorld() {
       wine_image_urls: ["http://127.0.0.1:58321/storage/v1/object/public/wine-images/shop/wine.png?v=2", "https://images.example.test/other.png"],
     },
     ledger: { balances: 2, mismatches: 0 },
+    // What the throwaway database answers when asked whether it launches scheduled jobs.
+    launchesJobs: "off",
   };
 }
 export type World = ReturnType<typeof makeWorld>;
@@ -55,12 +57,15 @@ export type World = ReturnType<typeof makeWorld>;
 /** Stand-ins for the command-line tools. `before` sees every call and may throw. */
 export function fakeTools(world: World, before: (call: string) => void = () => undefined) {
   const calls: string[] = [];
+  const dockerEnvs: Array<Record<string, string>> = [];
   const step = (command: string, args: string[], options: Options = {}): string => {
     const script = command === process.execPath;
     const call = script ? `node ${args[0].split("/").at(-1)}` : `${command} ${args.join(" ")}`;
     calls.push(call);
     before(call);
     const env = options.env ?? {};
+    if (command === "docker") dockerEnvs.push(env);
+    if (call.includes("cron.launch_active_jobs")) return `reloaded true\n\n${world.launchesJobs}\n`;
     if (command === "tar") return run(command, args, options);
     if (command === "git") return `${"a".repeat(40)}\n`;
     if (command === "pg_restore") return world.archive.join("\n");
@@ -84,7 +89,7 @@ export function fakeTools(world: World, before: (call: string) => void = () => u
     }
     return "";
   };
-  return { step, calls };
+  return { step, calls, dockerEnvs };
 }
 
 /** Private temporary folders and key files, shaped as the commands require. */
@@ -136,10 +141,10 @@ export async function verify(world: World, places: Places, folder: string, extra
   let ticks = 0;
   const report = await runVerify({ backup: folder, identityFile: places.identityFile }, {
     step: tools.step, log: (line: string) => log.push(line), now: () => NOW, clock: () => (ticks += 1000), tempRoot: places.temp,
-    freePort: async () => 54999, waitReady: async () => undefined, clearTriggers: () => undefined, printTable: () => undefined,
+    freePort: async () => 54999, waitReady: async () => undefined, printTable: () => undefined,
     stopContainer: (name: string) => stopped.push(name), ...extra,
   });
-  return { report: report as Record<string, unknown> & { ok: boolean; failures: string[] }, calls: tools.calls, stopped, log };
+  return { report: report as Record<string, unknown> & { ok: boolean; failures: string[] }, calls: tools.calls, dockerEnvs: tools.dockerEnvs, stopped, log };
 }
 
 /** A copy of a backup folder under the same name, so a test can damage it. */

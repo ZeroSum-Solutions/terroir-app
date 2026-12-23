@@ -72,15 +72,21 @@ absent. It never changes or deletes an earlier backup, so watch the disk space.
 
 ### Images that were already lost
 
-Older invoice scans and wines can name an image that was never stored. The backup stops and
-lists them. If the loss is already known, add `--accept-missing-legacy-images`: the backup
-then records each one, and `backup:verify` accepts exactly that list. A missing bottle photo
-is never accepted.
+Older invoice scans, wines and wine catalog entries can name an image that was never stored.
+The backup stops and lists them. This is the default, and the rule.
+
+`--accept-missing-legacy-images` is a stated exception to it, for a loss that is already known.
+**It accepts every such image that is missing at that moment**, so read the list from the
+refused run first. The backup prints and records each one, `backup:verify` accepts exactly
+that list, and both commands give the number on their result line. A missing bottle photo is
+never accepted.
 
 ### If it is interrupted
 
-Ctrl+C, a closed terminal and a normal stop all remove the unfinished files. A forced kill or
-a power loss cannot. After one, check for these:
+Ctrl+C, a closed terminal and a normal stop all end the run and remove the unfinished files. A
+stop sent only to the command takes effect when the current step ends, which can take minutes
+during a dump or a restore. A forced kill or a power loss removes nothing. After one, check for
+these:
 
 - `.incomplete-terroir-backup-...` in the `--out` folder. It is not a backup, and
   `backup:verify` refuses it. Remove it.
@@ -89,6 +95,9 @@ a power loss cannot. After one, check for these:
 - The stack lock. The next stack command prints how to clear it.
 - A container named `terroir-backup-verify-...`. Stop it with `docker stop <name>`.
 
+If a command cannot remove its decrypted files, it fails and names the folder. Remove that
+folder by hand. A backup that was already finished is kept, and the message names it.
+
 ## Verify a backup
 
 ```sh
@@ -96,14 +105,15 @@ pnpm backup:verify --backup=/absolute/private/backups/<name> --identity-file=/ab
 ```
 
 It never connects to the app's stack. It checks the checksums, decrypts, starts one new
-container on `127.0.0.1` with a random name, restores the dump into it, and checks:
+container on `127.0.0.1` with a random name, switches off the database's scheduled jobs so
+they cannot change the copy, restores the dump into it, and checks:
 
 - every table's row count and content checksum, every sequence, and the migration version;
 - that each stock balance equals the sum of its postings, and its version their count;
 - that every stored file still has its recorded SHA-256, and every bottle photo row matches its file.
 
-The last line reads `Result: PASS` or `Result: FAIL`, with the reasons above it. A report is
-written beside the backup folder as `<name>.verify-<time>.json`. It holds counts and these
+The last line starts with `Result: PASS` or `Result: FAIL`, with the reasons above it. A report
+is written beside the backup folder as `<name>.verify-<time>.json`. It holds counts and these
 times in seconds: `unpack_seconds`, `restore_seconds`, `compare_seconds` and `total_seconds`.
 A failure can name a photo's path, so read a failed report before sharing it.
 
@@ -130,12 +140,53 @@ database people use is the owner's decision each time.
 3. Create a new, empty Supabase database on the PostgreSQL image named in the manifest.
 4. Create the role `scope_authorizer` exactly as `supabase/migrations/0152_scope_foundation.sql`
    does. A dump does not carry roles, and some functions belong to this one.
-5. Decrypt with `age --decrypt` into a private folder, unpack it with `tar`, and restore
-   `database.dump` with `pg_restore`, leaving out `--no-owner` and `--no-privileges`. The dump
-   holds owners and grants. The drill skips them, so **it does not prove that permissions come
-   back**: check them before anyone signs in.
+5. Decrypt with `age --decrypt` into a private folder and unpack it with `tar`. Then restore as
+   `supabase_admin`, the image's superuser. A hosted project does not give you that role, so
+   restoring into one needs its own plan.
+
+   A new Supabase database is not empty: it already has the `auth` and `storage` schemas and
+   some event triggers of its own. First remove those triggers, as the drill does, because they
+   can block the clean-up that `pg_restore` starts with. The dump brings its own back:
+
+   ```sql
+   do $$
+   declare t record;
+   begin
+     for t in
+       select evt.evtname
+       from pg_event_trigger evt
+       where not exists (
+         select 1
+         from pg_depend d
+         where d.classid = 'pg_event_trigger'::regclass
+           and d.objid = evt.oid
+           and d.deptype = 'e'
+       )
+     loop
+       execute format('drop event trigger if exists %I', t.evtname);
+     end loop;
+   end $$;
+   ```
+
+   Then restore. Put the connection in a private service file, not on the command line:
+
+   ```sh
+   PGSERVICEFILE=/absolute/private/pg_service.conf pg_restore --dbname=service=<name> \
+     --clean --if-exists --exit-on-error /absolute/private/database.dump
+   ```
+
+   Without `--clean --if-exists` it stops at `schema "auth" already exists`. **`--clean` drops
+   what it is about to replace, so check the address twice: this must be the new database.**
+   There is no `--no-owner` or `--no-privileges` here, because the dump holds owners and grants.
+   The drill skips them, so **it does not prove that permissions come back**: check them before
+   anyone signs in.
 6. Put the files back into storage. `objects.json` gives the bucket and path for each numbered
-   file in `objects/`. Compare each SHA-256 after the upload.
+   file in `objects/`. The restore already brought back the `storage.objects` rows, so a plain
+   upload is refused as a duplicate: the upload must overwrite. For each file:
+   - read its content type from the restored row (`metadata->>'mimetype'`) before you upload;
+   - send it to `POST /storage/v1/object/<bucket>/<path>` with that `content-type` and the
+     header `x-upsert: true`;
+   - download it again and compare its SHA-256 with `objects.json`. Stop at the first difference.
 7. Check sign-in for each role, one restaurant's stock and one bottle photo, then reopen the app.
 
 A backup does not hold server settings: sign-in signing keys, API keys, role passwords,

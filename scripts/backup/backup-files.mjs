@@ -4,11 +4,12 @@
 // never leaves a folder that looks complete.
 import { randomBytes } from "node:crypto";
 import {
-  closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync,
+  closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 export const BACKUP_NAME = /^terroir-backup-\d{8}T\d{6}Z-[0-9a-f]{8}$/;
+const DATABASE_IMAGE = /^(?:public\.ecr\.aws\/)?supabase\/postgres:17\.[0-9A-Za-z._-]+$/;
 // The two kinds age-keygen makes: classic X25519, and (the default since age 1.4) hybrid post-quantum.
 const RECIPIENTS = {
   "age-x25519": /^age1[02-9ac-hj-np-z]{58}$/,
@@ -66,8 +67,15 @@ function assertPrivate(path, label, kind) {
   }
 }
 
-/** The backup folder: outside every repository, a real folder, mode 0700. Created when absent. */
+/**
+ * The backup folder: outside every repository and every earlier backup, a real folder,
+ * mode 0700. Created when absent.
+ */
 export function prepareOutputFolder(path) {
+  // A new backup inside a finished one would make the finished one unreadable.
+  if ([path, existingAncestor(path)].some((place) => place.split(sep).some((part) => BACKUP_NAME.test(part)))) {
+    throw new Error("REFUSING: --out is an earlier backup, or is inside one. Give the folder that holds the backups.");
+  }
   assertOutsideRepository(path, "the backup folder");
   if (!existsSync(path)) mkdirSync(path, { recursive: true, mode: 0o700 });
   assertPrivate(path, "the backup folder", "folder");
@@ -98,6 +106,16 @@ export function readRecipients(path) {
   if (kinds.includes(undefined)) throw new Error("REFUSING: the recipient file holds a line that is not an age1... recipient.");
   if (new Set(kinds).size !== 1) throw new Error("REFUSING: age cannot mix classic and post-quantum recipients in one file. Use one kind.");
   return { recipients: lines, algorithm: String(kinds[0]) };
+}
+
+/**
+ * Only Supabase's own PostgreSQL 17 image is ever started for a restore, whatever a manifest
+ * says. `backup:local` asks first, so it never makes a backup that `backup:verify` must refuse.
+ */
+export function restoreImage(manifest) {
+  const image = String(manifest.database_image ?? "");
+  if (!DATABASE_IMAGE.test(image)) throw new Error("REFUSING: the recorded database image is not a Supabase PostgreSQL 17 image, so it could not be restored.");
+  return image;
 }
 
 /** @param {Date} now */
@@ -151,32 +169,51 @@ export function publishBackup(staging, final) {
   syncToDisk(dirname(final));
 }
 
+/** Removes a temporary folder that held decrypted data, or names it so a person can. */
+export function removeDecrypted(folder) {
+  try {
+    rmSync(folder, { recursive: true, force: true });
+  } catch (error) {
+    throw new Error(`${folder} can still hold DECRYPTED data. Remove it by hand (${error.message})`);
+  }
+}
+
+/**
+ * Lets a waiting stop signal be handled. Most steps are synchronous, and node only acts on
+ * a signal when its event loop turns.
+ */
+export function betweenSteps() {
+  return new Promise((done) => { setImmediate(done); });
+}
+
 /**
  * Runs `work` with a list of undo steps that run once, newest first: when the work
- * ends, when it throws, and when the process exits on a signal. A failed undo step is
- * printed, because it can leave decrypted data behind.
+ * ends, when it throws, and when the process exits on a signal. A failed undo step goes to
+ * `warn`, because it can leave decrypted data behind; on a signal nothing is left to read
+ * what `warn` collected, so it is printed.
  * @param {(undo: (step: () => void) => void) => Promise<any>} work
  */
 export async function withCleanup(work, warn = console.error) {
   const steps = [];
-  const cleanup = () => {
+  const cleanup = (tell) => {
     while (steps.length > 0) {
       try {
         steps.pop()();
       } catch (error) {
-        warn(`Cleanup did not finish: ${error.message}`);
+        tell(`Cleanup did not finish: ${error.message}`);
       }
     }
   };
+  const onExit = () => cleanup(console.error);
   const signals = [["SIGHUP", 129], ["SIGINT", 130], ["SIGTERM", 143]];
   const handlers = signals.map(([signal, code]) => [signal, () => process.exit(code)]);
-  process.on("exit", cleanup);
+  process.on("exit", onExit);
   for (const [signal, handler] of handlers) process.on(signal, handler);
   try {
     return await work((step) => steps.push(step));
   } finally {
-    cleanup();
-    process.off("exit", cleanup);
+    cleanup(warn);
+    process.off("exit", onExit);
     for (const [signal, handler] of handlers) process.off(signal, handler);
   }
 }

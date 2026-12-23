@@ -6,17 +6,19 @@
 // 127.0.0.1, and that container is the only one it stops. The backup folder is only
 // read; the result goes into a new report file beside it, with the measured times.
 import { randomBytes } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { REPO_ROOT, assertCleanProcessEnvironment } from "../local/candidate-target.mjs";
 import {
-  RESTORE_LONG_STEP_TIMEOUT_MS, assertScratchRestoreTarget, dropNonExtensionEventTriggers, getFreePort, printComparisonTable,
+  RESTORE_LONG_STEP_TIMEOUT_MS, assertScratchRestoreTarget, getFreePort, prepareScratchDatabase, printComparisonTable,
   restoreDump, run, startScratchContainer, stopScratchContainer, verifyChecksumFile, waitForPostgres,
 } from "../restore-drill.mjs";
-import { assertIdentityFile, parseFlags, readBackupFolder, withCleanup } from "./backup-files.mjs";
+import {
+  assertIdentityFile, assertOutsideRepository, betweenSteps, parseFlags, readBackupFolder, removeDecrypted, restoreImage, withCleanup,
+} from "./backup-files.mjs";
 import { compareDatabaseEvidence } from "./compare-database-evidence.mjs";
 import { databaseEnv, ledgerFailures, readInventory, readLedger, writeServiceFile } from "./database-reader.mjs";
 import { fileEvidence } from "./file-hash.mjs";
@@ -26,7 +28,6 @@ import { verifyBackupArtifact } from "./verify-artifact.mjs";
 export const VERIFY_USAGE = "pnpm backup:verify --backup=<absolute path of the backup folder> --identity-file=<absolute path>";
 const LONG = { timeout: RESTORE_LONG_STEP_TIMEOUT_MS };
 const HOST = "127.0.0.1";
-const DATABASE_IMAGE = /^(?:public\.ecr\.aws\/)?supabase\/postgres:17\.[0-9A-Za-z._-]+$/;
 const PAYLOAD_NAME = /^(?:database\.dump|source-evidence\.json|objects\.json|objects\/(?:\d{6,})?)$/;
 
 /** @param {string[]} argv */
@@ -35,22 +36,20 @@ export function parseVerifyArgs(argv) {
   return { backup: String(flags.backup), identityFile: String(flags["identity-file"]) };
 }
 
-/** Only Supabase's own PostgreSQL 17 image is ever started, whatever the manifest says. */
-export function restoreImage(manifest) {
-  const image = String(manifest.database_image ?? "");
-  if (!DATABASE_IMAGE.test(image)) throw new Error("REFUSING: the manifest does not name a Supabase PostgreSQL 17 image.");
-  return image;
-}
-
 /** Decrypts and unpacks into `folder`; every name and file type is checked before a file is used. */
 function openPayload({ paths, manifest, identityFile, work, step }) {
   const payloadFile = join(work, "payload.tar");
   const folder = join(work, "payload");
   step("age", ["--decrypt", "--identity", identityFile, "--output", payloadFile, paths.encryptedFile], LONG);
   verifyBackupArtifact({ manifestFile: paths.manifestFile, encryptedFile: paths.encryptedFile, payloadFile });
-  const names = step("tar", ["-tf", payloadFile], { maxBuffer: 256 * 1024 * 1024 }).split("\n").filter(Boolean);
+  const listing = { maxBuffer: 256 * 1024 * 1024, ...LONG };
+  const names = step("tar", ["-tf", payloadFile], listing).split("\n").filter(Boolean);
   if (!names.every((name) => PAYLOAD_NAME.test(name)) || new Set(names).size !== names.length) {
     throw new Error("REFUSING: the backup holds a file name this command does not write.");
+  }
+  // The long listing starts with the type: "-" is a file and "d" a folder. A link could lead out of this folder.
+  if (!step("tar", ["-tvf", payloadFile], listing).split("\n").filter(Boolean).every((line) => /^[-d]/.test(line))) {
+    throw new Error("REFUSING: the backup holds something other than plain files.");
   }
   mkdirSync(folder, { mode: 0o700 });
   step("tar", ["-C", folder, "-xf", payloadFile], LONG);
@@ -96,19 +95,23 @@ async function restoreDatabase({ image, dumpFile, serviceFile, undo, deps }) {
   });
   startScratchContainer({ containerName, password, port, dockerImage: image }, step);
   await deps.waitReady(containerName);
-  deps.clearTriggers(containerName, password);
+  prepareScratchDatabase({ containerName, password }, step);
+  await betweenSteps();
   // Only this private folder's owner can reach the file; the container's user must read it.
   chmodSync(dumpFile, 0o644);
   step("docker", ["cp", dumpFile, `${containerName}:/tmp/restore.dump`], LONG);
+  await betweenSteps();
   restoreDump({ containerName, password }, step);
+  await betweenSteps();
   writeServiceFile(serviceFile, { host: HOST, port, user: "supabase_admin", password });
 }
 
 /** Every comparison between the restored database, the unpacked files and the backup's own record. */
-function checkRestored({ payload, serviceFile, work, deps }) {
+async function checkRestored({ payload, serviceFile, work, deps }) {
   const restoredFile = join(work, "restored-evidence.json");
   deps.step(process.execPath, [join(REPO_ROOT, "scripts/backup/collect-database-evidence.mjs")],
     { env: databaseEnv(serviceFile, null, { BACKUP_EVIDENCE_FILE: restoredFile, BACKUP_CHECKSUM_SCOPE: "all" }), ...LONG });
+  await betweenSteps();
   const source = JSON.parse(readFileSync(payload.evidenceFile, "utf8"));
   const restored = JSON.parse(readFileSync(restoredFile, "utf8"));
   if (source.checksum_scope !== "all") throw new Error("The backup did not record a checksum for every table.");
@@ -133,12 +136,14 @@ function checkRestored({ payload, serviceFile, work, deps }) {
 /** Verifies one backup and returns the report. A failed check is a report with ok: false. */
 export async function runVerify(options, overrides = {}) {
   const deps = {
-    step: run, log: console.log, freePort: getFreePort, waitReady: waitForPostgres, clearTriggers: dropNonExtensionEventTriggers,
+    step: run, log: console.log, freePort: getFreePort, waitReady: waitForPostgres,
     stopContainer: stopScratchContainer, printTable: printComparisonTable, clock: () => performance.now(), now: () => new Date(),
     tempRoot: tmpdir(), ...overrides,
   };
   const paths = readBackupFolder(options.backup);
   assertIdentityFile(options.identityFile);
+  assertOutsideRepository(deps.tempRoot, "the temporary folder");
+  assertOutsideRepository(dirname(options.backup), "the folder that holds the backup");
   const startedAt = deps.now();
   const started = deps.clock();
   const secondsSince = (from) => Math.round((deps.clock() - from) / 100) / 10;
@@ -150,10 +155,11 @@ export async function runVerify(options, overrides = {}) {
       const manifest = verifyBackupArtifact({ manifestFile: paths.manifestFile, encryptedFile: paths.encryptedFile });
       const image = restoreImage(manifest);
       const work = mkdtempSync(join(deps.tempRoot, "terroir-backup-verify-"));
-      undo(() => rmSync(work, { recursive: true, force: true }));
+      undo(() => removeDecrypted(work));
       deps.log("Decrypting and unpacking...");
       const payload = openPayload({ paths, manifest, identityFile: options.identityFile, work, step: deps.step });
       report.unpack_seconds = secondsSince(started);
+      await betweenSteps();
       deps.log("Restoring into a throwaway database...");
       const restoring = deps.clock();
       const serviceFile = join(work, "pg_service.conf");
@@ -161,8 +167,9 @@ export async function runVerify(options, overrides = {}) {
       report.restore_seconds = secondsSince(restoring);
       deps.log("Comparing the restored data with the backup...");
       const comparing = deps.clock();
-      Object.assign(report, checkRestored({ payload, serviceFile, work, deps }));
+      Object.assign(report, await checkRestored({ payload, serviceFile, work, deps }));
       report.compare_seconds = secondsSince(comparing);
+      await betweenSteps();
     }, (problem) => report.failures.push(problem));
   } catch (error) {
     report.failures.push(error.message);
@@ -173,7 +180,8 @@ export async function runVerify(options, overrides = {}) {
   const reportFile = join(dirname(options.backup), `${paths.name}.verify-${stamp}.json`);
   writeFileSync(reportFile, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   for (const failure of report.failures) deps.log(` - ${failure}`);
-  deps.log(`Result: ${report.ok ? "PASS" : "FAIL"} in ${report.total_seconds} seconds. Report: ${reportFile}`);
+  const lost = report.accepted_missing_images > 0 ? `, without ${report.accepted_missing_images} image(s) accepted as already lost,` : "";
+  deps.log(`Result: ${report.ok ? "PASS" : "FAIL"}${lost} in ${report.total_seconds} seconds. Report: ${reportFile}`);
   return report;
 }
 

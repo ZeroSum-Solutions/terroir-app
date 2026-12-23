@@ -69,7 +69,7 @@ function readJson(serviceFile, snapshot, sql, step) {
 }
 
 // Everything the database says about stored files: the storage rows, the bottle photos
-// with their recorded digests, and the image paths of invoice scans and wines.
+// with their recorded digests, and the image addresses of invoice scans, wines and the wine catalog.
 export const INVENTORY_SQL = `select pg_catalog.jsonb_build_object(
   'objects', (select coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('id', o.id, 'bucket', o.bucket_id, 'path', o.name,
       'version', o.version, 'updated_at', o.updated_at, 'bytes', (o.metadata->>'size')::bigint)
@@ -80,8 +80,9 @@ export const INVENTORY_SQL = `select pg_catalog.jsonb_build_object(
       select s.raw_image_path as path from public.invoice_scans s where s.raw_image_path <> ''
       union select pg_catalog.jsonb_array_elements_text(case when pg_catalog.jsonb_typeof(s.extra_image_paths) = 'array'
         then s.extra_image_paths else '[]'::jsonb end) from public.invoice_scans s) i where i.path <> ''),
-  'wine_image_urls', (select coalesce(pg_catalog.jsonb_agg(distinct w.hero_image_url), '[]'::jsonb)
-      from public.wines w where w.hero_image_url <> ''))`;
+  'wine_image_urls', (select coalesce(pg_catalog.jsonb_agg(w.url), '[]'::jsonb) from (
+      select w.hero_image_url as url from public.wines w where w.hero_image_url <> ''
+      union select c.image_url from public.xwines_catalog c where c.image_url <> '') w))`;
 
 export function readInventory(serviceFile, snapshot, step = run) {
   return readJson(serviceFile, snapshot, INVENTORY_SQL, step);

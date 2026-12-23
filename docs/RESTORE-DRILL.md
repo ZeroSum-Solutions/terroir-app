@@ -31,8 +31,8 @@ stack meanwhile: the backup takes the stack lock.
    pnpm backup:verify --backup=/absolute/private/drill/backups/<name> --identity-file=/absolute/private/drill/identity.txt
    ```
 
-4. Check that the last line says `Result: PASS`, that `docker ps` lists no
-   `terroir-backup-verify-` container, and that the stack still runs.
+4. Check that the last line starts with `Result: PASS` and names no accepted images, that
+   `docker ps` lists no `terroir-backup-verify-` container, and that the stack still runs.
 5. Prove that damage is caught. Copy the backup folder under the same name into another private
    folder, change one byte of the `.tar.age` file, and verify the copy. It must fail with
    `Checksum mismatch`.

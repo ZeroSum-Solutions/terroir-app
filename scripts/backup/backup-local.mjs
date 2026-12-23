@@ -22,7 +22,8 @@ import { confirmCluster, stackReaders } from "../local/live-stack.mjs";
 import { RESTORE_LONG_STEP_TIMEOUT_MS, run } from "../restore-drill.mjs";
 import { parseArchiveTables } from "./assert-dump-coverage.mjs";
 import {
-  artifactPaths, newBackupName, parseFlags, prepareOutputFolder, publishBackup, readRecipients, withCleanup,
+  artifactPaths, assertOutsideRepository, betweenSteps, newBackupName, parseFlags, prepareOutputFolder, publishBackup, readRecipients,
+  removeDecrypted, restoreImage, withCleanup,
 } from "./backup-files.mjs";
 import { createBackupManifest } from "./create-manifest.mjs";
 import { databaseEnv, openSnapshot, readInventory, writeServiceFile } from "./database-reader.mjs";
@@ -75,10 +76,10 @@ function assertReferencesStored(inventory, acceptMissingLegacy, log) {
   const legacy = missingLegacy(inventory);
   if (legacy.length === 0) return [];
   if (!acceptMissingLegacy) {
-    throw new Error(`${legacy.length} invoice or wine image(s) have no stored file, so no backup was made: ${legacy.join(", ")}. `
+    throw new Error(`${legacy.length} invoice, wine or catalog image(s) have no stored file, so no backup was made: ${legacy.join(", ")}. `
       + "If those files are already known to be lost, run again with --accept-missing-legacy-images; the backup records each one.");
   }
-  log(`Recorded ${legacy.length} invoice or wine image(s) that were already missing.`);
+  log(`Accepted ${legacy.length} invoice, wine or catalog image(s) as already lost. This backup does not hold them: ${legacy.join(", ")}`);
   return legacy;
 }
 
@@ -92,9 +93,11 @@ async function captureSource({ folder, serviceFile, target, acceptMissingLegacy,
     log("Dumping the database...");
     step("pg_dump", ["--format=custom", `--snapshot=${snapshot.id}`, "--lock-wait-timeout=60s", "--no-password", `--file=${dumpFile}`,
       "--dbname=service=terroir_backup"], { env: databaseEnv(serviceFile), ...LONG });
+    await betweenSteps();
     log("Counting every table and hashing its content...");
     step(process.execPath, [helper("collect-database-evidence.mjs")],
       { env: databaseEnv(serviceFile, snapshot.id, { BACKUP_EVIDENCE_FILE: evidenceFile, BACKUP_CHECKSUM_SCOPE: "all" }), ...LONG });
+    await betweenSteps();
     step(process.execPath, [helper("assert-dump-coverage.mjs")],
       { env: databaseEnv(serviceFile, snapshot.id, { BACKUP_DUMP_FILE: dumpFile }), ...LONG });
     const inventory = readInventory(serviceFile, snapshot.id, step);
@@ -136,8 +139,9 @@ function writeManifest({ paths, source, payloadFile, versions, recipients, algor
 }
 
 /**
- * Makes one backup and returns its folder. `deps` holds every outside effect; the
- * tests replace them, and main() uses the defaults.
+ * Makes one backup and returns its folder. When something could not be cleaned up it throws,
+ * so the command exits non-zero; a finished backup is kept and named. `deps` holds every
+ * outside effect; the tests replace them, and main() uses the defaults.
  */
 export async function runBackup(options, overrides = {}) {
   const deps = {
@@ -146,40 +150,54 @@ export async function runBackup(options, overrides = {}) {
   };
   const { recipients, algorithm } = readRecipients(options.recipientFile);
   prepareOutputFolder(options.out);
-  return withCleanup(async (undo) => {
-    undo(deps.lock());
-    const target = deps.verifyTarget({ log: deps.log });
-    const versions = toolVersions(deps.step);
-    const work = mkdtempSync(join(deps.tempRoot, "terroir-backup-"));
-    undo(() => rmSync(work, { recursive: true, force: true }));
-    const name = newBackupName(deps.now());
-    const staging = join(options.out, `.incomplete-${name}`);
-    const final = join(options.out, name);
+  assertOutsideRepository(deps.tempRoot, "the temporary folder");
+  const problems = [];
+  let written = null;
+  try {
+    written = await withCleanup((undo) => makeBackup({ options, recipients, algorithm, undo, deps }), (problem) => problems.push(problem));
+  } catch (error) {
+    throw problems.length > 0 ? new Error([error.message, ...problems].join("\n")) : error;
+  }
+  if (problems.length > 0) throw new Error([`The backup itself is finished and kept: ${written.final}`, ...problems].join("\n"));
+  deps.log(`Backup written: ${written.final}${written.accepted > 0 ? ` (without ${written.accepted} image(s) accepted as already lost)` : ""}`);
+  deps.log("It is not proven until pnpm backup:verify has restored it.");
+  return written.final;
+}
 
-    const { hostname, port } = new URL(CANDIDATE.db);
-    const serviceFile = join(work, "pg_service.conf");
-    writeServiceFile(serviceFile, { host: hostname, port, user: "supabase_admin", password: new URL(CANDIDATE.db).password });
-    const folder = join(work, "payload");
-    mkdirSync(folder, { mode: 0o700 });
-    const source = await captureSource({ folder, serviceFile, target, acceptMissingLegacy: options.acceptMissingLegacy, deps });
+async function makeBackup({ options, recipients, algorithm, undo, deps }) {
+  undo(deps.lock());
+  const target = deps.verifyTarget({ log: deps.log });
+  restoreImage({ database_image: target.databaseImage });
+  const versions = toolVersions(deps.step);
+  const work = mkdtempSync(join(deps.tempRoot, "terroir-backup-"));
+  undo(() => removeDecrypted(work));
+  const name = newBackupName(deps.now());
+  const staging = join(options.out, `.incomplete-${name}`);
+  const final = join(options.out, name);
 
-    deps.log("Encrypting...");
-    const payloadFile = join(work, "payload.tar");
-    deps.step("tar", ["-C", folder, "-cf", payloadFile, "database.dump", "source-evidence.json", "objects.json", "objects"],
-      { env: { PATH: process.env.PATH, COPYFILE_DISABLE: "1" }, ...LONG });
-    const recipientsFile = join(work, "recipients.txt");
-    writeFileSync(recipientsFile, `${recipients.join("\n")}\n`, { mode: 0o600 });
-    mkdirSync(staging, { mode: 0o700 });
-    undo(() => rmSync(staging, { recursive: true, force: true }));
-    const paths = artifactPaths(staging, name);
-    deps.step("age", ["--encrypt", "--recipients-file", recipientsFile, "--output", paths.encryptedFile, payloadFile], LONG);
-    chmodSync(paths.encryptedFile, 0o600);
-    writeManifest({ paths, source, payloadFile, versions, recipients, algorithm, target, step: deps.step });
-    deps.publish(staging, final);
-    deps.log(`Backup written: ${final}`);
-    deps.log("It is not proven until pnpm backup:verify has restored it.");
-    return final;
-  });
+  const { hostname, port } = new URL(CANDIDATE.db);
+  const serviceFile = join(work, "pg_service.conf");
+  writeServiceFile(serviceFile, { host: hostname, port, user: "supabase_admin", password: new URL(CANDIDATE.db).password });
+  const folder = join(work, "payload");
+  mkdirSync(folder, { mode: 0o700 });
+  const source = await captureSource({ folder, serviceFile, target, acceptMissingLegacy: options.acceptMissingLegacy, deps });
+
+  deps.log("Encrypting...");
+  const payloadFile = join(work, "payload.tar");
+  deps.step("tar", ["-C", folder, "-cf", payloadFile, "database.dump", "source-evidence.json", "objects.json", "objects"],
+    { env: { PATH: process.env.PATH, COPYFILE_DISABLE: "1" }, ...LONG });
+  await betweenSteps();
+  const recipientsFile = join(work, "recipients.txt");
+  writeFileSync(recipientsFile, `${recipients.join("\n")}\n`, { mode: 0o600 });
+  mkdirSync(staging, { mode: 0o700 });
+  undo(() => rmSync(staging, { recursive: true, force: true }));
+  const paths = artifactPaths(staging, name);
+  deps.step("age", ["--encrypt", "--recipients-file", recipientsFile, "--output", paths.encryptedFile, payloadFile], LONG);
+  await betweenSteps();
+  chmodSync(paths.encryptedFile, 0o600);
+  writeManifest({ paths, source, payloadFile, versions, recipients, algorithm, target, step: deps.step });
+  deps.publish(staging, final);
+  return { final, accepted: source.accepted.length };
 }
 
 async function main() {

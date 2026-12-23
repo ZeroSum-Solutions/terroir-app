@@ -55,6 +55,9 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { sha256File } from "./backup/file-hash.mjs";
+import {
+  DROP_EVENT_TRIGGERS_SQL, PAUSE_JOBS_ARGS, assertJobsPaused, containerPsqlArgs, dockerEnv,
+} from "./backup/scratch-database.mjs";
 import { verifyBackupArtifact } from "./backup/verify-artifact.mjs";
 import { compareDatabaseEvidence } from "./backup/compare-database-evidence.mjs";
 
@@ -210,62 +213,28 @@ export function stopScratchContainer(container) {
   spawnSync("docker", ["stop", "-t", "5", container], { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL" });
 }
 
-/** Starts the scratch database; it may pull the image, so it gets the long bound. */
+/**
+ * Starts the scratch database; it may pull the image, so it gets the long bound. The
+ * password goes through the child's environment, never its command line.
+ */
 export function startScratchContainer({ containerName, password, port, dockerImage }, step = run) {
-  return step("docker", ["run", "-d", "--rm", "--name", containerName, "-e", `POSTGRES_PASSWORD=${password}`,
-    "-p", `127.0.0.1:${port}:5432`, dockerImage], { timeout: RESTORE_LONG_STEP_TIMEOUT_MS });
+  return step("docker", ["run", "-d", "--rm", "--name", containerName, "-e", "POSTGRES_PASSWORD",
+    "-p", `127.0.0.1:${port}:5432`, dockerImage],
+  { timeout: RESTORE_LONG_STEP_TIMEOUT_MS, env: dockerEnv("POSTGRES_PASSWORD", password) });
+}
+
+/** Clears what blocks pg_restore, and stops scheduled jobs from changing the restored copy. */
+export function prepareScratchDatabase({ containerName, password }, step = run) {
+  step("docker", [...containerPsqlArgs(containerName), "-c", DROP_EVENT_TRIGGERS_SQL], { env: dockerEnv("PGPASSWORD", password) });
+  assertJobsPaused(step("docker", [...containerPsqlArgs(containerName), ...PAUSE_JOBS_ARGS], { env: dockerEnv("PGPASSWORD", password) }));
 }
 
 /** Restores the copied dump with pg_restore under the long bound. */
 export function restoreDump({ containerName, password }, step = run) {
-  return step("docker", ["exec", "-e", `PGPASSWORD=${password}`, containerName, "pg_restore",
+  return step("docker", ["exec", "-e", "PGPASSWORD", containerName, "pg_restore",
     "--username", "supabase_admin", "--dbname", "postgres", "--clean", "--if-exists",
     "--no-owner", "--no-privileges", "--exit-on-error", "/tmp/restore.dump"],
-  { timeout: RESTORE_LONG_STEP_TIMEOUT_MS });
-}
-
-// The Supabase Postgres image bootstraps a handful of its own event
-// triggers (PostgREST schema-cache reload, pg_graphql/pg_cron/pg_net access
-// hooks) that are not part of the dump's own object graph. `pg_restore
-// --clean` computes its DROP order from the archive alone, so it can try to
-// drop a function these image-bootstrapped triggers still depend on before
-// dropping the trigger itself. Clearing them first — while leaving any
-// triggers that truly belong to an installed extension alone, since those
-// must be dropped (or left) as a unit with the extension — gives the dump's
-// own CREATE statements a clean slate to restore the production definitions
-// into.
-export function dropNonExtensionEventTriggers(container, password) {
-  run("docker", [
-    "exec",
-    "-e",
-    `PGPASSWORD=${password}`,
-    container,
-    "psql",
-    "-U",
-    "supabase_admin",
-    "-d",
-    "postgres",
-    "-v",
-    "ON_ERROR_STOP=1",
-    "-c",
-    `do $$
-     declare t record;
-     begin
-       for t in
-         select evt.evtname
-         from pg_event_trigger evt
-         where not exists (
-           select 1
-           from pg_depend d
-           where d.classid = 'pg_event_trigger'::regclass
-             and d.objid = evt.oid
-             and d.deptype = 'e'
-         )
-       loop
-         execute format('drop event trigger if exists %I', t.evtname);
-       end loop;
-     end $$;`,
-  ]);
+  { timeout: RESTORE_LONG_STEP_TIMEOUT_MS, env: dockerEnv("PGPASSWORD", password) });
 }
 
 export function printComparisonTable(sourceEvidence, restoredEvidence) {
@@ -359,7 +328,7 @@ async function main() {
     const password = randomBytes(24).toString("hex");
     startScratchContainer({ containerName, password, port, dockerImage });
     await waitForPostgres(containerName);
-    dropNonExtensionEventTriggers(containerName, password);
+    prepareScratchDatabase({ containerName, password });
 
     console.log("Restoring dump into the scratch database...");
     run("docker", ["cp", dumpFile, `${containerName}:/tmp/restore.dump`]);

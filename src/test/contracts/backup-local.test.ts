@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseBackupArgs, verifyBackupTarget } from "../../../scripts/backup/backup-local.mjs";
 import { assertOutsideRepository, publishBackup, readBackupFolder, readRecipients } from "../../../scripts/backup/backup-files.mjs";
 import { INVENTORY_SQL, openSnapshot, writeServiceFile } from "../../../scripts/backup/database-reader.mjs";
-import { IMAGE, PHOTO, RECIPIENT, backUp, digest, fakeTools, makePlaces, makeWorld, type Places, type World } from "../backup-fixture";
+import { IMAGE, PHOTO, RECIPIENT, backUp, digest, fakeTools, makePlaces, makeWorld, verify, type Places, type World } from "../backup-fixture";
 import { runBounded } from "../bounded-child";
 
 let world: World;
@@ -127,6 +127,25 @@ describe("backup:local output", () => {
     nothingLeft();
   });
 
+  it("refuses a folder that is an earlier backup or inside one, which would make that backup unreadable", async () => {
+    const { folder } = await backUp(world, places);
+    for (const out of [folder, join(folder, "more")]) {
+      expect((await backUp(world, { ...places, out })).error?.message).toMatch(/earlier backup, or is inside one/);
+    }
+    expect(() => readBackupFolder(folder)).not.toThrow();
+  });
+
+  it("refuses a temporary folder in a repository, and an image backup:verify would refuse, before any dump", async () => {
+    mkdirSync(join(places.temp, ".git"));
+    const inside = await backUp(world, places);
+    expect(inside.error?.message).toMatch(/the temporary folder is inside a Git checkout/);
+    rmSync(join(places.temp, ".git"), { recursive: true });
+    const image = await backUp(world, places, { verifyTarget: () => ({ serviceKey: "k", databaseImage: "mirror.example.test/postgres@sha256:00" }) });
+    expect(image.error?.message).toMatch(/not a Supabase PostgreSQL 17 image/);
+    expect([...inside.calls, ...image.calls]).toEqual([]);
+    nothingLeft();
+  });
+
   it("refuses a recipient file with a private key or anything but public keys", () => {
     const file = join(places.root, "keys.txt");
     for (const [text, refusal] of [[`${RECIPIENT}\nAGE-SECRET-KEY-1STANDIN\n`, /holds a private key/], ["ssh-ed25519 AAAA\n", /not an age1/], ["# none\n", /holds no age1/],
@@ -152,6 +171,9 @@ describe("backup:local refuses an incomplete source", () => {
     ["a file shorter than its record", w => { w.contents["wine-images/shop/wine.png"] = "wine"; }, /wrong size: wine-images/],
     ["a file longer than its record", w => { w.contents["wine-images/shop/wine.png"] += "more"; }, /larger than the database says/],
     ["an invoice image that was never stored", w => { w.inventory.invoice_paths.push("shop/lost.jpg"); }, /invoice-images\/shop\/lost\.jpg.*--accept-missing-legacy-images/],
+    ["a catalog image that was never stored", w => { w.inventory.wine_image_urls.push("http://127.0.0.1:58321/storage/v1/object/public/wine-images/xwines/999999.jpeg"); },
+      /1 invoice, wine or catalog image\(s\) have no stored file.*wine-images\/xwines\/999999\.jpeg/],
+    ["a stored path that would fetch another address", w => { w.inventory.objects[1].path = "../wine-images/shop/wine.png"; w.inventory.invoice_paths = []; }, /unsafe path: invoice-images\/\.\./],
   ];
   it.each(refusals)("%s", async (_name, damage, message) => {
     damage(world);
@@ -165,7 +187,11 @@ describe("backup:local refuses an incomplete source", () => {
     world.inventory.invoice_paths.push("shop/lost.jpg");
     const { folder, log } = await backUp(world, places, {}, true);
     expect(JSON.parse(readFileSync(readBackupFolder(folder).manifestFile, "utf8")).stored_files.accepted_missing).toBe(1);
-    expect(log.join("\n")).toMatch(/Recorded 1 invoice or wine image/);
+    expect(log.join("\n")).toMatch(/Accepted 1 .* as already lost\. This backup does not hold them: invoice-images\/shop\/lost\.jpg/);
+    expect(log.join("\n")).toMatch(/Backup written: .*without 1 image\(s\) accepted as already lost/);
+    const { report, log: verified } = await verify(world, places, folder);
+    expect(report).toMatchObject({ ok: true, accepted_missing_images: 1 });
+    expect(verified.at(-1)).toMatch(/^Result: PASS, without 1 image\(s\) accepted as already lost, in/);
     world.inventory.objects.shift();
     expect((await backUp(world, places, {}, true)).error?.message).toMatch(/bottle photo\(s\) have no stored file/);
   });
@@ -203,6 +229,27 @@ describe("backup:local when it is stopped", () => {
     nothingLeft();
   });
 
+  it("fails and names the folder when decrypted data could not be removed, and keeps the finished backup", async () => {
+    const tools = fakeTools(world, call => { if (call.startsWith("git ")) chmodSync(places.temp, 0o500); });
+    const { error, log, locked } = await backUp(world, places, { step: tools.step });
+    chmodSync(places.temp, 0o700);
+    const [name] = outEntries();
+    expect(error?.message).toContain(`finished and kept: ${join(places.out, name)}`);
+    expect(error?.message).toMatch(/terroir-backup-\S+ can still hold DECRYPTED data/);
+    expect(log.join("\n")).not.toContain("Backup written");
+    expect(() => readBackupFolder(join(places.out, name))).not.toThrow();
+    expect(locked).toBe(0);
+  });
+
+  it("prints a failed cleanup when a signal ends the run, even if the caller collects problems", () => {
+    const source = resolve(process.cwd(), "scripts/backup/backup-files.mjs");
+    const program = `import { withCleanup } from ${JSON.stringify(source)};
+      await withCleanup(async undo => { undo(() => { throw new Error("folder left"); }); process.kill(process.pid, "SIGTERM"); await new Promise(done => setTimeout(done, 5000)); }, () => {});`;
+    const result = runBounded(process.execPath, ["--input-type=module", "-e", program], 30_000);
+    expect(result.status).toBe(143);
+    expect(result.stderr).toContain("Cleanup did not finish: folder left");
+  });
+
   it.each([["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]])("%s runs the cleanup once and exits", (signal, code) => {
     const source = resolve(process.cwd(), "scripts/backup/backup-files.mjs");
     const program = `import { withCleanup } from ${JSON.stringify(source)};
@@ -235,7 +282,7 @@ describe("backup:local snapshot session", () => {
   });
 
   it("lists every kind of stored file reference", () => {
-    for (const source of ["storage.objects", "public.collection_photos", "raw_image_path", "extra_image_paths", "hero_image_url"]) {
+    for (const source of ["storage.objects", "public.collection_photos", "raw_image_path", "extra_image_paths", "hero_image_url", "c.image_url from public.xwines_catalog"]) {
       expect(INVENTORY_SQL).toContain(source);
     }
   });
