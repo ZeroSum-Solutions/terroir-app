@@ -54,8 +54,9 @@ export function pauseReads(): () => void {
   };
 }
 
-async function fetchUnlessPaused(url: string, init: Omit<RequestInit, "signal">, signal: AbortSignal): Promise<Response> {
+async function fetchUnlessPaused(url: string, init: Omit<RequestInit, "signal">, signal: AbortSignal, again = true): Promise<Response> {
   for (;;) {
+    if (held && !again) throw new Error("paused");
     while (held) await held.over;
     signal.throwIfAborted();
     const read = new AbortController();
@@ -66,7 +67,7 @@ async function fetchUnlessPaused(url: string, init: Omit<RequestInit, "signal">,
       return await fetch(url, { ...init, signal: read.signal });
     } catch (error) {
       // Only a pause stops the read without its caller or limit.
-      if (!read.signal.aborted || signal.aborted) throw error;
+      if (!again || !read.signal.aborted || signal.aborted) throw error;
     } finally {
       unanswered.delete(read);
     }
@@ -74,11 +75,11 @@ async function fetchUnlessPaused(url: string, init: Omit<RequestInit, "signal">,
 }
 
 /**
- * A read whose question is too long for an address, so its route takes it as a POST. It waits while someone signs out and is
- * then sent again, so never give it a route that changes anything. The limit is the caller's: use it inside `limitRead`.
+ * A read whose question is too long for an address, so its route takes it as a POST. Never give it a route that changes
+ * anything. It fails when someone signs out and is not sent again by itself: the screen offers that. The limit is the caller's: use it inside `limitRead`.
  */
 export function readByPost(url: string, question: unknown, signal: AbortSignal): Promise<Response> {
-  return fetchUnlessPaused(url, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(question) }, signal);
+  return fetchUnlessPaused(url, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(question) }, signal, false);
 }
 
 /** The same limit for a loader that makes its own request. Give it a loader that only reads. */

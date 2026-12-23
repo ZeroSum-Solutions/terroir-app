@@ -45,11 +45,12 @@ describe("loading suggestions", () => {
     const sent = network(), caller = new AbortController(), result = loadMatches(scope, [{ id: id(10), text: "Same label" }], caller.signal); await turn();
     caller.abort(); expect(sent[0].init.signal!.aborted).toBe(true); expect(await result).toBeNull(); expect(sent).toHaveLength(1);
   });
-  it("stops and waits while someone signs out, then asks the same again", async () => {
+  it("stops for a sign-out, sends nothing during it, and never asks again by itself", async () => {
     const sent = network(), result = loadMatches(scope, [{ id: id(10), text: "Same label" }]); await turn();
     const resume = pauseReads(), later = loadMatches(scope, [{ id: id(10), text: "Same label" }]); await turn();
     try { expect(sent).toHaveLength(1); expect(sent[0].init.signal!.aborted).toBe(true); } finally { resume(); }
-    await turn(); expect(sent).toHaveLength(3); expect(sent[1].init).toMatchObject({ method: "POST", body: sent[0].init.body }); sent[1].answer(); sent[2].answer(); expect((await result)?.size).toBe(1); expect((await later)?.size).toBe(1);
+    await turn(); expect(sent).toHaveLength(1); expect(await result).toBeNull(); expect(await later).toBeNull();
+    const again = loadMatches(scope, [{ id: id(10), text: "Same label" }]); await turn(); sent[1].answer(); expect((await again)?.size).toBe(1);
   });
   it("reads what the real handler answers", async () => {
     listApproved.mockResolvedValue([{ ...deliveryCandidate, vintageKind: "year", vintageYear: 2019, businessId: FAKE_BUSINESS_A, venueId: FAKE_VENUE_A1, releaseId: id(20), wineId: id(21), producerId: id(22) }]);
