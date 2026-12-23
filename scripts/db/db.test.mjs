@@ -9,8 +9,8 @@ import { fileURLToPath } from "node:url";
 
 import { acquireStackLock, lockDirFor } from "./lock.mjs";
 import { applyAll, applyArgs, forwardMigrations, historyInsert } from "./migrations.mjs";
-import { parseArgs, preState } from "./bootstrap.mjs";
-import { DATA_DIRECTORY, NETWORK, OWNED_ENDPOINTS, assertHistoryMatches, assertOwnedStack, compareHistory, expectedHistory, isEmptyState, isMissingObject, parseState, pinnedQuery, redact } from "./stack.mjs";
+import { checkBuiltHistory, parseArgs, preState } from "./bootstrap.mjs";
+import { DATA_DIRECTORY, HISTORY_QUERY, NETWORK, OWNED_ENDPOINTS, assertHistoryMatches, assertOwnedStack, compareHistory, expectedHistory, isEmptyState, isMissingObject, parseState, pinnedQuery, redact } from "./stack.mjs";
 import { auditSqlSuiteInventory, parseArgs as parseSuiteArgs } from "./sql-suites.mjs";
 import { generatorArgs, parseArgs as parseTypesArgs, writeAtomically, finishTypes, PGMETA_IMAGE_ID } from "./types.mjs";
 
@@ -74,6 +74,20 @@ test("the owner record is published whole (no temp file left behind)", () => {
     assert.deepEqual(readdirSync(lockDirFor(home)), ["owner.json"]);
     assert.equal(JSON.parse(readFileSync(join(lockDirFor(home), "owner.json"), "utf8")).pid, 111);
     release();
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a kept lock stays, in the name of the process that may still use the stack", () => {
+  const home = tempHome();
+  try {
+    const release = acquireStackLock({ home, command: "a", worktree: "/w1", pid: 111, signals: false });
+    assert.equal(release.keep(4242, "check the port"), `rm -rf '${lockDirFor(home)}'`);
+    release();
+    assert.throws(() => acquireStackLock({ home, command: "b", worktree: "/w2", pid: 222, alive: (pid) => pid === 4242, signals: false }),
+      /locked by pid 4242 \(a; check the port\) from \/w1 .*that pid is running/);
+    assert.deepEqual(readdirSync(lockDirFor(home)), ["owner.json"]);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -235,12 +249,64 @@ test("history comparison is row by row and names legacy rows without statements"
   const files = [{ version: "0001", name: "a", sql: "" }, { version: "0002", name: "b", sql: "x" }];
   const rows = JSON.stringify(expectedHistory(files));
   assert.equal(compareHistory(rows, files), "match");
-  assert.equal(compareHistory(JSON.stringify([["0001", "a", null, 0], ["0002", "b", null, 0]]), files), "legacy");
-  assert.equal(compareHistory(JSON.stringify([["0001", "a", null, 0]]), files), "mismatch");
+  assert.equal(compareHistory(JSON.stringify([["0001", "a", null, null], ["0002", "b", null, null]]), files), "legacy");
+  assert.equal(compareHistory(JSON.stringify([["0001", "a", null, null]]), files), "mismatch");
+  // An empty array is not a row without text, alone or among such rows.
+  assert.equal(compareHistory(JSON.stringify([["0001", "a", null, 0], ["0002", "b", null, 0]]), files), "mismatch");
+  assert.equal(compareHistory(JSON.stringify([["0001", "a", null, null], ["0002", "b", null, 0]]), files), "mismatch");
+  // Text recorded for some rows only.
+  assert.equal(compareHistory(JSON.stringify([expectedHistory(files)[0], ["0002", "b", null, null]]), files), "mismatch");
   // A name holding a separator cannot stand in for two rows.
   assert.equal(compareHistory(JSON.stringify([["0001", "a:x:1,0002:b", "d41d8cd98f00b204e9800998ecf8427e", 1]]), files), "mismatch");
   assert.equal(compareHistory("not json", files), "mismatch");
-  assert.equal(compareHistory(JSON.stringify([["0001", "a", null, 0], ["0002", "b", "abc", 1]]), files), "mismatch");
+  assert.equal(compareHistory(JSON.stringify([["0001", "a", null, null], ["0002", "b", "abc", 1]]), files), "mismatch");
+});
+
+test("a history without file text is refused unless the caller says so; an empty array is refused both ways", () => {
+  const files = [{ version: "0001", name: "a", sql: "" }, { version: "0002", name: "b", sql: "x" }];
+  const [first, second] = expectedHistory(files);
+  const check = (rows, options) => {
+    const lines = [];
+    const result = assertHistoryMatches(files, () => JSON.stringify(rows), (line) => lines.push(line), options);
+    return { result, lines };
+  };
+  const legacy = [["0001", "a", null, null], ["0002", "b", null, null]];
+  assert.deepEqual(check([first, second]), { result: "match", lines: [] });
+  assert.deepEqual(check([first, second], { allowLegacy: true }), { result: "match", lines: [] });
+  for (const options of [undefined, {}, { allowLegacy: false }, { allowLegacy: "yes" }]) {
+    assert.throws(() => check(legacy, options), /REFUSING: .*recorded no file text.*--allow-legacy-history.*--recreate/s, JSON.stringify(options));
+  }
+  const allowed = check(legacy, { allowLegacy: true });
+  assert.equal(allowed.result, "legacy");
+  assert.equal(allowed.lines.length, 1);
+  assert.match(allowed.lines[0], /^WARNING: migration file text was NOT compared/);
+  const refused = {
+    "empty arrays": [["0001", "a", null, 0], ["0002", "b", null, 0]],
+    "one empty array": [["0001", "a", null, null], ["0002", "b", null, 0]],
+    "text for one row only": [first, ["0002", "b", null, null]],
+    "no text for the first row only": [["0001", "a", null, null], second],
+    "another name without text": [["0001", "a", null, null], ["0002", "c", null, null]],
+  };
+  for (const [name, rows] of Object.entries(refused)) {
+    for (const allowLegacy of [false, true]) {
+      assert.throws(() => check(rows, { allowLegacy }), /REFUSING: schema_migrations does not match/, `${name}, allowLegacy ${allowLegacy}`);
+    }
+  }
+  // The query keeps NULL and an empty array apart: array_length answers NULL for both.
+  assert.match(HISTORY_QUERY, /cardinality\(statements\)\)/);
+  assert.doesNotMatch(HISTORY_QUERY, /array_length|coalesce\((?!json_agg)/);
+});
+
+test("the bootstrap's own history check refuses a legacy history and offers no option", () => {
+  const files = [{ version: "0001", name: "a", sql: "" }];
+  checkBuiltHistory(files, () => JSON.stringify(expectedHistory(files)), () => {});
+  const legacy = () => JSON.stringify([["0001", "a", null, null]]);
+  assert.throws(() => checkBuiltHistory(files, legacy, () => {}), /REFUSING: .*recorded no file text/);
+  assert.throws(() => checkBuiltHistory(files, legacy, () => {}, { allowLegacy: true }), /REFUSING: .*recorded no file text/);
+  const source = readFileSync(new URL("./bootstrap.mjs", import.meta.url), "utf8");
+  assert.equal(source.match(/assertHistoryMatches\(/g).length, 1);
+  assert.match(source, /checkBuiltHistory\(migrations, pinnedQuery\(\{ containers \}\)\);/);
+  assert.doesNotMatch(source, /allowLegacy|allow-legacy/);
 });
 
 test("the apply loop stops at the first failing file and names it", () => {
@@ -397,10 +463,10 @@ test("a missing Docker object is recognised in both daemon wordings, and nothing
 });
 
 test("sql-suites classifies every file under supabase/tests and rejects unknown modes", () => {
-  assert.equal(parseSuiteArgs(["forward"]), "forward");
-  assert.equal(parseSuiteArgs(["rollback"]), "rollback");
-  assert.equal(parseSuiteArgs(["concurrency"]), "concurrency");
-  assert.equal(parseSuiteArgs(["inventory"]), "inventory");
+  assert.equal(parseSuiteArgs(["forward"]).mode, "forward");
+  assert.equal(parseSuiteArgs(["rollback"]).mode, "rollback");
+  assert.equal(parseSuiteArgs(["concurrency"]).mode, "concurrency");
+  assert.equal(parseSuiteArgs(["inventory"]).mode, "inventory");
   assert.throws(() => parseSuiteArgs([]), /usage/);
   assert.throws(() => parseSuiteArgs(["--all"]), /usage/);
   assert.throws(() => parseSuiteArgs(["forward", "rollback"]), /usage/);

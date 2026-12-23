@@ -1,6 +1,6 @@
 // node --test scripts/local/verify-phase.test.mjs — pure checks; no stack needed.
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -10,22 +10,58 @@ import {
   sqlSuiteScript, verdict,
 } from "./verify-phase.mjs";
 import * as phase from "./verify-phase.mjs";
+import { BROWSER_SPECS } from "./browser-run.mjs";
+import { checkOwnedStack } from "./live-stack.mjs";
+import { acquireStackLock, lockDirFor } from "../db/lock.mjs";
+import { forwardMigrations } from "../db/migrations.mjs";
+import { LEGACY_HISTORY_FLAG, expectedHistory } from "../db/stack.mjs";
 import * as admission from "./live-suite-admission.mjs";
-import { REPO_ROOT } from "./candidate-target.mjs";
+import { CANDIDATE, REPO_ROOT } from "./candidate-target.mjs";
 
 const { EXEMPT_MODULES } = admission;
 
-test("paths go to their runners; --project needs an e2e path, and every e2e path is withheld", () => {
+test("paths go to their runners; --project needs an e2e path", () => {
   const groups = classify(["supabase/tests/x.test.sql", "src/app/api/pilot/receiving"]);
   assert.deepEqual(groups, {
     e2e: [], sql: ["supabase/tests/x.test.sql"], live: [], unit: ["src/app/api/pilot/receiving"], projects: [],
   });
   assert.throws(() => classify([]), /usage/);
   assert.throws(() => classify(["src/x", "--project=iphone"]), /no e2e path/);
-  // The app server and browser of an e2e run bypass the per-request checks: refused before any lock.
-  for (const e2e of [["e2e/pilot-receiving.test.ts"], ["e2e/pilot-receiving.test.ts", "--project=iphone"], ["src/x", "e2e/pilot-scope.test.ts"]]) {
-    assert.throws(() => classify(e2e), /REFUSING: e2e\/.* is an e2e file\. E2e runs are withheld/, e2e.join(" "));
+});
+
+test("exactly three browser specs are admitted, named exactly; every other e2e path is refused", () => {
+  assert.deepEqual([...BROWSER_SPECS], ["e2e/pilot-scope.test.ts", "e2e/pilot-receiving.test.ts", "e2e/pilot-proposal-receiving.test.ts"]);
+  assert.deepEqual(classify([...BROWSER_SPECS]).e2e, [...BROWSER_SPECS]);
+  assertPathsExist([...BROWSER_SPECS]);
+  for (const refused of [
+    "e2e/pour-flow.test.ts", "e2e/demo-critical-journeys.test.ts", "e2e/next-ten/receiving.ts", "e2e/next-ten/x.test.ts",
+    "e2e/../e2e/pilot-scope.test.ts", "src/../e2e/pilot-scope.test.ts", "e2e/next-ten/../pilot-scope.test.ts",
+    "./e2e/pilot-scope.test.ts", "e2e//pilot-scope.test.ts", "e2e/pilot-scope.test.ts/", "e2e/pilot-scope", "e2e/pilot", "e2e/x.sql",
+  ]) {
+    assert.throws(() => classify([refused]), /REFUSING: .* is not an admitted browser spec/, refused);
+    assert.throws(() => classify(["e2e/pilot-scope.test.ts", refused]), /not an admitted browser spec/, refused);
   }
+  assert.throws(() => classify(["../e2e/pilot-scope.test.ts"]), /leaves the repository/);
+});
+
+test("--allow-legacy-history is taken for stack runs only, spelled exactly", () => {
+  const allows = (...argv) => phase.parseRun(argv).allowLegacy;
+  assert.equal(allows("supabase/tests/x.sql", LEGACY_HISTORY_FLAG), true);
+  assert.equal(allows(LEGACY_HISTORY_FLAG, "e2e/pilot-scope.test.ts"), true);
+  assert.equal(allows("supabase/tests/x.sql"), false);
+  for (const near of ["--allow-legacy-history=true", "--allow-legacy", "--ALLOW-LEGACY-HISTORY"]) {
+    assert.throws(() => phase.parseRun(["supabase/tests/x.sql", near]), /is not accepted/, near);
+  }
+  assert.throws(() => phase.parseRun(["src/x", LEGACY_HISTORY_FLAG]), /only unit paths were given/);
+});
+
+test("browser specs are never mixed with live suites, in either order; SQL and unit paths may join them", () => {
+  const live = "src/adapters/agents/tools/agent-tools-live.test.ts";
+  for (const mixed of [["e2e/pilot-scope.test.ts", live], [live, "e2e/pilot-scope.test.ts"]]) {
+    assert.throws(() => classify(mixed), /browser specs and live suites run separately/);
+  }
+  const groups = classify(["e2e/pilot-scope.test.ts", "supabase/tests/x.test.sql", "src/x"]);
+  assert.deepEqual([groups.e2e, groups.sql, groups.unit], [["e2e/pilot-scope.test.ts"], ["supabase/tests/x.test.sql"], ["src/x"]]);
 });
 
 test("a src/**/*-live.test.ts file is a live Vitest suite; a directory stays a unit path", () => {
@@ -639,4 +675,165 @@ test("run() refuses an argument list that is not an array and a timeout past the
   for (const timeout of [0, -1, 1.5, phase.RUN_TIMEOUT_MS + 1, 10 ** 12, Number.POSITIVE_INFINITY, "60000"]) {
     assert.throws(() => phase.run(missing, [], {}, timeout), /run\(\) refuses timeout .*: a run needs a whole number of ms from 1 to 900000/, String(timeout));
   }
+});
+
+// ---- The run itself, on a stand-in stack ----
+
+const SCOPE = "e2e/pilot-scope.test.ts";
+const migrations = forwardMigrations(join(REPO_ROOT, "supabase/migrations"));
+const HISTORY = JSON.stringify(expectedHistory(migrations));
+const LEGACY = JSON.stringify(expectedHistory(migrations).map(([version, name]) => [version, name, null, null]));
+const PASSED = { passed: 2, failed: 0, skipped: 0, missing: [] };
+
+/** The real ownership and history check, reading a stand-in stack. */
+const checking = (history) => (log, options) => checkOwnedStack(log, options, {
+  candidate: () => ({ API_URL: CANDIDATE.api, DB_URL: CANDIDATE.db, PUBLISHABLE_KEY: "p", SERVICE_ROLE_KEY: "s" }),
+  network: () => "net-1", inspect: () => ({}), query: () => () => history,
+});
+
+/** The variables candidate-env.sh passes; the test runner adds its own, which main() refuses. */
+const CLEAN = ["HOME", "PATH", "PWD", "TMPDIR", "LANG", "CI", "NEXT_TELEMETRY_DISABLED", "DO_NOT_TRACK", "PUPPETEER_SKIP_DOWNLOAD"];
+
+/** Runs main() with every step that would reach the stack replaced, and the real lock under a throwaway home. */
+async function phaseRun(argv, { history = HISTORY, ...steps } = {}) {
+  const home = mkdtempSync(join(tmpdir(), "verify-phase-home-"));
+  const events = [];
+  const step = (name, value) => (...args) => { events.push(name); return typeof value === "function" ? value(...args) : value; };
+  const exitCode = process.exitCode;
+  const printed = [];
+  const { log, error } = console;
+  console.log = console.error = (line) => { printed.push(String(line)); };
+  let refused = null;
+  const env = process.env;
+  process.env = Object.fromEntries(CLEAN.flatMap((key) => (env[key] === undefined ? [] : [[key, env[key]]])));
+  try {
+    await phase.main(argv, {
+      lock: (options) => {
+        const release = acquireStackLock({ ...options, home });
+        return Object.assign(() => { events.push("release"); release(); }, { keep: (...kept) => { events.push("keep"); return release.keep(...kept); } });
+      },
+      check: checking(history), readers: () => ({}), confirm: () => "7", verify: step("verify", { marker: "m", systemIdentifier: "7" }),
+      sql: step("sql", PASSED), live: step("live", PASSED), browse: step("browse", PASSED), unchanged: step("unchanged"), recover: step("recover"),
+      ...Object.fromEntries(Object.entries(steps).map(([name, value]) => [name, step(name, value)])),
+    });
+  } catch (caught) {
+    refused = caught.message;
+  } finally {
+    process.env = env;
+    Object.assign(console, { log, error });
+  }
+  const code = process.exitCode;
+  process.exitCode = exitCode;
+  const owner = existsSync(lockDirFor(home)) ? JSON.parse(readFileSync(join(lockDirFor(home), "owner.json"), "utf8")) : null;
+  const next = () => acquireStackLock({ home, command: "db:migrate", worktree: "/w", signals: false });
+  return { events, refused, owner, next, code, home, printed: printed.join("\n"), clean: () => rmSync(home, { recursive: true, force: true }) };
+}
+
+test("a browser run checks the stack again after the run, and releases the lock last", async () => {
+  const run = await phaseRun([SCOPE]);
+  run.clean();
+  assert.equal(run.refused, null);
+  assert.deepEqual(run.events, ["verify", "browse", "unchanged", "recover", "release"]);
+  assert.match(run.printed, /verify:phase ok passed 2 skipped 0 failed 0/);
+});
+
+test("a stack that changed during the browser run makes the command fail, and the lock is still released", async () => {
+  const run = await phaseRun([SCOPE], { unchanged: () => { throw new Error("REFUSING: the stack changed during the run: x"); } });
+  run.clean();
+  assert.match(run.refused, /verify:phase FAILED passed 2 skipped 0 failed 1/);
+  assert.doesNotMatch(run.printed, /verify:phase ok/);
+  assert.deepEqual(run.events, ["verify", "browse", "unchanged", "recover", "release"]);
+  assert.equal(run.owner, null);
+});
+
+test("a history without file text is refused for live, browser and SQL runs, and accepted only with the flag", async () => {
+  for (const path of [SCOPE, "src/adapters/agents/tools/agent-tools-live.test.ts", "supabase/tests/agent_proposals.test.sql"]) {
+    const strict = await phaseRun([path], { history: LEGACY });
+    strict.clean();
+    assert.match(strict.refused ?? "", /recorded no file text/, path);
+    assert.deepEqual(strict.events, ["release"], path);
+    const opted = await phaseRun([path, LEGACY_HISTORY_FLAG], { history: LEGACY });
+    opted.clean();
+    assert.equal(opted.refused, null, path);
+    assert.match(opted.printed, /migration file text was NOT compared/, path);
+  }
+  // The callers without the flag (agent:viewer, demo:restaurant) pass nothing, so the default is theirs.
+  assert.throws(() => checking(LEGACY)(() => {}), /recorded no file text/);
+  assert.doesNotThrow(() => checking(HISTORY)(() => {}));
+  for (const file of ["agent-viewer.mjs", "demo-restaurant.mjs"]) {
+    assert.match(readFileSync(join(REPO_ROOT, "scripts/local", file), "utf8"), /owned: checkOwnedStack\(\)/, file);
+  }
+});
+
+test("while the app server may be alive the lock stays in its name, whatever throws afterwards", async () => {
+  const survivor = process.ppid; // a process that is certainly alive
+  const browse = () => { throw Object.assign(new Error("interrupted: the browser run timed out"), { stillRunning: { pids: [survivor], reason: undefined } }); };
+  for (const recover of [undefined, () => { throw new Error("the journal could not be replayed"); }]) {
+    const run = await phaseRun([SCOPE], { browse, recover });
+    try {
+      assert.ok(run.refused);
+      assert.deepEqual(run.events, ["verify", "browse", "unchanged", "recover", "keep"]);
+      assert.equal(run.owner.pid, survivor);
+      assert.throws(run.next, new RegExp(`locked by pid ${survivor} .*that pid is running`));
+      assert.match(run.printed, new RegExp(`the stack lock is KEPT: .*pid ${survivor} .*kill -9 ${survivor}.*clear the lock with: rm -rf '${lockDirFor(run.home)}'`));
+    } finally {
+      run.clean();
+    }
+  }
+  // Nobody can be named: the lock still stays.
+  const unknown = await phaseRun([SCOPE], { browse: () => { throw Object.assign(new Error("x"), { stillRunning: { pids: [], reason: "the process list could not be read" } }); } });
+  assert.throws(unknown.next, /locked by pid \d+ \(verify:phase e2e\/pilot-scope\.test\.ts; ENDED, .*check that nothing listens on 127\.0\.0\.1:3140/);
+  unknown.clean();
+  assert.equal(unknown.owner.pid, process.pid);
+  assert.match(unknown.printed, /KEPT: .*nothing could be named \(the process list could not be read\)/);
+  // An ordinary failure, another checkout's listener on 3140 included, releases it.
+  const plain = await phaseRun([SCOPE], { browse: () => { throw new Error("127.0.0.1:3140 is still in use after the browser run"); } });
+  plain.clean();
+  assert.equal(plain.owner, null);
+  assert.equal(plain.events.at(-1), "release");
+});
+
+test("a stop signal that arrives after the tests finished ends the run with its exit code, not with ok", async () => {
+  const run = await phaseRun([SCOPE], { recover: () => { process.emit("SIGTERM"); } });
+  run.clean();
+  assert.match(run.refused, /interrupted: stopped by SIGTERM after the tests finished/);
+  assert.equal(run.code, 143);
+  assert.doesNotMatch(run.printed, /verify:phase ok/);
+  assert.equal(run.owner, null);
+});
+
+test("a real stop signal during the checks after a failed run ends with its exit code too", async () => {
+  // Sent to this process while the synchronous checks run: Node hands it over only on a later turn.
+  const recover = () => { process.kill(process.pid, "SIGTERM"); };
+  const failures = { "failed tests": { browse: { ...PASSED, failed: 1 } }, "a run that threw": { browse: () => { throw new Error("no browser"); } }, "a pass": {} };
+  for (const [name, steps] of Object.entries(failures)) {
+    const run = await phaseRun([SCOPE], { ...steps, recover });
+    run.clean();
+    assert.equal(run.code, 143, name);
+    assert.doesNotMatch(run.printed, /verify:phase ok/, name);
+    assert.equal(run.owner, null, name);
+  }
+});
+
+test("the usage text names every flag", () => {
+  assert.throws(() => phase.classify([]), /--project=<name>.*--allow-legacy-history/);
+});
+
+test("a temporary folder that cannot be removed does not keep the lock", async () => {
+  let locked = "";
+  const run = await phaseRun([SCOPE], {
+    browse: ({ out }) => {
+      locked = join(out, "locked");
+      mkdirSync(locked);
+      writeFileSync(join(locked, "file"), "");
+      chmodSync(locked, 0o500);
+      return PASSED;
+    },
+  });
+  chmodSync(locked, 0o700);
+  rmSync(dirname(locked), { recursive: true, force: true });
+  run.clean();
+  assert.match(run.refused ?? "", /EACCES|EPERM|ENOTEMPTY/);
+  assert.equal(run.events.at(-1), "release");
+  assert.equal(run.owner, null);
 });
