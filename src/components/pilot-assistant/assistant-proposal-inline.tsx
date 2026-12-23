@@ -59,11 +59,9 @@ function hasCountItems(proposal: InlineProposal): proposal is CountProposalView 
     && proposal.items.every((item) => countBasisItemSchema.safeParse(item).success);
 }
 
-/** The answer to a decision leaves out which wines were counted. A wine never changes for one delivery, so it is kept. */
-function keepWines(answer: AnyProposalView, known: readonly CountBasisItem[] | null): AnyProposalView {
-  if (!known || !hasCountItems(answer)) return answer;
-  const wines = new Map(known.map((item) => [item.lotId, item.identity]));
-  return { ...answer, items: answer.items.map((item) => ({ ...item, identity: item.identity ?? wines.get(item.lotId) })) };
+/** The answer to a decision leaves out which wines were counted, so the ones already known are kept with it. */
+function keepWines(answer: AnyProposalView, wineOf: ReturnType<typeof useCountWines>): AnyProposalView {
+  return hasCountItems(answer) ? { ...answer, items: answer.items.map((item) => ({ ...item, identity: wineOf(item) })) } : answer;
 }
 
 function formatCountQuantities(item: CountBasisItem): string {
@@ -119,8 +117,11 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
   const countItems = hasCountItems(current) ? current.items : null;
   const detailsReady = !isCount || countItems !== null;
   const pending = current.status === "pending";
-  const wineOf = useCountWines({ proposalId: current.id, items: countItems, pending, scope });
   const canUndo = current.canUndo && current.status === "executed" && current.undoState === "not_undone";
+  const wineOf = useCountWines({ proposalId: current.id, items: countItems, open: pending || canUndo, scope });
+  // The wines can arrive while a decision is on its way.
+  const wineOfRef = useRef(wineOf);
+  useEffect(() => { wineOfRef.current = wineOf; });
   const receivingMeta = current.kind === COUNT_PROPOSAL_KIND ? null : formatReceivingMeta(current);
 
   async function handleLoadDetails() {
@@ -164,7 +165,7 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
       setBusyAction(null);
       if (outcome.kind === "ok") {
         setReason("");
-        onUpdated(keepWines(outcome.data.proposal, countItems));
+        onUpdated(keepWines(outcome.data.proposal, wineOfRef.current));
         return;
       }
       fail(outcome.message);
