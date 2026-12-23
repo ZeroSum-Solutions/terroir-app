@@ -115,12 +115,13 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 export const CONCURRENCY_CONTRACT_SUITES = [
   "supabase/tests/0164-concurrency/source_contract.test.py", "supabase/tests/0168-exact-count/source_contract.test.py",
   "supabase/tests/0169-abandon-prepared/source_contract.test.py", "supabase/tests/0175-concurrency/source_contract.test.py",
+  "supabase/tests/0183-concurrency/source_contract.test.py",
 ];
 
 /** Directories holding multi-session concurrency helper SQL or included fixtures. */
 export const CONCURRENCY_HELPER_DIRS = [
   "supabase/tests/0153-concurrency", "supabase/tests/0164-concurrency", "supabase/tests/0168-exact-count", "supabase/tests/0169-abandon-prepared",
-  "supabase/tests/0175-concurrency",
+  "supabase/tests/0175-concurrency", "supabase/tests/0183-concurrency",
 ];
 export const FIXTURE_DIR = "supabase/tests/fixtures";
 

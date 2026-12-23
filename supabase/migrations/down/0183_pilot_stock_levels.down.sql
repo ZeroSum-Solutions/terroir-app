@@ -1,6 +1,8 @@
 -- Down 0183: refuse while any wine has a level or a history of one. A person chose them and they cannot be worked out again.
 -- Without them the objects go, with the stored replies of saves that changed nothing.
-lock table public.pilot_stock_levels,public.pilot_stock_level_changes,public.pilot_stock_level_requests in access exclusive mode;
+-- The locks follow the order a save takes them: the grant gate, the stored replies, the level, its history.
+select scope_internal.grant_membership_gate(true);
+lock table public.pilot_stock_level_requests,public.pilot_stock_levels,public.pilot_stock_level_changes in access exclusive mode;
 do $$begin
  if exists(select 1 from public.pilot_stock_levels) or exists(select 1 from public.pilot_stock_level_changes) then
  raise exception using errcode='55000',message='STOCK_LEVELS_DOWN_REQUIRES_NO_ROWS';end if;

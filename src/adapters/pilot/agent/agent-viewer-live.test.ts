@@ -40,7 +40,7 @@ const PILOT_WRITERS = [
   "pilot_commit_physical_service", "pilot_commit_pos", "pilot_commit_pos_import", "pilot_commit_pos_mapping",
   "pilot_commit_pour_comp", "pilot_commit_prepared_receiving_cost", "pilot_commit_receipt", "pilot_commit_venue_place",
   "pilot_commit_write_off", "pilot_list_put_back", "pilot_list_remove", "pilot_list_replace",
-  "pilot_materialize_bottles", "pilot_materialize_bottles_batch", "pilot_read_receiving_cost_draft", "pilot_setup_add_venue", "pilot_setup_add_wines",
+  "pilot_materialize_bottles", "pilot_materialize_bottles_batch", "pilot_read_receiving_cost_draft", "pilot_save_stock_level", "pilot_setup_add_venue", "pilot_setup_add_wines",
   "pilot_set_wine_prices", "pilot_setup_save_venue_settings",
   "pilot_setup_update_venue", "pilot_team_list", "pilot_team_revoke", "pilot_team_set_access", "pilot_write_receiving_cost_draft",
 ] as const;

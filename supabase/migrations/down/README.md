@@ -30,12 +30,17 @@ These cannot be rolled back cleanly; the convention does not apply:
 ```bash
 # Apply the down for a specific migration (manual, not part of the
 # normal deploy pipeline):
-psql $DATABASE_URL -f supabase/migrations/down/0018_reconcile_hardening.down.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f supabase/migrations/down/0018_reconcile_hardening.down.sql
 
 # Or via the Supabase MCP `apply_migration` tool with the file
 # contents as the query. Record the rollback in the council run
 # history so the forward migration stays out of the applied state.
 ```
+
+Always keep both options: many down files first lock their tables and then
+refuse while people's records exist, and without one transaction that stops at
+the first error `psql` would report the refusal, let the locks go and still run
+every `drop` that follows.
 
 ## Caveat: `create or replace` downs can go stale
 

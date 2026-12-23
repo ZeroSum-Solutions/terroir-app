@@ -1,22 +1,25 @@
 -- 0183 stock levels. Run as postgres against the bootstrapped candidate; rollback-only, synthetic rows only.
 -- Single-session behaviour: who reads and who writes by role, set, change and clear, stale saves, request-key replay,
--- the venue's list, history, row security and grants. Two saves at once need two sessions and are not covered here.
+-- the venue's list, history, row security, grants, and that no stock, cost or ledger row changes. Two saves at once need two
+-- sessions: 0183-concurrency holds those schedules, and stock-levels-live.test.ts runs them through the API.
 -- The runner (scripts/db/sql-suites.mjs) wraps this file in BEGIN ... ROLLBACK.
 \set AUTOCOMMIT off
 set local terroir.forward_suite = 'on';
 do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is distinct from 'on' then raise exception 'FORWARD_SUITE_OUTSIDE_TRANSACTION'; end if; end $forward_suite$;
 select no_plan();
-\ir fixtures/0153_stock_ledger.sql
+\ir fixtures/0154_physical_stock.sql
 
 -- From the fixture: business 1 with venues 1 and 2, business 2 with venue 3; packages 1 to 3 are listed at venue 1 only.
 -- Person 1 works at venue 1 with costs but cannot arrange places. Added: 5 owns business 1; at venue 1, 6 is manager,
 -- 7 receiver, 8 server; 9 owns business 2; 10 owned business 1 and is turned off; 11 is manager at venue 2 and server
--- at venue 1; 12 holds a grant made before roles existed that can see wines and arrange places, nothing else.
+-- at venue 1; 12 holds a grant made before roles existed that can see wines and arrange places, nothing else. 13 can
+-- arrange places but not see wines. 14 has both permissions in two grants: one for the business, one for venue 1.
+-- 15 and 16 own business 1; the sign-in account of 15 is deleted and that of 16 is anonymous.
 insert into auth.users(id,aud,role,email,raw_app_meta_data,raw_user_meta_data,created_at,updated_at)
 select ('f1531000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,'authenticated','authenticated',
- 'stock-levels-'||i||'@example.test','{}','{"restaurant_name":"Synthetic levels legacy"}',now(),now() from generate_series(6,12) i;
+ 'stock-levels-'||i||'@example.test','{}','{"restaurant_name":"Synthetic levels legacy"}',now(),now() from generate_series(6,16) i;
 insert into public.actors(id,auth_user_id)
-select ('f1532000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,('f1531000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid from generate_series(6,12) i;
+select ('f1532000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,('f1531000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid from generate_series(6,16) i;
 create function pg_temp.k(i integer) returns uuid language sql immutable as $$ select ('f1841000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid $$;
 create function pg_temp.person(i integer) returns uuid language sql immutable as $$ select ('f1532000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid $$;
 create function pg_temp.business(i integer) returns uuid language sql immutable as $$ select ('f1534000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid $$;
@@ -49,10 +52,45 @@ select setup_internal.insert_grant(pg_temp.person(10),pg_temp.business(1),null,'
 select setup_internal.insert_grant(pg_temp.person(11),pg_temp.business(1),pg_temp.venue(2),'manager',pg_temp.person(5));
 select setup_internal.insert_grant(pg_temp.person(11),pg_temp.business(1),pg_temp.venue(1),'server',pg_temp.person(5));
 insert into public.scope_grants(actor_id,tenant_id,tenant_kind,scope_kind,venue_id,role_label,can_view_catalog,can_manage_places,granted_by_actor_id)
-values(pg_temp.person(12),pg_temp.business(1),'business','venue',pg_temp.venue(1),'staff',true,true,pg_temp.person(5));
+values(pg_temp.person(12),pg_temp.business(1),'business','venue',pg_temp.venue(1),'staff',true,true,pg_temp.person(5)),
+ (pg_temp.person(13),pg_temp.business(1),'business','venue',pg_temp.venue(1),'staff',false,true,pg_temp.person(5)),
+ (pg_temp.person(14),pg_temp.business(1),'business','business_all',null,'staff',true,false,pg_temp.person(5)),
+ (pg_temp.person(14),pg_temp.business(1),'business','venue',pg_temp.venue(1),'staff',false,true,pg_temp.person(5));
+-- Person 5 owns business 2 as well, so one request key can be tried against both.
+select setup_internal.insert_grant(pg_temp.person(5),pg_temp.business(2),null,'owner',pg_temp.person(9));
+select setup_internal.insert_grant(pg_temp.person(15),pg_temp.business(1),null,'owner',pg_temp.person(5));
+select setup_internal.insert_grant(pg_temp.person(16),pg_temp.business(1),null,'owner',pg_temp.person(5));
+update auth.users set deleted_at=now() where id='f1531000-0000-4000-8000-000000000015';
+update auth.users set is_anonymous=true where id='f1531000-0000-4000-8000-000000000016';
 update public.actors set disabled_at=now() where id=pg_temp.person(10);
 insert into public.pilot_catalog_approvals(id,package_id,business_id,venue_id,source_system,source_ref,approved_by)
 values(pg_temp.k(901),pg_temp.package(1),pg_temp.business(1),pg_temp.venue(2),'synthetic','Synthetic approval','f1531000-0000-4000-8000-000000000001');
+
+-- A delivery with a cost and its tracked bottles, so an unwanted write to stock would show.
+create function pg_temp.ledger() returns text language plpgsql stable security definer as $f$
+declare t text;one text;every text:='';
+begin
+ foreach t in array array['stock_operations','receipts','receipt_lines','receipt_line_dispositions','receipt_money_components','stock_lots',
+  'stock_accounts','stock_movements','stock_postings','stock_balances','stock_conversions','stock_adjustments','physical_bottles','physical_stock_events'] loop
+  execute format('select count(*)||'':''||md5(coalesce(string_agg(x::text,'','' order by x::text),'''')) from public.%I x',t) into one;
+  every:=every||t||'='||one||' ';
+ end loop;
+ return every;
+end $f$;
+create temporary table before_levels(state text not null);
+create temporary table delivered(receipt_id uuid not null);
+grant select on before_levels to authenticated;
+grant select,insert on delivered to authenticated;
+set local role authenticated;
+select pg_temp.as_user(1);
+insert into delivered select (public.pilot_commit_receipt(pg_temp.business(1),pg_temp.venue(1),pg_temp.k(801),jsonb_build_object('version',1,'kind','receive',
+ 'source_ref','Synthetic levels delivery','approval_id','f1537400-0000-4000-8000-000000000001','package_id',pg_temp.package(1),'package_count','3',
+ 'cost',jsonb_build_object('cost_minor','1200','currency','USD')))->>'receipt_id')::uuid;
+select ok(public.pilot_materialize_bottles(pg_temp.business(1),pg_temp.venue(1),pg_temp.k(802),jsonb_build_object('version',1,'lotId',
+ (select c.lot_id from public.stock_cellar c join delivered d on d.receipt_id=c.receipt_id))) is not null,'a delivery is in stock, bottle by bottle');
+reset role;
+insert into before_levels select pg_temp.ledger();
+select matches((select state from before_levels),'receipt_money_components=[1-9].*stock_balances=[1-9].*physical_bottles=3:','the stock compared below has a cost, a balance and bottles');
 
 -- No level is a real state: no number, at version 0, and reading makes no row.
 set local role authenticated;
@@ -76,6 +114,14 @@ select pg_temp.only_reads(4,'a member who only reads');
 select pg_temp.only_reads(7,'the receiver');
 select pg_temp.only_reads(8,'the server');
 select pg_temp.only_reads(11,'a server here who is manager at another venue');
+select pg_temp.only_reads(14,'someone whose two permissions sit in two grants');
+select pg_temp.as_user(13);
+select throws_ok($$select pg_temp.save(2,1,1,3,9)$$,'42501','STOCK_LEVEL_DENIED','someone who arranges places but cannot see wines cannot set a level');
+select throws_ok($$select pg_temp.seen(1)$$,'42501','STOCK_LEVEL_DENIED','nor read');
+select pg_temp.as_user(15);
+select throws_ok($$select pg_temp.save(2,1,1,3,9)$$,'42501','SETUP_AUTH_REQUIRED','a deleted sign-in account cannot set a level');
+select pg_temp.as_user(16);
+select throws_ok($$select pg_temp.save(2,1,1,3,9)$$,'42501','SETUP_AUTH_REQUIRED','an anonymous one cannot either');
 select pg_temp.as_user(6);
 select throws_ok($$select pg_temp.save(2,2,1,0,9)$$,'42501','STOCK_LEVEL_DENIED','the manager of one venue cannot set a level at another');
 select throws_ok($$select pg_temp.seen(2)$$,'42501','STOCK_LEVEL_DENIED','nor read there');
@@ -83,7 +129,7 @@ select pg_temp.as_user(9);
 select throws_ok($$select pg_temp.save(2,1,1,3,9)$$,'42501','STOCK_LEVEL_DENIED','another business cannot set a level');
 select throws_ok($$select pg_temp.seen(1)$$,'42501','STOCK_LEVEL_DENIED','nor read');
 select throws_ok($$select public.pilot_save_stock_level(pg_temp.k(2),pg_temp.business(2),pg_temp.venue(1),pg_temp.package(1),3,9)$$,
- '42501','SETUP_NOT_OWNER','an owner cannot name a venue of another business as its own');
+ '42501','STOCK_LEVEL_DENIED','an owner cannot name a venue of another business as its own');
 select throws_ok($$select public.pilot_read_stock_levels(pg_temp.business(2),pg_temp.venue(1),null)$$,'42501','STOCK_LEVEL_DENIED','nor read it that way');
 select pg_temp.as_user(10);
 select throws_ok($$select pg_temp.save(2,1,1,3,9)$$,'42501','SETUP_ACTOR_DISABLED','an owner who is turned off cannot set a level');
@@ -108,12 +154,28 @@ select is(pg_temp.levels(1),'1:6:v3','a refused save changes nothing');
 select is(pg_temp.save(1,1,1,0,6),jsonb_build_object('version',1,'kind','stock_level','businessId',pg_temp.business(1),'venueId',pg_temp.venue(1),
  'packageId',pg_temp.package(1),'levelVersion',1,'minPackages',6,'outcome','saved','replayed',true),'the same request again gives the stored answer');
 select is(pg_temp.levels(1),'1:6:v3','and saves nothing twice');
-select throws_ok($$select pg_temp.save(1,1,1,0,7)$$,'23505','SETUP_KEY_CONFLICT','a used key with another number is refused');
+select throws_ok(format('select public.pilot_save_stock_level(pg_temp.k(1),pg_temp.business(1),pg_temp.venue(%s),pg_temp.package(%s),%s,%s)',v,p,n,m),
+ '23505','SETUP_KEY_CONFLICT','a used key with '||w||' is refused')
+from (values(1,1,0,'7','another number'),(1,1,0,'null','no number'),(1,1,3,'6','another version'),(1,2,0,'6','another wine'),(2,1,0,'6','another venue')) x(v,p,n,m,w);
+select throws_ok($$select public.pilot_save_stock_level(pg_temp.k(1),pg_temp.business(2),pg_temp.venue(3),pg_temp.package(1),0,6)$$,'23505','SETUP_KEY_CONFLICT','a used key with another business is refused');
+select is(pg_temp.levels(1)||'|'||pg_temp.levels(2),'1:6:v3|','and changes nothing');
 select is(pg_temp.save(5,1,1,3,6)-'replayed',jsonb_build_object('version',1,'kind','stock_level','businessId',pg_temp.business(1),'venueId',pg_temp.venue(1),
  'packageId',pg_temp.package(1),'levelVersion',3,'minPackages',6,'outcome','unchanged'),'the stored number again is unchanged and keeps the version');
+select is(pg_temp.save(5,1,1,3,6)-'packageId'-'businessId'-'venueId',
+ '{"version":1,"kind":"stock_level","levelVersion":3,"minPackages":6,"outcome":"unchanged","replayed":true}'::jsonb,'and that answer is stored too');
 select is(pg_temp.save(6,1,1,3,null)->>'levelVersion','4','no number clears the level');
-select is(pg_temp.levels(1),'','a cleared wine is not in the venue''s list');
-select is(pg_temp.seen(1,1)#>>'{levels,0,levelVersion}','4','but its version is still known');
+select is(pg_temp.seen(1)->'levels','[]'::jsonb,'a cleared wine is not in the venue''s list');
+select is((pg_temp.seen(1,1)#>'{levels,0}')-'{producerName,wineName,vintageKind,vintageYear,packageKind,volumeMl}'::text[],
+ jsonb_build_object('packageId',pg_temp.package(1),'minPackages',null,'levelVersion',4),'asked for by itself it has no number, and its version is still known');
+select is((select row(min_packages,version)::text from public.pilot_stock_levels where venue_id=pg_temp.venue(1) and package_id=pg_temp.package(1)),'(,4)','the row is kept without a number');
+select is(pg_temp.ledger(),(select state from before_levels),'setting, changing, clearing, replaying and refusing touched no stock, cost or ledger row');
+reset role;
+select throws_ok($down$do $$begin
+ if exists(select 1 from public.pilot_stock_levels) or exists(select 1 from public.pilot_stock_level_changes) then
+ raise exception using errcode='55000',message='STOCK_LEVELS_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;$down$,'55000','STOCK_LEVELS_DOWN_REQUIRES_NO_ROWS','the way back is closed while only a cleared level is left');
+set local role authenticated;
+select pg_temp.as_user(5);
 select throws_ok($$select pg_temp.save(7,1,1,0,5)$$,'PT409','STOCK_LEVEL_STALE','a form opened before the first level cannot set one after the clear');
 select is(pg_temp.save(8,1,1,4,2)->>'levelVersion','5','a new level counts on');
 select is(pg_temp.save(9,1,2,0,null)->>'outcome','unchanged','clearing where there is no level changes nothing');
@@ -142,6 +204,14 @@ select is(pg_temp.levels(2),'','a listing that starts tomorrow does not count to
 reset role;
 update public.pilot_catalog_approvals set withdrawn_at=now(),withdrawn_by='f1531000-0000-4000-8000-000000000001' where id=pg_temp.k(902);
 insert into public.pilot_catalog_approvals(id,package_id,business_id,venue_id,source_system,source_ref,approved_by,effective_from,effective_to)
+values(pg_temp.k(904),pg_temp.package(1),pg_temp.business(1),pg_temp.venue(2),'synthetic','Synthetic approval that ended','f1531000-0000-4000-8000-000000000001',current_date-9,current_date-1);
+set local role authenticated;
+select pg_temp.as_user(5);
+select is(pg_temp.levels(2),'','a listing that ended yesterday does not count today');
+select throws_ok($$select pg_temp.save(12,2,1,1,3)$$,'55000','STOCK_LEVEL_NOT_LISTED','and its wine cannot be given a level');
+reset role;
+update public.pilot_catalog_approvals set withdrawn_at=now(),withdrawn_by='f1531000-0000-4000-8000-000000000001' where id=pg_temp.k(904);
+insert into public.pilot_catalog_approvals(id,package_id,business_id,venue_id,source_system,source_ref,approved_by,effective_from,effective_to)
 values(pg_temp.k(903),pg_temp.package(1),pg_temp.business(1),pg_temp.venue(2),'synthetic','Synthetic approval for today','f1531000-0000-4000-8000-000000000001',current_date,current_date);
 set local role authenticated;
 select pg_temp.as_user(5);
@@ -157,12 +227,14 @@ select is((select set_by_actor_id from public.pilot_stock_levels where venue_id=
 select throws_ok($$update public.pilot_stock_level_changes set min_packages_after=1$$,'23514','STOCK_HISTORY_IMMUTABLE','history cannot be edited');
 select throws_ok($$delete from public.pilot_stock_level_changes$$,'23514','STOCK_HISTORY_IMMUTABLE','nor deleted');
 select throws_ok($$truncate public.pilot_stock_level_changes$$,'23514','STOCK_HISTORY_IMMUTABLE','nor emptied');
+select throws_ok(format('insert into public.pilot_stock_level_changes values(pg_temp.venue(1),pg_temp.package(1),99,%s,%s,now(),pg_temp.person(5))',b,a),
+ '23514',null,'history holds no number outside 1 to 9999: '||b||' to '||a) from (values('0','5'),('10000','5'),('5','0'),('5','10000')) x(b,a);
 
 -- An archived venue is closed to both.
 update public.venues set archived_at=now() where id=pg_temp.venue(2);
 set local role authenticated;
 select pg_temp.as_user(5);
-select throws_ok($$select pg_temp.save(13,2,1,1,3)$$,'42501','SETUP_NOT_OWNER','an archived venue cannot be changed');
+select throws_ok($$select pg_temp.save(13,2,1,1,3)$$,'42501','STOCK_LEVEL_DENIED','an archived venue cannot be changed');
 select throws_ok($$select pg_temp.seen(2)$$,'42501','STOCK_LEVEL_DENIED','nor read');
 
 -- Row security and grants.
@@ -188,10 +260,13 @@ select ok(has_function_privilege('authenticated',f,'EXECUTE') and not has_functi
  f||' is for signed-in people only') from unnest(array['public.pilot_read_stock_levels(uuid,uuid,uuid)','public.pilot_save_stock_level(uuid,uuid,uuid,uuid,bigint,integer)']) f;
 select ok(not has_function_privilege(r,f,'EXECUTE'),r||' cannot call '||f) from unnest(array['anon','authenticated','service_role']) r,
  unnest(array['setup_internal.may_set_stock_level(uuid,uuid,uuid)','setup_internal.package_listed(uuid,uuid,uuid)']) f;
+select ok((select p.prosecdef and p.proconfig=array['search_path=""'] from pg_proc p where p.oid=f::regprocedure),f||' runs as its owner with an empty search path')
+from unnest(array['public.pilot_read_stock_levels(uuid,uuid,uuid)','public.pilot_save_stock_level(uuid,uuid,uuid,uuid,bigint,integer)',
+ 'setup_internal.may_set_stock_level(uuid,uuid,uuid)','setup_internal.package_listed(uuid,uuid,uuid)']) f;
 select throws_ok($$insert into public.pilot_stock_levels(venue_id,package_id,owner_tenant_id,min_packages,version,updated_at,set_by_actor_id)
  values(pg_temp.venue(3),pg_temp.package(2),pg_temp.business(1),1,1,now(),pg_temp.person(5))$$,'23503',null,'a row cannot join a venue to another business');
 select ok(pg_get_functiondef('public.pilot_save_stock_level(uuid,uuid,uuid,uuid,bigint,integer)'::regprocedure)
- ~ 'setup_internal\.lock_business\(p_business_id\);.*package_listed.*for update;.*STOCK_LEVEL_STALE','the business is locked before the list and the version are read');
+ ~ 'serialize_caller\(\);.*grant_membership_gate\(false\);.*for no key update of t;.*package_listed.*for update;.*STOCK_LEVEL_STALE','the business is locked before the list and the version are read');
 
 -- The down file refuses while levels exist.
 select throws_ok($down$do $$begin
