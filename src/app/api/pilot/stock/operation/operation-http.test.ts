@@ -4,11 +4,10 @@ import { id, scope } from "@/domains/custody/fixtures.test-helper";
 import { operationLookupSchema } from "@/domains/custody/operation-lookup";
 import { GET } from "./route";
 
-const mocks = vi.hoisted(() => ({ resolve: vi.fn(), rpc: vi.fn(), note: vi.fn() }));
-vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ rpc: mocks.rpc }) }));
+const mocks = vi.hoisted(() => ({ resolve: vi.fn(), rpc: vi.fn(), note: vi.fn(), client: vi.fn() }));
+vi.mock("@/lib/supabase/server", () => ({ createClient: mocks.client }));
 vi.mock("@/lib/observability/note-failure", () => ({ noteFailure: mocks.note }));
-vi.mock("@/lib/pilot/scope-context", () => ({ NO_STORE: { "Cache-Control": "no-store" },
-  pilotJson: (message: string, status: number) => Response.json({ message }, { status, headers: { "Cache-Control": "no-store" } }), resolvePilotScope: mocks.resolve }));
+vi.mock("@/lib/pilot/scope-context", async (original) => ({ ...await original<typeof import("@/lib/pilot/scope-context")>(), resolvePilotScope: mocks.resolve }));
 
 const resolved = { kind: "resolved", actorUserId: id(90), actorId: scope.actorId,
   context: { businessId: scope.tenantId, venueId: scope.venueId, businessName: "A", venueName: "A" } };
@@ -27,17 +26,28 @@ async function isNoAnswer(response: Response, status: number) {
 beforeEach(() => {
   vi.clearAllMocks(); mocks.resolve.mockReset(); mocks.rpc.mockReset(); mocks.resolve.mockResolvedValue(resolved);
   mocks.rpc.mockResolvedValue({ data: recorded, error: null });
+  mocks.client.mockImplementation(async () => ({ rpc: mocks.rpc }));
 });
 
 describe("GET /api/pilot/stock/operation", () => {
   it.each([recorded, nothing])("answers for the caller's own key, uncached: $status", async (answer) => {
     mocks.rpc.mockResolvedValue({ data: answer, error: null });
     const response = await get(key);
-    expect(response.status).toBe(200); expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.status).toBe(200); expect(response.headers.get("Cache-Control")).toBe("no-store"); expect(response.headers.get("Vary")).toBe("Cookie");
     const body = await response.json();
     expect(body).toEqual({ version: 1, actorUserId: id(90), scope, operationKey: id(10), answer });
     expect(operationLookupSchema.parse(body)).toEqual(body);
     expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("pilot_read_operation", { p_business_id: scope.tenantId, p_venue_id: scope.venueId, p_operation_key: id(10) });
+  });
+  it("asks about one key however it is written", async () => {
+    expect(id(10).toUpperCase()).not.toBe(id(10));
+    const body = await (await get(`&operationKey=${id(10).toUpperCase()}`)).json();
+    expect(body.operationKey).toBe(id(10)); expect(mocks.rpc.mock.lastCall?.[1].p_operation_key).toBe(id(10));
+  });
+  it("checks access before and after the read with one client", async () => {
+    await get(key);
+    expect(mocks.client).toHaveBeenCalledOnce(); expect(mocks.resolve).toHaveBeenCalledTimes(2);
+    expect(mocks.resolve.mock.calls[1][1]).toBe(await mocks.client.mock.results[0].value);
   });
   it.each([["no key", ""], ["an empty key", "&operationKey="], ["a word", "&operationKey=latest"], ["two keys", `${key}&operationKey=${id(11)}`]])("answers 400 for %s without reading", async (_name, query) => {
     await isNoAnswer(await get(query), 400); expect(mocks.rpc).not.toHaveBeenCalled(); expect(mocks.note).not.toHaveBeenCalled();
@@ -47,7 +57,8 @@ describe("GET /api/pilot/stock/operation", () => {
     await isNoAnswer(await get(key), 403); expect(mocks.rpc).not.toHaveBeenCalled();
   });
   it.each<[string, unknown]>([["access ended", refused], ["another person signed in", { ...resolved, actorUserId: id(91) }],
-    ["the venue changed", { ...resolved, context: { ...resolved.context, venueId: id(98) } }]])("gives no answer when %s during the read", async (_name, later) => {
+    ["the person's record changed", { ...resolved, actorId: id(97) }],
+    ["the business changed", { ...resolved, context: { ...resolved.context, businessId: id(96) } }], ["the venue changed", { ...resolved, context: { ...resolved.context, venueId: id(98) } }]])("gives no answer when %s during the read", async (_name, later) => {
     mocks.rpc.mockResolvedValue({ data: nothing, error: null });
     mocks.resolve.mockResolvedValueOnce(resolved).mockResolvedValueOnce(later);
     await isNoAnswer(await get(key), 403);

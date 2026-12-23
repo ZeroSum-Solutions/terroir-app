@@ -25,6 +25,11 @@ it.each<[string, { data: unknown; error: unknown }]>([
 ])("throws on %s and never answers", async (_name, reply) => {
   await expect(readPilotOperation(answering(reply).client, scope, id(10))).rejects.toThrow("operation_lookup_unavailable");
 });
+it("keeps the reason of a failed read", async () => {
+  const error = { code: "57014", message: "private detail" };
+  await expect(readPilotOperation(answering({ data: null, error }).client, scope, id(10))).rejects.toMatchObject({ cause: error });
+  await expect(readPilotOperation(answering({ data: null, error: null }).client, scope, id(10))).rejects.toMatchObject({ cause: { name: "ZodError" } });
+});
 it("throws when the request itself fails", async () => {
   await expect(readPilotOperation({ rpc: vi.fn().mockRejectedValue(new Error("offline")) } as unknown as ReceivingDb, scope, id(10))).rejects.toThrow();
 });
