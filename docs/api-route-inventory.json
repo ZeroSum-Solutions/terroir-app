@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "generatorVersion": 1,
   "sourceRoot": "src/app/api",
-  "routeFileCount": 149,
-  "discoveredOperationCount": 181,
+  "routeFileCount": 150,
+  "discoveredOperationCount": 182,
   "discoveredOperations": [
     {
       "operationId": "api:GET:/api/assistant",
@@ -1036,6 +1036,17 @@
         "file": "src/app/api/pilot/service/route.ts",
         "exportKind": "function-declaration",
         "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/service/losses",
+      "method": "GET",
+      "path": "/api/pilot/service/losses",
+      "source": {
+        "file": "src/app/api/pilot/service/losses/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
         "moduleSpecifier": null
       }
     },
