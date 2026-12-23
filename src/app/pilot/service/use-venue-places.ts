@@ -27,6 +27,10 @@ export function useVenuePlaces(actorUserId:string,input:CustodyScope,externalLoc
  function refresh(){if(!accessCurrent()||sending.current||loadingRef.current||pending||unpersistedRef.current)return;loadingRef.current=true;setLoading(true);setConfirmed(false);setRevision(v=>v+1);}
  /** True only when the edit is on screen and kept on this device. */
  function change(patch:Partial<VenuePlaceDraft>):boolean{const s=state.current;if(!accessCurrent()||!current||!s||sending.current||loadingRef.current||s.journal||blocked)return false;editorRevision.current++;const nextDraft={...(draft??s.draft),...patch},next=saveVenuePlaceDraft(s,nextDraft);setConfirmed(false);if(!next){unpersistedRef.current=true;setUnpersisted(nextDraft);setBlocked(true);setNotice("This device couldn’t save the edit. Your text is still here, but nothing can be sent.");return false;}try{restore(next);setNotice("");return true;}catch{setBlocked(true);return false;}}
+ /** Tries the kept-in-memory edit again now that the device may have room. The saved state is only replaced when the write works. */
+ function retryUnpersisted(){const s=state.current;if(!accessCurrent()||!unpersistedRef.current||!unpersisted||!s||sending.current||loadingRef.current)return;const next=saveVenuePlaceDraft(s,unpersisted);if(!next){setNotice("This device couldn’t save the edit. Your text is still here, but nothing can be sent.");return;}try{restore(next);}catch{setNotice("The saved place change was changed in another tab. Your text is still here; reload the page.");return;}unpersistedRef.current=false;setUnpersisted(null);setBlocked(false);setConfirmed(false);setNotice("");}
+ /** Drops only the edit that never reached storage. What was saved before it stays as it was. */
+ function discardUnpersisted(){if(!accessCurrent()||!unpersistedRef.current||sending.current)return;unpersistedRef.current=false;editorRevision.current++;setUnpersisted(null);setBlocked(false);setConfirmed(false);setNotice("");}
  /** Null when the record would refuse these choices, so nothing is kept or sent. */
  function prepare(d:VenuePlaceDraft,workspace:VenuePlacesWorkspace){
   try{
@@ -73,5 +77,5 @@ export function useVenuePlaces(actorUserId:string,input:CustodyScope,externalLoc
 
  function clear(){if(!accessCurrent()||!recovery||sending.current||loadingRef.current||blocked)return;const next=clearVenuePlace(recovery);if(next){restore(next);setConfirmed(false);refresh();}else{setBlocked(true);setNotice("The saved place change was changed in another tab. It is still kept; reload the page.");}}
  const activate=useCallback(()=>{setActive(true);return()=>setActive(false);},[]);
- return{allowed,current,draft,pending,dirty,notice,busy,loading,blocked,confirmed,setConfirmed,change,send,clear,refresh,activate,locked:externalLocked||!allowed||loading||busy||blocked||!!recovery?.journal};
+ return{allowed,current,draft,pending,dirty,notice,busy,loading,blocked,confirmed,setConfirmed,change,send,clear,refresh,activate,unsaved:!!unpersisted,retryUnpersisted,discardUnpersisted,locked:externalLocked||!allowed||loading||busy||blocked||!!recovery?.journal};
 }

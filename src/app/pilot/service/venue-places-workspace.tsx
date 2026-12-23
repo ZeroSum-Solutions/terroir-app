@@ -39,6 +39,10 @@ export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,lock
   {p.notice&&<p role="status">{p.notice}</p>}
   {locked&&lockedHint&&<p role="status" className="text-control text-ink-soft">{lockedHint}</p>}
   <PressButton disabled={p.loading||p.busy||p.pending||p.blocked||!p.allowed} onClick={p.refresh}>Refresh places</PressButton>
+  {p.unsaved&&<div className="flex flex-wrap gap-sm">
+   <PressButton disabled={p.busy||!p.allowed} onClick={p.retryUnpersisted}>Try saving this edit again</PressButton>
+   <PressButton disabled={p.busy||!p.allowed} onClick={p.discardUnpersisted}>Discard this edit</PressButton>
+  </div>}
   {journal&&command&&<section ref={sentRef} tabIndex={-1} className="space-y-sm break-words rounded-card border border-rule p-sm focus-ring" aria-label="Last place change">
    <h4 className="font-serif text-subheading">{HEADING[journal.status]}</h4>
    {command.kind==="move"?<p>Move bottle {refText(command.bottleId)} from {name(command.sourcePlaceId)} to {name(command.destinationPlaceId)}</p>
