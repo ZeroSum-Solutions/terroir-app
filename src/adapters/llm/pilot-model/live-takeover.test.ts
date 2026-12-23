@@ -1,0 +1,116 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { createGuidedDemoModel } from "@/adapters/agents/demo-model";
+import { runTurn, turnResultMessage } from "@/domains/agents/conversation";
+import type { ModelInput, ModelStep } from "@/domains/agents/model";
+import { BUSINESS, turnContext, VENUE } from "@/domains/agents/conversation/turn-fakes.test-helper";
+import { createReadToolRegistry } from "@/domains/agents/tools";
+import { catalogEntry, fakePorts, identity } from "@/domains/agents/tools/fixtures.test-helper";
+import { createGuidedTakeover } from "./guided-takeover";
+import { createLivePilotModel } from "./index";
+import { BAD_REPLIES, callOf, recordingWriter, scriptedProvider } from "./live-turn.test-helper";
+import { ANTHROPIC_CFG, jsonResponse, makePolicy } from "./pilot-model.test-helper";
+
+const at = { businessId: BUSINESS, venueId: VENUE };
+const RESERVE = identity(1, { producerName: "Synthetic Estate", wineName: "Synthetic Reserve" });
+const OTHER = identity(2, { producerName: "Another Estate", wineName: "Another Blanc" });
+
+const asked = (tool: string, input: unknown, callId: string) => ({ role: "assistant" as const, callId, text: JSON.stringify({ tool, input }) });
+const got = (data: unknown, callId: string) => ({ role: "tool" as const, callId, text: JSON.stringify({ data, truncated: false }) });
+const inputOf = (messages: ModelInput["messages"]): ModelInput => ({ context: turnContext(), messages, tools: [] });
+const look = (input: unknown): ModelStep => ({ kind: "tool", callId: "guided-1", name: "catalog_search", input });
+
+/** Plays guided steps and keeps what the guided model was shown each time. */
+function guidedPlayer(steps: ModelStep[]) {
+  const seen: ModelInput["messages"][] = [];
+  return { seen, model: { next: async (input: ModelInput) => { seen.push(input.messages); return steps[seen.length - 1]; } } };
+}
+
+describe("a guided takeover after the live model looked up another wine", () => {
+  const tools = () => createReadToolRegistry(fakePorts({
+    catalog: [catalogEntry(1, { ...RESERVE, ...at }), catalogEntry(2, { ...OTHER, ...at })],
+  }).ports);
+
+  it.each([
+    ["two unusable replies", [callOf("catalog_search", { query: "another blanc" }), BAD_REPLIES.malformed_step, BAD_REPLIES.malformed_step]],
+    ["an outage", [callOf("catalog_search", { query: "another blanc" }), 503]],
+  ])("prepares the wine the person named after %s", async (_case, replies) => {
+    let sent = 0;
+    const fetchImpl: typeof fetch = async () => {
+      const reply = replies[Math.min(sent++, replies.length - 1)];
+      return typeof reply === "number" ? jsonResponse({}, reply) : jsonResponse(reply);
+    };
+    const record = recordingWriter();
+    const run = vi.fn(tools().run);
+    const model = createLivePilotModel({ config: ANTHROPIC_CFG, policyPort: { check: async () => makePolicy() }, fallbackModel: createGuidedDemoModel(), fetchImpl });
+    const result = await runTurn({ context: turnContext({ capabilities: ["can_view_catalog", "can_receive"] }), message: "Receive 6 bottles of Synthetic Reserve",
+      history: [], model, tools: { list: tools().list, run }, writer: record.writer });
+    // The guided model looked the named wine up itself.
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(run.mock.calls[1][2]).toLowerCase()).toContain("synthetic reserve");
+    expect(record.receives).toEqual([expect.objectContaining({ packageId: RESERVE.packageId })]);
+    expect(turnResultMessage(result)).not.toContain("Another Blanc");
+  });
+});
+
+describe("createGuidedTakeover", () => {
+  const live = [asked("catalog_search", { query: "b", limit: 5 }, "live-1"), got({ wines: ["B"] }, "live-1")];
+
+  it("shows earlier turns, the question and only its own lookups", async () => {
+    const earlier = [{ role: "user" as const, text: "Before" }, { role: "assistant" as const, text: "Reply" }, { role: "user" as const, text: "Now" }];
+    const player = guidedPlayer([look({ query: "a" }), { kind: "say", text: "Done." }]);
+    const guided = createGuidedTakeover(player.model);
+    const first = [...earlier, ...live, { role: "tool" as const, text: '{"error":"invalid_step"}' }];
+    expect(await guided.next(inputOf(first))).toEqual(look({ query: "a" }));
+    const own = [asked("catalog_search", { query: "a" }, "guided-1"), got({ wines: ["A"] }, "guided-1")];
+    // A live call that carries the same id as the guided one is still not the guided model's.
+    const later = [asked("catalog_search", { query: "c" }, "guided-1"), got({ wines: ["C"] }, "guided-1")];
+    await guided.next(inputOf([...first, ...own, ...later]));
+    expect(player.seen).toEqual([earlier, [...earlier, ...own]]);
+  });
+
+  it("gives it an outcome the turn already has when it asks for the same thing, in any key order", async () => {
+    const player = guidedPlayer([look({ limit: 5, query: "b" }), { kind: "say", text: "B." }]);
+    const question = { role: "user" as const, text: "Now" };
+    expect(await createGuidedTakeover(player.model).next(inputOf([question, ...live]))).toEqual({ kind: "say", text: "B." });
+    expect(player.seen).toEqual([[question], [question, ...live]]);
+  });
+
+  it("asks again for the same lookup when it was already shown the outcome", async () => {
+    const player = guidedPlayer([look({ query: "b", limit: 5 }), look({ query: "b", limit: 5 })]);
+    expect(await createGuidedTakeover(player.model).next(inputOf([{ role: "user", text: "Now" }, ...live]))).toMatchObject({ kind: "tool" });
+    expect(player.seen).toHaveLength(2);
+  });
+});
+
+describe("a question that can't be sent whole", () => {
+  const long = `${"a@b.co ".repeat(285)}Do not prepare anything.`;
+  const ask = async (maxOutboundChars: number) => {
+    const provider = scriptedProvider([{ content: [{ type: "text", text: "Nothing prepared." }] }]);
+    const reserveSpend = vi.fn(() => true);
+    const player = guidedPlayer([{ kind: "say", text: "Which wine?" }]);
+    const model = createLivePilotModel({ config: ANTHROPIC_CFG, policyPort: { check: async () => makePolicy({ maxOutboundChars, reserveSpend }) },
+      fallbackModel: player.model, fetchImpl: provider.fetchImpl });
+    const result = await runTurn({ context: turnContext(), message: long, history: [{ role: "user", text: "Before" }, { role: "assistant", text: "Reply" }],
+      model, tools: { list: () => [], run: async () => ({}) as never }, writer: recordingWriter().writer });
+    return { provider, reserveSpend, model, result, player };
+  };
+
+  it("sends every word, and its last instruction, though the redacted text is longer than what was typed", async () => {
+    expect(long.length).toBe(2_019);
+    const { provider } = await ask(12_000);
+    const sent = String(provider.bodies[0].messages.at(-1)!.content);
+    expect(sent.match(/\[redacted-email\]/g)).toHaveLength(285);
+    expect(sent.endsWith("Do not prepare anything.")).toBe(true);
+    expect(sent).not.toContain("a@b.co");
+  });
+
+  it("asks no provider and spends nothing when it doesn't fit, and says a simpler assistant answered", async () => {
+    const { provider, reserveSpend, model, result, player } = await ask(3_000);
+    expect(provider.bodies).toHaveLength(0);
+    expect(reserveSpend).not.toHaveBeenCalled();
+    expect(model.report!()).toMatchObject({ fallback: "question_too_long", simpler: true, costCents: 0 });
+    expect(player.seen[0].at(-1)!.text).toBe(long);
+    expect(turnResultMessage(result)).toContain("so a simpler one did.");
+  });
+});

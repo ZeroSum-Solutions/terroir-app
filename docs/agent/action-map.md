@@ -1,6 +1,6 @@
 # Pilot action map
 
-Assistant can propose: 2 of 29 write actions.
+Assistant can propose: 2 of 30 write actions.
 
 Each row of the table below is marked "assistant can propose: yes" or "no". This file is generated from
 `src/test/contracts/agent-action-map.data.ts` by `src/test/contracts/agent-action-map.render.ts`,
@@ -52,7 +52,7 @@ The receiving route is a person's direct commit, so it is `no`. `confirm`, `reje
 | Suggest wines for a delivery list | `src/app/api/pilot/receiving/match/route.ts` | POST | other | `matchDeliveryRows` | `/pilot/receiving` | no |  | Read in effect; no database write seen. |
 | Save a private cost draft | `src/app/api/pilot/receiving/cost-draft/route.ts` | POST | money | `writeCostRecord` (`pilot_write_receiving_cost_draft`) | `/pilot/receiving` | no |  |  |
 | Begin or commit a count | `src/app/api/pilot/count/route.ts` | POST | stock | `physicalPost`, `commitPhysicalRequest` | `/pilot/count`, `/pilot/service` | no |  |  |
-| Record service or materialize | `src/app/api/pilot/service/route.ts` | POST | stock | `physicalPost`, `commitPhysicalRequest` | `/pilot/service` | no |  |  |
+| Record service or materialize | `src/app/api/pilot/service/route.ts` | POST | stock | `physicalPost`, `commitPhysicalRequest` | `/pilot/service` | no |  | Also records a write-off, a whole-bottle sale, a comp, and undoing them. |
 | Create or move a place | `src/app/api/pilot/places/route.ts` | POST | catalog, stock | `commitVenuePlace` (`pilot_commit_venue_place`) | `/pilot/service` | no |  |  |
 | Set up or move bottles together | `src/app/api/pilot/places/batch/route.ts` | POST | stock | `commitBatch` (`pilot_materialize_bottles_batch`, `pilot_commit_batch_move`) | `/pilot/service`, `/pilot/count` | no |  | Up to 100 bottles moved, or 1,000 set up, in one step. |
 | Add, move or identify a bottle | `src/app/api/pilot/collection/route.ts` | POST | catalog, stock | `commitCollection` (`pilot_commit_collection`) | `/pilot/collection` | no |  |  |
@@ -64,7 +64,8 @@ The receiving route is a person's direct commit, so it is `no`. `confirm`, `reje
 | Ask for stock advice | `src/app/api/pilot/discovery/advice/route.ts` | POST | other | `evaluateStockAdvice` | `/pilot/discovery` | no |  | Read in effect; no database write seen. |
 | Recheck advice candidates | `src/app/api/pilot/discovery/recheck/route.ts` | POST | other | `readAdviceCandidates` | `/pilot/discovery` | no |  | Read in effect; no database write seen. |
 | Sign in | `src/app/api/pilot/session/route.ts` | POST | permissions | Supabase `createClient` | `/login` (`src/app/login/password-form.tsx`), `/pilot` | no |  | Sets the session cookie. |
-| Sign out | `src/app/api/pilot/session/route.ts` | DELETE | permissions | Supabase `createClient` | `/pilot` | no |  | Clears the session cookie. |
+| Sign out | `src/app/api/pilot/session/route.ts` | DELETE | permissions | `endSessions`, `clearSessionCookies` | `/pilot`, `/pilot/account`, and the settings menu on every `/pilot` page | no |  | Ends this device's session, or with `scope=everywhere` every session of the account, then clears the session cookie. |
+| Change your password | `src/app/api/pilot/account/password/route.ts` | POST | permissions | `setPassword`, `endSessions` | `/pilot/account` | no |  | The signed-in person's own password only, after checking the current one. Signs out their other devices. |
 | Create a restaurant | `src/app/api/pilot/setup/route.ts` | POST | permissions, other | `createRestaurant` (`pilot_setup_create_restaurant`) | `/pilot/setup` | no |  | Person action; one business, its first venue and places, and the creator's owner access. Keyed for retries. |
 | Add or rename a venue | `src/app/api/pilot/setup/venues/route.ts` | POST | other | `addVenue`, `updateVenue` (`pilot_setup_add_venue`, `pilot_setup_update_venue`) | `/pilot/setup` | no |  | Owner only. |
 | Add wines to the list | `src/app/api/pilot/setup/wines/route.ts` | POST | catalog | `addWines` (`pilot_setup_add_wines`) | `/pilot/setup` | no |  | Owner only; up to 200 wines, approved at one venue. |

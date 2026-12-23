@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { ModelStepFault } from "@/domains/agents/conversation/ports";
 import {
   buildRedactedOutboundPayload,
   createLivePilotModel,
@@ -7,9 +8,9 @@ import {
   executeProviderStep,
   PROPOSE_TOOL_NAME,
   ProviderTransportError,
-  UnknownTurnRefError,
   type ProviderPolicyPort,
 } from "./index";
+import { BAD_REPLIES } from "./live-turn.test-helper";
 import {
   ANTHROPIC_CFG,
   jsonResponse,
@@ -172,7 +173,7 @@ describe("createLivePilotModel", () => {
     expect(neverFetch).not.toHaveBeenCalled();
   });
 
-  it("cleanly rejects malformed, multi-tool, unoffered-tool, and unknown-ref responses", async () => {
+  it("reports malformed, multi-tool, unoffered-tool, and unknown-ref responses as one kind of fault, by code only", async () => {
     const runWithResponse = (body: unknown) => createLivePilotModel({
       config: ANTHROPIC_CFG,
       policyPort: { check: async () => makePolicy() },
@@ -180,13 +181,11 @@ describe("createLivePilotModel", () => {
       fetchImpl: vi.fn(async () => jsonResponse(body)),
     }).next(makeModelInput());
 
-    await expect(runWithResponse({ content: [] })).rejects.toMatchObject({ code: "malformed_response" });
-    await expect(runWithResponse({ content: [{ type: "tool_use", id: "c1", name: "stock_on_hand", input: {} }, { type: "tool_use", id: "c2", name: "stock_on_hand", input: {} }] }))
-      .rejects.toMatchObject({ code: "multi_tool_response" } satisfies Partial<ProviderTransportError>);
-    await expect(runWithResponse({ content: [{ type: "tool_use", id: "c1", name: "delete_everything", input: {} }] }))
-      .rejects.toMatchObject({ code: "unoffered_tool" });
-    await expect(runWithResponse({ content: [{ type: "tool_use", id: "c1", name: "stock_on_hand", input: { packageId: "ref_99" } }] }))
-      .rejects.toBeInstanceOf(UnknownTurnRefError);
+    for (const [code, reply] of Object.entries(BAD_REPLIES)) {
+      const error = await runWithResponse(reply).catch((thrown: unknown) => thrown);
+      expect(error).toBeInstanceOf(ModelStepFault);
+      expect(error).toMatchObject({ code, message: code });
+    }
   });
 
   it("keeps two tenants on the same process strictly isolated", async () => {

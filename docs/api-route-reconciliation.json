@@ -9,7 +9,7 @@
     "concreteRequirementCount": 32,
     "exactDiscoveredCount": 17,
     "plannedPromiseCount": 15,
-    "extensionDiscoveredCount": 156,
+    "extensionDiscoveredCount": 159,
     "crossCuttingRequirementCount": 6,
     "ter020LeafCount": 8
   },
@@ -607,6 +607,18 @@
       "semanticAliasContext": []
     },
     {
+      "operationId": "api:GET:/api/pilot/account",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/account/password",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
       "operationId": "api:GET:/api/pilot/agent/conversations",
       "classification": "extension",
       "concreteRequirementId": null,
@@ -878,6 +890,12 @@
     },
     {
       "operationId": "api:POST:/api/pilot/service",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/service/losses",
       "classification": "extension",
       "concreteRequirementId": null,
       "semanticAliasContext": []

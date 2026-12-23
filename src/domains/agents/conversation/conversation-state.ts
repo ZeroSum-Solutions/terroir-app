@@ -209,6 +209,8 @@ export type ConversationStore = {
   complete(scope: ConversationScope, request: CompleteTurn): Promise<void>;
   /** The newest answered turns before `beforeTurn` (at most HISTORY_TURN_LIMIT), for model history. */
   history(scope: ConversationScope, conversationId: string, beforeTurn: number): Promise<StoredTurn[]>;
+  /** How one turn stands, by its number, or null when the caller has no such turn. */
+  find(scope: ConversationScope, conversationId: string, turn: number): Promise<Omit<StoredTurnState, "admittedAt"> | null>;
   /** The newest `limit` turns, oldest first, or null when the caller has no such conversation. */
   read(scope: ConversationScope, conversationId: string, limit: number): Promise<StoredConversation | null>;
   /** The caller's newest `limit` chats in this venue, newest first. */

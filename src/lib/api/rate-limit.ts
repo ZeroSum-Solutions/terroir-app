@@ -63,6 +63,15 @@ export type RateLimitResult =
       retryAfterSeconds: number;
     };
 
+/** The entry a caller is counted in: its own, or the shared one when the group is full. */
+function bucketKey(buckets: ReadonlyMap<string, Bucket>, key: string, limit: number, maxBuckets: number): string {
+  return buckets.size < maxBuckets || buckets.has(key) ? key : `overflow:${limit}`;
+}
+
+function refusedUntil(bucket: Bucket, now: number): RateLimitResult {
+  return { ok: false, retryAfterSeconds: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)) };
+}
+
 /**
  * Account for one request against the bucket identified by `key`.
  *
@@ -87,7 +96,7 @@ export function rateLimit(
 ): RateLimitResult {
   dropExpired(now);
   const buckets = groupFor(group, windowMs);
-  const counted = buckets.size < maxBuckets || buckets.has(key) ? key : `overflow:${limit}`;
+  const counted = bucketKey(buckets, key, limit, maxBuckets);
   let bucket = buckets.get(counted);
   if (!bucket || bucket.resetAt <= now) {
     bucket = { count: 0, resetAt: now + windowMs };
@@ -95,13 +104,26 @@ export function rateLimit(
     buckets.set(counted, bucket);
   }
   bucket.count += 1;
-  if (bucket.count > limit) {
-    return {
-      ok: false,
-      retryAfterSeconds: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)),
-    };
-  }
-  return { ok: true };
+  return bucket.count > limit ? refusedUntil(bucket, now) : { ok: true };
+}
+
+/**
+ * What `rateLimit` would answer for one more request, without counting it. For a
+ * caller that asks two limits and must not use up one when the other refuses.
+ */
+export function peekRateLimit(
+  key: string,
+  limit: number,
+  windowMs: number,
+  now: number = Date.now(),
+  group = "default",
+  maxBuckets = MAX_BUCKETS,
+): RateLimitResult {
+  dropExpired(now);
+  const buckets = groups.get(`${group}:${windowMs}`);
+  const bucket = buckets?.get(bucketKey(buckets, key, limit, maxBuckets));
+  if (!bucket || bucket.resetAt <= now || bucket.count < limit) return { ok: true };
+  return refusedUntil(bucket, now);
 }
 
 /** For tests only — flush all buckets so assertions start clean. */
