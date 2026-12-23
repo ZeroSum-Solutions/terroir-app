@@ -103,28 +103,33 @@ async function signIn(page: Page): Promise<void> {
   await expect(page.getByRole("link", { name: "Receive", exact: true })).toBeVisible();
 }
 
+/** The search field. The list of matches carries the same words as its heading, so this asks for the text box. */
+function wineField(page: Page) {
+  return page.getByRole("textbox", { name: "Which wine arrived?", exact: true });
+}
+
 /** Opens the receiving screen with its venue context already resolved. */
 async function openReceiving(page: Page): Promise<void> {
   await page.goto("/pilot/receiving");
-  await expect(page.getByLabel("Find an approved product")).toBeVisible();
+  await expect(wineField(page)).toBeVisible();
 }
 
 /**
- * Fills the accepted count and reference, then the source-row comparison the
- * screen requires before a receipt: planned equals arrived, nothing excluded.
+ * Fills the accepted count and the invoice number, then the numbers the screen
+ * checks before a receipt: all that was ordered arrived, nothing turned away.
  */
 async function reviewDelivery(page: Page, packages: string, reference: string): Promise<void> {
-  await page.getByLabel("Accepted packages").fill(packages);
-  await page.getByLabel("Delivery reference").fill(reference);
-  await page.getByLabel("Planned packages").fill(packages);
-  await page.getByLabel("Arrived packages").fill(packages);
-  await page.getByLabel("Excluded packages").fill("0");
-  await page.getByRole("button", { name: "Confirm delivery comparison" }).click();
-  await expect(page.getByRole("button", { name: "Delivery row reviewed" })).toBeVisible();
+  await page.getByLabel("How many bottles you’re accepting", { exact: true }).fill(packages);
+  await page.getByLabel("Invoice or delivery note number", { exact: true }).fill(reference);
+  await page.getByLabel("Ordered", { exact: true }).fill(packages);
+  await page.getByLabel("Arrived", { exact: true }).fill(packages);
+  await page.getByLabel("Turned away", { exact: true }).fill("0");
+  await page.getByRole("button", { name: "These numbers are right" }).click();
+  await expect(page.getByRole("button", { name: "Numbers checked" })).toBeVisible();
 }
 
 async function search(page: Page, text: string): Promise<void> {
-  await page.getByLabel("Find an approved product").fill(text);
+  await wineField(page).fill(text);
   await page.locator("[data-pilot-receiving-search]").click();
 }
 
@@ -175,13 +180,13 @@ test.describe("pilot receiving journey", () => {
     await openReceiving(page);
     await search(page, "Foucault Clos Rougeard 2019 750ml");
 
-    await expect(page.getByRole("heading", { name: "Review and confirm" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Check and save" })).toBeVisible();
     await reviewDelivery(page, "6", "INV-42");
     await page.locator("[data-pilot-receiving-confirm]").click();
 
     const recorded = page.locator("[data-pilot-receiving-recorded]");
     await expect(recorded).toBeVisible();
-    await expect(recorded).toContainText("Recorded");
+    await expect(recorded).toContainText("Saved to stock");
     await expect(recorded).toContainText("6 × 750 ml");
     // The attempt is closed: there is nothing left to confirm twice.
     await expect(page.locator("[data-pilot-receiving-confirm]")).toHaveCount(0);
@@ -204,8 +209,8 @@ test.describe("pilot receiving journey", () => {
     await search(page, "foucault");
 
     await expect(page.locator("[data-pilot-receiving-candidate]")).toHaveCount(2);
-    await expect(page.getByRole("heading", { name: "More than one approved product matches" }))
-      .toBeVisible();
+    await expect(page.getByRole("heading", { name: "Which wine arrived?" })).toBeVisible();
+    await expect(page.getByText("2 wines match. Choose the one that arrived, or narrow the search.")).toBeVisible();
     await expect(page.locator("[data-pilot-receiving-confirm]")).toHaveCount(0);
     await expect(page.locator("[data-pilot-receiving-recorded]")).toHaveCount(0);
   });
@@ -232,8 +237,8 @@ test.describe("pilot receiving journey", () => {
     await expect(page.locator("[data-pilot-receiving-notice]"))
       .toHaveText("This request was already submitted with different details.");
     await expect(page.locator("[data-pilot-receiving-recorded]")).toHaveCount(0);
-    // The attempt stays open so the operator can correct the details and retry
-    // under the same idempotency key.
-    await expect(page.locator("[data-pilot-receiving-confirm]")).toBeVisible();
+    // The receipt that was sent stays locked, and can only be sent again as it
+    // was, under the same idempotency key.
+    await expect(page.locator("[data-pilot-receiving-confirm]")).toHaveText("Retry saved receipt");
   });
 });

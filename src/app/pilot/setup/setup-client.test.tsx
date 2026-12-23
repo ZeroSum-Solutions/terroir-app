@@ -2,6 +2,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { announcePilotSessionChange, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { READ_LIMIT_MS, READ_TIMEOUT_MESSAGE } from "@/lib/pilot/read-fetch";
 import { nextStepsPlan } from "./next-steps-plan";
 import { SetupClient } from "./setup-client";
 
@@ -61,7 +62,162 @@ async function leavePage() {
   document.body.innerHTML = "";
 }
 
+/** What someone looking at the page can see and use: nothing inside a hidden part. */
+const visible = (container: Element) => { const copy = container.cloneNode(true) as Element; copy.querySelectorAll("[hidden]").forEach((part) => part.remove()); return copy; };
+const never = () => new Promise<Response>(() => undefined);
+
+describe("a return to the tab", () => {
+  const other = { ...owned, accountId: id(91), owned: [{ businessId: id(7), businessName: "Second account's place", venues: [{ ...venue, venueId: id(8), venueName: "Terrace" }] }] };
+  const working = () => ({ "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) });
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  async function openTyping() {
+    routes = working();
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container); roots.push(root);
+    await act(async () => root.render(<SetupClient />));
+    await advance(1);
+    await act(async () => type(container.querySelector("textarea"), "Half typed"));
+    return container;
+  }
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each([
+    ["never answers", never, READ_TIMEOUT_MESSAGE],
+    ["fails", () => Response.json({ message: "Setup is busy." }, { status: 503 }), "Setup is busy."],
+  ])("hides the page when the account check %s, and gives the same account its typing back", async (_what, answer, words) => {
+    const container = await openTyping();
+    const typed = container.querySelector("textarea")!;
+    routes["GET /api/pilot/setup"] = answer;
+    await act(async () => { visibilityCheck(); });
+    await advance(READ_LIMIT_MS);
+    expect(visible(container).textContent).not.toContain("Synthetic Bistro");
+    expect(visible(container).querySelector("[role=alert]")?.textContent).toBe(`${words} Anything you typed is still here.`);
+    expect(typed.closest("[hidden][inert]")).not.toBeNull();
+    await act(async () => button(container, "Try again").click());
+    await advance(READ_LIMIT_MS);
+    expect(typed.closest("[hidden][inert]")).not.toBeNull();
+    routes = working();
+    await act(async () => button(container, "Try again").click());
+    await advance(1);
+    expect(container.querySelector("textarea")).toBe(typed);
+    expect(typed.value).toBe("Half typed");
+    expect(typed.closest("[hidden], [inert]")).toBeNull();
+    expect(container.contains(document.activeElement)).toBe(true);
+    expect(visible(container).querySelector("[role=alert]")).toBeNull();
+  });
+
+  it("hides the page the moment someone comes back, before the check answers, and gives the typing and focus back", async () => {
+    const container = await openTyping();
+    const typed = container.querySelector("textarea")!;
+    typed.focus();
+    let answer: (value: Response) => void = () => undefined;
+    routes["GET /api/pilot/setup"] = () => new Promise<Response>((done) => { answer = done; });
+    let atOnce: Element | null = null;
+    await act(async () => { visibilityCheck(); atOnce = typed.closest("[hidden][inert]"); });
+    expect(atOnce).not.toBeNull();
+    expect(visible(container).textContent).toContain("Checking your account…");
+    expect(visible(container).textContent).not.toContain("Synthetic Bistro");
+    typed.blur(); // a browser takes the focus off what it hides
+    await act(async () => answer(Response.json(owned))); await advance(1);
+    expect(visible(container).textContent).toContain("Synthetic Bistro");
+    expect(typed.value).toBe("Half typed");
+    expect(document.activeElement).toBe(typed);
+  });
+
+  it("shows nothing of the earlier account when the account check times out and then names another", async () => {
+    const container = await openTyping();
+    routes = { "GET /api/pilot/setup": never };
+    await act(async () => { visibilityCheck(); });
+    await advance(READ_LIMIT_MS);
+    expect(visible(container).textContent).not.toContain("Synthetic Bistro");
+    routes = { "GET /api/pilot/setup": () => Response.json(other), "GET /api/pilot/workspaces": never };
+    await act(async () => button(container, "Try again").click());
+    await advance(1);
+    expect(container.textContent).toContain("Second account's place");
+    expect(container.textContent).not.toContain("Synthetic Bistro");
+    expect([...container.querySelectorAll("textarea")].map((item) => item.value).join("")).toBe("");
+  });
+
+  it("drops the earlier account's page before the workspaces answer, and when they never do", async () => {
+    const container = await openTyping();
+    routes = { "GET /api/pilot/setup": () => Response.json(other), "GET /api/pilot/workspaces": never };
+    await act(async () => { visibilityCheck(); });
+    for (const wait of [1, READ_LIMIT_MS]) {
+      await advance(wait);
+      expect(container.textContent).not.toContain("Synthetic Bistro");
+      expect([...container.querySelectorAll("textarea")].map((item) => item.value).join("")).toBe("");
+      expect([...container.querySelectorAll("a")].some((link) => link.getAttribute("href")?.includes(id(1)))).toBe(false);
+    }
+    expect(container.textContent).toContain("Second account's place");
+  });
+
+  it("keeps the forms when only the workspaces fail, and tries those again on their own", async () => {
+    const container = await openTyping();
+    const typed = container.querySelector("textarea")!;
+    routes["GET /api/pilot/workspaces"] = () => Response.json({ message: "Workspaces are busy." }, { status: 503 });
+    await act(async () => { visibilityCheck(); });
+    await advance(1);
+    expect(typed.closest("[hidden]")).toBeNull();
+    expect(container.querySelector("[aria-labelledby=setup-next] [role=alert]")?.textContent).toBe("Workspaces are busy.");
+    routes = working();
+    await act(async () => button(container.querySelector("[aria-labelledby=setup-next]")!, "Try again").click());
+    await advance(1);
+    expect(container.querySelector("textarea")).toBe(typed);
+    expect(typed.value).toBe("Half typed");
+    expect(container.textContent).toContain("Add at least one wine to your list first.");
+    expect(container.querySelector("[aria-labelledby=setup-next] [role=alert]")).toBeNull();
+  });
+
+  it("asks for a sign-in when the workspaces say the session has ended", async () => {
+    const container = await openTyping();
+    routes["GET /api/pilot/workspaces"] = () => Response.json({ message: "Sign in again to continue." }, { status: 401 });
+    await act(async () => { visibilityCheck(); });
+    await advance(1);
+    expect(container.querySelector("a")?.getAttribute("href")).toBe("/login");
+    expect(container.textContent).not.toContain("Synthetic Bistro");
+  });
+});
+
 describe("restaurant setup", () => {
+  it("says a page that never answers is taking too long, and tries again when asked", async () => {
+    vi.useFakeTimers();
+    try {
+      routes = { "GET /api/pilot/setup": () => new Promise<Response>(() => undefined) };
+      const container = document.createElement("div"); document.body.append(container);
+      const root = createRoot(container); roots.push(root);
+      await act(async () => root.render(<SetupClient />));
+      await act(async () => { await vi.advanceTimersByTimeAsync(READ_LIMIT_MS); });
+      expect(container.querySelector("[role=alert]")?.textContent).toBe(READ_TIMEOUT_MESSAGE);
+      routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
+      await act(async () => button(container, "Try again")!.click());
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(container.textContent).toContain("Synthetic Bistro");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([
+    ["stay when the workspaces are slow to answer", true, () => new Promise<Response>(() => undefined)],
+    ["go when the workspaces are refused", false, () => Response.json({ message: "no" }, { status: 500 })],
+  ])("next steps %s on a return to the tab", async (_what, stays, workspaces) => {
+    vi.useFakeTimers();
+    try {
+      const listed = { ...owned, owned: [{ ...owned.owned[0], venues: [{ ...venue, listedWines: 3 }] }] };
+      routes = { "GET /api/pilot/setup": () => Response.json(listed), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
+      const container = document.createElement("div"); document.body.append(container);
+      const root = createRoot(container); roots.push(root);
+      await act(async () => root.render(<SetupClient />));
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      const links = () => [...container.querySelectorAll("a")].map((item) => item.getAttribute("href")).join(" ");
+      const before = links();
+      expect(before).toContain("/pilot/receiving");
+      routes["GET /api/pilot/workspaces"] = workspaces;
+      await act(async () => { visibilityCheck(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(READ_LIMIT_MS); });
+      expect(links() === before).toBe(stays);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("creates a restaurant and keeps the same request key when the same details are sent again", async () => {
     let attempts = 0;
     let status: unknown = empty;

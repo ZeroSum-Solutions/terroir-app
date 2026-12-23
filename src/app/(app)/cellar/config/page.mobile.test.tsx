@@ -100,6 +100,15 @@ describe("Manage Cellar Sections mobile layout", () => {
     ).not.toBeNull();
   });
 
+  it("says why a change was refused, in the words the server gives", async () => {
+    stubConfigFetch({ id: "a", name: "Reds" });
+    const { container } = await mount(<CellarConfigPage />); await flushLoad();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { code: "forbidden", message: "Managers only." } }), { status: 403 })));
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Delete Reds"]')!.click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].at(-1)!.click());
+    expect(document.body.textContent).toContain("Managers only."); expect(document.body.textContent).not.toContain("[object Object]");
+  });
+
   it("separates the delete confirmation from ordinary edits and keeps its actions touch sized", async () => {
     stubConfigFetch({ id: "a", name: "Reds" });
     const { container } = await mount(<CellarConfigPage />);
@@ -317,6 +326,35 @@ describe("Manage Cellar Sections mobile layout", () => {
     expect(container.querySelector(`#${CSS.escape(descriptionId)}`)?.textContent).toContain(
       "Use the Up and Down arrow keys",
     );
+  });
+});
+
+describe("Cellar sections that can't be read", () => {
+  const saved = () => jsonResponse({ labels: { sections: [{ id: "a", name: "Reds" }] } });
+
+  it.each([
+    ["the server refuses", async () => new Response("{}", { status: 500 })],
+    ["the connection drops", async () => { throw new TypeError("Failed to fetch"); }],
+    ["the answer isn't readable", async () => new Response("<html>", { status: 200 })],
+  ])("offers no empty list to save over them when %s, until they can be read", async (_why, fail) => {
+    const request = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(fail);
+    vi.stubGlobal("fetch", request);
+    const { container } = await mount(<CellarConfigPage />);
+    await flushLoad();
+
+    expect(container.querySelector("input")).toBeNull();
+    expect(container.textContent).not.toContain("No sections yet");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Your sections couldn’t be loaded");
+    expect(container.querySelector('button[aria-label="Back to cellar"]')).not.toBeNull();
+
+    request.mockImplementation(async () => saved());
+    const retry = [...container.querySelectorAll("button")].find((b) => b.textContent === "Try again")!;
+    await act(async () => retry.click());
+    await flushLoad();
+    expect(container.querySelector('button[aria-label="Rename Reds"]')).not.toBeNull();
+    expect(container.querySelector("input")).not.toBeNull();
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(request.mock.calls.every(([, init]) => init?.method === undefined)).toBe(true);
   });
 });
 

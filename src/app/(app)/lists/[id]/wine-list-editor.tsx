@@ -10,8 +10,9 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { ActionDialog } from "@/components/action-dialog";
-import type { WineList } from "@/lib/wine-list/types";
-import { type Template } from "@/lib/wine-list/types";
+import { readApiError } from "@/lib/api/client-error";
+import { publicListPath } from "@/lib/wine-list/public-path";
+import type { Template, WineList } from "@/lib/wine-list/types";
 import { SortableWineRow } from "./components/wine-row";
 import { AddWineModal } from "./components/add-wine-modal";
 import { PublishModal } from "./components/publish-modal";
@@ -224,8 +225,7 @@ export function WineListEditor({
       });
 
       if (!res.ok) {
-        const payload = (await res.json().catch(() => null)) as { error?: string } | null;
-        window.alert(payload?.error ?? `Failed to add section (${res.status}).`);
+        window.alert(readApiError(await res.json().catch(() => null), `Failed to add section (${res.status}).`).message);
         return;
       }
 
@@ -303,9 +303,9 @@ export function WineListEditor({
   }, [list.id, list.name]);
 
   const copyUrl = useCallback(() => {
-    if (!list.slug) return;
-    const url = `${window.location.origin}/list/${list.slug}`;
-    navigator.clipboard.writeText(url).then(() => {
+    const path = publicListPath(list.slug);
+    if (!path) return;
+    navigator.clipboard.writeText(`${window.location.origin}${path}`).then(() => {
       showNotice("URL copied to clipboard.");
     }).catch(() => {
       // Clipboard API may fail in insecure contexts — silently ignore.

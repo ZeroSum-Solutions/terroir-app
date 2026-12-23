@@ -1,3 +1,4 @@
+import { SLUG_MIN } from "@/lib/wine-list/public-path";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
@@ -35,7 +36,7 @@ export async function generateMetadata({
   params: Params;
 }): Promise<Metadata> {
   const { slug } = await params;
-  if (!slug || slug.length < 3) return { title: "Print · Wine List" };
+  if (!slug || slug.length < SLUG_MIN) return { title: "Print · Wine List" };
 
   const supabase = createAnonClient();
   if (!supabase) return { title: "Print · Wine List" };
@@ -67,7 +68,7 @@ export default async function PrintWineListPage({
   params: Params;
 }) {
   const { slug } = await params;
-  if (!slug || slug.length < 3) notFound();
+  if (!slug || slug.length < SLUG_MIN) notFound();
 
   const supabase = createAnonClient();
   if (!supabase) notFound();

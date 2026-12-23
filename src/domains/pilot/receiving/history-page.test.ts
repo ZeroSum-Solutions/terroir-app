@@ -31,7 +31,7 @@ describe("page requests", () => {
     }
   });
   it("refuses what it can't read, in words", () => {
-    for (const query of ["q=a&q=b", "from=today", "receiptId=1", "cursor=!", `q=${"a".repeat(61)}`, "q=a b c d e f g h i", `q=${"ώ".repeat(60)}`, "from=2026-10-02T00:00:00Z&before=2026-10-01T00:00:00Z"]) {
+    for (const query of ["q=a&q=b", "from=today", "receiptId=1", "cursor=!", `q=${"a".repeat(61)}`, "q=a b c d e f g h i", "q=a b c d e f g hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh", "from=2026-10-02T00:00:00Z&before=2026-10-01T00:00:00Z"]) {
       expect(parseHistoryRequest(new URLSearchParams(query), scope)).toEqual({ refused: expect.stringMatching(/\.$/) });
     }
   });
