@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import * as nodeCrypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 const require = createRequire(import.meta.url);
@@ -13,7 +14,7 @@ function compiled(path, imports = {}) {
     module: ts.ModuleKind.CommonJS, strict: true }, reportDiagnostics: true });
   assert.equal(result.diagnostics.filter((item) => item.category === ts.DiagnosticCategory.Error).length, 0);
   const exports = {};
-  runInNewContext(result.outputText, { exports, require(name) {
+  runInNewContext(result.outputText, { exports, Headers, URL, process: { env: { NODE_ENV: 'production' } }, require(name) {
     assert.ok(Object.hasOwn(imports, name), `unexpected import ${name}`);
     return imports[name];
   } }, { timeout: 1000, filename: path });
@@ -27,9 +28,16 @@ class NextResponse extends Response {
 }
 const themeColors = compiled('src/lib/theme/theme-colors.ts');
 const notFoundDocument = compiled('src/lib/pilot/not-found-document.ts', { '@/lib/theme/theme-colors': themeColors });
+// The HSTS header reads the configured origin on every answer. It gets its own stand-in, so
+// originCalls still counts only the lookups the routing decision makes.
+const contentPolicy = compiled('src/lib/security/content-policy.ts', {
+  'node:crypto': nodeCrypto, './inline-scripts': compiled('src/lib/security/inline-scripts.ts', { '@/lib/theme/theme-colors': themeColors }),
+  '@/lib/auth/redirects': { getAppOrigin: () => 'http://127.0.0.1:3130' },
+});
 const { proxy } = compiled('src/proxy.ts', {
   'next/server': { NextResponse }, '@/lib/pilot/route-policy': policy,
   '@/lib/pilot/not-found-document': notFoundDocument,
+  '@/lib/security/content-policy': contentPolicy,
   '@/lib/auth/redirects': { getAppOrigin() { originCalls++; return 'http://127.0.0.1:3130'; } },
 });
 const request = (path, method = 'GET', headers = {}) => ({
