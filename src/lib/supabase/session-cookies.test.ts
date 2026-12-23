@@ -13,6 +13,7 @@ const jar = vi.hoisted(() => ({ store: null as unknown }));
 vi.mock("next/headers", () => ({ cookies: async () => jar.store }));
 
 import { __forgetSignInsForTests } from "@/lib/auth/attempt-rate-limit";
+import { accountResponse } from "@/app/api/pilot/account/account-http";
 import { DELETE, POST } from "@/app/api/pilot/session/route";
 import { updateSession } from "./proxy";
 import { createClient } from "./server";
@@ -45,6 +46,15 @@ function signIn(origin: string): Promise<Response> {
     method: "POST", headers: { Origin: origin, "Content-Type": "application/json" },
     body: JSON.stringify({ email: "actor@example.test", password: "synthetic-password" }),
   }));
+}
+function signOut(origin: string): Promise<Response> {
+  return DELETE(new NextRequest(`${origin}/api/pilot/session`, { method: "DELETE", headers: { Origin: origin } }));
+}
+function answerSignOut(renewed = session("current", 3600)): void {
+  upstream.mockImplementation(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    return url.includes("/logout") ? new Response(null, { status: 204 }) : Response.json(url.includes("/token") ? renewed : renewed.user);
+  });
 }
 const inChunks = (value: string) => (value.match(/.{1,3180}/g) ?? []).map((chunk, index) => `${NAME}.${index}=${chunk}`);
 function expectPolicy(cookies: string[], secure: boolean): void {
@@ -124,17 +134,44 @@ describe("session cookies", () => {
   ])("are removed on sign-out with the same attributes: %s at %s", async (_label, origin, padding) => {
     vi.stubEnv("NEXT_PUBLIC_APP_URL", origin);
     const value = encoded(session("current", 3600, padding));
-    const held = padding ? inChunks(value) : [`${NAME}=${value}`];
+    const held = [...(padding ? inChunks(value) : [`${NAME}=${value}`]), `${NAME}-code-verifier=v`, `${NAME}-code-verifier.0=v`];
     useCookies(held.join("; "));
-    upstream.mockImplementation(async () => new Response(null, { status: 204 }));
-    const response = await DELETE(new NextRequest(`${origin}/api/pilot/session`, { method: "DELETE", headers: { Origin: origin } }));
+    answerSignOut();
+    const response = await signOut(origin);
     expect(response.status).toBe(204);
-    expect(String(upstream.mock.calls[0]?.[0])).toContain("/logout?scope=local");
+    expect(String(upstream.mock.calls.at(-1)?.[0])).toContain("/logout?scope=local");
     for (const cookie of held) {
       const name = cookie.split("=")[0];
       expect(setCookies().find((written) => written.startsWith(`${name}=;`))).toMatch(/Max-Age=0/i);
     }
     expectPolicy(setCookies(), origin === HTTPS);
+  });
+
+  it.each([[HTTPS, true], [LOOPBACK, false]])("are renewed with the same attributes by the account routes' single read at %s", async (origin, secure) => {
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", origin);
+    answerAuth(session("renewed", 3600, 6000));
+    useCookies(inChunks(encoded(session("old", 30, 12000))).join("; "));
+    expect((await accountResponse()).status).toBe(200);
+    const written = setCookies();
+    expect(written.some((cookie) => cookie.startsWith(`${NAME}.0=base64-`))).toBe(true);
+    // The renewed session is shorter, so the pieces it no longer needs go.
+    expect(written.some((cookie) => new RegExp(`^${NAME}\\.\\d+=;`).test(cookie) && /Max-Age=0/i.test(cookie))).toBe(true);
+    expectPolicy(written, secure);
+  });
+
+  it("are all removed when a sign-out also had to renew them, leftovers and a stored verifier included", async () => {
+    const renewed = session("renewed", 3600, 12000);
+    const held = [...inChunks(encoded(session("old", 30, 6000))), `${NAME}.9=left-over`, `${NAME}-code-verifier=v`, `${NAME}-code-verifier.0=v`];
+    useCookies([...held, "unrelated=kept"].join("; "));
+    answerSignOut(renewed);
+    expect((await signOut(HTTPS)).status).toBe(204);
+    expect(upstream.mock.calls.map(([input]) => new URL(String(input)).pathname.split("/").at(-1))).toEqual(["token", "user", "logout"]);
+    const last = new Map(setCookies().map((cookie) => [cookie.split("=")[0], cookie]));
+    const names = [...held, ...inChunks(encoded(renewed))].map((cookie) => cookie.split("=")[0]);
+    for (const name of names) expect(last.get(name), name).toMatch(/=;.*Max-Age=0/i);
+    expect([...last.values()].every((cookie) => /Max-Age=0/i.test(cookie))).toBe(true);
+    expect(last.has("unrelated")).toBe(false);
+    expectPolicy(setCookies(), true);
   });
 
   it.each([[HTTPS, true], [LOOPBACK, false]])("are renewed with the same attributes by updateSession at %s", async (origin, secure) => {

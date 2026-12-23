@@ -1,7 +1,7 @@
 import { COUNT_PROPOSAL_KIND, proposalFailureMessage } from "../proposal";
 import { TURN_STOPPED_TEXT } from "./conversation-state";
 import type { TurnFailure, TurnRefusal, TurnResult } from "./ports";
-import { readNotice, withNotice } from "./read-labels";
+import { SIMPLER_NOTICE, readNotice, withNotice } from "./read-labels";
 
 const REFUSALS: Partial<Record<TurnRefusal, string>> = {
   capability_missing: "Receiving is not assigned to you here, so a delivery can’t be prepared.",
@@ -52,20 +52,22 @@ const FAILURES: Record<TurnFailure, string> = {
   model_unavailable: "Ask Terroir isn’t available right now. Send the same message again in a moment.",
   proposal_unavailable: "That couldn’t be prepared right now. Send the same message again in a moment.",
   stopped: TURN_STOPPED_TEXT,
+  timed_out: "That took too long, so it was stopped. Nothing was prepared or changed. Ask again, or ask about one wine or place.",
   context_invalid: "Ask Terroir isn’t available right now. Send the same message again in a moment.",
   tools_unavailable: "Ask Terroir isn’t available right now. Send the same message again in a moment.",
 };
 
 /**
  * The plain sentence a person sees for a turn result. An answer ends with the
- * fixed text its reads earned (see read-labels.ts), after the model's words.
+ * fixed text its reads earned (see read-labels.ts), after the model's words. When
+ * the simpler assistant stood in, an answer or a proposal ends by saying so.
  */
 export function turnResultMessage(result: TurnResult): string {
   switch (result.kind) {
     case "answer":
-      return withNotice(result.text, readNotice(result));
+      return withNotice(result.text, [readNotice(result), result.simpler ? SIMPLER_NOTICE : null].filter(Boolean).join(" ") || null);
     case "proposal":
-      return result.text;
+      return withNotice(result.text, result.simpler ? SIMPLER_NOTICE : null);
     case "refused":
       return refusalMessage(result);
     case "failed":
