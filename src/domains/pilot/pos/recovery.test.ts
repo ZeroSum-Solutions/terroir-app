@@ -26,4 +26,9 @@ describe("persistent scoped POS attempts",()=>{
   const saved=advancePosOutcome(observe,{status:"confirmed",receipt},s)!;savePosDraft(saved,{...saved.draft,sourceEventId:"18",quantityMl:"225"},s);
   expect(clearPosOperation(actorUserId,scope,saved.journal!,keep,s)).toMatchObject({journal:null,draft:{sourceEventId:"18",quantityMl:"225"}});
  });
+ it("reports a write as failed when another tab's record replaces it at once",()=>{
+  const s=storage(),blank={actorUserId,scope,draft:emptyPosDraft(),journal:null},journal={request:observe,label:"Till 42",status:"uncertain" as const};const theirs=JSON.stringify({...blank,journal:{...journal,label:"Another tab"}});
+  let swap=false;const racing={setItem:(k:string,v:string)=>{s.setItem(k,v);swap=true;},getItem:(k:string)=>{const v=s.getItem(k);if(swap){swap=false;s.setItem(k,theirs);}return v;}};
+  expect(beginPosOperation({...blank,journal},null,racing)).toBeNull();expect(readPosRecovery(actorUserId,scope,s).journal?.label).toBe("Another tab");
+ });
 });

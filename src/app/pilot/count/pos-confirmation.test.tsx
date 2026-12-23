@@ -56,6 +56,22 @@ describe("confirming exactly what is on screen", () => {
     await click("Save sales record"); expect(sent).toEqual([]);
   });
 
+  it("never sends another tab's record that lands right after this one is written", async () => {
+    otherTab(sale("41", "150")); serve(); await open(); await click("Enter a sale by hand"); await confirmSale();
+    const theirs = JSON.stringify({ actorUserId, scope, draft: { ...emptyPosDraft(), ...sale("41", "150") }, journal: { request: link, label: "Match", status: "uncertain" } });
+    const key = posKey(actorUserId, scope), read = Storage.prototype.getItem; let mine = false, swapped = false;
+    vi.spyOn(localStorage, "getItem").mockImplementation(name => {
+      const value = read.call(localStorage, name);
+      if (name === key && mine && !swapped) { swapped = true; localStorage.setItem(key, theirs); }
+      return value;
+    });
+    const write = Storage.prototype.setItem;
+    vi.spyOn(localStorage, "setItem").mockImplementation((name, value) => { write.call(localStorage, name, value); mine ||= name === key && value.includes('"uncertain"'); });
+    await click("Save sales record");
+    expect(swapped).toBe(true); expect(sent).toEqual([]); expect(stored().journal?.request).toEqual(link);
+    expect(has("nothing was sent. Check what is shown now and confirm it again")).toBe(true);
+  });
+
   it("doesn't send when only the other tab's typed details changed", async () => {
     otherTab(sale("41", "150")); serve(); await open(); await click("Enter a sale by hand"); await confirmSale();
     otherTab(sale("43", "300")); await click("Save sales record");
@@ -92,8 +108,17 @@ describe("details a closed section would hide", () => {
   });
 
   it("names the time of the sale in the kept result", async () => {
-    otherTab(sale("41", "150")); serve(); await open(); await click("Enter a sale by hand"); await confirmSale(); await click("Save sales record");
-    expect(stored().journal?.label).toContain(readableTime("2026-12-20T19:30:00Z"));
+    otherTab({ ...sale("41", "150"), occurredAt: "2026-12-22T15:00:00Z" }); serve(undefined, () => { throw new Error("lost"); });
+    await open(); await click("Enter a sale by hand"); await confirmSale(); await click("Save sales record");
+    expect(has(`Time of the sale: ${readableTime("2026-12-22T15:00:00Z")}`)).toBe(true); expect(has("Time of the sale: Today,")).toBe(true);
+    await act(async () => root.unmount()); root = createRoot(container); vi.setSystemTime(new Date("2026-12-25T17:00:00Z")); await open();
+    expect(has("Sales record not confirmed yet")).toBe(true); expect(has("Today,")).toBe(false);
+    expect(has(`Time of the sale: ${readableTime("2026-12-22T15:00:00Z")}`)).toBe(true);
+  });
+
+  it("says what a version of only spaces is saved as after the form is opened again", async () => {
+    otherTab({ ...sale("41", "150"), sourceRevision: "  " }); serve(); await open(); await click("Enter a sale by hand");
+    expect(has("This saves as version 1, from: Entered by hand.")).toBe(true);
   });
 });
 
@@ -116,6 +141,7 @@ describe("keeping typed sales details", () => {
     otherTab(sale("41", "150")); serve(); await open(); await click("Enter a sale by hand");
     const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new Error("full"); });
     await fill("ml sold", "250"); expect(field("ml sold").value).toBe("250"); expect(button("Save sales record").disabled).toBe(true);
+    const leaving = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(leaving); expect(leaving.defaultPrevented).toBe(true);
     await click("Try saving sales edits again"); expect(field("ml sold").value).toBe("250"); expect(stored().draft.quantityMl).toBe("150");
     full.mockRestore(); await click("Try saving sales edits again");
     expect(stored().draft.quantityMl).toBe("250"); expect(has("couldn’t save your last change")).toBe(false);
@@ -161,6 +187,23 @@ describe("after a send", () => {
     expect(reads.length).toBe(before + 1); expect(has("Sales record refused")).toBe(true); expect(has("matched now, the pour may be undone or given away, or the sale may have another version")).toBe(true);
     await click("Clear the refused sales record");
     expect([...(field("Pour that matches") as HTMLSelectElement).options].map(o => o.textContent)).toEqual(["Choose a pour", expect.stringContaining("Saved choice needs checking")]);
+  });
+
+  it.each(["rejected", "confirmed"] as const)("reads the lists again when another tab already settled the same match: %s", async status => {
+    const pending = { request: link, label: "Match", status: "uncertain" };
+    otherTab({}, pending); serve(); await open(); const before = reads.length;
+    otherTab({}, { ...pending, status, ...(status === "confirmed" ? { receipt: linkReceipt } : {}) });
+    await click("Check and send the sales record again");
+    expect(sent).toEqual([]); expect(reads.length).toBe(before + 1); expect(has("changed in another tab")).toBe(true);
+    expect(has(status === "rejected" ? "Sales record refused" : "Sales record saved")).toBe(true);
+  });
+
+  it("says the device couldn't clear a result, not that another tab changed it", async () => {
+    otherTab({}, { request: observe, label: "Till 42", status: "confirmed", receipt }); serve(); await open();
+    const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new Error("full"); });
+    await click("Enter another sales record");
+    expect(has("couldn’t clear the saved result")).toBe(true); expect(has("another tab")).toBe(false);
+    full.mockRestore(); await click("Enter another sales record"); expect(stored().journal).toBeNull();
   });
 
   it("names a saved match by the match, and a saved sale by the sale", async () => {
@@ -211,5 +254,37 @@ describe("saying only what is known", () => {
     expect(new URL(reads.at(-1)!, "http://local").searchParams.get("until")).toBe(new Date(2026, 11, 1).toISOString());
     expect(has(observation.sourceEventId)).toBe(true);
   });
+
+  it("doesn't claim a matched pour is here only because it was undone", async () => {
+    const period = { from: "2026-11-07T17:00:00.000Z", to: "2026-12-22T17:00:00.000Z", latest: true, shortened: false };
+    const late = { ...observation, occurredAt: "2026-12-20T12:00:00Z" }, matched = { id: id(74), observationId: observation.id, physicalEventId: event.id, linkedAt: "2026-12-20T13:00:00Z" };
+    serve(() => Response.json({ ...workspace, observations: [late], events: [{ ...event, undone: true }], links: [matched], period })); await open();
+    expect(has("its sale is on them or it was undone on them")).toBe(true);
+  });
 });
 
+describe("coming back to the tab when there are too many records", () => {
+  const tooMany = () => Response.json({ message: "too many", actorUserId, scope }, { status: 413 });
+  const back = () => act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+  const reachable = (label: string) => !field(label).closest("[hidden],[inert]");
+
+  it("keeps the end date in reach, and opens the dates chosen there", async () => {
+    let busy = true; serve(() => busy ? tooMany() : Response.json(workspace)); await open(); await back(); await back();
+    expect(reachable("Show sales up to the end of this day")).toBe(true); expect(has("Retry feature access")).toBe(false);
+    await fill("Show sales up to the end of this day", "2026-11-30"); busy = false; await click("Show sales up to this day");
+    expect(has(observation.sourceEventId)).toBe(true); expect(has("more records than this screen can load")).toBe(false);
+  });
+
+  it("marks lists already on screen as old and locks new sends", async () => {
+    let busy = false; otherTab(sale("41", "150")); serve(() => busy ? tooMany() : Response.json(workspace)); await open(); await click("Enter a sale by hand");
+    busy = true; await back();
+    expect(reachable("Show sales up to the end of this day")).toBe(true); expect(has("The list below is from before the last change")).toBe(true); expect(field("ml sold").disabled).toBe(true);
+    busy = false; await click("Try loading sales records again");
+    expect(field("ml sold").disabled).toBe(false); expect(field("ml sold").value).toBe("150"); expect(has("more records than this screen can load")).toBe(false);
+  });
+
+  it("stays closed when the answer doesn't say this person was allowed", async () => {
+    let answer = () => Response.json(workspace); serve(() => answer()); await open();
+    for (const body of [{}, { actorUserId: id(99), scope }]) { answer = () => Response.json(body, { status: 413 }); await back(); expect(button("Retry feature access")).toBeTruthy(); expect(reachable("Show sales and pours")).toBe(false); }
+  });
+});

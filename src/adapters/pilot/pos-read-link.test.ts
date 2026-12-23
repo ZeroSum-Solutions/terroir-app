@@ -13,6 +13,14 @@ describe("a sale that got another version before its match arrived", () => {
     await expect(check({ pilot_pos_observations: [{ ...sale, source_system: "synthetic_csv_v1" }, saleRow(80, at, { source_event_id: "42", source_revision: "2", source_system: "synthetic_csv_v2" })] })).rejects.toThrow("pos_rejected");
   });
 
+  it("is refused however many unrelated records share its number", async () => {
+    const others = Array.from({ length: 1_000 }, (_, n) => saleRow(1_000 + n, at, { source_event_id: "42", source_revision: `r${n}`, source_system: "synthetic_csv_v2" }));
+    const tables = { pilot_pos_observations: [sale, ...others] };
+    await expect(check(tables)).resolves.toBeUndefined();
+    tables.pilot_pos_observations.push(saleRow(9_000, at, { source_event_id: "42", source_revision: "2", financial_status: "void" }));
+    await expect(check(tables)).rejects.toThrow("pos_rejected");
+  });
+
   it("is let through when the other record is another number, source or venue", async () => {
     for (const other of [{ source_event_id: "43" }, { source_event_id: "42", source_system: "synthetic_toast" }, { source_event_id: "42", venue_id: id(99) }])
       await expect(check({ pilot_pos_observations: [sale, saleRow(80, at, { source_revision: "2", ...other })] })).resolves.toBeUndefined();

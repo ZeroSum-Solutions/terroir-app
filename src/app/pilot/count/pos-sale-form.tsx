@@ -56,7 +56,7 @@ export function PosSaleForm({ draft, packages, names, observations, locked, revi
   const already = savedVersions(observations, draft.sourceEventId);
   const version = draft.sourceRevision.trim() || DEFAULT_VERSION, source = draft.sourceRef.trim() || DEFAULT_SOURCE;
   // "More details" may be closed, or a field in it emptied, so anything but the two values it starts with is said by the tick.
-  const unusual = version !== DEFAULT_VERSION || source !== DEFAULT_SOURCE || !!edited.sourceRevision && !draft.sourceRevision.trim() || !!edited.sourceRef && !draft.sourceRef.trim();
+  const unusual = version !== DEFAULT_VERSION || source !== DEFAULT_SOURCE || (!!edited.sourceRevision || !!draft.sourceRevision) && !draft.sourceRevision.trim() || (!!edited.sourceRef || !!draft.sourceRef) && !draft.sourceRef.trim();
   const hour = repeatedHour(draft.occurredAt);
   const side = !hour || localTimeProblem(draft.occurredAt) ? "" : readInstant(draft.occurredAt) === readInstant(hour.after) ? "after" : "before";
 

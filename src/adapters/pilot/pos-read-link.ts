@@ -2,10 +2,10 @@ import { z } from "zod";
 import type { ReceivingDb } from "./receiving-catalog";
 import { custodyId } from "@/domains/custody/contract";
 import type { PosRequest } from "@/domains/pilot/pos/contract";
-import { posSourceFamily } from "@/domains/pilot/pos/mapping-source-family";
+import { posFamilySystems } from "@/domains/pilot/pos/mapping-source-family";
 
-const PAGE_ROWS = 1_000;
 const saleRow = z.object({ id: custodyId, source_system: z.string(), source_event_id: z.string(), source_revision: z.string() });
+const versionRow = z.object({ id: custodyId });
 const linkRow = z.object({ observation_id: custodyId, physical_event_id: custodyId });
 
 /**
@@ -17,17 +17,22 @@ const linkRow = z.object({ observation_id: custodyId, physical_event_id: custody
 export async function assertOneSaleVersion(client: ReceivingDb, request: PosRequest) {
   const command = request.command;
   if (command.kind !== "link") return;
-  const rows = async <T>(table: string, columns: string, row: z.ZodType<T>, column: string, value: string) => {
-    const { data, error } = await client.from(table).select(columns)
-      .eq("owner_tenant_id", request.scope.tenantId).eq("venue_id", request.scope.venueId).eq(column, value).order("id").range(0, PAGE_ROWS - 1);
+  const read = async <T>(row: z.ZodType<T>, query: PromiseLike<{ data: unknown; error: unknown }>) => {
+    const { data, error } = await query;
     const parsed = z.array(row).safeParse(data);
     if (error || !parsed.success) throw new Error("pos_uncertain");
     return parsed.data;
   };
-  const saved = await rows("pilot_pos_links", "observation_id,physical_event_id", linkRow, "observation_id", command.observationId);
-  if (saved.some(link => link.physical_event_id === command.physicalEventId)) return;
-  const [sale] = await rows("pilot_pos_observations", "id,source_system,source_event_id,source_revision", saleRow, "id", command.observationId);
+  const { tenantId, venueId } = request.scope;
+  const saved = await read(linkRow, client.from("pilot_pos_links").select("observation_id,physical_event_id")
+    .eq("owner_tenant_id", tenantId).eq("venue_id", venueId).eq("observation_id", command.observationId).eq("physical_event_id", command.physicalEventId).limit(1));
+  if (saved.length) return;
+  const [sale] = await read(saleRow, client.from("pilot_pos_observations").select("id,source_system,source_event_id,source_revision")
+    .eq("owner_tenant_id", tenantId).eq("venue_id", venueId).eq("id", command.observationId).limit(1));
   if (!sale) return;
-  const versions = await rows("pilot_pos_observations", "id,source_system,source_event_id,source_revision", saleRow, "source_event_id", sale.source_event_id);
-  if (versions.some(other => other.source_revision !== sale.source_revision && posSourceFamily(other.source_system) === posSourceFamily(sale.source_system))) throw new Error("pos_rejected");
+  // The database looks for the other version, so no number of unrelated records can push it off a page.
+  const others = await read(versionRow, client.from("pilot_pos_observations").select("id")
+    .eq("owner_tenant_id", tenantId).eq("venue_id", venueId).eq("source_event_id", sale.source_event_id)
+    .in("source_system", posFamilySystems(sale.source_system)).neq("source_revision", sale.source_revision).limit(1));
+  if (others.length) throw new Error("pos_rejected");
 }

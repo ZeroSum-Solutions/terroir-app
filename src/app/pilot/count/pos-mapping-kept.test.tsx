@@ -4,6 +4,7 @@ import {beforeEach,afterEach,it,expect,vi} from "vitest";
 import {PosMappingPanel} from "./pos-mapping-panel";
 import {PosMappingImportPanel} from "./pos-mapping-import-panel";
 import {mappingCatalog,mappingReceipt,actorUserId,scope,v2Csv,v2Receipt,id} from "@/domains/pilot/pos/mapping.fixtures.test-helper";
+import {posImportSha256} from "@/domains/pilot/pos/import-csv";
 import {catalog} from "@/domains/pilot/pos/import.fixtures.test-helper";
 import {readV2Recovery,v2RecoveryKey} from "@/domains/pilot/pos/import-v2-recovery";
 import {mappingRecoveryKey,readMappingRecovery} from "@/domains/pilot/pos/mapping-recovery";
@@ -65,4 +66,54 @@ it("marks a zero recipe term, keeps nothing as a send, and sends once it is corr
  expect(input.disabled).toBe(false);expect(posts).toBe(0);expect(readMappingRecovery(actorUserId,scope).journal).toBeNull();
  await fill("Recipe denominator source units","1");expect(input.getAttribute("aria-invalid")).toBeNull();await act(async()=>field("I reviewed this mapping version").click());await fill("Type MAP to confirm","MAP");
  await click("Retain and append mapping version");await until(()=>posts===1);
+});
+
+const leaves=()=>{const e=new Event("beforeunload",{cancelable:true});window.dispatchEvent(e);return !e.defaultPrevented;};
+async function close(){await act(async()=>container.querySelector<HTMLButtonElement>('[aria-label="Close action panel"]')!.click());}
+const refuseWrites=()=>vi.spyOn(localStorage,"setItem").mockImplementation(()=>{throw new Error("full");});
+
+it("shows and guards unparsed v2 text while a refresh has failed",async()=>{
+ let fail=false;vi.stubGlobal("fetch",vi.fn(async()=>fail?Response.json({},{status:503}):reads()));await mountV2();await fill("Synthetic CSV v2 source","twenty rows, not parsed");
+ fail=true;await click("Refresh mapping heads and v2 recovery");await until(()=>container.textContent!.includes("unavailable"));
+ expect(field("Unsaved v2 source").value).toBe("twenty rows, not parsed");expect(leaves()).toBe(false);
+ await close();expect(field("Unsaved v2 source").value).toBe("twenty rows, not parsed");
+ fail=false;await click("Reload v2 access and recovery");await until(()=>enabled("Refresh mapping heads and v2 recovery"));expect(field("Synthetic CSV v2 source").value).toBe("twenty rows, not parsed");
+ await fill("Synthetic CSV v2 source","");expect(leaves()).toBe(true);
+});
+
+it("empties the sent v2 rows after a character was typed and undone",async()=>{
+ vi.stubGlobal("fetch",vi.fn(async(_url:string,init?:RequestInit)=>{if(init?.method!=="POST")return reads();const body=String(init.body),request=JSON.parse(body);return Response.json({actorUserId,scope,canonicalRequest:body,requestSha256:await posImportSha256(body),receipt:v2Receipt(request)});}));
+ await mountV2();await parse();await fill("Synthetic CSV v2 source",v2Csv+"x");await fill("Synthetic CSV v2 source",v2Csv);await reviewMapped();
+ await click("Retain and commit reviewed v2 batch");await until(()=>enabled("Clear final v2 attempt"));await click("Clear final v2 attempt");
+ expect(field("Synthetic CSV v2 source").value).toBe("");expect(leaves()).toBe(true);
+});
+
+it("holds a mapping edit this device refused through a refresh, then keeps or drops it as chosen",async()=>{
+ vi.stubGlobal("fetch",vi.fn(lost));await mountMapping();await fill("Recipe numerator ml","150");
+ for(const choice of ["Keep my change","Use what is saved"]){
+  const full=refuseWrites();await fill("Recipe numerator ml","250");expect(field("Recipe numerator ml").value).toBe("250");expect(leaves()).toBe(false);
+  await click("Refresh versions and recovery");await until(()=>enabled("Refresh versions and recovery"));
+  expect(field("Recipe numerator ml").value).toBe("250");expect(container.textContent).toContain("Recipe numerator ml: 250 here, 150 saved");expect(field("I reviewed this mapping version").disabled).toBe(true);
+  await click("Keep my change");expect(field("Recipe numerator ml").value).toBe("250");expect(readMappingRecovery(actorUserId,scope).draft.recipeNumeratorMl).toBe("150");
+  full.mockRestore();await click(choice);await until(()=>enabled("Refresh versions and recovery"));
+  const kept=choice==="Keep my change"?"250":"150";expect(field("Recipe numerator ml").value).toBe(kept);expect(readMappingRecovery(actorUserId,scope).draft.recipeNumeratorMl).toBe(kept);expect(container.textContent).not.toContain("Your last change isn’t saved");
+  await fill("Recipe numerator ml","150");
+ }
+});
+
+it("holds a v2 row edit this device refused, and never adds it to a different source",async()=>{
+ vi.stubGlobal("fetch",vi.fn(lost));await mountV2();await parse();let full=refuseWrites();await fill("V2 row 1 reason","Checked");
+ await click("Refresh mapping heads and v2 recovery");await until(()=>enabled("Refresh mapping heads and v2 recovery"));
+ expect(field("V2 row 1 reason").value).toBe("Checked");expect(container.textContent).toContain("Row 1 reason: Checked here, empty saved");expect(leaves()).toBe(false);
+ full.mockRestore();await click("Keep my change");expect(readV2Recovery(actorUserId,scope).draft.reviews[0].reason).toBe("Checked");expect(leaves()).toBe(true);
+ full=refuseWrites();await fill("V2 row 1 reason","Checked twice");full.mockRestore();
+ const kept=readV2Recovery(actorUserId,scope),other=v2Csv.replace("Sale-1","Sale-9");expect(other).not.toBe(v2Csv);localStorage.setItem(v2RecoveryKey(actorUserId,scope),JSON.stringify({...kept,draft:{...kept.draft,content:other}}));
+ await click("Refresh mapping heads and v2 recovery");await until(()=>container.textContent!.includes("saved source is a different one"));expect(enabled("Keep my change")).toBe(false);
+ await click("Use what is saved");await until(()=>enabled("Refresh mapping heads and v2 recovery"));expect(field("V2 row 1 reason").value).toBe("Checked");expect(leaves()).toBe(true);
+});
+
+it("drops mapping field errors once the saved values are read again",async()=>{
+ vi.stubGlobal("fetch",vi.fn(lost));await mountMapping();await fillMapping("0");await click("Retain and append mapping version");await until(()=>field("Recipe denominator source units").getAttribute("aria-invalid")==="true");
+ const kept=readMappingRecovery(actorUserId,scope);localStorage.setItem(mappingRecoveryKey(actorUserId,scope),JSON.stringify({...kept,draft:{...kept.draft,recipeDenominatorUnits:"1"}}));
+ await click("Refresh versions and recovery");await until(()=>field("Recipe denominator source units").value==="1");expect(field("Recipe denominator source units").getAttribute("aria-invalid")).toBeNull();
 });

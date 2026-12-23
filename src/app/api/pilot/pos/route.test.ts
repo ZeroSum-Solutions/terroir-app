@@ -14,7 +14,7 @@ describe("business POS admission",()=>{
  it("rejects future/synthetic/malformed observations and streaming requests above 16KiB before writing",async()=>{for(const command of [{...observe.command,occurredAt:"2200-01-01T00:00:00Z"},{...observe.command,provenance:"synthetic",sourceSystem:"synthetic_toast"},{...observe.command,quantityMl:1.5}])expect((await POST(request({...observe,command}))).status).toBe(400);expect((await POST(new Request("http://localhost/api/pilot/pos",{method:"POST",body:"x".repeat(16385)}))).status).toBe(413);expect(mocks.commit).not.toHaveBeenCalled();});
  it("says plainly that a read too large can't be shown, and keeps 503 for a failure",async()=>{
   const get=()=>GET(new Request(`http://localhost/api/pilot/pos?businessId=${scope.tenantId}&venueId=${scope.venueId}`));
-  for(const error of [new StockTooLargeError(),new PosWindowTooLarge("pos_read_too_large")]){mocks.read.mockRejectedValueOnce(error);const r=await get();expect(r.status).toBe(413);expect(JSON.stringify(await r.json())).toContain("Trying again won’t help");}
+  for(const error of [new StockTooLargeError(),new PosWindowTooLarge("pos_read_too_large")]){mocks.read.mockRejectedValueOnce(error);const r=await get();expect(r.status).toBe(413);expect(await r.json()).toEqual({message:expect.stringContaining("Trying again won’t help"),actorUserId,scope});}
   mocks.read.mockRejectedValueOnce(new Error("pos_read_unavailable"));expect((await get()).status).toBe(503);
  });
  it("passes an older period to the read, refuses a bad one, and names the test file tools only when they are on",async()=>{
