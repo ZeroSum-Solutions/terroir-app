@@ -2,6 +2,7 @@
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { LocalServiceWork } from "@/domains/custody/workflow-admission";
+import { SETUP_BOTTLES_MAX } from "@/domains/custody/batch-move";
 import type { LocatedBottle, StockLot, StockWorkspace } from "@/domains/custody/stock-read";
 import { HistoricalBottleBrowser } from "./historical-bottle-browser";
 import { InventoryExportControl } from "./inventory-export-control";
@@ -27,7 +28,9 @@ export function ServiceMore({ data, canAct, viewOnly, setupLots, setupDisabled, 
       {setupLots.length ? <ul aria-label="Received bottles to set up" className="grid gap-sm">{setupLots.map(lot => <li key={`${lot.lotId}:${lot.custodyLocationId}`} className="rounded-card border border-rule p-md">
         <p className="text-control font-medium">{lot.identity.wineName}</p>
         <p className="text-control text-ink-soft">{lot.identity.producerName} · {vintageWord(lot.identity)} · {lot.locationLabel} · {plural(lot.packageCount, "bottle")}</p>
-        <PressButton className="mt-sm" disabled={setupDisabled} onClick={() => onPrepare(lot.lotId)}>Set up {plural(lot.packageCount, "bottle")}</PressButton></li>)}</ul>
+        {lot.packageCount > SETUP_BOTTLES_MAX
+          ? <p className="mt-sm text-control">This delivery is too large to set up here. The most is {SETUP_BOTTLES_MAX.toLocaleString("en-US")} bottles.</p>
+          : <PressButton className="mt-sm" disabled={setupDisabled} onClick={() => onPrepare(lot.lotId)}>Set up {plural(lot.packageCount, "bottle")}</PressButton>}</li>)}</ul>
         : <p className="text-control text-ink-soft">Every received bottle is set up.</p>}
     </MoreSection> : null}
     <HistoricalBottleBrowser key={`history:${key}`} actorUserId={actorUserId} scope={scope} />

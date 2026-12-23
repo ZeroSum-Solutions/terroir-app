@@ -1,7 +1,7 @@
 /**
  * What each 409 from the physical ledger means for the entry that was sent.
  * stale: the bottle, pour or count is not in the state the entry was based on.
- * conflict: the operation key or the item belongs to something else.
+ * conflict: the operation key or the item belongs to something else, or the delivery can’t be set up.
  * Either way nothing was recorded. A code missing here leaves the entry "uncertain",
  * so physical-refusals.test.ts checks this list against the ledger's own.
  */
@@ -18,8 +18,13 @@ const REFUSALS: Readonly<Record<string, "stale" | "conflict">> = {
   POUR_COMP_LINKED: "stale",
   PHYSICAL_OPERATION_CONFLICT: "conflict",
   PHYSICAL_IDENTITY_MISMATCH: "conflict",
+  // Also the answer for a delivery that is too large, so “stock changed first” would not always be true.
+  PHYSICAL_LOT_UNAVAILABLE: "conflict",
 };
 export const refusalKind = (code: string): "stale" | "conflict" | null => Object.hasOwn(REFUSALS, code) ? REFUSALS[code] : null;
 /** What to say when the answer arrives, for a refusal of which "stock changed, try again" is not true. It is not saved. */
-export const refusalNotice = (code: string | undefined): string | undefined => code === "PHYSICAL_REVERSAL_INVALID"
-  ? "Not recorded: this can’t be undone. The bottle may have been counted or changed since. Discard this to see stock as it is now." : undefined;
+const NOTICES: Readonly<Record<string, string>> = {
+  PHYSICAL_REVERSAL_INVALID: "Not recorded: this can’t be undone. The bottle may have been counted or changed since. Discard this to see stock as it is now.",
+  PHYSICAL_LOT_UNAVAILABLE: "Nothing was recorded: these bottles can’t be set up here any more, or there are more than 1,000 in one delivery. Discard this to see stock as it is now.",
+};
+export const refusalNotice = (code: string | undefined): string | undefined => code !== undefined && Object.hasOwn(NOTICES, code) ? NOTICES[code] : undefined;
