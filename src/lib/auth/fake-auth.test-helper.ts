@@ -89,6 +89,9 @@ export async function signInAs(person: Person): Promise<{ access: string; refres
   return { access: data.session!.access_token, refresh: data.session!.refresh_token };
 }
 
+/** Makes Auth know a token that a test wrote itself. */
+export const recognise = (token: string, person: Person): void => { owners.set(token, person); };
+
 /** Changes what the unsigned cookie says, as anyone who holds the browser can. */
 export function rewriteCookie(changes: { access_token?: string; refresh_token?: string; expires_at?: number }): void {
   const stored = JSON.parse(Buffer.from(cookieValues.get(COOKIE)!.replace("base64-", ""), "base64url").toString()) as object;

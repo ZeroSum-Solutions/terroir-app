@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "generatorVersion": 1,
   "sourceRoot": "src/app/api",
-  "routeFileCount": 148,
-  "discoveredOperationCount": 178,
+  "routeFileCount": 150,
+  "discoveredOperationCount": 180,
   "discoveredOperations": [
     {
       "operationId": "api:GET:/api/assistant",
@@ -1069,6 +1069,28 @@
         "file": "src/app/api/pilot/session/route.ts",
         "exportKind": "function-declaration",
         "localName": "DELETE",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/session/recovery",
+      "method": "POST",
+      "path": "/api/pilot/session/recovery",
+      "source": {
+        "file": "src/app/api/pilot/session/recovery/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/session/recovery/password",
+      "method": "POST",
+      "path": "/api/pilot/session/recovery/password",
+      "source": {
+        "file": "src/app/api/pilot/session/recovery/password/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
         "moduleSpecifier": null
       }
     },
