@@ -25,7 +25,52 @@ export type ReadInit = Omit<RequestInit, "method" | "body"> & { method?: "GET"; 
 export async function readFetch(url: string, init: ReadInit = {}, limitMs = READ_LIMIT_MS): Promise<Response> {
   const { signal: caller, ...rest } = init;
   if ((rest.method ?? "GET") !== "GET" || rest.body !== undefined) throw new TypeError("readFetch only reads; send writes with fetch");
-  return limitRead((signal) => fetch(url, { ...rest, signal }), caller, limitMs);
+  return limitRead((signal) => fetchUnlessPaused(url, rest, signal), caller, limitMs);
+}
+
+/** While any of these is on, no read goes out. */
+const pauses = new Set<symbol>();
+let held: { over: Promise<void>; end: () => void } | null = null;
+/** Reads that have been sent and not answered. */
+const unanswered = new Set<AbortController>();
+
+/**
+ * Stops every `readFetch` that has no answer yet and holds new ones, until the returned function is called; then they
+ * are sent again. Any read can renew the sign-in, and its answer would put the cookie back after a sign-out removed it.
+ * The screens just keep loading, and each read's own time limit runs on.
+ */
+export function pauseReads(): () => void {
+  const pause = Symbol();
+  pauses.add(pause);
+  if (held === null) {
+    let end!: () => void;
+    held = { over: new Promise<void>((resolve) => { end = resolve; }), end };
+  }
+  for (const read of unanswered) read.abort();
+  return () => {
+    if (!pauses.delete(pause) || pauses.size > 0) return;
+    held?.end();
+    held = null;
+  };
+}
+
+async function fetchUnlessPaused(url: string, init: Omit<ReadInit, "signal">, signal: AbortSignal): Promise<Response> {
+  for (;;) {
+    while (held) await held.over;
+    signal.throwIfAborted();
+    const read = new AbortController();
+    // Stays on after the answer starts, so the limit still covers the body.
+    signal.addEventListener("abort", () => read.abort(signal.reason), { once: true });
+    unanswered.add(read);
+    try {
+      return await fetch(url, { ...init, signal: read.signal });
+    } catch (error) {
+      // Only a pause stops the read without its caller or limit.
+      if (!read.signal.aborted || signal.aborted) throw error;
+    } finally {
+      unanswered.delete(read);
+    }
+  }
 }
 
 /** The same limit for a loader that makes its own request. Give it a loader that only reads. */

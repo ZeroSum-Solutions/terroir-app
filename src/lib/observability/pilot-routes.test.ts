@@ -30,6 +30,9 @@ let stop: () => void;
 /** What a handler needs before it opens a session; every other one opens it first. */
 const QUERY: Record<string, string> = { "GET team": `?businessId=${ID}`, "GET setup/venue-settings": `?businessId=${ID}&venueId=${ID}` };
 const SESSION = JSON.stringify({ email: "guest@example.test", password: "synthetic" });
+const BODY: Record<string, string> = {
+  "POST account/password": JSON.stringify({ accountId: ID, currentPassword: "synthetic-old", newPassword: "synthetic-new", confirmation: "synthetic-new" }),
+};
 
 async function answer(incoming: IncomingMessage): Promise<Response> {
   const url = new URL(incoming.url ?? "/", "http://terroir.test");
@@ -66,7 +69,7 @@ describe("every pilot route", () => {
       sink.records.length = 0;
       const method = key.split(" ")[0];
       const response = await fetch(`${server.origin}/api/pilot/${route.replace("[id]", ID)}${QUERY[key] ?? ""}`,
-        { method, ...(method === "POST" ? { body: SESSION } : {}) });
+        { method, ...(method === "POST" ? { body: BODY[key] ?? SESSION } : {}) });
       expect(response.status, key).toBe(503);
       expect(sink.records, key).toHaveLength(1);
       expect(sink.records[0].errorName, `${key}: call noteFailure(error) in the catch that answers 503`).toBe("AuthRetryableFetchError");

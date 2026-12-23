@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { custodyScopeSchema, sameScope, type CustodyScope } from "@/domains/custody/contract";
 import { varianceReviewSchema, type VarianceReviewView } from "./variance-review-view";
+import { readFetch } from "@/lib/pilot/read-fetch";
 
 const answerSchema = varianceReviewSchema.extend({ actorUserId: z.string(), scope: custodyScopeSchema });
 
@@ -13,7 +14,7 @@ export type VarianceReviewLoad =
 export async function loadVarianceReview(actorUserId: string, scope: CustodyScope, signal?: AbortSignal): Promise<VarianceReviewLoad> {
   try {
     const query = new URLSearchParams({ businessId: scope.tenantId, venueId: scope.venueId });
-    const response = await fetch(`/api/pilot/reconciliation?${query}`, { cache: "no-store", signal });
+    const response = await readFetch(`/api/pilot/reconciliation?${query}`, { cache: "no-store", signal });
     if (response.status === 401) return { kind: "signed-out" };
     if (response.status === 403) return { kind: "denied" };
     if (!response.ok) return { kind: "unavailable" };

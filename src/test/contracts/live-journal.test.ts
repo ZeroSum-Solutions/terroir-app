@@ -73,6 +73,8 @@ describe("undoStatement", () => {
     GET DIAGNOSTICS touched = ROW_COUNT;
     IF touched <> 1 THEN`);
     expect(sql).toContain("ELSIF current_value = 'true|false' THEN");
+    expect(undoStatement(stored(flags({ can_place_sealed: true, can_manage_places: false })))).toContain("SET can_manage_places = false, can_place_sealed = true");
+    expect(() => undoStatement(stored(flags({ can_receive: false })))).toThrow();
   });
 
   it("puts a place back only within its fixture business and only while it is still inactive", () => {

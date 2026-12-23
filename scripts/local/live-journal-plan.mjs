@@ -30,7 +30,7 @@ const RUN_ID = /^[0-9a-z]{1,12}-[0-9a-f]{12}$/;
 const SEQ = /^[0-9]{1,30}$/;
 /** An exact timestamp as the database prints it through EXACT_TS: UTC, microseconds. */
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
-const FLAGS = ["can_service", "can_count"];
+const FLAGS = ["can_service", "can_count", "can_manage_places", "can_place_sealed"];
 /** The fixture's actor names; pinned to src/test/fixtures/pilot-fresh-env.ts NAMES by a contract. */
 export const FIXTURE_ACTORS = ["a1", "a1Cost", "a2", "b1", "revoked", "noGrant", "agent"];
 
@@ -114,7 +114,7 @@ export function plan(entry) {
       const same = flags.join() === Object.keys(entry.changed ?? {}).sort().join();
       if (flags.length === 0 || !same || flags.some((flag) => !FLAGS.includes(flag) ||
           typeof entry.prior[flag] !== "boolean" || typeof entry.changed[flag] !== "boolean")) {
-        refuse("grant_flags needs the same can_service/can_count flags in prior and changed, with boolean values");
+        refuse("grant_flags needs the same raisable flags in prior and changed, with boolean values");
       }
       return {
         values: flags.map((flag) => `scope_grants.${flag}:${grant}`),

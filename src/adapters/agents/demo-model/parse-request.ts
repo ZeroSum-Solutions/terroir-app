@@ -2,6 +2,7 @@ import { parseLookup, type LookupRequest } from "./lookups/parse-lookup";
 import { COUNT_VERB, parseGuidedIntent, type GuidedIntent } from "./parse-intent";
 import { parseReceivingIntent, type ReceivingIntentDraft } from "./receiving/receiving-handler";
 import { isVarianceQuestion } from "./variance";
+import { parseWineQuestion, speaksFirst } from "./wine-finder/parse-wine-question";
 
 export type GuidedRequest = { kind: "variance" } | { kind: "receive_unnamed" } | ReceivingIntentDraft | LookupRequest | GuidedIntent;
 
@@ -22,6 +23,8 @@ const FROM_DELIVERY = /\s+(?:from|after|since|of)\s+(?:(?:the|our|my|this|that|l
 /** What one message asks for, read on its own. */
 export function parseRequest(text: string): GuidedRequest {
   if (COUNTS.test(text) && !COUNTED_SHORT.test(text)) return parseGuidedIntent(text);
+  const wine = speaksFirst(text) ? parseWineQuestion(text) : null;
+  if (wine) return wine;
   if (isVarianceQuestion(text)) return { kind: "variance" };
   if (HOW_MANY_LEFT.test(text) || IN_STOCK.test(text)) return parseGuidedIntent(text.replace(FROM_DELIVERY, ""));
   const receipt = parseReceivingIntent(text);
