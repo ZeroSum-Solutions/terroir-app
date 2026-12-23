@@ -89,3 +89,12 @@ it("shows the chosen wine's list price beside a sale, and never sends it", async
   expect(bodies).toHaveLength(1);
   expect(bodies[0]).not.toMatch(/1150|price|EUR/);
 });
+
+it("reads no list price for a saved draft whose wine is not on the list any more", async () => {
+  const draft = { ...emptyPosDraft(), packageId: id(77) }, asked: string[] = [];
+  localStorage.setItem(posKey(actorUserId, scope), JSON.stringify({ actorUserId, scope, draft, journal: null }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => { asked.push(url); return Response.json(workspace); }));
+  await mount(); await click("Enter a sale by hand");
+  expect(container.textContent).not.toContain("list price");
+  expect(asked.filter((url) => url.startsWith("/api/pilot/list/prices"))).toEqual([]);
+});

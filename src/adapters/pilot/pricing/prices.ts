@@ -13,17 +13,16 @@ export async function readWinePrices(client: ReceivingDb, venue: VenueRef, packa
   }, winePricesSchema, options));
 }
 
-/** For a caller who is not an owner, the prices of wines on the list today only. Until migration 0186 the database gives them for any wine. */
+/** The prices of wines on the list today only, for owners too: a removed or corrected wine has a history but no price now. */
 export async function readListedPrices(client: ReceivingDb, venue: VenueRef, packageIds: readonly string[], options?: ListRpcOptions): Promise<WinePrices> {
   const prices = await readWinePrices(client, venue, packageIds, options);
-  if (prices.canEdit) return prices;
   const listed = new Set((await readOnList(client, venue, "package_id", packageIds)).map((wine) => wine.packageId));
   return { ...prices, prices: prices.prices.filter((series) => listed.has(series.packageId)) };
 }
 
 /**
- * What migration 0186 will check inside the save, read here just before it until then: the price in effect, the time
- * zone, one planned change per price, and that only a bottle gets a bottle price. A line whose newest price is not the
+ * What migration 0184 will check inside the save, read here just before it until then: the price in effect, the time
+ * zone, one planned change per price and not the same one twice, and that only a bottle gets a bottle price. A line whose newest price is not the
  * one the person saw is left to the database: this same request may already be saved, and then its answer is given.
  */
 async function checkPrices(client: ReceivingDb, request: SetPricesRequest, options?: ListRpcOptions): Promise<void> {
@@ -48,7 +47,10 @@ async function checkPrices(client: ReceivingDb, request: SetPricesRequest, optio
     const start = starts[index];
     if (start === null) continue;
     if (prices.timeZone !== request.timeZone) throw new ListRefusal("LIST_TIME_ZONE_CHANGED");
-    if (series?.next && compareInstants(start, series.next.from) > 0) throw new ListRefusal("LIST_PLAN_WAITING");
+    if (!series?.next) continue;
+    const order = compareInstants(start, series.next.from);
+    if (order > 0) throw new ListRefusal("LIST_PLAN_WAITING");
+    if (order === 0 && series.next.amountMinor === line.amountMinor && series.next.taxBasis === line.taxBasis && series.next.currency === request.currency) throw new ListRefusal("LIST_PLAN_SAME");
   }
 }
 

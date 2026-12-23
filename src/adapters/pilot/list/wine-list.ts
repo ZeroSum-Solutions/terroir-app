@@ -40,7 +40,7 @@ const sameTarget = (left: ReplaceTarget, right: ReplaceTarget) => left.state ===
   && (left.state === "new" || (right.state !== "new" && left.approvalId === right.approvalId));
 
 /**
- * Until migration 0186 the database does not compare the corrected wine with what the person saw, so it is read here
+ * Until migration 0184 the database does not compare the corrected wine with what the person saw, so it is read here
  * just before. Only a wine that is still on the list is checked: when it is not, this same change may already be
  * saved, and the database gives its stored answer or refuses. A corrected wine this list already knows is refused:
  * 0180 finds only wines an owner typed, so it would list an imported one a second time.

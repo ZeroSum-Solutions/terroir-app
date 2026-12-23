@@ -122,6 +122,17 @@ describe("what only an owner may read", () => {
     expect([response.status, await response.json()]).toEqual([200, { accountId: USER, ...planned }]);
   });
 
+  it("gives no price and no margin of a wine off the list to an owner either", async () => {
+    const off = { tables: { pilot_v1_approved_catalog: [] } };
+    for (const [handler, path] of [[pricesGet, "/prices"], [marginsGet, "/margins"]] as const) {
+      session({}, off);
+      const response = await handler(get(path, LISTED)), body = await response.json();
+      expect([response.status, body.prices ?? body.rows]).toEqual([200, []]);
+    }
+    session({ pilot_read_wine_list: { data: { ...list, view: "removed" }, error: null } }, off);
+    expect((await (await listGet(get("", "&view=removed"))).json()).prices.prices).toEqual([]);
+  });
+
   it("does not include prices of a wine off the list for anyone else, and asks no owner question", async () => {
     const other = { ...price("bottle", null, "4000"), packageId: id(201) }, reader = { ...prices, canEdit: false, prices: [price("bottle", null, "5000"), other] };
     const { call } = session({ pilot_read_wine_prices: { data: reader, error: null } });
@@ -289,6 +300,14 @@ describe("changing the list and prices", () => {
       expect(await tried(waiting, { expectedPriceId: id(60), startsAt: "2027-02-01T08:00" })).toEqual(["LIST_PLAN_WAITING", false]);
       expect(await tried(waiting, { expectedPriceId: id(60), startsAt: "2027-01-05T08:00" })).toEqual(LEFT_TO_DATABASE);
       expect(await tried(waiting, { expectedPriceId: id(60) })).toEqual(LEFT_TO_DATABASE);
+    });
+
+    it("refuse the change that is already planned, and leave the save that planned it to the database", async () => {
+      const waiting = owned({ newestPriceId: id(60), next }), same = { expectedPriceId: id(60), startsAt: "2027-01-10T01:00", amountMinor: "6000" };
+      expect(await tried(waiting, same)).toEqual(["LIST_PLAN_SAME", false]);
+      expect(await tried(waiting, { ...same, amountMinor: "6001" })).toEqual(LEFT_TO_DATABASE);
+      expect(await tried(waiting, { ...same, taxBasis: "includes_tax" })).toEqual(LEFT_TO_DATABASE);
+      expect(await tried(waiting, { ...same, expectedPriceId: id(50) })).toEqual(LEFT_TO_DATABASE);
     });
 
     it("refuse a start in another time zone than the person saw, or in an hour that happens twice", async () => {
