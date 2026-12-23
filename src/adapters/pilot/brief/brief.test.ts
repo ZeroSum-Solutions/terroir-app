@@ -127,7 +127,7 @@ describe("readBrief", () => {
 
   it("asks for a first count where stock exists and none was ever saved", async () => {
     const brief = await readBrief(venue({}, { pilot_count_reconciliations: [] }).client, SCOPE, ALL, NOW);
-    expect(brief.cards.at(-1)?.evidence[0].detail).toBe("6 sealed bottles and 2 open bottles");
+    expect(brief.cards.at(-1)?.evidence[0].detail).toBe("6 sealed and 2 open");
     expect(mock.summary).toHaveBeenCalledTimes(1);
   });
 
