@@ -211,17 +211,48 @@ describe("a page that is left, and the browser brings back from its memory", () 
     await atContinue();
     window.history.replaceState(null, "", "/login/reset#token_hash=another_hash_0123456789");
     await act(async () => { window.dispatchEvent(new Event("hashchange")); });
-    expect(reload).toHaveBeenCalledOnce();
+    // Not counted: happy-dom also sends late events of its own for replaceState, which a browser never does.
+    expect(reload).toHaveBeenCalled();
     window.history.replaceState(null, "", "/login/reset#top");
+    reload.mockClear();
     await act(async () => { window.dispatchEvent(new Event("hashchange")); });
-    expect(reload).toHaveBeenCalledOnce();
+    expect(reload).not.toHaveBeenCalled();
   });
 });
 
-it("forgets the link when the person leaves before Continue, and asks the server nothing", async () => {
-  await atContinue();
-  await press();
-  expect(leave).toHaveBeenCalledExactlyOnceWith("/login");
-  await submit();
-  expect(fetch).not.toHaveBeenCalled();
+describe("leaving at Continue", () => {
+  // The server may have opened the reset although its answer never arrived, or an earlier one may still be open here.
+  it.each<[string, () => Promise<void>]>([
+    ["before it is pressed", async () => {}],
+    ["after its answer was lost", async () => { fetch.mockRejectedValueOnce(new TypeError("offline")); await submit(); expect(alert()).toBeDefined(); fetch.mockClear(); }],
+  ])("forgets the link and ends whatever is open: %s", async (_name, first) => {
+    await atContinue();
+    await first();
+    fetch.mockResolvedValueOnce(Response.json({ closed: true }));
+    await press();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(...ENDS);
+    expect(leave).toHaveBeenCalledExactlyOnceWith("/login");
+  });
+
+  it("cannot be left while Continue waits for its answer", async () => {
+    await atContinue();
+    fetch.mockReturnValueOnce(new Promise(() => {}));
+    await submit();
+    expect(back().disabled).toBe(true);
+    await press();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(leave).not.toHaveBeenCalled();
+  });
+
+  it("says so when it could not end it, and has forgotten the link all the same", async () => {
+    await atContinue();
+    fetch.mockRejectedValueOnce(new TypeError("offline"));
+    await press();
+    expect(leave).not.toHaveBeenCalled();
+    expect(alert()).toContain("couldn't close this reset");
+    fetch.mockClear();
+    await submit();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(heading()).toBe("Open the link in your email");
+  });
 });

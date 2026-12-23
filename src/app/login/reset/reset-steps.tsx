@@ -166,9 +166,9 @@ export function ResetSteps() {
   function backToSignIn() {
     void run(async () => {
       setBusy("leaving");
-      // Before Continue nothing is open yet, so forgetting the link is all there is to do.
-      const end = link.current ? "closed" : await closeRecovery();
       link.current = null;
+      // At Continue too: a reset can be open there when an answer was lost.
+      const end = await closeRecovery();
       if (end === "unknown") { setError(NOT_CLOSED); return null; }
       if (end === "let-go") { setStep({ name: "let-go", maybeSaved: maybeSaved.current }); return null; }
       // Replaced, so the browser's Back does not lead to this form again.
