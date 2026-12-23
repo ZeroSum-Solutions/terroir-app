@@ -36,6 +36,8 @@ export const FORWARD_SQL_SUITES = [
   "supabase/tests/0177_write_off_guards.sql",
   "supabase/tests/0178_batch_setup_and_move.sql",
   "supabase/tests/0179_venue_settings.sql",
+  "supabase/tests/0182_actor_follows_account.sql",
+  "supabase/tests/0182_disable_actor_with_account.sql",
   "supabase/tests/agent_catalog_search.test.sql",
   "supabase/tests/agent_count_proposals.test.sql",
   "supabase/tests/agent_conversation_state.test.sql",
@@ -66,7 +68,10 @@ export const ROLLBACK_DOWN_ASSERTIONS = [
   "supabase/tests/0153_stock_ledger_down_assertions.sql", "supabase/tests/0154_physical_stock_down_assertions.sql",
 ];
 
-/** Recent additive migrations verified by a rolled-back down -> up round-trip on the bootstrapped stack. */
+/**
+ * Recent additive migrations verified by a rolled-back down -> up round-trip on the bootstrapped stack.
+ * A pair may name a `seed` file, sent between down and up, and a `check` file, sent after up.
+ */
 export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
   name: "0170_agent_receiving_proposals", up: "supabase/migrations/0170_agent_receiving_proposals.sql",
   down: "supabase/migrations/down/0170_agent_receiving_proposals.down.sql",
@@ -97,18 +102,23 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0179_venue_settings", up: "supabase/migrations/0179_venue_settings.sql",
   down: "supabase/migrations/down/0179_venue_settings.down.sql",
+}, {
+  name: "0182_disable_actor_with_account", up: "supabase/migrations/0182_disable_actor_with_account.sql",
+  down: "supabase/migrations/down/0182_disable_actor_with_account.down.sql",
+  seed: "supabase/tests/0182_roundtrip_seed.sql", check: "supabase/tests/0182_roundtrip_check.sql",
 }];
 
 /** Python source-contract suites governing multi-session concurrency folders. */
 export const CONCURRENCY_CONTRACT_SUITES = [
   "supabase/tests/0164-concurrency/source_contract.test.py", "supabase/tests/0168-exact-count/source_contract.test.py",
   "supabase/tests/0169-abandon-prepared/source_contract.test.py", "supabase/tests/0175-concurrency/source_contract.test.py",
+  "supabase/tests/0182-concurrency/source_contract.test.py",
 ];
 
 /** Directories holding multi-session concurrency helper SQL or included fixtures. */
 export const CONCURRENCY_HELPER_DIRS = [
   "supabase/tests/0153-concurrency", "supabase/tests/0164-concurrency", "supabase/tests/0168-exact-count", "supabase/tests/0169-abandon-prepared",
-  "supabase/tests/0175-concurrency",
+  "supabase/tests/0175-concurrency", "supabase/tests/0182-concurrency",
 ];
 export const FIXTURE_DIR = "supabase/tests/fixtures";
 
@@ -145,13 +155,14 @@ export function failedTapLines(text) {
 
 const MODES = new Set(["forward", "rollback", "concurrency", "inventory"]);
 
-/** One mode; forward and rollback read the migration history, so only they take the flag. */
+/** One mode; forward and rollback read the migration history, so only they take the flag. Rollback also takes one version. */
 export function parseArgs(argv) {
   const { rest: [mode, ...extra], allowLegacy } = takeLegacyHistoryFlag(argv);
-  if (extra.length > 0 || !MODES.has(mode) || (allowLegacy && mode !== "forward" && mode !== "rollback")) {
-    throw new Error(`usage: node scripts/db/sql-suites.mjs <${[...MODES].join("|")}> (forward and rollback also take ${LEGACY_HISTORY_FLAG})`);
+  const only = mode === "rollback" && extra.length === 1 && ROLLBACK_ROUNDTRIP_MIGRATIONS.some((pair) => pair.name.startsWith(`${extra[0]}_`) && /^\d{4}$/.test(extra[0])) ? extra[0] : null;
+  if (extra.length > (only ? 1 : 0) || !MODES.has(mode) || (allowLegacy && mode !== "forward" && mode !== "rollback")) {
+    throw new Error(`usage: node scripts/db/sql-suites.mjs <${[...MODES].join("|")}> (forward and rollback also take ${LEGACY_HISTORY_FLAG}; rollback takes one version of its list)`);
   }
-  return { mode, allowLegacy };
+  return { mode, allowLegacy, ...(only ? { only } : {}) };
 }
 
 function walkFiles(dir, root) {
@@ -178,6 +189,7 @@ export function auditSqlSuiteInventory(root = REPO_ROOT) {
   add(KNOWN_FAILING_LEGACY_SUITES, "known-failing");
   add(HISTORICAL_SQL_SUITES, "historical");
   add(ROLLBACK_DOWN_ASSERTIONS, "rollback");
+  add(ROLLBACK_ROUNDTRIP_MIGRATIONS.flatMap(({ seed, check }) => [seed, check].filter(Boolean)), "rollback-roundtrip");
   add(CONCURRENCY_CONTRACT_SUITES, "concurrency-contract");
 
   const missing = [...declared.keys()].filter((file) => !existsSync(resolve(root, file)));
@@ -252,26 +264,27 @@ function runForward(history, stack) {
   }
 }
 
-function runRollback(history, stack) {
+/** One pair as sent: down, its seed if any, up, its check if any, all undone. */
+export function roundtripScript(pair, systemIdentifier, root = REPO_ROOT) {
+  const files = [pair.down, pair.seed, pair.up, pair.check].filter(Boolean);
+  return ["BEGIN;", clusterGuardSql(systemIdentifier), ...files.map((file) => readFileSync(resolve(root, file), "utf8")), "ROLLBACK;"].join("\n");
+}
+
+function runRollback(history, stack, only) {
   assertCleanInventory();
   const downCheck = spawnSync("node", ["scripts/check-down-migrations.mjs"], { cwd: REPO_ROOT, stdio: "inherit" });
   if (downCheck.status !== 0) throw new Error(`downs:check failed (exit ${downCheck.status ?? 1})`);
   const release = stack.lock("db:test:rollback");
   try {
     const { read, systemIdentifier } = checkedStack(stack, history);
-    for (const pair of ROLLBACK_ROUNDTRIP_MIGRATIONS) {
-      const sql = [
-        "BEGIN;",
-        clusterGuardSql(systemIdentifier),
-        readFileSync(resolve(REPO_ROOT, pair.down), "utf8"),
-        readFileSync(resolve(REPO_ROOT, pair.up), "utf8"),
-        "ROLLBACK;",
-      ].join("\n");
-      read.sql(sql);
-      console.log(`rollback down->up smoke test ok (rolled back): ${pair.name}`);
+    const pairs = ROLLBACK_ROUNDTRIP_MIGRATIONS.filter(({ name }) => !only || name.startsWith(`${only}_`));
+    for (const pair of pairs) {
+      read.sql(roundtripScript(pair, systemIdentifier));
+      console.log(`rollback down->up ${pair.check ? "check" : "smoke test"} ok (rolled back): ${pair.name}`);
     }
+    if (only) console.log(`NOT RUN (only ${only} was asked for): ${ROLLBACK_ROUNDTRIP_MIGRATIONS.length - pairs.length} other round trip(s)`);
     console.log(`NOT RUN (historical down_assertions requiring step-down replay): ${ROLLBACK_DOWN_ASSERTIONS.join(", ")}`);
-    console.log(`db:test:rollback ok smoke roundtrips ${ROLLBACK_ROUNDTRIP_MIGRATIONS.length}`);
+    console.log(`db:test:rollback ok smoke roundtrips ${pairs.length}`);
   } finally {
     release();
   }
@@ -287,7 +300,7 @@ function runConcurrency() {
 }
 
 export function main(argv = process.argv.slice(2), stack = STACK) {
-  const { mode, allowLegacy } = parseArgs(argv);
+  const { mode, allowLegacy, only } = parseArgs(argv);
   assertCleanProcessEnvironment();
   if (mode === "inventory") {
     assertCleanInventory();
@@ -301,7 +314,7 @@ export function main(argv = process.argv.slice(2), stack = STACK) {
   if (mode === "concurrency") return runConcurrency();
   assertCandidateConfig();
   if (mode === "forward") return runForward({ allowLegacy }, stack);
-  return runRollback({ allowLegacy }, stack);
+  return runRollback({ allowLegacy }, stack, only);
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
