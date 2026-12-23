@@ -204,8 +204,8 @@ describe("fluid component interactions", () => {
   it("finishes onboarding with one tap, and changes nothing before it", async () => {
     const complete = vi.fn();
     const { container } = await mount(<PersonaOnboarding onComplete={complete} />);
-    expect(document.activeElement).toBe(container.querySelector("h1"));
-    expect(document.activeElement?.className).toContain("focus-ring"); expect(document.activeElement?.className).not.toContain("outline-none");
+    // A page that just opened keeps its own focus: a ring around the title reads as a fault.
+    expect(document.activeElement).toBe(document.body);
     // Tailwind moves with the `translate` property, which `transform: none` does not stop.
     for (const row of container.querySelectorAll("button")) expect(row.className).not.toMatch(/(^|\s)hover:-?translate/u);
     expect(complete).not.toHaveBeenCalled();

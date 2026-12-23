@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useRef } from "react";
 import { defaultPreference, MODE_CONTENT, PERSONA_MODES, type PersonaMode, type PersonaPreference } from "@/domains/personas/preferences";
 
 /**
@@ -8,12 +7,9 @@ import { defaultPreference, MODE_CONTENT, PERSONA_MODES, type PersonaMode, type 
  * Choosing the saved experience again keeps what was saved with it.
  */
 export function PersonaOnboarding({ initial, modes = PERSONA_MODES, onComplete }: { initial?: PersonaPreference | null; modes?: readonly PersonaMode[]; onComplete: (preference: PersonaPreference) => void }) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { heading.current?.focus(); }, []);
-
   return (
     <section>
-      <h1 ref={heading} tabIndex={-1} className="font-serif text-[clamp(2.75rem,13vw,4.5rem)] font-extrabold leading-[0.95] tracking-[-0.03em] text-balance text-ink focus-ring">What brings you here?</h1>
+      <h1 className="font-serif text-[clamp(2.75rem,13vw,4.5rem)] font-extrabold leading-[0.95] tracking-[-0.03em] text-balance text-ink">What brings you here?</h1>
       <ul className="mt-2xl divide-y divide-rule-strong border-y border-rule-strong">
         {modes.map((mode) => {
           const now = initial?.mode === mode;

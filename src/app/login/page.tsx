@@ -28,7 +28,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Search
         </div>
         <h1 className="rf-display mt-4 max-w-[5em] text-[clamp(2.75rem,13vw,4rem)] font-extrabold leading-[0.95] tracking-[-0.03em] lg:mt-16 lg:text-8xl">Sign in to Terroir</h1>
         <div className="mt-auto grid items-end gap-6 pt-6 lg:grid-cols-[26rem_1fr] lg:gap-20">
-          <div aria-hidden="true" className="flex items-end justify-between lg:order-2 lg:justify-end lg:gap-[2vw]">
+          <div aria-hidden="true" className="flex items-end justify-between [@media(max-height:600px)]:hidden lg:order-2 lg:justify-end lg:gap-[2vw]">
             {SHELF.map((photo) => <Bottle key={photo.src} eager photo={photo} className={SHELF_HEIGHT} />)}
           </div>
           <PasswordForm nextPath={safePostLoginPath} initialError={error} />
