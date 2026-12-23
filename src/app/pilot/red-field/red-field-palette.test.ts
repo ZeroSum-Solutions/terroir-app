@@ -58,5 +58,5 @@ it("keeps the light field to sign-in, the live cellar and the tour", () => {
   const src = resolve(process.cwd(), "src");
   const screens = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".tsx") && !file.includes(".test."))
     .filter((file) => /<\w+ data-look="red-field"/u.test(readFileSync(resolve(src, file), "utf8")));
-  expect(screens.sort()).toEqual(["app/login/page.tsx", "app/pilot/red-field/ask/ask-studio.tsx", "app/pilot/red-field/live-cellar.tsx"]);
+  expect(screens.sort()).toEqual(["app/login/auth-ui.tsx", "app/login/page.tsx", "app/pilot/red-field/ask/ask-studio.tsx", "app/pilot/red-field/live-cellar.tsx"]);
 });
