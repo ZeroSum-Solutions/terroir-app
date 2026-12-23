@@ -71,43 +71,45 @@ begin
  return public.pilot_commit_physical_service(tenant,venue,pg_temp.uid('f1868000',n),v_command);
 end $$;
 -- Actor 0 is a signed-in person with no actor record; actor -1 is a call with no person in it.
-create function pg_temp.live(i integer,tenant uuid,venue uuid,after uuid,lim integer,count_to integer) returns jsonb language plpgsql as $$
+create function pg_temp.live(i integer,tenant uuid,venue uuid,cap integer) returns jsonb language plpgsql as $$
 begin
  perform pg_temp.as_actor(i);
  if i=-1 then perform set_config('request.jwt.claims','{"role":"authenticated"}',true); end if;
- return public.pilot_stock_live_bottles(tenant,venue,after,lim,count_to);
+ return public.pilot_stock_live_bottles(tenant,venue,cap);
 end $$;
--- Reads every page of lim bottles as actor i and the view as the same caller, and compares all columns, the order and
--- the count. "same N" when they agree on N bottles.
-create function pg_temp.same(i integer,tenant uuid,venue uuid,lim integer default 2) returns text language plpgsql as $$
-declare v_page jsonb; v_rows jsonb:='[]'; v_after uuid; v_count integer; v_view jsonb;
+-- The whole answer actor i gets must be the view's rows for the same caller, in id order, and their number: every column,
+-- nothing else in it. "same N" when they agree on N bottles. A refused caller's "same 0" is therefore exactly
+-- {"count": 0, "rows": []}.
+create function pg_temp.same(i integer,tenant uuid,venue uuid) returns text language plpgsql as $$
+declare v_answer jsonb; v_view jsonb;
 begin
- loop
-  v_page:=pg_temp.live(i,tenant,venue,v_after,lim,case when v_after is null then 1000 end);
-  if v_after is null then v_count:=(v_page->>'count')::integer; end if;
-  v_rows:=v_rows||(v_page->'rows');
-  v_after:=(v_page->>'next')::uuid;
-  exit when v_after is null;
- end loop;
+ v_answer:=pg_temp.live(i,tenant,venue,10000);
  select coalesce(jsonb_agg(to_jsonb(s) order by s.bottle_id),'[]') into v_view from public.pilot_stock_bottles s
  where s.owner_tenant_id=tenant and s.venue_id=venue and s.status in ('sealed','open');
- if v_rows is distinct from v_view then return 'DIFFERENT: '||v_rows::text||' / '||v_view::text; end if;
- if v_count is distinct from jsonb_array_length(v_view) then return 'COUNT '||coalesce(v_count::text,'null'); end if;
+ if v_answer is distinct from jsonb_build_object('count',jsonb_array_length(v_view),'rows',v_view) then
+  return 'DIFFERENT: '||coalesce(v_answer::text,'null')||' / '||v_view::text; end if;
  return 'same '||jsonb_array_length(v_view);
 end $$;
 
-select ok(to_regprocedure('public.pilot_stock_live_bottles(uuid,uuid,uuid,integer,integer)') is not null,'0186 live bottle function exists');
-select ok((select prosecdef and provolatile='s' and proconfig @> array['search_path=""'] from pg_proc
- where oid='public.pilot_stock_live_bottles(uuid,uuid,uuid,integer,integer)'::regprocedure),
- 'it runs as its owner with an empty search path, and cannot write');
-select ok(has_function_privilege('authenticated','public.pilot_stock_live_bottles(uuid,uuid,uuid,integer,integer)','EXECUTE')
- and not has_function_privilege('anon','public.pilot_stock_live_bottles(uuid,uuid,uuid,integer,integer)','EXECUTE')
- and not has_function_privilege('service_role','public.pilot_stock_live_bottles(uuid,uuid,uuid,integer,integer)','EXECUTE')
- and not exists(select 1 from pg_proc p,aclexplode(p.proacl) x where p.oid='public.pilot_stock_live_bottles(uuid,uuid,uuid,integer,integer)'::regprocedure
+select ok(to_regprocedure('public.pilot_stock_live_bottles(uuid,uuid,integer)') is not null,'0186 live bottle function exists');
+select ok((select prosecdef and provolatile='s' and proconfig=array['search_path=""','plan_cache_mode=force_custom_plan'] from pg_proc
+ where oid='public.pilot_stock_live_bottles(uuid,uuid,integer)'::regprocedure),
+ 'it runs as its owner with an empty search path, is planned for each venue, and cannot write');
+select ok(has_function_privilege('authenticated','public.pilot_stock_live_bottles(uuid,uuid,integer)','EXECUTE')
+ and not has_function_privilege('anon','public.pilot_stock_live_bottles(uuid,uuid,integer)','EXECUTE')
+ and not has_function_privilege('service_role','public.pilot_stock_live_bottles(uuid,uuid,integer)','EXECUTE')
+ and not exists(select 1 from pg_proc p,aclexplode(p.proacl) x where p.oid='public.pilot_stock_live_bottles(uuid,uuid,integer)'::regprocedure
   and x.grantee=0),'only authenticated callers may execute it');
-select ok((select not prosecdef and proconfig @> array['search_path=""','plan_cache_mode=force_custom_plan'] from pg_proc
+select ok((select not prosecdef and provolatile='s' and proconfig=array['search_path=""','plan_cache_mode=force_custom_plan'] from pg_proc
  where oid='public.pilot_stock_summary(uuid,uuid,text,integer)'::regprocedure),
  'the stock summary still runs as the caller, planned for each venue');
+select ok(has_function_privilege('authenticated','public.pilot_stock_summary(uuid,uuid,text,integer)','EXECUTE')
+ and not has_function_privilege('anon','public.pilot_stock_summary(uuid,uuid,text,integer)','EXECUTE')
+ and not has_function_privilege('service_role','public.pilot_stock_summary(uuid,uuid,text,integer)','EXECUTE'),
+ 'and still answers authenticated callers only');
+select is(pg_get_indexdef(to_regclass('public.physical_bottles_live_idx')),
+ 'CREATE INDEX physical_bottles_live_idx ON public.physical_bottles USING btree (owner_tenant_id, venue_id, id) WHERE ((NOT retired) AND (status = ANY (ARRAY[''sealed''::text, ''open''::text])))',
+ 'the live bottles of a venue have an index of their own');
 
 -- The policies the function repeats, word for word. If one of these fails, a policy changed: change the function with it.
 select is((select string_agg(tablename||'.'||policyname||' '||permissive||' '||regexp_replace(qual,'\s+',' ','g'),E'\n' order by tablename,policyname)
@@ -143,31 +145,36 @@ select pg_temp.materialize(5,pg_temp.biz_a(),pg_temp.a2(),11,'far');
 select pg_temp.receive(6,pg_temp.biz_b(),pg_temp.b1(),12,'f1867400-0000-4000-8000-000000000003','f1537300-0000-4000-8000-000000000001',2,'other');
 select pg_temp.materialize(6,pg_temp.biz_b(),pg_temp.b1(),13,'other');
 
--- Callers with access, at several page sizes.
-select is(pg_temp.same(1,pg_temp.biz_a(),pg_temp.a1(),n),'same 7','A1, full rights, pages of '||n) from unnest(array[1,2,3,6,7,8,1000]) n;
-select is(pg_temp.same(i,pg_temp.biz_a(),pg_temp.a1()),'same 7','A1, actor '||i||' with catalog rights at the venue') from unnest(array[2,3,4]) i;
+-- Callers with access.
+select is(pg_temp.same(i,pg_temp.biz_a(),pg_temp.a1()),'same 7','A1, actor '||i||' with catalog rights at the venue') from unnest(array[1,2,3,4]) i;
 select is(pg_temp.same(5,pg_temp.biz_a(),pg_temp.a1()),'same 7','A1, a business-wide grant');
 select is(pg_temp.same(5,pg_temp.biz_a(),pg_temp.a2()),'same 2','A2, a business-wide grant');
 select is(pg_temp.same(6,pg_temp.biz_b(),pg_temp.b1()),'same 2','B1, its own person');
 
--- Callers without it: an empty page, no count, never an error.
-select is(pg_temp.same(6,pg_temp.biz_a(),pg_temp.a1()),'same 0','another restaurant''s person sees nothing at A1');
-select is(pg_temp.same(1,pg_temp.biz_a(),pg_temp.a2()),'same 0','a venue grant shows nothing at the business''s other venue');
-select is(pg_temp.same(1,pg_temp.biz_b(),pg_temp.b1()),'same 0','A1''s person sees nothing at another restaurant');
-select is(pg_temp.same(5,pg_temp.biz_b(),pg_temp.a1()),'same 0','a venue named under the wrong business shows nothing');
-select is(pg_temp.same(1,'f1544000-0000-4000-8000-000000000001',pg_temp.a1()),'same 0','a private collection named with a venue shows nothing');
-select is(pg_temp.same(0,pg_temp.biz_a(),pg_temp.a1()),'same 0','a signed-in person with no rights at all');
-select is(pg_temp.same(-1,pg_temp.biz_a(),pg_temp.a1()),'same 0','a call with no person in it');
-select throws_ok(format('select pg_temp.live(1,%L,%L,null,%s,%s)',pg_temp.biz_a(),pg_temp.a1(),lim,cnt),'22023','STOCK_LIVE_BOTTLES_INPUT_INVALID',
- 'refuses a page of '||lim||' and a count to '||cnt) from (values ('0','1'),('1001','1'),('null','1'),('1','-1'),('1','100001')) v(lim,cnt);
-select throws_ok($q$select pg_temp.live(1,'f1544000-0000-4000-8000-000000000001',null,null,1,null)$q$,'22023','STOCK_LIVE_BOTTLES_INPUT_INVALID',
+-- Callers without it: exactly the empty answer, never an error.
+create temporary table s6_refused(who text,i integer,tenant uuid,venue uuid);
+insert into s6_refused values
+ ('another restaurant''s person sees nothing at A1',6,pg_temp.biz_a(),pg_temp.a1()),
+ ('a venue grant shows nothing at the business''s other venue',1,pg_temp.biz_a(),pg_temp.a2()),
+ ('A1''s person sees nothing at another restaurant',1,pg_temp.biz_b(),pg_temp.b1()),
+ ('a venue named under the wrong business shows nothing',5,pg_temp.biz_b(),pg_temp.a1()),
+ ('a private collection named with a venue shows its owner nothing',1,'f1544000-0000-4000-8000-000000000001',pg_temp.a1()),
+ ('a signed-in person with no rights at all',0,pg_temp.biz_a(),pg_temp.a1()),
+ ('a call with no person in it',-1,pg_temp.biz_a(),pg_temp.a1());
+select is(pg_temp.live(i,tenant,venue,10000),'{"count":0,"rows":[]}'::jsonb,who) from s6_refused;
+select is(pg_temp.same(i,tenant,venue),'same 0',who||': the view agrees') from s6_refused;
+select throws_ok(format('select pg_temp.live(1,%L,%L,%s)',pg_temp.biz_a(),pg_temp.a1(),cap),'22023','STOCK_LIVE_BOTTLES_INPUT_INVALID',
+ 'refuses a cap of '||cap) from unnest(array['0','-1','10001','2147483647','null']) cap;
+select throws_ok($q$select pg_temp.live(1,'f1544000-0000-4000-8000-000000000001',null,10000)$q$,'22023','STOCK_LIVE_BOTTLES_INPUT_INVALID',
  'a private collection has no venue: not read here');
 
--- The bounded count.
-select is(pg_temp.live(1,pg_temp.biz_a(),pg_temp.a1(),null,1,n)->>'count',least(n+1,7)::text,'count to '||n) from unnest(array[0,3,6,7,50]) n;
-select is(pg_temp.live(1,pg_temp.biz_a(),pg_temp.a1(),null,1,null)->'count','null'::jsonb,'no count unless asked');
+-- The cap: every row up to it, and only the count past it.
+select is(pg_temp.live(1,pg_temp.biz_a(),pg_temp.a1(),cap),pg_temp.live(1,pg_temp.biz_a(),pg_temp.a1(),10000),
+ 'a cap of '||cap||' holds all seven bottles') from unnest(array[7,8]) cap;
+select is(pg_temp.live(1,pg_temp.biz_a(),pg_temp.a1(),cap),jsonb_build_object('count',cap+1,'rows','[]'::jsonb),
+ 'a cap of '||cap||' gives one more than it, and no rows') from unnest(array[1,3,6]) cap;
 
--- A bottle in a room that is then switched off is hidden, by itself or as whole pages, and the pages go on past it.
+-- A bottle in a room that is then switched off is hidden and not counted.
 select public.pilot_commit_venue_place(pg_temp.biz_a(),pg_temp.a1(),pg_temp.uid('f1868000',30),jsonb_build_object('version',1,'kind','create',
  'placeId','f1869000-0000-4000-8000-000000000001','parentId',(select c.id from public.custody_locations c where c.venue_id=pg_temp.a1() and c.kind='venue' and c.parent_location_id is null),
  'placeKind','room','name','Synthetic room')) from (select pg_temp.as_actor(1)) a;
@@ -180,7 +187,6 @@ begin
   'sourcePlaceId',s.custody_location_id,'destinationPlaceId','f1869000-0000-4000-8000-000000000001','reason','Synthetic move',
   'confirmsSameBottlePresent',true) from public.pilot_stock_bottles s where s.bottle_id=bottle));
 end $$;
--- The four lowest sealed bottles, so pages of one and two are empty before the end.
 create temporary table s6_low as select bottle_id,row_number() over (order by bottle_id)::integer as n from public.pilot_stock_bottles
  where venue_id=pg_temp.a1() and status='sealed' order by bottle_id limit 4;
 select pg_temp.to_room(30+n,bottle_id) from s6_low order by n;
@@ -188,12 +194,8 @@ select is(pg_temp.same(1,pg_temp.biz_a(),pg_temp.a1()),'same 7','bottles at two 
 reset role;
 update public.custody_locations set active=false where id='f1869000-0000-4000-8000-000000000001';
 set local role authenticated;
-select is(pg_temp.same(i,pg_temp.biz_a(),pg_temp.a1(),n),'same 3','a room switched off, actor '||i||', pages of '||n)
- from unnest(array[1,5]) i,unnest(array[1,2,3,100]) n;
-select is(pg_temp.live(1,pg_temp.biz_a(),pg_temp.a1(),null,1,1000)->>'count','3','a room switched off: its bottles are not counted');
-select ok(exists(select 1 from (select null::uuid as after union all select bottle_id from s6_low) p
- where jsonb_array_length(pg_temp.live(1,pg_temp.biz_a(),pg_temp.a1(),p.after,1,null)->'rows')=0
-  and pg_temp.live(1,pg_temp.biz_a(),pg_temp.a1(),p.after,1,null)->>'next' is not null),'an empty page can have more after it');
+select is(pg_temp.same(i,pg_temp.biz_a(),pg_temp.a1()),'same 3','a room switched off, actor '||i) from unnest(array[1,5]) i;
+select is(pg_temp.live(1,pg_temp.biz_a(),pg_temp.a1(),3)->>'count','3','a room switched off: its bottles do not count towards the cap');
 reset role;
 update public.custody_locations set active=true where id='f1869000-0000-4000-8000-000000000001';
 
@@ -219,7 +221,61 @@ set local role authenticated;
 select is(pg_temp.same(1,pg_temp.biz_a(),pg_temp.a1()),'same 4','a receipt with no venue: venue grant');
 select is(pg_temp.same(5,pg_temp.biz_a(),pg_temp.a1()),'same 7','a receipt with no venue: business-wide grant');
 reset role;
-update public.receipts set venue_id=pg_temp.a1() where id in (select id from s6_receipt);
+
+-- The catalog right at one venue and not at the other. A place needs only a grant at its venue; a receipt needs the
+-- catalog right there. Actor 7: A1 with it, A2 without. Actor 8: the other way round. Actor 9: business-wide without it,
+-- A1 with it. Triggers are still off.
+insert into auth.users(id,aud,role,email,raw_app_meta_data,raw_user_meta_data,created_at,updated_at)
+ select pg_temp.uid('f1531000',i),'authenticated','authenticated','stock-'||i||'@example.test','{}','{}',now(),now() from unnest(array[7,8,9]) i;
+insert into public.actors(id,auth_user_id) select pg_temp.uid('f1532000',i),pg_temp.uid('f1531000',i) from unnest(array[7,8,9]) i
+ on conflict do nothing;
+insert into public.scope_grants(id,actor_id,tenant_id,tenant_kind,scope_kind,venue_id,role_label,can_view_catalog,granted_by_actor_id)
+ select pg_temp.uid('f1866100',n),pg_temp.uid('f1532000',i),pg_temp.biz_a(),'business',kind,venue,'staff',catalog,'f1532000-0000-4000-8000-000000000001'
+ from (values (1,7,'venue',pg_temp.a1(),true),(2,7,'venue',pg_temp.a2(),false),(3,8,'venue',pg_temp.a1(),false),(4,8,'venue',pg_temp.a2(),true),
+  (5,9,'business_all',null,false),(6,9,'venue',pg_temp.a1(),true)) g(n,i,kind,venue,catalog);
+-- Four of A1's bottles are in the room; three (lot two) came by s6_receipt. Moves the room, or the receipt, to a venue.
+create function pg_temp.moved(room_venue uuid,receipt_venue uuid,i integer,venue uuid) returns text language plpgsql as $$
+declare v_result text;
+begin
+ update public.custody_locations set venue_id=room_venue where id='f1869000-0000-4000-8000-000000000001';
+ update public.receipts set venue_id=receipt_venue where id in (select id from s6_receipt);
+ perform set_config('role','authenticated',true);
+ v_result:=pg_temp.same(i,pg_temp.biz_a(),venue);
+ perform set_config('role','postgres',true);
+ return v_result;
+end $$;
+select is(pg_temp.moved(pg_temp.a1(),pg_temp.a1(),i,pg_temp.a1()),'same 7','catalog right at A1, actor '||i||': everything of A1') from unnest(array[7,9]) i;
+select is(pg_temp.moved(pg_temp.a2(),pg_temp.a1(),i,pg_temp.a1()),'same 7','no catalog right at A2, actor '||i||': a place there still shows') from unnest(array[7,9]) i;
+select is(pg_temp.moved(pg_temp.a1(),pg_temp.a2(),i,pg_temp.a1()),'same 4','no catalog right at A2, actor '||i||': a receipt there does not') from unnest(array[7,9]) i;
+select is(pg_temp.moved(pg_temp.a1(),null,9,pg_temp.a1()),'same 4','business-wide without the catalog right: a receipt with no venue does not show');
+select is(pg_temp.moved(pg_temp.a1(),pg_temp.a1(),8,pg_temp.a1()),'same 0','a grant at A1 without the catalog right shows nothing of A1');
+-- Everything a bottle hangs on belongs to A2, where actor 8 has every right: only the caller check keeps A1's bottles out.
+update public.physical_bottles set custody_location_id='f1869000-0000-4000-8000-000000000001' where lot_id=(select id from s6_ids where name='two');
+select is(pg_temp.moved(pg_temp.a2(),pg_temp.a2(),8,pg_temp.a1()),'same 0','place and receipt at A2: still nothing of A1 for a person of A2');
+select is(pg_temp.moved(pg_temp.a2(),pg_temp.a2(),5,pg_temp.a1()),'same 7','the same rows for a business-wide grant');
+-- The other way round: A2's bottles, with their place, then their receipt, at A1.
+create temporary table s6_far as select b.id,b.custody_location_id from public.physical_bottles b where b.lot_id=(select id from s6_ids where name='far');
+create temporary table s6_far_receipt as select r.id from public.receipts r join public.receipt_lines rl on rl.receipt_id=r.id
+ join public.receipt_line_dispositions d on d.receipt_line_id=rl.id join public.stock_lots l on l.origin_disposition_id=d.id
+ where l.id=(select id from s6_ids where name='far');
+select is(pg_temp.moved(pg_temp.a1(),pg_temp.a1(),8,pg_temp.a2()),'same 2','actor 8 sees A2''s bottles');
+update public.physical_bottles set custody_location_id='f1869000-0000-4000-8000-000000000001' where id in (select id from s6_far);
+select is(pg_temp.moved(pg_temp.a1(),pg_temp.a1(),8,pg_temp.a2()),'same 2','a place at A1, no catalog right there: A2''s bottles still show');
+update public.physical_bottles b set custody_location_id=f.custody_location_id from s6_far f where f.id=b.id;
+update public.receipts set venue_id=pg_temp.a1() where id in (select id from s6_far_receipt);
+select is(pg_temp.moved(pg_temp.a1(),pg_temp.a1(),8,pg_temp.a2()),'same 0','a receipt at A1, no catalog right there: A2''s bottles do not');
+update public.receipts set venue_id=pg_temp.a2() where id in (select id from s6_far_receipt);
+
+-- A retired bottle is no longer stock, and the lowest possible id is a bottle like any other.
+create temporary table s6_odd as select id,row_number() over (order by id) as n from public.physical_bottles
+ where lot_id=(select id from s6_ids where name='two');
+update public.physical_bottles set retired=true where id=(select id from s6_odd where n=1);
+select is(pg_temp.moved(pg_temp.a1(),pg_temp.a1(),1,pg_temp.a1()),'same 6','a retired bottle is left out');
+update public.physical_bottles set retired=false where id=(select id from s6_odd where n=1);
+update public.physical_bottles set id='00000000-0000-0000-0000-000000000000' where id=(select id from s6_odd where n=2);
+select is(pg_temp.moved(pg_temp.a1(),pg_temp.a1(),1,pg_temp.a1()),'same 7','a bottle with the zero id is counted and shown');
+select is(pg_temp.live(1,pg_temp.biz_a(),pg_temp.a1(),10000)#>>'{rows,0,bottle_id}','00000000-0000-0000-0000-000000000000','and comes first');
+update public.physical_bottles set id=(select id from s6_odd where n=2) where id='00000000-0000-0000-0000-000000000000';
 set local session_replication_role=origin;
 
 -- Rights taken away. Each change is undone before the next, so each is tested alone.
@@ -244,14 +300,13 @@ select is(pg_temp.without($q$update public.venues set archived_at=now() where id
 select is(pg_temp.without($q$update public.tenants set archived_at=now() where id='f1534000-0000-4000-8000-000000000001'$q$,i),'same 0','an archived business, actor '||i) from unnest(array[4,5]) i;
 select is(pg_temp.without($q$update public.venues set archived_at=now() where id='f1535000-0000-4000-8000-000000000002'$q$,5),'same 7','the business''s other venue archived: A1 still reads');
 
--- Access lost between two pages: the next page is empty and ends the list, as the view's next page is.
-create temporary table s6_page as select pg_temp.live(4,pg_temp.biz_a(),pg_temp.a1(),null,2,1000) as first;
-select is((select jsonb_array_length(first->'rows')||' '||(first->>'count')||' '||(first->>'next' is not null)::text from s6_page),'2 7 true','page one, with access');
-update public.scope_grants set revoked_at=now(),revoked_by_actor_id='f1532000-0000-4000-8000-000000000001' where id='f1536000-0000-4000-8000-000000000004';
-grant select on s6_page to authenticated;
+-- Access lost between the reader's two reads: the second is the empty answer, so the two do not agree.
 set local role authenticated;
-select is(pg_temp.live(4,pg_temp.biz_a(),pg_temp.a1(),(select (first->>'next')::uuid from s6_page),2,null),
- '{"rows":[],"next":null,"count":null}'::jsonb,'page two, after the grant is withdrawn: nothing, and no more to come');
+select is(pg_temp.live(4,pg_temp.biz_a(),pg_temp.a1(),10000)->>'count','7','first read, with access');
+reset role;
+update public.scope_grants set revoked_at=now(),revoked_by_actor_id='f1532000-0000-4000-8000-000000000001' where id='f1536000-0000-4000-8000-000000000004';
+set local role authenticated;
+select is(pg_temp.live(4,pg_temp.biz_a(),pg_temp.a1(),10000),'{"count":0,"rows":[]}'::jsonb,'second read, after the grant is withdrawn');
 select is((select count(*)::integer from public.pilot_stock_bottles where venue_id=pg_temp.a1()),0,'the view agrees');
 reset role;
 select * from finish();
