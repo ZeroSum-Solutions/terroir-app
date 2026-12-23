@@ -7,6 +7,8 @@ import type { BottleForm } from "@/domains/custody/service-form";
 import type { LocatedBottle } from "@/domains/custody/stock-read";
 import { BottleActionPanel } from "./bottle-action-panel";
 import { BottleGauge } from "./bottle-gauge";
+import { DisposalButtons } from "./disposal-buttons";
+import type { DisposalKind } from "./service-disposal";
 import { bottleStatusWord, vintageWord } from "./service-words";
 import styles from "./pilot-flow.module.css";
 
@@ -24,9 +26,9 @@ const ACTION_NAME: Record<Exclude<ServiceAction, "">, string> = { open: "Open bo
 const SUBMIT_NAME: Record<Exclude<ServiceAction, "">, string> = { open: "Open this bottle", pour: "Record pour", waste: "Record waste", close: "Close bottle", undo: "Undo last pour or waste" };
 
 /** One bottle with its quick actions. The chosen bottle shows its entry form below. */
-export function ServiceBottleCard({ row, refText, selected, canAct, quickDisabled, undoable, onPick, children }: {
+export function ServiceBottleCard({ row, refText, selected, canAct, quickDisabled, undoable, onPick, onDispose, children }: {
   row: LocatedBottle; refText: string; selected: boolean; canAct: boolean; quickDisabled: boolean; undoable: boolean;
-  onPick: (action?: Exclude<ServiceAction, "">) => void; children?: ReactNode;
+  onPick: (action?: Exclude<ServiceAction, "">) => void; /** Starts recording that a sealed bottle is gone. */ onDispose: (kind: DisposalKind) => void; children?: ReactNode;
 }) {
   const { bottle, identity } = row;
   const name = `${identity.wineName}, ${row.locationLabel}, bottle ${refText}`;
@@ -42,6 +44,7 @@ export function ServiceBottleCard({ row, refText, selected, canAct, quickDisable
     {canAct && !selected ? <div role="group" aria-label={`Actions for ${name}`} className="flex flex-wrap gap-sm">
       {actions.map(action => <PressButton key={action} tone={action === "pour" || action === "open" ? "primary" : "secondary"} data-bottle-action={action}
         aria-label={`${ACTION_NAME[action]}: ${name}`} disabled={quickDisabled} onClick={() => onPick(action)}>{ACTION_NAME[action]}</PressButton>)}
+      {bottle.status === "sealed" ? <DisposalButtons name={name} disabled={quickDisabled} onChoose={onDispose} /> : null}
       <PressButton data-bottle-action="history" aria-label={`History: ${name}`} disabled={quickDisabled} onClick={() => onPick()}>History</PressButton>
     </div> : null}
     {selected ? <><p className="mt-sm text-control font-medium">Chosen bottle</p>{children}</> : null}
@@ -55,9 +58,9 @@ export function entryOutdated(row: LocatedBottle, draft: BottleForm | undefined)
 
 /** The entry form for the chosen bottle: what happened, how much, then one button that records it.
     A `recorded` entry is finished: choosing what happened next starts a new one. */
-export function ServiceActionForm({ row, refusal, draft, recorded, awaiting, stockBehind, locked, busy, undoable, clearDisabled, onChange, onSubmit, onClear }: {
+export function ServiceActionForm({ row, refusal, draft, recorded, awaiting, stockBehind, locked, busy, undoable, clearDisabled, onChange, onSubmit, onClear, onDispose }: {
   row: LocatedBottle; /** Why this entry wasn't sent. The page's own status announces it, so here it is plain text. */ refusal: string; draft: BottleForm | undefined; recorded: boolean; awaiting: boolean; stockBehind: boolean; locked: boolean; busy: boolean; undoable: boolean; clearDisabled: boolean;
-  onChange: (patch: Partial<BottleForm>) => void; onSubmit: () => void; onClear: () => void;
+  onChange: (patch: Partial<BottleForm>) => void; onSubmit: () => void; onClear: () => void; onDispose: (kind: DisposalKind) => void;
 }) {
   const action = recorded ? "" : draft?.action ?? "";
   const outdated = !recorded && !awaiting && entryOutdated(row, draft);
@@ -70,6 +73,7 @@ export function ServiceActionForm({ row, refusal, draft, recorded, awaiting, sto
       {choices.length ? <div role="group" aria-label="What happened" className="flex flex-wrap gap-sm">
         {choices.map(choice => <PressButton key={choice} aria-pressed={action === choice} className={action === choice ? styles.selectedButton : ""}
           disabled={locked} onClick={() => onChange({ action: choice })}>{ACTION_NAME[choice]}</PressButton>)}
+        {row.bottle.status === "sealed" ? <DisposalButtons disabled={locked} onChoose={onDispose} /> : null}
       </div> : null}
       {action === "open" ? <label className="block text-control">Kept fresh with<SelectField className={`${INPUT} mt-xs`} disabled={locked} value={draft?.preservationMethod ?? "none"} onChange={event => onChange({ preservationMethod: event.target.value as BottleForm["preservationMethod"] })}>
         <option value="none">Nothing</option><option value="coravin">Coravin</option><option value="argon">Argon</option><option value="vacuum">Vacuum stopper</option></SelectField></label> : null}
