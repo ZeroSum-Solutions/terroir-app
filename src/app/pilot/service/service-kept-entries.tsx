@@ -27,7 +27,7 @@ export function entryWords({ action, amount }: BottleForm): string {
 }
 
 /** Entries with no bottle card to finish or cancel them on: every one without Service access, otherwise those
-    whose bottle is finished or no longer listed. This is the only place they can be seen and removed. */
+    whose bottle is finished or not listed. This is the only place they can be seen and removed. */
 export function ServiceKeptEntries({ forms, selectedId, denied, confirmed, unanswered, bottles, refText, disabled, onRemove }: {
   forms: ServiceForm["forms"]; selectedId: string | null; denied: boolean; confirmed: ServiceCommand | null; unanswered: ServiceCommand | null;
   bottles: LocatedBottle[]; refText: (id: string) => string; disabled: boolean; onRemove: (bottleId: string) => void;
@@ -39,9 +39,9 @@ export function ServiceKeptEntries({ forms, selectedId, denied, confirmed, unans
   const state = (form: BottleForm) => entryMatchesCommand(form, confirmed) ? "recorded" : entryMatchesCommand(form, unanswered) ? "waiting for confirmation" : "not recorded";
   return <section aria-label="Entries kept on this device" className="rounded-card border border-rule bg-surface shadow-card p-md">
     <h3 className="font-serif text-subheading">Entries kept on this device</h3>
-    <p className="mt-xs text-control text-ink-soft">{denied ? "These were started before Service access changed." : "These bottles are finished or no longer listed here, so nothing more can be recorded on them."} Removing one only clears it from this device. It doesn’t change stock.</p>
+    <p className="mt-xs text-control text-ink-soft">{denied ? "These were started before Service access changed." : "These bottles are finished or not listed here right now, so nothing more can be recorded on them now."} Removing one only clears it from this device. It doesn’t change stock.</p>
     <ul className="mt-sm space-y-sm">{kept.map(([id, form]) => {
-      const name = `${rowOf(id)?.identity.wineName ?? "Bottle no longer listed"}, bottle ${refText(id)}`;
+      const name = `${rowOf(id)?.identity.wineName ?? "Bottle not listed right now"}, bottle ${refText(id)}`;
       return <li key={id} className="flex flex-wrap items-center justify-between gap-sm">
         <p className="text-control"><span className="font-medium">{name}</span><span className="block text-ink-soft">{entryWords(form)} · {state(form)}</span></p>
         <PressButton aria-label={`Remove entry: ${name}`} disabled={disabled} onClick={() => onRemove(id)}>Remove entry</PressButton>

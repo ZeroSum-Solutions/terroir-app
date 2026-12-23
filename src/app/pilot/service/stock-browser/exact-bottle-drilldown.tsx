@@ -12,7 +12,7 @@ export type ExactBottleDrilldownProps = {
   packageId: string;
   placeId?: string;
   wineLabel: string;
-  onSelectBottle: (bottleId: string) => void;
+  onSelectBottle?: (bottleId: string) => void;
   onSelectExactBottle?: (bottle: ExactBottleItem) => void;
   onClose: () => void;
 };
@@ -137,9 +137,9 @@ export function ExactBottleDrilldown({
         <h4 className="min-w-0 break-words font-serif text-subheading">Exact bottles · {wineLabel}</h4>
         <PressButton onClick={onClose}>Close exact bottles</PressButton>
       </div>
-      <p className="text-control text-ink-soft">
+      {onSelectBottle ? <p className="text-control text-ink-soft">
         Choose a specific physical bottle below. Actions only run on an explicitly selected exact bottle.
-      </p>
+      </p> : null}
 
       {!current ? <p role="status" className="text-control">Loading exact bottles…</p> : null}
       {current?.kind === "signed-out" ? (
@@ -174,7 +174,7 @@ export function ExactBottleDrilldown({
                   <p className="text-control text-ink-soft">
                     {bottle.status} · <span className="font-mono">{bottle.remainingMl} / {bottle.capturedCapacityMl} ml</span>
                   </p>
-                  <PressButton
+                  {onSelectBottle ? <PressButton
                     tone="primary"
                     className="mt-sm max-w-full whitespace-normal"
                     aria-label={`Select exact bottle ${bottle.bottleId}`}
@@ -184,7 +184,7 @@ export function ExactBottleDrilldown({
                     }}
                   >
                     Select exact bottle · {bottle.bottleId.slice(-8)}
-                  </PressButton>
+                  </PressButton> : null}
                 </li>
               ))}
             </ul>
