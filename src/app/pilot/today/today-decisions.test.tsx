@@ -103,7 +103,7 @@ describe("decisions on Today", () => {
     };
     await press("Confirm count");
     expect(button("Undo receipt")).toBeUndefined();
-    expect(receiptText()).toContain("Count what is really there.");
+    expect(receiptText()).toContain("If the assistant made that count and it can still be undone, undo it first.");
     // The amounts stay open through the refresh, so the count can be undone without opening them again.
     expect(button("Undo count")!.disabled).toBe(false);
   });

@@ -38,9 +38,9 @@ describe("persisted receipt correction workflow", () => {
   it("says before and after a refusal that a counted delivery is put right by counting again", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code: "STOCK_REVERSAL_UNAVAILABLE", message: "Refused" }, { status: 409 })));
     const { container } = await mount(); await click(button(container, "Correct this receipt"));
-    expect(container.textContent).toContain("Once a delivery has been counted, it can’t be taken back or changed, not even its reference. Count what is really there. If it was the wrong wine, then receive the right one, but only bottles not yet counted as that wine.");
+    expect(container.textContent).toContain("While a confirmed count still includes a delivery, it can’t be taken back or changed, not even its reference. If the assistant made that count and it can still be undone, undo it first. Otherwise count what is really there. Check what stock shows now, including a delivery that replaced this one, and receive only bottles that stock doesn’t show.");
     await type(container.querySelectorAll<HTMLInputElement>("input")[0], "Wrong quantity"); await click(button(container, "Save correction"));
-    expect(container.textContent).toContain("counted since they arrived. Once a delivery has been counted, it can’t be taken back or changed, not even its reference. Count what is really there. If it was the wrong wine, then receive the right one, but only bottles not yet counted as that wine.");
+    expect(container.textContent).toContain("counted since they arrived. While a confirmed count still includes a delivery, it can’t be taken back or changed, not even its reference. If the assistant made that count and it can still be undone, undo it first. Otherwise count what is really there. Check what stock shows now, including a delivery that replaced this one, and receive only bottles that stock doesn’t show.");
     expect(button(container, "Clear and reload receipts").disabled).toBe(false);
   });
   it("does not expose fresh correction controls without authenticated capability", async () => {

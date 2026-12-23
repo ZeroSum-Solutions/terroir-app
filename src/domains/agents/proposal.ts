@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { COUNTED_DELIVERY_WORDS } from "./counted-delivery-words";
+import { COUNTED_DELIVERY_WORDS, RECEIVE_ONLY_MISSING } from "./counted-delivery-words";
 
 /**
  * Agent proposals (migration 0170): an agent proposes a stock command, a
@@ -159,7 +159,7 @@ const FAILURE_MESSAGES: Partial<Record<ProposalErrorCode, string>> = {
   AGENT_COUNT_ITEM_UNAVAILABLE: "One of these bottles can’t be counted here now. Look at stock again, then count again.",
   AGENT_COUNT_BASIS_CHANGED: "Stock changed after this count was made, so it wasn’t saved. Count again.",
   AGENT_COUNT_UNDO_UNAVAILABLE: "This stock changed after the count, so the count cannot be undone.",
-  PHYSICAL_COUNT_DELIVERY_REVERSED: "A delivery in this count was taken back out of stock, so nothing can be added to it. Count again, or receive the bottles as a new delivery.",
+  PHYSICAL_COUNT_DELIVERY_REVERSED: `A delivery in this count was taken back or replaced, so nothing can be added to it. Other parts of a larger count may have been recorded; reload before planning again. ${RECEIVE_ONLY_MISSING}`,
   AGENT_COUNT_NOT_EXECUTED: "Only a confirmed count can be undone.",
 };
 

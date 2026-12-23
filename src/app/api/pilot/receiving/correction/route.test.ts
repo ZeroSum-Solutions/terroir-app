@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { COUNTED_DELIVERY_WORDS } from "@/domains/agents/counted-delivery-words";
 import { POST } from "./route";
 import { ACTOR, BUSINESS, VENUE, RECEIPT, OPERATION_KEY, PACKAGE, APPROVAL, fakeSupabase, rpcResult, catalogRow } from "@/adapters/pilot/test-doubles";
 const mocks = vi.hoisted(() => ({ create: vi.fn(), resolve: vi.fn() }));
@@ -23,7 +24,8 @@ describe("authenticated append-only receipt correction route", () => {
   it("denies consumed stock without success and refuses mismatched receipt acknowledgements", async () => {
     for (const rpc of [{ data: null, error: { code: "22023", message: "STOCK_REVERSAL_UNAVAILABLE" } }, { data: rpcResult({ kind: "reverse", receipt_id: null, reversed_receipt_id: PACKAGE }), error: null }]) {
       const fake = fakeSupabase({ relations: { scope_grants: { data: [grant], error: null } }, rpc }); mocks.create.mockResolvedValue(fake.client);
-      expect((await POST(request())).status).toBe(rpc.error ? 409 : 503);
+      const response = await POST(request()); expect(response.status).toBe(rpc.error ? 409 : 503);
+      if (rpc.error) expect((await response.json()).message).toContain(COUNTED_DELIVERY_WORDS);
     }
   });
   it("requires receive+correct on one grant and sends atomic replacement rather than two writes", async () => {
