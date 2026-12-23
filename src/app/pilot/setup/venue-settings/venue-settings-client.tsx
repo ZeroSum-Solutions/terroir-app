@@ -125,6 +125,11 @@ export function VenueSettingsClient() {
     reading.current?.abort();
     setLoad((previous) => previous.kind === "ready" ? { ...previous, confirmed: failedAt(current.current.check, message) } : previous);
   }
+  /** A save found another account signed in. This one's page closes, and no read asked before now can open it again. */
+  function someoneElse(message: string) {
+    reading.current?.abort();
+    gone({ kind: "unavailable", message });
+  }
   function checkAgain() {
     setLoad((previous) => previous.kind === "ready" || previous.kind === "choose" ? { ...previous, confirmed: { ...previous.confirmed, failed: null } } : { kind: "loading" });
     setAgain((value) => value + 1);
@@ -175,7 +180,7 @@ export function VenueSettingsClient() {
         {unfinished ? <p role="status" className="text-control text-ink-soft">This page has something unfinished. Save or undo it, then switch venues.</p> : null}
         {load.kind === "ready" ? (
           <VenueSettingsPanel key={`${load.settings.accountId}:${load.venue.venueId}`} venueName={load.venue.venueName} settings={load.settings}
-            hidden={held !== null} cleared={cleared} refresh={() => refresh(load.settings)} onSomeoneElse={(message) => gone({ kind: "unavailable", message })} onRefused={refuse} onFinished={letGo} />
+            hidden={held !== null} cleared={cleared} refresh={() => refresh(load.settings)} onSomeoneElse={someoneElse} onRefused={refuse} onFinished={letGo} />
         ) : null}
       </div>
     </HeldScreen>

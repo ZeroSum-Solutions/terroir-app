@@ -792,16 +792,16 @@ describe("a save that is refused for who is asking", () => {
     expect(field(page, "Currency").value).toBe("EUR");
   });
 
-  it.each([401, 403])("is not opened again after a %i by a read that was asked before it", async (code) => {
+  it.each([401, 403, 409])("is not opened again after a %i by a read that was asked before it", async (code) => {
     const page = await mount(), answer = later<Response>(), slow = later<Response>(), old = { ...room(), accountId: account };
     onSave = () => answer.promise;
     await saveCurrency(page, "EUR");
     onRead = () => slow.promise;
     await returnToTab("visibility");
-    await answer.open(no(code));
+    await answer.open(code === 409 ? refusal("ACCOUNT_CHANGED", "Someone else is signed in.") : no(code));
     await slow.open(Response.json(old));
     expect(visible(page).querySelector("select, dd, h2")).toBeNull();
-    expect(alert(page)).toContain(code === 401 ? "Sign in again." : "Only an owner can.");
+    expect(alert(page)).toContain({ 401: "Sign in again.", 403: "Only an owner can.", 409: "Someone else is signed in." }[code]);
   });
 });
 
