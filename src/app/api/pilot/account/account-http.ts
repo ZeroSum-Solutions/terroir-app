@@ -21,6 +21,7 @@ const refuse = (code: string, message: string, status: number, headers: Record<s
 
 const signedOut = () => refuse("SIGNED_OUT", "Your sign-in has ended, so nothing was changed. Sign in again.", 401);
 const someoneElse = () => refuse(ACCOUNT_CHANGED, "Someone else is signed in on this device now, so nothing was changed.", 409);
+const currentPasswordWrong = () => refuse(CURRENT_PASSWORD_WRONG, "Your current password isn't right, so nothing was changed. Try again.", 400);
 /** A 503 names its cause for the failure record, before any clean-up call can hide it. */
 function nothingChanged(cause: unknown): Response {
   noteFailure(cause);
@@ -78,7 +79,7 @@ export async function changePasswordResponse(request: Request): Promise<Response
     if (!guess.ok) return tooMany(guess.retryAfterSeconds);
 
     const refused = await checkCurrentPassword({ id: user.id, email: user.email }, input.currentPassword);
-    return refused ?? await replacePassword(session, input.newPassword);
+    return refused ?? await replacePassword(session, input);
   } catch (error) {
     return nothingChanged(error);
   }
@@ -110,7 +111,7 @@ async function checkCurrentPassword(user: { id: string; email: string }, passwor
     if (classifyAuthError(error) === 429) return tooMany();
     // Only Auth's own "wrong email or password" says the password is wrong. A 400 is how older servers say it.
     if (error.code === "invalid_credentials" || (error.status === 400 && !error.code)) {
-      return refuse(CURRENT_PASSWORD_WRONG, "Your current password isn't right, so nothing was changed. Try again.", 400);
+      return currentPasswordWrong();
     }
     return nothingChanged(error);
   }
@@ -129,10 +130,10 @@ async function endCheckSession(accessToken: string): Promise<void> {
   }
 }
 
-async function replacePassword({ accessToken }: PinnedSession, password: string): Promise<Response> {
+async function replacePassword({ accessToken }: PinnedSession, input: ChangePasswordRequest): Promise<Response> {
   let error: AuthFailure | null;
   try {
-    error = await setPassword(accessToken, password);
+    error = await setPassword(accessToken, input.currentPassword, input.newPassword);
   } catch (thrown) {
     return outcomeUnknown(thrown);
   }
@@ -148,6 +149,8 @@ function updateRefusal(error: AuthFailure): Response {
   if (kind === 503) return outcomeUnknown(error);
   if (error.code === "same_password") return refuse("NEW_PASSWORD_REFUSED", "Choose a new password that is different from your current one.", 400);
   if (error.code === "weak_password") return refuse("NEW_PASSWORD_REFUSED", "That new password is too easy to guess. Choose a longer or less common one.", 400);
+  // The password was right a moment ago, so it changed in between.
+  if (error.code === "current_password_invalid" || error.code === "current_password_required") return currentPasswordWrong();
   if (error.code === "reauthentication_needed") return refuse("SIGN_IN_AGAIN", "You signed in too long ago to change your password, so nothing was changed. Sign out, sign in again, then try once more.", 409);
   if (error.status === 401 || error.status === 403 || error.status === 404) return signedOut();
   return refuse("NEW_PASSWORD_REFUSED", "That new password wasn't accepted, so nothing was changed. Choose a different one.", 400);

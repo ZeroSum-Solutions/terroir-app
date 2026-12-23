@@ -75,7 +75,7 @@ describe("one token for the whole change", () => {
     expect(await change()).toMatchObject({ status: 200, body: { changed: true, otherDevicesSignedOut: true } });
     expect(sent()).toEqual([["GET user", access], [CHECK, null], ["POST logout?scope=local", "check-access-2"], ["PUT user", access], ["POST logout?scope=others", access]]);
     expect(calls[1].body).toMatchObject({ email: alice.email, password: alice.password });
-    expect(calls[3].body).toEqual({ password: typed.newPassword });
+    expect(calls[3].body).toEqual({ password: typed.newPassword, current_password: alice.password });
     // The person's own token and the public key do all of it.
     expect(new Set(calls.map((call) => call.apikey))).toEqual(new Set([PUBLIC_KEY]));
     expect(written).toEqual([]);
@@ -252,6 +252,14 @@ describe("what the change answers", () => {
       const result = await change();
       expect(result.status).toBe(status); expect(result.body.message).toContain(words);
       expect(asked("POST logout?scope=others")).toBe(0);
+    }
+  });
+
+  it("gives the wrong-password message when Auth itself refuses the current password at the change", async () => {
+    for (const code of ["current_password_invalid", "current_password_required"]) {
+      __resetRateLimitForTests(); replies.clear(); await signInAs(alice); replies.set("PUT user", refusal(400, code));
+      expect(await change()).toMatchObject({ status: 400, body: { code: "CURRENT_PASSWORD_WRONG", message: "Your current password isn't right, so nothing was changed. Try again." } });
+      expect(asked("POST logout?scope=others")).toBe(0); expect(signedInCookie()).toBe(true);
     }
   });
 

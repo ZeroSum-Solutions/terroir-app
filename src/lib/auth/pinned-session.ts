@@ -53,9 +53,10 @@ export async function endSessions(accessToken: string, scope: "local" | "others"
 
 /**
  * Sets the password of the token's owner. Sent directly, because the client's `updateUser` reads the session again,
- * may swap it, and writes its cookie. Throws when no answer came.
+ * may swap it, and writes its cookie. The current password goes along because Auth can be set to require it here, and
+ * ignores it otherwise. Throws when no answer came.
  */
-export async function setPassword(accessToken: string, password: string): Promise<AuthFailure | null> {
+export async function setPassword(accessToken: string, currentPassword: string, password: string): Promise<AuthFailure | null> {
   const { url, publishableKey } = requireSupabasePublicConfig();
   const response = await fetch(new URL("auth/v1/user", url.endsWith("/") ? url : `${url}/`), {
     method: "PUT", cache: "no-store", redirect: "error",
@@ -63,7 +64,7 @@ export async function setPassword(accessToken: string, password: string): Promis
       apikey: publishableKey, Authorization: `Bearer ${accessToken}`,
       "Content-Type": "application/json", "X-Supabase-Api-Version": "2024-01-01",
     },
-    body: JSON.stringify({ password }),
+    body: JSON.stringify({ password, current_password: currentPassword }),
   });
   if (response.ok) return null;
   const answer = await response.json().catch(() => null) as { code?: unknown; error_code?: unknown } | null;
