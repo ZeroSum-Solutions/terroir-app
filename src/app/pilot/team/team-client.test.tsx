@@ -102,6 +102,50 @@ describe("a return to the tab", () => {
     expect(visible(container).textContent).toContain("server@example.test");
   });
 
+  it("hides the list the moment someone comes back, before the check answers, and gives the typing and focus back", async () => {
+    const container = await openTyping();
+    const typed = container.querySelector("input[type=email]") as HTMLInputElement;
+    typed.focus();
+    let answer: (value: Response) => void = () => undefined;
+    routes["GET /api/pilot/setup"] = () => new Promise<Response>((done) => { answer = done; });
+    let atOnce: Element | null = null;
+    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); atOnce = typed.closest("[hidden][inert]"); });
+    expect(atOnce).not.toBeNull();
+    expect(visible(container).textContent).not.toContain("example.test");
+    expect(visible(container).querySelector("[role=status]")?.textContent).toBe("Checking your account…");
+    typed.blur(); // a browser takes the focus off what it hides
+    // The account alone is not enough: the list has to be read again too.
+    let list: (value: Response) => void = () => undefined;
+    routes["GET /api/pilot/team"] = () => new Promise<Response>((done) => { list = done; });
+    await act(async () => answer(Response.json(status))); await advance(1);
+    expect(visible(container).textContent).not.toContain("example.test");
+    await act(async () => list(Response.json(listed([me, server])))); await advance(1);
+    expect(visible(container).textContent).toContain("server@example.test");
+    expect(typed.value).toBe("half@typed");
+    expect(document.activeElement).toBe(typed);
+  });
+
+  it("lets someone clear what they typed and leave when the check fails, but never while a change is being sent", async () => {
+    const leave = () => window.dispatchEvent(new Event("terroir:workspace-navigation", { cancelable: true }));
+    const container = await openTyping();
+    routes["GET /api/pilot/setup"] = () => Response.json({ message: "Setup is busy." }, { status: 503 });
+    await comeBack(); await advance(1);
+    expect(leave()).toBe(false);
+    await act(async () => button(container, "Clear what I typed")!.click());
+    expect(leave()).toBe(true);
+    expect(visible(container).textContent).not.toContain("Anything you typed is still here.");
+    routes = working(); await act(async () => button(container, "Try again")!.click()); await advance(1);
+    const email = container.querySelector("input[type=email]") as HTMLInputElement;
+    expect(email.value).toBe("");
+    await act(async () => type(email, "new@example.test"));
+    routes["POST /api/pilot/team"] = never;
+    await act(async () => button(container, "Give access")!.click());
+    routes["GET /api/pilot/setup"] = () => Response.json({ message: "Setup is busy." }, { status: 503 });
+    await comeBack(); await advance(1);
+    await act(async () => button(container, "Clear what I typed")!.click());
+    expect(leave()).toBe(false);
+  });
+
   it.each([
     ["another account", other],
     ["the same account with another restaurant", { ...other, accountId: id(90) }],

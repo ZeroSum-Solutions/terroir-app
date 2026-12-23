@@ -7,7 +7,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { setupStatusViewSchema, type SetupStatusView } from "@/domains/setup/onboarding-contract";
 import { workspaceHref, workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { CreateRestaurantForm } from "./create-restaurant-form";
-import { HeldScreen, mayPass, type Held } from "./held-screen";
+import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "./held-screen";
 import { NextSteps } from "./next-steps";
 import { CARD, INPUT, PRIMARY_LINK, clearSetupStorage, sendSetup, useSessionRevision, type Refused } from "./setup-api";
 import { AddVenueForm, VenueEditor } from "./venue-panel";
@@ -18,7 +18,7 @@ type Links = { kind: "reading"; again: boolean } | { kind: "read" } | { kind: "f
 type Load =
   | { kind: "loading" } | { kind: "signed-out" }
   | { kind: "unavailable"; message: string }
-  | { kind: "ready"; status: SetupStatusView; contexts: WorkspaceContext[]; links: Links; held: Held | null; session: number; asked: number };
+  | { kind: "ready"; status: SetupStatusView; contexts: WorkspaceContext[]; links: Links; confirmed: Confirmed; session: number; asked: number };
 
 /**
  * The page follows what the server says the account has, so a reload, another tab or a lost answer resumes at the
@@ -33,9 +33,9 @@ export function SetupClient() {
   const [venueId, setVenueId] = useState<string | null>(null);
   const [again, setAgain] = useState(0);
   useEffect(() => {
-    // Coming back to the tab only reads again. While that can't say whose page this is, the page is held out of sight.
+    // Coming back to the tab only reads again. Until that says whose page this is, the page is held out of sight.
     const failed = (sent: Refused) => setLoad((shown) => mayPass(sent) && shown.kind === "ready" && shown.session === session.changes && shown.asked === reload
-      ? { ...shown, held: { message: sent.message } }
+      ? { ...shown, confirmed: failedAt(session.checks, sent.message) }
       : sent.status === 401 ? { kind: "signed-out" } : { kind: "unavailable", message: sent.message });
     const controller = new AbortController();
     void (async () => {
@@ -47,7 +47,7 @@ export function SetupClient() {
       // Shown before the next read: another account's page goes now, and the same account's comes back.
       setLoad((shown) => {
         const same = shown.kind === "ready" && shown.session === session.changes && shown.status.accountId === accountId ? shown : null;
-        return { kind: "ready", status: status.data, contexts: same?.contexts ?? [], held: null, session: session.changes, asked: reload,
+        return { kind: "ready", status: status.data, contexts: same?.contexts ?? [], confirmed: confirmedAt(session.checks), session: session.changes, asked: reload,
           links: owned.length > 0 ? { kind: "reading", again: same !== null && (same.links.kind === "failed" || same.links.kind === "reading" && same.links.again) } : { kind: "read" } };
       });
       if (owned.length === 0) return;
@@ -64,7 +64,7 @@ export function SetupClient() {
   const refresh = () => setReload((value) => value + 1);
   // Unlike `refresh`, this follows no change, so what was typed is kept if it fails too.
   const checkAgain = () => {
-    setLoad((shown) => shown.kind !== "ready" ? shown : { ...shown, held: shown.held && { message: null }, links: { kind: "reading", again: true } });
+    setLoad((shown) => shown.kind !== "ready" ? shown : { ...shown, confirmed: { ...shown.confirmed, failed: null }, links: { kind: "reading", again: true } });
     setAgain((value) => value + 1);
   };
 
@@ -77,7 +77,7 @@ export function SetupClient() {
     </div>
   );
   const { status, contexts, links } = load;
-  const page = (content: ReactNode) => <HeldScreen held={load.held} onRetry={checkAgain}>{content}</HeldScreen>;
+  const page = (content: ReactNode) => <HeldScreen held={heldBy(load.confirmed, session.checks)} onRetry={checkAgain}>{content}</HeldScreen>;
   const account = status.accountId;
   if (status.actor === "disabled") return page(<p role="alert" className={CARD}>This account is turned off. Ask the restaurant&apos;s owner to check it.</p>);
 

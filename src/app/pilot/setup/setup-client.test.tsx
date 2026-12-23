@@ -107,6 +107,24 @@ describe("a return to the tab", () => {
     expect(visible(container).querySelector("[role=alert]")).toBeNull();
   });
 
+  it("hides the page the moment someone comes back, before the check answers, and gives the typing and focus back", async () => {
+    const container = await openTyping();
+    const typed = container.querySelector("textarea")!;
+    typed.focus();
+    let answer: (value: Response) => void = () => undefined;
+    routes["GET /api/pilot/setup"] = () => new Promise<Response>((done) => { answer = done; });
+    let atOnce: Element | null = null;
+    await act(async () => { visibilityCheck(); atOnce = typed.closest("[hidden][inert]"); });
+    expect(atOnce).not.toBeNull();
+    expect(visible(container).textContent).toContain("Checking your account…");
+    expect(visible(container).textContent).not.toContain("Synthetic Bistro");
+    typed.blur(); // a browser takes the focus off what it hides
+    await act(async () => answer(Response.json(owned))); await advance(1);
+    expect(visible(container).textContent).toContain("Synthetic Bistro");
+    expect(typed.value).toBe("Half typed");
+    expect(document.activeElement).toBe(typed);
+  });
+
   it("shows nothing of the earlier account when the account check times out and then names another", async () => {
     const container = await openTyping();
     routes = { "GET /api/pilot/setup": never };
