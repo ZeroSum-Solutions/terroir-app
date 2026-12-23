@@ -76,6 +76,8 @@ export const actionRows: readonly ActionRow[] = [
     domainFunction: "`addVenue`, `updateVenue` (`pilot_setup_add_venue`, `pilot_setup_update_venue`)", pages: "`/pilot/setup`", assistantCanPropose: false, kinds: [], note: "Owner only." },
   { action: "Add wines to the list", handler: "src/app/api/pilot/setup/wines/route.ts", method: "POST", changes: ["catalog"],
     domainFunction: "`addWines` (`pilot_setup_add_wines`)", pages: "`/pilot/setup`", assistantCanPropose: false, kinds: [], note: "Owner only; up to 200 wines, approved at one venue." },
+  { action: "Change a venue's settings", handler: "src/app/api/pilot/setup/venue-settings/route.ts", method: "POST", changes: ["other"],
+    domainFunction: "`saveVenueSettings` (`pilot_setup_save_venue_settings`)", pages: "`/pilot/setup/venue`", assistantCanPropose: false, kinds: [], note: "Owner only; time zone, start of day and currency." },
   { action: "Change the wine list", handler: "src/app/api/pilot/list/route.ts", method: "POST", changes: ["catalog"],
     domainFunction: "`changeWineList` (`pilot_list_replace`, `pilot_list_remove`, `pilot_list_put_back`)", pages: "`/pilot/list`", assistantCanPropose: false, kinds: [],
     note: "Owner only; replaces, removes or puts back listed wines. No stock change." },

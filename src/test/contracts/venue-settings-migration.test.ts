@@ -27,10 +27,21 @@ describe("migration 0179", () => {
   it("checks a zone name's shape as the app does, in the table and in the command check", () => {
     const shape = "~ '^[A-Z][A-Za-z_]+(/[A-Za-z0-9_+-]+){1,2}$'";
     expect(up.split(shape).length - 1).toBe(2);
+    expect(up).toContain("time_zone !~ '^Etc/'");
+    expect(up).toContain("p !~ '^Etc/'");
+    expect(TIME_ZONE_NAME.source).toContain("(?!Etc\\/)");
     expect(TIME_ZONE_NAME.source.replaceAll("\\/", "/").replace("(?!Etc/)", "").replace("(?:", "(")).toBe(shape.slice(3, -1));
   });
   it("gives nothing a default", () => {
-    expect(between(up, "create table public.pilot_venue_settings", "\n);")).not.toMatch(/\bdefault\b/);
+    expect(between(up, "create table public.pilot_venue_settings", "\n);")).not.toMatch(/\bdefault\b/i);
+  });
+  it("changes nothing before the down file's guard, and locks in the order a save does", () => {
+    const before = down.slice(0, down.indexOf("do $$begin")).replace(/^--.*$/gm, "");
+    expect(before).not.toMatch(/\b(delete|truncate|drop|update|alter)\b/i);
+    expect(before.trim().split("\n")).toEqual([
+      "select scope_internal.grant_membership_gate(true);",
+      "lock table public.pilot_setup_requests,public.pilot_venue_settings in access exclusive mode;",
+    ]);
   });
   it("tests the down file's own guard, word for word", () => {
     const guard = between(down, "do $$begin", "end $$;");

@@ -50,6 +50,7 @@ describe("the wine list page", () => {
     site.routes = { [`GET ${LIST}`]: () => page([row(1)], [], { prices: { currency: null } }) };
     await mount();
     expect(text()).toContain("Choose this venue's currency before you add prices.");
+    expect([...document.querySelectorAll("a")].find((link) => link.textContent === "Open venue settings")?.getAttribute("href")).toBe(`/pilot/setup/venue?${new URLSearchParams(scope)}`);
     expect(button("Set prices for")?.disabled).toBe(true);
   });
 

@@ -13,10 +13,19 @@ export type Sent<T> =
   | { ok: true; data: T }
   | { ok: false; status: number; code: string; message: string };
 
-const OFFLINE = "We couldn't reach Terroir. Check the connection and try again. Nothing new was saved unless the page says so.";
+// A send with no answer may have been saved, so its words never say that it was not. A read saves nothing.
+const NO_ANSWER = {
+  send: "We couldn't reach Terroir, so we don't know if this was saved. Check the connection and send it again; nothing is saved twice.",
+  read: "We couldn't reach Terroir. Check the connection and try again.",
+};
+export const UNREADABLE = {
+  send: "Terroir sent an answer this page can't read, so we don't know if this was saved. Send it again from this screen; nothing is saved twice.",
+  read: "Terroir sent an answer this page can't read.",
+};
 
 /** Sends one request and reads the route's `{ code, message }` refusal shape. Never throws. */
 export async function sendSetup<T>(url: string, schema: z.ZodType<T>, options: { body?: unknown; signal?: AbortSignal } = {}): Promise<Sent<T>> {
+  const kind = options.body === undefined ? "read" : "send";
   try {
     const response = await (options.body === undefined
       ? readFetch(url, { cache: "no-store", signal: options.signal })
@@ -24,14 +33,14 @@ export async function sendSetup<T>(url: string, schema: z.ZodType<T>, options: {
     const payload: unknown = await response.json().catch(() => null);
     if (response.ok) {
       const parsed = schema.safeParse(payload);
-      return parsed.success ? { ok: true, data: parsed.data } : { ok: false, status: 502, code: "SETUP_UNREADABLE", message: "Terroir sent an answer this page can't read. Reload to see what was saved." };
+      return parsed.success ? { ok: true, data: parsed.data } : { ok: false, status: 502, code: "SETUP_UNREADABLE", message: UNREADABLE[kind] };
     }
     const body = (payload && typeof payload === "object" ? payload : {}) as { code?: unknown; message?: unknown; error?: unknown };
     const message = typeof body.message === "string" ? body.message : typeof body.error === "string" ? body.error : response.status === 401 ? "Sign in again to continue." : "Setup is unavailable right now. Try again in a moment.";
     return { ok: false, status: response.status, code: typeof body.code === "string" ? body.code : `HTTP_${response.status}`, message };
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") return { ok: false, status: 0, code: "ABORTED", message: "" };
-    return { ok: false, status: 0, code: "OFFLINE", message: OFFLINE };
+    return { ok: false, status: 0, code: "OFFLINE", message: NO_ANSWER[kind] };
   }
 }
 
@@ -81,8 +90,13 @@ export function finishRequestKey(account: string, slot: string, sentKey?: string
  * a timeout, a busy or failed server, or an answer the page could not read.
  */
 export function settleRequestKey(account: string, slot: string, sent: Sent<unknown>, sentKey?: string): void {
-  if (!sent.ok && (sent.status === 0 || sent.status === 401 || sent.status === 408 || sent.status === 429 || sent.status >= 500)) return;
+  if (outcomeUnknown(sent)) return;
   finishRequestKey(account, slot, sentKey);
+}
+
+/** Whether the change may or may not have been saved: the answer neither confirms nor refuses it. */
+export function outcomeUnknown(sent: Sent<unknown>): boolean {
+  return !sent.ok && (sent.status === 0 || sent.status === 401 || sent.status === 408 || sent.status === 429 || sent.status >= 500);
 }
 
 export function readDraft(account: string, slot: string): string | null {

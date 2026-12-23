@@ -63,7 +63,7 @@ export function setupErrorResponse(error: unknown): Response {
   if (error instanceof SetupUnavailable && error.retryable) {
     return Response.json({ code: "SETUP_BUSY", message: "The restaurant was busy for a moment. Send it again; nothing is saved twice." }, { status: 503, headers: { ...NO_STORE, "Retry-After": "1" } });
   }
-  return Response.json({ code: "SETUP_UNAVAILABLE", message: "We couldn't confirm that change. Reload to see what was saved, then try again." }, { status: 503, headers: NO_STORE });
+  return Response.json({ code: "SETUP_UNAVAILABLE", message: "We couldn't confirm that. Try again from this screen; nothing is saved twice." }, { status: 503, headers: NO_STORE });
 }
 
 export class SetupInputError extends Error {

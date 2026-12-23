@@ -40,7 +40,15 @@ describe("venue settings adapter", () => {
   it("does not guess when the answer is unknown", async () => {
     await expect(readVenueSettings(database(failure("XX000", "boom")).client, scope)).rejects.toBeInstanceOf(SetupUnavailable);
     await expect(readVenueSettings(database({ data: { ...stored, currency: undefined }, error: null }).client, scope)).rejects.toBeInstanceOf(SetupUnavailable);
-    await expect(saveVenueSettings(database(...Array.from({ length: 4 }, () => failure("40001", "x"))).client, input, quick)).rejects.toMatchObject({ retryable: true });
+    const busy = database(...Array.from({ length: 5 }, () => failure("40001", "x")));
+    await expect(saveVenueSettings(busy.client, input, quick)).rejects.toMatchObject({ retryable: true });
+    expect(busy.rpc).toHaveBeenCalledTimes(4);
+  });
+  it.each<[string, object]>([["another venue", { venueId: id(3) }], ["other values", { currency: "USD" }], ["an impossible version", { settingsVersion: 7 }]])("does not take %s as proof of a save", async (_name, change) => {
+    await expect(saveVenueSettings(database({ data: { ...saved, ...change }, error: null }).client, input, quick)).rejects.toMatchObject({ name: "SetupUnavailable", retryable: false });
+  });
+  it.each([{ venueId: id(3) }, { businessId: id(3) }])("does not answer with the settings of another place %j", async (change) => {
+    await expect(readVenueSettings(database({ data: { ...stored, ...change }, error: null }).client, scope)).rejects.toBeInstanceOf(SetupUnavailable);
   });
   it("answers the currency port with the stored currency, not set, or a failure", async () => {
     expect(await venueCurrencyReader(database({ data: { ...stored, currency: "GBP", settingsVersion: 1 }, error: null }).client)(scope)).toEqual({ kind: "set", currency: "GBP" });

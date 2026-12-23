@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { currencyCanBeCleared, currencyChoices, venueSettingsSchema } from "./contract";
 import { venueCurrencyOf } from "./currency-port";
-import { saveVenueSettingsRequestSchema } from "./save-request";
+import { matchesSave, saveVenueSettingsRequestSchema } from "./save-request";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const settings = { timeZone: "Europe/Paris", dayStartHour: 0, currency: "EUR" };
@@ -37,6 +37,23 @@ describe("venue settings contract", () => {
   });
 });
 
+describe("whether an answer belongs to a save", () => {
+  const sent = saveVenueSettingsRequestSchema.parse({ ...request, expectedVersion: 2 });
+  const answer = { version: 1, kind: "venue_settings", businessId: id(2), venueId: id(3), settingsVersion: 3, ...sent.settings, outcome: "saved", replayed: false } as const;
+  it("accepts the next version when saved, and the same version when nothing changed", () => {
+    expect(matchesSave(sent, answer)).toBe(true);
+    expect(matchesSave(sent, { ...answer, replayed: true })).toBe(true);
+    expect(matchesSave(sent, { ...answer, outcome: "unchanged", settingsVersion: 2 })).toBe(true);
+  });
+  it.each<[string, object]>([
+    ["another business", { businessId: id(8) }], ["another venue", { venueId: id(8) }], ["another zone", { timeZone: "Europe/Rome" }],
+    ["another hour", { dayStartHour: 5 }], ["another currency", { currency: "USD" }], ["a currency nobody chose", { currency: null }],
+    ["a skipped version", { settingsVersion: 4 }], ["the old version as saved", { settingsVersion: 2 }], ["a new version as unchanged", { outcome: "unchanged" }],
+  ])("refuses %s", (_name, change) => {
+    expect(matchesSave(sent, { ...answer, ...change })).toBe(false);
+  });
+});
+
 describe("which currency can be chosen", () => {
   it("any, while nothing is recorded", () => {
     expect(currencyChoices("USD", [])).toHaveLength(7);
@@ -52,7 +69,8 @@ describe("which currency can be chosen", () => {
     expect(currencyChoices("USD", ["EUR", "USD"])).toEqual(["USD"]);
     expect(currencyCanBeCleared("USD", ["USD"])).toBe(false);
   });
-  it("lets a venue move to the one currency all its costs are in", () => {
+  it("lets an owner correct a wrong choice: the venue may move to the one currency all its costs are in", () => {
     expect(currencyChoices("USD", ["EUR"])).toEqual(["USD", "EUR"]);
+    expect(currencyChoices("USD", ["EUR", "GBP"])).toEqual(["USD"]);
   });
 });

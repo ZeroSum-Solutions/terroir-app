@@ -2,32 +2,24 @@ import {
   saveVenueSettingsResultSchema, venueSettingsViewSchema,
   type SaveVenueSettingsResult, type VenueSettingsView,
 } from "@/domains/pilot/venue-settings/contract";
-import type { VenueSettingsValues } from "@/domains/pilot/venue-settings/save-request";
+import { matchesSave, sameScope, type SaveVenueSettingsRequest } from "@/domains/pilot/venue-settings/save-request";
 import type { VenueScope } from "@/domains/pilot/venue-settings/currency-port";
 
-import { requestKeyFor, sendSetup, settleRequestKey } from "../setup-api";
+import { sendSetup, UNREADABLE, type Sent } from "../setup-api";
 
 export const VENUE_SETTINGS_API = "/api/pilot/setup/venue-settings";
-export const settingsUrl = (scope: VenueScope) => `${VENUE_SETTINGS_API}?${new URLSearchParams({ businessId: scope.businessId, venueId: scope.venueId })}`;
+const unreadable = (kind: keyof typeof UNREADABLE) => ({ ok: false, status: 502, code: "SETUP_UNREADABLE", message: UNREADABLE[kind] }) as const;
 
-export type SaveAnswer =
-  | { ok: true; data: SaveVenueSettingsResult }
-  | { ok: false; status: number; code: string; message: string; current: VenueSettingsView | null };
+/** What is stored now. Settings of another venue, or read for another account than the one named, are never given back. */
+export async function readSettings(scope: VenueScope, account: string | null, signal?: AbortSignal): Promise<Sent<VenueSettingsView>> {
+  const query = new URLSearchParams({ businessId: scope.businessId, venueId: scope.venueId });
+  const sent = await sendSetup(`${VENUE_SETTINGS_API}?${query}`, venueSettingsViewSchema, { signal });
+  if (!sent.ok) return sent;
+  return sameScope(scope, sent.data) && (account === null || sent.data.accountId === account) ? sent : unreadable("read");
+}
 
-/**
- * Sends the settings a person confirmed. A retry of the same values from the same version reuses its request key, so a
- * lost answer is given again instead of being saved twice. A refusal that depends on what is stored comes with it.
- */
-export async function sendVenueSettings(account: string, scope: VenueScope, expectedVersion: number, settings: VenueSettingsValues, stillHere: () => boolean): Promise<SaveAnswer | null> {
-  const slot = `venue-settings:${scope.venueId}`;
-  const body = { businessId: scope.businessId, venueId: scope.venueId, expectedVersion, settings };
-  const sent = await sendSetup(VENUE_SETTINGS_API, saveVenueSettingsResultSchema, { body: { ...body, requestKey: requestKeyFor(account, slot, body) } });
-  if (!stillHere()) return null;
-  settleRequestKey(account, slot, sent);
-  if (sent.ok) return sent;
-  if (sent.code !== "VENUE_SETTINGS_STALE" && sent.code !== "VENUE_CURRENCY_IN_USE") return { ...sent, current: null };
-  // What is stored now, read after the refusal. Settings of another account are never shown here.
-  const read = await sendSetup(settingsUrl(scope), venueSettingsViewSchema);
-  if (!stillHere()) return null;
-  return { ...sent, current: read.ok && read.data.accountId === account ? read.data : null };
+/** Sends one save. A success that does not match it confirms nothing, so the outcome stays unknown. */
+export async function sendSave(request: SaveVenueSettingsRequest): Promise<Sent<SaveVenueSettingsResult>> {
+  const sent = await sendSetup(VENUE_SETTINGS_API, saveVenueSettingsResultSchema, { body: request });
+  return sent.ok && !matchesSave(request, sent.data) ? unreadable("send") : sent;
 }

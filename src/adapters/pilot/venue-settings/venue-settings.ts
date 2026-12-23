@@ -6,7 +6,7 @@ import {
   isVenueSettingsRefusal, saveVenueSettingsResultSchema, venueSettingsSchema,
   type SaveVenueSettingsResult, type VenueSettings, type VenueSettingsRefusalCode,
 } from "@/domains/pilot/venue-settings/contract";
-import type { SaveVenueSettingsRequest } from "@/domains/pilot/venue-settings/save-request";
+import { matchesSave, sameScope, type SaveVenueSettingsRequest } from "@/domains/pilot/venue-settings/save-request";
 import { venueCurrencyOf, type VenueCurrencyReader, type VenueScope } from "@/domains/pilot/venue-settings/currency-port";
 
 /** A refusal the database raised on purpose; the route answers its status and plain message. */
@@ -51,16 +51,23 @@ async function call<T>(client: ReceivingDb, name: string, args: Record<string, u
   }
 }
 
-export function readVenueSettings(client: ReceivingDb, scope: VenueScope, options?: SetupRpcOptions): Promise<VenueSettings> {
-  return call(client, "pilot_read_venue_settings", { p_business_id: scope.businessId, p_venue_id: scope.venueId }, venueSettingsSchema, options);
+export async function readVenueSettings(client: ReceivingDb, scope: VenueScope, options?: SetupRpcOptions): Promise<VenueSettings> {
+  const settings = await call(client, "pilot_read_venue_settings", { p_business_id: scope.businessId, p_venue_id: scope.venueId }, venueSettingsSchema, options);
+  if (!sameScope(scope, settings)) throw new SetupUnavailable(false);
+  return settings;
 }
 
-/** Saves all three settings, made from the version the person was looking at. */
-export function saveVenueSettings(client: ReceivingDb, input: SaveVenueSettingsRequest, options?: SetupRpcOptions): Promise<SaveVenueSettingsResult> {
-  return call(client, "pilot_setup_save_venue_settings", {
+/**
+ * Saves all three settings, made from the version the person was looking at. An answer that does not match what was
+ * sent proves nothing, so it is reported as an unknown outcome.
+ */
+export async function saveVenueSettings(client: ReceivingDb, input: SaveVenueSettingsRequest, options?: SetupRpcOptions): Promise<SaveVenueSettingsResult> {
+  const result = await call(client, "pilot_setup_save_venue_settings", {
     p_request_key: input.requestKey, p_business_id: input.businessId, p_venue_id: input.venueId,
     p_expected_version: input.expectedVersion, p_settings: input.settings,
   }, saveVenueSettingsResultSchema, options);
+  if (!matchesSave(input, result)) throw new SetupUnavailable(false);
+  return result;
 }
 
 /** The currency port over the signed-in person's own session. */

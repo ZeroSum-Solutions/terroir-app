@@ -27,6 +27,7 @@ describe("reading venue settings", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toEqual({ ...stored, accountId: USER });
+    expect(mocks.rpc.mock.calls).toEqual([["pilot_read_venue_settings", { p_business_id: id(1), p_venue_id: id(2) }]]);
   });
   it.each(["", `?businessId=${id(1)}`, `?businessId=${id(1)}&venueId=x`, `?businessId=${id(1)}&venueId=${id(2)}&venueId=${id(3)}`, `?businessId=${id(1)}&venueId=${id(2)}&actor=1`])("refuses the address %j", async (query) => {
     expect((await get(query)).status).toBe(400);
@@ -51,9 +52,15 @@ describe("saving venue settings", () => {
     const response = await post(body);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(saved);
+    expect(mocks.rpc.mock.calls).toEqual([["pilot_setup_save_venue_settings", { p_request_key: id(9), p_business_id: id(1), p_venue_id: id(2), p_expected_version: 0, p_settings: body.settings }]]);
   });
-  it("refuses a zone that does not exist before the database", async () => {
+  it("lets the database decide whether a zone exists, so a stored one never blocks another change", async () => {
+    mocks.rpc.mockResolvedValue(refused("22023", "SETUP_REQUEST_INVALID"));
     expect((await post({ ...body, settings: { ...body.settings, timeZone: "Mars/Olympus" } })).status).toBe(400);
+    expect(mocks.rpc).toHaveBeenCalledTimes(1);
+  });
+  it("refuses what cannot be a zone, and a stray address, before the database", async () => {
+    expect((await post({ ...body, settings: { ...body.settings, timeZone: "UTC" } })).status).toBe(400);
     expect((await post(body, "?venueId=x")).status).toBe(400);
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
@@ -71,5 +78,14 @@ describe("saving venue settings", () => {
     mocks.rpc.mockResolvedValue(refused("PT409", "VENUE_SETTINGS_STALE"));
     mocks.getUser.mockResolvedValueOnce({ data: { user: { id: USER } }, error: null }).mockResolvedValueOnce({ data: { user: { id: id(91) } }, error: null });
     expect((await post(body)).status).toBe(401);
+  });
+  it("does not say saved when the session changed after a save, and gives the same answer to the same request later", async () => {
+    mocks.rpc.mockResolvedValueOnce({ data: saved, error: null }).mockResolvedValueOnce({ data: { ...saved, replayed: true }, error: null });
+    mocks.getUser.mockResolvedValueOnce({ data: { user: { id: USER } }, error: null }).mockResolvedValueOnce({ data: { user: { id: id(91) } }, error: null });
+    const lost = await post(body);
+    expect(lost.status).toBe(401);
+    expect(JSON.stringify(await lost.json())).not.toContain("saved");
+    expect(await (await post(body)).json()).toEqual({ ...saved, replayed: true });
+    expect(mocks.rpc.mock.calls[1]).toEqual(mocks.rpc.mock.calls[0]);
   });
 });

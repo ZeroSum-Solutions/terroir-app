@@ -142,7 +142,7 @@ export function ListWorkspace({ venue, checks }: { venue: VenueChoice; checks: n
 
       {editing || !page ? null : <>
         {canEdit && page.prices.currency === null ? <div className={CARD}><p className="text-control">Choose this venue&apos;s currency before you add prices.</p>
-          <Link href="/pilot/setup" className="mt-xs inline-flex min-h-11 items-center text-control underline focus-ring">Open setup</Link></div> : null}
+          <Link href={`/pilot/setup/venue?${new URLSearchParams(venue)}`} className="mt-xs inline-flex min-h-11 items-center text-control underline focus-ring">Open venue settings</Link></div> : null}
         <div className="grid gap-sm">
           <label className="block text-control">Search the list<input type="search" className={INPUT} maxLength={LIST_SEARCH_LIMIT} value={list.typed} placeholder="Producer, wine, vintage or size" onChange={(event) => list.setTyped(event.target.value)} /></label>
           {canEdit ? (
