@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { custodyId, custodyScopeSchema, sameScope, type CustodyScope } from "./contract";
 import { serviceReceiptSchema } from "./physical-command";
-import { readPhysicalJournalSnapshot, type PhysicalJournal } from "./physical-recovery";
+import { readPhysicalJournalSnapshot, type PhysicalJournal, type PhysicalSnapshot } from "./physical-recovery";
 import { canonicalPhysicalRequest, matchesPhysicalReceipt, physicalRequestSchema, type PhysicalRequest } from "./physical-request";
+import { applyAnswer, noteConfirmed, type AnswerEffect, type ServiceAnswer } from "./service-attempts";
 import { compReasonSchema, createPourCompCommand, lossNoteSchema, type CompReason } from "./write-off";
 
 /**
@@ -100,6 +101,17 @@ export function syncSent(storage: SentStorage | null, user: string, scope: Custo
   }
   return readSent(storage, user, scope);
 }
+/**
+ * Settles an entry, in the caller's stock turn. Every receipt goes through here, from the server or found in the
+ * history: the journal first, then its record, then the note other tabs hear. `note` is null unless it is recorded.
+ */
+export function settleAnswer(storage: SentStorage | null, stored: PhysicalSnapshot, sent: PhysicalSnapshot, answer: ServiceAnswer): { effect: AnswerEffect; snapshot: PhysicalSnapshot; note: string | null } {
+  const result = applyAnswer(storage, stored, sent, answer);
+  if (answer.kind !== "confirmed") return { ...result, note: null };
+  const { request } = sent.journal!;
+  try { syncSent(storage, request.actorUserId, request.scope); } catch { /* The journal has the answer; it is copied again before anything takes its place. */ }
+  return { ...result, note: noteConfirmed(storage, request) };
+}
 /** Whether the journal holds an answer that hasn't been copied yet. */
 export function syncNeeded(storage: SentStorage | null, user: string, scope: CustodyScope): boolean {
   const journal = readJournal(storage, user, scope);
@@ -118,6 +130,10 @@ export function markRequest(record: SentRecord): PhysicalRequest | null {
 function holdsMark(record: SentRecord, journal: PhysicalJournal | null): boolean {
   const mark = journal?.request.action === "comp" ? markRequest(record) : null;
   return !!mark && sameRequest(mark, journal!.request);
+}
+/** What is kept for this request: the entry itself, or the pour it marks. */
+export function recordFor(records: SentRecord[], request: PhysicalRequest): SentRecord | undefined {
+  return records.find(record => { const own = request.action === "comp" ? markRequest(record) : record.request; return !!own && sameRequest(own, request); });
 }
 /** `unsent`: the pour is recorded and its mark was never sent. `closed`: marked, left as an ordinary pour, or refused and cleared. */
 export type MarkStage = "pour-unanswered" | "unsent" | "waiting" | "refused" | "closed";
@@ -177,9 +193,10 @@ export function noteAttempt(storage: SentStorage | null, request: PhysicalReques
     write(storage!, { ...record, attempt }); return "noted";
   } catch { return "failed"; }
 }
-/** Forgets an operation the server refused, just before its refusal is cleared from the journal. `false`: it is still kept. */
+/** Lets go of what is kept for a refused request, just before the journal clears it. A mark is closed; its pour stays. `false`: it is still kept. */
 export function dropRefusedSent(storage: SentStorage | null, request: PhysicalRequest): boolean {
   try {
+    if (request.action === "comp") { const record = recordFor(readSent(storage, request.actorUserId, request.scope).records, request); return !record || closeMark(storage, record, "refused") === "closed"; }
     const journal = readJournal(storage, request.actorUserId, request.scope);
     if (!journal || !sameRequest(journal.request, request) || !refusedBy(journal)) return false;
     storage!.removeItem(keyOf(request)); return storage!.getItem(keyOf(request)) === null;
@@ -197,7 +214,7 @@ const find = (storage: SentStorage | null, record: SentRecord) => findRequest(st
  */
 export function markState(storage: SentStorage | null, request: PhysicalRequest): "open" | "left" | "closed" | "failed" {
   try {
-    const record = syncSent(storage, request.actorUserId, request.scope).records.find(item => { const mark = markRequest(item); return !!mark && sameRequest(mark, request); });
+    const record = recordFor(syncSent(storage, request.actorUserId, request.scope).records, request);
     return !record ? "closed" : record.outcome === "left" ? "left" : record.outcome ? "closed" : "open";
   } catch { return "failed"; }
 }

@@ -6,7 +6,6 @@ import { readServiceFormSnapshot, saveServiceFormAgainst, serviceFormKey, servic
 import { readPhysicalJournalSnapshot } from "@/domains/custody/physical-recovery";
 import { readSent, withAnswers } from "@/domains/custody/service-sent";
 import { entryRecorded } from "./write-off/entry-state";
-import { sentStorage } from "./write-off/use-service-sent";
 import { useWorkspaceAccess } from "./workspace-access";
 import { operationStorage } from "./use-physical-operation";
 
@@ -23,7 +22,7 @@ function interruptsEntry(shown: ServiceForm, stored: ServiceForm | null, identit
   try {
     const journal = readPhysicalJournalSnapshot(operationStorage(), identity.actorUserId, identity.scope, "service").journal;
     // A mark still to be made is kept with what was sent, not in this entry.
-    return !entryRecorded(mine, { journal, records: withAnswers(readSent(sentStorage(), identity.actorUserId, identity.scope).records, journal) });
+    return !entryRecorded(mine, { journal, records: withAnswers(readSent(operationStorage(), identity.actorUserId, identity.scope).records, journal) });
   } catch { return true; } // Nothing proves it was recorded, so it is still an entry being filled in.
 }
 

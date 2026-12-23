@@ -4,16 +4,15 @@ import { startTransition, useCallback, useEffect, useMemo, useRef, useState } fr
 import type { AvailabilityReadState } from "@/domains/custody/availability";
 import type { CustodyScope } from "@/domains/custody/contract";
 import type { PhysicalJournal } from "@/domains/custody/physical-recovery";
-import { markOpen, markStage, parseSent, sentRaw, syncNeeded, syncSent, unanswered, withAnswers, type SentRecord, type SentStorage } from "@/domains/custody/service-sent";
+import { markOpen, markStage, parseSent, sentRaw, syncNeeded, syncSent, unanswered, withAnswers, type SentRecord } from "@/domains/custody/service-sent";
 import { takeStockTurn } from "@/domains/custody/stock-turn";
-
-export function sentStorage(): SentStorage | null { try { return window.localStorage; } catch { return null; } }
+import { operationStorage } from "../use-physical-operation";
 
 /** The operations kept on this device, always as stored now, with the answers the journal shown here adds. */
 export function useServiceSent(actorUserId: string, { actorId, tenantId, venueId }: CustodyScope, journal: PhysicalJournal | null) {
   const scope = useMemo(() => ({ actorId, tenantId, venueId }), [actorId, tenantId, venueId]);
   const owner = `${actorUserId}:${actorId}:${tenantId}:${venueId}`;
-  const snapshot = useCallback(() => { try { return sentRaw(sentStorage(), actorUserId, scope); } catch { return "[]"; } }, [actorUserId, scope]);
+  const snapshot = useCallback(() => { try { return sentRaw(operationStorage(), actorUserId, scope); } catch { return "[]"; } }, [actorUserId, scope]);
   const [stored, setStored] = useState(() => ({ owner, raw: snapshot() }));
   if (stored.owner !== owner) setStored({ owner, raw: snapshot() });
   const raw = stored.owner === owner ? stored.raw : "[]";
@@ -26,9 +25,9 @@ export function useServiceSent(actorUserId: string, { actorId, tenantId, venueId
     let gone = false;
     void (async () => {
       try {
-        if (!syncNeeded(sentStorage(), actorUserId, scope)) return;
+        if (!syncNeeded(operationStorage(), actorUserId, scope)) return;
         const turn = await takeStockTurn(actorUserId, scope);
-        try { if (!gone && turn.state === "held") syncSent(sentStorage(), actorUserId, scope); } finally { turn.release(); }
+        try { if (!gone && turn.state === "held") syncSent(operationStorage(), actorUserId, scope); } finally { turn.release(); }
         if (!gone) startTransition(changed);
       } catch { /* The next send copies it first, or isn't sent. */ }
     })();

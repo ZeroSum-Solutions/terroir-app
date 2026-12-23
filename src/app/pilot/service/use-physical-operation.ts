@@ -3,13 +3,14 @@ import {startTransition,useCallback,useEffect,useRef,useState,useLayoutEffect} f
 import type {StockWorkspace} from "@/domains/custody/stock-read";
 import {prepareCountDispatch,countDispatchCurrent} from "@/domains/custody/count-dispatch";
 import {canonicalPhysicalRequest,type PhysicalRequest} from "@/domains/custody/physical-request";
-import {applyAnswer,beginAttempt,beginClearing,endClearing,isConfirmedKey,noteConfirmed,readLastConfirmed,startClearWait,undoAttempt,type AnswerEffect,type ClearReason,type ServiceAnswer} from "@/domains/custody/service-attempts";
+import {beginAttempt,beginClearing,endClearing,isConfirmedKey,noteConfirmed,readLastConfirmed,startClearWait,undoAttempt,type AnswerEffect,type ClearReason,type ServiceAnswer} from "@/domains/custody/service-attempts";
+import {settleAnswer,type SentStorage} from "@/domains/custody/service-sent";
 import {assertPhysicalSnapshot,clearPhysicalSnapshot,settlePhysicalSnapshot,readPhysicalJournalSnapshot,physicalRecoveryKey,type PhysicalSnapshot,type PhysicalJournal,type RecoveryStorage} from "@/domains/custody/physical-recovery";
 import {stockTurnsSupported,waitForStockTurn} from "@/domains/custody/stock-turn";
 import {useWorkspaceAccess} from "./workspace-access";
 import {sendPhysicalRequest} from "./physical-client-api";
 import {ANSWER_WAITS,CLEARED,CLEARED_RECORDED,CLEARING_LEFT,COMP_DISCARDED,COMP_NOTICE,FOUND_RECORDED,RECORDED_AFTER_ALL,RECORDING_OFF,REFUSED,REFUSED_AGAIN,SETUP_CLEARED,SETUP_DISCARDED,SETUP_REFUSED,UNCONFIRMED} from "./write-off/write-off-words";
-export function operationStorage():RecoveryStorage|null{try{return window.localStorage;}catch{return null;}}
+export function operationStorage():SentStorage|null{try{return window.localStorage;}catch{return null;}}
 const canonical=canonicalPhysicalRequest;
 /** What to say about a service entry as stored now. */
 function serviceNotice(journal:PhysicalJournal,effect:AnswerEffect,refused:boolean):string{
@@ -66,7 +67,7 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
  },[actorUserId,actorId,tenantId,venueId,channel,adopt]);
  useEffect(()=>{if(accessCurrent()){busyRef.current=false;startTransition(()=>{setBusy(false);setNotice(shown=>shown==="Sending…"?UNCONFIRMED:shown);adopt();});}},[accessCurrent,adopt]);
  function restore(token:PhysicalSnapshot,storage:RecoveryStorage|null){assertPhysicalSnapshot(storage,token);snapshot.current=token;setPresentation({journal:token.journal,snapshot:token});}
- function recorded(request:PhysicalRequest){const storage=operationStorage();const note=noteConfirmed(storage,request);confirmedRef.current=readLastConfirmed(storage,actorUserId,{actorId,tenantId,venueId});setLastConfirmed(note);}
+ function recorded(note:string){confirmedRef.current=readLastConfirmed(operationStorage(),actorUserId,{actorId,tenantId,venueId});setLastConfirmed(note);}
  const idle=()=>{busyRef.current=false;setBusy(false);};
  /**
   * True only when this very request was answered as recorded, to the window that is still waiting for it. For a service
@@ -94,11 +95,11 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
    if(outcome.kind==="blocked"){if(!back)throw new Error("dispatch_blocked");const stored=readPhysicalJournalSnapshot(storage,actorUserId,{actorId,tenantId,venueId},channel);restore(stored,storage);setNotice("");return;}
    // Tabs settle in turn too; this one gave its own turn up when the request left. The answer is kept here until it has
    // one, and what is stored is read again then: another tab may have sent the request again meanwhile.
-   const turn=await waitForStockTurn(actorUserId,{actorId,tenantId,venueId},current,()=>setNotice(ANSWER_WAITS));if(!turn)return;let effect:AnswerEffect,next:PhysicalSnapshot;
+   const turn=await waitForStockTurn(actorUserId,{actorId,tenantId,venueId},current,()=>setNotice(ANSWER_WAITS));if(!turn)return;let effect:AnswerEffect,next:PhysicalSnapshot,note:string|null;
    try{
     if(turn.state!=="held"){setNotice(RECORDING_OFF);return;}
-    ({effect,snapshot:next}=applyAnswer(storage,readPhysicalJournalSnapshot(storage,actorUserId,{actorId,tenantId,venueId},channel),sent,outcome as ServiceAnswer));
-    if(outcome.kind==="confirmed")recorded(request);
+    ({effect,snapshot:next,note}=settleAnswer(storage,readPhysicalJournalSnapshot(storage,actorUserId,{actorId,tenantId,venueId},channel),sent,outcome as ServiceAnswer));
+    if(note!==null)recorded(note);
     restore(next,storage);
    }finally{turn.release();}
    const mine=next.journal?.canonicalRequest===canonical(request),confirmed=outcome.kind==="confirmed"||mine&&next.journal!.status==="confirmed";
@@ -137,11 +138,11 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
   if(!accessCurrent()||busyRef.current||!snapshot.current)return false;
   try{const storage=operationStorage();restore(startClearWait(storage,snapshot.current),storage);return true;}catch{return false;}
  }
- const finishClearing=()=>remove(token=>{const next=endClearing(operationStorage(),token);if(token.journal!.clearing==="recorded")recorded(token.journal!.request);return next;});
+ const finishClearing=()=>remove(token=>{const next=endClearing(operationStorage(),token);if(token.journal!.clearing==="recorded")recorded(noteConfirmed(operationStorage(),token.journal!.request));return next;});
  /** The bottle's history holds the entry: that settles it like the answer that never came. */
  function settleFound(receipt:unknown){
   const token=snapshot.current,storage=operationStorage();if(!accessCurrent()||busyRef.current||!token?.journal)return false;
-  try{const {request}=token.journal,{effect,snapshot:next}=applyAnswer(storage,token,token,{kind:"confirmed",receipt});if(effect!=="confirmed")return false;recorded(request);restore(next,storage);setNotice(FOUND_RECORDED);callback.current(request);return true;}catch{return false;}
+  try{const {request}=token.journal,{effect,snapshot:next,note}=settleAnswer(storage,token,token,{kind:"confirmed",receipt});if(effect!=="confirmed"||note===null)return false;recorded(note);restore(next,storage);setNotice(FOUND_RECORDED);callback.current(request);return true;}catch{return false;}
  }
  function isRetainedCurrent(){try{if(!accessCurrent()||!snapshot.current)return false;assertPhysicalSnapshot(operationStorage(),snapshot.current);return true;}catch{return false;}}
  return {journal,refusal,snapshot:displayedSnapshot,notice:notice||(journal?.clearing?CLEARING_LEFT:journal?.rejected?REFUSED_AGAIN:""),blocked,busy,lastConfirmed,submit,adopt,abandonRejected,startClearing,startWait,finishClearing,settleFound,isRetainedCurrent,pending:journal!==null&&journal.status!=="confirmed"};

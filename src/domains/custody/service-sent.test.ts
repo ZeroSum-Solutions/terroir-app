@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { bottle, id, scope, TestStorage } from "./fixtures.test-helper";
 import { canonicalServicePayload, createServiceCommand, previewServiceCommand, type ServiceCommand } from "./physical-command";
-import { physicalRecoveryKey } from "./physical-recovery";
+import { physicalRecoveryKey, readPhysicalJournalSnapshot } from "./physical-recovery";
 import { canonicalPhysicalRequest, type PhysicalRequest } from "./physical-request";
-import { clearUnreadableSent, closeMark, dropRefusedSent, keepSent, markFrom, markRequest, markStage, markState, noteAttempt, readSent, sentPrefix, syncSent, takeBackSent, type SentRecord } from "./service-sent";
+import { clearUnreadableSent, closeMark, dropRefusedSent, keepSent, markFrom, markRequest, markStage, markState, noteAttempt, readSent, sentPrefix, settleAnswer, syncSent, takeBackSent, type SentRecord } from "./service-sent";
+import { readLastConfirmed } from "./service-attempts";
 import { canonicalPourCompPayload, createDisposalCommand, type PourCompCommand } from "./write-off";
 
 const user = id(90), GUEST = markFrom(id(60), "guest", "  birthday ");
@@ -172,5 +173,25 @@ describe("records that several tabs change", () => {
     const key = `${sentPrefix(user, scope)}${id(50)}`, newer = JSON.stringify({ ...only(), attempt: 3, receipt: pourReceipt(request) }), set = storage.setItem.bind(storage); let done = false;
     storage.setItem = (name, value) => { set(name, value); if (name === key && !done) { done = true; storage.values.set(key, newer); } };
     expect(noteAttempt(storage, request, 1)).toBe("failed"); expect(storage.values.get(key)).toBe(newer);
+  });
+});
+
+describe("one place where an entry is settled", () => {
+  const settle = (request: PhysicalRequest, answer: Parameters<typeof settleAnswer>[3]) => {
+    journal(request, "uncertain"); const sent = readPhysicalJournalSnapshot(storage, user, scope, "service"); return settleAnswer(storage, sent, sent, answer);
+  };
+  it("puts a receipt in the journal, the entry's record and the note for other tabs", () => {
+    keepSent(storage, pour(50), GUEST); const receipt = pourReceipt(pour(50)), { effect, snapshot, note } = settle(pour(50), { kind: "confirmed", receipt });
+    expect(effect).toBe("confirmed"); expect(snapshot.journal?.status).toBe("confirmed"); expect(only().receipt).toEqual(receipt); expect(note).toContain(id(50)); expect(readLastConfirmed(storage, user, scope)).toBe(note);
+  });
+  it("tells no other tab about a refusal, and leaves the entry's record for the person to discard", () => {
+    keepSent(storage, pour(50), GUEST); const { snapshot, note } = settle(pour(50), { kind: "stale" });
+    expect(snapshot.journal?.status).toBe("stale"); expect(note).toBeNull(); expect(readLastConfirmed(storage, user, scope)).toBeNull(); expect(only().receipt).toBeUndefined();
+  });
+  it("still has the answer when the record can't be written, and copies it later", () => {
+    keepSent(storage, pour(50), GUEST); const set = storage.setItem.bind(storage);
+    storage.setItem = (name, value) => { if (name.startsWith(sentPrefix(user, scope))) throw new Error("full"); set(name, value); };
+    expect(settle(pour(50), { kind: "confirmed", receipt: pourReceipt(pour(50)) }).effect).toBe("confirmed"); expect(only().receipt).toBeUndefined();
+    storage.setItem = set; syncSent(storage, user, scope); expect(only().receipt).toBeDefined();
   });
 });
