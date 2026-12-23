@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readFetch } from "@/lib/pilot/read-fetch";
 import { assertCountDispatch, countRequestSha256, type CountDispatch } from "@/domains/custody/count-dispatch";
 import { custodyId, custodyScopeSchema, sameScope, type CustodyScope } from "@/domains/custody/contract";
 import { canonicalPhysicalRequest, matchesPhysicalReceipt, type PhysicalRequest } from "@/domains/custody/physical-request";
@@ -21,7 +22,7 @@ export function scopeQuery(selection?: VenueSelection): string {
 export async function loadStock(selection?: VenueSelection, signal?: AbortSignal, finishedIds: readonly string[] = []): Promise<StockLoad> {
   try {
     const base = scopeQuery(selection), finished = finishedIds.map(id => `bottleId=${encodeURIComponent(id)}`).join("&");
-    const response = await fetch(`/api/pilot/stock${base}${finished ? `${base ? "&" : "?"}${finished}` : ""}`, { signal, cache: "no-store" });
+    const response = await readFetch(`/api/pilot/stock${base}${finished ? `${base ? "&" : "?"}${finished}` : ""}`, { signal, cache: "no-store" });
     if (response.status === 401) return { kind: "signed-out" };
     if (response.status === 403) return { kind: "denied" };
     const body: unknown = await response.json();

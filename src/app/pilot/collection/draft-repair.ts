@@ -1,10 +1,12 @@
 import { collectionAccessSchema, type CollectionWorkspace } from "@/domains/pilot/collection/contract";
 import { collectionStorageKey, readCollectionJournal, type CollectionStorage } from "@/domains/pilot/collection/recovery";
+import { readFetch } from "@/lib/pilot/read-fetch";
 
 /** Preserve the exact unreadable bytes before a user-requested reset of one verified draft key. */
 export async function preserveAndResetCollectionDraft(data: CollectionWorkspace, kind: "form" | "bottle-form",
   expectedRaw: string, replacement: string, storage: CollectionStorage, signal: AbortSignal) {
-  const response = await fetch(`/api/pilot/collection?tenantId=${encodeURIComponent(data.scope.tenantId)}&view=recovery-access`,
+  if (signal.aborted) throw new Error("draft_repair_scope_denied");
+  const response = await readFetch(`/api/pilot/collection?tenantId=${encodeURIComponent(data.scope.tenantId)}&view=recovery-access`,
     { cache: "no-store", credentials: "same-origin", signal });
   const current = collectionAccessSchema.safeParse(await response.json());
   if (signal.aborted || !response.ok || !current.success || current.data.actorUserId !== data.actorUserId
