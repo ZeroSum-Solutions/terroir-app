@@ -45,6 +45,21 @@ describe("trusted client address", () => {
     expect(read({ "x-real-ip": "::ffff:cb00:7109" })).toBe("203.0.113.9");
   });
 
+  it.each(["x-real-ip", "cf-connecting-ip"])("refuses %s when it was sent twice or holds a list", (name) => {
+    configure(name);
+    const repeated = new Headers({ [name]: "203.0.113.9" });
+    repeated.append(name, "198.51.100.7");
+    expect(trustedClientAddress(repeated)).toBeNull();
+    expect(read({ [name]: "203.0.113.9," })).toBeNull();
+  });
+
+  it("tells the devices of a Tailscale network apart, but no other private network's addresses", () => {
+    const device = read({ "x-real-ip": "fd7a:115c:a1e0:ab12::1" });
+    expect(read({ "x-real-ip": "fd7a:115c:a1e0:ab12::2" })).not.toBe(device);
+    expect(read({ "x-real-ip": "FD7A:115C:A1E0:AB12:0:0:0:1" })).toBe(device);
+    expect(read({ "x-real-ip": "fd7a:115c:a1e1:ab12::1" })).toBe(read({ "x-real-ip": "fd7a:115c:a1e1:ab12::2" }));
+  });
+
   it("refuses a zone suffix and an oversized value", () => {
     expect(read({ "x-real-ip": "fe80::1%eth0" })).toBeNull();
     expect(read({ "x-real-ip": "1".repeat(500) })).toBeNull();
