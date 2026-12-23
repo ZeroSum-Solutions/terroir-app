@@ -17,10 +17,16 @@ describe("business POS admission",()=>{
   for(const error of [new StockTooLargeError(),new PosWindowTooLarge("pos_read_too_large")]){mocks.read.mockRejectedValueOnce(error);const r=await get();expect(r.status).toBe(413);expect(await r.json()).toEqual({message:expect.stringContaining("Trying again won’t help"),actorUserId,scope});}
   mocks.read.mockRejectedValueOnce(new Error("pos_read_unavailable"));expect((await get()).status).toBe(503);
  });
- it("names nobody as allowed when access was withdrawn during a read that is too large, or can't be checked again",async()=>{
+ it("answers 403 once sales access is confirmed gone during a read, also one that is too large",async()=>{
+  const gone=new Error("pos_read_denied");mocks.read.mockRejectedValueOnce(gone);const answers=[await GET(request())];
+  for(const error of [new StockTooLargeError(),new PosWindowTooLarge("pos_read_too_large")]){mocks.read.mockRejectedValueOnce(error);mocks.fresh.mockRejectedValueOnce(gone);answers.push(await GET(request()));expect(mocks.fresh).toHaveBeenLastCalledWith({},scope);}
+  for(const r of answers){expect(r.status).toBe(403);expect(r.headers.get("cache-control")).toBe("no-store");expect(await r.text()).not.toContain(actorUserId);}
+ });
+ it("doesn't call a failed access lookup a refusal, and names nobody as allowed",async()=>{
+  const failed=new Error("pos_access_unavailable");mocks.read.mockRejectedValueOnce(failed);expect((await GET(request())).status).toBe(503);
   for(const error of [new StockTooLargeError(),new PosWindowTooLarge("pos_read_too_large")]){
-   mocks.read.mockRejectedValueOnce(error);mocks.fresh.mockRejectedValueOnce(new Error("pos_read_denied"));const r=await GET(request());
-   expect(r.status).toBe(413);expect(await r.json()).toEqual({message:expect.stringContaining("Trying again won’t help")});expect(mocks.fresh).toHaveBeenLastCalledWith({},scope);
+   mocks.read.mockRejectedValueOnce(error);mocks.fresh.mockRejectedValueOnce(failed);const r=await GET(request());
+   expect(r.status).toBe(413);expect(await r.json()).toEqual({message:expect.stringContaining("Trying again won’t help")});
   }
  });
  it("passes an older period to the read, refuses a bad one, and names the test file tools only when they are on",async()=>{

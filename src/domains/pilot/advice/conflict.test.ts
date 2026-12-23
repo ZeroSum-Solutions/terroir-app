@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adviceConflict, settleAdviceConflict } from "./conflict";
+import { adviceConflict, discardUnreadable, replaceUnreadable, settleAdviceConflict } from "./conflict";
 import { adviceStorageKey, emptyAssertion, type AdviceDraft } from "./recovery";
 import { assertion, id, receipt, scope } from "./fixtures.test-helper";
 
@@ -45,5 +45,24 @@ describe("two versions of the same Discover work", () => {
     expect(shown.bothUnanswered).toBe(true);
     for (const choice of ["saved", "held"] as const) expect(settleAdviceConflict(shown, choice, storage)).toBeNull();
     expect(storage.writes).toBe(0);
+  });
+});
+
+describe("a saved copy that can't be read", () => {
+  /** A browser that refuses to replace the draft itself, or doesn't really keep it. */
+  function browser(raw: string, broken: "throws" | "ignores" | null) {
+    const all = new Map([[key, raw]]);
+    return { all, getItem: (k: string) => all.get(k) ?? null, removeItem: (k: string) => { all.delete(k); }, setItem: (k: string, v: string) => { if (k !== key || !broken) all.set(k, v); else if (broken === "throws") throw new Error("full"); } };
+  }
+  it.each(["throws", "ignores"] as const)("leaves no spare copy when the browser %s the replacement", broken => {
+    const storage = browser("{not a draft", broken); expect(replaceUnreadable(draft("Label A"), "{not a draft", storage)).toBeNull(); expect([...storage.all]).toEqual([[key, "{not a draft"]]);
+  });
+  it("keeps the spare copy when it was replaced", () => {
+    const storage = browser("{not a draft", null); expect(replaceUnreadable(draft("Label A"), "{not a draft", storage)).toEqual(draft("Label A")); expect([...storage.all.values()]).toContain("{not a draft"); expect(storage.all.size).toBe(2);
+  });
+  it("is removed only while it is what the person was told about, and never when it can be read", () => {
+    const storage = browser("{not a draft", null); expect(discardUnreadable(scope, "{other", storage)).toBe(false); expect(storage.all.size).toBe(1);
+    expect(discardUnreadable(scope, "{not a draft", storage)).toBe(true); expect(storage.all.size).toBe(0);
+    const readable = JSON.stringify(draft("Label B")), good = browser(readable, null); expect(discardUnreadable(scope, readable, good)).toBe(false); expect(good.all.get(key)).toBe(readable);
   });
 });

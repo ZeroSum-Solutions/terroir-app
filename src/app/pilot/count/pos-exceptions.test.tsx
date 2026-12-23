@@ -3,6 +3,7 @@ import {createRoot,type Root} from "react-dom/client";
 import {beforeEach,afterEach,describe,it,expect,vi} from "vitest";
 import {PosExceptions} from "./pos-exceptions";
 import {PosPanel} from "./pos-panel";
+import {SALES_REFUSED} from "./pos-api";
 import {exceptionWorkspace} from "@/domains/pilot/pos/exceptions.fixtures.test-helper";
 import {actorUserId,scope,id} from "@/domains/pilot/pos/fixtures.test-helper";
 import {readPosRecovery,savePosDraft} from "@/domains/pilot/pos/recovery";
@@ -36,7 +37,7 @@ describe("read-only reconciliation view",()=>{
  it("never renders zero exceptions for failed reads, revocation or a late old-scope response",async()=>{
   let respond:((r:Response)=>void)|undefined;let call=0;
   const fetch=vi.fn(()=>{call++;if(call===1)return Promise.resolve(Response.json(exceptionWorkspace()));if(call===2)return new Promise<Response>(resolve=>{respond=resolve;});return Promise.resolve(Response.json({actorUserId,scope,permission:false,packages:[],observations:[],events:[],links:[]}));});vi.stubGlobal("fetch",fetch);await panel();expect(container.querySelectorAll("article")).toHaveLength(11);
-  await act(async()=>{window.dispatchEvent(new CustomEvent("terroir:session-changed"));});expect(container.querySelectorAll("article")).toHaveLength(0);expect(container.textContent).toContain("Checking your access");await act(async()=>{window.dispatchEvent(new CustomEvent("terroir:session-changed"));});expect(container.textContent).toContain("Nothing was read");await act(async()=>respond!(Response.json(exceptionWorkspace())));expect(container.querySelectorAll("article")).toHaveLength(0);
+  await act(async()=>{window.dispatchEvent(new CustomEvent("terroir:session-changed"));});expect(container.querySelectorAll("article")).toHaveLength(0);expect(container.textContent).toContain("Checking your access");await act(async()=>{window.dispatchEvent(new CustomEvent("terroir:session-changed"));});expect(container.textContent).toContain(SALES_REFUSED);await act(async()=>respond!(Response.json(exceptionWorkspace())));expect(container.querySelectorAll("article")).toHaveLength(0);
   await act(async()=>root.unmount());root=createRoot(container);vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response("unavailable",{status:503})));await panel();expect(container.textContent).toContain("Sales records couldn’t be loaded");expect(container.textContent).not.toContain("0 records");
  });
 });
