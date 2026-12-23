@@ -391,3 +391,11 @@ describe("a name outside a-z", () => {
     expect((await converse(["I counted 4 bottles of 甲州"], lots([CHABLIS, "Bar"], [KOSHU, "Bar"]))).counts).toEqual([[sealed(2, 4)]]);
   });
 });
+
+describe("another wine named after one was shown for a delivery", () => {
+  it("starts over with that wine, keeps the amount and leaves the first vintage behind", async () => {
+    const { texts, receives } = await converse(["Receive 6 bottles of Chablis 2018", "Chablis", "No, Nebbiolo"], list(CHABLIS, OLD));
+    expect(texts[1]).toContain(ASKED_RECEIVE);
+    expect(receives).toEqual([got(OLD, "6")]);
+  });
+});
