@@ -13,6 +13,7 @@ import { usePublishAssistantEntity } from "@/lib/pilot/assistant-entity";
 import { bottleToAskAbout } from "./ask-bottle";
 import { AvailabilityPanel } from "./availability-panel";
 import { BottleHistory } from "./bottle-history";
+import { LossesPanel } from "./losses/losses-panel";
 import { OperationRecovery } from "./operation-recovery";
 import type { VenueSelection } from "./physical-client-api";
 import { ServiceActionForm, ServiceBottleCard, entryOutdated, type ServiceAction } from "./service-bottle-card";
@@ -58,7 +59,9 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const focusEntry = useRef<string | null>(null);
   // A confirmed request never replaces the aggregate forms record. Another
   // visible window may have added a different form while its ACK was pending.
-  const operation = usePhysicalOperation(data, "service", () => refresh());
+  /** The last entry confirmed while this page was open, so losses read before it say they are behind. */
+  const [lastConfirmed, setLastConfirmed] = useState<string | null>(null);
+  const operation = usePhysicalOperation(data, "service", confirmed => { if (confirmed) setLastConfirmed(confirmed.operationKey); refresh(); });
   const selected = data.bottles.find(({ bottle }) => bottle.bottleId === selectedId);
   const bottleRef = refsFor(data.bottles.map(row => row.bottle.bottleId));
   // Ask Terroir can be asked about the chosen bottle while it is on screen: on its card, or picked here to be moved by someone who can't pour.
@@ -223,5 +226,6 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     {selected && canAct ? null : entryNotice}
     <ServiceMore data={data} canAct={canAct} viewOnly={ability.state === "denied"} setupLots={setupLots} setupDisabled={locked || dirty || finishedEntry} setupHint={dirty || finishedEntry ? "Finish or clear the bottle entry above first." : ""} onPrepare={lotId => void prepare(lotId)}
       places={{ selected: selected ?? null, choices: canAct ? null : data.bottles.filter(row => row.bottle.status === "sealed"), onChoose: id => pick(id), refText: bottleRef, getServiceWork: editor.getServiceWork, locked: baseLocked || anyServiceDraft, lockedHint: anyServiceDraft ? "A bottle entry is still open above. Finish or clear it, or press Done if it’s saved, and then you can change places." : "", onCommitted: refresh, onDirty: setPlacementDirty, needsAttention: placementDirty && (operation.pending || anyServiceDraft) }} />
+    <LossesPanel revision={lastConfirmed} key={`losses:${actorUserId}:${actorId}:${tenantId}:${venueId}`} actorUserId={actorUserId} scope={data.scope} />
   </div>;
 }
