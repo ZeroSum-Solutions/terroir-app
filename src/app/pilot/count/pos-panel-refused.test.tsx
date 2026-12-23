@@ -35,24 +35,25 @@ const SALE=observation.sourceEventId;
 function watch(){const spies=[onStorage("getItem"),onStorage("setItem"),onStorage("removeItem")];return()=>spies.flatMap(spy=>spy.mock.calls.map(([name])=>String(name))).filter(name=>name.startsWith("terroir:pos"));}
 function gone(){for(const text of [SALE,LABEL])expect(container.textContent).not.toContain(text);expect(labels()).not.toContain(RETRY);}
 const refusals:[string,()=>Response][]=[["401",()=>Response.json({},{status:401})],["403",()=>Response.json({message:"x"},{status:403})]];
-const foreign:[string,()=>Response]=["another account's records",()=>Response.json({...allowed,actorUserId:id(99)})];
-const tooMany:[string,()=>Response]=["another account's 413",()=>Response.json({actorUserId:id(99),scope},{status:413})];
-const otherReply:[string,()=>Response]=["another account's reply",()=>Response.json({actorUserId:id(99),scope,canonicalRequest:JSON.stringify(observe),receipt})];
+const elsewhere={...scope,venueId:id(98)};
+const foreign:[string,()=>Response][]=[["another account's records",()=>Response.json({...allowed,actorUserId:id(99)})],["another venue's records",()=>Response.json({...allowed,scope:elsewhere})]];
+const tooMany:[string,()=>Response][]=[["another account's 413",()=>Response.json({actorUserId:id(99),scope},{status:413})],["another venue's 413",()=>Response.json({actorUserId,scope:elsewhere},{status:413})]];
+const otherReply:[string,()=>Response][]=[["another account's reply",()=>Response.json({actorUserId:id(99),scope,canonicalRequest:JSON.stringify(observe),receipt})],["another venue's reply",()=>Response.json({actorUserId,scope:elsewhere,canonicalRequest:JSON.stringify(observe),receipt})]];
 
 describe("a sales request that is refused",()=>{
- it.each([...refusals,foreign,tooMany])("clears the sales and the kept record when a read gets %s, without touching storage",async(_name,refusal)=>{
+ it.each([...refusals,...foreign,...tooMany])("clears the sales and the kept record when a read gets %s, without touching storage",async(_name,refusal)=>{
   keepSend();const raw=localStorage.getItem(key);await mount();expect(container.textContent).toContain(SALE);expect(container.textContent).toContain(LABEL);
   holding=true;await click("Show older sales");const touched=watch();await reply(reads.at(-1),refusal());
   gone();expect(container.textContent).toContain(SALES_REFUSED);expect(touched()).toEqual([]);expect(localStorage.getItem(key)).toBe(raw);
   holding=false;await click(AGAIN);expect(container.textContent).toContain(SALE);expect(labels()).toContain(RETRY);
  });
- it.each([...refusals,otherReply])("clears them when a send gets %s, and leaves the kept send exactly as it was",async(_name,refusal)=>{
-  keepSend();const raw=localStorage.getItem(key);await mount();await click(RETRY);
-  const touched=watch();await reply(sends[0],refusal());
-  gone();expect(container.textContent).toContain(SALES_REFUSED);expect(touched()).toEqual([]);expect(localStorage.getItem(key)).toBe(raw);
+ it.each([...refusals,...otherReply])("clears them when a send gets %s, and leaves the kept send exactly as it was",async(_name,refusal)=>{
+  keepSend();const raw=localStorage.getItem(key);await mount();
+  const touched=watch();await click(RETRY);const before=touched();expect(before).not.toEqual([]);await reply(sends[0],refusal());
+  gone();expect(container.textContent).toContain(SALES_REFUSED);expect(touched()).toEqual(before);expect(localStorage.getItem(key)).toBe(raw);
   await click(AGAIN);expect(container.textContent).toContain(LABEL);expect(labels()).toContain(RETRY);
  });
- it.each([...refusals,foreign])("removes them from the page, not only from sight, when the check on returning to the tab gets %s",async(_name,refusal)=>{
+ it.each([...refusals,...foreign])("removes them from the page, not only from sight, when the check on returning to the tab gets %s",async(_name,refusal)=>{
   keepSend();const raw=localStorage.getItem(key);await mount();holding=true;await back();await reply(reads.at(-1),refusal());
   gone();expect(container.textContent).toContain(SALES_REFUSED);expect(localStorage.getItem(key)).toBe(raw);
  });
@@ -65,6 +66,11 @@ describe("access that ends while something is on its way",()=>{
  it("doesn't offer or start a retry while other dates load",async()=>{
   keepSend();await mount();holding=true;await click("Show older sales");
   expect([...container.querySelectorAll("button")].find(b=>b.textContent===RETRY)?.disabled).toBe(true);await click(RETRY);expect(sends).toHaveLength(0);
+ });
+ it("starts no retry in the same instant as other dates are chosen, before the button is off",async()=>{
+  keepSend();await mount();holding=true;const button=(label:string)=>[...container.querySelectorAll("button")].find(b=>b.textContent===label)!,touched=watch();
+  await act(async()=>{button("Show older sales").click();expect(button(RETRY).disabled).toBe(false);button(RETRY).click();});
+  expect(reads).toHaveLength(1);expect(sends).toHaveLength(0);expect(touched()).toEqual([]);
  });
  it("never lets a late reply to a send touch the kept record",async()=>{
   keepSend();const raw=localStorage.getItem(key);await mount();holding=true;await click("Test file saved");await click(RETRY);
@@ -81,7 +87,7 @@ describe("an access answer asked for before a refusal",()=>{
  it.each([["no permission",()=>Response.json(denied)] as [string,()=>Response],...refusals])("doesn't bring the figures back after a read gets %s",async(_name,refusal)=>{
   localStorage.setItem(key,"corrupt");await mount();expect(container.textContent).toContain(SALE);
   holding=true;await back();expect(reads).toHaveLength(2);const[check,reload]=reads;
-  await reply(reload,refusal());await reply(check,Response.json(allowed));expect(container.textContent).not.toContain(SALE);
+  expect(leaves()).toBe(true);await reply(reload,refusal());await reply(check,Response.json(allowed));expect(container.textContent).not.toContain(SALE);expect(leaves()).toBe(true);expect(unloads()).toBe(true);
   holding=false;await back();expect(container.textContent).toContain(SALE);
  });
  it("brings the sales back only together with the kept record when just the access check succeeds",async()=>{

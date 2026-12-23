@@ -44,8 +44,8 @@ describe("saved sales details without permission for sales records",()=>{
  });
  it("lets go of a kept send on screen when a later read says access has ended",async()=>{
   keepSend();const raw=localStorage.getItem(key);await mount();expect(container.textContent).toContain(LABEL);
-  answer=denied;await click("Show older sales");
-  expect(container.textContent).toContain(SALES_REFUSED);expect(container.textContent).not.toContain(LABEL);expect(labels()).not.toContain("Check and send the sales record again");expect(localStorage.getItem(key)).toBe(raw);
+  answer=denied;const read=onStorage("getItem");await click("Show older sales");
+  expect(read.mock.calls.filter(([name])=>name.startsWith("terroir:pos"))).toEqual([]);expect(container.textContent).toContain(SALES_REFUSED);expect(container.textContent).not.toContain(LABEL);expect(labels()).not.toContain("Check and send the sales record again");expect(localStorage.getItem(key)).toBe(raw);
  });
  it("lets go of an edit that was never saved when a later read says access has ended",async()=>{
   await mount();await click("Enter a sale by hand");
@@ -89,12 +89,25 @@ describe("saved sales edits this device can't read",()=>{
   await click(LEAVE);expect(leaves()).toBe(true);
   read.mockRestore();await click("Try saving sales edits again");expect(labels()).toContain("Enter a sale by hand");expect(labels()).not.toContain(LEAVE);
  });
+ it.each(["Try saving sales edits again","Show older sales","access ends"])("holds the person again when storage breaks once more after leaving was chosen (%s)",async recovery=>{
+  localStorage.setItem(key,"corrupt");await mount();await click(LEAVE);expect(leaves()).toBe(true);
+  if(recovery==="access ends"){answer=denied;await click("Show older sales");expect(leaves()).toBe(true);answer=allowed;await back();}
+  else{localStorage.removeItem(key);await click(recovery);expect(labels()).not.toContain(LEAVE);localStorage.setItem(key,"corrupt");await click("Show older sales");}
+  expect(leaves()).toBe(false);expect(unloads()).toBe(false);expect(labels()).toContain(LEAVE);
+ });
+ it("doesn't hold the person for an unreadable record while the access check is unanswered, but does for an unsaved edit",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();expect(leaves()).toBe(false);const answered=globalThis.fetch;
+  const never=()=>vi.stubGlobal("fetch",vi.fn(()=>new Promise<Response>(()=>{})));never();await back();expect(leaves()).toBe(true);expect(unloads()).toBe(true);
+  await act(async()=>root.unmount());root=createRoot(container);localStorage.removeItem(key);vi.stubGlobal("fetch",answered);
+  await mount();await click("Enter a sale by hand");onStorage("setItem").mockImplementation(()=>{throw new Error("full");});await fill("Till record number","Synthetic-80");
+  never();await back();expect(leaves()).toBe(false);expect(unloads()).toBe(false);
+ });
  it("warns about a send with no answer before letting the person leave",async()=>{
   keepSend();await mount();localStorage.setItem(key,"corrupt");await click("Check and send the sales record again");
   expect(leaves()).toBe(false);expect(container.textContent).toContain(WARNING);
   await click(LEAVE);expect(leaves()).toBe(true);expect(localStorage.getItem(key)).toBe("corrupt");
  });
- it("warns about a possible send for any record it can't read, also after older sales are shown and after leaving is chosen",async()=>{
+ it("warns about a possible send for any record it can't read, also after leaving is chosen",async()=>{
   localStorage.setItem(key,"corrupt");await mount();expect(container.textContent).toContain(WARNING);await click(LEAVE);expect(container.textContent).toContain(WARNING);
  });
  it("treats a kept send that became empty as unreadable, and offers no new sale",async()=>{
