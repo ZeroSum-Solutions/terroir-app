@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { safeErrorCode, safeErrorName } from "@/lib/observability/failure-report";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import { historyEvent, historyFixture } from "@/domains/custody/bottle-history.test-helper";
 import type { BottleHistoryEvent } from "@/domains/custody/bottle-history";
@@ -113,6 +114,7 @@ describe("a bottle history that cannot be read", () => {
       const error = await readBottleHistory(client, id(1), scope, bottle.bottleId).catch((caught: unknown) => caught);
       expect(error).toBeInstanceOf(BottleHistoryUnavailable);
       expect(error).toMatchObject({ name: "BottleHistoryUnavailable", message, cause });
+      expect(safeErrorName(error)).toBe("BottleHistoryUnavailable");
     }
   });
 
@@ -122,5 +124,9 @@ describe("a bottle history that cannot be read", () => {
     const foreign = await readBottleHistory(fixture([[{ ...raw(), venue_id: id(99) }]]).client, id(1), scope, bottle.bottleId).catch((caught: unknown) => caught);
     expect(foreign).toMatchObject({ name: "BottleHistoryUnavailable", message: "history_scope_mismatch" });
     expect(foreign).not.toHaveProperty("cause");
+    const missing = await readBottleHistory(fixture([], { bottle: null }).client, id(1), scope, bottle.bottleId).catch((caught: unknown) => caught);
+    expect(missing).toMatchObject({ name: "BottleHistoryUnavailable", message: "history_bottle_unavailable" });
+    expect(missing).not.toHaveProperty("cause");
+    expect(safeErrorCode(missing)).toBeNull();
   });
 });

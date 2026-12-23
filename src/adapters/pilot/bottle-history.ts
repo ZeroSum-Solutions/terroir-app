@@ -42,7 +42,7 @@ export async function readBottleHistory(client: ReceivingDb, actorUserId: string
     .eq("owner_tenant_id", scope.tenantId).eq("venue_id", scope.venueId).eq("id", bottleId).maybeSingle();
   const parsed = z.object({ id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, lot_id: custodyId, wine_id: custodyId,
     captured_capacity_ml: z.number(), remaining_ml: z.number(), state_version: z.number(), status: z.enum(["sealed", "open", "closed"]), retired: z.boolean() }).safeParse(data);
-  if (error || !parsed.success || parsed.data.id !== bottleId || parsed.data.owner_tenant_id !== scope.tenantId || parsed.data.venue_id !== scope.venueId) throw new BottleHistoryUnavailable("history_bottle_unavailable", because(error ?? parsed.error));
+  if (error || !parsed.success || parsed.data.id !== bottleId || parsed.data.owner_tenant_id !== scope.tenantId || parsed.data.venue_id !== scope.venueId) throw new BottleHistoryUnavailable("history_bottle_unavailable", because(error ?? (data === null ? null : parsed.error)));
   const row = parsed.data;
   const bottle = parsePhysicalBottle({ tenantId: row.owner_tenant_id, venueId: row.venue_id, bottleId: row.id, lotId: row.lot_id,
     wineId: row.wine_id, capturedCapacityMl: row.captured_capacity_ml, remainingMl: row.remaining_ml, stateVersion: row.state_version, status: row.status });
