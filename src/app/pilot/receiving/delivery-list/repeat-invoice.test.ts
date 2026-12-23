@@ -10,8 +10,12 @@ const other = { ...deliveryCandidate, packageId: id(90) };
 describe("repeat invoice warning", () => {
   it("names an earlier receipt of the same wine and invoice number, however the number was typed", () => {
     for (const sourceRef of ["INV-7", " inv 7 ", "Inv7"]) {
-      expect(repeatWarnings([row(2, { sourceRef })], [], [past()])).toEqual([{ rowId: id(102), sourceRow: 2, earlier: [{ packageCount: 6, receivedAt: "2026-12-01T10:00:00Z" }], alsoRows: [] }]);
+      expect(repeatWarnings([row(2, { sourceRef })], [], [past()])).toEqual([{ rowId: id(102), sourceRow: 2, earlier: [{ packageCount: 6, receivedAt: "2026-12-01T10:00:00Z", sourceRef: "INV-7" }], alsoRows: [] }]);
     }
+  });
+  it("tells invoice numbers in another script apart and names the earlier one as it was saved", () => {
+    expect(repeatWarnings([row(2, { sourceRef: "\u5357-7" })], [], [past({ sourceRef: "\u5317-7" })])).toEqual([]);
+    expect(repeatWarnings([row(2)], [], [past({ sourceRef: "inv 7" })])[0].earlier[0].sourceRef).toBe("inv 7");
   });
   it("stays quiet for a reversed receipt, another invoice, another wine or a row that adds nothing", () => {
     expect(repeatWarnings([row(2)], [], [past({ reversed: true }), past({ sourceRef: "INV-71" }), past({ sourceRef: "INV-8" }), past({ packageId: id(91) })])).toEqual([]);
