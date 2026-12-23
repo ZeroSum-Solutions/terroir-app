@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { purchasingResponseSchema, type PurchasingResponse, type WindowDays } from "@/domains/analytics/market/history";
+import { readFetch } from "@/lib/pilot/read-fetch";
 
 export type VenueSelection = { businessId: string; venueId: string };
 const contextSchema = z.object({ businessId: z.string(), venueId: z.string(), businessName: z.string(), venueName: z.string() });
@@ -36,7 +37,7 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 export async function loadPurchasing(selection: VenueSelection | undefined, days: WindowDays, signal?: AbortSignal): Promise<PurchasingLoad> {
   const query = new URLSearchParams({ ...(selection ? { businessId: selection.businessId, venueId: selection.venueId } : {}), windowDays: String(days) });
   try {
-    const response = await fetch(`/api/pilot/purchasing?${query}`, { cache: "no-store", signal });
+    const response = await readFetch(`/api/pilot/purchasing?${query}`, { cache: "no-store", signal });
     if (response.status === 401) return { kind: "signed-out" };
     if (response.status === 400) return { kind: "bad-link" };
     const body: unknown = await response.json().catch(() => null);

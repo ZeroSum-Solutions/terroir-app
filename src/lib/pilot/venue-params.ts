@@ -12,3 +12,9 @@ export function venueScopeFromParams({ businessId, venueId, tenantId }: VenuePar
   const one = (value: Param) => (typeof value === "string" && tenantId === undefined ? value : "");
   return { businessId: one(businessId), venueId: one(venueId) };
 }
+
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** True when the address names something that can never be a venue. No venue at all is not broken: the server picks or asks. */
+export function isBrokenVenueLink(scope: { businessId: string; venueId: string } | undefined): boolean {
+  return scope !== undefined && !(ID.test(scope.businessId) && ID.test(scope.venueId));
+}

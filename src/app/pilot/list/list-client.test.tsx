@@ -60,6 +60,14 @@ describe("the wine list page", () => {
     expect(document.querySelector("a")?.getAttribute("href")).toBe(`/pilot/list?businessId=${id(1)}&venueId=${id(2)}`);
   });
 
+  it("refuses a broken venue link instead of offering or opening another venue", async () => {
+    await mount({ businessId: scope.businessId, venueId: "" });
+    await mount({ businessId: "not-an-id", venueId: scope.venueId });
+    expect(document.querySelectorAll("body > div")).toHaveLength(2);
+    expect(text().match(/This link doesn’t name a venue Terroir can open/g)).toHaveLength(2);
+    expect(calls).toEqual([]);
+  });
+
   it("loads margins only when asked, and drops them when the list is read again", async () => {
     site.routes = {
       [`GET ${LIST}`]: () => page([row(1)], [series(1, "5000")], { canSeeMargin: true }),
