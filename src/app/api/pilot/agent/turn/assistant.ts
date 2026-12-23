@@ -13,6 +13,7 @@ import {
 } from "@/adapters/llm/pilot-model";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import type { AgentContext, AgentConversation, AgentEntity } from "@/domains/agents/context";
+import type { ModelTurnReport, TurnModel } from "@/domains/agents/conversation/ports";
 import { ScriptedModel, type ModelPort } from "@/domains/agents/model";
 import type { ToolRegistry } from "@/domains/agents/tools";
 import type { ResolvedProposalScope } from "@/lib/pilot/agent-proposal-http";
@@ -28,7 +29,7 @@ export type TurnContextRequest = {
 
 /** Everything a turn needs besides the writer, which the route builds itself, all bound to one client. */
 export type TurnAssistant = {
-  model: ModelPort;
+  model: TurnModel;
   tools: ToolRegistry;
   /** A context, or the response to send instead (403 without a catalog grant, 503 on a read fault). */
   buildContext(request: TurnContextRequest): Promise<AgentContext | Response>;
@@ -52,9 +53,14 @@ export function createOfflineModel(): ModelPort {
   return new ScriptedModel([{ kind: "say", text: OFFLINE_MODEL_TEXT }]);
 }
 
+/** A model that calls no provider, saying so in the turn's trace. */
+function unpriced(model: ModelPort, mode: Exclude<ModelTurnReport["mode"], "live">): TurnModel {
+  return Object.assign(model, { report: (): ModelTurnReport => ({ mode, model: null, fallback: null, simpler: false, costCents: 0 }) });
+}
+
 export type TurnAssistantOptions = {
   /** Test seam: the model for this request. Defaults to `createOfflineModel()`. */
-  model?: ModelPort;
+  model?: TurnModel;
   /** Test seam: the registry for this request. Defaults to the read tools over `client`. */
   tools?: ToolRegistry;
   /** Policy seam for live provider turns; defaults to fail-closed (no outbound calls). */
@@ -80,9 +86,9 @@ export type TurnAssistantOptions = {
  * propose-only writer, which is a second client on the same cookies. No
  * service-role client exists on this path.
  */
-function defaultTurnModel(options: TurnAssistantOptions): ModelPort {
+function defaultTurnModel(options: TurnAssistantOptions): TurnModel {
   if (process.env.TERROIR_AGENT_MODEL === GUIDED_DEMO_MODEL_ID) {
-    return createGuidedDemoModel();
+    return unpriced(createGuidedDemoModel(), "guided");
   }
   if (process.env.TERROIR_AGENT_MODEL === LIVE_PILOT_MODEL_ID) {
     const config = options.providerConfig !== undefined ? options.providerConfig : resolveServerProviderConfig();
@@ -93,7 +99,7 @@ function defaultTurnModel(options: TurnAssistantOptions): ModelPort {
       fetchImpl: options.fetchImpl,
     });
   }
-  return createOfflineModel();
+  return unpriced(createOfflineModel(), "offline");
 }
 
 export function resolveTurnAssistant(client: SupabaseClient, options: TurnAssistantOptions = {}): TurnAssistant | null {

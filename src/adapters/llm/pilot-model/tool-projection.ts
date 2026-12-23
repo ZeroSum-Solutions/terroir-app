@@ -5,8 +5,11 @@ import {
   copyPrimitive,
   copyRef,
   DENIED_FACT_LABEL_TOKENS,
+  everyRow,
   isRecord,
   isToolPermitted,
+  latestOf,
+  overLongLists,
   registerEvidenceIds,
   registerId,
   requiredDataClassForTool,
@@ -38,19 +41,19 @@ export function collectToolRefs(toolName: string, parsed: Obj, registry: RefRegi
   if (!data) return;
   if (toolName === "catalog_search" || toolName === "catalog.find") {
     for (const k of ["id", "approvalId", "packageId", "wineId"]) registerId(data[k], registry, privateIds);
-    for (const w of asArray(data.wines)) {
+    for (const w of everyRow(data.wines)) {
       if (isRecord(w)) for (const k of ["id", "approvalId", "packageId", "wineId"]) registerId(w[k], registry, privateIds);
     }
     return;
   }
   if (toolName === "find_wines") {
-    for (const w of asArray(data.wines)) if (isRecord(w)) registerId(w.packageId, registry, privateIds);
+    for (const w of everyRow(data.wines)) if (isRecord(w)) registerId(w.packageId, registry, privateIds);
     return;
   }
   if (toolName === "stock_on_hand") {
     for (const k of ["packageId", "wineId", "locationId"]) registerId(data[k], registry, privateIds);
     registerEvidenceIds(data.evidenceIds, registry, privateIds);
-    for (const g of asArray(data.groups)) {
+    for (const g of everyRow(data.groups)) {
       if (!isRecord(g)) continue;
       for (const k of ["packageId", "wineId", "locationId"]) registerId(g[k], registry, privateIds);
       registerEvidenceIds(g.evidenceIds, registry, privateIds);
@@ -58,14 +61,14 @@ export function collectToolRefs(toolName: string, parsed: Obj, registry: RefRegi
     return;
   }
   if (toolName === "explain_variance") {
-    for (const pkg of asArray(data.packages)) {
+    for (const pkg of everyRow(data.packages)) {
       if (!isRecord(pkg)) continue;
       for (const k of ["packageId", "wineId"]) registerId(pkg[k], registry, privateIds);
       registerEvidenceIds(pkg.evidenceIds, registry, privateIds);
-      for (const c of asArray(pkg.candidates)) if (isRecord(c)) registerEvidenceIds(c.evidenceIds, registry, privateIds);
-      for (const cit of asArray(pkg.citations)) if (isRecord(cit)) registerId(cit.id, registry, privateIds);
+      for (const c of everyRow(pkg.candidates)) if (isRecord(c)) registerEvidenceIds(c.evidenceIds, registry, privateIds);
+      for (const cit of everyRow(pkg.citations)) if (isRecord(cit)) registerId(cit.id, registry, privateIds);
     }
-    for (const cit of asArray(data.topCitations)) if (isRecord(cit)) registerId(cit.id, registry, privateIds);
+    for (const cit of everyRow(data.topCitations)) if (isRecord(cit)) registerId(cit.id, registry, privateIds);
     return;
   }
   if (toolName === "describe_entity" || toolName === "screen_describe_entity") {
@@ -75,16 +78,16 @@ export function collectToolRefs(toolName: string, parsed: Obj, registry: RefRegi
   if (toolName === "bottle_history") {
     registerId(data.bottleId, registry, privateIds);
     if (isRecord(data.bottle)) for (const k of ["bottleId", "wineId", "locationId"]) registerId(data.bottle[k], registry, privateIds);
-    for (const ev of asArray(data.events)) {
+    for (const ev of everyRow(data.events)) {
       if (isRecord(ev)) for (const k of ["eventId", "locationId", "reversesEventId"]) registerId(ev[k], registry, privateIds);
     }
     return;
   }
   for (const listKey of ["receipts", "items", "deliveries"]) {
-    for (const rec of asArray(data[listKey])) {
+    for (const rec of everyRow(data[listKey])) {
       if (!isRecord(rec)) continue;
       for (const k of ["receiptId", "id", "correctsReceiptId"]) registerId(rec[k], registry, privateIds);
-      for (const ln of asArray(rec.lines)) if (isRecord(ln)) for (const k of ["packageId", "wineId"]) registerId(ln[k], registry, privateIds);
+      for (const ln of everyRow(rec.lines)) if (isRecord(ln)) for (const k of ["packageId", "wineId"]) registerId(ln[k], registry, privateIds);
     }
   }
 }
@@ -203,7 +206,7 @@ function projectBottleOrReceiving(toolName: string, data: Obj, registry: RefRegi
       out.bottle = b;
     }
     if (Array.isArray(data.events)) {
-      out.events = asArray(data.events).filter(isRecord).map((ev) => {
+      out.events = latestOf(data.events).filter(isRecord).map((ev) => {
         const e: Obj = {};
         for (const k of ["eventId", "locationId", "reversesEventId"]) copyRef(e, ev, k, registry);
         for (const k of ["kind", "occurredAt", "changeMl", "remainingMlAfter", "statusAfter"]) copyPrimitive(e, ev, k, scrub);
@@ -292,6 +295,7 @@ export function projectToolPayload(toolName: string, parsed: Obj, registry: RefR
   const out: Obj = {};
   for (const k of ["truncated", "refused", "note", "error", "code"]) copyPrimitive(out, parsed, k, scrub);
   if (isRecord(parsed.data)) {
+    if (overLongLists(parsed.data)) out.truncated = true;
     if (toolName === "catalog_search" || toolName === "catalog.find") out.data = projectCatalogData(parsed.data, registry, scrub);
     else if (toolName === "find_wines") out.data = projectWineFacts(parsed.data, registry, scrub);
     else if (toolName === "stock_on_hand") out.data = projectStockData(parsed.data, registry, scrub);

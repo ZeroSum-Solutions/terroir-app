@@ -22,10 +22,10 @@ vi.mock("./assistant", async (original) => {
 import { POST } from "./route";
 
 const CELLAR = [wine(1, { wineName: "Hill Red" }, { style: "red", body: "full" }), wine(2, { wineName: "Alp White" }, { style: "white" })];
-const ask = async (message: string) => {
+const ask = async (message: string, after?: string) => {
   const response = await POST(new Request(`http://127.0.0.1:3140/api/pilot/agent/turn?businessId=${IDS.business}&venueId=${IDS.venue}`, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ startKey: "5a000000-0000-4000-8000-0000000000e3", turn: 1, message, screen: { route: "/pilot/stock" } }),
+    body: JSON.stringify({ ...(after ? { conversationId: after, turn: 2 } : { startKey: "5a000000-0000-4000-8000-0000000000e3", turn: 1 }), message, screen: { route: "/pilot/stock" } }),
   }));
   return { status: response.status, body: await response.json() };
 };
@@ -39,13 +39,20 @@ beforeEach(() => {
 describe("asking for a wine through POST /api/pilot/agent/turn", () => {
   it("answers from recorded facts, cites them, and stores the reply marked as using them", async () => {
     const { status, body } = await ask("What goes with lamb?");
-    expect(status).toBe(200);
+    expect(status, JSON.stringify(body)).toBe(200);
     expect(body.message).toContain("Hill Red");
     expect(body.result).toMatchObject({ kind: "answer", grounded: true });
     expect(JSON.stringify(body.result.evidence)).toContain(CELLAR[0].evidence[0].assertionId);
     const [stored] = [...conversationStores.current.held.values()][0].turns.values();
     expect(stored.replyText).toBe(body.message);
     expect(stored.replyText!.endsWith(WINE_FACTS_NOTICE)).toBe(true);
+  });
+
+  it("does not mark the guided assistant's next reply, which read no wine facts", async () => {
+    const first = await ask("What goes with lamb?");
+    const { status, body } = await ask("What can you do?", first.body.conversation.id);
+    expect(status, JSON.stringify(body)).toBe(200);
+    expect(body.message).not.toContain(WINE_FACTS_NOTICE);
   });
 
   it("names no wine when the question is about an allergy", async () => {

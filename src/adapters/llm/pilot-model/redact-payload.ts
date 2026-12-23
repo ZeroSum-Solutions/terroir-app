@@ -1,41 +1,53 @@
 import { canonicalId, type AgentContext } from "@/domains/agents/context";
 import { wineFactReplies } from "@/domains/agents/conversation/read-labels";
-import type { ModelInput, ModelMessage, ModelToolSpec } from "@/domains/agents/model";
+import { MODEL_FAULT_CODES, type ModelFaultCode, type TurnFailure } from "@/domains/agents/conversation/ports";
+import type { ModelInput, ModelMessage } from "@/domains/agents/model";
+import type { ToolRefusalCode } from "@/domains/agents/tools";
+import { fitMessages, type OutboundItem, type RedactedMessage } from "./fit-messages";
+import { offeredProposeTool, offeredReadTools, type RedactedToolOffer } from "./offered-tools";
 import { DEFAULT_MAX_OUTBOUND_CHARS, type AllowedDataClass, type TenantProviderPolicy } from "./policy";
 import {
+  collectShownTokens,
   createRefRegistry,
   ENTITY_ID_KEYS,
   normalizeKey,
+  onlyTokens,
   resolveTurnRefs,
   UnknownTurnRefError,
   type RefRegistry,
   type TurnRefEntry,
   type TurnRefMap,
 } from "./ref-map";
-import { collectToolRefs, isToolPermitted, projectToolPayload, requiredDataClassForTool } from "./tool-projection";
+import { buildSystemPrompt, placeLines } from "./system-prompt";
+import { collectToolRefs, isToolPermitted, projectToolPayload } from "./tool-projection";
 
-export { resolveTurnRefs, UnknownTurnRefError, type TurnRefEntry, type TurnRefMap };
+export { resolveTurnRefs, UnknownTurnRefError, type RedactedMessage, type RedactedToolOffer, type TurnRefEntry, type TurnRefMap };
 
 const UUID_GLOBAL = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 const EMAIL_GLOBAL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const SECRET_GLOBAL = /\b(?:sk-[a-zA-Z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._~+/=-]{8,})\b/gi;
 
 const MAX_FIELD_STRING = 400;
-const MESSAGE_FRAMING_CHARS = 24;
+const MAX_HISTORY_TEXT = 2000;
 
 const ALLOWED_TOOL_INPUT_KEYS = new Set([
-  "query", "volumeml", "vintage", "packagekind", "days", "openingat", "cutoff", "limit",
+  "query", "volumeml", "vintage", "packagekind", "days", "openingat", "cutoff", "limit", "openonly",
   ...ENTITY_ID_KEYS,
 ]);
-
-export type RedactedMessage = Readonly<{ role: ModelMessage["role"]; text: string; callId?: string }>;
-export type RedactedToolOffer = Readonly<{ name: string; description: string; inputJsonSchema: Record<string, unknown> }>;
 
 export type RedactedOutboundPayload = Readonly<{
   systemPrompt: string;
   messages: readonly RedactedMessage[];
   tools: readonly RedactedToolOffer[];
+  /** Null when this person may have nothing prepared here. */
+  proposeTool: RedactedToolOffer | null;
+  /** Only the tokens this payload shows. A token for a row that was read but not sent isn't in it. */
   refMap: TurnRefMap;
+  /** False when the question can't be sent whole. Then there are no messages, and nothing may be sent. */
+  questionFits: boolean;
+  /** The calls of this turn whose results the model doesn't get in full. */
+  cutCallIds: readonly string[];
+  /** What `maxOutboundChars` limits: the messages and the lines about the screen, as sent. */
   totalChars: number;
   truncatedHistory: boolean;
 }>;
@@ -111,19 +123,16 @@ function buildMessageToolMap(messages: readonly ModelMessage[]): Map<number, str
   return byIndex;
 }
 
-function buildSystemPrompt(context: AgentContext, allowedClasses: ReadonlySet<AllowedDataClass>, registry: RefRegistry): string {
-  const lines = [
-    "You are the Terroir inventory assistant. Choose exactly one action per step: reply with text, call one offered read-only tool, or call terroir_propose with a proposal intent.",
-    "Use only opaque ref_N tokens from this turn for entity IDs. Never invent IDs, quantities, or costs.",
-  ];
-  if (allowedClasses.has("screen_route") && typeof context.screen?.route === "string") {
-    lines.push(`Screen route: ${context.screen.route.split("?")[0].replace(UUID_GLOBAL, "[id]").slice(0, 120)}`);
-  }
-  if (allowedClasses.has("entity_ref") && context.screen?.entity) {
-    const token = registry.lookupToken(context.screen.entity.id);
-    if (token) lines.push(`Focused entity: ${context.screen.entity.kind} (${token})`);
-  }
-  return lines.join("\n");
+/** Every word a fault may carry. The turn writes these itself; anything else in their place is never sent. */
+const FAULT_REASONS: ReadonlySet<unknown> = new Set<TurnFailure>(["invalid_step", "unknown_tool", "tool_error"]);
+const FAULT_CODES: ReadonlySet<unknown> = new Set<ToolRefusalCode | ModelFaultCode>([
+  ...MODEL_FAULT_CODES, "unknown_tool", "invalid_input", "invalid_output", "missing_evidence", "stock_changed", "unavailable",
+]);
+
+/** A fault the turn told the model about: exactly its reason and code, or null when the message is something else. */
+function faultText(parsed: Record<string, unknown> | null): string | null {
+  if (!parsed || !FAULT_REASONS.has(parsed.error)) return null;
+  return JSON.stringify(FAULT_CODES.has(parsed.code) ? { error: parsed.error, code: parsed.code } : { error: parsed.error });
 }
 
 const WITHHELD_WINE_ANSWER = "This answer was about recorded wine facts, which are not shared here.";
@@ -135,43 +144,36 @@ function redactMessage(
   privateIds: ReadonlySet<string>,
   allowedClasses: ReadonlySet<AllowedDataClass>,
   messageToolMap: ReadonlyMap<number, string>,
-  withheld: ReadonlySet<number>,
-): RedactedMessage | null {
+  current: boolean,
+  wineAnswer: boolean,
+): OutboundItem | null {
+  const { callId } = message;
   if (message.role === "tool") {
     const parsed = safeJsonParse(message.text);
     const parsedObj = isRecord(parsed) ? parsed : null;
     const toolName = messageToolMap.get(index);
-    if (!toolName || !parsedObj || !isToolPermitted(toolName, allowedClasses)) return null;
+    const sent = toolName !== undefined && isToolPermitted(toolName, allowedClasses);
+    const fault = faultText(parsedObj);
+    // A fault says nothing about a record, so it is sent even when no call it belongs to was.
+    if (fault) return sent && callId ? { kind: "result", message: { role: "tool", text: fault, callId } } : { kind: "fault", message: { role: "tool", text: fault } };
+    if (!sent || !parsedObj) return null;
     const scrub = (text: string, maxLen?: number) => scrubString(text, registry, privateIds, maxLen);
-    const cleanText = JSON.stringify(projectToolPayload(toolName, parsedObj, registry, scrub));
-    return message.callId ? { role: "tool", text: cleanText, callId: message.callId } : { role: "tool", text: cleanText };
+    const payload = projectToolPayload(toolName, parsedObj, registry, scrub);
+    return { kind: "result", payload, message: { role: "tool", text: JSON.stringify(payload), ...(callId ? { callId } : {}) } };
   }
-  if (message.role === "assistant" && message.callId) {
+  if (message.role === "assistant" && callId) {
     const parsed = safeJsonParse(message.text);
     if (isRecord(parsed) && typeof parsed.tool === "string") {
       const toolName = parsed.tool.trim();
       if (!isToolPermitted(toolName, allowedClasses)) return null;
       const cleanInput = sanitizeToolInput(parsed.input, registry, privateIds);
-      return { role: "assistant", text: JSON.stringify({ tool: toolName, input: cleanInput }), callId: message.callId };
+      return { kind: "call", message: { role: "assistant", text: JSON.stringify({ tool: toolName, input: cleanInput }), callId } };
     }
   }
   if (!allowedClasses.has("conversation_text")) return null;
   // Data a venue keeps here stays here after it was said in an earlier answer too.
-  const cleanText = withheld.has(index) ? WITHHELD_WINE_ANSWER : scrubString(message.text, registry, privateIds, 2000);
-  return message.callId ? { role: message.role, text: cleanText, callId: message.callId } : { role: message.role, text: cleanText };
-}
-
-/** A tool whose results this policy would drop is not offered, or the model would keep asking for what it can't see. */
-const isOfferable = (toolName: string, allowed: ReadonlySet<AllowedDataClass>) => requiredDataClassForTool(toolName) === null || isToolPermitted(toolName, allowed);
-
-function sanitizeTools(tools: readonly ModelToolSpec[], allowed: ReadonlySet<AllowedDataClass>): RedactedToolOffer[] {
-  return tools.filter((tool) => isOfferable(tool.name, allowed)).slice(0, 24).map((tool) => ({
-    name: tool.name.slice(0, 128),
-    description: tool.description.slice(0, 400),
-    inputJsonSchema: isRecord(tool.inputJsonSchema)
-      ? tool.inputJsonSchema
-      : { type: "object", properties: {} },
-  }));
+  const text = wineAnswer ? WITHHELD_WINE_ANSWER : scrubString(message.text, registry, privateIds, current ? Infinity : MAX_HISTORY_TEXT);
+  return { kind: "text", message: { role: message.role, text, ...(callId ? { callId } : {}) } };
 }
 
 /**
@@ -179,6 +181,11 @@ function sanitizeTools(tools: readonly ModelToolSpec[], allowed: ReadonlySet<All
  * tenant data-class consent by originating tool, projects permitted fields
  * explicitly, strips private costs/receipts/invoices/emails/secrets, and maps
  * authorized entity IDs to turn-local `ref_N` tokens.
+ *
+ * `maxOutboundChars` limits everything that comes from the venue or the person,
+ * measured as it goes on the wire: the messages and the lines about the screen.
+ * The fixed rules and tool definitions are the same for every venue, hold no
+ * record, and come on top; counting them would only take room from the answer.
  */
 export function buildRedactedOutboundPayload(
   input: ModelInput,
@@ -205,44 +212,33 @@ export function buildRedactedOutboundPayload(
     }
   }
 
-  let systemPrompt = buildSystemPrompt(input.context, allowedClasses, registry);
-  if (systemPrompt.length > maxChars) systemPrompt = systemPrompt.slice(0, maxChars);
+  const place = placeLines(input.context, allowedClasses, registry);
+  const placeChars = place.reduce((sum, line) => sum + line.length + 1, 0);
+  const question = input.messages.findLastIndex((message) => message.role === "user");
+  const wineAnswers = allowedClasses.has("wine_facts") ? new Set<number>() : wineFactReplies(input.messages);
+  const redacted = input.messages.map((message, i) => redactMessage(message, i, registry, privateIds, allowedClasses, messageToolMap, i === question, wineAnswers.has(i)));
+  const items = redacted.filter((item): item is OutboundItem => item !== null);
+  const withheld = input.messages.flatMap((message, i) => (i > question && message.role === "tool" && message.callId && !redacted[i] ? [message.callId] : []));
+  const fitted = fitMessages(items, Math.max(0, maxChars - placeChars));
 
-  const withheld = allowedClasses.has("wine_facts") ? new Set<number>() : wineFactReplies(input.messages);
-  const allRedacted = input.messages
-    .map((m, i) => redactMessage(m, i, registry, privateIds, allowedClasses, messageToolMap, withheld))
-    .filter((m): m is RedactedMessage => m !== null);
-
-  const budgetForMessages = Math.max(0, maxChars - systemPrompt.length);
-  const keptReversed: RedactedMessage[] = [];
-  let usedChars = 0;
-  let truncatedHistory = false;
-
-  for (let i = allRedacted.length - 1; i >= 0; i -= 1) {
-    const msg = allRedacted[i];
-    const cost = msg.text.length + MESSAGE_FRAMING_CHARS;
-    if (usedChars + cost <= budgetForMessages) {
-      keptReversed.push(msg);
-      usedChars += cost;
-      continue;
-    }
-    if (keptReversed.length === 0 && budgetForMessages > 0) {
-      const avail = Math.max(0, budgetForMessages - MESSAGE_FRAMING_CHARS);
-      const clipped = avail >= 4 ? `${msg.text.slice(0, avail - 3)}...` : msg.text.slice(0, avail);
-      keptReversed.push(msg.callId ? { role: msg.role, text: clipped, callId: msg.callId } : { role: msg.role, text: clipped });
-    }
-    truncatedHistory = true;
-    break;
+  // Every row got its number above, so a token means the same record in each step. Only the ones really shown may be used.
+  const shown = new Set<string>();
+  for (const message of fitted.messages) if (message.callId !== undefined) collectShownTokens(safeJsonParse(message.text), shown);
+  const named = [...(input.messages[question]?.text.match(UUID_GLOBAL) ?? []), ...(allowedClasses.has("entity_ref") ? [input.context.screen?.entity?.id ?? ""] : [])];
+  for (const id of named) {
+    const token = registry.lookupToken(id);
+    if (token) shown.add(token);
   }
 
-  const messages = keptReversed.reverse();
-  const totalChars = systemPrompt.length + messages.reduce((sum, m) => sum + m.text.length, 0);
   return Object.freeze({
-    systemPrompt,
-    messages: Object.freeze(messages),
-    tools: Object.freeze(sanitizeTools(input.tools, allowedClasses)),
-    refMap: registry.freeze(),
-    totalChars,
-    truncatedHistory,
+    systemPrompt: buildSystemPrompt(input.context, allowedClasses, place),
+    messages: Object.freeze(fitted.messages),
+    tools: Object.freeze(offeredReadTools(input.tools, allowedClasses)),
+    proposeTool: offeredProposeTool(input.context, allowedClasses),
+    refMap: onlyTokens(shown, registry),
+    totalChars: fitted.usedChars + placeChars,
+    truncatedHistory: fitted.truncatedHistory,
+    questionFits: fitted.questionFits,
+    cutCallIds: Object.freeze([...new Set([...fitted.cutCallIds, ...withheld])]),
   });
 }

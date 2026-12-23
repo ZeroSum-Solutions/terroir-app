@@ -78,6 +78,9 @@ export const READ_NOTICES = {
 export const WINE_FACTS_NOTICE = "This answer looked at recorded wine facts.";
 const WINE_FACTS_TOOL = "find_wines";
 
+/** Said last when the guided assistant stood in for the live model. */
+export const SIMPLER_NOTICE = "The main assistant couldn’t answer, so a simpler one did.";
+
 export function uncountedNotice(count: number): string {
   return count === 1 ? "1 tracked bottle is at a place this read does not cover."
     : `${count} tracked bottles are at places this read does not cover.`;
@@ -182,12 +185,14 @@ const SUFFIX = new RegExp(`${escaped(BREAK)}(?:${escaped(READ_NOTICES.no_read)}|
  * break, is removed; anything else is returned unchanged. A model paragraph
  * identical to such a suffix is removed too; that ambiguity is accepted. A
  * count above Number.MAX_SAFE_INTEGER is never built, so a suffix with one stays.
- * WINE_FACTS_NOTICE goes too, alone after the break or last after such a suffix.
+ * WINE_FACTS_NOTICE and SIMPLER_NOTICE go too, in that order, alone after the break or last after such a suffix.
  */
 export function stripReadLabels(reply: string): string {
-  if (reply.endsWith(`${BREAK}${WINE_FACTS_NOTICE}`)) return reply.slice(0, -(BREAK.length + WINE_FACTS_NOTICE.length));
-  if (reply.endsWith(` ${WINE_FACTS_NOTICE}`)) {
-    const labelled = reply.slice(0, -(WINE_FACTS_NOTICE.length + 1)), words = stripReadLabels(labelled);
+  const last = [SIMPLER_NOTICE, WINE_FACTS_NOTICE].find((notice) => reply.endsWith(notice));
+  if (last !== undefined && reply.endsWith(`${BREAK}${last}`)) return reply.slice(0, -(BREAK.length + last.length));
+  if (last !== undefined && reply.endsWith(` ${last}`)) {
+    const labelled = reply.slice(0, -(last.length + 1));
+    const words = stripReadLabels(labelled);
     return words === labelled ? reply : words;
   }
   const found = SUFFIX.exec(reply);

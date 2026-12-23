@@ -7,7 +7,9 @@ import { jsonSnapshot } from "./json-value";
 import { canonicalId } from "./ids";
 import { countItemsIn, type OfferedCountItem } from "./propose-count-step";
 import { proposeFromTurn, type OfferedPair } from "./propose-step";
-import type { EvidenceRef, ModelMessage, ModelToolSpec, TurnFailure, TurnInput, TurnResult } from "./ports";
+import {
+  ModelStepFault, endedTurn, type EvidenceRef, type ModelFaultCode, type ModelMessage, type ModelToolSpec, type TurnFailure, type TurnInput, type TurnResult,
+} from "./ports";
 import { readStateOf, turnRead, wineFactReplies, type ReadLabels, type TurnRead } from "./read-labels";
 import { stoppableWriter, unlessStopped } from "./stop";
 import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
@@ -26,7 +28,8 @@ import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
  *   escape), then validated. A malformed step, an unknown tool, a tool
  *   error or a tool input or output that is not plain JSON data is fed back to
  *   the model once as a tool message; the second fault of any kind in the same
- *   turn fails it.
+ *   turn fails it. A model adapter reports a reply it could not turn into a step
+ *   the same way (`ModelStepFault`); any other error from it means it is unavailable.
  * - Tool input, tool output and a proposal intent are each copied once into a
  *   plain JSON snapshot (`jsonSnapshot`). Validation, the transcript, the tool
  *   call and the writer all use that one snapshot, never the original value.
@@ -62,7 +65,10 @@ import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
  *   step, tool call or proposal write, without waiting for a read in flight.
  *   The last look is right before the writer is called, and a writer that sees
  *   the Stop before it sends anything says so (`TurnStopped`). Once a proposal
- *   write is sent it is finished and its outcome is returned.
+ *   write is sent it is finished and its outcome is returned. A signal aborted
+ *   with `TurnTimedOut` ends the turn the same way, as `timed_out`.
+ * - Simpler: a model that says the guided assistant stood in for it on the
+ *   deciding step (`report`) marks the answer or proposal `simpler`.
  */
 export const TOOL_CALL_CEILING = 16;
 export const FAULT_BUDGET = 1;
@@ -138,7 +144,25 @@ function listTools(input: TurnInput, context: Parameters<typeof adapterCopy>[0])
   }
 }
 
-const STOPPED: TurnResult = { kind: "failed", reason: "stopped" };
+/** Whether the guided assistant made the model's latest step. A report that can't be read says nothing. */
+function simplerFrom(model: TurnInput["model"]): { simpler?: true } {
+  try {
+    return model.report?.().simpler === true ? { simpler: true } : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The reads as the person should hear of them: one the model got only in part counts as cut, though the tool returned all of it. */
+function readsAsSeen(reads: readonly TurnRead[], model: TurnInput["model"]): TurnRead[] {
+  let cut: ReadonlySet<string>;
+  try {
+    cut = new Set(model.report?.().cutCallIds ?? []);
+  } catch {
+    cut = new Set();
+  }
+  return reads.map((entry) => (cut.has(entry.callId) ? { ...entry, truncated: true } : { ...entry }));
+}
 
 export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const context = snapshotTurnContext(input.context);
@@ -159,7 +183,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   let lookupFaults = 0;
 
   /** Feeds one fault back to the model, or fails the turn on the second. */
-  const fault = (reason: TurnFailure, callId?: string, code?: ToolRefusalCode): TurnResult | null => {
+  const fault = (reason: TurnFailure, callId?: string, code?: ToolRefusalCode | ModelFaultCode): TurnResult | null => {
     faults += 1;
     if (faults > FAULT_BUDGET) return { kind: "failed", reason };
     const text = JSON.stringify(code === undefined ? { error: reason } : { error: reason, code });
@@ -173,11 +197,14 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     try {
       raw = await unlessStopped(input.signal, () => input.model.next(
         { context: adapterCopy(context), messages: messages.map((message) => ({ ...message })), tools: structuredClone(specs) }, input.signal));
-    } catch {
-      if (input.signal?.aborted) return STOPPED;
-      return { kind: "failed", reason: "model_unavailable" };
+    } catch (error) {
+      if (input.signal?.aborted) return endedTurn(input.signal);
+      if (!(error instanceof ModelStepFault)) return { kind: "failed", reason: "model_unavailable" };
+      const stop = fault(error.code === "unoffered_tool" ? "unknown_tool" : "invalid_step", undefined, error.code);
+      if (stop) return stop;
+      continue;
     }
-    if (input.signal?.aborted) return STOPPED;
+    if (input.signal?.aborted) return endedTurn(input.signal);
     const read = readStep(raw);
     const parsed = read ? modelStepSchema.safeParse(read) : null;
     if (!parsed?.success) {
@@ -189,8 +216,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     if (step.kind === "say") {
       const kept = evidence.result();
       const answer: Extract<TurnResult, { kind: "answer" }> & ReadLabels = { kind: "answer", text: step.text, grounded: kept.evidence.length > 0,
-        ...kept, refusals: refusals.map((entry) => ({ ...entry })), reads: reads.map((entry) => ({ ...entry })),
-        readState: readStateOf(reads, refusals.length, lookupFaults), ...(lookupFaults > 0 ? { lookupFaults } : {}), ...(heardWineFacts ? { heardWineFacts } : {}) };
+        ...kept, refusals: refusals.map((entry) => ({ ...entry })), reads: readsAsSeen(reads, input.model),
+        readState: readStateOf(reads, refusals.length, lookupFaults), ...(lookupFaults > 0 ? { lookupFaults } : {}), ...(heardWineFacts ? { heardWineFacts } : {}), ...simplerFrom(input.model) };
       return answer;
     }
     if (step.kind === "propose") {
@@ -198,7 +225,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       if (!intent) return { kind: "refused", reason: "intent_invalid" };
       const last = stoppableWriter(input.writer, input.signal);
       const proposed = await proposeFromTurn(context, intent.value, last.writer, offered, counted);
-      return last.unsent() ? STOPPED : proposed;
+      if (last.unsent()) return endedTurn(input.signal);
+      return proposed.kind === "proposal" ? { ...proposed, ...simplerFrom(input.model) } : proposed;
     }
 
     if (toolCalls >= cap) return { kind: "failed", reason: "tool_call_limit" };
@@ -216,7 +244,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     try {
       returned = await unlessStopped(input.signal, () => input.tools.run(adapterCopy(context), step.name, structuredClone(toolInput.value)));
     } catch (error) {
-      if (input.signal?.aborted) return STOPPED;
+      if (input.signal?.aborted) return endedTurn(input.signal);
       const outcome = classifyToolError(error);
       if (outcome.kind === "refused") {
         refusals.push({ callId: step.callId, tool: step.name, code: outcome.code });
