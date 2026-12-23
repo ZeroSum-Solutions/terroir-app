@@ -1,13 +1,19 @@
 // @vitest-environment node
 // scripts/local/load-large-venue.ts with no database: its arguments, what it refuses
 // and its cleanup. The run itself needs the local stack.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
 import { runBounded } from "../bounded-child";
+import { loadFreshRuntimeEnv, ownerTargetFor } from "../fixtures/pilot-fresh-env";
+import { acquireStackLock } from "../../../scripts/db/lock.mjs";
 import { CANDIDATE, REPO_ROOT } from "../../../scripts/local/candidate-target.mjs";
 import { assertLoadTarget, parseLoadArgs, thenCleanUp } from "../../../scripts/local/load-large-venue";
+import { issueVerification } from "../../../scripts/local/live-verification.mjs";
+import { e2eEnvironment } from "../../../scripts/local/verify-phase.mjs";
 
 describe("the arguments", () => {
   it("are one action, with bounded numbers", () => {
@@ -35,6 +41,24 @@ describe("the target", () => {
   it("is never another database", () => {
     for (const url of [CANDIDATE.db.replace("58322", "54322"), CANDIDATE.db.replace("127.0.0.1", "db.example.test"), ""]) {
       expect(() => assertLoadTarget({ ...local, FRESH_CANDIDATE_DB_URL: url })).toThrow(/REFUSING/);
+    }
+  });
+
+  // The other launchers hand the verified stack to a child; this one holds the lock and
+  // makes the guarded calls itself, so the record it issues must verify in its own process.
+  it("is verified by the record this same process issued under its own lock, and by no other", () => {
+    const home = mkdtempSync(join(tmpdir(), "load-large-venue-"));
+    const release = acquireStackLock({ home, command: "test", worktree: REPO_ROOT, signals: false });
+    try {
+      const marker = issueVerification({ home, apiUrl: CANDIDATE.api, dbUrl: CANDIDATE.db, systemIdentifier: "7400000000000000001", networkId: "network", containers: {} });
+      const env = e2eEnvironment({ PUBLISHABLE_KEY: "synthetic-publishable", SERVICE_ROLE_KEY: "synthetic-service-role" }, { HOME: home } as unknown as NodeJS.ProcessEnv, marker) as Record<string, string | undefined>;
+      expect(() => assertLoadTarget(env)).not.toThrow();
+      const runtime = loadFreshRuntimeEnv({ env });
+      expect(ownerTargetFor(runtime, { env })).toMatchObject({ dbUrl: CANDIDATE.db, systemIdentifier: "7400000000000000001" });
+      expect(() => loadFreshRuntimeEnv({ env: { ...env, TERROIR_LIVE_VERIFICATION: "0".repeat(64) } })).toThrow(/REFUSING/);
+    } finally {
+      release();
+      rmSync(home, { recursive: true, force: true });
     }
   });
 

@@ -133,7 +133,7 @@ describe("the cleanup", () => {
     const result = await cleanUp(db, block);
     expect(block).toHaveBeenCalledWith(people);
     expect(result).toEqual({ blocked: 2, retained: [{ table: "tenants", rows: 2 }, { table: "receipts", rows: 6240 }] });
-    expect(cleanupLine(result)).toBe("cleanup: retained. 2 sign-in(s) blocked; 6242 rows stay in the local database, because stock history cannot be deleted by any role: tenants 2, receipts 6240");
+    expect(cleanupLine(result)).toBe("cleanup: retained. 2 sign-in(s) blocked; at least 6242 rows stay in the local database, because stock history cannot be deleted by any role: tenants 2, receipts 6240");
     expect(asked.at(-1)).toContain(`a.auth_user_id IN ('${id("one")}'::uuid, '${id("two")}'::uuid)`);
   });
 
@@ -147,6 +147,6 @@ describe("the cleanup", () => {
     const block = vi.fn();
     const result = await cleanUp(accounts([]).db, block);
     expect(block).not.toHaveBeenCalled();
-    expect(cleanupLine(result)).toBe("cleanup: 0 sign-in(s) blocked, no rows of theirs in the database");
+    expect(cleanupLine(result)).toBe("cleanup: 0 sign-in(s) blocked, no business rows of theirs in the database");
   });
 });

@@ -113,13 +113,14 @@ async function measure(ops: GuardedOps, args: Extract<LoadArgs, { action: "run" 
     return readOnlyClient(ops.runtime.apiUrl, ops.runtime.publishableKey, session);
   };
   const clients = { large: await reader("large"), small: await reader("small") };
+  // Before the long timing, so a table that cannot be asked stops the run early.
+  const ids = { large: people.large.scope.tenantId, small: people.small.scope.tenantId };
+  const direct = [await probeOtherTenant(clients.small, ids.small, ids.large), await probeOtherTenant(clients.large, ids.large, ids.small)];
   const reads = (tenant: TenantName) => tenantReads(clients[tenant], tenant, people[tenant].userId, people[tenant].scope);
   log(`timing ${args.rounds} rounds, then again with ${args.workers} people at the large business`);
   const { answersChecked, found, ...times } = await drive({
     small: { reads: reads("small"), other: prints.large }, large: { reads: reads("large"), other: prints.small }, workers: args.workers, rounds: args.rounds,
   });
-  const ids = { large: people.large.scope.tenantId, small: people.small.scope.tenantId };
-  const direct = [await probeOtherTenant(clients.small, ids.small, ids.large), await probeOtherTenant(clients.large, ids.large, ids.small)];
   return {
     version: 1, size: args.size, workers: args.workers, rounds: args.rounds, seeded, receiptRead: screenReceiptRead().name, ...times,
     crossTenant: { answersChecked, probes: direct.reduce((sum, item) => sum + item.probes, 0), found: [...found, ...direct.flatMap((item) => item.found)] },
@@ -177,9 +178,14 @@ export async function main(argv: readonly string[]): Promise<number> {
   // Read before the long run, so a wrong file is refused at once.
   const thresholds = args.compare === null ? null : parseThresholds(readFileSync(resolve(args.compare), "utf8"));
   const report = await withStack("load:large-venue run", (ops) => thenCleanUp(
-    () => measure(ops, args), async () => { console.log(cleanupLine(await cleanUp(ops, blockWith(ops)))); },
+    async () => {
+      const measured = await measure(ops, args);
+      // Saved before the cleanup, so a cleanup that fails never loses the timings.
+      save(args.out, measured);
+      return measured;
+    },
+    async () => { console.log(cleanupLine(await cleanUp(ops, blockWith(ops)))); },
   ));
-  save(args.out, report);
   for (const line of reportLines(report)) console.log(line);
   const problems = problemsOf(report, thresholds);
   for (const problem of problems) console.error(`PROBLEM ${problem}`);

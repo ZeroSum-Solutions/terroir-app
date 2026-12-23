@@ -1,16 +1,20 @@
 // @vitest-environment node
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
 
 import type { TurnResult } from "@/domains/agents/conversation";
+import { catalogEntry, lot } from "@/domains/agents/tools/fixtures.test-helper";
 
 import { drive, type Reads } from "./load-drive";
 import { PROBES, fingerprint, foreignPaths, probeOtherTenant } from "./load-isolation";
-import { MARKERS, loadId, wineLines } from "./load-plan";
-import { answered, isLocalRead, questions, readOnlyClient, readOnlyFetch, screenReceiptRead } from "./load-reads";
+import { MARKERS, SIZES, loadId, wineLines } from "./load-plan";
+import { READ_FUNCTIONS, answered, isLocalRead, questions, readOnlyClient, readOnlyFetch, screenReceiptRead } from "./load-reads";
 import { OPERATIONS, parseThresholds, percentile, problemsOf, reportLines, summarise, thresholdsFrom, type LoadReport, type OperationStats } from "./load-stats";
 import type { LaneTurnCase } from "./turn-case";
-import { RESERVE, WORLD } from "./turn-fixtures";
+import { BUSINESS, RESERVE, VENUE, WORLD } from "./turn-fixtures";
 import { GUIDED_LANE } from "./turn-lanes";
 import { runTurnCase } from "./turn-runner";
 
@@ -127,6 +131,15 @@ describe("the measured clients", () => {
     ]) expect(isLocalRead(API, url, method), `${method} ${url}`).toBe(false);
   });
 
+  it("may call every database function the measured adapters call", () => {
+    const root = join(process.cwd(), "src/adapters");
+    const inFolder = (folder: string) => readdirSync(join(root, folder)).filter((file) => file.endsWith(".ts") && !/\.test(-helper)?\.ts$/.test(file)).map((file) => `${folder}/${file}`);
+    const files = [...inFolder("agents/tools"), ...inFolder("pilot/stock-query"), ...inFolder("pilot").filter((file) => /\/(physical-stock|pos-read|pos-window|receiving-history)/.test(file))];
+    const called = files.flatMap((file) => [...readFileSync(join(root, file), "utf8").matchAll(/\.rpc\(\s*("?)([\w.]+)/g)].map((match) => match[2]));
+    expect(called).toContain("pilot_stock_summary");
+    expect(called.filter((name) => !READ_FUNCTIONS.has(name))).toEqual([]);
+  });
+
   it("send a read on and stop a write before it is sent", async () => {
     const sent = vi.fn<typeof fetch>(async () => new Response("[]"));
     const guarded = readOnlyFetch(API, sent);
@@ -162,13 +175,22 @@ describe("the assistant turns", () => {
 
   it.each(["large", "small"] as const)("ask the %s business questions the guided assistant answers from records", async (tenant) => {
     const [{ producer, wine }] = wineLines(tenant, 1);
-    const world = JSON.parse(JSON.stringify(WORLD).replaceAll(RESERVE.producerName, producer).replaceAll(RESERVE.wineName, wine)) as typeof WORLD;
+    // The business's whole wine list: every producer starts with the same word, and ten share the hill of the wine asked for.
+    const list = wineLines(tenant, SIZES.full[tenant].wines).slice(1).map((line, n) => catalogEntry(3000 + n, { businessId: BUSINESS, venueId: VENUE, producerName: line.producer, wineName: line.wine, vintageYear: line.vintageYear }));
+    const named = JSON.parse(JSON.stringify(WORLD).replaceAll(RESERVE.producerName, producer).replaceAll(RESERVE.wineName, wine)) as typeof WORLD;
+    const others = list.map((entry, n) => lot(3000 + n, 1, 2, entry, { businessId: BUSINESS, venueId: VENUE }));
+    const world = { ...named, catalog: [...named.catalog!, ...list], stock: { ...named.stock, lots: [...named.stock!.lots!, ...others] } };
     const asked = questions(tenant);
     for (const says of asked) {
       const { result, toolCalls } = await runTurnCase({ id: "load", says, world, expect: {} } as unknown as LaneTurnCase, GUIDED_LANE);
       expect(toolCalls.length, says).toBeGreaterThan(0);
       expect(answered(result), says).toMatchObject({ kind: "answer", readState: "rows" });
-      if (says === asked[0]) expect(JSON.stringify(result)).toContain(wine);
+      if (says === asked[0]) {
+        // The reply names the one wine asked for; its evidence lists every row the stock read returned.
+        const text = result.kind === "answer" ? result.text : "";
+        expect(text).toContain(`${producer} · ${wine}`);
+        expect(text.split("\n").filter((line) => line.startsWith("- ") && !line.includes(`${producer} · ${wine}`))).toEqual([]);
+      }
     }
   });
 });

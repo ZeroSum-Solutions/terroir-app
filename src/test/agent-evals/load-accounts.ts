@@ -11,7 +11,7 @@ import type { LoadDb } from "./load-seed";
 export const loadEmail = (run: string, tenant: TenantName) => `load-${run}-${tenant}@example.test`;
 const LOAD_EMAIL = /^load-[0-9a-f]{12}-(?:large|small)@example\.test$/;
 
-/** The tables the load writes that name their business, with the column that does. The shared catalog and rows hanging off these are not listed. */
+/** The tables the load writes that name their business, with the column that does. The sign-ins, their default restaurant, the shared catalog and rows with no business column stay too, uncounted. */
 export const WRITTEN_TABLES: readonly (readonly [table: string, column: string])[] = [
   ["tenants", "id"], ["venues", "business_id"], ["scope_grants", "tenant_id"], ["custody_locations", "tenant_id"], ["pilot_catalog_approvals", "business_id"],
   ...["stock_operations", "receipts", "receipt_lines", "receipt_line_dispositions", "receipt_money_components", "stock_lots", "stock_accounts",
@@ -48,6 +48,6 @@ export async function cleanUp(db: LoadDb, block: (accounts: readonly Account[]) 
 
 export function cleanupLine({ blocked, retained }: Cleanup): string {
   const rows = retained.reduce((sum, item) => sum + item.rows, 0);
-  if (rows === 0) return `cleanup: ${blocked} sign-in(s) blocked, no rows of theirs in the database`;
-  return `cleanup: retained. ${blocked} sign-in(s) blocked; ${rows} rows stay in the local database, because stock history cannot be deleted by any role: ${retained.map((item) => `${item.table} ${item.rows}`).join(", ")}`;
+  if (rows === 0) return `cleanup: ${blocked} sign-in(s) blocked, no business rows of theirs in the database`;
+  return `cleanup: retained. ${blocked} sign-in(s) blocked; at least ${rows} rows stay in the local database, because stock history cannot be deleted by any role: ${retained.map((item) => `${item.table} ${item.rows}`).join(", ")}`;
 }

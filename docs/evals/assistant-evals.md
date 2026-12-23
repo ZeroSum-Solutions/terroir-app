@@ -609,12 +609,12 @@ What a full run does:
    31,280 bottle events and 2,000 sales, and the small one with 40 receipts. Every
    write goes through the product's own database functions as the signed-in owner. It
    then stops unless the database holds exactly those totals.
-3. Times four reads through the adapters the app uses: stock, sales, the receipt
+3. Asks eight tables and views directly for the other business's rows.
+4. Times four reads through the adapters the app uses: stock, sales, the receipt
    screen's read, and a guided assistant turn. First the small business alone, then
    again while the large business repeats the same four reads.
-4. Looks for any id or name of one business in the other's answers, and asks eight
-   tables and views directly for the other's rows.
-5. Reports p50, p95 and errors for each read, then blocks both sign-ins.
+5. Looks for any id or name of one business in the other's answers.
+6. Reports p50, p95 and errors for each read, then blocks both sign-ins.
 
 A run fails on any error, any row of the other business, or, with `--compare`, a
 small-business p50 or p95 over its limit. A limit is 1.5 times the recorded time plus
@@ -622,7 +622,8 @@ small-business p50 or p95 over its limit. A limit is 1.5 times the recorded time
 an existing file is never overwritten.
 
 **Rows stay.** Stock history cannot be deleted by any role, so the cleanup blocks the
-two accounts and prints how many rows remain in each table. If a run is stopped with
+two accounts and prints how many rows remain in each business table (the sign-ins and
+shared catalog entries stay too and are not counted). If a run is stopped with
 Ctrl-C, run `cleanup`: it finds and blocks every load account left open. Reset the
 local database when the rows are no longer wanted.
 
