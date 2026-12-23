@@ -204,6 +204,8 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
     full: live.draft?.kind === "manual" && live.draft.rows.length >= MAX_ROWS && live.draft.activeRowId === null,
     /** True while the last change is held up by another tab's, not by a browser that can't keep it. */
     changedElsewhere: () => Boolean(ref.current.other),
+    /** Another tab saved over the list, or cleared it, since this one last read it. */
+    isStale: () => ref.current.snapshot !== null && deliveryChangedElsewhere(ref.current.snapshot),
     /** Read now, not at the last render: the list is loaded and its last change is kept. */
     isReady: () => !suspended.current && ref.current.identity === identity && !ref.current.blocked && ref.current.draft !== null, changeRows, prepare, release, acknowledge,
     /** The rows as they were last kept, also while a save is running and the screen has not caught up. */

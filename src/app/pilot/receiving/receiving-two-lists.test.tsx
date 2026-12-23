@@ -33,13 +33,13 @@ describe("one delivery list changed in two tabs", () => {
     expect(here.v.delivery.other).toBeTruthy(); expect(web.server.submissions).toEqual([]); await answer(here, "saved");
     expect(here.v.recoveryBlocked).toBe(false); expect(rows(here)).toMatchObject([{ status: "review", note: "seen" }]);
   });
-  it("never brings back a wine whose list the other tab cleared during the search", async () => {
-    const [other, here] = await twoTabs();
+  it.each(["Red", "Anything"])("never brings back an entry whose list the other tab cleared during the search for %s", async (words) => {
+    const [, here] = await twoTabs(); await act(async () => here.v.setQuery(words)); const other = await web.open();
     let go = () => {}, done: Promise<unknown> = Promise.resolve(); const hold = new Promise<void>((free) => { go = free; });
     web.server.before = async (path) => { if (path === "/lookup") await hold; return undefined; };
     await act(async () => { done = here.v.search(submitEvent); await new Promise((free) => setTimeout(free, 5)); });
     await act(async () => { other.v.delivery.clear(); }); await act(async () => other.v.clearedList()); await act(async () => { go(); await done; });
-    await web.closeAll(); const again = await web.open(); expect(rows(again)).toEqual([]); expect(again.v.attempt).toBeNull();
+    await web.closeAll(); const again = await web.open(); expect(rows(again)).toEqual([]); expect(again.v.attempt).toBeNull(); expect(again.v.query).toBe("");
   });
   it("shows a list that another tab changed instead of clearing it", async () => {
     const [other, here] = await twoTabs(); await act(async () => other.v.setPackageCount("8"));

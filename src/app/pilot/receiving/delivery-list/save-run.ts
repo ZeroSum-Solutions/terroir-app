@@ -1,7 +1,7 @@
 import { safeDeliverySubmission } from "@/domains/pilot/receiving/delivery-storage";
 import type { DeliveryRow } from "@/domains/pilot/receiving/delivery-review";
 import type { PendingReceipt } from "../pending-receipt";
-import type { ContextState, LookupCandidateView, ReceiptSubmission, ReceiptView, SubmitOutcome } from "../receiving-api";
+import { LISTED_TWICE, type ContextState, type LookupCandidateView, type ReceiptSubmission, type ReceiptView, type SubmitOutcome } from "../receiving-api";
 
 /**
  * Saves the checked rows of a delivery one after another through the same steps as a single receipt: keep a copy in
@@ -25,6 +25,8 @@ export type SavePorts = {
   /** Makes the row the current receipt, so an interrupted save comes back as exactly that receipt. */
   open: (row: DeliveryRow) => boolean;
   none: (row: DeliveryRow) => boolean;
+  /** Asked about a wine right before its first send: a copy may have been added to the catalog since it was chosen. */
+  twice?: (candidate: LookupCandidateView) => Promise<boolean>;
   prepare: (submission: ReceiptSubmission) => boolean;
   keep: (candidate: LookupCandidateView, submission: ReceiptSubmission) => PendingReceipt | null;
   send: (submission: ReceiptSubmission) => Promise<SubmitOutcome>;
@@ -84,6 +86,11 @@ export async function saveRows(rows: readonly DeliveryRow[], actorUserId: string
     if (row.costRecordId !== undefined) return stop(row, COST_ELSEWHERE);
     const asked = request(row, actorUserId);
     if (!asked) return stop(row, "This row has no wine yet, so it wasn’t sent. Choose its wine and check it again.");
+    if (!isWaiting(row) && ports.twice) {
+      const twice = await ports.twice(asked.candidate);
+      if (!ports.live()) return null;
+      if (twice) { refused.push({ sourceRow: row.sourceRow, message: LISTED_TWICE }); continue; }
+    }
     if (!isWaiting(row) && !ports.open(row)) return stop(row, "This browser couldn’t keep a copy of this receipt, so it wasn’t sent.", true);
     if (!ports.prepare(asked.submission)) return stop(row, "This row changed or couldn’t be kept in this browser, so it wasn’t sent. Check it again.");
     const kept = ports.keep(asked.candidate, asked.submission);

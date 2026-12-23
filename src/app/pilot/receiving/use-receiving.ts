@@ -250,8 +250,8 @@ export function useReceiving(initialScope?: Selection) {
         const draft = { ...draftRef.current, attempt: nextAttempt }; draftRef.current = draft;
         const bound = !nextAttempt || delivery.bind(nextAttempt.candidate, nextAttempt.operationKey, draft.query, draft.packageCount, draft.sourceRef);
         cost.syncBase(draft);
-        // A wine that its list doesn't have yet isn't kept either: the other tab may have cleared that list, and the wine would come back without it.
-        if (!bound && delivery.changedElsewhere()) { /* Kept with the list the person chooses. */ }
+        // Another tab changed the list, and may have cleared it with this entry: neither the wine nor the search is written back.
+        if (!bound && delivery.changedElsewhere() || !nextAttempt && delivery.isStale()) { /* Kept with the list the person chooses. */ }
         else if (!saveReceivingDraft(draft) || !bound) { setRecoveryBlocked(true); setNotice("This browser couldn’t keep the wine you found, so nothing can be sent yet."); }
       }
       setAttempt(nextAttempt); chosenNow.current = nextAttempt?.operationKey ?? null;
@@ -344,7 +344,7 @@ export function useReceiving(initialScope?: Selection) {
     let result: SaveResult | null = null;
     try {
       result = await saveRows(rows, actor, {
-        live, goOn, open: row => delivery.select(row.id), none: row => delivery.changeRows([row.id], zeroDeliveryRow), prepare: delivery.prepare,
+        live, goOn, twice: candidate => isListedTwiceNow(scope, candidate), open: row => delivery.select(row.id), none: row => delivery.changeRows([row.id], zeroDeliveryRow), prepare: delivery.prepare,
         keep: (candidate, submission) => { const kept = preparePendingReceipt(scope, candidate, submission); if (kept) setPending(kept); return kept; },
         send: submission => submitReceipt(scope, submission), release: (row, rechoose) => releaseRow(scope, delivery, row, () => setPending(null), rechoose), acknowledge: (submission, receipt) => { setStockChanges(count => count + 1); return delivery.acknowledge(submission, receipt); },
         complete: kept => { if (!completePendingReceipt(scope, kept)) return false; setPending(null); setAttempt(null); return clearEntry("The receipt is in stock, but this browser couldn’t clear its entry. Reload this page before saving more."); },

@@ -13,7 +13,7 @@ import { isWaiting } from "./save-run";
 type Props = {
   row: DeliveryRow; match: RowMatchView | null; looking: boolean; ticked: boolean; locked: boolean; inForm: boolean;
   onTick: (ticked: boolean) => void; onChange: (patch: DeliveryPatch) => void; onChoose: (candidate: LookupCandidateView) => void; onSearch: () => void;
-  /** Why this row’s number may be wrong, and whether the person counted again. */ doubt: string | null; counted: boolean; onCounted: (counted: boolean) => void;
+  /** Why this row’s number may be wrong, and whether the person counted again: here, or by checking the row in the entry form. */ doubt: string | null; counted: boolean | "form"; onCounted: (counted: boolean) => void;
   /** What to do when the wine is not on the wine list. */ missing?: ReactNode;
 };
 const FIELDS = [["planned", "Ordered"], ["arrived", "Arrived"], ["accepted", "Accepted into stock"], ["excluded", "Turned away"]] as const;
@@ -62,7 +62,8 @@ export function ListRow(props: Props) {
     {pack ? <p className="mt-xs text-body-sm text-ink-soft">The list says “{pack}”. Count single bottles, not cases.</p> : null}
     {done ? <p className="mt-xs text-control">{done}</p> : <>
       {doubt ? <div className="mt-sm"><p className="break-words text-body-sm text-risk-ink">{doubt}</p>
-        <label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" className="focus-ring h-5 w-5 shrink-0" checked={counted} disabled={locked} onChange={(event) => onCounted(event.target.checked)} />The numbers of row {row.sourceRow} count single bottles</label></div> : null}
+        {counted === "form" ? <p className="mt-xs text-control">You checked the numbers of row {row.sourceRow}.</p>
+          : <label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" className="focus-ring h-5 w-5 shrink-0" checked={counted} disabled={locked} onChange={(event) => onCounted(event.target.checked)} />The numbers of row {row.sourceRow} count single bottles</label>}</div> : null}
       <Suggestions {...props} />
       <PressButton className="mt-sm" aria-expanded={open} aria-controls={panel} disabled={locked} onClick={() => setOpen(!open)}>{open ? "Close the numbers" : hasDifference(row) ? `Change what differs in row ${row.sourceRow}` : `Something differs in row ${row.sourceRow}`}</PressButton>
       {open ? <fieldset id={panel} disabled={locked} className="mt-sm grid gap-sm sm:grid-cols-2">

@@ -39,6 +39,16 @@ describe("saving a delivery row by row", () => {
     expect(sent[0]).toEqual({ operationKey: id(202), approvalId: deliveryCandidate.approvalId, packageId: deliveryCandidate.packageId, packageCount: 6, packageVolumeMl: 750, sourceRef: "Invoice", expectedActorUserId: deliveryScope.actorUserId });
     expect(steps.slice(0, 6)).toEqual(["open 2", "prepare", "keep", "send", "acknowledge", "complete"]);
   });
+  it("asks about each wine right before its first send, and leaves out one the catalog lists twice", async () => {
+    const asked: string[] = [], { ports, sent, steps } = setup({ twice: async (candidate) => { asked.push(candidate.wineName); return candidate.wineName === "Copied"; } });
+    const copied = row(4, { candidate: { ...deliveryCandidate, wineName: "Copied" } });
+    expect(await run([waiting(2), row(3), copied, row(5), row(6, none)], ports)).toMatchObject({ saved: 3, none: 1, refused: [{ sourceRow: 4, message: expect.stringContaining("more than once") }], stopped: null });
+    expect(asked).toEqual([deliveryCandidate.wineName, "Copied", deliveryCandidate.wineName]); expect(sent.map((item) => item.operationKey)).toEqual([id(202), id(203), id(205)]); expect(steps).not.toContain("open 4");
+  });
+  it("sends nothing more when the person left while a wine was asked about", async () => {
+    let here = true; const { ports, sent } = setup({ live: () => here, twice: async () => { here = false; return false; } });
+    expect(await run([row(2)], ports)).toBeNull(); expect(sent).toEqual([]);
+  });
   it("sends nothing for a row with none accepted", async () => {
     const { ports, sent, steps } = setup();
     expect(await run([row(2, none), row(3, none)], ports)).toEqual({ saved: 0, none: 2, refused: [], stopped: null });

@@ -26,6 +26,11 @@ describe("what the delivery list says about its numbers", () => {
     expect(show({})).toContain("Saved to stock · quantity unknown.");
     expect(show({ accepted: "6", candidate: deliveryCandidate })).toContain("Saved to stock: 6 bottles of");
   });
+  it("says that the entry form's check settled a doubt instead of showing a tick nobody can take away", () => {
+    const show = (counted: boolean | "form") => renderToStaticMarkup(<ListRow doubt="Check this count." counted={counted} onCounted={() => {}} row={deliveryRow({ sourceRow: 2 })} match={null} looking={false} ticked={false} locked={false} inForm={false} onTick={nothing} onChange={nothing} onChoose={nothing} onSearch={nothing} />);
+    expect(text(show("form"))).toContain("You checked the numbers of row 2."); expect(show("form")).not.toContain("count single bottles");
+    expect(text(show(true))).toContain("The numbers of row 2 count single bottles"); expect(text(show(true))).not.toContain("You checked");
+  });
   it("doesn't pass off counts nobody has checked as the totals", () => {
     const row = deliveryRow({ sourceRow: 2 }), checked = { ...row, id: id(12), sourceRow: 3, confirmedRevision: row.revision };
     expect(totals([{ ...row, confirmedRevision: null }, checked])).toContain("Totals so far in packages, with 1 row nobody has checked: ordered");

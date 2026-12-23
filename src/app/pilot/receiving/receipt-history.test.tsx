@@ -332,4 +332,33 @@ describe("what changed while the person was busy", () => {
     await act(async () => answer(Response.json({ scope, result: { kind: "exact", confirmable: true, candidate: wine } }))); await settle();
     expect(box.textContent).toContain("Right wine: Right Bottle"); expect(JSON.stringify({ ...localStorage })).toContain("Typed meanwhile");
   });
+  describe("while the catalog is asked about the wine from the receiving form", () => {
+    const other = { ...wine, approvalId: id(803), packageId: id(33), wineName: "Other", canonicalIdentity: "right other 2020 750 ml" };
+    const exact = (candidate: typeof wine) => Response.json({ scope, result: { kind: "exact", confirmable: true, candidate } });
+    /** A replacement with its answer about the receiving form's wine still on the way. */
+    async function asking() {
+      const { box, root } = await open(); await click(box, "Correct this receipt"); await fill(box, "What needs to happen", "replace"); await fill(box, "Why it’s being corrected", "Wrong wine");
+      found = () => exact(other); await fill(box, "Find the right wine", "other"); await click(box, "Find wine"); await click(box, "Use this wine"); expect(box.textContent).toContain("Right wine: Right Other");
+      await fill(box, "Find the right wine", "other"); await click(box, "Find wine");
+      let answer: (response: Response) => void = () => {}; found = () => new Promise((resolve) => { answer = resolve; });
+      await act(async () => root.render(<ReceiptHistory scope={scope} candidate={wine} />)); await act(async () => named(box, "Use the wine chosen in the receiving form")!.click());
+      return { box, arrive: async () => { await act(async () => answer(exact(wine))); await settle(); } };
+    }
+    it("doesn't save the correction until the answer is there", async () => {
+      const { box, arrive } = await asking(); expect(named(box, "Save correction")!.disabled).toBe(true);
+      await arrive(); expect(named(box, "Save correction")!.disabled).toBe(false); expect(box.textContent).toContain("Right wine: Right Bottle"); expect(sent).toEqual([]);
+    });
+    it.each(["chosen", "searched", "closed"])("ignores the answer once another wine was %s", async (how) => {
+      const { box, arrive } = await asking();
+      if (how === "chosen") await click(box, "Use this wine"); else if (how === "searched") await fill(box, "Find the right wine", "another"); else await fill(box, "What needs to happen", "reverse");
+      expect(named(box, "Save correction")!.disabled).toBe(false); await arrive(); if (how === "closed") await fill(box, "What needs to happen", "replace");
+      expect(box.textContent).toContain("Right wine: Right Other"); expect(box.textContent).not.toContain("Right wine: Right Bottle");
+    });
+    it("asks about the right wine once more before the first send, and sends nothing when it is listed twice", async () => {
+      const { box, arrive } = await asking(); await arrive();
+      found = () => Response.json({ scope, result: { kind: "ambiguous", confirmable: false, reason: "duplicate_identity", candidates: [wine, { ...wine, approvalId: id(802) }] } });
+      await click(box, "Save correction"); expect(sent).toEqual([]); expect(box.textContent).toContain("Nothing was sent. The catalog lists this wine more than once");
+      found = () => exact(wine); await click(box, "Save correction"); expect(sent).toHaveLength(1); expect(JSON.parse(sent[0])).toMatchObject({ replacement: { approvalId: wine.approvalId } });
+    });
+  });
 });

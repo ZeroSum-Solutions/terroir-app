@@ -7,7 +7,7 @@ import { correctionSubmissionSchema, type ReceiptHistoryRow } from "@/domains/pi
 import { readCorrectionState, saveCorrectionState, beginCorrectionOperation,advanceCorrectionOutcome,clearCorrectionOperation,type CorrectionState } from "@/domains/pilot/receiving/correction-recovery";
 import { receivingScopeSchema, type ReceivingScope } from "@/domains/pilot/receiving/review-draft";
 import { submitCorrection } from "./history-api";
-import type { LookupCandidateView, LookupOutcome } from "./receiving-api";
+import { LISTED_TWICE, saysListedTwice, type LookupCandidateView, type LookupOutcome } from "./receiving-api";
 import { ReplacementFields } from "./history/replacement-fields";
 import { useOriginalCosts, type OriginalCosts } from "./history/use-original-costs";
 import type { UnsavedCorrection } from "./history/unsaved-correction";
@@ -34,7 +34,7 @@ export function CorrectionPanel({ scope, canCorrect, canReplace, candidate, sear
   /** The receipts themselves. Each one is given its own “Correct this receipt” button, or nothing when it can’t be corrected. */
   children?: (correct: (row: ReceiptHistoryRow) => ReactNode) => ReactNode }) {
   const [state, setState] = useState<CorrectionState>({ version: 1, scope, draft: null, journal: null });
-  const [blocked, setBlocked] = useState(true); const [busy, setBusy] = useState(false); const [notice, setNotice] = useState(""); const busyRef = useRef(false); const generation = useRef(0);
+  const [blocked, setBlocked] = useState(true); const [busy, setBusy] = useState(false); const [asking, setAsking] = useState(false); const [notice, setNotice] = useState(""); const busyRef = useRef(false); const generation = useRef(0);
   /** What this window last read from the device or saved there, so a change made in another window is noticed. */
   const stored = useRef<CorrectionState | null>(null);
   function take(next: CorrectionState) { unsaved?.clear(); stored.current = next; setState(next); }
@@ -70,7 +70,7 @@ export function CorrectionPanel({ scope, canCorrect, canReplace, candidate, sear
     if (busyRef.current || blocked) return;
     let journal = state.journal; const epoch = generation.current;
     if (!retry) {
-      if (!state.draft || pending || checking || !canCorrect || (state.draft.mode === "replace" && !canReplace)) return;
+      if (!state.draft || pending || checking || asking || !canCorrect || (state.draft.mode === "replace" && !canReplace)) return;
       try { const draft = state.draft; const count = draft.packageCount;
         if (draft.mode === "replace" && (!draft.candidate || !/^[0-9]{1,10}$/.test(count))) throw new Error("invalid_replacement");
         const submission = correctionSubmissionSchema.parse({ mode: draft.mode, operationKey: crypto.randomUUID(), expectedActorUserId: scope.actorUserId,
@@ -80,6 +80,10 @@ export function CorrectionPanel({ scope, canCorrect, canReplace, candidate, sear
       } catch { setNotice("Give a reason and a reference. For a replacement, also choose the wine and a whole number of packages."); return; }
       const wines = await wineCount(state.draft.row.receiptId); if (epoch !== generation.current) return;
       if (wines !== 1) { setNotice(wines === null ? "We couldn’t check what else is on this receipt, so nothing was sent. Try again." : wines ? `Nothing was sent. ${severalWines(wines)}` : "That receipt isn’t in this venue’s history, so nothing was sent."); return; }
+      if (state.draft.mode === "replace") {
+        const twice = await listedTwice(state.draft.candidate!); if (epoch !== generation.current) return;
+        if (twice) { setNotice(`Nothing was sent. ${LISTED_TWICE}`); return; }
+      }
     }
     if (!journal || journal.status === "confirmed") return;
     const frozen=beginCorrectionOperation({...state,journal:{...journal,status:"uncertain"}},state.journal,undefined,stored.current?.draft??null);
@@ -109,6 +113,12 @@ export function CorrectionPanel({ scope, canCorrect, canReplace, candidate, sear
     busyRef.current = true; setBusy(true); setNotice("Checking the receipt…");
     try { return (await receiptLines(receiptId)).length; } catch { return null; } finally { busyRef.current = false; setBusy(false); }
   }
+  /** A copy of the wine may have been added since it was chosen. An answer that doesn't come is no proof, and the save itself then says so. */
+  async function listedTwice(wine: LookupCandidateView): Promise<boolean> {
+    if (!search) return false;
+    busyRef.current = true; setBusy(true); setNotice("Checking the wine…");
+    try { return saysListedTwice(await search(wine.canonicalIdentity), wine); } catch { return false; } finally { busyRef.current = false; setBusy(false); }
+  }
   /** Whether the original is already taken back, or null when that can’t be read. */
   async function isReversed(receiptId: string): Promise<boolean | null> {
     try { const lines = await receiptLines?.(receiptId, true); return lines?.length ? lines.some((line) => line.reversed) : null; } catch { return null; }
@@ -129,8 +139,8 @@ export function CorrectionPanel({ scope, canCorrect, canReplace, candidate, sear
       <p className="break-words text-control">{form.row.producerName} {form.row.wineName} · {bottles(form.row.packageCount, form.row.packageVolumeMl)} · {formatVenueTime(form.row.receivedAt) ?? "time not recorded"} · ref {shortRef(form.row.receiptId)}</p>
       <p className="mt-xs text-control text-grey">The original receipt stays in the history. Bottles already opened or used can’t be corrected here.</p>
       <label className="mt-md block text-control">What needs to happen<SelectField className={INPUT} value={form.mode} disabled={locked} onChange={(event) => edit({ mode: event.target.value as "reverse" | "replace" })}><option value="reverse">Take it back out of stock</option>{canReplace ? <option value="replace">Take it back out and add the right wine instead</option> : null}</SelectField></label>
-      {form.mode === "replace" ? <ReplacementFields key={form.row.receiptId} draft={form} locked={locked || !canReplace} candidate={candidate} search={search} original={original} edit={edit} /> : null}
-      <label className="mt-sm block text-control">Why it’s being corrected<input className={INPUT} maxLength={1000} disabled={locked} value={form.reason} onChange={(event) => edit({ reason: event.target.value })} /></label><label className="mt-sm block text-control">Invoice or reference<input className={INPUT} maxLength={400} disabled={locked} value={form.sourceRef} onChange={(event) => edit({ sourceRef: event.target.value })} /></label><PressButton className="mt-md" tone="primary" busy={busy} disabled={locked || checking || !canCorrect || (form.mode === "replace" && !canReplace)} onClick={() => void send()}>Save correction</PressButton>
+      {form.mode === "replace" ? <ReplacementFields key={form.row.receiptId} draft={form} locked={locked || !canReplace} asking={asking} onAsking={setAsking} candidate={candidate} search={search} original={original} edit={edit} /> : null}
+      <label className="mt-sm block text-control">Why it’s being corrected<input className={INPUT} maxLength={1000} disabled={locked} value={form.reason} onChange={(event) => edit({ reason: event.target.value })} /></label><label className="mt-sm block text-control">Invoice or reference<input className={INPUT} maxLength={400} disabled={locked} value={form.sourceRef} onChange={(event) => edit({ sourceRef: event.target.value })} /></label><PressButton className="mt-md" tone="primary" busy={busy} disabled={locked || checking || asking || !canCorrect || (form.mode === "replace" && !canReplace)} onClick={() => void send()}>Save correction</PressButton>
     </ActionIsland> : null}<p ref={status} tabIndex={-1} role="status" className={`text-control ${journal?.status === "confirmed" || busy ? "text-ink-soft" : "text-risk-ink"}`}>{notice}</p>{blocked ? <PressButton onClick={() => { if (retain(state)) setNotice("Saved on this device."); }}>Try saving on this device again</PressButton> : null}
   </section>{children?.(correct)}</>;
 }

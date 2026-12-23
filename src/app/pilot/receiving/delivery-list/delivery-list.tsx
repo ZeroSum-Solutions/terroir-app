@@ -64,9 +64,9 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
   useEffect(() => { if (result) outcome.current?.focus(); }, [result]);
   const open = rows.filter((row) => row.status === "review"), waiting = rows.find(isWaiting) ?? null;
   const suggestions = useSuggestions(scope, delivery);
-  /** Rows in doubt whose count the person looked at again, here or in the entry form. */
-  const [recounted, setRecounted] = useState<ReadonlySet<string>>(new Set());
-  const isCounted = (row: DeliveryRow) => recounted.has(row.id) || isChecked(row);
+  /** Rows in doubt whose count the person looked at again here, each with the revision they saw. A later change needs another look. */
+  const [recounted, setRecounted] = useState<ReadonlyMap<string, number>>(new Map());
+  const isCounted = (row: DeliveryRow) => recounted.get(row.id) === row.revision || isChecked(row);
   const isReady = (row: DeliveryRow) => isFilled(row) && (delivery.doubt(row) === null || isCounted(row)) && !isChosenTwice(row, suggestions.of(row));
   const named = useMemo(() => namedColumns(delivery.draft), [delivery.draft]);
   const isMissing = (row: DeliveryRow) => row.status === "review" && row.candidate === null && suggestions.state === "ready";
@@ -186,7 +186,7 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
       <p role="status" className="text-body-sm text-ink-soft">{note || `${ticked.length} of ${open.length} selected.`}</p>
     </> : null}
     <div className="grid gap-sm">{rows.map((row) => <ListRow key={row.id} row={row} match={suggestions.of(row)} looking={suggestions.state === "loading"} ticked={ticks.has(row.id)} locked={still} inForm={delivery.draft?.activeRowId === row.id}
-      doubt={delivery.doubt(row)} counted={isCounted(row)} onCounted={(on) => setRecounted((shown) => { const next = new Set(shown); if (on) next.add(row.id); else next.delete(row.id); return next; })}
+      doubt={delivery.doubt(row)} counted={isChecked(row) ? "form" : isCounted(row)} onCounted={(on) => setRecounted((shown) => { const next = new Map(shown); if (on) next.set(row.id, row.revision); else next.delete(row.id); return next; })}
       onTick={(on) => tick([row.id], on)} onChange={(patch) => change([row.id], () => patch)} onSearch={() => { setCheck(null); delivery.select(row.id); }}
       onChoose={(candidate) => change([row.id], () => ({ candidate, operationKey: crypto.randomUUID() }))}
       missing={isMissing(row) ? <MissingWine key={String(isSubstitution(row))} scope={scope} ownership={ownership} facts={factsOf(row, named, Boolean(suggestions.of(row)?.suggestions.length))} locked={still} slot={slotFor(scope.venueId, row.id, isSubstitution(row))}

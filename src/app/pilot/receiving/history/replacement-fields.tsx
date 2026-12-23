@@ -24,15 +24,15 @@ function answerWords(outcome: LookupOutcome): string {
 }
 
 /** Its own search: it never touches the wine, count or invoice of a receipt being entered above. */
-function WineSearch({ disabled, search, onAnswer, onChoose }: { disabled: boolean; onAnswer: (outcome: LookupOutcome) => void; search: (text: string) => Promise<LookupOutcome>; onChoose: (wine: LookupCandidateView) => void }) {
+function WineSearch({ disabled, search, onUse, onAnswer, onChoose }: { disabled: boolean; /** Someone types or searches here. */ onUse: () => void; onAnswer: (outcome: LookupOutcome) => void; search: (text: string) => Promise<LookupOutcome>; onChoose: (wine: LookupCandidateView) => void }) {
   const [text, setText] = useState(""); const [busy, setBusy] = useState(false); const [outcome, setOutcome] = useState<LookupOutcome | null>(null);
   const asked = useRef(0);
   /** What is typed is what the results answer: another word makes the last answer, or one still coming, wrong. */
-  function change(value: string) { asked.current += 1; setText(value); setBusy(false); setOutcome(null); }
+  function change(value: string) { onUse(); asked.current += 1; setText(value); setBusy(false); setOutcome(null); }
   useEffect(() => () => { asked.current += 1; }, []);
   async function find() {
     if (!text.trim() || busy || disabled) return;
-    const turn = asked.current += 1; setBusy(true); setOutcome(null);
+    onUse(); const turn = asked.current += 1; setBusy(true); setOutcome(null);
     const answer = await search(text.trim());
     if (turn === asked.current) { setBusy(false); setOutcome(answer); onAnswer(answer); }
   }
@@ -50,17 +50,21 @@ function WineSearch({ disabled, search, onAnswer, onChoose }: { disabled: boolea
 }
 
 /** The replacement half of the correction form: the right wine, how many, and what to look at again. */
-export function ReplacementFields({ draft, locked, candidate, search, original, edit }: { draft: Draft; locked: boolean;
+export function ReplacementFields({ draft, locked, asking, onAsking, candidate, search, original, edit }: { draft: Draft; locked: boolean;
+  /** The catalog is being asked about the receiving form’s wine, so the right wine isn’t settled yet. */ asking: boolean; onAsking: (asking: boolean) => void;
   /** The wine chosen in the receiving form, offered as a shortcut. */
   candidate: LookupCandidateView | null; search?: (text: string) => Promise<LookupOutcome>;
   /** The costs this person may see on the original. Empty for someone who may not see any: nothing about costs is then said. */
   original: KnownCosts | "reading"; edit: (patch: Partial<Draft>) => void }) {
   const chosen = useRef<HTMLParagraphElement>(null);
-  const [notice, setNotice] = useState(""), [asking, setAsking] = useState(false), live = useRef(true);
+  const [notice, setNotice] = useState("");
+  /** Raised by every choice and every search. An answer about the receiving form’s wine counts only while nothing newer was done. */
+  const turn = useRef(0);
   /** The form as it is now: other fields may be typed in while an answer is on its way. */
-  const now = useRef({ draft, edit }); useEffect(() => { now.current = { draft, edit }; });
-  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
-  const choose = (wine: LookupCandidateView) => { setNotice(""); now.current.edit({ candidate: wine }); chosen.current?.focus(); };
+  const now = useRef({ draft, edit, onAsking }); useEffect(() => { now.current = { draft, edit, onAsking }; });
+  const newTurn = () => { now.current.onAsking(false); return turn.current += 1; };
+  useEffect(() => () => { turn.current += 1; now.current.onAsking(false); }, []);
+  const choose = (wine: LookupCandidateView) => { newTurn(); setNotice(""); now.current.edit({ candidate: wine }); chosen.current?.focus(); };
   /** The wine chosen here may have got a copy in the catalog since. It then has to be chosen again. */
   function onAnswer(outcome: LookupOutcome) {
     const wine = now.current.draft.candidate, result = outcome.kind === "result" ? outcome.result : null;
@@ -69,9 +73,9 @@ export function ReplacementFields({ draft, locked, candidate, search, original, 
   /** The receiving form may hold a wine from an earlier visit, so the catalog is asked about it first. */
   async function takeFromForm(wine: LookupCandidateView) {
     if (search) {
-      setAsking(true); setNotice(""); const outcome = await search(wine.canonicalIdentity);
-      if (!live.current) return;
-      setAsking(false);
+      const mine = newTurn(); onAsking(true); setNotice(""); const outcome = await search(wine.canonicalIdentity);
+      if (mine !== turn.current) return;
+      onAsking(false);
       if (outcome.kind !== "result" || outcome.result.kind !== "exact" || outcome.result.candidate.approvalId !== wine.approvalId) {
         setNotice(outcome.kind === "result" && outcome.result.kind === "exact" ? "That wine’s entry in the catalog changed. Find it here instead." : answerWords(outcome)); return;
       }
@@ -82,7 +86,7 @@ export function ReplacementFields({ draft, locked, candidate, search, original, 
   if (original === "unread") warnings.push("We couldn’t check the original for a recorded cost. A replacement is always saved without one.");
   return <>
     <p className="mt-sm text-control">The original is taken out and the right wine goes in. Both are saved together, or neither is.</p>
-    {search ? <WineSearch disabled={locked} search={search} onAnswer={onAnswer} onChoose={choose} /> : null}
+    {search ? <WineSearch disabled={locked} search={search} onUse={newTurn} onAnswer={onAnswer} onChoose={choose} /> : null}
     {candidate && candidate.approvalId !== draft.candidate?.approvalId ? <PressButton className="mt-sm" busy={asking} disabled={locked || asking} onClick={() => void takeFromForm(candidate)}>Use the wine chosen in the receiving form</PressButton> : null}
     <p role="status" className="mt-xs break-words text-control text-risk-ink">{notice}</p>
     <p ref={chosen} tabIndex={-1} className="mt-sm break-words text-control focus-ring">Right wine: {draft.candidate ? wineWords(draft.candidate) : "none chosen yet"}</p>

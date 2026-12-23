@@ -287,7 +287,11 @@ describe("a row that was fine when it was made", () => {
     localStorage.setItem(key, JSON.stringify({ ...kept, sourceText: kept.sourceText.replace("2,bottle", "2,\u7bb1") })); await again();
     expect(find("Save to stock")!.disabled).toBe(true); expect(text()).toContain("Check this count against the delivery before you go on.");
     await tick("Row 2:"); await tick("Row 3:"); expect(row(2).textContent).toContain("may not count single bottles"); expect(row(3).textContent).not.toContain("may not count single bottles");
-    expect(find("Check 1 wine before saving")).toBeDefined(); await tick("The numbers of row 2 count single bottles"); await click("Check 2 wines before saving"); await click("Save 2 wines to stock"); expect(posts.map((body) => body.packageCount)).toEqual([2, 3]);
+    expect(find("Check 1 wine before saving")).toBeDefined(); await tick("The numbers of row 2 count single bottles"); expect(find("Check 2 wines before saving")).toBeDefined();
+    // Another number is another count: the tick was for the one before it.
+    await click("Something differs in row 2"); await type('[data-delivery-row="2"] [name="planned"]', "4"); expect(find("Check 2 wines before saving")).toBeUndefined();
+    await type('[data-delivery-row="2"] [name="planned"]', "2"); expect(find("Check 2 wines before saving")).toBeUndefined();
+    await tick("The numbers of row 2 count single bottles"); await click("Check 2 wines before saving"); await click("Save 2 wines to stock"); expect(posts.map((body) => body.packageCount)).toEqual([2, 3]);
   });
   it("brings back a correction this device could not save after the person looked at another tab", async () => {
     past = [{ packageId: id(401), sourceRef: "INV-7" }]; await mount(); await click("Past receipts and corrections"); await act(async () => container.querySelector<HTMLButtonElement>('[aria-label^="Correct this receipt"]')!.click()); await settle();
