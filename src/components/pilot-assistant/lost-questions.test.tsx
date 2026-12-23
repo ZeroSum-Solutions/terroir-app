@@ -126,6 +126,17 @@ describe("Retry after the words were changed", () => {
   });
 });
 
+it("tells the server when something else was asked since the last answer and refused, until that turn is answered", async () => {
+  await sheet.ask(RECEIVE);
+  sheet.server.turn.mockImplementationOnce(() => jsonResponse({ message: "Wait, then ask again." }, 429));
+  await sheet.ask("I counted two cases.");
+  await sheet.ask("12");
+  await sheet.ask("6");
+  expect(sheet.asked().map((body) => [body.turn, body.message, body.interrupted])).toEqual([
+    [1, RECEIVE, undefined], [2, "I counted two cases.", undefined], [2, "12", true], [3, "6", undefined],
+  ]);
+});
+
 it("says what Retry sends when a starter failed while other words wait in the box", async () => {
   await sheet.type(RECEIVE);
   sheet.server.turn.mockImplementationOnce(() => jsonResponse({ message: "Not available." }, 429));

@@ -47,6 +47,8 @@ export type SendAgentTurnParams = {
   startKey?: string;
   conversationId?: string;
   screen: AssistantScreen;
+  /** Something else was asked after the last answer, and never became a turn. */
+  interrupted?: boolean;
   signal?: AbortSignal;
 };
 
@@ -149,6 +151,7 @@ export async function sendAgentTurn(params: SendAgentTurnParams): Promise<Assist
   const payload: Record<string, unknown> = { turn: params.turn, message: params.message, screen };
   if (params.conversationId) payload.conversationId = params.conversationId;
   else if (params.startKey) payload.startKey = params.startKey;
+  if (params.interrupted) payload.interrupted = true;
 
   const res = await fetchJson(`/api/pilot/agent/turn${scopeQuery(params.scope)}`, {
     method: "POST",

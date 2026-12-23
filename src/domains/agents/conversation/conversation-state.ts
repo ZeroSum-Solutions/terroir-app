@@ -118,9 +118,10 @@ const clip = (text: string, limit = HISTORY_TEXT_LIMIT) => {
  * they are taken off before clipping, so the model sees only its own words.
  * The one that says wine facts were used is put back, for `redactMessage`.
  * A reply that unanswered turns came after carries what they said, as
- * `unanswered`: no provider is sent it.
+ * `unanswered`: no provider is sent it. `interrupted` adds one whose words never
+ * reached the server.
  */
-export function historyFromTurns(turns: readonly StoredTurn[], beforeTurn: number): TurnHistoryMessage[] {
+export function historyFromTurns(turns: readonly StoredTurn[], beforeTurn: number, interrupted = false): TurnHistoryMessage[] {
   const answered = turns.filter((turn) => turn.status === "answered" && turn.turn < beforeTurn && turn.replyText !== null)
     .sort((a, b) => a.turn - b.turn)
     .slice(-HISTORY_TURN_LIMIT);
@@ -128,6 +129,7 @@ export function historyFromTurns(turns: readonly StoredTurn[], beforeTurn: numbe
   return answered.flatMap((turn, index) => {
     const between = (answered[index + 1]?.turn ?? beforeTurn) - turn.turn - 1;
     const unanswered = Array.from({ length: Math.min(between, HISTORY_TURN_LIMIT) }, (_, after) => said.get(turn.turn + after + 1) ?? "");
+    if (interrupted && index === answered.length - 1) unanswered.push("");
     return [
       { role: "user" as const, text: clip(turn.personText) },
       { role: "assistant" as const, text: historyReply(turn.replyText!, (words) => clip(words)), ...(unanswered.length > 0 ? { unanswered } : {}) },

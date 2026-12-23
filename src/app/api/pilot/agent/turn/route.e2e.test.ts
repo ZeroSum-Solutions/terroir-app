@@ -200,4 +200,18 @@ describe("POST /api/pilot/agent/turn over the real context resolver and read too
     expect(answered.result).toMatchObject({ kind: "proposal", proposal: { status: "pending", summary: { packageId: wine(1, 2019).packageId, packageCount: "6" } } });
     expect(proposals.size).toBe(1);
   });
+
+  it("never joins a short answer to a question that something else was asked after, though that was refused before it was stored", async () => {
+    turn.guided = true;
+    turn.data = { ...STOCK, catalog: [catalogEntry(1, { ...here, ...identity(1, { producerName: "Producer 1", wineName: "Synthetic Reserve", vintageYear: 2019 }) })] };
+    const asked = await (await POST(post(first("Receive 2 cases of Synthetic Reserve")))).json();
+    expect(asked.message).toContain("say how many bottles arrived");
+    const second = { conversationId: asked.conversation.id, turn: 2, message: "12", screen: { route: "/pilot/stock" } };
+    const answered = await (await POST(post({ ...second, interrupted: true }))).json();
+    expect(answered.result.kind).toBe("answer");
+    expect(proposals.size).toBe(0);
+    // Said again after that, it still joins nothing older.
+    expect((await (await POST(post({ ...second, turn: 3 }))).json()).result.kind).toBe("answer");
+    expect(proposals.size).toBe(0);
+  });
 });

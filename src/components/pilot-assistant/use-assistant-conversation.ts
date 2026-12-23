@@ -12,7 +12,7 @@ import type { AssistantThreadEntry } from "./assistant-thread-item";
 import { inOrder, moment, standingOf } from "./decision-order";
 import { lostTurn } from "./lost-turn";
 import { proposalCard, readChat, type ChatTarget, type ShownChat } from "./read-chat";
-import { alsoAlone, askedIn, findOpen, goneFrom, heldBefore, leaveBehind, mayBeTaken, notFound, remember, settleWith, unanswered, wasLeft, withoutTurn, type OpenQuestion } from "./open-questions";
+import { alsoAlone, askedIn, findOpen, goneFrom, heldBefore, leaveBehind, mayBeTaken, notFound, remember, settleWith, unanswered, wasInterrupted, wasLeft, withoutTurn, type OpenQuestion } from "./open-questions";
 import { findStoppedTurn } from "./stopped-turn";
 import { entriesFromReload, entryFromTurnResponse, withEntry } from "./thread-entries";
 import {
@@ -159,6 +159,7 @@ export function useAssistantConversation(params: {
         startKey: attempt.conversationId ? undefined : attempt.startKey,
         conversationId: attempt.conversationId,
         screen: attempt.screen,
+        interrupted: wasInterrupted(open, attempt),
         signal,
       });
       if (request.outOfDate(running)) return;
