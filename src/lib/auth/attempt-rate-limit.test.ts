@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
+import { __resetRateLimitForTests, MAX_BUCKETS } from "@/lib/api/rate-limit";
 import {
-  __forgetSignInsForTests, AUTH_ATTEMPT_LIMIT, consumeAuthAttempt, consumeSignInAttempt, EMAIL_ATTEMPT_LIMIT, rememberSignIn,
+  __forgetSignInsForTests, AUTH_ATTEMPT_LIMIT, AUTH_ATTEMPT_WINDOW_MS, consumeAuthAttempt, consumeSignInAttempt, EMAIL_ATTEMPT_LIMIT, FAMILIAR_MS, MAX_FAMILIAR, rememberSignIn,
 } from "./attempt-rate-limit";
 
 const FORWARDING = ["x-vercel-forwarded-for", "cf-connecting-ip", "x-real-ip", "x-forwarded-for"];
@@ -81,5 +81,56 @@ describe("attempts by email", () => {
     spend();
     expect(consumeSignInAttempt(from("203.0.113.9"), EMAIL).ok).toBe(false);
     expect(consumeSignInAttempt(new Headers(), EMAIL).ok).toBe(false);
+  });
+});
+
+describe("remembered addresses", () => {
+  const skipsEmailLimit = (address: string, email = EMAIL) => {
+    for (let n = 0; n < EMAIL_ATTEMPT_LIMIT; n++) consumeSignInAttempt(from(`198.51.100.${n}`), email);
+    return consumeSignInAttempt(from(address), email).ok;
+  };
+
+  it("are forgotten after thirty days", () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    rememberSignIn(from("203.0.113.9"), EMAIL);
+    clock.mockReturnValue(1_000_000 + FAMILIAR_MS - 1);
+    expect(skipsEmailLimit("203.0.113.9")).toBe(true);
+    clock.mockReturnValue(1_000_000 + FAMILIAR_MS + AUTH_ATTEMPT_WINDOW_MS);
+    expect(skipsEmailLimit("203.0.113.9")).toBe(false);
+  });
+
+  it("are bounded, and the oldest goes first", () => {
+    rememberSignIn(from("203.0.113.9"), EMAIL);
+    rememberSignIn(from("203.0.113.10"), EMAIL);
+    for (let n = 0; n < MAX_FAMILIAR - 1; n++) rememberSignIn(from("192.0.2.1"), `person-${n}@example.test`);
+    expect(skipsEmailLimit("203.0.113.9")).toBe(false);
+    expect(skipsEmailLimit("203.0.113.10")).toBe(true);
+  });
+
+  it("get five tries for all their emails together, beside five for strangers", () => {
+    for (let n = 0; n < 20; n++) rememberSignIn(from("203.0.113.9"), `person-${n}@example.test`);
+    let allowed = 0;
+    for (let n = 0; n < 20; n++) if (consumeSignInAttempt(from("203.0.113.9"), `person-${n}@example.test`).ok) allowed += 1;
+    for (let n = 0; n < 20; n++) if (consumeSignInAttempt(from("203.0.113.9"), `stranger-${n}@example.test`).ok) allowed += 1;
+    expect(allowed).toBe(2 * AUTH_ATTEMPT_LIMIT);
+  });
+});
+
+describe("a flood that fills the limiter", () => {
+  const network = (n: number) => from(`2001:db8:${(n >> 16).toString(16)}:${(n & 65_535).toString(16)}::1`);
+  const flood = (count: number) => { for (let n = 0; n < count; n++) consumeSignInAttempt(network(n), `guess-${n}@example.test`); };
+  beforeEach(() => { vi.spyOn(Date, "now").mockReturnValue(1_000_000); });
+
+  it("does not lock out a remembered address, which still gets five tries", () => {
+    rememberSignIn(from("203.0.113.9"), EMAIL);
+    flood(MAX_BUCKETS + 100);
+    for (let n = 0; n < AUTH_ATTEMPT_LIMIT; n++) expect(consumeSignInAttempt(from("203.0.113.9"), EMAIL).ok).toBe(true);
+    expect(consumeSignInAttempt(from("203.0.113.9"), EMAIL).ok).toBe(false);
+    expect(consumeSignInAttempt(from("203.0.113.9"), "someone.else@example.test").ok).toBe(false);
+  });
+
+  it("needs a full map of addresses: emails take no room from them", () => {
+    flood(MAX_BUCKETS / 2 + 100);
+    for (let n = 0; n < 6; n++) expect(consumeSignInAttempt(from(`203.0.113.${n}`), `person-${n}@example.test`).ok).toBe(true);
   });
 });

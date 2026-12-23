@@ -7,8 +7,8 @@ export const AUTH_ATTEMPT_WINDOW_MS = 60_000;
 /** Above the limit for one address, so one address alone can never use up someone's email. */
 export const EMAIL_ATTEMPT_LIMIT = 10;
 
-const FAMILIAR_MS = 30 * 24 * 60 * 60 * 1000;
-const MAX_FAMILIAR = 10_000;
+export const FAMILIAR_MS = 30 * 24 * 60 * 60 * 1000;
+export const MAX_FAMILIAR = 10_000;
 /** `email-hash address` pairs that have signed in, oldest first, with when each is forgotten. */
 const familiar = new Map<string, number>();
 
@@ -21,30 +21,39 @@ function isFamiliar(pair: string): boolean {
   return (familiar.get(pair) ?? 0) > Date.now();
 }
 
-/** Callers whose address is unknown share one allowance: strict, and no header can move them out of it. */
+function byAddress(scope: string, address: string | null): RateLimitResult {
+  return rateLimit(address ?? "unknown", AUTH_ATTEMPT_LIMIT, AUTH_ATTEMPT_WINDOW_MS, Date.now(), scope);
+}
+
+/**
+ * Callers whose address is unknown share one allowance: strict, and no header
+ * can move them out of it. Each scope is a fixed name with its own allowances.
+ */
 export function consumeAuthAttempt(headers: Headers, scope = "auth-attempt"): RateLimitResult {
-  return rateLimit(
-    `${scope}:${trustedClientAddress(headers) ?? "unknown"}`,
-    AUTH_ATTEMPT_LIMIT,
-    AUTH_ATTEMPT_WINDOW_MS,
-  );
+  return byAddress(scope, trustedClientAddress(headers));
 }
 
 /**
  * The address limit, then a limit for the email across all addresses, so that
  * many addresses cannot guess one person's password together.
  *
- * Someone with several addresses could keep that second limit used up. It
- * therefore lasts a minute at most, refused attempts do not extend it, and an
- * address where this email signed in before skips it. The email is counted as
- * typed, before Auth sees it, so the answer is the same with or without an account.
+ * Someone with many addresses could use up the email's limit, or fill the
+ * limiter until every new caller shares one allowance. Where an email has signed
+ * in before, its tries are therefore counted apart from strangers: still five a
+ * minute for the address, but neither of those can take them away. An address
+ * can thus make ten tries a minute, five of them only for emails that signed in there.
+ *
+ * The email is counted as typed, before Auth sees it, so an address that no one
+ * has signed in from gets the same answer with or without an account. On a shared
+ * address, someone who first uses up an email's limit from elsewhere can tell
+ * whether that email signed in there lately: it is still let through to Auth.
  */
 export function consumeSignInAttempt(headers: Headers, email: string): RateLimitResult {
-  const byAddress = consumeAuthAttempt(headers);
-  if (!byAddress.ok) return byAddress;
   const address = trustedClientAddress(headers);
-  if (address && isFamiliar(`${emailKey(email)} ${address}`)) return byAddress;
-  return rateLimit(`sign-in-email:${emailKey(email)}`, EMAIL_ATTEMPT_LIMIT, AUTH_ATTEMPT_WINDOW_MS);
+  const hashed = emailKey(email);
+  if (address && isFamiliar(`${hashed} ${address}`)) return byAddress("auth-attempt-familiar", address);
+  const attempt = byAddress("auth-attempt", address);
+  return attempt.ok ? rateLimit(hashed, EMAIL_ATTEMPT_LIMIT, AUTH_ATTEMPT_WINDOW_MS, Date.now(), "sign-in-email") : attempt;
 }
 
 /** Call only after Auth has confirmed the sign-in. Held in memory: a restart forgets it. */
