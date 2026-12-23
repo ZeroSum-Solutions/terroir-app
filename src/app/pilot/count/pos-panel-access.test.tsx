@@ -159,6 +159,17 @@ describe("saved sales edits this device can't read",()=>{
   expect(leaves()).toBe(true);expect(unloads()).toBe(true);expect(labels()).not.toContain("Yes, discard the edit");expect(container.textContent).not.toContain("Synthetic-79");
   for(const spy of spies)expect(spy.mock.calls.filter(([name])=>name.startsWith("terroir:pos:v1"))).toEqual([]);full.mockRestore();expect(localStorage.getItem(key)).toBe(raw);
  });
+ it("lets the person discard an unsent edit from outside the stock check that hides the whole screen, and moves the focus to the result",async()=>{
+  let stockAnswer=200;const stock={actorUserId,scope,context:{businessName:"Business",venueName:"Venue"},bottles:[],lots:[]};
+  vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.startsWith("/api/pilot/stock")?Response.json(stock,{status:stockAnswer}):Response.json(allowed)));
+  await act(async()=>root.render(<StockWorkspaceLoader preserveOnRefresh>{()=><PosPanel actorUserId={actorUserId} scope={scope}/>}</StockWorkspaceLoader>));
+  await click("Sales records");await click("Enter a sale by hand");const full=onStorage("setItem").mockImplementation(()=>{throw new Error("full");});await fill("Till record number","Synthetic-80");
+  stockAnswer=503;await back();expect(container.textContent).toContain("Checking your access again");
+  const ask=[...container.querySelectorAll("button")].find(b=>b.textContent?.trim()==="Discard the unsent sales edit");expect(ask).toBeDefined();expect(ask?.closest("[hidden],[inert]")).toBeNull();expect(leaves()).toBe(false);
+  await click("Discard the unsent sales edit");expect(document.activeElement?.textContent).toBe("Cancel");await click("Cancel");expect(document.activeElement?.textContent).toBe("Discard the unsent sales edit");
+  await click("Discard the unsent sales edit");await click("Yes, discard the edit");full.mockRestore();
+  expect(leaves()).toBe(true);expect(container.textContent).toContain("The unsent sales edit was discarded");expect(container.contains(document.activeElement)&&document.activeElement?.textContent).toContain("discarded");
+ });
  it("still holds the person for an edit that isn't saved",async()=>{
   await mount();await click("Enter a sale by hand");onStorage("setItem").mockImplementation(()=>{throw new Error("full");});
   await fill("Till record number","Synthetic-78");expect(leaves()).toBe(false);expect(labels()).not.toContain(LEAVE);

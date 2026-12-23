@@ -1,8 +1,10 @@
 "use client";
 import { FeatureAccessBoundary } from "../service/feature-access";
-import { useWorkspaceAccess,useWorkspaceAllowed } from "../service/workspace-access";
+import { OutsideSlotContext,useWorkspaceAccess,useWorkspaceAllowed,useWorkspaceHidden } from "../service/workspace-access";
+import { createPortal } from "react-dom";
+import { useSalesDiscardWay } from "./pos-discard-way";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
-import { useCallback,useEffect,useRef,useState } from "react";
+import { useCallback,useContext,useEffect,useRef,useState } from "react";
 import { ActionIsland } from "@/components/terroir-ui/action-island";
 import { SECTION_ROW_SURFACE, SectionRow } from "@/components/terroir-ui/section-row";
 import { SelectField } from "@/components/terroir-ui/select-field";
@@ -32,10 +34,9 @@ export function PosPanel({actorUserId,scope}:{actorUserId:string;scope:CustodySc
  // An access check re-reads the dates on screen, so it never swaps an older period for the latest one.
  const scopeKey=`${actorUserId}:${actorId}:${tenantId}:${venueId}`;const until=useRef<{key:string;value:string|null}>({key:scopeKey,value:null});const onUntil=useCallback((value:string|null)=>{until.current={key:scopeKey,value};},[scopeKey]);
  const verify=useCallback((signal:AbortSignal):Promise<PosAuthority|null>=>loadPos(actorUserId,{actorId,tenantId,venueId},signal,until.current.key===scopeKey?until.current.value:null).catch(e=>{if(e instanceof PosTooLarge)return{tooLarge:true};if(e instanceof PosRefused)return null;throw e;}),[actorUserId,actorId,tenantId,venueId,scopeKey]);
- // An edit this device couldn't keep holds the page, and its controls are inside the part a failed access check hides. This way out sits outside it and names no sale.
- const[held,setHeld]=useState(false),[asking,setAsking]=useState(false),discard=useRef<(()=>void)|null>(null);const registerDiscard=useCallback((drop:(()=>void)|null)=>{discard.current=drop;},[]);const onHeld=useCallback((value:boolean)=>{setHeld(value);if(!value)setAsking(false);},[]);
- const way=held?<div className="space-y-xs"><p>An edit to a sales record is still unsent, and this device couldn’t keep it. Discarding it changes nothing that was saved or sent.</p>{asking?<><PressButton onClick={()=>discard.current?.()}>Yes, discard the edit</PressButton><PressButton onClick={()=>setAsking(false)}>Cancel</PressButton></>:<PressButton onClick={()=>setAsking(true)}>Discard the unsent sales edit</PressButton>}</div>:null;
- return <FeatureAccessBoundary key={scopeKey} verify={verify} admitted={posGranted} deniedMessage={SALES_REFUSED} whenUnavailable={way}>{authority=><PosWorkspacePanel actorUserId={actorUserId} scope={scope} authority={authority??undefined} onUntil={onUntil} onHeld={onHeld} registerDiscard={registerDiscard}/>}</FeatureAccessBoundary>;
+ // An edit this device couldn't keep holds the page. Its way out sits outside the part a failed access check hides, and outside the stock check that can hide this whole screen.
+ const{way,onHeld,registerDiscard}=useSalesDiscardWay(),outside=useContext(OutsideSlotContext),hidden=useWorkspaceHidden(),beside=hidden&&outside;
+ return <>{beside&&way?createPortal(way,outside):null}<FeatureAccessBoundary key={scopeKey} verify={verify} admitted={posGranted} deniedMessage={SALES_REFUSED} whenUnavailable={beside?null:way}>{authority=><PosWorkspacePanel actorUserId={actorUserId} scope={scope} authority={authority??undefined} onUntil={onUntil} onHeld={onHeld} registerDiscard={registerDiscard}/>}</FeatureAccessBoundary></>;
 }
 /** Drops the message once a read fits again, and keeps any other. */
 const settledSize=(notice:string)=>notice===POS_TOO_LARGE_MESSAGE?"":notice;
