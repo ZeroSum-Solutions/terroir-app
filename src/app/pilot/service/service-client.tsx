@@ -43,6 +43,8 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const [placementDirty, setPlacementDirty] = useState(true);
   const editor = useServiceEditor(actorUserId, data.scope);
   const form = editor.form, storageBlocked = !editor.ready;
+  // Saved bytes that can't be read hold nothing of this person's: only an entry that failed to save is worth keeping them here for.
+  const holdsUnsavedEntry = editor.editor.status === "unsaved";
   const selectedId = form.selectedId;
   const draft = selectedId ? form.forms[selectedId] : undefined;
   const action = draft?.action ?? "";
@@ -96,10 +98,10 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const reversible = last && (last.kind === "pour" || last.kind === "waste") && last.bottleId === selectedId
     && selected?.bottle.stateVersion === last.expectedVersion + 1 ? last : null;
   useEffect(() => {
-    const guard = (event: Event) => { if (storageBlocked) { event.preventDefault(); setFormNotice({ message: "This device can’t save entries right now. Stay on this page; your entry is still here.", tone: "risk" }); } };
+    const guard = (event: Event) => { if (holdsUnsavedEntry) { event.preventDefault(); setFormNotice({ message: "This device can’t save entries right now. Stay on this page; your entry is still here.", tone: "risk" }); } };
     window.addEventListener("terroir:workspace-navigation", guard);
     return () => window.removeEventListener("terroir:workspace-navigation", guard);
-  }, [storageBlocked]);
+  }, [holdsUnsavedEntry]);
   useEffect(() => {
     if (!activeDirty) return;
     const guard = (event: BeforeUnloadEvent) => { event.preventDefault(); };
