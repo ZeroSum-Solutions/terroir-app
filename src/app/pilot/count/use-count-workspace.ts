@@ -248,6 +248,19 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
       setNotice({ message: "Saved. You can keep counting.", tone: "retained" });
     } catch { setStorageBlocked(true); setNotice({ message: "This device still can’t save, or the count changed in another tab. Your numbers are still in this tab; keep it open.", tone: "risk" }); }
   }
+  /** The numbers this tab holds were never saved and the saved count moved on: give up this tab's copy, never the saved one. */
+  function abandonUnsaved() {
+    if (archiveBlocked || !archiveCurrent()) return;
+    // As in newSession: another tab may have sent the count, and this tab's form is not its latest word.
+    if (!operation.isRetainedCurrent()) { setNotice({ message: "This count was sent from another tab, so it can’t be changed here. Nothing was changed. Reload the page.", tone: "risk" }); return; }
+    try {
+      const saved = readCountRecoverySnapshot(operationStorage(), data.actorUserId, scope);
+      retainedRaw.current = saved.raw; reviewToInvalidate.current = null; editEpoch.current += 1;
+      setForm(saved.form, saved.raw); setRetired(saved.retired); setStorageBlocked(false);
+      const state = saved.form === null ? "is empty" : saved.retired ? "was closed" : "is open";
+      setNotice({ message: `The numbers that couldn’t be saved in this tab were dropped. The count saved on this device ${state}.`, tone: "retained" });
+    } catch (error) { setStorageBlocked(true); setNotice({ message: recoveryMessage(error), tone: "risk" }); }
+  }
   function retryReading() {
     if(archiveBlocked||!archiveCurrent())return;
     if (form && !currentFormRetained()) { setNotice({ message: "Some numbers in this tab aren’t saved yet. Save them before reading the saved count again.", tone: "risk" }); return; }
@@ -332,6 +345,8 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
   function newSession() {
     if (operation.pending || operation.busy || checking || !form || archiveBlocked || !archiveCurrent()) return;
     if (!currentFormRetained()) { setStorageBlocked(true); setNotice({ message: "This count changed in another tab. Reload the page before clearing it.", tone: "risk" }); return; }
+    // This tab may not have heard that another one sent the count: its form is the only way to retry or read what became of it.
+    if (!operation.isRetainedCurrent()) { setNotice({ message: "This count was sent from another tab, so it can’t be discarded here. Nothing was changed. Reload the page.", tone: "risk" }); return; }
     if (!retireCountSession(operationStorage(), data.actorUserId, scope, form.session.sessionId)) {
       setStorageBlocked(true); setNotice({ message: "The count couldn’t be closed. Your numbers are still saved.", tone: "risk" }); return;
     }
@@ -362,5 +377,5 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
   return { scope, form, formReady: form !== null && reviewsReady === reviewBinding, retired, storageBlocked, unsupportedForm, recorded, checking, locked, reviewLocked,
     ability, canAct, operation, countAttempt, attemptMismatch, archiveBlocked, conflictingForm, notice, setNotice, step, status,
     lines, progress, visibleLines, visibleKeys, walkGroups, walkPlaces, tails, recentEntries, query, setQuery, place, setPlace, view, setView,
-    currentFormRetained, review, update, begin, submit, newSession, retryRetaining, retryReading, retryReadingArchive, recoverFrozenAttempt, retryOperation, abandonOperation };
+    currentFormRetained, review, update, begin, submit, newSession, retryRetaining, abandonUnsaved, retryReading, retryReadingArchive, recoverFrozenAttempt, retryOperation, abandonOperation };
 }
