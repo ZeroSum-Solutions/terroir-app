@@ -55,8 +55,8 @@ it("totals each reason in ml and bottles, apart from what was on the house, with
   expect(status()).toContain("4 entries.");
 });
 it("says when the list is shortened and that the totals are not", async () => {
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => reply(url, from => ({ entryCount: 900, truncated: true, totals: [{ kind: "comp", reason: "guest", entries: 900, wholeBottles: 0, amountMl: 90000 }], entries: [entry(1, from, { kind: "comp", reason: "guest" })] }))));
-  await press("Last 30 days"); expect(container.textContent).toContain("these are the latest 1 of 900. The totals above cover all of them");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => reply(url, from => ({ entryCount: 900, truncated: true, totals: [{ kind: "comp", reason: "guest", entries: 900, wholeBottles: 0, amountMl: 90000 }], entries: Array.from({ length: 200 }, (_, index) => entry(index, from, { kind: "comp", reason: "guest" })) }))));
+  await press("Last 30 days"); expect(container.textContent).toContain("Showing the latest 200 of 900. Totals cover all 900.");
 });
 it("shows loading, then denied, offline and failed as themselves and never as nothing lost", async () => {
   let answer!: (response: Response) => void;
@@ -74,4 +74,24 @@ it("refuses an answer for another account, and never shows an earlier answer und
   vi.stubGlobal("fetch", vi.fn((url: string) => { urls.push(url); return new Promise<Response>(done => waiting.push(done)); }));
   await press("Today"); await press("Last 7 days"); await act(async () => waiting[0](reply(urls[0]))); expect(status()).toContain("Loading losses");
   await act(async () => waiting[1](reply(urls[1]))); expect(status()).toContain("Nothing was recorded");
+});
+it("hides an answer once the days are edited, and says when an entry was recorded after it was loaded", async () => {
+  const fetch = vi.fn(async (url: string) => reply(url)); vi.stubGlobal("fetch", fetch); await press("Today"); expect(status()).toContain("Nothing was recorded");
+  await act(async () => root.render(<LossesPanel actorUserId={id(90)} scope={scope} revision={id(200)} />)); expect(status()).toContain("may be out of date"); expect(fetch).toHaveBeenCalledOnce();
+  await press("Load again"); expect(fetch).toHaveBeenCalledTimes(2); expect(status()).not.toContain("out of date");
+  await setDay(0, "2026-10-01"); expect(status()).toContain("The days changed"); expect(status()).not.toContain("Nothing was recorded"); expect(container.textContent).not.toContain("Load again");
+});
+it("never shows one account's or venue's answer under another", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => reply(url))); await press("Today"); expect(status()).toContain("Nothing was recorded");
+  await act(async () => root.render(<LossesPanel actorUserId={id(91)} scope={scope} />)); expect(status()).toBe("Choose the days to look at.");
+  await act(async () => root.render(<LossesPanel actorUserId={id(90)} scope={{ ...scope, venueId: id(98) }} />)); expect(status()).toBe("Choose the days to look at.");
+});
+it("takes up to 399 days, names the limit on the fields, and keeps the reload button in place", async () => {
+  const first = new Date(2025, 0, 1), last = (days: number) => { const end = new Date(first.getFullYear(), 0, days); return `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, "0")}-${String(end.getDate()).padStart(2, "0")}`; };
+  expect(rangeOf({ first: "2025-01-01", last: last(399) })).not.toBeNull(); expect(rangeOf({ first: "2025-01-01", last: last(400) })).toBeNull();
+  await setDay(0, "2025-01-01"); await setDay(1, last(400)); const input = container.querySelector('input[type="date"]')!;
+  expect(input.getAttribute("aria-invalid")).toBe("true"); expect(document.getElementById(input.getAttribute("aria-describedby")!)!.textContent).toContain("up to 399 days in all");
+  let answer!: (response: Response) => void; const fetch = vi.fn((url: string) => new Promise<Response>(done => { answer = done; void url; })); vi.stubGlobal("fetch", fetch); await press("Today");
+  await act(async () => answer(reply(fetch.mock.calls[0][0]))); const again = [...container.querySelectorAll("button")].find(item => item.textContent === "Load again")!; again.focus(); await act(async () => again.click());
+  expect(document.activeElement).toBe(again); expect(again.getAttribute("aria-disabled")).toBe("true"); await act(async () => again.click()); expect(fetch).toHaveBeenCalledTimes(2);
 });

@@ -2,7 +2,7 @@ import { act, createElement, type ReactElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { collectionAccessSchema } from "@/domains/pilot/collection/contract";
-import { id, scope } from "@/domains/custody/fixtures.test-helper";
+import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import { READ_LIMIT_MS, ReadTimeoutError } from "@/lib/pilot/read-fetch";
 import { preserveAndResetCollectionDraft } from "../collection/draft-repair";
 import { loadPos } from "../count/pos-api";
@@ -50,7 +50,7 @@ describe("smaller reads that never answer", () => {
 
   it.each<[string, ReactElement, boolean]>([
     ["the start page", <StartClient key="start" />, true],
-    ["a bottle's history", <BottleHistory key="history" actorUserId={actorUserId} scope={scope} bottleId={id(12)} stateVersion={1} locked={false} onUndo={async () => undefined} />, true],
+    ["a bottle's history", <BottleHistory key="history" actorUserId={actorUserId} scope={scope} bottleId={id(12)} shown={{ bottle, custodyLocationId: id(5) }} locked={false} onUndo={async () => undefined} />, true],
     ["the count helper", <CountAgentExtras key="extras" initialScope={{ businessId: id(1), venueId: id(2) }} />, false], // An optional shortcut: it stays hidden until access is known.
   ])("stops the request behind %s at the limit", async (_name, screen, says) => {
     const container = document.createElement("div"); document.body.append(container); const root = createRoot(container);

@@ -4,7 +4,8 @@ import { stockIdentitySchema } from "./stock-read";
 import { micros } from "@/domains/pilot/reconciliation/contract";
 import { compReasonSchema, writeOffReasonSchema } from "./write-off";
 
-const time = z.string().datetime({ offset: true });
+/** PostgreSQL keeps six fractional digits. More would be cut off here and rounded there, so they are refused. */
+const time = z.string().datetime({ offset: true }).refine(value => !/\.\d{7,}/.test(value));
 const MAX_DAYS = 400;
 /** From is included, to is not. The database refuses the same ranges (LOSSES_RANGE_INVALID). */
 export const lossesRangeSchema = z.strictObject({ from: time, to: time, limit: z.number().int().min(1).max(500).default(200) })
@@ -41,10 +42,14 @@ export const lossesSchema = z.strictObject({
   }
   const covers = [...shown].every(([key, sum]) => {
     const row = byGroup.get(key);
-    return !!row && (losses.truncated ? sum.entries <= row.entries && sum.wholeBottles <= row.wholeBottles && sum.amountMl <= row.amountMl
-      : sum.entries === row.entries && sum.wholeBottles === row.wholeBottles && sum.amountMl === row.amountMl);
+    if (!row) return false;
+    // What isn't listed must still be possible: at least 1 ml each, and no more full bottles than entries. Nothing left means an exact match.
+    const entries = row.entries - sum.entries, whole = row.wholeBottles - sum.wholeBottles, amount = row.amountMl - sum.amountMl;
+    return entries === 0 ? whole === 0 && amount === 0 : entries > 0 && whole >= 0 && whole <= entries && amount >= entries;
   });
-  if (!covers || byGroup.size !== losses.totals.length || (!losses.truncated && shown.size !== byGroup.size)
+  const impossible = losses.totals.some(row => row.wholeBottles > row.entries || row.amountMl < row.entries || row.kind === "waste" && row.wholeBottles > 0)
+    || losses.entries.some(entry => entry.wholeBottle && (entry.kind === "waste" || entry.amountMl !== entry.identity.volumeMl));
+  if (!covers || impossible || byGroup.size !== losses.totals.length || (!losses.truncated && shown.size !== byGroup.size)
     || new Set(losses.entries.map((entry) => entry.eventId)).size !== losses.entries.length
     || losses.totals.reduce((sum, row) => sum + row.entries, 0) !== losses.entryCount
     || losses.truncated !== (losses.entries.length < losses.entryCount)

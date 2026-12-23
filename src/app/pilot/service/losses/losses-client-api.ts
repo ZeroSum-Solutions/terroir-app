@@ -1,5 +1,6 @@
 import { sameScope, type CustodyScope } from "@/domains/custody/contract";
 import { lossesRangeSchema, lossesSchema, type Losses } from "@/domains/custody/losses";
+import { micros } from "@/domains/pilot/reconciliation/contract";
 import { scopeQuery } from "../physical-client-api";
 
 /** Two calendar days, both included, as a date field gives them: "2026-12-22". */
@@ -21,10 +22,12 @@ function midnight(day: string, plusDays = 0): Date | null {
   const [year, month, date] = match.slice(1).map(Number), start = new Date(year, month - 1, date);
   return dayText(start) === day ? new Date(year, month - 1, date + plusDays) : null;
 }
+/** Whole days, both included. One fewer than the read's 400, because a clock change can add an hour to the period. */
+export const MAX_LOSS_DAYS = 399;
 /** The read includes its start and not its end, so it ends at the midnight after the last day. Null for a range it refuses. */
 export function rangeOf({ first, last }: LossDays): { from: string; to: string } | null {
   const from = midnight(first), to = midnight(last, 1);
-  if (!from || !to) return null;
+  if (!from || !to || Math.round((to.getTime() - from.getTime()) / 86_400_000) > MAX_LOSS_DAYS) return null;
   const range = { from: from.toISOString(), to: to.toISOString() };
   return lossesRangeSchema.safeParse(range).success ? range : null;
 }
@@ -37,7 +40,7 @@ export async function loadLosses(actorUserId: string, scope: CustodyScope, range
     if (!response.ok) return { kind: "failed" };
     const parsed = lossesSchema.safeParse(await response.json());
     if (!parsed.success || parsed.data.actorUserId !== actorUserId || !sameScope(parsed.data.scope, scope)
-      || Date.parse(parsed.data.from) !== Date.parse(range.from) || Date.parse(parsed.data.to) !== Date.parse(range.to)) return { kind: "failed" };
+      || micros(parsed.data.from) !== micros(range.from) || micros(parsed.data.to) !== micros(range.to)) return { kind: "failed" };
     return { kind: "loaded", losses: parsed.data, at: new Date().toISOString() };
   } catch { return { kind: typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : "failed" }; }
 }

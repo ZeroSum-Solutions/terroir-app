@@ -587,7 +587,7 @@ it("preserves an in-memory failed-save edit and storage block through successful
 
 
 it("loads history after reload and retries a historical undo with the exact retained request after lost acknowledgement", async () => {
-  const history=historyFixture({bottle:{...bottle,stateVersion:4}}); const sent:string[]=[];
+  const history=historyFixture({bottle:{...bottle,stateVersion:4},events:historyFixture().events.map(event=>({...event,custodyLocationId:id(15)}))}); const sent:string[]=[];
   vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{
     if(url.startsWith("/api/pilot/physical/history")) return Response.json(history);
     if(init?.method!=="POST")return Response.json({...workspace,bottles:workspace.bottles.map(row=>row.bottle.bottleId===bottle.bottleId?{...row,bottle:history.bottle}:row)});

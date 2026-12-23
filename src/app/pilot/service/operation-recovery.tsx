@@ -15,8 +15,8 @@ function heading(journal: PhysicalJournal): string {
 }
 
 /** What happened to the last entry sent from this device, with the only safe next steps. Empty while nothing needs attention. */
-export function OperationRecovery({ journal, summary = "", busy, blocked, retryBlocked = false, saidBelow, notice, retry, abandon }: {
-  journal: PhysicalJournal | null; summary?: string; busy: boolean; blocked: boolean; retryBlocked?: boolean; saidBelow?: string; notice: string;
+export function OperationRecovery({ journal, summary = "", asked = "", busy, blocked, retryBlocked = false, saidBelow, focusAfter, notice, retry, abandon }: {
+  journal: PhysicalJournal | null; /** What a recorded entry did. */ summary?: string; /** What an entry that isn’t recorded, or isn’t known to be, asks for. */ asked?: string; busy: boolean; blocked: boolean; retryBlocked?: boolean; saidBelow?: string; /** Ids to return focus to once an entry is confirmed, the first that is on the page. */ focusAfter?: string[]; notice: string;
   retry: () => void; abandon: () => void;
 }) {
   const status = useRef<HTMLParagraphElement>(null);
@@ -37,6 +37,12 @@ export function OperationRecovery({ journal, summary = "", busy, blocked, retryB
   useEffect(() => {
     if (quiet && saidBelow && document.activeElement === status.current) document.getElementById(saidBelow)?.focus();
   }, [quiet, saidBelow]);
+  // The bottle the entry was made on is where the page stayed, so focus goes back there. Anything unconfirmed keeps it here.
+  const done = !quiet && stays && !busy && !blocked && journal?.status === "confirmed" ? focusAfter?.join(" ") : undefined;
+  useEffect(() => {
+    if (!done || document.activeElement !== status.current) return;
+    done.split(" ").map(name => document.getElementById(name)).find(Boolean)?.focus({ preventScroll: true });
+  }, [done]);
   const rejected = journal?.status === "stale" || journal?.status === "conflict";
   const visible = !!journal || !!notice;
   const title = journal ? heading(journal) : "";
@@ -44,9 +50,10 @@ export function OperationRecovery({ journal, summary = "", busy, blocked, retryB
     ? `${summary}. ${notice || "Recorded."}` : notice;
   return <section ref={card} aria-label="Last entry" className={quiet ? "sr-only" : visible ? `my-md rounded-card border bg-surface p-md ${pending ? "border-risk-ink" : "border-rule shadow-card"}` : ""}>
     {title && said === notice && !notice.startsWith(title) ? <p className="text-control font-medium">{title}</p> : null}
+    {pending && asked ? <p className="break-words text-control">{asked}</p> : null}
     <p ref={status} tabIndex={-1} role="status" className={`rounded-sm text-control focus-ring ${said === notice ? "text-ink-soft" : "font-medium"}`}>{said}</p>
     {pending ? <div className="mt-sm flex flex-wrap gap-sm">
-      {rejected ? <PressButton disabled={busy || blocked} onClick={abandon}>Discard and reload stock</PressButton>
+      {rejected ? <PressButton disabled={busy || blocked} onClick={() => { status.current?.focus(); abandon(); }}>Discard and reload stock</PressButton>
         : <PressButton tone="primary" busy={busy} disabled={busy || blocked || retryBlocked} onClick={retry}>Check and send again</PressButton>}
     </div> : null}
   </section>;

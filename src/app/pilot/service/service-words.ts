@@ -74,3 +74,8 @@ export function entrySummary(command: BottleCommand, wineName: string): string {
 export function timeInSentence(iso: string | null | undefined, now: Date = new Date()): string {
   return readableTime(iso, now).replace(/^(Today|Yesterday),/, word => word.toLowerCase());
 }
+
+/** To the second, for telling apart two entries made in the same minute: "Mon 21 Dec, 6:42:07 PM". */
+export function exactTime(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", second: "2-digit" });
+}

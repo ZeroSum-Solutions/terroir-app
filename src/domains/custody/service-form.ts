@@ -10,8 +10,8 @@ export const bottleFormSchema = z.strictObject({
   preservationMethod: z.enum(["none", "coravin", "argon", "vacuum"]),
   /** Why a bottle is written off. `reason` above holds its note. */
   writeOffReason: writeOffReasonSchema.optional(),
-  /** A pour given away. Its operation key is fixed when it is chosen, so every attempt to mark that pour is the same request. */
-  comp: z.strictObject({ operationKey: custodyId, reason: compReasonSchema, note: z.string().max(500) }).optional(),
+  /** A pour given away. Only a choice until it is confirmed: what is sent comes from service-sent.ts. Earlier entries carry a key here; it is never used. */
+  comp: z.strictObject({ operationKey: custodyId.optional(), reason: compReasonSchema, note: z.string().max(500) }).optional(),
 });
 export const serviceFormSchema = z.strictObject({ version: z.literal(1), actorUserId: custodyId,
   scope: custodyScopeSchema, selectedId: custodyId.nullable(), forms: z.record(custodyId, bottleFormSchema),
@@ -64,10 +64,17 @@ export function saveServiceForm(storage: RecoveryStorage | null, value: ServiceF
   try { return saveServiceFormAgainst(storage, readServiceFormSnapshot(storage, value.actorUserId, value.scope), value) !== null; }
   catch { return false; }
 }
-/** Applies an edit. A reason belongs to the action it was chosen for, so choosing another action drops it. */
+const ML: readonly BottleForm["action"][] = ["pour", "waste"];
+/** What was filled in for one action means something else for another, so choosing another drops it. Only an amount carries over between a pour and waste. */
 export function changeBottleForm(current: BottleForm, patch: Partial<BottleForm>): BottleForm {
-  const { writeOffReason, comp, ...rest } = { ...current, ...patch.action !== undefined && patch.action !== current.action ? { writeOffReason: undefined, comp: undefined } : {}, ...patch };
+  const changed = patch.action !== undefined && (patch.action !== current.action || !!formContradiction(current));
+  const { writeOffReason, comp, ...rest } = { ...current, ...(changed ? { amount: ML.includes(current.action) && ML.includes(patch.action!) ? current.amount : "", reason: "", sameBottlePresent: false,
+    preservationMethod: "none" as const, writeOffReason: undefined, comp: undefined } : {}), ...patch };
   return { ...rest, ...(writeOffReason ? { writeOffReason } : {}), ...(comp ? { comp } : {}) };
+}
+/** A saved entry that says two things at once. It is kept for a person to decide and never sent. */
+export function formContradiction(form: BottleForm): "comp" | "reason" | null {
+  return form.comp && form.action !== "pour" ? "comp" : form.writeOffReason && form.action !== "write_off" ? "reason" : null;
 }
 export function serviceFormMeaningful(form: BottleForm) {
   return form.action !== "" || form.amount !== "" || form.reason !== "" || form.sameBottlePresent || form.preservationMethod !== "none"

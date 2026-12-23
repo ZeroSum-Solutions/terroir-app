@@ -4,7 +4,9 @@ import type { CustodyScope } from "@/domains/custody/contract";
 import type { LocalServiceWork } from "@/domains/custody/workflow-admission";
 import { readServiceFormSnapshot, saveServiceFormAgainst, serviceFormKey, serviceFormMeaningful, type ServiceForm, type ServiceFormSnapshot } from "@/domains/custody/service-form";
 import { readPhysicalJournalSnapshot } from "@/domains/custody/physical-recovery";
-import { compUnsettled, entryRecorded } from "./write-off/entry-state";
+import { readSent, withAnswers } from "@/domains/custody/service-sent";
+import { entryRecorded } from "./write-off/entry-state";
+import { sentStorage } from "./write-off/use-service-sent";
 import { useWorkspaceAccess } from "./workspace-access";
 import { operationStorage } from "./use-physical-operation";
 
@@ -20,7 +22,8 @@ function interruptsEntry(shown: ServiceForm, stored: ServiceForm | null, identit
   if (stored?.selectedId === id && JSON.stringify(stored.forms[id]) === JSON.stringify(mine)) return false;
   try {
     const journal = readPhysicalJournalSnapshot(operationStorage(), identity.actorUserId, identity.scope, "service").journal;
-    return !entryRecorded(mine, journal) || compUnsettled(mine, journal);
+    // A mark still to be made is kept with what was sent, not in this entry.
+    return !entryRecorded(mine, { journal, records: withAnswers(readSent(sentStorage(), identity.actorUserId, identity.scope).records, journal) });
   } catch { return true; } // Nothing proves it was recorded, so it is still an entry being filled in.
 }
 

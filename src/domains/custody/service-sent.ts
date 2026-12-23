@@ -61,13 +61,11 @@ export function readSent(storage: SentStorage | null, user: string, scope: Custo
   return parseSent(sentRaw(storage, user, scope), user, scope);
 }
 
-/** What the recovery journal adds to a record. Null once an operation without a mark is answered, or a pour was refused. */
+/** What the recovery journal adds to a record. Null once an operation without a mark is recorded. A refused one stays until it is discarded. */
 function settled(record: SentRecord, journal: PhysicalJournal | null): SentRecord | null {
-  if (!journal || record.outcome) return record;
+  if (!journal || record.outcome === "marked") return record;
   if (journal.request.operationKey === record.request.operationKey) {
-    if (!sameRequest(journal.request, record.request)) return record;
-    if (journal.status === "stale" || journal.status === "conflict") return null;
-    if (journal.status !== "confirmed") return record;
+    if (journal.status !== "confirmed" || !sameRequest(journal.request, record.request)) return record;
     return !record.mark ? null : record.receipt === undefined ? { ...record, receipt: journal.receipt } : record;
   }
   const mark = journal.status === "confirmed" && journal.request.action === "comp" ? markRequest(record) : null;
@@ -115,7 +113,7 @@ export function markStage(record: SentRecord, journal: PhysicalJournal | null): 
 }
 /** The pour is recorded and nothing says yet whether it is on the house. */
 export const markOpen = (record: SentRecord) => !!record.mark && record.receipt !== undefined && !record.outcome;
-/** Sent, or about to be, with no answer known. */
+/** Sent, or about to be, and not known to be recorded. */
 export const unanswered = (record: SentRecord) => !record.outcome && (record.mark ? record.receipt === undefined : true);
 
 export type KeepResult = "kept" | "again" | "other" | "unreadable" | "failed";
@@ -152,6 +150,14 @@ export function takeBackSent(storage: SentStorage | null, request: PhysicalReque
     if (journal && sameRequest(journal.request, request)) return;
     storage!.removeItem(keyOf(request));
   } catch { /* Kept: the screen offers to check it again. */ }
+}
+/** Forgets an operation the server refused, just before its refusal is cleared from the journal. */
+export function dropRefusedSent(storage: SentStorage | null, request: PhysicalRequest): boolean {
+  try {
+    const journal = readJournal(storage, request.actorUserId, request.scope);
+    if (!journal || !sameRequest(journal.request, request) || journal.status !== "stale" && journal.status !== "conflict") return false;
+    storage!.removeItem(keyOf(request)); return true;
+  } catch { return false; }
 }
 function find(storage: SentStorage | null, record: SentRecord): SentRecord | undefined {
   return readSent(storage, record.request.actorUserId, record.request.scope).records.find(item => sameRequest(item.request, record.request));

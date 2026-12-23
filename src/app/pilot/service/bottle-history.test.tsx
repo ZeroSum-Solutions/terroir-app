@@ -16,7 +16,9 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const buttons = () => [...container.querySelectorAll<HTMLButtonElement>("button")];
 const named = (text: string) => buttons().find(button => button.textContent?.startsWith(text))!;
-const render = (onUndo = vi.fn(), overrides = {}) => <BottleHistory actorUserId={id(90)} scope={scope} bottleId={bottle.bottleId} stateVersion={4} locked={false} onUndo={onUndo} {...overrides} />;
+/** The card as it is when nothing was recorded since the history was read. */
+const shownBy = (history: ReturnType<typeof historyFixture>) => ({ bottle: history.bottle, custodyLocationId: history.events.at(-1)?.custodyLocationId ?? id(30) });
+const render = (onUndo = vi.fn(), overrides = {}) => <BottleHistory actorUserId={id(90)} scope={scope} bottleId={bottle.bottleId} shown={shownBy(historyFixture())} locked={false} onUndo={onUndo} {...overrides} />;
 describe("exact bottle history and bounded correction review", () => {
   it.each([24, 44])("keeps keyboard pagination focus on the first newly revealed event in a %s-event history", async count => {
     const events = Array.from({ length: count }, (_, index) => historyEvent(index + 1, {
@@ -59,24 +61,24 @@ describe("exact bottle history and bounded correction review", () => {
     expect(fetch).toHaveBeenCalledWith(expect.stringContaining(`/api/pilot/physical/history?businessId=${scope.tenantId}&venueId=${scope.venueId}&bottleId=${bottle.bottleId}`), expect.objectContaining({ cache: "no-store" }));
     expect(container.textContent).toContain("400 of 750 ml left"); expect(container.querySelectorAll("li")).toHaveLength(2); expect(undo).not.toHaveBeenCalled();
     await act(async () => named("Undo 125 ml pour").click());
-    expect(named("Put 125 ml back").disabled).toBe(true);
+    const confirm = named("Put 125 ml back"); expect(confirm.disabled).toBe(true); expect(confirm.className).toContain("min-h-11");
     await act(async () => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
     await act(async () => named("Put 125 ml back").click());
+    expect(named("Put 125 ml back")).toBeUndefined();
     expect(undo).toHaveBeenCalledOnce(); expect(undo.mock.calls[0][0]).toMatchObject({ action: "service", scope, command: { kind: "undo", restoreMl: 125, reversalOfOperationKey: historyEvent().operationKey, expectedVersion: 4, expectedRemainingMl: 400, confirmsSameBottlePresent: true } });
-    expect(named("Put 125 ml back").className).toContain("min-h-11");
   });
   it("marks reversals and readonly/closed/retired states without offering forbidden corrections", async () => {
     const base = historyFixture(); const reversal = historyEvent(3, { kind: "undo", reversesEventId: base.events[0].eventId, before: base.bottle, after: { ...base.bottle, remainingMl: 525, stateVersion: 5 } });
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(historyFixture({ events: [...base.events, reversal], bottle: reversal.after, canService: false }))));
-    await act(async () => root.render(render()));
-    expect(container.textContent).toContain("Undone later. This entry stays in the history."); expect(container.textContent).toContain("This undid an earlier entry.");
+    await act(async () => root.render(render(undefined, { shown: { bottle: reversal.after, custodyLocationId: id(30) } })));
+    expect(container.textContent).toContain("Undone later. This entry stays in the history."); expect(container.textContent).toMatch(/This undid the 125 ml pour from .*, entry [0-9a-f]+\./);
     expect(buttons().some(button => button.textContent?.startsWith("Undo "))).toBe(false);
   });
   it.each([["write_off", "Written off", "write-off"], ["pour", "Sold whole bottle", "whole-bottle sale"]] as const)("undoes a %s that emptied a sealed bottle, in its own words", async (kind, word, undone) => {
     const before = { ...bottle, status: "sealed" as const, remainingMl: 750, stateVersion: 1 };
     const after = { ...bottle, status: "closed" as const, remainingMl: 0, stateVersion: 2 };
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(historyFixture({ bottle: after, events: [historyEvent(1, { kind, before, after })] })))); const undo = vi.fn();
-    await act(async () => root.render(render(undo)));
+    await act(async () => root.render(render(undo, { shown: { bottle: after, custodyLocationId: id(30) } })));
     expect(container.textContent).toContain(`${word} · 750 → 0 ml`);
     await act(async () => named(`Undo ${undone}`).click());
     expect(container.textContent).toContain("Puts 750 ml back in this bottle"); expect(container.textContent).toContain("lists it as sealed again");
@@ -89,8 +91,23 @@ describe("exact bottle history and bounded correction review", () => {
     const before = { ...bottle, status: "open" as const, remainingMl: 400, stateVersion: 1 };
     const after = { ...bottle, status: "closed" as const, remainingMl: 0, stateVersion: 2 };
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(historyFixture({ bottle: after, events: [historyEvent(1, { kind: "write_off", before, after })] }))));
-    await act(async () => root.render(render())); await act(async () => named("Undo write-off").click());
+    await act(async () => root.render(render(undefined, { shown: { bottle: after, custodyLocationId: id(30) } }))); await act(async () => named("Undo write-off").click());
     expect(container.textContent).toContain("lists it as open again"); expect(container.textContent).not.toMatch(/whole.bottle/i);
+  });
+  it("offers no undo while the card shows another version, place, lot or size of the bottle", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(historyFixture()))); const undo = vi.fn(), now = shownBy(historyFixture());
+    for (const shown of [{ ...now, bottle: { ...now.bottle, stateVersion: 3 } }, { ...now, custodyLocationId: id(31) }, { ...now, bottle: { ...now.bottle, lotId: id(77) } }, { ...now, bottle: { ...now.bottle, wineId: id(78) } }, { ...now, bottle: { ...now.bottle, capturedCapacityMl: 1500 } }]) {
+      await act(async () => root.render(render(undo, { shown }))); expect(container.textContent).toContain("Refresh stock above"); expect(named("Undo 125 ml pour").disabled).toBe(true);
+    }
+    await act(async () => root.render(render(undo))); expect(container.textContent).not.toContain("Refresh stock above"); expect(named("Undo 125 ml pour").disabled).toBe(false);
+  });
+  it("moves focus to the check, back when it is dismissed, and says why the server refused one for good", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(historyFixture()))); await act(async () => root.render(render()));
+    await act(async () => named("Undo 125 ml pour").click()); expect(document.activeElement?.textContent).toBe("Undo the 125 ml pour");
+    const check = container.querySelector('[aria-label="Check the undo"]')!; expect(check.textContent).toContain("750 → 625 ml"); expect(check.textContent).toContain("doesn’t show whether a pour was on the house");
+    await act(async () => named("Don’t undo").click()); expect(document.activeElement).toBe(named("Undo 125 ml pour"));
+    await act(async () => root.render(render(undefined, { refusedUndos: { [historyEvent().operationKey]: "A later count covers this bottle, so this can no longer be undone." } })));
+    expect(container.textContent).toContain("A later count covers this bottle"); expect(named("Undo 125 ml pour")).toBeUndefined(); expect(named("Undo 225 ml waste")).toBeDefined();
   });
   it("gives the reason when a written-off bottle changed afterwards", async () => {
     const before = { ...bottle, status: "sealed" as const, remainingMl: 750, stateVersion: 1 };

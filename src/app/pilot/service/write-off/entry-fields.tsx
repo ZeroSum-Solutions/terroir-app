@@ -31,7 +31,7 @@ export function WriteOffFields({ draft, remainingMl, open, locked, inputClass, o
   </div>;
 }
 
-/** Part of the pour, so one confirm covers both. The key is made here, before anything is sent. */
+/** Part of the pour, so one confirm covers both. */
 export function CompFields({ draft, locked, inputClass, onChange }: Fields) {
   const comp = draft?.comp;
   return <div className="space-y-md">
@@ -39,7 +39,7 @@ export function CompFields({ draft, locked, inputClass, onChange }: Fields) {
       <p className="text-control">On the house?</p>
       <div className="flex flex-wrap gap-sm"><Choice chosen={!comp} locked={locked} onChoose={() => onChange({ comp: undefined })}>No</Choice>
         {COMP_REASONS.map(value => <Choice key={value} chosen={comp?.reason === value} locked={locked}
-          onChoose={() => onChange({ comp: { operationKey: comp?.operationKey ?? crypto.randomUUID(), reason: value, note: comp?.note ?? "" } })}>{COMP_WORD[value]}</Choice>)}</div>
+          onChoose={() => onChange({ comp: { reason: value, note: comp?.note ?? "" } })}>{COMP_WORD[value]}</Choice>)}</div>
     </div>
     {comp ? <Note required={comp.reason === "other"} value={comp.note} locked={locked} inputClass={inputClass} onChange={note => onChange({ comp: { ...comp, note } })} /> : null}
   </div>;

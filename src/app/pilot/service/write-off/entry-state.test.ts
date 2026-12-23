@@ -2,14 +2,16 @@ import { beforeEach, expect, it } from "vitest";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import { freezePhysicalRequest } from "@/domains/custody/physical-recovery";
 import type { PhysicalJournal } from "@/domains/custody/physical-recovery";
-import { bottleFormSchema, changeBottleForm, serviceFormMeaningful, type BottleForm } from "@/domains/custody/service-form";
+import { createServiceCommand } from "@/domains/custody/physical-command";
+import type { SentRecord } from "@/domains/custody/service-sent";
+import { bottleFormSchema, changeBottleForm, formContradiction, serviceFormMeaningful, type BottleForm } from "@/domains/custody/service-form";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { createDisposalCommand, createPourCompCommand } from "@/domains/custody/write-off";
 import { serviceNamedBottles } from "../named-bottles";
-import { compStage, compUnsettled, entryComplete, entryMatchesCommand, entryRecorded } from "./entry-state";
+import { entryAwaiting, entryComplete, entryIsRecord, entryMarked, entryMarkStage, entryMatchesCommand, entryRecorded } from "./entry-state";
 
 const blank: BottleForm = { bottle, action: "", amount: "", reason: "", sameBottlePresent: false, preservationMethod: "none" };
-const comp = { operationKey: id(40), reason: "guest" as const, note: "" };
+const comp = { reason: "guest" as const, note: "" };
 beforeEach(() => localStorage.clear());
 
 it("still reads entries saved before write-offs existed, and counts the new choices as something entered", () => {
@@ -28,14 +30,37 @@ it("matches a write-off only with its own reason and note", () => {
   expect(entryMatchesCommand(entry, command)).toBe(true); expect(entryMatchesCommand({ ...entry, reason: "" }, command)).toBe(false);
   expect(entryMatchesCommand({ ...entry, writeOffReason: "broken" }, command)).toBe(false); expect(entryComplete({ ...entry, reason: " " })).toBe(false);
 });
-it("counts a pour as recorded from the moment its mark is the last request, whatever became of the mark", () => {
-  const entry: BottleForm = { ...blank, action: "pour", amount: "100", comp };
-  const journal = (status: string, operationKey = comp.operationKey) => ({ status, request: { action: "comp", operationKey } }) as unknown as PhysicalJournal;
-  expect(compStage(entry, null)).toBe("with-pour"); expect(entryRecorded(entry, null)).toBe(false);
-  for (const [status, stage] of [["prepared", "waiting"], ["uncertain", "waiting"], ["stale", "refused"], ["conflict", "refused"], ["confirmed", "saved"]]) {
-    expect(compStage(entry, journal(status))).toBe(stage); expect(entryRecorded(entry, journal(status))).toBe(true); expect(compUnsettled(entry, journal(status))).toBe(stage !== "saved");
-  }
-  expect(entryRecorded(entry, journal("confirmed", id(41)))).toBe(false);
+const pourRequest = (amountMl = 100, operationKey = id(20)) => ({ version: 1 as const, actorUserId: id(90), scope, operationKey, action: "service" as const, command: createServiceCommand(bottle, scope, { operationKey, kind: "pour", amountMl }) });
+const mark = { operationKey: id(40), reason: "guest" as const, note: "Birthday" };
+const given: BottleForm = { ...blank, action: "pour", amount: "100", comp: { reason: "guest", note: " Birthday " } };
+const sentPour = (change: Partial<SentRecord> = {}): SentRecord => ({ version: 1, savedAt: 1, request: pourRequest(), mark, ...change });
+const journal = (status: string, request: object) => ({ status, request }) as unknown as PhysicalJournal;
+it("matches a pour given away only with everything that was confirmed with it", () => {
+  expect(entryIsRecord(given, sentPour())).toBe(true); expect(entryIsRecord({ ...given, comp: undefined }, sentPour({ mark: undefined }))).toBe(true);
+  for (const changed of [{ amount: "101" }, { comp: undefined }, { comp: { reason: "staff" as const, note: "Birthday" } }, { comp: { reason: "guest" as const, note: "Anniversary" } }, { action: "waste" as const },
+    { bottle: { ...bottle, stateVersion: bottle.stateVersion + 1 } }, { bottle: { ...bottle, bottleId: id(77) } }]) expect(entryIsRecord({ ...given, ...changed }, sentPour()), JSON.stringify(changed)).toBe(false);
+  expect(entryIsRecord(given, sentPour({ mark: undefined }))).toBe(false);
+});
+it("follows the pour and its mark from the record, not from the entry", () => {
+  const receipt = {} as never, comped = (status: string) => journal(status, { action: "comp", operationKey: mark.operationKey });
+  const state = (record: SentRecord, last: PhysicalJournal | null = null) => { const sent = { journal: last, records: [record] }; return [entryAwaiting(given, sent), entryRecorded(given, sent), entryMarkStage(given, sent), entryMarked(given, sent)]; };
+  expect(state(sentPour())).toEqual([true, false, "pour-unanswered", false]);
+  expect(state(sentPour({ receipt }))).toEqual([false, true, "unsent", false]);
+  expect(state(sentPour({ receipt }), comped("uncertain"))).toEqual([false, true, "waiting", false]);
+  expect(state(sentPour({ receipt }), comped("conflict"))).toEqual([false, true, "refused", false]);
+  expect(state(sentPour({ receipt, outcome: "marked" }))).toEqual([false, true, "closed", true]);
+  expect(state(sentPour({ receipt, outcome: "left" }))).toEqual([false, true, "closed", false]);
+});
+it("never treats an ordinary pour as given away, or a saved entry with a mark as sent without its record", () => {
+  const confirmed = { journal: journal("confirmed", pourRequest()), records: [] };
+  expect(entryRecorded({ ...given, comp: undefined }, confirmed)).toBe(true); expect(entryMarkStage({ ...given, comp: undefined }, confirmed)).toBeNull();
+  expect(entryRecorded(given, confirmed)).toBe(false); expect(entryAwaiting(given, { journal: journal("uncertain", pourRequest()), records: [] })).toBe(false);
+});
+it("opens an entry from the previous version, and keeps one that says two things for a decision", () => {
+  const old = { ...blank, action: "waste", amount: "50", reason: "Spill", comp: { operationKey: id(41), reason: "guest", note: "" } };
+  const read = bottleFormSchema.parse(old); expect(read).toEqual(old); expect(serviceFormMeaningful(read)).toBe(true);
+  expect(entryComplete(read)).toBe(false); expect(entryMatchesCommand(read, createServiceCommand(bottle, scope, { operationKey: id(20), kind: "waste", amountMl: 50, reason: "Spill" }))).toBe(false);
+  const chosen = changeBottleForm(read, { action: "waste" }); expect(chosen.comp).toBeUndefined(); expect(formContradiction(chosen)).toBeNull();
 });
 it("keeps naming the bottle of a write-off or a comp, so a finished bottle still loads", () => {
   const workspace = { actorUserId: id(90), scope } as StockWorkspace, base = { version: 1 as const, actorUserId: id(90), scope, operationKey: id(20) };

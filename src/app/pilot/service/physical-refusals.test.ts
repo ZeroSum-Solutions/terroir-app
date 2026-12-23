@@ -27,7 +27,7 @@ describe("what a refusal means for the entry", () => {
   it.each(PHYSICAL_ERRORS.map((code) => [code, EXPECTED[code]] as const))("%s is %s", async (code, kind) => {
     expect(refusalKind(code)).toBe(kind);
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code, message: "x" }, { status: 409 })));
-    expect(await sendPhysicalRequest(request)).toEqual({ kind: kind ?? "uncertain" });
+    expect(await sendPhysicalRequest(request)).toEqual(kind ? { kind, code } : { kind: "uncertain" });
   });
   it("never guesses about a code it does not know", () => {
     for (const code of ["PHYSICAL_UNAVAILABLE", "toString", ""]) expect(refusalKind(code)).toBeNull();

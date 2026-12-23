@@ -26,6 +26,16 @@ describe("losses for a period", () => {
     ["backwards", `&from=${to}&to=${from}`], ["too long", `&from=2024-01-01T00:00:00Z&to=${to}`], ["a bad limit", `${good}&limit=9999`], ["no limit at all", `${good}&limit=0`]])("answers 400 for %s without reading", async (_name, query) => {
     expect((await get(query)).status).toBe(400); expect(mocks.rpc).not.toHaveBeenCalled(); expect(mocks.note).not.toHaveBeenCalled();
   });
+  it("passes a limit on, and says what is wrong with one it can't take", async () => {
+    expect((await get(`${good}&limit=50`)).status).toBe(200); expect(mocks.rpc.mock.calls[0][1]).toMatchObject({ p_limit: 50 });
+    for (const limit of ["501", "0", "1.5", "50&limit=60"]) { const response = await get(`${good}&limit=${limit}`); expect(response.status).toBe(400); expect(await response.json()).toMatchObject({ message: "Ask for between 1 and 500 entries." }); }
+    expect(mocks.rpc).toHaveBeenCalledOnce();
+  });
+  it("takes exactly 400 days and not a microsecond more, in at most six digits", async () => {
+    mocks.rpc.mockResolvedValue({ data: null, error: { message: "LOSSES_DENIED" } });
+    expect((await get("&from=2026-01-01T00:00:00Z&to=2027-02-05T00:00:00Z")).status).toBe(403);
+    for (const range of ["&from=2026-01-01T00:00:00Z&to=2027-02-05T00:00:00.000001Z", "&from=2026-01-01T00:00:00.0000001Z&to=2026-01-02T00:00:00Z"]) expect((await get(range)).status).toBe(400);
+  });
   it("answers 400 when the database refuses the range and 403 when it refuses the person", async () => {
     mocks.rpc.mockResolvedValueOnce({ data: null, error: { message: "LOSSES_RANGE_INVALID" } }); expect((await get(good)).status).toBe(400);
     mocks.rpc.mockResolvedValueOnce({ data: null, error: { message: "LOSSES_DENIED" } }); expect((await get(good)).status).toBe(403);
@@ -36,6 +46,10 @@ describe("losses for a period", () => {
     expect((await get(good)).status).toBe(403); expect(mocks.rpc).not.toHaveBeenCalled();
     mocks.resolve.mockResolvedValueOnce(resolved).mockResolvedValueOnce({ ...resolved, actorUserId: id(91) });
     const response = await get(good); expect(response.status).toBe(403); expect(await response.json()).not.toHaveProperty("totals");
+    mocks.resolve.mockResolvedValueOnce(resolved).mockResolvedValueOnce({ ...resolved, context: { ...resolved.context, venueId: id(98) } });
+    const moved = await get(good); expect(moved.status).toBe(403); expect(await moved.json()).not.toHaveProperty("totals");
+    mocks.resolve.mockResolvedValueOnce(resolved).mockResolvedValueOnce({ kind: "response", response: Response.json({ message: "no" }, { status: 403 }) });
+    expect((await get(good)).status).toBe(403);
   });
   it("answers 503 for any other failure, records it, and keeps its details private", async () => {
     mocks.rpc.mockResolvedValue({ data: null, error: { message: "private detail" } });

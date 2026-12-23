@@ -21,9 +21,9 @@ export type BatchWork = "clear" | "sending" | "waiting";
 export const BATCH_WAITING = "A move or set-up of several bottles still has no answer. Press “Check again” under “Stock, places and past bottles” first.";
 
 /** Everything that is not pouring: each part starts closed and stays mounted so its checks keep running. */
-export function ServiceMore({ data, canAct, viewOnly, setupLots, setupDisabled, setupHint, onPrepare, onBatchWork, onChooseFinished, places }: {
+export function ServiceMore({ data, canAct, viewOnly, setupLots, setupDisabled, setupHint, onPrepare, onBatchWork, onChooseFinished, revision, places }: {
   data: StockWorkspace; canAct: boolean; viewOnly: boolean; setupLots: StockLot[]; setupDisabled: boolean; setupHint: string;
-  onPrepare: (lotId: string) => void; onBatchWork: (work: BatchWork) => void; onChooseFinished?: (bottleId: string) => void; places: Places;
+  onPrepare: (lotId: string) => void; onBatchWork: (work: BatchWork) => void; onChooseFinished?: (bottleId: string) => void; revision?: string | null; places: Places;
 }) {
   const { actorUserId, scope } = data, { actorId, tenantId, venueId } = scope;
   const key = `${actorUserId}:${actorId}:${tenantId}:${venueId}`;
@@ -52,7 +52,7 @@ export function ServiceMore({ data, canAct, viewOnly, setupLots, setupDisabled, 
         <PressButton className="mt-sm" disabled={setupDisabled || setup.locked || move.busy || move.pending !== null} onClick={() => onPrepare(lot.lotId)}>Set up {plural(lot.packageCount, "bottle")}</PressButton></li>)}</ul>
         : unsure.size ? null : <p className="text-control text-ink-soft">Every received bottle is set up.</p>}
     </MoreSection> : null}
-    <HistoricalBottleBrowser key={`history:${key}`} actorUserId={actorUserId} scope={scope} onChoose={onChooseFinished} />
+    <HistoricalBottleBrowser key={`history:${key}`} actorUserId={actorUserId} scope={scope} onChoose={onChooseFinished} stockRevision={revision} />
     {places.needsAttention ? <p role="alert" className="text-control text-risk-ink">A place change is still open under “Places”. Finish or clear it before recording pours.</p> : null}
     <VenuePlacesPanel key={`places:${key}`} actorUserId={actorUserId} scope={scope} selected={places.selected} choices={places.choices} onChoose={places.onChoose} refText={places.refText} getServiceWork={placeWork} locked={places.locked || work !== "clear"} lockedHint={places.lockedHint || (work === "waiting" ? BATCH_WAITING : "")} onCommitted={places.onCommitted} onDirty={places.onDirty} />
     <MoreSection title="Download stock list" hint="A file of what is here now, for a spreadsheet."><InventoryExportControl key={key} actorUserId={actorUserId} scope={scope} venueName={data.context.venueName} /></MoreSection>

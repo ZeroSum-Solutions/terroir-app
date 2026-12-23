@@ -1,10 +1,16 @@
 import type { CompReason, WriteOffReason } from "@/domains/custody/write-off";
-import type { CompStage } from "./entry-state";
 
 export const WRITE_OFF_WORD: Record<WriteOffReason, string> = { broken: "Broken", corked: "Corked", spoiled: "Spoiled", spilled: "Spilled", other: "Other" };
 export const COMP_WORD: Record<CompReason, string> = { guest: "Guest", staff: "Staff", tasting: "Tasting", other: "Other" };
-export const COMP_FIRST = "The last pour is recorded, but it isn’t settled whether it’s on the house. Finish that on its bottle first.";
+/** "Guest: birthday" */
+export const markWords = ({ reason, note }: { reason: CompReason; note?: string | null }) => `${COMP_WORD[reason]}${note?.trim() ? `: ${note.trim()}` : ""}`;
+export const COMP_FIRST = "The last pour is recorded, but it isn’t settled whether it’s on the house. Finish that first: mark it, or leave it as an ordinary pour.";
 export const COMP_DISCARDED = "Cleared. The pour is still in this bottle’s history, so don’t enter it again.";
+export const COMP_LEFT = "Left as an ordinary pour. It stays recorded.";
+export const COMP_LEAVE_LATE = "Marking it has already started, perhaps in another tab. Check the last entry above.";
+export const COMP_LEAVE_FAILED = "This device couldn’t save that choice, so nothing changed. Try again.";
+export const COMP_UNSENT = "The pour is recorded, but it isn’t marked as on the house yet.";
+export const COMP_PRESS = "Press “Mark as on the house” to finish.";
 
 /** The result of marking a pour. The pour itself is recorded in every one of these. */
 export const COMP_HEADING: Record<"confirmed" | "refused" | "waiting", string> = {
@@ -15,10 +21,16 @@ export const COMP_HEADING: Record<"confirmed" | "refused" | "waiting", string> =
 export const COMP_NOTICE: Record<"confirmed" | "uncertain" | "stale" | "conflict", string> = {
   confirmed: "The pour is recorded and marked as on the house.",
   uncertain: "The pour is recorded. We couldn’t confirm it was marked as on the house. Check and send again: it won’t be marked twice.",
-  stale: "The pour is recorded, but this didn’t mark it as on the house. It may have been undone, or already marked by someone else. Discard this; don’t enter the pour again.",
+  stale: "The pour is recorded, but this didn’t mark it as on the house. It may have been undone, matched to a sale, or already marked by someone else. Discard this; don’t enter the pour again.",
   conflict: "The pour is recorded, but this didn’t mark it as on the house: it doesn’t match what is stored. Discard this; don’t enter the pour again.",
 };
-export const COMP_STATE: Record<Exclude<CompStage, "with-pour">, string> = {
-  unsent: "recorded, not marked as on the house", waiting: "recorded, waiting to confirm it’s on the house",
-  refused: "recorded, on the house was refused", saved: "recorded, on the house",
-};
+export const OTHER_SENT = "Another entry was sent from this device and has no answer yet, or isn’t finished. Settle that one first; this one wasn’t sent.";
+export const NOT_KEPT = "This device couldn’t save what it was about to send, so nothing was sent. Free up storage or reload the page, then try again.";
+export const UNREADABLE_SENT = "A saved copy of something sent from this device can’t be read. It may be recorded, so check the bottle’s history before entering it again. Nothing new can be sent until this copy is cleared.";
+
+export const UNCONFIRMED = "We couldn’t confirm this was recorded. Check and send again: it won’t be recorded twice.";
+export const REFUSED = "Not recorded: the server didn’t accept this entry as it was sent. Discard it, check the details and enter it again.";
+export const REFUSED_AGAIN = "The server wouldn’t check this again, and an earlier try may have been recorded. Look at this bottle’s history before entering anything. If it isn’t there, reload the page and check again.";
+/** The history read doesn’t say that a later count blocks an undo, so this is said only once the server has refused one. */
+export const COUNTED_SINCE = "A later count covers this bottle, so this can no longer be undone.";
+export const UNDO_REFUSED = "The server says this entry can no longer be undone. Refresh this bottle’s history to see what was recorded since.";

@@ -157,7 +157,7 @@ describe("undo from history", () => {
     const { sent } = server(), screen = await mount();
     await screen.quick(sealed.bottleId, "sell_bottle"); await screen.press("Record bottle sold"); await screen.press("Done"); await screen.quick(bottle.bottleId, "history"); await screen.settle();
     expect(screen.card(sealed.bottleId)).toBeNull();
-    await screen.press("Past bottles and their history"); await screen.press("Open in Service to undo an entry");
+    await screen.press("Past bottles and their history"); await screen.press("Open in Service");
     expect(screen.card(sealed.bottleId).textContent).toContain("Finished"); await undoFirst(screen, "Undo whole-bottle sale");
     expect(sent.at(-1)).toMatchObject({ action: "write_off", command: { kind: "undo", bottleId: sealed.bottleId } });
   });
@@ -186,18 +186,20 @@ describe("on the house", () => {
     await screen.press("Check and send again"); expect(sent).toHaveLength(3); expect(bodies[2]).toBe(bodies[1]); expect(comps).toHaveLength(1);
     expect(stock.get(bottle.bottleId)!.remainingMl).toBe(bottle.remainingMl - 125); expect(screen.text()).toContain("marked as on the house");
   });
-  it("carries on to the mark after the pour itself had to be checked", async () => {
+  it("asks for the mark after the pour itself had to be checked", async () => {
     const { sent, bodies, comps } = server(["lost"]), screen = await mount(); await pourFor(screen, "Tasting"); await screen.press("Record pour on the house");
     expect(sent).toHaveLength(1); expect(screen.text()).toContain("may already be recorded"); await screen.press("Check and send again"); await screen.settle();
+    // Checked again rather than confirmed in one go, so the person presses for the mark.
+    expect(sent.map(request => request.action)).toEqual(["service", "service"]); expect(screen.text()).toContain("isn’t marked as on the house yet"); await screen.press("Mark as on the house");
     expect(sent.map(request => request.action)).toEqual(["service", "service", "comp"]); expect(bodies[1]).toBe(bodies[0]); expect(comps).toHaveLength(1);
   });
   it("never marks a pour by itself on a page opened later: the card asks, and other bottles wait", async () => {
     const { sent, live } = server(); let screen = await mount(); await pourFor(screen, "Guest"); live.failStock = true; await screen.press("Record pour on the house");
     // Stock couldn’t refresh, so the mark is held back; the card says so instead of claiming it is on its way.
-    expect(sent).toHaveLength(1); expect(screen.text()).toContain("It isn’t marked as on the house yet (Guest). Refresh stock above to finish."); expect(screen.find("Mark as on the house")!.disabled).toBe(true);
+    expect(sent).toHaveLength(1); expect(screen.text()).toContain("It isn’t marked as on the house yet (Guest). Stock couldn’t refresh. Press “Refresh stock” above, then mark it."); expect(screen.find("Mark as on the house")!.disabled).toBe(true);
     await leave(); live.failStock = false; screen = await mount(); await screen.settle();
     expect(sent).toHaveLength(1); expect(screen.text()).toContain("It isn’t marked as on the house yet (Guest).");
-    await screen.quick(sealed.bottleId, "write_off"); expect(screen.text()).toContain("Finish that on its bottle first"); expect(screen.find("Mark as on the house")).toBeDefined();
+    await screen.quick(sealed.bottleId, "write_off"); expect(screen.text()).toContain("it isn’t settled whether it’s on the house"); expect(screen.find("Mark as on the house")).toBeDefined();
     await screen.press("Mark as on the house"); expect(sent.map(request => request.action)).toEqual(["service", "comp"]);
   });
   it("can be left as an ordinary pour", async () => {

@@ -3,7 +3,7 @@ import { bottle, id, scope, TestStorage } from "./fixtures.test-helper";
 import { canonicalServicePayload, createServiceCommand, previewServiceCommand, type ServiceCommand } from "./physical-command";
 import { physicalRecoveryKey } from "./physical-recovery";
 import { canonicalPhysicalRequest, type PhysicalRequest } from "./physical-request";
-import { clearUnreadableSent, closeMark, keepSent, markFrom, markRequest, markStage, mayMark, readSent, sentPrefix, syncSent, takeBackSent, type SentRecord } from "./service-sent";
+import { clearUnreadableSent, closeMark, dropRefusedSent, keepSent, markFrom, markRequest, markStage, mayMark, readSent, sentPrefix, syncSent, takeBackSent, type SentRecord } from "./service-sent";
 import { canonicalPourCompPayload, createDisposalCommand, type PourCompCommand } from "./write-off";
 
 const user = id(90), GUEST = markFrom(id(60), "guest", "  birthday ");
@@ -48,8 +48,9 @@ describe("what was confirmed, kept before it is sent", () => {
     keepSent(storage, pour(50)); expect(markRequest(only())).toBeNull(); expect(markStage(only(), null)).toBeNull();
     journal(pour(50), "confirmed", pourReceipt(pour(50))); syncSent(storage, user, scope); expect(records()).toEqual([]);
   });
-  it.each(["stale", "conflict"])("forgets a pour the server refused as %s: there is nothing to mark", status => {
-    keepSent(storage, pour(50), GUEST); journal(pour(50), status); syncSent(storage, user, scope); expect(records()).toEqual([]);
+  it.each(["stale", "conflict"])("forgets a pour the server refused as %s only when it is discarded", status => {
+    keepSent(storage, pour(50), GUEST); expect(dropRefusedSent(storage, pour(50))).toBe(false); journal(pour(50), status); syncSent(storage, user, scope);
+    expect(markRequest(only())).toBeNull(); expect(dropRefusedSent(storage, pour(51))).toBe(false); expect(dropRefusedSent(storage, pour(50))).toBe(true); expect(records()).toEqual([]);
   });
   it("keeps the receipt after the mark takes the journal's place, and settles only on the same mark", () => {
     const mark = markRequest(recorded())!;
