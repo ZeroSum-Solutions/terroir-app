@@ -1,0 +1,89 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { accessTables, countSession, id, located, openEvent, SCOPE, sealedLot, venueClient, type Row } from "@/adapters/pilot/brief/venue-rows.test-helper";
+import { briefResponseSchema } from "@/domains/agents/brief";
+import { FAKE_BUSINESS_B, FAKE_USER, FAKE_VENUE_B1 } from "@/test/fixtures/pilot-scope-client";
+import { briefRoute } from "./brief-http";
+
+const mock = vi.hoisted(() => ({ create: vi.fn(), summary: vi.fn(), variance: vi.fn() }));
+vi.mock("@/lib/supabase/server", () => ({ createClient: mock.create }));
+vi.mock("@/adapters/pilot/stock-query", () => ({ readStockSummary: mock.summary }));
+vi.mock("@/adapters/pilot/reconciliation", () => ({ readLiveReconciliationWindow: mock.variance }));
+
+const request = () => new Request(`http://localhost/api/pilot/brief?businessId=${SCOPE.tenantId}&venueId=${SCOPE.venueId}`);
+const view = {
+  status: "available", posIncluded: true, windowSource: "count_sessions", cutoff: "2020-01-02T00:00:00.000000Z", inputSha256: "a".repeat(64),
+  packages: [{ status: "available", packageId: id(50), label: "SECRET_GAP", counted: 500, unexplained: -200, count: { countedAt: "2020-01-02T00:00:00.000000Z" } }],
+};
+
+function signIn(capabilities: Row, failing: string[] = []) {
+  const { grant, tables } = accessTables(capabilities);
+  const { client } = venueClient({
+    ...tables,
+    physical_stock_events: [openEvent(1, 101, "2020-01-01T00:00:00Z"), openEvent(2, 101, "2020-01-01T00:00:00Z", { owner_tenant_id: FAKE_BUSINESS_B, venue_id: FAKE_VENUE_B1 })],
+    pilot_count_sessions: [countSession(301, "2020-01-02T00:00:00Z"), countSession(302, "2026-12-22T00:00:00Z", { owner_tenant_id: FAKE_BUSINESS_B, venue_id: FAKE_VENUE_B1 })],
+    pilot_count_reconciliations: [{ session_id: id(301) }, { session_id: id(302) }],
+  }, { failing });
+  mock.create.mockResolvedValue(client);
+  return grant;
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  mock.summary.mockResolvedValue({ bottles: [located(101, "open", 300)], lots: [sealedLot(6)], observation: { startedAt: "2026-12-22T17:59:58.000Z", completedAt: "2026-12-22T17:59:59.000Z", consistency: "multiquery" } });
+  mock.variance.mockResolvedValue(view);
+});
+
+describe("GET /api/pilot/brief", () => {
+  it("answers with the cards this person's role includes, uncached", async () => {
+    signIn({ can_reconcile_pos: true, can_service: true, can_count: true });
+    const response = await briefRoute(request());
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    const body = briefResponseSchema.parse(await response.json());
+    expect(body.actorUserId).toBe(FAKE_USER);
+    expect(body.scope).toEqual(SCOPE);
+    expect(body.brief.cards.map((card) => card.kind)).toEqual(["variance", "open_too_long", "count_overdue"]);
+    // The other business counted today; this venue's own old count is the one that is used.
+    expect(body.brief.cards[2].evidence[0].subjectId).toBe(id(301));
+    expect(JSON.stringify(body)).not.toContain(FAKE_BUSINESS_B);
+  });
+
+  it("holds no variance data for someone without sales access", async () => {
+    signIn({ can_service: true });
+    const text = await (await briefRoute(request())).text();
+    expect(text).not.toContain("SECRET_GAP");
+    expect(mock.variance).not.toHaveBeenCalled();
+    expect(briefResponseSchema.parse(JSON.parse(text)).brief.sources).toEqual({ variance: "not_permitted", open_too_long: "ready", count_overdue: "not_permitted" });
+  });
+
+  it("answers 200 with a named gap when one source fails", async () => {
+    signIn({ can_service: true, can_count: true }, ["physical_stock_events"]);
+    const response = await briefRoute(request());
+    expect(response.status).toBe(200);
+    const { brief } = briefResponseSchema.parse(await response.json());
+    expect(brief.sources.open_too_long).toBe("unavailable");
+    expect(brief.cards.map((card) => card.kind)).toEqual(["count_overdue"]);
+  });
+
+  it.each([
+    ["venue access", { revoked_at: "2026-12-22T18:00:00Z" }],
+    ["sales access", { can_reconcile_pos: false }],
+    ["service access", { can_service: false }],
+    ["count access", { can_count: false }],
+  ])("releases nothing when %s is taken away during the read", async (_name, change) => {
+    const grant = signIn({ can_reconcile_pos: true, can_service: true, can_count: true });
+    mock.variance.mockImplementation(async () => { Object.assign(grant, change); return view; });
+    const response = await briefRoute(request());
+    expect(response.status).toBe(403);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await response.text()).not.toContain("SECRET_GAP");
+  });
+
+  it("answers 503 in plain words when permissions can't be read", async () => {
+    signIn({ can_service: "yes" });
+    const response = await briefRoute(request());
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ message: "Suggestions can't be checked right now." });
+  });
+});
