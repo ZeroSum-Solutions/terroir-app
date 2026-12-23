@@ -1,5 +1,5 @@
 import { ReconciliationError, type Balance, type ReconciliationInput } from "./contract";
-import { activeAt, afterCutoff, atOrBeforeOpening, inWindow, type Evidence } from "./evidence";
+import { activeAt, afterCutoff, atOrBeforeOpening, inWindow, pouredAfterCutoff, type Evidence } from "./evidence";
 import { suggest } from "./explain";
 import { pairReturns, type Cited } from "./returns";
 
@@ -112,8 +112,8 @@ function saleTiming(evidence: Evidence, row: Balance, sale: Observation, cited: 
   const undo = undos.get(pour.id);
   const ids = [sale.id, pour.id, link.id];
   if (afterCutoff(window, pour.occurredAt)) {
-    if (undo) cited.add(undo.id);
-    else suggest(row, "pour_after_cutoff", sale.quantityMl, ...ids);
+    if (pouredAfterCutoff(evidence, sale.id)) suggest(row, "pour_after_cutoff", sale.quantityMl, ...ids);
+    else cited.add(undo!.id);
   } else if (atOrBeforeOpening(window, pour.occurredAt) && !afterCutoff(window, link.linkedAt)) {
     if (!activeAtCutoff(evidence, pour.id)) cited.add(undo!.id);
     else suggest(row, "pour_in_earlier_window", sale.quantityMl, ...ids);
@@ -129,8 +129,13 @@ function saleTiming(evidence: Evidence, row: Balance, sale: Observation, cited: 
  * Undo offsets a pour only physically, leaving even a reversed link's sale
  * intact. Physical waste and its undo affect both as documented losses.
  * A comp bound to a pour debits commercial only, like a linked sale.
+ *
+ * Returns the packages whose own records leave a gap open: a void or refund
+ * with no sale behind it, or a pour matched to a disputed sale. Such a gap has
+ * a likely cause that could not be proved, so it is not evidence of a swap.
  */
-export function applyConsumption(evidence: Evidence, rows: Rows, cited: Cited) {
+export function applyConsumption(evidence: Evidence, rows: Rows, cited: Cited): Set<string> {
+  const unclear = new Set<string>();
   const { input, window, events, observations, comps } = evidence;
   const matched = new Map<string, ReconciliationInput["links"][number]>();
   for (const link of input.links) {
@@ -151,6 +156,7 @@ export function applyConsumption(evidence: Evidence, rows: Rows, cited: Cited) {
     if (financialStatus !== "sale") suggest(row, "void_or_refund", -quantityMl, id);
     const sale = pairs.get(id);
     if (sale) suggest(row, "void_or_refund", quantityMl, id, sale);
+    else if (financialStatus !== "sale") unclear.add(packageId);
     if (possibleDuplicateOf) suggest(row, "duplicate_import", quantityMl, id, possibleDuplicateOf);
   }
   for (const event of input.events) {
@@ -183,7 +189,12 @@ export function applyConsumption(evidence: Evidence, rows: Rows, cited: Cited) {
     }
     if (!link) suggest(row, "unmatched_pour", -quantityMl, id);
     else if (sale && atOrBeforeOpening(window, sale.occurredAt)) {
-      suggest(row, "sale_in_earlier_window", -quantityMl, id, sale.id, link.id);
+      const versions = evidence.revised.get(sale.id);
+      if (versions || sale.disputed) {
+        for (const version of versions ?? [sale.id]) cited.add(version);
+        unclear.add(packageId);
+      } else suggest(row, "sale_in_earlier_window", -quantityMl, id, sale.id, link.id);
     }
   }
+  return unclear;
 }

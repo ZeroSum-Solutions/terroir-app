@@ -27,14 +27,15 @@ function allocate(row: Balance) {
 /** The wine and count session a package row belongs to. */
 export const countGroup = (wineId: string, sessionId: string) => JSON.stringify([wineId, sessionId]);
 
-/** Returns the groups in which an unavailable row withheld a swap that would have been offered. */
+/** Returns the groups in which an unavailable or unclear row withheld a swap that would have been offered. */
 export function explain(rows: Balance[], unavailable: ReadonlySet<string>): Set<string> {
   // Count confusion requires a unique, reciprocal match of the original
   // variances in the same wine and session. Never reuse a count across pairs.
   // A row with any attributed amount is not a swap: its gap is already partly
   // explained, and a second explanation would overclaim the variance. An
   // unavailable row in the same wine and session could be the real
-  // counterpart, so its group offers no swap.
+  // counterpart, and a gap with an unproved refund has another likely cause,
+  // so their groups offer no swap.
   const withheld = new Set<string>();
   const buckets = new Map<string, Balance[]>();
   function key(row: Balance, variance: number) {

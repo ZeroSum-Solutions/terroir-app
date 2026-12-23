@@ -1,5 +1,5 @@
 import { micros, type ReconciliationInput } from "./contract";
-import { afterCutoff, compare, inWindow, type Evidence } from "./evidence";
+import { afterCutoff, compare, inWindow, pouredAfterCutoff, type Evidence } from "./evidence";
 
 type Observation = ReconciliationInput["observations"][number];
 /** IDs of rows whose presence withholds a candidate. They feed the result. */
@@ -10,14 +10,16 @@ export type Cited = Set<string>;
  * gives back a deducted sale whose wine stayed (positive). The positive side
  * needs such a sale: same package, at least the same ml, at or before the
  * void, not linked at cutoff to an active pour, with one undisputed version,
- * each sale used once across prior and current windows.
+ * each sale used once across prior and current windows. A sale whose pour came
+ * after cutoff and stands already explains its own ml, so it is not used twice.
  *
  * A return in an earlier window was paired as its own cutoff saw the records.
  * That cutoff is not known here, only that it fell between the return and this
  * opening. So an earlier return uses up every sale it could have been paired
  * with at any instant in that span. One sale is used unless a link or an undo
  * in the span changed the answer. A sale already given back is never offered
- * twice; at worst, more of a gap stays unexplained.
+ * twice; at worst, more of a gap stays unexplained. An earlier return with
+ * several versions uses up a sale too, on purpose: one of them may be true.
  */
 export function pairReturns(evidence: Evidence, cited: Cited): Map<string, string> {
   const { input, window, bySale, undos, revised } = evidence;
@@ -48,8 +50,13 @@ export function pairReturns(evidence: Evidence, cited: Cited): Map<string, strin
       const span = poured(sale);
       if (span && first >= span.from && (span.until === null || last < span.until)) continue;
       const versions = revised.get(sale.id);
-      if (versions || sale.returnable === false) {
+      if (versions || sale.disputed || sale.returnable === false) {
         if (current) for (const id of versions ?? [sale.id]) cited.add(id);
+        continue;
+      }
+      const later = current && pouredAfterCutoff(evidence, sale.id);
+      if (later) {
+        for (const id of [sale.id, later.id, later.physicalEventId]) cited.add(id);
         continue;
       }
       if (used.has(sale.id)) {

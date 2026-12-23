@@ -70,7 +70,7 @@ export function reconcile(raw: unknown): ReconciliationResult {
     .map(item => [item.packageId, start(item)]));
   const cited: Cited = new Set();
   applyMovements(evidence, rows, cited);
-  applyConsumption(evidence, rows, cited);
+  const unclear = applyConsumption(evidence, rows, cited);
   const unmapped = input.unmapped.filter(line => inWindow(window, line.occurredAt));
   const ambiguous = new Set(evidence.ambiguous.flatMap(group => group.evidenceIds));
   for (const { id, financialStatus, hint } of unmapped) {
@@ -80,7 +80,10 @@ export function reconcile(raw: unknown): ReconciliationResult {
     }
   }
   for (const row of rows.values()) totals(row);
-  const leftOut = (input.unavailableCounts ?? []).map(item => countGroup(item.wineId, item.sessionId));
+  const leftOut = [
+    ...(input.unavailableCounts ?? []).map(item => countGroup(item.wineId, item.sessionId)),
+    ...input.packages.filter(item => unclear.has(item.packageId)).map(item => countGroup(item.wineId, item.count.sessionId)),
+  ];
   const withheld = explain([...rows.values()], new Set([...leftOut,
     ...input.packages.filter(item => blocked.has(item.packageId)).map(item => countGroup(item.wineId, item.count.sessionId))]));
   const withheldSwaps = [...new Set(leftOut)].filter(group => withheld.has(group)).sort();

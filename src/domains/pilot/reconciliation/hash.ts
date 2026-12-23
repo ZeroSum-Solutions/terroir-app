@@ -46,12 +46,13 @@ export function inputSha256(evidence: Evidence, result: Omit<ReconciliationResul
       occurredAt: row.occurredAt, possibleDuplicateOf: row.possibleDuplicateOf,
       // Kept only where it withheld a pairing, so it never changes any other hash.
       ...(row.returnable === false && extra.has(row.id) ? { returnable: false } : {}),
+      ...(row.disputed && extra.has(row.id) ? { disputed: true } : {}),
     })),
     // Echoed in full in the result.
     unmapped: cited(input.unmapped),
     events: cited(input.events).map(({ bottleId: _bottle, ...row }) => row),
     links: cited(input.links),
-    // Present only when a row left out of this window withheld a swap.
+    // Present only when a package left out, or one with an unclear refund or match, withheld a swap.
     ...(withheldSwaps.length > 0 ? { withheldSwaps } : {}),
   };
   return createHash("sha256").update(JSON.stringify(pinned)).digest("hex");

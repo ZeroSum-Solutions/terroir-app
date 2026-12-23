@@ -24,6 +24,12 @@ export function afterCutoff(window: Window, value: string) {
   return micros(value) > window.cutoff;
 }
 
+/** The match of a sale whose pour came after the cutoff and still stands: its wine left later, so nothing else explains it. */
+export function pouredAfterCutoff({ window, events, undos, bySale }: Pick<Evidence, "window" | "events" | "undos" | "bySale">, saleId: string) {
+  const link = bySale.get(saleId);
+  return link && afterCutoff(window, events.get(link.physicalEventId)!.occurredAt) && !undos.has(link.physicalEventId) ? link : null;
+}
+
 /** Whether a pour still stood at an instant: it was never undone, or only later. */
 export function activeAt(undos: ReadonlyMap<string, { occurredAt: string }>, instant: bigint, pourId: string) {
   const undo = undos.get(pourId);
@@ -90,7 +96,10 @@ function checkRevisions(input: ReconciliationInput, window: Window) {
   const ambiguous: AmbiguousGroup[] = [];
   const revised = new Map<string, string[]>();
   for (const rows of groups.values()) {
-    if (rows.length > 1) for (const row of rows) revised.set(row.id, rows.map(item => item.id));
+    if (rows.length > 1) {
+      const versions = rows.map(item => item.id);
+      for (const id of versions) revised.set(id, versions);
+    }
     if (!rows.some(row => inWindow(window, row.occurredAt))) continue;
     const revisions = new Set(rows.map(row => row.sourceRevision));
     if (revisions.size !== rows.length) throw new ReconciliationError("duplicate_revision");
