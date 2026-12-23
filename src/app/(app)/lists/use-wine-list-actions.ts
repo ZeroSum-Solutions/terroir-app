@@ -11,6 +11,7 @@ import {
   isDeleteTargetBusy,
   wineListRowActionsReducer,
 } from "./wine-list-row-actions";
+import { publicListPath } from "@/lib/wine-list/public-path";
 
 /**
  * All state and handlers behind the Wine Lists landing page: the create-list
@@ -48,8 +49,9 @@ export function useWineListActions() {
   };
 
   const copyListLink = useCallback(async (list: WineListWithCount) => {
-    if (!list.slug) return;
-    const url = `${window.location.origin}/list/${list.slug}`;
+    const path = publicListPath(list.slug);
+    if (!path) return;
+    const url = `${window.location.origin}${path}`;
     await navigator.clipboard.writeText(url);
     dispatch({ type: "list-link-copied", listId: list.id });
     setTimeout(

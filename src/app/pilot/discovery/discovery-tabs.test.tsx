@@ -174,6 +174,16 @@ describe("stock that moved while Discover was open", () => {
     await press("Check stock again", card("Wine 20"));
     expect(card("Wine 20").textContent).toContain("1sealed bottle"); expect(card("Wine 20").textContent).not.toContain("6sealed"); expect(card("Wine 20").textContent).toContain("2open bottles"); expect(card("Wine 20").textContent).toContain("In stock as of");
   });
+  it.each(["Check stock again", "Continue to service"])("takes a wine that is gone off the list after %s, and drops that notice once it is back in stock", async label => {
+    const checked = (left: number) => () => Response.json({ scope, packageId: id(20), checkedAt: new Date().toISOString(), available: left > 0, sealedPackages: left, openBottles: 0, destination: left > 0 ? `/pilot/service?businessId=${scope.tenantId}&venueId=${scope.venueId}` : null, seller: "unavailable" });
+    await show(); if (label.startsWith("Continue")) { post = checked(6); await press("Check stock again", card("Wine 20")); }
+    post = checked(0); await press(label, card("Wine 20"));
+    expect(card("Wine 20")).toBeUndefined(); expect(container.textContent).not.toContain("6sealed bottles"); expect(container.textContent).toContain("is no longer available");
+    // Fresh stock without the wine leaves the notice; fresh stock with it takes the notice away.
+    stock = [wine(20, { sealedPackages: 0, openBottles: 0 }), wine(21)]; await decide(); expect(container.textContent).toContain("is no longer available");
+    stock = [wine(20, { sealedPackages: 3, openBottles: 0 }), wine(21)]; await decide();
+    expect(card("Wine 20").textContent).toContain("3sealed bottles"); expect(container.textContent).not.toContain("is no longer available");
+  });
   it("reads stock again after a decision in Ask Terroir for this venue only", async () => {
     await show(); stock = [wine(20, { sealedPackages: 12, openBottles: 0 })];
     await act(async () => emitProposalChanged({ businessId: scope.tenantId, venueId: id(99) })); expect(loads).toBe(1);

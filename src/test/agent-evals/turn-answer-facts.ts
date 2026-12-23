@@ -29,7 +29,7 @@ const ENDINGS: readonly Shape[] = [
   says(`Looking up wines is not assigned to you here, so stock can’t be shown. ${OWNER}`, "not allowed to see stock"),
   [whole(`No deliveries were recorded in the last ${N} days\\.`), (days) => [`no deliveries in ${days} days`]],
   says(`Looking up wines is not assigned to you here, so deliveries can’t be shown. ${OWNER}`, "not allowed to see deliveries"),
-  says("There’s nothing to compare yet. No committed closing count session was found for this venue, so closing-shift reconciliation is unavailable.", "nothing to compare"),
+  says("There’s nothing to compare yet. No count has been recorded here.", "nothing to compare"),
   says("Sales that aren’t matched to a wine couldn’t be checked.", "unmatched sales not checked"),
   says(`Your account can’t compare counts here. ${OWNER}`, "not allowed to compare counts"),
   [whole("Nothing on your wine list matches “([^”]+)”, so no delivery was prepared\\. Check the name or vintage, or add the wine to your list first\\."), (asked) => [`not on the wine list: ${asked}`]],
