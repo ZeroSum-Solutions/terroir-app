@@ -58,7 +58,7 @@ describe("GET /api/pilot/brief", () => {
     const text = await (await briefRoute(request())).text();
     expect(text).not.toContain("SECRET_GAP");
     expect(mock.variance).not.toHaveBeenCalled();
-    expect(briefResponseSchema.parse(JSON.parse(text)).brief.sources).toEqual({ variance: "not_permitted", open_too_long: "ready", count_overdue: "not_permitted" });
+    expect(briefResponseSchema.parse(JSON.parse(text)).brief.sources).toEqual({ variance: "not_permitted", open_too_long: "ready", running_low: "not_permitted", count_overdue: "not_permitted" });
   });
 
   it("answers 200 with a named gap when one source fails", async () => {
@@ -79,8 +79,9 @@ describe("GET /api/pilot/brief", () => {
     ["sales access", { can_reconcile_pos: false }],
     ["service access", { can_service: false }],
     ["count access", { can_count: false }],
+    ["owner or manager access", { can_manage_places: false }],
   ])("releases nothing when %s is taken away during the read", async (_name, change) => {
-    const grant = signIn({ can_reconcile_pos: true, can_service: true, can_count: true });
+    const grant = signIn({ can_reconcile_pos: true, can_service: true, can_count: true, can_manage_places: true });
     mock.variance.mockImplementation(async () => { Object.assign(grant, change); return view; });
     const response = await briefRoute(request());
     expect(response.status).toBe(403);

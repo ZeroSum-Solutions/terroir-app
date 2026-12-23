@@ -15,9 +15,9 @@ export const COUNT_OVERDUE_DAYS = 7;
 
 const DAY_MS = 86_400_000;
 const ml = (value: number) => `${value.toLocaleString("en-US")} ml`;
-const plural = (count: number, one: string, many: string) => `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
-const keyOf = (kind: BriefKind, subjectId: string, fingerprint: string) => `${kind}:${subjectId}:${fingerprint}`;
-const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+export const plural = (count: number, one: string, many: string) => `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
+export const keyOf = (kind: BriefKind, subjectId: string, fingerprint: string) => `${kind}:${subjectId}:${fingerprint}`;
+export const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const shown = (total: number, words: string) => (total > BRIEF_EVIDENCE_LIMIT ? ` Showing the ${BRIEF_EVIDENCE_LIMIT} ${words}.` : "");
 
 export type VarianceInput = {

@@ -11,7 +11,7 @@ vi.mock("../stock-query", () => ({ readStockSummary: mock.summary }));
 vi.mock("../reconciliation", () => ({ readLiveReconciliationWindow: mock.variance }));
 
 const NOW = () => new Date("2026-12-22T18:00:00.000Z");
-const ALL = { reconcilePos: true, service: true, count: true };
+const ALL = { reconcilePos: true, service: true, count: true, stockLevels: true };
 const observation = { startedAt: "2026-12-22T17:59:58.000Z", completedAt: "2026-12-22T17:59:59.000Z", consistency: "multiquery" as const };
 
 const available = (n: number, unexplained: number, extra: Row = {}) => ({
@@ -49,16 +49,16 @@ describe("readBrief", () => {
     expect(brief.cards.map((card) => card.kind)).toEqual(["variance", "open_too_long", "count_overdue"]);
     expect(brief.cards[1].evidence.map((item) => item.subjectId)).toEqual([id(101)]);
     expect(brief.cards[1].evidence[0].label).toBe("Sample Estate · Hill Red · 2019 · 750 ml");
-    expect(brief.sources).toEqual({ variance: "ready", open_too_long: "ready", count_overdue: "ready" });
+    expect(brief.sources).toEqual({ variance: "ready", open_too_long: "ready", running_low: "ready", count_overdue: "ready" });
     expect(await readBrief(client, SCOPE, ALL, NOW)).toEqual(brief);
     expect(mock.variance).toHaveBeenCalledWith(client, SCOPE, { includePos: true }, NOW);
   });
 
   it("never reads what this person's role leaves out", async () => {
     const { client, calls } = venue();
-    const brief = await readBrief(client, SCOPE, { reconcilePos: false, service: false, count: false }, NOW);
+    const brief = await readBrief(client, SCOPE, { reconcilePos: false, service: false, count: false, stockLevels: false }, NOW);
     expect(brief.cards).toEqual([]);
-    expect(brief.sources).toEqual({ variance: "not_permitted", open_too_long: "not_permitted", count_overdue: "not_permitted" });
+    expect(brief.sources).toEqual({ variance: "not_permitted", open_too_long: "not_permitted", running_low: "not_permitted", count_overdue: "not_permitted" });
     expect(mock.variance).not.toHaveBeenCalled();
     expect(mock.summary).not.toHaveBeenCalled();
     expect(calls).toEqual([]);
@@ -67,7 +67,7 @@ describe("readBrief", () => {
   it("reports only the failed source and keeps the others", async () => {
     mock.variance.mockRejectedValue(new Error("down"));
     let brief = await readBrief(venue().client, SCOPE, ALL, NOW);
-    expect(brief.sources).toEqual({ variance: "unavailable", open_too_long: "ready", count_overdue: "ready" });
+    expect(brief.sources).toEqual({ variance: "unavailable", open_too_long: "ready", running_low: "ready", count_overdue: "ready" });
     expect(brief.cards.map((card) => card.kind)).toEqual(["open_too_long", "count_overdue"]);
 
     mock.variance.mockResolvedValue(view());
@@ -82,7 +82,7 @@ describe("readBrief", () => {
     // The count date does not need the stock list, so losing the list costs one card, not two.
     mock.summary.mockRejectedValue(new Error("down"));
     brief = await readBrief(venue().client, SCOPE, ALL, NOW);
-    expect(brief.sources).toEqual({ variance: "ready", open_too_long: "unavailable", count_overdue: "ready" });
+    expect(brief.sources).toEqual({ variance: "ready", open_too_long: "unavailable", running_low: "ready", count_overdue: "ready" });
   });
 
   it.each([
@@ -101,7 +101,7 @@ describe("readBrief", () => {
   it("refuses a difference that does not name the counts it was measured between", async () => {
     mock.variance.mockResolvedValue(view({ packages: [available(50, -200, { window: undefined })] }));
     const brief = await readBrief(venue().client, SCOPE, ALL, NOW);
-    expect(brief.sources).toEqual({ variance: "unavailable", open_too_long: "ready", count_overdue: "ready" });
+    expect(brief.sources).toEqual({ variance: "unavailable", open_too_long: "ready", running_low: "ready", count_overdue: "ready" });
     expect(brief.cards.map((card) => card.kind)).toEqual(["open_too_long", "count_overdue"]);
   });
 
@@ -112,7 +112,7 @@ describe("readBrief", () => {
     const reading = readBrief(venue().client, SCOPE, ALL, NOW, (error) => failures.push(error));
     await vi.advanceTimersByTimeAsync(SOURCE_READ_MS);
     const brief = await reading;
-    expect(brief.sources).toEqual({ variance: "unavailable", open_too_long: "ready", count_overdue: "ready" });
+    expect(brief.sources).toEqual({ variance: "unavailable", open_too_long: "ready", running_low: "ready", count_overdue: "ready" });
     expect(brief.cards.map((card) => card.kind)).toEqual(["open_too_long", "count_overdue"]);
     expect(failures).toMatchObject([{ name: "TimeoutError" }]);
     expect(vi.getTimerCount()).toBe(0);

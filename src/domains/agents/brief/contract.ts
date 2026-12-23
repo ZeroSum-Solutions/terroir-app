@@ -9,7 +9,7 @@ import { custodyId, custodyScopeSchema } from "@/domains/custody/contract";
  */
 
 /** Order here is the order on screen. */
-export const BRIEF_KINDS = ["variance", "open_too_long", "count_overdue"] as const;
+export const BRIEF_KINDS = ["variance", "open_too_long", "running_low", "count_overdue"] as const;
 export const briefKindSchema = z.enum(BRIEF_KINDS);
 export type BriefKind = z.infer<typeof briefKindSchema>;
 
@@ -31,7 +31,7 @@ export const briefCardSchema = z.strictObject({
   /**
    * Kind, subject and a fingerprint of the evidence: the same data always gives the same key. The
    * key names the situation, not its size: pouring from an old bottle, or a delivery to a venue that
-   * was never counted, keeps the key. Whatever is built to dismiss a card has to allow for that.
+   * was never counted, keeps the key. Only running_low carries its counts, because the shortfall is the situation. Whatever is built to dismiss a card has to allow for that.
    */
   key: z.string().min(1).max(300),
   kind: briefKindSchema,
@@ -53,7 +53,7 @@ export type BriefSourceState = z.infer<typeof briefSourceSchema>;
 
 export const briefSchema = z.strictObject({
   asOf: instant,
-  sources: z.strictObject({ variance: briefSourceSchema, open_too_long: briefSourceSchema, count_overdue: briefSourceSchema }),
+  sources: z.strictObject({ variance: briefSourceSchema, open_too_long: briefSourceSchema, running_low: briefSourceSchema, count_overdue: briefSourceSchema }),
   cards: z.array(briefCardSchema).max(BRIEF_KINDS.length),
 }).refine((brief) => brief.cards.every((card) => brief.sources[card.kind] === "ready")
   && new Set(brief.cards.map((card) => card.kind)).size === brief.cards.length);

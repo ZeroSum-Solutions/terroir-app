@@ -44,17 +44,30 @@ async function readUnseenLots(client: ReceivingDb, scope: CustodyScope, seenPlac
   return [...lots];
 }
 
-type StockRead = NonNullable<Awaited<ReturnType<typeof readStockSummary>>>;
+type StockRead = Pick<NonNullable<Awaited<ReturnType<typeof readStockSummary>>>, "lots" | "bottles">;
 
 /**
  * Lots with a sealed bottle at a place where the same read has no sealed
  * balance for them. The stock readers leave out the balance of a stock account
  * that was switched off, but still return its bottles when the place is on.
  */
-function lotsWithoutBalance(stock: Pick<StockRead, "lots" | "bottles">): string[] {
+function lotsWithoutBalance(stock: StockRead): string[] {
   const balances = new Set(stock.lots.map((lot) => `${lot.lotId}:${lot.custodyLocationId}`));
   return stock.bottles.filter(({ bottle, custodyLocationId }) =>
     bottle.status === "sealed" && !balances.has(`${bottle.lotId}:${custodyLocationId}`)).map(({ bottle }) => bottle.lotId);
+}
+
+/** The figures of one stock read, and the lots with a bottle it leaves out. The Today brief shares this with purchasing. */
+export async function historyStockOf(client: ReceivingDb, scope: CustodyScope, stock: StockRead): Promise<HistoryStock> {
+  const unseenLotIds = await readUnseenLots(client, scope,
+    [...stock.lots, ...stock.bottles].map((row) => row.custodyLocationId));
+  return {
+    sealed: stock.lots.map((lot) => ({ lotId: lot.lotId, packageId: lot.identity.packageId,
+      packageCount: lot.packageCount, packageVolumeMl: lot.packageVolumeMl })),
+    open: stock.bottles.filter(({ bottle }) => bottle.status === "open")
+      .map(({ bottle, identity }) => ({ lotId: bottle.lotId, packageId: identity.packageId, remainingMl: bottle.remainingMl })),
+    unseenLotIds: [...new Set([...unseenLotIds, ...lotsWithoutBalance(stock)])],
+  };
 }
 
 /**
@@ -66,15 +79,7 @@ function lotsWithoutBalance(stock: Pick<StockRead, "lots" | "bottles">): string[
 export async function readStock(client: ReceivingDb, scope: CustodyScope, now: () => Date): Promise<HistoryStock | null> {
   try {
     const stock = await readStockSummary(client, scope, now) ?? await readPhysicalStock(client, scope, now);
-    const unseenLotIds = await readUnseenLots(client, scope,
-      [...stock.lots, ...stock.bottles].map((row) => row.custodyLocationId));
-    return {
-      sealed: stock.lots.map((lot) => ({ lotId: lot.lotId, packageId: lot.identity.packageId,
-        packageCount: lot.packageCount, packageVolumeMl: lot.packageVolumeMl })),
-      open: stock.bottles.filter(({ bottle }) => bottle.status === "open")
-        .map(({ bottle, identity }) => ({ lotId: bottle.lotId, packageId: identity.packageId, remainingMl: bottle.remainingMl })),
-      unseenLotIds: [...new Set([...unseenLotIds, ...lotsWithoutBalance(stock)])],
-    };
+    return await historyStockOf(client, scope, stock);
   } catch (error) {
     if (error instanceof PurchasingReadError && (error.code === "row_limit" || error.code === "scope_mismatch")) throw error;
     if (error instanceof Error && error.message === STOCK_TOO_LARGE) throw new PurchasingReadError("row_limit", { cause: error });

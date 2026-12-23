@@ -8,8 +8,12 @@ export const SCOPE = { actorId: FAKE_ACTOR, tenantId: FAKE_BUSINESS_A, venueId: 
 /** The answer of the count proposal list, given as the table of this name. */
 export const COUNT_LIST = "pilot_agent_list_proposals_by_kind";
 
+/** The answer of the stock level read. A venue has no levels unless a test gives it some. */
+export const LEVELS_READ = "pilot_read_stock_levels";
+const noLevels = { version: 1, businessId: SCOPE.tenantId, venueId: SCOPE.venueId, canEdit: true, levels: [] };
+
 /** An in-memory venue that applies the filters, order and page it is asked for, as the Data API does. */
-export function venueClient(tables: Record<string, Row[]>, options: { failing?: readonly string[]; ignoreFilters?: boolean; rowCap?: number } = {}) {
+export function venueClient(tables: Record<string, Row[]>, options: { failing?: readonly string[]; ignoreFilters?: boolean; rowCap?: number; answers?: Record<string, unknown> } = {}) {
   const calls: string[] = [];
   const from = (table: string) => {
     calls.push(table);
@@ -45,7 +49,7 @@ export function venueClient(tables: Record<string, Row[]>, options: { failing?: 
   const auth = { getUser: async () => ({ data: { user: { id: FAKE_USER } }, error: null }) };
   const rpc = async (name: string) => {
     calls.push(name);
-    return options.failing?.includes(name) ? { data: null, error: { code: "XX000" } } : { data: tables[name] ?? [], error: null };
+    return options.failing?.includes(name) ? { data: null, error: { code: "XX000" } } : { data: options.answers?.[name] ?? tables[name] ?? (name === LEVELS_READ ? noLevels : []), error: null };
   };
   return { client: { from, auth, rpc } as unknown as ReceivingDb, calls };
 }

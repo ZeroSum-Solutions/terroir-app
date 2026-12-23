@@ -16,9 +16,10 @@ import type { ReceivingDb } from "../receiving-catalog";
 import { readLiveReconciliationWindow, type LiveReconciliationView } from "../reconciliation";
 import type { StockSummaryRead } from "../stock-query";
 import { readLastCount } from "./last-count";
+import { readRunningLow } from "./running-low";
 
 /** What this person may do at the venue. Each kind of card is read only for someone whose role includes it. */
-export type BriefAccess = { reconcilePos: boolean; service: boolean; count: boolean };
+export type BriefAccess = { reconcilePos: boolean; service: boolean; count: boolean; /** Owners and managers: the people who may set a level. */ stockLevels: boolean };
 
 /** One source may take this long. It is shorter than the wait on Today, so a source that hangs costs one card, not all. */
 export const SOURCE_READ_MS = 10_000;
@@ -97,12 +98,13 @@ export async function readBrief(
   client: ReceivingDb, scope: CustodyScope, access: BriefAccess,
   now: () => Date = () => new Date(), onSourceFailure: (error: unknown) => void = () => undefined,
 ): Promise<Brief> {
-  // Two kinds may need the stock list. It is read at most once, and only if one of them asks.
+  // Three kinds may need the stock list. It is read at most once, and only if one of them asks.
   let stockRead: Promise<StockSummaryRead> | undefined;
   const stock = () => (stockRead ??= readVenueStock(client, scope, now));
   const readers: Record<BriefKind, { allowed: boolean; read: () => Promise<BriefCard | "inconclusive" | null> }> = {
     variance: { allowed: access.reconcilePos, read: () => readVariance(client, scope, now) },
     open_too_long: { allowed: access.service, read: () => readOpenTooLong(client, scope, stock, now) },
+    running_low: { allowed: access.stockLevels, read: () => readRunningLow(client, scope, stock) },
     count_overdue: { allowed: access.count, read: () => readCountOverdue(client, scope, stock, now) },
   };
   const results = await Promise.all(BRIEF_KINDS.map(async (kind) => {

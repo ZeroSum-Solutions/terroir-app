@@ -22,7 +22,7 @@ const card: BriefCard = {
 };
 const brief = (cards: BriefCard[], sources: Partial<Record<BriefCard["kind"], BriefSourceState>> = {}, venueId: string = VENUE) => json(200, {
   actorUserId: id(8), scope: { actorId: id(9), tenantId: BUSINESS, venueId },
-  brief: { asOf: "2026-12-15T20:00:00Z", sources: { variance: "ready", open_too_long: "ready", count_overdue: "ready", ...sources }, cards },
+  brief: { asOf: "2026-12-15T20:00:00Z", sources: { variance: "ready", open_too_long: "ready", running_low: "ready", count_overdue: "ready", ...sources }, cards },
 });
 
 let root: Root;
@@ -150,6 +150,14 @@ describe("advice on Today", () => {
     await render();
     expect(container.textContent).toContain("Worth a look");
     expect(container.textContent).toContain("Counts can't be compared with the records yet, so differences aren't known.");
+    expect(checkAgain()).toBeUndefined();
+  });
+
+  it("says that wines may be running low when their stock isn't known", async () => {
+    answer = async () => brief([], { running_low: "inconclusive" });
+    await render();
+    expect(container.textContent).toContain("Stock isn't known for some wines you keep a number of, so they may be running low.");
+    expect(container.textContent).not.toContain("Counts can't be compared");
     expect(checkAgain()).toBeUndefined();
   });
 

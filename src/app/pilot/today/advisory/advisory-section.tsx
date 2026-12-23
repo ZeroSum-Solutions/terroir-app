@@ -9,11 +9,15 @@ import type { BriefState } from "./use-brief";
 const FAILED: Record<BriefKind, string> = {
   variance: "Count differences can't be checked right now.",
   open_too_long: "How long bottles have been open can't be checked right now.",
+  running_low: "Wines below the number you keep can't be checked right now.",
   count_overdue: "The date of the last count can't be checked right now.",
 };
 
-/** Said once and without "Check again": only another count changes it. */
-const INCONCLUSIVE = "Counts can't be compared with the records yet, so differences aren't known.";
+/** Said once and without "Check again": only another count, or a change to the records, changes it. */
+const INCONCLUSIVE: Partial<Record<BriefKind, string>> = {
+  variance: "Counts can't be compared with the records yet, so differences aren't known.",
+  running_low: "Stock isn't known for some wines you keep a number of, so they may be running low.",
+};
 
 /**
  * Advice, directly below what is waiting and never counted among the decisions. A card has no confirm button: it links
@@ -26,8 +30,9 @@ export function AdvisorySection({ state, scope, onRetry }: { state: BriefState; 
   const failed = state.kind === "loaded"
     ? BRIEF_KINDS.filter((kind) => state.brief.sources[kind] === "unavailable").map((kind) => FAILED[kind])
     : ["Suggestions can't load right now. Your decisions are unaffected."];
-  const inconclusive = state.kind === "loaded" && state.brief.sources.variance === "inconclusive";
-  if (cards.length === 0 && failed.length === 0 && !inconclusive) return null;
+  const inconclusive = state.kind === "loaded"
+    ? BRIEF_KINDS.flatMap((kind) => (state.brief.sources[kind] === "inconclusive" ? INCONCLUSIVE[kind] ?? [] : [])) : [];
+  if (cards.length === 0 && failed.length === 0 && inconclusive.length === 0) return null;
   return (
     <section aria-labelledby="today-advisory-heading" className="flex min-w-0 flex-col gap-md">
       <h2 id="today-advisory-heading" className="font-serif text-subheading text-ink">Worth a look</h2>
@@ -40,7 +45,7 @@ export function AdvisorySection({ state, scope, onRetry }: { state: BriefState; 
           <PressButton size="sm" onClick={onRetry}>Check again</PressButton>
         </div>
       ) : null}
-      {inconclusive ? <p className="text-body-sm text-ink-soft">{INCONCLUSIVE}</p> : null}
+      {inconclusive.map((text) => <p key={text} className="text-body-sm text-ink-soft">{text}</p>)}
     </section>
   );
 }
