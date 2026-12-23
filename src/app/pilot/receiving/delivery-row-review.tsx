@@ -20,7 +20,11 @@ export function DeliveryRowReview({ delivery, disabled }: { delivery: ReturnType
     {([ ["planned", "Ordered"], ["arrived", "Arrived"], ["excluded", "Turned away"] ] as const).map(([field, label]) => <label className="block text-control font-medium" key={field} htmlFor={`delivery-${field}`}>{label}<input id={`delivery-${field}`} className={INPUT} type="text" inputMode="numeric" maxLength={10} value={row[field]} onChange={event => delivery.edit({ [field]: event.target.value })} /></label>)}
     {deltas.arrivedMinusPlanned !== null && deltas.acceptedMinusPlanned !== null ? <p className="text-body-sm text-grey">Arrived: {againstOrder(deltas.arrivedMinusPlanned)}. Accepted: {againstOrder(deltas.acceptedMinusPlanned)}.</p> : null}
     {listed && row.candidate ? <p className="break-words text-body-sm text-grey">Matched to {row.candidate.producerName} {row.candidate.wineName} · {row.candidate.volumeMl} ml each.</p> : null}
-    <label className="block text-control font-medium" htmlFor="delivery-disposition">If anything differs<SelectField id="delivery-disposition" className={INPUT} value={row.disposition} onChange={event => delivery.edit({ disposition: dispositionSchema.parse(event.target.value) })}>
+    <label className="block text-control font-medium" htmlFor="delivery-disposition">If anything differs<SelectField id="delivery-disposition" className={INPUT} value={row.disposition} onChange={event => {
+      const disposition = dispositionSchema.parse(event.target.value);
+      // The ordered wine is gone now, and this part of the form with it: the next step is to find the wine that came.
+      if (delivery.edit({ disposition }) && disposition === "substitution" && row.disposition !== "substitution") document.getElementById("receiving-query")?.focus();
+    }}>
       <option value="none">Nothing differs</option><option value="delivery_difference">Different from the order</option><option value="excluded">Turned away</option><option value="damage">Damaged</option><option value="substitution">Substituted · choose the wine that came</option>
     </SelectField></label>
     <label className="block text-control font-medium" htmlFor="delivery-note">Why it differs<input id="delivery-note" className={INPUT} maxLength={400} value={row.note} onChange={event => delivery.edit({ note: event.target.value })} /></label>

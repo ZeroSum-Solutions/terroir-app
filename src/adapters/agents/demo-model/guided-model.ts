@@ -1,183 +1,117 @@
 import type { AgentContext } from "@/domains/agents/context";
-import type { ModelInput, ModelMessage, ModelPort, ModelStep } from "@/domains/agents/model";
-import { COUNT_PROPOSAL_KIND } from "@/domains/agents/proposal";
-import { COUNT_TOOL_CAPABILITIES } from "@/domains/agents/tools/count-proposal";
+import type { ModelInput, ModelPort, ModelStep } from "@/domains/agents/model";
+import { EXPLAIN_VARIANCE_TOOL } from "@/domains/agents/tools";
+import { missingCountCapabilities, missingCountText, resolveCountStep, type CountRequest } from "./count/count-step";
+import { resolveRequest } from "./follow-up/resolve-request";
 import { formatStockAnswer } from "./format-stock";
-import { parseGuidedIntent, type CountIntentDraft } from "./parse-intent";
-import { handleReceivingStep, parseReceivingIntent } from "./receiving";
-import {
-  extractCountCandidates,
-  filterStockGroups,
-  groupMatchesEntity,
-  readCurrentTurnStock,
-  type CountCandidate,
-  type StockTurnResult,
-} from "./stock-reader";
-import { handleVarianceStep, isVarianceQuestion } from "./variance";
+import { handleHistoryStep } from "./lookups/bottle-history";
+import { handleCatalogStep } from "./lookups/catalog";
+import { handleDeliveriesStep } from "./lookups/deliveries";
+import { handleDescribeStep } from "./lookups/describe";
+import type { StockIntent } from "./parse-intent";
+import { handleReceivingStep } from "./receiving";
+import { CATALOG_TOOL_NAME, missingReceiveCapabilities } from "./receiving/receiving-handler";
+import { readCurrentTurnStock } from "./stock-reader";
+import { handleVarianceStep } from "./variance";
 
 export const GUIDED_DEMO_MODEL_ID = "guided-demo" as const;
 
-export const GUIDED_DEMO_HELP_TEXT = [
-  "Here’s what you can ask:",
-  "- What’s in stock here?",
-  "- How many bottles of Nebbiolo are left?",
-  "- Which bottles are open?",
-  "- Why are we short?",
-  "",
-  "You can also say “I counted 4 bottles of Nebbiolo” or “Receive 6 bottles of Nebbiolo”. You check it first, and nothing changes until you confirm.",
-].join("\n");
-
 const STOCK_TOOL_NAME = "stock_on_hand";
 const STOCK_CALL_ID = "guided-stock-1";
-const MAX_SEALED_COUNT = 1000;
-const MAX_ML_COUNT = 999_999_999;
 
-const CAPABILITY_LABELS: Readonly<Record<string, string>> = {
-  can_count: "Counting",
-  can_view_catalog: "Looking up wines",
-};
+/** Each question with the read tool that answers it. */
+const QUESTIONS = [
+  ["What’s in stock here?", STOCK_TOOL_NAME],
+  ["How many bottles of Nebbiolo are left?", STOCK_TOOL_NAME],
+  ["Which bottles are open?", STOCK_TOOL_NAME],
+  ["What came in this week?", "receiving_recent"],
+  ["Can we receive Nebbiolo?", CATALOG_TOOL_NAME],
+] as const;
+const COUNT_EXAMPLE = "“I counted 4 bottles of Nebbiolo”", RECEIVE_EXAMPLE = "“Receive 6 bottles of Nebbiolo”";
 
-function latestUserMessage(messages: readonly ModelMessage[]): string | null {
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (messages[i].role === "user") return messages[i].text;
-  }
-  return null;
+/** Help for someone with nothing to look up, count or receive here. */
+export const GUIDED_DEMO_NO_TOOLS_TEXT = "Looking up wines, counting and receiving are not assigned to you here. Ask the restaurant’s owner if you need them.";
+
+function helpWith(questions: readonly string[], actions: readonly string[]): string {
+  const asks = questions.length > 0 ? ["Here’s what you can ask:", ...questions.map((question) => `- ${question}`)] : [];
+  const says = actions.length > 0 ? [`You can ${asks.length > 0 ? "also " : ""}say ${actions.join(" or ")}. You check it first, and nothing changes until you confirm.`] : [];
+  if (asks.length + says.length === 0) return GUIDED_DEMO_NO_TOOLS_TEXT;
+  return [...asks, ...(asks.length > 0 && says.length > 0 ? [""] : []), ...says].join("\n");
+}
+/** Help for someone with every everyday tool and nothing open on the page. */
+export const GUIDED_DEMO_HELP_TEXT = helpWith(QUESTIONS.map(([question]) => question), [COUNT_EXAMPLE, RECEIVE_EXAMPLE]);
+
+/** Only what works for this person on this page: a line is listed when its tool is offered. */
+function helpText({ context, tools }: ModelInput): string {
+  const has = (tool: string) => tools.some((spec) => spec.name === tool);
+  const kind = context.screen?.entity?.kind, held = context.actor?.capabilities ?? [];
+  return helpWith([
+    ...QUESTIONS.flatMap(([question, tool]) => (has(tool) ? [question] : [])),
+    ...(has(EXPLAIN_VARIANCE_TOOL) ? ["Why are we short?"] : []),
+    ...(kind === undefined || kind === "count" || !has("screen_describe_entity") ? [] : ["What is this?"]),
+    ...(kind === "bottle" && has("bottle_history") ? ["What happened to this bottle?"] : []),
+  ], [
+    ...(has(STOCK_TOOL_NAME) && missingCountCapabilities(held).length === 0 ? [COUNT_EXAMPLE] : []),
+    ...(has(CATALOG_TOOL_NAME) && missingReceiveCapabilities(held).length === 0 ? [RECEIVE_EXAMPLE] : []),
+  ]);
 }
 
-function stockToolInput(context: AgentContext, scopedToEntity: boolean): Record<string, string> {
-  if (!scopedToEntity || !context.screen.entity) return {};
-  if (context.screen.entity.kind === "package") return { packageId: context.screen.entity.id };
-  if (context.screen.entity.kind === "wine") return { wineId: context.screen.entity.id };
-  return {};
+function stockCall(context: AgentContext, scopedToEntity: boolean): ModelStep {
+  const entity = scopedToEntity ? context.screen.entity : undefined;
+  const input = entity?.kind === "package" ? { packageId: entity.id } : entity?.kind === "wine" ? { wineId: entity.id } : {};
+  return { kind: "tool", callId: STOCK_CALL_ID, name: STOCK_TOOL_NAME, input };
 }
 
-function missingCountCapabilities(capabilities: readonly string[]): string[] {
-  const held = new Set(capabilities);
-  return COUNT_TOOL_CAPABILITIES.filter((capability) => !held.has(capability));
+const hasStockTool = (input: ModelInput) => input.tools.some((tool) => tool.name === STOCK_TOOL_NAME);
+
+function handleStockStep(input: ModelInput, intent: StockIntent): ModelStep {
+  const stock = readCurrentTurnStock(input.messages);
+  if (stock.status !== "none") return { kind: "say", text: formatStockAnswer(stock, intent, input.context.screen.entity) };
+  if (!hasStockTool(input)) {
+    return { kind: "say", text: "Looking up wines is not assigned to you here, so stock can’t be shown. Ask the restaurant’s owner if you need it." };
+  }
+  return stockCall(input.context, intent.wineTokens.length === 0 && intent.placeTokens.length === 0 && intent.isThisRef);
 }
 
-function missingPermissionText(missing: readonly string[]): string {
-  const labels = missing.map((capability) => CAPABILITY_LABELS[capability] ?? capability);
-  const subject = labels.length === 1 ? `${labels[0]} is` : `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)!.toLowerCase()} are`;
-  return `${subject} not assigned to you here, so a count can’t be prepared. Ask the restaurant’s owner if you need it.`;
-}
-
-function narrowByEntity(candidates: readonly CountCandidate[], context: AgentContext): CountCandidate[] {
-  const entity = context.screen.entity;
-  if (!entity || candidates.length <= 1) return [...candidates];
-  if (entity.kind === "bottle") {
-    const exactBottle = candidates.filter((item) => item.kind === "bottle" && item.bottleId === entity.id.toLowerCase());
-    if (exactBottle.length > 0) return exactBottle;
+function handleCountStep(input: ModelInput, request: CountRequest): ModelStep {
+  const stock = readCurrentTurnStock(input.messages);
+  if (stock.status !== "none") return resolveCountStep(input.context, request, stock, { kind: "say", text: helpText(input) });
+  if (!hasStockTool(input)) {
+    const missing = missingCountCapabilities(input.context.actor.capabilities);
+    return { kind: "say", text: missingCountText(missing.length > 0 ? missing : ["can_view_catalog"]) };
   }
-  const byGroup = candidates.filter((item) => groupMatchesEntity(item.group, entity));
-  return byGroup.length > 0 ? byGroup : [...candidates];
-}
-
-function describeCandidate(candidate: CountCandidate): string {
-  return candidate.kind === "bottle"
-    ? `${candidate.group.wine}, ${candidate.group.place} (open bottle ${candidate.bottleId.slice(-6)})`
-    : `${candidate.group.wine}, ${candidate.group.place} (sealed, delivery ${candidate.lotId.slice(-6)})`;
-}
-
-function resolveCountStep(context: AgentContext, intent: CountIntentDraft, stock: Exclude<StockTurnResult, { status: "none" }>): ModelStep {
-  const missing = missingCountCapabilities(context.actor.capabilities);
-  if (missing.length > 0) {
-    return { kind: "say", text: missingPermissionText(missing) };
-  }
-  if (stock.status === "refused") {
-    return { kind: "say", text: "Stock couldn’t be read, so no count was prepared." };
-  }
-  if (stock.status === "error") {
-    return { kind: "say", text: "Stock couldn’t be read just now, so no count was prepared. Try again in a moment." };
-  }
-
-  const maxAllowed = intent.unit === "sealed" ? MAX_SEALED_COUNT : MAX_ML_COUNT;
-  if (!Number.isInteger(intent.quantity) || intent.quantity < 0 || intent.quantity > maxAllowed) {
-    const unitLabel = intent.unit === "sealed" ? `sealed bottles, from 0 to ${MAX_SEALED_COUNT.toLocaleString("en-US")}` : "the ml left in the bottle";
-    return { kind: "say", text: `Give a whole number for ${unitLabel}. No count was prepared.` };
-  }
-
-  const groups = filterStockGroups(stock.output.groups, intent.wineTokens, intent.placeTokens, {
-    entity: context.screen.entity,
-    isThisRef: intent.isThisRef,
-  });
-  const candidates = narrowByEntity(extractCountCandidates(groups, intent.unit), context);
-
-  if (candidates.length === 0) {
-    const kindLabel = intent.unit === "sealed" ? "sealed stock" : "open bottle";
-    return {
-      kind: "say",
-      text: `No ${kindLabel} here matches that, so no count was prepared. Ask what’s in stock to see the names and places.`,
-    };
-  }
-
-  if (candidates.length > 1) {
-    const options = candidates.slice(0, 6).map((item) => `- ${describeCandidate(item)}`).join("\n");
-    return {
-      kind: "say",
-      text: `More than one matches. Which one did you count? Say it again with the wine, vintage and place:\n${options}`,
-    };
-  }
-
-  const target = candidates[0];
-  const hasIncompleteCoverage = stock.truncated || stock.output.groups.some((group) => group.coverage !== "complete");
-  if (hasIncompleteCoverage) {
-    return {
-      kind: "say",
-      text: `Not all stock could be read, so there may be another match besides ${describeCandidate(target)}. Say it again with the exact wine, vintage and place. No count was prepared.`,
-    };
-  }
-
-  const item = target.kind === "sealed"
-    ? { kind: "sealed" as const, lotId: target.lotId, custodyLocationId: target.custodyLocationId, countedPackages: intent.quantity }
-    : { kind: "bottle" as const, bottleId: target.bottleId, countedRemainingMl: intent.quantity };
-
-  return { kind: "propose", intent: { kind: COUNT_PROPOSAL_KIND, items: [item] } };
+  // Once a reply has named what could be meant, the page may have moved on to another wine.
+  const named = request.followUp !== undefined && request.followUp.listed.length > 0;
+  return stockCall(input.context, !named && request.intent.wineTokens.length === 0 && request.intent.placeTokens.length === 0);
 }
 
 /**
- * Keyless, deterministic guided model for the live demo. Always reads live
- * stock via `stock_on_hand` before answering stock questions or proposing an
- * exact count, and never invents numbers or entity ids.
+ * Keyless, deterministic guided model for the live demo. It reads the records
+ * in this turn before every answer and every proposal, and never invents
+ * numbers or entity ids. A short answer to one of its own questions is read
+ * together with the request it belongs to; only words come from history.
  */
 export function createGuidedDemoModel(): ModelPort {
   return {
     async next(input: ModelInput): Promise<ModelStep> {
-      const userText = latestUserMessage(input.messages);
-      if (!userText) return { kind: "say", text: GUIDED_DEMO_HELP_TEXT };
-
-      if (isVarianceQuestion(userText)) return handleVarianceStep(input);
-
-      const receivingIntent = parseReceivingIntent(userText);
-      if (receivingIntent) return handleReceivingStep(input, receivingIntent);
-
-      const intent = parseGuidedIntent(userText);
-      if (intent.kind === "help") return { kind: "say", text: GUIDED_DEMO_HELP_TEXT };
-
-      const stock = readCurrentTurnStock(input.messages);
-      const hasStockTool = input.tools.some((tool) => tool.name === STOCK_TOOL_NAME);
-
-      if (intent.kind === "stock") {
-        if (stock.status === "none") {
-          if (!hasStockTool) {
-            return { kind: "say", text: "Looking up wines is not assigned to you here, so stock can’t be shown. Ask the restaurant’s owner if you need it." };
-          }
-          const scoped = intent.wineTokens.length === 0 && intent.placeTokens.length === 0 && intent.isThisRef;
-          return { kind: "tool", callId: STOCK_CALL_ID, name: STOCK_TOOL_NAME, input: stockToolInput(input.context, scoped) };
-        }
-        return { kind: "say", text: formatStockAnswer(stock, intent, input.context.screen.entity) };
+      const request = resolveRequest(input.messages);
+      switch (request?.kind) {
+        case undefined:
+        case "help": return { kind: "say", text: helpText(input) };
+        case "cancelled": return { kind: "say", text: request.about === "count" ? "OK, no count was prepared." : "OK, no delivery was prepared." };
+        case "variance": return handleVarianceStep(input);
+        case "receive": return handleReceivingStep(input, request.intent, {
+          followUp: request.followUp, repeated: request.repeated,
+          ...(request.tentative || request.followUp?.answer?.tentative ? { stray: { kind: "say", text: helpText(input) } } : {}),
+        });
+        case "receive_unnamed": return { kind: "say", text: "Say which wine arrived, such as “Receive 6 bottles of Nebbiolo”. No delivery was prepared." };
+        case "deliveries": return handleDeliveriesStep(input, request);
+        case "history": return handleHistoryStep(input, request);
+        case "describe": return handleDescribeStep(input);
+        case "catalog": return handleCatalogStep(input, request);
+        case "stock": return handleStockStep(input, request);
+        case "count": return handleCountStep(input, request);
       }
-
-      if (stock.status === "none") {
-        if (!hasStockTool) {
-          const missing = missingCountCapabilities(input.context.actor.capabilities);
-          return { kind: "say", text: missingPermissionText(missing.length > 0 ? missing : ["can_view_catalog"]) };
-        }
-        const scoped = intent.wineTokens.length === 0 && intent.placeTokens.length === 0;
-        return { kind: "tool", callId: STOCK_CALL_ID, name: STOCK_TOOL_NAME, input: stockToolInput(input.context, scoped) };
-      }
-
-      return resolveCountStep(input.context, intent, stock);
     },
   };
 }
