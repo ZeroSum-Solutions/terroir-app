@@ -153,10 +153,19 @@ describe("real-data service workflow", () => {
   it("says in the entry itself that another tab changed the saved entries, when its own button is refused", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(workspace)));
     const { container } = await mount(); await selectPour(container);
-    localStorage.removeItem(serviceFormKey(id(90), scope));
+    const key = serviceFormKey(id(90), scope), theirs = localStorage.getItem(key)!.replace('"125"', '"50"');
+    localStorage.setItem(key, theirs);
     await click(button(container, "Record pour"));
     await vi.waitFor(() => expect(card(container).querySelector("form")!.textContent).toContain("Something changed in another tab"));
     expect(card(container).querySelector('[role="status"]')).toBeNull();
+    // What is on screen may be the only copy, so nothing says it is kept.
+    expect(container.textContent).not.toContain("are kept");
+    // The other window's change arrives: only the recovery words count now, and the typed amount is still here.
+    await tellWindows();
+    expect(container.textContent).toContain("Load the other window’s entries, then check them");
+    expect(container.textContent).not.toMatch(/Something changed in another tab|Reload the page/);
+    expect(container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("125");
+    expect(localStorage.getItem(key)).toBe(theirs);
   });
   it("keeps a failure to set up received bottles out of the chosen bottle's entry, and leaves the focus alone", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...workspace, lots: [{ lotId: id(40), tenantId: scope.tenantId, venueId: scope.venueId, packageVolumeMl: bottle.capturedCapacityMl, custodyLocationId: id(15), locationLabel: "Bin A5", identity: workspace.bottles[0].identity, packageCount: 2, materializedCount: 0 }] })));
