@@ -37,7 +37,7 @@ const session: CountSession = { version: 1, kind: "count_session", sessionId: id
 const target = (lot: string) => `${lot}:${PLACE_ID}`, key = (lot: string) => `lot:${target(lot)}`;
 const GROUP = key(id(201)), OTHER = key(id(203)), ZERO = key(id(204));
 const roots: Root[] = [];
-let sent: string[] = [], current = stock;
+let sent: string[] = [], current = stock, answer: () => Response;
 /** What the read of reversed and counted-to-zero deliveries answers. */
 let deliveries: () => Response | Promise<Response>;
 const known = (reversed: string[], countedToZero: string[] = []) => () => Response.json({ actorUserId: user, scope, reversed, countedToZero });
@@ -45,13 +45,13 @@ const known = (reversed: string[], countedToZero: string[] = []) => () => Respon
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal("crypto", { randomUUID, subtle: { digest: async (_algorithm: string, input: ArrayBuffer) => Uint8Array.from(createHash("sha256").update(new Uint8Array(input)).digest()).buffer } });
-  localStorage.clear(); sent = []; current = stock; deliveries = known([]);
+  localStorage.clear(); sent = []; current = stock; deliveries = known([]); answer = () => { throw new Error("no answer"); };
   vi.spyOn(window, "matchMedia").mockReturnValue({ matches: false, media: "", onchange: null,
     addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: () => true });
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (url.startsWith("/api/pilot/count/deliveries")) return deliveries();
     if (init?.method !== "POST") return Response.json(current);
-    sent.push(String(init.body)); throw new Error("no answer");
+    sent.push(String(init.body)); return answer();
   }));
 });
 afterEach(async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; vi.restoreAllMocks(); localStorage.clear(); vi.unstubAllGlobals(); });
@@ -369,5 +369,24 @@ describe("deliveries that were taken back or counted to zero", () => {
     const first = await open(countOf(id(201))); await type(input(first, GROUP), "8"); await tickAll(first); await click(button(first, "Record count")); expect(sent).toHaveLength(1);
     await act(async () => roots.splice(0)[0].unmount()); deliveries = known([id(201)]);
     const container = await mount(); expect(input(container, GROUP).value).toBe("8"); expect(card(container)).not.toContain("Enter a whole number");
+  });
+  it("sends a refused count again as asked once the read shows which delivery was taken back", async () => {
+    current = emptied(id(201)); deliveries = () => new Response("{}", { status: 503 });
+    answer = () => Response.json({ code: "PHYSICAL_COUNT_DELIVERY_REVERSED", message: "x" }, { status: 409 });
+    const container = await open(countOf(id(201))); await type(input(container, GROUP), "8"); await tickAll(container); await click(button(container, "Record count"));
+    await vi.waitFor(() => expect(button(container, "Discard and reload stock")).toBeTruthy());
+    deliveries = known([id(201)]); await click(button(container, "Discard and reload stock"));
+    await vi.waitFor(() => expect(input(container, GROUP).value).toBe("")); expect(button(container, "Record count").disabled).toBe(true);
+    await type(input(container, GROUP), "8"); await click(tick(container, GROUP)); await click(button(container, "Record count"));
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent.map(body => countSessionCommandSchema.parse(JSON.parse(body).command).sealedEntries.slice(0, 2).map(entry => entry.targetPackages))).toEqual([[2, 6], [0, 8]]);
+  });
+  it("reads a saved plan with a left-out delivery back, and can start it", async () => {
+    current = emptied(id(201)); deliveries = known([id(201)]);
+    const review = (container: ParentNode) => container.querySelector<HTMLInputElement>("input[data-count-slice-review]")!;
+    const first = await mount(); await vi.waitFor(() => expect(review(first)).toBeTruthy()); await click(review(first));
+    await act(async () => roots.splice(0)[0].unmount());
+    const container = await mount(); await vi.waitFor(() => expect(review(container)?.checked).toBe(true));
+    expect(container.textContent).toContain("Deliveries that were taken back or replaced are left out."); expect(button(container, "Start counting (3 lines)").disabled).toBe(false);
   });
 });
