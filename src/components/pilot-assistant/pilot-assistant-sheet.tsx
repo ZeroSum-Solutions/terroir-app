@@ -28,6 +28,8 @@ export type PilotAssistantSheetProps = {
   selectedEntity?: AssistantEntityContext | null;
   /** Offers a way to ask without what is chosen on screen. */
   onDropEntity?: () => void;
+  /** The question asked after a drop is answered, so the next one may be about the screen again. */
+  onDropUsed?: () => void;
   onProposalChanged?: () => void;
   open?: boolean;
   defaultOpen?: boolean;
@@ -43,7 +45,7 @@ function formatRouteLabel(route: string): string {
 }
 
 export function PilotAssistantSheet({
-  scope, route, selectedEntity = null, onDropEntity, onProposalChanged, open, defaultOpen = true, onOpenChange, visible = true,
+  scope, route, selectedEntity = null, onDropEntity, onDropUsed, onProposalChanged, open, defaultOpen = true, onOpenChange, visible = true,
 }: PilotAssistantSheetProps) {
   const headingId = useId();
   const inputId = useId();
@@ -138,8 +140,17 @@ export function PilotAssistantSheet({
     placedAt.current = thread.scrollTop;
   }, [latestTurn, threadShown]);
 
+  // A drop lasts for one answered question. Until then a failed one is asked again as it was, from Retry or the message box.
+  const askedSinceDrop = useRef(false), answered = state.entries.at(-1)?.id;
+  useEffect(() => {
+    if (!answered || !askedSinceDrop.current) return;
+    askedSinceDrop.current = false;
+    onDropUsed?.();
+  }, [answered, onDropUsed]);
+
   function send(text: string) {
     chats.clearProblem();
+    askedSinceDrop.current = true;
     state.sendText(text);
   }
 
@@ -160,6 +171,8 @@ export function PilotAssistantSheet({
   /** The button goes away with the chip's words, so a keyboard moves on to the message box. A tap doesn't open the phone's keyboard. */
   function dropEntity(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail === 0) (pastOpen ? pastButtonRef : inputRef).current?.focus();
+    // A question still on its way was asked before this drop, so it doesn't use it up.
+    askedSinceDrop.current = false;
     onDropEntity?.();
   }
 

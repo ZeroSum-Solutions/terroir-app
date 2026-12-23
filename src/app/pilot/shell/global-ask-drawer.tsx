@@ -94,7 +94,7 @@ export function GlobalAskDrawer({
       : pickedVenue && pickedVenue.contextKey === pickerContextKey
         ? businessContexts.find((venue) => workspaceKey(venue) === pickedVenue.venueKey) ?? null
         : null;
-  // What the page has chosen, until the person drops it here. Choosing on the page again brings it back.
+  // What the page has chosen, unless the person drops it here for their next question.
   const onScreen = useAssistantEntity(activeVenue && { businessId: activeVenue.tenantId, venueId: activeVenue.venueId });
   const [droppedChoice, setDroppedChoice] = useState<number | null>(null);
   const selectedEntity = onScreen && onScreen.choice !== droppedChoice ? onScreen : null;
@@ -234,6 +234,7 @@ export function GlobalAskDrawer({
                     route={pathname}
                     selectedEntity={selectedEntity}
                     onDropEntity={selectedEntity ? () => setDroppedChoice(selectedEntity.choice) : undefined}
+                    onDropUsed={() => setDroppedChoice(null)}
                     open={true}
                     visible={isOpen}
                     onOpenChange={isOpen ? handleSheetOpenChange : undefined}

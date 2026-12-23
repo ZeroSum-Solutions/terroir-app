@@ -57,8 +57,8 @@ describe("asking about what is on screen", () => {
     expect(screens()).toEqual([withBottle(first)]);
   });
 
-  it("sends the page only once the bottle is removed, until another is chosen", async () => {
-    answers(1); answers(2); answers(3);
+  it("sends the page only for the question after the bottle is removed, then names it again", async () => {
+    answers(1); answers(2);
     await render(first);
     await click("Ask Terroir");
     await click("Remove from question: Reserve, 2021, Bin A5");
@@ -66,12 +66,48 @@ describe("asking about what is on screen", () => {
     expect(find("Remove from question: Reserve, 2021, Bin A5")).toBeUndefined();
     expect(document.activeElement).toBe(container.querySelector('input[type="text"]'));
     await click("Which bottles are open?");
-    await render({ ...first });
+    expect(chip()).toBe("Service · Reserve, 2021, Bin A5");
     await click("Open bottles");
+    expect(screens()).toEqual([{ route: ROUTE }, withBottle(first)]);
+  });
+
+  it("names the next bottle chosen after one was removed", async () => {
+    answers();
+    await render(first);
+    await click("Ask Terroir");
+    await click("Remove from question: Reserve, 2021, Bin A5");
+    await render({ ...first });
+    expect(chip()).toBe("Service");
     await render(second);
     expect(chip()).toBe("Service · Blanc, 2022, Rack 2");
+    await click("Which bottles are open?");
+    expect(screens()).toEqual([withBottle(second)]);
+  });
+
+  it("asks a failed question again without the bottle, from the message box too", async () => {
+    fails(); answers();
+    await render(first);
+    await click("Ask Terroir");
+    await click("Remove from question: Reserve, 2021, Bin A5");
+    await click("Which bottles are open?");
+    expect(chip()).toBe("Service");
+    await click("Ask");
+    expect(screens()).toEqual([{ route: ROUTE }, { route: ROUTE }]);
+    expect(chip()).toBe("Service · Reserve, 2021, Bin A5");
+  });
+
+  it("keeps a removal made while an earlier question is on its way for the next one", async () => {
+    let answer!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { answer = resolve; }));
+    answers(2);
+    await render(first);
+    await click("Ask Terroir");
+    await click("Which bottles are open?");
+    await click("Remove from question: Reserve, 2021, Bin A5");
+    await act(async () => { answer(jsonResponse(answerJson(CHAT, 1, "Answer 1."))); });
+    expect(chip()).toBe("Service");
     await click("Open bottles");
-    expect(screens()).toEqual([{ route: ROUTE }, { route: ROUTE }, withBottle(second)]);
+    expect(screens()).toEqual([withBottle(first), { route: ROUTE }]);
   });
 
   it("retries with the screen the question was asked from, after the choice moves on or is removed", async () => {
