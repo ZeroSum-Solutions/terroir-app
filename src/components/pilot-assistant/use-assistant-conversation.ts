@@ -152,16 +152,7 @@ export function useAssistantConversation(params: {
       drafts.clear(conversationId, [goneFrom(attempt)]);
     }
     try {
-      const outcome = await sendAgentTurn({
-        scope,
-        message: attempt.message,
-        turn: attempt.turn,
-        startKey: attempt.conversationId ? undefined : attempt.startKey,
-        conversationId: attempt.conversationId,
-        screen: attempt.screen,
-        interrupted: wasInterrupted(open, attempt),
-        signal,
-      });
+      const outcome = await sendAgentTurn({ ...attempt, scope, interrupted: wasInterrupted(open, attempt), signal });
       if (request.outOfDate(running)) return;
       // An answer given before comes without its proposal, so that is loaded to be confirmed here.
       const replayed = outcome.kind === "ok" && outcome.data.replay ? outcome.data.turn.proposalId : null;
