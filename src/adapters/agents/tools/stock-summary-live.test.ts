@@ -5,6 +5,8 @@
 //   - a small venue made through the real receive, materialize and service
 //     commands: the stock tools give the same answers from the summary as from
 //     the full bottle read;
+//   - the same venue at exactly 1,001 and exactly 10,000 live bottles: the full
+//     read returns each one, in order, from the function of migration 0186;
 //   - the same venue grown to 50,000 synthetic bottles: the full read refuses
 //     (more than 10,000 bottles) as too large, which needs migration 0186;
 //     the summary answers, and the 95th percentile of
@@ -39,13 +41,19 @@ import { createStockReadPort, custodyScope } from "./stock-ports";
 const NOW = new Date("2026-06-15T12:00:00.000Z");
 const now = () => NOW;
 /**
- * 200 lots of 250 bottles. The projection check of 0154 rescans a lot's bottles for every bottle written, so making a
+ * The most bottles in a lot. The projection check of 0154 rescans a lot's bottles for every bottle written, so making a
  * lot costs time in proportion to the square of its size: 250 per lot seeds 50,000 bottles in minutes, not an hour.
  */
-const LOTS = 200;
 const PER_LOT = 250;
-/** Lots received and materialized per owner transaction; a batch slower than the budget stops the run early. */
-const BATCH = 20;
+/**
+ * The large venue's lots, as [lots, bottles in each], one owner transaction a pair: 200 lots in all. The small venue shows
+ * 3 bottles, so the first two groups end at exactly 1,001 and exactly 10,000, where the full read is checked.
+ */
+const TO_1001 = [[3, PER_LOT], [1, 248]] as const;
+const TO_10000 = [[20, PER_LOT], [15, PER_LOT], [1, 249]] as const;
+const TO_50000 = Array.from({ length: 8 }, () => [20, PER_LOT] as const);
+const SEEDED = [...TO_1001, ...TO_10000, ...TO_50000].reduce((sum, [lots, each]) => sum + lots * each, 0);
+/** An owner transaction slower than this stops the run early. */
 const BATCH_BUDGET_MS = 120_000;
 /** Open bottles in the large venue, and how many of them are poured out and closed again. */
 const OPENED = 40;
@@ -63,6 +71,17 @@ function fullReadClient(client: ReceivingDb): ReceivingDb {
       ? Promise.resolve({ data: null, error: { code: "PGRST202", message: "missing" } })
       : real.rpc.call(client, name, args),
   } as unknown as ReceivingDb;
+}
+
+/** The signed-in client, noting the name of every function and table it is asked for. */
+function notingClient(client: ReceivingDb) {
+  const real = client as unknown as { from: (table: string) => unknown; rpc: Rpc };
+  const asked: string[] = [];
+  const noting = {
+    from: (table: string) => { asked.push(table); return real.from(table); },
+    rpc: (name: string, args: Record<string, unknown>) => { asked.push(name); return real.rpc(name, args); },
+  };
+  return { client: noting as unknown as ReceivingDb, asked };
 }
 
 /** Runs `body` as the signed-in person: their role and claims, the real commands, one owner transaction. */
@@ -196,23 +215,46 @@ end $more$;`);
         .toEqual(byLot((counted ?? []).map((row) => [String(row.lot_id), Number(row.materialized_count)])));
       expect(new Set(screen.lots.map((lot) => lot.materializedCount))).toEqual(new Set([0, 4]));
 
-      // The large venue: 50,000 more bottles, 40 opened and 10 of them closed again.
+      const grow = (batches: readonly (readonly [number, number])[]) => {
+        for (const [lots, each] of batches) {
+          const started = Date.now();
+          receiveAndMaterialize(seeded, lots, each);
+          const took = Date.now() - started;
+          console.log(`stock summary live: ${lots} lots of ${each} bottles in ${took} ms`);
+          if (took > BATCH_BUDGET_MS) throw new Error(`seed batch took ${took} ms, over the ${BATCH_BUDGET_MS} ms budget`);
+        }
+        ownerSql(`analyze public.physical_bottles, public.stock_lots, public.stock_balances;`);
+      };
+      // The full read through the data API: every live bottle once, as the table itself lists them, from the function of
+      // migration 0186 (once for each of the two reads) and never from the bottle view.
+      const readsExactly = async (count: number) => {
+        const listed = ownerQuery(`select id from public.physical_bottles where owner_tenant_id = ${sqlLiteral(business)}
+          and venue_id = ${sqlLiteral(a1)} and not retired and status in ('sealed', 'open') order by id`);
+        expect(listed).toHaveLength(count);
+        const noted = notingClient(db);
+        const started = Date.now();
+        const { bottles } = await readPhysicalStock(noted.client, custodyScope(scope), now);
+        console.log(`stock summary live: full read of ${count} bottles in ${Date.now() - started} ms`);
+        expect(bottles.map((row) => row.bottle.bottleId)).toEqual(listed);
+        expect(noted.asked.filter((name) => name !== "stock_balances")).toEqual(["pilot_stock_live_bottles", "pilot_stock_live_bottles"]);
+      };
+
+      // The large venue: 50,000 bottles in all, 40 opened and 10 of them closed again.
       const seedStarted = Date.now();
-      for (let batch = 0; batch < LOTS / BATCH; batch++) {
-        const batchStarted = Date.now();
-        receiveAndMaterialize(seeded, BATCH, PER_LOT);
-        const took = Date.now() - batchStarted;
-        console.log(`stock summary live: batch ${batch + 1} of ${LOTS / BATCH} (${BATCH * PER_LOT} bottles) in ${took} ms`);
-        if (took > BATCH_BUDGET_MS) throw new Error(`seed batch took ${took} ms, over the ${BATCH_BUDGET_MS} ms budget`);
-      }
+      grow(TO_1001);
+      await readsExactly(1_001);
+      grow(TO_10000);
+      await readsExactly(10_000);
+      grow(TO_50000);
       const serviceStarted = Date.now();
       openAndClose(seeded, OPENED, CLOSED);
       console.log(`stock summary live: opened ${OPENED} and closed ${CLOSED} in ${Date.now() - serviceStarted} ms`);
       ownerSql(`analyze public.physical_bottles, public.stock_lots, public.stock_balances;`);
-      console.log(`stock summary live: seeded ${LOTS * PER_LOT} bottles in ${Date.now() - seedStarted} ms`);
+      console.log(`stock summary live: seeded ${SEEDED} bottles in ${Date.now() - seedStarted} ms`);
       const [bottles] = ownerQuery(`select count(*) from public.physical_bottles
         where owner_tenant_id = ${sqlLiteral(business)} and venue_id = ${sqlLiteral(a1)} and not retired`);
-      expect(Number(bottles)).toBeGreaterThanOrEqual(LOTS * PER_LOT);
+      expect(Number(bottles)).toBe(SEEDED + 4);
+      expect(SEEDED + 4).toBeGreaterThanOrEqual(50_000);
 
       // The full read refuses at this size because the venue is too large, not because it ran out of time. (The stock route
       // turns that error into a 413: route.test.ts.) Without migration 0186 it times out first, and this fails.
@@ -222,9 +264,9 @@ end $more$;`);
       expect("refused" in await outcome(() => createStockReadPort(fullDb, now).readStock(scope))).toBe(true);
       const large = await summaryOf(db, scope);
       expect(large).not.toBeNull();
-      // Tracked bottles per lot, from the balance-derived groups: every bottle the two seeds made (4 + 50,000).
+      // Tracked bottles per lot, from the balance-derived groups: every bottle the two seeds made.
       const perLot = new Map(large!.lots.map((lot) => [lot.lotId, lot.materializedCount]));
-      expect([...perLot.values()].reduce((sum, n) => sum + n, 0)).toBe(LOTS * PER_LOT + 4);
+      expect([...perLot.values()].reduce((sum, n) => sum + n, 0)).toBe(SEEDED + 4);
       expect(large!.bottles.filter((row) => row.bottle.status === "open")).toHaveLength(OPENED - CLOSED + 1);
 
       // The agent stock read and the stock tool on the large venue: p95 under one second.
