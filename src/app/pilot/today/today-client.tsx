@@ -90,14 +90,14 @@ export function TodayClient({ initialScope, openedId }: { initialScope?: VenueSe
 
   // One decision can change others: a confirmed count blocks a receipt's undo, and advice rests on both. So everything
   // is read again after one.
-  const decideReceipt = useCallback((next: ProposalView) => {
+  const decideReceipt = useCallback((next: ProposalView, asked: ProposalView) => {
     const now = loadedHere();
-    if (now) show(withReceipt(now, next));
+    if (now) show(withReceipt(now, next, asked));
     refresh();
   }, [loadedHere, show, refresh]);
-  const decideCount = useCallback((next: CountProposalItem) => {
+  const decideCount = useCallback((next: CountProposalItem, asked: CountProposalItem) => {
     const now = loadedHere();
-    if (now) show(withCount(now, next));
+    if (now) show(withCount(now, next, asked));
     refresh();
   }, [loadedHere, show, refresh]);
 
@@ -108,7 +108,7 @@ export function TodayClient({ initialScope, openedId }: { initialScope?: VenueSe
     if (taken.moved) refresh();
   }, [show, refresh]);
   const readReceipt = useCallback((read: ProposalView, asked: ProposalView) => takeRead(takeReceiptRead(loadedHere(), read, asked)), [loadedHere, takeRead]);
-  const readCount = useCallback((read: CountProposalView, asked?: CountProposalItem) => takeRead(takeCountRead(loadedHere(), read, asked)), [loadedHere, takeRead]);
+  const readCount = useCallback((read: CountProposalView, asked: CountProposalItem) => takeRead(takeCountRead(loadedHere(), read, asked)), [loadedHere, takeRead]);
   useRetryOnReconnect(load?.kind === "unavailable", refresh);
   const openAssistant = useCallback(() => {
     window.dispatchEvent(new CustomEvent("terroir:open-assistant"));

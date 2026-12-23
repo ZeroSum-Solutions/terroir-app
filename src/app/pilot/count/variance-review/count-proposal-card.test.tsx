@@ -107,7 +107,7 @@ describe("CountProposalCard", () => {
     await act(async () => button("Confirm count")!.click());
     expect(fetchMock.mock.calls[0][0]).toBe(`/api/pilot/agent/proposals/confirm?businessId=${BUSINESS}&venueId=${VENUE}`);
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ proposalId: PROPOSAL, digest: DIGEST });
-    expect(onChange).toHaveBeenCalledWith(confirmed);
+    expect(onChange).toHaveBeenCalledWith(confirmed, viewFixture());
   });
 
   it("requires a reason to reject and posts to /reject", async () => {
@@ -126,7 +126,7 @@ describe("CountProposalCard", () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
       proposalId: PROPOSAL, digest: DIGEST, reason: "Recount needed",
     });
-    expect(onChange).toHaveBeenCalledWith(rejected);
+    expect(onChange).toHaveBeenCalledWith(rejected, viewFixture());
   });
 
   it("undoes a confirmed count and preserves the same undoKey across retries", async () => {
@@ -154,7 +154,7 @@ describe("CountProposalCard", () => {
     expect(keys).toHaveLength(2);
     expect(keys[0]).toBe(keys[1]);
     expect(fetchMock.mock.calls[1][0]).toBe(`/api/pilot/agent/proposals/undo?businessId=${BUSINESS}&venueId=${VENUE}`);
-    expect(onChange).toHaveBeenCalledWith(undone);
+    expect(onChange).toHaveBeenCalledWith(undone, viewFixture({ status: "executed", undoEligible: true, canUndo: true, result: countResult() }));
   });
 
   it("tells two counted bottles of one wine in one place apart", async () => {
@@ -221,7 +221,7 @@ describe("CountProposalCard", () => {
     if (sealed.kind !== "sealed") throw new Error("fixture order changed");
     const other = "52000000-0000-0000-0000-000000abcdef";
     await renderCard(viewFixture({ items: [sealed, { ...sealed, lotId: "51000000-0000-0000-0000-000000000009", identity: { ...WINE_IDENTITY, vintageYear: 2020 } }] }));
-    expect(names()).toEqual(["Sample Estate · Sample Reserve · 2019 · 750 ml · Synthetic shelf · sealed bottles · delivery 000001", "Sample Estate · Sample Reserve · 2020 · 750 ml · Synthetic shelf · sealed bottles · delivery 000009"]);
+    expect(names()).toEqual(["Sample Estate · Sample Reserve · 2019 · 750 ml · Synthetic shelf · sealed bottles · delivery 000001 · place 000001", "Sample Estate · Sample Reserve · 2020 · 750 ml · Synthetic shelf · sealed bottles · delivery 000009 · place 000001"]);
     await renderCard(viewFixture({ items: [sealed, { ...sealed, custodyLocationId: other }] }));
     expect(names()).toEqual([expect.stringContaining(`place ${PLACE.slice(-6)}`), expect.stringContaining("place abcdef")]);
   });
@@ -251,7 +251,7 @@ describe("CountProposalCard", () => {
     const effects = [...container.querySelectorAll("[aria-label='What undoing changes'] li")].map((item) => item.textContent);
     expect(effects).toEqual([
       expect.stringMatching(/2019 · 750 ml · Synthetic shelf · open bottle 000001: puts back 100 ml, from 400 ml to 500 ml$/),
-      expect.stringMatching(/sealed bottles · delivery 000001: puts back 1 sealed, from 3 sealed to 4 sealed$/),
+      expect.stringMatching(/sealed bottles · delivery 000001 · place 000001: puts back 1 sealed, from 3 sealed to 4 sealed$/),
     ]);
   });
 
@@ -291,12 +291,12 @@ describe("CountProposalCard", () => {
     expect(text()).not.toMatch(/poured|wasted|moved/);
   });
 
-  it("names the one bottle or delivery a count changes, since stock can hold another that reads the same", async () => {
+  it("names the one bottle, or delivery and place, a count changes, since stock can hold another that reads the same", async () => {
     const [bottle, sealed] = viewFixture().items;
     await renderCard(viewFixture({ items: [bottle] }));
     expect(names()).toEqual(["Sample Estate · Sample Reserve · 2019 · 750 ml · Synthetic shelf · open bottle 000001"]);
     await renderCard(viewFixture({ items: [sealed] }));
-    expect(names()).toEqual([expect.stringMatching(/sealed bottles · delivery 000001$/)]);
+    expect(names()).toEqual([expect.stringMatching(/sealed bottles · delivery 000001 · place 000001$/)]);
   });
 
   it("keeps the warning and the way to check until a fresh answer comes", async () => {
@@ -320,6 +320,8 @@ describe("CountProposalCard", () => {
     expect(container.querySelector("[role=alert]")).not.toBeNull();
     await renderCard(viewFixture({ ...executed, canUndo: false }));
     expect(container.querySelector("[role=alert]")).toBeNull();
+    await renderCard(viewFixture(executed));
+    expect(container.querySelector("[role=alert]")).toBeNull();
   });
 
   it.each(["AGENT_COUNT_UNDO_UNAVAILABLE", "AGENT_PROPOSAL_ALREADY_UNDONE"])("offers the latest when an undo is refused with %s", async (code) => {
@@ -328,6 +330,16 @@ describe("CountProposalCard", () => {
     await typeReason("Recount needed");
     await act(async () => button("Undo count")!.click());
     expect(text()).toContain("It cannot be undone.");
+    expect(button("Show the latest")).toBeDefined();
+  });
+
+  it("keeps the warning that a confirm may have gone through when Reject is pressed with no reason", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer(503, {})));
+    await renderCard();
+    await act(async () => button("Confirm count")!.click());
+    await act(async () => button("Reject")!.click());
+    expect(text()).toContain("Add a short reason first.");
+    expect(text()).toContain("this may already have gone through");
     expect(button("Show the latest")).toBeDefined();
   });
 });

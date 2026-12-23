@@ -54,7 +54,7 @@ describe("ProposalCard", () => {
     await act(async () => button("Confirm receipt")!.click());
     expect(fetchMock.mock.calls[0][0]).toBe(`/api/pilot/agent/proposals/confirm?businessId=${BUSINESS}&venueId=${VENUE}`);
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ proposalId: PROPOSAL, digest: DIGEST });
-    expect(onChange).toHaveBeenCalledWith(executed);
+    expect(onChange).toHaveBeenCalledWith(executed, proposalView());
   });
 
   it("hides undo when stock is ineligible or actor lacks correction rights, and never renders ? for unknown counts", async () => {
@@ -211,5 +211,31 @@ describe("ProposalCard", () => {
     await act(async () => button("Show the latest")!.click());
     expect(onChange).toHaveBeenCalledWith(blocked, executed);
     expect(container.textContent).not.toContain("this has not been undone");
+  });
+
+  it("keeps the warning that a confirm may have been saved when Reject is pressed with no reason", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer(503, {})));
+    await render();
+    await act(async () => button("Confirm receipt")!.click());
+    await act(async () => button("Reject")!.click());
+    expect(container.textContent).toContain("Add a short reason first.");
+    expect(container.textContent).toContain("this may already have been saved");
+    expect(button("Show the latest")).toBeDefined();
+  });
+
+  it("doesn't bring an old message back when undo is blocked and then allowed again", async () => {
+    const executed = proposalView({ status: "executed", result: executedResult() });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer(503, {})));
+    await render(executed);
+    await act(async () => {
+      const input = container.querySelector("input")!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Wrong delivery");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Undo receipt")!.click());
+    expect(container.querySelector("[role=alert]")).not.toBeNull();
+    await render({ ...executed, undoEligible: false, canUndo: false });
+    await render(executed);
+    expect(container.querySelector("[role=alert]")).toBeNull();
   });
 });

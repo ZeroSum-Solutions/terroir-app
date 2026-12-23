@@ -47,17 +47,17 @@ const shortCode = (id: string, others: readonly string[]) => (
 
 /**
  * Producer, wine, vintage, size and place, then the end of the bottle's or delivery's own id. That is always shown,
- * because stock can hold another that reads the same. The place gets one only when two counted places share a name.
+ * because stock can hold another that reads the same. Sealed bottles also get the end of their place's id: one delivery
+ * can be split across two places with one name, and only one of them may be in this count.
  */
 export function countItemLabel(item: CountItem, items: readonly CountItem[]): string {
   const label = reading(item);
   if (item.kind === "bottle") return `${label} ${shortCode(item.bottleId, items.flatMap((other) => (other.kind === "bottle" ? [other.bottleId] : [])))}`;
   const sealed = items.flatMap((other) => (other.kind === "sealed" ? [other] : []));
-  const places = new Set(sealed.filter((other) => reading(other) === label).map((other) => other.custodyLocationId));
   return [
     label,
     `delivery ${shortCode(item.lotId, sealed.map((other) => other.lotId))}`,
-    ...(places.size > 1 ? [`place ${shortCode(item.custodyLocationId, [...places])}`] : []),
+    `place ${shortCode(item.custodyLocationId, sealed.map((other) => other.custodyLocationId))}`,
   ].join(" · ");
 }
 

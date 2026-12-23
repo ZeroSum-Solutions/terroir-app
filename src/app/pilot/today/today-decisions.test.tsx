@@ -21,6 +21,8 @@ let receipts: unknown[];
 let counts: unknown[];
 let details: Record<string, unknown>;
 let onPost: (url: string) => unknown;
+/** Set to make the answer to a decision wait until the test lets it land. */
+let heldPost: (() => Promise<Response>) | null;
 let countList: () => Promise<Response>;
 /** Set to make reads of a single one wait until the test lets them land. */
 let held: (() => Promise<Response>) | null;
@@ -30,10 +32,11 @@ beforeEach(() => {
   vi.spyOn(window, "matchMedia").mockReturnValue({
     matches: false, media: "", onchange: null, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: () => true,
   });
-  receipts = []; counts = []; details = {}; held = null;
+  receipts = []; counts = []; details = {}; held = null; heldPost = null;
   countList = async () => json(200, { scope, proposals: counts, skipped: 0 });
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (url.startsWith("/api/pilot/brief")) return json(503, {});
+    if (init?.method === "POST" && heldPost) return heldPost();
     if (init?.method === "POST") return json(200, { proposal: onPost(url) });
     const asked = /proposalId=([^&]+)/.exec(url)?.[1];
     const late = asked && held ? held() : null;
@@ -53,7 +56,7 @@ afterEach(async () => {
 });
 
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-async function render() { await act(async () => root.render(<TodayClient initialScope={scope} />)); await settle(); }
+async function render(openedId?: string) { await act(async () => root.render(<TodayClient initialScope={scope} openedId={openedId} />)); await settle(); }
 const button = (text: string) => [...container.querySelectorAll("button")].find((item) => item.textContent === text);
 async function press(text: string) { await act(async () => button(text)!.click()); await settle(); }
 const receiptText = () => container.querySelector("[data-proposal-id]")?.textContent ?? "";
@@ -249,5 +252,109 @@ describe("answers that land late on Today", () => {
     await search("Sample Estate");
     await press("Search them too");
     expect(container.textContent).toContain("4 counts weren’t searched for wines, because their wines haven’t been looked up. Some couldn’t load. Try again.");
+  });
+});
+
+/** Starts a list read that waits on its counts. The returned function lets it land with what it read when it began. */
+async function holdList() {
+  const began = counts;
+  let arrive: (response: Response) => void = () => undefined;
+  countList = () => new Promise((resolve) => { arrive = resolve; });
+  await changedElsewhere();
+  countList = async () => json(200, { scope, proposals: counts, skipped: 0 });
+  return async () => {
+    await act(async () => arrive(json(200, { scope, proposals: began, skipped: 0 })));
+    await settle();
+  };
+}
+
+describe("an answer that says more than the list on Today", () => {
+  const executedCount = { id: id(2), status: "executed", undoEligible: true, canUndo: true, result: countResult() };
+  const undoneCount = { ...executedCount, undoState: "undone", undoEligible: false, canUndo: false, undoResult: countResult() };
+  const receivedReceipt = proposalView({ id: id(1), status: "executed", result: executedResult(), undoEligible: true, canUndo: true });
+
+  it("reads the list again when a count's amounts, landing after an older list, say it was confirmed", async () => {
+    counts = [countProposalSummary({ id: id(2) })];
+    await render();
+    const landList = await holdList();
+    const land = holdRead();
+    await press("Check the amounts");
+    counts = [countProposalSummary(executedCount)];
+    await landList();
+    await land(countProposalRead(executedCount));
+    expect(countCard(2).textContent).toContain("Count confirmed");
+    expect(button("Confirm count")).toBeUndefined();
+  });
+
+  it("reads the list again when Show the latest, landing after an older list, says a receipt was received", async () => {
+    receipts = [proposalView({ id: id(1) })];
+    await render();
+    onPost = () => ({ nonsense: true });
+    await press("Confirm receipt");
+    const landList = await holdList();
+    const land = holdRead();
+    await press("Show the latest");
+    await landList();
+    receipts = [receivedReceipt];
+    await land(receivedReceipt);
+    expect(receiptText()).toContain("Received");
+    expect(button("Confirm receipt")).toBeUndefined();
+  });
+
+  it("answers Show the latest even when the list was refreshed meanwhile without a change", async () => {
+    receipts = [proposalView({ id: id(1) })];
+    await render();
+    onPost = () => ({ nonsense: true });
+    await press("Confirm receipt");
+    const land = holdRead();
+    await press("Show the latest");
+    await changedElsewhere();
+    await land(proposalView({ id: id(1) }));
+    expect(receiptText()).toContain("Checked just now: this is still waiting for a decision.");
+  });
+
+  it("shows counts a search finds already confirmed as confirmed, with no Confirm", async () => {
+    counts = [1, 2, 3, 4].map((n) => countProposalSummary({ id: id(n) }));
+    await render();
+    for (const n of [1, 2, 3, 4]) details[id(n)] = countProposalRead({ ...executedCount, id: id(n) });
+    counts = [1, 2, 3, 4].map((n) => countProposalSummary({ ...executedCount, id: id(n) }));
+    // Even when the list can't be read again, what the search read is shown.
+    countList = async () => json(503, {});
+    await search("Sample Estate");
+    await press("Search them too");
+    expect(countIds()).toHaveLength(4);
+    expect(container.textContent).not.toContain("Waiting for a decision");
+    expect(button("Confirm count")).toBeUndefined();
+  });
+
+  it.each([["reads", 200], ["can't read", 503]])("keeps a count undone when a slow confirm lands after it and Today %s the list again", async (_how, status) => {
+    counts = [countProposalSummary({ id: id(2) })];
+    details[id(2)] = countProposalRead({ id: id(2) });
+    await render();
+    await press("Check the amounts");
+    let landPost: (response: Response) => void = () => undefined;
+    heldPost = () => new Promise((resolve) => { landPost = resolve; });
+    await press("Confirm count");
+    counts = [countProposalSummary(undoneCount)];
+    await changedElsewhere();
+    expect(countCard(2).textContent).toContain("Undone");
+    countList = async () => json(status as number, { scope, proposals: counts, skipped: 0 });
+    await act(async () => landPost(json(200, { proposal: countProposalRead(executedCount) })));
+    await settle();
+    expect(countCard(2).textContent).toContain("Undone");
+    expect(button("Undo count")).toBeUndefined();
+  });
+
+  it("never offers a reason typed to reject as the reason to undo", async () => {
+    counts = [countProposalSummary({ id: id(2) })];
+    await render(id(2));
+    await typeReason("Wrong shelf");
+    counts = [countProposalSummary(executedCount)];
+    await changedElsewhere();
+    expect(countCard(2).textContent).toContain("Reason, if you undo");
+    expect(countCard(2).querySelector("input")!.value).toBe("");
+    await typeReason("Counted twice");
+    await changedElsewhere();
+    expect(countCard(2).querySelector("input")!.value).toBe("Counted twice");
   });
 });

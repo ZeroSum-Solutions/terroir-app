@@ -1,5 +1,6 @@
 import type { CountProposalView, ProposalView } from "@/domains/agents";
 import { carryCountItems, loadCountProposals } from "../count/variance-review";
+import { decisionState, sameDecision } from "./decision-state";
 import { loadOpened, sameId, type OpenedState } from "./opened-proposal";
 import { loadProposals, type ProposalLoad, type VenueSelection } from "./today-api";
 import type { CountProposalItem } from "./today-inbox";
@@ -81,38 +82,37 @@ function keepOpened(shown: LoadedToday, next: LoadedToday, id: string): LoadedTo
   };
 }
 
-/** The list with one receipt as a decision left it. */
-export const withReceipt = (load: LoadedToday, next: ProposalView): LoadedToday => (
-  { ...load, proposals: load.proposals.map((item) => (item.id === next.id ? next : item)) });
+/**
+ * The list with one receipt as a decision left it. `asked` is the row the decision was sent about: when the list has
+ * since shown it decided another way, this answer is the older one and isn't written.
+ */
+export const withReceipt = (load: LoadedToday, next: ProposalView, asked: ProposalView): LoadedToday => (
+  { ...load, proposals: load.proposals.map((item) => (item.id === next.id && sameDecision(item, asked) ? next : item)) });
 
-/** The list with one count as a decision left it. Amounts already opened stay. */
-export const withCount = (load: LoadedToday, next: CountProposalItem): LoadedToday => (
-  { ...load, countProposals: load.countProposals.map((item) => (item.id === next.id ? carryCountItems(item, next) : item)) });
+/** The same for one count. Amounts already opened stay. */
+export const withCount = (load: LoadedToday, next: CountProposalItem, asked: CountProposalItem): LoadedToday => (
+  { ...load, countProposals: load.countProposals.map((item) => (item.id === next.id && sameDecision(item, asked) ? carryCountItems(item, next) : item)) });
 
 /** What a single read made of the list. `moved`: it differs from what was listed, in its decision or in who may undo it. */
 export type TakenRead = { load: LoadedToday; moved: boolean };
 
-const moved = (from: ProposalView | CountProposalItem, to: ProposalView | CountProposalItem) => (
-  from.status !== to.status || from.undoState !== to.undoState || from.undoEligible !== to.undoEligible || from.canUndo !== to.canUndo);
-
 /**
  * One receipt read on its own. `asked` is the row that was on screen when the read began: once that row has been
- * replaced, by a decision or a refresh, this answer is the older one and is dropped.
+ * replaced, nobody can tell which answer is newer, so this one isn't shown. If it differs, `moved` has the list read again.
  */
 export function takeReceiptRead(load: LoadedToday | null, read: ProposalView, asked: ProposalView): TakenRead | null {
-  if (!load || read.id !== asked.id || !load.proposals.includes(asked)) return null;
-  return { load: withReceipt(load, read), moved: moved(asked, read) };
+  const row = load?.proposals.find((item) => item.id === read.id);
+  if (!load || !row) return null;
+  const proposals = row === asked ? load.proposals.map((item) => (item === row ? read : item)) : load.proposals;
+  return { load: { ...load, proposals }, moved: decisionState(row) !== decisionState(read) };
 }
 
-/**
- * One count read on its own. Its amounts never change, so they are always kept. Its decision counts only while the
- * row it was `asked` about is still the one listed. A search asks for amounts alone and names no row.
- */
-export function takeCountRead(load: LoadedToday | null, read: CountProposalView, asked?: CountProposalItem): TakenRead | null {
+/** One count read on its own. The same rule holds for its decision. Its amounts never change, so they are always kept. */
+export function takeCountRead(load: LoadedToday | null, read: CountProposalView, asked: CountProposalItem): TakenRead | null {
   const row = load?.countProposals.find((item) => item.id === read.id);
   if (!load || !row) return null;
   const next = row === asked ? carryCountItems(row, read) : carryCountItems(read, row);
-  return { load: { ...load, countProposals: load.countProposals.map((item) => (item === row ? next : item)) }, moved: moved(row, next) };
+  return { load: { ...load, countProposals: load.countProposals.map((item) => (item === row ? next : item)) }, moved: decisionState(row) !== decisionState(read) };
 }
 
 /** Adds the one a link named when neither list holds it. */

@@ -139,11 +139,11 @@ type TodayInboxProps = {
   canDecideReceiving: boolean;
   /** False only when this person is known to lack the count grant. */
   canDecideCounts: boolean;
-  onReceiptDecided: (next: ProposalView) => void;
+  /** `asked` is the row a decision was sent about, or a read began from. */
+  onReceiptDecided: (next: ProposalView, asked: ProposalView) => void;
   onReceiptRead: (read: ProposalView, asked: ProposalView) => void;
-  onCountDecided: (next: CountProposalItem) => void;
-  /** Without `asked`, the amounts were read for a search and the decision stays as listed. */
-  onCountRead: (read: CountProposalView, asked?: CountProposalItem) => void;
+  onCountDecided: (next: CountProposalItem, asked: CountProposalItem) => void;
+  onCountRead: (read: CountProposalView, asked: CountProposalItem) => void;
   /** Shown between what is waiting and what is already decided, whatever the filters say. */
   advice?: ReactNode;
 };
@@ -197,13 +197,15 @@ export function TodayInbox({
     setSearch("");
   }
 
-  const draftFor = ({ proposal }: InboxEntry) => {
-    const key = `${proposal.id}:${proposal.status === "pending" ? "reject" : "undo"}`;
+  /** A reason belongs to one decision, so a card starts afresh when it goes from reject to undo. */
+  const reasonKey = ({ proposal }: InboxEntry) => `${proposal.id}:${proposal.status === "pending" ? "reject" : "undo"}`;
+  const draftFor = (entry: InboxEntry) => {
+    const key = reasonKey(entry);
     return { draft: drafts[key], onDraft: (reason: string) => setDrafts((kept) => ({ ...kept, [key]: reason })) };
   };
   const card = (entry: InboxEntry) => (entry.kind === "count" ? (
     <CountProposalCard
-      key={`count:${entry.proposal.id}`}
+      key={`count:${reasonKey(entry)}`}
       proposal={entry.proposal}
       scope={scope}
       onChange={onCountDecided}
@@ -213,7 +215,7 @@ export function TodayInbox({
     />
   ) : (
     <ProposalCard
-      key={`receiving:${entry.proposal.id}`}
+      key={`receiving:${reasonKey(entry)}`}
       proposal={entry.proposal}
       scope={scope}
       onChange={onReceiptDecided}

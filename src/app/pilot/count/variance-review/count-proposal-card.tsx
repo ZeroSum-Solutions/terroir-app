@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import {
@@ -9,6 +9,7 @@ import {
   type CountProposalSummary,
   type CountProposalView,
 } from "@/domains/agents";
+import { decisionState } from "../../today/decision-state";
 import { formatVenueTime } from "../../today/venue-time";
 import styles from "../../service/pilot-flow.module.css";
 import {
@@ -45,8 +46,8 @@ export function countStatusText(proposal: CountProposalSummary): string {
 type Props = {
   proposal: CountProposalView | CountProposalSummary;
   scope: VenueSelection;
-  /** A decision was saved. This is how it left the count. */
-  onChange: (proposal: AnyCountProposal) => void;
+  /** A decision was saved. This is how it left the count. `asked` is the one shown when it was sent. */
+  onChange: (proposal: AnyCountProposal, asked: AnyCountProposal) => void;
   /** The count was read on its own. `asked` is the one shown when the read began, so an answer that comes too late can be told. */
   onRead: (read: CountProposalView, asked: AnyCountProposal) => void;
   /** False only when this person is known to lack the count grant the server checks on confirm and reject. */
@@ -63,7 +64,9 @@ export function CountProposalCard({ proposal, scope, onChange, onRead, canDecide
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [loadedDetail, setLoadedDetail] = useState<{ scopeKey: string; proposal: CountProposalView } | null>(null);
   const [reason, setTyped] = useState(draft);
-  const setReason = (text: string) => { setTyped(text); onDraft?.(text); };
+  const setReason = (text: string) => { setTyped(text); setNoReason(false); onDraft?.(text); };
+  const [noReason, setNoReason] = useState(false);
+  const noReasonId = useId();
   const [said, setNotice] = useState<{ about: string; text: string; isStale: boolean } | null>(null);
   const undoKey = useRef<string | null>(null);
   const newest = useRef(proposal);
@@ -75,9 +78,10 @@ export function CountProposalCard({ proposal, scope, onChange, onRead, canDecide
   const items = hasCountItems(current) ? current.items : null;
   const winesKnown = items !== null && everyWineKnown(items);
   const { summary } = current;
-  // A message is about the state it was said in. Once a refresh shows another state, it no longer applies.
-  const about = `${current.status}:${current.undoState}:${current.undoEligible}:${current.canUndo}`;
+  // A message is about the state it was said in. Once another state shows, it is dropped, so it can't come back later.
+  const about = decisionState(current);
   const notice = said?.about === about ? said : null;
+  if (said && !notice) setNotice(null);
   const created = formatVenueTime(current.createdAt);
   const waiting = current.status === "pending";
   const pending = waiting && canDecide;
@@ -89,7 +93,7 @@ export function CountProposalCard({ proposal, scope, onChange, onRead, canDecide
   async function act(action: "confirm" | "reject" | "undo") {
     if (action !== "reject" && !winesKnown) return;
     if (action !== "confirm" && reason.trim() === "") {
-      setNotice({ about, text: "Add a short reason first.", isStale: false });
+      setNoReason(true);
       return;
     }
     if (action === "undo") undoKey.current ??= crypto.randomUUID();
@@ -100,12 +104,13 @@ export function CountProposalCard({ proposal, scope, onChange, onRead, canDecide
     decisions.current += 1;
     setBusy(true);
     setNotice(null);
+    setNoReason(false);
     const outcome: CountActionOutcome = await postCountDecision(action, scope, body);
     setBusy(false);
 
     if (outcome.kind === "done") {
       setReason("");
-      onChange(withDecision(current, outcome.proposal));
+      onChange(withDecision(current, outcome.proposal), proposal);
       return;
     }
     if (outcome.kind === "refused") {
@@ -123,14 +128,15 @@ export function CountProposalCard({ proposal, scope, onChange, onRead, canDecide
     const result = await loadCountProposal(scope, current.id);
     setLoadingDetail(false);
     if (result.kind === "loaded") {
-      const read = result.proposal;
+      const read = result.proposal, listed = newest.current;
       setLoadedDetail({ scopeKey, proposal: read });
+      // The page weighs every answer against its list, and reads the list again when they differ.
       onRead(read, asked);
-      // A decision or a refresh since this was asked for is newer, so this answer has nothing to say about it.
-      if (newest.current !== asked || decisions.current !== decided) return;
-      const unchanged = read.status === asked.status && read.undoState === asked.undoState
-        && read.undoEligible === asked.undoEligible && read.canUndo === asked.canUndo;
-      setNotice(unchanged && (wanted === "latest" || notice?.isStale)
+      // A decision sent since has its own message.
+      if (decisions.current !== decided) return;
+      // It was refreshed meanwhile and doesn't match, so any warning stays until the list has been read again.
+      if (listed !== asked && decisionState(listed) !== decisionState(read)) return;
+      setNotice(decisionState(read) === about && (wanted === "latest" || notice?.isStale)
         ? { about, text: read.status === "pending" ? "Checked just now: this is still waiting for a decision." : "Checked just now: this has not been undone.", isStale: true }
         : null);
       return;
@@ -223,10 +229,13 @@ export function CountProposalCard({ proposal, scope, onChange, onRead, canDecide
             className="min-h-12 rounded-[14px] border border-edge bg-surface px-md text-base font-normal text-ink focus-ring"
             value={reason}
             maxLength={1000}
+            aria-invalid={noReason || undefined}
+            aria-describedby={noReason ? noReasonId : undefined}
             onChange={(event) => setReason(event.target.value)}
           />
         </label>
       ) : null}
+      {noReason && (pending || undoable) ? <p id={noReasonId} role="alert" className="text-body-sm text-risk-ink">Add a short reason first.</p> : null}
 
       {pending || undoable ? (
         <div className="flex flex-wrap gap-sm pt-2xs">
