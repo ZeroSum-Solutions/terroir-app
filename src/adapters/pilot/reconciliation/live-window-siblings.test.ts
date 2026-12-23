@@ -43,6 +43,19 @@ describe("two vintages that mirror each other", () => {
     expect(await swapOffered(week)).toEqual([false, false]);
   });
 
+  it("are still offered, however the counts are named, when the third vintage was gone before the first count, which found none", async () => {
+    const gone = (found: { before: number; after: number }) => {
+      const week = cellar();
+      week.lot(3, C, at(1, "10:00"), 1);
+      week.count(9, at(2, "23:00"), [{ lot: 3, after: 1 }]);
+      week.service("open", at(3, "12:00"), 3, 60, 750, 750).service("pour", at(3, "13:00"), 3, 60, 750, 0).service("close", at(3, "14:00"), 3, 60, 0, 0);
+      return week.count(10, at(19, "23:00"), [...lines(5, 5), { lot: 3, ...found }]).count(11, at(20, "23:00"), lines(4, 6));
+    };
+    for (const params of [{}, { closingSessionId: id(11) }]) expect(await swapOffered(gone({ before: 0, after: 0 }), params)).toEqual([true, true]);
+    // A count that had to correct the records is no proof that none was here.
+    expect(await swapOffered(gone({ before: 1, after: 0 }))).toEqual([false, false]);
+  });
+
   it("are not, when a third vintage was compared between other counts", async () => {
     const week = cellar();
     week.lot(3, C, at(1, "10:00"), 5);

@@ -3,6 +3,7 @@ import type { ReceivingDb } from "../receiving-catalog";
 import { aggregateSessionCounts, type buildLotMeta } from "./live-window-assemble";
 import { fetchObservationsBetween } from "./live-window-evidence";
 import { fetchEventsBetween } from "./live-window-read";
+import { MAX_ROWS_PER_STRETCH, MAX_ROWS_PER_TABLE } from "./live-window-read-pages";
 import { ReconciliationReadError, type PhysicalEventRow, type PosObservationRow } from "./live-window-schemas";
 import type { ExaminedSession } from "./live-window-select";
 import type { CommittedSession } from "./live-window-sessions";
@@ -45,10 +46,12 @@ export async function readCountHistory(
   const readBack = async (size: number) => {
     const from = Math.max(0, unread - size);
     const through = sessions[Math.min(unread, sessions.length - 1)];
+    // A stretch that cannot be made shorter by reading fewer counts may hold more.
+    const most = size <= 2 ? MAX_ROWS_PER_STRETCH : MAX_ROWS_PER_TABLE;
     // Both ends are included, and a row read twice is kept once: rows of one count share one instant.
     const [rows, sales] = await Promise.all([
-      fetchEventsBetween(client, scope, sessions[from].cutoff, through.cutoff),
-      includePos ? fetchObservationsBetween(client, scope, sessions[from].cutoff, through.cutoff) : [],
+      fetchEventsBetween(client, scope, sessions[from].cutoff, through.cutoff, most),
+      includePos ? fetchObservationsBetween(client, scope, sessions[from].cutoff, through.cutoff, most) : [],
     ]);
     for (const row of sales) observations.set(row.id, row);
     const byOperation = new Map<string, PhysicalEventRow[]>();

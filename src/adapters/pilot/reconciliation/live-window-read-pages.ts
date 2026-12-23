@@ -16,6 +16,12 @@ import {
 } from "./live-window-schemas";
 
 export const MAX_ROWS_PER_TABLE = 10_000;
+/**
+ * The most rows of one kind between two neighbouring counts. A venue that counts once a month has
+ * far more sales between them than one calculation takes. They are read, and each wine then
+ * stands or falls by its own.
+ */
+export const MAX_ROWS_PER_STRETCH = 30_000;
 
 export const EVENT_COLUMNS = "id,operation_id,owner_tenant_id,venue_id,bottle_id,lot_id,custody_location_id,"
   + "event_kind,before_state,after_state,occurred_at,reverses_event_id,movement_id";

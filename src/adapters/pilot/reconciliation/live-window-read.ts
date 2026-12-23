@@ -108,10 +108,10 @@ const eventsBetween = (from: string, through: string) => (query: ReadQuery) =>
 
 /** Every stock event from one count cutoff to another, both included. */
 export function fetchEventsBetween(
-  client: ReceivingDb, scope: CustodyScope, from: string, through: string,
+  client: ReceivingDb, scope: CustodyScope, from: string, through: string, maxRows?: number,
 ): Promise<PhysicalEventRow[]> {
   return readScopedPages(client, "physical_stock_events", EVENT_COLUMNS, "id", eventRowSchema, scope, {
-    narrow: eventsBetween(from, through),
+    narrow: eventsBetween(from, through), maxRows,
   });
 }
 

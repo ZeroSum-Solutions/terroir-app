@@ -39,9 +39,11 @@ const MAX_INPUT_ROWS = 10_000;
 type WindowInput = { openingAt: string; cutoff: string; packages: ReconciliationInput["packages"] };
 
 /**
- * Runs reconcile() once for every wine that shares one opening and closing cutoff. Earlier sales
- * are read for refunds only, so a window too full with them is tried without them: such a refund
- * then stays unexplained. A window too full by itself refuses its own wines, not the whole venue.
+ * Runs reconcile() for the wines that share one opening and closing cutoff: once for all of them,
+ * or in halves when that is more than one calculation takes, so a wine is refused only for its own
+ * records. The vintages and sizes of one wine stay together, because one can explain another.
+ * Earlier sales are read for refunds only, so a wine too full with them is tried without them:
+ * such a refund then stays unexplained.
  */
 export function reconcileWindow(
   scope: CustodyScope,
@@ -49,18 +51,23 @@ export function reconcileWindow(
   wines: VenueWines,
   labels: Record<string, PackageLabelOverride>,
   window: WindowInput,
-): WindowRun {
+): WindowRun[] {
   const opening = micros(window.openingAt);
   const read = micros(venue.returnsFrom);
   const oldest = returnsFloor({ opening, closing: micros(window.cutoff) });
-  for (const floor of [read > oldest ? read : oldest, opening]) {
-    const run = runWindow(scope, venue, wines, labels, window, floor);
-    if (run) return run;
+  const whole = runWindow(scope, venue, wines, labels, window, read > oldest ? read : oldest);
+  if (whole) return [whole];
+  const wineIds = [...new Set(window.packages.map((pkg) => pkg.wineId))].sort();
+  if (wineIds.length > 1) {
+    const firstHalf = new Set(wineIds.slice(0, Math.ceil(wineIds.length / 2)));
+    return [true, false].flatMap((first) => reconcileWindow(scope, venue, wines, labels, {
+      ...window, packages: window.packages.filter((pkg) => firstHalf.has(pkg.wineId) === first),
+    }));
   }
-  return {
+  return [runWindow(scope, venue, wines, labels, window, opening) ?? {
     packages: buildIncompletePackages(scope, window.openingAt, window.cutoff, window.packages, labels, TOO_MANY_RECORDS),
     exceptions: [], result: null,
-  };
+  }];
 }
 
 /** Null when the rows from `floor` on are more than one calculation takes. */

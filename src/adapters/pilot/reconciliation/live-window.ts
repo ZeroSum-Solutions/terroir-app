@@ -20,6 +20,7 @@ import { buildLotReceipts, type LotReceipt } from "./live-window-receipts";
 import { reconcileWindow, type WindowRun } from "./live-window-run";
 import { ReconciliationReadError, type PhysicalEventRow, type RawLiveWindowData } from "./live-window-schemas";
 import { pinnedWineWindows, selectWineWindows, stockActivity, type WineWindow } from "./live-window-select";
+import { countedTimes } from "./live-window-siblings";
 import {
   buildIncompletePackages,
   HISTORY_TOO_LONG,
@@ -295,8 +296,7 @@ async function readWindow(
     pair.packages.push(toPackageInput(wine.closing.count, wine.closing.cutoff, wine.opening?.count));
     pairs.set(`${openingAt} ${cutoff}`, pair);
   }
-  const countedAt = new Map(wines.map(({ packageId, closing: end, opening }) =>
-    [packageId, [...end.sessions, ...opening?.sessions ?? []].map((session) => session.cutoffMicros)]));
+  const countedAt = countedTimes(wines, new Set(refused.map(({ wine }) => wine.packageId)));
   const venueWines = { lotMeta, lots, stock, countedAt };
   const everyOpeningMissing = refused.length === wines.length && refused.every((item) => item.reason === MISSING_OPENING_ONE);
   const countLines = buildCountLines(history.events);
@@ -307,7 +307,7 @@ async function readWindow(
       [toPackageInput(wine.closing.count, wine.closing.cutoff)], labels, everyOpeningMissing ? MISSING_OPENING_ALL : reason, countLines,
     ));
   }
-  const runs = [...pairs.values()].map((pair) => reconcileWindow(scope, raw, venueWines, labels, pair));
+  const runs = [...pairs.values()].flatMap((pair) => reconcileWindow(scope, raw, venueWines, labels, pair));
   for (const run of runs) rows.push(...run.packages);
 
   const windows = new Map(wines.map((wine) => [wine.packageId, describeWindow(wine)]));

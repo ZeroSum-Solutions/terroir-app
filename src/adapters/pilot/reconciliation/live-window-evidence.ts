@@ -4,7 +4,7 @@ import { inTurns, tillNumberLists } from "../pos-window-read";
 import type { ReceivingDb } from "../receiving-catalog";
 import { instantOf, parseInstant, tillKey } from "./live-window-assemble";
 import type { CountedRead, ReadQuery } from "./live-window-complete-read";
-import { EVENT_COLUMNS, readReferencedEvents, readScopedByValues, readScopedPages, refuseRead } from "./live-window-read-pages";
+import { EVENT_COLUMNS, MAX_ROWS_PER_STRETCH, readReferencedEvents, readScopedByValues, readScopedPages, refuseRead } from "./live-window-read-pages";
 import {
   eventRowSchema,
   linkRowSchema,
@@ -51,10 +51,10 @@ const between = (from: string, through: string) => (query: ReadQuery) => query.g
 
 /** Sales, voids and refunds from one instant to another, both included. */
 export function fetchObservationsBetween(
-  client: ReceivingDb, scope: CustodyScope, from: string, through: string,
+  client: ReceivingDb, scope: CustodyScope, from: string, through: string, maxRows?: number,
 ): Promise<PosObservationRow[]> {
   return readScopedPages(client, OBSERVATIONS, OBSERVATION_COLUMNS, "id", observationRowSchema, scope, {
-    narrow: between(from, through),
+    narrow: between(from, through), maxRows,
   });
 }
 
@@ -137,7 +137,7 @@ export async function readRelatedEvidence(
       linksOf("observation_id", [...needed.values()].flatMap((row) => (row.financial_status === "sale" ? [row.id] : []))),
       linksOf("physical_event_id", base.events.flatMap((row) => (row.event_kind === "pour" && inSpan(row.occurred_at) ? [row.id] : []))),
       readScopedPages(client, LINKS, LINK_COLUMNS, "id", linkRowSchema, scope, {
-        narrow: (query) => query.gte("linked_at", first).lte("linked_at", last),
+        narrow: (query) => query.gte("linked_at", first).lte("linked_at", last), maxRows: MAX_ROWS_PER_STRETCH,
       }),
     ]);
     for (const row of found.flat()) links.set(row.id, row);

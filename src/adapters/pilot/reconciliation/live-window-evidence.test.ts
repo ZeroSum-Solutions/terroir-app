@@ -180,6 +180,57 @@ describe("a venue with many sales", () => {
   }, 30_000);
 });
 
+describe("counts far apart at a busy venue", () => {
+  const month = (sales: (week: ReturnType<typeof venueWeek>) => void) => {
+    const week = venueWeek();
+    for (const lot of [1, 2, 3]) week.lot(lot, WINE + lot, at(1, "09:00"), 5);
+    const all = [1, 2, 3].map((lot) => ({ lot, after: 5 }));
+    week.count(10, at(1, "10:00"), all);
+    sales(week);
+    return week.count(11, at(20, "23:00"), all);
+  };
+
+  it("refuses only the wine with too many sales of its own between the two counts", async () => {
+    const view = await read(month((week) => {
+      for (let n = 0; n < 10_001; n += 1) week.sale(at(10, "20:00"), WINE + 1, 150);
+      week.sale(at(10, "21:00"), WINE + 2, 150);
+    }));
+    expect(rowFor(view, WINE + 1)).toMatchObject({ status: "unavailable", message: expect.stringMatching(/more sales or stock changes between these two counts/) });
+    expect(rowFor(view, WINE + 2)).toMatchObject({ status: "available", expected: 3_600, variance: 150 });
+    expect(rowFor(view, WINE + 3)).toMatchObject({ status: "available", variance: 0 });
+  }, 30_000);
+
+  it("compares every wine when only all of them together have too many", async () => {
+    const view = await read(month((week) => { for (let n = 0; n < 12_000; n += 1) week.sale(at(10, "20:00"), WINE + 1 + (n % 3), 1); }));
+    for (const lot of [1, 2, 3]) expect(rowFor(view, WINE + lot)).toMatchObject({ status: "available", variance: 4_000 });
+    expect(view.inputSha256).toMatch(/^[0-9a-f]{64}$/);
+  }, 30_000);
+
+  it("reads more than 10,000 matches made between the two counts", async () => {
+    const tables = month(() => {}).tables();
+    const [sale] = venueWeek().sale(at(1, "09:30"), WINE + 1, 150, "till-1").tables().pilot_pos_observations.data as Record<string, unknown>[];
+    const scoped = { owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId };
+    for (let n = 0; n < 10_001; n += 1) {
+      (tables.pilot_pos_observations.data as unknown[]).push({ ...sale, id: id(200_000 + n), source_event_id: `t${n}` });
+      (tables.physical_stock_events.data as unknown[]).push({
+        id: id(300_000 + n), ...scoped, operation_id: id(400_000 + n), bottle_id: id(BOTTLE), lot_id: id(1), custody_location_id: id(801),
+        event_kind: "pour", before_state: { remainingMl: 750 }, after_state: { remainingMl: 600 }, occurred_at: at(1, "09:31"), reverses_event_id: null,
+      });
+      (tables.pilot_pos_links.data as unknown[]).push({
+        id: id(500_000 + n), ...scoped, observation_id: id(200_000 + n), physical_event_id: id(300_000 + n), linked_at: at(10, "20:00"),
+      });
+    }
+    const view = await readLiveReconciliationWindow(stubDb(tables).client, SCOPE, {}, NOW);
+    expect(rowFor(view, WINE + 1)?.status).toBe("unavailable");
+    expect(rowFor(view, WINE + 2)).toMatchObject({ status: "available", variance: 0 });
+  }, 30_000);
+
+  it("still refuses a stretch too busy to read at all", async () => {
+    const week = month((busy) => { for (let n = 0; n < 30_001; n += 1) busy.sale(at(10, "20:00"), WINE + 1, 150); });
+    await expect(read(week)).rejects.toMatchObject({ code: "reconciliation_limit_exceeded" });
+  }, 30_000);
+});
+
 describe("sales history is read only where the comparison needs it", () => {
   it("compares two nights at a venue with more than 10,000 older sales", async () => {
     const week = counted(counted(bar(), 10, 19, 750), 11, 20, 750);
