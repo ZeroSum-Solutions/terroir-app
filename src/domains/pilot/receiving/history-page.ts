@@ -38,7 +38,7 @@ export function historyFilterProblem(filter: HistoryFilter): string | null {
   if (filter.search.length > HISTORY_SEARCH_MAX || historySearchWords(filter.search).length > HISTORY_SEARCH_WORDS) {
     return `Search with up to ${HISTORY_SEARCH_WORDS} words and ${HISTORY_SEARCH_MAX} characters.`;
   }
-  if (!historySearchPatterns(filter.search)) return "That search is too long. Use fewer words.";
+  if (!historySearchPatterns(filter.search)) return "That search is too long. Shorten it.";
   if (filter.from && filter.before && Date.parse(filter.from) >= Date.parse(filter.before)) return "The first day must not be after the last day.";
   return null;
 }

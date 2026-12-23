@@ -7,7 +7,7 @@ const finds = (typed: string, name: string, flags = "iu") => new RegExp(patternO
 const plain = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[Đđ]/g, "d").replace(/[Łł]/g, "l");
 
 describe("search patterns", () => {
-  it.each(["Kovačić", "Dűlő", "Żywiec", "Γεροβασιλείου", "Йод", "Đurđević", "Małgorzata", "Dvořák", "Țară", "Mureș", "Château", "Šipon", "Ґрунт", "Їжак", "Ẁine", "İzmir", "Weißburgunder"])(
+  it.each(["Kovačić", "Dűlő", "Żywiec", "Γεροβασιλείου", "Йод", "Đurđević", "Małowinna", "Dvořák", "Țară", "Mureș", "Château", "Šipon", "Ґрунт", "Їжак", "Ẁine", "İzmir", "Weißburgunder"])(
     "finds %s typed exactly, in capitals and without its accents", (name) => {
       for (const typed of [name, name.toLowerCase(), name.normalize("NFD"), plain(name)]) expect(finds(typed, name), typed).toBe(true);
       expect(finds(name, name.toUpperCase())).toBe(true);
@@ -31,7 +31,7 @@ describe("search patterns", () => {
   });
 
   it("switches a long search to a shorter form instead of refusing it, and refuses only what still does not fit", () => {
-    const name = "Domaine Georges Roumier Chambolle-Musigny Les Amoureuses";
+    const name = "Domaine Exemple Inventé Synthèse-Fictive Les Imaginaires";
     for (const [typed, target] of [[name, name], ["o".repeat(60), "ő".repeat(60)], ["kovacic ".repeat(7).trim(), "Kovačić"]]) {
       const words = historySearchPatterns(typed)!; expect(words).not.toBeNull();
       for (const { pattern } of words) expect(new RegExp(pattern, "iu").test(target)).toBe(true);
