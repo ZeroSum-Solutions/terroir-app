@@ -11,6 +11,7 @@ import { makeTestContext, TEST_IDS as IDS } from "./pilot-model.test-helper";
 const FACT_ID = "00000000-0000-4000-8000-00000000fac7";
 const source = { assertionId: FACT_ID, sourceKind: "owner_tasting", observedAt: "2026-11-01T00:00:00.000Z", sourceRef: "SENTINEL-REF" };
 const data = {
+  mustSay: "Check the label or ask the producer.",
   asOf: "2026-12-01T10:00:00.000Z", winesInStock: 1, winesWithFacts: 1, matched: 1, notAnswered: null, labelOnly: 0, notConfirmed: 0, againstGuide: 0, matchedNotOpen: 3, understood: ["for lamb"], notUsed: [], unclear: [], didYouMean: [], missing: [],
   guide: { label: "Terroir pairing guide", version: 1 }, leftOut: [{ reason: "facts_not_recorded", count: 1, examples: ["Maker · Other"] }], extra: "SENTINEL-EXTRA",
   wines: [{ packageId: IDS.packageId, wine: "Maker · Hill", sealedPackages: 2, openBottles: 0, foundBy: "recorded_facts", matchedOnLabel: [], unknown: ["body"], grapesUnclear: false,
@@ -43,7 +44,7 @@ describe("recorded wine facts and a live model", () => {
     const payload = buildRedactedOutboundPayload(input, { allowedDataClasses: [...DEFAULT_ALLOWED_DATA_CLASSES, "wine_facts"], maxOutboundChars: 12_000 });
     expect(payload.tools.map((tool) => tool.name)).toContain("find_wines");
     const sent = JSON.stringify({ systemPrompt: payload.systemPrompt, messages: payload.messages, tools: payload.tools });
-    for (const shown of ["Red suits lamb.", "owner_tasting", "2026-11-01", "Terroir pairing guide", "Sources disagree on style.", '\\"labelOnly\\":0', '\\"notConfirmed\\":0', '\\"matchedNotOpen\\":3']) expect(sent).toContain(shown);
+    for (const shown of ["Check the label or ask the producer.", "Red suits lamb.", "owner_tasting", "2026-11-01", "Terroir pairing guide", "Sources disagree on style.", '\\"labelOnly\\":0', '\\"notConfirmed\\":0', '\\"matchedNotOpen\\":3']) expect(sent).toContain(shown);
     for (const kept of ["SENTINEL", FACT_ID, IDS.packageId]) expect(sent).not.toContain(kept);
   });
 

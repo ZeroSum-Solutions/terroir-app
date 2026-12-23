@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { ModelInput, ModelStep } from "@/domains/agents/model";
-import { asksAboutHealthOrDiet, asksWhatIsInAWine, FIND_WINES_MAX_QUERY, FIND_WINES_TOOL, type FindWinesOutput } from "@/domains/agents/tools";
+import { asksAboutHealthOrDiet, asksWhatIsInAWine, CONTENTS_NOTICE, FIND_WINES_MAX_QUERY, FIND_WINES_TOOL, type FindWinesOutput } from "@/domains/agents/tools";
 import { listWords } from "@/domains/wine-knowledge/plain-words";
 import { fitEntries, fitReply } from "../fit-reply";
 import { isOffered, MAX_LOOKUP_REPLY_CHARS, runLookup, say } from "../lookups/run-lookup";
@@ -14,7 +14,7 @@ const source = z.object({ assertionId: z.string(), sourceKind: z.enum(["owner_la
 const statement = z.object({ basis: z.enum(["recorded", "pairing_guide", "label"]), text: z.string(), sources: z.array(source) });
 const field = z.enum(["style", "sweetness", "body", "grapes"]);
 const dataSchema: z.ZodType<FindWinesOutput> = z.object({
-  asOf: z.string(), notAnswered: z.enum(["health_or_diet", "not_understood"]).nullable(), winesInStock: z.number().nullable(), winesWithFacts: z.number().nullable(),
+  mustSay: z.literal(CONTENTS_NOTICE), asOf: z.string(), notAnswered: z.enum(["health_or_diet", "not_understood"]).nullable(), winesInStock: z.number().nullable(), winesWithFacts: z.number().nullable(),
   understood: z.array(z.string()), notUsed: z.array(z.string()), unclear: z.array(z.string()), didYouMean: z.array(z.string()),
   guide: z.object({ label: z.string(), version: z.number() }).nullable(), missing: z.array(z.string()), matched: z.number(),
   labelOnly: z.number(), notConfirmed: z.number(), againstGuide: z.number(), fullyFits: z.number(), matchedNotOpen: z.number().nullable(),

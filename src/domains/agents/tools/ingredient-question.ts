@@ -81,6 +81,8 @@ export function readFood(said: string): FoodQuestion {
   return isPartOfAName(text) ? "name" : "in_the_wine";
 }
 
+/** Whether a food is named at all, on a plate, in a wine or in a wine's name. */
+export const namesAFood = (said: string) => ANY_FOOD.test(said);
 export const asksWhatIsInAWine = (said: string) => readFood(said) === "in_the_wine";
 /** Whether a label holds a food the question names. */
 export const namesTheFood = (said: string, label: string) => [...said.matchAll(re(`\\b${FOOD}`, "giu"))].some(([food]) => label.toLowerCase().includes(food.toLowerCase()));

@@ -1,7 +1,8 @@
 import type { AgentContext } from "@/domains/agents/context";
 import type { ModelInput, ModelPort, ModelStep } from "@/domains/agents/model";
-import { EXPLAIN_VARIANCE_TOOL, FIND_WINES_TOOL } from "@/domains/agents/tools";
+import { CONTENTS_NOTICE, EXPLAIN_VARIANCE_TOOL, FIND_WINES_TOOL, needsContentsNotice } from "@/domains/agents/tools";
 import { missingCountCapabilities, missingCountText, resolveCountStep, type CountRequest } from "./count/count-step";
+import { callsTo, latestUserIndex } from "./current-turn";
 import { resolveRequest, type StandsAlone } from "./follow-up/resolve-request";
 import { formatStockAnswer, isNotInStock } from "./format-stock";
 import { handleHistoryStep } from "./lookups/bottle-history";
@@ -112,6 +113,15 @@ function answerAlone(input: ModelInput, request: StandsAlone): ModelStep {
   }
 }
 
+/** The one place an answer gets the sentence about what a wine contains: always when the wine finder was asked, else when the words are about it. */
+function withContentsNotice({ messages }: ModelInput, step: ModelStep): ModelStep {
+  const last = latestUserIndex(messages);
+  if (step.kind !== "say" || !messages.slice(last + 1).some(({ role }) => role === "tool")) return step;
+  const found = callsTo(messages, FIND_WINES_TOOL).size > 0;
+  const earlier = messages.slice(0, last).flatMap(({ role, text }) => (role === "user" ? [text] : []));
+  return found || needsContentsNotice(messages[last].text, earlier) ? { kind: "say", text: `${step.text}\n\n${CONTENTS_NOTICE}` } : step;
+}
+
 /**
  * Keyless, deterministic guided model for the live demo. It reads the records
  * in this turn before every answer and every proposal, and never invents
@@ -121,18 +131,20 @@ function answerAlone(input: ModelInput, request: StandsAlone): ModelStep {
 export function createGuidedDemoModel(): ModelPort {
   return {
     repeatsHistory: false,
-    async next(input: ModelInput): Promise<ModelStep> {
-      const request = resolveRequest(input.messages);
-      if (!request) return { kind: "say", text: helpText(input) };
-      switch (request.kind) {
-        case "cancelled": return { kind: "say", text: request.about === "count" ? "OK, no count was prepared." : "OK, no delivery was prepared." };
-        case "receive": return handleReceivingStep(input, request.intent, {
-          followUp: request.followUp, repeated: request.repeated,
-          ...(request.tentative || request.followUp?.answer?.tentative ? { stray: strayStep(input, request.instead) } : {}),
-        });
-        case "count": return handleCountStep(input, request);
-        default: return answerAlone(input, request);
-      }
-    },
+    next: async (input: ModelInput): Promise<ModelStep> => withContentsNotice(input, answer(input)),
   };
+}
+
+function answer(input: ModelInput): ModelStep {
+  const request = resolveRequest(input.messages);
+  if (!request) return { kind: "say", text: helpText(input) };
+  switch (request.kind) {
+    case "cancelled": return { kind: "say", text: request.about === "count" ? "OK, no count was prepared." : "OK, no delivery was prepared." };
+    case "receive": return handleReceivingStep(input, request.intent, {
+      followUp: request.followUp, repeated: request.repeated,
+      ...(request.tentative || request.followUp?.answer?.tentative ? { stray: strayStep(input, request.instead) } : {}),
+    });
+    case "count": return handleCountStep(input, request);
+    default: return answerAlone(input, request);
+  }
 }

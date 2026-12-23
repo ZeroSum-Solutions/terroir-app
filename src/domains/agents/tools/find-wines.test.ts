@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createReadToolRegistry, FIND_WINES_TOOL, type FindWinesOutput, findWinesTool, type FoundWineRow, readOpenOnly, ToolRefusal, type ToolPorts, type WineFindings, type WineLeftOutRow } from "./index";
+import { CONTENTS_NOTICE, createReadToolRegistry, FIND_WINES_TOOL, type FindWinesOutput, findWinesTool, type FoundWineRow, readOpenOnly, ToolRefusal, type ToolPorts, type WineFindings, type WineLeftOutRow } from "./index";
 import { BUSINESS, context, fakePorts, id, isPlainJson, OBSERVED, OTHER_BUSINESS, VENUE } from "./fixtures.test-helper";
 
 const at = { businessId: BUSINESS, venueId: VENUE };
@@ -25,6 +25,12 @@ async function outcome(ports: ToolPorts, input: unknown, maxRows = 50): Promise<
 const run = (found: WineFindings, input: unknown = { query: "red" }, maxRows?: number) => outcome({ ...fakePorts({}).ports, wineKnowledge: { findWines: async () => found } }, input, maxRows);
 
 describe("find_wines", () => {
+  it("says it can't tell what a wine contains, whatever it found", async () => {
+    for (const [found, query] of [[findings([row(1)]), "red"], [findings([]), "red"], [findings([row(1)], { unchecked: ["cheap"] }), "cheap red"], [findings([row(1)]), "red with shellfish in it"]] as const) {
+      expect(await run(found, { query }), query).toMatchObject({ ok: true, data: { mustSay: CONTENTS_NOTICE } });
+    }
+  });
+
   it("cites the stock read and every fact once, and leaves out a source's free text even if a port sends it", async () => {
     const shared = row(1);
     Object.assign(shared.reasons[0].sources[0], { sourceRef: "SENTINEL paid 48 a bottle" });

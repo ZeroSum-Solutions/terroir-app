@@ -23,12 +23,17 @@ function parseJson(text: string): Record<string, unknown> | null {
   }
 }
 
+/** The calls made to `tool` since the latest user message. */
+export function callsTo(messages: readonly ModelMessage[], tool: string): ReadonlySet<string> {
+  return new Set(messages.slice(latestUserIndex(messages) + 1).flatMap((message) =>
+    (message.role === "assistant" && message.callId && parseJson(message.text)?.tool === tool ? [message.callId] : [])));
+}
+
 /** Reads the latest outcome of `tool` produced after the latest user message. */
 export function readCurrentTurn<T>(messages: readonly ModelMessage[], tool: string, data: ZodType<T>): CurrentTurnRead<T> {
   const envelope = z.object({ data, truncated: z.boolean() });
   const turn = messages.slice(latestUserIndex(messages) + 1);
-  const callIds = new Set(turn.flatMap((message) =>
-    (message.role === "assistant" && message.callId && parseJson(message.text)?.tool === tool ? [message.callId] : [])));
+  const callIds = callsTo(messages, tool);
   let latest: CurrentTurnRead<T> = { status: "none" };
   for (const message of turn) {
     if (message.role !== "tool") continue;
