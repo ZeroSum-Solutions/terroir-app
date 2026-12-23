@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { winePricesSchema } from "@/domains/pilot/pricing/contract";
-import { packageWords } from "@/domains/pilot/pricing/words";
+import { packageWords } from "@/domains/pilot/pricing/package-words";
 import { SETUP_REFUSALS, vintageKindSchema, wineLineSchema } from "@/domains/setup/onboarding-contract";
 import { describeVintage, describeVolume } from "@/domains/setup/wine-csv";
 

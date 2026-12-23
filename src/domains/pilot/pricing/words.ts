@@ -1,14 +1,11 @@
 import { describeVolume } from "@/domains/setup/wine-csv";
 import type { PriceSeries, PriceVersion, TaxBasis } from "./contract";
 import { formatMinor } from "./money";
+import { packageWords } from "./package-words";
 
 export const NO_PRICE = "No price yet";
 export const NOT_SOLD = "Not sold this way";
 export const TAX_WORDS: Record<TaxBasis, string> = { before_tax: "before tax", includes_tax: "tax included" };
-
-const PACKAGE_WORDS: Record<string, string> = { bottle: "Bottle", can: "Can", bag_in_box: "Bag in box", keg: "Keg" };
-/** "Bottle", "Can", "Keg"; a kind this page does not know is just a package. */
-export const packageWords = (packageKind: string): string => PACKAGE_WORDS[packageKind] ?? "Package";
 
 /** `packageKind` names the whole package as it is: only a bottle is called a bottle. */
 export function servingWords(series: Pick<PriceSeries, "serving" | "pourMl">, packageKind = "bottle"): string {
