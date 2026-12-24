@@ -1,4 +1,5 @@
--- 0193: a delivery that a standing count includes is not taken back or replaced; the person counts the difference instead.
+-- 0193, as 0197 left it: which deliveries a standing count includes. 0193 refused to correct them; 0197 corrects them and keeps
+-- the count in the log (0197_correct_counted_delivery.sql). The locks, the replays and the assistant's check are 0193's.
 -- An assistant count that was undone, and the count that undid it, do not stand (the same rule as 0187).
 -- All fixtures roll back. The runner (scripts/db/sql-suites.mjs) wraps this file in BEGIN ... ROLLBACK.
 \set AUTOCOMMIT off
@@ -138,26 +139,22 @@ grant select on public.physical_bottles to authenticated;
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"f1531000-0000-4000-8000-000000000001","role":"authenticated"}',true);
 
--- A delivery that was counted is not taken back: the count would stand on bottles that are no longer there.
+-- A delivery that was counted is taken back, and the count is set aside first.
 select pg_temp.deliver(1,'cnt',1,8);
 select pg_temp.begin_count(10,'cnt');
 insert into corr_results values('cnt-count',pg_temp.commit_count(10,9));
 select is(pg_temp.stock('cnt'),'9 9','counted: eight bottles counted as nine stand at nine');
-select throws_ok($$select pg_temp.reverse(20,'cnt')$$,'22023','STOCK_REVERSAL_UNAVAILABLE','counted: taking the delivery back is refused');
-select is(pg_temp.stock('cnt'),'9 9','counted: the refused correction changed no stock');
-select is(pg_temp.reversed('cnt'),0::bigint,'counted: and recorded no reversal');
-select is(pg_temp.kept(20),0::bigint,'counted: and kept nothing under its key');
-select throws_ok($$select pg_temp.replace_with(21,'cnt',1,8)$$,'22023','STOCK_REVERSAL_UNAVAILABLE','counted: replacing the delivery is refused');
-select is(pg_temp.stock('cnt'),'9 9','counted: the refused replacement changed no stock');
-select is(pg_temp.kept(21),0::bigint,'counted: and kept nothing under its key');
-select throws_ok($$select pg_temp.reverse(20,'cnt')$$,'22023','STOCK_REVERSAL_UNAVAILABLE','counted: the same key sent again is refused again');
+select lives_ok($$select pg_temp.reverse(20,'cnt')$$,'counted: the delivery is taken back');
+select is(pg_temp.stock('cnt'),'0 0','counted: and ends at zero');
+select is(pg_temp.reversed('cnt'),1::bigint,'counted: with one reversal');
+select is(pg_temp.standing('cnt'),1::bigint,'counted: and its count is still in the log');
 
 -- A count that found no difference includes the delivery as well.
 select pg_temp.deliver(101,'same',1,6);
 select pg_temp.begin_count(110,'same');
 insert into corr_results values('same-count',pg_temp.commit_count(110,6));
-select throws_ok($$select pg_temp.reverse(120,'same')$$,'22023','STOCK_REVERSAL_UNAVAILABLE','counted without a difference: taking the delivery back is refused');
-select is(pg_temp.stock('same'),'6 6','counted without a difference: stock is unchanged');
+select lives_ok($$select pg_temp.reverse(120,'same')$$,'counted without a difference: the delivery is taken back');
+select is(pg_temp.stock('same'),'0 0','counted without a difference: and ends at zero');
 
 -- A delivery nobody counted is corrected as before, and so is a delivery of the same wine beside a counted one.
 select pg_temp.deliver(201,'plain',1,4);
@@ -175,12 +172,11 @@ select pg_temp.deliver(311,'two2',2,3);
 select pg_temp.begin_count(320,'two1');
 insert into corr_results values('two-count',pg_temp.commit_count(320,2));
 select lives_ok($$select pg_temp.reverse(330,'two2')$$,'other delivery: the neighbour of a counted delivery is taken back');
-select throws_ok($$select pg_temp.reverse(340,'two1')$$,'22023','STOCK_REVERSAL_UNAVAILABLE','other delivery: the counted one is refused');
+select is(pg_temp.stock('two1'),'2 2','other delivery: the counted one is untouched');
 
--- An assistant count that stands closes the delivery; one that was undone, and its undo, do not.
+-- An assistant count that stands closes the assistant's own undo of the delivery; one that was undone, and its undo, do not.
 select pg_temp.deliver(401,'ag',1,6);
 select pg_temp.agent_count(410,'ag',6);
-select throws_ok($$select pg_temp.reverse(430,'ag')$$,'22023','STOCK_REVERSAL_UNAVAILABLE','assistant count: a standing count closes the delivery');
 select ok(pg_temp.agent_counted('ag'),'assistant count: the assistant''s own undo of the delivery sees it as counted');
 select lives_ok($$select pg_temp.agent_undo(410)$$,'assistant count: its undo is sent');
 select lives_ok($$select pg_temp.reverse(440,'ag')$$,'assistant count: once it is undone the delivery is taken back');
@@ -189,7 +185,7 @@ select pg_temp.agent_count(510,'ag2',6);
 select lives_ok($$select pg_temp.agent_undo(510)$$,'assistant count: its undo is sent');
 select pg_temp.begin_count(530,'ag2');
 insert into corr_results values('ag2-count',pg_temp.commit_count(530,5));
-select throws_ok($$select pg_temp.reverse(540,'ag2')$$,'22023','STOCK_REVERSAL_UNAVAILABLE','assistant count undone: a person''s count of the delivery still closes it');
+select ok(pg_temp.agent_counted('ag2'),'assistant count undone: a person''s count of the delivery still closes it for the assistant');
 
 -- The assistant's receipt undo and its flag treat a person's count as closing the delivery too.
 select pg_temp.deliver(601,'pc',1,6);
@@ -198,7 +194,7 @@ select pg_temp.begin_count(610,'pc');
 insert into corr_results values('pc-count',pg_temp.commit_count(610,6));
 select ok(pg_temp.agent_counted('pc'),'person count: a delivery a person counted is counted for the assistant too');
 
--- A key answered before is answered again: the check is for new corrections only.
+-- A key answered before is answered again: a count is set aside by new corrections only.
 select pg_temp.deliver(701,'rp',1,5);
 insert into corr_results values('rp-rev',pg_temp.reverse(710,'rp'));
 select is(pg_temp.reverse(710,'rp'),pg_temp.r('rp-rev'),'replay: an acknowledged correction is answered again');
