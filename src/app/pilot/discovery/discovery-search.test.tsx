@@ -151,3 +151,23 @@ describe("a wine the filter hides", () => {
     expect(container.textContent).not.toMatch(/No (wine|match|label)/);
   });
 });
+
+describe("a stock check that failed", () => {
+  const set = (e: HTMLInputElement | HTMLSelectElement, value: string) => act(async () => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), "value")!.set!.call(e, value); e.dispatchEvent(new Event(e instanceof HTMLSelectElement ? "change" : "input", { bubbles: true })); });
+  const failCheck = async () => {
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => init?.method === "POST" ? new Response("{}", { status: 500 }) : Response.json({ ...workspace, canAssertFacts: true }));
+    await act(async () => root.render(<DiscoveryClient />));
+    await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === "Check stock again")!.click());
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Availability cannot be confirmed");
+  };
+  it("goes away when the search changes", async () => {
+    await failCheck();
+    await search("a");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+  it("goes away when the filter changes", async () => {
+    await failCheck();
+    await set([...container.querySelectorAll("select")].find(s => [...s.options].some(o => o.value === "ready"))!, "ready");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+});
