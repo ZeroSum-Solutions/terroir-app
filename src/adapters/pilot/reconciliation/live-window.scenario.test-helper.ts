@@ -42,17 +42,17 @@ export function venueWeek() {
       rows.stock_movements.push({ id: fresh(), ...scoped, receipt_id: receive.receipt, kind: "reverse", occurred_at: when, reverses_movement_id: receive.movement });
       return week;
     },
-    /** One committed count session. `before` defaults to what was counted: records and count agree. */
-    count(session: number, cutoff: string, items: Counted[]) {
+    /** One committed count session. `before` defaults to what was counted: records and count agree. `recorded` is when it was committed. */
+    count(session: number, cutoff: string, items: Counted[], recorded = cutoff) {
       const operation = fresh();
       rows.pilot_count_sessions.push({ id: id(session), ...scoped, operation_id: fresh(), cutoff });
-      rows.pilot_count_reconciliations.push({ session_id: id(session), operation_id: operation, observed_at: cutoff });
+      rows.pilot_count_reconciliations.push({ session_id: id(session), operation_id: operation, observed_at: recorded });
       for (const item of items) {
         const unit = item.bottle === undefined ? "packageCount" : "remainingMl";
         rows.physical_stock_events.push({
           id: fresh(), ...scoped, operation_id: operation, bottle_id: item.bottle === undefined ? null : id(item.bottle),
           lot_id: id(item.lot), custody_location_id: id(item.place ?? CELLAR), event_kind: item.bottle === undefined ? "sealed_count" : "count",
-          before_state: { [unit]: item.before ?? item.after }, after_state: { [unit]: item.after }, occurred_at: cutoff, reverses_event_id: null,
+          before_state: { [unit]: item.before ?? item.after }, after_state: { [unit]: item.after }, occurred_at: cutoff, recorded_at: recorded, reverses_event_id: null,
         });
       }
       return week;

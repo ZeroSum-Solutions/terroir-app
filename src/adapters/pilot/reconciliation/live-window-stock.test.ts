@@ -120,6 +120,26 @@ describe("stock that both counts left out", () => {
       expect(row).toMatchObject(MISSED);
     });
 
+    it("still sees a missed place when a count begun before closing is recorded there just before today's stock is read", async () => {
+      const week = venueWeek();
+      week.lot(1, WINE, at(1, "10:00"), 5);
+      week.lot(2, WINE, at(1, "10:00"), 3);
+      week.move(at(2, "10:00"), 2, 70, CELLAR, BAR);
+      for (const [n, day] of [[10, 19], [11, 20]]) week.count(n, at(day, "23:00"), [{ lot: 1, after: 5 }, { lot: 2, after: 2 }]);
+      let recorded = false;
+      const from = (table: string) => {
+        if (table === "stock_cellar" && !recorded) {
+          recorded = true;
+          week.count(12, at(20, "12:00"), [{ lot: 2, place: BAR, before: 1, after: 0 }], at(21, "10:00"));
+        }
+        return stubDb(week.tables()).client.from(table);
+      };
+      const client = new Proxy(stubDb(week.tables()).client, { get: (target, key) => (key === "from" ? from : Reflect.get(target, key)) });
+      const row = rowFor(await readLiveReconciliationWindow(client, SCOPE, {}, NOW), WINE);
+      expect(recorded).toBe(true);
+      expect(row).toMatchObject(MISSED);
+    });
+
     it("says it cannot tell when a delivery both counts missed is taken back after the deliveries were read", async () => {
       const week = venueWeek(), missed = week.lot(2, WINE, at(1, "10:00"), 6);
       week.lot(1, WINE, at(1, "10:00"), 5);

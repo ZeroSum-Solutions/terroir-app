@@ -174,6 +174,8 @@ const STEADY_TRIES = 3;
  * read safely, or when stock kept changing. A bottle moved, counted or sold between the two reads
  * would be taken back from stock that never held it, and could hide a bottle both counts missed.
  * Stock events are only ever added, so the same ones before and after prove nothing came between.
+ * They are asked for by when they were recorded: a count begun before closing carries that earlier
+ * time as its own, however late it is recorded. `buildStockRecord` still takes it back by its own time.
  * A delivery can be taken back without a stock event, so the reversals are held against `movements`,
  * which were read before: one that is not there emptied a delivery this read still takes as standing.
  */
@@ -183,7 +185,7 @@ export async function readStockRecord(
 ): Promise<StockRecord | null> {
   const readLater = (options: Pick<ScopedPageOptions, "eqFilter" | "inFilter">) =>
     readScopedPages(client, "physical_stock_events", EVENT_COLUMNS, "id", eventRowSchema, scope, {
-      ...options, gteFilter: { column: "occurred_at", value: closingCutoff }, maxRows: MAX_LATER_CHANGES,
+      ...options, gteFilter: { column: "recorded_at", value: closingCutoff }, maxRows: MAX_LATER_CHANGES,
     });
   // Ordinary pours and their undos change nothing here and are many, so only the others are asked for.
   const readChanges = async () => (await Promise.all([

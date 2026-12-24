@@ -180,6 +180,8 @@ describe("variance after a counted delivery is corrected", () => {
       const week = venueWeek(), wrong = week.lot(1, WINE, at(1, "10:00"), 1);
       week.lot(3, WINE, at(1, "10:00"), 2);
       for (const bottle of [71, 72]) week.move(at(2, "10:00"), 3, bottle, CELLAR, BAR);
+      // Lot 1 has stood at the bar too: only then can it be counted there.
+      week.move(at(2, "11:00"), 1, 61, CELLAR, BAR).move(at(2, "12:00"), 1, 61, BAR, CELLAR);
       return { week, wrong };
     };
     // Counted in full at the bar after closing, moved back and taken back: the bar is not its home.
