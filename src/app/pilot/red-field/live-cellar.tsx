@@ -5,7 +5,7 @@ import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import type { AvailabilityReadState } from "@/domains/custody/availability";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { onProposalChanged } from "@/lib/pilot/assistant-events";
-import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { guarded } from "@/lib/pilot/guarded-link";
 import { scopeQuery, type VenueSelection } from "../service/physical-client-api";
 import { useStockFreshness } from "../service/stock-freshness";
 import { StockWorkspaceLoader } from "../service/stock-workspace";
@@ -23,11 +23,7 @@ import "./red-field.css";
 const TILE_PHOTOS = [[SHELF[2], SHELF[0]], [], [SHELF[4]], [SHELF[3]]];
 
 function CellarLink({ href, tone, children }: { href: string; tone: "ink" | "field"; children: string }) {
-  return <Link href={href} className={action(tone, "flex-1")} onClick={(event) => {
-    // A click that opens a new tab leaves nothing behind.
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-    if (!requestWorkspaceNavigation(href)) event.preventDefault();
-  }}>{children}</Link>;
+  return <Link href={href} className={action(tone, "flex-1")} onClick={guarded(href)}>{children}</Link>;
 }
 
 function LiveCellarView({ data, refresh, readState }: { data: StockWorkspace; refresh: () => void; readState: AvailabilityReadState }) {
