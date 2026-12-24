@@ -5,7 +5,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { readPreference, type PersonaPreference } from "@/domains/personas/preferences";
 import { homeActions } from "@/domains/personas/workspace-home";
 import { workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
-import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { guarded } from "@/lib/pilot/guarded-link";
 import { RecoveryOverview } from "./recovery-overview";
 
 const TITLE = "font-serif text-[clamp(2.75rem,13vw,4.5rem)] font-extrabold leading-[0.95] tracking-[-0.03em] text-balance break-words text-ink focus-ring";
@@ -27,7 +27,7 @@ export function WorkspaceHome({ contexts, current, headingRef, submitting, signO
     {current.kind === "business" ? <p className="mt-sm break-words text-control text-ink-soft">{current.tenantName}</p> : null}
     <nav aria-label="What you can do here" className={LIST}>{homeActions(current, preference).map((action) => {
       const href = workspaceHref(action.path, current);
-      return <Link key={action.path} href={href} onClick={(event) => { if (!requestWorkspaceNavigation(href)) event.preventDefault(); }} className={ROW}>{action.label}</Link>;
+      return <Link key={action.path} href={href} onClick={guarded(href)} className={ROW}>{action.label}</Link>;
     })}</nav>
     <div className="mt-xl"><RecoveryOverview key={workspaceKey(current)} context={current} /></div>
     <PressButton className="mt-xl" disabled={submitting} onClick={signOut}>Sign out</PressButton>

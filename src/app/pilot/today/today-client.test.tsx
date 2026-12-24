@@ -19,6 +19,7 @@ const access = vi.hoisted(() => ({ next: null as null | { receive: boolean; corr
 const accessGate = vi.hoisted(() => ({ hold: null as null | Promise<void> }));
 vi.mock("./today-access-api", () => ({ loadVenueCapabilities: async () => { if (accessGate.hold) await accessGate.hold; return access.next; } }));
 
+vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
 vi.mock("motion/react", () => {
   const element = (tag: string) => function MockMotion(props: Record<string, unknown>) {
     const { children, whileTap: _w, transition: _t, ...dom } = props;
@@ -361,5 +362,34 @@ describe("TodayClient unified inbox", () => {
       expect(container.textContent).not.toContain("Loading today…");
       expect(findButton("Confirm receipt")).toBeDefined();
     } finally { vi.useRealTimers(); }
+  });
+});
+
+describe("links out of Today", () => {
+  const heard = vi.fn();
+  const keep = (event: Event) => { heard((event as CustomEvent).detail); event.preventDefault(); };
+  beforeEach(() => { heard.mockReset(); });
+  afterEach(() => window.removeEventListener("terroir:workspace-navigation", keep));
+  const press = (link: Element, init: MouseEventInit = {}) => { const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ...init }); link.dispatchEvent(event); return event; };
+  async function checkLink(link: Element, href: string) {
+    window.addEventListener("terroir:workspace-navigation", keep);
+    expect(press(link, { ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(heard).not.toHaveBeenCalled();
+    expect(press(link).defaultPrevented).toBe(true);
+    expect(heard).toHaveBeenCalledExactlyOnceWith({ destination: href });
+  }
+
+  it("asks before Sign in leaves for home", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => json(401, {})));
+    await renderToday();
+    await checkLink(container.querySelector("a[href='/pilot']")!, "/pilot");
+  });
+
+  it("asks before a venue choice opens", async () => {
+    const choice = { businessId: BUSINESS, venueId: VENUE, businessName: "Synthetic Bistro", venueName: "Dining room" };
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => json(409, { code: "pilot_context_required", contexts: [choice] })));
+    await renderToday();
+    const href = `/pilot/today?businessId=${encodeURIComponent(BUSINESS)}&venueId=${encodeURIComponent(VENUE)}`;
+    await checkLink(container.querySelector(`a[href="${href}"]`)!, href);
   });
 });
