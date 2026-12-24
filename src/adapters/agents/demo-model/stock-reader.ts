@@ -124,6 +124,12 @@ export function fieldMatchesTokens(field: string, tokens: readonly string[]): bo
     : words.some((word) => word.includes(token))));
 }
 
+/** Whole words only: "bar" is not "Barolo". */
+function fieldHasWords(field: string, tokens: readonly string[]): boolean {
+  const words = normalizeText(field).split(" ").filter(Boolean);
+  return tokens.every((token) => words.includes(token));
+}
+
 export function groupMatchesEntity(group: StockGroup, entity: AgentEntity): boolean {
   const id = entity.id.toLowerCase();
   if (entity.kind === "package") return group.packageId.toLowerCase() === id;
@@ -147,8 +153,8 @@ export function filterStockGroups(
   if (placeTokens.length > 0) {
     const primary = groups.filter((group) => fieldMatchesTokens(group.wine, wineTokens) && fieldMatchesTokens(group.place, placeTokens));
     if (primary.length > 0) return primary;
-    // "What is in the Box Room": no place goes by it, so it may be a wine's name.
-    return groups.filter((group) => fieldMatchesTokens(group.wine, [...wineTokens, ...placeTokens]));
+    // "What is in the Box Room": no place goes by it, so it may be a wine's name. Whole words, so "the bar" never finds a Barolo.
+    return groups.filter((group) => fieldHasWords(group.wine, [...wineTokens, ...placeTokens]));
   }
   const byWine = groups.filter((group) => fieldMatchesTokens(group.wine, wineTokens));
   if (byWine.length > 0) return byWine;
