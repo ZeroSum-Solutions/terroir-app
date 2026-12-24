@@ -624,11 +624,28 @@ describe("leaving the Team page without dropping what was typed", () => {
       await act(async () => type(container.querySelector("input[type=email]"), "half@typed"));
       window.addEventListener("terroir:workspace-navigation", keep);
       await pick(picker, id(4));
-      expect(heard).toHaveBeenCalledExactlyOnceWith({ destination: `/pilot/team?businessId=${id(4)}` });
+      expect(heard).toHaveBeenCalledExactlyOnceWith({ destination: "/" });
       expect(container.querySelector("select")).toBe(picker);
       expect(picker.value).toBe(id(1));
       expect((container.querySelector("input[type=email]") as HTMLInputElement).value).toBe("half@typed");
       expect(container.querySelector("[role=alert]")?.textContent).toContain("An email address is still on this form");
+    });
+
+    it("asks about the page the person is on, so an Ask that only cares about the workspace lets a scoped page switch", async () => {
+      history.pushState(null, "", `/pilot/team?businessId=${id(1)}&venueId=${id(2)}`);
+      const { picker } = await twoRestaurants();
+      routes["GET /api/pilot/team"] = () => Response.json(secondList);
+      const asked = vi.fn();
+      // Like Ask Terroir with a question typed: it holds only when the destination is another workspace than this page.
+      const holdsOnChange = (event: Event) => {
+        const { destination } = (event as CustomEvent).detail as { destination: string };
+        asked(destination);
+        if (destination !== `${window.location.pathname}${window.location.search}`) event.preventDefault();
+      };
+      window.addEventListener("terroir:workspace-navigation", holdsOnChange);
+      try { await pick(picker, id(4)); } finally { window.removeEventListener("terroir:workspace-navigation", holdsOnChange); history.replaceState(null, "", "/"); }
+      expect(asked).toHaveBeenCalledExactlyOnceWith(`/pilot/team?businessId=${id(1)}&venueId=${id(2)}`);
+      expect(picker.value).toBe(id(4));
     });
 
     it("switches once nothing is typed", async () => {
@@ -638,7 +655,7 @@ describe("leaving the Team page without dropping what was typed", () => {
       const watch = (event: Event) => asked((event as CustomEvent).detail);
       window.addEventListener("terroir:workspace-navigation", watch);
       try { await pick(picker, id(4)); } finally { window.removeEventListener("terroir:workspace-navigation", watch); }
-      expect(asked).toHaveBeenCalledExactlyOnceWith({ destination: `/pilot/team?businessId=${id(4)}` });
+      expect(asked).toHaveBeenCalledExactlyOnceWith({ destination: "/" });
       expect(picker.value).toBe(id(4));
       expect(container.textContent).toContain("Second Table");
     });
