@@ -90,6 +90,10 @@ create function pg_temp.closed_0197() returns boolean language sql stable securi
  unnest(array['stock_internal.count_correction_key(uuid,text)','stock_internal.count_carried(uuid,uuid)','stock_internal.restate_count(uuid,uuid,public.scope_grants,text,uuid,uuid,uuid,bigint,jsonb)',
  'stock_internal.check_count_restated(public.stock_operations)','stock_internal.check_operation_before_count_correction(uuid)','stock_internal.check_operation(uuid)']) f$$;
 create function pg_temp.allow(p_right text,p_on boolean) returns void language plpgsql security definer as $$begin execute format('update public.scope_grants set %I=$1 where id=''f1536000-0000-4000-8000-000000000001''',p_right) using p_on;end $$;
+create function pg_temp.make_owner() returns void language sql security definer as $$
+ insert into public.scope_grants(id,actor_id,tenant_id,tenant_kind,scope_kind,venue_id,role_label,can_view_catalog,view_cost,can_receive,can_correct,enter_cost,can_service,can_count,
+ can_manage_collection,can_reconcile_pos,can_manage_places,can_place_sealed,granted_by_actor_id) select pg_temp.k(999),actor_id,tenant_id,tenant_kind,'business_all',null,'owner',true,true,true,true,true,true,true,
+ false,true,true,true,granted_by_actor_id from public.scope_grants where id='f1536000-0000-4000-8000-000000000001'$$;
 create function pg_temp.tamper(p_sql text) returns void language plpgsql security definer as $$begin execute p_sql;end $$;
 
 set local role authenticated;
@@ -182,7 +186,7 @@ select pg_temp.agent_count(510,'f',5);
 select ok(pg_temp.agent_counted('f'),'assistant count: the assistant may not take a counted delivery back by itself');
 insert into corr_results values('f2',pg_temp.replace_with(520,'f',1,8));
 select is(pg_temp.stock('f')||' '||pg_temp.stock('f2'),'0 0 5 5','assistant count: five stay five');
-select throws_ok($$select pg_temp.agent_undo(510)$$,null,null,'assistant count: its undo is closed once the delivery was corrected');
+select throws_ok($$select pg_temp.agent_undo(510)$$,'22023','AGENT_COUNT_UNDO_UNAVAILABLE','assistant count: its undo is closed once the delivery was corrected');
 select is(pg_temp.stock('f')||' '||pg_temp.stock('f2'),'0 0 5 5','assistant count: and changed nothing');
 
 -- A count begun before the correction can't be recorded after it.
@@ -244,7 +248,7 @@ select is(pg_temp.stock('j')||' '||pg_temp.kinds('j'),'4 4 receive physical_coun
 
 -- What everyone who can see the delivery reads: who, when, why, and what had been counted.
 select is((select c-'correctedAt' from jsonb_array_elements(pg_temp.read_corrections('b')->'corrections') c),
- jsonb_build_object('receiptId',pg_temp.r('b')->'receipt_id','reason','Synthetic wrong delivery','self',true,'role','custom',
+ jsonb_build_object('receiptId',pg_temp.r('b')->'receipt_id','reason','Synthetic wrong delivery','self',true,'role','manager',
  'email',null,'replacedBy',pg_temp.r('b2')->'receipt_id','countedPackages',4,'countKept',true),'read: the note, the person, the count and the replacement');
 select ok((select c->>'role' in ('owner','manager','receiver','server','custom') and c->>'correctedAt' is not null from jsonb_array_elements(pg_temp.read_corrections('b')->'corrections') c),'read: a role and a time');
 select is((select jsonb_agg(c->'countKept') from jsonb_array_elements(pg_temp.read_corrections('d','e')->'corrections') c),'[false, false]'::jsonb,'read: a count that was set aside is not called kept');
@@ -259,12 +263,9 @@ select pg_temp.allow('can_view_catalog',true);
 select throws_ok($$select public.pilot_receipt_corrections('f1930000-0000-4000-8000-0000000000aa','f1535000-0000-4000-8000-000000000001','{}')$$,'42501','STOCK_PERMISSION_DENIED','read: another business is refused');
 
 -- An owner reads the e-mail address, and another venue of the same business answers for its own deliveries only.
-create function pg_temp.make_owner() returns void language plpgsql security definer as $$begin
- update public.scope_grants set scope_kind='business_all',venue_id=null,role_label='owner',can_view_catalog=true,view_cost=true,can_receive=true,can_correct=true,enter_cost=true,can_service=true,
- can_count=true,can_manage_collection=false,can_reconcile_pos=true,can_manage_places=true,can_place_sealed=true where id='f1536000-0000-4000-8000-000000000001';end $$;
 savepoint as_owner;
 select pg_temp.make_owner();
-select is((select jsonb_build_array(c->'role',c->'email' is distinct from 'null'::jsonb and c->>'email' like '%@%') from jsonb_array_elements(pg_temp.read_corrections('b')->'corrections') c),'["owner",true]'::jsonb,'read: an owner sees the e-mail address');
+select is((select jsonb_build_array(c->'role',c->'email' is distinct from 'null'::jsonb and c->>'email' like '%@%') from jsonb_array_elements(pg_temp.read_corrections('b')->'corrections') c),'["manager",true]'::jsonb,'read: an owner sees the e-mail address');
 select is((select jsonb_build_array(x->'corrections',x->'carried') from (select public.pilot_receipt_corrections('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000002',
  array[(pg_temp.r('b')->>'receipt_id')::uuid,(pg_temp.r('b2')->>'receipt_id')::uuid]) x) q),'[[],[]]'::jsonb,'read: another venue does not answer for these deliveries');
 rollback to savepoint as_owner;
