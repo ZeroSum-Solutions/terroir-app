@@ -10,6 +10,7 @@ const REFUSALS: Readonly<Record<string, "stale" | "conflict">> = {
   PHYSICAL_COUNT_STALE_CUTOFF: "stale",
   PHYSICAL_COUNT_STOCK_MOVED: "stale",
   PHYSICAL_COUNT_SUPERSEDED: "stale",
+  PHYSICAL_COUNT_DELIVERY_REVERSED: "stale",
   PHYSICAL_INSUFFICIENT_VOLUME: "stale",
   PHYSICAL_EXPLICIT_WASTE_REQUIRED: "stale",
   PHYSICAL_REVERSAL_INVALID: "stale",
@@ -29,6 +30,8 @@ const NOTICES: Readonly<Record<string, string>> = {
   // Both come from the database after it ran the count and rolled all of it back, so the count was not recorded and its key is free.
   PHYSICAL_COUNT_STOCK_MOVED: "Not recorded: stock of this wine at this place changed after you started counting, for example a delivery was entered. Press Discard and reload stock, then Discard this count and start over, and count it again.",
   PHYSICAL_COUNT_SUPERSEDED: "Not recorded: a newer count of this delivery at this place was recorded after you started. Press Discard and reload stock, then Discard this count and start over, and count it again.",
+  // 0194 raises it after the count ran and rolled back, so the count was not recorded and its key is free. A new count no longer offers the delivery.
+  PHYSICAL_COUNT_DELIVERY_REVERSED: "Not recorded: a delivery in this count was taken back or replaced, so bottles can’t be added to it. Press Discard and reload stock, then Discard this count and start over, and count what is on the shelf.",
   PHYSICAL_REVERSAL_INVALID: "Not recorded: this can’t be undone. The bottle may have been counted or changed since. Discard this to see stock as it is now.",
   // Another tab can send the same setup again and get a receipt once a count finds a sealed bottle. That adds no bottles either,
   // so this says what the refusal did and not that nothing is recorded.

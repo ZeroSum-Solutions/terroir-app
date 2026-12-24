@@ -32,7 +32,11 @@ describe.each(cases)("physical ledger: $action", ({ action, command, rpc, receip
     const fake = fakeSupabase({ rpc: { data: null, error: { code: "PT409", message } } });
     await expect(commitPhysicalRequest(fake.client, { ...base, action, command })).rejects.toThrow(message);
   });
-  it.each(["PHYSICAL_COUNT_STOCK_MOVED", "PHYSICAL_COUNT_SUPERSEDED"])("does not take %s from another failure that only mentions it", async (name) => {
+  it("names the count refusal PHYSICAL_COUNT_DELIVERY_REVERSED that the database raises as 22023", async () => {
+    const fake = fakeSupabase({ rpc: { data: null, error: { code: "22023", message: "PHYSICAL_COUNT_DELIVERY_REVERSED" } } });
+    await expect(commitPhysicalRequest(fake.client, { ...base, action, command })).rejects.toThrow("PHYSICAL_COUNT_DELIVERY_REVERSED");
+  });
+  it.each(["PHYSICAL_COUNT_STOCK_MOVED", "PHYSICAL_COUNT_SUPERSEDED", "PHYSICAL_COUNT_DELIVERY_REVERSED"])("does not take %s from another failure that only mentions it", async (name) => {
     const fake = fakeSupabase({ rpc: { data: null, error: { code: "XX000", message: `internal error while reading ${name} history` } } });
     await expect(commitPhysicalRequest(fake.client, { ...base, action, command })).rejects.toThrow("PHYSICAL_UNAVAILABLE");
   });

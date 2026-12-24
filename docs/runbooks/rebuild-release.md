@@ -311,12 +311,24 @@ delivery be corrected, that needs a different design, because the correction wou
 - **Known limit:** a delivery that was counted and then replaced before 0193 leaves a replacement no count includes, so it can
   still be corrected; counting it closes that.
 
+### Migration 0194 on a database in use
+
+0194 puts one new function in front of the count command and keeps the old one behind it under a new name. It adds one private
+helper function, no table, and changes no right or stored row. A count that would add bottles to a delivery that was taken back
+or replaced is refused with `PHYSICAL_COUNT_DELIVERY_REVERSED`, and nothing is written for it. A count that lowers such a
+delivery or finds it at zero is recorded as before.
+
+- **The new app goes out before 0194.** An app from before it doesn't know the new reason: it reads it as "could not be
+  confirmed" and keeps offering "Check and send again", and every resend is refused again. The way out is the new app and a
+  reload of the tab.
+- **Run the down file before an older app goes back,** for the same reason. The down file puts the 0191 count command back.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192` and `0193`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193` and `0194`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
