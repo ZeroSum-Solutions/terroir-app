@@ -108,3 +108,26 @@ it("shows where focus lands, and holds the racks still for reduced motion", asyn
   expect(document.activeElement?.className).not.toContain("outline-none");
   expect(readFileSync(join(process.cwd(), "src/app/pilot/red-field/red-field.css"), "utf8")).not.toMatch(/outline:\s*(none|0)\b/);
 });
+
+const refreshButtons = (from: ParentNode) => [...from.querySelectorAll("button")].filter((item) => item.textContent === "Refresh stock");
+it("keeps the out-of-date line and Refresh stock inside an open rack", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    vi.setSystemTime("2026-10-14T12:00:03.000Z");
+    transport.load.mockResolvedValue({ kind: "loaded", data: stock(4) });
+    const container = await mount(<LiveCellar />);
+    await act(async () => { vi.advanceTimersByTime(75_000); });
+    await act(async () => container.querySelector<HTMLButtonElement>("button[class*='group']")!.click());
+    const sheet = container.querySelector("dialog")!;
+    expect(sheet.textContent).toContain("This may be out of date.");
+    expect(refreshButtons(sheet)).toHaveLength(1);
+  } finally { vi.useRealTimers(); }
+});
+it("offers Refresh stock after a failed refresh even when stock came with no server time", async () => {
+  const bare = { ...stock(4), observation: undefined };
+  transport.load.mockResolvedValueOnce({ kind: "loaded", data: bare }).mockResolvedValueOnce({ kind: "unavailable" });
+  const container = await mount(<LiveCellar />);
+  await act(async () => emitProposalChanged({ businessId: scope.tenantId, venueId: scope.venueId }));
+  expect(container.textContent).toContain("Stock couldn’t refresh");
+  expect(refreshButtons(container)).toHaveLength(1);
+});

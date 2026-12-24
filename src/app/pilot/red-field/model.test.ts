@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import type { LocatedBottle, StockLot, StockWorkspace } from "@/domains/custody/stock-read";
 import { sampleCellar } from "../sample/sample-cellar";
@@ -57,6 +57,19 @@ describe("live cellar", () => {
   it("answers with nothing, not a crash, when one package is described as two wines", () => {
     const other = { ...lot(id(31), "Wall", 1), identity: { ...identity, wineName: "Another" } };
     expect(liveCellar(stock([], [lot(id(30), "Bar", 2), other]))).toBeNull();
+  });
+  it("reads every place in one pass, not once per place, and keeps each place's wines", () => {
+    const lots = Array.from({ length: 12 }, (_, index) => lot(id(30 + index), `Rack ${String(index).padStart(2, "0")}`, index + 1));
+    const data = stock([located(100, "open", id(31), "Rack 01")], lots);
+    const stringify = vi.spyOn(JSON, "stringify");
+    const view = liveCellar(data)!;
+    const reads = stringify.mock.calls.length;
+    stringify.mockRestore();
+    // Twelve places over twelve rows: a read per place would be well over a hundred.
+    expect(reads).toBeLessThan(60);
+    expect(view.places.map((place) => [place.label, place.count, place.wines.length])).toEqual(
+      lots.map((item, index) => [item.locationLabel, index + 1, 1]).reverse());
+    expect(view.sealed).toBe(78);
   });
   it("names the vintage only when it is known", () => {
     expect(wineTitle(identity)).toBe("Cuvée 2021");
