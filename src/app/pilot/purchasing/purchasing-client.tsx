@@ -56,7 +56,7 @@ function VenueChoices({ contexts }: { contexts: Extract<PurchasingLoad, { kind: 
 function replacesScreen(load: PurchasingLoad): ReactNode {
   switch (load.kind) {
     case "signed-out": return <div className={CARD}><p className="text-control text-ink">Sign in to see purchasing.{" "}
-      <Link className="inline-flex min-h-11 items-center font-medium underline underline-offset-4 focus-ring" href="/pilot">Sign in</Link></p></div>;
+      <Link className="inline-flex min-h-11 items-center font-medium underline underline-offset-4 focus-ring" href="/pilot" onClick={guarded("/pilot")}>Sign in</Link></p></div>;
     case "denied": return <div className={CARD}><p className="text-control text-ink">This account doesn’t have access to this venue. Choose another venue from the menu, or ask an owner to check your role.</p></div>;
     case "bad-link": return <div className={CARD}><p className="text-control text-ink">This link doesn’t name a venue Terroir can open. Choose a venue from the menu.</p></div>;
     case "choices": return <VenueChoices contexts={load.contexts} />;

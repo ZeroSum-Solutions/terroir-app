@@ -145,6 +145,22 @@ describe("PurchasingClient", () => {
     expect(container.textContent).toBe("Sign in to see purchasing. Sign in");
   });
 
+  it("asks before the sign-in link, and leaves a ctrl click alone", async () => {
+    await render();
+    await last().answer(401, { message: "Sign in required." });
+    const heard = vi.fn();
+    const refuse = (event: Event) => { heard((event as CustomEvent).detail); event.preventDefault(); };
+    window.addEventListener("terroir:workspace-navigation", refuse);
+    try {
+      const link = container.querySelector("a")!;
+      const press = (init: MouseEventInit = {}) => { const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ...init }); link.dispatchEvent(event); return event; };
+      expect(press({ ctrlKey: true }).defaultPrevented).toBe(false);
+      expect(heard).not.toHaveBeenCalled();
+      expect(press().defaultPrevented).toBe(true);
+      expect(heard).toHaveBeenCalledExactlyOnceWith({ destination: "/pilot" });
+    } finally { window.removeEventListener("terroir:workspace-navigation", refuse); }
+  });
+
   it("never gives an all-clear when the read failed, and tries again", async () => {
     await render();
     await last().answer(503, { message: "x" });

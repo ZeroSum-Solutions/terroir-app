@@ -146,4 +146,20 @@ describe("a click meant for another tab", () => {
     expect(press(link).defaultPrevented).toBe(true);
     expect(heard).toHaveBeenCalledOnce();
   });
+  it("asks before the sign-in link and stays put when refused, but leaves a ctrl click alone", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 401 })));
+    const { container } = await mount();
+    const link = container.querySelector("a")!;
+    expect(link.textContent).toBe("signing in");
+    expect(press(link, { ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(heard).not.toHaveBeenCalled();
+    expect(press(link).defaultPrevented).toBe(true);
+    expect(heard).toHaveBeenCalledExactlyOnceWith({ destination: "/pilot" });
+  });
+  it("does not count a new-tab click as arriving even when nobody is listening", async () => {
+    const { container, root } = await chooser();
+    window.removeEventListener("terroir:workspace-navigation", refuse);
+    expect(press(container.querySelector("a")!, { ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(await arrivedAfterChoosing(root, container)).toBe("false");
+  });
 });

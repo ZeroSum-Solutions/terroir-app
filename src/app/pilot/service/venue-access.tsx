@@ -4,7 +4,7 @@ import Link from "next/link";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
-import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { guarded } from "@/lib/pilot/guarded-link";
 import { readFetch } from "@/lib/pilot/read-fetch";
 import { useRetryOnReconnect } from "../shell/connection-notice";
 import { scopeQuery } from "./physical-client-api";
@@ -80,7 +80,7 @@ export function AccessNote({ ability, task, selection, viewOnly }: {
     <p className="mt-xs text-control text-ink-soft">Your account at this venue doesn&rsquo;t include {task === "service" ? "Service" : "Stock count"}.{viewOnly ? " You can still look up stock below." : ""} Ask the restaurant’s owner if you need it.</p>
     {others.length ? <nav aria-label="What you can do" className="mt-sm flex flex-wrap gap-md">
       {others.map(key => { const [label, path] = LINKS[key]; const href = `${path}${scopeQuery(selection)}`;
-        return <Link key={key} href={href} className="inline-flex min-h-11 items-center text-control underline focus-ring" onClick={event => { if (!requestWorkspaceNavigation(href)) event.preventDefault(); }}>Go to {label}</Link>; })}
-    </nav> : <Link href="/pilot" className="mt-sm inline-flex min-h-11 items-center text-control underline focus-ring" onClick={event => { if (!requestWorkspaceNavigation("/pilot")) event.preventDefault(); }}>Back to start</Link>}
+        return <Link key={key} href={href} className="inline-flex min-h-11 items-center text-control underline focus-ring" onClick={guarded(href)}>Go to {label}</Link>; })}
+    </nav> : <Link href="/pilot" className="mt-sm inline-flex min-h-11 items-center text-control underline focus-ring" onClick={guarded("/pilot")}>Back to start</Link>}
   </section>;
 }

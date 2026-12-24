@@ -11,8 +11,6 @@ import { PRIMARY_LINK } from "./setup-api";
 
 const ROW_LINK = "flex min-h-11 items-center justify-between gap-sm border-b border-rule px-2xs py-sm text-control text-ink transition-colors hover:text-accent focus-ring motion-reduce:transition-none";
 
-export { guarded };
-
 function WorkspaceLink({ path, context, className, children }: { path: WorkspacePath; context: WorkspaceContext; className: string; children: ReactNode }) {
   const href = workspaceHref(path, context);
   return <Link href={href} onClick={guarded(href)} className={className}>{children}</Link>;

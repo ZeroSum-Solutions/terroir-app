@@ -603,6 +603,8 @@ describe("leaving the Team page without dropping what was typed", () => {
   });
 
   describe("the restaurant picker", () => {
+    beforeEach(() => history.replaceState(null, "", "/pilot/team"));
+    afterEach(() => history.replaceState(null, "", "/"));
     const second = { businessId: id(4), businessName: "Second Table", venues: [] };
     const secondList = { ...listed([me]), businessId: id(4) };
     async function twoRestaurants() {
@@ -624,7 +626,7 @@ describe("leaving the Team page without dropping what was typed", () => {
       await act(async () => type(container.querySelector("input[type=email]"), "half@typed"));
       window.addEventListener("terroir:workspace-navigation", keep);
       await pick(picker, id(4));
-      expect(heard).toHaveBeenCalledExactlyOnceWith({ destination: "/" });
+      expect(heard).toHaveBeenCalledExactlyOnceWith({ destination: "/pilot/team" });
       expect(container.querySelector("select")).toBe(picker);
       expect(picker.value).toBe(id(1));
       expect((container.querySelector("input[type=email]") as HTMLInputElement).value).toBe("half@typed");
@@ -643,7 +645,7 @@ describe("leaving the Team page without dropping what was typed", () => {
         if (destination !== `${window.location.pathname}${window.location.search}`) event.preventDefault();
       };
       window.addEventListener("terroir:workspace-navigation", holdsOnChange);
-      try { await pick(picker, id(4)); } finally { window.removeEventListener("terroir:workspace-navigation", holdsOnChange); history.replaceState(null, "", "/"); }
+      try { await pick(picker, id(4)); } finally { window.removeEventListener("terroir:workspace-navigation", holdsOnChange); }
       expect(asked).toHaveBeenCalledExactlyOnceWith(`/pilot/team?businessId=${id(1)}&venueId=${id(2)}`);
       expect(picker.value).toBe(id(4));
     });
@@ -655,7 +657,7 @@ describe("leaving the Team page without dropping what was typed", () => {
       const watch = (event: Event) => asked((event as CustomEvent).detail);
       window.addEventListener("terroir:workspace-navigation", watch);
       try { await pick(picker, id(4)); } finally { window.removeEventListener("terroir:workspace-navigation", watch); }
-      expect(asked).toHaveBeenCalledExactlyOnceWith({ destination: "/" });
+      expect(asked).toHaveBeenCalledExactlyOnceWith({ destination: "/pilot/team" });
       expect(picker.value).toBe(id(4));
       expect(container.textContent).toContain("Second Table");
     });

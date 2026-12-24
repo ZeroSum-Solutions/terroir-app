@@ -50,7 +50,7 @@ export function StartClient() {
     return () => controller.abort();
   }, [sessionRevision]);
   if (state.kind === "loading" || (state.kind === "ready" && state.revision !== sessionRevision)) return <StartLoading />;
-  if (state.kind === "signed-out") return <section><h1 className={HEADING}>Sign in first</h1><p className="mt-md">Start by <Link href="/pilot" className="inline-flex min-h-11 items-center underline focus-ring">signing in</Link>.</p></section>;
+  if (state.kind === "signed-out") return <section><h1 className={HEADING}>Sign in first</h1><p className="mt-md">Start by <Link href="/pilot" onClick={guarded("/pilot")} className="inline-flex min-h-11 items-center underline focus-ring">signing in</Link>.</p></section>;
   if (state.kind !== "ready") return <section><h1 className={HEADING}>Your workspaces didn’t load</h1><p role="alert" className="mt-md">Reload to try again.</p></section>;
   const selected = selectedWorkspace(state.contexts, params);
   if (!selected) return <section><h1 className={HEADING}>Choose a workspace first</h1><div className="mt-md flex flex-wrap gap-sm">{state.contexts.map((context) => <Link className="inline-flex min-h-11 items-center rounded-pill border border-rule px-md focus-ring" key={workspaceKey(context)} href={workspaceHref("/pilot/start", context)} onClick={guarded(workspaceHref("/pilot/start", context), { onAllowed: () => setArrived(true) })}>{context.tenantName}{context.kind === "business" ? ` · ${context.venueName}` : " · Personal"}</Link>)}</div>{state.contexts.length === 0 ? <p className="mt-md">No workspace is assigned to this account.</p> : null}</section>;

@@ -118,8 +118,9 @@ function TeamAt({ link }: { link: ReturnType<typeof useLinkedPlace> }) {
           <label className="block text-control">Restaurant
             <SelectField className={INPUT} value={picked} disabled={changing} onChange={(event) => {
               // Picking another restaurant drops the panel and what was typed in it, so the screen is asked first.
+              // The address stays as it is, so the question names this page and not another workspace.
               const next = event.target.value;
-              if (requestWorkspaceNavigation(`/pilot/team?businessId=${encodeURIComponent(next)}`)) setBusinessId(next);
+              if (requestWorkspaceNavigation(`${window.location.pathname}${window.location.search}`)) setBusinessId(next);
             }}>
               {load.owned.map((item) => <option key={item.businessId} value={item.businessId}>{item.businessName}</option>)}
             </SelectField>
