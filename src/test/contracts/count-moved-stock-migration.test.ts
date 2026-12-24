@@ -13,7 +13,7 @@ const code = up.split("\n").filter(line => !line.startsWith("--")).join("\n");
 const INNER = "stock_internal.pilot_commit_count_before_moved_stock";
 const commit = code.slice(code.indexOf("create function public.pilot_commit_count"));
 const runbook = read("docs", "runbooks", "rebuild-release.md");
-const section = runbook.slice(runbook.indexOf("### Migration 0191"), runbook.indexOf("## Release approval checklist"));
+const section = runbook.slice(runbook.indexOf("### Migration 0191"), runbook.indexOf("### Migration 0196"));
 
 describe("migration 0191", () => {
   it("runs the count it wraps first, so a wrong account, an invalid command, a used key and a replay are answered as before", () => {

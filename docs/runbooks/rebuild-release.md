@@ -289,12 +289,26 @@ the place after it began, or when a newer count stands. Nothing is written for a
   database. `src/adapters/pilot/count-moved-stock-live.test.ts` needs the local stack and runs through `pnpm verify:phase`: it holds the
   venue row from a third connection and shows each stock command waiting for it, then races two counts. A skip is not a pass.
 
+### Migration 0196 on a database in use
+
+0196 does for the assistant's counts what 0191 does for a person's, from the moment the number is proposed and not only
+from the moment it is confirmed. It adds one table, `agent_count_baselines`, that no signed-in person can read, and changes no
+right or stored row. Confirming a count that can no longer be true shows it as out of date, as it already does when the
+counted bottles themselves changed. Nothing is written to stock, and the person asks for a new count.
+
+- **It needs 0191 and goes in after 0192 to 0195,** the numbers kept for the other count guards: `pnpm db:migrate` can't take a
+  lower number later.
+- **App and database can go in either order.** The answer is one the app already knows.
+- **A proposal made before it is confirmed by the old rule.** Reject the open count proposals from before it, or confirm them
+  only after looking at stock.
+- **The down file** puts the old commands back and drops the table. A proposal made under 0196 is then confirmed by the old rule.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190` and `0191`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191` and `0196`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.

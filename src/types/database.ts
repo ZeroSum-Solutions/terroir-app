@@ -134,6 +134,34 @@ export type Database = {
           },
         ]
       }
+      agent_count_baselines: {
+        Row: {
+          outside: Json
+          owner_tenant_id: string
+          proposal_id: string
+          standing: string[]
+        }
+        Insert: {
+          outside: Json
+          owner_tenant_id: string
+          proposal_id: string
+          standing: string[]
+        }
+        Update: {
+          outside?: Json
+          owner_tenant_id?: string
+          proposal_id?: string
+          standing?: string[]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "agent_count_baselines_proposal_id_owner_tenant_id_fkey"
+            columns: ["proposal_id", "owner_tenant_id"]
+            referencedRelation: "agent_proposals"
+            referencedColumns: ["id", "owner_tenant_id"]
+          },
+        ]
+      }
       agent_proposal_events: {
         Row: {
           actor_id: string

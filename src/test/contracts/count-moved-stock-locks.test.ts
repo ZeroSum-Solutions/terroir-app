@@ -47,8 +47,23 @@ describe("every stock writer takes the venue row before it reads or posts", () =
     expect(text.match(/g:=stock_internal\.lock_exact_count_scope\(p_tenant_id,p_venue_id\)/g)).toHaveLength(2);
   });
 
-  it("agent receipts, counts and their undo (0170, 0172) take the venue row before the writer", () => {
+  it("a sealed bottle's move (0167) takes the venue row before anything is read", () => {
+    const text = migration("0167_venue_sealed_placement.sql"), move = body(text, "public.pilot_commit_venue_place");
+    expect(lockMode(body(text, "stock_internal.lock_venue_place_scope"))).toMatch(/update$/);
+    expect(move).toContain("stock_internal.lock_venue_place_scope(");
+    expect(move.indexOf("lock_venue_place_scope(")).toBeLessThan(move.search(/ from public\./));
+  });
+
+  it("agent receipts, counts and their undo (0170, 0172, 0196) take the venue row before the writer", () => {
     expect(lockMode(body(migration("0170_agent_receiving_proposals.sql"), "agent_internal.lock_venue_authority"))).toBe("update");
+    const first = "agent_internal.lock_venue_authority(p_business_id,p_venue_id)";
+    for (const [file, names] of [["0172_agent_count_proposals.sql", ["count_propose", "count_confirm", "count_undo"]], ["0196_ask_count_baseline.sql", ["count_propose", "count_confirm"]]] as const) {
+      for (const name of names) {
+        const text = body(migration(file), `agent_internal.${name}`);
+        expect(text, `${file} ${name}`).toContain(first);
+        expect(text.indexOf(first), `${file} ${name}`).toBeLessThan(text.indexOf("from public.agent_proposals"));
+      }
+    }
   });
 
   it("0191 adds no lock of its own: its checks run inside the count command, after the lock was taken", () => {
