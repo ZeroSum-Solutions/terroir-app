@@ -68,6 +68,8 @@ create function pg_temp.closed() returns boolean language sql stable security de
 create function pg_temp.definer_and_path(p_fn text) returns text language sql stable security definer as $$select p.prosecdef::text||' '||coalesce(array_to_string(p.proconfig,','),'none') from pg_proc p where p.oid=p_fn::regprocedure$$;
 update public.scope_grants set can_service=true,can_place_sealed=true where id='f1536000-0000-4000-8000-000000000001';
 grant select on public.physical_bottles to authenticated;
+-- The receiving command itself also reads its accounts in the order they are stored: no index hides a lookup without a unit.
+set local enable_indexscan=off;set local enable_indexonlyscan=off;set local enable_bitmapscan=off;
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"f1531000-0000-4000-8000-000000000001","role":"authenticated"}',true);
 
