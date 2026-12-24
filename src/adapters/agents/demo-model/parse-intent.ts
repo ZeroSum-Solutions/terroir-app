@@ -62,8 +62,10 @@ const ML_SIZE = /^\s*(?:bottles?|btls?)\b|\b(?:bottles|btls|sealed|unopened|clos
 const YEAR_WORD = /(\b(?:19|20)\d{2}\s+)(?:vintage|release)\b(?=\s*(?:of\s+(?:this|that|these|it)\b|[.,;!?]|$))/gi;
 const HELP_PREFIX = /^\s*(?:help|hi|hello|hey|thanks|thank\s+you|\?)\b/i;
 const UNSUPPORTED_ACTION = /^\s*(?:order|transfer|delete|remove|pour|open|close|undo|confirm|reject)\b/i;
-const STOCK_SIGNAL = /\b(?:stock|inventory|on\s+hand|how\s+many|how\s+much|what(?:'s|s|\s+is)\s+here|what\s+do\s+we\s+have|do\s+we\s+have|any\b.+\bleft|in\s+bin|in\s+rack|in\s+cellar|in\s+bar|at\s+bin|at\s+rack|at\s+cellar|at\s+bar|bin|rack|cellar|bar|wine|wines|bottle|bottles|sealed|open|packages?|lots?|count)\b/i;
+const STOCK_SIGNAL = /\b(?:what(?:['’]?s|\s+is)\s+in\s+(?!stock\b|here\b)|stock|inventory|on\s+hand|how\s+many|how\s+much|what(?:'s|s|\s+is)\s+here|what\s+do\s+we\s+have|do\s+we\s+have|any\b.+\bleft|in\s+bin|in\s+rack|in\s+cellar|in\s+bar|at\s+bin|at\s+rack|at\s+cellar|at\s+bar|bin|rack|cellar|bar|wine|wines|bottle|bottles|sealed|open|packages?|lots?|count)\b/i;
 const OPEN_ONLY = /\bopen\b/i;
+/** "Open Road Syrah": a capitalised word after "Open" is a name, and "open" is a word in it. "Open bottles" and "open wines" are the state. */
+const OPEN_NAME = /\bOpen\s+(?!(?:bottles?|wines?|ones?|stock|packages?|lots?)\b)[A-Z]/;
 const NOT_OPEN_ONLY = /\b(?:sealed|unopened|closed)\b/i;
 const THIS_REF = /\b(?:this|selected|current)\b/i;
 const PLACE_CLAUSE = /\b(?:in|at)\s+(?!the\s+bottle\b|this\s+bottle\b|bottle\b|stock\b|hand\b|total\b)([^?,.;!]+)$/i;
@@ -82,7 +84,8 @@ export function normalizeText(text: string): string {
 export function tokenize(text: string): string[] {
   const normalized = normalizeText(text);
   if (!normalized) return [];
-  return normalized.split(" ").filter((word) => word.length > 0 && !STOP_WORDS.has(word));
+  const keep = OPEN_NAME.test(text) ? "open" : undefined;
+  return normalized.split(" ").filter((word) => word.length > 0 && (word === keep || !STOP_WORDS.has(word)));
 }
 
 export function tokenizePlace(text: string): string[] {
@@ -140,7 +143,7 @@ export function parseGuidedIntent(raw: string): GuidedIntent {
     }
   }
 
-  if (HELP_PREFIX.test(trimmed) || /\bwhat\s+can\s+you\s+do\b/i.test(trimmed) || UNSUPPORTED_ACTION.test(trimmed)) {
+  if (HELP_PREFIX.test(trimmed) || /\bwhat\s+can\s+you\s+do\b/i.test(trimmed) || (UNSUPPORTED_ACTION.test(trimmed) && !OPEN_NAME.test(trimmed))) {
     return { kind: "help" };
   }
 
@@ -157,7 +160,7 @@ export function parseGuidedIntent(raw: string): GuidedIntent {
       wineTokens: tokenize(winePart),
       placeTokens: tokenizePlace(placePart),
       isThisRef: THIS_REF.test(trimmed),
-      openOnly: OPEN_ONLY.test(trimmed) && !NOT_OPEN_ONLY.test(trimmed),
+      openOnly: OPEN_ONLY.test(trimmed) && !NOT_OPEN_ONLY.test(trimmed) && !OPEN_NAME.test(trimmed),
     };
   }
 
