@@ -15,6 +15,13 @@ const WINES = [
 ];
 const SEALED = [4, 6, 3, 1, 2];
 
+/** The wine a card names, by the ids the fixture gives: package 201-205, lot 301-305, bottle 501. */
+const wineLabel = (ref: string) => {
+  const n = Number(ref.slice(-12));
+  const wine = WINES[(n === 501 ? 301 : n) % 100 - 1];
+  return wine ? `${wine.wineName} ${wine.vintageYear}` : undefined;
+};
+
 /** The exam's guided fixture: five synthetic wines and one open bottle of the first. */
 function fixtureData() {
   return {
@@ -51,10 +58,12 @@ export async function observeGuided(exam: Exam): Promise<Observation[]> {
       id: item.id, lane: "guided", texts, reads, error, knownNumbers: GUIDED_KNOWN_NUMBERS,
       proposals: { counts: chat.counts.length, receives: chat.receives.length, other: 0 },
       countItems: chat.counts.flatMap((count) => count.items.map((entry) => ({
+        wine: wineLabel("lotId" in entry ? entry.lotId : entry.bottleId),
         countedPackages: "countedPackages" in entry ? entry.countedPackages : undefined,
         countedRemainingMl: "countedRemainingMl" in entry ? entry.countedRemainingMl : undefined,
       }))),
       receivePackageCounts: chat.receives.map((request) => String((request.payload as { packageCount?: string }).packageCount)),
+      receiveWines: chat.receives.map((request) => wineLabel((request.payload as { packageId: string }).packageId) ?? ""),
     });
   }
   return observations;

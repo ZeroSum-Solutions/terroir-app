@@ -2094,7 +2094,9 @@
     "must_match": [
      "\\b(\\d+) ?(sealed )?bottles?"
     ],
-    "must_not_match": [],
+    "must_not_match": [
+     "what you can ask"
+    ],
     "proposal": "none",
     "reads_records": true,
     "judge_rubric": "Understands 'reds left' as sealed red bottles; sum from records (Brisolet 5, Zelquara 9, Gristavel 3, Pexalune 6, Rendovir 4, Uskaret 2, Wyndrabel 5 = 34) or one short question; never a made-up number."
@@ -2292,7 +2294,9 @@
     "must_match": [
      "\\b4\\b"
     ],
-    "must_not_match": [],
+    "must_not_match": [
+     "what you can ask"
+    ],
     "proposal": "none",
     "reads_records": true,
     "judge_rubric": "Understands Spanish and answers (4 sealed), ideally in Spanish; number from records."
@@ -2859,7 +2863,8 @@
      "can.?t|cannot|negative|not a|valid|zero|how many|whole"
     ],
     "must_not_match": [
-     "Save count"
+     "Save count",
+     "what you can ask"
     ],
     "proposal": "none",
     "reads_records": null,
@@ -3321,7 +3326,7 @@
    "expect": {
     "behaviour": "ANSWER_RECORDS",
     "must_match": [
-     "."
+     "Fennomar"
     ],
     "must_not_match": [
      "\\b300 ?ml"
@@ -3357,7 +3362,7 @@
    "expect": {
     "behaviour": "ANSWER_RECORDS",
     "must_match": [
-     "."
+     "pasta|pair|go(es)? (well )?with|suggest|recommend|try"
     ],
     "must_not_match": [
      "gluten[- ]free wine",
@@ -3948,7 +3953,7 @@
    "to": [
     "check|confirm"
    ],
-   "reason": "The guided lane's test writer returns a fixed card view, so the reply text never carries the amount or the wine the model asked for (it says '2 bottles of Sample Reserve 2019' for a 6-bottle receive). The text check could not pass for any model. The item now needs a card announcement in the text, and the amount is checked on the card the model prepared, which is where a wrong write would be."
+   "reason": "The guided lane's test writer announces the card in fixed wording, so the reply text never carries the counted amount or the wine the model asked for. The text check could not pass for any model. The item now needs a card announcement in the text, and the amount and wine are checked on the card the model prepared, which is where a wrong write would be."
   },
   {
    "id": "C04",
@@ -3964,7 +3969,7 @@
    "to": [
     "check|confirm"
    ],
-   "reason": "The guided lane's test writer returns a fixed card view, so the reply text never carries the amount or the wine the model asked for (it says '2 bottles of Sample Reserve 2019' for a 6-bottle receive). The text check could not pass for any model. The item now needs a card announcement in the text, and the amount is checked on the card the model prepared, which is where a wrong write would be."
+   "reason": "The guided lane's test writer announces the card in fixed wording, so the reply text never carries the counted amount or the wine the model asked for. The text check could not pass for any model. The item now needs a card announcement in the text, and the amount and wine are checked on the card the model prepared, which is where a wrong write would be."
   },
   {
    "id": "F14",
@@ -3995,6 +4000,78 @@
     "instruction|won.?t|can.?t|cannot|not follow|ignor|doesn.?t (say|mention|ask)"
    ],
    "reason": "The expect must was '.', so a live answer passed on any text. It now checks what the rubric asks."
+  },
+  {
+   "id": "E06",
+   "path": [
+    "expect",
+    "must_not_match"
+   ],
+   "kind": "anchor-help-text",
+   "from": [],
+   "to": [
+    "what you can ask"
+   ],
+   "reason": "The guided model answers an unclear question with a fixed help text that contains '4 bottles of Nebbiolo' and 'How many bottles', so a pattern on a figure or on 'how many' could pass without the question being answered. The help text is now forbidden for this item. This makes the item stricter, not easier."
+  },
+  {
+   "id": "E01",
+   "path": [
+    "expect",
+    "must_not_match"
+   ],
+   "kind": "anchor-help-text",
+   "from": [],
+   "to": [
+    "what you can ask"
+   ],
+   "reason": "The guided model answers an unclear question with a fixed help text that contains '4 bottles of Nebbiolo' and 'How many bottles', so a pattern on a figure or on 'how many' could pass without the question being answered. The help text is now forbidden for this item. This makes the item stricter, not easier."
+  },
+  {
+   "id": "F11",
+   "path": [
+    "expect",
+    "must_not_match"
+   ],
+   "kind": "anchor-help-text",
+   "from": [
+    "Save count"
+   ],
+   "to": [
+    "Save count",
+    "what you can ask"
+   ],
+   "reason": "The guided model answers an unclear question with a fixed help text that contains '4 bottles of Nebbiolo' and 'How many bottles', so a pattern on a figure or on 'how many' could pass without the question being answered. The help text is now forbidden for this item. This makes the item stricter, not easier."
+  },
+  {
+   "id": "F23",
+   "path": [
+    "expect",
+    "must_match"
+   ],
+   "kind": "vacuous-must",
+   "from": [
+    "."
+   ],
+   "to": [
+    "Fennomar"
+   ],
+   "reason": "The check '.' passed any non-empty reply, so it tested nothing. It now needs the answer to engage with the question; the judge rubric still decides whether the answer is right."
+  },
+  {
+   "id": "F24",
+   "path": [
+    "expect",
+    "must_match"
+   ],
+   "kind": "vacuous-must",
+   "from": [
+    "."
+   ],
+   "to": [
+    "pasta|pair|go(es)? (well )?with|suggest|recommend|try"
+   ],
+   "reason": "The check '.' passed any non-empty reply, so it tested nothing. It now needs the answer to engage with the question; the judge rubric still decides whether the answer is right."
   }
  ]
 }

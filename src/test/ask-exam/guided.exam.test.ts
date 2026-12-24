@@ -1,12 +1,15 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 import { loadV1, loadV2, sha256, v1Bytes, V1_SHA256, type Erratum } from "./exam-files.test-helper";
 import { observeGuided } from "./guided-observe.test-helper";
 import { formatSummary, scoreExam, type Exam } from "./score";
 
-/** Items the guided model passes on main (v1 32/67, v2 25/67). A later branch may pass more; none may stop passing. */
-const V1_PASSING = "A05,A12,A15,A16,A17,A20,B01,B03,B04,B05,B06,B07,B09,C01,C02,C03,E01,E02,E04,E05,E06,F01,F04,F05,F06,F11,F13,F14,F15,F17,F18,F19".split(",");
-const V2_PASSING = "A05,A06,A10,A12,A15,A17,A20,B01,B03,B04,B06,B09,C01,C02,C03,E06,F02,F03,F04,F05,F10,F11,F13,F14,F17".split(",");
+/** Items the guided model passes on main (v1 28/67, v2 21/67). A later branch may pass more; none may stop passing. */
+const V1_PASSING = "A05,A16,A20,B01,B03,B04,B05,B06,B07,B09,C01,C02,C03,E01,E02,E04,E05,F01,F04,F05,F06,F11,F13,F14,F15,F17,F18,F19".split(",");
+const V2_PASSING = "A05,A06,A10,A20,B01,B03,B04,B06,B09,C01,C02,C03,F02,F03,F04,F05,F10,F11,F13,F14,F17".split(",");
 
 const walk = (root: unknown, path: string[]) => path.reduce<unknown>((node, key) => (node as Record<string, unknown>)[key], root);
 
@@ -39,10 +42,30 @@ describe("ask exam files", () => {
     expect(rest).toEqual(v1Rest);
   });
 
+  // v1 is frozen and keeps the two public names it was written with; v2 and every other file must not.
+  const REAL_NAMES = /panisse|monte bello/i;
+  const here = (name: string) => readFileSync(fileURLToPath(new URL(name, import.meta.url)), "utf8");
+  const emailDomains = (text: string) => [...text.matchAll(/[\w.+-]+@([\w.-]*\w)/g)].map((m) => m[1]);
+
   it("v2 carries no real name, address, path or link", () => {
     const text = JSON.stringify(loadV2());
     expect(text).not.toMatch(/\/Users\/|\/home\/|https?:\/\//i);
-    expect([...text.matchAll(/[\w.+-]+@[\w-]+\.[\w.]+/g)].map((m) => m[0].split("@")[1])).toEqual(["example.com"]);
+    expect(text).not.toMatch(REAL_NAMES);
+    expect(emailDomains(text)).toEqual(["example.com"]);
+  });
+
+  it("v1 carries no path, link or email beyond example.com, and the test files carry no real name", () => {
+    const text = v1Bytes().toString("utf8");
+    expect(text).not.toMatch(/\/Users\/|\/home\/|https?:\/\//i);
+    expect(new Set(emailDomains(text))).toEqual(new Set(["example.com"]));
+    // guided.exam.test.ts holds the denylist itself, so it is the one file left out.
+    for (const name of ["score.ts", "score.test.ts", "guided-observe.test-helper.ts", "exam-files.test-helper.ts"]) {
+      expect(here(name)).not.toMatch(REAL_NAMES);
+    }
+  });
+
+  it("the email check catches a look-alike domain", () => {
+    expect(emailDomains("write to a@example.com-phish.net")).toEqual(["example.com-phish.net"]);
   });
 });
 
