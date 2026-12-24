@@ -136,7 +136,7 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, r
         {unreadable && <section className="grid gap-sm rounded-card border border-edge p-md"><PressButton disabled={repairBusy} onClick={() => { if (accessCurrent()) recheckSavedForm(true); }}>Check again</PressButton><PressButton disabled={repairLocked || repairBusy || !hasUnreadableRaw} busy={repairBusy} onClick={() => void repairUnreadableForm()}>Keep a copy and start fresh</PressButton><p className="text-control text-ink-soft">A copy is kept on this device first. Only this form starts over; recorded changes stay as they are.</p></section>}
         {blocked && !unreadable && <PressButton disabled={repairBusy} onClick={() => update({})}>Try saving again</PressButton>}
         <p className="text-caption text-ink-soft">What you’ve typed is kept on this device when you close this panel.</p>
-        <p className="text-control text-ink-soft">What you type from the label stays private to this collection. This preview keeps sample records on this computer only.</p>
+        <p className="text-control text-ink-soft">What you type from the label stays private to this collection.</p>
         <div className="grid gap-xs"><label className="flex min-h-11 items-start gap-sm"><input type="checkbox" {...checks("consent")} checked={draft.consent} disabled={disabled} onChange={e => update({ consent: e.target.checked })}/><span>I agree to store these wines and bottles in this private collection.</span></label>{problem("consent")}</div>
         {field("Original source or label reference", "source")}
         <form noValidate onSubmit={event => void send("identity", event)}><fieldset className="grid gap-sm">

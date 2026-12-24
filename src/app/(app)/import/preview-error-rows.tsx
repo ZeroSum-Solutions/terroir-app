@@ -170,7 +170,7 @@ function RowFixItem({
       <div className="flex items-center gap-xs">
         <span>{label}</span>
         {!disabled && live.state === "valid" && (
-          <span className="inline-flex items-center gap-2xs text-primary">
+          <span className="inline-flex items-center gap-2xs text-ready-ink">
             <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
             Fixed
           </span>

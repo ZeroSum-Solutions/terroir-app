@@ -1,10 +1,10 @@
 let sessionSenderId: string | undefined;
 function sessionSender(): string { return sessionSenderId ??= crypto.randomUUID(); }
 
-/** Route owners may refuse a transition if their recovery store cannot retain it. */
-export function requestWorkspaceNavigation(destination: string): boolean {
+/** Route owners may refuse a transition if their recovery store cannot retain it. `asked`: Ask has already said what it would lose, and the person goes anyway. */
+export function requestWorkspaceNavigation(destination: string, { asked = false } = {}): boolean {
   return window.dispatchEvent(new CustomEvent("terroir:workspace-navigation", {
-    cancelable: true, detail: { destination },
+    cancelable: true, detail: asked ? { destination, asked } : { destination },
   }));
 }
 

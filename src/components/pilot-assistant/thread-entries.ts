@@ -18,14 +18,15 @@ export function entryFromTurnResponse(personText: string, data: TurnSuccessData,
       reloadedProposal: data.turn.proposalId ? { id: data.turn.proposalId, status: null } : undefined,
     };
   }
-  const { result } = data;
+  const { result } = data, readStateBadge = classifyReadStateBadge(result);
   return {
     id,
     asOf,
     turn: data.conversation.turn,
     personText,
     replyText: data.message,
-    readStateBadge: classifyReadStateBadge(result),
+    readStateBadge,
+    fresh: readStateBadge !== "unavailable" || undefined,
     evidence: result.kind === "answer" ? result.evidence : undefined,
     proposal: result.kind === "proposal" ? result.proposal : undefined,
   };

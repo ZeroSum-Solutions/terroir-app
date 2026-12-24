@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { END_OTHER_SESSIONS, newPasswordProblem, OTHER_SIGN_INS, RECOVERY_REFUSALS, type RecoveryRefusal } from "@/app/api/pilot/session/recovery/recovery-messages";
 import { ACCESS_LINGERS, NEW_PASSWORD_MIN } from "@/lib/pilot/account-contract";
 import { announcePilotSessionChange, askOtherTabsToRecheck } from "@/lib/pilot/navigation-events";
-import { FormError, inputClassName, labelClassName, linkClassName, primaryClassName, SubmitButton } from "../auth-ui";
+import { FormError, authHeadingClassName, inputClassName, labelClassName, linkClassName, primaryClassName, SubmitButton } from "../auth-ui";
 import { postRecovery } from "../recovery-client";
 import { takeLinkToken } from "./link-token";
 
@@ -23,8 +23,7 @@ const ENDED_HEADING: Partial<Record<RecoveryRefusal, string>> = {
   PASSWORD_SAME: "Sign in with that password", PASSWORD_UNCONFIRMED: "Try signing in", ACCOUNT_BLOCKED: "This account can't be used",
 };
 const SIGN_IN_FIRST: ReadonlySet<RecoveryRefusal> = new Set(["PASSWORD_SAME", "PASSWORD_UNCONFIRMED", "ACCOUNT_BLOCKED"]);
-const headingClassName = "font-serif text-heading-sm tracking-tight text-ink outline-none";
-const bodyClassName = "mt-xs text-body-sm text-ink-soft";
+const bodyClassName = "mt-md text-control text-ink-soft";
 
 export function ResetSteps() {
   const [step, setStep] = useState<Step>({ name: "checking" });
@@ -113,7 +112,7 @@ export function ResetSteps() {
   if (step.name === "checking") {
     return (
       <>
-        <h1 ref={heading} tabIndex={-1} className={headingClassName}>Set a new password</h1>
+        <h1 ref={heading} tabIndex={-1} className={authHeadingClassName}>Set a new password</h1>
         <noscript><p className={bodyClassName}>This page needs JavaScript. Turn it on, then open the link in your email again.</p></noscript>
         <a href="/login" className={`mt-sm ${linkClassName}`}>Back to sign in</a>
       </>
@@ -124,7 +123,7 @@ export function ResetSteps() {
     const describedBy = error ? "reset-hint reset-error" : "reset-hint";
     return (
       <>
-        <h1 ref={heading} tabIndex={-1} className={headingClassName}>Choose a new password</h1>
+        <h1 ref={heading} tabIndex={-1} className={authHeadingClassName}>Choose a new password</h1>
         <p className={bodyClassName}>The link works once, so finish on this device. {OTHER_SIGN_INS}</p>
         <form ref={form} action="/login/reset" method="post" onSubmit={save} aria-busy={pending} className="mt-lg flex flex-col gap-md">
           <div className="flex flex-col gap-xs">
@@ -152,7 +151,7 @@ export function ResetSteps() {
   if (step.name === "done") {
     return (
       <>
-        <h1 ref={heading} tabIndex={-1} className={headingClassName}>Your password is changed</h1>
+        <h1 ref={heading} tabIndex={-1} className={authHeadingClassName}>Your password is changed</h1>
         <p className={bodyClassName}>
           {step.signedOut ? `Sign in with the new one. ${ACCESS_LINGERS}` : `We couldn't confirm that every device was signed out. To do that, ${END_OTHER_SESSIONS}.`}
         </p>
@@ -163,7 +162,7 @@ export function ResetSteps() {
 
   return (
     <>
-      <h1 ref={heading} tabIndex={-1} className={headingClassName}>{step.heading}</h1>
+      <h1 ref={heading} tabIndex={-1} className={authHeadingClassName}>{step.heading}</h1>
       <p className={bodyClassName}>{step.message}</p>
       {step.signIn ? (
         <>

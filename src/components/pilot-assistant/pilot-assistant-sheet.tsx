@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
-import { ArrowUp, ChevronRight, ClipboardCheck, GlassWater, History, Plus, RotateCcw, Sparkles, Square, Wine, X } from "lucide-react";
+import { flushSync } from "react-dom";
+import { ArrowUp, History, Plus, RotateCcw, Sparkles, Square, X } from "lucide-react";
+import { BrandMark } from "@/components/terroir-ui/brand/brand-mark";
 
 import type { AssistantEntityContext, AssistantScope, PastChat } from "./assistant-api";
 import { AssistantMessages } from "./assistant-messages";
@@ -9,6 +11,8 @@ import { AssistantThreadItem } from "./assistant-thread-item";
 import { AssistantPendingItem } from "./assistant-pending-item";
 import { ContextChip, ResendContext, resendAbout } from "./context-chip";
 import { EarlierTurns } from "./earlier-turns";
+import { LeaveGuard, type Hold, type SheetLeaving } from "./leave-guard";
+import { LeaveLink } from "./leave-link";
 import { PastChats } from "./past-chats";
 import type { RemovedEntity } from "./turn-attempt";
 import { useAssistantConversation } from "./use-assistant-conversation";
@@ -17,9 +21,9 @@ import past from "./past-chats.module.css";
 import styles from "./pilot-assistant.module.css";
 
 const STARTER_PROMPTS = [
-  { prompt: "What's in stock here?", title: "What's in stock here?", chip: "In stock", subtitle: "Every wine, how many bottles, and where they are", icon: Wine },
-  { prompt: "Which bottles are open?", title: "Which bottles are open?", chip: "Open bottles", subtitle: "Open bottles and how much is left in each", icon: GlassWater },
-  { prompt: "Why are we short?", title: "Why are we short?", chip: "Why are we short?", subtitle: "Where the last count and the records don’t agree", icon: ClipboardCheck },
+  { prompt: "What's in stock here?", title: "What's in stock here?", chip: "In stock" },
+  { prompt: "Which bottles are open?", title: "Which bottles are open?", chip: "Open bottles" },
+  { prompt: "Why are we short?", title: "Why are we short?", chip: "Why are we short?" },
 ] as const;
 
 const AFRESH = " Start a new chat to ask about what’s on screen now.";
@@ -28,6 +32,8 @@ export type PilotAssistantSheetProps = {
   scope: AssistantScope;
   route: string;
   selectedEntity?: AssistantEntityContext | null;
+  /** The venue's Service screen, when this person may use it. */
+  serviceHref?: string;
   /** Offers a way to ask without what is chosen on screen. */
   onDropEntity?: () => void;
   /** What was dropped, until a question asked without it is answered: `onDropUsed` then gives the same object back. */
@@ -39,10 +45,12 @@ export type PilotAssistantSheetProps = {
   onOpenChange?: (open: boolean) => void;
   /** False while the panel around this sheet is hidden, when nothing can be scrolled into place. */
   visible?: boolean;
+  /** Which places would close this sheet for good, and how to show it before that happens. */
+  leaving?: SheetLeaving;
 };
 
 export function PilotAssistantSheet({
-  scope, route, selectedEntity = null, onDropEntity, dropped = null, onDropUsed, onProposalChanged, open, defaultOpen = true, onOpenChange, visible = true,
+  scope, route, serviceHref, selectedEntity = null, onDropEntity, dropped = null, onDropUsed, onProposalChanged, open, defaultOpen = true, onOpenChange, visible = true, leaving,
 }: PilotAssistantSheetProps) {
   const headingId = useId();
   const inputId = useId();
@@ -62,6 +70,10 @@ export function PilotAssistantSheet({
     const noteId = resendAbout(again, onScreen) === null ? undefined : own ? `${boxNoteId}-${index}` : boxNoteId;
     return { ...starter, noteId, again: own ? again : null };
   });
+  // What only a proposal's own card holds, by its entry.
+  const [holding, setHolding] = useState<Readonly<Record<string, "deciding" | "note" | null>>>({});
+  const held = Object.values(holding);
+  const hold: Hold | null = state.unsent ? "unsent" : state.unanswered || state.busy ? "unanswered" : held.includes("deciding") ? "deciding" : held.includes("note") ? "note" : null;
   const [pastOpen, setPastOpen] = useState(false);
   // Where New chat was chosen: the last chat is offered only until then.
   const [startedAfreshIn, setStartedAfreshIn] = useState<string | null>(null);
@@ -97,11 +109,16 @@ export function PilotAssistantSheet({
     return gone;
   }
 
-  function startNewChat() {
-    setPastOpen(false);
-    chats.clearProblem();
-    setStartedAfreshIn(scope.venueId);
-    state.newChat();
+  function startNewChat(event: MouseEvent) {
+    // The message box may be behind Past chats, where it can't take focus, so it is shown first.
+    flushSync(() => {
+      setPastOpen(false);
+      chats.clearProblem();
+      setStartedAfreshIn(scope.venueId);
+      state.newChat();
+    });
+    // The button leaves with the old chat. A tap must not bring up a phone's keyboard.
+    if (event.detail === 0) inputRef.current?.focus();
   }
 
   useEffect(() => {
@@ -141,6 +158,11 @@ export function PilotAssistantSheet({
     thread.scrollTop += turn.getBoundingClientRect().top - thread.getBoundingClientRect().top - 12;
     placedAt.current = thread.scrollTop;
   }, [latestTurn, threadShown]);
+
+  // The mark settles once for an answer that arrives in sight, never for a chat read back or a sheet opened again.
+  const freshId = state.entries.findLast((entry) => entry.fresh)?.id ?? null, [settledId, setSettledId] = useState<string | null>(null);
+  if (freshId !== settledId && !(visible && isOpen)) setSettledId(freshId);
+  const settling = !pending && freshId !== null && freshId !== settledId && freshId === state.entries.at(-1)?.id;
 
   function send(text: string) {
     chats.clearProblem();
@@ -182,6 +204,13 @@ export function PilotAssistantSheet({
   const isEmpty = state.entries.length === 0 && !pending;
   const lastChat = isEmpty && !state.conversationId && startedAfreshIn !== scope.venueId ? chats.chats[0] : undefined;
 
+  // Ask can't pour, open or close a bottle, so it leads to the screen that can.
+  const handOff = serviceHref ? (
+    <LeaveLink href={serviceHref} screen="Service" className={styles.handOff} hold={hold} shown={threadShown} onLeave={() => onOpenChange?.(false)}>
+      Pour, open or close on Service
+    </LeaveLink>
+  ) : null;
+
   return (
     <section
       className={styles.sheet}
@@ -190,8 +219,8 @@ export function PilotAssistantSheet({
     >
       <header className={styles.header}>
         <div className={styles.headerTop}>
-          <div className={styles.statusPill}>
-            <span className={styles.orbMini} aria-hidden="true" />
+          <div className={styles.statusPill} onAnimationEnd={() => setSettledId(freshId)}>
+            <BrandMark state={settling ? "done" : "still"} className={styles.headerMark} />
             <h2 id={headingId} className={styles.title}>Ask Terroir</h2>
           </div>
 
@@ -199,6 +228,8 @@ export function PilotAssistantSheet({
             <button ref={pastButtonRef} type="button" className={styles.iconButton} onClick={() => (pastOpen ? closePast() : openPast())} aria-expanded={pastOpen} aria-label="Past chats" title="Past chats">
               <History className={styles.icon} aria-hidden="true" />
             </button>
+            {/* An empty chat has nothing to reload or leave. */}
+            {state.conversationId || state.canStartNew || locked ? <>
             <button type="button" className={styles.iconButton} onClick={() => void state.reload()} disabled={!state.conversationId || locked} aria-label="Reload chat" title="Reload chat">
               <RotateCcw className={styles.icon} aria-hidden="true" />
             </button>
@@ -206,6 +237,7 @@ export function PilotAssistantSheet({
               <Plus className={styles.icon} aria-hidden="true" />
               <span className={past.newChatLabel}>New chat</span>
             </button>
+            </> : null}
             {onOpenChange ? (
               <button type="button" className={styles.iconButton} onClick={() => setSheetOpen(false)} aria-label="Close Ask Terroir">
                 <X className={styles.icon} aria-hidden="true" />
@@ -220,6 +252,7 @@ export function PilotAssistantSheet({
         </div>
       </header>
 
+      <LeaveGuard hold={hold} leaving={leaving} shown={visible && isOpen} onLeave={() => onOpenChange?.(false)} />
       <AssistantMessages state={state} chats={chats} onScreen={onScreen} pastOpen={pastOpen} onOpenPast={openPast} />
       {pastOpen ? (
         <PastChats status={chats.status} chats={chats.chats} message={chats.message} venueLabel={venueLabel} openId={state.conversationId}
@@ -231,49 +264,20 @@ export function PilotAssistantSheet({
       <div ref={threadRef} className={styles.threadWrap} role="log" aria-live="polite" aria-label="Ask Terroir conversation">
         {isEmpty ? (
           <div className={styles.heroWrap}>
-            <div className={styles.orbBadge} aria-hidden="true">
-              <Sparkles className={styles.orbIcon} strokeWidth={1.9} />
-            </div>
-            <div className={styles.heroCopy}>
-              <h3 className={styles.heroTitle}>What&apos;s on your mind in the cellar?</h3>
-              <p className={styles.emptyState}>
-                Ask what’s in stock or what’s open at <strong>{venueLabel}</strong>, or tell me what you counted or received. Stock only changes when you confirm.
-              </p>
-            </div>
-            <div className={styles.starterGrid} role="group" aria-label="Quick starter questions">
+            <h3 className={styles.heroTitle}>What do you need?</h3>
+            <div className={styles.starterList} role="group" aria-label="Quick starter questions">
               {lastChat ? (
-                <button type="button" className={styles.starterCard} disabled={locked} onClick={() => openChat(lastChat)}>
-                  <span className={styles.starterIconBox} aria-hidden="true">
-                    <History className={styles.icon} />
-                  </span>
-                  <span className={styles.starterBody}>
-                    <span className={styles.starterTitle}>Continue newest chat</span>
-                    <span className={styles.starterSubtitle}>{lastChat.firstQuestion}</span>
-                  </span>
-                  <ChevronRight className={styles.starterArrow} aria-hidden="true" />
+                <button type="button" className={styles.starterRow} disabled={locked} onClick={() => openChat(lastChat)}>
+                  <span>Continue newest chat</span>
+                  <span className={styles.starterNote}>{lastChat.firstQuestion}</span>
                 </button>
               ) : null}
-              {starters.map(({ prompt, title, subtitle, icon: Icon, noteId }) => (
-                <button
-                  key={prompt}
-                  type="button"
-                  className={styles.starterCard}
-                  aria-label={title}
-                  aria-describedby={noteId}
-                  disabled={locked}
-                  onClick={() => send(prompt)}
-                >
-                  <span className={styles.starterIconBox} aria-hidden="true">
-                    <Icon className={styles.icon} />
-                  </span>
-                  <span className={styles.starterBody}>
-                    <span className={styles.starterTitle}>{title}</span>
-                    <span className={styles.starterSubtitle}>{subtitle}</span>
-                  </span>
-                  <ChevronRight className={styles.starterArrow} aria-hidden="true" />
-                </button>
+              {starters.map(({ prompt, title, noteId }) => (
+                <button key={prompt} type="button" className={styles.starterRow} aria-label={title} aria-describedby={noteId} disabled={locked} onClick={() => send(prompt)}>{title}</button>
               ))}
             </div>
+            {handOff}
+            <p className={styles.emptyState}>Stock only changes after someone confirms.</p>
           </div>
         ) : (
           <>
@@ -288,10 +292,15 @@ export function PilotAssistantSheet({
                 onLeave={() => onOpenChange?.(false)}
                 asking={state.busy}
                 unanswered={state.unanswered}
+                hold={hold}
+                onHolding={(id, now) => setHolding((all) => ((all[id] ?? null) === now ? all : { ...all, [id]: now }))}
+                shown={threadShown}
               />
             ))}
             {pending ? <AssistantPendingItem question={pending} stopping={state.stopping} /> : null}
           </ol>
+          {/* A question on its way could be lost, so the link waits for its answer. */}
+          {state.busy ? null : handOff}
           </>
         )}
       </div>

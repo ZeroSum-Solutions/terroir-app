@@ -49,7 +49,7 @@ describe("authenticated workspace navigation", () => {
     expect([...personalContainer.querySelectorAll("nav a")].map((link) => link.textContent))
       .toEqual(["Collection", "Discover"]);
   });
-  it("exposes a subtle Sample tour link when signed out and omits global Ask on /pilot/tour and /pilot/design", async () => {
+  it("exposes a subtle Sample tour link when signed out and leaves the tour to its own header", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 401 })));
     const signedOut = await mount();
     expect(signedOut.querySelector('a[href="/pilot/tour"]')?.textContent).toBe("Sample tour");
@@ -59,12 +59,7 @@ describe("authenticated workspace navigation", () => {
     stubWorkspaces(Response.json({ contexts: [venue] }));
     route.pathname = "/pilot/tour";
     const tour = await mount();
-    expect(tour.querySelector('[data-testid="global-ask-trigger"]')).toBeNull();
-    expect(tour.querySelector('a[href="/pilot/tour"]')).toBeNull();
-
-    route.pathname = "/pilot/design";
-    const design = await mount();
-    expect(design.innerHTML).toBe("");
+    expect(tour.innerHTML).toBe("");
   });
   it("lets an unsafe recovery store cancel a workspace switch", async () => {
     stubWorkspaces(Response.json({ contexts: [venue, personal] }));
@@ -74,6 +69,13 @@ describe("authenticated workspace navigation", () => {
       await act(async () => { const select = container.querySelector("select")!; select.value = `personal:${personal.tenantId}:personal`; select.dispatchEvent(new Event("change", { bubbles: true })); });
       expect(route.push).not.toHaveBeenCalled();
     } finally { window.removeEventListener("terroir:workspace-navigation", refuse); }
+  });
+  it.each([["/pilot", "/pilot"], ["/pilot/service", "/pilot/collection"]])("on %s, switching workspace opens %s", async (pathname, opens) => {
+    stubWorkspaces(Response.json({ contexts: [venue, personal] })); route.pathname = pathname;
+    const container = await mount();
+    expect(container.querySelector('a[href^="/pilot/start?"]')?.textContent).toBe("Personalize");
+    await act(async () => { const select = container.querySelector("select")!; select.value = `personal:${personal.tenantId}:personal`; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(route.push).toHaveBeenCalledExactlyOnceWith(`${opens}?tenantId=${personal.tenantId}`);
   });
   it("keeps the focused section link mounted across same-session navigation", async () => {
     let resolve!: (response: Response) => void;

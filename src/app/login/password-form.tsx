@@ -80,6 +80,10 @@ export function PasswordForm({ nextPath, initialError, footer, passwordReset = f
 
   return (
     <form action="/login" method="post" onSubmit={signIn} className="flex flex-col gap-md" aria-busy={pending}>
+      {/* This space is always kept, so a message moves neither the fields nor the button. */}
+      <div className="flex min-h-[4.25rem] flex-col justify-end">
+        {error && <FormError id="login-error">{error}</FormError>}
+      </div>
       <div className="flex flex-col gap-xs">
         <label htmlFor="login-email" className={labelClassName}>Work email</label>
         <input id="login-email" type="email" name="email" autoComplete="email" inputMode="email" required autoCapitalize="none" spellCheck={false}
@@ -97,7 +101,6 @@ export function PasswordForm({ nextPath, initialError, footer, passwordReset = f
           </button>
         </div>
       </div>
-      {error && <FormError id="login-error">{error}</FormError>}
       <SubmitButton pending={pending} pendingLabel="Signing in…">Sign in</SubmitButton>
       {footer}
       {passwordReset && <a href="/login/forgot" className={`${linkClassName} self-start`}>Forgot your password?</a>}

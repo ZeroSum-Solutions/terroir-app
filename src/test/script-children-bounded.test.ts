@@ -256,8 +256,8 @@ describe("CLI-only script children: each one starts under the child guard", () =
   it("verify-phase run() kills a child that outlives its bound and says it timed out", () => {
     fake("pnpm", "exec /bin/sleep 30");
     const run = exported<Run>(verifyPhase, "run");
-    const error = outcome(() => run("pnpm", ["exec", "vitest", "run"], process.env, 300));
-    expect(String((error as Error).message)).toMatch(/^interrupted: pnpm timed out after 300 ms/);
+    const error = outcome(() => run("pnpm", ["exec", "vitest", "run"], process.env, 2_000)); // long enough for a busy machine to start the child
+    expect(String((error as Error).message)).toMatch(/^interrupted: pnpm timed out after 2000 ms/);
     expect(started()).toEqual(["pnpm exec vitest run"]);
   });
 

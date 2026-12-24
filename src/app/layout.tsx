@@ -1,8 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { connection } from "next/server";
-import "./lit-rack-fonts.css";
+import "./fonts.css";
 import "./globals.css";
-import "./lit-rack.css";
+import "./shell.css";
 import { LAYOUT_SCRIPT } from "@/lib/security/inline-scripts";
 import { THEME_COLORS } from "@/lib/theme/theme-colors";
 
@@ -17,6 +17,7 @@ export const metadata: Metadata = {
     title: "Terroir",
     statusBarStyle: "default",
   },
+  other: { "design-source": "Stash House: Vintry in motion, m_e8b2445765fc4bb28c4e54a07cd932ea, revision 2" },
 };
 
 export const viewport: Viewport = {
@@ -45,9 +46,6 @@ export default async function RootLayout({
       className="h-full overflow-x-clip"
       suppressHydrationWarning
     >
-      <head>
-        {["geist-normal-latin.woff2", "newsreader-normal-latin.woff2", "geist-mono-normal-latin.woff2"].map((font) => <link key={font} rel="preload" href={`/terroir-v3/fonts/${font}`} as="font" type="font/woff2" crossOrigin="anonymous" />)}
-      </head>
       <body className="min-h-full">
         <script dangerouslySetInnerHTML={{ __html: LAYOUT_SCRIPT }} />
         {children}

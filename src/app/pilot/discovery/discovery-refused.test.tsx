@@ -7,6 +7,7 @@ import { emitProposalChanged } from "@/lib/pilot/assistant-events";
 vi.mock("next/navigation",()=>({useRouter:()=>({push:vi.fn()})}));
 vi.mock("motion/react",()=>{const element=(tag:string)=>function MockMotion(props:Record<string,unknown>){const {children,initial:_i,layout:_l,layoutId:_id,layoutDependency:_d,animate:_a,transition:_t,whileTap:_w,...dom}=props;return createElement(tag,dom,children as ReactNode);};return{motion:{button:element("button"),section:element("section"),span:element("span")}};});
 import { DiscoveryClient } from "./discovery-client";
+import { reveal } from "./reveal.test-helper";
 const workspace={scope,title:"Authorized venue",observedAt:"2026-10-11T12:00:00Z",canAssertFacts:true,providerStatus:"configured",candidates:[candidate]};
 let root:Root;let container:HTMLDivElement;let status:number|null;let reads:number;/** Holds the next answer until it is called. */let hold:boolean;let release:()=>void;
 const key=adviceStorageKey(scope);const checked=()=>Response.json({scope,packageId:candidate.packageId,checkedAt:new Date().toISOString(),available:true,sealedPackages:7,openBottles:0,destination:`/pilot/service?businessId=${scope.tenantId}&venueId=${scope.venueId}`,seller:"unavailable"});
@@ -16,11 +17,11 @@ beforeEach(async()=>{localStorage.clear();(globalThis as typeof globalThis&{IS_R
   if(!hold)return answer();hold=false;return new Promise<Response>(done=>{release=()=>done(answer());});}));
  container=document.createElement("div");document.body.append(container);root=createRoot(container);await act(async()=>root.render(<DiscoveryClient/>));expect(container.textContent).toContain(candidate.wineName);});
 afterEach(async()=>{await act(async()=>root.unmount());document.body.innerHTML="";vi.restoreAllMocks();vi.unstubAllGlobals();});
-async function click(label:string){const b=[...container.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent===label);if(!b)throw new Error(`Missing ${label}`);await act(async()=>b.click());}
+async function click(label:string){const b=[...container.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent===label);if(!b)throw new Error(`Missing ${label}`);await reveal(b);await act(async()=>b.click());}
 const actions:[string,()=>Promise<void>][]=[
  ["a stock check",()=>click("Check stock again")],
  ["a refresh behind the screen",()=>act(async()=>emitProposalChanged({businessId:scope.tenantId,venueId:scope.venueId!}))],
- ["a request for advice",async()=>{const words=container.querySelector("textarea")!;await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(words,"Dinner");words.dispatchEvent(new Event("input",{bubbles:true}));});await act(async()=>container.querySelector<HTMLInputElement>('article input[type="checkbox"]')!.click());await act(async()=>container.querySelector<HTMLInputElement>('input[aria-label="Consent to share this request with Typesafe JEV"]')!.click());await click("Get advice");}],
+ ["a request for advice",async()=>{const words=await reveal(container.querySelector("textarea")!);await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(words,"Dinner");words.dispatchEvent(new Event("input",{bubbles:true}));});for(const box of ['article input[type="checkbox"]','input[aria-label="Consent to share this request with Typesafe JEV"]']){const e=await reveal(container.querySelector<HTMLInputElement>(box)!);await act(async()=>e.click());}await click("Get advice");}],
  ["the check before leaving",async()=>{const real=status;status=null;const wait=hold;hold=false;await click("Check stock again");status=real;hold=wait;await click("Continue to service");}],
 ];
 const facts:[string,()=>Promise<void>]=["a send of wine facts",()=>click("Send the same facts again")];

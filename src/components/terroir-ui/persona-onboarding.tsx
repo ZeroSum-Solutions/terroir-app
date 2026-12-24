@@ -1,99 +1,37 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, Compass, MapPin, Wine } from "lucide-react";
-import { defaultPreference, GOAL_LABELS, MODE_CONTENT, PERSONA_GOALS, PERSONA_MODES, type PersonaGoal, type PersonaMode, type PersonaPreference, type ServiceRole } from "@/domains/personas/preferences";
-import { PressButton } from "./press-button";
+import { useEffect, useRef } from "react";
+import { defaultPreference, MODE_CONTENT, PERSONA_MODES, type PersonaMode, type PersonaPreference } from "@/domains/personas/preferences";
 
-const MODE_ICONS = { service: MapPin, collector: Wine, discovery: Compass };
-
-/** `modes` leaves out an experience this account can't open, so nobody picks one that leads nowhere. */
-export function PersonaOnboarding({ initial: saved, modes = PERSONA_MODES, onComplete, onCancel, completionLabel = "Open my preview" }: { initial?: PersonaPreference | null; modes?: readonly PersonaMode[]; onComplete: (preference: PersonaPreference) => void; onCancel?: () => void; completionLabel?: string }) {
-  const initial = saved && modes.includes(saved.mode) ? saved : null;
-  const [step, setStep] = useState(0);
-  const [mode, setMode] = useState<PersonaMode | null>(initial?.mode ?? null);
-  const [goal, setGoal] = useState<PersonaGoal | null>(initial?.goal ?? null);
-  const [serviceRole, setServiceRole] = useState<ServiceRole>(initial?.serviceRole ?? "server");
+/**
+ * One question and one tap. `modes` leaves out an experience this account can't open, so nobody picks one that leads nowhere.
+ * `counting` adds counting as its own choice, for someone who may count and do other work with wine too.
+ * `arrived`: a press on this page brought the person here, so the focus moves to the question.
+ * Choosing the saved experience again keeps what was saved with it.
+ */
+export function PersonaOnboarding({ initial, modes = PERSONA_MODES, counting = false, arrived = false, onComplete }: { initial?: PersonaPreference | null; modes?: readonly PersonaMode[]; counting?: boolean; arrived?: boolean; onComplete: (preference: PersonaPreference) => void }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const name = useId();
-  const headingId = useId();
-
-  useEffect(() => { heading.current?.focus(); }, [step]);
-
-  function chooseMode(next: PersonaMode) {
-    setMode(next);
-    if (mode !== next) setGoal(null);
-  }
-
-  function complete() {
-    if (!mode || !goal) return;
-    onComplete({ ...defaultPreference(mode), goal, ...(mode === "service" ? { serviceRole } : {}) });
-  }
-
+  useEffect(() => { if (arrived) heading.current?.focus(); }, [arrived]);
+  const counts = counting && initial?.mode === "service" && initial.goal === "reconcile";
+  const choices = modes.flatMap((mode) => {
+    const own = { key: mode as string, words: MODE_CONTENT[mode].onboarding, now: initial?.mode === mode && !counts, preference: defaultPreference(mode) };
+    return mode === "service" && counting ? [own, { key: "count", words: "I count stock", now: counts, preference: { ...own.preference, goal: "reconcile" as const } }] : [own];
+  });
   return (
-    <section aria-labelledby={headingId} className="rounded-card border border-edge bg-surface p-lg sm:p-xl">
-      <p className="text-control text-grey">Make Terroir yours · Step {step + 1} of 3</p>
-      <h2 ref={heading} id={headingId} tabIndex={-1} className="mt-sm font-serif text-heading-sm text-ink focus-ring">
-        {step === 0 ? "What brings you here?" : step === 1 ? "Where would you like to start?" : "Your starting view"}
-      </h2>
-      <p className="mt-xs text-control text-ink-soft">These choices shape your view. They do not change your account permissions.</p>
-      {step === 0 ? (
-        <fieldset className="mt-lg grid gap-sm">
-          <legend className="sr-only">Choose an experience</legend>
-          {modes.map((option) => {
-            const Icon = MODE_ICONS[option];
-            return (
-              <label key={option} className="cursor-pointer">
-                <input type="radio" value={option} className="peer sr-only" name={`${name}-mode`} checked={mode === option} onChange={() => chooseMode(option)} />
-                <span className="flex min-h-11 items-center gap-md rounded-lg border border-edge p-md peer-checked:bg-surface-raised peer-checked:text-mark peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus">
-                  <Icon size={24} strokeWidth={1.75} aria-hidden="true" />
-                  <span><span className="block text-control font-medium">{MODE_CONTENT[option].onboarding}</span><span className="mt-3xs block text-control text-ink-soft">{MODE_CONTENT[option].detail}</span></span>
-                </span>
-              </label>
-            );
-          })}
-        </fieldset>
-      ) : null}
-      {step === 1 && mode ? (
-        <div className="mt-lg space-y-lg">
-          {mode === "service" ? (
-            <fieldset>
-              <legend className="mb-xs text-control font-medium text-ink">How do you work with wine?</legend>
-              <div className="flex flex-wrap gap-xs">
-                {(["owner", "server", "sommelier"] as const).map((role) => (
-                  <label key={role} className="cursor-pointer">
-                    <input type="radio" value={role} className="peer sr-only" name={`${name}-role`} checked={serviceRole === role} onChange={() => setServiceRole(role)} />
-                    <span className="flex min-h-11 items-center rounded-pill border border-edge px-md text-control capitalize peer-checked:bg-surface-raised peer-checked:text-mark peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus">{role}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-          ) : null}
-          <fieldset className="grid gap-xs">
-            <legend className="mb-xs text-control font-medium text-ink">Your first task</legend>
-            {PERSONA_GOALS[mode].map((option) => (
-              <label key={option} className="cursor-pointer">
-                <input type="radio" value={option} className="peer sr-only" name={`${name}-goal`} checked={goal === option} onChange={() => setGoal(option)} />
-                <span className="flex min-h-11 items-center rounded-lg border border-edge px-md py-sm text-control peer-checked:bg-surface-raised peer-checked:text-mark peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus">{GOAL_LABELS[option]}</span>
-              </label>
-            ))}
-          </fieldset>
-        </div>
-      ) : null}
-      {step === 2 && mode && goal ? (
-        <div className="mt-lg rounded-lg bg-surface-raised p-md">
-          <p className="flex items-center gap-xs text-control font-medium text-mark"><Check size={20} strokeWidth={1.75} aria-hidden="true" />{MODE_CONTENT[mode].label}</p>
-          <p className="mt-xs text-body text-ink">{GOAL_LABELS[goal]}</p>
-          {mode === "service" ? <p className="mt-xs text-control capitalize text-ink-soft">{serviceRole} view</p> : null}
-          <p className="mt-sm text-control text-ink-soft">Switch views whenever you need. Only these presentation preferences are saved on this browser.</p>
-        </div>
-      ) : null}
-      <div className="mt-lg flex flex-wrap justify-between gap-sm">
-        {step > 0 ? <PressButton onClick={() => setStep(step - 1)}><ArrowLeft size={16} strokeWidth={1.75} className="me-xs inline" aria-hidden="true" />Back</PressButton> : onCancel ? <PressButton onClick={onCancel}>Keep current view</PressButton> : <span />}
-        <PressButton tone="primary" disabled={step === 0 ? !mode : step === 1 ? !goal : false} onClick={() => step === 2 ? complete() : setStep(step + 1)}>
-          {step === 2 ? completionLabel : "Continue"}<ArrowRight size={16} strokeWidth={1.75} className="ms-xs inline" aria-hidden="true" />
-        </PressButton>
-      </div>
+    <section>
+      <h1 ref={heading} tabIndex={-1} className="focus-ring font-serif text-[clamp(2.75rem,13vw,4.5rem)] font-extrabold leading-[0.95] tracking-[-0.03em] text-balance text-ink">What brings you here?</h1>
+      <ul className="mt-2xl divide-y divide-rule-strong border-y border-rule-strong">
+        {choices.map(({ key, words, now, preference }) => (
+            <li key={key}>
+              <button type="button" data-mode={key} aria-current={now || undefined} onClick={() => onComplete(now && initial ? initial : preference)}
+                className="flex min-h-[76px] w-full items-center justify-between gap-md py-sm text-left font-serif text-[1.75rem] font-bold leading-[1.05] tracking-tight text-ink transition-transform motion-safe:hover:translate-x-2 focus-ring lg:text-4xl">
+                {words}
+                {now ? <span className="shrink-0 rounded-pill bg-surface-inverse px-sm py-2xs font-sans text-body-sm font-medium tracking-normal text-on-inverse">Now</span> : null}
+              </button>
+            </li>
+        ))}
+      </ul>
+      <p className="mt-lg text-control text-ink-soft">This changes what opens first, not your permissions.</p>
     </section>
   );
 }

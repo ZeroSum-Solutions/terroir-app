@@ -2,21 +2,17 @@
 
 /*
  * Terroir Design System — token layer
- * Source: DESIGN.md (Lit Rack v3, October 11).
+ * Source: DESIGN.md (Red Field, December 23).
  * Do not edit values here without updating DESIGN.md first — the two are held
  * in agreement by `scripts/check-design-token-sync.mjs`.
  *
  * Architecture:
- *  1. Runtime theme variables (--t-*) — the light "Daylight" values on :root,
- *     swapped to the dark "Nocturne" set under [data-theme="dark"], and under
+ *  1. Runtime theme variables (--t-*) — the light values on :root,
+ *     swapped to the dark set under [data-theme="dark"], and under
  *     prefers-color-scheme: dark when no explicit choice is stored.
  *  2. @theme inline — maps Tailwind tokens onto the runtime variables, so
  *     every token utility (bg-canvas, text-ink, border-rule…) retints per mode
  *     with zero component changes.
- *  The Cantina alias shim (hairline, beige, bridge-surface, sage, powder,
- *  amber, blush-wash, gold, success/warning/danger) is GONE. Every call site
- *  was migrated to the contract vocabulary, so there is exactly one name for
- *  each role and no second spelling for a reviewer to reach for.
  *
  * Two rules govern the boundary tokens and they are not interchangeable:
  *   `rule` — decorative. Alpha is fine. Exempt under WCAG 1.4.11.
@@ -24,174 +20,159 @@
  *            changes ratio with whatever is composited behind it.
  */
 
-/* ── Light — "Daylight" Silky Slate + Merlot Red (default) ─────── */
+/* ── Light (default): calm field, white surfaces, black words, one red ── */
 :root {
-  --t-primary: #151922;
-  --t-primary-hover: #232938;
-  --t-accent: #881532;
-  --t-mark: #881532;
-  --t-focus: #881532;
-  --t-canvas: #edf0f5;
-  --t-surface: #f9fafc;
-  --t-surface-raised: #f2f4f8;
-  --t-surface-sunken: #e3e7ef;
-  --t-wash: #e7ebf2;
-  --t-ink: #101520;
-  --t-ink-soft: #444e61;
-  --t-grey: #5a6478;
-  --t-ink-disabled: #737d91;
-  --t-rule: #d7dde7;
-  --t-rule-strong: #c3cbd9;
-  --t-edge: #6a7489;
-  --t-seal-ink: #f9fafc;
-  --t-ready: #007a3d;
+  --t-primary: #e4290f;
+  --t-primary-hover: #000000;
+  --t-accent: #000000;
+  --t-mark: #000000;
+  --t-focus: #000000;
+  --t-canvas: #e5e5e2;
+  --t-surface: #ffffff;
+  --t-surface-raised: #f4f4f2;
+  --t-surface-sunken: #dcdcd8;
+  --t-wash: #e5e5e2;
+  --t-ink: #000000;
+  --t-ink-soft: #3d3b3a;
+  --t-grey: #5a5856;
+  --t-ink-disabled: #6b6967;
+  --t-rule: #d2d2ce;
+  --t-rule-strong: #b4b4b0;
+  --t-edge: #737370;
+  --t-seal-ink: #ffffff;
+  --t-ready: #006b35;
   --t-ready-wash: #e6f5ed;
-  --t-ready-ink: #007a3d;
-  --t-hold: #2a62d4;
+  --t-ready-ink: #006b35;
+  --t-hold: #2457c0;
   --t-hold-wash: #e8f0fe;
-  --t-hold-ink: #2a62d4;
-  --t-peak-wash: #e3e7ef;
-  --t-peak-ink: #101520;
-  --t-risk-wash: #feeceb;
-  --t-risk-ink: #c0211c;
-  --t-window-ramp-start: #d7dde7;
-  --t-window-marker: #881532;
-  --t-card-highlight: rgba(255, 255, 255, 0.72);
-  --t-surface-inverse: #151922;
-  --t-on-inverse: #f9fafc;
-  --t-scrim: rgba(11, 14, 20, 0.42);
-  --t-glass: rgba(249, 250, 252, 0.78);
-  --t-glass-solid: rgba(249, 250, 252, 0.96);
-  --t-glass-edge: rgba(16, 21, 32, 0.08);
-  --t-glass-shadow: rgba(15, 20, 32, 0.08);
-  --t-shadow-card: 0px 1px 0px rgba(255, 255, 255, 0.72) inset, 0px 2px 1px -1.5px rgba(15, 20, 32, 0.16), 0px 18px 24px -14px rgba(15, 20, 32, 0.06), 0px 6px 12px -2px rgba(15, 20, 32, 0.04);
-  --t-shadow-glass: 0px 1px 0px rgba(255, 255, 255, 0.78) inset, 0px 12px 32px -8px rgba(15, 20, 32, 0.12), 0px 4px 12px -2px rgba(15, 20, 32, 0.06);
-  --t-merlot: #881532;
-  --t-merlot-gradient: #881532;
-  --t-merlot-gradient-hover: #9f1b3c;
-  --t-btn-glass-bg: rgba(255, 255, 255, 0.88);
-  --t-btn-glass-shadow: 0 1px 0 rgba(255, 255, 255, 0.75) inset, 0 4px 14px rgba(15, 20, 32, 0.07);
-  --t-shadow-merlot: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 6px 20px -4px rgba(136, 21, 50, 0.42);
-  --t-lit: #a31e40;
-  --t-risk-fill: #c0211c;
-  --t-risk-fill-hover: #a11915;
+  --t-hold-ink: #2457c0;
+  --t-peak-wash: #dcdcd8;
+  --t-peak-ink: #000000;
+  --t-risk-wash: #f0a9b4;
+  --t-risk-ink: #000000;
+  --t-window-ramp-start: #dcdcd8;
+  --t-window-marker: #000000;
+  --t-card-highlight: transparent;
+  --t-surface-inverse: #000000;
+  --t-on-inverse: #ffffff;
+  --t-scrim: rgba(0, 0, 0, 0.6);
+  --t-glass: rgba(255, 255, 255, 0.82);
+  --t-glass-solid: #ffffff;
+  --t-glass-edge: rgba(0, 0, 0, 0.06);
+  --t-glass-shadow: rgba(0, 0, 0, 0.14);
+  --t-shadow-card: none;
+  --t-shadow-glass: 0 8px 30px rgba(0, 0, 0, 0.14);
+  --t-btn-glass-bg: #ffffff;
+  --t-btn-glass-shadow: none;
+  --t-lit: #e4290f;
+  --t-risk-fill: #000000;
+  --t-risk-fill-hover: #3d3b3a;
   --t-on-risk: #ffffff;
   color-scheme: light;
-
 }
 
-/* Current dark theme defaults — Prism Silky Obsidian Slate + Merlot Red. */
+/* ── Dark: the same roles on near-black. Black words sit on red here. ── */
 [data-theme="dark"] {
-  --t-primary: #f3f5f9;
+  --t-primary: #e4290f;
   --t-primary-hover: #ffffff;
-  --t-accent: #e87893;
-  --t-mark: #e87893;
-  --t-focus: #e87893;
-  --t-canvas: #0b0e14;
-  --t-surface: #121620;
-  --t-surface-raised: #191f2d;
-  --t-surface-sunken: #0e121a;
-  --t-wash: #202736;
-  --t-ink: #f1f4f9;
-  --t-ink-soft: #aeb7c7;
-  --t-grey: #919cb0;
-  --t-ink-disabled: #6a7489;
-  --t-rule: #232a3a;
-  --t-rule-strong: #313a4f;
-  --t-edge: #778299;
-  --t-seal-ink: #0b0e14;
+  --t-accent: #f7f7f4;
+  --t-mark: #f7f7f4;
+  --t-focus: #ffffff;
+  --t-canvas: #0e0d0d;
+  --t-surface: #1a1918;
+  --t-surface-raised: #242321;
+  --t-surface-sunken: #090909;
+  --t-wash: #2a2927;
+  --t-ink: #f7f7f4;
+  --t-ink-soft: #c9c8c4;
+  --t-grey: #a8a6a2;
+  --t-ink-disabled: #8a8884;
+  --t-rule: #2e2d2b;
+  --t-rule-strong: #474541;
+  --t-edge: #8a8884;
+  --t-seal-ink: #000000;
   --t-ready: #7fcb9b;
   --t-ready-wash: #14251d;
   --t-ready-ink: #7fcb9b;
   --t-hold: #8db8ff;
   --t-hold-wash: #142038;
   --t-hold-ink: #8db8ff;
-  --t-peak-wash: #202736;
-  --t-peak-ink: #f1f4f9;
-  --t-risk-wash: #331416;
-  --t-risk-ink: #ff8c88;
-  --t-window-ramp-start: #202736;
-  --t-window-marker: #e87893;
-  --t-card-highlight: rgba(241, 244, 249, 0.08);
-  --t-surface-inverse: #f3f5f9;
-  --t-on-inverse: #0b0e14;
-  --t-scrim: rgba(7, 10, 16, 0.74);
-  --t-glass: rgba(18, 22, 32, 0.78);
-  --t-glass-solid: rgba(18, 22, 32, 0.96);
-  --t-glass-edge: rgba(241, 244, 249, 0.12);
+  --t-peak-wash: #2a2927;
+  --t-peak-ink: #f7f7f4;
+  --t-risk-wash: #3a1d22;
+  --t-risk-ink: #f0a9b4;
+  --t-window-ramp-start: #2a2927;
+  --t-window-marker: #f7f7f4;
+  --t-card-highlight: transparent;
+  --t-surface-inverse: #f7f7f4;
+  --t-on-inverse: #000000;
+  --t-scrim: rgba(0, 0, 0, 0.6);
+  --t-glass: rgba(26, 25, 24, 0.82);
+  --t-glass-solid: #1a1918;
+  --t-glass-edge: rgba(247, 247, 244, 0.12);
   --t-glass-shadow: rgba(0, 0, 0, 0.55);
-  --t-shadow-card: 0px 1px 0px rgba(241, 244, 249, 0.08) inset, 0px 2px 1px -1.5px rgba(0, 0, 0, 0.45), 0px 20px 28px -16px rgba(0, 0, 0, 0.42), 0px 6px 14px -4px rgba(0, 0, 0, 0.3);
-  --t-shadow-glass: 0px 1px 0px rgba(241, 244, 249, 0.1) inset, 0px 16px 48px -4px rgba(0, 0, 0, 0.72), 0px 4px 16px 0px rgba(0, 0, 0, 0.45);
-  --t-merlot: #e87893;
-  --t-merlot-gradient: #881532;
-  --t-merlot-gradient-hover: #9f1b3c;
-  --t-btn-glass-bg: rgba(25, 31, 45, 0.86);
-  --t-btn-glass-shadow: 0 1px 0 rgba(255, 255, 255, 0.12) inset, 0 6px 18px rgba(0, 0, 0, 0.35);
-  --t-shadow-merlot: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 6px 20px -4px rgba(136, 21, 50, 0.42);
-  --t-lit: #e87893;
-  --t-risk-fill: #d6302b;
-  --t-risk-fill-hover: #db3630;
-  --t-on-risk: #ffffff;
+  --t-shadow-card: none;
+  --t-shadow-glass: 0 16px 48px rgba(0, 0, 0, 0.6);
+  --t-btn-glass-bg: #242321;
+  --t-btn-glass-shadow: none;
+  --t-lit: #e4290f;
+  --t-risk-fill: #f0a9b4;
+  --t-risk-fill-hover: #ffffff;
+  --t-on-risk: #000000;
   color-scheme: dark;
-
 }
 
-/* System dark when the user hasn't chosen explicitly. Must mirror the
+/* System dark when no explicit choice is stored. Must mirror the
    [data-theme="dark"] block exactly. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]):not([data-theme="dark"]) {
-    --t-primary: #f3f5f9;
+    --t-primary: #e4290f;
     --t-primary-hover: #ffffff;
-    --t-accent: #e87893;
-    --t-mark: #e87893;
-    --t-focus: #e87893;
-    --t-canvas: #0b0e14;
-    --t-surface: #121620;
-    --t-surface-raised: #191f2d;
-    --t-surface-sunken: #0e121a;
-    --t-wash: #202736;
-    --t-ink: #f1f4f9;
-    --t-ink-soft: #aeb7c7;
-    --t-grey: #919cb0;
-    --t-ink-disabled: #6a7489;
-    --t-rule: #232a3a;
-    --t-rule-strong: #313a4f;
-    --t-edge: #778299;
-    --t-seal-ink: #0b0e14;
+    --t-accent: #f7f7f4;
+    --t-mark: #f7f7f4;
+    --t-focus: #ffffff;
+    --t-canvas: #0e0d0d;
+    --t-surface: #1a1918;
+    --t-surface-raised: #242321;
+    --t-surface-sunken: #090909;
+    --t-wash: #2a2927;
+    --t-ink: #f7f7f4;
+    --t-ink-soft: #c9c8c4;
+    --t-grey: #a8a6a2;
+    --t-ink-disabled: #8a8884;
+    --t-rule: #2e2d2b;
+    --t-rule-strong: #474541;
+    --t-edge: #8a8884;
+    --t-seal-ink: #000000;
     --t-ready: #7fcb9b;
     --t-ready-wash: #14251d;
     --t-ready-ink: #7fcb9b;
     --t-hold: #8db8ff;
     --t-hold-wash: #142038;
     --t-hold-ink: #8db8ff;
-    --t-peak-wash: #202736;
-    --t-peak-ink: #f1f4f9;
-    --t-risk-wash: #331416;
-    --t-risk-ink: #ff8c88;
-    --t-window-ramp-start: #202736;
-    --t-window-marker: #e87893;
-    --t-card-highlight: rgba(241, 244, 249, 0.08);
-    --t-surface-inverse: #f3f5f9;
-    --t-on-inverse: #0b0e14;
-    --t-scrim: rgba(7, 10, 16, 0.74);
-    --t-glass: rgba(18, 22, 32, 0.78);
-    --t-glass-solid: rgba(18, 22, 32, 0.96);
-    --t-glass-edge: rgba(241, 244, 249, 0.12);
+    --t-peak-wash: #2a2927;
+    --t-peak-ink: #f7f7f4;
+    --t-risk-wash: #3a1d22;
+    --t-risk-ink: #f0a9b4;
+    --t-window-ramp-start: #2a2927;
+    --t-window-marker: #f7f7f4;
+    --t-card-highlight: transparent;
+    --t-surface-inverse: #f7f7f4;
+    --t-on-inverse: #000000;
+    --t-scrim: rgba(0, 0, 0, 0.6);
+    --t-glass: rgba(26, 25, 24, 0.82);
+    --t-glass-solid: #1a1918;
+    --t-glass-edge: rgba(247, 247, 244, 0.12);
     --t-glass-shadow: rgba(0, 0, 0, 0.55);
-    --t-shadow-card: 0px 1px 0px rgba(241, 244, 249, 0.08) inset, 0px 2px 1px -1.5px rgba(0, 0, 0, 0.45), 0px 20px 28px -16px rgba(0, 0, 0, 0.42), 0px 6px 14px -4px rgba(0, 0, 0, 0.3);
-    --t-shadow-glass: 0px 1px 0px rgba(241, 244, 249, 0.1) inset, 0px 16px 48px -4px rgba(0, 0, 0, 0.72), 0px 4px 16px 0px rgba(0, 0, 0, 0.45);
-    --t-merlot: #e87893;
-    --t-merlot-gradient: #881532;
-    --t-merlot-gradient-hover: #9f1b3c;
-    --t-btn-glass-bg: rgba(25, 31, 45, 0.86);
-    --t-btn-glass-shadow: 0 1px 0 rgba(255, 255, 255, 0.12) inset, 0 6px 18px rgba(0, 0, 0, 0.35);
-    --t-shadow-merlot: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 6px 20px -4px rgba(136, 21, 50, 0.42);
-    --t-lit: #e87893;
-    --t-risk-fill: #d6302b;
-    --t-risk-fill-hover: #db3630;
-    --t-on-risk: #ffffff;
+    --t-shadow-card: none;
+    --t-shadow-glass: 0 16px 48px rgba(0, 0, 0, 0.6);
+    --t-btn-glass-bg: #242321;
+    --t-btn-glass-shadow: none;
+    --t-lit: #e4290f;
+    --t-risk-fill: #f0a9b4;
+    --t-risk-fill-hover: #ffffff;
+    --t-on-risk: #000000;
     color-scheme: dark;
-
   }
 }
 
@@ -213,7 +194,9 @@
   --z-toast: 60;
 
   --chrome-header: 56px;
-  --chrome-tabbar: 64px;
+  /* The floating pill (62px) and the gap under it. */
+  --shell-tabs-gap: 10px;
+  --chrome-tabbar: 72px;
   --chrome-fab: 56px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -231,7 +214,6 @@
   --color-primary: var(--t-primary);
   --color-primary-hover: var(--t-primary-hover);
   --color-accent: var(--t-accent);
-  --color-merlot: var(--t-merlot);
   --color-mark: var(--t-mark);
   --color-lit: var(--t-lit);
   --color-risk-fill: var(--t-risk-fill);
@@ -275,10 +257,10 @@
   --color-glass-shadow: var(--t-glass-shadow);
 
   /* Typography — local SIL OFL subsets imported by layout.tsx */
-  --font-serif: "Newsreader", "Iowan Old Style", "Palatino Linotype", serif;
-  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, monospace;
-  --font-signature: "Newsreader", "Iowan Old Style", serif;
+  --font-serif: "Funnel Display", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Host Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Host Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-signature: "Funnel Display", ui-sans-serif, system-ui, sans-serif;
 
   /* Type scale (contract — DESIGN.md typography frontmatter) */
   --text-micro: 12px;
@@ -332,14 +314,10 @@
   --shadow-card: var(--t-shadow-card);
   --shadow-glass: var(--t-shadow-glass);
   --shadow-btn-glass: var(--t-btn-glass-shadow);
-  --shadow-merlot: var(--t-shadow-merlot);
   --shadow-sm: 0 1px 2px var(--t-glass-shadow);
   --shadow-md: 0 2px 8px var(--t-glass-shadow);
   --shadow-lg: var(--t-shadow-glass);
 
-  /* Solid Merlot button fills & frosted slate surface fills (no gradients) */
-  --color-merlot-fill: var(--t-merlot-gradient);
-  --color-merlot-fill-hover: var(--t-merlot-gradient-hover);
   --color-btn-glass-bg: var(--t-btn-glass-bg);
 
   /* Motion easings */
@@ -365,11 +343,13 @@ body {
   line-height: 1.5;
 }
 
-/* Newsreader carries a variable optical-size axis; let it redraw itself
-   per size rather than scaling one drawing across 13px and 72px. */
-.font-serif,
-[class*="font-serif"] {
-  font-optical-sizing: auto;
+/* Display type is one heavy, tight voice; figures line up wherever a column needs it. */
+.font-serif {
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+.font-mono {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Tabular numerals for prices, quantities, timestamps */
@@ -422,8 +402,8 @@ body {
 .card-surface {
   background: var(--color-surface);
   border: 1px solid var(--color-rule);
-  /* The inset line is the raised top light — transparent in Daylight, faint
-     bone in Nocturne (--t-card-highlight). */
+  /* The inset line is the raised top light — transparent in light, faint
+     bone in dark (--t-card-highlight). */
   box-shadow: inset 0 1px 0 var(--t-card-highlight), var(--shadow-card);
 }
 
@@ -445,7 +425,7 @@ body {
 }
 
 /*
- * Flat silky slate hero surface (no gradients).
+ * Flat hero surface (no gradients).
  */
 .dawn-gradient {
   background-color: var(--t-surface);
@@ -473,7 +453,7 @@ body {
 /*
  * Print defaults — half-inch margins so paper menus don't waste a page on
  * padding, and a forced white surface so hover effects don't print as grey
- * blocks. Print is always Daylight.
+ * blocks. Print is always light.
  */
 @media print {
   @page {

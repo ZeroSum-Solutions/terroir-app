@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { RECOVERY_REFUSALS, RESET_LINK_MINUTES } from "@/app/api/pilot/session/recovery/recovery-messages";
-import { FormError, inputClassName, labelClassName, linkClassName, SubmitButton } from "../auth-ui";
+import { FormError, authHeadingClassName, inputClassName, labelClassName, linkClassName, SubmitButton } from "../auth-ui";
 import { postRecovery } from "../recovery-client";
 
 /** Enough to spot a typing slip, not enough for the next person at a shared tablet to read the address. */
@@ -67,8 +67,8 @@ export function ForgotForm() {
   if (sentTo) {
     return (
       <div role="status">
-        <h1 ref={sentHeading} tabIndex={-1} className="font-serif text-heading-sm tracking-tight text-ink outline-none">Check your email</h1>
-        <p className="mt-xs text-body-sm text-ink-soft">
+        <h1 ref={sentHeading} tabIndex={-1} className={authHeadingClassName}>Check your email</h1>
+        <p className="mt-md text-control text-ink-soft">
           If <span className="font-medium text-ink [overflow-wrap:anywhere]">{sentTo}</span> has a Terroir account, we&apos;ll email it a link to set a new password. The link works once, for {RESET_LINK_MINUTES} minutes.
         </p>
         <p className="mt-sm text-body-sm text-ink-soft">
@@ -81,8 +81,8 @@ export function ForgotForm() {
 
   return (
     <>
-      <h1 className="font-serif text-heading-sm tracking-tight text-ink">Set a new password</h1>
-      <p className="mt-xs text-body-sm text-ink-soft">Enter your work email. We&apos;ll send you a link to choose a new password.</p>
+      <h1 className={authHeadingClassName}>Set a new password</h1>
+      <p className="mt-md text-control text-ink-soft">Enter your work email. We&apos;ll send you a link to choose a new password.</p>
       <form action="/login/forgot" method="post" onSubmit={send} aria-busy={pending} className="mt-lg flex flex-col gap-md">
         <div className="flex flex-col gap-xs">
           <label htmlFor="forgot-email" className={labelClassName}>Work email</label>

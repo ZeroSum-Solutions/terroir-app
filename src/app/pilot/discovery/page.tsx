@@ -1,5 +1,18 @@
-import styles from "../service/pilot-flow.module.css";
 import type { Metadata } from "next";
 import { DiscoveryClient } from "./discovery-client";
-export const metadata: Metadata={title:"Find the right bottle"};
-export default async function DiscoveryPage({searchParams}:{searchParams:Promise<Record<string,string|string[]|undefined>>}){const params=await searchParams;const query=new URLSearchParams();for(const key of ["businessId","venueId","tenantId"]){const value=params[key];if(Array.isArray(value))for(const v of value)query.append(key,v);else if(value!==undefined)query.append(key,value);}return <main className={styles.flow}><div className={`${styles.content} ${styles.prose}`}><header className={styles.pageHead}><h1 className="font-serif">Find the right bottle</h1><p>Search the wines in stock by name or by dish, see why each one fits, and check a bottle is still there before you serve it.</p></header><DiscoveryClient selectionQuery={query.size?`?${query.toString()}`:""}/></div></main>;}
+
+export const metadata: Metadata = { title: "Find a wine" };
+
+export default async function DiscoveryPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const params = await searchParams;
+  const query = new URLSearchParams();
+  for (const key of ["businessId", "venueId", "tenantId"]) {
+    const value = params[key];
+    if (Array.isArray(value)) for (const v of value) query.append(key, v);
+    else if (value !== undefined) query.append(key, value);
+  }
+  return <main className="mx-auto w-full min-w-0 max-w-(--container-prose) px-md pb-xl pt-lg text-ink wrap-anywhere sm:px-lg sm:pt-xl [&_button]:touch-manipulation [&_input[type=checkbox]]:accent-mark">
+    <h1 className="mb-sm font-serif text-[clamp(44px,13vw,72px)] leading-[0.95]">Find a wine</h1>
+    <DiscoveryClient selectionQuery={query.size ? `?${query.toString()}` : ""} />
+  </main>;
+}

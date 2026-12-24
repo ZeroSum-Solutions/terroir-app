@@ -32,7 +32,7 @@
  */
 const OFFLINE_PAGE = "/offline.html";
 const CACHE_PREFIX = "terroir-offline-";
-const CACHE_NAME = "terroir-offline-d2d497c35021";
+const CACHE_NAME = "terroir-offline-f30d795a7a21";
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {

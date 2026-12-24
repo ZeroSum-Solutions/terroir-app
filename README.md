@@ -13,6 +13,8 @@ This is a working repository, not a finished product. No licence is granted: all
 
 Commands run through `scripts/local/candidate-env.sh` so that no hosted database key reaches a test.
 
+What is open and what comes next: [docs/NEXT.md](docs/NEXT.md).
+
 ## Settings
 
 `.env.example` lists every setting the app reads, with empty values. To run the app with real ones, copy

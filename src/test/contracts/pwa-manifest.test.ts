@@ -18,8 +18,8 @@ describe("PWA manifest contract", () => {
       scope: "/",
       start_url: "/",
       display: "standalone",
-      background_color: "#edf0f5",
-      theme_color: "#edf0f5",
+      background_color: "#e5e5e2",
+      theme_color: "#e5e5e2",
       icons: [
         { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
         { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },

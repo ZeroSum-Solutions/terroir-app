@@ -17,16 +17,11 @@ export type PersonaPreference = {
   serviceRole?: ServiceRole;
 };
 
-export const MODE_CONTENT = {
-  service: { label: "Service", title: "Find the wine. Keep service moving.", description: "Location first, then pours and counts.", onboarding: "I work with wine in a venue", detail: "Owners, servers and sommeliers" },
-  collector: { label: "Collection", title: "A closer look at your collection.", description: "Browse bottles, explore shelves and compare sourced facts.", onboarding: "I keep a wine collection", detail: "Your bottles, your cellar, your records" },
-  discovery: { label: "Discover", title: "Find a wine for the moment.", description: "Start with a meal or occasion, then explore your options.", onboarding: "I'm looking for a wine to enjoy", detail: "Pairings, occasions and straightforward choices" },
-} as const;
-
-export const GOAL_LABELS: Record<PersonaGoal, string> = {
-  find: "Find a bottle quickly", pour: "Log a pour", reconcile: "Count and reconcile",
-  browse: "Browse my bottles", cellar: "Explore my cellar", compare: "Compare sourced prices",
-  pairing: "Choose for a meal", occasion: "Choose for an occasion", explore: "Explore wines",
+/** Each experience in the person's own words. */
+export const MODE_CONTENT: Record<PersonaMode, { onboarding: string }> = {
+  service: { onboarding: "I work with wine" },
+  collector: { onboarding: "I keep a collection" },
+  discovery: { onboarding: "I want a good bottle" },
 };
 
 export function defaultPreference(mode: PersonaMode): PersonaPreference {
@@ -64,11 +59,4 @@ export function savePreference(storage: PreferenceStorage, preference: PersonaPr
 export function clearPreference(storage: PreferenceStorage): boolean {
   try { storage.removeItem(PERSONA_STORAGE_KEY); return true; }
   catch { return false; }
-}
-
-/** All destinations are local presentation surfaces, never permission decisions. */
-export function startSurface(preference: PersonaPreference): "venue" | "gallery" | "cellar" | "comparison" | "pairing" | "occasion" | "discovery" {
-  if (preference.mode === "service") return "venue";
-  if (preference.mode === "collector") return preference.goal === "cellar" ? "cellar" : preference.goal === "compare" ? "comparison" : "gallery";
-  return preference.goal === "pairing" ? "pairing" : preference.goal === "occasion" ? "occasion" : "discovery";
 }

@@ -104,6 +104,19 @@ describe("TodayClient unified inbox", () => {
     expect(container.querySelector("[aria-label='Ask Terroir']")).toBeNull();
   });
 
+  it("says a failed or stale list in the problem colours, not on a plain card", async () => {
+    let down = true;
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async (url: string) => down ? json(503, {}) : json(200, { scope, proposals: url.includes("kind=count.commit") ? [] : [proposalView()], skipped: 0 })));
+    const alert = () => container.querySelector("[role='alert']");
+    await renderToday();
+    expect(alert()?.textContent).toContain("Today can't load right now."); expect(alert()?.className).toContain("bg-risk-wash");
+    down = false; await act(async () => findButton("Try again")!.click()); await act(async () => { await Promise.resolve(); });
+    expect(alert()).toBeNull();
+    down = true; await act(async () => { window.dispatchEvent(new CustomEvent("terroir:proposal-changed")); }); await act(async () => { await Promise.resolve(); });
+    expect(alert()?.textContent).toContain("Today couldn't refresh."); expect(alert()?.className).toContain("bg-risk-wash");
+    expect(container.querySelector("[data-dot]")).toBeNull();
+  });
+
   it("filters by kind, status (including undone vs confirmed), and search query across wine, summary, and ID", async () => {
     const baroloPending = proposalView({
       id: id(10), status: "pending", createdAt: "2026-12-01T10:00:00Z",
@@ -167,11 +180,8 @@ describe("TodayClient unified inbox", () => {
     // Receipts, counts and advice: one read each.
     expect(fetchCalls).toBe(3);
 
-    const openListener = vi.fn();
-    window.addEventListener("terroir:open-assistant", openListener);
-    await act(async () => findButton("Ask Terroir")!.click());
-    expect(openListener).toHaveBeenCalledTimes(1);
-    window.removeEventListener("terroir:open-assistant", openListener);
+    // Ask Terroir is in the header, so the page has no second one.
+    expect(findButton("Ask Terroir")).toBeFalsy();
 
     await act(async () => {
       window.dispatchEvent(new CustomEvent("terroir:proposal-changed", { detail: { businessId: id(999), venueId: id(998) } }));
@@ -231,7 +241,7 @@ describe("TodayClient unified inbox", () => {
     expect(container.querySelector("[role='status']")?.textContent).toBe("Nothing needs a decision.");
     expect([...container.querySelectorAll("a")].find((link) => link.textContent === "See what is running low")?.getAttribute("href"))
       .toBe(`/pilot/purchasing?businessId=${scope.businessId}&venueId=${scope.venueId}`);
-    expect(container.textContent).toContain("Deliveries saved on the Receive screen go straight into stock");
+    expect(container.textContent).toContain("Deliveries saved on Receive go straight into stock");
     expect(container.textContent).not.toMatch(/nothing (was|has been) received/i);
     const receive = container.querySelector<HTMLAnchorElement>("a[href^='/pilot/receiving']");
     expect(receive?.textContent).toBe("Receive a delivery");

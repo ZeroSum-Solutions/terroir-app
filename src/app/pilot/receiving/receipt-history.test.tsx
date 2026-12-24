@@ -157,7 +157,7 @@ describe("replacing a past receipt", () => {
     const { box } = await open(); expect(box.textContent).toContain("Cost: EUR 12.50 per package");
     await click(box, "Correct this receipt"); expect(box.textContent).not.toContain("saved without a cost");
     await fill(box, "What needs to happen", "replace"); await settle(); expect(box.textContent).toContain("EUR 12.50 per package. The replacement will be saved without a cost");
-    await fill(box, "Find the right wine", "right"); await click(box, "Find wine"); await click(box, "Use this wine");
+    await fill(box, "Find the right wine", "right"); await click(box, "Search"); await click(box, "Use this wine");
     expect(box.textContent).toContain("Right wine: Right Bottle · 2020 · bottle · 750 ml");
     const stored = JSON.stringify({ ...localStorage }); expect(stored).toContain("right bottle"); expect(stored).not.toMatch(/cost|1250|12\.50/i); expect(localStorage.getItem("unfinished-receipt")).toBe("kept");
   });
@@ -177,7 +177,7 @@ describe("replacing a past receipt", () => {
 
   it("holds a replacement, and only that, until the original has been checked for a cost", async () => {
     history = () => Response.json(page([row(5)], { costs: [euros(5)] })); const first = await open();
-    await click(first.box, "Correct this receipt"); await fill(first.box, "What needs to happen", "replace"); await fill(first.box, "Find the right wine", "right"); await click(first.box, "Find wine"); await click(first.box, "Use this wine");
+    await click(first.box, "Correct this receipt"); await fill(first.box, "What needs to happen", "replace"); await fill(first.box, "Find the right wine", "right"); await click(first.box, "Search"); await click(first.box, "Use this wine");
     await fill(first.box, "Why it’s being corrected", "Wrong wine"); await act(async () => first.root.unmount()); roots.pop(); first.box.remove();
     const waiting: ((response: Response) => void)[] = [];
     history = (params) => params.get("receiptId") ? new Promise((resolve) => waiting.push(resolve)) : Response.json(page([row(6)], { nextCursor: "older", costs: [euros(6)] }));
@@ -220,7 +220,7 @@ describe("replacing a past receipt", () => {
     history = (params) => Response.json(params.get("receiptId") || params.get("cursor") ? page([old()], { replacements: links() }) : page([...(corrected ? [replacement] : []), row(6)], { nextCursor: "older" }));
     const { box } = await open(); await click(box, "Show older receipts");
     await act(async () => box.querySelector<HTMLButtonElement>('button[aria-label^="Correct this receipt: Producer Wine 4"]')!.click());
-    await fill(box, "What needs to happen", "replace"); await fill(box, "Find the right wine", "right"); await click(box, "Find wine"); await click(box, "Use this wine");
+    await fill(box, "What needs to happen", "replace"); await fill(box, "Find the right wine", "right"); await click(box, "Search"); await click(box, "Use this wine");
     await fill(box, "Why it’s being corrected", "Wrong wine"); await click(box, "Save correction"); await click(box, "Check and send again");
     expect(sent).toHaveLength(2); expect(sent[1]).toBe(sent[0]); expect(box.textContent).toContain("The correction is recorded");
     expect(titles(box)).toEqual(["Producer Wine 9", "Producer Wine 6", "Producer Wine 4"]); expect(box.textContent).toContain("Replaced by a later receipt");

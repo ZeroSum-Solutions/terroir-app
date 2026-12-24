@@ -13,7 +13,7 @@ function watchConnection(changed: () => void) {
 /**
  * Says when the device reports no connection. That report is only a hint, so nothing is disabled or
  * held back because of it. The status region is always there, so screen readers hear the words arrive.
- * It takes its own space and stays in view while scrolling; lit-rack.css keeps focused fields clear of it.
+ * It takes its own space and stays in view while scrolling; shell.css keeps focused fields clear of it.
  * On a short window, or on a screen with its own sticky header (the tour), it scrolls away instead.
  */
 export function ConnectionNotice() {

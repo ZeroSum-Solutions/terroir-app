@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { AuthCard, linkClassName } from "../auth-ui";
+import { AuthCard, authHeadingClassName, linkClassName } from "../auth-ui";
 import { RECOVERY_REFUSALS } from "@/app/api/pilot/session/recovery/recovery-messages";
 import { ForgotForm } from "./forgot-form";
 
@@ -11,8 +11,8 @@ export function ForgotView({ offered }: { offered: boolean }) {
     <AuthCard>
       {offered ? <ForgotForm /> : (
         <>
-          <h1 className="font-serif text-heading-sm tracking-tight text-ink">Set a new password</h1>
-          <p className="mt-xs text-body-sm text-ink-soft">{RECOVERY_REFUSALS.NOT_OFFERED.message}</p>
+          <h1 className={authHeadingClassName}>Set a new password</h1>
+          <p className="mt-md text-control text-ink-soft">{RECOVERY_REFUSALS.NOT_OFFERED.message}</p>
         </>
       )}
       <div className="mt-lg border-t border-rule pt-md">

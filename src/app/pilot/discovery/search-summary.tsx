@@ -1,7 +1,7 @@
 import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import type { LeftOutWine, WineSearch } from "@/domains/wine-knowledge/find-wines";
 import { listWords } from "@/domains/wine-knowledge/plain-words";
-import { plural, wineLabel } from "./discovery-words";
+import { SUMMARY, plural, wineLabel } from "./discovery-words";
 import { GuideNote } from "./why-match";
 
 const LEFT_OUT: Record<LeftOutWine["reason"], (wine: LeftOutWine) => string> = {
@@ -19,10 +19,10 @@ const quoted = (words: readonly string[]) => words.map(word => `“${word}”`).
 /** How the search was read, above the results. */
 export function ReadAs({ search }: { search: WineSearch }) {
   return <div className="text-control">
-    {search.understood.length ? <p className="mt-xs text-ink-soft">Read as: {search.understood.join(" · ")}.</p> : null}
-    {search.notUsed.length ? <p className="mt-xs text-ink-soft">Not used: {quoted(search.notUsed)}. No label in stock or recorded fact answers it.</p> : null}
-    {search.didYouMean.length ? <p className="mt-xs text-ink-soft">Did you mean {quoted(search.didYouMean)}? Type it that way to search for it.</p> : null}
-    {search.unclear.length ? <p className="mt-xs text-ink-soft">It isn’t clear whether you want {quoted(search.unclear)} or not, so the search ignored it. Say it another way, such as “not sweet”.</p> : null}
+    {search.understood.length ? <p className="mt-3xs text-ink-soft">Read as: {search.understood.join(" · ")}.</p> : null}
+    {search.notUsed.length ? <p className="mt-3xs text-ink-soft">Not used: {quoted(search.notUsed)}. No label in stock or recorded fact answers it.</p> : null}
+    {search.didYouMean.length ? <p className="mt-3xs text-ink-soft">Did you mean {quoted(search.didYouMean)}? Type it that way to search for it.</p> : null}
+    {search.unclear.length ? <p className="mt-3xs text-ink-soft">It isn’t clear whether you want {quoted(search.unclear)} or not, so the search ignored it. Say it another way, such as “not sweet”.</p> : null}
   </div>;
 }
 
@@ -32,7 +32,7 @@ export function SearchLimits({ search, stock }: { search: WineSearch; stock: rea
   return <div className="mt-md text-control">
     {search.usesGuide && (search.matches.length || search.nearest?.matches.length) ? <GuideNote /> : null}
     {search.leftOut.length ? <details className="mt-sm">
-      <summary>{plural(search.leftOut.length, "wine", "wines")} left out, and why</summary>
+      <summary className={SUMMARY}>{plural(search.leftOut.length, "wine", "wines")} left out, and why</summary>
       <ul className="mt-xs space-y-xs">{search.leftOut.map(wine => {
         const candidate = byId.get(wine.packageId);
         return candidate ? <li key={wine.packageId}>{wineLabel(candidate)}: {LEFT_OUT[wine.reason](wine)}.</li> : null;

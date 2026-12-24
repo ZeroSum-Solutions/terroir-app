@@ -22,7 +22,7 @@ const SIZE_CLASSES: Record<ButtonSize, string> = {
 
 const TONE_CLASSES: Record<ButtonTone, string> = {
   primary:
-    "[background:var(--t-merlot-gradient)] hover:[background:var(--t-merlot-gradient-hover)] text-white border border-white/15 [box-shadow:var(--t-shadow-merlot)] hover:-translate-y-px",
+    "bg-primary hover:bg-primary-hover hover:text-on-inverse text-seal-ink border border-transparent",
   secondary:
     "[background:var(--t-btn-glass-bg)] backdrop-blur-md border border-rule-strong text-ink [box-shadow:var(--t-btn-glass-shadow)] hover:-translate-y-px hover:border-mark/50 hover:bg-surface",
   danger:

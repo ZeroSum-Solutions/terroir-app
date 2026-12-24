@@ -629,7 +629,7 @@ describe("ReceivingClient", () => {
   it("leaves nothing of a saved receipt to save twice when the person comes back", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(CONTEXT_OK()).mockResolvedValueOnce(EXACT()).mockResolvedValueOnce(RECORDED(KEYS[0], 6)).mockResolvedValueOnce(CONTEXT_OK()));
     let container = await mount(<ReceivingClient />); await search(container, "foucault");
-    expect(container.querySelector("[data-pilot-receiving-search]")!.className).not.toContain("merlot");
+    expect(container.querySelector("[data-pilot-receiving-search]")!.className).not.toContain("bg-primary");
     await act(async () => setValue(container.querySelector("#receiving-count") as HTMLInputElement, "6")); await confirmReceipt(container);
     expect(container.querySelector("[data-pilot-receiving-recorded]")).not.toBeNull();
     expect(container.querySelector<HTMLInputElement>("#receiving-query")!.value).toBe("");
@@ -637,7 +637,7 @@ describe("ReceivingClient", () => {
     container = await mount(<ReceivingClient />);
     expect(container.querySelector<HTMLInputElement>("#receiving-query")!.value).toBe("");
     expect(container.querySelector("[data-pilot-receiving-notice]")).toBeNull();
-    expect(container.querySelector("[data-pilot-receiving-search]")!.className).toContain("merlot");
+    expect(container.querySelector("[data-pilot-receiving-search]")!.className).toContain("bg-primary");
   });
 
   it("brings an unfinished receipt back as a note, not as a warning", async () => {
