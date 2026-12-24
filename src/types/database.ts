@@ -2145,6 +2145,34 @@ export type Database = {
           },
         ]
       }
+      pilot_count_baselines: {
+        Row: {
+          outside: Json
+          owner_tenant_id: string
+          session_id: string
+          standing: string[]
+        }
+        Insert: {
+          outside: Json
+          owner_tenant_id: string
+          session_id: string
+          standing: string[]
+        }
+        Update: {
+          outside?: Json
+          owner_tenant_id?: string
+          session_id?: string
+          standing?: string[]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pilot_count_baselines_session_id_owner_tenant_id_fkey"
+            columns: ["session_id", "owner_tenant_id"]
+            referencedRelation: "pilot_count_sessions"
+            referencedColumns: ["id", "owner_tenant_id"]
+          },
+        ]
+      }
       pilot_count_bottle_snapshots: {
         Row: {
           bottle_id: string
