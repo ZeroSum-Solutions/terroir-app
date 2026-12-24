@@ -3,11 +3,12 @@ import { z } from "zod";
 import { micros } from "@/domains/pilot/reconciliation/contract";
 import { parseInstant, type PackageCount } from "./live-window-assemble";
 import { bottleChange, takesBack, type BottleChange } from "./live-window-bottle-change";
+import { changesCount, isCorrectionCount } from "./live-window-corrected-count";
 import type { LotReceipt } from "./live-window-receipts";
 import type { PhysicalEventRow } from "./live-window-schemas";
 
 export type CoverageProblem = "missing_at_closing" | "missing_at_opening" | "empty_not_closed" | "received_not_counted" | "receipt_unclear"
-  | "uncounted_stock" | "stock_unclear";
+  | "count_corrected" | "uncounted_stock" | "stock_unclear";
 
 const UNAVAILABLE = "so expected stock and variance are unavailable.";
 export const COVERAGE_MESSAGES: Record<CoverageProblem, string> = {
@@ -21,6 +22,8 @@ export const COVERAGE_MESSAGES: Record<CoverageProblem, string> = {
     `A delivery of this wine arrived between the two counts but was not fully counted at closing, ${UNAVAILABLE}`,
   receipt_unclear:
     `A delivery of this wine arrived or was taken back between the two counts, but its receiving record does not state one clear quantity, ${UNAVAILABLE}`,
+  count_corrected:
+    `A delivery of this wine was corrected after it had been counted, ${UNAVAILABLE}`,
   uncounted_stock:
     `The records show stock of this wine that a count left out, for example a delivery whose bottles are not set up for counting yet, ${UNAVAILABLE}`,
   stock_unclear:
@@ -44,6 +47,8 @@ export type CoverageInput = {
   lots: readonly LotReceipt[];
   /** This wine's stock events. Rows outside the window are ignored. */
   events: readonly PhysicalEventRow[];
+  /** The operations of every count, undone ones too. */
+  countOperations: ReadonlySet<string>;
   openingMicros: bigint;
   cutoffMicros: bigint;
 };
@@ -84,6 +89,14 @@ export function findCoverageProblem(input: CoverageInput): CoverageProblem | nul
   const balance = new Map<string, number>();
   for (const [key, count] of openingKeys) balance.set(key, count.counted);
   const add = (key: string, delta: number) => balance.set(key, (balance.get(key) ?? 0) + delta);
+
+  // Correcting a counted delivery sets its count aside or carries it over. The calculation knows
+  // deliveries and the two counts, not that difference, and would show it as missing or extra stock.
+  const corrected = new Set(input.lots.filter((lot) => lot.reversedMicros !== null && inWindow(lot.reversedMicros)).map((lot) => lot.lotId));
+  if (corrected.size > 0) {
+    for (const lot of input.lots) if (inWindow(lot.receivedMicros)) corrected.add(lot.lotId);
+    if (inOrder.some((row) => corrected.has(row.lot_id) && isCorrectionCount(row, input.countOperations) && changesCount(row))) return "count_corrected";
+  }
 
   // A delivery taken back leaves whole, wherever its bottles stood. The calculation subtracts all
   // of it, which is right only when the opening count found all of it, or a bottle it could not

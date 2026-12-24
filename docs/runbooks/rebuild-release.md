@@ -306,8 +306,8 @@ not change.
 under a new name. It adds two private helper functions and changes the assistant's check of a counted delivery to see a person's
 count as well. It adds no table and changes no right or stored row, and the app does not change: the refusal is the one the
 screen already shows for a delivery that cannot be corrected. A delivery that any standing count includes can no longer be taken
-back or replaced; the person counts the difference instead. This is the safe default. If the owner would rather let a counted
-delivery be corrected, that needs a different design, because the correction would also have to restate the count.
+back or replaced; the person counts the difference instead. 0197 replaces this refusal:
+with it in place a counted delivery can be corrected, and the correction restates the count in the log.
 
 - **App and database can go in either order,** forward and back. The down file puts the old command and check back.
 - **Take 0195 back before 0193.** 0195 calls the helper that the 0193 down file drops, and the database does not stop that drop, so
@@ -361,12 +361,30 @@ counted bottles themselves changed. Nothing is written to stock, and the person 
   only after looking at stock.
 - **The down file** puts the old commands back and drops the table. A proposal made under 0196 is then confirmed by the old rule.
 
+### Migration 0197 on a database in use
+
+0197 lets a delivery that was counted be taken back or replaced. Everything is added to the log and nothing in it changes: the
+count is set aside by an entry of its own, the correction follows with its reason, and when the same wine and size replaces the
+delivery, the counted number is carried over to the new one. Another wine or size starts at the corrected number and still has to
+be counted. A delivery with a bottle that was opened, used, written off or moved elsewhere is refused as before. It adds two kinds
+of operation and one read, `pilot_receipt_corrections` (who corrected a delivery, when, why, and what had been counted), which
+everyone who can see the deliveries can call. It adds no table and changes no right or stored row.
+
+- **The new app goes out before 0197.** An app from before it doesn't tell the person what happens to the count, and its
+  closing-shift comparison doesn't know the new entries. Until 0197 is applied, the new app says that the note of a corrected
+  delivery can't load, and the receipt download is unavailable while its range holds a corrected delivery.
+- **Take 0197 back before 0193, 0178 or 0176.** It builds on all three, and the database does not stop them being taken back first.
+- **It can't be taken back once it was used.** The down file stops with `COUNT_CORRECTIONS_RECORDED` when a counted delivery was
+  corrected, because the older schema can't hold those entries and the log is never deleted. Go forward with a new migration.
+- **Known limit:** the role shown for a person is the one their grant holds now. When a person's role was changed in place, an
+  older correction shows the newer role. The person recorded on the entry itself never changes.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195` and `0196`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196` and `0197`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.

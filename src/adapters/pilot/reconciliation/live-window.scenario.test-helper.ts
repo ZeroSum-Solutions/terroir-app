@@ -57,6 +57,14 @@ export function venueWeek() {
       }
       return week;
     },
+    /** What correcting a counted delivery records: its count set aside, or carried over to the receipt that replaced it. */
+    restate(when: string, lot: number, before: number, after: number, place = CELLAR) {
+      rows.physical_stock_events.push({
+        id: fresh(), ...scoped, operation_id: fresh(), bottle_id: null, lot_id: id(lot), custody_location_id: id(place), event_kind: "sealed_count",
+        before_state: { packageCount: before }, after_state: { packageCount: after }, occurred_at: when, reverses_event_id: null,
+      });
+      return week;
+    },
     service(kind: "open" | "pour" | "waste" | "close", when: string, lot: number, bottle: number, before: number, after: number, place = CELLAR) {
       rows.physical_stock_events.push({
         id: fresh(), ...scoped, operation_id: fresh(), bottle_id: id(bottle), lot_id: id(lot), custody_location_id: id(place),

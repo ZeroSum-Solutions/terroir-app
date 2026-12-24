@@ -48,6 +48,7 @@ export const FORWARD_SQL_SUITES = [
   "supabase/tests/0194_count_reversed_delivery.sql",
   "supabase/tests/0195_undo_after_other_place.sql",
   "supabase/tests/0196_ask_count_baseline.sql",
+  "supabase/tests/0197_correct_counted_delivery.sql",
   "supabase/tests/agent_catalog_search.test.sql",
   "supabase/tests/agent_count_proposals.test.sql",
   "supabase/tests/agent_conversation_state.test.sql",
@@ -81,7 +82,7 @@ export const ROLLBACK_DOWN_ASSERTIONS = [
 /**
  * Recent additive migrations verified by a rolled-back down -> up round-trip on the bootstrapped stack.
  * A pair may name a `seed` file, sent between down and up, and a `check` file, sent after up. `unwind` names the down files of
- * later migrations whose tables refer to this one's, sent first; the ROLLBACK brings them back.
+ * later migrations that build on this one, sent first; the ROLLBACK brings them back.
  */
 export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
   name: "0170_agent_receiving_proposals", up: "supabase/migrations/0170_agent_receiving_proposals.sql",
@@ -105,12 +106,14 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0176_service_write_offs", up: "supabase/migrations/0176_service_write_offs.sql",
   down: "supabase/migrations/down/0176_service_write_offs.down.sql",
+  unwind: ["supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
 }, {
   name: "0177_write_off_guards", up: "supabase/migrations/0177_write_off_guards.sql",
   down: "supabase/migrations/down/0177_write_off_guards.down.sql",
 }, {
   name: "0178_batch_setup_and_move", up: "supabase/migrations/0178_batch_setup_and_move.sql",
   down: "supabase/migrations/down/0178_batch_setup_and_move.down.sql",
+  unwind: ["supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
 }, {
   name: "0179_venue_settings", up: "supabase/migrations/0179_venue_settings.sql",
   down: "supabase/migrations/down/0179_venue_settings.down.sql",
@@ -141,6 +144,7 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0193_correct_before_count", up: "supabase/migrations/0193_correct_before_count.sql",
   down: "supabase/migrations/down/0193_correct_before_count.down.sql",
+  unwind: ["supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
 }, {
   name: "0194_count_reversed_delivery", up: "supabase/migrations/0194_count_reversed_delivery.sql",
   down: "supabase/migrations/down/0194_count_reversed_delivery.down.sql",
@@ -151,6 +155,9 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
   name: "0196_ask_count_baseline", up: "supabase/migrations/0196_ask_count_baseline.sql",
   down: "supabase/migrations/down/0196_ask_count_baseline.down.sql",
   seed: "supabase/tests/0196_roundtrip_seed.sql", check: "supabase/tests/0196_roundtrip_check.sql",
+}, {
+  name: "0197_correct_counted_delivery", up: "supabase/migrations/0197_correct_counted_delivery.sql",
+  down: "supabase/migrations/down/0197_correct_counted_delivery.down.sql",
 }];
 
 /** Python source-contract suites governing multi-session concurrency folders. */

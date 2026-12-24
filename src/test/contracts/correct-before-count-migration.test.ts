@@ -72,11 +72,11 @@ describe("migration 0193", () => {
   });
   it("is covered by the forward suite and a rollback pair", () => {
     expect(FORWARD_SQL_SUITES).toContain(`supabase/tests/${NAME}.sql`);
-    expect(ROLLBACK_ROUNDTRIP_MIGRATIONS).toContainEqual({ name: NAME, up: `supabase/migrations/${NAME}.sql`, down: `supabase/migrations/down/${NAME}.down.sql` });
+    expect(ROLLBACK_ROUNDTRIP_MIGRATIONS).toContainEqual({ name: NAME, up: `supabase/migrations/${NAME}.sql`, down: `supabase/migrations/down/${NAME}.down.sql`,
+      unwind: ["supabase/migrations/down/0197_correct_counted_delivery.down.sql"] });
   });
-  it("tells the runbook reader it is the safe default and names the known limit", () => {
-    expect(section).toMatch(/safe default/i);
-    expect(section).toMatch(/different design/i);
+  it("tells the runbook reader that 0197 lifts its refusal, and names the known limit", () => {
+    expect(section).toMatch(/0197 replaces this refusal/i);
     expect(section).toMatch(/replaced before 0193/i);
   });
 });

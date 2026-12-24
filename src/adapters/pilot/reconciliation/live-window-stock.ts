@@ -77,7 +77,7 @@ export function buildStockRecord(
       const change = bottleChange(row);
       if (change === "unclear") return null;
       if (change) {
-        // A lot taken back whole is held at no known place, so its bottles are netted there too.
+        // A lot taken back whole is held at no known place, so its bottles and counts are netted there too.
         if (change.sealed) add(lot.reversedMicros === null ? here : lot.lotId, -change.sealed);
         const known = row.bottle_id ? firstLater.get(row.bottle_id) : undefined;
         // Two changes at one instant: opening comes before closing.
@@ -93,7 +93,7 @@ export function buildStockRecord(
         const before = packages.safeParse(row.before_state);
         const after = packages.safeParse(row.after_state);
         if (!before.success || !after.success) return null;
-        add(here, before.data.packageCount - after.data.packageCount);
+        add(lot.reversedMicros === null ? here : lot.lotId, before.data.packageCount - after.data.packageCount);
       }
     }
     for (const [bottleId, { wasOpen }] of firstLater) {

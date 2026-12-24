@@ -187,6 +187,17 @@ describe("receiving_recent", () => {
     expect(evidence.find((ref) => ref.kind === "receipt_reversal")).toMatchObject({ id: id(1203), asOf: "2026-06-12T11:00:00.000Z" });
   });
 
+  it("gives the note, who corrected it and what became of the count, and says when that could not be read", async () => {
+    const gone = reversed(receiptLine(1, 1, 8, "2026-06-01T10:00:00.000Z"), 1, "2026-06-02T10:00:00.000Z");
+    const note = { reason: "Typed eight, six came", by: "receiver" as const, countedPackages: 6, countKept: true };
+    const right = receiptLine(2, 1, 8, "2026-06-02T10:00:00.000Z", { correctsReceiptId: id(601), correction: { note: null, carriedPackages: 6 } });
+    const known = await run({}, { data: { receipts: [{ ...gone, correction: { note, carriedPackages: null } }, right] } });
+    expect(known.data.receipts.find((receipt) => receipt.reversed)?.correction).toEqual(note);
+    expect(known.data.receipts.find((receipt) => !receipt.reversed)).toMatchObject({ countCarriedOver: 6 }); expect(known.truncated).toBe(false);
+    const unread = await run({}, { data: { receipts: [{ ...gone, correction: "unread" }] } });
+    expect(unread.data.receipts[0]).toMatchObject({ correctionUnread: true }); expect(unread.data.receipts[0]).not.toHaveProperty("correction"); expect(unread.truncated).toBe(true);
+  });
+
   it("never shows a typed receipt reference without cost visibility", async () => {
     const priced = [receiptLine(1, 1, 6, "2026-06-01T10:00:00.000Z", { sourceRef: "INV-42 — $18 per bottle" })];
     const hidden = await run({}, { data: { receipts: priced } });

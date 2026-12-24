@@ -93,6 +93,7 @@ function describeWindow(wine: WineWindow): PackageWindow {
 function refusalFor(
   wine: WineWindow, includePos: boolean, undone: UndoneCounts,
   lots: readonly LotReceipt[], events: readonly PhysicalEventRow[], stock: StockRecord | null, oldestReadMicros: bigint,
+  countOperations: ReadonlySet<string>,
 ): string | null {
   if (!includePos) return NO_POS_ACCESS;
   const used = [...wine.closing.sessions, ...wine.opening?.sessions ?? [], ...wine.emptyAt ? [wine.emptyAt] : []];
@@ -110,7 +111,7 @@ function refusalFor(
   if (wine.closing.endedBy === "activity") return SPLIT_COUNT_MESSAGE;
   if (wine.closing.count.eventIds.length > MAX_COUNT_LINES) return TOO_MANY_LINES;
   const problem = findCoverageProblem({
-    opening: wine.opening?.count ?? null, closing: wine.closing.count, lots, events,
+    opening: wine.opening?.count ?? null, closing: wine.closing.count, lots, events, countOperations,
     openingMicros: opening.cutoffMicros, cutoffMicros: wine.closing.cutoff.cutoffMicros,
   });
   if (problem) return COVERAGE_MESSAGES[problem];
@@ -248,13 +249,14 @@ export async function readLiveReconciliationWindow(
   raw.events = [...raw.events, ...await fetchReferencedOriginals(client, scope, raw, readFrom, closing.cutoff)];
   const labels = buildLabels(raw);
   const wineEvents = eventsByPackage(raw, lotMeta);
+  const countOperations = new Set(committed.map((session) => session.operationId));
 
   const rows: ScopedPackageReconciliation[] = [];
   const pairs = new Map<string, Parameters<typeof reconcileWindow>[4]>();
   const refused: { wine: WineWindow; reason: string }[] = [];
   for (const wine of wines) {
     const reason = refusalFor(
-      wine, includePos, undone, lots.get(wine.packageId) ?? [], wineEvents.get(wine.packageId) ?? [], stock, oldestReadMicros,
+      wine, includePos, undone, lots.get(wine.packageId) ?? [], wineEvents.get(wine.packageId) ?? [], stock, oldestReadMicros, countOperations,
     );
     if (reason) {
       refused.push({ wine, reason });
@@ -287,7 +289,7 @@ export async function readLiveReconciliationWindow(
     const spanStart = closing.cutoffMicros - reportSpanMicros;
     starts.push(requestedOpening || oldestReadMicros > spanStart ? oldestReadMicros : spanStart);
   }
-  const deliveries = { lots, eventsByPackage: wineEvents, cutoff: closing.cutoff, stock };
+  const deliveries = { lots, eventsByPackage: wineEvents, cutoff: closing.cutoff, stock, countOperations };
   const uncounted = uncountedDeliveries({
     ...deliveries, examined: history.examined, lotMeta, labels,
     reported: new Set(windows.keys()), afterMicros: starts.sort(byMicros)[0],

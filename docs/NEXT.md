@@ -30,7 +30,8 @@ words or fewer, large rows split by rules, phone first.
 1. **#219, a late count can overwrite newer stock.** The fix is written, but its database tests
    have never run. They need a clean database built from `main`. The steps are on the pull request.
 2. **#196, undo and corrections that contradict a count.** Start again from its three database
-   guards only, on top of #219. The owner first decides whether a counted delivery may be corrected.
+   guards only, on top of #219. The owner decided on 2026-12-24 that
+   a counted delivery can be corrected, always recorded and with a note: migration 0197.
 3. **#193, the allergy sentence.** Ask Terroir must not answer allergy questions from guesswork.
    Finish this before a live language model is connected.
 4. **#198 and #188**, small fixes in Venue settings and in Ask when two people share a device.
