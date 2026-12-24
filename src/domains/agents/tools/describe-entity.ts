@@ -161,7 +161,7 @@ async function describeDelivery(ports: ToolPorts, context: ToolContext, id: stri
     ...(correction && correction.countedPackages !== null ? [{ label: "packages counted before the correction", value: correction.countedPackages },
       { label: "that count", value: correction.countKept ? "carried over to the replacement" : "set aside" }] : []),
     ...(countCarriedOver === undefined ? [] : [{ label: "count carried over from the replaced receipt", value: countCarriedOver }]),
-    ...(correctionUnread ? [{ label: "who corrected it and why", value: "could not be read" }] : []),
+    ...(correctionUnread ? [{ label: head.reversed ? "who corrected it and why" : "count carried over from the replaced receipt", value: "could not be read" }] : []),
     ...(truncated ? [] : [
       { label: "wines", value: lines.length },
       { label: "packages received", value: lines.reduce((sum, row) => sum + row.packageCount, 0) },

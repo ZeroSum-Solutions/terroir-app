@@ -103,7 +103,7 @@ insert into corr_results values('a2',pg_temp.replace_with(20,'a',1,8));
 select lives_ok('set constraints all immediate','same package: the whole correction passes the ledger checks');
 set constraints all deferred;
 select is(pg_temp.stock('a'),'0 0','same package: the old delivery holds nothing');
-select is(pg_temp.stock('a2'),'6 0','same package: the counted number stands on the new delivery');
+select is(pg_temp.stock('a2'),'6 6','same package: the counted number stands on the new delivery');
 select is(pg_temp.kinds('a'),'receive physical_count count_set_aside replace','same package: the log keeps the delivery, the count, the set-aside and the correction');
 select is(pg_temp.kinds('a2'),'replace count_carry','same package: and the count carried over');
 select is(pg_temp.sealed_log('a'),'6>6 6>6','same package: the set-aside of a count without a difference is recorded too');
@@ -115,24 +115,24 @@ select is(pg_temp.kinds('a2'),'replace count_carry','replay: and records nothing
 select throws_ok($$select pg_temp.replace_with(20,'a',1,7)$$,'23505','STOCK_OPERATION_CONFLICT','replay: the key with another command is a conflict');
 select throws_ok($$select pg_temp.replace_with(21,'a',1,8)$$,'23505','STOCK_ALREADY_REVERSED','a delivery is corrected once');
 
--- The bottles of the new delivery are set up from the carried number, and it can be counted, and corrected again.
-select lives_ok($$select pg_temp.set_up(30,'a2')$$,'after: the bottles are set up');
+-- The bottles of the new delivery are set up with the carried number, and it can be counted, and corrected again.
+select lives_ok($$select pg_temp.set_up(30,'a2')$$,'after: setting the bottles up again is harmless');
 select is(pg_temp.stock('a2'),'6 6','after: as many as were counted');
 select pg_temp.begin_count(40,'a2');
 insert into corr_results values('a2-count',pg_temp.commit_count(40,5));
 select is(pg_temp.stock('a2'),'5 5','after: the new delivery is counted like any other');
 insert into corr_results values('a3',pg_temp.replace_with(50,'a2',1,7));
-select is(pg_temp.stock('a2')||' '||pg_temp.stock('a3'),'0 0 5 0','again: a second correction keeps the last count');
+select is(pg_temp.stock('a2')||' '||pg_temp.stock('a3'),'0 0 5 5','again: a second correction keeps the last count');
 
 -- A carried count nobody counted again is set aside by the next correction, below and above the corrected number.
 select pg_temp.deliver(101,'b',1,6);
 select pg_temp.begin_count(110,'b');
 insert into corr_results values('b-count',pg_temp.commit_count(110,4));
 insert into corr_results values('b2',pg_temp.replace_with(120,'b',1,5));
-select is(pg_temp.stock('b2'),'4 0','fewer counted: four stay four');
+select is(pg_temp.stock('b2'),'4 4','fewer counted: four stay four');
 select is(pg_temp.sealed_log('b'),'6>4 4>6','fewer counted: the set-aside brings the old delivery back to what was received');
 insert into corr_results values('b3',pg_temp.replace_with(130,'b2',1,9));
-select is(pg_temp.stock('b2')||' '||pg_temp.stock('b3'),'0 0 4 0','carried twice: a replacement nobody counted again still carries four');
+select is(pg_temp.stock('b2')||' '||pg_temp.stock('b3'),'0 0 4 4','carried twice: a replacement nobody counted again still carries four');
 insert into corr_results values('b4',pg_temp.replace_with(140,'b3',2,3));
 select is(pg_temp.stock('b3')||' '||pg_temp.stock('b4'),'0 0 3 0','carried, then another wine: the new wine has the corrected number');
 select lives_ok('set constraints all immediate','chain: every step passes the ledger checks');
@@ -143,7 +143,7 @@ select pg_temp.deliver(201,'c',1,6);
 select pg_temp.begin_count(210,'c');
 insert into corr_results values('c-count',pg_temp.commit_count(210,8));
 insert into corr_results values('c2',pg_temp.replace_with(220,'c',1,7));
-select is(pg_temp.stock('c')||' '||pg_temp.stock('c2'),'0 0 8 0','more counted: eight stay eight');
+select is(pg_temp.stock('c')||' '||pg_temp.stock('c2'),'0 0 8 8','more counted: eight stay eight');
 
 -- Counted at zero.
 select pg_temp.deliver(231,'z',1,2);
@@ -151,6 +151,11 @@ select pg_temp.begin_count(240,'z');
 insert into corr_results values('z-count',pg_temp.commit_count(240,0));
 insert into corr_results values('z2',pg_temp.replace_with(250,'z',1,3));
 select is(pg_temp.stock('z')||' '||pg_temp.stock('z2'),'0 0 0 0','counted at zero: zero stays zero');
+select pg_temp.begin_count(260,'z2');
+insert into corr_results values('z2-count',pg_temp.commit_count(260,1));
+select is(pg_temp.stock('z2'),'1 1','counted at zero: a bottle that turns up later can be counted in');
+select lives_ok('set constraints all immediate','counted at zero: passes the ledger checks');
+set constraints all deferred;
 
 -- Another package: the count is set aside and the new wine is not counted yet.
 select pg_temp.deliver(301,'d',1,6);
@@ -176,9 +181,9 @@ select pg_temp.deliver(501,'f',1,6);
 select pg_temp.agent_count(510,'f',5);
 select ok(pg_temp.agent_counted('f'),'assistant count: the assistant may not take a counted delivery back by itself');
 insert into corr_results values('f2',pg_temp.replace_with(520,'f',1,8));
-select is(pg_temp.stock('f')||' '||pg_temp.stock('f2'),'0 0 5 0','assistant count: five stay five');
+select is(pg_temp.stock('f')||' '||pg_temp.stock('f2'),'0 0 5 5','assistant count: five stay five');
 select throws_ok($$select pg_temp.agent_undo(510)$$,null,null,'assistant count: its undo is closed once the delivery was corrected');
-select is(pg_temp.stock('f')||' '||pg_temp.stock('f2'),'0 0 5 0','assistant count: and changed nothing');
+select is(pg_temp.stock('f')||' '||pg_temp.stock('f2'),'0 0 5 5','assistant count: and changed nothing');
 
 -- A count begun before the correction can't be recorded after it.
 select pg_temp.deliver(551,'open',1,4);
@@ -186,7 +191,7 @@ select pg_temp.begin_count(560,'open');
 insert into corr_results values('open-count',pg_temp.commit_count(560,3));
 select pg_temp.begin_count(570,'open');
 select pg_temp.reverse(580,'open');
-select throws_ok($$select pg_temp.commit_count(570,3)$$,null,null,'open count: a count begun before the correction is refused');
+select throws_ok($$select pg_temp.commit_count(570,3)$$,'PT409','PHYSICAL_COUNT_STALE_CUTOFF','open count: a count begun before the correction is refused');
 select is(pg_temp.stock('open'),'0 0','open count: the delivery stays at zero');
 
 -- Still refused: a bottle opened, moved or written off. Nothing is kept of the attempt, the set-aside included.
@@ -245,10 +250,10 @@ select pg_temp.allow('can_view_catalog',true);
 select throws_ok($$select public.pilot_receipt_corrections('f1930000-0000-4000-8000-0000000000aa','f1535000-0000-4000-8000-000000000001','{}')$$,'42501','STOCK_PERMISSION_DENIED','read: another business is refused');
 
 -- The log can't be changed, and a count operation without its correction is refused.
-select throws_ok($$select pg_temp.tamper('update public.stock_operations set committed_at=now() where kind=''count_set_aside''')$$,null,null,'log: a set-aside can''t be changed');
-select throws_ok($$select pg_temp.tamper('delete from public.stock_operations where kind=''count_carry''')$$,null,null,'log: a carried count can''t be deleted');
-select throws_ok($$select pg_temp.tamper('delete from public.stock_movements where kind=''reverse''')$$,null,null,'log: a correction can''t be deleted');
-select throws_ok($$select pg_temp.tamper('update public.physical_stock_events set after_state=before_state where event_kind=''sealed_count''')$$,null,null,'log: a count event can''t be changed');
+select throws_ok($$select pg_temp.tamper('update public.stock_operations set committed_at=now() where kind=''count_set_aside''')$$,'23514','STOCK_HISTORY_IMMUTABLE','log: a set-aside can''t be changed');
+select throws_ok($$select pg_temp.tamper('delete from public.stock_operations where kind=''count_carry''')$$,'23514','STOCK_HISTORY_IMMUTABLE','log: a carried count can''t be deleted');
+select throws_ok($$select pg_temp.tamper('delete from public.stock_movements where kind=''reverse''')$$,'23514','STOCK_HISTORY_IMMUTABLE','log: a correction can''t be deleted');
+select throws_ok($$select pg_temp.tamper('update public.physical_stock_events set after_state=before_state where event_kind=''sealed_count''')$$,'23514','STOCK_HISTORY_IMMUTABLE','log: a count event can''t be changed');
 select throws_ok($x$select pg_temp.tamper($t$do $d$ declare g public.scope_grants;begin
  select * into g from public.scope_grants where id='f1536000-0000-4000-8000-000000000001';
  perform stock_internal.restate_count('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',g,'count_set_aside',gen_random_uuid(),(pg_temp.r('j')->>'receipt_id')::uuid,pg_temp.lot('j'),4,

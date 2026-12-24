@@ -6,6 +6,8 @@
 --   reverse/replace  the correction itself, unchanged, with its reason;
 --   count_carry      only when the same package replaces it: the new delivery is set to the number that was counted, because
 --                    people counted bottles and the paper was wrong. "Six received, six counted, corrected to eight" stays at six.
+--                    Its bottles are set up in the same step, so they can be served and counted at once. Zero keeps one retired
+--                    bottle, as a count to zero does: without it nobody could count a bottle that turns up later.
 -- Another wine or size starts at the corrected number and is not counted yet. A delivery taken back ends at zero.
 -- Still refused with STOCK_REVERSAL_UNAVAILABLE: a delivery with a bottle that was opened, used, written off or moved elsewhere.
 -- That is when taking the counts out does not leave exactly what was received, where it was received.
@@ -65,8 +67,9 @@ begin
  or not exists(select 1 from public.stock_lots l join public.receipt_line_dispositions d on d.id=l.origin_disposition_id join public.receipt_lines rl on rl.id=d.receipt_line_id
  where l.id=(c->>'lotId')::uuid and rl.receipt_id=(c->>'receiptId')::uuid) then
  raise exception using errcode='23514',message='COUNT_CORRECTION_BINDING';end if;
- -- One movement and one event for each place, and nothing else.
+ -- One movement and one event for each place, and nothing else. The number people read is the number in the places.
  if jsonb_array_length(c->'places')<1
+ or (c->>'countedPackages')::bigint is distinct from (select sum((x->>(case o.kind when 'count_carry' then 'toPackages' else 'fromPackages' end))::bigint) from jsonb_array_elements(c->'places') x)
  or (select count(*) from public.stock_movements where operation_id=o.id)<>jsonb_array_length(c->'places')
  or (select count(*) from public.physical_stock_events where operation_id=o.id)<>jsonb_array_length(c->'places')
  or exists(select 1 from public.receipts where operation_id=o.id)
@@ -78,7 +81,8 @@ begin
  and (e.place->>'toPackages')::bigint-(e.place->>'fromPackages')::bigint=(select coalesce(sum(p.quantity_delta),0) from public.stock_postings p
  join public.stock_accounts a on a.id=p.account_id where p.movement_id=ev.movement_id and p.lot_id=ev.lot_id and a.kind='available_sealed' and a.custody_location_id=ev.custody_location_id)))
  or exists(select 1 from public.stock_postings p join public.stock_movements m on m.id=p.movement_id join public.stock_accounts a on a.id=p.account_id
- where m.operation_id=o.id and (p.lot_id::text<>c->>'lotId' or a.kind not in ('available_sealed','external_receipt'))) then
+ where m.operation_id=o.id and (p.lot_id::text<>c->>'lotId' or a.kind not in ('available_sealed','external_receipt') or (a.kind='available_sealed'
+ and not exists(select 1 from public.physical_stock_events ev where ev.movement_id=m.id and ev.custody_location_id=a.custody_location_id)))) then
  raise exception using errcode='23514',message='COUNT_CORRECTION_EFFECT';end if;
 end $$;
 alter function stock_internal.check_operation(uuid) rename to check_operation_before_count_correction;
@@ -142,6 +146,10 @@ begin
  perform stock_internal.restate_count(p_business_id,p_venue_id,g,'count_carry',p_operation_key,(result_value->>'receipt_id')::uuid,new_lot.id,counted,
  (select jsonb_agg(jsonb_build_object('accountId',b.account_id,'custodyLocationId',a.custody_location_id,'fromPackages',b.quantity,'toPackages',counted))
  from public.stock_balances b join public.stock_accounts a on a.id=b.account_id where b.lot_id=new_lot.id and a.kind='available_sealed'));
+ insert into public.physical_bottles(owner_tenant_id,venue_id,lot_id,wine_id,custody_location_id,lot_ordinal,captured_capacity_ml,remaining_ml,status,retired)
+ select p_business_id,p_venue_id,new_lot.id,(rl.identity_snapshot->>'wine_id')::uuid,a.custody_location_id,n,new_lot.package_volume_ml,new_lot.package_volume_ml,'sealed',n>counted
+ from public.receipt_line_dispositions d join public.receipt_lines rl on rl.id=d.receipt_line_id join public.stock_balances b on b.lot_id=new_lot.id
+ join public.stock_accounts a on a.id=b.account_id and a.kind='available_sealed' cross join generate_series(1,greatest(counted,1)::integer) n where d.id=new_lot.origin_disposition_id;
  end if;end if;
  return result_value;
 end $$;

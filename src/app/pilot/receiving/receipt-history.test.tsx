@@ -66,8 +66,8 @@ describe("past receipts", () => {
       corrections: { corrections: [note, { ...note, receiptId: id(4), self: false, countKept: false, countedPackages: 1 }, { ...note, receiptId: id(3), self: false, email: "one@example.test", replacedBy: null, countKept: false }], carried: [{ receiptId: id(6), countedPackages: 6 }] } }));
     const { box } = await open(), card = (n: number) => box.querySelector(`#receipt-${id(n)}`)!.closest("article")!.textContent!;
     expect(card(6)).toContain("The earlier count of 6 packages was carried over to this receipt.");
-    expect(card(5)).toMatch(/Reversed .* by you/); expect(card(5)).toContain("Why: Typed eight, six came"); expect(card(5)).toContain("It had been counted at 6 packages. That count stays");
-    expect(card(4)).toMatch(/by a receiver/); expect(card(4)).toContain("counted at 1 package. That count was set aside, so the replacement needs its own count.");
+    expect(card(5)).toMatch(/Reversed .* by you/); expect(card(5)).toContain("Why: Typed eight, six came"); expect(card(5)).toContain("It had been counted at 6 packages. That count was carried over");
+    expect(card(4)).toMatch(/by a receiver/); expect(card(4)).toContain("counted at 1 package. That count was set aside, so the replacement needed its own count.");
     expect(card(3)).toMatch(/by one@example\.test/); expect(card(3)).toContain("That count was set aside.");
   });
 

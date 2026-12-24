@@ -48,7 +48,7 @@ describe("migration 0197", () => {
     expect(FORWARD_SQL_SUITES).toContain(`supabase/tests/${NAME}.sql`);
     const file = `supabase/migrations/down/${NAME}.down.sql`;
     expect(ROLLBACK_ROUNDTRIP_MIGRATIONS).toContainEqual({ name: NAME, up: `supabase/migrations/${NAME}.sql`, down: file });
-    for (const version of ["0176", "0178", "0193"]) expect(ROLLBACK_ROUNDTRIP_MIGRATIONS.find(pair => pair.name.startsWith(version))).toMatchObject({ unwind: [file] });
+    for (const version of ["0175", "0176", "0178", "0193"]) expect(ROLLBACK_ROUNDTRIP_MIGRATIONS.find(pair => pair.name.startsWith(version))).toMatchObject({ unwind: [file] });
   });
   it("tells the runbook reader the order, and that it can't be taken back once used", () => {
     expect(section).toMatch(/Take 0197 back before 0193/);

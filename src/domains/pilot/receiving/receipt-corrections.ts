@@ -12,8 +12,8 @@ const packages = z.number().int().min(0);
 export const receiptCorrectionSchema = z.strictObject({
   receiptId: receivingId,
   correctedAt: z.string().datetime({ offset: true }),
-  /** The note the person gave. Everyone who can see the receipt can read it. */
-  reason: z.string().max(1000),
+  /** The note the person gave. Everyone who can see the receipt can read it. The ledger counts 1,000 characters, and one can be two units here. */
+  reason: z.string().max(2000),
   /** The reader made this correction. */
   self: z.boolean(),
   /** The role they hold through the right they used. */
@@ -54,8 +54,8 @@ export function correctorWords({ self, role, email }: ReceiptCorrection): string
 export function countOutcomeWords({ countedPackages, countKept, replacedBy }: ReceiptCorrection): string | null {
   if (countedPackages === null) return null;
   const counted = `It had been counted at ${packageWords(countedPackages)}.`;
-  if (countKept) return `${counted} That count stays, on the receipt that replaced it.`;
-  return `${counted} That count was set aside${replacedBy ? ", so the replacement needs its own count" : ""}.`;
+  if (countKept) return `${counted} That count was carried over to the receipt that replaced it.`;
+  return `${counted} That count was set aside${replacedBy ? ", so the replacement needed its own count" : ""}.`;
 }
 export const carriedCountWords = (count: number) => `The earlier count of ${packageWords(count)} was carried over to this receipt.`;
 

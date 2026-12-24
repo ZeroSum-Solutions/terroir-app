@@ -38,4 +38,9 @@ describe("receipt corrections", () => {
       ["there is no body", () => null],
     ] as const) await expect(readReceiptCorrections(fakePostgrest({}, { rpc }).client, VENUE, [taken(1)]), why).rejects.toThrow();
   });
+
+  it("fails when a receipt read as standing turns out to be corrected since", async () => {
+    const { client } = fakePostgrest({}, { rpc: answerCorrections([correctionNote(1), correctionNote(2)]) });
+    await expect(readReceiptCorrections(client, VENUE, [taken(1), right(2, 1)])).rejects.toThrow("receipt_corrections_incomplete");
+  });
 });

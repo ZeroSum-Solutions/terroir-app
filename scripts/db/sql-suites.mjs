@@ -103,6 +103,7 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0175_restaurant_onboarding", up: "supabase/migrations/0175_restaurant_onboarding.sql",
   down: "supabase/migrations/down/0175_restaurant_onboarding.down.sql",
+  unwind: ["supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
 }, {
   name: "0176_service_write_offs", up: "supabase/migrations/0176_service_write_offs.sql",
   down: "supabase/migrations/down/0176_service_write_offs.down.sql",

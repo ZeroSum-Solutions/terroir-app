@@ -120,6 +120,9 @@ describe("screen_describe_entity", () => {
       { label: "packages counted before the correction", value: 5 }, { label: "that count", value: "set aside" }]) });
     const unread = await about("unread");
     expect(unread.data).toMatchObject({ facts: expect.arrayContaining([{ label: "who corrected it and why", value: "could not be read" }]) }); expect(unread.truncated).toBe(true);
+    const standing = await describeOn({ kind: "delivery", id: id(601) }, 50, { receipts: [{ ...receiptLine(1, 1, 6, "2026-06-01T10:00:00.000Z"), correction: "unread" }] });
+    expect(standing.data).toMatchObject({ facts: expect.arrayContaining([{ label: "count carried over from the replaced receipt", value: "could not be read" }]) });
+    expect(JSON.stringify(standing.data)).not.toContain("who corrected it");
   });
 
   it("cites a reversed delivery's reversal at the time it happened", async () => {

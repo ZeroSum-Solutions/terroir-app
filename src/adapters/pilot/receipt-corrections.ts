@@ -13,7 +13,8 @@ type Row = Parameters<typeof receiptsWithCorrections>[0][number];
  * The corrections behind rows already read, from `pilot_receipt_corrections` on
  * the caller's own client: the database checks their access again. Rows with
  * nothing to look up cost no call. A reversed receipt whose correction does not
- * come back is a failed read, never "no note".
+ * come back is a failed read, never "no note". So is a receipt read as standing
+ * whose correction does come back: it was corrected between the two reads.
  */
 export async function readReceiptCorrections(client: ReceivingDb, scope: PilotScope, rows: readonly Row[]): Promise<ReceiptCorrections> {
   const ids = receiptsWithCorrections(rows), found: ReceiptCorrections = { corrections: [], carried: [] };
@@ -27,6 +28,6 @@ export async function readReceiptCorrections(client: ReceivingDb, scope: PilotSc
     found.corrections.push(...corrections); found.carried.push(...carried);
   }
   const answered = new Set(found.corrections.map((item) => item.receiptId));
-  if (rows.some((row) => row.reversed && !answered.has(row.receiptId))) throw new ReceivingAdapterError("receipt_corrections_incomplete");
+  if (rows.some((row) => row.reversed !== answered.has(row.receiptId))) throw new ReceivingAdapterError("receipt_corrections_incomplete");
   return found;
 }

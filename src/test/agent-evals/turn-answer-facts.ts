@@ -70,7 +70,7 @@ const WINE_LINE = new RegExp(`^- ${LABEL}(.*)$`);
 const OPTION = /^, (Rack \d+) \((sealed, delivery [0-9a-f]{6}|open bottle [0-9a-f]{6})\)$/;
 /** The synthetic world's places. */
 const PLACE = /^Rack \d+$/;
-const DAY = new RegExp(`^(${TIME})(?: UTC)?( \\(taken back, not counted\\))?$`);
+const DAY = new RegExp(`^(${TIME})(?: UTC)?( \\(taken back, not in the total\\))?$`);
 const BARE_COUNT = whole(`: ${N}`);
 
 /** The facts of the first shape that fits the whole text, or null. A wine's label keeps its commas: it is a name. */
