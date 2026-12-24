@@ -6,7 +6,6 @@ import type { ApprovedCatalogRow } from "@/domains/pilot/receiving";
 import { readApprovedCatalog, ReceivingAdapterError, type ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { readReceiptCorrections } from "@/adapters/pilot/receipt-corrections";
 import { readReceiptHistory } from "@/adapters/pilot/receiving-history";
-import { safeErrorCode, safeErrorName } from "@/lib/observability/failure-report";
 import { pilotScope } from "./stock-ports";
 
 /** Who corrected what, by receipt, without email addresses. A failed read leaves the receipts readable and is said on each. */
@@ -27,7 +26,7 @@ export function createReceivingReadPort(client: ReceivingDb, now: () => Date): R
       const read = await readReceiptCorrections(client, pilotScope(scope), rows).catch((error: unknown) => {
         // A delivery was corrected between the reads: its rows are out of date, so the whole read fails and can be asked again.
         if (error instanceof ReceivingAdapterError && error.message === "receipt_corrections_incomplete") throw error;
-        console.error("[agents/receiving] correction read failed", { name: safeErrorName(error), code: safeErrorCode(error) });
+        console.error("[agents/receiving] correction read failed", { reason: error instanceof ReceivingAdapterError ? error.message : "unexpected" });
         return null;
       });
       const corrections = correctionsOf(receiptsWithCorrections(rows), read);

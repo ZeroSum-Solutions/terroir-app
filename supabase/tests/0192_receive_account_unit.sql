@@ -40,7 +40,8 @@ create function pg_temp.reverse(n integer,p_key text) returns jsonb language sql
 create function pg_temp.outside() returns text language sql stable security definer as $$select coalesce(string_agg(unit_kind,' ' order by unit_kind),'none') from public.stock_accounts
  where owner_tenant_id='f1534000-0000-4000-8000-000000000001' and kind='external_receipt' and active$$;
 -- The unit of the outside account an unscoped lookup finds first, as the receiving command used to look it up.
-create function pg_temp.first_outside() returns text language sql stable security definer as $$select unit_kind from public.stock_accounts
+-- A plain scan, whatever the planner would choose: an index would always give the package account first.
+create function pg_temp.first_outside() returns text language sql stable security definer set enable_indexscan=off set enable_indexonlyscan=off set enable_bitmapscan=off as $$select unit_kind from public.stock_accounts
  where owner_tenant_id='f1534000-0000-4000-8000-000000000001' and kind='external_receipt' and active limit 1$$;
 -- Make the millilitre account the one an unscoped lookup returns first: write the package account again so its row is the later one.
 create function pg_temp.put_package_account_last() returns void language plpgsql security definer as $$begin
