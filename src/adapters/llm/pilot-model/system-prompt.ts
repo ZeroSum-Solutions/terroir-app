@@ -3,14 +3,14 @@ import { withheldKinds } from "./offered-tools";
 import type { AllowedDataClass } from "./policy";
 import type { RefRegistry } from "./ref-map";
 
-const UUID_GLOBAL = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+const UUID_GLOBAL = /[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}/gi;
 
 /** The only words that may open an answer from general knowledge. The reply check looks for them exactly. */
 export const GENERAL_KNOWLEDGE_LABEL = "General wine knowledge, not from your records:";
 
 const EMAIL = /\S*@\S*/g;
 /** C0 and C1 controls, line and paragraph separators, zero-width and bidi marks, and the byte-order mark. */
-const UNSAFE_CHARS = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g;
+const UNSAFE_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g;
 
 /** What each screen is. `drafts` names the one kind of draft Ask may prepare there, if it is offered. Longer paths come first. */
 const SCREENS: readonly { prefix: string; name: string; open: string; drafts?: string }[] = [
@@ -22,7 +22,7 @@ const SCREENS: readonly { prefix: string; name: string; open: string; drafts?: s
   { prefix: "/pilot/purchasing", name: "the Purchasing screen", open: "It only shows; nothing here places an order, and Ask can't either." },
   { prefix: "/pilot/team", name: "the Team screen", open: "Access for people is changed on this screen, never in chat." },
   { prefix: "/pilot/setup/venue", name: "the Venue settings screen", open: "Venue settings are changed on this screen, never in chat." },
-  { prefix: "/pilot/setup", name: "the Set-up screen", open: "Set-up is done on this screen, never in chat." },
+  { prefix: "/pilot/setup", name: "the Set up screen", open: "Set-up is done on this screen, never in chat." },
   { prefix: "/pilot/collection", name: "the Collection screen", open: "" },
   { prefix: "/pilot/discovery", name: "the Discover screen", open: "" },
   { prefix: "/pilot/start", name: "the Personalize screen", open: "" },
@@ -32,10 +32,14 @@ const SCREENS: readonly { prefix: string; name: string; open: string; drafts?: s
 const FIXED_DUTIES = "Ask can look things up and explain them. It can't change stock, access, settings, passwords, sales records, costs or places. "
   + "For those, name the screen to open instead of saying it isn't set up.";
 
-/** Real screen names, so the model never invents one such as Settings or Admin. */
-const SCREEN_MAP = "Where to send people: Service for pouring, opening, closing, writing off, places and moving sealed bottles; Receive for deliveries and corrections; "
-  + "Count for counts; Cellar and Purchasing only show; Team for access; Venue settings for the venue's details; Set-up for set-up; Account for passwords and sign-in; "
-  + "Discover to find a wine; Personalize for preferences.";
+/** Real screen names, so the model never invents one such as Settings or Admin. Only an owner can open the last three. */
+function screenMap(owner: boolean): string {
+  const shared = "Where to send people: Service for pouring, opening, closing, writing off, places and moving sealed bottles; Receive for deliveries, their costs and corrections; "
+    + "Count for counts and sales records; Cellar and Purchasing only show; Account for passwords and sign-in; Discover to find a wine; Personalize for preferences.";
+  return `${shared} ${owner
+    ? "Team for access; Venue settings for the venue's details; Set up for set-up."
+    : "Access, the venue's details and set-up are for the owner only: tell the person to ask the owner, and don't send them to a screen for it."}`;
+}
 
 function draftSentence(kind: string | undefined, withheld: readonly string[]): string {
   if (!kind || withheld.includes(kind)) return "";
@@ -144,7 +148,7 @@ export function buildSystemPrompt(
     venueTimeLine(context.place.timezone, now),
     roleLine(context),
     ...(allowed.has("screen_route") ? [screenLine(context.screen?.route, withheld)] : []),
-    SCREEN_MAP,
+    screenMap(context.actor.role === "owner"),
     ...place,
   ].join("\n");
 }
