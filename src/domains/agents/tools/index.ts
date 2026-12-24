@@ -20,8 +20,7 @@ export {
   EXPLAIN_VARIANCE_TOOL, explainVarianceTool,
   type ExplainVarianceInput, type ExplainVarianceOutput,
 } from "./explain-variance";
-export { CONTENTS_NOTICE, NO_HEALTH_ANSWER } from "./contents-notice";
-export { asksAboutHealthOrDiet, asksForHealthAdvice, continuesHealthQuestion, plain } from "./health-question";
+export { asksAboutHealthOrDiet } from "./health-question";
 export { FIND_WINES_MAX_QUERY, FIND_WINES_TOOL, findWinesTool, readOpenOnly, type FindWinesInput, type FindWinesOutput } from "./find-wines";
 export { bottleHistoryTool, catalogSearchTool, describeEntityTool, receivingRecentTool, stockOnHandTool };
 
