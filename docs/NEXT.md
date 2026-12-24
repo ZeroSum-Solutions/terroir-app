@@ -66,6 +66,8 @@ The other open drafts are parked. Each one says why at the top of its descriptio
   the plain links to home on Team, Set up, Today and a refused Collection, and a rejection note
   when "New chat" is pressed. Send the links through `requestWorkspaceNavigation` and ask first in
   the other two.
+- In Collection, if a photo is being checked when you leave the tab and the page then can't refresh,
+  you can't leave or sign out until it does. Hold on `photoBusy` only while the form can be used.
 - In Collection, removing a photo before its retry succeeds leaves the date and kind you chose, so
   the next bottle asks about unsent work that is already saved.
 - In Cellar, an open rack covers the notice that stock may be out of date, a failed refresh with no
@@ -83,7 +85,7 @@ In the sample tour (`/pilot/tour`) only:
 - Changing the starting point drops a question that was not sent.
 - The strip that offers Undo covers part of the heading on a very short phone.
 - "Show another" drops the keyboard focus, and the confirm step shows no ring and names no wine.
-- "Pour - 20 ml", with a space after the minus, is read as 20 ml.
+- "Pour - 20 ml of Fennomar", with a space after the minus, is read as 20 ml.
 - A bottle that is too young still offers "Open one", staff answers promise prices that aren't
   shown, and Discover can say how much is left in an open bottle.
 

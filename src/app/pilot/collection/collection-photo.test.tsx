@@ -96,7 +96,7 @@ describe("a photo that was sent", () => {
   it("lets a person leave or sign out while the page can't be used, and is still there when it can", async () => {
     const container = await mount();
     await choose(container, "first.png");
-    expect(requestWorkspaceNavigation("sign-out")).toBe(false);
+    act(() => { expect(requestWorkspaceNavigation("sign-out")).toBe(false); });
     read = () => Response.json({}, { status: 503 });
     await act(async () => requestPilotVisibilityCheck());
     await settle(() => container.textContent!.includes("Your collection didn’t load."));
