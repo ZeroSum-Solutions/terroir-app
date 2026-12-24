@@ -11,6 +11,7 @@ import {
   ModelStepFault, endedTurn, type EvidenceRef, type ModelFaultCode, type ModelMessage, type ModelToolSpec, type TurnFailure, type TurnInput, type TurnResult,
 } from "./ports";
 import { readStateOf, turnRead, wineFactReplies, type ReadLabels, type TurnRead } from "./read-labels";
+import { checkSay, sayGrounding } from "./say-check";
 import { stoppableWriter, unlessStopped } from "./stop";
 import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
 
@@ -153,6 +154,20 @@ function simplerFrom(model: TurnInput["model"]): { simpler?: true } {
   }
 }
 
+/**
+ * Whether a provider model wrote the latest step's words, which the code then checks.
+ * A model that reports nothing is the guided assistant, whose words are made from
+ * records by code and are not checked again. A report that can't be read is checked.
+ */
+function providerWrote(model: TurnInput["model"]): boolean {
+  try {
+    const report = model.report?.();
+    return report !== undefined && report.words !== "code";
+  } catch {
+    return true;
+  }
+}
+
 /** The reads as the person should hear of them: one the model got only in part counts as cut, though the tool returned all of it. */
 function readsAsSeen(reads: readonly TurnRead[], model: TurnInput["model"]): TurnRead[] {
   let cut: ReadonlySet<string>;
@@ -167,6 +182,9 @@ function readsAsSeen(reads: readonly TurnRead[], model: TurnInput["model"]): Tur
 export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const context = snapshotTurnContext(input.context);
   if (!context) return { kind: "failed", reason: "context_invalid" };
+  const grounding = sayGrounding();
+  grounding.addPerson(input.message);
+  input.history.filter((entry) => entry.role === "user").forEach((entry) => grounding.addPerson(entry.text));
   const specs = listTools(input, context);
   if (!specs) return { kind: "failed", reason: "tools_unavailable" };
   const known = new Set(specs.map((spec) => spec.name));
@@ -215,7 +233,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     const step = parsed.data;
     if (step.kind === "say") {
       const kept = evidence.result();
-      const answer: Extract<TurnResult, { kind: "answer" }> & ReadLabels = { kind: "answer", text: step.text, grounded: kept.evidence.length > 0,
+      const checked = providerWrote(input.model) ? checkSay(step.text, grounding) : { text: step.text };
+      const answer: Extract<TurnResult, { kind: "answer" }> & ReadLabels = { kind: "answer", text: checked.text, ...(checked.replaced ? { replaced: checked.replaced } : {}), grounded: kept.evidence.length > 0,
         ...kept, refusals: refusals.map((entry) => ({ ...entry })), reads: readsAsSeen(reads, input.model),
         readState: readStateOf(reads, refusals.length, lookupFaults), ...(lookupFaults > 0 ? { lookupFaults } : {}), ...(heardWineFacts ? { heardWineFacts } : {}), ...simplerFrom(input.model) };
       return answer;
@@ -264,6 +283,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         result = { text: JSON.stringify({ data: output.data, truncated: output.truncated }), evidence: output.evidence,
           read: turnRead(step.callId, step.name, output) };
         const asked = JSON.stringify(toolInput.value).toLowerCase();
+        grounding.addTool(output.data, output.evidence);
         pairsIn(output.data, asked, offered);
         countItemsIn(step.name, output.data, asked, counted);
       }
