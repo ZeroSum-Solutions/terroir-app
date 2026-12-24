@@ -1,7 +1,6 @@
-import { act } from "react";
+import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, vi } from "vitest";
-import { createElement } from "react";
 
 /** What the three venue-settings test files share: the pretend server, the network and the page helpers. */
 export const nav = { query: "", replace: vi.fn(), device: "Europe/Lisbon" as string | null };
@@ -50,33 +49,33 @@ export function commit(body: Body): Response {
 export const leave = async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; };
 
 export function installHooks() {
-beforeEach(() => {
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  sessionStorage.clear();
-  Object.assign(nav, { query: "", device: "Europe/Lisbon" });
-  nav.replace.mockReset();
-  s.contexts = [place(2, "Dining room")];
-  s.account = id(s.people += 10);
-  s.readFails = false;
-  s.receipts = new Map();
-  s.saves = [];
-  s.rooms = new Map([2, 3].map((n) => [id(n), { version: 1, businessId: id(1), venueId: id(n), settingsVersion: 0, timeZone: null, dayStartHour: null, currency: null, updatedAt: null, canEdit: true, recordedCurrencies: [] }]));
-  s.onSave = commit;
-  s.onRead = s.onList = (answer) => answer();
-  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-    if (init?.method === "POST") { const body = JSON.parse(String(init.body)) as Body; s.saves.push(body); return s.onSave(body, init.signal); }
-    if (s.readFails) throw new TypeError("offline");
-    if (url === "/api/pilot/workspaces") return s.onList(() => Response.json({ accountId: s.account, contexts: s.contexts }));
-    const venueId = new URL(url, "http://local.test").searchParams.get("venueId")!;
-    return url.startsWith(`${API}?`) ? s.onRead(() => Response.json({ ...s.rooms.get(venueId), accountId: s.account })) : Response.json({}, { status: 500 });
-  }));
-});
-afterEach(async () => {
-  await leave();
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
+  beforeEach(() => {
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    sessionStorage.clear();
+    Object.assign(nav, { query: "", device: "Europe/Lisbon" });
+    nav.replace.mockReset();
+    s.contexts = [place(2, "Dining room")];
+    s.account = id(s.people += 10);
+    s.readFails = false;
+    s.receipts = new Map();
+    s.saves = [];
+    s.rooms = new Map([2, 3].map((n) => [id(n), { version: 1, businessId: id(1), venueId: id(n), settingsVersion: 0, timeZone: null, dayStartHour: null, currency: null, updatedAt: null, canEdit: true, recordedCurrencies: [] }]));
+    s.onSave = commit;
+    s.onRead = s.onList = (answer) => answer();
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") { const body = JSON.parse(String(init.body)) as Body; s.saves.push(body); return s.onSave(body, init.signal); }
+      if (s.readFails) throw new TypeError("offline");
+      if (url === "/api/pilot/workspaces") return s.onList(() => Response.json({ accountId: s.account, contexts: s.contexts }));
+      const venueId = new URL(url, "http://local.test").searchParams.get("venueId")!;
+      return url.startsWith(`${API}?`) ? s.onRead(() => Response.json({ ...s.rooms.get(venueId), accountId: s.account })) : Response.json({}, { status: 500 });
+    }));
+  });
+  afterEach(async () => {
+    await leave();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
 }
 
 export const settle = () => act(async () => { for (let turn = 0; turn < 4; turn += 1) await new Promise((done) => setTimeout(done, 0)); });
