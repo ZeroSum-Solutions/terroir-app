@@ -107,6 +107,11 @@ describe("tour answers", () => {
     expect(said.lead).toBe("How many ml?");
     expect(said.amount).toBeUndefined();
   });
+  it.each(["Pour fennomar,-20 ml", "Pour fennomar 2024-20 ml", "Pour 20-30 ml of Fennomar", "Pour 100\u2212150 ml of Fennomar"])("asks again for an unspaced minus or range in %s", (question) => {
+    const said = reply(question, wines, "serve", YEAR);
+    expect(said.lead).toBe("How many ml?");
+    expect(said.amount).toBeUndefined();
+  });
   it("still reads centilitres", () => expect(reply("Pour 1.5 cl of Fennomar", wines, "serve", YEAR)).toMatchObject({ piece: "pour", amount: 15 }));
   it("offers no Open one for a bottle that is too young, and keeps it for a ready one", () => {
     const young = by("Pexalune");
@@ -127,7 +132,7 @@ describe("tour answers", () => {
     expect(`${said.lead} ${said.detail ?? ""}`).not.toMatch(/\bml\b/);
     expect(reply("When is the Fennomar ready?", wines, "collect", YEAR).detail).toContain(`${wine.remaining} ml`);
   });
-  it.each(["is the Fennomar safe for a shellfish allergy", "sulfite free wines", "anything gluten free", "Is the Brisolet vegan?"])("refuses to judge %s and shows no wine", (question) => {
+  it.each(["is the Fennomar safe for a shellfish allergy", "sulfite free wines", "anything gluten free", "Is the Brisolet vegan?", "Is the Brisolet safe for vegans?", "safe for celiacs", "good for coeliacs", "Is it ok if I am pregnant", "I have an intolerance"])("refuses to judge %s and shows no wine", (question) => {
     for (const persona of PERSONA_ORDER) {
       expect(reply(question, wines, persona, YEAR), persona).toMatchObject({ lead: "Terroir can\u2019t say what is safe for an allergy. Ask the producer or the label.", piece: "words", wines: [] });
     }
