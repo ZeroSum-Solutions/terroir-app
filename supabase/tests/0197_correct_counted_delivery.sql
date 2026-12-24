@@ -262,14 +262,6 @@ select throws_ok($$select pg_temp.read_corrections('b')$$,'42501','STOCK_PERMISS
 select pg_temp.allow('can_view_catalog',true);
 select throws_ok($$select public.pilot_receipt_corrections('f1930000-0000-4000-8000-0000000000aa','f1535000-0000-4000-8000-000000000001','{}')$$,'42501','STOCK_PERMISSION_DENIED','read: another business is refused');
 
--- An owner reads the e-mail address, and another venue of the same business answers for its own deliveries only.
-savepoint as_owner;
-select pg_temp.make_owner();
-select is((select jsonb_build_array(c->'role',c->'email' is distinct from 'null'::jsonb and c->>'email' like '%@%') from jsonb_array_elements(pg_temp.read_corrections('b')->'corrections') c),'["manager",true]'::jsonb,'read: an owner sees the e-mail address');
-select is((select jsonb_build_array(x->'corrections',x->'carried') from (select public.pilot_receipt_corrections('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000002',
- array[(pg_temp.r('b')->>'receipt_id')::uuid,(pg_temp.r('b2')->>'receipt_id')::uuid]) x) q),'[[],[]]'::jsonb,'read: another venue does not answer for these deliveries');
-rollback to savepoint as_owner;
-
 -- The log can't be changed, and a count operation without its correction is refused.
 select throws_ok($$select pg_temp.tamper('update public.stock_operations set committed_at=now() where kind=''count_set_aside''')$$,'23514','STOCK_HISTORY_IMMUTABLE','log: a set-aside can''t be changed');
 select throws_ok($$select pg_temp.tamper('delete from public.stock_operations where kind=''count_carry''')$$,'23514','STOCK_HISTORY_IMMUTABLE','log: a carried count can''t be deleted');
@@ -286,6 +278,12 @@ select ok(pg_temp.closed_0197(),'rights: the helpers are closed to every API rol
 select ok(has_function_privilege('authenticated','public.pilot_receipt_corrections(uuid,uuid,uuid[])','execute') and not has_function_privilege('anon','public.pilot_receipt_corrections(uuid,uuid,uuid[])','execute')
  and not has_function_privilege('service_role','public.pilot_receipt_corrections(uuid,uuid,uuid[])','execute'),'rights: signed-in people only read corrections');
 select is(pg_temp.definer_and_path('public.pilot_commit_receipt(uuid,uuid,uuid,jsonb)')||pg_temp.definer_and_path('public.pilot_receipt_corrections(uuid,uuid,uuid[])'),'true search_path=""true search_path=""','settings: security definer with an empty search path');
+
+-- An owner reads the e-mail address, and another venue of the same business answers for its own deliveries only.
+select pg_temp.make_owner();
+select is((select jsonb_build_array(c->'role',c->'email' is distinct from 'null'::jsonb and c->>'email' like '%@%') from jsonb_array_elements(pg_temp.read_corrections('b')->'corrections') c),'["manager",true]'::jsonb,'read: an owner sees the e-mail address');
+select is((select jsonb_build_array(x->'corrections',x->'carried') from (select public.pilot_receipt_corrections('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000002',
+ array[(pg_temp.r('b')->>'receipt_id')::uuid,(pg_temp.r('b2')->>'receipt_id')::uuid]) x) q),'[[],[]]'::jsonb,'read: another venue does not answer for these deliveries');
 
 reset role;
 select lives_ok('set constraints all immediate','deferred integrity');
