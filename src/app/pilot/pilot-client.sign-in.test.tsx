@@ -32,7 +32,7 @@ describe("pilot sign-in failures", () => {
     [429, "Too many sign-in attempts"],
     [503, "Check your connection"],
     [403, "address can't be used to sign in"],
-    [401, "don’t match"],
+    [401, "match an account"],
   ])("keeps the form and the email, clears the password and says why for status %i", async (status, text) => {
     const container = await mountSignedOut(() => Promise.resolve(Response.json({}, { status })));
     await signIn(container);

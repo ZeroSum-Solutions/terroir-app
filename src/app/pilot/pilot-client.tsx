@@ -6,6 +6,7 @@ import { selectedWorkspace, workspacesSchema, workspaceHref, workspaceKey, type 
 import { announcePilotSessionChange, isPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { readFetch } from "@/lib/pilot/read-fetch";
 import { signOutOfPilot } from "@/lib/pilot/sign-out";
+import { failureMessage } from "../login/password-form";
 import { useAnswerGuard } from "./setup/setup-api";
 import { useRetryOnReconnect } from "./shell/connection-notice";
 import { WorkspaceHome } from "./home/workspace-home";
@@ -36,6 +37,7 @@ export function PilotClient() {
   const generation = useRef(0);
   const readController = useRef<AbortController | null>(null);
   const interacted = useRef(false);
+  const signedOut = useRef(false);
   const answerGuard = useAnswerGuard();
   const load = useCallback(async () => {
     const epoch = ++generation.current;
@@ -51,10 +53,15 @@ export function PilotClient() {
   useEffect(() => {
     const requests = generation; const controller = readController; let active = true;
     queueMicrotask(() => { if (active) void load(); });
-    const changed = (event: Event) => { if (!isPilotVisibilityCheck(event)) setSubmitting(false); void load(); };
+    const changed = (event: Event) => {
+      // Coming back to the tab must not unmount a sign-in form that has an email typed in it.
+      if (isPilotVisibilityCheck(event)) { if (signedOut.current) return; } else setSubmitting(false);
+      void load();
+    };
     window.addEventListener("terroir:session-changed", changed);
     return () => { active = false; requests.current++; controller.current?.abort(); window.removeEventListener("terroir:session-changed", changed); };
   }, [load]);
+  useEffect(() => { signedOut.current = state.kind === "signed-out"; }, [state.kind]);
   useRetryOnReconnect(state.kind === "unavailable", () => void load());
   const current = state.kind === "ready" ? selectedWorkspace(state.contexts, params) : null;
   const currentKey = current ? workspaceKey(current) : null;
@@ -65,7 +72,6 @@ export function PilotClient() {
     const formElement = event.currentTarget; const form = new FormData(formElement); setSubmitting(true);
     try {
       const response = await fetch("/api/pilot/session", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", redirect: "error", body: JSON.stringify({ email: form.get("email"), password: form.get("password") }) });
-      formElement.reset();
       const answer: unknown = response.ok ? await response.json() : null;
       if (response.ok && (!answer || typeof answer !== "object" || !("authenticated" in answer) || answer.authenticated !== true)) throw new Error("Sign-in rejected");
       if (response.ok) {
@@ -75,11 +81,14 @@ export function PilotClient() {
         return;
       }
       if (epoch !== generation.current) return;
-      if (response.status === 401 || response.status === 400) setState({ kind: "signed-out", message: "That email and password don’t match. Check both and try again." });
-      else if (!response.ok) setState({ kind: "unavailable" });
-
-    } catch { if (epoch === generation.current) setState({ kind: "unavailable" }); }
-    finally { setSubmitting(false); }
+      // The form stays, with the email, whatever the reason; the wording is the sign-in page's own.
+      setState({ kind: "signed-out", message: failureMessage(response.status) });
+    } catch { if (epoch === generation.current) setState({ kind: "signed-out", message: failureMessage(null) }); }
+    finally {
+      const password = formElement.elements.namedItem("password");
+      if (password instanceof HTMLInputElement) password.value = "";
+      setSubmitting(false);
+    }
   }
   async function signOut() {
     if (submitting) return;
