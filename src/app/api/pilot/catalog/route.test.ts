@@ -386,6 +386,19 @@ describe("GET /api/pilot/catalog", () => {
     expect(client.relations.pilot_v1_approved_catalog.eq).toHaveBeenCalledWith("venue_id", VENUE_B1);
   });
 
+  it("selects the context when the ids arrive in upper case", async () => {
+    const business = "abcdef00-0000-4000-8000-00000000abcd", venue = "abcdef00-0000-4000-8000-00000000dcba";
+    const client = configuredClient({
+      grants: { data: [venueGrant({ tenant_id: business, venue_id: venue })], error: null },
+      businesses: { data: [{ id: business, name: "Business L" }], error: null },
+      venues: { data: [{ id: venue, business_id: business, name: "Venue L" }], error: null },
+    });
+    createClientMock.mockResolvedValue(client);
+    const response = await GET(request(`?businessId=${business.toUpperCase()}&venueId=${venue.toUpperCase()}`));
+    expect(response.status).toBe(200);
+    expect((await response.json()).scope).toMatchObject({ businessId: business, venueId: venue });
+  });
+
   it("denies a claimed business/venue pair absent from RLS-derived contexts", async () => {
     const client = configuredClient();
     createClientMock.mockResolvedValue(client);

@@ -115,4 +115,18 @@ describe("Ask preview", () => {
     await press("Show another");
     expect(article()).not.toBe(before);
   });
+  it("shows no Open one when the answer says a bottle is too young", async () => {
+    const { container } = await open("collect");
+    const input = container.querySelector("input")!;
+    await type(input, "When should I open the Pexalune?");
+    const article = container.querySelector("section:last-of-type article")!.textContent;
+    expect(article).not.toContain("Open one");
+  });
+  it("answers an allergy question with a refusal and no bottle", async () => {
+    const { container, heading } = await open("serve");
+    await type(container.querySelector("input")!, "is the Fennomar safe for a shellfish allergy");
+    expect(container.textContent).toContain("Terroir can\u2019t say what is safe for an allergy.");
+    expect(container.querySelector("section:last-of-type article")).toBeNull();
+    expect(heading()).toBeDefined();
+  });
 });
