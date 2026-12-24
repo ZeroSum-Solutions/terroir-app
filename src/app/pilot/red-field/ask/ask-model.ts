@@ -34,9 +34,15 @@ const named = (question: string, wines: TourWine[]) => {
 };
 /** An amount someone said, in ml. Null when it is not a whole number of ml, so it is asked again and never guessed. */
 function saidAmount(q: string): number | null | undefined {
-  const [, number, unit] = /([-−]?[\d.,]+)\s*(ml|cl)\b/.exec(q) ?? [];
-  if (!number) return undefined;
-  const ml = /^\d+(\.\d+)?$/.test(number) ? Number(number) * (unit === "cl" ? 10 : 1) : 0;
+  // A minus counts with or without a space after it, in any of the common dash forms.
+  const found = [...q.matchAll(/([-\u2010-\u2012\u2212\u2013\u2014\uFF0D]\s*)?([\d.,]+)\s*(ml|cl)\b/g)];
+  if (found.length === 0) return undefined;
+  const [first] = found;
+  const [, minus, number, unit] = first;
+  // Two amounts, a range ("20 to 30 ml", "1/2 cl") or a worded minus is not one amount to pour.
+  const before = q.slice(0, first.index);
+  if (found.length > 1 || /(?:\b(?:to|or|minus|negative)|\/)\s*$/.test(before)) return null;
+  const ml = !minus && /^\d+(\.\d+)?$/.test(number) ? Number(number) * (unit === "cl" ? 10 : 1) : 0;
   return Number.isSafeInteger(ml) && ml > 0 ? ml : null;
 }
 const inStock = (wine: TourWine) => wine.bottles > 0 || wine.remaining > 0;
@@ -44,6 +50,8 @@ const inStock = (wine: TourWine) => wine.bottles > 0 || wine.remaining > 0;
 const pourable = (wines: TourWine[]) => wines.filter((wine) => wine.remaining > 0).sort((a, b) => a.remaining - b.remaining || a.id.localeCompare(b.id));
 /** Asks what is open already, not what to open or when. */
 const asksOpen = (q: string) => /\b(is|are|already)\b.*\bopen(ed)?\b|\bopen (bottles?|now|right now|already)\b/.test(q) && !/\b(when|should|can|ready|to open|open with)\b/.test(q);
+/** Health and diet words the sample list cannot judge, so the tour never answers them with a bottle. */
+const HEALTH = /\b(allerg\w*|gluten\w*|sul(?:f|ph)ite\w*|vegans?|pregnan\w*|intoleran\w*|(?:celiac|coeliac)s?)\b/;
 const COST = /\b(worth|value[ds]?|costs?|invested|margin|spent|spend)\b/;
 
 export function aboutPour(wine: TourWine, amount?: number): Reply {
@@ -55,9 +63,9 @@ export function aboutPour(wine: TourWine, amount?: number): Reply {
   const enough = amount === undefined || amount <= wine.remaining;
   return { lead: enough ? "Ready to pour." : `Only ${wine.remaining} ml is left.`, piece: "pour", wines: [wine.id], ...(amount && enough ? { amount } : {}) };
 }
-export function aboutWindow(wine: TourWine, year: number): Reply {
+export function aboutWindow(wine: TourWine, year: number, withStock = true): Reply {
   const words = windowWords(wine, year);
-  return { lead: `${words.title}.`, detail: `${words.text}${wine.remaining > 0 ? ` One is open, with ${wine.remaining} ml.` : ""}`, piece: "window", wines: [wine.id] };
+  return { lead: `${words.title}.`, detail: `${words.text}${withStock && wine.remaining > 0 ? ` One is open, with ${wine.remaining} ml.` : ""}`, piece: "window", wines: [wine.id] };
 }
 /** What a bottle is like, said beside the bottle it belongs to: no bins, stock or cost. */
 export const tasting = (wine: TourWine, year: number) => `${wine.note}${stateAt(wine, year) === "ready" ? "" : ` ${windowText(wine, year)}.`}`;
@@ -68,7 +76,8 @@ export function reply(question: string, wines: TourWine[], persona: AskPersona, 
   const q = fold(question);
   const { role } = ASK_PERSONAS[persona];
   const discover = persona === "discover";
-  if (discover && COST.test(q)) return { lead: "Cost isn’t shown here.", detail: "Each suggestion shows its list price.", piece: "words", wines: [] };
+  if (HEALTH.test(q)) return { lead: "Terroir can’t say what is safe for an allergy. Ask the producer or the label.", piece: "words", wines: [] };
+  if (discover && COST.test(q)) return { lead: "Cost isn’t shown here.", piece: "words", wines: [] };
 
   const one = named(question, wines);
   if (one.length === 0 && asksOpen(q)) {
@@ -84,7 +93,7 @@ export function reply(question: string, wines: TourWine[], persona: AskPersona, 
       return amount === null && about.piece === "pour" ? { ...about, lead: "How many ml?" } : about;
     }
     if (asksOpen(q)) return wine.remaining > 0 ? { lead: "Yes, it’s open.", piece: discover ? "match" : "pour", wines: [wine.id] } : { lead: "No, it isn’t open.", piece: discover ? "match" : "place", wines: [wine.id] };
-    if (/\b(when|ready|window|peak|past|age|aging|drink|open)\b/.test(q)) return aboutWindow(wine, year);
+    if (/\b(when|ready|window|peak|past|age|aging|drink|open)\b/.test(q)) return aboutWindow(wine, year, !discover);
     if (discover) return { lead: "Try this one.", piece: "match", wines: [wine.id] };
   }
 
@@ -147,8 +156,12 @@ export function suggestions(persona: AskPersona, wines: TourWine[], year: number
   }
 }
 
-/** The change a piece can lead to. Someone only choosing a wine changes nothing. */
-export function nextMove(piece: Piece, wine: TourWine, persona: AskPersona): { action: StockAction; words: string } | null {
+/** The change a piece can lead to. Someone only choosing a wine changes nothing, and a bottle that is too young is not opened. */
+export function nextMove(piece: Piece, wine: TourWine, persona: AskPersona, year: number): { action: StockAction; words: string } | null {
+  const move = moveFor(piece, wine, persona);
+  return move && (move.action === "drink" || move.action === "open") && stateAt(wine, year) === "young" ? null : move;
+}
+function moveFor(piece: Piece, wine: TourWine, persona: AskPersona): { action: StockAction; words: string } | null {
   if (persona === "discover") return null;
   if (piece === "pour" && wine.remaining > 0) return { action: "pour", words: "Pour" };
   if (piece === "count") return { action: "count", words: "Save count" };
