@@ -222,6 +222,21 @@ describe("a damaged sales record kept on this device",()=>{
  it("keeps the warning about a sale that may have been sent",async()=>{
   localStorage.setItem(key,"corrupt");await mount();expect(container.textContent).toContain(MAY_BE_SENT);await click(ASK);await click(YES);expect(container.textContent).toContain("A copy of the damaged sales record is kept on this device");
  });
+ it("reads the sales list again after setting a record aside, and keeps the notice",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();const calls=()=>vi.mocked(fetch).mock.calls.length;
+  await click(ASK);const before=calls();await click(YES);
+  expect(calls()).toBeGreaterThan(before);expect(container.textContent).toContain("A copy of the damaged sales record is kept on this device");expect(container.textContent).toContain("Check your sales records");
+ });
+ it("drops the control and says nothing changed when another tab already fixed the record",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();await click(ASK);localStorage.removeItem(key);await click(YES);
+  expect(backups()).toEqual([]);expect(container.textContent).toContain("nothing was changed");expect(labels()).not.toContain(ASK);expect(labels()).toContain("Enter a sale by hand");
+ });
+ it("still offers the way out after the last change is dropped from an unreadable saved record",async()=>{
+  await mount();await click("Enter a sale by hand");const write=onStorage("setItem").mockImplementation(()=>{throw new Error("full");});
+  await fill("Till record number","Synthetic-91");write.mockRestore();localStorage.setItem(key,"corrupt");await click("Use what is saved");
+  expect(labels()).toContain("Drop my last change");await click("Drop my last change");
+  expect(labels()).toContain(ASK);
+ });
 });
 /** Whether the workspace menu may leave this screen. */
 function leaves(){return window.dispatchEvent(new CustomEvent("terroir:workspace-navigation",{cancelable:true}));}
