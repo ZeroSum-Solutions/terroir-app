@@ -50,7 +50,9 @@ export function venuePlacesTool(ports: ToolPorts): AgentTool<VenuePlacesInput, V
       return {
         data: { asOf: read.observedAt, places,
           ...(read.permissions ? { youCan: { addPlaces: read.permissions.managePlaces, moveSealedBottles: read.permissions.placeSealed } } : {}) },
-        evidence: refs, truncated: shown.length < active.length, read: places.length === 0 ? "empty" : "rows",
+        // Evidence is never empty: with no place to cite, the read itself is cited, and it covers the permissions too.
+        evidence: refs.length > 0 ? refs : [evidenceRef("places_read", `${scope.venueId}:places`, "No active places recorded", read.observedAt)],
+        truncated: shown.length < active.length, read: places.length === 0 ? "empty" : "rows",
       };
     },
   };

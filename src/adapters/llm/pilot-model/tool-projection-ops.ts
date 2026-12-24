@@ -1,4 +1,5 @@
 import { everyRow, asArray, copyEvidenceIds, copyPrimitive, copyRef, isRecord, registerEvidenceIds, registerId, sanitizePrivateTitle, type Obj, type Scrubber } from "./title-sanitize";
+import { clipText } from "@/domains/agents/tools/labels";
 import type { RefRegistry } from "./ref-map";
 
 /**
@@ -7,6 +8,8 @@ import type { RefRegistry } from "./ref-map";
  * a loss's typed note passes the same private-title filter as a wine name, so a price or invoice in it never leaves.
  */
 export const OPS_TOOLS: ReadonlySet<string> = new Set(["losses_summary", "open_bottle_age", "venue_overview", "venue_places", "venue_settings"]);
+
+const NOTE_SENT_MAX = 160;
 
 const copyAll = (out: Obj, src: Obj, keys: readonly string[], scrub: Scrubber, nullable: ReadonlySet<string> = new Set()) => {
   for (const key of keys) copyPrimitive(out, src, key, scrub, nullable.has(key));
@@ -61,7 +64,11 @@ function projectLosses(data: Obj, registry: RefRegistry, scrub: Scrubber): Obj {
     copyRef(item, row, "bottleId", registry);
     copyAll(item, row, ["kind", "reason", "occurredAt", "volumeMl", "wholeBottle"], scrub, new Set(["reason"]));
     if (typeof row.wine === "string") item.wine = sanitizePrivateTitle(scrub(row.wine));
-    if (typeof row.typedNote === "string") item.typedNote = sanitizePrivateTitle(scrub(row.typedNote, 200));
+    if (typeof row.typedNote === "string") {
+      // Privacy filter first, then clip and wrap, so the filter can never eat the delimiters.
+      const cleaned = sanitizePrivateTitle(scrub(row.typedNote.replace(/[«»]/g, " "), 1000));
+      if (cleaned !== "Untitled") item.typedNote = `«${clipText(cleaned, NOTE_SENT_MAX)}»`;
+    }
     copyEvidenceIds(item, row, scrub);
     return item;
   });
@@ -79,7 +86,8 @@ function projectOpenBottles(data: Obj, registry: RefRegistry, scrub: Scrubber): 
   out.bottles = asArray(data.bottles).filter(isRecord).map((row) => {
     const item: Obj = {};
     copyRef(item, row, "bottleId", registry);
-    copyAll(item, row, ["place", "remainingMl", "capacityMl", "openedAt", "daysOpen", "state"], scrub, new Set(["openedAt", "daysOpen"]));
+    copyAll(item, row, ["remainingMl", "capacityMl", "openedAt", "daysOpen", "state"], scrub, new Set(["openedAt", "daysOpen"]));
+    if (typeof row.place === "string") item.place = sanitizePrivateTitle(scrub(row.place));
     if (typeof row.wine === "string") item.wine = sanitizePrivateTitle(scrub(row.wine));
     copyEvidenceIds(item, row, scrub);
     return item;
@@ -93,11 +101,17 @@ function projectOverview(data: Obj, registry: RefRegistry, scrub: Scrubber): Obj
   if (isRecord(data.places)) {
     const places: Obj = {};
     copyAll(places, data.places, ["complete", "reason", "activeRooms", "activeBins"], scrub);
+    const sentRooms = asArray(data.places.rooms).length;
+    const allRooms = everyRow(data.places.rooms).length;
+    // Rooms the domain left out and rooms this projection cuts are both said, so a short list is never read as the whole.
+    const notShown = (typeof data.places.roomsNotShown === "number" ? data.places.roomsNotShown : 0) + (allRooms - sentRooms);
+    if (notShown > 0) places.roomsNotShown = notShown;
     copyEvidenceIds(places, data.places, scrub);
     places.rooms = asArray(data.places.rooms).filter(isRecord).map((room) => {
       const item: Obj = {};
       copyRef(item, room, "placeId", registry);
-      copyAll(item, room, ["name", "activeBins"], scrub);
+      copyAll(item, room, ["activeBins"], scrub);
+      if (typeof room.name === "string") item.name = sanitizePrivateTitle(scrub(room.name));
       copyEvidenceIds(item, room, scrub);
       return item;
     });
@@ -124,7 +138,8 @@ function projectPlaces(data: Obj, registry: RefRegistry, scrub: Scrubber): Obj {
     const item: Obj = {};
     copyRef(item, row, "placeId", registry);
     copyRef(item, row, "parentId", registry);
-    copyAll(item, row, ["kind", "name"], scrub);
+    copyAll(item, row, ["kind"], scrub);
+    if (typeof row.name === "string") item.name = sanitizePrivateTitle(scrub(row.name));
     copyEvidenceIds(item, row, scrub);
     return item;
   });

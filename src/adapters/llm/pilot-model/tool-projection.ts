@@ -10,6 +10,7 @@ import {
   isRecord,
   isToolPermitted,
   latestOf,
+  NEVER_SENT_OR_CITATIONS,
   overLongLists,
   registerEvidenceIds,
   registerId,
@@ -300,7 +301,7 @@ export function projectToolPayload(toolName: string, parsed: Obj, registry: RefR
   const out: Obj = {};
   for (const k of ["truncated", "refused", "note", "error", "code"]) copyPrimitive(out, parsed, k, scrub);
   if (isRecord(parsed.data)) {
-    if (overLongLists(parsed.data)) out.truncated = true;
+    if (overLongLists(parsed.data, OPS_TOOLS.has(toolName) ? NEVER_SENT_OR_CITATIONS : undefined)) out.truncated = true;
     if (toolName === "catalog_search" || toolName === "catalog.find") out.data = projectCatalogData(parsed.data, registry, scrub);
     else if (toolName === "find_wines") out.data = projectWineFacts(parsed.data, registry, scrub);
     else if (toolName === "stock_on_hand") out.data = projectStockData(parsed.data, registry, scrub);

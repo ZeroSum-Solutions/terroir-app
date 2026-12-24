@@ -4,7 +4,7 @@ import { scopeOf } from "./context";
 import {
   isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, toolUuid, ToolRefusal, TRUNCATED_NOTE, type AgentTool, type EvidenceRef,
 } from "./contract";
-import { evidenceRef, wineLabel } from "./labels";
+import { evidenceRef, utcDate, wineLabel } from "./labels";
 import { STOCK_COVERAGE_SCOPE } from "./stock-on-hand";
 import { assertScoped, TOOL_OPEN_CHECK_DAYS, type StockBottleRow, type ToolPorts } from "./ports";
 
@@ -41,7 +41,7 @@ function stateOf(openedAt: string | null, now: Date): Aged["state"] {
 }
 
 function bottleRef(row: StockBottleRow, openedAt: string | null, asOf: string): EvidenceRef {
-  const opened = openedAt === null ? "opening not on record" : `opened ${openedAt.slice(0, 10)} UTC`;
+  const opened = openedAt === null ? "opening not on record" : `opened ${utcDate(openedAt)}`;
   return evidenceRef("bottle", row.bottleId, `open, ${row.remainingMl} of ${row.capacityMl} ml, ${opened} · ${wineLabel(row.identity)} · ${row.locationLabel}`, asOf);
 }
 
@@ -60,8 +60,9 @@ export function openBottleAgeTool(ports: ToolPorts): AgentTool<OpenBottleAgeInpu
     async run(context) {
       if (!ports.openings) throw new ToolRefusal("unavailable", "Opening times cannot be read here.");
       const scope = scopeOf(context);
-      const now = ports.now();
       const snapshot = await ports.stock.readStock(scope);
+      // The clock is read after the stock, so an age is never older than the snapshot it sits beside.
+      const now = ports.now();
       assertScoped(scope, snapshot.bottles);
       const open = snapshot.bottles.filter((row) => row.status === "open");
       const read = open.length === 0 ? { rows: [], observedAt: snapshot.observedAt }
@@ -74,6 +75,8 @@ export function openBottleAgeTool(ports: ToolPorts): AgentTool<OpenBottleAgeInpu
         if (!asked.has(row.bottleId)) throw new ToolRefusal("stock_changed", "Stock changed during the read. Ask again.");
         openedAt.set(row.bottleId, row.openedAt);
       }
+      // The port gives one row per bottle asked about: a missing one is a broken read, never "no opening on record".
+      for (const id of asked) if (!openedAt.has(id)) throw new ToolRefusal("stock_changed", "Stock changed during the read. Ask again.");
 
       const aged = open.map((row) => ({ row, openedAt: openedAt.get(row.bottleId) ?? null }))
         .sort((a, b) => {
