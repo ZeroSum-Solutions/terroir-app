@@ -12,6 +12,8 @@ const NO_STORE = {
 const UUID = z.string().regex(
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
 );
+// A requested id is compared exactly with the stored ones, so it is compared in lower case.
+const REQUESTED_UUID = UUID.transform(value => value.toLowerCase());
 
 const grantRowSchema = z.object({
   tenant_id: UUID,
@@ -116,7 +118,7 @@ function requestedContext(request: Request): RequestedContext {
   if (businessIds.length === 0 && venueIds.length === 0) return { kind: "none" };
   if (businessIds.length !== 1 || venueIds.length !== 1) return { kind: "invalid" };
 
-  const parsed = z.object({ businessId: UUID, venueId: UUID }).safeParse({
+  const parsed = z.object({ businessId: REQUESTED_UUID, venueId: REQUESTED_UUID }).safeParse({
     businessId: businessIds[0],
     venueId: venueIds[0],
   });
