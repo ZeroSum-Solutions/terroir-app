@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { revokeResultSchema, setAccessResultSchema, type AccessRole, type TeamList } from "@/domains/setup/onboarding-contract";
-import { CARD, INPUT, sendSetup, useAnswerGuard, useLeaveGuard } from "../setup/setup-api";
+import { CARD, INPUT, sendSetup, useAnswerGuard, useHeldReason, useLeaveGuardWithWords } from "../setup/setup-api";
 import { AccessFields } from "./access-fields";
 import { MemberRow, type MemberAction } from "./member-row";
 
@@ -29,7 +29,13 @@ export function TeamPanel({ businessName, team, version, cleared, venueId: linke
   useLayoutEffect(() => { latestVersion.current = version; }, [version]);
   const answerGuard = useAnswerGuard();
   const busy = sending || waitingFor === version;
-  useLeaveGuard(busy || email.trim() !== "");
+  const held = useLeaveGuardWithWords(busy || email.trim() !== "", sending
+    ? "A change to who has access is still being made. Wait for the result, then leave."
+    : busy ? "Who has access is still being read again. Wait for the list, then leave."
+    : "An email address is still on this form. Press Give access, or clear the address, then leave.");
+  // A refusal comes from a button that may be far down a long list, so it is brought into view.
+  const { reason: noticeLine, show } = useHeldReason();
+  const refuse = (text: string) => { setNotice({ tone: "risk", text }); show(); };
   useLayoutEffect(() => { onBusy(busy); return () => onBusy(false); }, [busy, onBusy]);
   // A chosen venue that has closed has to be chosen again, never swapped for another one.
   const chosenVenue = team.venues.some((venue) => venue.venueId === venueId) ? venueId : "";
@@ -50,8 +56,8 @@ export function TeamPanel({ businessName, team, version, cleared, venueId: linke
     const result = await send();
     if (!current()) return false;
     setSending(false);
-    setNotice({ tone: result.ok ? "ok" : "risk", text: result.text });
-    if (result.ok) { setWaitingFor(latestVersion.current); onChanged(); }
+    if (!result.ok) refuse(result.text);
+    else { setNotice({ tone: "ok", text: result.text }); setWaitingFor(latestVersion.current); onChanged(); }
     return result.ok;
   }
 
@@ -77,8 +83,8 @@ export function TeamPanel({ businessName, team, version, cleared, venueId: linke
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (email.trim() === "") { setNotice({ tone: "risk", text: "Enter the email address they sign in with." }); return; }
-    if (role !== "owner" && chosenVenue === "") { setNotice({ tone: "risk", text: "Choose the venue they work at." }); return; }
+    if (email.trim() === "") { refuse("Enter the email address they sign in with."); return; }
+    if (role !== "owner" && chosenVenue === "") { refuse("Choose the venue they work at."); return; }
     if (await setAccess(email.trim(), role, chosenVenue)) setEmail("");
   }
 
@@ -92,9 +98,10 @@ export function TeamPanel({ businessName, team, version, cleared, venueId: linke
         </label>
         <AccessFields idPrefix="new-access" role={role} venueId={chosenVenue} venues={team.venues} disabled={busy}
           onChange={(change) => { if (change.role) setRole(change.role); if (change.venueId) setVenueId(change.venueId); }} />
+        {held}
         <div><PressButton type="submit" tone="primary" busy={busy}>Give access</PressButton></div>
       </form>
-      {notice ? <p role={notice.tone === "risk" ? "alert" : "status"} className={`text-control ${notice.tone === "risk" ? "text-risk-ink" : "text-ready-ink"}`}>{notice.text}</p> : null}
+      {notice ? <p ref={noticeLine} role={notice.tone === "risk" ? "alert" : "status"} className={`text-control ${notice.tone === "risk" ? "text-risk-ink" : "text-ready-ink"}`}>{notice.text}</p> : null}
       <section aria-labelledby="team-list">
         <h2 id="team-list" ref={listHeading} tabIndex={-1} className="focus-ring font-serif text-subheading break-words">Who has access to {businessName}</h2>
         <ul className="mt-sm border-t border-rule">
