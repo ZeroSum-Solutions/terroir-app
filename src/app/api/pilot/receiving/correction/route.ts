@@ -49,7 +49,7 @@ export async function POST(request: Request): Promise<Response> {
       if (error.code === "STOCK_PERMISSION_DENIED") return pilotJson("Correction access is not assigned.", 403);
       if (error.code === "STOCK_COMMAND_INVALID") return pilotJson("Check the correction details.", 400);
       if (["STOCK_OPERATION_CONFLICT", "STOCK_ALREADY_REVERSED", "STOCK_REVERSAL_UNAVAILABLE", "STOCK_RECEIPT_UNAVAILABLE", "STOCK_APPROVAL_UNAVAILABLE"].includes(error.code)) {
-        return Response.json({ code: error.code, message: "This correction was rejected. Stock may have been opened, used or moved to another place, or the original receipt is unavailable in this scope." }, { status: 409, headers: NO_STORE });
+        return Response.json({ code: error.code, message: "This correction was rejected. Stock may have been opened, used or moved to another place, or the original receipt is unavailable in this scope. If bottles were moved or changed after a count, count them again where they stand, then correct." }, { status: 409, headers: NO_STORE });
       }
     }
     return pilotJson("The correction could not be confirmed. Retry its retained identity.", 503);

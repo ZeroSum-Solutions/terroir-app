@@ -28,10 +28,14 @@ describe("migration 0197", () => {
   });
   it("takes the locks in 0193's order before it looks at the key, and looks at the count only after that", () => {
     const steps = ["stock_internal.lock_receiving_authority(p_business_id,p_venue_id)", "from public.tenants t join public.businesses b on b.id=t.id",
-      "from public.venues v where v.id=p_venue_id", "so.operation_key=p_operation_key", "stock_internal.receipt_counted(p_business_id,target)", "'count_set_aside'",
-      "result_value:=stock_internal.pilot_commit_receipt_before_counted_delivery", "'STOCK_REVERSAL_UNAVAILABLE'", "'count_carry'"].map(text => command.indexOf(text));
+      "from public.venues v where v.id=p_venue_id", "so.operation_key=p_operation_key", "stock_internal.receipt_counted(p_business_id,target)", "g,'count_set_aside',p_operation_key",
+      "result_value:=stock_internal.pilot_commit_receipt_before_counted_delivery", "'STOCK_REVERSAL_UNAVAILABLE'", "g,'count_carry',p_operation_key"].map(text => command.indexOf(text));
     expect(steps[0]).toBeGreaterThan(0);
     expect(steps).toEqual([...steps].sort((a, b) => a - b));
+  });
+  it("lets a count stand by the balance's version, never by a time or an earlier sum", () => {
+    expect(command).toContain("(e.after_state->>'postingVersion')::bigint=b.posting_version");
+    expect(command).not.toMatch(/committed_at|occurred_at|recorded_at|cutoff|pilot_count_lot_snapshots/);
   });
   it("keeps one command and one read for signed-in people, and every helper private", () => {
     expect([...code.matchAll(/^grant execute on function (\S+?)\(/gm)].map(match => match[1])).toEqual(["public.pilot_commit_receipt", "public.pilot_receipt_corrections"]);

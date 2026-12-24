@@ -366,7 +366,9 @@ counted bottles themselves changed. Nothing is written to stock, and the person 
 0197 lets a delivery that was counted be taken back or replaced. Everything is added to the log and nothing in it changes: the
 count is set aside by an entry of its own, the correction follows with its reason, and when the same wine and size replaces the
 delivery, the counted number is carried over to the new one. Another wine or size starts at the corrected number and still has to
-be counted. A delivery with a bottle that was opened, used, written off or moved elsewhere is refused as before. It adds two kinds
+be counted. A delivery with a bottle that was opened, used, written off or moved elsewhere is refused as before. So is a counted
+delivery whose last count is not the last thing that happened where its bottles stand: bottles left and came back, or only another
+place was counted. The person counts it again where it stands, and the same correction then goes through. It adds two kinds
 of operation and one read, `pilot_receipt_corrections` (who corrected a delivery, when, why, and what had been counted), which
 everyone who can see the deliveries can call. It adds no table and changes no right or stored row.
 
@@ -376,6 +378,8 @@ everyone who can see the deliveries can call. It adds no table and changes no ri
 - **Take 0197 back before 0195, 0194, 0193, 0178, 0176 or 0175.** It relies on all six, and the database does not stop them being taken back first.
 - **It can't be taken back once it was used.** The down file stops with `COUNT_CORRECTIONS_RECORDED` when a counted delivery was
   corrected, because the older schema can't hold those entries and the log is never deleted. Go forward with a new migration.
+- **Known limit:** when a count changed the number in another place and those bottles then came home, the delivery stays refused,
+  also after a new count. The person corrects the number by counting; the delivery itself stays as it was received.
 - **Known limit:** the role shown for a person is the one their grant holds now. When a person's role was changed in place, an
   older correction shows the newer role. The person recorded on the entry itself never changes.
 

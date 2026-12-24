@@ -69,7 +69,7 @@ export function CorrectionPanel({ scope, canCorrect, canReplace, candidate, sear
     const next=advanceCorrectionOutcome(scope,journal.submission,{status:outcome.kind==="confirmed"?"confirmed":outcome.kind==="rejected"?"rejected":"uncertain",...(outcome.kind==="confirmed"?{result:outcome.result}:{})});busyRef.current=false;
     if (epoch !== generation.current) return; setBusy(false); if(next)setState(next);else restoreStored();setBlocked(!next);
     setNotice(!next ? "This device couldn’t save the answer. Keep this page open and check again." : next.journal?.status === "confirmed" ? "The correction is recorded. The original receipt stays in the history."
-      : next.journal?.status === "rejected" ? "The correction was refused and stock didn’t change. Some of it may already be opened, used or moved to another place. Check the receipt before trying again."
+      : next.journal?.status === "rejected" ? "The correction was refused and stock didn’t change. Some of it may already be opened, used or moved to another place. If bottles were moved or changed after a count, count them again where they stand, then try again."
         : access ? "You no longer have the right to correct receipts here, so we couldn’t check this one. It’s kept on this device."
           : "We didn’t get an answer. It may already be recorded, so don’t enter it again: use “Check and send again”.");
     if (next?.journal?.status === "confirmed" || next?.journal?.status === "rejected" || access) refresh(journal.submission.receiptId);

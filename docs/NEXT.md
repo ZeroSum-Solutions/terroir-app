@@ -27,37 +27,20 @@ words or fewer, large rows split by rules, phone first.
 
 ## Do next, in this order
 
-1. **#245, stock counts and corrections** (migrations 0191 to 0197; it contains #241, #219 and the guards
-   that replace #196). A counted delivery can be corrected, always recorded and with a note, as the owner
-   decided on 2026-12-24. The app goes out before the migrations, and the runbook gives the order.
-   **Do not land it yet.** The last review (of 75a012bb) found these, checked by reading the code, not yet
-   run as tests:
-   - 0197: all bottles stand in a bin, the empty home place is counted at zero, the bottles come back: the
-     delivery passes as counted, and a replacement of 8 becomes the old number.
-   - 0197: one of two bottles is in a bin, the one at home is written off, the bin is counted, the write-off
-     is undone and the bin bottle comes back: the partial count passes as whole.
-   - 0197: another place is counted between the start and the end of a full count: the full count is ignored.
-   - `live-window-stock.ts`, also on `main`: a count begun before the closing count and recorded while the
-     report is being read is missed, because the check reads `occurred_at`, not `recorded_at`. The report can
-     then say "no difference" when both counts left bottles out.
-   Three rounds each found a new hole in the 0197 rule, because it works out from old history whether a
-   delivery was counted whole. Replace the rule, don't patch it: a count stands only when it is the last
-   thing that happened to the delivery's bottles, in the place where they are. If they moved or changed
-   after it, refuse and ask for a new count there first; then the correction goes through.
-2. **#230, health questions in Ask.** Not solved. A list of words can't be the gate: each round closed
+1. **#230, health questions in Ask.** Not solved. A list of words can't be the gate: each round closed
    the listed examples and left near ones open. Even without a live model, Ask misses "Does Hill Red
    have milk?". In live mode, allow only questions the app recognises as stock, place, delivery or
    count work, and store the refusal with the conversation. **Keep the live model off until then.**
-3. **#239, five read tools for Ask** (losses, open bottles, venue, places, settings). Needs one short
+2. **#239, five read tools for Ask** (losses, open bottles, venue, places, settings). Needs one short
    review of its last commit, then it can land.
-4. **#236 and #237, better answers in Ask.** Land the screen redirects of #236 first and alone. #237
+3. **#236 and #237, better answers in Ask.** Land the screen redirects of #236 first and alone. #237
    needs figures checked by unit against what the tools returned, not by word patterns.
-5. **#238, the Ask exam.** Use it to compare guided runs. It can't judge a live model yet.
-6. **#234, stuck place changes in Service**, which replaces #223. Three confirmed blockers are listed
+4. **#238, the Ask exam.** Use it to compare guided runs. It can't judge a live model yet.
+5. **#234, stuck place changes in Service**, which replaces #223. Three confirmed blockers are listed
    on the pull request.
-7. **#231, a damaged stored sales record.** Needs one recovery state and a lock shared by every write.
-8. **#165, keep at least a set number of each wine.** Rebuild from `main` with only its own commits.
-9. **#240, a live model for a private demo.** After #230. It has never called a provider.
+6. **#231, a damaged stored sales record.** Needs one recovery state and a lock shared by every write.
+7. **#165, keep at least a set number of each wine.** Rebuild from `main` with only its own commits.
+8. **#240, a live model for a private demo.** After #230. It has never called a provider.
 
 Older drafts, still parked: #187, then #172, then #173 (receiving); #167 and #168 (counts); #170
 (currency); #179, then #183 (wine list); #174 (Ask cards); #157 with #169 (batch moves); #188 and #198
@@ -73,6 +56,8 @@ from `main` and carry over only the named part.
 
 ## Known faults that are still open
 
+- A counted delivery stays refused for correction when a count changed the number in another place and
+  those bottles then came home, also after a new count (0197). Counting still sets the right number.
 - In Service, a place change with no answer stops every pour once the person's place access is
   gone, and a room name typed on a full device can't be saved or dropped (#234).
 - Two tabs can write a stored place change at the same moment; the later one wins

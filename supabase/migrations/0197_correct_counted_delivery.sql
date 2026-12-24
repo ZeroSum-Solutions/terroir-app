@@ -11,9 +11,10 @@
 -- Another wine or size starts at the corrected number and is not counted yet. A delivery taken back ends at zero.
 -- Still refused with STOCK_REVERSAL_UNAVAILABLE: a delivery with a bottle that was opened, used, written off or moved elsewhere.
 -- That is when taking the counts out does not leave exactly what was received, where it was received.
--- A count that looked only at another place, one the delivery had left again, says nothing about its bottles, unless the whole
--- delivery stood there when it was counted: otherwise the delivery is corrected like one nobody counted, and a replacement starts
--- at the corrected number.
+-- Refused with the same code: a counted delivery whose last count is not the last thing that happened where its bottles stand. Another
+-- place was counted, or bottles left and came back. Whether such a count still says how many there are is not worked out from the
+-- log. The person counts the delivery where it stands, and the correction then goes through with that number.
+-- Known limit: when a count changed the number in another place and those bottles came home, the first rule keeps refusing.
 -- A replacement that carries a count is counted too: correcting it again sets the carried count aside in the same way.
 -- pilot_receipt_corrections reads who corrected a delivery, when, why, and what had been counted.
 alter table public.stock_operations drop constraint stock_operations_kind_check;
@@ -103,7 +104,7 @@ end $$;
 create or replace function public.pilot_commit_receipt(p_business_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
 returns jsonb language plpgsql volatile security definer set search_path='' as $$
 declare result_value jsonb;target uuid;received public.stock_movements%rowtype;g public.scope_grants%rowtype;old_lot public.stock_lots%rowtype;
- places jsonb;counted bigint;intact boolean;differs boolean;new_lot public.stock_lots%rowtype;
+ places jsonb;counted bigint;intact boolean;current_count boolean:=false;new_lot public.stock_lots%rowtype;
 begin
  if p_command->>'kind' is null or p_command->>'kind' not in ('reverse','replace') then
  return stock_internal.pilot_commit_receipt_before_counted_delivery(p_business_id,p_venue_id,p_operation_key,p_command);end if;
@@ -134,27 +135,25 @@ begin
  -- the delivery put nothing. The second half matters when a moved bottle was counted up in its new place and moved back.
  select coalesce(bool_and(x.quantity-x.by_count=x.by_delivery and (x.by_delivery<>0 or x.quantity=0)),false),coalesce(sum(x.quantity) filter(where x.kind='available_sealed'),0),
  jsonb_agg(jsonb_build_object('accountId',x.account_id,'custodyLocationId',x.custody_location_id,'fromPackages',x.quantity,'toPackages',x.by_delivery) order by x.account_id)
- filter(where x.kind='available_sealed' and (x.quantity<>0 or x.by_delivery<>0)),coalesce(bool_or(x.by_count<>0),false) into intact,counted,places,differs
+ filter(where x.kind='available_sealed' and (x.quantity<>0 or x.by_delivery<>0)) into intact,counted,places
  from (select b.account_id,a.kind,a.custody_location_id,b.quantity,
  coalesce((select sum(p.quantity_delta) from public.stock_postings p join public.stock_movements m on m.id=p.movement_id
  where p.lot_id=b.lot_id and p.account_id=b.account_id and m.kind='count'),0)::bigint by_count,
  coalesce((select sum(p.quantity_delta) from public.stock_postings p where p.movement_id=received.id and p.lot_id=b.lot_id and p.account_id=b.account_id),0)::bigint by_delivery
  from public.stock_balances b join public.stock_accounts a on a.id=b.account_id where b.lot_id=old_lot.id and a.kind<>'external_receipt') x;
- -- Counted means counted where its bottles stand, or found whole by one count somewhere else before it was moved back.
- -- Whole: the count covered every bottle the log had for the delivery when it was recorded, so none stood in a place it did not look at.
- if intact and places is not null and not differs and not stock_internal.count_carried(p_business_id,target)
- and not exists(select 1 from public.pilot_count_reconciliations r join public.stock_operations ro on ro.id=r.operation_id join public.pilot_count_lot_snapshots s on s.session_id=r.session_id
- join public.physical_stock_events e on e.operation_id=r.operation_id and e.lot_id=s.lot_id and e.custody_location_id=s.custody_location_id and e.event_kind='sealed_count' where s.lot_id=old_lot.id
- and stock_internal.count_stands(r.operation_id) group by r.session_id,ro.committed_at having sum((s.snapshot->>'packageCount')::bigint+(e.after_state->>'packageCount')::bigint)>0
- and sum((s.snapshot->>'packageCount')::bigint)=(select coalesce(sum(p.quantity_delta),0) from public.stock_postings p join public.stock_movements m on m.id=p.movement_id
- join public.stock_operations o on o.id=m.operation_id join public.stock_accounts a on a.id=p.account_id where p.lot_id=old_lot.id and a.kind='available_sealed' and o.committed_at<ro.committed_at)
- or bool_or(s.custody_location_id::text in (select x->>'custodyLocationId' from jsonb_array_elements(places) x))) then
- return stock_internal.pilot_commit_receipt_before_counted_delivery(p_business_id,p_venue_id,p_operation_key,p_command);end if;
+ -- The count stands only while it is the last thing that happened at every place of the delivery: the balance is still at the version
+ -- the count left it at. Every posting to a balance raises that version, so no time and no earlier sum is compared.
  if intact and places is not null then
+ select coalesce(bool_and(exists(select 1 from public.physical_stock_events e join public.stock_operations o on o.id=e.operation_id
+ where e.lot_id=old_lot.id and e.custody_location_id=(x->>'custodyLocationId')::uuid and e.event_kind='sealed_count'
+ and (e.after_state->>'postingVersion')::bigint=b.posting_version and (o.kind='count_carry' or (o.kind='physical_count' and stock_internal.count_stands(o.id))))),false)
+ into current_count from jsonb_array_elements(places) x join public.stock_balances b on b.lot_id=old_lot.id and b.account_id=(x->>'accountId')::uuid;
+ end if;
+ if current_count then
  perform stock_internal.restate_count(p_business_id,p_venue_id,g,'count_set_aside',p_operation_key,target,old_lot.id,counted,places);end if;
  -- The command answers first: an invalid command, a missing right or a withdrawn wine is refused as before, and takes the set-aside with it.
  result_value:=stock_internal.pilot_commit_receipt_before_counted_delivery(p_business_id,p_venue_id,p_operation_key,p_command);
- if not intact or places is null then raise exception using errcode='22023',message='STOCK_REVERSAL_UNAVAILABLE';end if;
+ if not current_count then raise exception using errcode='22023',message='STOCK_REVERSAL_UNAVAILABLE';end if;
  if p_command->>'kind'='replace' then
  select l.* into new_lot from public.stock_lots l join public.receipt_line_dispositions d on d.id=l.origin_disposition_id
  join public.receipt_lines rl on rl.id=d.receipt_line_id where rl.receipt_id=(result_value->>'receipt_id')::uuid;
