@@ -133,6 +133,7 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0191_count_moved_stock", up: "supabase/migrations/0191_count_moved_stock.sql",
   down: "supabase/migrations/down/0191_count_moved_stock.down.sql",
+  unwind: ["supabase/migrations/down/0195_undo_after_other_place.down.sql", "supabase/migrations/down/0194_count_reversed_delivery.down.sql"],
   seed: "supabase/tests/0191_roundtrip_seed.sql", check: "supabase/tests/0191_roundtrip_check.sql",
 }, {
   name: "0192_receive_account_unit", up: "supabase/migrations/0192_receive_account_unit.sql",

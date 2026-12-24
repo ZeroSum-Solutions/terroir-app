@@ -284,6 +284,8 @@ the place after it began, or when a newer count stands. Nothing is written for a
   the tab.
 - **Run the down file before an older app goes back,** for the same reason. The down file puts the old commands back and
   drops the table. A count begun under 0191 is then passed on unchecked, as one begun before it was.
+- **Take 0195 and then 0194 back before 0191.** 0194 puts its own function in front of the count command; the 0191 down file would
+  drop that one and leave the 0191 command behind it.
 - **A tab opened before the new app needs a reload** to show the plain reason.
 - **The turn-taking is checked by two suites.** `src/test/contracts/count-moved-stock-locks.test.ts` reads the migrations and needs no
   database. `src/adapters/pilot/count-moved-stock-live.test.ts` needs the local stack and runs through `pnpm verify:phase`: it holds the

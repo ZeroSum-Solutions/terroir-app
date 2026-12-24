@@ -14,7 +14,7 @@ const code = up.split("\n").filter(line => !line.startsWith("--")).join("\n");
 const INNER = "stock_internal.pilot_commit_count_before_moved_stock";
 const commit = code.slice(code.indexOf("create function public.pilot_commit_count"));
 const runbook = read("docs", "runbooks", "rebuild-release.md");
-const section = runbook.slice(runbook.indexOf("### Migration 0191"), runbook.indexOf("### Migration 0196"));
+const section = runbook.slice(runbook.indexOf("### Migration 0191"), runbook.indexOf("### Migration 0192"));
 
 describe("migration 0191", () => {
   it("runs the count it wraps first, so a wrong account, an invalid command, a used key and a replay are answered as before", () => {
@@ -66,6 +66,7 @@ describe("migration 0191", () => {
   it("is covered by the forward suite and a rollback pair that checks what is left and what comes back", () => {
     expect(FORWARD_SQL_SUITES).toContain(`supabase/tests/${NAME}.sql`);
     expect(ROLLBACK_ROUNDTRIP_MIGRATIONS).toContainEqual({ name: NAME, up: `supabase/migrations/${NAME}.sql`, down: `supabase/migrations/down/${NAME}.down.sql`,
+      unwind: ["supabase/migrations/down/0195_undo_after_other_place.down.sql", "supabase/migrations/down/0194_count_reversed_delivery.down.sql"],
       seed: "supabase/tests/0191_roundtrip_seed.sql", check: "supabase/tests/0191_roundtrip_check.sql" });
   });
   it("tells the runbook reader to ship the new app first, to run the down file before an older app goes back, and that open tabs need a reload", () => {

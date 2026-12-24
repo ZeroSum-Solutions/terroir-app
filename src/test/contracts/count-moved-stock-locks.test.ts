@@ -22,7 +22,10 @@ function body(text: string, name: string): string {
 }
 /** The lock is called, and nothing in the function reads or writes a table before it. */
 function locksFirst(text: string, lock: string) {
-  const table = text.search(/(from|join|update|into) public\./);
+  // Reading a table, or handing over to a function that may, both count: a replay answers from the ledger.
+  // The function's own name comes before "$$ declare" or "$$ begin", so the search starts at its text.
+  const start = Math.max(text.indexOf("$$"), 0), found = text.slice(start).search(/(from|join|update|into) public\.|stock_internal\.(?!lock_)\w+\(p_/);
+  const table = found < 0 ? -1 : start + found;
   expect(text).toContain(lock);
   expect(table, "the function uses a table").toBeGreaterThan(0);
   expect(text.indexOf(lock)).toBeLessThan(table);
@@ -38,7 +41,8 @@ describe("every stock writer takes the venue row before it reads or posts", () =
     // A reversal is the same command with kind 'reverse'.
     expect(receipt).toContain("command_kind='reverse'");
     // The later wrappers add checks and call the earlier command; none of them posts on its own.
-    expect(migration("0155_physical_service_commands.sql")).toContain("stock_internal.pilot_commit_receipt_v1(");
+    const wrapper = body(migration("0155_physical_service_commands.sql"), "public.pilot_commit_receipt");
+    locksFirst(wrapper.replace("stock_internal.pilot_commit_receipt_v1(p_", "LOCKING_RECEIPT("), "LOCKING_RECEIPT(");
   });
 
   it("the physical scope lock (0154) takes it FOR NO KEY UPDATE, and the service, count, write-off and open commands call it", () => {
@@ -83,6 +87,17 @@ describe("every stock writer takes the venue row before it reads or posts", () =
     const text = migration("0191_count_moved_stock.sql");
     expect(text).not.toMatch(/for (no key )?update|advisory/i);
     expect(text.indexOf("pilot_commit_count_before_moved_stock(p_tenant_id")).toBeLessThan(text.indexOf("count_outside(base.session_id)"));
+  });
+
+  it("the check notices a lock that is moved after a replay, or after the bottles are retired", () => {
+    const service = body(migration("0187_undo_before_count.sql"), "stock_internal.pilot_commit_physical_service_0155_transport");
+    const lock = "g:=stock_internal.lock_physical_scope(p_tenant_id,p_venue_id,'service');", replay = "if result_value is not null then return result_value; end if;";
+    expect(service).toContain(lock);
+    expect(service).toContain(replay);
+    const late = service.replace(lock, "").replace(replay, `${replay} ${lock}`);
+    expect(late).toContain(lock);
+    expect(() => locksFirst(late, lock)).toThrow();
+    expect(() => locksFirst("update public.physical_bottles b set retired=true; r:=LOCKING_RECEIPT(", "LOCKING_RECEIPT(")).toThrow();
   });
 
   it("the matcher notices a lock that is removed", () => {

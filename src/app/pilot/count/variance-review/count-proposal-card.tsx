@@ -215,7 +215,7 @@ export function CountProposalCard({ proposal, scope, onChange, onRead, canDecide
       ) : null}
       {undoStockBlocked ? (
         <p role="status" className="rounded-lg border border-rule bg-surface-raised p-sm text-sm text-ink-soft">
-          This can’t be undone, because this stock changed after the count.
+          This can’t be undone, because stock or counts changed after the count.
         </p>
       ) : null}
       {undoPermissionBlocked ? (

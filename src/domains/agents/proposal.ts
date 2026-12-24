@@ -156,8 +156,8 @@ const FAILURE_MESSAGES: Partial<Record<ProposalErrorCode, string>> = {
   STOCK_ACCOUNT_UNAVAILABLE: "The stock account for this venue is not available.",
   STOCK_REVERSAL_UNAVAILABLE: "Bottles from this receipt were already used, moved or counted, so it cannot be undone. If a confirmed count includes them, undo that count first.",
   AGENT_COUNT_ITEM_UNAVAILABLE: "One of these bottles can’t be counted here now. Look at stock again, then count again.",
-  AGENT_COUNT_BASIS_CHANGED: "Stock changed after this count was made, so it wasn’t saved. Count again.",
-  AGENT_COUNT_UNDO_UNAVAILABLE: "This stock changed after the count, so the count cannot be undone.",
+  AGENT_COUNT_BASIS_CHANGED: "Stock or counts changed after this count was made, so it wasn’t saved. Count again.",
+  AGENT_COUNT_UNDO_UNAVAILABLE: "Stock or counts changed after the count, so the count cannot be undone.",
   AGENT_COUNT_NOT_EXECUTED: "Only a confirmed count can be undone.",
   PHYSICAL_COUNT_DELIVERY_REVERSED: "A delivery in this count was taken back or replaced, so bottles can’t be added to it. Count again without it.",
 };
