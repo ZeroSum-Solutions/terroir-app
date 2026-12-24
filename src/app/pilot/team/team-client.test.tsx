@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { announcePilotSessionChange, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { READ_LIMIT_MS, READ_TIMEOUT_MESSAGE } from "@/lib/pilot/read-fetch";
+import { GlobalAskDrawer } from "../shell/global-ask-drawer";
 import { TeamClient } from "./team-client";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
@@ -621,11 +622,13 @@ describe("leaving the Team page without dropping what was typed", () => {
       await settle();
     };
 
-    it("stays on the old restaurant and keeps the typed address when the page says to stay", async () => {
+    it("stays on the old restaurant and keeps the typed address while the form's own guard refuses", async () => {
       const { container, picker } = await twoRestaurants();
       await act(async () => type(container.querySelector("input[type=email]"), "half@typed"));
-      window.addEventListener("terroir:workspace-navigation", keep);
-      await pick(picker, id(4));
+      // Only watches. The refusal comes from the form's real guard, so this fails if that guard stops refusing.
+      const watch = (event: Event) => heard((event as CustomEvent).detail);
+      window.addEventListener("terroir:workspace-navigation", watch);
+      try { await pick(picker, id(4)); } finally { window.removeEventListener("terroir:workspace-navigation", watch); }
       expect(heard).toHaveBeenCalledExactlyOnceWith({ destination: "/pilot/team" });
       expect(container.querySelector("select")).toBe(picker);
       expect(picker.value).toBe(id(1));
@@ -633,21 +636,24 @@ describe("leaving the Team page without dropping what was typed", () => {
       expect(container.querySelector("[role=alert]")?.textContent).toContain("An email address is still on this form");
     });
 
-    it("asks about the page the person is on, so an Ask that only cares about the workspace lets a scoped page switch", async () => {
-      history.pushState(null, "", `/pilot/team?businessId=${id(1)}&venueId=${id(2)}`);
+    it("asks about the page the person is on, so the real Ask drawer with a question typed lets a scoped page switch", async () => {
+      const here = (venueId: string) => `/pilot/team?businessId=${id(1)}&venueId=${venueId}`;
+      history.pushState(null, "", here(id(2)));
+      const ctx = (venueId: string, venueName: string) => ({ kind: "business" as const, tenantId: id(1), tenantName: "Synthetic Bistro", venueId, venueName, capabilities: { receive: true, correct: true, service: true, count: true, collection: false } });
+      const current = ctx(id(2), "Dining room");
       const { picker } = await twoRestaurants();
       routes["GET /api/pilot/team"] = () => Response.json(secondList);
-      const asked = vi.fn();
-      // Like Ask Terroir with a question typed: it holds only when the destination is another workspace than this page.
-      const holdsOnChange = (event: Event) => {
-        const { destination } = (event as CustomEvent).detail as { destination: string };
-        asked(destination);
-        if (destination !== `${window.location.pathname}${window.location.search}`) event.preventDefault();
-      };
-      window.addEventListener("terroir:workspace-navigation", holdsOnChange);
-      try { await pick(picker, id(4)); } finally { window.removeEventListener("terroir:workspace-navigation", holdsOnChange); }
-      expect(asked).toHaveBeenCalledExactlyOnceWith(`/pilot/team?businessId=${id(1)}&venueId=${id(2)}`);
+      const shell = document.createElement("div"); document.body.append(shell);
+      const shellRoot = createRoot(shell); roots.push(shellRoot);
+      await act(async () => shellRoot.render(<GlobalAskDrawer pathname="/pilot/team" contexts={[current, ctx(id(3), "Bar")]} current={current} sessionRevision={0} />));
+      await act(async () => { shell.querySelector<HTMLButtonElement>('[data-testid="global-ask-trigger"]')!.click(); });
+      const box = shell.querySelector<HTMLInputElement>('input[placeholder^="Ask about"]')!;
+      await act(async () => type(box, "Where is the Reserve?"));
+      // The real drawer holds a move to another venue's page, so it is the page-and-search destination that lets this one through.
+      expect(requestWorkspaceNavigation(here(id(3)))).toBe(false);
+      await pick(picker, id(4));
       expect(picker.value).toBe(id(4));
+      expect(box.value).toBe("Where is the Reserve?");
     });
 
     it("switches once nothing is typed", async () => {

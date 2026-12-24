@@ -133,7 +133,9 @@ describe("a click meant for another tab", () => {
   it("counts a plain click that was let through as arriving", async () => {
     const { container, root } = await chooser();
     window.removeEventListener("terroir:workspace-navigation", refuse);
-    expect(press(container.querySelector("a")!).defaultPrevented).toBe(false);
+    let event!: MouseEvent;
+    await act(async () => { event = press(container.querySelector("a")!); });
+    expect(event.defaultPrevented).toBe(false);
     expect(await arrivedAfterChoosing(root, container)).toBe("true");
   });
   it.each([["ctrl", { ctrlKey: true }], ["meta", { metaKey: true }]])("is not asked about or stopped on Open available view (%s click)", async (_name, init) => {

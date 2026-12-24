@@ -37,7 +37,14 @@ export function CreateRestaurantForm({ account, cleared, onCreated }: { account:
   const [message, setMessage] = useState<string | null>(null);
   const [tried, setTried] = useState(false);
   const dirty = busy || draft.businessName !== "" || draft.venueName !== "" || draft.places !== "";
-  useLeaveGuard(dirty);
+  // Typing is kept in this tab, so a link may leave. It is held only while the restaurant is being created,
+  // or when this browser can't keep the typing.
+  useLeaveGuard(dirty, () => {
+    if (busy) { setMessage("Your restaurant is still being created. Wait for the result."); return true; }
+    if (readDraft(account, "create") === JSON.stringify(draft)) return false;
+    setMessage("This browser can't keep what you typed while you're away. Finish creating the restaurant, or clear the form, then leave.");
+    return true;
+  });
 
   function edit(change: Partial<Draft>) {
     const next = { ...draft, ...change };

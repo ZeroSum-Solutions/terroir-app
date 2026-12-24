@@ -680,4 +680,28 @@ describe("the way home from Setup", () => {
       expect(heard).toHaveBeenCalledExactlyOnceWith({ destination: "/pilot" });
     } finally { window.removeEventListener("terroir:workspace-navigation", keep); }
   });
+
+  it("lets Open my restaurant leave while a typed create form is kept in this tab", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json({ ...empty, otherAccess: true }) };
+    const container = await mount();
+    await act(async () => type(field(container, "Restaurant name"), "Synthetic Bistro"));
+    const link = [...container.querySelectorAll("a")].find((item) => item.textContent === "Open my restaurant")!;
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    link.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it("holds Open my restaurant and says why when this browser can't keep the typing", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json({ ...empty, otherAccess: true }) };
+    const container = await mount();
+    const full = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => { throw new Error("full"); });
+    try {
+      await act(async () => type(field(container, "Restaurant name"), "Synthetic Bistro"));
+      const link = [...container.querySelectorAll("a")].find((item) => item.textContent === "Open my restaurant")!;
+      const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+      await act(async () => { link.dispatchEvent(event); });
+      expect(event.defaultPrevented).toBe(true);
+      expect(container.querySelector("[role=alert]")?.textContent).toContain("can't keep what you typed");
+    } finally { full.mockRestore(); }
+  });
 });
