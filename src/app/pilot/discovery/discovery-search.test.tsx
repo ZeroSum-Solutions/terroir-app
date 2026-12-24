@@ -170,4 +170,14 @@ describe("a stock check that failed", () => {
     await set([...container.querySelectorAll("select")].find(s => [...s.options].some(o => o.value === "ready"))!, "ready");
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
+  it("leaves a different notice alone when the search changes", async () => {
+    await failCheck();
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => init?.method === "POST"
+      ? Response.json({ scope, packageId: lightWhite.packageId, checkedAt: "2026-10-11T12:00:00Z", available: false, sealedPackages: 0, openBottles: 0, destination: null, seller: "unavailable" })
+      : Response.json({ ...workspace, canAssertFacts: true }));
+    await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === "Check stock again")!.click());
+    expect(container.textContent).toContain("taken off this list");
+    await search("a");
+    expect(container.textContent).toContain("taken off this list");
+  });
 });

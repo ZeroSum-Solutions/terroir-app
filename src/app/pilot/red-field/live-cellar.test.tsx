@@ -131,3 +131,22 @@ it("offers Refresh stock after a failed refresh even when stock came with no ser
   expect(container.textContent).toContain("Stock couldn’t refresh");
   expect(refreshButtons(container)).toHaveLength(1);
 });
+it("says the stock time is unknown, in the hero and in an open rack, when stock came with no server time", async () => {
+  transport.load.mockResolvedValue({ kind: "loaded", data: { ...stock(4), observation: undefined } });
+  const container = await mount(<LiveCellar />);
+  expect(container.textContent).toContain("Stock time unknown.");
+  await act(async () => container.querySelector<HTMLButtonElement>("button[class*='group']")!.click());
+  expect(container.querySelector("dialog")!.textContent).toContain("Stock time unknown.");
+});
+it("explains the refresh button in a settled rack when another rack is unsettled", async () => {
+  const wall = { ...lot(1), lotId: id(41), custodyLocationId: id(31), locationLabel: "Wall", identity: { ...identity, packageId: id(17) } };
+  const data = { ...stock(4), lots: [lot(4), wall, { ...wall, lotId: id(42), locationLabel: "Wall racks" }] };
+  transport.load.mockResolvedValue({ kind: "loaded", data });
+  const container = await mount(<LiveCellar />);
+  expect(container.textContent).toContain("Some stock changed while this was loading.");
+  const settled = [...container.querySelectorAll<HTMLButtonElement>("button[class*='group']")].find((tile) => tile.textContent?.includes("Bar"))!;
+  await act(async () => settled.click());
+  const sheet = container.querySelector("dialog")!;
+  expect(sheet.textContent).toContain("Some stock changed while this was loading.");
+  expect(refreshButtons(sheet)).toHaveLength(1);
+});
