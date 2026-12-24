@@ -5,8 +5,9 @@ import { LogIn, Map as MapIcon, SlidersHorizontal } from "lucide-react";
 import { BrandMark } from "@/components/terroir-ui/brand/brand-mark";
 import { ThemeToggle } from "@/app/(app)/theme-toggle";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { selectedWorkspace, workspacesSchema, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
+import { guarded } from "@/lib/pilot/guarded-link";
 import { installPilotSessionBridge, isPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { readFetch } from "@/lib/pilot/read-fetch";
 import { useRetryOnReconnect } from "./shell/connection-notice";
@@ -18,14 +19,6 @@ import { VenueSwitcher } from "./shell/venue-switcher";
 import { homeRedirect } from "./home/home-destination";
 
 type NavigationState = { kind: "ready"; sessionRevision: number; contexts: WorkspaceContext[] } | { kind: "loading" | "signed-out" | "unavailable" };
-
-/** Client navigation that first asks open screens whether leaving is safe. A click that opens a new tab leaves nothing. */
-function guarded(href: string) {
-  return (event: MouseEvent<HTMLAnchorElement>) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-    if (!requestWorkspaceNavigation(href)) event.preventDefault();
-  };
-}
 
 function EntryLinks({ entries, pathname }: { entries: NavigationEntry[]; pathname: string }) {
   return entries.map(({ pathname: path, href, label, Icon }) => (
