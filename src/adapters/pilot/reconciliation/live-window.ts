@@ -229,7 +229,7 @@ export async function readLiveReconciliationWindow(
     throw new ReconciliationReadError("reconciliation_limit_exceeded");
   }
   // Without POS access every wine is refused before its stock matters, so nothing more is read.
-  const stock = includePos ? await readStockRecord(client, scope, closing.cutoff, history.events) : null;
+  const stock = includePos ? await readStockRecord(client, scope, closing.cutoff, history.events, venue.movements) : null;
   const wines = select(history, stock);
   const oldestReadMicros = history.examined.at(-1)!.cutoffMicros;
   const cutShort = !requestedOpening && !history.exhausted

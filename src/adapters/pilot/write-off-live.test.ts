@@ -111,8 +111,8 @@ describe.skipIf(!runLive).sequential("write-offs, sales and comps against the li
       // Today's stock with every later change taken back: three sealed bottles before the first write-off, one now.
       const [firstEnd] = await readReferencedEvents(client, scope, [ended.events.at(-1)!.eventId]);
       const start = new Date(Date.parse(firstEnd.occurred_at) - 1).toISOString();
-      const stock = await readStockRecord(client, scope, start, []);
-      const lot = { lotId, packageId: seeded.ids.catalog.packageId, packages: 3, receivedMicros: BigInt(0), recorded: true, reversedMicros: null };
+      const stock = await readStockRecord(client, scope, start, [], []);
+      const lot = { lotId, packageId: seeded.ids.catalog.packageId, packages: 3, homePlace: a1, receivedMicros: BigInt(0), recorded: true, reversedMicros: null };
       const heldAt = (time: number) => {
         const held = stock!(lot, BigInt(time) * BigInt(1000))!;
         return { sealed: [...held.sealed.values()].reduce((sum, count) => sum + count, 0), open: held.openBottles.size };

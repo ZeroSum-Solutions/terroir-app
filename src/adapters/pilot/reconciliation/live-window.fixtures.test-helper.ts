@@ -106,7 +106,7 @@ export function lotRow(lotId: string, packageId: string, wineId: string, wineNam
           wine_name: wineName, vintage_year: 2021,
         },
         receipt_id: receiptId,
-        receipt: { id: receiptId, owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, received_at: "2026-12-19T10:00:00.000000Z" },
+        receipt: { id: receiptId, owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, destination_location_id: id(801), received_at: "2026-12-19T10:00:00.000000Z" },
       },
     },
   };

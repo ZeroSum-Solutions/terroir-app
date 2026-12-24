@@ -237,6 +237,52 @@ insert into corr_results values('q-count',pg_temp.commit_count(892,0));
 insert into corr_results values('q2',pg_temp.replace_with(895,'q',1,8));
 select is(split_part(pg_temp.stock('q'),' ',1)||' '||split_part(pg_temp.stock('q2'),' ',1),'0 8','only another place counted: the replacement starts at the corrected number');
 select is(pg_temp.kinds('q2'),'replace','only another place counted: no count is carried over');
+-- All six counted in the bin, then moved back: the whole delivery was found, so that count stands. One of six found there is no count of the delivery.
+select pg_temp.deliver(2000,'v',1,6);
+select pg_temp.set_up(2003,'v');
+insert into corr_results values('v-home',to_jsonb(pg_temp.home('v')));
+select pg_temp.move_one(2010,pg_temp.bottle_in('v',(pg_temp.r('v-home')#>>'{}')::uuid),pg_temp.k(811));
+select pg_temp.move_one(2011,pg_temp.bottle_in('v',(pg_temp.r('v-home')#>>'{}')::uuid),pg_temp.k(811));
+select pg_temp.move_one(2012,pg_temp.bottle_in('v',(pg_temp.r('v-home')#>>'{}')::uuid),pg_temp.k(811));
+select pg_temp.move_one(2013,pg_temp.bottle_in('v',(pg_temp.r('v-home')#>>'{}')::uuid),pg_temp.k(811));
+select pg_temp.move_one(2014,pg_temp.bottle_in('v',(pg_temp.r('v-home')#>>'{}')::uuid),pg_temp.k(811));
+select pg_temp.move_one(2015,pg_temp.bottle_in('v',(pg_temp.r('v-home')#>>'{}')::uuid),pg_temp.k(811));
+insert into corr_results values('session-2020',public.pilot_begin_count('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(2020),
+ jsonb_build_object('version',2,'bottleIds','[]'::jsonb,'lotLocations',jsonb_build_array(jsonb_build_object('lotId',pg_temp.lot('v'),'custodyLocationId',pg_temp.k(811))))));
+insert into corr_results values('v-count',pg_temp.commit_count(2020,6));
+select pg_temp.move_one(2030,pg_temp.bottle_in('v',pg_temp.k(811)),(pg_temp.r('v-home')#>>'{}')::uuid);
+select pg_temp.move_one(2031,pg_temp.bottle_in('v',pg_temp.k(811)),(pg_temp.r('v-home')#>>'{}')::uuid);
+select pg_temp.move_one(2032,pg_temp.bottle_in('v',pg_temp.k(811)),(pg_temp.r('v-home')#>>'{}')::uuid);
+select pg_temp.move_one(2033,pg_temp.bottle_in('v',pg_temp.k(811)),(pg_temp.r('v-home')#>>'{}')::uuid);
+select pg_temp.move_one(2034,pg_temp.bottle_in('v',pg_temp.k(811)),(pg_temp.r('v-home')#>>'{}')::uuid);
+select pg_temp.move_one(2035,pg_temp.bottle_in('v',pg_temp.k(811)),(pg_temp.r('v-home')#>>'{}')::uuid);
+insert into corr_results values('v2',pg_temp.replace_with(2040,'v',1,8));
+select is(split_part(pg_temp.stock('v'),' ',1)||' '||split_part(pg_temp.stock('v2'),' ',1),'0 6','counted whole in another place and moved back: the counted number stays');
+select is(pg_temp.kinds('v2'),'replace count_carry','counted whole in another place: its count is carried to the replacement');
+select pg_temp.deliver(2100,'w',1,6);
+select pg_temp.set_up(2103,'w');
+insert into corr_results values('w-home',to_jsonb(pg_temp.home('w')));
+select pg_temp.move_one(2110,pg_temp.bottle_in('w',(pg_temp.r('w-home')#>>'{}')::uuid),pg_temp.k(811));
+insert into corr_results values('session-2120',public.pilot_begin_count('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(2120),
+ jsonb_build_object('version',2,'bottleIds','[]'::jsonb,'lotLocations',jsonb_build_array(jsonb_build_object('lotId',pg_temp.lot('w'),'custodyLocationId',pg_temp.k(811))))));
+insert into corr_results values('w-count',pg_temp.commit_count(2120,1));
+select pg_temp.move_one(2130,pg_temp.bottle_in('w',pg_temp.k(811)),(pg_temp.r('w-home')#>>'{}')::uuid);
+insert into corr_results values('w2',pg_temp.replace_with(2140,'w',1,8));
+select is(split_part(pg_temp.stock('w'),' ',1)||' '||split_part(pg_temp.stock('w2'),' ',1),'0 8','one of six counted in another place: the replacement starts at the corrected number');
+-- One of two in the bin, miscounted as two and recounted as one: the bottle at home was never counted.
+select pg_temp.deliver(2200,'x',1,2);
+select pg_temp.set_up(2203,'x');
+insert into corr_results values('x-home',to_jsonb(pg_temp.home('x')));
+select pg_temp.move_one(2210,pg_temp.bottle_in('x',(pg_temp.r('x-home')#>>'{}')::uuid),pg_temp.k(811));
+insert into corr_results values('session-2220',public.pilot_begin_count('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(2220),
+ jsonb_build_object('version',2,'bottleIds','[]'::jsonb,'lotLocations',jsonb_build_array(jsonb_build_object('lotId',pg_temp.lot('x'),'custodyLocationId',pg_temp.k(811))))));
+insert into corr_results values('x-count-2',pg_temp.commit_count(2220,2));
+insert into corr_results values('session-2225',public.pilot_begin_count('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(2225),
+ jsonb_build_object('version',2,'bottleIds','[]'::jsonb,'lotLocations',jsonb_build_array(jsonb_build_object('lotId',pg_temp.lot('x'),'custodyLocationId',pg_temp.k(811))))));
+insert into corr_results values('x-count-1',pg_temp.commit_count(2225,1));
+select pg_temp.move_one(2230,pg_temp.bottle_in('x',pg_temp.k(811)),(pg_temp.r('x-home')#>>'{}')::uuid);
+insert into corr_results values('x2',pg_temp.replace_with(2240,'x',1,8));
+select is(split_part(pg_temp.stock('x'),' ',1)||' '||split_part(pg_temp.stock('x2'),' ',1),'0 8','a miscount and its recount in another place: the replacement starts at the corrected number');
 select is(pg_temp.stock('g')||' '||pg_temp.stock('i'),'7 8 8 8','refused: stock is as it was, the opened bottle included');
 select ok(pg_temp.kinds('g')||pg_temp.kinds('h')||pg_temp.kinds('i') not like '%aside%','refused: no set-aside was kept');
 

@@ -120,6 +120,21 @@ describe("stock that both counts left out", () => {
       expect(row).toMatchObject(MISSED);
     });
 
+    it("says it cannot tell when a delivery both counts missed is taken back after the deliveries were read", async () => {
+      const week = venueWeek(), missed = week.lot(2, WINE, at(1, "10:00"), 6);
+      week.lot(1, WINE, at(1, "10:00"), 5);
+      for (const [n, day] of [[10, 19], [11, 20]]) week.count(n, at(day, "23:00"), [{ lot: 1, after: 5 }]);
+      let reversed = false;
+      const from = (table: string) => {
+        if (table === "stock_cellar" && !reversed) { reversed = true; week.reverse(missed, at(21, "10:00")); }
+        return stubDb(week.tables()).client.from(table);
+      };
+      const client = new Proxy(stubDb(week.tables()).client, { get: (target, key) => (key === "from" ? from : Reflect.get(target, key)) });
+      const row = rowFor(await readLiveReconciliationWindow(client, SCOPE, {}, NOW), WINE);
+      expect(reversed).toBe(true);
+      expect(row).toMatchObject({ status: "unavailable", variance: null, message: expect.stringMatching(/Too much has changed/) });
+    });
+
     it("says it cannot tell when stock never stands still", async () => {
       const row = await busy((week, n) => { week.move(at(21, `10:${10 + n}`), 2, 71, n % 2 ? CELLAR : BAR, n % 2 ? BAR : CELLAR); });
       expect(row).toMatchObject({ status: "unavailable", variance: null, message: expect.stringMatching(/Too much has changed/) });

@@ -23704,10 +23704,13 @@ begin
  where p.lot_id=b.lot_id and p.account_id=b.account_id and m.kind='count'),0)::bigint by_count,
  coalesce((select sum(p.quantity_delta) from public.stock_postings p where p.movement_id=received.id and p.lot_id=b.lot_id and p.account_id=b.account_id),0)::bigint by_delivery
  from public.stock_balances b join public.stock_accounts a on a.id=b.account_id where b.lot_id=old_lot.id and a.kind<>'external_receipt') x;
- -- Counted means counted where its bottles stand.
+ -- Counted means counted where its bottles stand, or found whole by one count somewhere else before it was moved back.
+ -- Whole takes the smaller of what was recorded there and what was found, so a miscount and its recount never add up to a bottle nobody saw.
  if intact and places is not null and not differs and not stock_internal.count_carried(p_business_id,target)
- and not exists(select 1 from public.pilot_count_reconciliations r join public.pilot_count_lot_snapshots s on s.session_id=r.session_id where s.lot_id=old_lot.id
- and s.custody_location_id::text in (select x->>'custodyLocationId' from jsonb_array_elements(places) x) and stock_internal.count_stands(r.operation_id)) then
+ and not exists(select 1 from public.pilot_count_reconciliations r join public.pilot_count_lot_snapshots s on s.session_id=r.session_id
+ join public.physical_stock_events e on e.operation_id=r.operation_id and e.lot_id=s.lot_id and e.custody_location_id=s.custody_location_id and e.event_kind='sealed_count' where s.lot_id=old_lot.id
+ and stock_internal.count_stands(r.operation_id) group by r.session_id having sum(least((s.snapshot->>'packageCount')::bigint,(e.after_state->>'packageCount')::bigint))>=counted
+ or bool_or(s.custody_location_id::text in (select x->>'custodyLocationId' from jsonb_array_elements(places) x))) then
  return stock_internal.pilot_commit_receipt_before_counted_delivery(p_business_id,p_venue_id,p_operation_key,p_command);end if;
  if intact and places is not null then
  perform stock_internal.restate_count(p_business_id,p_venue_id,g,'count_set_aside',p_operation_key,target,old_lot.id,counted,places);end if;

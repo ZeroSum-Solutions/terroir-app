@@ -5,9 +5,9 @@ import { micros } from "@/domains/pilot/reconciliation/contract";
 import type { ReceivingDb } from "../receiving-catalog";
 import { parseInstant, type PackageCount } from "./live-window-assemble";
 import { bottleChange } from "./live-window-bottle-change";
-import { EVENT_COLUMNS, MAX_ROWS_PER_TABLE, PAGE_SIZE, readScopedPages, type ScopedPageOptions } from "./live-window-read-pages";
+import { EVENT_COLUMNS, MOVEMENT_COLUMNS, MAX_ROWS_PER_TABLE, PAGE_SIZE, readScopedPages, type ScopedPageOptions } from "./live-window-read-pages";
 import type { LotReceipt } from "./live-window-receipts";
-import { eventRowSchema, ReconciliationReadError, type PhysicalEventRow } from "./live-window-schemas";
+import { eventRowSchema, movementRowSchema, ReconciliationReadError, type PhysicalEventRow, type StockMovementRow } from "./live-window-schemas";
 
 /**
  * What the records say was in stock at a past instant, place by place. Two counts that both
@@ -41,14 +41,6 @@ export type StockRecord = (lot: LotReceipt, atMicros: bigint) => HeldStock | nul
 const packages = z.object({ packageCount: z.number() });
 const place = z.object({ custodyLocationId: z.string().min(1) });
 
-/** A counted delivery is set back to what was received, at its place, just before it is taken back. That record names the place. */
-function takenBackFrom(lot: LotReceipt, later: readonly PhysicalEventRow[]): string | undefined {
-  const last = later.filter((row) => row.event_kind === "sealed_count")
-    .reduce<PhysicalEventRow | undefined>((newest, row) => (!newest || micros(parseInstant(row.occurred_at)) >= micros(parseInstant(newest.occurred_at)) ? row : newest), undefined);
-  const after = packages.safeParse(last?.after_state);
-  return after.success && after.data.packageCount === lot.packages ? last!.custody_location_id : undefined;
-}
-
 /** `events` must hold every change from the earliest instant asked about until now. */
 export function buildStockRecord(
   cellar: readonly CellarRow[], openBottles: readonly OpenBottleRow[], events: readonly PhysicalEventRow[],
@@ -76,10 +68,8 @@ export function buildStockRecord(
     for (const row of cellarByLot.get(lot.lotId) ?? []) add(keyOf(row.custody_location_id), row.package_count);
     for (const row of openByLot.get(lot.lotId) ?? []) held.openBottles.add(row.bottle_id);
     const later = (changesByLot.get(lot.lotId) ?? []).filter((row) => micros(parseInstant(row.occurred_at)) > atMicros);
-    const home = lot.reversedMicros === null ? undefined : takenBackFrom(lot, later);
-    /** A lot taken back whole is held where it was received. Not knowing where, its bottles and counts are netted at no known place. */
-    const placed = (here: string) => (lot.reversedMicros === null || home ? here : lot.lotId);
-    if (lot.reversedMicros !== null) add(keyOf(home), lot.packages);
+    // A delivery is taken back whole, from the place it was received.
+    if (lot.reversedMicros !== null) add(keyOf(lot.homePlace), lot.packages);
     // A bottle can end and come back, so its earliest later change says whether it was open.
     const firstLater = new Map<string, { at: bigint; wasOpen: boolean }>();
     for (const row of later) {
@@ -88,7 +78,7 @@ export function buildStockRecord(
       const change = bottleChange(row);
       if (change === "unclear") return null;
       if (change) {
-        if (change.sealed) add(placed(here), -change.sealed);
+        if (change.sealed) add(here, -change.sealed);
         const known = row.bottle_id ? firstLater.get(row.bottle_id) : undefined;
         // Two changes at one instant: opening comes before closing.
         if (row.bottle_id && (!known || at < known.at || (at === known.at && !change.wasOpen))) {
@@ -103,15 +93,15 @@ export function buildStockRecord(
         const before = packages.safeParse(row.before_state);
         const after = packages.safeParse(row.after_state);
         if (!before.success || !after.success) return null;
-        add(placed(here), before.data.packageCount - after.data.packageCount);
+        add(here, before.data.packageCount - after.data.packageCount);
       }
     }
     for (const [bottleId, { wasOpen }] of firstLater) {
       if (wasOpen) held.openBottles.add(bottleId);
       else held.openBottles.delete(bottleId);
     }
-    // Less than nothing in a standing lot: it was corrected after the deliveries were read, so this read can't tell.
-    if (lot.reversedMicros === null && [...sealed.values()].some((count) => count < 0)) return null;
+    // Less than nothing somewhere: the records do not fit together, so this read can't tell.
+    if ([...sealed.values()].some((count) => count < 0)) return null;
     for (const [key, count] of sealed) if (count <= 0) sealed.delete(key);
     return held;
   };
@@ -184,9 +174,12 @@ const STEADY_TRIES = 3;
  * read safely, or when stock kept changing. A bottle moved, counted or sold between the two reads
  * would be taken back from stock that never held it, and could hide a bottle both counts missed.
  * Stock events are only ever added, so the same ones before and after prove nothing came between.
+ * A delivery can be taken back without a stock event, so the reversals are held against `movements`,
+ * which were read before: one that is not there emptied a delivery this read still takes as standing.
  */
 export async function readStockRecord(
   client: ReceivingDb, scope: CustodyScope, closingCutoff: string, history: readonly PhysicalEventRow[],
+  movements: readonly StockMovementRow[],
 ): Promise<StockRecord | null> {
   const readLater = (options: Pick<ScopedPageOptions, "eqFilter" | "inFilter">) =>
     readScopedPages(client, "physical_stock_events", EVENT_COLUMNS, "id", eventRowSchema, scope, {
@@ -198,6 +191,11 @@ export async function readStockRecord(
     readLater({ eqFilter: { event_kind: "pour", "before_state->>status": "sealed" } }),
     readLater({ eqFilter: { event_kind: "undo", "before_state->>status": "closed" } }),
   ])).flat();
+  const knownMovements = new Set(movements.map((row) => row.id));
+  const correctedSince = async () => (await readScopedPages(
+    client, "stock_movements", MOVEMENT_COLUMNS, "id", movementRowSchema, scope,
+    { eqFilter: { kind: "reverse" }, gteFilter: { column: "occurred_at", value: closingCutoff } },
+  )).some((row) => !knownMovements.has(row.id));
   try {
     let before = await readChanges();
     for (let tries = 0; tries < STEADY_TRIES; tries += 1) {
@@ -209,7 +207,9 @@ export async function readStockRecord(
         ),
       ]);
       const after = await readChanges(), known = new Set(before.map((row) => row.id));
-      if (after.every((row) => known.has(row.id))) return buildStockRecord(cellar, openBottles, [...history, ...after]);
+      if (after.every((row) => known.has(row.id))) {
+        return await correctedSince() ? null : buildStockRecord(cellar, openBottles, [...history, ...after]);
+      }
       before = after;
     }
     return null;

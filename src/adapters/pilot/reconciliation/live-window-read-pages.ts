@@ -19,10 +19,12 @@ const CHUNK_SIZE = 100;
 export const EVENT_COLUMNS = "id,operation_id,owner_tenant_id,venue_id,bottle_id,lot_id,custody_location_id,"
   + "event_kind,before_state,after_state,occurred_at,reverses_event_id,movement_id";
 
+export const MOVEMENT_COLUMNS = "id,owner_tenant_id,venue_id,receipt_id,kind,occurred_at,reverses_movement_id";
+
 export const LOT_PROJECTION = "id,owner_tenant_id,package_id,package_volume_ml,origin_disposition_id,"
   + "disposition:receipt_line_dispositions!stock_lots_origin_disposition_id_owner_tenant_id_fkey!inner(id,owner_tenant_id,receipt_line_id,"
   + "line:receipt_lines!receipt_line_dispositions_receipt_line_id_owner_tenant_id_fkey!inner(id,owner_tenant_id,venue_id,received_package_id,received_packages,identity_snapshot,receipt_id,"
-  + "receipt:receipts!receipt_lines_receipt_id_owner_tenant_id_venue_id_fkey!inner(id,owner_tenant_id,venue_id,received_at)))";
+  + "receipt:receipts!receipt_lines_receipt_id_owner_tenant_id_venue_id_fkey!inner(id,owner_tenant_id,venue_id,destination_location_id,received_at)))";
 
 export type ScopedPageOptions = {
   ownerColumn?: string;
