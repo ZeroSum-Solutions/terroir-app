@@ -38,6 +38,7 @@ describe.skipIf(!runLive).sequential("a counted delivery corrected while it is c
       const scope = { businessId: business.toLowerCase(), venueId: a1.toLowerCase() };
       const [counter, writer] = await Promise.all((["a1", "a1Cost"] as const).map(name => signIn(seeded, name)));
       raiseGrantFlags(seeded, "a1", a1, ["can_service", "can_count"]);
+      raiseGrantFlags(seeded, "a1Cost", a1, ["can_service", "can_count"]);
       const receipt = (key: string, command: object) => writer.rpc("pilot_commit_receipt", { p_business_id: business, p_venue_id: a1, p_operation_key: key, p_command: { version: 1, source_ref: "correct counted live", ...command } });
       const wine = (count: number) => ({ approval_id: catalog.approvalId, package_id: catalog.packageId, package_count: String(count) });
       const lotOf = (receiptId: string) => ownerQuery(`select l.id from public.stock_lots l join public.receipt_line_dispositions d on d.id = l.origin_disposition_id
@@ -63,6 +64,8 @@ describe.skipIf(!runLive).sequential("a counted delivery corrected while it is c
         expect(received.error).toBeNull();
         markCommitted();
         const receiptId = (received.data as { receipt_id: string }).receipt_id, lotId = lotOf(receiptId);
+        // Bottles are set up before a count, as the count screen needs.
+        expect((await writer.rpc("pilot_materialize_bottles", { p_tenant_id: business, p_venue_id: a1, p_operation_key: randomUUID(), p_command: { version: 1, lotId } })).error).toBeNull();
         expect((await (await count(counter, lotId, 6))()).error).toBeNull();
 
         const again = await count(counter, lotId, 5), key = randomUUID(), reason = `Typed eight, six came (${round})`;

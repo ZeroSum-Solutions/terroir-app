@@ -6755,6 +6755,14 @@ export type Database = {
         Args: { p_business_id: string; p_venue_id: string }
         Returns: Json
       }
+      pilot_receipt_corrections: {
+        Args: {
+          p_business_id: string
+          p_receipt_ids: string[]
+          p_venue_id: string
+        }
+        Returns: Json
+      }
       pilot_setup_add_venue: {
         Args: {
           p_business_id: string
