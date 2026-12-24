@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { ModelInput, ModelStep } from "@/domains/agents/model";
-import { asksAboutHealthOrDiet, FIND_WINES_MAX_QUERY, FIND_WINES_TOOL, type FindWinesOutput } from "@/domains/agents/tools";
+import { asksAboutHealthOrDiet, FIND_WINES_MAX_QUERY, FIND_WINES_TOOL, NO_HEALTH_ANSWER, type FindWinesOutput } from "@/domains/agents/tools";
 import { listWords } from "@/domains/wine-knowledge/plain-words";
 import { fitEntries, fitReply } from "../fit-reply";
 import { isOffered, MAX_LOOKUP_REPLY_CHARS, runLookup, say } from "../lookups/run-lookup";
@@ -156,8 +156,7 @@ function header(data: FindWinesOutput): string {
   return `${wines(matched)} ${open} ${dish ? one ? "fits" : "fit" : one ? "has" : "have"} what you asked for${asked}${one ? "" : ", best first"}:`;
 }
 
-export const NO_HEALTH_ANSWER = "Terroir doesn’t record allergens, ingredients or what is safe for a health condition, a pregnancy or a diet, so I can’t suggest a wine for that. "
-  + "Check the label or ask the producer before you serve one.";
+export { NO_HEALTH_ANSWER };
 
 export function formatFoundWines(data: FindWinesOutput, timeZone: string): string {
   if (data.notAnswered === "health_or_diet") return NO_HEALTH_ANSWER;

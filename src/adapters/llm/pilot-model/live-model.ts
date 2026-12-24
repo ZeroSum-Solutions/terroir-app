@@ -1,5 +1,6 @@
 import { ModelStepFault, type FallbackReason, type ModelFaultCode, type TurnModel } from "@/domains/agents/conversation/ports";
 import type { ModelInput, ModelPort, ModelStep } from "@/domains/agents/model";
+import { asksForHealthAdvice, NO_HEALTH_ANSWER } from "@/domains/agents/tools";
 import { createGuidedTakeover } from "./guided-takeover";
 import { isOfferedIntent } from "./offered-tools";
 import {
@@ -123,6 +124,10 @@ export function createLivePilotModel(options: LivePilotModelOptions): TurnModel 
       if (proposalEmitted) {
         return { kind: "say", text: PROPOSAL_ALREADY_CREATED_TEXT };
       }
+
+      // No model is asked what a wine means for someone's health: nothing here records it, and a reply that sounds sure would be a promise.
+      const asked = input.messages.findLast((message) => message.role === "user");
+      if (asked && asksForHealthAdvice(asked.text)) return { kind: "say", text: NO_HEALTH_ANSWER };
 
       if (!options.config) return runFallback("not_configured", input, signal);
       if (gaveUp) return runFallback(gaveUp, input, signal);

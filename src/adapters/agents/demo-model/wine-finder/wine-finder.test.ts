@@ -73,6 +73,21 @@ describe("finding wines in the guided model", () => {
     expect(reads).toEqual([]);
   });
 
+  it.each(["Can a pregnant guest have the Hill Red?", "wine for a guest who is with child", "Any red for a mum-to-be?", "can she drink the Hill Red with her tablets",
+    "Can I drink the Hill Red and drive?", "I'm a recovering alcoholic, which red is okay?", "Is the Hill Red OK for someone with lactose intolerance?", "Any wine for someone with a peanut sensitivity?"])(
+    "refuses %s, says what the records hold and never calls a wine safe", async (message) => {
+      const { text, reads } = await ask(message);
+      expect(text).toContain("Terroir records stock, labels");
+      expect(text).toContain("qualified person");
+      expect(text).not.toMatch(/\bsafe\b|Hill Red/);
+      expect(reads).toEqual([]);
+    });
+
+  it("does not take a baby shower for a health question", async () => {
+    const { text } = await ask("Is Hill Red OK for a baby shower?");
+    expect(text).not.toContain("Terroir records stock, labels");
+  });
+
   it("lists only wines with a bottle open when that was asked, and says what else matches", async () => {
     const poured = wine(6, { wineName: "Poured", openBottles: 1 }, { style: "red", body: "full" });
     const { text } = await ask("Which open wines go with lamb?", [hill, poured]);

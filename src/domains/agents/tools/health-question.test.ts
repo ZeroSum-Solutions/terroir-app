@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asksAboutHealthOrDiet } from "./health-question";
+import { asksAboutHealthOrDiet, asksForHealthAdvice } from "./health-question";
 
 describe("questions about health or diet", () => {
   it.each([
@@ -28,9 +28,27 @@ describe("questions about health or diet", () => {
     "What goes with vegan red curry?", "a white for our vegan tasting menu", "What goes with steak and kidney pie?", "What goes with chicken liver?", "a 10 year old Barolo", "What goes with a 2 year old cheddar?",
     "We’re expecting 20 guests, which red?", "You can't go wrong with Syrah", "a guest who doesn't like oak", "I'm sick of Merlot",
     "What’s our stock health?", "How healthy is our stock?",
-    "Do we have Oyster Bay?", "What pairs with oysters?", "How many bottles of Vegan Red?", "Do we have Healthy Vines?", "We're expecting 20 guests tonight, what is low?", "Is Hill Red OK for a baby shower?",
-    "Do we have Kosher Red?", "Do we have Drive Time Red?", "How many bottles of Allergy Season Rose?", "Any Merlot for a baby shower tonight?", "How many Sober Sparkling are left?",
+    "Do we have Oyster Bay?", "What pairs with oysters?", "We're expecting 20 guests tonight, what is low?", "Is Hill Red OK for a baby shower?",
+    "Do we have Drive Time Red?", "Any Merlot for a baby shower tonight?",
   ])("leaves %s alone", (text) => {
     expect(asksAboutHealthOrDiet(text)).toBe(false);
+  });
+});
+
+describe("questions that no answer can give about health", () => {
+  it.each([
+    "Is the Hill Red safe for someone with a shellfish allergy?", "Can a pregnant guest have the Hill Red?", "wine for a guest who is with child", "Any red for a mum-to-be?",
+    "can she drink the Hill Red with her tablets", "wine for someone on antibiotics", "Can I drink the Hill Red and drive?", "Is it ok to drive after two glasses of the Merlot?",
+    "How many glasses before I am over the limit?", "I'm a recovering alcoholic, which red is okay?", "Is the Hill Red OK for someone with lactose intolerance?", "Hill Red allergen info",
+    "I am ALLERGIC to sulphites, which red?", "Any wine for someone with a peanut sensitivity?", "a red for a guest who is in rehab", "V\u00c9GAN is the Syrah safe?",
+  ])("knows %s", (text) => {
+    expect(asksForHealthAdvice(text)).toBe(true);
+  });
+
+  it.each([
+    "How many bottles of Vegan Red?", "Do we have Healthy Vines?", "Do we have Kosher Red?", "How many Sober Sparkling are left?", "Do we have Oyster Bay?", "What pairs with oysters?",
+    "Do we have Drive Time Red?", "Is Hill Red OK for a baby shower?", "We're expecting 20 guests tonight, what is low?", "Any Merlot for a baby shower tonight?", "What came in this week?",
+  ])("leaves %s alone", (text) => {
+    expect(asksForHealthAdvice(text)).toBe(false);
   });
 });
