@@ -24,7 +24,9 @@ describe("migration 0195", () => {
     expect(code).toContain("eo.committed_at>o.committed_at");
     expect(code).toContain("stock_internal.count_stands(eo.id)");
     expect(code).toContain("o.operation_key=p.operation_key");
-    expect(code).toContain("y.lot_id=e.lot_id and y.place_id=e.custody_location_id");
+    // Only a count the 0172 check already sees is left out: the same bottle, or a place whose sealed bottles were counted.
+    expect(code).toContain("(y->>'bottleId')::uuid=e.bottle_id");
+    expect(code).toContain("(z->>'lotId')::uuid=e.lot_id and (z->>'custodyLocationId')::uuid=e.custody_location_id");
   });
   it("reads the places of sealed counts and of open bottles, so a count of bottles only is closed too", () => {
     const places = code.slice(code.indexOf("create function agent_internal.count_basis_places"), code.indexOf("create function agent_internal.count_other_place"));

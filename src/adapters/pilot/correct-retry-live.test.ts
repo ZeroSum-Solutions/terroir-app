@@ -49,9 +49,10 @@ describe.skipIf(!runLive).sequential("a reversal sent again while the first call
           if (waitedMs > 20_000) throw new Error("the hold never took the venue row");
           await pause(150);
         }
-        const first = send(key, reverse);
+        // A request is only sent once something waits for it, so each is started here and not by the Promise.all below.
+        const first = Promise.resolve(send(key, reverse));
         await pause(500);
-        const retry = send(key, reverse);
+        const retry = Promise.resolve(send(key, reverse));
         const [firstAnswer, retryAnswer] = await Promise.all([first, retry]);
         expect(Date.now(), "both calls waited for the venue row").toBeGreaterThanOrEqual(started + HOLD_SECONDS * 1000);
         await held;

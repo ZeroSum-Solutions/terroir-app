@@ -35,14 +35,17 @@ begin
  -- A reverse or replace takes the same locks as the command it wraps, in the same order (the person's grants as 0164 takes them,
  -- the business, the venue), before this function looks at whether its key was used. A retry of a correction that is still running
  -- waits here for the first call to end, then sees its key and gets the stored answer, whatever was counted in between. The same
- -- order keeps two corrections from waiting on each other. A person with no right to this place is refused by the same check the
- -- command makes first, with the same code, or finds no business or venue to lock and is refused by the command itself.
+ -- order keeps two corrections from waiting on each other. A person with no right to correct at this place locks no business or
+ -- venue here and is refused by the command itself.
  if p_command->>'kind' in ('reverse','replace') then
   perform stock_internal.lock_receiving_authority(p_business_id,p_venue_id);
-  perform 1 from public.tenants t join public.businesses b on b.id=t.id
-   where t.id=p_business_id and t.kind='business' and t.archived_at is null for update of t;
-  if found then
-   perform 1 from public.venues v where v.id=p_venue_id and v.business_id=p_business_id and v.archived_at is null for update;
+  if exists(select 1 from public.scope_grants sg where sg.actor_id=scope_internal.current_actor_id() and sg.tenant_id=p_business_id
+   and sg.revoked_at is null and sg.can_correct and (sg.scope_kind='business_all' or (sg.scope_kind='venue' and sg.venue_id=p_venue_id))) then
+   perform 1 from public.tenants t join public.businesses b on b.id=t.id
+    where t.id=p_business_id and t.kind='business' and t.archived_at is null for update of t;
+   if found then
+    perform 1 from public.venues v where v.id=p_venue_id and v.business_id=p_business_id and v.archived_at is null for update;
+   end if;
   end if;
  end if;
  -- A key recorded before this call is a replay: its first answer stands, whatever was counted since.

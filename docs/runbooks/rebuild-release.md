@@ -328,11 +328,12 @@ delivery or finds it at zero is recorded as before.
   confirmed" and keeps offering "Check and send again", and every resend is refused again. The way out is the new app and a
   reload of the tab.
 - **Run the down file before an older app goes back,** for the same reason. The down file puts the 0191 count command back.
+- **Take 0195 back before 0194.** 0195 calls the helper that the 0194 down file drops.
 
 ### Migration 0195 on a database in use
 
-0195 renames the 0172 check that decides whether an assistant's count can be undone and puts a new one in front of it. It adds one
-private helper function, no table, and changes no right or stored row. The undo is refused with `AGENT_COUNT_UNDO_UNAVAILABLE`
+0195 renames the 0172 check that decides whether an assistant's count can be undone and puts a new one in front of it. It adds three
+private helper functions, no table, and changes no right or stored row. The undo is refused with `AGENT_COUNT_UNDO_UNAVAILABLE`
 when a count of the same delivery at another place stands that was recorded after the assistant's count. That code, and the
 screen words for it, are already in the app: the app can go out before or after 0195, and a screen opened before it may still
 show "Undo" once for a count that is no longer open; pressing it is refused with those words.

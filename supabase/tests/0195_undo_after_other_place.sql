@@ -242,6 +242,18 @@ select pg_temp.begin_count_at(1310,'w7',pg_temp.k(1212));
 select lives_ok($$select pg_temp.commit_count(1310,2)$$,'mixed: a person finds two at the second place');
 select is(pg_temp.eligible(1300),false,'mixed: the undo is not offered after that');
 
+-- Mixed over two places: a sealed place and an open bottle that stands at the second place. A sealed count of that second place
+-- may have found the bottle the assistant took away at the first, and no other check watches that place's sealed bottles.
+select pg_temp.two_places(1801,'w10',1,'Synthetic bin w10');
+select lives_ok($$select pg_temp.open_at(1830,'w10',pg_temp.k(1812))$$,'mixed over two places: the bottle at the second place is opened');
+select lives_ok($$select pg_temp.agent_bottle_count(1900,'w10',4)$$,'mixed over two places: the assistant counts that open bottle, and the first place at four');
+select is(pg_temp.eligible(1900),true,'mixed over two places: the undo is open before anyone counts the second place');
+select pg_temp.begin_count_at(1910,'w10',pg_temp.k(1812));
+select lives_ok($$select pg_temp.commit_count(1910,1)$$,'mixed over two places: a person finds one sealed bottle at the second place');
+select is(pg_temp.eligible(1900),false,'mixed over two places: the undo is not offered after that');
+select throws_ok($$select pg_temp.agent_undo(1900)$$,'22023','AGENT_COUNT_UNDO_UNAVAILABLE','mixed over two places: a direct undo is refused');
+select is(pg_temp.sealed_at('w10',pg_temp.a('w10')),4::bigint,'mixed over two places: the first place stays at four');
+
 -- The same count of the same place stays open: the bottle's own place is not another place.
 select pg_temp.two_places(1401,'w8',1,'Synthetic bin w8');
 select lives_ok($$select pg_temp.open_at(1430,'w8',pg_temp.a('w8'))$$,'bottle same place: a bottle is opened at the first place');

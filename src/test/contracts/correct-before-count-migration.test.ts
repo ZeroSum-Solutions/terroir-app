@@ -26,6 +26,10 @@ describe("migration 0193", () => {
     expect(venue).toBeGreaterThan(tenant);
     expect(known).toBeGreaterThan(venue);
     expect(command.slice(0, known)).toContain("if p_command->>'kind' in ('reverse','replace') then");
+    // A person without the right to correct here must not hold another business's rows while the command refuses.
+    const right = command.indexOf("sg.revoked_at is null and sg.can_correct and");
+    expect(right).toBeGreaterThan(grants);
+    expect(tenant).toBeGreaterThan(right);
     // The same order as the command it wraps (0192): the person's grants, then the business, then the venue.
     const inner = read("supabase", "migrations", "0192_receive_account_unit.sql");
     expect(inner.indexOf("from public.scope_grants sg")).toBeLessThan(inner.indexOf("from public.tenants t join public.businesses b"));
