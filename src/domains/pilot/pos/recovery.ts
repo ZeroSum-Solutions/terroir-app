@@ -8,7 +8,26 @@ export type PosStorage=Pick<Storage,"getItem"|"setItem">;
 export function posStorage():PosStorage|null{try{return globalThis.localStorage;}catch{return null;}}
 export function posKey(actorUserId:string,scope:PosRecovery["scope"]){return`terroir:pos:v1:${actorUserId}:${scope.actorId}:${scope.tenantId}:${scope.venueId}`;}
 export function emptyPosDraft(){return{packageId:null,sourceEventId:"",sourceRevision:"",quantityMl:"",financialStatus:"sale" as const,occurredAt:"",sourceRef:"",observationId:null,physicalEventId:null};}
-export function readPosRecovery(actorUserId:string,scope:PosRecovery["scope"],storage=posStorage()):PosRecovery{if(!storage)throw new Error("storage_unavailable");const raw=storage.getItem(posKey(actorUserId,scope));const v=raw!==null?posRecoverySchema.parse(JSON.parse(raw)):{actorUserId,scope,draft:emptyPosDraft(),journal:null};if(v.actorUserId!==actorUserId||!sameScope(v.scope,scope))throw new Error("pos_scope_mismatch");return v;}
+/** What this device kept for sales is there but can't be read, as opposed to storage that can't be used at all. */
+export class PosRecoveryDamaged extends Error{constructor(){super("pos_record_damaged");this.name="PosRecoveryDamaged";}}
+export type PosSetAsideStorage=PosStorage&Pick<Storage,"removeItem">;
+function posSetAsideStorage():PosSetAsideStorage|null{try{return globalThis.localStorage;}catch{return null;}}
+export type SetAsidePos={status:"set_aside";backupKey:string}|{status:"not_damaged"}|{status:"failed"};
+/** Moves a damaged record out of the way, only after a copy of it reads back identical. Nothing is deleted without that copy. */
+export function setAsideDamagedPosRecovery(actorUserId:string,scope:PosRecovery["scope"],storage:PosSetAsideStorage|null=posSetAsideStorage()):SetAsidePos{
+ if(!storage)return{status:"failed"};
+ try{
+  const key=posKey(actorUserId,scope),raw=storage.getItem(key);if(raw===null)return{status:"not_damaged"};
+  try{readPosRecovery(actorUserId,scope,storage);return{status:"not_damaged"};}catch(error){if(!(error instanceof PosRecoveryDamaged))return{status:"failed"};}
+  let stamp=Date.now(),backupKey=`${key}:damaged:${stamp}`;while(storage.getItem(backupKey)!==null)backupKey=`${key}:damaged:${++stamp}`;
+  storage.setItem(backupKey,raw);
+  if(storage.getItem(backupKey)!==raw){try{storage.removeItem(backupKey);}catch{/* A bad copy is only clutter. */}return{status:"failed"};}
+  if(storage.getItem(key)!==raw)return{status:"failed"};
+  storage.removeItem(key);
+  return storage.getItem(key)===null?{status:"set_aside",backupKey}:{status:"failed"};
+ }catch{return{status:"failed"};}
+}
+export function readPosRecovery(actorUserId:string,scope:PosRecovery["scope"],storage=posStorage()):PosRecovery{if(!storage)throw new Error("storage_unavailable");const raw=storage.getItem(posKey(actorUserId,scope));let v:PosRecovery;try{v=raw!==null?posRecoverySchema.parse(JSON.parse(raw)):{actorUserId,scope,draft:emptyPosDraft(),journal:null};}catch{throw new PosRecoveryDamaged();}if(v.actorUserId!==actorUserId||!sameScope(v.scope,scope))throw new Error("pos_scope_mismatch");return v;}
 function sameJournal(a:PosRecovery["journal"],b:PosRecovery["journal"]){return sameAttempt(a,b)&&(!a||!!b&&a.status===b.status&&JSON.stringify(a.receipt)===JSON.stringify(b.receipt));}
 function sameAttempt(a:PosRecovery["journal"],b:PosRecovery["journal"]){return a===null&&b===null||!!a&&!!b&&canonicalPosRequest(a.request)===canonicalPosRequest(b.request)&&a.label===b.label;}
 /** Null unless storage still holds exactly this at the end, so another tab's record is never taken for the one just written. */
