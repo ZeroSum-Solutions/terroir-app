@@ -1,23 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import type { MouseEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { ArrowRight } from "lucide-react";
 import { workspaceHref, type WorkspaceContext, type WorkspacePath } from "@/domains/personas/workspace-context";
 import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
-import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { guarded } from "@/lib/pilot/guarded-link";
 import { nextStepsPlan } from "./next-steps-plan";
 import { PRIMARY_LINK } from "./setup-api";
 
 const ROW_LINK = "flex min-h-11 items-center justify-between gap-sm border-b border-rule px-2xs py-sm text-control text-ink transition-colors hover:text-accent focus-ring motion-reduce:transition-none";
 
-/** Route owners can refuse a transition while they still hold an unsaved draft. A click that opens a new tab leaves nothing. */
-export function guarded(href: string) {
-  return (event: MouseEvent<HTMLAnchorElement>) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-    if (!requestWorkspaceNavigation(href)) event.preventDefault();
-  };
-}
+export { guarded };
 
 function WorkspaceLink({ path, context, className, children }: { path: WorkspacePath; context: WorkspaceContext; className: string; children: ReactNode }) {
   const href = workspaceHref(path, context);

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { DEFAULT_WINDOW_DAYS, type WindowDays } from "@/domains/analytics/market/history";
-import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { guarded } from "@/lib/pilot/guarded-link";
 import { loadPurchasing, purchasingHref, READ_LIMIT_MS, type PurchasingLoad, type VenueSelection } from "./purchasing-api";
 import { PurchasingList, type ListView } from "./purchasing-list";
 import { timeInSentence } from "./purchasing-words";
@@ -41,7 +41,7 @@ function VenueChoices({ contexts }: { contexts: Extract<PurchasingLoad, { kind: 
         {contexts.map((context) => {
           const href = purchasingHref(context);
           return <li key={`${context.businessId}:${context.venueId}`}>
-            <Link href={href} onClick={(event) => { if (!requestWorkspaceNavigation(href)) event.preventDefault(); }}
+            <Link href={href} onClick={guarded(href)}
               className="flex min-h-11 items-center break-words rounded-lg border border-rule bg-surface-raised px-md py-sm text-body-sm font-medium text-ink transition-colors hover:border-mark/50 hover:bg-surface focus-ring">
               {context.businessName}: {context.venueName}
             </Link>

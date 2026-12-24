@@ -634,9 +634,11 @@ describe("leaving the Team page without dropping what was typed", () => {
     it("switches once nothing is typed", async () => {
       const { container, picker } = await twoRestaurants();
       routes["GET /api/pilot/team"] = () => Response.json(secondList);
-      window.addEventListener("terroir:workspace-navigation", keep);
-      await pick(picker, id(4));
-      expect(heard).not.toHaveBeenCalled();
+      const asked = vi.fn();
+      const watch = (event: Event) => asked((event as CustomEvent).detail);
+      window.addEventListener("terroir:workspace-navigation", watch);
+      try { await pick(picker, id(4)); } finally { window.removeEventListener("terroir:workspace-navigation", watch); }
+      expect(asked).toHaveBeenCalledExactlyOnceWith({ destination: `/pilot/team?businessId=${id(4)}` });
       expect(picker.value).toBe(id(4));
       expect(container.textContent).toContain("Second Table");
     });

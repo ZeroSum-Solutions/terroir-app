@@ -8,6 +8,8 @@ import { setupStatusViewSchema, teamListSchema, type SetupStatusView, type TeamL
 import { ChooseCard } from "../setup/choose-card";
 import { CARD, INPUT, PRIMARY_LINK, sendSetup, useLinkedPlace, useSessionRevision, type Refused } from "../setup/setup-api";
 import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "../setup/held-screen";
+import { guarded } from "@/lib/pilot/guarded-link";
+import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { TeamPanel } from "./team-panel";
 
 type Owned = SetupStatusView["owned"];
@@ -93,12 +95,12 @@ function TeamAt({ link }: { link: ReturnType<typeof useLinkedPlace> }) {
     return load.works ? (
       <section className={CARD}>
         <p className="text-control">Only the restaurant’s owner can change who has access. Ask them if something here should be different for you.</p>
-        <Link href="/pilot" className={`mt-md ${PRIMARY_LINK}`}>Back to your venue</Link>
+        <Link href="/pilot" onClick={guarded("/pilot")} className={`mt-md ${PRIMARY_LINK}`}>Back to your venue</Link>
       </section>
     ) : (
       <section className={CARD}>
         <p className="text-control">You can give people access once your restaurant is set up.</p>
-        <Link href="/pilot/setup" className={`mt-md ${PRIMARY_LINK}`}>Set up your restaurant</Link>
+        <Link href="/pilot/setup" onClick={guarded("/pilot/setup")} className={`mt-md ${PRIMARY_LINK}`}>Set up your restaurant</Link>
       </section>
     );
   }
@@ -114,7 +116,11 @@ function TeamAt({ link }: { link: ReturnType<typeof useLinkedPlace> }) {
       <div className="grid gap-xl">
         {load.owned.length > 1 ? (
           <label className="block text-control">Restaurant
-            <SelectField className={INPUT} value={picked} disabled={changing} onChange={(event) => setBusinessId(event.target.value)}>
+            <SelectField className={INPUT} value={picked} disabled={changing} onChange={(event) => {
+              // Picking another restaurant drops the panel and what was typed in it, so the screen is asked first.
+              const next = event.target.value;
+              if (requestWorkspaceNavigation(`/pilot/team?businessId=${encodeURIComponent(next)}`)) setBusinessId(next);
+            }}>
               {load.owned.map((item) => <option key={item.businessId} value={item.businessId}>{item.businessName}</option>)}
             </SelectField>
           </label>
