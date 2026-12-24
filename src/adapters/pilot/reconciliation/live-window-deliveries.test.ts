@@ -144,6 +144,18 @@ describe("variance after a counted delivery is corrected", () => {
     }
   });
 
+  it("refuses after a delivery counted short was taken back, or replaced by another wine", async () => {
+    for (const replacement of [null, 301]) {
+      const week = venueWeek(), wrong = week.lot(1, WINE, at(19, "10:00"), 6);
+      week.lot(3, WINE, at(18, "10:00"), 2);
+      week.count(10, OPENED, [{ lot: 1, before: 6, after: 4 }, { lot: 3, after: 2 }]);
+      week.restate(at(20, "17:59"), 1, 4, 6).reverse(wrong, at(20, "18:00"));
+      if (replacement) week.lot(2, replacement, at(20, "18:00"), 5);
+      week.count(11, CLOSED, [{ lot: 3, after: 2 }]);
+      expect(rowFor(await read(week), WINE), String(replacement)).toMatchObject({ status: "unavailable", variance: null, message: expect.stringMatching(/corrected after it had been counted/i) });
+    }
+  });
+
   it("still compares when the count changed nothing", async () => {
     const week = corrected(6, 6).count(11, CLOSED, [{ lot: 2, after: 5, before: 6 }]);
     expect(rowFor(await read(week), WINE)).toMatchObject({ status: "available", expected: 4500, counted: 3750, variance: -750 });

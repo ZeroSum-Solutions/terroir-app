@@ -4,7 +4,7 @@ import Link from "next/link";
 import type { AvailabilityReadState } from "@/domains/custody/availability";
 import type { CustodyScope } from "@/domains/custody/contract";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
-import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { guarded } from "@/lib/pilot/guarded-link";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { OperationRecovery } from "../service/operation-recovery";
 import { scopeQuery } from "../service/physical-client-api";
@@ -36,7 +36,7 @@ export function CountWorkspace({ data, refresh, readState, panels }: { data: Sto
   }
   const serviceHref = `/pilot/service${scopeQuery({ businessId: scope.tenantId, venueId: scope.venueId })}`;
   const canOpenService = ability.state === "denied" ? Boolean(ability.capabilities?.service) : ability.state !== "allowed" || ability.capabilities?.service !== false;
-  return <div className="space-y-lg"><header><h2 className="break-words text-control text-grey">At <span className="font-medium text-ink">{data.context.venueName}</span> · {data.context.businessName}</h2>{canOpenService ? <Link href={serviceHref} className="inline-flex min-h-11 items-center text-control underline focus-ring" onClick={(event) => { if (!requestWorkspaceNavigation(serviceHref)) event.preventDefault(); if (form && !currentFormRetained()) { event.preventDefault(); setNotice({ message: "Keep this tab open: some numbers aren’t saved on this device yet.", tone: "risk" }); } }}>Back to Service</Link> : null}</header>
+  return <div className="space-y-lg"><header><h2 className="break-words text-control text-grey">At <span className="font-medium text-ink">{data.context.venueName}</span> · {data.context.businessName}</h2>{canOpenService ? <Link href={serviceHref} className="inline-flex min-h-11 items-center text-control underline focus-ring" onClick={(event) => guarded(serviceHref, { onAllowed: () => { if (form && !currentFormRetained()) { event.preventDefault(); setNotice({ message: "Keep this tab open: some numbers aren’t saved on this device yet.", tone: "risk" }); } } })(event)}>Back to Service</Link> : null}</header>
     {ability.state === "denied" && !form ? null : <CountSteps step={step} />}
     <AccessNote ability={ability} task="count" selection={{ businessId: scope.tenantId, venueId: scope.venueId }} />
     <OperationRecovery saidBelow={form ? COUNT_HEADING_ID : undefined} journal={operation.journal} busy={operation.busy} blocked={!canAct||operation.blocked||archiveBlocked||attemptMismatch||!!countAttempt&&!form} retryBlocked={!!countAttempt&&!progress.complete} notice={operation.notice} retry={count.retryOperation} abandon={count.abandonOperation} />

@@ -212,6 +212,15 @@ select pg_temp.begin_count(820,'i');
 insert into corr_results values('i-count',pg_temp.commit_count(820,8));
 select pg_temp.move_one(830,pg_temp.bottle_in('i',pg_temp.home('i')),pg_temp.k(811));
 select throws_ok($$select pg_temp.replace_with(840,'i',1,8)$$,'22023','STOCK_REVERSAL_UNAVAILABLE','moved: a counted delivery with a bottle elsewhere is not replaced');
+-- One moved to the bin, the bin counted at two, one moved back: a bottle still stands in the bin though the sums agree.
+select pg_temp.deliver(851,'n',1,6);
+select pg_temp.move_one(853,pg_temp.bottle_in('n',pg_temp.home('n')),pg_temp.k(811));
+insert into corr_results values('session-860',public.pilot_begin_count('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(860),
+ jsonb_build_object('version',2,'bottleIds','[]'::jsonb,'lotLocations',jsonb_build_array(jsonb_build_object('lotId',pg_temp.lot('n'),'custodyLocationId',pg_temp.k(811))))));
+insert into corr_results values('n-count',pg_temp.commit_count(860,2));
+select pg_temp.move_one(870,pg_temp.bottle_in('n',pg_temp.k(811)),(select custody_location_id from public.physical_bottles where lot_id=pg_temp.lot('n') and custody_location_id<>pg_temp.k(811) limit 1));
+select is(pg_temp.stock('n'),'7 7','moved, counted, moved back: seven bottles, one of them in the bin');
+select throws_ok($$select pg_temp.replace_with(880,'n',1,8)$$,'22023','STOCK_REVERSAL_UNAVAILABLE','moved, counted, moved back: not replaced while a bottle stands elsewhere');
 select is(pg_temp.stock('g')||' '||pg_temp.stock('i'),'7 8 8 8','refused: stock is as it was, the opened bottle included');
 select ok(pg_temp.kinds('g')||pg_temp.kinds('h')||pg_temp.kinds('i') not like '%aside%','refused: no set-aside was kept');
 
@@ -235,7 +244,7 @@ select is(pg_temp.stock('j')||' '||pg_temp.kinds('j'),'4 4 receive physical_coun
 
 -- What everyone who can see the delivery reads: who, when, why, and what had been counted.
 select is((select c-'correctedAt' from jsonb_array_elements(pg_temp.read_corrections('b')->'corrections') c),
- jsonb_build_object('receiptId',pg_temp.r('b')->'receipt_id','reason','Synthetic wrong delivery','self',true,'role',(select c->'role' from jsonb_array_elements(pg_temp.read_corrections('b')->'corrections') c),
+ jsonb_build_object('receiptId',pg_temp.r('b')->'receipt_id','reason','Synthetic wrong delivery','self',true,'role','custom',
  'email',null,'replacedBy',pg_temp.r('b2')->'receipt_id','countedPackages',4,'countKept',true),'read: the note, the person, the count and the replacement');
 select ok((select c->>'role' in ('owner','manager','receiver','server','custom') and c->>'correctedAt' is not null from jsonb_array_elements(pg_temp.read_corrections('b')->'corrections') c),'read: a role and a time');
 select is((select jsonb_agg(c->'countKept') from jsonb_array_elements(pg_temp.read_corrections('d','e')->'corrections') c),'[false, false]'::jsonb,'read: a count that was set aside is not called kept');
@@ -248,6 +257,17 @@ select pg_temp.allow('can_view_catalog',false);
 select throws_ok($$select pg_temp.read_corrections('b')$$,'42501','STOCK_PERMISSION_DENIED','read: a person who can''t see deliveries here sees none');
 select pg_temp.allow('can_view_catalog',true);
 select throws_ok($$select public.pilot_receipt_corrections('f1930000-0000-4000-8000-0000000000aa','f1535000-0000-4000-8000-000000000001','{}')$$,'42501','STOCK_PERMISSION_DENIED','read: another business is refused');
+
+-- An owner reads the e-mail address, and another venue of the same business answers for its own deliveries only.
+create function pg_temp.make_owner() returns void language plpgsql security definer as $$begin
+ update public.scope_grants set scope_kind='business_all',venue_id=null,role_label='owner',can_view_catalog=true,view_cost=true,can_receive=true,can_correct=true,enter_cost=true,can_service=true,
+ can_count=true,can_manage_collection=false,can_reconcile_pos=true,can_manage_places=true,can_place_sealed=true where id='f1536000-0000-4000-8000-000000000001';end $$;
+savepoint as_owner;
+select pg_temp.make_owner();
+select is((select jsonb_build_array(c->'role',c->'email' is distinct from 'null'::jsonb and c->>'email' like '%@%') from jsonb_array_elements(pg_temp.read_corrections('b')->'corrections') c),'["owner",true]'::jsonb,'read: an owner sees the e-mail address');
+select is((select jsonb_build_array(x->'corrections',x->'carried') from (select public.pilot_receipt_corrections('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000002',
+ array[(pg_temp.r('b')->>'receipt_id')::uuid,(pg_temp.r('b2')->>'receipt_id')::uuid]) x) q),'[[],[]]'::jsonb,'read: another venue does not answer for these deliveries');
+rollback to savepoint as_owner;
 
 -- The log can't be changed, and a count operation without its correction is refused.
 select throws_ok($$select pg_temp.tamper('update public.stock_operations set committed_at=now() where kind=''count_set_aside''')$$,'23514','STOCK_HISTORY_IMMUTABLE','log: a set-aside can''t be changed');

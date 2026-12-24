@@ -125,8 +125,9 @@ begin
  select l.* into old_lot from public.stock_lots l where l.id=(select p.lot_id from public.stock_postings p where p.movement_id=received.id order by p.posting_ordinal limit 1) for update;
  perform 1 from public.stock_accounts a where a.id in (select b.account_id from public.stock_balances b where b.lot_id=old_lot.id) order by a.id for update;
  perform 1 from public.stock_balances b where b.lot_id=old_lot.id order by b.account_id for update;
- -- Intact: without its counts, every account of the delivery holds exactly what the delivery put there.
- select coalesce(bool_and(x.quantity-x.by_count=x.by_delivery),false),coalesce(sum(x.quantity) filter(where x.kind='available_sealed'),0),
+ -- Intact: without its counts, every account of the delivery holds exactly what the delivery put there, and nothing stands where
+ -- the delivery put nothing. The second half matters when a moved bottle was counted up in its new place and moved back.
+ select coalesce(bool_and(x.quantity-x.by_count=x.by_delivery and (x.by_delivery<>0 or x.quantity=0)),false),coalesce(sum(x.quantity) filter(where x.kind='available_sealed'),0),
  jsonb_agg(jsonb_build_object('accountId',x.account_id,'custodyLocationId',x.custody_location_id,'fromPackages',x.quantity,'toPackages',x.by_delivery) order by x.account_id)
  filter(where x.kind='available_sealed' and (x.quantity<>0 or x.by_delivery<>0)) into intact,counted,places
  from (select b.account_id,a.kind,a.custody_location_id,b.quantity,

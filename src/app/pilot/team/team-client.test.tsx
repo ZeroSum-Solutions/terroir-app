@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { announcePilotSessionChange, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { READ_LIMIT_MS, READ_TIMEOUT_MESSAGE } from "@/lib/pilot/read-fetch";
+import { GlobalAskDrawer } from "../shell/global-ask-drawer";
 import { TeamClient } from "./team-client";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
@@ -578,5 +579,93 @@ describe("team access", () => {
     const container = await mount();
     expect([...container.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual(["/pilot"]);
     expect(container.textContent).toContain("Only the restaurant’s owner can change who has access");
+  });
+});
+
+describe("leaving the Team page without dropping what was typed", () => {
+  const heard = vi.fn();
+  const keep = (event: Event) => { heard((event as CustomEvent).detail); event.preventDefault(); };
+  beforeEach(() => { heard.mockReset(); });
+  afterEach(() => window.removeEventListener("terroir:workspace-navigation", keep));
+  const press = (link: Element, init: MouseEventInit = {}) => { const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ...init }); link.dispatchEvent(event); return event; };
+
+  it.each([
+    ["Set up your restaurant", { owned: [] }, "/pilot/setup"],
+    ["Back to your venue", { owned: [], otherAccess: true }, "/pilot"],
+  ])("asks before %s, and a new-tab click is left alone", async (_name, change, href) => {
+    routes = { "GET /api/pilot/setup": () => Response.json({ ...status, ...change }) };
+    const container = await mount();
+    const link = container.querySelector(`a[href="${href}"]`)!;
+    window.addEventListener("terroir:workspace-navigation", keep);
+    expect(press(link, { ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(heard).not.toHaveBeenCalled();
+    expect(press(link).defaultPrevented).toBe(true);
+    expect(heard).toHaveBeenCalledExactlyOnceWith({ destination: href });
+  });
+
+  describe("the restaurant picker", () => {
+    beforeEach(() => history.replaceState(null, "", "/pilot/team"));
+    afterEach(() => history.replaceState(null, "", "/"));
+    const second = { businessId: id(4), businessName: "Second Table", venues: [] };
+    const secondList = { ...listed([me]), businessId: id(4) };
+    async function twoRestaurants() {
+      routes = {
+        "GET /api/pilot/setup": () => Response.json({ ...status, owned: [...status.owned, second] }),
+        "GET /api/pilot/team": () => Response.json(listed([me, server])),
+      };
+      const container = await mount();
+      const picker = container.querySelector("select")!;
+      return { container, picker };
+    }
+    const pick = async (picker: HTMLSelectElement, value: string) => {
+      await act(async () => { picker.value = value; picker.dispatchEvent(new Event("change", { bubbles: true })); });
+      await settle();
+    };
+
+    it("stays on the old restaurant and keeps the typed address while the form's own guard refuses", async () => {
+      const { container, picker } = await twoRestaurants();
+      await act(async () => type(container.querySelector("input[type=email]"), "half@typed"));
+      // Only watches. The refusal comes from the form's real guard, so this fails if that guard stops refusing.
+      const watch = (event: Event) => heard((event as CustomEvent).detail);
+      window.addEventListener("terroir:workspace-navigation", watch);
+      try { await pick(picker, id(4)); } finally { window.removeEventListener("terroir:workspace-navigation", watch); }
+      expect(heard).toHaveBeenCalledExactlyOnceWith({ destination: "/pilot/team" });
+      expect(container.querySelector("select")).toBe(picker);
+      expect(picker.value).toBe(id(1));
+      expect((container.querySelector("input[type=email]") as HTMLInputElement).value).toBe("half@typed");
+      expect(container.querySelector("[role=alert]")?.textContent).toContain("An email address is still on this form");
+    });
+
+    it("asks about the page the person is on, so the real Ask drawer with a question typed lets a scoped page switch", async () => {
+      const here = (venueId: string) => `/pilot/team?businessId=${id(1)}&venueId=${venueId}`;
+      history.pushState(null, "", here(id(2)));
+      const ctx = (venueId: string, venueName: string) => ({ kind: "business" as const, tenantId: id(1), tenantName: "Synthetic Bistro", venueId, venueName, capabilities: { receive: true, correct: true, service: true, count: true, collection: false } });
+      const current = ctx(id(2), "Dining room");
+      const { picker } = await twoRestaurants();
+      routes["GET /api/pilot/team"] = () => Response.json(secondList);
+      const shell = document.createElement("div"); document.body.append(shell);
+      const shellRoot = createRoot(shell); roots.push(shellRoot);
+      await act(async () => shellRoot.render(<GlobalAskDrawer pathname="/pilot/team" contexts={[current, ctx(id(3), "Bar")]} current={current} sessionRevision={0} />));
+      await act(async () => { shell.querySelector<HTMLButtonElement>('[data-testid="global-ask-trigger"]')!.click(); });
+      const box = shell.querySelector<HTMLInputElement>('input[placeholder^="Ask about"]')!;
+      await act(async () => type(box, "Where is the Reserve?"));
+      // The real drawer holds a move to another venue's page, so it is the page-and-search destination that lets this one through.
+      expect(requestWorkspaceNavigation(here(id(3)))).toBe(false);
+      await pick(picker, id(4));
+      expect(picker.value).toBe(id(4));
+      expect(box.value).toBe("Where is the Reserve?");
+    });
+
+    it("switches once nothing is typed", async () => {
+      const { container, picker } = await twoRestaurants();
+      routes["GET /api/pilot/team"] = () => Response.json(secondList);
+      const asked = vi.fn();
+      const watch = (event: Event) => asked((event as CustomEvent).detail);
+      window.addEventListener("terroir:workspace-navigation", watch);
+      try { await pick(picker, id(4)); } finally { window.removeEventListener("terroir:workspace-navigation", watch); }
+      expect(asked).toHaveBeenCalledExactlyOnceWith({ destination: "/pilot/team" });
+      expect(picker.value).toBe(id(4));
+      expect(container.textContent).toContain("Second Table");
+    });
   });
 });

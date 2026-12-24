@@ -83,6 +83,8 @@ describe.skipIf(!runLive).sequential("a counted delivery corrected while it is c
         await held;
         expect(corrected.error).toBeNull();
         expect(repeated.error).toBeNull();
+        // A count that lost says why. Any other failure is a fault, not a lost race.
+        if (counted.error) expect(counted.error.message).toMatch(/^PHYSICAL_COUNT_(STALE_CUTOFF|DELIVERY_REVERSED)$/);
         const replacedBy = (corrected.data as { receipt_id: string }).receipt_id, carried = counted.error ? 6 : 5;
         expect((repeated.data as { receipt_id: string }).receipt_id).toBe(replacedBy);
         expect([stock(lotId), stock(lotOf(replacedBy))]).toEqual([0, carried]);
