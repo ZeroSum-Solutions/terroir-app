@@ -21,7 +21,7 @@ const RULES = [
   "A tool message with an error and a code means your last step couldn’t be used. unknown_ref: use only tokens shown in this turn. "
     + "unoffered_tool: call only an offered tool. multiple_tools: call one tool at a time. malformed_step or invalid_input: match the tool’s schema, "
     + "and keep a text reply short. You get one correction.",
-  "Never say a wine is safe, free of anything, suitable or fine for an allergy, intolerance, medicine, pregnancy, diet, driving or recovery. "
+  "Never say a wine is safe, free of anything, suitable or fine for an allergy, intolerance, medical condition, medicine, pregnancy, diet, minor, driving or recovery. "
     + "Say the records don’t hold it and point to the label, the producer or a qualified person.",
   "Answer in short, plain sentences a busy bartender can read at a glance. No headings or tables.",
 ];

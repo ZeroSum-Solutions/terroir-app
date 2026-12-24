@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { ModelInput, ModelStep } from "@/domains/agents/model";
-import { asksAboutHealthOrDiet, FIND_WINES_MAX_QUERY, FIND_WINES_TOOL, NO_HEALTH_ANSWER, type FindWinesOutput } from "@/domains/agents/tools";
+import { asksAboutHealthOrDiet, FIND_WINES_MAX_QUERY, CONTENTS_NOTICE, FIND_WINES_TOOL, NO_HEALTH_ANSWER, type FindWinesOutput } from "@/domains/agents/tools";
 import { listWords } from "@/domains/wine-knowledge/plain-words";
 import { fitEntries, fitReply } from "../fit-reply";
 import { isOffered, MAX_LOOKUP_REPLY_CHARS, runLookup, say } from "../lookups/run-lookup";
@@ -167,7 +167,7 @@ export function formatFoundWines(data: FindWinesOutput, timeZone: string): strin
     ? [`The pairing guide is the ${data.guide.label}, version ${data.guide.version}: general rules from a dish to a style, body and sweetness, not a tasting of these bottles.`] : [];
   return fitEntries(`${notUsed(data)}${header(data)}`, data.wines.map((wine) => wineEntry(wine, timeZone)), (left) => `${more(left + unread, data)} Ask for a style, a grape or a body to narrow it down.`,
     [...(unread > 0 && data.wines.length <= MAX_WINES ? [more(unread, data)] : []),
-      ...(data.matchedNotOpen ? [`${data.matchedNotOpen} more ${data.matchedNotOpen === 1 ? "wine comes up but has" : "wines come up but have"} no bottle open.`] : []), ...guide, ...readNotes(data), ...leftOutNote(data)], MAX_WINES, MAX_LOOKUP_REPLY_CHARS);
+      ...(data.matchedNotOpen ? [`${data.matchedNotOpen} more ${data.matchedNotOpen === 1 ? "wine comes up but has" : "wines come up but have"} no bottle open.`] : []), ...guide, ...readNotes(data), ...leftOutNote(data), CONTENTS_NOTICE], MAX_WINES, MAX_LOOKUP_REPLY_CHARS);
 }
 
 /** Finds wines for a dish, style or grape. It only reads: nothing is prepared or changed. */

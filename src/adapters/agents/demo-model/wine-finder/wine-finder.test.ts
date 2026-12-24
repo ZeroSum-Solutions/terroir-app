@@ -84,8 +84,40 @@ describe("finding wines in the guided model", () => {
     });
 
   it("does not take a baby shower for a health question", async () => {
-    const { text } = await ask("Is Hill Red OK for a baby shower?");
+    const { text, reads } = await ask("Is Hill Red OK for a baby shower?");
     expect(text).not.toContain("Terroir records stock, labels");
+    expect(text).not.toContain("holds no ingredients or allergens");
+    expect(reads).not.toEqual([]);
+  });
+
+  it.each(["Is the Merlot OK for my baby girl to drink?", "Is the Merlot kosher?", "Can my 16-year-old have the Merlot?", "Is the Syrah V\u00c9GAN?", "Does Hill Red contain peanuts?",
+    "Can I drink Hill Red if I have cirrhosis?", "Can I have a glass and still drive?", "Can she take her tablets after a glass of wine?"])(
+    "refuses %s with the whole notice and lists no wine", async (message) => {
+      const { text, reads } = await ask(message);
+      expect(text).toContain("holds no ingredients or allergens");
+      expect(text).toContain("a diet");
+      expect(text).toContain("a medical condition");
+      expect(text).not.toContain("Hill Red");
+      expect(reads).toEqual([]);
+    });
+
+  it.each(["Which non-alcoholic reds do we have?", "What goes with baby back ribs?", "Is our Pinot stock recovering?"])("still answers %s", async (message) => {
+    const { text } = await ask(message);
+    expect(text).not.toContain("holds no ingredients or allergens");
+  });
+
+  it("answers a stock question about a wine named with an accented diet word", async () => {
+    const vegan = wine(6, { wineName: "V\u00e9gan Red" }, { style: "red" });
+    const plainName = await ask("How many bottles of Vegan Red?", [...cellar, wine(7, { wineName: "Vegan Red" }, { style: "red" })]);
+    const { text, reads } = await ask("How many bottles of V\u00e9gan Red?", [...cellar, vegan]);
+    expect(text).not.toContain("holds no ingredients or allergens");
+    expect(reads).toEqual(plainName.reads);
+  });
+
+  it("ends a list of wines with what the records do not hold, and never calls one safe", async () => {
+    const { text } = await ask("What goes with lamb?");
+    expect(text).toContain("Terroir can\u2019t tell what a wine contains or whether it\u2019s safe for an allergy");
+    expect(text).toContain("Check the label or ask the producer.");
   });
 
   it("lists only wines with a bottle open when that was asked, and says what else matches", async () => {

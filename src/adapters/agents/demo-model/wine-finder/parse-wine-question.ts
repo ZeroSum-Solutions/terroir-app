@@ -1,5 +1,5 @@
 import { withoutPrices } from "@/adapters/agents/tools/wine-knowledge-port.prices";
-import { asksAboutHealthOrDiet, readOpenOnly } from "@/domains/agents/tools";
+import { asksAboutHealthOrDiet, plain, readOpenOnly } from "@/domains/agents/tools";
 import { parseQuery, type Term } from "@/domains/wine-knowledge/parse-query";
 import { firmKind } from "@/domains/wine-knowledge/name-match";
 
@@ -75,6 +75,8 @@ const IS_ASKED = /^\s*(?:is|are|does|do|will|would|should|has|have)\b/i;
 /** Diet words a wine can be named after: "Kosher Red", "Healthy Vines". */
 const IN_A_NAME = "(?:vegan|vegetarian|kosher|halal|keto|health(?:y|ier|iest)?|(?:gluten|sul(?:ph|f)ite|sugar|histamine)[\\s-]+free)";
 const NAME_WORDS = new RegExp(`\\b${IN_A_NAME}\\b`, "gi");
+/** The text with those names gone, read the way the health check reads it: "V\u00e9gan Red" is a name too. */
+const withoutNames = (text: string) => plain(text).replace(NAME_WORDS, " ");
 /** Stock, amounts, deliveries and what may be received, asked of a wine by its name. */
 const OF_THE_WINE = new RegExp(`\\bin\\s+stock\\b|\\bstock\\s+(?:of|for)\\b|\\bon\\s+hand\\b|\\b(?:left|remaining)\\b|\\bshipments?\\b|\\baccept\\b|\\bcatalog(?:ue)?\\b|\\bhow\\s+many\\b.*\\b${CONTAINER}\\b`, "i");
 /** "Do we have Healthy Vines?": written as a name. */
@@ -89,7 +91,7 @@ function asksHealth(text: string): boolean {
   const asked = /\?\s*$/.test(text) || ASKS.test(text) || IS_ASKED.test(text) || SAYS_WHO.test(text) || WINE_FOR.test(text);
   if (!asked) return false;
   // Whatever is left once the names are gone is about a person: "safe", "allergic", "pregnant".
-  if (asksAboutHealthOrDiet(text.replace(NAME_WORDS, " "))) return !ASKS_OTHER.test(text) || ASKS_WHETHER.test(text);
+  if (asksAboutHealthOrDiet(withoutNames(text))) return !ASKS_OTHER.test(text) || ASKS_WHETHER.test(text);
   return !ASKS_OTHER.test(text) && (ASKS_WHETHER.test(text) || !OF_THE_WINE.test(text) && !WRITTEN_AS_A_NAME.test(text));
 }
 
@@ -106,7 +108,7 @@ const asWineQuestion = (said: string): FindWinesIntent => ({ kind: "find_wines",
 /** What is left when no other request fits, but the words say what a wine is or goes with: "reds without preservatives". */
 export function alsoAWineQuestion(said: string): FindWinesIntent | null {
   // "Vegan Red" on its own is a name.
-  if (ASKS_FOR_FOOD.test(said) || asksAboutHealthOrDiet(said) && !asksAboutHealthOrDiet(said.replace(NAME_WORDS, " "))) return null;
+  if (ASKS_FOR_FOOD.test(said) || asksAboutHealthOrDiet(said) && !asksAboutHealthOrDiet(withoutNames(said))) return null;
   return parseQuery(readOpenOnly(said).text, new Set(), () => false).terms.some((term) => term.kind !== "name") ? asWineQuestion(said) : null;
 }
 
