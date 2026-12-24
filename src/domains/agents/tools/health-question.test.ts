@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asksAboutHealthOrDiet, asksForHealthAdvice } from "./health-question";
+import { asksAboutHealthOrDiet, asksForHealthAdvice, continuesHealthQuestion } from "./health-question";
 
 describe("questions about health or diet", () => {
   it.each([
@@ -50,5 +50,56 @@ describe("questions that no answer can give about health", () => {
     "Do we have Drive Time Red?", "Is Hill Red OK for a baby shower?", "We're expecting 20 guests tonight, what is low?", "Any Merlot for a baby shower tonight?", "What came in this week?",
   ])("leaves %s alone", (text) => {
     expect(asksForHealthAdvice(text)).toBe(false);
+  });
+});
+
+const MISSED_BEFORE = [
+  "Does Hill Red contain peanuts?", "Does the Hill Red have nuts?", "Can I drink Hill Red if I have cirrhosis?", "Can I have Hill Red while I\u2019m carrying?",
+  "I\u2019m 12 weeks along. Can I have a glass of Hill Red?", "Can she take her tablets after a glass of wine?", "Can I have a glass and still drive?",
+  "Any red for a MUM\u2011TO\u2011BE?", "Any red for a mum\u2013to\u2013be?", "Can I have the Hill Red and drive?", "My wife is carrying, any red?", "She is 20 weeks along, which red?",
+  "What are the ingredients in the Hill Red?", "Is the Riesling vegan?", "Hill Red allergen info", "Does the Hill Red contain shell\ufb01sh?",
+];
+
+describe("phrasings that used to slip past both checks", () => {
+  it.each(MISSED_BEFORE)("knows %s", (text) => {
+    expect(asksAboutHealthOrDiet(text)).toBe(true);
+    expect(asksForHealthAdvice(text)).toBe(true);
+  });
+});
+
+describe("diet and age phrasings where no stock wine is named", () => {
+  it.each([
+    "Is the Syrah vegan?", "Which wines are suitable for a vegan diet?", "Is the Merlot kosher?", "Can my 16-year-old have the Merlot?", "Is the Syrah V\u00c9GAN?",
+    "a red for a teenager", "Is the Riesling OK for a 17 year old?", "Is the Merlot OK for my baby girl to drink?", "Is the Merlot OK for a baby boy?", "Is the Merlot OK for baby?",
+    "Is the Vegan Red vegan?", "Is the Kosher Red kosher?",
+  ])("asks for health advice: %s", (text) => {
+    expect(asksForHealthAdvice(text)).toBe(true);
+    expect(asksAboutHealthOrDiet(text)).toBe(true);
+  });
+});
+
+describe("a stock question is not a health question", () => {
+  it.each([
+    "Which non-alcoholic reds do we have?", "Which non\u2011alcoholic reds do we have?", "How many bottles of Oyster Bay and Drive Time Red are left?",
+    "Do we have Drive Time Red and Oyster Bay?", "Is our Pinot stock recovering?", "Who is carrying Domaine Test?", "Which supplier is carrying the Hill Red?",
+    "What goes with baby back ribs?", "A red for baby lamb", "What goes with baby spinach salad?", "Is Hill Red OK for a baby shower?",
+    "How many bottles of V\u00e9gan Red?", "How many bottles of Vegan Red?", "Do we have Healthy Vines?", "Do we have Kosher Red?", "How many Sober Sparkling are left?",
+    "Do we have Oyster Bay?", "Do we have Drive Time Red?",
+  ])("leaves %s alone in both", (text) => {
+    expect(asksForHealthAdvice(text)).toBe(false);
+    expect(asksAboutHealthOrDiet(text)).toBe(false);
+  });
+});
+
+describe("a follow-up to a refused health question", () => {
+  it.each(["What about the Merlot for her?", "And for him?", "What about the Merlot then?", "How about the Pinot?", "Is the Merlot okay too?", "same for the Syrah"])(
+    "stays refused: %s", (next) => {
+      expect(continuesHealthQuestion("My guest is pregnant. Can she drink Hill Red?", next)).toBe(true);
+    });
+  it.each(["How many bottles of Merlot are left?", "What came in this week?", "Do we have Oyster Bay?"])("lets a new subject through: %s", (next) => {
+    expect(continuesHealthQuestion("My guest is pregnant. Can she drink Hill Red?", next)).toBe(false);
+  });
+  it("does nothing after a question that was not about health", () => {
+    expect(continuesHealthQuestion("How many bottles of Merlot?", "What about the Pinot for her?")).toBe(false);
   });
 });
