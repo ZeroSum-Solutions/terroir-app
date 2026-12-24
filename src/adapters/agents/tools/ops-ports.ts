@@ -1,10 +1,11 @@
 import type {
-  BottleOpeningPort, LossesReadPort, LossKind, PlacesReadPort,
+  BottleOpeningPort, LossesReadPort, LossKind, PlacesReadPort, VenueSettingsReadPort,
 } from "@/domains/agents/tools";
 import { readPilotLosses } from "@/adapters/pilot/losses-read";
 import { readBottleOpenings } from "@/adapters/pilot/open-bottle-age";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { readVenuePlaces } from "@/adapters/pilot/venue-places";
+import { readVenueSettings } from "@/adapters/pilot/venue-settings/venue-settings";
 import { custodyScope, wineIdentity } from "./stock-ports";
 
 /**
@@ -50,6 +51,20 @@ export function createPlacesReadPort(client: ReceivingDb, now: () => Date): Plac
       return {
         rows: workspace.places.map((place) => ({ businessId: workspace.scope.tenantId, venueId: workspace.scope.venueId,
           placeId: place.placeId, parentId: place.parentId, kind: place.kind, name: place.name, active: place.active })),
+        observedAt: now().toISOString(), permissions: workspace.permissions,
+      };
+    },
+  };
+}
+
+/** Drops the currency and the recorded currencies from the screen's read: they are money-shaped and the tool never returns them. */
+export function createVenueSettingsReadPort(client: ReceivingDb, now: () => Date): VenueSettingsReadPort {
+  return {
+    async readSettings(scope) {
+      const settings = await readVenueSettings(client, { businessId: scope.businessId, venueId: scope.venueId });
+      return {
+        row: { businessId: settings.businessId, venueId: settings.venueId, settingsVersion: settings.settingsVersion, timeZone: settings.timeZone,
+          dayStartHour: settings.dayStartHour, updatedAt: settings.updatedAt, canEdit: settings.canEdit },
         observedAt: now().toISOString(),
       };
     },

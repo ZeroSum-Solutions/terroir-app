@@ -1,5 +1,5 @@
 import { BUSINESS, fakePorts, id, identity, NOW, OBSERVED, VENUE, type FakeData } from "./fixtures.test-helper";
-import type { LossEntryRow, LossesSnapshot, PlaceRow, ToolPorts, BottleOpeningRow } from "./ports";
+import type { LossEntryRow, LossesSnapshot, PlaceRow, ToolPorts, BottleOpeningRow, VenueSettingsRow } from "./ports";
 
 export function lossEntry(n: number, overrides: Partial<LossEntryRow> = {}): LossEntryRow {
   return { businessId: BUSINESS, venueId: VENUE, eventId: id(1300 + n), bottleId: id(500 + n), kind: "write_off", reason: "broken",
@@ -15,6 +15,8 @@ export type OpsData = FakeData & {
   losses?: Partial<LossesSnapshot>;
   openings?: BottleOpeningRow[];
   places?: PlaceRow[];
+  permissions?: { managePlaces: boolean; placeSealed: boolean };
+  settings?: Partial<VenueSettingsRow>;
   failOps?: boolean;
 };
 
@@ -39,7 +41,11 @@ export function opsPorts(data: OpsData = {}) {
       return { rows: bottleIds.map((bottleId) => data.openings?.find((row) => row.bottleId === bottleId)
         ?? { businessId: BUSINESS, venueId: VENUE, bottleId, openedAt: null }), observedAt: OBSERVED };
     } },
-    places: { async readPlaces(scope) { record("places", scope); return { rows: data.places ?? [], observedAt: OBSERVED }; } },
+    places: { async readPlaces(scope) { record("places", scope); return { rows: data.places ?? [], observedAt: OBSERVED, ...(data.permissions ? { permissions: data.permissions } : {}) }; } },
+    settings: { async readSettings(scope) {
+      record("settings", scope);
+      return { row: { businessId: BUSINESS, venueId: VENUE, settingsVersion: 3, timeZone: "Europe/Paris", dayStartHour: 4, updatedAt: "2026-06-01T08:00:00.000Z", canEdit: false, ...data.settings }, observedAt: OBSERVED };
+    } },
   };
   return { ports, ops, calls: base.calls, now: NOW };
 }

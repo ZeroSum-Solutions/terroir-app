@@ -5,11 +5,13 @@ import { readPilotLosses } from "@/adapters/pilot/losses-read";
 import { readBottleOpenings } from "@/adapters/pilot/open-bottle-age";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { readVenuePlaces } from "@/adapters/pilot/venue-places";
+import { readVenueSettings } from "@/adapters/pilot/venue-settings/venue-settings";
 import { createAgentReadToolRegistry, createAgentToolPorts } from "./index";
 
 vi.mock("@/adapters/pilot/losses-read", () => ({ readPilotLosses: vi.fn() }));
 vi.mock("@/adapters/pilot/open-bottle-age", () => ({ readBottleOpenings: vi.fn() }));
 vi.mock("@/adapters/pilot/venue-places", () => ({ readVenuePlaces: vi.fn() }));
+vi.mock("@/adapters/pilot/venue-settings/venue-settings", () => ({ readVenueSettings: vi.fn() }));
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const scope: ToolScope = { businessId: id(1), venueId: id(2), actorId: id(11), actorUserId: id(10) };
@@ -47,7 +49,7 @@ describe("ops read ports", () => {
       place: { businessId: id(1), venueId: id(2), timezone: "UTC" }, screen: { route: "/pilot/stock" },
       conversation: { id: "c1", turn: 1 }, limits: { maxToolCalls: 8, maxRows: 50, canSeeCost: false }, policyRevision: "p1",
     } as never;
-    expect(registry.list(context).map((tool) => tool.name)).toEqual(expect.arrayContaining(["losses_summary", "open_bottle_age", "venue_overview"]));
+    expect(registry.list(context).map((tool) => tool.name)).toEqual(expect.arrayContaining(["losses_summary", "open_bottle_age", "venue_overview", "venue_places", "venue_settings"]));
     await expect(registry.run(context, "losses_summary", {})).rejects.toMatchObject({ code: "unavailable" });
   });
 
@@ -69,9 +71,20 @@ describe("ops read ports", () => {
     });
     const read = await createAgentToolPorts(client, () => NOW).places!.readPlaces(scope);
     expect(readVenuePlaces).toHaveBeenCalledWith(client, id(10), custody);
+    expect(read.permissions).toEqual({ managePlaces: false, placeSealed: false });
     expect(read.rows).toEqual([
       { businessId: id(1), venueId: id(2), placeId: id(400), parentId: null, kind: "venue", name: "Main", active: true },
       { businessId: id(1), venueId: id(2), placeId: id(401), parentId: id(400), kind: "room", name: "Cellar", active: true },
     ]);
+  });
+
+  it("reads settings without the currency", async () => {
+    vi.mocked(readVenueSettings).mockResolvedValue({ version: 1, businessId: id(1), venueId: id(2), settingsVersion: 2, timeZone: "Europe/Paris",
+      dayStartHour: 4, currency: "EUR", updatedAt: "2026-06-01T08:00:00.000000Z", canEdit: true, recordedCurrencies: ["EUR"] });
+    const read = await createAgentToolPorts(client, () => NOW).settings!.readSettings(scope);
+    expect(readVenueSettings).toHaveBeenCalledWith(client, { businessId: id(1), venueId: id(2) });
+    expect(read.row).toEqual({ businessId: id(1), venueId: id(2), settingsVersion: 2, timeZone: "Europe/Paris", dayStartHour: 4,
+      updatedAt: "2026-06-01T08:00:00.000000Z", canEdit: true });
+    expect(JSON.stringify(read)).not.toMatch(/EUR|currenc/);
   });
 });

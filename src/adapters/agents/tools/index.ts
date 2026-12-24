@@ -1,7 +1,7 @@
 import { createReadToolRegistry, type ToolPorts, type ToolRegistry } from "@/domains/agents/tools";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { createBottleReadPort } from "./bottle-port";
-import { createBottleOpeningPort, createLossesReadPort, createPlacesReadPort } from "./ops-ports";
+import { createBottleOpeningPort, createLossesReadPort, createPlacesReadPort, createVenueSettingsReadPort } from "./ops-ports";
 import { createCatalogReadPort, createReceiptCostPort, createReceivingReadPort } from "./receiving-ports";
 import { createStockReadPort } from "./stock-ports";
 import { createVarianceReadPort } from "./variance-port";
@@ -30,6 +30,7 @@ export function createAgentToolPorts(client: ReceivingDb, now: () => Date = () =
     losses: createLossesReadPort(client, now),
     openings: createBottleOpeningPort(client, now),
     places: createPlacesReadPort(client, now),
+    settings: createVenueSettingsReadPort(client, now),
     now,
   };
 }

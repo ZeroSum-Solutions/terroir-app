@@ -290,8 +290,21 @@ export const TOOL_OPEN_CHECK_DAYS = 3;
 export type PlaceKind = "venue" | "room" | "bin";
 export type PlaceRow = Scoped & { placeId: string; parentId: string | null; kind: PlaceKind; name: string; active: boolean };
 export interface PlacesReadPort {
-  /** Every place of the venue the person may read, switched-off ones included. */
-  readPlaces(scope: ToolScope): Promise<{ rows: PlaceRow[]; observedAt: string }>;
+  /**
+   * Every place of the venue the person may read (the database hides switched-off ones from a person, so they usually
+   * are not here), and what this person's own grants let them do with places.
+   */
+  readPlaces(scope: ToolScope): Promise<{
+    rows: PlaceRow[]; observedAt: string; permissions?: { managePlaces: boolean; placeSealed: boolean };
+  }>;
+}
+
+/** The venue's settings. A null value is one nobody chose: never filled in. The currency is deliberately not here. */
+export type VenueSettingsRow = Scoped & {
+  settingsVersion: number; timeZone: string | null; dayStartHour: number | null; updatedAt: string | null; canEdit: boolean;
+};
+export interface VenueSettingsReadPort {
+  readSettings(scope: ToolScope): Promise<{ row: VenueSettingsRow; observedAt: string }>;
 }
 
 export type ToolPorts = {
@@ -305,6 +318,7 @@ export type ToolPorts = {
   losses?: LossesReadPort;
   openings?: BottleOpeningPort;
   places?: PlacesReadPort;
+  settings?: VenueSettingsReadPort;
   now: () => Date;
 };
 

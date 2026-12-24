@@ -6,7 +6,7 @@ import type { RefRegistry } from "./ref-map";
  * adds later is not sent until it is added here. Record ids become `ref_N` tokens, free text goes through the scrubber, and
  * a loss's typed note passes the same private-title filter as a wine name, so a price or invoice in it never leaves.
  */
-export const OPS_TOOLS: ReadonlySet<string> = new Set(["losses_summary", "open_bottle_age", "venue_overview"]);
+export const OPS_TOOLS: ReadonlySet<string> = new Set(["losses_summary", "open_bottle_age", "venue_overview", "venue_places", "venue_settings"]);
 
 const copyAll = (out: Obj, src: Obj, keys: readonly string[], scrub: Scrubber, nullable: ReadonlySet<string> = new Set()) => {
   for (const key of keys) copyPrimitive(out, src, key, scrub, nullable.has(key));
@@ -24,6 +24,15 @@ export function collectOpsRefs(toolName: string, data: Obj, registry: RefRegistr
     for (const row of everyRow(data.bottles)) {
       if (!isRecord(row)) continue;
       registerId(row.bottleId, registry, privateIds);
+      registerEvidenceIds(row.evidenceIds, registry, privateIds);
+    }
+  } else if (toolName === "venue_settings") {
+    registerEvidenceIds(data.evidenceIds, registry, privateIds);
+  } else if (toolName === "venue_places") {
+    for (const row of everyRow(data.places)) {
+      if (!isRecord(row)) continue;
+      registerId(row.placeId, registry, privateIds);
+      registerId(row.parentId, registry, privateIds);
       registerEvidenceIds(row.evidenceIds, registry, privateIds);
     }
   } else if (toolName === "venue_overview") {
@@ -103,7 +112,36 @@ function projectOverview(data: Obj, registry: RefRegistry, scrub: Scrubber): Obj
   return out;
 }
 
+function projectPlaces(data: Obj, registry: RefRegistry, scrub: Scrubber): Obj {
+  const out: Obj = {};
+  copyPrimitive(out, data, "asOf", scrub);
+  if (isRecord(data.youCan)) {
+    const youCan: Obj = {};
+    copyAll(youCan, data.youCan, ["addPlaces", "moveSealedBottles"], scrub);
+    out.youCan = youCan;
+  }
+  out.places = asArray(data.places).filter(isRecord).map((row) => {
+    const item: Obj = {};
+    copyRef(item, row, "placeId", registry);
+    copyRef(item, row, "parentId", registry);
+    copyAll(item, row, ["kind", "name"], scrub);
+    copyEvidenceIds(item, row, scrub);
+    return item;
+  });
+  return out;
+}
+
+function projectSettings(data: Obj, scrub: Scrubber): Obj {
+  const out: Obj = {};
+  copyAll(out, data, ["asOf", "timeZone", "dayStartHour", "youCanEdit"], scrub, new Set(["timeZone", "dayStartHour"]));
+  out.notChosen = asArray(data.notChosen).filter((item): item is string => typeof item === "string").map((item) => scrub(item));
+  copyEvidenceIds(out, data, scrub);
+  return out;
+}
+
 export function projectOpsData(toolName: string, data: Obj, registry: RefRegistry, scrub: Scrubber): Obj {
+  if (toolName === "venue_places") return projectPlaces(data, registry, scrub);
+  if (toolName === "venue_settings") return projectSettings(data, scrub);
   if (toolName === "losses_summary") return projectLosses(data, registry, scrub);
   if (toolName === "open_bottle_age") return projectOpenBottles(data, registry, scrub);
   return projectOverview(data, registry, scrub);
