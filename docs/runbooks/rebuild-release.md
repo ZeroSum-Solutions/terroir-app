@@ -282,6 +282,16 @@ doesn't wait for calls that are already running, and `pnpm db:migrate` doesn't e
 
 ## Turning password reset on
 
+### Private demo model (local, made-up data only)
+
+Off by default. The one start path is `bash scripts/local/serve-private.sh --origin=...` with these set on
+that command only (the wrapper refuses them for every other command and strips the key everywhere else):
+`TERROIR_PRIVATE_DEMO_MODEL=deepseek`, `DEEPSEEK_API_KEY`, `TERROIR_DEMO_VENUES` (exact venue ids, comma
+separated) and `TERROIR_DEMO_LEDGER` (an absolute path outside the repository). Create the ledger once with
+`{"version":1,"settledMicro":0,"pending":{}}`; it is never created by the app, so a missing, unreadable or
+damaged file means no live call and the guided answers. Each call reserves its worst case first and settles
+from the reply's usage; the total stops at 1,000 US cents. The build never receives these variables.
+
 Password reset is off until `TERROIR_PASSWORD_RESET=on` is set on the server. With it off, sign-in shows no
 "Forgot your password?" link and `/login/forgot` says who to ask. A hosted project does not read
 `supabase/config.toml`, so make its Auth settings match by hand. Before you turn reset on in an environment:

@@ -11,6 +11,7 @@ import {
   type ProviderPolicyPort,
   type ServerProviderConfig,
 } from "@/adapters/llm/pilot-model";
+import { DEMO_OPT_IN, resolvePrivateDemo } from "@/adapters/llm/pilot-model/demo-policy";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import type { AgentContext, AgentConversation, AgentEntity } from "@/domains/agents/context";
 import type { ModelTurnReport, TurnModel } from "@/domains/agents/conversation/ports";
@@ -87,6 +88,12 @@ export type TurnAssistantOptions = {
  * service-role client exists on this path.
  */
 function defaultTurnModel(options: TurnAssistantOptions): TurnModel {
+  // The private demo start path alone sets this. Anything missing there leaves the guided answers.
+  if (process.env.TERROIR_PRIVATE_DEMO_MODEL === DEMO_OPT_IN) {
+    const demo = resolvePrivateDemo(process.env, options.fetchImpl);
+    return createLivePilotModel({ config: demo?.config ?? null, policyPort: demo?.policyPort ?? createFailClosedPolicyPort("private_demo_refused"),
+      fallbackModel: createGuidedDemoModel(), fetchImpl: demo?.fetchImpl });
+  }
   if (process.env.TERROIR_AGENT_MODEL === GUIDED_DEMO_MODEL_ID) {
     return unpriced(createGuidedDemoModel(), "guided");
   }

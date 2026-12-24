@@ -2,12 +2,13 @@
 //
 // Builds this checkout and serves it in production mode on loopback, against the
 // verified local stack, for a private HTTPS front (`tailscale serve`) that the
-// operator sets up. The app itself never listens beyond 127.0.0.1, and its own
+// operator sets up. Private demo model: see docs/runbooks (TERROIR_PRIVATE_DEMO_MODEL=deepseek,
+// DEEPSEEK_API_KEY, TERROIR_DEMO_VENUES, TERROIR_DEMO_LEDGER) and set them on this command only. The app itself never listens beyond 127.0.0.1, and its own
 // origin check then accepts exactly the address people open. Synthetic data only.
 import { spawn, spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { assertCleanProcessEnvironment } from "./candidate-target.mjs";
+import { assertCleanProcessEnvironment, PRIVATE_DEMO_VARIABLES } from "./candidate-target.mjs";
 import { appEnvironment, probeAppPort, verifiedCandidateStatus } from "./dev-local.mjs";
 
 const TAILNET_NAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+ts\.net$/u;
@@ -27,14 +28,16 @@ export function parsePrivateOrigin(args) {
 }
 
 export async function servePrivate({ args = process.argv.slice(2), probe = probeAppPort } = {}) {
-  assertCleanProcessEnvironment();
+  assertCleanProcessEnvironment({ allowPrivateDemo: true });
   const origin = parsePrivateOrigin(args);
   const status = verifiedCandidateStatus();
   await probe(PRIVATE_PORT, "127.0.0.1");
   // `tailscale serve` overwrites this header, and nothing else can reach the loopback port from outside.
   const env = { ...appEnvironment(status, origin), TERROIR_CLIENT_ADDRESS_HEADER: "x-forwarded-for" };
   // The origin is fixed at build time, so every start builds for the origin it serves.
-  const build = spawnSync("pnpm", ["exec", "next", "build"], { stdio: "inherit", env });
+  // The build never sees the demo key, venues or ledger: only the running server does.
+  const buildEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !PRIVATE_DEMO_VARIABLES.includes(name)));
+  const build = spawnSync("pnpm", ["exec", "next", "build"], { stdio: "inherit", env: buildEnv });
   if (build.status !== 0) throw new Error("The production build failed; nothing was started.");
   const child = spawn("pnpm", ["exec", "next", "start", "--hostname", "127.0.0.1", "--port", String(PRIVATE_PORT)], { stdio: "inherit", env });
   for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));
