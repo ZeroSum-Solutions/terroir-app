@@ -209,7 +209,7 @@ describe("CountProposalCard", () => {
       `/api/pilot/agent/proposals?proposalId=${PROPOSAL}&businessId=${BUSINESS}&venueId=${VENUE}`,
     );
     expect(onChange).toHaveBeenCalledWith(fresh, viewFixture());
-    expect(countStatusText(fresh)).toBe("Out of date: stock changed");
+    expect(countStatusText(fresh)).toBe("Out of date: stock or counts changed");
   });
 
   const executed = { status: "executed", undoEligible: true, canUndo: true, result: countResult() };

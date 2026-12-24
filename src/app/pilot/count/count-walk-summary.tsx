@@ -149,7 +149,7 @@ export function CountEndSummary({ lines, tails, status = "editing" }: {
         : status === "blocked"
           ? "Recording is paused. See the message at the top."
           : status === "retired"
-            ? "This count is finished. Its numbers can’t be changed."
+            ? "This count is closed. Its numbers can’t be changed."
             : summary.ready
               ? `All ${summary.total} lines are checked. Look over any differences below, then record the count.`
               : `${summary.reviewed} of ${summary.total} checked. Check every line before recording the count.`;

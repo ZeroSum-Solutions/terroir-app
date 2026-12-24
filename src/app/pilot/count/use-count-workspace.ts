@@ -161,7 +161,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
   const grouped = (current: CountForm, stock: StockFacts, ticks: CountReviews, seen: OutsideSeen) =>
     countGroupLines(countLines(current, ticks), new Map(current.session.bottles.map(bottle => [bottle.bottleId, bottle.lotId])), stock, seen);
   // Once a count was sent its numbers are settled, and asking for new ticks would only stand in the way of finding out what became of it.
-  const lines = form ? grouped(form, facts, reviewsReady === reviewBinding ? reviews : {}, countAttempt ? {} : outsideSeen) : [];
+  const lines = form ? grouped(form, facts, reviewsReady === reviewBinding ? reviews : {}, countAttempt || retired ? {} : outsideSeen) : [];
   const progress = countProgress(lines);
   const visibleLines = filterCountLines(lines, query, place, view);
   const visibleKeys = new Set(visibleLines.map(line => line.key));
@@ -365,6 +365,10 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
   function abandonOperation() {
     if(!canAct||archiveBlocked||!archiveCurrent())return;
     const saved = operation.journal;
+    // The refusal holds the numbers that were sent. It is let go only while this tab's form, which holds the same ones, is the saved one.
+    if (countAttempt && (!form || attemptMismatch || !currentFormRetained() || !operation.isRetainedCurrent())) {
+      setStorageBlocked(true); setNotice({ message: "The saved count changed in another tab or can’t be read, so nothing was discarded. Reload the page.", tone: "risk" }); return;
+    }
     try {
       if (saved?.request.action === "begin_count" && saved.request.command.version === 2) resolveRejectedCountSlice(operationStorage(), data.actorUserId, scope, saved.request.operationKey, saved.request.command, saved.status);
       // The database measures from the start of the count, so a count refused as out of date can never be recorded: it is closed

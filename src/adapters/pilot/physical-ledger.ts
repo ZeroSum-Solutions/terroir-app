@@ -6,7 +6,7 @@ export const PHYSICAL_ERRORS = ["PHYSICAL_COMMAND_INVALID", "PHYSICAL_PERMISSION
   "WRITE_OFF_UNAVAILABLE", "POUR_COMP_UNAVAILABLE", "POUR_COMP_UNDONE", "POUR_COMP_EXISTS", "POUR_COMP_LINKED"] as const;
 /** Refusals taken only under their own error code and exact words, so no other failure is read as one. */
 const EXACT: Readonly<Record<string, string>> = {
-  PHYSICAL_IDENTITY_MISMATCH: "22023", PHYSICAL_LOT_UNAVAILABLE: "22023", PHYSICAL_COUNT_STOCK_MOVED: "PT409", PHYSICAL_COUNT_SUPERSEDED: "PT409",
+  PHYSICAL_IDENTITY_MISMATCH: "22023", PHYSICAL_LOT_UNAVAILABLE: "22023", PHYSICAL_COUNT_STALE_CUTOFF: "PT409", PHYSICAL_COUNT_STOCK_MOVED: "PT409", PHYSICAL_COUNT_SUPERSEDED: "PT409",
 };
 /** `code` is the message when that says why, and null for PHYSICAL_UNAVAILABLE, so the cause can name the database error. */
 export class PhysicalLedgerError extends Error {

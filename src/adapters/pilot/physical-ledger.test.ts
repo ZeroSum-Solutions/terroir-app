@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { countRequestFromForm } from "@/domains/custody/count-attempt";
+import { freshCountForm } from "@/domains/custody/count-form";
+import type { CountSession } from "@/domains/custody/count-session";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import { canonicalDisposalPayload, canonicalPourCompPayload, createDisposalCommand, createPourCompCommand, previewDisposalCommand } from "@/domains/custody/write-off";
 import { commitPhysicalRequest } from "./physical-ledger";
@@ -28,12 +31,15 @@ describe.each(cases)("physical ledger: $action", ({ action, command, rpc, receip
     const fake = fakeSupabase({ rpc: { data: null, error: { code: "22023", message } } });
     await expect(commitPhysicalRequest(fake.client, { ...base, action, command })).rejects.toThrow(message);
   });
-  it.each(["PHYSICAL_COUNT_STOCK_MOVED", "PHYSICAL_COUNT_SUPERSEDED"])("names the count refusal %s that the database raises as PT409", async (message) => {
-    const fake = fakeSupabase({ rpc: { data: null, error: { code: "PT409", message } } });
-    await expect(commitPhysicalRequest(fake.client, { ...base, action, command })).rejects.toThrow(message);
-  });
-  it.each(["PHYSICAL_COUNT_STOCK_MOVED", "PHYSICAL_COUNT_SUPERSEDED"])("does not take %s from another failure that only mentions it", async (name) => {
-    const fake = fakeSupabase({ rpc: { data: null, error: { code: "XX000", message: `internal error while reading ${name} history` } } });
-    await expect(commitPhysicalRequest(fake.client, { ...base, action, command })).rejects.toThrow("PHYSICAL_UNAVAILABLE");
-  });
+});
+describe.each(["PHYSICAL_COUNT_STALE_CUTOFF", "PHYSICAL_COUNT_STOCK_MOVED", "PHYSICAL_COUNT_SUPERSEDED"])("the count refusal %s", (name) => {
+  const session: CountSession = { version: 1, kind: "count_session", sessionId: id(50), operationKey: id(51), scope, cutoff: "2026-12-11T23:00:00Z", bottles: [],
+    lots: [{ lotId: id(202), custodyLocationId: id(31), packageCount: 6, postingVersion: 2 }], display: { bottles: [], lots: [{ lotId: id(202), custodyLocationId: id(31), locationLabel: "Rack", wineName: "Wine" }] } };
+  const refuse = (code: string, message: string) => {
+    const fake = fakeSupabase({ rpc: { data: null, error: { code, message } } });
+    return expect(commitPhysicalRequest(fake.client, countRequestFromForm(freshCountForm(id(70), session), key))).rejects;
+  };
+  it("is named when the database raises it as PT409", () => refuse("PT409", name).toThrow(name));
+  it("is not taken from another error code", () => refuse("XX000", name).toThrow("PHYSICAL_UNAVAILABLE"));
+  it("is not taken from a message that only mentions it", () => refuse("PT409", `internal error while reading ${name} history`).toThrow("PHYSICAL_UNAVAILABLE"));
 });

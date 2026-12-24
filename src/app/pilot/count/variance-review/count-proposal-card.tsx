@@ -36,7 +36,7 @@ const COUNT_STATUS_TEXT: Record<CountProposalSummary["status"], string> = {
   executed: "Count confirmed",
   rejected: "Rejected",
   failed: "Not saved",
-  stale: "Out of date: stock changed",
+  stale: "Out of date: stock or counts changed",
 };
 
 export function countStatusText(proposal: CountProposalSummary): string {

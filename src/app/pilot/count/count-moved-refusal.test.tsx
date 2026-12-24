@@ -3,7 +3,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
-import { freshCountForm, saveCountForm } from "@/domains/custody/count-form";
+import { countFormKey, freshCountForm, readCountForm, saveCountForm } from "@/domains/custody/count-form";
 import type { CountSession } from "@/domains/custody/count-session";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { CountClient } from "./count-client";
@@ -28,6 +28,7 @@ const session: CountSession = { version: 1, kind: "count_session", sessionId: id
   lots: [{ lotId: LOT, custodyLocationId: PLACE_ID, packageCount: 6, postingVersion: 2 }],
   display: { bottles: [], lots: [{ lotId: LOT, custodyLocationId: PLACE_ID, locationLabel: "Rack", wineName: "Wine" }] } };
 const LINE = `lot:${LOT}:${PLACE_ID}`;
+const SAVED = `${LOT}:${PLACE_ID}`;
 const WORDS = {
   PHYSICAL_COUNT_STOCK_MOVED: "Not recorded: stock of this wine at this place changed after you started counting, for example a delivery was entered. Press Discard and reload stock, then Clear this closed count, and count it again.",
   PHYSICAL_COUNT_STALE_CUTOFF: "Not recorded: something in this count changed after you started counting. Press Discard and reload stock, then Clear this closed count, and count it again.",
@@ -82,7 +83,12 @@ describe("a count the database refuses because stock moved or a newer count stan
     expect(button(container, "Record count")).toBeUndefined();
     expect(container.querySelector<HTMLInputElement>(`input[data-count-review-key="${LINE}"]`)!.disabled).toBe(true);
     expect(container.querySelector<HTMLInputElement>(`input[data-count-key="${LINE}"]`)!.disabled).toBe(true);
+    const kept = () => readCountForm(localStorage, user, scope)?.sealedTargets[SAVED];
+    expect(container.querySelector<HTMLInputElement>(`input[data-count-key="${LINE}"]`)!.value).toBe("8");
+    expect(kept()).toBe("8");
     const reloaded = await open();
+    expect(reloaded.querySelector<HTMLInputElement>(`input[data-count-key="${LINE}"]`)!.value).toBe("8");
+    expect(kept()).toBe("8");
     expect(button(reloaded, "Record count")).toBeUndefined();
     expect(button(reloaded, "Clear this closed count").disabled).toBe(false);
     await act(async () => button(container, "Clear this closed count").click());
@@ -96,6 +102,34 @@ describe("a count the database refuses because stock moved or a newer count stan
     await act(async () => container.querySelector<HTMLInputElement>(`input[data-count-review-key="${LINE}"]`)!.click());
     expect(container.querySelector<HTMLInputElement>(`input[data-count-review-key="${LINE}"]`)!.checked).toBe(false);
     expect(button(container, "Discard and reload stock").disabled).toBe(false);
+  });
+  it("keeps the sent numbers when another tab changed the form after the refusal", async () => {
+    answer = Response.json({ code: "PHYSICAL_COUNT_STOCK_MOVED", message: "x" }, { status: 409 });
+    const container = await recordEight(), saved = readCountForm(localStorage, user, scope)!;
+    expect(saveCountForm(localStorage, { ...saved, sealedTargets: { ...saved.sealedTargets, [SAVED]: "5" } })).toBe(true);
+    const before = { ...localStorage };
+    await act(async () => button(container, "Discard and reload stock").click());
+    expect({ ...localStorage }).toEqual(before);
+    expect(container.textContent).toContain("so nothing was discarded. Reload the page.");
+    expect(button(container, "Discard and reload stock")).toBeDefined();
+    // After the reload the sent numbers can be put back, and the count is then discarded as usual.
+    const reloaded = await open();
+    expect(button(reloaded, "Discard and reload stock").disabled).toBe(true);
+    await act(async () => button(reloaded, "Bring back the sent numbers to check").click());
+    expect(readCountForm(localStorage, user, scope)?.sealedTargets[SAVED]).toBe("8");
+    expect(button(reloaded, "Discard and reload stock").disabled).toBe(false);
+    await act(async () => button(reloaded, "Discard and reload stock").click());
+    expect(button(reloaded, "Clear this closed count").disabled).toBe(false);
+    expect(readCountForm(localStorage, user, scope)?.sealedTargets[SAVED]).toBe("8");
+  });
+  it("keeps the refusal, the last copy of the numbers, while the saved form can't be read", async () => {
+    answer = Response.json({ code: "PHYSICAL_COUNT_STOCK_MOVED", message: "x" }, { status: 409 });
+    await recordEight();
+    localStorage.setItem(countFormKey(user, scope), "{");
+    const before = { ...localStorage }, reloaded = await open(), discard = button(reloaded, "Discard and reload stock");
+    expect(discard.disabled).toBe(true);
+    await act(async () => discard.click());
+    expect({ ...localStorage }).toEqual(before);
   });
   it("can't be sent again while a tick is missing on a count that wasn't answered", async () => {
     answer = Response.json({ code: "PHYSICAL_SOMETHING_ELSE", message: "x" }, { status: 409 });
