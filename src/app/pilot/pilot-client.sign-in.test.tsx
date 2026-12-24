@@ -83,4 +83,61 @@ describe("pilot sign-in failures", () => {
     expect(container.querySelector("form")).toBeNull();
     expect(container.textContent).toContain("No venue is assigned");
   });
+  /** The sign-in page's reads answer from `reads`, in the order they were sent; the sign-in POST answers from `session`. */
+  async function mountDeferred(session: () => Promise<Response> = () => Promise.resolve(Response.json({ authenticated: true }))) {
+    const reads: Array<(response: Response | Error) => void> = [];
+    const fetch = vi.fn((url: string, init?: RequestInit) => url === "/api/pilot/workspaces"
+      ? new Promise<Response>((resolve, reject) => { reads.push((r) => r instanceof Error ? reject(r) : resolve(r)); init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))); })
+      : session());
+    vi.stubGlobal("fetch", fetch);
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container); roots.push(root);
+    await act(async () => root.render(<PilotClient />));
+    await act(async () => reads[0]!(new Response(null, { status: 401 })));
+    return { container, reads, fetch };
+  }
+
+  it("ignores a slow silent check once a newer one has answered signed out", async () => {
+    const { container, reads } = await mountDeferred();
+    field(container, "email").value = email;
+    await act(async () => { requestPilotVisibilityCheck(); });
+    await act(async () => { requestPilotVisibilityCheck(); });
+    expect(reads).toHaveLength(3);
+    await act(async () => reads[2]!(new Response(null, { status: 401 })));
+    await act(async () => reads[1]!(Response.json({ contexts: [] })));
+    expect(container.querySelector("form")).not.toBeNull();
+    expect(field(container, "email").value).toBe(email);
+    expect(reads).toHaveLength(3);
+  });
+
+  it("does not check the session while a sign-in is in flight, so the person still lands on the start page", async () => {
+    let finish!: (response: Response) => void;
+    const { container, reads, fetch } = await mountDeferred(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    await signIn(container);
+    await act(async () => { requestPilotVisibilityCheck(); });
+    expect(fetch.mock.calls.filter(([url]) => url === "/api/pilot/workspaces")).toHaveLength(1);
+    expect(reads).toHaveLength(1);
+    await act(async () => finish(Response.json({ authenticated: true })));
+    expect(push).toHaveBeenCalledWith("/pilot/start");
+  });
+
+  it("leaves the form when the silent check finds someone signed in without a venue", async () => {
+    const { container, reads } = await mountDeferred();
+    field(container, "email").value = email;
+    await act(async () => { requestPilotVisibilityCheck(); });
+    await act(async () => reads[1]!(new Response(null, { status: 403 })));
+    await act(async () => reads[2]!(new Response(null, { status: 403 })));
+    expect(container.querySelector("form")).toBeNull();
+    expect(container.textContent).toContain("No venue is assigned");
+  });
+
+  it("keeps the form and a typed email when the silent check fails to send", async () => {
+    const { container, reads } = await mountDeferred();
+    field(container, "email").value = email;
+    const form = container.querySelector("form");
+    await act(async () => { requestPilotVisibilityCheck(); });
+    await act(async () => reads[1]!(new TypeError("offline")));
+    expect(container.querySelector("form")).toBe(form);
+    expect(field(container, "email").value).toBe(email);
+  });
 });

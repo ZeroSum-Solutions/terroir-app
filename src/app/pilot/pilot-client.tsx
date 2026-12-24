@@ -38,8 +38,14 @@ export function PilotClient() {
   const readController = useRef<AbortController | null>(null);
   const interacted = useRef(false);
   const signedOut = useRef(false);
+  const probeEpoch = useRef(0);
+  const probeController = useRef<AbortController | null>(null);
+  const signingIn = useRef(false);
   const answerGuard = useAnswerGuard();
+  /** Any newer read, a sign-in or leaving the page makes an older silent check stale. */
+  const cancelProbe = useCallback(() => { probeEpoch.current++; probeController.current?.abort(); }, []);
   const load = useCallback(async () => {
+    cancelProbe();
     const epoch = ++generation.current;
     readController.current?.abort(); const controller = new AbortController(); readController.current = controller;
     setState({ kind: "loading" });
@@ -49,15 +55,17 @@ export function PilotClient() {
       if (epoch !== generation.current) return;
       setState(response.status === 401 ? { kind: "signed-out" } : response.status === 403 ? { kind: "denied" } : response.ok && parsed?.success ? { kind: "ready", contexts: parsed.data.contexts } : { kind: "unavailable" });
     } catch { if (epoch === generation.current) setState({ kind: "unavailable" }); }
-  }, []);
+  }, [cancelProbe]);
   /** Asks who is signed in without touching the screen; only a signed-in answer (ok or denied) replaces the form, so a typed email survives a 401 or a server blip. */
   const probe = useCallback(async () => {
-    const epoch = generation.current;
+    if (signingIn.current) return;
+    cancelProbe();
+    const epoch = probeEpoch.current; const controller = new AbortController(); probeController.current = controller;
     try {
-      const response = await readFetch("/api/pilot/workspaces", { cache: "no-store" });
-      if (epoch === generation.current && signedOut.current && (response.ok || response.status === 403)) void load();
+      const response = await readFetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal });
+      if (epoch === probeEpoch.current && !signingIn.current && signedOut.current && (response.ok || response.status === 403)) void load();
     } catch { /* Still signed out as far as anyone can tell; the form stays. */ }
-  }, [load]);
+  }, [load, cancelProbe]);
   useEffect(() => {
     const requests = generation; const controller = readController; let active = true;
     queueMicrotask(() => { if (active) void load(); });
@@ -67,8 +75,8 @@ export function PilotClient() {
       void load();
     };
     window.addEventListener("terroir:session-changed", changed);
-    return () => { active = false; requests.current++; controller.current?.abort(); window.removeEventListener("terroir:session-changed", changed); };
-  }, [load, probe]);
+    return () => { active = false; requests.current++; controller.current?.abort(); cancelProbe(); window.removeEventListener("terroir:session-changed", changed); };
+  }, [load, probe, cancelProbe]);
   useLayoutEffect(() => { signedOut.current = state.kind === "signed-out"; }, [state.kind]);
   useRetryOnReconnect(state.kind === "unavailable", () => void load());
   const current = state.kind === "ready" ? selectedWorkspace(state.contexts, params) : null;
@@ -76,7 +84,7 @@ export function PilotClient() {
   useEffect(() => { if (interacted.current) headingRef.current?.focus(); }, [state.kind, currentKey]);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); readController.current?.abort(); const epoch = ++generation.current; interacted.current = true;
+    event.preventDefault(); readController.current?.abort(); cancelProbe(); signingIn.current = true; const epoch = ++generation.current; interacted.current = true;
     const formElement = event.currentTarget; const form = new FormData(formElement); setSubmitting(true);
     setState((was) => was.kind === "signed-out" && was.message ? { kind: "signed-out" } : was);
     try {
@@ -96,7 +104,7 @@ export function PilotClient() {
     finally {
       const password = formElement.elements.namedItem("password");
       if (password instanceof HTMLInputElement) password.value = "";
-      setSubmitting(false);
+      signingIn.current = false; setSubmitting(false);
     }
   }
   async function signOut() {

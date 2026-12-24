@@ -12,7 +12,7 @@ const CREDENTIALS_ERROR = "That email and password don't match an account. Check
 const RATE_ERROR = "Too many sign-in attempts. Wait a minute, then try again.";
 const UNAVAILABLE_ERROR = "Sign-in isn't available right now. Check your connection and try again.";
 
-const ORIGIN_ERROR = "This address can't be used to sign in. Open Terroir from the address you were given, then sign in.";
+const ORIGIN_ERROR = "This web address can't be used to sign in. Open Terroir from the link you were given and try again. If this keeps happening, contact your Terroir contact.";
 
 /** Shared with the sign-in on the pilot page so both say the same thing. */
 export function failureMessage(status: number | null): string {
