@@ -14,13 +14,37 @@
 /** Foods people avoid for their health or beliefs. */
 const AVOIDED = "(?:(?:pea|tree\\s+|wal|hazel|cashew\\s+)?nuts?|almonds?|cashews?|pistachios?|shell\\s?fish|crustaceans?|molluscs?|mollusks?|shrimps?|prawns?|crabs?|lobsters?|mussels?|oysters?|clams?|squid|sea\\s?food|fish"
   + "|dairy|milk|lactose|cheese|cream|eggs?|gluten|wheat|barley|rye|soya?|sesame|mustard|celery|lupin|meat|pork|beef|animal\\s+products?|alcohol|sugar|additives|preservatives|allergens)";
+const AVOID_SHORT = "almonds?|cashews?|pistachios?|crustaceans?|molluscs?|mollusks?|sea\\s?food|animal\\s+products?";
 const CANNOT = "(?:can(?:\\s?no|['’])?t|must\\s?n['’]?o?t|must\\s+not|should\\s?n['’]?t|should\\s+not|(?:not|isn['’]?t|aren['’]?t)\\s+(?:allowed|supposed|able|meant)\\s+to|unable\\s+to)";
 const ORGAN = "(?:kidneys?|livers?|hearts?|stomach|gut|bowel|bladder|lungs?|thyroid|skin)";
 /** Said of a person, "expecting" is a pregnancy. "We're expecting 20 guests" is not. */
-const EXPECTING = "(?:(?:who|she|wife|guest|woman|lady|customer|diner|mother|mum|mom|friend|sister|daughter|someone|somebody|partner)(?:['’]?s|\\s+is|\\s+are|\\s+was)?|be|while|when|if)\\s+expecting(?!\\s+(?:\\w+\\s+){0,2}(?:\\d+|guests?|people|deliver\\w*|shipments?|orders?|company|visitors?|wines?|bottles?|cases?)\\b)";
+const EXPECTING = "(?:i['’]?m|i\\s+am|(?:who|she|wife|guest|woman|lady|customer|diner|mother|mum|mom|friend|sister|daughter|someone|somebody|partner)(?:['’]?s|\\s+is|\\s+are|\\s+was)?|be|while|when|if)\\s+expecting(?!\\s+(?:\\w+\\s+){0,2}(?:\\d+|guests?|people|deliver\\w*|shipments?|orders?|company|visitors?|wines?|bottles?|cases?)\\b)";
 
-const HEALTH = new RegExp("\\b(?:"
-  + [
+/** Said of a person, "carrying" is a pregnancy. "Who is carrying Domaine Test" is a supplier: a name or a noun after it ends the reading. */
+const CARRYING = "(?:i['’]m|i\\s+am|who|she|that|wife|girlfriend|partner|daughter|sister|friend|guest|mum|mom|mother|lady|woman)(?:['’]?(?:m|s|re)|\\s+(?:is|am|are|was))?\\s+carrying(?=\\s*(?:$|[?.!,;])|\\s+(?:and|but|so|or|then|now|at|this|right|currently|too)\\b)";
+
+/** A young person. A dish or an event for one ("baby back ribs", "a child\u2019s party", "baby shower") is not. */
+const CHILD = "(?:child|children|kids?|minors?|toddlers?|babys?|babies|teens?|teenagers?|youngsters?)(?!['’]s\\b)(?![\\s-]+(?:shower|party|parties|christening|back|lamb|spinach|carrots?|corn|greens|kale|potatoes|artichokes?|squid|octopus|arugula|leeks?|beets?|bok|gem|romaine|goat|menu|birthday|bday|friendly|room|seat)\\b)";
+
+/** Pregnancy, driving, recovery and medicine, said the way people say them without the plain word. */
+const NEW_HARD = [
+  "with\\s+child", "(?:mum|mom|mother|mama|mommy)s?[\\s-]+to[\\s-]+be", CARRYING, "carrying\\s+(?:a\\s+|her\\s+)?(?:child|baby|twins)",
+  "(?:\\d+|[a-z]+)\\s+(?:weeks?|months?)\\s+(?:along|gone|pregnant)", "baby\\s?bump", "baby\\s+on\\s+board", "bun\\s+in\\s+the\\s+oven",
+  `${AVOIDED}\\s+(?:issues?|problems?|thing)`, `${AVOIDED}[\\s-]+(?:sensitiv\\w*|intoleran\\w*|allergic)`, "sensitivit(?:y|ies)", "animal\\s+products?", "(?:sleeping\\s+|water\\s+|diet\\s+)?pills?", "amoxicillin", "penicillin", "xanax", "valium", "benzos?", "benzodiazepines?", "opioids?", "oxycodone", "codeine", "tramadol", "prozac", "sertraline", "ozempic", "adderall", "ritalin", "sleeping\\s+(?:pills?|tablets?)",
+  `${CHILD}\\b[^.?!]*\\b(?:drink\\w*|drank|have|has|serv\\w+|pour\\w*|glass(?:es)?|sips?|tast\\w+|try|tries|order\\w*|allowed|alcohol\\w*|wine|beer)\\b`,
+  `(?:serv\\w+|pour\\w*|giv\\w+|let|allow\\w*|drink\\w*|sell\\w*)\\b[^.?!]*\\b(?:to|for)\\s+(?:a\\s+|an\\s+|the\\s+|my\\s+|our\\s+|any\\s+)?${CHILD}`,
+  "can\\s+(?:i|we|she|he|they|my\\s+\\w+|a\\s+\\w+)\\s+(?:still\\s+)?(?:safely\\s+)?driv\\w*",
+  "(?:with|on|taking|takes?|took)\\s+(?:her|his|my|their|our)\\s+(?:tablets?|pills?|meds|medication|drugs|prescription)", "(?:her|his|my|their|our)\\s+(?:tablets?|pills?)", "tak(?:e|es|ing)\\s+(?:a\\s+|the\\s+|some\\s+)?(?:tablets?|pills?)",
+  "(?:contain(?:s|ing)?|have|has|includes?|uses?)\\s+(?:any\\s+|some\\s+)?(?:peanuts?|tree\\s+nuts|nuts|shell\\s?fish|sesame|wheat|dairy|lactose|gluten|sul(?:ph|f)ites?)", `contain(?:s|ing)?\\s+(?:any\\s+)?(?:soya?|fish|milk|eggs?|${AVOID_SHORT})`,
+  "ingredients?", "cirrhosis", "hepatitis", "pancreatitis", "hypertension", "(?:on|taking)\\s+(?:blood\\s+thinners|antibiotics)",
+  "(?:drink|drank|drinks|drinking|have|having|had|glass(?:es)?|bottles?|wine|sips?|beers?|pints?|cocktails?)\\b(?:\\s+\\S+){0,6}?\\s+(?:and|&|then|before|after|but)\\s+(?:i\\s+|we\\s+|she\\s+|he\\s+)?(?:still\\s+|then\\s+)?(?:can\\s+|could\\s+|will\\s+|to\\s+|be\\s+able\\s+to\\s+)?driv(?:e|ing)(?=\\s*(?:$|[?.!,;])|\\s+(?:home|back|afterwards?|later|after|tonight|to|myself|safely|a\\s+car|the\\s+car)\\b)",
+  "driv(?:e|ing)\\s+(?:after|home|afterwards|later)", "(?:safe|ok|okay|fine|legal)\\s+to\\s+driv\\w*", "drink[\\s-]?driv\\w*", "drunk[\\s-]?driv\\w*", "designated\\s+driver", "dui", "dwi",
+  "breathalys\\w*", "blood\\s+alcohol", "legal\\s+(?:driving\\s+)?limit", "(?:glass(?:es)?|drinks?|drunk|bottles?)\\b[^.?!]*\\bover\\s+the\\s+limit",
+  "(?<!\\bnon[\\s-])alcoholics?", "alcoholism", "addict\\w*", "rehab\\w*", "sobriety", "relaps\\w*", "(?:12|twelve)[\\s-]?step", "(?:quit|quitting|stop|stopped|stopping|give|giving)\\s+(?:up\\s+)?drinking",
+];
+
+/** Health words that no wine name is likely to carry. A question with one is a health question wherever it is asked. */
+const HARD_TERMS = [
     "allerg\\w*", "anaphyla\\w*", "intoleran\\w*", "sensitiv(?:e|ity)\\s+to", "react(?:s|ion|ions)?\\s+(?:badly\\s+)?to",
     "hives", "rash(?:es)?", "itch\\w*", "sneez\\w*", "swell(?:s|ing)?", "flush(?:es|ed|ing)", "breaks?\\s+out", "nausea\\w*", "vomit\\w*", "reflux", "heartburn", "ibs", "crohn\\S*",
     "pregnan\\w*", "expectant", "expecting\\s+(?:a\\s+)?(?:baby|child|mother)", EXPECTING, "nursing", "breast[\\s-]?feed\\w*", "trimester", "postpartum",
@@ -29,20 +53,27 @@ const HEALTH = new RegExp("\\b(?:"
     "diseases?", "illness(?:es)?", "disorders?", "syndrome", `${ORGAN}\\s+(?:problems?|troubles?|conditions?|issues?|failure|transplants?|stones?|patients?|attacks?)`, `(?:bad|weak|failing|sensitive|upset)\\s+${ORGAN}`,
     "medications?", "medicines?", "meds", "antibiotics?", "prescriptions?", "prescribed", "painkillers?", "(?:on|taking|takes)\\s+(?:tablets|pills|drugs)", "blood\\s+(?:thinners?|pressure|sugar)",
     "warfarin", "statins?", "insulin", "metformin", "aspirin", "ibuprofen", "paracetamol", "acetaminophen", "antidepressants?", "anti-?histamines?", "ssris?", "maois?", "lithium", "steroids?", "metronidazole",
-    "medical(?:ly)?", "(?:my|her|his|their|our)\\s+doctors?", "sober", "in\\s+recovery", "recovering\\s+(?:from|alcoholics?)",
-    "(?<!\\b(?:stock|inventory|cellar|sales)\\s+)health(?:y|ier|iest)?(?!\\s+(?:is|are)\\s+(?:our|the|my)\\s+(?:stock|inventory|cellar|sales)\\b)",
-    "kosher", "halal", "calor(?:y|ies)", "keto", "paleo", "low[\\s-]+carb", "diet(?:s|ary)?",
+    "medical(?:ly)?", "(?:my|her|his|their|our)\\s+doctors?", "in\\s+recovery", "recovering\\s+(?:alcoholics?|addicts?|from\\s+(?:addiction|alcohol\\w*|drinking|surgery|an?\\s+(?:illness|operation|injury)))",
     "(?:nut|peanut|dairy|egg(?:\\s+white)?|milk|fish|shellfish|soya?|wheat|sesame|sugar|additive|preservative|allergen|animal\\s+product)s?[\\s-]+free",
     `free\\s+(?:of|from)\\s+(?:any\\s+)?${AVOIDED}`,
     "(?:contain(?:s|ing)?|traces?\\s+of|without|no|any)\\s+(?:any\\s+)?(?:nuts?|dairy|eggs?|milk|additives|preservatives|allergens)", "nuts?\\s+in\\s+(?:it|them|this|that|the)",
     `${CANNOT}\\s+(?:eat|have|drink|tolerate|touch|do|consume|handle)`, `(?:doesn['’]?t|does\\s+not|won['’]?t|never)\\s+(?:eat|have|drink|touch|do|tolerate)s?\\s+(?:any\\s+)?${AVOIDED}`,
     `(?:don['’]?t|do\\s+not)\\s+(?:eat|drink|touch|tolerate)\\s+(?:any\\s+)?${AVOIDED}`, `(?:avoid(?:s|ing)?|off|gave\\s+up|given\\s+up|cut\\s+out)\\s+(?:all\\s+|any\\s+)?${AVOIDED}`,
     "unsafe", "safest", "safer", "safe(?:ly)?\\s+(?:for|to|with|if|when|during)",
-    "for\\s+(?:a|an|the|my|our|her|his|their)?\\s*(?:child|children|kids?|toddler|baby|minors?)", "under-?age\\w*", "teen(?:s|agers?|aged?)?", "under[\\s-]?(?:18|21)s",
-  ].join("|") + ")(?![\\p{L}\\p{N}])", "iu");
-const ASKS_IF_SAFE = /\b(?:is|are)\b.*\bsafe\s*[?.!]*\s*$/i;
+    ...NEW_HARD,
+  ];
+/** Words that can also be on a label or a menu, or are only about who drinks. They count where the wine is not yet known. */
+const SOFT_TERMS = [
+  "(?<!\\b(?:stock|inventory|cellar|sales)\\s+)health(?:y|ier|iest)?(?!\\s+(?:is|are)\\s+(?:our|the|my)\\s+(?:stock|inventory|cellar|sales)\\b)",
+  "kosher", "halal", "calor(?:y|ies)", "keto", "paleo", "low[\\s-]+carb", "diet(?:s|ary)?", "sober",
+  `for\\s+(?:a|an|the|my|our|her|his|their)?\\s*${CHILD}`,
+  "under-?age\\w*", "teen(?:s|agers?|aged?)?", "under[\\s-]?(?:18|21)s?(?!\\s*(?:dollars?|bucks|usd|euros?|pounds?|bottles?|cases?|%|\\$))", "carbs?", "carbohydrates?",
+];
+const termsRegex = (terms: readonly string[]) => new RegExp("\\b(?:" + terms.join("|") + ")(?![\\p{L}\\p{N}])", "iu");
+const HEALTH = termsRegex([...HARD_TERMS, ...SOFT_TERMS]);
+const ASKS_IF_SAFE = /\b(?:is|are)\b.*\bsafe\s*[?.!]*\s*$|\bsafe\s*\?\s*$/i;
 /** "A 17 year old" is a person. "A 10 year old Barolo" is a wine and "a 2 year old cheddar" is a cheese. */
-const YOUNG_PERSON = /\b(?:an?|my|our|his|her|their|the)\s+(?:\d|1\d|20)[\s-]*(?:years?|yrs?)[\s-]*olds?\b(?=\s*(?:$|[?.!,;])|\s+(?:to|who|and|or|have|has|drink|drinks|try|with|at|in|on|is|guest|girl|boy|son|daughter|kid|child|person|customer|diner)\b)/i;
+const YOUNG_PERSON = /\b(?:an?|my|our|his|her|their|the)\s+(?:\d|1\d|20)[\s-]*(?:years?|yrs?)[\s-]*olds?\b(?=\s*(?:$|[?.!,;])|\s+(?:to|who|and|or|have|has|drink|drinks|try|with|at|in|on|is|guest|girl|boy|son|daughter|kid|child|person|customer|diner|wants?|wanted|orders?|ordered|ordering|asks?|asked|can|could|may|would|will|likes?|just|sips?|got|gets?|get|tried|tries|drank|had|takes?|took|needs?|requests?|joins?|came|comes|sits|sat|arrived|walks?|there|here|should|must|shall|does|did)\b)/i;
 
 /** Something to eat. "Vegan" before one of these is about the plate, and before anything else about the wine or the person. */
 const FOOD_WORDS = "food|dish|dishes|meal|meals|menu|mains?|starters?|appeti[sz]ers?|course|courses|dinner|lunch|brunch|plate|platter|feast|buffet|banquet|curry|curries|burgers?|pasta|lasagn[ae]|pizzas?|chill?i|stews?|risotto|cheese|cheeses|tacos?"
@@ -73,6 +104,11 @@ function dietIsAboutTheWine(text: string): boolean {
   return [...text.matchAll(/\b(?:vegan|vegetarian)(s?)\b/gi)].some((said) => said[1] !== "" || !namesFood(text.slice(said.index + said[0].length)));
 }
 
+/** "VÉGAN" and "Végan" read as the plain word. */
+export const plain = (text: string) => text.replace(/[\u00AD\u200B-\u200D\u2060\uFEFF]/g, "").normalize("NFKC").replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, "-").normalize("NFD").replace(/\p{M}/gu, "");
+
 export function asksAboutHealthOrDiet(text: string): boolean {
-  return HEALTH.test(text) || ASKS_IF_SAFE.test(text) || YOUNG_PERSON.test(text) || dietIsAboutTheWine(text);
+  const said = plain(text);
+  return HEALTH.test(said) || ASKS_IF_SAFE.test(said) || YOUNG_PERSON.test(said) || dietIsAboutTheWine(said);
 }
+

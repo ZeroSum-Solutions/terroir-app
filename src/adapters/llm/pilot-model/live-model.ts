@@ -1,5 +1,6 @@
 import { ModelStepFault, type FallbackReason, type ModelFaultCode, type TurnModel } from "@/domains/agents/conversation/ports";
 import type { ModelInput, ModelPort, ModelStep } from "@/domains/agents/model";
+import { liveHealthVerdict, NO_HEALTH_ANSWER } from "@/domains/agents/tools";
 import { createGuidedTakeover } from "./guided-takeover";
 import { isOfferedIntent } from "./offered-tools";
 import {
@@ -120,6 +121,7 @@ export function createLivePilotModel(options: LivePilotModelOptions): TurnModel 
     report: () => ({ mode: "live", model: options.config?.model ?? null, fallback, simpler, costCents, cutCallIds }),
 
     async next(input: ModelInput, signal?: AbortSignal): Promise<ModelStep> {
+      signal?.throwIfAborted();
       if (proposalEmitted) {
         return { kind: "say", text: PROPOSAL_ALREADY_CREATED_TEXT };
       }
@@ -140,6 +142,11 @@ export function createLivePilotModel(options: LivePilotModelOptions): TurnModel 
       if (!hasBudget(policy, stepCostCents)) return runFallback("spend_refused", input, signal);
 
       signal?.throwIfAborted();
+      // No provider is asked what a wine means for someone's health: nothing here records it, and a reply that sounds sure would be a promise.
+      // Once one has been put, the rest of the conversation is held to it, and the refused text stays out of what the provider sees.
+      const verdict = liveHealthVerdict(input.messages.filter((message) => message.role === "user").map((message) => message.text));
+      if (verdict.refuse) return { kind: "say", text: NO_HEALTH_ANSWER };
+      if (verdict.refused.size > 0) input = { ...input, messages: input.messages.filter((message) => message.role !== "user" || !verdict.refused.has(message.text)) };
       const payload = buildRedactedOutboundPayload(input, policy);
       if (!payload.questionFits) return runFallback("question_too_long", input, signal);
       let spendReserved = false;
