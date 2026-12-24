@@ -133,13 +133,16 @@ export const PROVIDER_REFUSED_TEXT = "The model declined to answer that. Try ask
 export const PROVIDER_EMPTY_TEXT = "I didn’t get an answer to that. Please ask again.";
 export const PROVIDER_CUT_OFF_TEXT = "The answer ran too long and was cut off, so I’m not showing it. Try a narrower question.";
 const said = (text: string): ModelStep => parseModelStep({ kind: "say", text });
+const NOTICES: ReadonlySet<string> = new Set([PROVIDER_REFUSED_TEXT, PROVIDER_EMPTY_TEXT, PROVIDER_CUT_OFF_TEXT]);
+/** Whether a say step is one of the three sentences above, which the code wrote about the provider, not the provider about the records. */
+export const isProviderNotice = (step: ModelStep): boolean => step.kind === "say" && NOTICES.has(step.text);
 
 function parseAnthropicResponse(body: unknown, offeredNames: ReadonlySet<string>): ModelStep {
-  if (!isPlainObject(body) || !Array.isArray(body.content)) {
-    throw new ProviderTransportError("malformed_response", "Anthropic response missing content blocks.");
-  }
+  if (!isPlainObject(body)) throw new ProviderTransportError("malformed_response", "Anthropic response missing content blocks.");
+  // The ending is read first: a refusal may carry no content at all.
   if (body.stop_reason === "refusal") return said(PROVIDER_REFUSED_TEXT);
   if (body.stop_reason === "max_tokens") return said(PROVIDER_CUT_OFF_TEXT);
+  if (!Array.isArray(body.content)) throw new ProviderTransportError("malformed_response", "Anthropic response missing content blocks.");
   const toolBlocks: Array<Record<string, unknown>> = [];
   const texts: string[] = [];
   for (const block of body.content) {
@@ -147,7 +150,10 @@ function parseAnthropicResponse(body: unknown, offeredNames: ReadonlySet<string>
       throw new ProviderTransportError("malformed_response", "Anthropic response contains an invalid content block.");
     }
     if (block.type === "tool_use") toolBlocks.push(block);
-    else if (block.type === "text" && typeof block.text === "string") texts.push(block.text);
+    else if (block.type === "text") {
+      if (typeof block.text !== "string") throw new ProviderTransportError("malformed_response", "Anthropic text block has no text.");
+      texts.push(block.text);
+    }
   }
   if (toolBlocks.length > 1) throw new ProviderTransportError("multi_tool_response", "Provider returned multiple tool calls.");
   if (toolBlocks.length === 1) {
@@ -162,17 +168,30 @@ function parseAnthropicResponse(body: unknown, offeredNames: ReadonlySet<string>
   return parseModelStep({ kind: "say", text });
 }
 
+/** The text parts of a structured OpenAI content array, joined; any other part kind is ignored, a part with no text is malformed. */
+function openAiParts(parts: readonly unknown[]): string {
+  const texts: string[] = [];
+  for (const part of parts) {
+    if (!isPlainObject(part) || typeof part.type !== "string") throw new ProviderTransportError("malformed_response", "OpenAI content part is invalid.");
+    if (part.type !== "text") continue;
+    if (typeof part.text !== "string") throw new ProviderTransportError("malformed_response", "OpenAI text part has no text.");
+    texts.push(part.text);
+  }
+  return texts.join("\n").trim();
+}
+
 function parseOpenAiResponse(body: unknown, offeredNames: ReadonlySet<string>): ModelStep {
   if (!isPlainObject(body) || !Array.isArray(body.choices) || body.choices.length === 0) {
     throw new ProviderTransportError("malformed_response", "OpenAI response missing choices.");
   }
   const first = body.choices[0];
-  if (!isPlainObject(first) || !isPlainObject(first.message)) {
-    throw new ProviderTransportError("malformed_response", "OpenAI response missing choice message.");
-  }
-  const message = first.message;
-  if (first.finish_reason === "content_filter" || (typeof message.refusal === "string" && message.refusal.trim().length > 0)) return said(PROVIDER_REFUSED_TEXT);
+  if (!isPlainObject(first)) throw new ProviderTransportError("malformed_response", "OpenAI response missing choice message.");
+  // The ending is read first: a filtered reply may carry no message at all.
+  if (first.finish_reason === "content_filter") return said(PROVIDER_REFUSED_TEXT);
   if (first.finish_reason === "length") return said(PROVIDER_CUT_OFF_TEXT);
+  if (!isPlainObject(first.message)) throw new ProviderTransportError("malformed_response", "OpenAI response missing choice message.");
+  const message = first.message;
+  if (typeof message.refusal === "string" && message.refusal.trim().length > 0) return said(PROVIDER_REFUSED_TEXT);
   const rawCalls = message.tool_calls;
   if (rawCalls !== undefined && rawCalls !== null) {
     if (!Array.isArray(rawCalls)) throw new ProviderTransportError("malformed_response", "OpenAI tool_calls must be an array.");
@@ -191,10 +210,13 @@ function parseOpenAiResponse(body: unknown, offeredNames: ReadonlySet<string>): 
       return validateToolDecision(call.id, call.function.name, parsedArgs, offeredNames);
     }
   }
-  if (typeof message.content !== "string" || message.content.trim().length === 0) {
-    return said(PROVIDER_EMPTY_TEXT);
+  const content = message.content;
+  if (content !== undefined && content !== null && typeof content !== "string" && !Array.isArray(content)) {
+    throw new ProviderTransportError("malformed_response", "OpenAI message content is not text.");
   }
-  return parseModelStep({ kind: "say", text: message.content.trim() });
+  const text = Array.isArray(content) ? openAiParts(content) : (content ?? "").trim();
+  if (!text) return said(PROVIDER_EMPTY_TEXT);
+  return parseModelStep({ kind: "say", text });
 }
 
 function isAbortError(signal: AbortSignal, error: unknown): boolean {
