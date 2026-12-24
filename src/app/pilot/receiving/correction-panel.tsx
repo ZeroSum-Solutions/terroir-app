@@ -69,7 +69,7 @@ export function CorrectionPanel({ scope, canCorrect, canReplace, candidate, sear
     const next=advanceCorrectionOutcome(scope,journal.submission,{status:outcome.kind==="confirmed"?"confirmed":outcome.kind==="rejected"?"rejected":"uncertain",...(outcome.kind==="confirmed"?{result:outcome.result}:{})});busyRef.current=false;
     if (epoch !== generation.current) return; setBusy(false); if(next)setState(next);else restoreStored();setBlocked(!next);
     setNotice(!next ? "This device couldn’t save the answer. Keep this page open and check again." : next.journal?.status === "confirmed" ? "The correction is recorded. The original receipt stays in the history."
-      : next.journal?.status === "rejected" ? "The correction was refused and stock didn’t change. Some of it may already be opened or used. Check the receipt before trying again."
+      : next.journal?.status === "rejected" ? "The correction was refused and stock didn’t change. Some of it may already be opened, used or moved to another place. Check the receipt before trying again."
         : access ? "You no longer have the right to correct receipts here, so we couldn’t check this one. It’s kept on this device."
           : "We didn’t get an answer. It may already be recorded, so don’t enter it again: use “Check and send again”.");
     if (next?.journal?.status === "confirmed" || next?.journal?.status === "rejected" || access) refresh(journal.submission.receiptId);
@@ -88,7 +88,7 @@ export function CorrectionPanel({ scope, canCorrect, canReplace, candidate, sear
       {journal.status === "rejected" ? <PressButton className="mt-sm" disabled={busy || blocked} onClick={() => { const receiptId = journal.submission.receiptId; if (clear()) refresh(receiptId); }}>Clear and reload receipts</PressButton> : null}</div> : null}
     {form ? <ActionIsland key={`${form.row.receiptId}:${chosen === form.row.receiptId}`} defaultOpen={chosen === form.row.receiptId} label="Correct a receipt" title="Correct a receipt" dirty={Boolean(pending)} blockedMessage="Clear the refused correction before closing this.">
       <p className="break-words text-control">{form.row.producerName} {form.row.wineName} · {bottles(form.row.packageCount, form.row.packageVolumeMl)} · {formatVenueTime(form.row.receivedAt) ?? "time not recorded"} · ref {shortRef(form.row.receiptId)}</p>
-      <p className="mt-xs text-control text-grey">The original receipt stays in the history. Bottles already opened or used can’t be corrected here.</p>
+      <p className="mt-xs text-control text-grey">The original receipt stays in the history. A delivery can’t be corrected here once any of it is opened, used or moved to another place.</p>
       <p className="mt-xs text-control">{countNotice(form.mode, form.candidate && form.candidate.packageId === form.row.packageId)}</p>
       <label className="mt-md block text-control">What needs to happen<SelectField className={INPUT} value={form.mode} disabled={locked} onChange={(event) => edit({ mode: event.target.value as "reverse" | "replace" })}><option value="reverse">Take it back out of stock</option>{canReplace ? <option value="replace">Take it back out and add the right wine instead</option> : null}</SelectField></label>
       {form.mode === "replace" ? <ReplacementFields key={form.row.receiptId} draft={form} locked={locked || !canReplace} candidate={candidate} search={search} original={original} edit={edit} /> : null}
