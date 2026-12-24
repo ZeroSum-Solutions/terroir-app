@@ -49,7 +49,7 @@ describe("answers", () => {
 });
 
 it("gives someone choosing a wine nothing to change", () => {
-  for (const wine of wines) for (const piece of ["pour", "window", "count", "place", "match"] as const) expect(nextMove(piece, wine, "discover")).toBeNull();
+  for (const wine of wines) for (const piece of ["pour", "window", "count", "place", "match"] as const) expect(nextMove(piece, wine, "discover", YEAR)).toBeNull();
 });
 describe("what the reviews caught", () => {
   const by = (title: string) => wines.find((wine) => wine.name === title)!;
@@ -79,7 +79,7 @@ describe("what the reviews caught", () => {
     const said = reply("How many Fennomar do I have?", [wine], "run", YEAR);
     expect(said.lead).toBe("No sealed Fennomar 2024 left.");
     expect(said.detail).toBe("One is open, with 300 ml.");
-    expect(nextMove("place", wine, "serve")).toMatchObject({ action: "pour" });
+    expect(nextMove("place", wine, "serve", YEAR)).toMatchObject({ action: "pour" });
   });
   it("never recommends a finished wine", () => {
     const gone = wines.map((wine) => wine.name === "Fennomar" ? { ...wine, bottles: 0, remaining: 0 } : wine);
@@ -91,11 +91,45 @@ describe("what the reviews caught", () => {
     expect(`${said.lead} ${said.detail ?? ""}`).not.toMatch(/\d+ (sealed )?bottle/);
   });
   it("leaves the year alone when a bottle is already open", () => {
-    expect(nextMove("window", by("Fennomar"), "serve")).toBeNull();
+    expect(nextMove("window", by("Fennomar"), "serve", YEAR)).toBeNull();
     expect(aboutWindow(by("Fennomar"), YEAR).detail).toContain("One is open, with 300 ml.");
   });
 });
 it("never offers to open a bottle that is not there", () => {
   const out = wines.find((wine) => wine.bottles === 0)!;
-  expect(nextMove("place", name(out.id), "collect")).toBeNull();
+  expect(nextMove("place", name(out.id), "collect", YEAR)).toBeNull();
+});
+
+describe("tour answers", () => {
+  const by = (title: string) => wines.find((wine) => wine.name === title)!;
+  it.each(["Pour - 20 ml of Fennomar", "Pour \u2212 20 ml of Fennomar", "Pour \u2013 20 ml of Fennomar", "Pour \u2014 20 ml of Fennomar", "Pour -  20ml Fennomar"])("asks again for a spaced minus in %s", (question) => {
+    const said = reply(question, wines, "serve", YEAR);
+    expect(said.lead).toBe("How many ml?");
+    expect(said.amount).toBeUndefined();
+  });
+  it("still reads centilitres", () => expect(reply("Pour 1.5 cl of Fennomar", wines, "serve", YEAR)).toMatchObject({ piece: "pour", amount: 15 }));
+  it("offers no Open one for a bottle that is too young, and keeps it for a ready one", () => {
+    const young = by("Pexalune");
+    expect(nextMove("window", young, "collect", YEAR)).toBeNull();
+    expect(nextMove("place", young, "serve", YEAR)).toBeNull();
+    expect(nextMove("place", young, "run", YEAR)).toBeNull();
+    expect(nextMove("place", by("Brisolet"), "collect", YEAR)).toMatchObject({ words: "Open one" });
+    expect(nextMove("place", by("Brisolet"), "serve", YEAR)).toMatchObject({ words: "Open one" });
+  });
+  it("promises no price that the screen does not show", () => {
+    const said = reply("What did it cost?", wines, "discover", YEAR);
+    expect(`${said.lead} ${said.detail ?? ""}`).not.toMatch(/shows its list|list price/);
+  });
+  it("leaves the open-bottle amount out of what someone choosing a wine reads", () => {
+    const wine = by("Fennomar");
+    expect(wine.remaining).toBeGreaterThan(0);
+    const said = reply("When is the Fennomar ready?", wines, "discover", YEAR);
+    expect(`${said.lead} ${said.detail ?? ""}`).not.toMatch(/\bml\b/);
+    expect(reply("When is the Fennomar ready?", wines, "collect", YEAR).detail).toContain(`${wine.remaining} ml`);
+  });
+  it.each(["is the Fennomar safe for a shellfish allergy", "sulfite free wines", "anything gluten free", "Is the Brisolet vegan?"])("refuses to judge %s and shows no wine", (question) => {
+    for (const persona of PERSONA_ORDER) {
+      expect(reply(question, wines, persona, YEAR), persona).toMatchObject({ lead: "Terroir can\u2019t say what is safe for an allergy. Ask the producer or the label.", piece: "words", wines: [] });
+    }
+  });
 });
