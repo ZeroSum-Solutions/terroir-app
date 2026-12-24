@@ -27,9 +27,9 @@ describe("jobs that live only on a screen", () => {
   });
 
   it("leaves questions about the same words alone", () => {
-    for (const [message, kind] of [["Which bottles are open?", "stock"], ["What happened to this bottle?", "history"], ["Change the music", "help"], ["What did we order?", "stock"]] as const) {
+    for (const [message, kind] of [["Which bottles are open?", "stock"], ["What happened to this bottle?", "history"], ["Change the music", "help"], ["What did we order?", "help"]] as const) {
       expect(parseRequest(message).kind).not.toBe("redirect");
-      if (kind !== "stock") expect(parseRequest(message).kind).toBe(kind);
+      expect(parseRequest(message).kind).toBe(kind);
     }
   });
 });
@@ -77,5 +77,59 @@ describe("a new amount for what was just prepared", () => {
     const { counts, last } = await converse(["What’s in stock here?", "make it 3"], wines("Nebbiolo"));
     expect(counts).toEqual([]);
     expect(last).toContain("Here’s what you can ask");
+  });
+});
+
+describe("words that look like a screen job but are not", () => {
+  it.each([
+    "Add 6 bottles of Nebbiolo to the bar", "Add 2 bottles of Barolo to the cellar", "Change Nebbiolo in Rack 1 to 3",
+    "Delete 2 bottles from the bar", "Add Box Room to the wine list", "Order of Malta", "Is Open Road in stock?",
+  ])("does not send %j to the wrong screen", (message) => {
+    expect(parseRequest(message).kind).not.toBe("redirect");
+  });
+
+  it("reads “counter” as a word, not as a count", () => {
+    expect(parseRequest("Move 2 bottles to the counter")).toEqual({ kind: "redirect", job: "move" });
+  });
+
+  it("still sends the place jobs to Venue settings", () => {
+    for (const message of ["Rename the bar", "Add a new room", "Delete the old cellar", "Create a rack"]) expect(parseRequest(message)).toEqual({ kind: "redirect", job: "venue" });
+  });
+
+  it("sends Open and a wine to the Service screen, but not a question about a wine", () => {
+    expect(parseRequest("Open Nebbiolo")).toEqual({ kind: "redirect", job: "service" });
+    expect(parseRequest("Please open Nebbiolo")).toEqual({ kind: "redirect", job: "service" });
+    expect(parseRequest("Open Bottles")).not.toEqual({ kind: "redirect", job: "service" });
+    expect(parseRequest("Open Road in stock?")).toMatchObject({ kind: "stock" });
+  });
+
+  it("does not answer a place that does not exist with another wine's stock", async () => {
+    const { text } = await guidedConversation(wines("Barolo")).say("What is in the bar?");
+    expect(text).not.toContain("Barolo");
+  });
+});
+
+describe("a new amount said another way, or the wrong way", () => {
+  const sets = async (messages: string[]) => (await converse(messages, wines("Nebbiolo"))).counts.map((items) => (items[0] as { countedPackages: number }).countedPackages);
+
+  it("does not turn a delivery into a second count, or the other way round", async () => {
+    const { counts, receives } = await converse(["I counted 4 bottles of Nebbiolo", "actually I received 3 bottles"], wines("Nebbiolo"));
+    expect(counts).toHaveLength(1);
+    expect(receives).toEqual([]);
+    const catalog = [catalogEntry(1, identity(1, { producerName: "Alpha", wineName: "Nebbiolo", vintageYear: 2020 }))];
+    const second = await converse(["Receive 6 bottles of Nebbiolo", "actually I counted 3 bottles"], { catalog });
+    expect(second.receives).toHaveLength(1);
+  });
+
+  it("takes a code or a size for no amount", async () => {
+    for (const code of ["no, 000302", "no, 750", "no, 1500"]) expect(await sets(["I counted 4 bottles of Nebbiolo", code])).toEqual([4]);
+  });
+
+  it("follows one change with another", async () => {
+    expect(await sets(["I counted 4 bottles of Nebbiolo", "make it 3", "actually 2"])).toEqual([4, 3, 2]);
+  });
+
+  it("understands the other ways to say it", async () => {
+    for (const second of ["change it to 3", "it should be 3", "make it three"]) expect(await sets(["I counted 4 bottles of Nebbiolo", second])).toEqual([4, 3]);
   });
 });
