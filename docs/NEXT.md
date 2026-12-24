@@ -30,6 +30,10 @@ words or fewer, large rows split by rules, phone first.
 1. **#245, stock counts and corrections** (migrations 0191 to 0197; it contains #241, #219 and the guards
    that replace #196). A counted delivery can be corrected, always recorded and with a note, as the owner
    decided on 2026-12-24. The app goes out before the migrations, and the runbook gives the order.
+   **Not ready: one confirmed fault in 0197.** Move a whole delivery of six to a bin, count six there, move
+   it back and correct it to eight: stock ends at 8, but the counted 6 should stand. Fix the rule for
+   "counted where its bottles stand", add that case to the 0197 suite, and get one independent review of
+   the fix before it lands. The pull request lists a smaller fault in the reconciliation screen.
 2. **#230, health questions in Ask.** Not solved. A list of words can't be the gate: each round closed
    the listed examples and left near ones open. Even without a live model, Ask misses "Does Hill Red
    have milk?". In live mode, allow only questions the app recognises as stock, place, delivery or
