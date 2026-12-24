@@ -73,14 +73,14 @@ export function speaksFirst(text: string): boolean {
 const SAYS_WHO = /\b(?:guests?|customers?|diners?|someone|somebody|table|person|people|safe|wines?)\b/i;
 const IS_ASKED = /^\s*(?:is|are|does|do|will|would|should|has|have)\b/i;
 /** Diet words a wine can be named after: "Kosher Red", "Healthy Vines". */
-const IN_A_NAME = "(?:vegan|vegetarian|kosher|halal|keto|health(?:y|ier|iest)?|(?:gluten|sul(?:ph|f)ite|sugar|histamine)[\\s-]+free)";
+const IN_A_NAME = "(?:vegan|vegetarian|kosher|halal|keto|paleo|sober|health(?:y|ier|iest)?|(?:gluten|sul(?:ph|f)ite|sugar|histamine)[\\s-]+free)";
 const NAME_WORDS = new RegExp(`\\b${IN_A_NAME}\\b`, "gi");
 /** The text with those names gone, read the way the health check reads it: "V\u00e9gan Red" is a name too. */
 const withoutNames = (text: string) => plain(text).replace(NAME_WORDS, " ");
 /** Stock, amounts, deliveries and what may be received, asked of a wine by its name. */
 const OF_THE_WINE = new RegExp(`\\bin\\s+stock\\b|\\bstock\\s+(?:of|for)\\b|\\bon\\s+hand\\b|\\b(?:left|remaining)\\b|\\bshipments?\\b|\\baccept\\b|\\bcatalog(?:ue)?\\b|\\bhow\\s+many\\b.*\\b${CONTAINER}\\b`, "i");
 /** "Do we have Healthy Vines?": written as a name. */
-const WRITTEN_AS_A_NAME = /^\s*(?:[Dd]o\s+(?:we|you)\s+have|[Hh]ave\s+we\s+got|[Ss]how|[Ff]ind)\b.*\b(?:Vegan|Vegetarian|Kosher|Halal|Keto|Healthy|(?:Gluten|Sul(?:ph|f)ite|Sugar)[\s-]Free)\s+\p{Lu}/u;
+const WRITTEN_AS_A_NAME = /^\s*(?:[Dd]o\s+(?:we|you)\s+have|[Hh]ave\s+we\s+got|[Ss]how|[Ff]ind)\b.*\b(?:Vegan|Vegetarian|Kosher|Halal|Keto|Paleo|Sober|Healthy|(?:Gluten|Sul(?:ph|f)ite|Sugar)[\s-]Free)\s+\p{Lu}/u;
 /** Asks for a wine that is that way, or whether one is. No stock count can answer it. */
 const ASKS_WHETHER = new RegExp(`${LEAD}(?:which|what(?!(?:['’]?s|\\s+is)?\\s+(?:left|in\\s+stock)\\b|\\s+stock\\b)|is(?!\\s+there\\b)|are(?!\\s+there\\b)|suggest|recommend)\\b`
   + `|\\b(?:safe|suit(?:s|ed|able)?|okay|ok|fine)\\b|\\b(?:guests?|customers?|diners?|someone|somebody|person|people)\\b|\\b(?:is|are|be|it['’]?s|that['’]?s)\\s+(?:(?:all|both|certified|fully|really|actually|not|also)\\s+)*${IN_A_NAME}\\b`, "i");
@@ -91,8 +91,9 @@ function asksHealth(text: string): boolean {
   const asked = /\?\s*$/.test(text) || ASKS.test(text) || IS_ASKED.test(text) || SAYS_WHO.test(text) || WINE_FOR.test(text);
   if (!asked) return false;
   // Whatever is left once the names are gone is about a person: "safe", "allergic", "pregnant".
+  const said = plain(text);
   if (asksAboutHealthOrDiet(withoutNames(text))) return !ASKS_OTHER.test(text) || ASKS_WHETHER.test(text);
-  return !ASKS_OTHER.test(text) && (ASKS_WHETHER.test(text) || !OF_THE_WINE.test(text) && !WRITTEN_AS_A_NAME.test(text));
+  return !ASKS_OTHER.test(text) && (ASKS_WHETHER.test(text) || !OF_THE_WINE.test(said) && !WRITTEN_AS_A_NAME.test(said));
 }
 
 const escaped = (words: string) => words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+");

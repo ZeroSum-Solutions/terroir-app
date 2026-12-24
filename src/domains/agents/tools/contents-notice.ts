@@ -8,4 +8,4 @@ export const NO_HEALTH_ANSWER = "Terroir records stock, labels and the grapes, s
   + "so I can’t suggest a wine for that. Check the label or ask the producer, and ask a doctor, pharmacist or other qualified person about the health side.";
 
 /** Said after a list of wines: the records say nothing about what is in them. */
-export const CONTENTS_NOTICE = "Terroir can’t tell what a wine contains or whether it’s safe for an allergy, a pregnancy, a medicine or a diet. Check the label or ask the producer.";
+export const CONTENTS_NOTICE = "Terroir can’t tell what a wine contains or whether it’s safe for an allergy, a medical condition, a pregnancy, a medicine, a diet, someone’s age or driving. Check the label or ask the producer.";

@@ -88,6 +88,7 @@ describe("finding wines in the guided model", () => {
     expect(text).not.toContain("Terroir records stock, labels");
     expect(text).not.toContain("holds no ingredients or allergens");
     expect(reads).not.toEqual([]);
+    expect(text).toContain("I can\u2019t check");
   });
 
   it.each(["Is the Merlot OK for my baby girl to drink?", "Is the Merlot kosher?", "Can my 16-year-old have the Merlot?", "Is the Syrah V\u00c9GAN?", "Does Hill Red contain peanuts?",
@@ -101,9 +102,19 @@ describe("finding wines in the guided model", () => {
       expect(reads).toEqual([]);
     });
 
-  it.each(["Which non-alcoholic reds do we have?", "What goes with baby back ribs?", "Is our Pinot stock recovering?"])("still answers %s", async (message) => {
-    const { text } = await ask(message);
-    expect(text).not.toContain("holds no ingredients or allergens");
+  it.each(["Which non-alcoholic reds do we have?", "What goes with baby back ribs?", "A red for baby-back ribs?", "Is our Pinot stock recovering?", "Is our stock recovering from last weekend?"])(
+    "still answers %s", async (message) => {
+      const { text, reads } = await ask(message);
+      expect(text).not.toContain("holds no ingredients or allergens");
+      expect(reads).not.toEqual([]);
+    });
+
+  it("answers a stock question about a wine named with an accented or less common diet word", async () => {
+    for (const name of ["V\u00e9gan Red", "Sober Sparkling", "Paleo Pinot"]) {
+      const { text, reads } = await ask(name.startsWith("V") ? `Do we have ${name}?` : `How many ${name} are left?`, [...cellar, wine(8, { wineName: name }, { style: "red" })]);
+      expect(text, name).not.toContain("holds no ingredients or allergens");
+      expect(reads, name).not.toEqual([]);
+    }
   });
 
   it("answers a stock question about a wine named with an accented diet word", async () => {
