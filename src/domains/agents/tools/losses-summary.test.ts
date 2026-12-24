@@ -17,6 +17,12 @@ const totals = [
 ];
 
 describe("losses_summary", () => {
+  it("keeps the newest first when two entries differ only by microseconds", async () => {
+    const entries = [lossEntry(1, { occurredAt: "2026-07-01T10:00:00.123900Z" }), lossEntry(2, { occurredAt: "2026-07-01T10:00:00.123100Z" })];
+    const { data } = await run({ losses: { entries, entryCount: 2, totals, truncated: false } }, {});
+    expect(data.entries.map((entry) => entry.eventId)).toEqual([id(1301), id(1302)]);
+  });
+
   it("asks for the period ending now and cites every figure", async () => {
     const entries = [lossEntry(1), lossEntry(2, { kind: "waste", reason: null, wholeBottle: false, volumeMl: 90 })];
     const { data, evidence, truncated, read, ops } = await run({ losses: { entries, entryCount: 3, totals, truncated: true } }, { days: 7 });

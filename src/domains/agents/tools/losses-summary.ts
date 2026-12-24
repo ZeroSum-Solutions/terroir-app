@@ -4,7 +4,7 @@ import { scopeOf } from "./context";
 import {
   isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, toolUuid, ToolRefusal, TRUNCATED_NOTE, type AgentTool, type EvidenceRef,
 } from "./contract";
-import { clipText, evidenceRef, wineLabel } from "./labels";
+import { clipText, evidenceRef, utcDate, wineLabel } from "./labels";
 import { assertScoped, type LossEntryRow, type LossTotalRow, type ToolPorts } from "./ports";
 
 const DEFAULT_DAYS = 30;
@@ -62,6 +62,9 @@ function entryRef(row: LossEntryRow): EvidenceRef {
   return evidenceRef("loss_event", row.eventId, `${KIND_WORDS[row.kind]}, ${row.volumeMl} ml · ${wineLabel(row.identity)}`, row.occurredAt);
 }
 
+/** The part of a second that Date.parse drops, so two entries in the same millisecond keep the database's order. */
+const microseconds = (time: string) => Number((/\.(\d+)/.exec(time)?.[1] ?? "").padEnd(6, "0").slice(0, 6));
+
 export function lossesSummaryTool(ports: ToolPorts): AgentTool<LossesSummaryInput, LossesSummaryOutput> {
   return {
     name: "losses_summary",
@@ -85,9 +88,9 @@ export function lossesSummaryTool(ports: ToolPorts): AgentTool<LossesSummaryInpu
 
       const totalRefs = snapshot.totals.map((row) => totalRef(scope.venueId, snapshot.from, row, snapshot.observedAt));
       const periodRef = evidenceRef("losses_read", `${scope.venueId}:${snapshot.from}:${snapshot.to}`,
-        `Losses recorded from ${snapshot.from.slice(0, 10)} to ${snapshot.to.slice(0, 10)}`, snapshot.observedAt);
+        `Losses recorded from ${utcDate(snapshot.from)} to ${utcDate(snapshot.to)}`, snapshot.observedAt);
       const room = Math.max(0, Math.min(rowCap(context), TOOL_EVIDENCE_CEILING - totalRefs.length - 1));
-      const newest = [...snapshot.entries].sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt) || b.eventId.localeCompare(a.eventId));
+      const newest = [...snapshot.entries].sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt) || microseconds(b.occurredAt) - microseconds(a.occurredAt) || b.eventId.localeCompare(a.eventId));
       const shown = newest.slice(0, room);
 
       const entries = shown.map((row) => {
