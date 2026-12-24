@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { selectedWorkspace, workspacesSchema, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { announcePilotSessionChange, isPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { readFetch } from "@/lib/pilot/read-fetch";
@@ -50,18 +50,26 @@ export function PilotClient() {
       setState(response.status === 401 ? { kind: "signed-out" } : response.status === 403 ? { kind: "denied" } : response.ok && parsed?.success ? { kind: "ready", contexts: parsed.data.contexts } : { kind: "unavailable" });
     } catch { if (epoch === generation.current) setState({ kind: "unavailable" }); }
   }, []);
+  /** Asks who is signed in without touching the screen; only a changed answer replaces the form, so a typed email survives. */
+  const probe = useCallback(async () => {
+    const epoch = generation.current;
+    try {
+      const response = await readFetch("/api/pilot/workspaces", { cache: "no-store" });
+      if (epoch === generation.current && signedOut.current && response.status !== 401) void load();
+    } catch { /* Still signed out as far as anyone can tell; the form stays. */ }
+  }, [load]);
   useEffect(() => {
     const requests = generation; const controller = readController; let active = true;
     queueMicrotask(() => { if (active) void load(); });
     const changed = (event: Event) => {
       // Coming back to the tab must not unmount a sign-in form that has an email typed in it.
-      if (isPilotVisibilityCheck(event)) { if (signedOut.current) return; } else setSubmitting(false);
+      if (isPilotVisibilityCheck(event)) { if (signedOut.current) { void probe(); return; } } else setSubmitting(false);
       void load();
     };
     window.addEventListener("terroir:session-changed", changed);
     return () => { active = false; requests.current++; controller.current?.abort(); window.removeEventListener("terroir:session-changed", changed); };
-  }, [load]);
-  useEffect(() => { signedOut.current = state.kind === "signed-out"; }, [state.kind]);
+  }, [load, probe]);
+  useLayoutEffect(() => { signedOut.current = state.kind === "signed-out"; }, [state.kind]);
   useRetryOnReconnect(state.kind === "unavailable", () => void load());
   const current = state.kind === "ready" ? selectedWorkspace(state.contexts, params) : null;
   const currentKey = current ? workspaceKey(current) : null;
@@ -70,6 +78,7 @@ export function PilotClient() {
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); readController.current?.abort(); const epoch = ++generation.current; interacted.current = true;
     const formElement = event.currentTarget; const form = new FormData(formElement); setSubmitting(true);
+    setState((was) => was.kind === "signed-out" && was.message ? { kind: "signed-out" } : was);
     try {
       const response = await fetch("/api/pilot/session", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", redirect: "error", body: JSON.stringify({ email: form.get("email"), password: form.get("password") }) });
       const answer: unknown = response.ok ? await response.json() : null;
