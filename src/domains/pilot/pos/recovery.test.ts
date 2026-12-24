@@ -68,4 +68,31 @@ describe("a damaged stored sales record",()=>{
   expect(setAsideDamagedPosRecovery(actorUserId,scope,null)).toEqual({status:"failed"});
   expect(setAsideDamagedPosRecovery(actorUserId,scope,{...s,getItem:()=>{throw new Error("blocked");}})).toEqual({status:"failed"});
  });
+ it("removes a copy that read back wrong, and keeps every other key as it was",()=>{
+  const s=full();s.setItem(key,"corrupt");const garble={...s,setItem:(k:string,v:string)=>{s.map.set(k,k===key?v:`${v}!`);}};
+  expect(setAsideDamagedPosRecovery(actorUserId,scope,garble)).toEqual({status:"failed"});expect([...s.map.keys()]).toEqual([key]);
+ });
+ it("never sets aside a valid record that belongs to someone else's venue",()=>{
+  const s=full();const foreign={actorUserId,scope:{...scope,venueId:"00000000-0000-4000-8000-0000000000ff"},draft:emptyPosDraft(),journal:null};
+  s.setItem(key,JSON.stringify(foreign));expect(setAsideDamagedPosRecovery(actorUserId,scope,s)).toEqual({status:"failed"});expect(s.map.size).toBe(1);expect(s.getItem(key)).toBe(JSON.stringify(foreign));
+ });
+ it("sets aside a damaged value that holds a kept send, and keeps the copy exactly",()=>{
+  const s=full();const raw=JSON.stringify({actorUserId,scope,draft:emptyPosDraft(),journal:{request:observe,label:"Till 42",status:"nonsense"}});
+  s.setItem(key,raw);const done=setAsideDamagedPosRecovery(actorUserId,scope,s);if(done.status!=="set_aside")throw new Error("expected set aside");
+  expect(s.getItem(done.backupKey)).toBe(raw);expect(s.getItem(key)).toBeNull();
+ });
+ it("leaves the record alone when it changes after the copy was written",()=>{
+  const s=full();s.setItem(key,"corrupt");let wrote=false;const racing={...s,setItem:(k:string,v:string)=>{s.setItem(k,v);wrote=true;},getItem:(k:string)=>{if(wrote&&k===key)return"another tab";return s.getItem(k);}};
+  expect(setAsideDamagedPosRecovery(actorUserId,scope,racing)).toEqual({status:"failed"});expect(s.getItem(key)).toBe("corrupt");
+ });
+ it("reports a failure when the record can't be removed, and keeps the copy",()=>{
+  const s=full();s.setItem(key,"corrupt");const stuck={...s,removeItem:()=>{throw new Error("blocked");}};
+  expect(setAsideDamagedPosRecovery(actorUserId,scope,stuck)).toEqual({status:"failed"});expect(s.getItem(key)).toBe("corrupt");expect([...s.map.values()]).toEqual(["corrupt","corrupt"]);
+ });
+ it("never overwrites an earlier copy, even when the clock and the random part repeat",()=>{
+  const s=full();vi.spyOn(Date,"now").mockReturnValue(1000);vi.spyOn(Math,"random").mockReturnValue(0.5);try{
+   s.setItem(key,"first");const a=setAsideDamagedPosRecovery(actorUserId,scope,s);s.setItem(key,"second");const b=setAsideDamagedPosRecovery(actorUserId,scope,s);
+   expect(a.status).toBe("set_aside");expect(b).toEqual({status:"failed"});expect(s.getItem(key)).toBe("second");
+  }finally{vi.restoreAllMocks();}
+ });
 });
