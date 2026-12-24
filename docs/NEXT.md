@@ -30,10 +30,20 @@ words or fewer, large rows split by rules, phone first.
 1. **#245, stock counts and corrections** (migrations 0191 to 0197; it contains #241, #219 and the guards
    that replace #196). A counted delivery can be corrected, always recorded and with a note, as the owner
    decided on 2026-12-24. The app goes out before the migrations, and the runbook gives the order.
-   **It needs one independent review, then it can land.** The first review found two faults. Both are fixed
-   since, each with tests that fail on the old code, but nobody else has read the fixes: a full count made
-   in another place before the bottles were moved back now stands (0197), and the reconciliation screen
-   reads where a taken-back delivery stood from its receipt instead of guessing. The pull request has the cases.
+   **Do not land it yet.** The last review (of 75a012bb) found these, checked by reading the code, not yet
+   run as tests:
+   - 0197: all bottles stand in a bin, the empty home place is counted at zero, the bottles come back: the
+     delivery passes as counted, and a replacement of 8 becomes the old number.
+   - 0197: one of two bottles is in a bin, the one at home is written off, the bin is counted, the write-off
+     is undone and the bin bottle comes back: the partial count passes as whole.
+   - 0197: another place is counted between the start and the end of a full count: the full count is ignored.
+   - `live-window-stock.ts`, also on `main`: a count begun before the closing count and recorded while the
+     report is being read is missed, because the check reads `occurred_at`, not `recorded_at`. The report can
+     then say "no difference" when both counts left bottles out.
+   Three rounds each found a new hole in the 0197 rule, because it works out from old history whether a
+   delivery was counted whole. Replace the rule, don't patch it: a count stands only when it is the last
+   thing that happened to the delivery's bottles, in the place where they are. If they moved or changed
+   after it, refuse and ask for a new count there first; then the correction goes through.
 2. **#230, health questions in Ask.** Not solved. A list of words can't be the gate: each round closed
    the listed examples and left near ones open. Even without a live model, Ask misses "Does Hill Red
    have milk?". In live mode, allow only questions the app recognises as stock, place, delivery or
