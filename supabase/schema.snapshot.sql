@@ -23361,6 +23361,19 @@ create function public.pilot_commit_receipt(p_business_id uuid,p_venue_id uuid,p
 returns jsonb language plpgsql volatile security definer set search_path='' as $$
 declare result_value jsonb;known boolean;
 begin
+ -- A reverse or replace takes the same locks as the command it wraps, in the same order (the person's grants as 0164 takes them,
+ -- the business, the venue), before this function looks at whether its key was used. A retry of a correction that is still running
+ -- waits here for the first call to end, then sees its key and gets the stored answer, whatever was counted in between. The same
+ -- order keeps two corrections from waiting on each other. A person with no right to this place is refused by the same check the
+ -- command makes first, with the same code, or finds no business or venue to lock and is refused by the command itself.
+ if p_command->>'kind' in ('reverse','replace') then
+  perform stock_internal.lock_receiving_authority(p_business_id,p_venue_id);
+  perform 1 from public.tenants t join public.businesses b on b.id=t.id
+   where t.id=p_business_id and t.kind='business' and t.archived_at is null for update of t;
+  if found then
+   perform 1 from public.venues v where v.id=p_venue_id and v.business_id=p_business_id and v.archived_at is null for update;
+  end if;
+ end if;
  -- A key recorded before this call is a replay: its first answer stands, whatever was counted since.
  known:=exists(select 1 from public.stock_operations so where so.owner_tenant_id=p_business_id and so.venue_id=p_venue_id and so.operation_key=p_operation_key);
  result_value:=stock_internal.pilot_commit_receipt_before_counted_delivery(p_business_id,p_venue_id,p_operation_key,p_command);
@@ -23409,7 +23422,7 @@ begin
  join public.stock_movements m on m.operation_id=so.id and m.owner_tenant_id=so.owner_tenant_id and m.kind='count'
  join public.stock_postings p on p.movement_id=m.id and p.owner_tenant_id=m.owner_tenant_id and p.quantity_delta>0
  join public.stock_accounts a on a.id=p.account_id and a.kind<>'external_receipt'
- where so.owner_tenant_id=p_tenant_id and so.venue_id=p_venue_id and so.operation_key=p_operation_key
+ where so.owner_tenant_id=p_tenant_id and so.venue_id is not distinct from p_venue_id and so.operation_key=p_operation_key
  and stock_internal.lot_delivery_reversed(p.lot_id)) then
  raise exception using errcode='22023',message='PHYSICAL_COUNT_DELIVERY_REVERSED'; end if;
  return result_value;
@@ -23433,23 +23446,36 @@ notify pgrst,'reload schema';
 -- that says it can be done and the undo command itself all see it. The undo command refuses with AGENT_COUNT_UNDO_UNAVAILABLE,
 -- the same code and screen words as every other undo that is no longer possible. A proposal that already answered an undo is
 -- answered again before this check runs.
+-- The deliveries and places an assistant's count counted: the sealed lot and place pairs of its basis, and the lot and current place
+-- of each open bottle in it (a bottle count does not move the bottle, so its place is where it was counted).
+create function agent_internal.count_basis_places(p public.agent_proposals) returns table(lot_id uuid,place_id uuid)
+language sql stable security definer set search_path='' as $$
+ select (x->>'lotId')::uuid,(x->>'custodyLocationId')::uuid from jsonb_array_elements(coalesce(p.basis->'lots','[]'::jsonb)) x
+ union
+ select b.lot_id,b.custody_location_id from jsonb_array_elements(coalesce(p.basis->'bottles','[]'::jsonb)) y
+ join public.physical_bottles b on b.id=(y->>'bottleId')::uuid and b.owner_tenant_id=p.owner_tenant_id $$;
 create function agent_internal.count_other_place(p public.agent_proposals) returns boolean
 language sql stable security definer set search_path='' as $$
  select exists(select 1 from public.stock_operations o
-  join jsonb_array_elements(coalesce(p.basis->'lots','[]'::jsonb)) x on true
-  join public.physical_stock_events e on e.owner_tenant_id=o.owner_tenant_id and e.lot_id=(x->>'lotId')::uuid
+  join (select distinct c.lot_id from agent_internal.count_basis_places(p) c) x on true
+  join public.physical_stock_events e on e.owner_tenant_id=o.owner_tenant_id and e.lot_id=x.lot_id
    and e.event_kind in ('sealed_count','count')
   join public.stock_operations eo on eo.id=e.operation_id and eo.owner_tenant_id=e.owner_tenant_id
   where o.owner_tenant_id=p.owner_tenant_id and o.venue_id=p.venue_id and o.operation_key=p.operation_key
   and eo.committed_at>o.committed_at
-  and not exists(select 1 from jsonb_array_elements(p.basis->'lots') y where (y->>'lotId')::uuid=e.lot_id and (y->>'custodyLocationId')::uuid=e.custody_location_id)
+  and not exists(select 1 from agent_internal.count_basis_places(p) y where y.lot_id=e.lot_id and y.place_id=e.custody_location_id)
   and stock_internal.count_stands(eo.id)) $$;
-revoke all on function agent_internal.count_other_place(public.agent_proposals) from public,anon,authenticated,service_role;
+-- The undo of a count would put its places back to what they held, which raises a delivery from zero when the assistant counted one
+-- that was taken back down to nothing; the count command refuses that (0194). The undo is closed for such a delivery too.
+create function agent_internal.count_reversed_delivery(p public.agent_proposals) returns boolean
+language sql stable security definer set search_path='' as $$
+ select exists(select 1 from agent_internal.count_basis_places(p) c where stock_internal.lot_delivery_reversed(c.lot_id)) $$;
+revoke all on function agent_internal.count_basis_places(public.agent_proposals),agent_internal.count_other_place(public.agent_proposals),agent_internal.count_reversed_delivery(public.agent_proposals) from public,anon,authenticated,service_role;
 
 alter function agent_internal.count_undo_eligible(public.agent_proposals) rename to count_undo_eligible_before_other_places;
 revoke all on function agent_internal.count_undo_eligible_before_other_places(public.agent_proposals) from public,anon,authenticated,service_role;
 create function agent_internal.count_undo_eligible(p public.agent_proposals) returns boolean
 language sql stable security definer set search_path='' as $$
- select agent_internal.count_undo_eligible_before_other_places(p) and not agent_internal.count_other_place(p) $$;
+ select agent_internal.count_undo_eligible_before_other_places(p) and not agent_internal.count_other_place(p) and not agent_internal.count_reversed_delivery(p) $$;
 revoke all on function agent_internal.count_undo_eligible(public.agent_proposals) from public,anon,authenticated,service_role;
 notify pgrst,'reload schema';

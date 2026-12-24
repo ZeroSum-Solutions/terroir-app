@@ -26,7 +26,7 @@ begin
  join public.stock_movements m on m.operation_id=so.id and m.owner_tenant_id=so.owner_tenant_id and m.kind='count'
  join public.stock_postings p on p.movement_id=m.id and p.owner_tenant_id=m.owner_tenant_id and p.quantity_delta>0
  join public.stock_accounts a on a.id=p.account_id and a.kind<>'external_receipt'
- where so.owner_tenant_id=p_tenant_id and so.venue_id=p_venue_id and so.operation_key=p_operation_key
+ where so.owner_tenant_id=p_tenant_id and so.venue_id is not distinct from p_venue_id and so.operation_key=p_operation_key
  and stock_internal.lot_delivery_reversed(p.lot_id)) then
  raise exception using errcode='22023',message='PHYSICAL_COUNT_DELIVERY_REVERSED'; end if;
  return result_value;

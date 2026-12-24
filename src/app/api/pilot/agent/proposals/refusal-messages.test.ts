@@ -40,4 +40,9 @@ describe("proposal refusal messages", () => {
     const code = "AGENT_COUNT_NOT_EXECUTED" as ProposalErrorCode;
     expect(await answer(code)).toEqual({ status: 409, body: JSON.stringify({ code, message: "Only a confirmed count can be undone." }) });
   });
+
+  it("gives a count onto a taken-back delivery its own code and sentence, as a refusal and not a fault", async () => {
+    const code = "PHYSICAL_COUNT_DELIVERY_REVERSED" as ProposalErrorCode;
+    expect(await answer(code)).toEqual({ status: 409, body: JSON.stringify({ code, message: "A delivery in this count was taken back or replaced, so bottles can’t be added to it. Count again without it." }) });
+  });
 });

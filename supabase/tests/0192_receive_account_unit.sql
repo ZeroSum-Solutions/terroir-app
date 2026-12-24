@@ -43,8 +43,15 @@ create function pg_temp.outside() returns text language sql stable security defi
 create function pg_temp.first_outside() returns text language sql stable security definer as $$select unit_kind from public.stock_accounts
  where owner_tenant_id='f1534000-0000-4000-8000-000000000001' and kind='external_receipt' and active limit 1$$;
 -- Make the millilitre account the one an unscoped lookup returns first: write the package account again so its row is the later one.
-create function pg_temp.put_package_account_last() returns void language sql security definer as $$update public.stock_accounts set active=active
- where owner_tenant_id='f1534000-0000-4000-8000-000000000001' and kind='external_receipt' and unit_kind='package'$$;
+create function pg_temp.put_package_account_last() returns void language plpgsql security definer as $$begin
+ -- Writing a row again moves it behind the other one in a plain scan, but where the new version lands depends on the page, so write
+ -- the two in turn until the scan returns the millilitre account first, and stop as soon as it does.
+ for i in 1..8 loop
+  exit when pg_temp.first_outside()='volume_ml';
+  update public.stock_accounts set active=active where owner_tenant_id='f1534000-0000-4000-8000-000000000001' and kind='external_receipt'
+   and unit_kind=case when i%2=1 then 'package' else 'volume_ml' end;
+ end loop;
+end $$;
 -- The units of the accounts a delivery's postings touch, as 'account unit/lot unit' pairs that differ.
 create function pg_temp.mismatched(p_key text) returns bigint language sql stable security definer as $$select count(*) from public.stock_postings p join public.stock_accounts a on a.id=p.account_id
  join public.stock_movements m on m.id=p.movement_id where p.lot_id=pg_temp.lot(p_key) and a.unit_kind<>'package'$$;

@@ -308,6 +308,12 @@ back or replaced; the person counts the difference instead. This is the safe def
 delivery be corrected, that needs a different design, because the correction would also have to restate the count.
 
 - **App and database can go in either order,** forward and back. The down file puts the old command and check back.
+- **Take 0195 back before 0193.** 0195 calls the helper that the 0193 down file drops, and the database does not stop that drop, so
+  rolling 0193 back alone while 0195 is in place leaves the undo check failing with "function does not exist". Roll back in reverse
+  order: 0195, then 0194, then 0193.
+- **A retry waits for the first call.** A reverse or replace takes the person's grants, then the business, then the venue, before it
+  looks at whether its key was used (the order the command itself takes them), so a retry of a correction that is still running
+  waits for it and is answered with the stored answer, also when a count of that delivery was recorded in between.
 - **Known limit:** a delivery that was counted and then replaced before 0193 leaves a replacement no count includes, so it can
   still be corrected; counting it closes that.
 
@@ -331,6 +337,9 @@ when a count of the same delivery at another place stands that was recorded afte
 screen words for it, are already in the app: the app can go out before or after 0195, and a screen opened before it may still
 show "Undo" once for a count that is no longer open; pressing it is refused with those words.
 
+- **Open bottles count too.** A count of open bottles, or of bottles and sealed places, is checked by the places its bottles are at.
+  The undo is also closed for a count that names a delivery that was taken back, because the count command (0194) would refuse
+  to raise that delivery again.
 - **Known limit:** the order of the two counts is the order of their commit stamps. The stamp is taken from the clock after the
   venue lock, so it follows the order the commands ran in; a clock set back between the two counts can hide one.
 - **Run the down file to take it back:** the undo is then open again for those counts, as before 0195.

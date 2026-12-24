@@ -123,6 +123,10 @@ create function pg_temp.closed_count() returns boolean language sql stable secur
  and not has_function_privilege('anon','agent_internal.count_other_place(public.agent_proposals)','execute')
  and not has_function_privilege('authenticated','agent_internal.count_other_place(public.agent_proposals)','execute')
  and not has_function_privilege('service_role','agent_internal.count_other_place(public.agent_proposals)','execute')
+ and not has_function_privilege('authenticated','agent_internal.count_basis_places(public.agent_proposals)','execute')
+ and not has_function_privilege('anon','agent_internal.count_basis_places(public.agent_proposals)','execute')
+ and not has_function_privilege('authenticated','agent_internal.count_reversed_delivery(public.agent_proposals)','execute')
+ and not has_function_privilege('anon','agent_internal.count_reversed_delivery(public.agent_proposals)','execute')
  and has_function_privilege('authenticated','public.pilot_agent_undo(uuid,uuid,uuid,text,uuid,text)','execute')
  and not has_function_privilege('anon','public.pilot_agent_undo(uuid,uuid,uuid,text,uuid,text)','execute')$$;
 create function pg_temp.definer_and_path(p_fn text) returns text language sql stable security definer as $$select p.prosecdef::text||' '||coalesce(array_to_string(p.proconfig,','),'none') from pg_proc p where p.oid=p_fn::regprocedure$$;
@@ -130,6 +134,23 @@ create function pg_temp.eligible(n integer) returns boolean language sql stable 
 create function pg_temp.undone(n integer) returns text language sql stable security definer as $$select undo_state from public.agent_proposals where id=pg_temp.k(n)$$;
 create function pg_temp.sealed_at(p_key text,p_place uuid) returns bigint language sql stable security definer as $$select coalesce(sum(b.quantity),0)::bigint from public.stock_balances b join public.stock_accounts a on a.id=b.account_id
  where b.lot_id=pg_temp.lot(p_key) and a.custody_location_id=p_place and a.kind='available_sealed'$$;
+-- One sealed bottle of a delivery, at the named place, opened for service.
+create function pg_temp.open_at(n integer,p_key text,p_place uuid) returns jsonb language sql as $$select public.pilot_commit_physical_service('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n),
+ jsonb_build_object('version',1,'operationKey',pg_temp.k(n),'actorId','f1532000-0000-4000-8000-000000000001','tenantId','f1534000-0000-4000-8000-000000000001','venueId','f1535000-0000-4000-8000-000000000001',
+ 'bottleId',s.bottle_id,'lotId',s.lot_id,'wineId',s.wine_id,'capturedCapacityMl',s.captured_capacity_ml,'expectedVersion',s.state_version,'expectedRemainingMl',s.remaining_ml,
+ 'expectedStatus',s.status,'kind','open','preservationMethod','none'))
+ from (select * from public.pilot_stock_bottles where lot_id=pg_temp.lot(p_key) and status='sealed' and custody_location_id=p_place order by bottle_id limit 1) s$$;
+-- How many sealed places and open bottles a proposal's basis holds.
+create function pg_temp.basis_shape(n integer) returns text language sql stable security definer as $$select jsonb_array_length(basis->'lots')||' '||jsonb_array_length(basis->'bottles') from public.agent_proposals where id=pg_temp.k(n)$$;
+-- An assistant count that names one open bottle (and, when p_sealed is set, the first place of the delivery as well), confirmed under key n; its undo is sent under key n+1.
+create function pg_temp.open_bottle(p_key text) returns uuid language sql stable security definer as $$select id from public.physical_bottles where lot_id=pg_temp.lot(p_key) and status='open' and not retired order by id limit 1$$;
+create function pg_temp.agent_bottle_count(n integer,p_key text,p_sealed integer default null) returns jsonb language plpgsql as $$declare b uuid:=pg_temp.open_bottle(p_key);ml integer;begin
+ select remaining_ml-50 into ml from public.pilot_stock_bottles where bottle_id=b;
+ perform public.pilot_agent_propose('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n),'count.commit',jsonb_build_object('operationKey',pg_temp.k(n),
+ 'items',jsonb_build_array(jsonb_build_object('kind','bottle','bottleId',b,'countedRemainingMl',ml))||case when p_sealed is null then '[]'::jsonb
+ else jsonb_build_array(jsonb_build_object('kind','sealed','lotId',pg_temp.lot(p_key),'custodyLocationId',pg_temp.a(p_key),'countedPackages',p_sealed)) end),'agent','count_agent');
+ return public.pilot_agent_confirm('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n),pg_temp.digest(n));
+end $$;
 update public.scope_grants set can_manage_places=true,can_place_sealed=true where id='f1536000-0000-4000-8000-000000000001';
 grant select on public.physical_bottles to authenticated;
 set local role authenticated;
@@ -201,11 +222,46 @@ select pg_temp.begin_count_at(910,'w5',pg_temp.home('w5'));
 select lives_ok($$select pg_temp.commit_count(910,4)$$,'same place: a person counts the same place at four');
 select is(pg_temp.eligible(900),false,'same place: the undo is closed by the old rule');
 
+-- An assistant count of an open bottle only, or of an open bottle and a sealed place, is closed by a later count at another place too.
+select pg_temp.two_places(1001,'w6',1,'Synthetic bin w6');
+select lives_ok($$select pg_temp.open_at(1030,'w6',pg_temp.a('w6'))$$,'bottle only: a bottle of the delivery is opened at the first place');
+select lives_ok($$select pg_temp.agent_bottle_count(1100,'w6')$$,'bottle only: the assistant counts the open bottle alone');
+select is(pg_temp.basis_shape(1100),'0 1','bottle only: its basis holds a bottle and no sealed place');
+select is(pg_temp.eligible(1100),true,'bottle only: the undo is open before anyone counts the second place');
+select pg_temp.begin_count_at(1110,'w6',pg_temp.k(1012));
+select lives_ok($$select pg_temp.commit_count(1110,2)$$,'bottle only: a person finds two at the second place');
+select is(pg_temp.eligible(1100),false,'bottle only: the undo is not offered after that');
+select throws_ok($$select pg_temp.agent_undo(1100)$$,'22023','AGENT_COUNT_UNDO_UNAVAILABLE','bottle only: a direct undo is refused');
+
+select pg_temp.two_places(1201,'w7',1,'Synthetic bin w7');
+select lives_ok($$select pg_temp.open_at(1230,'w7',pg_temp.a('w7'))$$,'mixed: a bottle of the delivery is opened at the first place');
+select lives_ok($$select pg_temp.agent_bottle_count(1300,'w7',4)$$,'mixed: the assistant counts the open bottle and the first place');
+select is(pg_temp.basis_shape(1300),'1 1','mixed: its basis holds both');
+select is(pg_temp.eligible(1300),true,'mixed: the undo is open before anyone counts the second place');
+select pg_temp.begin_count_at(1310,'w7',pg_temp.k(1212));
+select lives_ok($$select pg_temp.commit_count(1310,2)$$,'mixed: a person finds two at the second place');
+select is(pg_temp.eligible(1300),false,'mixed: the undo is not offered after that');
+
+-- The same count of the same place stays open: the bottle's own place is not another place.
+select pg_temp.two_places(1401,'w8',1,'Synthetic bin w8');
+select lives_ok($$select pg_temp.open_at(1430,'w8',pg_temp.a('w8'))$$,'bottle same place: a bottle is opened at the first place');
+select lives_ok($$select pg_temp.agent_bottle_count(1500,'w8')$$,'bottle same place: the assistant counts the open bottle');
+select is(pg_temp.eligible(1500),true,'bottle same place: the undo stays open with no later count');
+
+-- A delivery that was taken back closes the undo of a count that names it, so the undo never tries to raise it again.
+select pg_temp.deliver(1601,'w9',1,6);
+select lives_ok($$select pg_temp.reverse(1603,'w9')$$,'reversed: the delivery is taken back');
+select lives_ok($$select pg_temp.agent_count(1700,'w9',0)$$,'reversed: the assistant counts the taken-back delivery at zero');
+select is(pg_temp.eligible(1700),false,'reversed: the undo is closed for a taken-back delivery');
+select throws_ok($$select pg_temp.agent_undo(1700)$$,'22023','AGENT_COUNT_UNDO_UNAVAILABLE','reversed: a direct undo is refused with the undo code');
+
 -- The wrapped function, rights and settings.
 select ok(pg_temp.closed_count(),'rights: the inner function and the check are closed to every API role');
 select is(pg_temp.definer_and_path('agent_internal.count_undo_eligible(public.agent_proposals)'),'true search_path=""','settings: the new function is security definer with an empty search path');
 select is(pg_temp.definer_and_path('agent_internal.count_undo_eligible_before_other_places(public.agent_proposals)'),'true search_path=""','settings: the inner function is security definer with an empty search path');
 select is(pg_temp.definer_and_path('agent_internal.count_other_place(public.agent_proposals)'),'true search_path=""','settings: the check is security definer with an empty search path');
+select is(pg_temp.definer_and_path('agent_internal.count_basis_places(public.agent_proposals)'),'true search_path=""','settings: the places helper is security definer with an empty search path');
+select is(pg_temp.definer_and_path('agent_internal.count_reversed_delivery(public.agent_proposals)'),'true search_path=""','settings: the taken-back check is security definer with an empty search path');
 
 reset role;
 select lives_ok('set constraints all immediate','deferred integrity');

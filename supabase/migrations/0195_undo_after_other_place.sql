@@ -12,23 +12,36 @@
 -- that says it can be done and the undo command itself all see it. The undo command refuses with AGENT_COUNT_UNDO_UNAVAILABLE,
 -- the same code and screen words as every other undo that is no longer possible. A proposal that already answered an undo is
 -- answered again before this check runs.
+-- The deliveries and places an assistant's count counted: the sealed lot and place pairs of its basis, and the lot and current place
+-- of each open bottle in it (a bottle count does not move the bottle, so its place is where it was counted).
+create function agent_internal.count_basis_places(p public.agent_proposals) returns table(lot_id uuid,place_id uuid)
+language sql stable security definer set search_path='' as $$
+ select (x->>'lotId')::uuid,(x->>'custodyLocationId')::uuid from jsonb_array_elements(coalesce(p.basis->'lots','[]'::jsonb)) x
+ union
+ select b.lot_id,b.custody_location_id from jsonb_array_elements(coalesce(p.basis->'bottles','[]'::jsonb)) y
+ join public.physical_bottles b on b.id=(y->>'bottleId')::uuid and b.owner_tenant_id=p.owner_tenant_id $$;
 create function agent_internal.count_other_place(p public.agent_proposals) returns boolean
 language sql stable security definer set search_path='' as $$
  select exists(select 1 from public.stock_operations o
-  join jsonb_array_elements(coalesce(p.basis->'lots','[]'::jsonb)) x on true
-  join public.physical_stock_events e on e.owner_tenant_id=o.owner_tenant_id and e.lot_id=(x->>'lotId')::uuid
+  join (select distinct c.lot_id from agent_internal.count_basis_places(p) c) x on true
+  join public.physical_stock_events e on e.owner_tenant_id=o.owner_tenant_id and e.lot_id=x.lot_id
    and e.event_kind in ('sealed_count','count')
   join public.stock_operations eo on eo.id=e.operation_id and eo.owner_tenant_id=e.owner_tenant_id
   where o.owner_tenant_id=p.owner_tenant_id and o.venue_id=p.venue_id and o.operation_key=p.operation_key
   and eo.committed_at>o.committed_at
-  and not exists(select 1 from jsonb_array_elements(p.basis->'lots') y where (y->>'lotId')::uuid=e.lot_id and (y->>'custodyLocationId')::uuid=e.custody_location_id)
+  and not exists(select 1 from agent_internal.count_basis_places(p) y where y.lot_id=e.lot_id and y.place_id=e.custody_location_id)
   and stock_internal.count_stands(eo.id)) $$;
-revoke all on function agent_internal.count_other_place(public.agent_proposals) from public,anon,authenticated,service_role;
+-- The undo of a count would put its places back to what they held, which raises a delivery from zero when the assistant counted one
+-- that was taken back down to nothing; the count command refuses that (0194). The undo is closed for such a delivery too.
+create function agent_internal.count_reversed_delivery(p public.agent_proposals) returns boolean
+language sql stable security definer set search_path='' as $$
+ select exists(select 1 from agent_internal.count_basis_places(p) c where stock_internal.lot_delivery_reversed(c.lot_id)) $$;
+revoke all on function agent_internal.count_basis_places(public.agent_proposals),agent_internal.count_other_place(public.agent_proposals),agent_internal.count_reversed_delivery(public.agent_proposals) from public,anon,authenticated,service_role;
 
 alter function agent_internal.count_undo_eligible(public.agent_proposals) rename to count_undo_eligible_before_other_places;
 revoke all on function agent_internal.count_undo_eligible_before_other_places(public.agent_proposals) from public,anon,authenticated,service_role;
 create function agent_internal.count_undo_eligible(p public.agent_proposals) returns boolean
 language sql stable security definer set search_path='' as $$
- select agent_internal.count_undo_eligible_before_other_places(p) and not agent_internal.count_other_place(p) $$;
+ select agent_internal.count_undo_eligible_before_other_places(p) and not agent_internal.count_other_place(p) and not agent_internal.count_reversed_delivery(p) $$;
 revoke all on function agent_internal.count_undo_eligible(public.agent_proposals) from public,anon,authenticated,service_role;
 notify pgrst,'reload schema';

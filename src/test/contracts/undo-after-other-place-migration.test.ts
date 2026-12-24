@@ -16,7 +16,7 @@ const INNER = "agent_internal.count_undo_eligible_before_other_places";
 describe("migration 0195", () => {
   it("keeps the 0172 check behind a new name and adds one condition to it", () => {
     expect(code).toContain("alter function agent_internal.count_undo_eligible(public.agent_proposals) rename to count_undo_eligible_before_other_places;");
-    expect(code).toContain(`select ${INNER}(p) and not agent_internal.count_other_place(p)`);
+    expect(code).toContain(`select ${INNER}(p) and not agent_internal.count_other_place(p) and not agent_internal.count_reversed_delivery(p)`);
     expect(code).not.toContain("create or replace");
   });
   it("looks at later counts of the proposal's own deliveries at other places that stand, in commit order", () => {
@@ -24,18 +24,30 @@ describe("migration 0195", () => {
     expect(code).toContain("eo.committed_at>o.committed_at");
     expect(code).toContain("stock_internal.count_stands(eo.id)");
     expect(code).toContain("o.operation_key=p.operation_key");
-    expect(code).toContain("(y->>'custodyLocationId')::uuid=e.custody_location_id");
+    expect(code).toContain("y.lot_id=e.lot_id and y.place_id=e.custody_location_id");
+  });
+  it("reads the places of sealed counts and of open bottles, so a count of bottles only is closed too", () => {
+    const places = code.slice(code.indexOf("create function agent_internal.count_basis_places"), code.indexOf("create function agent_internal.count_other_place"));
+    expect(places).toContain("jsonb_array_elements(coalesce(p.basis->'lots','[]'::jsonb))");
+    expect(places).toContain("jsonb_array_elements(coalesce(p.basis->'bottles','[]'::jsonb))");
+    expect(places).toContain("b.id=(y->>'bottleId')::uuid and b.owner_tenant_id=p.owner_tenant_id");
+  });
+  it("closes the undo of a count that names a taken-back delivery, which the count command refuses to raise", () => {
+    expect(code).toContain("stock_internal.lot_delivery_reversed(c.lot_id)");
   });
   it("keeps the settings and closes both functions to every API role", () => {
-    expect(code.match(/language sql stable security definer set search_path='' as \$\$/g)).toHaveLength(2);
-    for (const fn of [`${INNER}(public.agent_proposals)`, "agent_internal.count_undo_eligible(public.agent_proposals)", "agent_internal.count_other_place(public.agent_proposals)"])
-      expect(code).toContain(`revoke all on function ${fn} from public,anon,authenticated,service_role;`);
+    expect(code.match(/language sql stable security definer set search_path='' as \$\$/g)).toHaveLength(4);
+    for (const fn of [`${INNER}(public.agent_proposals)`, "agent_internal.count_undo_eligible(public.agent_proposals)", "agent_internal.count_other_place(public.agent_proposals)",
+      "agent_internal.count_basis_places(public.agent_proposals)", "agent_internal.count_reversed_delivery(public.agent_proposals)"])
+      expect(code).toMatch(new RegExp(`revoke all on function [^;]*${fn.replace(/[.()]/g, "\\$&")}[^;]* from public,anon,authenticated,service_role;`));
     expect(code).not.toMatch(/grant execute/);
   });
   it("is taken back by a down file that restores the name", () => {
     expect(down).toContain("drop function agent_internal.count_undo_eligible(public.agent_proposals);");
     expect(down).toContain(`alter function ${INNER}(public.agent_proposals) rename to count_undo_eligible;`);
     expect(down).toContain("drop function agent_internal.count_other_place(public.agent_proposals);");
+    expect(down).toContain("drop function agent_internal.count_basis_places(public.agent_proposals);");
+    expect(down).toContain("drop function agent_internal.count_reversed_delivery(public.agent_proposals);");
     for (const text of [up, down]) expect(text).not.toContain("\r");
   });
   it("is covered by the forward suite and a rollback pair", () => {
