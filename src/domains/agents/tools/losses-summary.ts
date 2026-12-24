@@ -46,7 +46,6 @@ export type LossesSummaryOutput = z.infer<typeof outputSchema>;
 /** A typed note as inert text: one line, clipped, in guillemets, with the guillemets inside it removed. */
 export function untrustedNote(text: string | null): string | undefined {
   if (text === null) return undefined;
-  // eslint-disable-next-line no-control-regex
   const flat = text.replace(/[\u0000-\u001f\u007f\u2028\u2029«»]+/g, " ").replace(/\s+/g, " ").trim();
   if (flat.length === 0) return undefined;
   const clipped = flat.length > NOTE_MAX ? `${flat.slice(0, NOTE_MAX - 1)}…` : flat;
