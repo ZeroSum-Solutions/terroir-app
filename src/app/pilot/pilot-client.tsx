@@ -50,12 +50,12 @@ export function PilotClient() {
       setState(response.status === 401 ? { kind: "signed-out" } : response.status === 403 ? { kind: "denied" } : response.ok && parsed?.success ? { kind: "ready", contexts: parsed.data.contexts } : { kind: "unavailable" });
     } catch { if (epoch === generation.current) setState({ kind: "unavailable" }); }
   }, []);
-  /** Asks who is signed in without touching the screen; only a changed answer replaces the form, so a typed email survives. */
+  /** Asks who is signed in without touching the screen; only a signed-in answer (ok or denied) replaces the form, so a typed email survives a 401 or a server blip. */
   const probe = useCallback(async () => {
     const epoch = generation.current;
     try {
       const response = await readFetch("/api/pilot/workspaces", { cache: "no-store" });
-      if (epoch === generation.current && signedOut.current && response.status !== 401) void load();
+      if (epoch === generation.current && signedOut.current && (response.ok || response.status === 403)) void load();
     } catch { /* Still signed out as far as anyone can tell; the form stays. */ }
   }, [load]);
   useEffect(() => {

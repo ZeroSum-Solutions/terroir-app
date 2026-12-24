@@ -62,6 +62,19 @@ describe("pilot sign-in failures", () => {
     expect(fetch.mock.calls.filter(([url]) => url === "/api/pilot/workspaces")).toHaveLength(2);
   });
 
+  it.each([500, 503])("keeps the form and a typed email when the background read answers %i on return to the tab", async (status) => {
+    let answer = new Response(null, { status: 401 });
+    const { container, fetch } = await mountSignedOut(() => Promise.resolve(Response.json({})), () => answer);
+    field(container, "email").value = email;
+    const form = container.querySelector("form");
+    answer = new Response(null, { status });
+    await act(async () => { requestPilotVisibilityCheck(); });
+    expect(container.querySelector("form")).toBe(form);
+    expect(field(container, "email").value).toBe(email);
+    expect(container.textContent).not.toContain("venues are temporarily unavailable");
+    expect(fetch.mock.calls.filter(([url]) => url === "/api/pilot/workspaces")).toHaveLength(2);
+  });
+
   it("leaves the form once another tab has signed in and this one is returned to", async () => {
     let answer = new Response(null, { status: 401 });
     const { container } = await mountSignedOut(() => Promise.resolve(Response.json({})), () => answer);
