@@ -11,6 +11,7 @@ import {
   ModelStepFault, endedTurn, type EvidenceRef, type ModelFaultCode, type ModelMessage, type ModelToolSpec, type TurnFailure, type TurnInput, type TurnResult,
 } from "./ports";
 import { readStateOf, turnRead, wineFactReplies, type ReadLabels, type TurnRead } from "./read-labels";
+import { checkSay, sayGrounding } from "./say-check";
 import { stoppableWriter, unlessStopped } from "./stop";
 import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
 
@@ -54,7 +55,8 @@ import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
  * - Grounding: an answer is `grounded` only when at least one tool call in THIS
  *   turn returned evidence. Otherwise it carries `grounded: false`, whatever its
  *   text claims, so a caller can mark it as not checked against the records.
- *   The turn does not read the text for claims.
+ *   A reply a provider model wrote is checked in code (`say-check.ts`) before it is
+ *   kept; the assistant's own words are not.
  * - Reads: an answer lists every tool call that ran (`reads`), with the `read`
  *   its tool stated, and labels them all (`readState`, see read-labels.ts).
  *   A lookup that faulted (the tool threw, or returned a result that is not
@@ -153,6 +155,19 @@ function simplerFrom(model: TurnInput["model"]): { simpler?: true } {
   }
 }
 
+/**
+ * What the latest step's words are. Only a report that says `provider` is checked
+ * as a provider's text; absent means the assistant's own code made them (the guided
+ * and offline models report no `words`). A report that can't be read is checked.
+ */
+function wordsOf(model: TurnInput["model"]): "provider" | "code" | "notice" {
+  try {
+    return model.report?.().words ?? "code";
+  } catch {
+    return "provider";
+  }
+}
+
 /** The reads as the person should hear of them: one the model got only in part counts as cut, though the tool returned all of it. */
 function readsAsSeen(reads: readonly TurnRead[], model: TurnInput["model"]): TurnRead[] {
   let cut: ReadonlySet<string>;
@@ -167,6 +182,9 @@ function readsAsSeen(reads: readonly TurnRead[], model: TurnInput["model"]): Tur
 export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const context = snapshotTurnContext(input.context);
   if (!context) return { kind: "failed", reason: "context_invalid" };
+  const grounding = sayGrounding();
+  grounding.addPerson(input.message);
+  input.history.filter((entry) => entry.role === "user").forEach((entry) => grounding.addPerson(entry.text));
   const specs = listTools(input, context);
   if (!specs) return { kind: "failed", reason: "tools_unavailable" };
   const known = new Set(specs.map((spec) => spec.name));
@@ -215,7 +233,9 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     const step = parsed.data;
     if (step.kind === "say") {
       const kept = evidence.result();
-      const answer: Extract<TurnResult, { kind: "answer" }> & ReadLabels = { kind: "answer", text: step.text, grounded: kept.evidence.length > 0,
+      const words = wordsOf(input.model);
+      const checked = words === "provider" ? checkSay(step.text, grounding) : { text: step.text };
+      const answer: Extract<TurnResult, { kind: "answer" }> & ReadLabels = { kind: "answer", text: checked.text, ...(checked.replaced ? { replaced: checked.replaced } : {}), grounded: words !== "notice" && kept.evidence.length > 0,
         ...kept, refusals: refusals.map((entry) => ({ ...entry })), reads: readsAsSeen(reads, input.model),
         readState: readStateOf(reads, refusals.length, lookupFaults), ...(lookupFaults > 0 ? { lookupFaults } : {}), ...(heardWineFacts ? { heardWineFacts } : {}), ...simplerFrom(input.model) };
       return answer;
@@ -264,6 +284,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         result = { text: JSON.stringify({ data: output.data, truncated: output.truncated }), evidence: output.evidence,
           read: turnRead(step.callId, step.name, output) };
         const asked = JSON.stringify(toolInput.value).toLowerCase();
+        grounding.addTool(output.data, output.evidence, { canSeeCost: context.limits.canSeeCost });
         pairsIn(output.data, asked, offered);
         countItemsIn(step.name, output.data, asked, counted);
       }

@@ -3,6 +3,7 @@ import type { ModelMessage, ModelPort, ModelStep, ModelToolSpec } from "../model
 import type { COUNT_PROPOSAL_KIND, CountProposalView, CountProposalWriter, ProposalErrorCode, ProposalView } from "../proposal";
 import type { ProposalWriter } from "../ports";
 import type { EvidenceRef, ToolRegistry } from "../tools/contract";
+import type { SayCheckReason } from "./say-check";
 import type { ReadState, TurnRead } from "./read-labels";
 import type { ToolCallRefusal } from "./tool-outcome";
 
@@ -55,6 +56,8 @@ export type ModelTurnReport = Readonly<{
   simpler: boolean;
   /** What the turn reserved for provider calls: an estimate, not a bill. */
   costCents: number;
+  /** Who wrote the words of the latest step: a provider model (checked in code before the person sees them), the assistant's own code, or a plain sentence about the provider itself (a refusal, an empty or a cut-off answer), which is not a claim about the records. Absent means code. */
+  words?: "provider" | "code" | "notice";
   /** The calls whose results the model behind the latest step didn't get in full. The person is told that records were left out. */
   cutCallIds?: readonly string[];
 }>;
@@ -135,6 +138,8 @@ export type TurnResult =
     reads?: TurnRead[];
     /** What the reads add up to (see `ReadState`). `runTurn` always sets it; without it no text is added to the answer. */
     readState?: ReadState;
+    /** Set when the model's words failed a code check and the text is a fixed sentence instead (see say-check.ts). */
+    replaced?: SayCheckReason;
     /** Set when the simpler, guided assistant answered in the live model's place. The person is told. */
     simpler?: true;
   }

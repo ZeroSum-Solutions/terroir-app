@@ -1,5 +1,6 @@
 import { ModelStepFault, type FallbackReason, type ModelFaultCode, type TurnModel } from "@/domains/agents/conversation/ports";
 import type { ModelInput, ModelPort, ModelStep } from "@/domains/agents/model";
+import { asksForHealthAdvice, continuesHealthQuestion, NO_HEALTH_ANSWER } from "@/domains/agents/tools";
 import { createGuidedTakeover } from "./guided-takeover";
 import { isOfferedIntent } from "./offered-tools";
 import {
@@ -10,7 +11,7 @@ import {
 } from "./policy";
 import { buildRedactedOutboundPayload, resolveTurnRefs, UnknownTurnRefError, type TurnRefMap } from "./redact-payload";
 import { joinRefs } from "./ref-map";
-import { executeProviderStep, ProviderTransportError } from "./transports";
+import { executeProviderStep, isProviderNotice, ProviderTransportError } from "./transports";
 
 const PROPOSAL_ALREADY_CREATED_TEXT =
   "A proposal has already been prepared for this turn. Please review, confirm, or reject it before starting another action.";
@@ -100,6 +101,8 @@ export function createLivePilotModel(options: LivePilotModelOptions): TurnModel 
   /** Set when a second unusable reply handed the rest of the turn to the guided model. */
   let gaveUp: ModelFaultCode | null = null;
   let costCents = 0;
+  /** Whose words the latest step holds. Only a provider's are checked by the turn. */
+  let words: "provider" | "code" | "notice" = "code";
   /** What this turn has shown the provider so far. */
   let shown: TurnRefMap | null = null;
   let cutCallIds: readonly string[] = [];
@@ -117,12 +120,17 @@ export function createLivePilotModel(options: LivePilotModelOptions): TurnModel 
   };
 
   return {
-    report: () => ({ mode: "live", model: options.config?.model ?? null, fallback, simpler, costCents, cutCallIds }),
+    report: () => ({ mode: "live", model: options.config?.model ?? null, fallback, simpler, costCents, cutCallIds, words }),
 
     async next(input: ModelInput, signal?: AbortSignal): Promise<ModelStep> {
+      words = "code";
       if (proposalEmitted) {
         return { kind: "say", text: PROPOSAL_ALREADY_CREATED_TEXT };
       }
+
+      // No model is asked what a wine means for someone's health: nothing here records it, and a reply that sounds sure would be a promise.
+      const [asked, before] = input.messages.filter((message) => message.role === "user").reverse();
+      if (asked && (asksForHealthAdvice(asked.text) || before && continuesHealthQuestion(before.text, asked.text))) return { kind: "say", text: NO_HEALTH_ANSWER };
 
       if (!options.config) return runFallback("not_configured", input, signal);
       if (gaveUp) return runFallback(gaveUp, input, signal);
@@ -171,7 +179,9 @@ export function createLivePilotModel(options: LivePilotModelOptions): TurnModel 
         return runFallback(gaveUp, input, signal);
       }
       simpler = false;
-      cutCallIds = payload.cutCallIds;
+      const notice = isProviderNotice(step);
+      cutCallIds = notice ? [] : payload.cutCallIds;
+      words = notice ? "notice" : "provider";
       if (step.kind === "propose") proposalEmitted = true;
       return step;
     },
