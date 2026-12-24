@@ -67,6 +67,15 @@ describe("reading stock with the finished bottles a device names", () => {
     const result = await loadStock({ businessId: lower.tenantId.toUpperCase(), venueId: lower.venueId.toUpperCase() }, signal());
     expect(result.kind).toBe("loaded");
   });
+  it("accepts a too-large reply for the same venue when the selection arrived in upper case", async () => {
+    const lower = { tenantId: "abcdef00-0000-4000-8000-00000000abcd", venueId: "abcdef00-0000-4000-8000-00000000dcba" };
+    const refusal = { code: "stock_too_large", message: "Too many bottles to show.", actorUserId: id(90), scope: { ...scope, ...lower } };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(refusal, { status: 413 })));
+    const same = await loadStock({ businessId: lower.tenantId.toUpperCase(), venueId: lower.venueId.toUpperCase() }, signal());
+    expect(same.kind).toBe("too-large");
+    const other = await loadStock({ businessId: lower.tenantId.toUpperCase(), venueId: id(77).toUpperCase() }, signal());
+    expect(other.kind).toBe("unavailable");
+  });
   it("asks a second time only for a named bottle the first reply left out, then once per read", async () => {
     const fetch = vi.fn(async (url: string) => reply(url, [located(finished), located(secondBottle)])); vi.stubGlobal("fetch", fetch);
     const asked = new Set<string>(), named = () => [bottle.bottleId, secondBottle.bottleId];
