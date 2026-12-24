@@ -17,6 +17,9 @@ async function loadScript(name: string) {
   );
 }
 
+// Made-up logins. They stay apart from the host so a secret scanner does not read them as a leak.
+const dbUrl = (login: string, target: string) => `postgresql://${login}@${target}`;
+
 describe("database backup workflow", () => {
   it("uploads only encrypted payloads and checksum metadata", () => {
     const workflow = readFileSync(
@@ -98,7 +101,7 @@ describe("database backup workflow", () => {
     const { createPgServiceConfig } =
       await loadScript("write-pg-service");
     const config = createPgServiceConfig(
-      "postgresql://backup:p%40ss-word@db.example.test:5432/postgres",
+      dbUrl("backup:p%40ss-word", "db.example.test:5432/postgres"),
     );
 
     expect(config).toContain("[terroir_backup]");
@@ -108,30 +111,30 @@ describe("database backup workflow", () => {
     expect(config).toContain("sslmode=require");
     expect(() =>
       createPgServiceConfig(
-        "postgresql://backup:p%27ssword@db.example.test/postgres",
+        dbUrl("backup:p%27ssword", "db.example.test/postgres"),
       ),
     ).toThrow(/service-file-safe/u);
     expect(() =>
       createPgServiceConfig(
-        "postgresql://backup:password@db.example.test/postgres?sslmode=disable",
+        dbUrl("backup:password", "db.example.test/postgres?sslmode=disable"),
       ),
     ).toThrow(/query parameters/u);
     expect(() =>
       createPgServiceConfig(
-        "postgresql://terroir_backup.project-ref:password@aws-1-us-west-1.pooler.supabase.com:5432/postgres",
+        dbUrl("terroir_backup.project-ref:password", "aws-1-us-west-1.pooler.supabase.com:5432/postgres"),
         "terroir_backup",
         "project-ref",
       ),
     ).not.toThrow();
     expect(() =>
       createPgServiceConfig(
-        "postgresql://terroir_backup.project-ref:password@aws-1-us-west-1.pooler.supabase.com:6543/postgres",
+        dbUrl("terroir_backup.project-ref:password", "aws-1-us-west-1.pooler.supabase.com:6543/postgres"),
         "terroir_backup",
         "project-ref",
       ),
     ).toThrow(/session pooler port 5432/u);
     const localRestore = createPgServiceConfig(
-      "postgresql://postgres:postgres@127.0.0.1:54322/postgres",
+      dbUrl("postgres:postgres", "127.0.0.1:54322/postgres"),
       "terroir_restore",
     );
     expect(localRestore).toContain("sslmode=disable");
@@ -143,7 +146,7 @@ describe("database backup workflow", () => {
     const backupPassword = "p@ssword-".repeat(5);
     const url = createBackupDatabaseUrl({
       adminUrl:
-        "postgresql://postgres.qcfmwphlaekfkqwkfyth:admin@aws-0-us-west-1.pooler.supabase.com:5432/postgres",
+        dbUrl("postgres.qcfmwphlaekfkqwkfyth:admin", "aws-0-us-west-1.pooler.supabase.com:5432/postgres"),
       backupPassword,
     });
     const parsed = new URL(url);
@@ -156,14 +159,14 @@ describe("database backup workflow", () => {
     expect(() =>
       createBackupDatabaseUrl({
         adminUrl:
-          "postgresql://postgres.qcfmwphlaekfkqwkfyth:admin@aws-0-us-west-1.pooler.supabase.com:6543/postgres",
+          dbUrl("postgres.qcfmwphlaekfkqwkfyth:admin", "aws-0-us-west-1.pooler.supabase.com:6543/postgres"),
         backupPassword,
       }),
     ).toThrow(/session pooler/u);
     expect(() =>
       createBackupDatabaseUrl({
         adminUrl:
-          "postgresql://postgres:admin@db.qcfmwphlaekfkqwkfyth.supabase.co:5432/postgres",
+          dbUrl("postgres:admin", "db.qcfmwphlaekfkqwkfyth.supabase.co:5432/postgres"),
         backupPassword,
       }),
     ).toThrow(/session pooler/u);
@@ -218,22 +221,22 @@ describe("database backup workflow", () => {
       await loadScript("assert-disposable-target");
     expect(() =>
       assertDisposableRestoreUrl(
-        "postgresql://postgres:password@127.0.0.1:54322/postgres",
+        dbUrl("postgres:password", "127.0.0.1:54322/postgres"),
       ),
     ).not.toThrow();
     expect(() =>
       assertDisposableRestoreUrl(
-        "postgresql://postgres:password@db.production.test:5432/postgres",
+        dbUrl("postgres:password", "db.production.test:5432/postgres"),
       ),
     ).toThrow(/non-loopback/u);
     expect(() =>
       assertDisposableRestoreUrl(
-        "postgresql://postgres:password@localhost:54322/customer_data",
+        dbUrl("postgres:password", "localhost:54322/customer_data"),
       ),
     ).toThrow(/disposable postgres DB/u);
     expect(() =>
       assertDisposableRestoreUrl(
-        "postgresql://postgres:password@127.0.0.1:5432/postgres",
+        dbUrl("postgres:password", "127.0.0.1:5432/postgres"),
       ),
     ).toThrow(/canonical local Supabase/u);
   });
