@@ -1,5 +1,5 @@
-import { describe,it,expect } from "vitest";
-import { readPosRecovery,savePosDraft,beginPosOperation,clearPosOperation,advancePosOutcome,emptyPosDraft,posKey } from "./recovery";
+import { describe,it,expect,vi } from "vitest";
+import { readPosRecovery,savePosDraft,beginPosOperation,clearPosOperation,advancePosOutcome,emptyPosDraft,posKey,PosRecoveryDamaged,setAsideDamagedPosRecovery } from "./recovery";
 import { actorUserId,scope,observe,receipt,id } from "./fixtures.test-helper";
 function storage(){const map=new Map<string,string>();return{getItem:(k:string)=>map.get(k)??null,setItem:(k:string,v:string)=>{map.set(k,v);}};}
 /** A draft typed before the send, stored the way the form stores it. */
@@ -31,5 +31,41 @@ describe("persistent scoped POS attempts",()=>{
   const s=storage(),blank={actorUserId,scope,draft:emptyPosDraft(),journal:null},journal={request:observe,label:"Till 42",status:"uncertain" as const};const theirs=JSON.stringify({...blank,journal:{...journal,label:"Another tab"}});
   let swap=false;const racing={setItem:(k:string,v:string)=>{s.setItem(k,v);swap=true;},getItem:(k:string)=>{const v=s.getItem(k);if(swap){swap=false;s.setItem(k,theirs);}return v;}};
   expect(beginPosOperation({...blank,journal},null,racing)).toBeNull();expect(readPosRecovery(actorUserId,scope,s).journal?.label).toBe("Another tab");
+ });
+});
+
+describe("a damaged stored sales record",()=>{
+ function full(){const map=new Map<string,string>();return{map,getItem:(k:string)=>map.get(k)??null,setItem:(k:string,v:string)=>{map.set(k,v);},removeItem:(k:string)=>{map.delete(k);}};}
+ const key=posKey(actorUserId,scope);
+ it.each(["corrupt","","{}",JSON.stringify({actorUserId})])("is told apart from storage that can't be used (%j)",raw=>{
+  const s=full();s.setItem(key,raw);expect(()=>readPosRecovery(actorUserId,scope,s)).toThrow(PosRecoveryDamaged);
+  expect(()=>readPosRecovery(actorUserId,scope,null as never)).toThrow("storage_unavailable");
+  expect(()=>readPosRecovery(actorUserId,scope,{getItem:()=>{throw new Error("blocked");},setItem:()=>{}})).not.toThrow(PosRecoveryDamaged);
+ });
+ it("is set aside only after a copy reads back identical, and a fresh record then reads as empty",()=>{
+  const s=full();s.setItem(key,"corrupt");const done=setAsideDamagedPosRecovery(actorUserId,scope,s);
+  if(done.status!=="set_aside")throw new Error("expected the record to be set aside");
+  expect(done.backupKey.startsWith(`${key}:damaged:`)).toBe(true);expect(s.getItem(done.backupKey)).toBe("corrupt");expect(s.getItem(key)).toBeNull();
+  expect(readPosRecovery(actorUserId,scope,s).journal).toBeNull();
+ });
+ it("keeps every earlier copy when two are set aside in the same instant",()=>{
+  const s=full();vi.spyOn(Date,"now").mockReturnValue(1000);try{
+   s.setItem(key,"first");const a=setAsideDamagedPosRecovery(actorUserId,scope,s);s.setItem(key,"second");const b=setAsideDamagedPosRecovery(actorUserId,scope,s);
+   if(a.status!=="set_aside"||b.status!=="set_aside")throw new Error("expected both to be set aside");
+   expect(a.backupKey).not.toBe(b.backupKey);expect(s.getItem(a.backupKey)).toBe("first");expect(s.getItem(b.backupKey)).toBe("second");
+  }finally{vi.restoreAllMocks();}
+ });
+ it("leaves the record untouched when the copy can't be written or doesn't read back the same",()=>{
+  const writes=full();writes.setItem(key,"corrupt");const refuse={...writes,setItem:()=>{throw new Error("full");}};
+  expect(setAsideDamagedPosRecovery(actorUserId,scope,refuse)).toEqual({status:"failed"});expect(writes.getItem(key)).toBe("corrupt");expect([...writes.map.keys()]).toEqual([key]);
+  const altered=full();altered.setItem(key,"corrupt");const garble={...altered,setItem:(k:string,v:string)=>{altered.map.set(k,k===key?v:`${v}!`);}};
+  expect(setAsideDamagedPosRecovery(actorUserId,scope,garble)).toEqual({status:"failed"});expect(altered.getItem(key)).toBe("corrupt");
+ });
+ it("is never set aside when the record reads fine, is missing, or storage can't be used",()=>{
+  const s=full();expect(setAsideDamagedPosRecovery(actorUserId,scope,s)).toEqual({status:"not_damaged"});
+  seeded({draft:{...emptyPosDraft(),sourceRef:"Kept"}},s);const raw=s.getItem(key);
+  expect(setAsideDamagedPosRecovery(actorUserId,scope,s)).toEqual({status:"not_damaged"});expect(s.getItem(key)).toBe(raw);expect(s.map.size).toBe(1);
+  expect(setAsideDamagedPosRecovery(actorUserId,scope,null)).toEqual({status:"failed"});
+  expect(setAsideDamagedPosRecovery(actorUserId,scope,{...s,getItem:()=>{throw new Error("blocked");}})).toEqual({status:"failed"});
  });
 });
