@@ -298,12 +298,25 @@ not change.
 
 - **App and database can go in either order,** forward and back. The down file puts the old lookup back.
 
+### Migration 0193 on a database in use
+
+0193 puts one new function in front of the correction command (reverse or replace a delivery) and keeps the old one behind it
+under a new name. It adds two private helper functions and changes the assistant's check of a counted delivery to see a person's
+count as well. It adds no table and changes no right or stored row, and the app does not change: the refusal is the one the
+screen already shows for a delivery that cannot be corrected. A delivery that any standing count includes can no longer be taken
+back or replaced; the person counts the difference instead. This is the safe default. If the owner would rather let a counted
+delivery be corrected, that needs a different design, because the correction would also have to restate the count.
+
+- **App and database can go in either order,** forward and back. The down file puts the old command and check back.
+- **Known limit:** a delivery that was counted and then replaced before 0193 leaves a replacement no count includes, so it can
+  still be corrected; counting it closes that.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191` and `0192`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192` and `0193`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
