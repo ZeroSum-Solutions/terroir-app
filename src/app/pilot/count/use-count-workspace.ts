@@ -290,7 +290,8 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
     } catch { setStorageBlocked(true); setNotice({ message: "The count saved on this device changed, so a new count can’t start. Reload the page.", tone: "risk" }); }
   }
   /**
-   * The database checks only the deliveries in this count. The bottles outside it, which a person may have taken off a
+   * The database checks the deliveries in this count, and refuses the count when other stock of the same wine at the same
+   * place moved after it began. The bottles outside it, which a person may have taken off a
    * whole-shelf number, are read again here: when they changed, nothing is sent and those lines lose their tick.
    */
   async function outsideStillAsShown(current: CountForm): Promise<boolean> {

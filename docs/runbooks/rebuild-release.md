@@ -285,6 +285,9 @@ the place after it began, or when a newer count stands. Nothing is written for a
 - **Run the down file before an older app goes back,** for the same reason. The down file puts the old commands back and
   drops the table. A count begun under 0191 is then passed on unchecked, as one begun before it was.
 - **A tab opened before the new app needs a reload** to show the plain reason.
+- **The turn-taking is checked by two suites.** `src/test/contracts/count-moved-stock-locks.test.ts` reads the migrations and needs no
+  database. `src/adapters/pilot/count-moved-stock-live.test.ts` needs the local stack and runs through `pnpm verify:phase`: it holds the
+  venue row from a third connection and shows each stock command waiting for it, then races two counts. A skip is not a pass.
 
 ## Release approval checklist
 

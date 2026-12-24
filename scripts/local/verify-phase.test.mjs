@@ -327,7 +327,7 @@ test("only the verified transport modules are exempt from the marker scan, by ex
 const ADMITTED_LIVE_SUITES = ["src/adapters/agents/context/agent-context-live.test.ts", "src/adapters/agents/context/agent-context-entities-live.test.ts",
   "src/adapters/agents/tools/agent-tools-live.test.ts", "src/adapters/agents/tools/stock-summary-live.test.ts",
   "src/adapters/pilot/agent/agent-viewer-live.test.ts",
-  "src/adapters/pilot/operation-lookup-live.test.ts", "src/adapters/pilot/undo-before-count-live.test.ts",
+  "src/adapters/pilot/operation-lookup-live.test.ts", "src/adapters/pilot/undo-before-count-live.test.ts", "src/adapters/pilot/count-moved-stock-live.test.ts",
   "src/lib/pilot/scope-context-bounds-live.test.ts", "src/test/fixtures/pilot-fresh-live.test.ts", "src/test/fixtures/live-journal-live.test.ts"];
 
 test("the repository's live suites: the shared-fixture ones run, the legacy ones are withheld", () => {
