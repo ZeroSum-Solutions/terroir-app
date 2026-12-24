@@ -124,6 +124,7 @@ export const PROPOSAL_ERROR_CODES = [
   "AGENT_COUNT_BASIS_CHANGED",
   "AGENT_COUNT_UNDO_UNAVAILABLE",
   "AGENT_COUNT_NOT_EXECUTED",
+  "PHYSICAL_COUNT_DELIVERY_REVERSED",
 ] as const;
 export type ProposalErrorCode = (typeof PROPOSAL_ERROR_CODES)[number];
 
@@ -158,6 +159,7 @@ const FAILURE_MESSAGES: Partial<Record<ProposalErrorCode, string>> = {
   AGENT_COUNT_BASIS_CHANGED: "Stock changed after this count was made, so it wasn’t saved. Count again.",
   AGENT_COUNT_UNDO_UNAVAILABLE: "This stock changed after the count, so the count cannot be undone.",
   AGENT_COUNT_NOT_EXECUTED: "Only a confirmed count can be undone.",
+  PHYSICAL_COUNT_DELIVERY_REVERSED: "A delivery in this count was taken back or replaced, so bottles can’t be added to it. Count again without it.",
 };
 
 /** Message for a code, exported so the HTTP layer shows the same sentence. */

@@ -43,6 +43,10 @@ export const FORWARD_SQL_SUITES = [
   "supabase/tests/0187_undo_before_count.sql",
   "supabase/tests/0190_operation_lookup.sql",
   "supabase/tests/0191_count_moved_stock.sql",
+  "supabase/tests/0192_receive_account_unit.sql",
+  "supabase/tests/0193_correct_before_count.sql",
+  "supabase/tests/0194_count_reversed_delivery.sql",
+  "supabase/tests/0195_undo_after_other_place.sql",
   "supabase/tests/0196_ask_count_baseline.sql",
   "supabase/tests/agent_catalog_search.test.sql",
   "supabase/tests/agent_count_proposals.test.sql",
@@ -130,6 +134,18 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
   name: "0191_count_moved_stock", up: "supabase/migrations/0191_count_moved_stock.sql",
   down: "supabase/migrations/down/0191_count_moved_stock.down.sql",
   seed: "supabase/tests/0191_roundtrip_seed.sql", check: "supabase/tests/0191_roundtrip_check.sql",
+}, {
+  name: "0192_receive_account_unit", up: "supabase/migrations/0192_receive_account_unit.sql",
+  down: "supabase/migrations/down/0192_receive_account_unit.down.sql",
+}, {
+  name: "0193_correct_before_count", up: "supabase/migrations/0193_correct_before_count.sql",
+  down: "supabase/migrations/down/0193_correct_before_count.down.sql",
+}, {
+  name: "0194_count_reversed_delivery", up: "supabase/migrations/0194_count_reversed_delivery.sql",
+  down: "supabase/migrations/down/0194_count_reversed_delivery.down.sql",
+}, {
+  name: "0195_undo_after_other_place", up: "supabase/migrations/0195_undo_after_other_place.sql",
+  down: "supabase/migrations/down/0195_undo_after_other_place.down.sql",
 }, {
   name: "0196_ask_count_baseline", up: "supabase/migrations/0196_ask_count_baseline.sql",
   down: "supabase/migrations/down/0196_ask_count_baseline.down.sql",

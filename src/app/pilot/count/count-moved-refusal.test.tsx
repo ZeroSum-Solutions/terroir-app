@@ -33,6 +33,7 @@ const WORDS = {
   PHYSICAL_COUNT_STOCK_MOVED: "Not recorded: stock of this wine at this place changed after you started counting, for example a delivery was entered. Press Discard and reload stock, then Clear this closed count, and count it again.",
   PHYSICAL_COUNT_STALE_CUTOFF: "Not recorded: something in this count changed after you started counting. Press Discard and reload stock, then Clear this closed count, and count it again.",
   PHYSICAL_COUNT_SUPERSEDED: "Not recorded: a newer count of this delivery at this place was recorded after you started. Press Discard and reload stock, then Clear this closed count, and count it again.",
+  PHYSICAL_COUNT_DELIVERY_REVERSED: "Not recorded: a delivery in this count was taken back or replaced, so bottles can’t be added to it. Press Discard and reload stock, then Clear this closed count, and count what is on the shelf.",
 } as const;
 const roots: Root[] = [];
 let sent: string[] = [], answer: Response;

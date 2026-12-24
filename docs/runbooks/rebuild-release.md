@@ -289,6 +289,61 @@ the place after it began, or when a newer count stands. Nothing is written for a
   database. `src/adapters/pilot/count-moved-stock-live.test.ts` needs the local stack and runs through `pnpm verify:phase`: it holds the
   venue row from a third connection and shows each stock command waiting for it, then races two counts. A skip is not a pass.
 
+### Migration 0192 on a database in use
+
+0192 replaces the inner receiving command with the same text and one added condition: the outside account of a delivery is
+looked up with its unit (package). Before it, a business that had opened a bottle had two outside accounts and the lookup could
+take the millilitre one, so a delivery or its correction was refused. It leaves every table, right and stored row as it was, and the app does
+not change.
+
+- **App and database can go in either order,** forward and back. The down file puts the old lookup back.
+
+### Migration 0193 on a database in use
+
+0193 puts one new function in front of the correction command (reverse or replace a delivery) and keeps the old one behind it
+under a new name. It adds two private helper functions and changes the assistant's check of a counted delivery to see a person's
+count as well. It adds no table and changes no right or stored row, and the app does not change: the refusal is the one the
+screen already shows for a delivery that cannot be corrected. A delivery that any standing count includes can no longer be taken
+back or replaced; the person counts the difference instead. This is the safe default. If the owner would rather let a counted
+delivery be corrected, that needs a different design, because the correction would also have to restate the count.
+
+- **App and database can go in either order,** forward and back. The down file puts the old command and check back.
+- **Take 0195 back before 0193.** 0195 calls the helper that the 0193 down file drops, and the database does not stop that drop, so
+  rolling 0193 back alone while 0195 is in place leaves the undo check failing with "function does not exist". Roll back in reverse
+  order: 0195, then 0194, then 0193.
+- **A retry waits for the first call.** A reverse or replace takes the person's grants, then the business, then the venue, before it
+  looks at whether its key was used (the order the command itself takes them), so a retry of a correction that is still running
+  waits for it and is answered with the stored answer, also when a count of that delivery was recorded in between.
+- **Known limit:** a delivery that was counted and then replaced before 0193 leaves a replacement no count includes, so it can
+  still be corrected; counting it closes that.
+
+### Migration 0194 on a database in use
+
+0194 puts one new function in front of the count command and keeps the old one behind it under a new name. It adds one private
+helper function, no table, and changes no right or stored row. A count that would add bottles to a delivery that was taken back
+or replaced is refused with `PHYSICAL_COUNT_DELIVERY_REVERSED`, and nothing is written for it. A count that lowers such a
+delivery or finds it at zero is recorded as before.
+
+- **The new app goes out before 0194.** An app from before it doesn't know the new reason: it reads it as "could not be
+  confirmed" and keeps offering "Check and send again", and every resend is refused again. The way out is the new app and a
+  reload of the tab.
+- **Run the down file before an older app goes back,** for the same reason. The down file puts the 0191 count command back.
+
+### Migration 0195 on a database in use
+
+0195 renames the 0172 check that decides whether an assistant's count can be undone and puts a new one in front of it. It adds one
+private helper function, no table, and changes no right or stored row. The undo is refused with `AGENT_COUNT_UNDO_UNAVAILABLE`
+when a count of the same delivery at another place stands that was recorded after the assistant's count. That code, and the
+screen words for it, are already in the app: the app can go out before or after 0195, and a screen opened before it may still
+show "Undo" once for a count that is no longer open; pressing it is refused with those words.
+
+- **Open bottles count too.** A count of open bottles, or of bottles and sealed places, is checked by the places its bottles are at.
+  The undo is also closed for a count that names a delivery that was taken back, because the count command (0194) would refuse
+  to raise that delivery again.
+- **Known limit:** the order of the two counts is the order of their commit stamps. The stamp is taken from the clock after the
+  venue lock, so it follows the order the commands ran in; a clock set back between the two counts can hide one.
+- **Run the down file to take it back:** the undo is then open again for those counts, as before 0195.
+
 ### Migration 0196 on a database in use
 
 0196 does for the assistant's counts what 0191 does for a person's, from the moment the number is proposed and not only
@@ -308,7 +363,7 @@ counted bottles themselves changed. Nothing is written to stock, and the person 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191` and `0196`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195` and `0196`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.

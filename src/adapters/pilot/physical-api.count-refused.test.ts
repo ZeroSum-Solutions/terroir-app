@@ -21,8 +21,8 @@ beforeEach(() => mocks.rpc.mockReset());
 
 /** The database refuses a sealed count that can no longer be true (0191); the browser reads the code in the 409 body. */
 describe("a count the database refuses with PT409", () => {
-  it.each(["PHYSICAL_COUNT_STOCK_MOVED", "PHYSICAL_COUNT_SUPERSEDED"])("%s reaches the browser as a 409 with its code", async (message) => {
-    mocks.rpc.mockResolvedValue({ data: null, error: { code: "PT409", message } });
+  it.each([["PHYSICAL_COUNT_STOCK_MOVED", "PT409"], ["PHYSICAL_COUNT_SUPERSEDED", "PT409"], ["PHYSICAL_COUNT_DELIVERY_REVERSED", "22023"]])("%s reaches the browser as a 409 with its code", async (message, errorCode) => {
+    mocks.rpc.mockResolvedValue({ data: null, error: { code: errorCode, message } });
     const response = await physicalPost(new Request("http://terroir.test/api/pilot/count", { method: "POST", body: BODY }), ["count"]);
     expect(mocks.rpc).toHaveBeenCalledWith("pilot_commit_count", expect.objectContaining({ p_command: expect.objectContaining({ kind: "physical_count" }) }));
     expect(response.status).toBe(409);
