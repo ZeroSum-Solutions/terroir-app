@@ -245,18 +245,40 @@ function openAfter(resolved: ResolvedRequest, reply: string): Pending | null {
   return { request, question, reply, listed, earlier: kept, refused: refused.filter((label) => !shown.has(label)), ...(settled === undefined ? {} : { accepted: settled }) };
 }
 
+/** What a request prepared for checking said, as the turn words it. */
+const PREPARED = /^Here’s a (?:count|delivery) /;
+/** "Make it 3", "actually 3": a new amount for the request that was just prepared. A bare number is not enough. */
+const AMENDS = /\b(?:make|change|set|actually|should|instead|mean|meant|no)\b/i;
+
+/** The request that was just prepared, said again with a new amount. Null when the message is not that. */
+function amended(done: Joinable, text: string): Joinable | null {
+  // Another verb is another job: "actually I received 3" after a count is a delivery.
+  if ((done.kind === "count" ? RECEIVED : COUNTED).test(text)) return null;
+  const said = AMENDS.test(text) ? bareAmount(spellNumbers(withoutThanks(text), true)) : null;
+  // A year is no amount unless it has a unit; a lot or bottle code ("000302") never is.
+  if (!said || (said.unit === null && isYear(said.value)) || /^-?0\d/.test(said.value) || !Number.isInteger(Number(said.value))) return null;
+  const { intent } = done;
+  // A bare number over 99 is a code or a size ("750") unless it was said as "make it ...".
+  if (said.unit === null && intent.unit !== "ml" && Number(said.value) > 99 && !/\bit\b/i.test(text)) return null;
+  const unit = intent.unit === "ml" ? "ml" : "bottle";
+  if ((said.unit !== null && said.unit !== unit) || (done.kind === "receive" && done.intent.unit !== "bottle")) return null;
+  return { ...done, before: undefined, intent: withQuantity(intent, said) } as Joinable;
+}
+
 /** Replays the conversation's own words up to the latest message. Null when nobody has said anything. */
 export function resolveRequest(messages: readonly ModelMessage[]): ResolvedRequest | null {
   const last = latestUserIndex(messages);
   if (last < 0) return null;
-  let pending: Pending | null = null;
+  let pending: Pending | null = null, done: Joinable | null = null;
   for (let index = 0; index < last; index += 1) {
     if (messages[index].role !== "user") continue;
     let reply = "";
     for (let after = index + 1; messages[after].role !== "user"; after += 1) {
       if (messages[after].role === "assistant" && messages[after].callId === undefined) reply = messages[after].text;
     }
-    pending = openAfter(resolveOne(messages[index].text, pending), reply);
+    const resolved: ResolvedRequest = (!pending && done ? amended(done, messages[index].text) : null) ?? resolveOne(messages[index].text, pending);
+    pending = openAfter(resolved, reply);
+    done = pending === null && (resolved.kind === "count" || resolved.kind === "receive") && PREPARED.test(reply) ? resolved : null;
   }
-  return resolveOne(messages[last].text, pending);
+  return (!pending && done ? amended(done, messages[last].text) : null) ?? resolveOne(messages[last].text, pending);
 }

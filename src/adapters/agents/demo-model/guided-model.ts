@@ -10,6 +10,7 @@ import { handleDeliveriesStep } from "./lookups/deliveries";
 import { handleDescribeStep } from "./lookups/describe";
 import { isOffered } from "./lookups/run-lookup";
 import type { StockIntent } from "./parse-intent";
+import { redirectText } from "./redirect";
 import { handleReceivingStep } from "./receiving";
 import { CATALOG_TOOL_NAME, missingReceiveCapabilities } from "./receiving/receiving-handler";
 import { readCurrentTurnStock } from "./stock-reader";
@@ -102,6 +103,7 @@ function handleCountStep(input: ModelInput, request: CountRequest): ModelStep {
 /** A request that needs nothing said before it. */
 function answerAlone(input: ModelInput, request: StandsAlone): ModelStep {
   switch (request.kind) {
+    case "redirect": return { kind: "say", text: redirectText(request.job) };
     case "help": return { kind: "say", text: helpText(input) };
     case "variance": return handleVarianceStep(input);
     case "receive_unnamed": return { kind: "say", text: "Say which wine arrived, such as “Receive 6 bottles of Nebbiolo”. No delivery was prepared." };

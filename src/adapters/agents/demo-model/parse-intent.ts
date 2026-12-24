@@ -62,8 +62,20 @@ const ML_SIZE = /^\s*(?:bottles?|btls?)\b|\b(?:bottles|btls|sealed|unopened|clos
 const YEAR_WORD = /(\b(?:19|20)\d{2}\s+)(?:vintage|release)\b(?=\s*(?:of\s+(?:this|that|these|it)\b|[.,;!?]|$))/gi;
 const HELP_PREFIX = /^\s*(?:help|hi|hello|hey|thanks|thank\s+you|\?)\b/i;
 const UNSUPPORTED_ACTION = /^\s*(?:order|transfer|delete|remove|pour|open|close|undo|confirm|reject)\b/i;
-const STOCK_SIGNAL = /\b(?:stock|inventory|on\s+hand|how\s+many|how\s+much|what(?:'s|s|\s+is)\s+here|what\s+do\s+we\s+have|do\s+we\s+have|any\b.+\bleft|in\s+bin|in\s+rack|in\s+cellar|in\s+bar|at\s+bin|at\s+rack|at\s+cellar|at\s+bar|bin|rack|cellar|bar|wine|wines|bottle|bottles|sealed|open|packages?|lots?|count)\b/i;
+const STOCK_SIGNAL = /\b(?:what(?:['’]?s|\s+is)\s+in\s+(?!stock\b|here\b)|stock|inventory|on\s+hand|how\s+many|how\s+much|what(?:'s|s|\s+is)\s+here|what\s+do\s+we\s+have|do\s+we\s+have|any\b.+\bleft|in\s+bin|in\s+rack|in\s+cellar|in\s+bar|at\s+bin|at\s+rack|at\s+cellar|at\s+bar|bin|rack|cellar|bar|wine|wines|bottle|bottles|sealed|open|packages?|lots?|count)\b/i;
 const OPEN_ONLY = /\bopen\b/i;
+/** "Open Road Syrah": a capitalised word after "Open" is a name, and "open" is a word in it. "Open bottles" and "open wines" are the state. */
+const OPEN_WORD = /\bOpen\s+([A-Z]\w*)/g;
+const OPEN_STATE_WORDS = new Set(["bottle", "bottles", "wine", "wines", "one", "ones", "stock", "package", "packages", "lot", "lots"]);
+/** A question about stock, where "Open Road" can only be a wine. Said as an order, "Open Nebbiolo" is a job. */
+const NAME_FRAME = /\?\s*$|\b(?:do\s+we\s+have|have\s+we|how\s+(?:many|much)|in\s+stock|on\s+hand|is\s+there|are\s+there|any|what|which|show|find|stock\s+of|left)\b/i;
+/** "Open" followed by a capitalised word that is not a state word, in any case ("Open Bottles" is the state). */
+export function openNamed(text: string): boolean {
+  return [...text.matchAll(OPEN_WORD)].some((found) => !OPEN_STATE_WORDS.has(found[1].toLowerCase()));
+}
+export const openNamedInQuestion = (text: string) => openNamed(text) && NAME_FRAME.test(text);
+/** Whether "Open <Word>" at the start of a message is an order and not a name. Used by the redirect. */
+export const isOpenOrder = (text: string) => !NAME_FRAME.test(text);
 const NOT_OPEN_ONLY = /\b(?:sealed|unopened|closed)\b/i;
 const THIS_REF = /\b(?:this|selected|current)\b/i;
 const PLACE_CLAUSE = /\b(?:in|at)\s+(?!the\s+bottle\b|this\s+bottle\b|bottle\b|stock\b|hand\b|total\b)([^?,.;!]+)$/i;
@@ -82,7 +94,8 @@ export function normalizeText(text: string): string {
 export function tokenize(text: string): string[] {
   const normalized = normalizeText(text);
   if (!normalized) return [];
-  return normalized.split(" ").filter((word) => word.length > 0 && !STOP_WORDS.has(word));
+  const keep = openNamed(text) ? "open" : undefined;
+  return normalized.split(" ").filter((word) => word.length > 0 && (word === keep || !STOP_WORDS.has(word)));
 }
 
 export function tokenizePlace(text: string): string[] {
@@ -140,7 +153,7 @@ export function parseGuidedIntent(raw: string): GuidedIntent {
     }
   }
 
-  if (HELP_PREFIX.test(trimmed) || /\bwhat\s+can\s+you\s+do\b/i.test(trimmed) || UNSUPPORTED_ACTION.test(trimmed)) {
+  if (HELP_PREFIX.test(trimmed) || /\bwhat\s+can\s+you\s+do\b/i.test(trimmed) || (UNSUPPORTED_ACTION.test(trimmed) && !openNamedInQuestion(trimmed))) {
     return { kind: "help" };
   }
 
@@ -157,7 +170,7 @@ export function parseGuidedIntent(raw: string): GuidedIntent {
       wineTokens: tokenize(winePart),
       placeTokens: tokenizePlace(placePart),
       isThisRef: THIS_REF.test(trimmed),
-      openOnly: OPEN_ONLY.test(trimmed) && !NOT_OPEN_ONLY.test(trimmed),
+      openOnly: OPEN_ONLY.test(trimmed) && !NOT_OPEN_ONLY.test(trimmed) && !openNamed(trimmed),
     };
   }
 

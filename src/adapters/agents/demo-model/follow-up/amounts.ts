@@ -13,7 +13,7 @@ const UNIT_WORD = "(?:bottles?|btls?|cans?|kegs?|bag[\\s-]*in[\\s-]*box(?:es)?|b
 const UNIT = `(?:sealed\\s+)?(${UNIT_WORD})`;
 /** Words that open a correction: "no, it was 6 bottles". */
 const LEAD = "(?:(?:yes|yeah|yep|no|ok|okay|actually|sorry|but|and|oh|only|just|i\\s+mean|i\\s+meant)\\b[\\s,]*)*";
-const SAID = "(?:it\\s+was|it\\s+is|it['’]?s|that\\s+was|there\\s+(?:were|are)|make\\s+it|we\\s+got|(?:i\\s+|we\\s+)?(?:counted|received))\\s+(?:(?:just|only)\\s+)?";
+const SAID = "(?:it\\s+was|it\\s+is|it['’]?s|that\\s+was|there\\s+(?:were|are)|make\\s+it|(?:change|set)\\s+it\\s+to|(?:it\\s+)?should\\s+be|we\\s+got|(?:i\\s+|we\\s+)?(?:counted|received))\\s+(?:(?:just|only)\\s+)?";
 
 const CLEAR = new RegExp(`^\\s*${LEAD}(${SAID})?${NUMBER}\\s*${UNIT}\\s*(?:(?:of\\b|,)|(?=(?:in|at|from)\\b)|(?=[\\s.!]*$))(.*)$`, "i");
 const BARE = new RegExp(`^\\s*${LEAD}(?:${SAID})?${NUMBER}\\s*(?:${UNIT})?\\s*(?:in\\s+all|in\\s+total)?[\\s.!]*$`, "i");
