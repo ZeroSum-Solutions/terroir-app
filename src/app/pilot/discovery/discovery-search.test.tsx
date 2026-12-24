@@ -11,6 +11,7 @@ vi.mock("motion/react", () => {
   };
   return { motion: { button: element("button"), section: element("section"), span: element("span") } };
 });
+import { emitProposalChanged } from "@/lib/pilot/assistant-events";
 import { AdviceResult } from "./advice-panel";
 import { DiscoveryClient } from "./discovery-client";
 
@@ -172,12 +173,11 @@ describe("a stock check that failed", () => {
   });
   it("leaves a different notice alone when the search changes", async () => {
     await failCheck();
-    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => init?.method === "POST"
-      ? Response.json({ scope, packageId: lightWhite.packageId, checkedAt: "2026-10-11T12:00:00Z", available: false, sealedPackages: 0, openBottles: 0, destination: null, seller: "unavailable" })
-      : Response.json({ ...workspace, canAssertFacts: true }));
-    await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === "Check stock again")!.click());
-    expect(container.textContent).toContain("taken off this list");
+    // Stock moving elsewhere cannot be read again: a different notice, set without a new check clearing the failed one.
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => init?.method === "POST" ? new Response("{}", { status: 500 }) : Response.json({ message: "x" }, { status: 503 }));
+    await act(async () => emitProposalChanged({ businessId: scope.tenantId, venueId: scope.venueId! }));
+    expect(container.textContent).toContain("may be out of date");
     await search("a");
-    expect(container.textContent).toContain("taken off this list");
+    expect(container.textContent).toContain("may be out of date");
   });
 });

@@ -45,7 +45,9 @@ function LiveCellarView({ data, refresh, readState }: { data: StockWorkspace; re
   const query = scopeQuery({ businessId: tenantId, venueId });
   // When the check itself fails the links stay: each screen checks again and explains.
   const offered = (state: typeof service) => state === "allowed" || state === "unavailable";
-  const again = <RedButton tone="field" className="mt-3 w-full" onClick={refresh}>Refresh stock</RedButton>;
+  const refreshing = readState === "refreshing";
+  // A second tap would only abort the read under way and start it again.
+  const again = <RedButton tone="field" className="mt-3 w-full disabled:opacity-60" onClick={refresh} disabled={refreshing} aria-busy={refreshing}>Refresh stock</RedButton>;
 
   if (!view) return <section className="px-5 py-10 lg:px-10 lg:py-24">
     <h1 className="rf-display text-5xl font-extrabold leading-[0.95] tracking-tight lg:text-7xl">Stock changed</h1>
@@ -77,7 +79,8 @@ function LiveCellarView({ data, refresh, readState }: { data: StockWorkspace; re
     {place ? <RedSheet title={place.count === null ? place.label : `${place.label}, ${place.count.toLocaleString("en-US")} sealed`} close={() => setPlaceId(null)}>
       {place.unsettled ? <p className="mt-2 text-base font-semibold">Stock here changed while it was loading. Refresh before you rely on it.</p>
         : place.count === null ? <p className="mt-2 text-base">Some sealed bottles here have not been counted.</p> : null}
-      {aged && !place.unsettled ? <p role="status" className="mt-2 text-base font-semibold">This may be out of date.</p> : null}
+      {refreshing ? <p role="status" className="mt-2 text-base font-semibold">Refreshing…</p> : null}
+      {aged && !refreshing && !view.unsettled ? <p role="status" className="mt-2 text-base font-semibold">This may be out of date.</p> : null}
       {view.unsettled && !place.unsettled ? <p role="status" className="mt-2 text-base font-semibold">Some stock changed while this was loading.</p> : null}
       {freshness === "unavailable" && !view.unsettled && !aged ? <p role="status" className="mt-2 text-base font-semibold">Stock time unknown.</p> : null}
       {needsRefresh ? again : null}

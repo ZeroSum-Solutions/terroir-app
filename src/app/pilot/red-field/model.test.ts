@@ -62,14 +62,17 @@ describe("live cellar", () => {
     const lots = Array.from({ length: 12 }, (_, index) => lot(id(30 + index), `Rack ${String(index).padStart(2, "0")}`, index + 1));
     const data = stock([located(100, "open", id(31), "Rack 01")], lots);
     const stringify = vi.spyOn(JSON, "stringify");
-    const view = liveCellar(data)!;
-    const reads = stringify.mock.calls.length;
-    stringify.mockRestore();
+    let view: ReturnType<typeof liveCellar>;
+    let reads: number;
+    try {
+      view = liveCellar(data);
+      reads = stringify.mock.calls.length;
+    } finally { stringify.mockRestore(); }
     // Twelve places over twelve rows: a read per place would be well over a hundred.
     expect(reads).toBeLessThan(60);
-    expect(view.places.map((place) => [place.label, place.count, place.wines.length])).toEqual(
+    expect(view!.places.map((place) => [place.label, place.count, place.wines.length])).toEqual(
       lots.map((item, index) => [item.locationLabel, index + 1, 1]).reverse());
-    expect(view.sealed).toBe(78);
+    expect(view!.sealed).toBe(78);
   });
   it("names the vintage only when it is known", () => {
     expect(wineTitle(identity)).toBe("Cuvée 2021");
