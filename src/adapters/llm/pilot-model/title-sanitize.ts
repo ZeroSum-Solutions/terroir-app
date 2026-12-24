@@ -19,6 +19,9 @@ const TOOL_DATA_CLASS: Readonly<Record<string, AllowedDataClass>> = {
   recent_receiving: "stock_summary",
   receiving_recent: "stock_summary",
   find_wines: "wine_facts",
+  losses_summary: "stock_summary",
+  open_bottle_age: "stock_summary",
+  venue_overview: "stock_summary",
 };
 
 export const DENIED_FACT_LABEL_TOKENS = [

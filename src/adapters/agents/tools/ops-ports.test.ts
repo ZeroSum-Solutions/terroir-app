@@ -1,0 +1,77 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { ToolScope } from "@/domains/agents/tools";
+import { readPilotLosses } from "@/adapters/pilot/losses-read";
+import { readBottleOpenings } from "@/adapters/pilot/open-bottle-age";
+import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
+import { readVenuePlaces } from "@/adapters/pilot/venue-places";
+import { createAgentReadToolRegistry, createAgentToolPorts } from "./index";
+
+vi.mock("@/adapters/pilot/losses-read", () => ({ readPilotLosses: vi.fn() }));
+vi.mock("@/adapters/pilot/open-bottle-age", () => ({ readBottleOpenings: vi.fn() }));
+vi.mock("@/adapters/pilot/venue-places", () => ({ readVenuePlaces: vi.fn() }));
+
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const scope: ToolScope = { businessId: id(1), venueId: id(2), actorId: id(11), actorUserId: id(10) };
+const custody = { actorId: id(11), tenantId: id(1), venueId: id(2) };
+const NOW = new Date("2026-06-15T12:00:00.000Z");
+const client = {} as ReceivingDb;
+const stockIdentity = { wineId: id(101), packageId: id(201), producerName: "Producer 1", wineName: "Cuvee 1",
+  vintageKind: "year" as const, vintageYear: 2020, volumeMl: 750, countryCode: null };
+
+beforeEach(() => vi.resetAllMocks());
+
+describe("ops read ports", () => {
+  it("reads losses with the caller's own id and scope, and names quantities as volumeMl", async () => {
+    vi.mocked(readPilotLosses).mockResolvedValue({
+      version: 1, actorUserId: id(10), scope: custody, from: "2026-06-01T00:00:00.000Z", to: "2026-06-15T12:00:00.000Z",
+      entryCount: 1, truncated: false,
+      totals: [{ kind: "write_off", reason: "corked", entries: 1, wholeBottles: 1, amountMl: 750 }],
+      entries: [{ kind: "write_off", reason: "corked", eventId: id(300), bottleId: id(501), note: "typed", occurredAt: "2026-06-10T10:00:00.000Z",
+        amountMl: 750, wholeBottle: true, identity: stockIdentity }],
+    } as never);
+    const range = { from: "2026-06-01T00:00:00.000Z", to: "2026-06-15T12:00:00.000Z", limit: 50 };
+    const snapshot = await createAgentToolPorts(client, () => NOW).losses!.readLosses(scope, range);
+    expect(readPilotLosses).toHaveBeenCalledWith(client, id(10), custody, range);
+    expect(snapshot).toMatchObject({ businessId: id(1), venueId: id(2), entryCount: 1, observedAt: NOW.toISOString(),
+      totals: [{ kind: "write_off", reason: "corked", volumeMl: 750 }],
+      entries: [{ eventId: id(300), volumeMl: 750, note: "typed", businessId: id(1), venueId: id(2), identity: { wineName: "Cuvee 1" } }] });
+    expect(JSON.stringify(snapshot)).not.toMatch(/amount/i);
+  });
+
+  it("passes a failed losses read up, so the registry reports it as unavailable", async () => {
+    vi.mocked(readPilotLosses).mockRejectedValue(new Error("LOSSES_DENIED"));
+    const registry = createAgentReadToolRegistry(client, () => NOW);
+    const context = {
+      version: 1, actor: { userId: id(10), memberId: id(11), role: "staff", capabilities: ["can_view_catalog"], grantRevision: "g1" },
+      place: { businessId: id(1), venueId: id(2), timezone: "UTC" }, screen: { route: "/pilot/stock" },
+      conversation: { id: "c1", turn: 1 }, limits: { maxToolCalls: 8, maxRows: 50, canSeeCost: false }, policyRevision: "p1",
+    } as never;
+    expect(registry.list(context).map((tool) => tool.name)).toEqual(expect.arrayContaining(["losses_summary", "open_bottle_age", "venue_overview"]));
+    await expect(registry.run(context, "losses_summary", {})).rejects.toMatchObject({ code: "unavailable" });
+  });
+
+  it("reads opening times for the asked bottles in the caller's scope", async () => {
+    vi.mocked(readBottleOpenings).mockResolvedValue([{ bottleId: id(501), openedAt: "2026-06-10T10:00:00.000Z" }, { bottleId: id(502), openedAt: null }]);
+    const read = await createAgentToolPorts(client, () => NOW).openings!.readOpenings(scope, [id(501), id(502)]);
+    expect(readBottleOpenings).toHaveBeenCalledWith(client, custody, [id(501), id(502)]);
+    expect(read.rows).toEqual([
+      { businessId: id(1), venueId: id(2), bottleId: id(501), openedAt: "2026-06-10T10:00:00.000Z" },
+      { businessId: id(1), venueId: id(2), bottleId: id(502), openedAt: null },
+    ]);
+  });
+
+  it("reads places for the signed-in person and keeps the hierarchy links", async () => {
+    vi.mocked(readVenuePlaces).mockResolvedValue({
+      actorUserId: id(10), scope: custody, permissions: { managePlaces: false, placeSealed: false },
+      places: [{ placeId: id(400), parentId: null, kind: "venue", name: "Main", active: true },
+        { placeId: id(401), parentId: id(400), kind: "room", name: "Cellar", active: true }],
+    });
+    const read = await createAgentToolPorts(client, () => NOW).places!.readPlaces(scope);
+    expect(readVenuePlaces).toHaveBeenCalledWith(client, id(10), custody);
+    expect(read.rows).toEqual([
+      { businessId: id(1), venueId: id(2), placeId: id(400), parentId: null, kind: "venue", name: "Main", active: true },
+      { businessId: id(1), venueId: id(2), placeId: id(401), parentId: id(400), kind: "room", name: "Cellar", active: true },
+    ]);
+  });
+});

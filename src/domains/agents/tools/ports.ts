@@ -260,6 +260,40 @@ export interface WineKnowledgeReadPort {
   findWines(scope: ToolScope, query: string): Promise<WineFindings>;
 }
 
+/** What a loss entry is: stock written off, wine wasted from an open bottle, or wine given away. */
+export type LossKind = "write_off" | "waste" | "comp";
+
+/** One recorded loss. `reason` is a fixed reason for a write-off or a comp and null for waste. `note` is free text a person typed. */
+export type LossEntryRow = Scoped & {
+  eventId: string; bottleId: string; kind: LossKind; reason: string | null; note: string | null;
+  occurredAt: string; volumeMl: number; wholeBottle: boolean; identity: WineIdentity;
+};
+/** The database's own total for one kind and reason over the whole period, whatever the list shows. */
+export type LossTotalRow = { kind: LossKind; reason: string | null; entries: number; wholeBottles: number; volumeMl: number };
+export type LossesSnapshot = Scoped & {
+  from: string; to: string; entryCount: number; totals: LossTotalRow[]; entries: LossEntryRow[]; truncated: boolean; observedAt: string;
+};
+export interface LossesReadPort {
+  /** From is included, to is not. At most `limit` entries, the latest ones; totals always cover the whole period. */
+  readLosses(scope: ToolScope, range: { from: string; to: string; limit: number }): Promise<LossesSnapshot>;
+}
+
+/** When one open bottle was opened; null when no opening is on record, which is unknown and never new. */
+export type BottleOpeningRow = Scoped & { bottleId: string; openedAt: string | null };
+export interface BottleOpeningPort {
+  /** One row per bottle asked about, empty ones included. */
+  readOpenings(scope: ToolScope, bottleIds: string[]): Promise<{ rows: BottleOpeningRow[]; observedAt: string }>;
+}
+/** `OPEN_BOTTLE_CHECK_DAYS` of custody, which tool code may not import. A test keeps the two the same. */
+export const TOOL_OPEN_CHECK_DAYS = 3;
+
+export type PlaceKind = "venue" | "room" | "bin";
+export type PlaceRow = Scoped & { placeId: string; parentId: string | null; kind: PlaceKind; name: string; active: boolean };
+export interface PlacesReadPort {
+  /** Every place of the venue the person may read, switched-off ones included. */
+  readPlaces(scope: ToolScope): Promise<{ rows: PlaceRow[]; observedAt: string }>;
+}
+
 export type ToolPorts = {
   stock: StockReadPort;
   bottles: BottleReadPort;
@@ -268,6 +302,9 @@ export type ToolPorts = {
   catalog: CatalogReadPort;
   variance?: VarianceReadPort;
   wineKnowledge?: WineKnowledgeReadPort;
+  losses?: LossesReadPort;
+  openings?: BottleOpeningPort;
+  places?: PlacesReadPort;
   now: () => Date;
 };
 
