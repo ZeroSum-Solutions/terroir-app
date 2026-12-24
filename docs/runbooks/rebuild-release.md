@@ -293,7 +293,7 @@ the place after it began, or when a newer count stands. Nothing is written for a
 
 0192 replaces the inner receiving command with the same text and one added condition: the outside account of a delivery is
 looked up with its unit (package). Before it, a business that had opened a bottle had two outside accounts and the lookup could
-take the millilitre one, so a delivery or its correction was refused. It changes no table, right or stored row, and the app does
+take the millilitre one, so a delivery or its correction was refused. It leaves every table, right and stored row as it was, and the app does
 not change.
 
 - **App and database can go in either order,** forward and back. The down file puts the old lookup back.
