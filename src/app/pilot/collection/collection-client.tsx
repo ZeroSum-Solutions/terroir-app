@@ -224,7 +224,8 @@ function CollectionWorkspaceView({ data, refresh, available }: {
         e.preventDefault();
         setNotice("Keep this page open until your change is saved on this device.");
     } }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [operation.blocked, detailBlocked, detailUnreadable]);
-    useEffect(() => { if (!file) return; const guard = (e: Event) => { if (e.defaultPrevented) return; e.preventDefault(); setNotice(PHOTO_HELD); }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [file]);
+    // While the form can’t be used the photo can’t be removed either, so it must not hold anyone on the page.
+    useEffect(() => { if (!file || !available) return; const guard = (e: Event) => { if (e.defaultPrevented) return; e.preventDefault(); setNotice(PHOTO_HELD); }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [file, available]);
     useEffect(() => { if (!operation.pending && !file)
         return; const guard = (e: BeforeUnloadEvent) => e.preventDefault(); window.addEventListener("beforeunload", guard); return () => window.removeEventListener("beforeunload", guard); }, [operation.pending, file]);
     async function submit(command: CollectionCommand) { if (!accessCurrent() || locked)

@@ -62,6 +62,16 @@ The other open drafts are parked. Each one says why at the top of its descriptio
   full identity matches.
 - Ask stops a link that would lose what was typed in it. The browser's own back button can't be
   stopped that way.
+- Work typed in Ask is still lost without a question in three places: "Change venue" inside Ask,
+  the plain links to home on Team, Set up, Today and a refused Collection, and a rejection note
+  when "New chat" is pressed. Send the links through `requestWorkspaceNavigation` and ask first in
+  the other two.
+- In Collection, removing a photo before its retry succeeds leaves the date and kind you chose, so
+  the next bottle asks about unsent work that is already saved.
+- In Cellar, an open rack covers the notice that stock may be out of date, a failed refresh with no
+  time from the server offers no "Refresh stock", and a count of a million clips on a narrow phone.
+- In Discover, a failed stock check stays on screen after the search or filter changes.
+- On Start, a click meant for a new tab still asks about work typed in Ask.
 - In Settings, an unsaved venue edit or a typed team email is lost on a venue switch.
 - Cellar reads each place from the whole stock list, which is slow for a venue with very many places.
 - A personal account that opens `/pilot/cellar` by its address finds nothing there: it is for venues.
@@ -73,6 +83,7 @@ In the sample tour (`/pilot/tour`) only:
 - Changing the starting point drops a question that was not sent.
 - The strip that offers Undo covers part of the heading on a very short phone.
 - "Show another" drops the keyboard focus, and the confirm step shows no ring and names no wine.
+- "Pour - 20 ml", with a space after the minus, is read as 20 ml.
 - A bottle that is too young still offers "Open one", staff answers promise prices that aren't
   shown, and Discover can say how much is left in an open bottle.
 

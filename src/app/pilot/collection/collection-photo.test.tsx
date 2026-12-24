@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { canonicalCollectionRequest, collectionRequestSchema, type CollectionRequest, type CollectionWorkspace } from "@/domains/pilot/collection/contract";
+import { requestPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { CollectionClient } from "./collection-client";
 
 const id = (n: number) => `00000000-0000-0000-0000-${n.toString().padStart(12, "0")}`;
@@ -12,15 +13,17 @@ const data: CollectionWorkspace = { actorUserId: id(1), scope: { actorId: id(2),
 const recorded = (r: CollectionRequest) => Response.json({ actorUserId: r.actorUserId, scope: r.scope, operationKey: r.operationKey, canonicalRequest: canonicalCollectionRequest(r),
   receipt: { version: 1, kind: "collection", action: "photo", operationKey: r.operationKey, tenantId: r.scope.tenantId, venueId: null, actorId: r.scope.actorId, eventId: id(25), replayed: false, receiptId: id(26), photoId: id(27), bottleId: id(5), objectPath: r.command.kind === "photo" ? r.command.objectPath : "" } });
 const roots: Root[] = [];
+/** How the server answers when the collection is read. */
+let read: () => Response;
 /** How the server answers a photo it is asked to keep. */
 let keep: (request: CollectionRequest) => Response;
 let kept: CollectionRequest[];
 
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  localStorage.clear(); kept = []; keep = recorded;
+  localStorage.clear(); kept = []; keep = recorded; read = () => Response.json(data);
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
-    if (init?.method !== "POST") return Response.json(data);
+    if (init?.method !== "POST") return read();
     const request = collectionRequestSchema.parse(JSON.parse(init.body instanceof FormData ? String(init.body.get("operation")) : String(init.body)));
     if (new Headers(init.headers).get("X-Terroir-Photo-Mode") === "validate") return Response.json({ validated: true, canonicalRequest: canonicalCollectionRequest(request) });
     kept.push(request);
@@ -88,6 +91,23 @@ describe("a photo that was sent", () => {
     await press(container, "Check and send again");
     await settle(() => container.textContent!.includes("Recorded in your collection."));
     expect(kept[1]).toEqual(kept[0]);
+  });
+
+  it("lets a person leave or sign out while the page can't be used, and is still there when it can", async () => {
+    const container = await mount();
+    await choose(container, "first.png");
+    expect(requestWorkspaceNavigation("sign-out")).toBe(false);
+    read = () => Response.json({}, { status: 503 });
+    await act(async () => requestPilotVisibilityCheck());
+    await settle(() => container.textContent!.includes("Your collection didn’t load."));
+    expect(find(container, "Remove photo")!.closest("[hidden]")).not.toBeNull();
+    expect(requestWorkspaceNavigation("sign-out")).toBe(true);
+    expect(leave()).toBe("left");
+    read = () => Response.json(data);
+    await press(container, "Try again");
+    await settle(() => !find(container, "Remove photo")!.closest("[hidden]"));
+    expect(container.textContent).toContain("Not saved yet: first.png");
+    expect(leave()).toBe("stayed");
   });
 
   it("stops asking for a photo to be saved once there is none", async () => {
