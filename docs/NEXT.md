@@ -28,8 +28,8 @@ words or fewer, large rows split by rules, phone first.
 ## Do next, in this order
 
 1. **#241, stock counts and corrections** (migrations 0191 to 0196; it contains #219 and the guards
-   that replace #196). Parked one step from landing: a short independent review of its last two
-   commits. The app goes out before the migrations, and the runbook gives the order. The owner can
+   that replace #196). Parked one step from landing: a short independent review of every
+   commit after `af2e5db8`. The app goes out before the migrations, and the runbook gives the order. The owner can
    still choose to allow correcting a delivery that was already counted; #241 refuses it.
 2. **#230, health questions in Ask.** Not solved. A list of words can't be the gate: each round closed
    the listed examples and left near ones open. Even without a live model, Ask misses "Does Hill Red
