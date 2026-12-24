@@ -53,13 +53,16 @@ function LiveCellarView({ data, refresh, readState }: { data: StockWorkspace; re
     <RedButton onClick={refresh}>Refresh stock</RedButton>
   </section>;
   const place = view.places.find((item) => item.id === placeId);
+  // A failed refresh, or stock with no server time to judge it by, is as much a reason to refresh as old figures.
+  const aged = old || readState === "stale";
+  const needsRefresh = view.unsettled || aged || freshness === "unavailable";
   return <>
     <CellarHero total={view.sealed} label={`Sealed at ${data.context.venueName}`} decor={SHELF}
       card={<>
         <HeroFigures label="Open now" value={bottles(view.open)} note={`${view.openMl.toLocaleString("en-US")} ml`} noteLabel="left to pour" />
         {view.unsettled ? <p role="status" className="mt-3 px-1 text-sm font-semibold">Some stock changed while this was loading.</p> : null}
         {old && readState === "current" && !view.unsettled ? <p role="status" className="mt-3 px-1 text-sm font-semibold">This may be out of date.</p> : null}
-        {view.unsettled || old ? again : null}
+        {needsRefresh ? again : null}
         {offered(service) || offered(count) ? <div className="mt-4 flex gap-2">
           {offered(service) ? <CellarLink href={`/pilot/service${query}`} tone="ink">Serve wine</CellarLink> : null}
           {offered(count) ? <CellarLink href={`/pilot/count${query}`} tone="field">Count stock</CellarLink> : null}
@@ -73,6 +76,8 @@ function LiveCellarView({ data, refresh, readState }: { data: StockWorkspace; re
     {place ? <RedSheet title={place.count === null ? place.label : `${place.label}, ${place.count.toLocaleString("en-US")} sealed`} close={() => setPlaceId(null)}>
       {place.unsettled ? <p className="mt-2 text-base font-semibold">Stock here changed while it was loading. Refresh before you rely on it.</p>
         : place.count === null ? <p className="mt-2 text-base">Some sealed bottles here have not been counted.</p> : null}
+      {aged && !place.unsettled ? <p role="status" className="mt-2 text-base font-semibold">This may be out of date.</p> : null}
+      {needsRefresh ? again : null}
       <ul className="rf-scroll mt-4 min-h-24 divide-y divide-black/15 overflow-y-auto">
         {place.wines.map((wine) => <li key={wine.packageId} className="flex items-baseline justify-between gap-4 py-3">
           <span className="min-w-0 break-words text-lg font-semibold leading-tight">{wineTitle(wine.identity)}<span className="block text-sm font-normal text-(--rf-soft)">{wine.identity.producerName}, {wine.identity.volumeMl} ml</span></span>

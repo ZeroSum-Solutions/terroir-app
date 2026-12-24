@@ -12,8 +12,11 @@ export function liveCellar(data: StockWorkspace): LiveCellarView | null {
     const rows = summarizeAvailability(data);
     const wines = summarizeVenueWines(rows);
     const totals = venueWineTotals(wines);
+    // The whole-venue pass above already refused conflicting descriptions, so each place can be read from its own rows.
+    const byPlace = new Map<string, typeof rows>();
+    for (const row of rows) byPlace.set(row.custodyLocationId, [...byPlace.get(row.custodyLocationId) ?? [], row]);
     const places = venuePlaces(rows).map(({ id, text }): LivePlace => {
-      const here = summarizeVenueWines(rows, id);
+      const here = summarizeVenueWines(byPlace.get(id) ?? []);
       return { id, label: text, count: venueWineTotals(here).sealedPackages, unsettled: here.some((wine) => wine.conflicting), wines: here };
     });
     return {
