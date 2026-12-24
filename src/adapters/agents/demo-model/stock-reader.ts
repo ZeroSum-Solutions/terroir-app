@@ -147,10 +147,8 @@ export function filterStockGroups(
   if (placeTokens.length > 0) {
     const primary = groups.filter((group) => fieldMatchesTokens(group.wine, wineTokens) && fieldMatchesTokens(group.place, placeTokens));
     if (primary.length > 0) return primary;
-    if (wineTokens.length > 0) {
-      return groups.filter((group) => fieldMatchesTokens(group.wine, [...wineTokens, ...placeTokens]));
-    }
-    return [];
+    // "What is in the Box Room": no place goes by it, so it may be a wine's name.
+    return groups.filter((group) => fieldMatchesTokens(group.wine, [...wineTokens, ...placeTokens]));
   }
   const byWine = groups.filter((group) => fieldMatchesTokens(group.wine, wineTokens));
   if (byWine.length > 0) return byWine;
