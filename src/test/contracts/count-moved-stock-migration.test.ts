@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -49,10 +50,17 @@ describe("migration 0191", () => {
     expect(down).toContain("drop table public.pilot_count_baselines;");
     for (const text of [up, down]) expect(text).not.toContain("\r");
   });
-  it("uses codes the app turns into a plain reason, as refusals the count can be sent again after", () => {
+  it("uses codes the app turns into a plain reason, and that close the count", () => {
     for (const code of ["PHYSICAL_COUNT_STOCK_MOVED", "PHYSICAL_COUNT_SUPERSEDED"]) {
       expect(up).toContain(`errcode='PT409',message='${code}'`);
       expect(PHYSICAL_ERRORS).toContain(code);
+    }
+  });
+  it("checks the restored commands by a digest of the whole body 0168 gave them", () => {
+    const source = read("supabase", "migrations", "0168_exact_count_slices.sql"), seed = read("supabase", "tests", "0191_roundtrip_seed.sql");
+    for (const name of ["public.pilot_begin_count", "public.pilot_commit_count"]) {
+      const open = source.indexOf("$$", source.indexOf(`create function ${name}(`)) + 2;
+      expect(seed, name).toContain(createHash("md5").update(source.slice(open, source.indexOf("$$", open))).digest("hex"));
     }
   });
   it("is covered by the forward suite and a rollback pair that checks what is left and what comes back", () => {

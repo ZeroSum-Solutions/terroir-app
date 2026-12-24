@@ -76,11 +76,13 @@ export const ROLLBACK_DOWN_ASSERTIONS = [
 
 /**
  * Recent additive migrations verified by a rolled-back down -> up round-trip on the bootstrapped stack.
- * A pair may name a `seed` file, sent between down and up, and a `check` file, sent after up.
+ * A pair may name a `seed` file, sent between down and up, and a `check` file, sent after up. `unwind` names the down files of
+ * later migrations whose tables refer to this one's, sent first; the ROLLBACK brings them back.
  */
 export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
   name: "0170_agent_receiving_proposals", up: "supabase/migrations/0170_agent_receiving_proposals.sql",
   down: "supabase/migrations/down/0170_agent_receiving_proposals.down.sql",
+  unwind: ["supabase/migrations/down/0196_ask_count_baseline.down.sql"],
 }, {
   name: "0171_agent_conversation_state", up: "supabase/migrations/0171_agent_conversation_state.sql",
   down: "supabase/migrations/down/0171_agent_conversation_state.down.sql",
@@ -290,9 +292,9 @@ function runForward(history, stack) {
   }
 }
 
-/** One pair as sent: down, its seed if any, up, its check if any, all undone. */
+/** One pair as sent: later downs if any, down, its seed if any, up, its check if any, all undone. */
 export function roundtripScript(pair, systemIdentifier, root = REPO_ROOT) {
-  const files = [pair.down, pair.seed, pair.up, pair.check].filter(Boolean);
+  const files = [...(pair.unwind ?? []), pair.down, pair.seed, pair.up, pair.check].filter(Boolean);
   return ["BEGIN;", clusterGuardSql(systemIdentifier), ...files.map((file) => readFileSync(resolve(root, file), "utf8")), "ROLLBACK;"].join("\n");
 }
 

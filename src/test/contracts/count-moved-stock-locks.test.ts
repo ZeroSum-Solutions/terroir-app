@@ -13,12 +13,19 @@ import { describe, expect, it } from "vitest";
 const migration = (name: string) => readFileSync(join(process.cwd(), "supabase/migrations", name), "utf8").replace(/\s+/g, " ");
 const VENUE_LOCK = /from public\.venues \w+ where \w+\.id=\w+ and \w+\.business_id=\w+ and \w+\.archived_at is null for (update|no key update)/;
 
-/** The text of `create function <name>` up to the next `create function`. */
+/** The text of `create function <name>`, or of its replacement, up to the next function. */
 function body(text: string, name: string): string {
-  const start = text.indexOf(`create function ${name}(`);
+  const defined = text.replace(/create or replace function /g, "create function "), start = defined.indexOf(`create function ${name}(`);
   expect(start, `${name} is defined`).toBeGreaterThanOrEqual(0);
-  const next = text.indexOf("create function ", start + 10);
-  return text.slice(start, next < 0 ? undefined : next);
+  const next = defined.indexOf("create function ", start + 10);
+  return defined.slice(start, next < 0 ? undefined : next);
+}
+/** The lock is called, and nothing in the function reads or writes a table before it. */
+function locksFirst(text: string, lock: string) {
+  const table = text.search(/(from|join|update|into) public\./);
+  expect(text).toContain(lock);
+  expect(table, "the function uses a table").toBeGreaterThan(0);
+  expect(text.indexOf(lock)).toBeLessThan(table);
 }
 const lockMode = (text: string) => text.match(VENUE_LOCK)?.[1];
 
@@ -36,15 +43,21 @@ describe("every stock writer takes the venue row before it reads or posts", () =
 
   it("the physical scope lock (0154) takes it FOR NO KEY UPDATE, and the service, count, write-off and open commands call it", () => {
     expect(lockMode(body(migration("0154_physical_stock_foundation.sql"), "stock_internal.lock_physical_scope"))).toBe("no key update");
-    expect(migration("0187_undo_before_count.sql")).toContain("g:=stock_internal.lock_physical_scope(p_tenant_id,p_venue_id,'service')");
-    expect(migration("0156_count_sessions.sql")).toContain("stock_internal.lock_physical_scope(p_tenant_id,p_venue_id,'count')");
-    for (const file of ["0176_service_write_offs.sql", "0177_write_off_guards.sql"]) expect(migration(file)).toContain("lock_physical_scope(p_tenant_id,p_venue_id,'service')");
+    const service = "g:=stock_internal.lock_physical_scope(p_tenant_id,p_venue_id,'service')", count = service.replace("'service'", "'count'");
+    locksFirst(body(migration("0187_undo_before_count.sql"), "stock_internal.pilot_commit_physical_service_0155_transport"), service);
+    for (const name of ["pilot_begin_count", "pilot_commit_count"]) locksFirst(body(migration("0156_count_sessions.sql"), `public.${name}`), count);
+    for (const file of ["0176_service_write_offs.sql", "0177_write_off_guards.sql"]) locksFirst(body(migration(file), "public.pilot_commit_write_off"), service);
+    locksFirst(body(migration("0176_service_write_offs.sql"), "public.pilot_commit_pour_comp"), service);
   });
 
   it("count begin and commit (0168) go through the physical scope lock before anything is read", () => {
     const text = migration("0168_exact_count_slices.sql");
     expect(body(text, "stock_internal.lock_exact_count_scope")).toContain("stock_internal.lock_physical_scope(t,v,'count')");
-    expect(text.match(/g:=stock_internal\.lock_exact_count_scope\(p_tenant_id,p_venue_id\)/g)).toHaveLength(2);
+    for (const name of ["pilot_begin_count", "pilot_commit_count"]) {
+      const command = body(text, `public.${name}`), lock = command.indexOf("g:=stock_internal.lock_exact_count_scope(p_tenant_id,p_venue_id)");
+      expect(lock, name).toBeGreaterThan(0);
+      expect(command.slice(0, lock), name).not.toMatch(/(from|join|update|into) public\.|_before_exact_slices\(/);
+    }
   });
 
   it("a sealed bottle's move (0167) takes the venue row before anything is read", () => {

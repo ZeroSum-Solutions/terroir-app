@@ -13,8 +13,9 @@ do $$begin
  if not has_function_privilege('authenticated','public.pilot_commit_count(uuid,uuid,uuid,jsonb)','execute') or not has_function_privilege('authenticated','public.pilot_begin_count(uuid,uuid,uuid,jsonb)','execute')
  or has_function_privilege('anon','public.pilot_commit_count(uuid,uuid,uuid,jsonb)','execute') or has_function_privilege('anon','public.pilot_begin_count(uuid,uuid,uuid,jsonb)','execute') then
   raise exception 'ROUNDTRIP_0191_RIGHTS_NOT_RESTORED';end if;
- if (select prosrc from pg_proc where oid='public.pilot_commit_count(uuid,uuid,uuid,jsonb)'::regprocedure) like '%moved_stock%'
- or (select prosrc from pg_proc where oid='public.pilot_begin_count(uuid,uuid,uuid,jsonb)'::regprocedure) like '%moved_stock%' then raise exception 'ROUNDTRIP_0191_BODY_NOT_RESTORED';end if;
+ -- The whole body, as 0168 wrote it. src/test/contracts/count-moved-stock-migration.test.ts compares these digests with the file.
+ if (select md5(prosrc) from pg_proc where oid='public.pilot_commit_count(uuid,uuid,uuid,jsonb)'::regprocedure)<>'191d65282b8f70a1159d66c092b4dd86'
+ or (select md5(prosrc) from pg_proc where oid='public.pilot_begin_count(uuid,uuid,uuid,jsonb)'::regprocedure)<>'facd73b3bc69e790c72a3954b50cf9c2' then raise exception 'ROUNDTRIP_0191_BODY_NOT_RESTORED';end if;
  -- Every command runs as its owner with an empty search path, as it did before.
  if exists(select 1 from pg_proc where oid=any(array['public.pilot_commit_count(uuid,uuid,uuid,jsonb)','public.pilot_begin_count(uuid,uuid,uuid,jsonb)']::regprocedure[])
  and (not prosecdef or proconfig is distinct from array['search_path=""'])) then raise exception 'ROUNDTRIP_0191_RESTORED_MODE';end if;

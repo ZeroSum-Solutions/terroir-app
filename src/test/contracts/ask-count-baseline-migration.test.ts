@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -41,9 +42,18 @@ describe("migration 0196", () => {
     for (const text of [up, down]) { expect(text).not.toMatch(/^grant /m); expect(text).not.toContain("\r"); }
     expect(down).toContain("drop table public.agent_count_baselines;");
   });
+  it("checks the restored commands by a digest of the whole body 0172 gave them", () => {
+    const source = read("supabase", "migrations", "0172_agent_count_proposals.sql"), seed = read("supabase", "tests", "0196_roundtrip_seed.sql");
+    for (const name of ["agent_internal.count_propose", "agent_internal.count_confirm"]) {
+      const open = source.indexOf("$$", source.indexOf(`create function ${name}(`)) + 2;
+      expect(seed, name).toContain(createHash("md5").update(source.slice(open, source.indexOf("$$", open))).digest("hex"));
+    }
+  });
   it("is covered by the forward suite and a rollback pair", () => {
     expect(FORWARD_SQL_SUITES).toContain(`supabase/tests/${NAME}.sql`);
     expect(ROLLBACK_ROUNDTRIP_MIGRATIONS).toContainEqual({ name: NAME, up: `supabase/migrations/${NAME}.sql`, down: `supabase/migrations/down/${NAME}.down.sql`,
       seed: "supabase/tests/0196_roundtrip_seed.sql", check: "supabase/tests/0196_roundtrip_check.sql" });
+    // Its table refers to the proposals of 0170, so that round trip takes 0196 down first.
+    expect(ROLLBACK_ROUNDTRIP_MIGRATIONS.find(({ name }) => name.startsWith("0170_"))).toMatchObject({ unwind: [`supabase/migrations/down/${NAME}.down.sql`] });
   });
 });
