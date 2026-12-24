@@ -192,7 +192,11 @@ describe("variance after a counted delivery is corrected", () => {
     // Never counted at home and taken back without a set-aside.
     const never = start();
     both(never.week).reverse(never.wrong, at(21, "10:00"));
-    for (const [name, { week }] of Object.entries({ counted, zero, never })) {
+    // Split over two places, only the bar counted, moved back and taken back.
+    const split = { week: venueWeek() }, halves = split.week.lot(1, WINE, at(1, "10:00"), 2);
+    split.week.move(at(2, "10:00"), 1, 61, CELLAR, BAR).count(10, OPENED, [{ lot: 1, place: BAR, after: 1 }]).count(11, CLOSED, [{ lot: 1, place: BAR, after: 1 }])
+      .move(at(21, "09:00"), 1, 61, BAR, CELLAR).reverse(halves, at(21, "10:00"));
+    for (const [name, { week }] of Object.entries({ counted, zero, never, split })) {
       expect(rowFor(await read(week, { closingSessionId: id(11) }), WINE), name).toMatchObject({ status: "unavailable", variance: null });
     }
   });
