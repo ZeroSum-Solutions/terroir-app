@@ -62,6 +62,7 @@ function LiveCellarView({ data, refresh, readState }: { data: StockWorkspace; re
         <HeroFigures label="Open now" value={bottles(view.open)} note={`${view.openMl.toLocaleString("en-US")} ml`} noteLabel="left to pour" />
         {view.unsettled ? <p role="status" className="mt-3 px-1 text-sm font-semibold">Some stock changed while this was loading.</p> : null}
         {old && readState === "current" && !view.unsettled ? <p role="status" className="mt-3 px-1 text-sm font-semibold">This may be out of date.</p> : null}
+        {freshness === "unavailable" && !view.unsettled && !aged ? <p role="status" className="mt-3 px-1 text-sm font-semibold">Stock time unknown.</p> : null}
         {needsRefresh ? again : null}
         {offered(service) || offered(count) ? <div className="mt-4 flex gap-2">
           {offered(service) ? <CellarLink href={`/pilot/service${query}`} tone="ink">Serve wine</CellarLink> : null}
@@ -77,6 +78,8 @@ function LiveCellarView({ data, refresh, readState }: { data: StockWorkspace; re
       {place.unsettled ? <p className="mt-2 text-base font-semibold">Stock here changed while it was loading. Refresh before you rely on it.</p>
         : place.count === null ? <p className="mt-2 text-base">Some sealed bottles here have not been counted.</p> : null}
       {aged && !place.unsettled ? <p role="status" className="mt-2 text-base font-semibold">This may be out of date.</p> : null}
+      {view.unsettled && !place.unsettled ? <p role="status" className="mt-2 text-base font-semibold">Some stock changed while this was loading.</p> : null}
+      {freshness === "unavailable" && !view.unsettled && !aged ? <p role="status" className="mt-2 text-base font-semibold">Stock time unknown.</p> : null}
       {needsRefresh ? again : null}
       <ul className="rf-scroll mt-4 min-h-24 divide-y divide-black/15 overflow-y-auto">
         {place.wines.map((wine) => <li key={wine.packageId} className="flex items-baseline justify-between gap-4 py-3">
