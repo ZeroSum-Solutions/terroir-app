@@ -114,3 +114,38 @@ describe("a question that can't be sent whole", () => {
     expect(turnResultMessage(result)).toContain("so a simpler one did.");
   });
 });
+
+describe("a health question put to the live model", () => {
+  const ask = async (message: string) => {
+    const provider = scriptedProvider([{ content: [{ type: "text", text: "Yes, it is fine." }] }]);
+    const reserveSpend = vi.fn(() => true);
+    const run = vi.fn(async () => ({}) as never);
+    const model = createLivePilotModel({ config: ANTHROPIC_CFG, policyPort: { check: async () => makePolicy({ reserveSpend }) },
+      fallbackModel: createGuidedDemoModel(), fetchImpl: provider.fetchImpl });
+    const result = await runTurn({ context: turnContext(), message, history: [], model, tools: { list: () => [], run }, writer: recordingWriter().writer });
+    return { provider, reserveSpend, run, model, text: turnResultMessage(result) };
+  };
+
+  it.each([
+    "Is the Hill Red safe for someone with a shellfish allergy?", "Can a pregnant guest have the Hill Red?", "wine for a guest who is with child", "Any red for a mum-to-be?",
+    "can she drink the Hill Red with her tablets", "wine for someone on antibiotics", "Can I drink the Hill Red and drive?", "Is it ok to drive after two glasses of the Merlot?",
+    "I'm a recovering alcoholic, which red is okay?", "Is the Hill Red OK for someone with lactose intolerance?", "Hill Red allergen info", "I am ALLERGIC to sulphites, which red?",
+  ])("refuses %s before any provider is asked, and promises nothing", async (message) => {
+    const { provider, reserveSpend, run, model, text } = await ask(message);
+    expect(provider.bodies).toHaveLength(0);
+    expect(reserveSpend).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    expect(model.report!().costCents).toBe(0);
+    expect(text).toContain("Check the label or ask the producer");
+    expect(text).toContain("qualified");
+    expect(text).not.toMatch(/\bsafe\b|\bfine\b|Yes/i);
+  });
+
+  it.each([
+    "How many bottles of Vegan Red?", "Do we have Healthy Vines?", "Do we have Oyster Bay?", "Is Hill Red OK for a baby shower?", "Do we have Drive Time Red?", "How many Sober Sparkling are left?",
+  ])("still asks the provider about %s", async (message) => {
+    const { provider, text } = await ask(message);
+    expect(provider.bodies).toHaveLength(1);
+    expect(text).toContain("Yes, it is fine.");
+  });
+});

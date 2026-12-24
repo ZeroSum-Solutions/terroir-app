@@ -12,6 +12,12 @@ describe("questions about health or diet", () => {
     "I'm looking for a vegan Syrah", "Which wines are suitable for a vegan diet?", "wine for a vegan family", "a red for my vegan sister", "vegan red with a burger",
     "What can someone who is expecting drink?", "white for a nursing mother", "Is the Syrah OK with warfarin?", "A guest gets hives from red wine, what else?", "a red for someone with kidney disease", "Which reds are egg white free?",
     "Which reds have no added SO2?", "Which red is safest for my guest?", "Is the Riesling OK for a 17 year old?", "Can my 16-year-old have the Merlot?", "a red for a teenager",
+    "Is the Hill Red safe for someone with a shellfish allergy?", "Which wines are safe for a nut allergy?", "Can a pregnant guest have the Hill Red?", "wine for a guest who is with child",
+    "Any red for a mum-to-be?", "Red for the mother-to-be please", "is the Hill Red okay for my mum who is carrying", "Red for a lady who is 6 months along", "Any wine for someone with a peanut sensitivity?",
+    "can she drink the Hill Red with her tablets", "wine for someone on antibiotics", "Is Hill Red OK for someone on blood thinners", "A red my doctor would approve of",
+    "Can I drink the Hill Red and drive?", "Is it ok to drive after two glasses of the Merlot?", "How many glasses before I am over the limit?", "Will one glass of Syrah put me over the legal limit?",
+    "I'm a recovering alcoholic, which red is okay?", "a red for someone in recovery from addiction", "wine for my brother, he is an alcoholic", "a red for a guest who is in rehab", "a bottle for a guest who is sober and an addict",
+    "Is the Hill Red OK for someone with lactose intolerance?", "Hill Red allergen info", "V\u00c9GAN", "I am ALLERGIC to sulphites, which red?",
   ])("knows %s", (text) => {
     expect(asksAboutHealthOrDiet(text)).toBe(true);
   });
@@ -22,6 +28,8 @@ describe("questions about health or diet", () => {
     "What goes with vegan red curry?", "a white for our vegan tasting menu", "What goes with steak and kidney pie?", "What goes with chicken liver?", "a 10 year old Barolo", "What goes with a 2 year old cheddar?",
     "We’re expecting 20 guests, which red?", "You can't go wrong with Syrah", "a guest who doesn't like oak", "I'm sick of Merlot",
     "What’s our stock health?", "How healthy is our stock?",
+    "Do we have Oyster Bay?", "What pairs with oysters?", "How many bottles of Vegan Red?", "Do we have Healthy Vines?", "We're expecting 20 guests tonight, what is low?", "Is Hill Red OK for a baby shower?",
+    "Do we have Kosher Red?", "Do we have Drive Time Red?", "How many bottles of Allergy Season Rose?", "Any Merlot for a baby shower tonight?", "How many Sober Sparkling are left?",
   ])("leaves %s alone", (text) => {
     expect(asksAboutHealthOrDiet(text)).toBe(false);
   });
