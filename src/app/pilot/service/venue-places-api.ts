@@ -4,9 +4,9 @@ import {canonicalVenuePlaceRequest,venuePlaceReceiptSchema,matchesVenuePlaceRece
 import {venuePlaceSha256} from "@/domains/custody/venue-place-recovery";
 import { readFetch } from "@/lib/pilot/read-fetch";
 function url(scope:CustodyScope){return`/api/pilot/places?${new URLSearchParams({businessId:scope.tenantId,venueId:scope.venueId})}`;}
-/** The places read said this person no longer has place access, as opposed to places being out of reach. */
+/** The places read said this person no longer has place access, as opposed to places being out of reach or the venue changing mid-request. Only the coded refusal counts. */
 export class VenuePlacesDeniedError extends Error{constructor(){super("places_denied");this.name="VenuePlacesDeniedError";}}
-export async function loadVenuePlaces(user:string,scope:CustodyScope,signal?:AbortSignal){const response=await readFetch(url(scope),{cache:"no-store",signal});if(response.status===403)throw new VenuePlacesDeniedError();if(!response.ok)throw new Error("places_unavailable");const workspace=venuePlacesWorkspaceSchema.parse(await response.json());if(workspace.actorUserId!==user||!sameScope(workspace.scope,scope))throw new Error("places_scope_mismatch");return workspace;}
+export async function loadVenuePlaces(user:string,scope:CustodyScope,signal?:AbortSignal){const response=await readFetch(url(scope),{cache:"no-store",signal});if(response.status===403){const coded=await response.json().then(v=>z.object({code:z.literal("venue_places_denied")}).safeParse(v).success,()=>false);throw coded?new VenuePlacesDeniedError():new Error("places_unavailable");}if(!response.ok)throw new Error("places_unavailable");const workspace=venuePlacesWorkspaceSchema.parse(await response.json());if(workspace.actorUserId!==user||!sameScope(workspace.scope,scope))throw new Error("places_scope_mismatch");return workspace;}
 export async function submitVenuePlace(request:VenuePlaceRequest,beforeSend:(body:string)=>boolean){try{const body=canonicalVenuePlaceRequest(request),digest=await venuePlaceSha256(body),urlValue=url(request.scope),options:RequestInit={method:"POST",headers:{"content-type":"application/json"},body,cache:"no-store"};
  try{if(beforeSend(body)!==true)return{status:"blocked"} as const;}catch{return{status:"blocked"} as const;}
  const response=await fetch(urlValue,options);

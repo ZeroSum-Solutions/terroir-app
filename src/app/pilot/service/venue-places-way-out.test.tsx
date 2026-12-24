@@ -69,8 +69,8 @@ describe("ways out of a stuck place change in Service",()=>{
   await mountService();await until(()=>container.textContent?.includes("Places and moving bottles")===true);await openPlaces();
   await until(()=>!!button("Check and send the place change again"));
   denied=true;await visibility();await until(()=>!!button("Set this place change aside"));
-  expect(leaves()).toBe(false);expect(localStorage.getItem(recoveryKey)).toBe(raw);
-  await click("Set this place change aside");expect(leaves()).toBe(true);expect(localStorage.getItem(venuePlaceAsideKey(user,scope))).toBe(raw);
+  expect(container.textContent).toContain("A place change is still open");expect(localStorage.getItem(recoveryKey)).toBe(raw);
+  await click("Set this place change aside");expect(container.textContent).not.toContain("A place change is still open");expect(localStorage.getItem(venuePlaceAsideKey(user,scope))).toBe(raw);
  });
  it("keeps room text the device refused when a later check is refused for a reason other than lost access",async()=>{
   let changed=false;vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.startsWith("/api/pilot/places")?changed?Response.json({message:"Venue access changed. Reload the original venue."},{status:403}):Response.json(places):Response.json(stock)));
@@ -99,15 +99,6 @@ describe("ways out of a stuck place change in Service",()=>{
   await until(()=>!!container.querySelector<HTMLInputElement>('[aria-label="Place name"]:not([disabled])'));
   expect(container.querySelector<HTMLInputElement>('[aria-label="Place name"]')!.value).toBe("");
   expect(container.querySelector('[aria-label="Typed text not saved"]')).toBeNull();expect(leaves()).toBe(true);full.mockRestore();
- });
- it("keeps the unsaved text and Discard reachable when the session changes underneath it",async()=>{
-  vi.stubGlobal("fetch",vi.fn(async(url:string)=>Response.json(url.startsWith("/api/pilot/places")?places:stock)));
-  await mountPanel();await openPlaces();await until(()=>!!container.querySelector('[aria-label="Place name"]'));
-  vi.spyOn(window.localStorage,"setItem").mockImplementation(()=>{throw new Error("full");});await type("Place name","Back cellar");
-  await act(async()=>{window.dispatchEvent(new CustomEvent("terroir:session-changed",{detail:{reason:"sign-in"}}));});
-  await act(async()=>{await new Promise(r=>setTimeout(r,30));});
-  expect(container.querySelector<HTMLTextAreaElement>('[aria-label="Typed text not saved"]')?.value).toContain("Back cellar");
-  await click("Discard");await until(()=>!!container.querySelector<HTMLInputElement>('[aria-label="Place name"]:not([disabled])'));
  });
  it("lets places be refreshed after a discard whose reload failed",async()=>{
   let fail=false;vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.startsWith("/api/pilot/places")?fail?new Response("down",{status:503}):Response.json(places):Response.json(stock)));

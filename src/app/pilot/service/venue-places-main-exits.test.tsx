@@ -19,16 +19,17 @@ async function fill(label:string,value:string){const node=container.querySelecto
 
 describe("exits the place change screen keeps",()=>{
  it("gives retry back after a tab switch while a place change send is still unanswered",async()=>{
-  vi.stubGlobal("fetch",vi.fn((_url:string,init?:RequestInit)=>init?.method==="POST"?new Promise<Response>(()=>{}):Promise.resolve(Response.json(workspace))));
+  const fetcher=vi.fn((_url:string,init?:RequestInit)=>init?.method==="POST"?new Promise<Response>(()=>{}):Promise.resolve(Response.json(workspace))),sent=()=>fetcher.mock.calls.filter(([,init])=>init?.method==="POST").map(([,init])=>String(init?.body));vi.stubGlobal("fetch",fetcher);
   const selected=locatedBottleSchema.parse({bottle:placeBottle,custodyLocationId:id(12),locationLabel:"Bin",identity:{wineId:placeBottle.wineId,packageId:id(23),producerName:"Producer",wineName:"Wine",vintageKind:"non_vintage",vintageYear:null,volumeMl:750}});
   await act(async()=>root.render(<VenuePlacesPanel actorUserId={user} scope={scope} selected={selected} locked={false} onCommitted={()=>{}}/>));
   await click("Places and moving bottles");await until(()=>!!container.querySelector('[aria-label="Place action"]'));
   await fill("Parent place",id(11));await fill("Place kind","bin");await fill("Parent place",id(11));await fill("Place name","New bin");await act(async()=>container.querySelector<HTMLInputElement>('[aria-label="I checked this place change"]')!.click());
-  await click("Add place");await until(()=>readVenuePlaceRecovery(user,scope).journal?.status==="uncertain");
+  await click("Add place");await until(()=>readVenuePlaceRecovery(user,scope).journal?.status==="uncertain");await until(()=>sent().length===1);
   await act(async()=>window.dispatchEvent(new CustomEvent("terroir:session-changed",{detail:{reason:"visibility"}})));
   await until(()=>button("Check and send the place change again")?.disabled===false);
   const leave=new Event("terroir:workspace-navigation",{cancelable:true});window.dispatchEvent(leave);
-  expect(button("Refresh places")?.disabled).toBe(true);expect(readVenuePlaceRecovery(user,scope).journal?.status).toBe("uncertain");
+  expect(leave.defaultPrevented).toBe(true);expect(button("Refresh places")?.disabled).toBe(true);expect(readVenuePlaceRecovery(user,scope).journal?.status).toBe("uncertain");
+  await click("Check and send the place change again");await until(()=>sent().length===2);expect(sent()[1]).toBe(sent()[0]);
  });
  it("lets a refused bottle setup be discarded when the place record is unreadable",async()=>{
   const identity={wineId:bottle.wineId,packageId:stockId(16),producerName:"Producer",wineName:"Wine",vintageKind:"year" as const,vintageYear:2021,volumeMl:bottle.capturedCapacityMl};
