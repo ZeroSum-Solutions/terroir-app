@@ -11,7 +11,7 @@ import {
 } from "./policy";
 import { buildRedactedOutboundPayload, resolveTurnRefs, UnknownTurnRefError, type TurnRefMap } from "./redact-payload";
 import { joinRefs } from "./ref-map";
-import { executeProviderStep, ProviderTransportError } from "./transports";
+import { executeProviderStep, isProviderNotice, ProviderTransportError } from "./transports";
 
 const PROPOSAL_ALREADY_CREATED_TEXT =
   "A proposal has already been prepared for this turn. Please review, confirm, or reject it before starting another action.";
@@ -102,7 +102,7 @@ export function createLivePilotModel(options: LivePilotModelOptions): TurnModel 
   let gaveUp: ModelFaultCode | null = null;
   let costCents = 0;
   /** Whose words the latest step holds. Only a provider's are checked by the turn. */
-  let words: "provider" | "code" = "code";
+  let words: "provider" | "code" | "notice" = "code";
   /** What this turn has shown the provider so far. */
   let shown: TurnRefMap | null = null;
   let cutCallIds: readonly string[] = [];
@@ -179,8 +179,9 @@ export function createLivePilotModel(options: LivePilotModelOptions): TurnModel 
         return runFallback(gaveUp, input, signal);
       }
       simpler = false;
-      cutCallIds = payload.cutCallIds;
-      words = "provider";
+      const notice = isProviderNotice(step);
+      cutCallIds = notice ? [] : payload.cutCallIds;
+      words = notice ? "notice" : "provider";
       if (step.kind === "propose") proposalEmitted = true;
       return step;
     },

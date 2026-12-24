@@ -56,8 +56,8 @@ export type ModelTurnReport = Readonly<{
   simpler: boolean;
   /** What the turn reserved for provider calls: an estimate, not a bill. */
   costCents: number;
-  /** Who wrote the words of the latest step: a provider model (checked in code before the person sees them) or the assistant's own code. Absent means code. */
-  words?: "provider" | "code";
+  /** Who wrote the words of the latest step: a provider model (checked in code before the person sees them), the assistant's own code, or a plain sentence about the provider itself (a refusal, an empty or a cut-off answer), which is not a claim about the records. Absent means code. */
+  words?: "provider" | "code" | "notice";
   /** The calls whose results the model behind the latest step didn't get in full. The person is told that records were left out. */
   cutCallIds?: readonly string[];
 }>;
