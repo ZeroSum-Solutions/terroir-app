@@ -11,7 +11,6 @@ export default function VenueSettingsPage() {
       <div className={`${styles.content} ${styles.prose}`}>
         <header className={styles.pageHead}>
           <h1 className="font-serif">Venue settings</h1>
-          <p>The time zone and currency for this venue.</p>
         </header>
         <Suspense fallback={<p role="status" className="text-control text-ink-soft">Loading your venue…</p>}>
           <VenueSettingsClient />

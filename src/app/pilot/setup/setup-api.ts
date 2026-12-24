@@ -1,13 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { createElement, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { z } from "zod";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { limitRead, readFetch, ReadTimeoutError } from "@/lib/pilot/read-fetch";
 
 export const INPUT = "mt-xs min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
 export const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card";
-export const PRIMARY_LINK = "inline-flex min-h-11 items-center gap-sm rounded-pill [background:var(--t-merlot-gradient)] [box-shadow:var(--t-shadow-merlot)] px-lg text-control font-semibold text-white transition-colors hover:[background:var(--t-merlot-gradient-hover)] focus-ring";
+export const PRIMARY_LINK = "inline-flex min-h-11 items-center gap-sm rounded-pill bg-primary px-lg text-control font-semibold text-seal-ink transition-colors hover:bg-primary-hover hover:text-on-inverse focus-ring";
 
 export type Refused = { ok: false; status: number; code: string; message: string };
 export type Sent<T> = { ok: true; data: T } | Refused;
@@ -179,12 +180,12 @@ export function useAnswerGuard(): () => () => boolean {
  * typing is kept in this tab passes `hold`: it is asked on each in-app link, and says why when it answers true.
  * Signing out clears what the tab keeps, so that is always held; the sign-out button says why itself.
  */
-export function useLeaveGuard(dirty: boolean, hold?: () => boolean): void {
+export function useLeaveGuard(dirty: boolean, hold?: (event: Event) => boolean): void {
   useEffect(() => {
     if (!dirty) return;
     const guard = (event: Event) => {
       const signingOut = event instanceof CustomEvent && event.detail?.destination === "sign-out";
-      if (signingOut || !hold || hold()) event.preventDefault();
+      if (signingOut || !hold || hold(event)) event.preventDefault();
     };
     const unload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
     window.addEventListener("terroir:workspace-navigation", guard);
@@ -197,19 +198,36 @@ export function useLeaveGuard(dirty: boolean, hold?: () => boolean): void {
 }
 
 /**
+ * `useLeaveGuard` for typing that only this page holds. A tab or link that is turned away says why, in a line the
+ * form draws where it likes (or nothing, while nothing is held), so the page never just refuses. `words` are for the
+ * form as it is now, and stay so while the line is shown.
+ */
+export function useLeaveGuardWithWords(dirty: boolean, words: string): ReactNode {
+  const { reason, show } = useHeldReason();
+  const [refused, setRefused] = useState(false);
+  if (!dirty && refused) setRefused(false);
+  // Another form on the page may have turned the same tab away and said why. One reason at a time, so neither scrolls the other off.
+  const hold = useCallback((event: Event) => { if (!event.defaultPrevented) { setRefused(true); show(); } return true; }, [show]);
+  useLeaveGuard(dirty, hold);
+  return refused && dirty ? createElement("p", { ref: reason, role: "alert", className: "text-control text-risk-ink" }, words) : null;
+}
+
+/**
  * For the words that say why leaving was held: put `reason` on them and call `show` with each refusal. They come into
- * view once they are drawn, out of a folded section too.
+ * view once they are drawn, out of a folded section too. An account check can hide the page, and scrolling to hidden
+ * words does nothing, so that waits until they can be seen.
  */
 export function useHeldReason() {
-  const reason = useRef<HTMLParagraphElement>(null);
-  const [refusals, setRefusals] = useState(0);
+  const reason = useRef<HTMLParagraphElement>(null), due = useRef(false);
+  const [, setRefusals] = useState(0);
   useEffect(() => {
-    if (refusals === 0 || !reason.current) return;
+    if (!due.current || !reason.current || reason.current.closest("[hidden]")) return;
+    due.current = false;
     const folded = reason.current.closest("details");
     if (folded) folded.open = true;
     reason.current.scrollIntoView?.({ block: "nearest" });
-  }, [refusals]);
-  return { reason, show: useCallback(() => setRefusals((value) => value + 1), []) };
+  });
+  return { reason, show: useCallback(() => { due.current = true; setRefusals((value) => value + 1); }, []) };
 }
 
 /**
@@ -228,4 +246,10 @@ export function useOnClear(cleared: number, clear: () => void): void {
 /** One place name per line; blank lines are ignored. */
 export function placeLines(text: string): string[] {
   return text.split(/\r\n|\n|\r/).map((line) => line.trim()).filter((line) => line !== "");
+}
+
+/** The restaurant and venue the address names now. A page starts over when it changes, so it never keeps showing the last one. Whether the person owns them is checked against the server. */
+export function useLinkedPlace(): { businessId: string | null; venueId: string | null } {
+  const params = useSearchParams();
+  return { businessId: params?.get("businessId")?.toLowerCase() || null, venueId: params?.get("venueId")?.toLowerCase() || null };
 }

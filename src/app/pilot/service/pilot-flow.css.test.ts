@@ -14,8 +14,9 @@ describe("pilot flow stylesheet", () => {
     expect(css).toMatch(/prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.gaugeFill\s*\{\s*transition:\s*none/);
   });
 
-  it("sets fact labels at the 14px / 1.4 ledger size, not an off-scale size", () => {
-    expect(css).toMatch(/\.facts span\s*\{[^}]*font-size:\s*14px/);
-    expect(css).toMatch(/\.facts span\s*\{[^}]*line-height:\s*1\.4/);
+  it("outlines the chosen bottle with something forced colours keep", () => {
+    expect(css).toMatch(/\.selected\s*\{[^}]*outline:\s*2px solid var\(--t-mark\)/);
+    // One `none` in a list of shadows makes the browser drop the whole declaration, and --t-shadow-card is `none`.
+    expect(css).not.toMatch(/,\s*var\(--t-shadow-card\)/);
   });
 });

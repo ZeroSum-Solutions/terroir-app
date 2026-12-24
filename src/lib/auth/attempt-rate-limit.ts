@@ -59,6 +59,23 @@ export function consumeSignInAttempt(headers: Headers, email: string): RateLimit
   return attempt.ok ? rateLimit(hashed, EMAIL_ATTEMPT_LIMIT, AUTH_ATTEMPT_WINDOW_MS, Date.now(), "sign-in-email", MAX_EMAILS) : attempt;
 }
 
+/** Password emails to one address: one a minute, and no more in this window than keeps a sent link usable about as long as the wait. */
+export const RECOVERY_MAIL_COOLDOWN_MS = 60_000;
+export const RECOVERY_MAIL_LIMIT = 3;
+export const RECOVERY_MAIL_WINDOW_MS = 15 * 60_000;
+
+/**
+ * Whether one more password email may go to this address, whoever asks and from wherever. The caller must give the same
+ * answer either way: a refusal would tell a stranger that someone asked for this address lately.
+ */
+export function mayMailRecovery(email: string): boolean {
+  const hashed = emailKey(email);
+  const now = Date.now();
+  // The cooldown first, so a double press does not use up the longer allowance.
+  return rateLimit(hashed, 1, RECOVERY_MAIL_COOLDOWN_MS, now, "recovery-mail-cooldown", MAX_EMAILS).ok
+    && rateLimit(hashed, RECOVERY_MAIL_LIMIT, RECOVERY_MAIL_WINDOW_MS, now, "recovery-mail", MAX_EMAILS).ok;
+}
+
 /** Call only after Auth has confirmed the sign-in. Held in memory: a restart forgets it. */
 export function rememberSignIn(headers: Headers, email: string): void {
   const address = trustedClientAddress(headers);

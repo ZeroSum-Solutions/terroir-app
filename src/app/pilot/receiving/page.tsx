@@ -15,8 +15,7 @@ export default async function ReceivingPage({ searchParams }: {
     <main className={styles.flow}>
       <div className={`${styles.content} ${styles.prose}`}>
         <header className={styles.pageHead}>
-          <h1 className="font-serif">Receive stock</h1>
-          <p>Find the wine that arrived, enter how many, and save it to stock.</p>
+          <h1 className="font-serif">Receive</h1>
         </header>
         {isBrokenVenueLink(initialScope) ? <BrokenVenueLink /> : <ReceivingClient
           key={initialScope ? `${initialScope.businessId}:${initialScope.venueId}` : "unselected"}

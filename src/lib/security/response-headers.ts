@@ -22,7 +22,7 @@ export const NON_PAGE_CSP =
  */
 export const OFFLINE_WORKER_CSP = `${NON_PAGE_CSP}; connect-src 'self'`;
 export const OFFLINE_PAGE_CSP =
-  `${NON_PAGE_CSP}; style-src 'sha256-0B+XbrQwOWqynF5tUab+427aNYJEi2bM516EfbI031Q='`;
+  `${NON_PAGE_CSP}; style-src 'sha256-TPBSy9g1RrbtiK2R4wlCgPgyS85yG9rW8np+VBQll9A='`;
 /** Exact addresses. next.config.ts lists them after the shared policy; the later entry wins. */
 export const OFFLINE_FILE_POLICIES = [
   { source: "/sw.js", policy: OFFLINE_WORKER_CSP },
@@ -46,9 +46,9 @@ export const STATIC_SECURITY_HEADERS: { key: string; value: string }[] = [
 ];
 
 /**
- * Sign-in links carry one-time codes in their address, so these routes send no
- * referrer at all. Next would drop the routes' own copy in favour of the shared
+ * Sign-in and reset links carry one-time codes in their address, so these routes
+ * send no referrer at all. Next would drop the routes' own copy in favour of the shared
  * value, so next.config.ts sets the stricter one for them; the later entry wins.
  */
 export const NO_REFERRER = { key: "Referrer-Policy", value: "no-referrer" };
-export const NO_REFERRER_PATHS = ["/auth/:path*", "/api/dev-login"];
+export const NO_REFERRER_PATHS = ["/auth/:path*", "/api/dev-login", "/login/reset/:path*"];

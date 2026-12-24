@@ -13,15 +13,16 @@ type Journal = NonNullable<AdviceDraft["journal"]>;
 type Assertion = AdviceDraft["assertion"];
 
 /** The last wine facts sent from this browser, and whether the server confirmed them. */
-export function FactsOutcome({ journal, busy, blocked, canAssert, onRetry, onClear }: { journal: Journal; busy: boolean; blocked: boolean; canAssert: boolean; onRetry: () => void; onClear: () => void }) {
+export function FactsOutcome({ journal, sending, busy, blocked, canAssert, onRetry, onClear }: { journal: Journal; /** The facts are on their way, so no answer is missing yet. */ sending: boolean; busy: boolean; blocked: boolean; canAssert: boolean; onRetry: () => void; onClear: () => void }) {
   const pending = journal.status === "uncertain";
   const command = journal.request.command;
-  return <section aria-live="polite" className="rounded-card border border-rule bg-surface p-md shadow-card">
-    <h2 className="font-serif text-subheading">{pending ? "Not sure the wine facts were saved" : journal.status === "confirmed" ? "Wine facts saved" : "Wine facts not saved"}</h2>
+  return <section id="discovery-facts-outcome" tabIndex={-1} aria-live="polite" className="rounded-card bg-surface p-md focus-ring">
+    <h2 className="font-serif text-subheading">{sending ? "Sending wine facts" : pending ? "Not sure the wine facts were saved" : journal.status === "confirmed" ? "Wine facts saved" : "Wine facts not saved"}</h2>
     <p className="mt-xs break-words">{journal.label}</p>
     <p className="mt-xs break-words text-control">{sourceKindLabel(command.sourceKind)} · {command.sourceRef} · noted {notedWords(command.observedAt) ?? "on an unknown date"}</p>
     <p className="mt-xs break-words text-control">{factsLine(command.facts)}</p>
-    {pending && <>
+    {sending && <p className="mt-xs text-control">Waiting for an answer. Keep this page open.</p>}
+    {pending && !sending && <>
       <p className="mt-xs text-control">The last send got no clear answer. Sending again sends exactly the same request.</p>
       <PressButton className="mt-sm" disabled={busy || blocked || !canAssert} onClick={onRetry}>Send the same facts again</PressButton>
     </>}
@@ -33,7 +34,7 @@ export function FactsOutcome({ journal, busy, blocked, canAssert, onRetry, onCle
 }
 
 type FormProps = {
-  assertion: Assertion; selected: AdviceCandidate | undefined; busy: boolean; blocked: boolean;
+  assertion: Assertion; selected: AdviceCandidate | undefined; busy: boolean; blocked: boolean; /** Opened from a wine, so it starts open and takes the focus. */ startOpen?: boolean;
   consent: boolean; word: string; onConsent: (v: boolean) => void; onWord: (v: string) => void;
   onChange: (patch: Partial<Assertion>) => void; onSubmit: () => void;
 };
@@ -49,10 +50,10 @@ export function FactsForm(p: FormProps) {
   const off = p.blocked || p.busy;
   const noted = p.assertion.observedAt, problem = localTimeProblem(noted), hour = repeatedHour(noted);
   const side = !hour || problem ? "" : readInstant(noted) === readInstant(hour.after) ? "after" : "before";
-  return <ActionIsland title="Record wine facts from a source" label="Record wine facts" hint="Note what a label, a tasting or the producer says about a wine." dirty={p.blocked} blockedMessage="Keep these facts until the save is confirmed.">
+  return <ActionIsland title="Record wine facts from a source" label="Record wine facts" defaultOpen={p.startOpen} dirty={p.blocked} blockedMessage="Keep these facts until the save is confirmed.">
     <div className="space-y-sm">
       <p>Saved facts can&apos;t be edited later. They record what your source says on the date you noted it, not a universal truth.</p>
-      <p className="break-words">{p.selected ? wineLabel(p.selected) : "Choose a wine in the stock list first."}</p>
+      <p className="break-words">{p.selected ? wineLabel(p.selected) : "Open a wine in the stock list and choose “Record facts for this wine” first."}</p>
       <label className="block">Where it came from
         <SelectField aria-label="Where it came from" className={INPUT} disabled={off} value={p.assertion.sourceKind} onChange={e => p.onChange({ sourceKind: e.target.value as Assertion["sourceKind"] })}>
           <option value="owner_label">Label</option>

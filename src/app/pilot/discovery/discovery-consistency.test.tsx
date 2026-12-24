@@ -8,6 +8,7 @@ const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("motion/react", () => { const element = (tag: string) => function MockMotion(props: Record<string, unknown>) { const { children, initial: _i, layout: _l, layoutId: _id, layoutDependency: _d, onLayoutAnimationComplete: _o, animate: _a, transition: _t, whileTap: _w, ...dom } = props; return createElement(tag, dom, children as ReactNode); }; return { motion: { button: element("button"), section: element("section"), span: element("span") } }; });
 import { DiscoveryClient } from "./discovery-client";
+import { reveal } from "./reveal.test-helper";
 
 type Post = (path: string, body: Record<string, unknown>) => Response | Promise<Response>;
 let root: Root, container: HTMLDivElement, stock: AdviceCandidate[], post: Post;
@@ -15,10 +16,11 @@ const wine = (n: number, change: Partial<AdviceCandidate> = {}): AdviceCandidate
 const facts = (packageId: string, count: number) => Array.from({ length: count }, (_, i) => ({ ...candidate.evidence[0], packageId, assertionId: id(1000 + i) }));
 const card = (name: string) => [...container.querySelectorAll("article")].find(c => c.querySelector("h3")?.textContent === name)!;
 const button = (label: string, within: Element = container) => { const found = [...within.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === label); if (!found) throw new Error(`Missing ${label}`); return found; };
-const press = (label: string, within?: Element) => act(async () => button(label, within).click());
+const click = async (e: HTMLElement) => { await reveal(e); await act(async () => e.click()); };
+const press = (label: string, within?: Element) => click(button(label, within));
 const field = (label: string) => container.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
 const fill = (label: string, value: string) => act(async () => { const e = field(label), proto = e instanceof HTMLTextAreaElement ? HTMLTextAreaElement : e instanceof HTMLSelectElement ? HTMLSelectElement : HTMLInputElement; Object.getOwnPropertyDescriptor(proto.prototype, "value")!.set!.call(e, value); e.dispatchEvent(new Event(e instanceof HTMLSelectElement ? "change" : "input", { bubbles: true })); });
-const include = (name: string) => act(async () => card(name).querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+const include = (name: string) => click(card(name).querySelector<HTMLInputElement>('input[type="checkbox"]')!);
 const show = () => act(async () => root.render(<DiscoveryClient />));
 
 beforeEach(() => {
@@ -110,12 +112,12 @@ describe("the same wine in a can and in a bottle", () => {
     stock = [wine(20, { ...same, packageKind: "bottle" }), wine(21, { ...same, packageKind: "can" })];
     await show();
     const [bottle, can] = [...container.querySelectorAll("article")];
-    expect(bottle.textContent).toContain("250 ml bottle"); expect(bottle.textContent).toContain("4sealed bottles"); expect(bottle.textContent).toContain("1open bottle with wine");
-    expect(can.textContent).toContain("250 ml can"); expect(can.textContent).toContain("4sealed cans"); expect(can.textContent).toContain("1open can with wine");
-    await act(async () => can.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
-    expect(container.querySelector("[data-advice-package-id]")?.textContent).toContain("250 ml can");
+    expect(bottle.textContent).toContain("250 ml bottle"); expect(bottle.textContent).toContain("4 sealed bottles"); expect(bottle.textContent).toContain("1 open bottle with wine");
+    expect(can.textContent).toContain("250 ml can"); expect(can.textContent).toContain("4 sealed cans"); expect(can.textContent).toContain("1 open can with wine");
+    expect([bottle, can].map(c => c.querySelector("h3 button")!.getAttribute("aria-label"))).toEqual(["bottle", "can"].map(kind => expect.stringContaining(`250 ml ${kind}`)));
+    await click(can.querySelector<HTMLInputElement>('input[type="checkbox"]')!);
+    expect((await reveal(container.querySelector("[data-advice-package-id]")!)).textContent).toContain("250 ml can");
     await press("Record facts for this wine", can);
-    await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent?.startsWith("Record wine facts"))!.click());
     expect(container.querySelector('[role="region"]')?.textContent).toContain("250 ml can");
   });
 });

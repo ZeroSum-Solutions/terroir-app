@@ -42,11 +42,11 @@ async function mount() {
   await act(async () => root.render(<WorkspaceNavigation />));
   return container;
 }
-const menu = (container: HTMLElement) => container.querySelector<HTMLElement>('.lit-rack-settings section[aria-label="Account"]');
+const menu = (container: HTMLElement) => container.querySelector<HTMLElement>('.shell-settings section[aria-label="Account"]');
 const email = (container: HTMLElement) => menu(container)?.querySelector('[data-testid="signed-in-email"]')?.textContent;
 /** What a person can read: the phone menu hides its contents while it is closed. */
-const said = (container: HTMLElement) => [...container.querySelectorAll('[role="alert"]')].filter((node) => !node.closest('.lit-rack-settings[data-open="false"]')).map((node) => node.textContent).join(" ");
-const toggle = (container: HTMLElement) => container.querySelector<HTMLButtonElement>(".lit-rack-settings-toggle")!;
+const said = (container: HTMLElement) => [...container.querySelectorAll('[role="alert"]')].filter((node) => !node.closest('.shell-settings[data-open="false"]')).map((node) => node.textContent).join(" ");
+const toggle = (container: HTMLElement) => container.querySelector<HTMLButtonElement>(".shell-settings-toggle")!;
 const cameBack = () => act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
 const signOut = (container: HTMLElement) => menu(container)!.querySelector<HTMLButtonElement>("button")!;
 

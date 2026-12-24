@@ -48,16 +48,18 @@ export function resolveCountPlanSession(storage: RecoveryStorage | null, user: s
   saveCountPlan(storage, { ...current.plan, currentIndex: slice.index + 1,
     slices: current.plan.slices.map(row => row.index === slice.index ? { ...row, status, sessionId: session.sessionId } : row) }, current.raw);
 }
-/** Explicit replan only after every previous slice is resolved; archive exact bytes. */
+/**
+ * Explicit replan only after every previous slice is resolved. A resolved plan is not kept: nothing reads it again,
+ * and a plan for a big venue is large enough that keeping each one fills the device. Copies earlier versions
+ * of this page kept under an archive key are cleared too, where the storage can list its keys.
+ */
 export function replaceResolvedCountPlan(storage: RecoveryStorage | null, next: CountPlan, expectedRaw: string | null) {
   const current = readCountPlan(storage, next.actorUserId, next.scope);
   if (current.raw !== expectedRaw || current.plan && current.plan.currentIndex !== current.plan.slices.length) throw new Error("count_plan_unresolved");
-  if (current.raw !== null) {
-    const archive = `${current.key}:archive:${current.plan!.slices[0]?.beginOperationKey ?? current.plan!.observedAt}`;
-    const existing = storage!.getItem(archive);
-    if (existing !== null && existing !== current.raw) throw new Error("count_plan_archive_collision");
-    storage!.setItem(archive, current.raw);
-    if (storage!.getItem(archive) !== current.raw) throw new Error("count_plan_archive_failed");
+  const listing = storage as Partial<Storage>, prefix = `${current.key}:archive:`;
+  if (typeof listing.key === "function" && typeof listing.length === "number") {
+    const old = Array.from({ length: listing.length }, (_, index) => listing.key!(index)).filter((key): key is string => key !== null && key.startsWith(prefix));
+    for (const key of old) storage!.removeItem(key);
   }
   return saveCountPlan(storage, next, current.raw);
 }

@@ -16,9 +16,9 @@
 # non-zero (see src/worker/index.ts's unhandled-rejection/exception
 # handlers) and Railway restarts the process.
 #
-# Required service variables (identical to terroir-web's — see README.md
-# "Deploy" section and .env.example): NEXT_PUBLIC_SUPABASE_URL,
-# SUPABASE_SERVICE_ROLE_KEY, ANTHROPIC_API_KEY,
+# Required service variables (identical to terroir-web's — see
+# .env.example): NEXT_PUBLIC_SUPABASE_URL,
+# SUPABASE_SERVICE_ROLE_KEY, OPENROUTER_API_KEY,
 # AZURE_DOC_INTELLIGENCE_ENDPOINT, AZURE_DOC_INTELLIGENCE_KEY. No new
 # variables are introduced by this slice.
 

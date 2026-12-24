@@ -1,83 +1,81 @@
 ---
 version: alpha
-name: Terroir v3 — Lit Rack
+name: Terroir — Red Field
 description: Mobile-first wine experiences for service, collection and discovery, with continuous shape transforms and soft spring motion. Tokens record current implementation defaults and may evolve together.
 colors:
-  primary: "#151922"
-  primary-hover: "#232938"
-  accent: "#881532"
-  canvas: "#edf0f5"
-  surface: "#f9fafc"
-  surface-raised: "#f2f4f8"
-  surface-sunken: "#e3e7ef"
-  wash: "#e7ebf2"
-  ink: "#101520"
-  ink-soft: "#444e61"
-  grey: "#5a6478"
-  ink-disabled: "#737d91"
-  rule: "#d7dde7"
-  rule-strong: "#c3cbd9"
-  edge: "#6a7489"
-  focus: "#881532"
-  seal-ink: "#f9fafc"
-  ready: "#007a3d"
+  primary: "#e4290f"
+  primary-hover: "#000000"
+  accent: "#000000"
+  canvas: "#e5e5e2"
+  surface: "#ffffff"
+  surface-raised: "#f4f4f2"
+  surface-sunken: "#dcdcd8"
+  wash: "#e5e5e2"
+  ink: "#000000"
+  ink-soft: "#3d3b3a"
+  grey: "#5a5856"
+  ink-disabled: "#6b6967"
+  rule: "#d2d2ce"
+  rule-strong: "#b4b4b0"
+  edge: "#737370"
+  focus: "#000000"
+  seal-ink: "#ffffff"
+  ready: "#006b35"
   ready-wash: "#e6f5ed"
-  ready-ink: "#007a3d"
-  hold: "#2a62d4"
+  ready-ink: "#006b35"
+  hold: "#2457c0"
   hold-wash: "#e8f0fe"
-  hold-ink: "#2a62d4"
-  peak-wash: "#e3e7ef"
-  peak-ink: "#101520"
-  risk-wash: "#feeceb"
-  risk-ink: "#c0211c"
-  glass: "rgba(249, 250, 252, 0.78)"
-  glass-edge: "rgba(16, 21, 32, 0.08)"
-  shadow-card: "rgba(15, 20, 32, 0.08)"
-  dark-primary: "#f3f5f9"
+  hold-ink: "#2457c0"
+  peak-wash: "#dcdcd8"
+  peak-ink: "#000000"
+  risk-wash: "#f0a9b4"
+  risk-ink: "#000000"
+  glass: "rgba(255, 255, 255, 0.82)"
+  glass-edge: "rgba(0, 0, 0, 0.06)"
+  dark-primary: "#e4290f"
   dark-primary-hover: "#ffffff"
-  dark-accent: "#e87893"
-  dark-champagne: "#e87893"
-  dark-mark: "#e87893"
-  dark-canvas: "#0b0e14"
-  dark-surface: "#121620"
-  dark-surface-raised: "#191f2d"
-  dark-surface-sunken: "#0e121a"
-  dark-wash: "#202736"
-  dark-ink: "#f1f4f9"
-  dark-ink-soft: "#aeb7c7"
-  dark-grey: "#919cb0"
-  dark-ink-disabled: "#6a7489"
-  dark-rule: "#232a3a"
-  dark-rule-strong: "#313a4f"
-  dark-edge: "#778299"
-  dark-focus: "#e87893"
+  dark-accent: "#f7f7f4"
+  dark-mark: "#f7f7f4"
+  dark-canvas: "#0e0d0d"
+  dark-surface: "#1a1918"
+  dark-surface-raised: "#242321"
+  dark-surface-sunken: "#090909"
+  dark-wash: "#2a2927"
+  dark-ink: "#f7f7f4"
+  dark-ink-soft: "#c9c8c4"
+  dark-grey: "#a8a6a2"
+  dark-ink-disabled: "#8a8884"
+  dark-rule: "#2e2d2b"
+  dark-rule-strong: "#474541"
+  dark-edge: "#8a8884"
+  dark-focus: "#ffffff"
   dark-ready: "#7fcb9b"
   dark-ready-wash: "#14251d"
   dark-ready-ink: "#7fcb9b"
   dark-hold: "#8db8ff"
   dark-hold-wash: "#142038"
   dark-hold-ink: "#8db8ff"
-  dark-peak-wash: "#202736"
-  dark-peak-ink: "#f1f4f9"
-  dark-risk-wash: "#331416"
-  dark-risk-ink: "#ff8c88"
-  dark-glass: "rgba(18, 22, 32, 0.78)"
-  dark-seal-ink: "#0b0e14"
-  dark-glass-edge: "rgba(241, 244, 249, 0.12)"
-  mark: "#881532"
-  lit: "#a31e40"
-  risk-fill: "#c0211c"
-  risk-fill-hover: "#a11915"
+  dark-peak-wash: "#2a2927"
+  dark-peak-ink: "#f7f7f4"
+  dark-risk-wash: "#3a1d22"
+  dark-risk-ink: "#f0a9b4"
+  dark-glass: "rgba(26, 25, 24, 0.82)"
+  dark-seal-ink: "#000000"
+  dark-glass-edge: "rgba(247, 247, 244, 0.12)"
+  mark: "#000000"
+  lit: "#e4290f"
+  risk-fill: "#000000"
+  risk-fill-hover: "#3d3b3a"
   on-risk: "#ffffff"
-  dark-lit: "#e87893"
-  dark-risk-fill: "#d6302b"
-  dark-risk-fill-hover: "#db3630"
-  dark-on-risk: "#ffffff"
+  dark-lit: "#e4290f"
+  dark-risk-fill: "#f0a9b4"
+  dark-risk-fill-hover: "#ffffff"
+  dark-on-risk: "#000000"
 typography:
-  display-family: "Newsreader, Iowan Old Style, Palatino Linotype, serif"
-  ui-family: "Geist, ui-sans-serif, system-ui, sans-serif"
-  mono-family: "Geist Mono, ui-monospace, SFMono-Regular, monospace"
-  signature-family: "Newsreader, Iowan Old Style, serif"
+  display-family: "Funnel Display, ui-sans-serif, system-ui, sans-serif"
+  ui-family: "Host Grotesk, ui-sans-serif, system-ui, sans-serif"
+  mono-family: "Host Grotesk, ui-sans-serif, system-ui, sans-serif"
+  signature-family: "Funnel Display, ui-sans-serif, system-ui, sans-serif"
   micro: { size: "12px", line: 1.3, tracking: "0.06em", role: "non-essential microcopy only" }
   caption: { size: "12px", line: 1.3, tracking: "0.08em", case: "uppercase", weight: 600 }
   ledger: { size: "14px", line: 1.4, role: "dense metadata, timestamps, secondary figures" }
@@ -126,82 +124,96 @@ motion:
   ease-exit: "cubic-bezier(0.3, 0, 1, 1)"
 chrome:
   header: "56px"
-  tabbar: "64px"
+  tabbar: "72px"
   fab: "56px"
 ---
 
 # Terroir design direction
 
-The product owner's October 11 selection makes the Lit Rack v3 kit
-the implemented visual baseline for the five pilot flows. It supersedes earlier
-visual references where they conflict. Retain the October 4 mobile-first,
-three-persona and fluid-motion brief.
+Red Field is the look of the whole app. It replaces the earlier look, whose files
+are gone; Git keeps them. The source is "Vintry in motion" (Stash House make
+`m_e8b2445765fc4bb28c4e54a07cd932ea`, revision 2). Every page names it in
+`<meta name="design-source">`.
 
-The YAML above and CSS implement the Prism-inspired Silky Slate Daylight (`#edf0f5`/`#f9fafc`/`#101520`) and Silky Obsidian Slate Nocturne (`#0b0e14`/`#121620`/`#f1f4f9`) palette with Merlot Red as the signature accent through the existing semantic API. Solid obsidian primary actions use primary/seal-ink; crimson is reserved for risk-fill/on-risk. Merlot Red accent/mark/focus (`#881532` Daylight, `#e87893` Nocturne, with `#a31e40` Daylight graphic lit fill) means selected, location, or ambient glow, tuned so every text pair clears 4.5:1 and every UI boundary clears 3:1 across all five grounds. Nocturne risk fills (`#d6302b`/`#db3630`) clear both 3:1 against dark wash and 4.5:1 against white labels. Local licensed Newsreader, Geist and Geist Mono preserve their supplied Unicode subsets. Historical versions remain in Git.
+## The mark
+
+A cellar shelf with a bottle end under it. It also reads as a T. The bar is where
+you ask; the red dot is what listens and answers. So the logo and the main control
+are one thing: the dot drops in when the app opens, rolls along the shelf while
+something is looked up, and settles with one bounce when the answer is there.
+`BrandMark` holds these states. The files are raster images. Never redraw the mark
+in SVG, CSS shapes or canvas, never recolour the dot, and never move it for
+decoration. The name is live text: "Terroir", Funnel Display 800.
+
+## Colour
+
+- The calm field (`#e5e5e2`, dark `#0e0d0d`) covers the screen. White surfaces sit
+  on it without shadows. Ink is black.
+- Red (`#e4290f`) is one accent at a time: the next move, the dot, or one very
+  large figure. Words on red are white in light and black in dark (`seal-ink`),
+  both above 4.5:1. Red on the field is 3.6:1, so red text is display size only.
+- Red never means a problem. A problem is said in words, black on pink
+  (`risk-wash`), with the way out beside it.
+- Selected is ink: a black fill with white words (inverted in dark).
+- Why: lighter, more relaxing screens feel faster (Gorn et al. 2004); simple,
+  familiar layouts are liked at first sight (Tuch et al. 2012); red reads as
+  exciting (Labrecque and Milne 2012) but as a warning beside a task (Elliot et al.
+  2007). These are study summaries, not a test of our own. Check with real users.
+
+## Type
+
+Funnel Display 800 for titles and figures, set tight. Host Grotesk for the rest,
+with tabular figures in lists. A title is six words or fewer.
+
+## One screen, one next move
+
+- The screen answers a question; it is not a menu. Ask builds one piece from a fixed
+  set, with one fact and one next move. A piece never invents a number: when records
+  do not settle a count, the screen says so in words.
+- One red button on a screen. A second choice is quiet. Merge controls rather than
+  adding one, and avoid a card inside a card.
+- Every change of stock is shown, confirmed and, where the ledger allows it, can be
+  undone. Refused, pending and unconfirmed results always stay on the screen.
+- Sample screens say "Sample wines". Bottle photographs stand for a wine's colour,
+  not for a named bottle. Live stock records no colour, so there they are decoration.
 
 ## Mobile first
 
-Design the smallest useful phone view first, then expand for larger screens.
-Start evaluation at 320px and 390px. Prioritize the next useful action, reachable
-controls, readable wine identity and clear location. Controls may wrap, expand
-into a sheet or use an accessible scroller when the task needs it. Keep ordinary
-page content within the viewport. Touch targets stay at least 44px; keyboard
-focus and semantics must work without hover, gestures or animation.
+Design the smallest useful phone view first, then expand. Start at 320px and
+390px, and check 320 by 568. Fixed controls never cover the next move. Touch
+targets are at least 44px; keyboard focus and semantics work without hover,
+gestures or animation. Phones have one floating tab pill; from 1024px it becomes
+the sidebar.
 
-## Three starting experiences
+## Three people
 
-- Service: quickly search authorized venue wines, identify the exact bottle and
-  location, then open, pour, waste, close or reconcile with explicit receipts.
-- Collection: large correctly associated bottle images, easy search, sourced
-  prices/rarity/comparisons, and a cellar representation linked to the same
-  inventory selection. Retain an accessible 2D view alongside 3D exploration.
-- Discovery: meal, occasion and taste lead to understandable candidates and a
-  clear seller handoff when real offers are available.
+`docs/design/persona-flows.md` holds each person's needs, flows and taps.
 
-Onboarding asks intent and first task, then selects a reversible starting view.
-Presentation preference never grants permission. Switching must retain or
-explicitly resolve drafts rather than discard them.
+- Service: find the exact bottle and where it is, then open, pour, waste or close.
+- Collection: see what I own and where it lies, add a bottle, move a bottle.
+- Discovery: a dish, an occasion or a taste leads to a wine that is here now.
 
-## Motion and components
+A starting view is a preference. It never grants permission. Switching keeps or
+explicitly resolves drafts.
 
-Favor continuous container transforms, shape morphing, soft spring motion and
-subtle squash/stretch, following the owner's Dynamic Island reference. A compact
-control can expand into a related panel while preserving context and focus.
-Centralize spring and press parameters in the internal component library;
-existing parameters are starting values, open to measured refinement.
+## Motion
 
-Reduced motion removes shape travel, spring bounce, perspective and deformation
-while preserving content and immediate feedback. Service confirmations must be
-immediate and interruptible; animation cannot hide a refusal or lose a draft.
-
-Source useful components from 21st.dev, React Bits and Cult UI. A clickthrough
-must actually adopt at least one licensed component or meaningful source mechanism
-from a named source, with a source URL, exact revision, source hash, license,
-attribution and adaptations recorded. A connection handshake or saved snippet
-alone is not adoption. Inspect dependencies, external calls and accessibility
-before importing. Grow one internal component system; palette/font/framework
-choices are open to this session's direction and scoped dependency review.
+Things move because something happened: a container grows into its detail, a
+bottle fills, the dot rolls while it works. Springs are soft and short, and always
+interruptible. Reduced motion removes travel, bounce and deformation and keeps the
+feedback. Motion never hides a refusal or loses a draft.
 
 ## Evidence and consistency
 
-Keep semantic tokens consistent between this YAML and CSS. Contrast checks,
-visible focus, touch reachability and reduced-motion behavior remain required.
-Color, type scale, density and image proportions may evolve; validate readability
-and interaction instead of reinstating old categorical aesthetic bans.
-
-Distinguish missing imagery, unavailable prices, recommendations and synthetic
-cellar geometry from real records. Retain rights and source association for
-images; do not invent a bottle/vintage photograph or claim a sample shelf is a
-scan. Follow the persona and component guides for current behavior and tests.
+The YAML above and the CSS stay in step (`check:design` measures contrast and
+agreement). Distinguish missing images, unavailable prices, recommendations and
+sample data from real records. Record each third-party source in `NOTICE.md`.
 
 ## Implementation owners
 
-- `src/app/globals.css`: CSS tokens and theme behavior.
-- `src/components/terroir-ui/`: shared primitives and motion.
-- `docs/design/persona-guidelines.md`: onboarding and experience priorities.
-- `docs/design/component-library.md`: reusable interfaces and source intake.
-- `docs/research/2026-10-04-component-sources.md`: connection and license evidence.
-
-`check:design` measures contrast and token agreement. Retired palette, typography
-and one-row ratchets are no longer design requirements. Engineering, auth, stock,
-licensing and honest verification requirements remain in force.
+- `src/app/globals.css`: tokens and themes. `src/app/fonts.css`: the two families.
+- `src/app/shell.css`: the app shell and navigation.
+- `src/components/terroir-ui/`: shared primitives, motion and the mark.
+- `src/app/pilot/red-field/`: large-figure screens and the Ask pieces.
+- `src/app/pilot/sample/`: invented wines behind the sample tour.
+- `docs/design/persona-flows.md`: how each person moves through the app.

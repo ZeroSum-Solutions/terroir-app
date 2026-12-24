@@ -12,6 +12,7 @@ import nextConfig from "../../../next.config";
 import { config, proxy } from "../../proxy";
 import { getAppOrigin } from "@/lib/auth/redirects";
 import { NON_PAGE_CSP } from "@/lib/security/response-headers";
+import { classifyPilotRoute } from "./route-policy";
 
 describe("candidate proxy containment", () => {
   it("lets proxy deny trailing-slash variants before Next canonicalization", () => {
@@ -21,7 +22,7 @@ describe("candidate proxy containment", () => {
   it.each([
     "/pilot",
     "/pilot/receiving",
-    "/pilot/design",
+    "/pilot/tour",
     "/api/health",
     "/api/pilot/catalog",
     "/_next/static/chunks/app.js",
@@ -86,13 +87,25 @@ describe("candidate proxy containment", () => {
     }
   });
 
-  it("passes the root entrance as a document and denies router transport to it", async () => {
-    expect(proxy(new NextRequest("http://127.0.0.1:3100/")).headers.get("x-middleware-next")).toBe("1");
+  it.each(["/", "/login", "/login/forgot", "/login/reset"])("passes the entrance %s as a document and denies router transport to it", async (pathname) => {
+    expect(proxy(new NextRequest(`http://127.0.0.1:3100${pathname}`)).headers.get("x-middleware-next")).toBe("1");
     for (const name of ["Next-Action", "RSC", "Next-Router-State-Tree", "Next-Router-Prefetch", "Next-Router-Segment-Prefetch", "Next-Url", "Next-HMR-Refresh"]) {
-      const response = proxy(new NextRequest("http://127.0.0.1:3100/", { headers: { [name]: "1" } }));
+      const response = proxy(new NextRequest(`http://127.0.0.1:3100${pathname}`, { headers: { [name]: "1" } }));
       expect(response.status).toBe(404);
       expect(response.headers.get("x-middleware-next")).toBeNull();
       await expect(response.text()).resolves.toBe("Not found.");
+    }
+  });
+
+  it("admits only the exact password reset pages and methods", () => {
+    const all = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+    for (const [path, kind, allowed] of [
+      ["/login/forgot", "candidate-page", ["GET"]], ["/login/reset", "candidate-page", ["GET"]],
+      ["/api/pilot/session/recovery", "candidate-api", ["POST"]],
+      ["/api/pilot/session/recovery/password", "candidate-api", ["POST"]],
+    ] as const) {
+      for (const method of all) expect(classifyPilotRoute(path, method), `${method} ${path}`).toBe(allowed.some((one) => one === method) ? kind : "denied");
+      for (const variant of [`${path}/`, `${path}/other`, path.toUpperCase()]) for (const method of all) expect(classifyPilotRoute(variant, method)).toBe("denied");
     }
   });
 
@@ -202,7 +215,7 @@ describe("candidate proxy containment", () => {
     expect(response.headers.get("x-middleware-next")).toBe("1");
   });
 
-  it.each(["/api/pilot/receiving", "/api/pilot/receiving/match", "/api/pilot/receiving/correction", "/api/pilot/service", "/api/pilot/count", "/api/pilot/session", "/api/pilot/collection", "/api/pilot/collection/photo", "/api/pilot/discovery/advice", "/api/pilot/discovery/recheck", "/api/pilot/discovery/facts", "/api/pilot/setup", "/api/pilot/setup/venues", "/api/pilot/setup/wines", "/api/pilot/setup/venue-settings", "/api/pilot/team", "/api/pilot/team/revoke", "/api/pilot/account/password"])("rejects cross-origin and missing-origin writes before routing %s", (pathname) => {
+  it.each(["/api/pilot/receiving", "/api/pilot/receiving/match", "/api/pilot/receiving/correction", "/api/pilot/service", "/api/pilot/count", "/api/pilot/session", "/api/pilot/session/recovery", "/api/pilot/session/recovery/password", "/api/pilot/collection", "/api/pilot/collection/photo", "/api/pilot/discovery/advice", "/api/pilot/discovery/recheck", "/api/pilot/discovery/facts", "/api/pilot/setup", "/api/pilot/setup/venues", "/api/pilot/setup/wines", "/api/pilot/setup/venue-settings", "/api/pilot/team", "/api/pilot/team/revoke", "/api/pilot/account/password"])("rejects cross-origin and missing-origin writes before routing %s", (pathname) => {
     for (const origin of [undefined, "http://localhost:9999", "null", "https://outside.example"]) {
       const response = proxy(new NextRequest(`http://127.0.0.1:3100${pathname}`, {
         method: "POST", headers: { "Content-Type": "text/plain", ...(origin ? { Origin: origin } : {}) }, body: "{}",
@@ -272,7 +285,8 @@ describe("candidate proxy containment", () => {
   it.each([
     "src/app/pilot/page.tsx",
     "src/app/pilot/receiving/page.tsx",
-    "src/app/pilot/design/page.tsx",
+    "src/app/pilot/tour/page.tsx",
+    "src/app/pilot/cellar/page.tsx",
     "src/app/pilot/start/page.tsx",
     "src/app/pilot/service/page.tsx",
     "src/app/pilot/count/page.tsx",

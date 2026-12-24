@@ -47,8 +47,8 @@ export function OpenedNote({ openedId, shown, last, stale, onRetry }: {
   if (shown && (stale || state !== "unavailable")) return null;
   const note = shown ? "behind" : state === "refused" ? "refused" : state === "unavailable" || stale ? "unavailable" : "opening";
   return (
-    <div role={note === "opening" ? "status" : "alert"} className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface p-lg shadow-card">
-      <p className="text-control text-ink">{NOTE[note]}</p>
+    <div role={note === "opening" ? "status" : "alert"} className={`flex flex-wrap items-center justify-between gap-sm rounded-card p-lg ${note === "opening" ? "bg-surface text-ink" : "border border-risk-ink/35 bg-risk-wash text-risk-ink"}`}>
+      <p className="text-control">{NOTE[note]}</p>
       {note === "unavailable" || note === "behind" ? <PressButton size="sm" onClick={onRetry}>Open it again</PressButton> : null}
     </div>
   );

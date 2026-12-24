@@ -5,15 +5,21 @@ export type PilotRouteKind =
   | "denied";
 
 const CANDIDATE_PAGES = new Set([
-  "/pilot", "/pilot/receiving", "/pilot/design", "/pilot/start",
+  "/pilot", "/pilot/receiving", "/pilot/start",
   "/pilot/service", "/pilot/count", "/pilot/collection", "/pilot/discovery",
-  "/pilot/today", "/pilot/tour", "/pilot/setup", "/pilot/setup/venue", "/pilot/team", "/pilot/purchasing", "/pilot/account",
+  "/pilot/today", "/pilot/cellar", "/pilot/tour", "/pilot/setup", "/pilot/setup/venue", "/pilot/team", "/pilot/purchasing", "/pilot/account",
 ]);
+
+/** Pages served as whole documents only: GET, never HEAD, a router fetch or an action. */
+export const DOCUMENT_ONLY_PAGES: ReadonlySet<string> = new Set(["/", "/login", "/login/forgot", "/login/reset"]);
 
 const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
   ["/api/health", new Set(["GET", "HEAD"])],
   ["/api/pilot/catalog", new Set(["GET", "HEAD"])],
   ["/api/pilot/session", new Set(["POST", "DELETE"])],
+  // Forgotten password, for signed-out people: ask for a link, then spend it and set the new password in one request.
+  ["/api/pilot/session/recovery", new Set(["POST"])],
+  ["/api/pilot/session/recovery/password", new Set(["POST"])],
   // The signed-in person's own account: who they are, and their own password.
   ["/api/pilot/account", new Set(["GET"])],
   ["/api/pilot/account/password", new Set(["POST"])],
@@ -77,22 +83,6 @@ const REQUIRED_ASSETS = new Set([
   "/apple-icon.png",
   "/favicon.ico",
   "/icon.png",
-  // Reviewed Lit Rack font files and their copied notices. Exact paths only:
-  // registering these reads does not expose the public directory or writers.
-  "/icon.svg",
-  "/terroir-v3/fonts/geist-normal-latin.woff2",
-  "/terroir-v3/fonts/geist-normal-latin-ext.woff2",
-  "/terroir-v3/fonts/geist-mono-normal-latin.woff2",
-  "/terroir-v3/fonts/geist-mono-normal-latin-ext.woff2",
-  "/terroir-v3/fonts/newsreader-normal-latin.woff2",
-  "/terroir-v3/fonts/newsreader-normal-latin-ext.woff2",
-  "/terroir-v3/fonts/newsreader-italic-latin.woff2",
-  "/terroir-v3/fonts/newsreader-italic-latin-ext.woff2",
-  "/terroir-v3/fonts/geist-OFL.txt",
-  "/terroir-v3/fonts/geistmono-OFL.txt",
-  "/terroir-v3/fonts/newsreader-OFL.txt",
-  "/terroir-v3/identity/icons-LICENSE.txt",
-  "/terroir-v3/NOTICE.md",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/icon-maskable-512.png",
@@ -123,9 +113,9 @@ export function classifyPilotRoute(
   pathname: string,
   method: string,
 ): PilotRouteKind {
-  // Login and the root entrance are document reads only; HEAD and actions stay
-  // closed. The root only redirects to /login or /pilot.
-  if ((pathname === "/login" || pathname === "/") && method === "GET") return "candidate-page";
+  // Sign-in, password reset and the root entrance are document reads only; HEAD and
+  // actions stay closed. The root only redirects to /login or /pilot.
+  if (DOCUMENT_ONLY_PAGES.has(pathname) && method === "GET") return "candidate-page";
   if (isReadMethod(method) && CANDIDATE_PAGES.has(pathname)) {
     return "candidate-page";
   }

@@ -39,7 +39,7 @@ function WineSearch({ disabled, search, onChoose }: { disabled: boolean; search:
   const choosable = result?.kind === "exact" || (result?.kind === "ambiguous" && result.reason === "no_exact_identity" && !isTruncatedLookup(result));
   return <form role="search" aria-label="Right wine" className="mt-sm" onSubmit={(event) => { event.preventDefault(); void find(); }}>
     <label className="block text-control">Find the right wine<input className={INPUT} type="search" maxLength={200} autoComplete="off" disabled={disabled} value={text} onChange={(event) => setText(event.target.value)} /></label>
-    <PressButton type="submit" className="mt-sm" busy={busy} disabled={disabled || !text.trim()}>Find wine</PressButton>
+    <PressButton type="submit" className="mt-sm" busy={busy} disabled={disabled || !text.trim()}>Search</PressButton>
     <p role="status" className="mt-xs text-control text-ink-soft">{busy ? "Searching…" : outcome ? answerWords(outcome) : ""}</p>
     {wines.length ? <ul aria-label="Wines that match" className="mt-sm grid gap-sm">{wines.map((wine) => <li key={wine.approvalId} className="min-w-0 rounded-card border border-rule p-sm">
       <p className="break-words text-control">{wineWords(wine)}</p>

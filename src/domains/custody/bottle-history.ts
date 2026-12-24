@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BOTTLE_EVENT_KINDS } from "./bottle-event-kinds";
 import { custodyId, custodyScopeSchema, sameScope } from "./contract";
 import { createServiceCommand, physicalBottleSchema } from "./physical-command";
 import { physicalRequestSchema, type PhysicalRequest } from "./physical-request";
@@ -13,7 +14,7 @@ export const historyStateProjection = z.object({
 export const bottleHistoryEventSchema = z.strictObject({
   eventId: custodyId, operationKey: custodyId, bottleId: custodyId, lotId: custodyId,
   custodyLocationId: custodyId, actorRef: custodyId,
-  kind: z.enum(["open", "pour", "waste", "close", "undo", "count", "move", "write_off"]),
+  kind: z.enum(BOTTLE_EVENT_KINDS),
   occurredAt: historyTimeSchema, recordedAt: historyTimeSchema,
   before: physicalBottleSchema, after: physicalBottleSchema, reversesEventId: custodyId.nullable(),
 });

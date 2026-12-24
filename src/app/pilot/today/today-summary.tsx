@@ -1,6 +1,5 @@
 "use client";
 import Link from "next/link";
-import { Sparkles } from "lucide-react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
@@ -27,32 +26,25 @@ export function summaryText(waitingReceiving: number, waitingCounts: number, cou
   return partial ? "None of the newest items needs a decision." : "Nothing needs a decision.";
 }
 
-/** The one line a manager reads first, with a quiet way to ask about it. */
-export function TodaySummary({ scope, text, partial = false, waiting, countsLoaded, onAsk, onRetry }: {
-  scope: VenueSelection; text: string; partial?: boolean; waiting: boolean; countsLoaded: boolean; onAsk: () => void; onRetry: () => void;
+/** The one line a manager reads first, large enough to need nothing around it. */
+export function TodaySummary({ scope, text, partial = false, waiting, stale = false, countsLoaded, onRetry }: {
+  scope: VenueSelection; text: string; partial?: boolean; waiting: boolean; stale?: boolean; countsLoaded: boolean; onRetry: () => void;
 }) {
+  // Red is for a decision that waits, green for a complete all-clear. A list that is old or incomplete gets neither: the words say so.
+  const dot = stale ? null : waiting ? "bg-lit" : countsLoaded && !partial ? "bg-ready" : null;
   return (
-    <div className="flex min-w-0 flex-col gap-sm rounded-card border border-rule bg-surface p-md shadow-card sm:px-lg">
-      <div className="flex flex-wrap items-center justify-between gap-md">
-        <div className="flex min-w-0 items-center gap-sm">
-          <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${waiting || partial ? "bg-lit" : "bg-ready"}`} />
-          <p role="status" className="text-body-sm font-medium text-ink sm:text-control">{text}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-sm">
-          <GuardedLink href={`/pilot/purchasing${scopeQuery(scope)}`}>See what is running low</GuardedLink>
-          <PressButton onClick={onAsk}>
-            <Sparkles size={15} strokeWidth={1.75} aria-hidden="true" />
-            Ask Terroir
-          </PressButton>
-        </div>
-      </div>
+    <div className="flex min-w-0 flex-col items-start gap-md">
+      <p role="status" className="max-w-[22ch] text-balance font-serif text-[1.75rem] font-bold leading-[1.1] tracking-tight text-ink sm:text-4xl">
+        {dot ? <span aria-hidden="true" data-dot className={`me-sm inline-block size-3 rounded-full align-middle ${dot}`} /> : null}{text}
+      </p>
       {partial ? <p className="text-body-sm text-ink-soft">Only the newest {LIST_LIMIT} of each kind are listed, so older items may still be waiting. If Ask Terroir prepared one for you, you can open it from that chat.</p> : null}
       {countsLoaded ? null : (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-sm rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-risk-ink">
+        <div role="alert" className="flex w-full flex-wrap items-center justify-between gap-sm rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-risk-ink">
           <p className="text-body-sm font-medium">Count reviews can&apos;t load right now. Receipts below are up to date.</p>
           <PressButton size="sm" onClick={onRetry}>Retry</PressButton>
         </div>
       )}
+      <GuardedLink href={`/pilot/purchasing${scopeQuery(scope)}`}>See what is running low</GuardedLink>
     </div>
   );
 }
@@ -73,11 +65,11 @@ export function GuardedLink({ href, children }: { href: string; children: string
 export function TodayEmpty({ scope, capabilities }: { scope: VenueSelection; capabilities: VenueCapabilities | null }) {
   const query = scopeQuery(scope);
   return (
-    <section aria-labelledby="today-empty-heading" className="flex min-w-0 flex-col gap-sm rounded-card border border-rule bg-surface p-lg shadow-card">
-      <h2 id="today-empty-heading" className="font-serif text-subheading text-ink">Nothing has been sent here for a decision</h2>
+    <section aria-labelledby="today-empty-heading" className="flex min-w-0 flex-col gap-sm border-t border-rule-strong pt-lg">
+      <h2 id="today-empty-heading" className="font-serif text-subheading font-bold text-ink">Decisions show up here</h2>
       <p className="text-body-sm text-ink-soft">
-        When the Terroir assistant or a teammate prepares a receipt or a count for someone to confirm, it shows up here.
-        Deliveries saved on the Receive screen go straight into stock instead.
+        When Ask Terroir or a teammate prepares a receipt or a count, it waits here for someone who can confirm it.
+        Deliveries saved on Receive go straight into stock.
       </p>
       <div className="flex flex-wrap gap-sm pt-2xs">
         {capabilities?.receive ? <GuardedLink href={`/pilot/receiving${query}`}>Receive a delivery</GuardedLink> : null}

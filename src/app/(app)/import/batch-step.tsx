@@ -134,7 +134,7 @@ export function BatchStep({
     return (
       <div className="rounded-card card-surface p-lg">
         <div className="flex items-center gap-xs">
-          <CheckCircle2 className="h-5 w-5 text-primary" aria-hidden="true" />
+          <CheckCircle2 className="h-5 w-5 text-ready-ink" aria-hidden="true" />
           <h2 className="font-serif text-[20px] text-ink">Import reverted</h2>
         </div>
         <p className="mt-sm text-[14px] text-ink">{summarizeRevertResult(revertResult)}</p>

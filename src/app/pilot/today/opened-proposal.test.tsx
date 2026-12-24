@@ -122,6 +122,8 @@ describe("one receipt or count opened by its link", () => {
     await refresh();
     expect(opened()?.querySelector(`[data-proposal-id="${OLD}"]`)).not.toBeNull();
     expect(container.textContent).toContain("The one you opened couldn’t refresh, so this is how it was before.");
+    const alert = [...container.querySelectorAll("[role='alert']")].find((item) => item.textContent?.includes("couldn’t refresh"));
+    expect(alert?.className).toContain("bg-risk-wash");
   });
 
   it("shows an opened count as it is now even while the count list is down", async () => {

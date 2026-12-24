@@ -10,4 +10,4 @@ export default async function CollectionPage({ searchParams }: {
         v.forEach(value => selector.append(name, value));
     else if (typeof v === "string")
         selector.append(name, v);
-} return <main className={styles.flow}><div className={styles.content}><CollectionClient selector={selector.size ? `?${selector}` : ""}/></div></main>; }
+} return <main className={styles.flow}><div className="mx-auto w-full max-w-(--container-prose)"><CollectionClient selector={selector.size ? `?${selector}` : ""}/></div></main>; }

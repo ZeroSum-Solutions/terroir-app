@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { clearPreference, defaultPreference, parsePreference, PERSONA_MODES, PERSONA_STORAGE_KEY, readPreference, savePreference, startSurface } from "./preferences";
+import { clearPreference, defaultPreference, parsePreference, PERSONA_MODES, PERSONA_STORAGE_KEY, readPreference, savePreference } from "./preferences";
 
 function storage() {
   const values = new Map<string, string>();
@@ -47,14 +47,5 @@ describe("presentation preferences", () => {
     expect(readPreference(blocked)).toBeNull();
     expect(savePreference(blocked, defaultPreference("service"))).toBe(false);
     expect(clearPreference(blocked)).toBe(false);
-  });
-
-  it("routes interests to local views without treating a service role as authority", () => {
-    expect(startSurface({ ...defaultPreference("collector"), goal: "cellar" })).toBe("cellar");
-    expect(startSurface({ ...defaultPreference("collector"), goal: "compare" })).toBe("comparison");
-    expect(startSurface({ ...defaultPreference("discovery"), goal: "pairing" })).toBe("pairing");
-    expect(startSurface({ ...defaultPreference("discovery"), goal: "occasion" })).toBe("occasion");
-    expect(startSurface({ ...defaultPreference("service"), serviceRole: "owner" })).toBe("venue");
-    expect(startSurface({ ...defaultPreference("service"), serviceRole: "server" })).toBe("venue");
   });
 });

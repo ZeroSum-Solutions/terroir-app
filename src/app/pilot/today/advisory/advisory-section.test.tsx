@@ -61,7 +61,7 @@ async function render() {
   await act(async () => root.render(<TodayClient initialScope={scope} />));
   await settle();
 }
-const EMPTY = "Nothing has been sent here for a decision";
+const EMPTY = "Decisions show up here";
 const button = (text: string) => [...container.querySelectorAll("button")].find((item) => item.textContent === text);
 const checkAgain = () => button("Check again");
 /** One pending count as the list gives it, then its details as the card asks for them. */

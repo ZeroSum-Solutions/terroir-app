@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
  *   optimal   — at peak, and deliberately ACHROMATIC. It is the good, quiet,
  *               common state and must not compete with the two that need
  *               action.
- *   attention — window risk: outlined claret (pink on Nocturne). Act soon.
+ *   attention — window risk: black on pink (pink on dark). Act soon.
  *   urgent    — the filled wax seal: act now / money at risk.
  *
  * `attention` and `urgent` are the same colour at two weights — outlined and

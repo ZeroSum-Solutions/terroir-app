@@ -84,6 +84,7 @@ function writeApp(dir: string): void {
   write("next.config.ts", 'import nextConfig from "../../next.config";\nexport default { ...nextConfig, typescript: { ignoreBuildErrors: true } };\n');
   write("src/app/layout.tsx", 'export { default, metadata, viewport } from "@/app/layout";\n');
   write("src/app/login/page.tsx", 'export { default, metadata } from "@/app/login/page";\n');
+  write("src/app/login/reset/page.tsx", 'export { default, metadata } from "@/app/login/reset/page";\n');
   for (const route of ["health", "pilot/receiving/export", "pilot/collection/photo"]) {
     write(`src/app/api/${route}/route.ts`, `export { GET } from "@/app/api/${route}/route";\nexport const dynamic = "force-dynamic";\n`);
   }

@@ -1,0 +1,26 @@
+/* Two raster layers, so the dot can move while the shelf stays put. Size it with inline-size. */
+.mark { position: relative; display: inline-block; flex-shrink: 0; inline-size: 28px; aspect-ratio: 1000 / 880; }
+.bar, .dot { position: absolute; background-position: center; background-repeat: no-repeat; background-size: 100% 100%; }
+.bar { inset: 0 0 auto; block-size: 26.4%; background-image: url("./bar-ink.png"); }
+.dot { inset-inline-start: 19%; inset-block-end: 0; inline-size: 62%; block-size: 70.45%; background-image: url("./dot.png"); }
+:global([data-theme="dark"]) .bar { background-image: url("./bar-paper.png"); }
+@media (prefers-color-scheme: dark) {
+  :global(:root:not([data-theme="light"]):not([data-theme="dark"])) .bar { background-image: url("./bar-paper.png"); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mark[data-brand-mark="arrive"] .dot { animation: brandArrive 620ms cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+  .mark[data-brand-mark="think"] .dot { animation: brandThink 1100ms cubic-bezier(0.45, 0, 0.55, 1) infinite alternate; }
+  .mark[data-brand-mark="done"] .dot { animation: brandDone 480ms cubic-bezier(0.3, 0, 0.3, 1) both; }
+}
+@keyframes brandArrive {
+  0% { transform: translateY(-46%) scale(0.72); }
+  55% { transform: translateY(9%) scale(1.03, 0.97); }
+  78% { transform: translateY(-4%) scale(1); }
+  100% { transform: none; }
+}
+@keyframes brandThink { from { transform: translateX(-30%); } to { transform: translateX(30%); } }
+@keyframes brandDone {
+  0% { transform: translateY(-14%); }
+  45% { transform: translateY(8%) scale(1.04, 0.96); }
+  100% { transform: none; }
+}

@@ -23,6 +23,11 @@ export type CountIntentDraft = {
   wineTokens: string[];
   placeTokens: string[];
   isThisRef: boolean;
+  /**
+   * Something else than single sealed bottles was counted: "packed" is a case, a pack or a size
+   * ("2 cases", "6-pack", "2 magnums"), "open" is bottles that are counted by the ml left. Neither is a bottle count.
+   */
+  refuse?: "packed" | "open";
 };
 
 export type GuidedIntent = StockIntent | FindWinesIntent | CountIntentDraft | { kind: "help" };
@@ -40,9 +45,21 @@ const STOP_WORDS = new Set([
 const QUESTION_PREFIX = /^\s*(?:what(?:'s|s|\s+is)?|how|is|are|do|does|show|list|check|tell)\b/i;
 /** Every way a count is said. One pattern for all: a form known in one place only would be read as something else in another. */
 export const COUNT_VERB = "(?:exact\\s+count|counted|count(?:\\s+as)?)(?:\\s+(?:just|only|exactly))*";
-const COUNT_PATTERN = new RegExp(`\\b${COUNT_VERB}\\s+(-?\\d+(?:\\.\\d+)?)(?:\\s*(ml|milliliters?|millilitres?)\\b|\\b)(.*)`, "i");
-/** "4 bottles of this", "of that bottle": what is on the page, never a wine named before. */
-const PAGE_REF = /\bof\s+(?:this|that|these|it)(?:\s+(?:bottle|wine|one)s?)?\s*$/i;
+const COUNT_PATTERN = new RegExp(`\\b${COUNT_VERB}\\s+(-?\\d+(?:\\.\\d+)?)(?:[\\s-]*(ml|milliliters?|millilitres?)\\b|\\b)([\\s\\S]*)`, "i");
+/** "of this", "of that bottle", "of it left": what is on the page, never a wine named before. What stands next to it (a vintage) is still a name. */
+const PAGE_WORD = /\b(?:this|that|these|it)\b/i;
+const PAGE_STRIP = /\b(?:of\s+)?(?:this|that|these|it)(?:\s+(?:bottle|wine|one)s?)?\b/gi;
+/** What is not a bottle: a size or a pack count, wherever it is said, or a case or box word anywhere but at the start of a wine's name after "bottles of". */
+const PACK_SIZE = /\b(?:\d+\s*[x\u00d7]\s*\d+|x\s*\d+|\d+[\s-]*packs?|(?:one|two|three|four|five|six|eight|ten|twelve)[\s-]*packs?|dozens?|magnums?|jeroboams?|half[\s-]*(?:bottles?|litres?|liters?)|halves|splits?)\b/i;
+const PACK_WORD = /\b(?:cases?|packs?|packages?|packed|boxe?s?|crates?|cartons?)\b/i;
+const BOTTLES_OF = /^\s*(?:(?:sealed|full|unopened|closed)\s+)?(?:bottles?|btls?)\s+of\b(?:\s+the)?/i;
+const OPEN_BOTTLES = /\b(?:open|opened|half[\s-]full|partial)\b/i;
+/** The number goes on: "2,5", "1,000", "2 × 12". Only its first part was read. */
+const MORE_NUMBER = /^\s*[,.x×*\/]\s*\d/i;
+/** "750 ml bottles", "375 ml sealed bottles": the size of bottles, not what is left in one. */
+const ML_SIZE = /^\s*(?:bottles?|btls?)\b|\b(?:bottles|btls|sealed|unopened|closed|full)\b/i;
+/** "The 2020 release of this wine", "this 2020 vintage": right after a year, with nothing but "of this" behind it, these say which year. In any other place they can be part of a name, as in "this Vintage Port". */
+const YEAR_WORD = /(\b(?:19|20)\d{2}\s+)(?:vintage|release)\b(?=\s*(?:of\s+(?:this|that|these|it)\b|[.,;!?]|$))/gi;
 const HELP_PREFIX = /^\s*(?:help|hi|hello|hey|thanks|thank\s+you|\?)\b/i;
 const UNSUPPORTED_ACTION = /^\s*(?:order|transfer|delete|remove|pour|open|close|undo|confirm|reject)\b/i;
 const STOCK_SIGNAL = /\b(?:stock|inventory|on\s+hand|how\s+many|how\s+much|what(?:'s|s|\s+is)\s+here|what\s+do\s+we\s+have|do\s+we\s+have|any\b.+\bleft|in\s+bin|in\s+rack|in\s+cellar|in\s+bar|at\s+bin|at\s+rack|at\s+cellar|at\s+bar|bin|rack|cellar|bar|wine|wines|bottle|bottles|sealed|open|packages?|lots?|count)\b/i;
@@ -84,6 +101,16 @@ function splitPlace(clause: string): { winePart: string; placePart: string } {
   };
 }
 
+/** Whether the number was said in anything but single bottles. Reads the whole message: a form known only after a number would be read as bottles elsewhere. */
+function refusal(before: string, rest: string, unit: "sealed" | "ml", hyphen: boolean): CountIntentDraft["refuse"] {
+  if (MORE_NUMBER.test(rest)) return "packed";
+  if (unit === "ml") return hyphen || ML_SIZE.test(`${before} ${rest}`) || ML_SIZE.test(rest) ? "packed" : undefined;
+  if (OPEN_BOTTLES.test(`${before} ${rest}`)) return "open";
+  const name = BOTTLES_OF.test(rest) ? rest.replace(BOTTLES_OF, " ").replace(new RegExp(`^\\s*${PACK_WORD.source}`, "i"), " ") : rest;
+  const said = `${before} ${name}`;
+  return PACK_SIZE.test(said) || PACK_WORD.test(said) ? "packed" : undefined;
+}
+
 export function parseGuidedIntent(raw: string): GuidedIntent {
   const trimmed = raw.trim();
   if (!trimmed) return { kind: "help" };
@@ -95,15 +122,20 @@ export function parseGuidedIntent(raw: string): GuidedIntent {
       const unit: "sealed" | "ml" = countMatch[2] ? "ml" : "sealed";
       const rest = countMatch[3] ?? "";
       const { winePart, placePart } = splitPlace(rest);
+      const named = PAGE_WORD.test(winePart) ? winePart.replace(YEAR_WORD, "$1") : winePart;
+      // "375-ml" describes a bottle. An amount left in one is said "375 ml".
+      const hyphen = /\d\s*-[\s-]*m/i.test(countMatch[0].slice(0, countMatch[0].length - rest.length));
+      const refuse = refusal(trimmed.slice(0, countMatch.index), rest, unit, hyphen);
       return {
         kind: "count",
         quantity: Number(rawQuantity),
         rawQuantity,
         unit,
         rawQuery: trimmed,
-        wineTokens: PAGE_REF.test(winePart) ? [] : tokenize(winePart),
+        wineTokens: tokenize(named.replace(PAGE_STRIP, " ")),
         placeTokens: tokenizePlace(placePart),
-        isThisRef: THIS_REF.test(trimmed) || PAGE_REF.test(winePart),
+        isThisRef: THIS_REF.test(trimmed) || PAGE_WORD.test(winePart),
+        ...(refuse ? { refuse } : {}),
       };
     }
   }

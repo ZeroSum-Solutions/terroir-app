@@ -1,14 +1,12 @@
 "use client";
 
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Eye, EyeOff, Loader2 } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 import { safeNext } from "@/lib/api/safe-redirect";
 import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
 import { classifyPilotRoute } from "@/lib/pilot/route-policy";
+import { FormError, inputClassName, labelClassName, linkClassName, SubmitButton } from "./auth-ui";
 
-const inputClassName =
-  "min-h-11 w-full rounded-pill border border-edge bg-surface px-md text-control text-ink outline-none transition-colors placeholder:text-grey hover:border-ink-soft focus-ring";
-const labelClassName = "text-body-sm font-medium text-ink";
 // Each message says only what the response showed; none repeats server detail.
 const CREDENTIALS_ERROR = "That email and password don't match an account. Check them and try again.";
 const RATE_ERROR = "Too many sign-in attempts. Wait a minute, then try again.";
@@ -27,10 +25,12 @@ export function normalizePostLoginPath(next: string): string {
     : "/pilot";
 }
 
-export function PasswordForm({ nextPath, initialError, footer }: {
+export function PasswordForm({ nextPath, initialError, footer, passwordReset = false }: {
   nextPath: string;
   initialError?: string;
   footer?: ReactNode;
+  /** Only where reset links can be delivered. */
+  passwordReset?: boolean;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(initialError);
@@ -80,6 +80,10 @@ export function PasswordForm({ nextPath, initialError, footer }: {
 
   return (
     <form action="/login" method="post" onSubmit={signIn} className="flex flex-col gap-md" aria-busy={pending}>
+      {/* This space is always kept, so a message moves neither the fields nor the button. */}
+      <div className="flex min-h-[4.25rem] flex-col justify-end">
+        {error && <FormError id="login-error">{error}</FormError>}
+      </div>
       <div className="flex flex-col gap-xs">
         <label htmlFor="login-email" className={labelClassName}>Work email</label>
         <input id="login-email" type="email" name="email" autoComplete="email" inputMode="email" required autoCapitalize="none" spellCheck={false}
@@ -97,13 +101,9 @@ export function PasswordForm({ nextPath, initialError, footer }: {
           </button>
         </div>
       </div>
-      {error && <div id="login-error" role="alert" aria-live="assertive"
-        className="rounded-md border border-risk-ink/30 bg-risk-wash px-md py-sm text-body-sm text-risk-ink">{error}</div>}
-      <button type="submit" disabled={pending} aria-disabled={pending}
-        className="mt-xs flex min-h-11 items-center justify-center gap-xs rounded-pill bg-primary px-md text-control font-medium text-seal-ink outline-none transition-colors hover:bg-primary-hover focus-ring disabled:cursor-not-allowed disabled:opacity-70 disabled:hover:bg-primary">
-        {pending ? <><Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" strokeWidth={2} aria-hidden />Signing in…</> : "Sign in"}
-      </button>
+      <SubmitButton pending={pending} pendingLabel="Signing in…">Sign in</SubmitButton>
       {footer}
+      {passwordReset && <a href="/login/forgot" className={`${linkClassName} self-start`}>Forgot your password?</a>}
     </form>
   );
 }

@@ -17,27 +17,27 @@ function bySource(items: readonly Cited[]): Array<{ key: string; texts: string[]
   return [...groups.values()];
 }
 
-export function SourceLines({ sources }: { sources: readonly FactSource[] }) {
-  return sources.map(s => <span key={s.assertionId} data-cited-assertion-id={s.assertionId} className="block text-grey">
+export function SourceLines({ sources, shown = true }: { sources: readonly FactSource[]; shown?: boolean }) {
+  return sources.map(s => <span hidden={!shown} key={s.assertionId} data-cited-assertion-id={s.assertionId} className="block text-grey">
     {sourceKindLabel(s.sourceKind)} · {s.sourceRef} · noted {venueTimeInSentence(s.observedAt) ?? "on an unknown date"}
   </span>);
 }
 
-function Statements({ label, items }: { label: string; items: readonly Cited[] }) {
-  return bySource(items).map((group, i) => <p key={group.key} className="mt-xs">
+function Statements({ label, items, sources }: { label: string; items: readonly Cited[]; sources: boolean }) {
+  return bySource(items).map((group, i) => <p key={group.key} className="mt-3xs">
     {i === 0 ? <strong className="font-medium text-ink">{label}: </strong> : null}{group.texts.join(" ")}
-    <SourceLines sources={group.sources} />
+    <SourceLines sources={group.sources} shown={sources} />
   </p>);
 }
 
-/** Why a wine is in the results: each statement with the recorded facts behind it, and what isn't known. */
-export function WhyMatch({ match }: { match: WineMatch }) {
+/** Why a wine is in the results: each statement with the recorded facts behind it, and what isn't known. A closed row leaves the sources for when it is opened. */
+export function WhyMatch({ match, sources = true }: { match: WineMatch; sources?: boolean }) {
   const named = match.matchedName.map(name => `“${name}”`).join(" and ");
-  return <div data-why className="mt-sm break-words text-control">
+  return <div data-why className="mt-xs break-words text-control">
     {named ? <p><strong className="font-medium text-ink">Found by name: </strong>the label matches {named}.</p> : null}
-    <Statements label="Why" items={match.reasons} />
-    <Statements label="Against" items={match.cautions} />
-    <Statements label="Not used" items={match.disagreements} />
+    <Statements label="Why" items={match.reasons} sources={sources} />
+    <Statements label="Against" items={match.cautions} sources={sources} />
+    <Statements label="Not used" items={match.disagreements} sources={sources} />
     {match.unknown.length ? <p className="mt-xs text-ink-soft">Not recorded: {match.unknown.join(", ")}.</p> : null}
     {match.grapesUnclear ? <p className="mt-xs text-ink-soft">Grapes are recorded, but not clearly enough to say which.</p> : null}
   </div>;

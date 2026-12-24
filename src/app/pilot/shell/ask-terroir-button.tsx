@@ -1,6 +1,6 @@
 "use client";
 
-import { Sparkles } from "lucide-react";
+import { BrandMark } from "@/components/terroir-ui/brand/brand-mark";
 import { requestOpenAssistant } from "@/lib/pilot/assistant-events";
 
 /**
@@ -17,8 +17,8 @@ export function AskTerroirButton({ className }: { className?: string }) {
       aria-haspopup="dialog"
       data-testid="global-ask-trigger"
     >
-      <Sparkles size={18} strokeWidth={2} aria-hidden="true" />
-      <span className="lit-rack-ask-label">Ask Terroir</span>
+      <BrandMark />
+      <span className="shell-ask-label">Ask<span className="shell-ask-more"> Terroir</span></span>
     </button>
   );
 }

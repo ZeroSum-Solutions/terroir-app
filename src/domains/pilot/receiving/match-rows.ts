@@ -1,12 +1,12 @@
-import { parseVolume } from "@/domains/setup/wine-csv";
+import { describeVolume, parseVolume } from "@/domains/setup/wine-csv";
 import { CASE_WORDS, VOLUME, withoutPack, type NamedColumns } from "./delivery-import";
 import { canonicalIdentityOf, normalizeIdentityText, type LookupCandidate, type LookupPorts } from "./lookup";
 import type { PilotScope } from "./types";
 
 /**
  * Suggests approved catalog wines for the rows of a delivery list. A suggestion is a starting point for a person:
- * only a wine whose producer, name, vintage, size and package all agree, and which nothing else could also be, is marked
- * `preselected`. Everything the row does not say, or says differently, is named in `differs`.
+ * only when the whole row is one catalog wine as `printedForms` writes it, and no other wine could be meant, is the
+ * first one marked `preselected`. Every other wine is the person's to choose. What the row says differently is named in `differs`.
  */
 export const MAX_SUGGESTIONS = 3;
 export const SUGGESTION_FIELDS = ["producer", "wine", "vintage", "size", "kind"] as const;
@@ -18,10 +18,13 @@ export type RowSuggestion = {
 };
 export type RowMatch = { id: string; suggestions: RowSuggestion[]; /** The first suggestion agrees with the row in full. */ preselected: boolean };
 
-/** `producer` and `wine` are given together, when the list has them in columns of their own. */
-export type MatchQuestion = { id: string; text: string } & Partial<NamedColumns>;
+/**
+ * `producer` and `wine` are given together, when the list has them in columns of their own. Without `verbatim`, which
+ * says that `text` is everything the list says about the wine and nothing was reworded, the row is always a question.
+ */
+export type MatchQuestion = { id: string; text: string; verbatim?: boolean } & Partial<NamedColumns>;
 
-type Entry = { candidate: LookupCandidate; producer: string[]; wine: string[]; all: string[]; names: Set<string>; label: string; confirmable: boolean };
+type Entry = { candidate: LookupCandidate; producer: string[]; wine: string[]; all: string[]; names: Set<string>; confirmable: boolean };
 /** Everything the row says about each: two answers at once are kept, because then neither is certain. */
 type Reading = { words: string[]; years: number[]; nonVintage: boolean; volumeMl: number | null; kinds: string[]; /** How often it says "case". */ cases: number };
 
@@ -137,7 +140,7 @@ function kindOf({ kinds, cases }: Reading, { candidate, all }: Entry): Said {
   return kinds.every((kind) => kind === candidate.packageKind) ? "same" : "differs";
 }
 
-type Scored = RowSuggestion & { score: number; label: string; unsaid: boolean; kindUnsaid: boolean };
+type Scored = RowSuggestion & { score: number };
 /** `producer` and `wine` are set when the list has them in columns of their own. */
 type Comparisons = { all: Compare; producer: Compare | null; wine: Compare | null };
 function score(reading: Reading, compare: Comparisons, entry: Entry): Scored | null {
@@ -156,7 +159,7 @@ function score(reading: Reading, compare: Comparisons, entry: Entry): Scored | n
   if (vintage === "differs" || vintage === "unsaid" && entry.candidate.vintageKind === "year") differs.push("vintage");
   if (size === "differs") differs.push("size");
   if (kind === "differs") differs.push("kind");
-  return { candidate: entry.candidate, confirmable: entry.confirmable, differs, label: entry.label, unsaid: vintage === "unsaid" || size === "unsaid", kindUnsaid: kind === "unsaid",
+  return { candidate: entry.candidate, confirmable: entry.confirmable, differs,
     score: name + (vintage === "same" ? 0.12 : vintage === "unsaid" ? 0.04 : 0) + (size === "same" ? 0.08 : size === "unsaid" ? 0.04 : 0) };
 }
 
@@ -168,50 +171,72 @@ function entriesOf(rows: LookupCandidate[]): Entry[] {
   return rows.filter((row) => !seen.has(row.canonicalIdentity) && seen.add(row.canonicalIdentity)).map((candidate) => {
     const producer = wordsOf(candidate.producerName), wine = wordsOf(candidate.wineName);
     const all = [...producer, ...wine];
-    return { candidate, producer, wine, all, names: new Set(all),
-      label: [...new Set(all)].sort().join(" "), confirmable: times.get(candidate.canonicalIdentity) === 1 };
+    return { candidate, producer, wine, all, names: new Set(all), confirmable: times.get(candidate.canonicalIdentity) === 1 };
   });
 }
 
+const PACKAGE_WORDS: Record<string, string> = { bottle: "bottle", can: "can", keg: "keg", bag_in_box: "bag-in-box" };
+/** Case and runs of spaces are all that may differ. Accents, scripts and punctuation tell wines apart. */
+const plain = (text: string) => text.trim().toLowerCase().split(/\s+/).join(" ");
+type Printed = { candidate: LookupCandidate; producer: string; wine: string; name: string; /** Empty when the vintage or the package is not known. */ forms: string[] };
+function printedForms(candidate: LookupCandidate): Printed {
+  const { vintageKind, vintageYear, volumeMl } = candidate;
+  const producer = plain(candidate.producerName), wine = plain(candidate.wineName), name = `${producer} ${wine}`;
+  const vintage = vintageKind === "year" ? vintageYear : vintageKind === "non_vintage" ? "nv" : null, kind = PACKAGE_WORDS[candidate.packageKind];
+  const forms = producer && wine && vintage !== null && kind ? [`${volumeMl} ml`, describeVolume(volumeMl)].map((size) => plain(`${name} ${vintage} ${size} ${kind}`)) : [];
+  return { candidate, producer, wine, name, forms };
+}
+/** The one wine this row prints in full, or null when it prints none or another catalog wine could be meant. */
+function printedWine(row: MatchQuestion, catalog: Printed[]): LookupCandidate | null {
+  if (!row.verbatim) return null;
+  const text = plain(row.text), exact = catalog.filter((item) => item.forms.includes(text));
+  if (exact.length !== 1) return null;
+  const [{ candidate, producer, wine, name }] = exact, columns = row.producer !== undefined || row.wine !== undefined;
+  if (columns && (plain(row.producer ?? "") !== producer || plain(row.wine ?? "") !== wine)) return null;
+  const says = (words: string) => ` ${text} `.includes(` ${words} `);
+  // Without columns nobody can tell where a name starts or ends, so any other wine whose names are both in the row, or
+  // whose own name is this producer and wine together, may be the one that is meant.
+  const rival = catalog.some((other) => other.name !== name && (`${text} `.startsWith(`${other.name} `) && other.name.length > name.length
+    || !columns && (says(other.producer) && says(other.wine) || other.wine === name)));
+  return rival ? null : candidate;
+}
 function order(a: Scored, b: Scored): number {
   return b.score - a.score || a.differs.length - b.differs.length || (a.candidate.canonicalIdentity < b.candidate.canonicalIdentity ? -1 : 1);
-}
-/** With the vintage or size left out, another vintage or size of the same wine is just as likely; so is another package of the same size. */
-function hasSibling(entries: Entry[], { label, candidate, unsaid, kindUnsaid }: Scored): boolean {
-  return entries.some((entry) => entry.label === label && entry.candidate !== candidate && (unsaid || kindUnsaid && entry.candidate.packageKind !== candidate.packageKind
-    && entry.candidate.volumeMl === candidate.volumeMl && entry.candidate.vintageKind === candidate.vintageKind && entry.candidate.vintageYear === candidate.vintageYear));
 }
 function compareWords({ words, years, cases }: Reading): Compare {
   // A year or "case" is only part of a name in the catalog's own words, so it counts towards a name but never needs explaining.
   return comparing([...words, ...years.map(String), ...(cases > 0 ? CASE_WORDS : [])], words);
 }
 
-function rankSuggestions(row: MatchQuestion, entries: Entry[]): RowMatch {
+function rankSuggestions(row: MatchQuestion, entries: Entry[], catalog: Printed[]): RowMatch {
   const reading = readRowText(row.text);
   if (reading.words.length === 0) return { id: row.id, preselected: false, suggestions: [] };
   const named = row.producer?.trim() && row.wine?.trim();
   const compare: Comparisons = { all: compareWords(reading), producer: named ? compareWords(readRowText(row.producer!)) : null, wine: named ? compareWords(readRowText(row.wine!)) : null };
   const top: Scored[] = [];
-  let best: Scored | undefined;
+  // Two wines that differ from the row in nothing are both possible, also when only one is printed letter for letter.
   let agreeing = 0;
   for (const entry of entries) {
     const item = score(reading, compare, entry);
     if (!item) continue;
-    if (item.differs.length === 0) { agreeing += 1; best = item; }
+    if (item.differs.length === 0) agreeing += 1;
     const place = top.findIndex((other) => order(item, other) < 0);
     if (place >= 0) top.splice(place, 0, item);
     else if (top.length < MAX_SUGGESTIONS) top.push(item);
     if (top.length > MAX_SUGGESTIONS) top.pop();
   }
-  const preselected = best !== undefined && best === top[0] && agreeing === 1 && best.confirmable && !hasSibling(entries, best);
+  const [first] = top;
+  const preselected = first !== undefined && first.confirmable && first.differs.length === 0 && agreeing === 1 && printedWine(row, catalog) === first.candidate;
   return { id: row.id, preselected, suggestions: top.map(({ candidate, differs, confirmable }) => ({ candidate, differs, confirmable })) };
 }
 
 /** Reads the catalog once for the whole list, and never looks outside the scope the caller supplied. */
 export async function matchDeliveryRows(query: { scope: PilotScope; rows: MatchQuestion[] }, ports: LookupPorts): Promise<RowMatch[]> {
   const rows = await ports.catalog.listApproved(query.scope);
-  const entries = entriesOf(rows
+  const approved = rows
     .filter((row) => row.businessId === query.scope.businessId && row.venueId === query.scope.venueId)
-    .map((row) => ({ ...row, canonicalIdentity: canonicalIdentityOf(row) })));
-  return query.rows.map((row) => rankSuggestions(row, entries));
+    .map((row) => ({ ...row, canonicalIdentity: canonicalIdentityOf(row) }));
+  // Every row counts as a possible reading, including the copies that `entriesOf` leaves out of the suggestions.
+  const entries = entriesOf(approved), catalog = approved.map(printedForms);
+  return query.rows.map((row) => rankSuggestions(row, entries, catalog));
 }

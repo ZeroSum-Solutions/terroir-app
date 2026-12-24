@@ -208,7 +208,7 @@ describe("real-data service workflow", () => {
     const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root);
     const entry = { bottle, action: "pour", amount: "0", reason: "", sameBottlePresent: false, preservationMethod: "none" } as const;
     const draft = "draft" in props ? { ...entry, ...props.draft } : entry;
-    await act(async () => root.render(<ServiceActionForm row={workspace.bottles[0]} refusal="Check the entry" recorded={false} awaiting={false} stockBehind={"stockBehind" in props} locked={false} busy={false} undoable={false} clearDisabled={false} onChange={vi.fn()} onSubmit={vi.fn()} onClear={vi.fn()} draft={draft} />));
+    await act(async () => root.render(<ServiceActionForm row={workspace.bottles[0]} refusal="Check the entry" recorded={false} awaiting={false} stockBehind={"stockBehind" in props} locked={false} busy={false} undoable={false} clearDisabled={false} onChange={vi.fn()} onSubmit={vi.fn()} onClear={vi.fn()} onDispose={vi.fn()} draft={draft} />));
     expect(container.textContent!.includes("Check the entry")).toBe(shown);
   });
   it("keeps a failure to set up received bottles out of the chosen bottle's entry, and leaves the focus alone", async () => {
@@ -690,4 +690,15 @@ it("loads history after reload and retries a historical undo with the exact reta
   await click(button(container,"Check and send again")); expect(sent).toHaveLength(2); expect(sent[1]).toBe(sent[0]);
   expect(container.textContent).toContain("Recorded.");
   const command=physicalRequestSchema.parse(JSON.parse(sent[0]));expect(command.command).toMatchObject({kind:"undo",expectedVersion:4,restoreMl:125,reversalOfOperationKey:history.events[0].operationKey});
+});
+
+describe("Service when this device's saved bytes can't be read", () => {
+  it.each([["the saved entries", (): string => serviceFormKey(id(90), scope)], ["the saved place changes", (): string => venuePlaceRecoveryKey(id(90), scope)]])(
+    "lets a person leave when %s are unreadable and nothing was typed", async (_what, keyOf) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(workspace)));
+      localStorage.setItem(keyOf(), "{corrupt");
+      await mount(); await vi.waitFor(() => expect(localStorage.getItem(keyOf())).toBe("{corrupt"));
+      const navigation = new Event("terroir:workspace-navigation", { cancelable: true }); window.dispatchEvent(navigation);
+      expect(navigation.defaultPrevented).toBe(false); expect(localStorage.getItem(keyOf())).toBe("{corrupt");
+    });
 });
