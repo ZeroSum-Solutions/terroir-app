@@ -25,6 +25,8 @@ import { createPilotFreshFixture } from "@/test/fixtures/pilot-fresh";
 import { sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
 
 import { readReceiptCorrections } from "./receipt-corrections";
+import { readLiveReconciliationWindow } from "./reconciliation";
+import { readHistoricalLots } from "./reconciliation/live-window-read-pages";
 
 const ROUNDS = 4;
 const HOLD_SECONDS = 3;
@@ -95,6 +97,13 @@ describe.skipIf(!runLive).sequential("a counted delivery corrected while it is c
         expect(told.corrections).toMatchObject([{ receiptId, reason, self: false, email: null, replacedBy, countedPackages: carried, countKept: true }]);
         expect(told.carried).toEqual([{ receiptId: replacedBy, countedPackages: carried }]);
       }
+      // The variance report reads the same deliveries with the reader's own rights, each at the place its stock was posted to.
+      const reader = writer as unknown as ReceivingDb, custody = { actorId: actorIdOf(seeded, "a1Cost"), tenantId: scope.businessId, venueId: scope.venueId };
+      const lots = await readHistoricalLots(reader, custody);
+      expect(lots).toHaveLength(ROUNDS * 2);
+      for (const lot of lots) expect(lot.disposition.line.receipt.destination_location_id).toBe(placeOf(lot.id));
+      // Every wine here was counted, so the report answers for it, whatever it can compare.
+      expect((await readLiveReconciliationWindow(reader, custody)).packages).toHaveLength(1);
       // Both orders were really tried: the one sent first queues first.
       expect(new Set(winners)).toEqual(new Set(["count", "correction"]));
       console.log(`race winners: ${winners.join(" ")}`);
