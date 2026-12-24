@@ -1,0 +1,63 @@
+import { act, createElement, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
+
+const push = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }), useSearchParams: () => new URLSearchParams("") }));
+vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+const { PilotClient } = await import("./pilot-client");
+const roots: Root[] = [];
+const email = "synthetic@restaurant.test";
+beforeEach(() => { (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true; push.mockClear(); });
+afterEach(async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
+
+/** The page opens signed out; the sign-in request then answers with `session`. */
+async function mountSignedOut(session: () => Promise<Response>) {
+  const fetch = vi.fn((url: string) => url === "/api/pilot/workspaces" ? Promise.resolve(new Response(null, { status: 401 })) : session());
+  vi.stubGlobal("fetch", fetch);
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container); roots.push(root);
+  await act(async () => root.render(<PilotClient />));
+  return container;
+}
+const field = (container: HTMLElement, name: string) => container.querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+async function signIn(container: HTMLElement) {
+  field(container, "email").value = email; field(container, "password").value = "private-password";
+  await act(async () => { container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+}
+
+describe("pilot sign-in failures", () => {
+  it.each([
+    [429, "Too many sign-in attempts"],
+    [503, "Check your connection"],
+    [403, "address can't be used to sign in"],
+    [401, "don’t match"],
+  ])("keeps the form and the email, clears the password and says why for status %i", async (status, text) => {
+    const container = await mountSignedOut(() => Promise.resolve(Response.json({}, { status })));
+    await signIn(container);
+    expect(container.querySelector("form")).not.toBeNull();
+    expect(container.textContent).not.toContain("venues are temporarily unavailable");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(text);
+    expect(field(container, "email").value).toBe(email);
+    expect(field(container, "password").value).toBe("");
+  });
+
+  it("keeps the form and the email when the request itself fails", async () => {
+    const container = await mountSignedOut(() => Promise.reject(new TypeError("offline")));
+    await signIn(container);
+    expect(container.textContent).not.toContain("venues are temporarily unavailable");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Check your connection");
+    expect(field(container, "email").value).toBe(email);
+    expect(field(container, "password").value).toBe("");
+  });
+
+  it("keeps a typed email when the tab is only returned to", async () => {
+    const container = await mountSignedOut(() => Promise.resolve(Response.json({}, { status: 503 })));
+    field(container, "email").value = email;
+    const form = container.querySelector("form");
+    await act(async () => requestPilotVisibilityCheck());
+    expect(container.querySelector("form")).toBe(form);
+    expect(field(container, "email").value).toBe(email);
+  });
+});
