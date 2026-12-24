@@ -121,6 +121,24 @@ describe("pilot sign-in failures", () => {
     expect(push).toHaveBeenCalledWith("/pilot/start");
   });
 
+  it("lets an older sign-in that ends late change nothing about the one sent after it", async () => {
+    const answers: Array<(response: Response) => void> = [];
+    const { container, reads } = await mountDeferred(() => new Promise<Response>((resolve) => { answers.push(resolve); }));
+    await signIn(container);
+    await act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); });
+    await act(async () => reads[1]!(new Response(null, { status: 401 })));
+    await act(async () => { requestPilotVisibilityCheck(); });
+    expect(reads).toHaveLength(3);
+    await act(async () => reads[2]!(new Response(null, { status: 401 })));
+    await signIn(container);
+    await act(async () => answers[0]!(Response.json({}, { status: 503 })));
+    expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+    await act(async () => { requestPilotVisibilityCheck(); });
+    expect(reads).toHaveLength(3);
+    await act(async () => answers[1]!(Response.json({ authenticated: true })));
+    expect(push).toHaveBeenCalledWith("/pilot/start");
+  });
+
   it("leaves the form when the silent check finds someone signed in without a venue", async () => {
     const { container, reads } = await mountDeferred();
     field(container, "email").value = email;

@@ -40,7 +40,8 @@ export function PilotClient() {
   const signedOut = useRef(false);
   const probeEpoch = useRef(0);
   const probeController = useRef<AbortController | null>(null);
-  const signingIn = useRef(false);
+  /** The generation of the sign-in in flight; only that attempt may clear it. */
+  const signingIn = useRef<number | null>(null);
   const answerGuard = useAnswerGuard();
   /** Any newer read, a sign-in or leaving the page makes an older silent check stale. */
   const cancelProbe = useCallback(() => { probeEpoch.current++; probeController.current?.abort(); }, []);
@@ -58,12 +59,12 @@ export function PilotClient() {
   }, [cancelProbe]);
   /** Asks who is signed in without touching the screen; only a signed-in answer (ok or denied) replaces the form, so a typed email survives a 401 or a server blip. */
   const probe = useCallback(async () => {
-    if (signingIn.current) return;
+    if (signingIn.current !== null) return;
     cancelProbe();
     const epoch = probeEpoch.current; const controller = new AbortController(); probeController.current = controller;
     try {
       const response = await readFetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal });
-      if (epoch === probeEpoch.current && !signingIn.current && signedOut.current && (response.ok || response.status === 403)) void load();
+      if (epoch === probeEpoch.current && signingIn.current === null && signedOut.current && (response.ok || response.status === 403)) void load();
     } catch { /* Still signed out as far as anyone can tell; the form stays. */ }
   }, [load, cancelProbe]);
   useEffect(() => {
@@ -71,7 +72,7 @@ export function PilotClient() {
     queueMicrotask(() => { if (active) void load(); });
     const changed = (event: Event) => {
       // Coming back to the tab must not unmount a sign-in form that has an email typed in it.
-      if (isPilotVisibilityCheck(event)) { if (signedOut.current) { void probe(); return; } } else setSubmitting(false);
+      if (isPilotVisibilityCheck(event)) { if (signedOut.current) { void probe(); return; } } else { signingIn.current = null; setSubmitting(false); }
       void load();
     };
     window.addEventListener("terroir:session-changed", changed);
@@ -84,7 +85,7 @@ export function PilotClient() {
   useEffect(() => { if (interacted.current) headingRef.current?.focus(); }, [state.kind, currentKey]);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); readController.current?.abort(); cancelProbe(); signingIn.current = true; const epoch = ++generation.current; interacted.current = true;
+    event.preventDefault(); readController.current?.abort(); cancelProbe(); const epoch = ++generation.current; signingIn.current = epoch; interacted.current = true;
     const formElement = event.currentTarget; const form = new FormData(formElement); setSubmitting(true);
     setState((was) => was.kind === "signed-out" && was.message ? { kind: "signed-out" } : was);
     try {
@@ -104,7 +105,7 @@ export function PilotClient() {
     finally {
       const password = formElement.elements.namedItem("password");
       if (password instanceof HTMLInputElement) password.value = "";
-      signingIn.current = false; setSubmitting(false);
+      if (signingIn.current === epoch) { signingIn.current = null; setSubmitting(false); }
     }
   }
   async function signOut() {
