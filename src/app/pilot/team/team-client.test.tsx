@@ -580,3 +580,65 @@ describe("team access", () => {
     expect(container.textContent).toContain("Only the restaurant’s owner can change who has access");
   });
 });
+
+describe("leaving the Team page without dropping what was typed", () => {
+  const heard = vi.fn();
+  const keep = (event: Event) => { heard((event as CustomEvent).detail); event.preventDefault(); };
+  beforeEach(() => { heard.mockReset(); });
+  afterEach(() => window.removeEventListener("terroir:workspace-navigation", keep));
+  const press = (link: Element, init: MouseEventInit = {}) => { const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ...init }); link.dispatchEvent(event); return event; };
+
+  it.each([
+    ["Set up your restaurant", { owned: [] }, "/pilot/setup"],
+    ["Back to your venue", { owned: [], otherAccess: true }, "/pilot"],
+  ])("asks before %s, and a new-tab click is left alone", async (_name, change, href) => {
+    routes = { "GET /api/pilot/setup": () => Response.json({ ...status, ...change }) };
+    const container = await mount();
+    const link = container.querySelector(`a[href="${href}"]`)!;
+    window.addEventListener("terroir:workspace-navigation", keep);
+    expect(press(link, { ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(heard).not.toHaveBeenCalled();
+    expect(press(link).defaultPrevented).toBe(true);
+    expect(heard).toHaveBeenCalledExactlyOnceWith({ destination: href });
+  });
+
+  describe("the restaurant picker", () => {
+    const second = { businessId: id(4), businessName: "Second Table", venues: [] };
+    const secondList = { ...listed([me]), businessId: id(4) };
+    async function twoRestaurants() {
+      routes = {
+        "GET /api/pilot/setup": () => Response.json({ ...status, owned: [...status.owned, second] }),
+        "GET /api/pilot/team": () => Response.json(listed([me, server])),
+      };
+      const container = await mount();
+      const picker = container.querySelector("select")!;
+      return { container, picker };
+    }
+    const pick = async (picker: HTMLSelectElement, value: string) => {
+      await act(async () => { picker.value = value; picker.dispatchEvent(new Event("change", { bubbles: true })); });
+      await settle();
+    };
+
+    it("stays on the old restaurant and keeps the typed address when the page says to stay", async () => {
+      const { container, picker } = await twoRestaurants();
+      await act(async () => type(container.querySelector("input[type=email]"), "half@typed"));
+      window.addEventListener("terroir:workspace-navigation", keep);
+      await pick(picker, id(4));
+      expect(heard).toHaveBeenCalledExactlyOnceWith({ destination: `/pilot/team?businessId=${id(4)}` });
+      expect(container.querySelector("select")).toBe(picker);
+      expect(picker.value).toBe(id(1));
+      expect((container.querySelector("input[type=email]") as HTMLInputElement).value).toBe("half@typed");
+      expect(container.querySelector("[role=alert]")?.textContent).toContain("An email address is still on this form");
+    });
+
+    it("switches once nothing is typed", async () => {
+      const { container, picker } = await twoRestaurants();
+      routes["GET /api/pilot/team"] = () => Response.json(secondList);
+      window.addEventListener("terroir:workspace-navigation", keep);
+      await pick(picker, id(4));
+      expect(heard).not.toHaveBeenCalled();
+      expect(picker.value).toBe(id(4));
+      expect(container.textContent).toContain("Second Table");
+    });
+  });
+});

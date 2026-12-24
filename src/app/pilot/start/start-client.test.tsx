@@ -99,3 +99,51 @@ describe("real workspace onboarding", () => {
     await act(async () => resolve(new Response(null, { status: 401 }))); expect(container.textContent).toContain("signing in");
   });
 });
+
+describe("a click meant for another tab", () => {
+  const heard = vi.fn();
+  const refuse = (event: Event) => { heard((event as CustomEvent).detail); event.preventDefault(); };
+  beforeEach(() => { heard.mockReset(); window.addEventListener("terroir:workspace-navigation", refuse); });
+  afterEach(() => window.removeEventListener("terroir:workspace-navigation", refuse));
+  const press = (link: Element, init: MouseEventInit = {}) => { const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ...init }); link.dispatchEvent(event); return event; };
+  async function chooser() {
+    route.query = "";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ contexts: [venue, personal] })));
+    return mount();
+  }
+  async function arrivedAfterChoosing(root: Root, container: Element) {
+    route.query = `businessId=${venue.tenantId}&venueId=${venue.venueId}`;
+    await act(async () => root.render(<StartClient />));
+    return container.querySelector("button")?.getAttribute("data-arrived");
+  }
+
+  it.each([["ctrl", { ctrlKey: true }], ["meta", { metaKey: true }]])("is not asked about or stopped on a workspace link, and does not count as arriving (%s click)", async (_name, init) => {
+    const { container, root } = await chooser();
+    const link = container.querySelector("a")!;
+    expect(press(link, init).defaultPrevented).toBe(false);
+    expect(heard).not.toHaveBeenCalled();
+    expect(await arrivedAfterChoosing(root, container)).toBe("false");
+  });
+  it("still asks on a plain click and stays put when refused", async () => {
+    const { container, root } = await chooser();
+    expect(press(container.querySelector("a")!).defaultPrevented).toBe(true);
+    expect(heard).toHaveBeenCalledOnce();
+    expect(await arrivedAfterChoosing(root, container)).toBe("false");
+  });
+  it("counts a plain click that was let through as arriving", async () => {
+    const { container, root } = await chooser();
+    window.removeEventListener("terroir:workspace-navigation", refuse);
+    expect(press(container.querySelector("a")!).defaultPrevented).toBe(false);
+    expect(await arrivedAfterChoosing(root, container)).toBe("true");
+  });
+  it.each([["ctrl", { ctrlKey: true }], ["meta", { metaKey: true }]])("is not asked about or stopped on Open available view (%s click)", async (_name, init) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ contexts: [venue, personal] })));
+    const { container } = await mount(); await act(async () => container.querySelector("button")!.click());
+    const link = container.querySelector("a")!;
+    expect(link.textContent).toBe("Open available view");
+    expect(press(link, init).defaultPrevented).toBe(false);
+    expect(heard).not.toHaveBeenCalled();
+    expect(press(link).defaultPrevented).toBe(true);
+    expect(heard).toHaveBeenCalledOnce();
+  });
+});

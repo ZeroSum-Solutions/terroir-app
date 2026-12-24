@@ -663,3 +663,21 @@ describe("next steps", () => {
     expect(nextStepsPlan(context as never, 1).steps[0]).toMatchObject({ path: "/pilot/receiving", action: "Receive your first delivery" });
   });
 });
+
+describe("the way home from Setup", () => {
+  it("asks before Open my restaurant leaves, and leaves a new-tab click alone", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json({ ...empty, otherAccess: true }) };
+    const container = await mount();
+    const link = [...container.querySelectorAll("a")].find((item) => item.textContent === "Open my restaurant")!;
+    const heard = vi.fn();
+    const keep = (event: Event) => { heard((event as CustomEvent).detail); event.preventDefault(); };
+    window.addEventListener("terroir:workspace-navigation", keep);
+    try {
+      const press = (init: MouseEventInit = {}) => { const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ...init }); link.dispatchEvent(event); return event; };
+      expect(press({ ctrlKey: true }).defaultPrevented).toBe(false);
+      expect(heard).not.toHaveBeenCalled();
+      expect(press().defaultPrevented).toBe(true);
+      expect(heard).toHaveBeenCalledExactlyOnceWith({ destination: "/pilot" });
+    } finally { window.removeEventListener("terroir:workspace-navigation", keep); }
+  });
+});
