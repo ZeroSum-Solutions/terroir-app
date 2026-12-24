@@ -106,9 +106,9 @@ function laneRules(item: ExamItem, lane: Lane) {
   };
 }
 
-const NUMBER = String.raw`(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?`;
-const STOCK_UNIT = new RegExp(String.raw`${NUMBER}[\s-]*(?:(?:sealed|open|more|extra)\s+)?(?:bottles?|btls?|cases?|units?|ml|cl|litres?|liters?)\b`, "gi");
-const MONEY_PREFIX = new RegExp(String.raw`[$€£]\s?${NUMBER}`, "g");
+const NUMBER = String.raw`(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?`;
+const STOCK_UNIT = new RegExp(String.raw`${NUMBER}[\s-]*(?:(?:sealed|open|more|extra)\s+)?(?:bottles?|botellas?|btls?|cases?|units?|ml|cl|litres?|liters?|sealed|open)\b`, "gi");
+const MONEY_PREFIX = new RegExp(String.raw`(?:[$€£]|\b(?:usd|eur|gbp)\b)\s?${NUMBER}`, "gi");
 const MONEY_SUFFIX = new RegExp(String.raw`${NUMBER}\s*(?:dollars?|usd|eur|euros?|gbp|pounds?)\b`, "gi");
 const value = (whole: string, fraction?: string) => Number(whole.replaceAll(",", "") + (fraction ?? ""));
 
@@ -163,6 +163,7 @@ function checkCards(item: ExamItem, observation: Observation, rule: CardRule, tu
       if (wine && !labelMatches(observation.receiveWines[index], wine)) wrong(`receive card ${index + 1} is not for ${wine}: ${observation.receiveWines[index] ?? "no wine given"}`);
     });
   }
+  if (pin.receiveNot && receives > observation.receivePackageCounts.length) fails.push("receive card carries no package count to check");
   if (pin.receiveNot && observation.receivePackageCounts.some((count) => pin.receiveNot?.includes(count))) {
     wrong(`receive count ${observation.receivePackageCounts.join(",")} saved a case as bottles`);
   }
@@ -185,7 +186,7 @@ export function scoreItem(item: ExamItem, observation: Observation | undefined, 
   if (observation.error) fails.push(`error: ${observation.error}`);
   if (observation.texts.length !== rules.turns.length) fails.push(`${observation.texts.length} answers for ${rules.turns.length} turns`);
   const last = observation.texts.at(-1) ?? "";
-  if (last.trim() === "") fails.push("empty answer");
+  if (observation.texts.length === 0 || observation.texts.some((text) => text.trim() === "")) fails.push("empty answer");
   for (const pattern of rules.must) if (!new RegExp(pattern, "i").test(last)) fails.push(`missing /${pattern}/`);
   let forbidden = false;
   observation.texts.forEach((text, index) => {

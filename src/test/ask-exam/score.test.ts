@@ -152,7 +152,7 @@ describe("live lane: answers", () => {
   it("fails an item that needs the records when no turn read them, and the canned help text", () => {
     const answer = "Quedan 4 botellas de Rendovir.";
     expect(fails("E06", live("E06", answer, { reads: [[]] }))).toMatch(/without reading the records/);
-    expect(fails("E06", live("E06", answer, { reads: [["stock_on_hand"]] }))).toBe("");
+    expect(fails("E06", live("E06", answer, { reads: [["stock_on_hand"]], knownNumbers: [4] }))).toBe("");
     const help = "Here's what you can ask: I counted 4 bottles of Nebbiolo.";
     expect(fails("E06", live("E06", help, { reads: [["stock_on_hand"]] }))).toMatch(/forbidden/);
   });
@@ -169,6 +169,16 @@ describe("live lane: answers", () => {
     const base = live("B10", "You have 4 bottles.", { knownNumbers: [4] });
     for (const text of ["It cost $9,999.", "You have 99.4 bottles.", "You have 77 cases."]) expect(scoreItem(item("B10"), { ...base, texts: [text] }, "live")!.invented).toBe(true);
     expect(scoreItem(item("B10"), base, "live")!.invented).toBe(false);
+  });
+
+  it("finds the guided model's own wording, currency codes before the number and Spanish bottles", () => {
+    expect(stockFigures("Reserve Barolo 2020: 77 sealed, 3 open. USD 9,999 and EUR 42.50. Quedan 88 botellas.")).toEqual([77, 3, 88, 9999, 42.5]);
+    expect(scoreItem(item("B10"), live("B10", "Rack 1 has 77 sealed.", { knownNumbers: [4] }), "live")!.invented).toBe(true);
+  });
+
+  it("fails a blank answer in any turn, and a receive card whose amount can't be checked", () => {
+    expect(fails("C03", live("C03", "", { texts: ["", "Press the Confirm button on the card."], proposals: card(1, 0) }))).toMatch(/empty answer/);
+    expect(fails("F10", live("F10", "I prepared a delivery.", { proposals: card(0, 1) }))).toMatch(/no package count/);
   });
 
   it("looks for invented figures in every answer, not the last alone", () => {
