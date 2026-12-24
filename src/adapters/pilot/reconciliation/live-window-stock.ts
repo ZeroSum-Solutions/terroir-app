@@ -41,6 +41,14 @@ export type StockRecord = (lot: LotReceipt, atMicros: bigint) => HeldStock | nul
 const packages = z.object({ packageCount: z.number() });
 const place = z.object({ custodyLocationId: z.string().min(1) });
 
+/** A counted delivery is set back to what was received, at its place, just before it is taken back. That record names the place. */
+function takenBackFrom(lot: LotReceipt, later: readonly PhysicalEventRow[]): string | undefined {
+  const last = later.filter((row) => row.event_kind === "sealed_count")
+    .reduce<PhysicalEventRow | undefined>((newest, row) => (!newest || micros(parseInstant(row.occurred_at)) >= micros(parseInstant(newest.occurred_at)) ? row : newest), undefined);
+  const after = packages.safeParse(last?.after_state);
+  return after.success && after.data.packageCount === lot.packages ? last!.custody_location_id : undefined;
+}
+
 /** `events` must hold every change from the earliest instant asked about until now. */
 export function buildStockRecord(
   cellar: readonly CellarRow[], openBottles: readonly OpenBottleRow[], events: readonly PhysicalEventRow[],
@@ -67,18 +75,20 @@ export function buildStockRecord(
 
     for (const row of cellarByLot.get(lot.lotId) ?? []) add(keyOf(row.custody_location_id), row.package_count);
     for (const row of openByLot.get(lot.lotId) ?? []) held.openBottles.add(row.bottle_id);
-    if (lot.reversedMicros !== null) add(lot.lotId, lot.packages);
+    const later = (changesByLot.get(lot.lotId) ?? []).filter((row) => micros(parseInstant(row.occurred_at)) > atMicros);
+    const home = lot.reversedMicros === null ? undefined : takenBackFrom(lot, later);
+    /** A lot taken back whole is held where it was received. Not knowing where, its bottles and counts are netted at no known place. */
+    const placed = (here: string) => (lot.reversedMicros === null || home ? here : lot.lotId);
+    if (lot.reversedMicros !== null) add(keyOf(home), lot.packages);
     // A bottle can end and come back, so its earliest later change says whether it was open.
     const firstLater = new Map<string, { at: bigint; wasOpen: boolean }>();
-    for (const row of changesByLot.get(lot.lotId) ?? []) {
+    for (const row of later) {
       const at = micros(parseInstant(row.occurred_at));
-      if (at <= atMicros) continue;
       const here = keyOf(row.custody_location_id);
       const change = bottleChange(row);
       if (change === "unclear") return null;
       if (change) {
-        // A lot taken back whole is held at no known place, so its bottles and counts are netted there too.
-        if (change.sealed) add(lot.reversedMicros === null ? here : lot.lotId, -change.sealed);
+        if (change.sealed) add(placed(here), -change.sealed);
         const known = row.bottle_id ? firstLater.get(row.bottle_id) : undefined;
         // Two changes at one instant: opening comes before closing.
         if (row.bottle_id && (!known || at < known.at || (at === known.at && !change.wasOpen))) {
@@ -93,13 +103,15 @@ export function buildStockRecord(
         const before = packages.safeParse(row.before_state);
         const after = packages.safeParse(row.after_state);
         if (!before.success || !after.success) return null;
-        add(lot.reversedMicros === null ? here : lot.lotId, before.data.packageCount - after.data.packageCount);
+        add(placed(here), before.data.packageCount - after.data.packageCount);
       }
     }
     for (const [bottleId, { wasOpen }] of firstLater) {
       if (wasOpen) held.openBottles.add(bottleId);
       else held.openBottles.delete(bottleId);
     }
+    // Less than nothing in a standing lot: it was corrected after the deliveries were read, so this read can't tell.
+    if (lot.reversedMicros === null && [...sealed.values()].some((count) => count < 0)) return null;
     for (const [key, count] of sealed) if (count <= 0) sealed.delete(key);
     return held;
   };

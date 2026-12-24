@@ -225,6 +225,18 @@ insert into corr_results values('n-count',pg_temp.commit_count(860,2));
 select pg_temp.move_one(870,pg_temp.bottle_in('n',pg_temp.k(811)),(select custody_location_id from public.physical_bottles where lot_id=pg_temp.lot('n') and custody_location_id<>pg_temp.k(811) limit 1));
 select is(pg_temp.stock('n'),'7 7','moved, counted, moved back: seven bottles, one of them in the bin');
 select throws_ok($$select pg_temp.replace_with(880,'n',1,8)$$,'22023','STOCK_REVERSAL_UNAVAILABLE','moved, counted, moved back: not replaced while a bottle stands elsewhere');
+-- One moved to the bin and back, then only the empty bin counted: nobody counted the delivery where it stands.
+select pg_temp.deliver(881,'q',1,6);
+select pg_temp.set_up(886,'q');
+insert into corr_results values('q-home',to_jsonb(pg_temp.home('q')));
+select pg_temp.move_one(890,pg_temp.bottle_in('q',(pg_temp.r('q-home')#>>'{}')::uuid),pg_temp.k(811));
+select pg_temp.move_one(891,pg_temp.bottle_in('q',pg_temp.k(811)),(pg_temp.r('q-home')#>>'{}')::uuid);
+insert into corr_results values('session-892',public.pilot_begin_count('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(892),
+ jsonb_build_object('version',2,'bottleIds','[]'::jsonb,'lotLocations',jsonb_build_array(jsonb_build_object('lotId',pg_temp.lot('q'),'custodyLocationId',pg_temp.k(811))))));
+insert into corr_results values('q-count',pg_temp.commit_count(892,0));
+insert into corr_results values('q2',pg_temp.replace_with(895,'q',1,8));
+select is(split_part(pg_temp.stock('q'),' ',1)||' '||split_part(pg_temp.stock('q2'),' ',1),'0 8','only another place counted: the replacement starts at the corrected number');
+select is(pg_temp.kinds('q2'),'replace','only another place counted: no count is carried over');
 select is(pg_temp.stock('g')||' '||pg_temp.stock('i'),'7 8 8 8','refused: stock is as it was, the opened bottle included');
 select ok(pg_temp.kinds('g')||pg_temp.kinds('h')||pg_temp.kinds('i') not like '%aside%','refused: no set-aside was kept');
 
@@ -284,6 +296,9 @@ select pg_temp.make_owner();
 select is((select jsonb_build_array(c->'role',c->'email' is distinct from 'null'::jsonb and c->>'email' like '%@%') from jsonb_array_elements(pg_temp.read_corrections('b')->'corrections') c),'["manager",true]'::jsonb,'read: an owner sees the e-mail address');
 select is((select jsonb_build_array(x->'corrections',x->'carried') from (select public.pilot_receipt_corrections('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000002',
  array[(pg_temp.r('b')->>'receipt_id')::uuid,(pg_temp.r('b2')->>'receipt_id')::uuid]) x) q),'[[],[]]'::jsonb,'read: another venue does not answer for these deliveries');
+
+select pg_temp.tamper('update public.scope_grants set revoked_at=now(),revoked_by_actor_id=actor_id where id='''||pg_temp.k(999)||'''');
+select is((select c->'email' from jsonb_array_elements(pg_temp.read_corrections('b')->'corrections') c),'null'::jsonb,'read: an owner whose right was withdrawn does not');
 
 reset role;
 select lives_ok('set constraints all immediate','deferred integrity');

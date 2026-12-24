@@ -373,7 +373,7 @@ everyone who can see the deliveries can call. It adds no table and changes no ri
 - **The new app goes out before 0197.** An app from before it doesn't tell the person what happens to the count, and its
   closing-shift comparison doesn't know the new entries. Until 0197 is applied, the new app says that the note of a corrected
   delivery can't load, and the receipt download is unavailable while its range holds a corrected delivery.
-- **Take 0197 back before 0193, 0178, 0176 or 0175.** It builds on all four, and the database does not stop them being taken back first.
+- **Take 0197 back before 0195, 0194, 0193, 0178, 0176 or 0175.** It relies on all six, and the database does not stop them being taken back first.
 - **It can't be taken back once it was used.** The down file stops with `COUNT_CORRECTIONS_RECORDED` when a counted delivery was
   corrected, because the older schema can't hold those entries and the log is never deleted. Go forward with a new migration.
 - **Known limit:** the role shown for a person is the one their grant holds now. When a person's role was changed in place, an

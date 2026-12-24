@@ -25,6 +25,8 @@ export function createReceivingReadPort(client: ReceivingDb, now: () => Date): R
     async readReceiptLines(scope, bound) {
       const rows = await readReceiptHistory(client, pilotScope(scope), bound);
       const read = await readReceiptCorrections(client, pilotScope(scope), rows).catch((error: unknown) => {
+        // A delivery was corrected between the reads: its rows are out of date, so the whole read fails and can be asked again.
+        if (error instanceof ReceivingAdapterError && error.message === "receipt_corrections_incomplete") throw error;
         console.error("[agents/receiving] correction read failed", { name: safeErrorName(error), code: safeErrorCode(error) });
         return null;
       });

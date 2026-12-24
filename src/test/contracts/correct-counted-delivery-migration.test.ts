@@ -41,6 +41,7 @@ describe("migration 0197", () => {
   it("goes down to 0193's command word for word, and only while no counted delivery was corrected", () => {
     const start = "function public.pilot_commit_receipt(p_business_id";
     expect(body(down, start)).toBe(body(read("supabase", "migrations", "0193_correct_before_count.sql"), start));
+    expect(down).toContain("if exists(select 1 from public.stock_operations where kind in ('count_set_aside','count_carry')) then");
     expect(down.indexOf("COUNT_CORRECTIONS_RECORDED")).toBeGreaterThan(0);
     expect(down.indexOf("COUNT_CORRECTIONS_RECORDED")).toBeLessThan(down.indexOf("drop function"));
   });
@@ -51,7 +52,7 @@ describe("migration 0197", () => {
     for (const version of ["0175", "0176", "0178", "0193"]) expect(ROLLBACK_ROUNDTRIP_MIGRATIONS.find(pair => pair.name.startsWith(version))).toMatchObject({ unwind: [file] });
   });
   it("tells the runbook reader the order, and that it can't be taken back once used", () => {
-    expect(section).toMatch(/Take 0197 back before 0193/);
+    expect(section).toMatch(/Take 0197 back before 0195, 0194, 0193/);
     expect(section).toContain("COUNT_CORRECTIONS_RECORDED");
     expect(section).toMatch(/can’t load|can't load/);
   });
