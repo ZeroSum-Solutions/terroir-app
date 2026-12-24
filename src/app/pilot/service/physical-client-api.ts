@@ -16,6 +16,7 @@ export type StockLoad = { kind: "loaded"; data: z.infer<typeof stockWorkspaceSch
   | { kind: "choices"; contexts: z.infer<typeof contextSchema>[] }
   | { kind: "too-large"; actorUserId: string; scope: CustodyScope; message: string }
   | { kind: "unavailable" | "signed-out" | "denied" };
+const sameId = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 export function scopeQuery(selection?: VenueSelection): string {
   return selection ? `?businessId=${encodeURIComponent(selection.businessId)}&venueId=${encodeURIComponent(selection.venueId)}` : "";
 }
@@ -32,12 +33,12 @@ export async function loadStock(selection?: VenueSelection, signal?: AbortSignal
     }
     if (response.status === 413) {
       const refused = stockTooLargeSchema.safeParse(body);
-      if (!refused.success || selection && (refused.data.scope.tenantId !== selection.businessId || refused.data.scope.venueId !== selection.venueId)) return { kind: "unavailable" };
+      if (!refused.success || selection && (!sameId(refused.data.scope.tenantId, selection.businessId) || !sameId(refused.data.scope.venueId, selection.venueId))) return { kind: "unavailable" };
       return { kind: "too-large", actorUserId: refused.data.actorUserId, scope: refused.data.scope, message: refused.data.message };
     }
     const parsed = stockWorkspaceSchema.safeParse(body);
     if (!response.ok || !parsed.success) return { kind: "unavailable" };
-    if (selection && (parsed.data.scope.tenantId !== selection.businessId || parsed.data.scope.venueId !== selection.venueId)) return { kind: "unavailable" };
+    if (selection && (!sameId(parsed.data.scope.tenantId, selection.businessId) || !sameId(parsed.data.scope.venueId, selection.venueId))) return { kind: "unavailable" };
     return { kind: "loaded", data: parsed.data };
   } catch { return { kind: "unavailable" }; }
 }
