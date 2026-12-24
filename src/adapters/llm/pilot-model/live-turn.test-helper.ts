@@ -82,7 +82,7 @@ export const sayOf = (text: string) => ({ content: [{ type: "text", text }] });
 
 /** One reply of each kind the turn can't use. */
 export const BAD_REPLIES: Readonly<Record<(typeof MODEL_FAULT_CODES)[number], unknown>> = {
-  malformed_step: { content: [] },
+  malformed_step: { content: "not blocks" },
   multiple_tools: { content: [...callOf("stock_on_hand", {}, "a").content, ...callOf("stock_on_hand", {}, "b").content] },
   unoffered_tool: callOf("delete_everything", {}),
   unknown_ref: callOf("stock_on_hand", { packageId: "ref_99" }),

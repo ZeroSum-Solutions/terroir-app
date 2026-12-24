@@ -124,14 +124,22 @@ function validateToolDecision(callId: string, name: string, input: unknown, offe
   return parseModelStep({ kind: "tool", callId, name, input });
 }
 
-/** A reply that ran out of room may be missing the part that matters, so it is never shown as a whole answer. */
-const CUT_OFF = "Provider response was cut off at the token limit.";
+/**
+ * A refusal, an empty reply and a reply that ran out of room are each answered with
+ * one plain sentence. A cut-off reply may be missing the part that matters, so it is
+ * never shown; none of the three spends the turn's fault budget or is tried again.
+ */
+export const PROVIDER_REFUSED_TEXT = "The model declined to answer that. Try asking it another way, or open the screen for the exact figures.";
+export const PROVIDER_EMPTY_TEXT = "I didn’t get an answer to that. Please ask again.";
+export const PROVIDER_CUT_OFF_TEXT = "The answer ran too long and was cut off, so I’m not showing it. Try a narrower question.";
+const said = (text: string): ModelStep => parseModelStep({ kind: "say", text });
 
 function parseAnthropicResponse(body: unknown, offeredNames: ReadonlySet<string>): ModelStep {
   if (!isPlainObject(body) || !Array.isArray(body.content)) {
     throw new ProviderTransportError("malformed_response", "Anthropic response missing content blocks.");
   }
-  if (body.stop_reason === "max_tokens") throw new ProviderTransportError("malformed_response", CUT_OFF);
+  if (body.stop_reason === "refusal") return said(PROVIDER_REFUSED_TEXT);
+  if (body.stop_reason === "max_tokens") return said(PROVIDER_CUT_OFF_TEXT);
   const toolBlocks: Array<Record<string, unknown>> = [];
   const texts: string[] = [];
   for (const block of body.content) {
@@ -150,7 +158,7 @@ function parseAnthropicResponse(body: unknown, offeredNames: ReadonlySet<string>
     return validateToolDecision(block.id, block.name, block.input, offeredNames);
   }
   const text = texts.join("\n").trim();
-  if (!text) throw new ProviderTransportError("malformed_response", "Anthropic response contained no text or tool call.");
+  if (!text) return said(PROVIDER_EMPTY_TEXT);
   return parseModelStep({ kind: "say", text });
 }
 
@@ -162,8 +170,9 @@ function parseOpenAiResponse(body: unknown, offeredNames: ReadonlySet<string>): 
   if (!isPlainObject(first) || !isPlainObject(first.message)) {
     throw new ProviderTransportError("malformed_response", "OpenAI response missing choice message.");
   }
-  if (first.finish_reason === "length") throw new ProviderTransportError("malformed_response", CUT_OFF);
   const message = first.message;
+  if (first.finish_reason === "content_filter" || (typeof message.refusal === "string" && message.refusal.trim().length > 0)) return said(PROVIDER_REFUSED_TEXT);
+  if (first.finish_reason === "length") return said(PROVIDER_CUT_OFF_TEXT);
   const rawCalls = message.tool_calls;
   if (rawCalls !== undefined && rawCalls !== null) {
     if (!Array.isArray(rawCalls)) throw new ProviderTransportError("malformed_response", "OpenAI tool_calls must be an array.");
@@ -183,7 +192,7 @@ function parseOpenAiResponse(body: unknown, offeredNames: ReadonlySet<string>): 
     }
   }
   if (typeof message.content !== "string" || message.content.trim().length === 0) {
-    throw new ProviderTransportError("malformed_response", "OpenAI response contained no text or tool call.");
+    return said(PROVIDER_EMPTY_TEXT);
   }
   return parseModelStep({ kind: "say", text: message.content.trim() });
 }

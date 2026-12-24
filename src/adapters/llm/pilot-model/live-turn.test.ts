@@ -6,6 +6,7 @@ import { BUSINESS, turnContext, VENUE } from "@/domains/agents/conversation/turn
 import { createReadToolRegistry } from "@/domains/agents/tools";
 import { bottle, catalogEntry, fakePorts, id, identity, lot } from "@/domains/agents/tools/fixtures.test-helper";
 import { createLivePilotModel } from "./index";
+import { PROVIDER_CUT_OFF_TEXT, PROVIDER_EMPTY_TEXT, PROVIDER_REFUSED_TEXT } from "./transports";
 import { BAD_REPLIES, callOf, recordingWriter, sayOf, schemaFollower, scriptedProvider, type WireBody } from "./live-turn.test-helper";
 import { ANTHROPIC_CFG, makeFallback, makePolicy } from "./pilot-model.test-helper";
 import { ENTITY_ID_KEYS, normalizeKey } from "./ref-map";
@@ -110,8 +111,8 @@ describe("what is offered", () => {
 
 describe("a reply the turn can't use", () => {
   it.each(MODEL_FAULT_CODES)("tells the model once about %s and lets it correct itself", async (code) => {
-    const provider = scriptedProvider([BAD_REPLIES[code], sayOf("There are 4.")]);
-    expect(await ask(provider.fetchImpl).result).toMatchObject({ kind: "answer", text: "There are 4." });
+    const provider = scriptedProvider([BAD_REPLIES[code], sayOf("There are none.")]);
+    expect(await ask(provider.fetchImpl).result).toMatchObject({ kind: "answer", text: "There are none." });
     expect(provider.bodies).toHaveLength(2);
     const told = JSON.parse(lastText(provider.bodies[1]).replace("[tool output] ", ""));
     expect(told).toEqual({ error: code === "unoffered_tool" ? "unknown_tool" : "invalid_step", code });
@@ -181,9 +182,20 @@ describe("a reply the turn can't use", () => {
     expect(lastText(provider.bodies[2])).toBe('[tool output] {"error":"invalid_step","code":"malformed_step"}');
   });
 
-  it("treats a reply cut off at the token limit as broken, never as an answer", async () => {
+  it("answers a reply cut off at the token limit with a plain sentence, never the cut text", async () => {
     const provider = scriptedProvider([{ ...sayOf("There are"), stop_reason: "max_tokens" }, sayOf("There are 4.")]);
-    expect(await ask(provider.fetchImpl).result).toMatchObject({ kind: "answer", text: "There are 4." });
+    const result = await ask(provider.fetchImpl).result;
+    expect(result).toMatchObject({ kind: "answer", text: PROVIDER_CUT_OFF_TEXT });
+    expect(provider.bodies).toHaveLength(1);
+  });
+
+  it("answers a provider refusal and an empty reply with a plain sentence, without a retry", async () => {
+    const refused = scriptedProvider([{ content: [], stop_reason: "refusal" }]);
+    expect(await ask(refused.fetchImpl).result).toMatchObject({ kind: "answer", text: PROVIDER_REFUSED_TEXT });
+    expect(refused.bodies).toHaveLength(1);
+    const empty = scriptedProvider([{ content: [{ type: "text", text: "  " }], stop_reason: "end_turn" }]);
+    expect(await ask(empty.fetchImpl).result).toMatchObject({ kind: "answer", text: PROVIDER_EMPTY_TEXT });
+    expect(empty.bodies).toHaveLength(1);
   });
 });
 
@@ -327,5 +339,13 @@ describe("tokens in what the model writes", () => {
     walk(provider.bodies[0].tools!.map((tool) => tool.input_schema));
     expect([...fields].sort()).toEqual(expect.arrayContaining(["approvalId", "bottleId", "custodyLocationId", "lotId", "packageId", "wineId"]));
     for (const field of fields) expect(ENTITY_ID_KEYS).toContain(normalizeKey(field));
+  });
+});
+
+describe("checks on a provider's words", () => {
+  it("replaces an invented figure in a live reply, and leaves the guided assistant's own words alone", async () => {
+    const provider = scriptedProvider([sayOf("There are 40 bottles left.")]);
+    expect(await ask(provider.fetchImpl).result).toMatchObject({ kind: "answer", replaced: "figure" });
+    expect(provider.bodies).toHaveLength(1);
   });
 });
