@@ -112,6 +112,11 @@ describe("tour answers", () => {
     expect(said.lead).toBe("How many ml?");
     expect(said.amount).toBeUndefined();
   });
+  it.each(["Pour 20ml - 30 ml of Fennomar", "Pour 2 cl - 3 cl of Fennomar", "Pour 20 to 30 ml of Fennomar", "Pour -1/2 cl of Fennomar", "Pour minus 20 ml of Fennomar", "Pour \u2011 20 ml of Fennomar", "Pour \uFF0D20 ml of Fennomar", "Pour \u201020 ml of Fennomar"])("asks again for a range, two amounts or a worded minus in %s", (question) => {
+    const said = reply(question, wines, "serve", YEAR);
+    expect(said.lead).toBe("How many ml?");
+    expect(said.amount).toBeUndefined();
+  });
   it("still reads centilitres", () => expect(reply("Pour 1.5 cl of Fennomar", wines, "serve", YEAR)).toMatchObject({ piece: "pour", amount: 15 }));
   it("offers no Open one for a bottle that is too young, and keeps it for a ready one", () => {
     const young = by("Pexalune");
@@ -120,6 +125,14 @@ describe("tour answers", () => {
     expect(nextMove("place", young, "run", YEAR)).toBeNull();
     expect(nextMove("place", by("Brisolet"), "collect", YEAR)).toMatchObject({ words: "Open one" });
     expect(nextMove("place", by("Brisolet"), "serve", YEAR)).toMatchObject({ words: "Open one" });
+  });
+  it("keeps the glass action for a ready wine and offers none for a young one", () => {
+    const young = { ...by("Pexalune"), remaining: 0, bottles: 2, glass: 1 };
+    const ready = { ...by("Brisolet"), remaining: 0, bottles: 2, glass: 1 };
+    expect(nextMove("place", young, "serve", YEAR)).toBeNull();
+    expect(nextMove("place", ready, "serve", YEAR)).not.toBeNull();
+    expect(nextMove("pour", by("Fennomar"), "serve", YEAR)).toMatchObject({ action: "pour" });
+    expect(nextMove("count", by("Brisolet"), "run", YEAR)).not.toBeNull();
   });
   it("promises no price that the screen does not show", () => {
     const said = reply("What did it cost?", wines, "discover", YEAR);
@@ -132,7 +145,7 @@ describe("tour answers", () => {
     expect(`${said.lead} ${said.detail ?? ""}`).not.toMatch(/\bml\b/);
     expect(reply("When is the Fennomar ready?", wines, "collect", YEAR).detail).toContain(`${wine.remaining} ml`);
   });
-  it.each(["is the Fennomar safe for a shellfish allergy", "sulfite free wines", "anything gluten free", "Is the Brisolet vegan?", "Is the Brisolet safe for vegans?", "safe for celiacs", "good for coeliacs", "Is it ok if I am pregnant", "I have an intolerance"])("refuses to judge %s and shows no wine", (question) => {
+  it.each(["is the Fennomar safe for a shellfish allergy", "sulfite free wines", "anything gluten free", "Is the Brisolet vegan?", "Is the Brisolet safe for vegans?", "safe for celiacs", "is fennomar glutenfree", "is it sulfitefree", "good for coeliacs", "Is it ok if I am pregnant", "I have an intolerance"])("refuses to judge %s and shows no wine", (question) => {
     for (const persona of PERSONA_ORDER) {
       expect(reply(question, wines, persona, YEAR), persona).toMatchObject({ lead: "Terroir can\u2019t say what is safe for an allergy. Ask the producer or the label.", piece: "words", wines: [] });
     }

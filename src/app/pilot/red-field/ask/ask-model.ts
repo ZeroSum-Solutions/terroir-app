@@ -35,8 +35,13 @@ const named = (question: string, wines: TourWine[]) => {
 /** An amount someone said, in ml. Null when it is not a whole number of ml, so it is asked again and never guessed. */
 function saidAmount(q: string): number | null | undefined {
   // A minus counts with or without a space after it, in any of the common dash forms.
-  const [, minus, number, unit] = /([-\u2212\u2013\u2014]\s*)?([\d.,]+)\s*(ml|cl)\b/.exec(q) ?? [];
-  if (!number) return undefined;
+  const found = [...q.matchAll(/([-\u2010-\u2012\u2212\u2013\u2014\uFF0D]\s*)?([\d.,]+)\s*(ml|cl)\b/g)];
+  if (found.length === 0) return undefined;
+  const [first] = found;
+  const [, minus, number, unit] = first;
+  // Two amounts, a range ("20 to 30 ml", "1/2 cl") or a worded minus is not one amount to pour.
+  const before = q.slice(0, first.index);
+  if (found.length > 1 || /(?:\b(?:to|or|minus|negative)|\/)\s*$/.test(before)) return null;
   const ml = !minus && /^\d+(\.\d+)?$/.test(number) ? Number(number) * (unit === "cl" ? 10 : 1) : 0;
   return Number.isSafeInteger(ml) && ml > 0 ? ml : null;
 }
@@ -46,7 +51,7 @@ const pourable = (wines: TourWine[]) => wines.filter((wine) => wine.remaining > 
 /** Asks what is open already, not what to open or when. */
 const asksOpen = (q: string) => /\b(is|are|already)\b.*\bopen(ed)?\b|\bopen (bottles?|now|right now|already)\b/.test(q) && !/\b(when|should|can|ready|to open|open with)\b/.test(q);
 /** Health and diet words the sample list cannot judge, so the tour never answers them with a bottle. */
-const HEALTH = /\b(allerg\w*|gluten|sul(?:f|ph)ites?|vegans?|pregnan\w*|intoleran\w*|(?:celiac|coeliac)s?)\b/;
+const HEALTH = /\b(allerg\w*|gluten\w*|sul(?:f|ph)ite\w*|vegans?|pregnan\w*|intoleran\w*|(?:celiac|coeliac)s?)\b/;
 const COST = /\b(worth|value[ds]?|costs?|invested|margin|spent|spend)\b/;
 
 export function aboutPour(wine: TourWine, amount?: number): Reply {
