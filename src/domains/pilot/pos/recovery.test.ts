@@ -92,7 +92,7 @@ describe("a damaged stored sales record",()=>{
  it("never overwrites an earlier copy, even when the clock and the random part repeat",()=>{
   const s=full();vi.spyOn(Date,"now").mockReturnValue(1000);vi.spyOn(Math,"random").mockReturnValue(0.5);try{
    s.setItem(key,"first");const a=setAsideDamagedPosRecovery(actorUserId,scope,s);s.setItem(key,"second");const b=setAsideDamagedPosRecovery(actorUserId,scope,s);
-   expect(a.status).toBe("set_aside");expect(b).toEqual({status:"failed"});expect(s.getItem(key)).toBe("second");
+   if(a.status!=="set_aside")throw new Error("expected set aside");expect(s.getItem(a.backupKey)).toBe("first");expect(b).toEqual({status:"failed"});expect(s.getItem(key)).toBe("second");expect(s.map.size).toBe(2);
   }finally{vi.restoreAllMocks();}
  });
 });

@@ -249,6 +249,39 @@ describe("a damaged sales record kept on this device",()=>{
   expect(labels()).toContain("Drop my last change");await click("Drop my last change");
   expect(labels()).toContain(ASK);
  });
+ const entry=()=>container.querySelector<HTMLInputElement>('[aria-label="Till record number"]');
+ const fixed={...allowed,observations:[{...observation,sourceEventId:"Register-sale-99"}]};
+ const older={...allowed,period:{...allowed.period,latest:false}};
+ it("keeps the warning and the lock when the read after setting aside fails, until a read works",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();await click(ASK);status=500;await click(YES);
+  expect(container.textContent).toContain("couldn’t be loaded");expect(container.textContent).toContain(MAY_BE_SENT);
+  await click("Enter a sale by hand");expect(entry()?.disabled).toBe(true);
+  status=200;answer=fixed;await click("Try loading sales records again");
+  expect(container.textContent).not.toContain(MAY_BE_SENT);expect(container.textContent).toContain("Register-sale-99");expect(entry()?.disabled).toBe(false);
+ });
+ it("keeps the warning when an older period is read while the latest sales could not be",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();await click(ASK);status=500;await click(YES);expect(container.textContent).toContain(MAY_BE_SENT);
+  status=200;answer=older;await click("Show older sales");
+  expect(container.textContent).toContain(MAY_BE_SENT);
+  answer=fixed;await click("Show the latest sales");expect(container.textContent).not.toContain(MAY_BE_SENT);
+ });
+ it("does not bring the warning back after the read it waited for worked",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();await click(ASK);await click(YES);expect(container.textContent).not.toContain(MAY_BE_SENT);
+  answer=older;await click("Show older sales");expect(container.textContent).not.toContain(MAY_BE_SENT);
+ });
+ it("reads the sales again, and shows what the other tab saved, when 'Try saving sales edits again' finds the record fixed",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();expect(container.textContent).not.toContain("Register-sale-99");
+  localStorage.removeItem(key);answer=fixed;await click("Try saving sales edits again");
+  expect(container.textContent).toContain("Register-sale-99");expect(container.textContent).not.toContain(MAY_BE_SENT);
+ });
+ it("keeps the warning and the lock when that read fails",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();localStorage.removeItem(key);status=500;await click("Try saving sales edits again");
+  expect(container.textContent).toContain(MAY_BE_SENT);await click("Enter a sale by hand");expect(entry()?.disabled).toBe(true);
+ });
+ it("says the record was already fixed, not that a copy could not be kept",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();await click(ASK);localStorage.removeItem(key);await click(YES);
+  expect(container.textContent).toContain("already fixed in another tab");expect(container.textContent).not.toContain("couldn’t keep a copy");
+ });
 });
 /** Whether the workspace menu may leave this screen. */
 function leaves(){return window.dispatchEvent(new CustomEvent("terroir:workspace-navigation",{cancelable:true}));}

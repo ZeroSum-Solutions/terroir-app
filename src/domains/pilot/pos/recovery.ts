@@ -23,6 +23,7 @@ export function setAsideDamagedPosRecovery(actorUserId:string,scope:PosRecovery[
   if(storage.getItem(backupKey)!==null)return{status:"failed"};
   storage.setItem(backupKey,raw);
   if(storage.getItem(backupKey)!==raw){try{storage.removeItem(backupKey);}catch{/* A bad copy is only clutter. */}return{status:"failed"};}
+  // Web Storage has no compare-and-remove and no lock here, so a tab that saves between this check and the removal can lose its new draft. The window is tiny and the old bytes stay in the copy.
   if(storage.getItem(key)!==raw)return{status:"failed"};
   storage.removeItem(key);
   return storage.getItem(key)===null?{status:"set_aside",backupKey}:{status:"failed"};
