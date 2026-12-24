@@ -231,6 +231,18 @@ describe("a damaged sales record kept on this device",()=>{
   localStorage.setItem(key,"corrupt");await mount();await click(ASK);localStorage.removeItem(key);await click(YES);
   expect(backups()).toEqual([]);expect(container.textContent).toContain("nothing was changed");expect(labels()).not.toContain(ASK);expect(labels()).toContain("Enter a sale by hand");
  });
+ it("reads the sales list again when another tab already fixed the record, and keeps the warning until that read works",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();await click(ASK);localStorage.removeItem(key);
+  const calls=()=>vi.mocked(fetch).mock.calls.length;const before=calls();status=500;await click(YES);
+  expect(calls()).toBeGreaterThan(before);expect(container.textContent).toContain("couldn’t be loaded");expect(container.textContent).toContain(MAY_BE_SENT);
+  status=200;await click("Try loading sales records again");
+  expect(container.textContent).not.toContain(MAY_BE_SENT);expect(labels()).toContain("Enter a sale by hand");
+ });
+ it("drops the warning at once when the read after another tab's fix works",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();await click(ASK);localStorage.removeItem(key);
+  const before=vi.mocked(fetch).mock.calls.length;await click(YES);
+  expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(before);expect(container.textContent).not.toContain(MAY_BE_SENT);
+ });
  it("still offers the way out after the last change is dropped from an unreadable saved record",async()=>{
   await mount();await click("Enter a sale by hand");const write=onStorage("setItem").mockImplementation(()=>{throw new Error("full");});
   await fill("Till record number","Synthetic-91");write.mockRestore();localStorage.setItem(key,"corrupt");await click("Use what is saved");
