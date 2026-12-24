@@ -76,6 +76,17 @@ describe("past receipts", () => {
     expect(titles(box)).toEqual(["Producer Wine 2"]); expect(asked.at(-1)!.get("q")).toBe("second"); expect(asked.at(-1)!.get("before")).toBe(new Date(2026, 10, 1).toISOString());
   });
 
+  it("does not claim to show every receipt after a search is cleared while older ones remain", async () => {
+    const rows = Array.from({ length: 50 }, (_, index) => row(index + 1));
+    history = (params) => Response.json(page(params.get("search") ? [row(1)] : rows, params.get("search") ? {} : { nextCursor: "older" }));
+    const { box } = await open(); await fill(box, "Wine, producer", "one");
+    await act(async () => { box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }); await settle();
+    await fill(box, "Wine, producer", "");
+    await act(async () => { box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }); await settle();
+    expect(box.textContent).toContain("Showing the newest 50 receipts. Older ones are below.");
+    expect(box.textContent).not.toContain("every receipt");
+  });
+
   it("groups one invoice under one heading without claiming a delivery", async () => {
     history = () => Response.json(page([row(6, { sourceRef: "A" }), row(5, { sourceRef: "A", receivedAt: row(6).receivedAt })]));
     const { box } = await open(); expect([...box.querySelectorAll("h3")].filter((heading) => heading.textContent === "A")).toHaveLength(1);

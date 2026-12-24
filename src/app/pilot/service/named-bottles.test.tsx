@@ -61,6 +61,12 @@ describe("which bottles Service still refers to", () => {
 
 describe("reading stock with the finished bottles a device names", () => {
   const signal = () => new AbortController().signal;
+  it("accepts a reply for the same venue when the selection arrived in upper case", async () => {
+    const lower = { tenantId: "abcdef00-0000-4000-8000-00000000abcd", venueId: "abcdef00-0000-4000-8000-00000000dcba" };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...stock([]), scope: { ...scope, ...lower } })));
+    const result = await loadStock({ businessId: lower.tenantId.toUpperCase(), venueId: lower.venueId.toUpperCase() }, signal());
+    expect(result.kind).toBe("loaded");
+  });
   it("asks a second time only for a named bottle the first reply left out, then once per read", async () => {
     const fetch = vi.fn(async (url: string) => reply(url, [located(finished), located(secondBottle)])); vi.stubGlobal("fetch", fetch);
     const asked = new Set<string>(), named = () => [bottle.bottleId, secondBottle.bottleId];

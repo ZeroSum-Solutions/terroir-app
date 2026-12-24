@@ -35,6 +35,14 @@ describe("persisted receipt correction workflow", () => {
     await click(button(second.container, "Check and send again")); expect(sent[1]).toBe(sent[0]);
     expect(second.container.textContent).toContain("The correction is recorded");
   });
+  it("words a refused correction as what was asked for, not as something that happened", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code: "STOCK_ALREADY_REVERSED" }, { status: 409 })));
+    const { container } = await mount(); await click(button(container, "Correct this receipt"));
+    await type(container.querySelectorAll<HTMLInputElement>("input")[0], "Wrong quantity"); await click(button(container, "Save correction"));
+    expect(container.textContent).toContain("The correction was refused and stock didn’t change");
+    expect(container.textContent).not.toContain("taken back");
+    expect(container.textContent).toContain("take it back out of stock");
+  });
   it("does not expose fresh correction controls without authenticated capability", async () => {
     const { container } = await mount(false); expect(container.textContent).toBe(""); expect(container.querySelector("button")).toBeNull();
   });
