@@ -12,3 +12,10 @@ This is a working repository, not a finished product. No licence is granted: all
 - `bash scripts/local/candidate-env.sh pnpm exec vitest run`
 
 Commands run through `scripts/local/candidate-env.sh` so that no hosted database key reaches a test.
+
+## Settings
+
+`.env.example` lists every setting the app reads, with empty values. To run the app with real ones, copy
+`.env.local.example` to `.env.local` and fill in what you need. Git ignores that file. Never commit it.
+
+Move `.env.local` out of the folder before you run a command through `candidate-env.sh`, which refuses to start while it is there.
