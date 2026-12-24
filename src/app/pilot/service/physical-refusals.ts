@@ -26,9 +26,10 @@ const REFUSALS: Readonly<Record<string, "stale" | "conflict">> = {
 export const refusalKind = (code: string): "stale" | "conflict" | null => Object.hasOwn(REFUSALS, code) ? REFUSALS[code] : null;
 /** What to say when the answer arrives, for a refusal of which "stock changed, try again" is not true. It is not saved. */
 const NOTICES: Readonly<Record<string, string>> = {
-  // Both come from the database after it ran the count and rolled all of it back, so the count was not recorded and its key is free.
-  PHYSICAL_COUNT_STOCK_MOVED: "Not recorded: stock of this wine at this place changed after you started counting, for example a delivery was entered. Press Discard and reload stock, then Discard this count and start over, and count it again.",
-  PHYSICAL_COUNT_SUPERSEDED: "Not recorded: a newer count of this delivery at this place was recorded after you started. Press Discard and reload stock, then Discard this count and start over, and count it again.",
+  // The three count refusals come from the database after it ran the count and rolled all of it back, so the count was not recorded and its key is free.
+  PHYSICAL_COUNT_STOCK_MOVED: "Not recorded: stock of this wine at this place changed after you started counting, for example a delivery was entered. Press Discard and reload stock, then Clear this closed count, and count it again.",
+  PHYSICAL_COUNT_SUPERSEDED: "Not recorded: a newer count of this delivery at this place was recorded after you started. Press Discard and reload stock, then Clear this closed count, and count it again.",
+  PHYSICAL_COUNT_STALE_CUTOFF: "Not recorded: something in this count changed after you started counting. Press Discard and reload stock, then Clear this closed count, and count it again.",
   PHYSICAL_REVERSAL_INVALID: "Not recorded: this can’t be undone. The bottle may have been counted or changed since. Discard this to see stock as it is now.",
   // Another tab can send the same setup again and get a receipt once a count finds a sealed bottle. That adds no bottles either,
   // so this says what the refusal did and not that nothing is recorded.

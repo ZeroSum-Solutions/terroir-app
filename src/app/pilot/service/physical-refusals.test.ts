@@ -32,12 +32,13 @@ describe("what a refusal means for the entry", () => {
     expect(await sendPhysicalRequest(request)).toEqual({ kind: kind ?? "uncertain", ...told });
   });
   it("has words of its own only for a refused undo, setup or count, claims no cause for certain and never says to enter it again", () => {
-    expect(PHYSICAL_ERRORS.filter(code => refusalNotice(code))).toEqual(["PHYSICAL_REVERSAL_INVALID", "PHYSICAL_COUNT_STOCK_MOVED", "PHYSICAL_COUNT_SUPERSEDED", "PHYSICAL_LOT_UNAVAILABLE"]);
+    expect(PHYSICAL_ERRORS.filter(code => refusalNotice(code))).toEqual(["PHYSICAL_REVERSAL_INVALID", "PHYSICAL_COUNT_STALE_CUTOFF", "PHYSICAL_COUNT_STOCK_MOVED", "PHYSICAL_COUNT_SUPERSEDED", "PHYSICAL_LOT_UNAVAILABLE"]);
     expect(refusalNotice("toString")).toBeUndefined(); expect(refusalNotice(undefined)).toBeUndefined();
     // The same code answers an undo whose pour isn't found, so a count or a change since is only ever possible.
     expect(refusalNotice("PHYSICAL_REVERSAL_INVALID")).toBe("Not recorded: this can’t be undone. The bottle may have been counted or changed since. Discard this to see stock as it is now.");
-    expect(refusalNotice("PHYSICAL_COUNT_STOCK_MOVED")).toBe("Not recorded: stock of this wine at this place changed after you started counting, for example a delivery was entered. Press Discard and reload stock, then Discard this count and start over, and count it again.");
-    expect(refusalNotice("PHYSICAL_COUNT_SUPERSEDED")).toBe("Not recorded: a newer count of this delivery at this place was recorded after you started. Press Discard and reload stock, then Discard this count and start over, and count it again.");
+    expect(refusalNotice("PHYSICAL_COUNT_STALE_CUTOFF")).toBe("Not recorded: something in this count changed after you started counting. Press Discard and reload stock, then Clear this closed count, and count it again.");
+    expect(refusalNotice("PHYSICAL_COUNT_STOCK_MOVED")).toBe("Not recorded: stock of this wine at this place changed after you started counting, for example a delivery was entered. Press Discard and reload stock, then Clear this closed count, and count it again.");
+    expect(refusalNotice("PHYSICAL_COUNT_SUPERSEDED")).toBe("Not recorded: a newer count of this delivery at this place was recorded after you started. Press Discard and reload stock, then Clear this closed count, and count it again.");
     expect(refusalNotice("PHYSICAL_LOT_UNAVAILABLE")).toBe("This setup was refused and added no bottles: these bottles can’t be set up here, or there are more than 1,000 in one delivery. Discard this to see stock as it is now.");
   });
   it("never guesses about a code it does not know", () => {

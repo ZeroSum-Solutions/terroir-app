@@ -29,8 +29,9 @@ const session: CountSession = { version: 1, kind: "count_session", sessionId: id
   display: { bottles: [], lots: [{ lotId: LOT, custodyLocationId: PLACE_ID, locationLabel: "Rack", wineName: "Wine" }] } };
 const LINE = `lot:${LOT}:${PLACE_ID}`;
 const WORDS = {
-  PHYSICAL_COUNT_STOCK_MOVED: "Not recorded: stock of this wine at this place changed after you started counting, for example a delivery was entered. Press Discard and reload stock, then Discard this count and start over, and count it again.",
-  PHYSICAL_COUNT_SUPERSEDED: "Not recorded: a newer count of this delivery at this place was recorded after you started. Press Discard and reload stock, then Discard this count and start over, and count it again.",
+  PHYSICAL_COUNT_STOCK_MOVED: "Not recorded: stock of this wine at this place changed after you started counting, for example a delivery was entered. Press Discard and reload stock, then Clear this closed count, and count it again.",
+  PHYSICAL_COUNT_STALE_CUTOFF: "Not recorded: something in this count changed after you started counting. Press Discard and reload stock, then Clear this closed count, and count it again.",
+  PHYSICAL_COUNT_SUPERSEDED: "Not recorded: a newer count of this delivery at this place was recorded after you started. Press Discard and reload stock, then Clear this closed count, and count it again.",
 } as const;
 const roots: Root[] = [];
 let sent: string[] = [], answer: Response;
@@ -48,10 +49,14 @@ beforeEach(() => {
 });
 afterEach(async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; vi.restoreAllMocks(); localStorage.clear(); vi.unstubAllGlobals(); });
 
-async function recordEight() {
-  saveCountForm(localStorage, freshCountForm(user, session));
+async function open() {
   const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root);
   await act(async () => root.render(<CountClient initialScope={{ businessId: scope.tenantId, venueId: scope.venueId }} />));
+  return container;
+}
+async function recordEight() {
+  saveCountForm(localStorage, freshCountForm(user, session));
+  const container = await open();
   const input = container.querySelector<HTMLInputElement>(`input[data-count-key="${LINE}"]`)!;
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "8"); input.dispatchEvent(new Event("input", { bubbles: true })); });
   await act(async () => container.querySelector<HTMLInputElement>(`input[data-count-review-key="${LINE}"]`)!.click());
@@ -71,15 +76,35 @@ describe("a count the database refuses because stock moved or a newer count stan
     expect(button(container, "Discard and reload stock").disabled).toBe(false);
     await act(async () => button(container, "Discard and reload stock").click());
     for (let i = 0; i < 5; i++) await act(async () => { await new Promise(r => setTimeout(r, 10)); });
-    expect(button(container, "Discard this count and start over").disabled).toBe(false);
+    expect(button(container, "Clear this closed count").disabled).toBe(false);
     expect(button(container, "Check and send again")).toBeUndefined();
-    // The old session can never be recorded: the way on is a new count, and it is not offered a send of the old numbers.
-    await act(async () => button(container, "Discard this count and start over").click());
+    // The old session can never be recorded: its lines can't be ticked or changed again, also after a reload, and nothing sends it.
+    expect(button(container, "Record count")).toBeUndefined();
+    expect(container.querySelector<HTMLInputElement>(`input[data-count-review-key="${LINE}"]`)!.disabled).toBe(true);
+    expect(container.querySelector<HTMLInputElement>(`input[data-count-key="${LINE}"]`)!.disabled).toBe(true);
+    const reloaded = await open();
+    expect(button(reloaded, "Record count")).toBeUndefined();
+    expect(button(reloaded, "Clear this closed count").disabled).toBe(false);
+    await act(async () => button(container, "Clear this closed count").click());
     expect(button(container, "Record count")).toBeUndefined();
     expect(container.textContent).toContain("Count cleared. Start a new count when you’re ready.");
     expect(sent).toHaveLength(1);
   });
-  it("leaves a count with an unknown refusal waiting, so the two words above come only from the two codes", async () => {
+  it("can still be discarded after a tick is taken off a refused count", async () => {
+    answer = Response.json({ code: "PHYSICAL_COUNT_STOCK_MOVED", message: "x" }, { status: 409 });
+    const container = await recordEight();
+    await act(async () => container.querySelector<HTMLInputElement>(`input[data-count-review-key="${LINE}"]`)!.click());
+    expect(container.querySelector<HTMLInputElement>(`input[data-count-review-key="${LINE}"]`)!.checked).toBe(false);
+    expect(button(container, "Discard and reload stock").disabled).toBe(false);
+  });
+  it("can't be sent again while a tick is missing on a count that wasn't answered", async () => {
+    answer = Response.json({ code: "PHYSICAL_SOMETHING_ELSE", message: "x" }, { status: 409 });
+    const container = await recordEight();
+    expect(button(container, "Check and send again").disabled).toBe(false);
+    await act(async () => container.querySelector<HTMLInputElement>(`input[data-count-review-key="${LINE}"]`)!.click());
+    expect(button(container, "Check and send again").disabled).toBe(true);
+  });
+  it("leaves a count with an unknown refusal waiting, so the words above come only from their codes", async () => {
     answer = Response.json({ code: "PHYSICAL_SOMETHING_ELSE", message: "x" }, { status: 409 });
     const container = await recordEight();
     for (const words of Object.values(WORDS)) expect(container.textContent).not.toContain(words);

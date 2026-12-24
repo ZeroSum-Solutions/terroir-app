@@ -143,7 +143,7 @@ export function CountEndSummary({ lines, tails, status = "editing" }: {
   const statusLine = status === "recorded"
     ? "Count recorded."
     : status === "rejected"
-      ? "The count wasn’t recorded because stock changed first. See the message at the top."
+      ? "The count wasn’t recorded. See the message at the top."
       : status === "pending"
         ? "Sending, or waiting to hear back. See the message at the top before trying again."
         : status === "blocked"

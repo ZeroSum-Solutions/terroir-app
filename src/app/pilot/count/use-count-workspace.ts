@@ -367,6 +367,12 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
     const saved = operation.journal;
     try {
       if (saved?.request.action === "begin_count" && saved.request.command.version === 2) resolveRejectedCountSlice(operationStorage(), data.actorUserId, scope, saved.request.operationKey, saved.request.command, saved.status);
+      // The database measures from the start of the count, so a count refused as out of date can never be recorded: it is closed
+      // before the refusal is let go. Ticking its lines again would only send it to the same answer.
+      if (saved?.request.action === "count" && saved.status === "stale" && form) {
+        if (!retireCountSession(operationStorage(), data.actorUserId, scope, form.session.sessionId)) { setStorageBlocked(true); setNotice({ message: "The count couldn’t be closed. Your numbers are still saved.", tone: "risk" }); return; }
+        setRetired(true); setNotice({ message: "This count was closed because it can’t be recorded any more. Its numbers are kept for reading only. Clear it to start a new count.", tone: "risk" });
+      }
       operation.abandonRejected();
     } catch { setStorageBlocked(true); setNotice({ message: "The count plan couldn’t be updated. The earlier attempt is unchanged.", tone: "risk" }); }
   }
