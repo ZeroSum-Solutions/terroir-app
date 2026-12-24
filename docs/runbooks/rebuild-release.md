@@ -289,12 +289,21 @@ the place after it began, or when a newer count stands. Nothing is written for a
   database. `src/adapters/pilot/count-moved-stock-live.test.ts` needs the local stack and runs through `pnpm verify:phase`: it holds the
   venue row from a third connection and shows each stock command waiting for it, then races two counts. A skip is not a pass.
 
+### Migration 0192 on a database in use
+
+0192 replaces the inner receiving command with the same text and one added condition: the outside account of a delivery is
+looked up with its unit (package). Before it, a business that had opened a bottle had two outside accounts and the lookup could
+take the millilitre one, so a delivery or its correction was refused. It changes no table, right or stored row, and the app does
+not change.
+
+- **App and database can go in either order,** forward and back. The down file puts the old lookup back.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190` and `0191`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191` and `0192`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
