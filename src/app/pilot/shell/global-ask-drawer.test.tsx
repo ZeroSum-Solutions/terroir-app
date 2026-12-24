@@ -6,6 +6,7 @@ import { BUSINESS, VENUE, executedResult, proposalView } from "@/domains/agents/
 import { splitChatList } from "@/components/pilot-assistant/chat-fetch.test-helper";
 import type { WorkspaceContext } from "@/domains/personas/workspace-context";
 import { onProposalChanged, requestOpenAssistant } from "@/lib/pilot/assistant-events";
+import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { CountAgentExtras } from "../count/count-agent-extras";
 import { GlobalAskDrawer, type GlobalAskDrawerProps } from "./global-ask-drawer";
 
@@ -128,6 +129,34 @@ describe("GlobalAskDrawer", () => {
     await clickButton("Ask Terroir");
     expect(container.querySelector('[data-testid="assistant-venue-badge"]')?.textContent).toBe("Tasting Room South");
     expect(service()).toBeUndefined();
+  });
+
+  it("stops a move that would close a sheet holding a question, and lets every other move through", async () => {
+    const go = (destination: string) => { let went = true; act(() => { went = requestWorkspaceNavigation(destination); }); return went; };
+    const drawer = () => container.querySelector<HTMLElement>('[data-testid="global-ask-drawer"]')!;
+    const home = `/pilot?businessId=${BUSINESS}&venueId=${VENUE}`;
+    renderDrawer({ pathname: "/pilot", current: null });
+    await clickButton("Ask Terroir");
+    await act(async () => { [...container.querySelectorAll("button")].find((item) => item.textContent?.includes("Cellar Bar North"))!.click(); });
+    expect(go(home)).toBe(true);
+    const box = container.querySelector<HTMLInputElement>('input[placeholder^="Ask about"]')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, "Where is the Reserve?"); box.dispatchEvent(new Event("input", { bubbles: true })); });
+    await clickButton("Close Ask Terroir");
+    expect(go("sign-out")).toBe(true);
+    expect(go(home)).toBe(false);
+    expect(drawer().hidden).toBe(false);
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("You typed a question that isn’t sent, and leaving could lose it.");
+    const anyway = [...container.querySelectorAll("a")].find((item) => item.textContent === "Leave anyway")!;
+    expect(anyway.getAttribute("href")).toBe(home);
+    await act(async () => { anyway.click(); });
+    expect(drawer().hidden).toBe(true);
+    // In a venue the sheet lives through every page of that venue, and only another workspace closes it.
+    renderDrawer({ current: VENUE_A_CTX });
+    await clickButton("Ask Terroir");
+    const next = container.querySelector<HTMLInputElement>('input[placeholder^="Ask about"]')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(next, "Half a thought"); next.dispatchEvent(new Event("input", { bubbles: true })); });
+    expect(go(`/pilot/count?businessId=${BUSINESS}&venueId=${VENUE}`)).toBe(true);
+    expect(go(`/pilot/today?businessId=${BUSINESS}&venueId=${VENUE_B}`)).toBe(false);
   });
 
   it("closes immediately and clears state on terroir:session-changed", async () => {

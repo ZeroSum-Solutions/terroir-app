@@ -57,6 +57,9 @@ describe("what the reviews caught", () => {
   it.each(PERSONA_ORDER)("answers which bottles are open with only those to %s", (persona) => {
     for (const question of ["Which bottles are open?", "What is open right now?", "Open bottles"]) expect([...reply(question, wines, persona, YEAR).wines].sort(), question).toEqual(open);
   });
+  it.each(PERSONA_ORDER)("says nothing is open, not what is sealed, to %s", (persona) => {
+    expect(reply("Which bottles are open?", wines.map((wine) => ({ ...wine, remaining: 0 })), persona, YEAR)).toMatchObject({ lead: "Nothing is open.", wines: [] });
+  });
   it("answers whether one bottle is open", () => {
     expect(reply("Is Tamquill open?", wines, "serve", YEAR)).toMatchObject({ lead: "Yes, it’s open.", piece: "pour", wines: [by("Tamquill").id] });
     expect(reply("Is Brisolet open?", wines, "serve", YEAR)).toMatchObject({ lead: "No, it isn’t open.", piece: "place" });
@@ -65,7 +68,7 @@ describe("what the reviews caught", () => {
   it.each([["Pour 5 ml of Fennomar", 5], ["Pour 12 cl of Fennomar", 120], ["Pour 150ml Fennomar", 150]])("reads the amount in %s", (question, amount) => {
     expect(reply(question, wines, "serve", YEAR)).toMatchObject({ piece: "pour", amount });
   });
-  it.each(["Pour 12.5 ml of Fennomar", "Pour 0 ml of Fennomar"])("asks again instead of guessing for %s", (question) => {
+  it.each(["Pour -20 ml of Fennomar", "Pour 12.5 ml of Fennomar", "Pour 0 ml of Fennomar"])("asks again instead of guessing for %s", (question) => {
     const said = reply(question, wines, "serve", YEAR);
     expect(said.lead).toBe("How many ml?");
     expect(said.amount).toBeUndefined();

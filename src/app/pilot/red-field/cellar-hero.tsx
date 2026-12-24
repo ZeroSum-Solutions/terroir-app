@@ -17,8 +17,8 @@ const HEIGHT = "h-[40svh] w-auto max-w-none [@media(max-height:640px)]:h-[26svh]
 const CARD = "col-start-1 row-start-2 sticky bottom-[calc(92px+env(safe-area-inset-bottom))] z-20 mx-4 rounded-[28px] bg-(--rf-white) p-4 [@media(max-height:640px)]:static lg:static lg:mx-10 lg:w-[420px] lg:p-5";
 
 /** The number fills the width whatever its length. */
-const NUMBER_SIZE = ["text-[min(74cqw,60svh)] lg:text-[min(40cqw,68svh)]", "text-[min(52cqw,60svh)] lg:text-[min(36cqw,60svh)]", "text-[min(37cqw,60svh)] lg:text-[min(27cqw,60svh)]", "text-[min(29cqw,60svh)] lg:text-[min(21cqw,60svh)]"];
-const numberSize = (value: number) => NUMBER_SIZE[Math.min(3, Math.max(0, value.toLocaleString("en-US").length - 2))];
+const NUMBER_SIZE = ["text-[min(74cqw,60svh)] lg:text-[min(40cqw,68svh)]", "text-[min(52cqw,60svh)] lg:text-[min(36cqw,60svh)]", "text-[min(37cqw,60svh)] lg:text-[min(27cqw,60svh)]", "text-[min(29cqw,60svh)] lg:text-[min(21cqw,60svh)]", "text-[24cqw] lg:text-[17cqw]", "text-[20cqw] lg:text-[14cqw]", "text-[16cqw] lg:text-[11cqw]"];
+const numberSize = (value: number) => NUMBER_SIZE[Math.min(6, Math.max(0, value.toLocaleString("en-US").length - 2))];
 
 /** The whole cellar in one number, the bottles standing in front of it, and one card with the next step. */
 export function CellarHero({ total, label, decor, card }: {

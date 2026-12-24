@@ -213,6 +213,17 @@ describe("fluid component interactions", () => {
     expect(complete).toHaveBeenCalledExactlyOnceWith({ version: 1, mode: "collector", goal: "browse" });
   });
 
+  it("lets someone who also counts choose counting, and marks that choice alone", async () => {
+    const complete = vi.fn();
+    const { container, root } = await mount(<PersonaOnboarding modes={["service", "discovery"]} counting onComplete={complete} />);
+    await click(container.querySelector<HTMLButtonElement>('[data-mode="count"]')!);
+    const counting = { version: 1, mode: "service", goal: "reconcile", serviceRole: "server" } as const;
+    expect(complete).toHaveBeenCalledExactlyOnceWith(counting);
+    await act(async () => root.render(<PersonaOnboarding modes={["service", "discovery"]} counting arrived initial={counting} onComplete={complete} />));
+    expect([...container.querySelectorAll("[aria-current]")].map((item) => (item as HTMLElement).dataset.mode)).toEqual(["count"]);
+    expect(document.activeElement?.tagName).toBe("H1");
+  });
+
   it("offers only the experiences it is given, and marks the saved one without losing its details", async () => {
     const complete = vi.fn();
     const saved = { version: 1, mode: "service", goal: "pour", serviceRole: "sommelier" } as const;

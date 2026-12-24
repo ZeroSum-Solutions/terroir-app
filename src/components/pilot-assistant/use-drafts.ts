@@ -14,7 +14,7 @@ export type Gone = Readonly<{ chat: string | null; words: string }>;
 function moved({ text, others }: Drafts, from: string | null, to: string | null, gone: readonly Gone[]): Drafts {
   const keep = (key: string, words: string) => (gone.some((item) => (item.chat ?? UNSTARTED) === key && item.words === words.trim()) ? "" : words);
   // From one chat not started yet to the next, there is nothing the words would belong to more.
-  const next = new Map([...others].map(([key, words]) => [key, keep(key, words)])), left = keep(from ?? UNSTARTED, text);
+  const next = new Map([...others].map(([key, words]) => [key, keep(key, words)] as const).filter(([, words]) => words !== "")), left = keep(from ?? UNSTARTED, text);
   if (from === to) return { text: left, others: next };
   if (left.trim()) next.set(from ?? UNSTARTED, left);
   const waiting = next.get(to ?? UNSTARTED) ?? "";

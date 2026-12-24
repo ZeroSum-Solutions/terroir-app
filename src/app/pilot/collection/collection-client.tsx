@@ -20,6 +20,7 @@ const detailSchema = z.strictObject({ selected: collectionScopeSchema.shape.tena
 import { resolveCollectionPlaces, filterInventory, type InventorySort } from "./inventory-export";
 import { InventoryExportControl } from "./inventory-export-control";
 import { collectionDraftRepairFailure, preserveAndResetCollectionDraft } from "./draft-repair";
+const PHOTO_HELD = "Your photo isn’t saved yet. Save it or remove it before leaving.";
 export function CollectionClient({ selector }: {
     selector: string;
 }) {
@@ -124,6 +125,8 @@ function CollectionWorkspaceView({ data, refresh, available }: {
     const operationStarted = useRef(false);
     // The last change this screen really sent. Another open tab shares the saved record, but not this.
     const sentKey = useRef<string | null>(null);
+    // The photo that went with it, until the answer says it is stored. The next one is another file.
+    const sentPhoto = useRef<File | null>(null);
     const [operationInitiated, setOperationInitiated] = useState(false);
     const detailRepair = useRef<AbortController | null>(null);
     const [detailRepairBusy, setDetailRepairBusy] = useState(false);
@@ -166,7 +169,7 @@ function CollectionWorkspaceView({ data, refresh, available }: {
         setDetailBlocked(true);
         setNotice("This device can’t save your changes, so nothing can be sent.");
     } }
-    function chooseFile(next: File | undefined) { if (!accessCurrent()) return; setFile(next); if (file || !next) setPhotoRights(false); if (!next) setFileKey(value => value + 1); }
+    function chooseFile(next: File | undefined) { if (!accessCurrent()) return; setFile(next); if (file || !next) setPhotoRights(false); if (!next) { setFileKey(value => value + 1); setNotice(said => said === PHOTO_HELD ? "" : said); } }
     const locked = !available || operation.busy || operation.pending || operation.blocked || detailBlocked || !detailReady || photoPreparing || detailRepairBusy;
     const bottle = data.bottles.find(b => b.id === selected);
     const place = resolveCollectionPlaces(data);
@@ -180,14 +183,14 @@ function CollectionWorkspaceView({ data, refresh, available }: {
     // A move confirmed from this screen also changes the bottle. Follow it once, so the next move isn't called out of date.
     // A different destination here is a newer choice, perhaps from another tab: keep it and let the change be shown.
     // The saved details are shared between tabs, so leave them alone if another tab has replaced them.
-    function follow(next: { destination?: string; expectedVersion?: number; photoTime?: string }) {
+    function follow(next: { destination?: string; expectedVersion?: number; photoKind?: PhotoKind; photoRights?: false; photoTime?: string }) {
         let mine = false;
         try {
             const raw = localStorage.getItem(detailKey);
             mine = raw === null || JSON.stringify({ ...detailSchema.parse(JSON.parse(raw)), photoRights: false }) === JSON.stringify(detailSchema.parse({ selected, destination, expectedVersion, photoKind, photoRights: false, photoTime }));
         } catch { /* Unreadable details are not this screen's to replace. */ }
         if (mine) details(next);
-        else { if (next.destination !== undefined) setDestination(next.destination); if (next.expectedVersion !== undefined) setExpectedVersion(next.expectedVersion); if (next.photoTime !== undefined) setPhotoTime(next.photoTime); }
+        else { if (next.destination !== undefined) setDestination(next.destination); if (next.expectedVersion !== undefined) setExpectedVersion(next.expectedVersion); if (next.photoKind !== undefined) setPhotoKind(next.photoKind); if (next.photoRights !== undefined) setPhotoRights(false); if (next.photoTime !== undefined) setPhotoTime(next.photoTime); }
     }
     useEffect(() => {
         const confirmed = confirmedRequest?.command;
@@ -197,12 +200,14 @@ function CollectionWorkspaceView({ data, refresh, available }: {
     // A photo this screen sent is stored now: put the file down so it can't be sent twice.
     useEffect(() => {
         const confirmed = confirmedRequest?.command;
-        if (!file || confirmedRequest?.operationKey !== sentKey.current || confirmed?.kind !== "photo" || selected !== confirmed.bottleId || !detailReady || detailBlocked || !accessCurrent()) return;
-        queueMicrotask(() => { if (accessCurrent()) { chooseFile(undefined); follow({ photoTime: "" }); } });
+        if (!file || file !== sentPhoto.current || confirmedRequest?.operationKey !== sentKey.current || confirmed?.kind !== "photo" || selected !== confirmed.bottleId || !detailReady || detailBlocked || !accessCurrent()) return;
+        queueMicrotask(() => { if (!accessCurrent() || file !== sentPhoto.current) return; sentPhoto.current = null; chooseFile(undefined); follow({ photoKind: "exact_bottle", photoRights: false, photoTime: "" }); });
     });
     const visible = useMemo(() => filterInventory(data, query, locationFilter, statusFilter, sort), [data, query, locationFilter, statusFilter, sort]);
-    // The chosen bottle keeps its row, and so its open form, when a filter would hide it.
-    const kept = bottle && !visible.includes(bottle) ? bottle : null;
+    const unsent = !!bottle && (!!file || !!destination || !!photoTime || photoKind !== "exact_bottle");
+    if (switchTo && !unsent) setSwitchTo(null);
+    // The chosen bottle keeps its row when a filter would hide it, as long as its form is open or holds something.
+    const kept = bottle && !visible.includes(bottle) && (opened === bottle.id || unsent || operation.pending) ? bottle : null;
     const rows = kept ? [...visible, kept] : visible;
     const filtered = !!(query || locationFilter || statusFilter);
     const held = useMemo(() => {
@@ -219,7 +224,7 @@ function CollectionWorkspaceView({ data, refresh, available }: {
         e.preventDefault();
         setNotice("Keep this page open until your change is saved on this device.");
     } }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [operation.blocked, detailBlocked, detailUnreadable]);
-    useEffect(() => { if (!file) return; const guard = (e: Event) => { if (e.defaultPrevented) return; e.preventDefault(); setNotice("Your photo isn’t saved yet. Save it or remove it before leaving."); }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [file]);
+    useEffect(() => { if (!file) return; const guard = (e: Event) => { if (e.defaultPrevented) return; e.preventDefault(); setNotice(PHOTO_HELD); }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [file]);
     useEffect(() => { if (!operation.pending && !file)
         return; const guard = (e: BeforeUnloadEvent) => e.preventDefault(); window.addEventListener("beforeunload", guard); return () => window.removeEventListener("beforeunload", guard); }, [operation.pending, file]);
     async function submit(command: CollectionCommand) { if (!accessCurrent() || locked)
@@ -236,7 +241,7 @@ function CollectionWorkspaceView({ data, refresh, available }: {
         const form=new FormData();form.set("operation",JSON.stringify(request));form.set("photo",file);
         const validation=await fetch(`/api/pilot/collection/photo?tenantId=${data.scope.tenantId}`,{method:"POST",credentials:"same-origin",headers:{"X-Terroir-Photo-Mode":"validate"},body:form});
         const validated:unknown=await validation.json().catch(()=>null);if(!accessCurrent())return;if(!validation.ok||!validated||typeof validated!=="object"||!("validated" in validated)||validated.validated!==true||!("canonicalRequest" in validated)||validated.canonicalRequest!==canonicalCollectionRequest(request))throw new Error("photo_preflight_failed");
-        operationStarted.current = true; setOperationInitiated(true); await operation.send(request, file, () => { sentKey.current = request.operationKey; });
+        operationStarted.current = true; setOperationInitiated(true); await operation.send(request, file, () => { sentKey.current = request.operationKey; sentPhoto.current = file; });
     }
     catch {
         if (accessCurrent()) setNotice("The photo couldn’t be checked, so it wasn’t added. Use your own PNG, JPEG or WebP, up to 10 MB and 16 megapixels, with the date and time it was taken.");
@@ -263,13 +268,13 @@ function CollectionWorkspaceView({ data, refresh, available }: {
             if (accessCurrent()) setNotice("The photo file can’t be read. Your change is kept; choose the same file again to retry.");
         }
     }
-    const unsent = !!bottle && (!!file || !!destination || !!photoTime);
     function choose(id: string, discard = false) { if (!accessCurrent()) return; if (locked) {
         setNotice("Finish the change that’s waiting before choosing another bottle.");
         return;
     } if (unsent && !discard) { setSwitchTo(id); return; }
       setSwitchTo(null); setOpened(id); details({ selected: id, destination: "", expectedVersion: data.bottles.find(b => b.id === id)?.stateVersion ?? null, photoKind: "exact_bottle", photoRights: false, photoTime: "" }); setFile(undefined); setFileKey(value => value + 1); setNotice(""); }
-    const panel = bottle && <BottlePanel bottle={bottle} defaultOpen={opened === bottle.id} pending={operation.pending} locked={locked} changed={bottleChanged} placeName={locationWords(bottle.locationId)}
+    const panel = bottle && <BottlePanel bottle={bottle} defaultOpen={opened === bottle.id} onOpenChange={next => { setOpened(next ? bottle.id : null); if (!next && kept && !unsent) resultsHeading.current?.focus(); }}
+        pending={operation.pending} locked={locked} photoHeld={!available || operation.busy || photoPreparing || detailRepairBusy} changed={bottleChanged} placeName={locationWords(bottle.locationId)}
         places={data.locations.map(l => ({ id: l.id, name: locationChoice(l.id), available: place(l.id).available }))} draft={{ destination, photoKind, photoRights, photoTime }} onDraft={details}
         onChecked={() => details({ destination: "", expectedVersion: bottle.stateVersion })} onMove={() => void submit({ version: 1, kind: "move", bottleId: bottle.id, locationId: destination, expectedVersion: expectedVersion ?? bottle.stateVersion })}
         file={file} fileKey={fileKey} onFile={chooseFile} onSavePhoto={() => void upload()}/>;
@@ -284,12 +289,12 @@ function CollectionWorkspaceView({ data, refresh, available }: {
     <label className="grid gap-xs">Sort bottles<SelectField className={COLLECTION_INPUT} value={sort} onChange={e => setSort(e.target.value as InventorySort)}><option value="wine">Wine A–Z</option><option value="location">Place A–Z</option><option value="vintage">Vintage newest first</option><option value="status">Status A–Z</option></SelectField></label></div></details>
   <p role="status" aria-atomic="true" className="text-control text-ink-soft">Showing {visible.length} of {total} {total === 1 ? "bottle" : "bottles"}{locationFilter ? ` in ${locationWords(locationFilter)}` : ""}</p>
   {filtered && <button type="button" className="min-h-11 w-fit text-control font-semibold underline underline-offset-4 focus-ring" onClick={() => showResults("")}>Show all bottles</button>}
-  <ul className="divide-y divide-rule-strong border-y border-rule-strong">{rows.map(b => <li key={b.id}><BottleRow bottle={b} data={data} place={locationWords(b.locationId)} tail={bottleTail(b.id)} locked={locked} selected={selected === b.id} onChoose={() => choose(b.id)}>{b === kept && <p className="text-control text-ink-soft">Outside your filter. It stays here while it’s open.</p>}{selected === b.id ? panel : null}
-    {switchTo === b.id && bottle && selected !== b.id && <div role="alert" className="grid gap-sm rounded-card bg-risk-wash p-md text-control text-risk-ink"><p>You have unsent work for {bottle.identity.wine_name}. Opening this bottle discards it.</p><div className="flex flex-wrap gap-sm"><PressButton disabled={locked} onClick={() => choose(b.id, true)}>Discard and open this</PressButton><PressButton onClick={() => setSwitchTo(null)}>Keep my work</PressButton></div></div>}</BottleRow></li>)}</ul>
+  <ul className="divide-y divide-rule-strong border-y border-rule-strong">{rows.map(b => <li key={b.id}><BottleRow bottle={b} data={data} place={locationWords(b.locationId)} tail={bottleTail(b.id)} locked={locked} selected={selected === b.id} onChoose={() => choose(b.id)}>{b === kept && <p className="text-control text-ink-soft">{opened === b.id ? "Outside your filter. It stays here while it’s open." : "Outside your filter. It stays here until its change is finished."}</p>}{selected === b.id ? panel : null}
+    {switchTo === b.id && bottle && selected !== b.id && <div role="alert" className="grid gap-sm rounded-card bg-risk-wash p-md text-control text-risk-ink"><p>You have unsent work for {[bottle.identity.producer_name, bottle.identity.wine_name, vintageWords(bottle.identity), locationWords(bottle.locationId), bottleTail(bottle.id)].filter(Boolean).join(", ")}. Opening this bottle discards it.</p><div className="flex flex-wrap gap-sm"><PressButton disabled={locked} onClick={() => choose(b.id, true)}>Discard and open this</PressButton><PressButton onClick={event => { event.currentTarget.closest("article")?.querySelector<HTMLElement>("[data-choose]")?.focus(); setSwitchTo(null); }}>Keep my work</PressButton></div></div>}</BottleRow></li>)}</ul>
   {visible.length===0&&<p>{data.bottles.length ? "No bottles match." : "Add your first bottle with “Grow your collection”."}</p>}</section>
  {data.locations.length > 0 && <section className="grid gap-md" aria-labelledby="cellar-heading"><h2 id="cellar-heading" className="font-serif text-[2rem] font-extrabold leading-none tracking-tight">Places</h2>
   {data.locations.some(l => l.parentId) && <p className="text-control text-ink-soft">Each place also counts the places inside it.</p>}
-  <ul className="divide-y divide-rule-strong border-y border-rule-strong">{data.locations.map(l => { const count = held.get(l.id) ?? 0; return <li key={l.id}><button type="button" aria-pressed={locationFilter === l.id} className="flex min-h-[70px] w-full items-center justify-between gap-md px-xs py-sm text-left focus-ring aria-pressed:bg-surface-inverse aria-pressed:text-on-inverse" onClick={() => showResults(locationFilter === l.id ? "" : l.id)}><span className="min-w-0 break-words font-serif text-2xl font-bold leading-tight tracking-tight">{placeTitle(l)}</span><span className="shrink-0 font-serif text-3xl font-extrabold tabular-nums">{count}<span className="sr-only"> {count === 1 ? "bottle" : "bottles"}</span></span></button></li>; })}</ul></section>}
+  <ul className="divide-y divide-rule-strong border-y border-rule-strong">{data.locations.map(l => { const count = held.get(l.id) ?? 0; return <li key={l.id}><button type="button" aria-pressed={locationFilter === l.id} className="flex min-h-[70px] w-full items-center justify-between gap-md px-xs py-sm text-left focus-ring aria-pressed:bg-surface-inverse aria-pressed:text-on-inverse" onClick={() => showResults(locationFilter === l.id ? "" : l.id)}><span className="min-w-0 break-words font-serif text-2xl font-bold leading-tight tracking-tight">{placeTitle(l)}<span className="block font-sans text-control font-medium tracking-normal first-letter:uppercase">{l.kind.replaceAll("_", " ")}</span></span><span className="shrink-0 font-serif text-3xl font-extrabold tabular-nums">{count}<span className="sr-only"> {count === 1 ? "bottle" : "bottles"}</span></span></button></li>; })}</ul></section>}
  <InventoryExportControl data={data}/>
  </div>;
 }

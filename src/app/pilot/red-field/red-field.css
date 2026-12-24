@@ -33,8 +33,6 @@
 }
 [data-look="red-field"] .rf-display { font-family: var(--rf-display); }
 [data-look="red-field"] :focus-visible { outline: 3px solid var(--rf-ink); outline-offset: 3px; }
-/* A heading takes focus so a screen reader says it; it is not a control, so it gets no ring. */
-[data-look="red-field"] :is(h1, h2)[tabindex="-1"]:focus-visible { outline: none; }
 /* This look is always light, so its mark is too. */
 [data-look="red-field"] [data-brand-mark] > :last-child { background-image: url("../../../components/terroir-ui/brand/bar-ink.png") !important; }
 /* A scrolling list clips a ring drawn outside its items. */

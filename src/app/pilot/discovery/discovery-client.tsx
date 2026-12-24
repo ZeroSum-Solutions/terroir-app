@@ -75,7 +75,7 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
      draftRef.current=fresh;draftRawRef.current=snapshot.raw;setDraft(fresh);setBlocked(false);
    }catch{if(old&&hasDraftWork(old))holdDraft(old,draftRawRef.current);setBlocked(true);}
  };window.addEventListener("storage",changed);return()=>window.removeEventListener("storage",changed);},[confirmed,workspace,invalidateGeneration,resetAdvice,holdDraft]);
- function begin(what:"advice"|"facts"|"check"){busyRef.current=true;setBusy(true);setDoing(what);}
+ function begin(what:"advice"|"facts"|"check"){busyRef.current=true;setBusy(true);setDoing(what);setFailedCheck(null);}
  function change(patch:Partial<AdviceDraft>){if(busyRef.current||blocked)return;const d=draftRef.current;if(d)persist({...d,...patch});if(patch.selectedPackageIds)setChoiceNotice(null);resetAdvice();}
  function toggleWine(c:AdviceCandidate){const d=draftRef.current;if(!d||blocked||busyRef.current)return;const ids=d.selectedPackageIds??[];const say=(words:string)=>setChoiceNotice({words,ids:JSON.stringify(ids)});
    if(!ids.includes(c.packageId)&&hasTooManyFacts(c)){say(tooManyFactsWords(c));return;}

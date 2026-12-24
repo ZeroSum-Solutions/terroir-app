@@ -43,6 +43,8 @@ export function WineRow({ c, match, open, onOpen, ...p }: WineRowActions & { c: 
     checking.current = false;
     if (!document.activeElement || document.activeElement === document.body) actions.current?.querySelector("button")?.focus();
   }, [off]);
+  // Closed, a wine chosen for advice still says when its facts stand in the way.
+  const asking = open || p.adviceOpen;
   const warn = status !== "ready" && (p.adviceOpen || included);
   const counts = [
     [c.sealedPackages, `sealed ${packageWord(c.packageKind, c.sealedPackages)}`],
@@ -69,8 +71,8 @@ export function WineRow({ c, match, open, onOpen, ...p }: WineRowActions & { c: 
       </div>
       {match ? <WhyMatch match={match} sources={open} /> : null}
     </div>
-    {p.adviceOn ? <div hidden={!open && !p.adviceOpen} className="mt-xs">
-      <label className="flex min-h-11 items-center gap-sm text-control">
+    {p.adviceOn ? <div hidden={!asking && !warn} className="mt-xs">
+      <label hidden={!asking} className="flex min-h-11 items-center gap-sm text-control">
         <input type="checkbox" aria-label={`Ask about ${wineLabel(c)}`} aria-disabled={!included && (p.selectionIds.length >= SHORTLIST_LIMIT || hasTooManyFacts(c))} className="size-5 shrink-0" checked={included} disabled={off} onChange={() => p.onToggle(c)} />
         <span>Ask about this wine</span>
       </label>
@@ -86,8 +88,8 @@ export function WineRow({ c, match, open, onOpen, ...p }: WineRowActions & { c: 
       </div>
     </div>
     {/* Outside the part that closes, and always there, so the result of a check is seen and read out either way. */}
-    <p role="status" className={cn("text-control", available && "mt-sm")}>{available ? <><span className="sr-only">{c.wineName}: </span>In stock {checkedAt ? `as of ${checkedAt}` : "when checked"}. {p.destination === "service" ? "Service" : "The collection"} checks again before anything changes.</> : null}</p>
-    {p.checkError?.packageId === c.packageId ? <p role="alert" className="mt-sm break-words rounded-md bg-risk-wash px-md py-sm text-control text-risk-ink"><span className="sr-only">{c.wineName}: </span>{p.checkError.words}</p> : null}
+    <p role="status" className={cn("text-control", available && "mt-sm")}>{available ? <><span className="sr-only">{wineLabel(c)}: </span>In stock {checkedAt ? `as of ${checkedAt}` : "when checked"}. {p.destination === "service" ? "Service" : "The collection"} checks again before anything changes.</> : null}</p>
+    {p.checkError?.packageId === c.packageId ? <p role="alert" className="mt-sm break-words rounded-md bg-risk-wash px-md py-sm text-control text-risk-ink"><span className="sr-only">{wineLabel(c)}: </span>{p.checkError.words}</p> : null}
   </article>;
 }
 

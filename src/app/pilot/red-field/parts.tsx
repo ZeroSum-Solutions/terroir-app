@@ -11,7 +11,7 @@ const TONES = {
   red: "bg-(--rf-red) text-(--rf-white) hover:bg-(--rf-ink)",
 };
 export const action = (tone: keyof typeof TONES, className?: string) =>
-  cn("inline-flex min-h-12 items-center justify-center rounded-2xl px-5 text-[15px] font-semibold transition active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45", TONES[tone], className);
+  cn("inline-flex min-h-12 items-center justify-center rounded-2xl px-5 text-[15px] font-semibold transition motion-safe:active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45", TONES[tone], className);
 
 export function RedButton({ tone = "ink", className, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { tone?: keyof typeof TONES; ref?: Ref<HTMLButtonElement> }) {
   return <button type="button" {...props} className={action(tone, className)} />;
@@ -69,7 +69,7 @@ export function RedSheet({ title, tone = "white", close, children }: { title: st
     <dialog ref={ref} aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); close(); }}
       className={cn("rf-sheet m-auto mb-[calc(1rem+env(safe-area-inset-bottom))] w-[calc(100%-2rem)] max-w-[28rem] overflow-hidden rounded-[28px] p-0 text-(--rf-ink) lg:mb-auto", SHEET_TONES[tone])}>
       <div className="flex max-h-[80dvh] flex-col overflow-y-auto p-6">
-        <h2 id={titleId} ref={titleRef} tabIndex={-1} className="rf-display text-3xl font-bold tracking-tight">{title}</h2>
+        <h2 id={titleId} ref={titleRef} tabIndex={-1} className="rf-display text-3xl font-bold tracking-tight wrap-anywhere">{title}</h2>
         {children}
       </div>
     </dialog>

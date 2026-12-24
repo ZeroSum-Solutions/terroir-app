@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ChevronRight, Sparkles, X } from "lucide-react";
 
 import { PilotAssistantSheet } from "@/components/pilot-assistant";
-import { workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
+import { selectedWorkspace, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { useAssistantEntity, type PublishedEntity } from "@/lib/pilot/assistant-entity";
 import { onOpenAssistant } from "@/lib/pilot/assistant-events";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
@@ -113,6 +113,14 @@ export function GlobalAskDrawer({
     shouldReturnFocusRef.current = returnFocus;
     setDrawerState({ epoch: drawerEpoch, workspaceKey: currentKey, open: false });
   }, [drawerEpoch, currentKey]);
+
+  /** The sheet lasts while the page keeps its workspace. A venue picked only for Ask lasts while the page itself stays. */
+  function leavingLoses(destination: string): boolean {
+    if (!destination.startsWith("/")) return false;
+    const next = new URL(destination, window.location.origin), workspace = selectedWorkspace(contexts, next.searchParams);
+    return isExcludedPath(next.pathname) || (workspace ? workspaceKey(workspace) : "none") !== currentKey
+      || (current?.kind !== "business" && next.pathname !== pathname);
+  }
 
   const handleSheetOpenChange = useCallback((next: boolean) => {
     if (!next) closeDrawer(true);
@@ -242,6 +250,7 @@ export function GlobalAskDrawer({
                     onDropUsed={(used) => setDropped((now) => (now === used ? null : now))}
                     open={true}
                     visible={isOpen}
+                    leaving={{ loses: leavingLoses, show: openDrawer }}
                     onOpenChange={isOpen ? handleSheetOpenChange : undefined}
                   />
                 </div>

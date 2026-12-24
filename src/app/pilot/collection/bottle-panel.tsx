@@ -10,14 +10,16 @@ export type PhotoKind = "exact_bottle" | "label" | "representative";
 export type BottleDraft = { destination: string; photoKind: PhotoKind; photoRights: boolean; photoTime: string };
 
 /** What can be done with one bottle: move it while it is sealed, or keep a photo of it. It lives in that bottle's row, which names the bottle. */
-export function BottlePanel({ bottle, defaultOpen, pending, locked, changed, placeName, places, draft, onDraft, onChecked, onMove, file, fileKey, onFile, onSavePhoto }: {
-  bottle: CollectionWorkspace["bottles"][number]; defaultOpen: boolean; pending: boolean; locked: boolean; changed: boolean; placeName: string;
+export function BottlePanel({ bottle, defaultOpen, onOpenChange, pending, locked, photoHeld, changed, placeName, places, draft, onDraft, onChecked, onMove, file, fileKey, onFile, onSavePhoto }: {
+  bottle: CollectionWorkspace["bottles"][number]; defaultOpen: boolean; onOpenChange: (open: boolean) => void; pending: boolean; locked: boolean; changed: boolean;
+  /** True while a photo is being checked or sent. After that it can always be put down: what was sent is kept apart from it. */
+  photoHeld: boolean; placeName: string;
   places: { id: string; name: string; available: boolean }[]; draft: BottleDraft; onDraft: (patch: Partial<BottleDraft>) => void; onChecked: () => void; onMove: () => void;
   file: File | undefined; fileKey: number; onFile: (file: File | undefined) => void; onSavePhoto: () => void;
 }) {
   const sealed = bottle.status === "sealed";
   return (
-    <ActionIsland defaultOpen={defaultOpen} label={`Bottle details · ${bottle.identity.wine_name}`} title={sealed ? "Move or photograph this bottle" : "Photograph this bottle"} dirty={pending} blockedMessage="Confirm the last change before closing this.">
+    <ActionIsland defaultOpen={defaultOpen} onOpenChange={onOpenChange} label={`Bottle details · ${bottle.identity.wine_name}`} title={sealed ? "Move or photograph this bottle" : "Photograph this bottle"} dirty={pending} blockedMessage="Confirm the last change before closing this.">
       <div className="grid gap-md">
         <p className="text-control">Now in {placeName}</p>
         {changed && <div className="grid justify-items-start gap-sm rounded-card bg-risk-wash p-md">
@@ -32,7 +34,7 @@ export function BottlePanel({ bottle, defaultOpen, pending, locked, changed, pla
           <PressButton disabled={locked || changed || !draft.destination} onClick={onMove}>Record the move</PressButton>
         </> : <p className="text-control">Only sealed bottles can be moved.</p>}
         <Field label="Your image"><input key={fileKey} type="file" accept="image/png,image/jpeg,image/webp" disabled={locked} className={COLLECTION_INPUT} onChange={(event) => onFile(event.target.files?.[0])} /></Field>
-        {file && <div className="flex flex-wrap items-center gap-sm text-control"><span className="min-w-0 break-all">Not saved yet: {file.name}</span><PressButton disabled={locked} onClick={() => onFile(undefined)}>Remove photo</PressButton></div>}
+        {file && <div className="flex flex-wrap items-center gap-sm text-control"><span className="min-w-0 break-all">Not saved yet: {file.name}</span><PressButton disabled={photoHeld} onClick={() => onFile(undefined)}>Remove photo</PressButton></div>}
         <Field label="What the photo shows"><SelectField className={COLLECTION_INPUT} value={draft.photoKind} disabled={locked} onChange={(event) => onDraft({ photoKind: event.target.value as PhotoKind })}>
           <option value="exact_bottle">This exact bottle</option><option value="label">Its label</option><option value="representative">Representative image</option>
         </SelectField></Field>

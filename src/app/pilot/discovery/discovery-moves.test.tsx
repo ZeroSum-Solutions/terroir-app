@@ -92,6 +92,14 @@ describe("advice", () => {
     await choose(20); expect(adviceOpen()).toBe(false); expect(visibleWords(card("Wine 20"))).toContain(words); expect(visibleWords(card("Wine 21"))).not.toContain(words);
     await act(async () => toggle().click()); expect(visibleWords(card("Wine 21"))).toContain(words);
   });
+  it("keeps the warning on a chosen wine that is closed", async () => {
+    await show(); await choose(20);
+    const name = card("Wine 20").querySelector<HTMLButtonElement>("h3 button")!;
+    if (name.getAttribute("aria-expanded") === "true") await act(async () => name.click());
+    if (adviceOpen()) await act(async () => toggle().click());
+    expect(visibleWords(card("Wine 20"))).toContain("Advice can't rank this wine");
+    expect(isSeen(card("Wine 20").querySelector('input[type="checkbox"]')!)).toBe(false);
+  });
   it("marks sources that disagree before advice is asked for", async () => {
     const [first] = facts(20, 1); stock = [wine(20, { evidence: [first, { ...first, assertionId: id(1001), facts: { ...first.facts, body: "light" } }] })];
     await show(); await act(async () => card("Wine 20").querySelector<HTMLButtonElement>("h3 button")!.click());

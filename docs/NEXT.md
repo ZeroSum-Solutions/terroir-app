@@ -60,6 +60,21 @@ The other open drafts are parked. Each one says why at the top of its descriptio
 - Ask refuses some fair questions about names such as "Open Road" or "Box Room".
 - Many supplier lists now ask which wine a row means, because a wine is filled in only when its
   full identity matches.
+- Ask stops a link that would lose what was typed in it. The browser's own back button can't be
+  stopped that way.
+- In Settings, an unsaved venue edit or a typed team email is lost on a venue switch.
+- Cellar reads each place from the whole stock list, which is slow for a venue with very many places.
+- A personal account that opens `/pilot/cellar` by its address finds nothing there: it is for venues.
+
+In the sample tour (`/pilot/tour`) only:
+
+- Undoing an earlier change leaves later answers with the old amounts, and two equal changes to
+  different wines read the same.
+- Changing the starting point drops a question that was not sent.
+- The strip that offers Undo covers part of the heading on a very short phone.
+- "Show another" drops the keyboard focus, and the confirm step shows no ring and names no wine.
+- A bottle that is too young still offers "Open one", staff answers promise prices that aren't
+  shown, and Discover can say how much is left in an open bottle.
 
 Not checked: a screen reader, the iOS keyboard, a real reset email, and the live-database suites
 on a clean database.

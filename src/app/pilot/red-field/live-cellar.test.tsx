@@ -1,9 +1,12 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MotionGlobalConfig } from "motion/react";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import type { StockLot, StockWorkspace } from "@/domains/custody/stock-read";
 import { emitProposalChanged } from "@/lib/pilot/assistant-events";
+import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, mount } from "@/test/render";
 import { LiveCellar } from "./live-cellar";
 
@@ -71,6 +74,28 @@ it("lets the first screen grow, so a short phone scrolls to the buttons instead 
   expect(card.querySelectorAll("a").length).toBeGreaterThan(0);
   expect(card.className).not.toMatch(/(^|[\s:])absolute/);
 });
+it("says the figures may be old once they are a minute old, and not before", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    vi.setSystemTime("2026-10-14T12:00:03.000Z");
+    transport.load.mockResolvedValue({ kind: "loaded", data: stock(4) });
+    const container = await mount(<LiveCellar />);
+    const refresh = () => [...container.querySelectorAll("button")].filter((item) => item.textContent === "Refresh stock").length;
+    expect(refresh()).toBe(0);
+    await act(async () => { vi.advanceTimersByTime(75_000); });
+    expect(container.textContent).toContain("This may be out of date.");
+    expect(refresh()).toBe(1);
+  } finally { vi.useRealTimers(); }
+});
+it("closes an open rack while access is checked again, so the way back in can be reached", async () => {
+  transport.load.mockResolvedValueOnce({ kind: "loaded", data: stock(4) }).mockReturnValue(new Promise(() => {}));
+  const container = await mount(<LiveCellar />);
+  await act(async () => container.querySelector<HTMLButtonElement>("button[class*='group']")!.click());
+  expect(container.querySelector("dialog h2")?.textContent).toBe("Bar, 4 sealed");
+  await act(async () => requestPilotVisibilityCheck());
+  expect(container.textContent).toContain("Checking your access again");
+  expect(container.querySelector("dialog")).toBeNull();
+});
 it("shows where focus lands, and holds the racks still for reduced motion", async () => {
   transport.load.mockResolvedValue({ kind: "loaded", data: stock(4) });
   const container = await mount(<LiveCellar />);
@@ -81,4 +106,5 @@ it("shows where focus lands, and holds the racks still for reduced motion", asyn
   await act(async () => container.querySelector<HTMLButtonElement>("button.group, .group button, button[class*='group']")!.click());
   expect(document.activeElement?.tagName).toBe("H2");
   expect(document.activeElement?.className).not.toContain("outline-none");
+  expect(readFileSync(join(process.cwd(), "src/app/pilot/red-field/red-field.css"), "utf8")).not.toMatch(/outline:\s*(none|0)\b/);
 });

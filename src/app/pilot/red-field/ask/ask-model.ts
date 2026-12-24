@@ -34,7 +34,7 @@ const named = (question: string, wines: TourWine[]) => {
 };
 /** An amount someone said, in ml. Null when it is not a whole number of ml, so it is asked again and never guessed. */
 function saidAmount(q: string): number | null | undefined {
-  const [, number, unit] = /([\d.,]+)\s*(ml|cl)\b/.exec(q) ?? [];
+  const [, number, unit] = /([-−]?[\d.,]+)\s*(ml|cl)\b/.exec(q) ?? [];
   if (!number) return undefined;
   const ml = /^\d+(\.\d+)?$/.test(number) ? Number(number) * (unit === "cl" ? 10 : 1) : 0;
   return Number.isSafeInteger(ml) && ml > 0 ? ml : null;
@@ -74,7 +74,7 @@ export function reply(question: string, wines: TourWine[], persona: AskPersona, 
   if (one.length === 0 && asksOpen(q)) {
     const open = pourable(wines).map((wine) => wine.id);
     if (open.length > 0) return { lead: `${open.length} ${open.length === 1 ? "bottle is" : "bottles are"} open.`, piece: discover ? "match" : "pour", wines: open };
-    if (discover) return { lead: "Nothing is open.", piece: "words", wines: [] };
+    return { lead: "Nothing is open.", piece: "words", wines: [] };
   }
   if (one.length === 1 && !COST.test(q)) {
     const wine = one[0];

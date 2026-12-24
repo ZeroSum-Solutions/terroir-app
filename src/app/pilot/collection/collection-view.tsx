@@ -40,7 +40,7 @@ export function BottleRow({ bottle, data, place, tail, locked, selected, onChoos
       <p className="text-control">{bottle.identity.producer_name} · {vintageWords(bottle.identity)} · {bottle.identity.volume_ml} ml · {STATUS[bottle.status]}</p>
       <p className="text-control font-semibold">{place}</p>
       <div className="flex flex-wrap items-start justify-between gap-sm">
-        {selected ? null : <PressButton disabled={locked} aria-label={[action, bottle.identity.wine_name, vintageWords(bottle.identity), place, tail].filter(Boolean).join(", ")} onClick={onChoose}>{action}</PressButton>}
+        {selected ? null : <PressButton disabled={locked} data-choose="" aria-label={[action, bottle.identity.producer_name, bottle.identity.wine_name, vintageWords(bottle.identity), `${bottle.identity.volume_ml} ml`, place, tail].filter(Boolean).join(", ")} onClick={onChoose}>{action}</PressButton>}
         <details className="min-w-0 border-0 pt-0 text-caption text-ink-soft"><summary className="py-sm focus-ring">Full bottle ID{tail && <span className={`${styles.mono} ml-xs`}>{tail}</span>}</summary><p className={`${styles.mono} break-all`}>{bottle.id}</p></details>
       </div>
       {children}

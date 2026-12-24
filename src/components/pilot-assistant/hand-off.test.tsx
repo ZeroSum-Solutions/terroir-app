@@ -1,9 +1,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement, useEffect, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { PROPOSAL, proposalView } from "@/domains/agents/proposal-view.test-helper";
+import { answerJson, jsonResponse } from "./chat-fetch.test-helper";
 import { CHAT, never, openSheet } from "./sheet-harness.test-helper";
+import { useDrafts } from "./use-drafts";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
 
@@ -63,6 +67,37 @@ it("counts words kept in another chat, and says nothing more once they are gone"
   await sheet.type("");
   expect(alert()).toBeUndefined();
   expect(await follow(service())).toBe("went");
+});
+
+it("counts a note typed on a proposal and a decision on its way, and nothing once they are gone", async () => {
+  sheet.server.turn.mockImplementation((body) => jsonResponse({ ...answerJson(CHAT, body.turn as number, "Prepared."),
+    result: { kind: "proposal", text: "Prepared.", proposal: proposalView({ id: PROPOSAL, status: "pending" }) } }));
+  await sheet.ask("Receive two bottles");
+  const note = () => sheet.container.querySelector<HTMLInputElement>('input[placeholder="Why reject it?"]')!;
+  const write = (text: string) => act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(note(), text); note().dispatchEvent(new Event("input", { bubbles: true })); });
+  await write("Wrong vintage");
+  expect(await follow(service())).toBe("stayed");
+  expect(alert()).toBe("You typed a note that isn’t sent, and leaving could lose it.");
+  await write("");
+  expect(alert()).toBeUndefined();
+  const real = sheet.server.fetch;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => url.includes("/proposals/") ? never() : real(url, init));
+  await sheet.click("Reject");
+  expect(await follow(service())).toBe("stayed");
+  expect(alert()).toBe("Your decision is still being saved, and leaving could hide how it ended.");
+});
+
+it("doesn't count words that were sent from a chat no longer on screen", async () => {
+  let drafts!: ReturnType<typeof useDrafts>;
+  function Probe() { const now = useDrafts(); useEffect(() => { drafts = now; }); return null; }
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(createElement(Probe)));
+  await act(async () => drafts.setDraft("Half a thought"));
+  await act(async () => drafts.move("a", "b"));
+  expect(drafts.unsent).toBe(true);
+  await act(async () => drafts.clear("b", [{ chat: "a", words: "Half a thought" }]));
+  expect(drafts.unsent).toBe(false);
+  await act(async () => root.unmount());
 });
 
 it("says inside the sheet when the page behind refuses to be left", async () => {

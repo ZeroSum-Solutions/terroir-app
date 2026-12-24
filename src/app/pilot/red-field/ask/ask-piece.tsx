@@ -16,7 +16,7 @@ import { nextMove, tasting, type AskPersona, type Reply } from "./ask-model";
 const SPRING = { type: "spring", stiffness: 150, damping: 22 } as const;
 const POURS = [75, 150, 250];
 const NEXT = "min-h-14 rounded-full text-[17px] hover:bg-black/80";
-const ROUND = "grid size-12 place-items-center rounded-full border border-(--rf-edge) bg-(--rf-white) transition active:scale-95 disabled:opacity-45";
+const ROUND = "grid size-12 place-items-center rounded-full border border-(--rf-edge) bg-(--rf-white) transition motion-safe:active:scale-95 disabled:opacity-45";
 
 type PieceProps = {
   reply: Reply; wines: TourWine[]; persona: AskPersona; currentYear: number;

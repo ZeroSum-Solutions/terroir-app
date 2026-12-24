@@ -2,12 +2,15 @@
 
 import Link from "next/link";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import type { AvailabilityReadState } from "@/domains/custody/availability";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { onProposalChanged } from "@/lib/pilot/assistant-events";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { scopeQuery, type VenueSelection } from "../service/physical-client-api";
+import { useStockFreshness } from "../service/stock-freshness";
 import { StockWorkspaceLoader } from "../service/stock-workspace";
 import { useVenueAbility, VenueAccessProvider } from "../service/venue-access";
+import { useWorkspaceHidden } from "../service/workspace-access";
 import { SHELF } from "./bottle";
 import { CellarHero, HeroFigures } from "./cellar-hero";
 import { liveCellar, wineAmount, wineTitle } from "./live-model";
@@ -27,9 +30,13 @@ function CellarLink({ href, tone, children }: { href: string; tone: "ink" | "fie
   }}>{children}</Link>;
 }
 
-function LiveCellarView({ data, refresh, stale }: { data: StockWorkspace; refresh: () => void; stale: boolean }) {
+function LiveCellarView({ data, refresh, readState }: { data: StockWorkspace; refresh: () => void; readState: AvailabilityReadState }) {
   const view = useMemo(() => liveCellar(data), [data]);
   const [placeId, setPlaceId] = useState<string | null>(null);
+  // An open rack would lie over the way back in while access is checked again.
+  if (useWorkspaceHidden() && placeId) setPlaceId(null);
+  const { now, freshness } = useStockFreshness(data.observation, readState);
+  const old = now > 0 && freshness === "stale";
   const { tenantId, venueId } = data.scope;
   // Ask can change stock from its own sheet while this screen is open.
   const changed = useEffectEvent((scope: { businessId: string; venueId: string }) => { if (scope.businessId === tenantId && scope.venueId === venueId) refresh(); });
@@ -47,11 +54,12 @@ function LiveCellarView({ data, refresh, stale }: { data: StockWorkspace; refres
   </section>;
   const place = view.places.find((item) => item.id === placeId);
   return <>
-    <CellarHero total={view.sealed} label={`Sealed bottles at ${data.context.venueName}`} decor={SHELF}
+    <CellarHero total={view.sealed} label={`Sealed at ${data.context.venueName}`} decor={SHELF}
       card={<>
         <HeroFigures label="Open now" value={bottles(view.open)} note={`${view.openMl.toLocaleString("en-US")} ml`} noteLabel="left to pour" />
         {view.unsettled ? <p role="status" className="mt-3 px-1 text-sm font-semibold">Some stock changed while this was loading.</p> : null}
-        {view.unsettled || stale ? again : null}
+        {old && readState === "current" && !view.unsettled ? <p role="status" className="mt-3 px-1 text-sm font-semibold">This may be out of date.</p> : null}
+        {view.unsettled || old ? again : null}
         {offered(service) || offered(count) ? <div className="mt-4 flex gap-2">
           {offered(service) ? <CellarLink href={`/pilot/service${query}`} tone="ink">Serve wine</CellarLink> : null}
           {offered(count) ? <CellarLink href={`/pilot/count${query}`} tone="field">Count stock</CellarLink> : null}
@@ -62,7 +70,7 @@ function LiveCellarView({ data, refresh, stale }: { data: StockWorkspace; refres
       {view.places.length === 0 ? <p className="mt-5 px-1 text-lg text-(--rf-soft)">Nothing is in stock at this venue yet. Receive a delivery to fill the first rack.</p>
         : <RackTiles onOpen={setPlaceId} tiles={view.places.map((item, index) => ({ id: item.id, label: item.label, count: item.count, photos: TILE_PHOTOS[index % 4] }))} />}
     </section>
-    {place ? <RedSheet title={place.count === null ? place.label : `${place.label}, ${bottles(place.count)}`} close={() => setPlaceId(null)}>
+    {place ? <RedSheet title={place.count === null ? place.label : `${place.label}, ${place.count.toLocaleString("en-US")} sealed`} close={() => setPlaceId(null)}>
       {place.unsettled ? <p className="mt-2 text-base font-semibold">Stock here changed while it was loading. Refresh before you rely on it.</p>
         : place.count === null ? <p className="mt-2 text-base">Some sealed bottles here have not been counted.</p> : null}
       <ul className="rf-scroll mt-4 min-h-24 divide-y divide-black/15 overflow-y-auto">
@@ -78,9 +86,9 @@ function LiveCellarView({ data, refresh, stale }: { data: StockWorkspace; refres
 
 /** The venue's real stock in the Red Field look. It reads stock and changes nothing. */
 export function LiveCellar({ initialScope }: { initialScope?: VenueSelection }) {
-  return <div data-look="red-field" data-chrome="app" className="min-h-[60dvh] [&>p]:p-5 [&>section]:p-5">
+  return <div data-look="red-field" data-chrome="app" className="min-h-[60dvh] [&>p]:p-5 [&>section]:p-5 [&>div>p]:p-5">
     <VenueAccessProvider>
-      <StockWorkspaceLoader initialScope={initialScope} preserveOnRefresh>{(data, refresh, readState) => <LiveCellarView data={data} refresh={refresh} stale={readState === "stale"} />}</StockWorkspaceLoader>
+      <StockWorkspaceLoader initialScope={initialScope} preserveOnRefresh>{(data, refresh, readState) => <LiveCellarView data={data} refresh={refresh} readState={readState} />}</StockWorkspaceLoader>
     </VenueAccessProvider>
   </div>;
 }

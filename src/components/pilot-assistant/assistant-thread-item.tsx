@@ -4,6 +4,7 @@ import type { AnyProposalSummary, AnyProposalView } from "@/domains/agents";
 import type { EvidenceGroup, ReadLabels, TurnResult } from "@/domains/agents/conversation";
 import type { AssistantScope } from "./assistant-api";
 import { AssistantProposalInline } from "./assistant-proposal-inline";
+import type { Hold } from "./leave-guard";
 import { LeaveLink } from "./leave-link";
 import styles from "./pilot-assistant.module.css";
 
@@ -93,20 +94,21 @@ type Props = {
   asking?: boolean;
   /** The last question failed or never finished. Only this chat can send it again, so the link waits for that too. */
   unanswered?: boolean;
-  /** Words are typed and not sent, so the link asks first. */
-  unsent?: boolean;
+  /** What leaving could lose, so the link asks first. */
+  hold?: Hold | null;
+  onHolding?: (entryId: string, holding: "deciding" | "note" | null) => void;
   shown?: boolean;
 };
 
 /** Opens this one on Today by its id, so it is reachable however old it is. */
-function TodayLink({ scope, proposalId, unsent, shown, onLeave }: { scope: AssistantScope; proposalId: string; unsent: boolean; shown: boolean; onLeave?: () => void }) {
+function TodayLink({ scope, proposalId, hold, shown, onLeave }: { scope: AssistantScope; proposalId: string; hold: Hold | null; shown: boolean; onLeave?: () => void }) {
   const href = `/pilot/today?${new URLSearchParams({ businessId: scope.businessId, venueId: scope.venueId, proposalId })}`;
   return (
     <LeaveLink
       href={href}
       screen="Today"
       className="mt-xs inline-flex min-h-11 items-center text-body-sm font-medium text-ink underline underline-offset-4 focus-ring"
-      hold={unsent ? "unsent" : null}
+      hold={hold}
       shown={shown}
       onLeave={onLeave}
     >
@@ -115,7 +117,7 @@ function TodayLink({ scope, proposalId, unsent, shown, onLeave }: { scope: Assis
   );
 }
 
-export function AssistantThreadItem({ entry, scope, onProposalUpdated, onLeave, asking = false, unanswered = false, unsent = false, shown = true }: Props) {
+export function AssistantThreadItem({ entry, scope, onProposalUpdated, onLeave, asking = false, unanswered = false, hold = null, onHolding, shown = true }: Props) {
   const badge = entry.readStateBadge ? BADGE[entry.readStateBadge] : undefined;
   const evidence = entry.evidence && entry.evidence.length > 0 ? summarizeEvidence(entry.evidence) : null;
 
@@ -152,6 +154,7 @@ export function AssistantThreadItem({ entry, scope, onProposalUpdated, onLeave, 
             asOf={entry.asOf}
             scope={scope}
             onUpdated={(updated, readAt) => onProposalUpdated(entry.id, updated, readAt)}
+            onHolding={(holding) => onHolding?.(entry.id, holding)}
           />
         ) : entry.reloadedProposal ? (
           <>
@@ -162,7 +165,7 @@ export function AssistantThreadItem({ entry, scope, onProposalUpdated, onLeave, 
               ? <p className="mt-xs text-body-sm text-ink-soft">{asking
                 ? "You can open it on Today once your question is answered."
                 : "Your last question hasn’t been answered, and leaving now could lose it. Finish it first, then open this on Today."}</p>
-              : <TodayLink scope={scope} proposalId={entry.reloadedProposal.id} unsent={unsent} shown={shown} onLeave={onLeave} />}
+              : <TodayLink scope={scope} proposalId={entry.reloadedProposal.id} hold={hold} shown={shown} onLeave={onLeave} />}
           </>
         ) : null}
       </div>

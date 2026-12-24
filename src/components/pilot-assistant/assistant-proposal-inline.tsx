@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import {
@@ -84,9 +84,11 @@ type Props = {
   scope: AssistantScope;
   /** `readAt` is given when it was only read, not decided. */
   onUpdated: (proposal: AnyProposalView, readAt?: number) => void;
+  /** Hears what only this card holds: a decision on its way, a note not sent, or nothing. */
+  onHolding?: (holding: "deciding" | "note" | null) => void;
 };
 
-export function AssistantProposalInline({ proposal: current, asOf, scope, onUpdated }: Props) {
+export function AssistantProposalInline({ proposal: current, asOf, scope, onUpdated, onHolding }: Props) {
   const [busyAction, setBusyAction] = useState<ProposalDecisionAction | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [reason, setReason] = useState("");
@@ -119,6 +121,9 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
   const pending = current.status === "pending";
   const canUndo = current.canUndo && current.status === "executed" && current.undoState === "not_undone";
   const wineOf = useCountWines({ proposalId: current.id, digest: current.digest, items: countItems, open: pending || canUndo, scope });
+  const holding = busyAction ? "deciding" : reason.trim() && (pending || canUndo) ? "note" : null;
+  const tellHolding = useEffectEvent((now: typeof holding) => onHolding?.(now));
+  useEffect(() => { tellHolding(holding); return () => tellHolding(null); }, [holding]);
   // The wines can arrive while a decision is on its way.
   const wineOfRef = useRef(wineOf);
   useEffect(() => { wineOfRef.current = wineOf; });

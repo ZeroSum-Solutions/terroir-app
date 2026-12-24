@@ -65,10 +65,37 @@ describe("the open bottle form", () => {
     expect((field(container, "Move this sealed bottle to") as HTMLSelectElement).value).toBe(id(16));
     await press(container, "Keep my work");
     expect((field(container, "Move this sealed bottle to") as HTMLSelectElement).value).toBe(id(16));
-    await press(row(container, "Blue Hill"), "Add a photo"); await press(container, "Discard and open this");
+    // It names the bottle it would discard, and gives the keyboard its place back.
+    expect(document.activeElement).toBe(find(row(container, "Blue Hill"), "Add a photo"));
+    await press(row(container, "Blue Hill"), "Add a photo");
+    expect(container.querySelector('[role="alert"]')!.textContent).toContain("You have unsent work for Grower, Red Hill, 2021, Cellar");
+    await press(container, "Discard and open this");
     expect(find(container, "Bottle details · Blue Hill")).toBeTruthy();
     expect(container.textContent).not.toContain("Move this sealed bottle to");
     expect((field(container, "What the photo shows") as HTMLSelectElement).value).toBe("exact_bottle");
+  });
+
+  it("asks before a changed photo kind alone is lost", async () => {
+    const container = await mount();
+    await press(row(container, "Red Hill"), "Move or add a photo");
+    await fill(field(container, "What the photo shows"), "label");
+    await press(row(container, "Blue Hill"), "Add a photo");
+    expect(find(container, "Discard and open this")).toBeTruthy();
+  });
+
+  it("lets a filter take the bottle once its form is closed and empty, and not while it holds work", async () => {
+    const container = await mount();
+    const close = () => act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close action panel"]')!.click());
+    await press(row(container, "Red Hill"), "Move or add a photo");
+    await fill(search(container), "blue");
+    await fill(field(container, "Move this sealed bottle to"), id(16));
+    await close();
+    expect(row(container, "Red Hill").textContent).toContain("until its change is finished");
+    await press(container, "Bottle details · Red Hill");
+    await fill(field(container, "Move this sealed bottle to"), "");
+    await close();
+    expect(row(container, "Red Hill")).toBeUndefined();
+    expect(document.activeElement?.id).toBe("bottles-heading");
   });
 
   it("asks for consent again when the photo changes, never saves consent, and warns before leaving", async () => {
@@ -91,7 +118,7 @@ describe("the open bottle form", () => {
 describe("finding bottles", () => {
   it("filters by status and names each action after its bottle", async () => {
     const container = await mount();
-    expect(find(row(container, "Red Hill"), "Move or add a photo")!.getAttribute("aria-label")).toBe("Move or add a photo, Red Hill, 2021, Cellar");
+    expect(find(row(container, "Red Hill"), "Move or add a photo")!.getAttribute("aria-label")).toBe("Move or add a photo, Grower, Red Hill, 2021, 750 ml, Cellar");
     await fill(field(container, "Status"), "open");
     expect([...container.querySelectorAll("article h3")].map((item) => item.textContent)).toEqual(["Blue Hill"]);
   });
@@ -101,6 +128,8 @@ describe("finding bottles", () => {
     const place = (name: string) => [...container.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find((item) => item.textContent?.startsWith(name))!;
     const rack = [...container.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].at(-1)!;
     expect(place("Cellar").textContent).toContain("2 bottles");
+    expect(place("Cellar").textContent).toContain("personal cellar");
+    expect(rack.textContent).toContain("bin");
     await act(async () => rack.click());
     expect(document.activeElement?.id).toBe("bottles-heading");
     expect(container.textContent).toContain("Showing 1 of 1 bottle in");

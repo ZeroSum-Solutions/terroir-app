@@ -11,6 +11,7 @@ import { AssistantThreadItem } from "./assistant-thread-item";
 import { AssistantPendingItem } from "./assistant-pending-item";
 import { ContextChip, ResendContext, resendAbout } from "./context-chip";
 import { EarlierTurns } from "./earlier-turns";
+import { LeaveGuard, type Hold, type SheetLeaving } from "./leave-guard";
 import { LeaveLink } from "./leave-link";
 import { PastChats } from "./past-chats";
 import type { RemovedEntity } from "./turn-attempt";
@@ -44,10 +45,12 @@ export type PilotAssistantSheetProps = {
   onOpenChange?: (open: boolean) => void;
   /** False while the panel around this sheet is hidden, when nothing can be scrolled into place. */
   visible?: boolean;
+  /** Which places would close this sheet for good, and how to show it before that happens. */
+  leaving?: SheetLeaving;
 };
 
 export function PilotAssistantSheet({
-  scope, route, serviceHref, selectedEntity = null, onDropEntity, dropped = null, onDropUsed, onProposalChanged, open, defaultOpen = true, onOpenChange, visible = true,
+  scope, route, serviceHref, selectedEntity = null, onDropEntity, dropped = null, onDropUsed, onProposalChanged, open, defaultOpen = true, onOpenChange, visible = true, leaving,
 }: PilotAssistantSheetProps) {
   const headingId = useId();
   const inputId = useId();
@@ -67,6 +70,10 @@ export function PilotAssistantSheet({
     const noteId = resendAbout(again, onScreen) === null ? undefined : own ? `${boxNoteId}-${index}` : boxNoteId;
     return { ...starter, noteId, again: own ? again : null };
   });
+  // What only a proposal's own card holds, by its entry.
+  const [holding, setHolding] = useState<Readonly<Record<string, "deciding" | "note" | null>>>({});
+  const held = Object.values(holding);
+  const hold: Hold | null = state.unsent ? "unsent" : state.unanswered || state.busy ? "unanswered" : held.includes("deciding") ? "deciding" : held.includes("note") ? "note" : null;
   const [pastOpen, setPastOpen] = useState(false);
   // Where New chat was chosen: the last chat is offered only until then.
   const [startedAfreshIn, setStartedAfreshIn] = useState<string | null>(null);
@@ -199,7 +206,7 @@ export function PilotAssistantSheet({
 
   // Ask can't pour, open or close a bottle, so it leads to the screen that can.
   const handOff = serviceHref ? (
-    <LeaveLink href={serviceHref} screen="Service" className={styles.handOff} hold={state.unsent ? "unsent" : state.unanswered ? "unanswered" : null} shown={threadShown} onLeave={() => onOpenChange?.(false)}>
+    <LeaveLink href={serviceHref} screen="Service" className={styles.handOff} hold={hold} shown={threadShown} onLeave={() => onOpenChange?.(false)}>
       Pour, open or close on Service
     </LeaveLink>
   ) : null;
@@ -245,6 +252,7 @@ export function PilotAssistantSheet({
         </div>
       </header>
 
+      <LeaveGuard hold={hold} leaving={leaving} shown={visible && isOpen} onLeave={() => onOpenChange?.(false)} />
       <AssistantMessages state={state} chats={chats} onScreen={onScreen} pastOpen={pastOpen} onOpenPast={openPast} />
       {pastOpen ? (
         <PastChats status={chats.status} chats={chats.chats} message={chats.message} venueLabel={venueLabel} openId={state.conversationId}
@@ -284,7 +292,8 @@ export function PilotAssistantSheet({
                 onLeave={() => onOpenChange?.(false)}
                 asking={state.busy}
                 unanswered={state.unanswered}
-                unsent={state.unsent}
+                hold={hold}
+                onHolding={(id, now) => setHolding((all) => ((all[id] ?? null) === now ? all : { ...all, [id]: now }))}
                 shown={threadShown}
               />
             ))}

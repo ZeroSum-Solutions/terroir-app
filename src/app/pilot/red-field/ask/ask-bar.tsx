@@ -45,7 +45,7 @@ export function AskBar({ hint, ideas, onAsk }: { hint: string; ideas: string[]; 
         <div className="flex h-16 items-center gap-2 rounded-full border border-(--rf-edge) bg-(--rf-white) pl-5 pr-2 sm:pl-6 shadow-[0_10px_40px_rgb(0_0_0/0.10)] has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-(--rf-ink)">
           <input ref={field} value={text} onFocus={() => setOpen(true)} onChange={(event) => setText(event.target.value)} aria-label="Ask Terroir" aria-controls={open && !text ? ideasId : undefined} placeholder={hint} autoComplete="off" enterKeyHint="send"
             className="h-full min-w-0 flex-1 bg-transparent text-base sm:text-[17px] font-medium outline-none! placeholder:text-(--rf-soft) placeholder:opacity-100" />
-          <button type="submit" aria-label="Ask" disabled={!text.trim()} className="grid size-12 shrink-0 place-items-center rounded-full bg-(--rf-ink) text-(--rf-white) transition active:scale-95 disabled:bg-(--rf-field) disabled:text-(--rf-soft)">
+          <button type="submit" aria-label="Ask" disabled={!text.trim()} className="grid size-12 shrink-0 place-items-center rounded-full bg-(--rf-ink) text-(--rf-white) transition motion-safe:active:scale-95 disabled:bg-(--rf-field) disabled:text-(--rf-soft)">
             <ArrowUp size={22} strokeWidth={2.25} aria-hidden="true" />
           </button>
         </div>
