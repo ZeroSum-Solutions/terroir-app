@@ -178,7 +178,7 @@ select lives_ok($$select pg_temp.reverse(630,'rv2')$$,'reversal: another deliver
 select throws_ok($$select pg_temp.commit_count(620,5)$$,'PT409','PHYSICAL_COUNT_STOCK_MOVED','reversal: the count is refused');
 select is(pg_temp.stock('rv1'),'6 6','reversal: the counted delivery stays at six');
 
--- A sealed bottle moved into a place is stock that moved; moves between other places are not.
+-- A sealed bottle moved out of a place, or out and back, is stock that moved; moves between other places are not.
 select pg_temp.deliver(701,'mv1',1,5);
 select pg_temp.deliver(711,'mv2',1,3);
 select pg_temp.make_place(720,'Synthetic bin one',pg_temp.home('mv1'));
@@ -191,6 +191,12 @@ select pg_temp.begin_count(750,'mv1');
 select lives_ok($$select pg_temp.move_one(760,pg_temp.bottle_in('mv2',pg_temp.k(721)),pg_temp.k(723))$$,'other place: a bottle moves between two other places after the snapshot');
 select is(pg_temp.commit_count(750,4)->'sealedEntries'->0->>'packageCount','4','other place: the count is recorded');
 select is(pg_temp.stock('mv1'),'4 4','other place: and sets the delivery to four');
+select pg_temp.begin_count(770,'mv1');
+insert into moved_results values('traveller',to_jsonb(pg_temp.bottle_in('mv2',pg_temp.home('mv1'))::text));
+select pg_temp.move_one(780,(pg_temp.r('traveller')#>>'{}')::uuid,pg_temp.k(721));
+select pg_temp.move_one(790,(pg_temp.r('traveller')#>>'{}')::uuid,pg_temp.home('mv1'));
+select throws_ok($$select pg_temp.commit_count(770,3)$$,'PT409','PHYSICAL_COUNT_STOCK_MOVED','out and back: a bottle moved away and back after the snapshot refuses the count, though the number is the same');
+select is(pg_temp.stock('mv1'),'4 4','out and back: the counted delivery stays at four');
 
 -- A write-off of a sealed bottle of another delivery.
 select pg_temp.deliver(801,'wo1',1,4);

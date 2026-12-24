@@ -13,7 +13,7 @@
 //  - the writer first: the count is refused with PHYSICAL_COUNT_STOCK_MOVED and changes nothing, and a new count works;
 //  - the count first: both are recorded.
 // Those two are outcome checks: a missing lock also gives "both recorded", which is a valid order. What proves the lock is
-// (1) the hold: every command waits while the venue row is held, and (2) two counts of neighbouring deliveries, each posting a
+// (1) the hold: the database names every command as waiting for the held venue row, and (2) two counts of neighbouring deliveries, each posting a
 // change, begun together and sent while the row is held so that both are in flight at once: they cannot both be recorded.
 //
 // ENVIRONMENT: runs only through `pnpm verify:phase <this file>` (see the agent live helper's header). With no live
@@ -34,10 +34,15 @@ import { sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
 const ROUNDS = 4;
 const HOLD_SECONDS = 3;
 const MOVED = "PHYSICAL_COUNT_STOCK_MOVED";
+const refusal = (answer: Answer) => [answer.error?.code, answer.error?.message];
+/** Sessions that wait for the venue row held under this tag, directly or behind another that waits for it. */
+const waitersOn = (tag: string) => Number(ownerQuery(`with recursive queue(pid) as (
+  select pid from pg_stat_activity where wait_event = 'PgSleep' and pid <> pg_backend_pid() and query like ${sqlLiteral(`%/* ${tag} */%`)}
+  union select w.pid from queue q join pg_stat_activity w on q.pid = any(pg_blocking_pids(w.pid))) select count(*) - 1 from queue`)[0]);
 
 type Lot = { lotId: string; custodyLocationId: string; packageCount: number; postingVersion: number };
 type Begun = { sessionId: string; lots: Lot[] };
-type Answer = { error: { message: string } | null; data: unknown };
+type Answer = { error: { message: string; code?: string } | null; data: unknown };
 type Person = { client: SupabaseClient; actorId: string };
 type Send = () => Promise<Answer>;
 
@@ -49,7 +54,7 @@ async function setUp(seeded: PilotFreshFixture, markCommitted: () => void) {
   const [counter, writer]: Person[] = await Promise.all((["a1", "a1Cost"] as const).map(async name =>
     ({ client: await signIn(seeded, name), actorId: actorIdOf(seeded, name) })));
   raiseGrantFlags(seeded, "a1", a1, ["can_service", "can_count"]);
-  raiseGrantFlags(seeded, "a1Cost", a1, ["can_service", "can_count"]);
+  raiseGrantFlags(seeded, "a1Cost", a1, ["can_service", "can_count", "can_manage_places", "can_place_sealed"]);
   const scopeOf = (who: Person) => ({ actorId: who.actorId, tenantId: business.toLowerCase(), venueId: a1.toLowerCase() });
   const send = async (who: Person, rpc: string, operationKey: string, command: object): Promise<Answer> =>
     (await who.client.rpc(rpc, { [rpc === "pilot_commit_receipt" ? "p_business_id" : "p_tenant_id"]: business, p_venue_id: a1, p_operation_key: operationKey, p_command: command })) as Answer;
@@ -112,31 +117,43 @@ async function setUp(seeded: PilotFreshFixture, markCommitted: () => void) {
     return [a, b];
   };
 
-  // Holds the venue row from a third connection and runs `body` once it is held. A command that takes the venue row cannot
-  // end before the hold does; one that does not would have ended long before.
-  const whileVenueHeld = async <T>(body: () => Promise<T>): Promise<{ result: T; waited: boolean }> => {
-    const tag = `hold_${randomUUID().replaceAll("-", "")}`, started = Date.now();
+  // Holds the venue row from a third connection, runs `body` once it is held, and reports the most commands seen waiting for
+  // it at once. The database names who waits for whom, so a slow command that takes no lock can't pass for one that waits.
+  const whileVenueHeld = async <T>(body: () => Promise<T>): Promise<{ result: T; waiting: number }> => {
+    const tag = `hold_${randomUUID().replaceAll("-", "")}`;
     const held = holdVenueRow(a1, HOLD_SECONDS, tag);
     held.catch(() => undefined);
     for (let waitedMs = 0; !venueHoldIsOn(tag); waitedMs += 150) {
       if (waitedMs > 20_000) throw new Error("the hold never took the venue row");
       await pause(150);
     }
-    const result = await body();
-    const waited = Date.now() >= started + HOLD_SECONDS * 1000;
+    let ended = false, waiting = 0;
+    const running = body().finally(() => { ended = true; });
+    running.catch(() => undefined);
+    while (!ended && venueHoldIsOn(tag)) { waiting = Math.max(waiting, waitersOn(tag)); await pause(100); }
+    const result = await running;
     await held;
-    return { result, waited };
+    return { result, waiting };
   };
   const waitsForVenue = async (name: string, command: Send) => {
-    const { result, waited } = await whileVenueHeld(command);
+    const { result, waiting } = await whileVenueHeld(command);
     expect(result.error, name).toBeNull();
-    expect(waited, `${name} ended while the venue row was held`).toBe(true);
+    expect(waiting, `${name} was not seen waiting for the venue row`).toBe(1);
   };
-  return { counter, writer, receive, reverse, deliver, receiptOf, lotOf, stock, open, begin, beginSend, commit, again, together, whileVenueHeld, waitsForVenue };
+  // A place under the delivery's own, and a sealed bottle of the delivery moved there by the owner.
+  const move = async (lotId: string): Promise<Send> => {
+    const [parentId, packageId] = ownerQuery(`select concat_ws('|', b.custody_location_id, l.package_id) from public.physical_bottles b
+      join public.stock_lots l on l.id = b.lot_id where b.lot_id = ${sqlLiteral(lotId)} and not b.retired limit 1`)[0].split("|");
+    const placeId = randomUUID(), bottle = sealedBottle(lotId);
+    expect((await send(writer, "pilot_commit_venue_place", randomUUID(), { version: 1, kind: "create", placeId, parentId, placeKind: "bin", name: `Bin ${placeId.slice(0, 8)}` })).error).toBeNull();
+    return () => send(writer, "pilot_commit_venue_place", randomUUID(), { version: 1, kind: "move", ...bottle, lotId, packageId, expectedStatus: "sealed",
+      expectedRetired: false, sourcePlaceId: parentId, destinationPlaceId: placeId, reason: "Synthetic move", confirmsSameBottlePresent: true });
+  };
+  return { counter, writer, receive, reverse, deliver, receiptOf, lotOf, stock, open, move, begin, beginSend, commit, again, together, whileVenueHeld, waitsForVenue };
 }
 
 describe.skipIf(!runLive).sequential("a sealed count against other writers of the same package, live", () => {
-  test("delivery, reversal, opened bottle, count start and count commit each wait for the venue row", async () => {
+  test("delivery, reversal, opened bottle, moved bottle, count start and count commit each wait for the venue row", async () => {
     await withLedgerFixture(createPilotFreshFixture, async (seeded, markCommitted) => {
       const t = await setUp(seeded, markCommitted);
       await t.waitsForVenue("a delivery", t.receive(t.writer, 1));
@@ -144,6 +161,7 @@ describe.skipIf(!runLive).sequential("a sealed count against other writers of th
       expect(received.error).toBeNull();
       await t.waitsForVenue("a reversal", t.reverse(t.writer, t.receiptOf(received)));
       await t.waitsForVenue("an opened bottle", t.open(await t.deliver(3)));
+      await t.waitsForVenue("a moved bottle", await t.move(await t.deliver(3)));
       await t.waitsForVenue("a count start", t.beginSend(t.counter, [await t.deliver(3)]));
       const lot = await t.deliver(3), begun = await t.begin(t.counter, [lot]);
       await t.waitsForVenue("a count commit", t.commit(t.counter, begun, { [lot]: 2 }));
@@ -160,7 +178,7 @@ describe.skipIf(!runLive).sequential("a sealed count against other writers of th
         const [countA, deliveryA] = await t.together(round, t.commit(t.counter, begunA, { [counted]: 5 }), t.receive(t.writer, 2));
         expect(deliveryA.error).toBeNull();
         expect(t.stock(t.lotOf(t.receiptOf(deliveryA)))).toBe(2);
-        if (countA.error) { expect(countA.error.message).toBe(MOVED); expect(t.stock(counted)).toBe(6); await t.again(t.counter, counted, 5); } else expect(t.stock(counted)).toBe(5);
+        if (countA.error) { expect(refusal(countA)).toEqual(["PT409", MOVED]); expect(t.stock(counted)).toBe(6); await t.again(t.counter, counted, 5); } else expect(t.stock(counted)).toBe(5);
         winners.push(countA.error ? "delivery" : "count");
 
         // (b) A count against a bottle of a neighbouring delivery opened at the same moment. The opened bottle leaves the sealed stock.
@@ -168,17 +186,17 @@ describe.skipIf(!runLive).sequential("a sealed count against other writers of th
         const [countB, openB] = await t.together(round, t.commit(t.counter, begunB, { [mine]: 5 }), t.open(neighbour));
         expect(openB.error).toBeNull();
         expect(t.stock(neighbour)).toBe(3);
-        if (countB.error) { expect(countB.error.message).toBe(MOVED); expect(t.stock(mine)).toBe(6); await t.again(t.counter, mine, 5); } else expect(t.stock(mine)).toBe(5);
+        if (countB.error) { expect(refusal(countB)).toEqual(["PT409", MOVED]); expect(t.stock(mine)).toBe(6); await t.again(t.counter, mine, 5); } else expect(t.stock(mine)).toBe(5);
         winners.push(countB.error ? "open" : "count");
 
         // (c) Two counts of neighbouring deliveries by two people, begun together, each changing its own number, both sent while
         // the venue row is held so that both are in flight at once: exactly one is recorded and the other is refused.
         const [left, right] = [await t.deliver(6), await t.deliver(4)];
         const [begunL, begunR] = [await t.begin(t.counter, [left]), await t.begin(t.writer, [right])];
-        const { result: [countL, countR], waited } = await t.whileVenueHeld(() => t.together(round, t.commit(t.counter, begunL, { [left]: 5 }), t.commit(t.writer, begunR, { [right]: 3 })));
-        expect(waited).toBe(true);
+        const { result: [countL, countR], waiting } = await t.whileVenueHeld(() => t.together(round, t.commit(t.counter, begunL, { [left]: 5 }), t.commit(t.writer, begunR, { [right]: 3 })));
+        expect(waiting).toBe(2);
         expect([countL.error, countR.error].filter(error => error === null)).toHaveLength(1);
-        expect((countL.error ?? countR.error)?.message).toBe(MOVED);
+        expect(refusal(countL.error ? countL : countR)).toEqual(["PT409", MOVED]);
         expect([t.stock(left), t.stock(right)]).toEqual(countL.error ? [6, 3] : [5, 4]);
         await (countL.error ? t.again(t.counter, left, 5) : t.again(t.writer, right, 3));
         winners.push(countL.error ? "right" : "left");

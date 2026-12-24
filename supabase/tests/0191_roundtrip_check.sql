@@ -12,5 +12,13 @@ do $$begin
  or has_function_privilege('anon','public.pilot_commit_count(uuid,uuid,uuid,jsonb)','execute') or has_function_privilege('anon','public.pilot_begin_count(uuid,uuid,uuid,jsonb)','execute')
  or has_table_privilege('authenticated','public.pilot_count_baselines','select') or has_table_privilege('anon','public.pilot_count_baselines','select')
  or has_function_privilege('authenticated','stock_internal.pilot_commit_count_before_moved_stock(uuid,uuid,uuid,jsonb)','execute') then raise exception 'ROUNDTRIP_0191_RIGHTS';end if;
+ -- Every command runs as its owner with an empty search path, as it did before.
+ if exists(select 1 from pg_proc where oid=any(array['public.pilot_commit_count(uuid,uuid,uuid,jsonb)','public.pilot_begin_count(uuid,uuid,uuid,jsonb)','stock_internal.pilot_commit_count_before_moved_stock(uuid,uuid,uuid,jsonb)','stock_internal.pilot_begin_count_before_moved_stock(uuid,uuid,uuid,jsonb)']::regprocedure[])
+ and (not prosecdef or proconfig is distinct from array['search_path=""'])) then raise exception 'ROUNDTRIP_0191_MODE';end if;
+ if exists(select 1 from unnest(array['anon','authenticated','service_role']) r,unnest(array['stock_internal.pilot_commit_count_before_moved_stock(uuid,uuid,uuid,jsonb)','stock_internal.pilot_begin_count_before_moved_stock(uuid,uuid,uuid,jsonb)','stock_internal.count_outside(uuid)','stock_internal.count_standing(uuid)']) f
+ where has_function_privilege(r,f,'execute')) then raise exception 'ROUNDTRIP_0191_CLOSED';end if;
+ if exists(select 1 from unnest(array['anon','service_role']) r,unnest(array['public.pilot_commit_count(uuid,uuid,uuid,jsonb)','public.pilot_begin_count(uuid,uuid,uuid,jsonb)']) f
+ where has_function_privilege(r,f,'execute')) then raise exception 'ROUNDTRIP_0191_OPEN';end if;
+ if has_table_privilege('service_role','public.pilot_count_baselines','select,insert,update,delete') then raise exception 'ROUNDTRIP_0191_TABLE_OPEN';end if;
 end $$;
 select 'ok - 0191 round trip';
