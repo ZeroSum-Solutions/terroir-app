@@ -10,11 +10,27 @@ const NAME = "0193_correct_before_count";
 const up = read("supabase", "migrations", `${NAME}.sql`), down = read("supabase", "migrations", "down", `${NAME}.down.sql`);
 const code = up.split("\n").filter(line => !line.startsWith("--")).join("\n");
 const INNER = "stock_internal.pilot_commit_receipt_before_counted_delivery";
-const command = code.slice(code.indexOf("create function public.pilot_commit_receipt"), code.indexOf("-- The assistant's own undo"));
+const commandStart = code.indexOf("create function public.pilot_commit_receipt");
+const command = code.slice(commandStart, code.indexOf("end $$;", commandStart) + "end $$;".length);
 const runbook = read("docs", "runbooks", "rebuild-release.md");
 const section = runbook.slice(runbook.indexOf("### Migration 0193"), runbook.indexOf("## Release approval checklist"));
 
 describe("migration 0193", () => {
+  it("takes the command's locks before it reads whether the key was used, so a retry of a running correction waits for the first call", () => {
+    const grants = command.indexOf("stock_internal.lock_receiving_authority(p_business_id,p_venue_id)");
+    const tenant = command.indexOf("from public.tenants t join public.businesses b on b.id=t.id");
+    const venue = command.indexOf("from public.venues v where v.id=p_venue_id");
+    const known = command.indexOf("known:=exists(");
+    expect(grants).toBeGreaterThan(0);
+    expect(tenant).toBeGreaterThan(grants);
+    expect(venue).toBeGreaterThan(tenant);
+    expect(known).toBeGreaterThan(venue);
+    expect(command.slice(0, known)).toContain("if p_command->>'kind' in ('reverse','replace') then");
+    // The same order as the command it wraps (0192): the person's grants, then the business, then the venue.
+    const inner = read("supabase", "migrations", "0192_receive_account_unit.sql");
+    expect(inner.indexOf("from public.scope_grants sg")).toBeLessThan(inner.indexOf("from public.tenants t join public.businesses b"));
+    expect(inner.indexOf("from public.tenants t join public.businesses b")).toBeLessThan(inner.indexOf("from public.venues v where v.id=p_venue_id"));
+  });
   it("runs the correction it wraps first and refuses only a new reverse or replace", () => {
     const call = command.indexOf(`:=${INNER}(p_business_id,p_venue_id,p_operation_key,p_command)`);
     const known = command.indexOf("known:=exists(");
