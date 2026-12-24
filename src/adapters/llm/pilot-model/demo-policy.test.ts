@@ -177,4 +177,36 @@ describe("private demo model, against a loopback stub", () => {
     expect([...parseDemoVenues(`${VENUE.toUpperCase()}, ${BUSINESS}`)!]).toEqual([VENUE, BUSINESS]);
     expect(worstCaseMicro(1000, 1024)).toBe(1000 * 30 + 1024 * 120);
   });
+
+  it.each([
+    ["zero prompt tokens", { prompt_tokens: 0, completion_tokens: 0 }],
+    ["a count past the safe range once priced", { prompt_tokens: Number.MAX_SAFE_INTEGER, completion_tokens: 1 }],
+    ["a missing count", { prompt_tokens: 5 }],
+  ])("keeps the reservation for usage with %s", async (_name, usage) => {
+    reply = { status: 200, body: { choices: [], usage } };
+    const ledger = openDemoLedger(ledgerPath)!;
+    await createDemoFetch({ ledger, hosts: [stubUrl().slice(7)] })(`${stubUrl()}/chat/completions`, { method: "POST", body: JSON.stringify({ model: DEMO_MODEL, messages: [] }) });
+    expect(spent().settledMicro).toBeGreaterThan(1024 * 120);
+  });
+
+  it.each([[404, true], [422, true], [401, true], [408, false], [499, false], [429, false], [503, false]])("settles a %s reply at zero only when it is a documented no-generation error (%s)", async (status, free) => {
+    reply = { status, body: { error: "x" } };
+    await createDemoFetch({ ledger: openDemoLedger(ledgerPath)!, hosts: [stubUrl().slice(7)] })(`${stubUrl()}/chat/completions`, { method: "POST", body: JSON.stringify({ model: DEMO_MODEL, messages: [] }) });
+    expect(spent().settledMicro === 0).toBe(free);
+  });
+
+  it("sends a POST that refuses redirects and no field the reservation does not price", async () => {
+    let sent: RequestInit | undefined;
+    const inner: typeof fetch = async (_url, init) => { sent = init; return new Response("{}"); };
+    const body = JSON.stringify({ model: DEMO_MODEL, messages: [], n: 4, stream: true, stream_options: { include_usage: true }, max_completion_tokens: 99999, max_tokens: 10 });
+    await createDemoFetch({ ledger: openDemoLedger(ledgerPath)!, inner })("https://api.deepseek.com/chat/completions", { method: "GET", redirect: "follow", body });
+    expect(sent).toMatchObject({ method: "POST", redirect: "error" });
+    expect(JSON.parse(String(sent?.body))).toEqual({ model: DEMO_MODEL, messages: [], max_tokens: 10, thinking: { type: "disabled" } });
+  });
+
+  it("reserves nothing for a call that was already aborted", async () => {
+    const guarded = createDemoFetch({ ledger: openDemoLedger(ledgerPath)!, inner: async () => new Response("{}") });
+    await expect(guarded("https://api.deepseek.com/chat/completions", { method: "POST", body: JSON.stringify({ model: DEMO_MODEL }), signal: AbortSignal.abort() })).rejects.toThrow("demo_aborted");
+    expect(spent()).toEqual({ version: 1, settledMicro: 0, pending: {} });
+  });
 });

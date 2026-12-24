@@ -8,8 +8,8 @@
 import { spawn, spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { assertCleanProcessEnvironment, PRIVATE_DEMO_VARIABLES } from "./candidate-target.mjs";
-import { appEnvironment, probeAppPort, verifiedCandidateStatus } from "./dev-local.mjs";
+import { assertCleanProcessEnvironment } from "./candidate-target.mjs";
+import { appEnvironment, probeAppPort, verifiedCandidateStatus, withoutDemoVariables } from "./dev-local.mjs";
 
 const TAILNET_NAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+ts\.net$/u;
 const MODULE_PATH = fileURLToPath(import.meta.url.split("?")[0]);
@@ -36,7 +36,8 @@ export async function servePrivate({ args = process.argv.slice(2), probe = probe
   const env = { ...appEnvironment(status, origin), TERROIR_CLIENT_ADDRESS_HEADER: "x-forwarded-for" };
   // The origin is fixed at build time, so every start builds for the origin it serves.
   // The build never sees the demo key, venues or ledger: only the running server does.
-  const buildEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !PRIVATE_DEMO_VARIABLES.includes(name)));
+  // The status checks before it ran with the same variables removed (see dev-local.mjs).
+  const buildEnv = withoutDemoVariables(env);
   const build = spawnSync("pnpm", ["exec", "next", "build"], { stdio: "inherit", env: buildEnv });
   if (build.status !== 0) throw new Error("The production build failed; nothing was started.");
   const child = spawn("pnpm", ["exec", "next", "start", "--hostname", "127.0.0.1", "--port", String(PRIVATE_PORT)], { stdio: "inherit", env });

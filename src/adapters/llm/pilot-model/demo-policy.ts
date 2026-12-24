@@ -54,6 +54,9 @@ export function createDemoPolicyPort(venues: ReadonlySet<string>, ledger: DemoLe
   };
 }
 
+/** Statuses the provider documents as errors with no generation behind them. Any other failure keeps the reservation. */
+const NEVER_BILLED: ReadonlySet<number> = new Set([400, 401, 402, 403, 404, 422]);
+
 const isLoopback = (hostname: string) => ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
 
 /** Output tokens priced in full, input priced at one token per byte: both are upper bounds. */
@@ -66,8 +69,10 @@ function usedMicro(text: string): number | null {
     const usage = (JSON.parse(text) as { usage?: Record<string, unknown> }).usage;
     const prompt = usage?.prompt_tokens;
     const completion = usage?.completion_tokens;
-    if (!Number.isSafeInteger(prompt) || !Number.isSafeInteger(completion) || (prompt as number) < 0 || (completion as number) < 0) return null;
-    return (prompt as number) * INPUT_MICRO_PER_TOKEN + (completion as number) * OUTPUT_MICRO_PER_TOKEN;
+    // A reply that read nothing cannot be a real answer to a non-empty prompt: keep the reservation.
+    if (!Number.isSafeInteger(prompt) || !Number.isSafeInteger(completion) || (prompt as number) < 1 || (completion as number) < 0) return null;
+    const micro = (prompt as number) * INPUT_MICRO_PER_TOKEN + (completion as number) * OUTPUT_MICRO_PER_TOKEN;
+    return Number.isSafeInteger(micro) ? micro : null;
   } catch {
     return null;
   }
@@ -91,21 +96,23 @@ export function createDemoFetch(options: { ledger: DemoLedger; hosts?: readonly 
     if (body.model !== DEMO_MODEL) throw new Error("demo_model_refused");
     const asked = typeof body.max_tokens === "number" && Number.isSafeInteger(body.max_tokens) && body.max_tokens > 0 ? body.max_tokens : DEMO_MAX_OUTPUT_TOKENS;
     const maxTokens = Math.min(asked, DEMO_MAX_OUTPUT_TOKENS);
-    const { parallel_tool_calls: _unused, ...rest } = body;
+    // Only what the reservation prices may go out: one choice, no stream, no second output cap.
+    const { parallel_tool_calls: _a, n: _b, stream: _c, stream_options: _d, max_completion_tokens: _e, ...rest } = body;
     // Non-thinking mode: the transport does not return a reasoning trace to the provider on the next step.
     const sent = JSON.stringify({ ...rest, max_tokens: maxTokens, thinking: { type: "disabled" } });
+    if (init?.signal?.aborted) throw new Error("demo_aborted");
     const id = await options.ledger.reserve(worstCaseMicro(Buffer.byteLength(sent), maxTokens));
     if (!id) throw new Error("demo_spend_refused");
     let response: Response;
     try {
-      response = await inner(`${url.origin}${path}`, { ...init, body: sent });
+      response = await inner(`${url.origin}${path}`, { ...init, method: "POST", redirect: "error", body: sent });
     } catch (error) {
       await options.ledger.settle(id, null);
       throw error;
     }
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
-      await options.ledger.settle(id, response.status === 429 || response.status >= 500 ? null : 0);
+      await options.ledger.settle(id, NEVER_BILLED.has(response.status) ? 0 : null);
       return response;
     }
     let text: string;

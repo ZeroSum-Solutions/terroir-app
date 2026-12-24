@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -68,6 +69,39 @@ describe("the private demo opt-in on the environment wrapper", () => {
     } finally {
       for (const name of Object.keys(process.env)) delete process.env[name];
       Object.assign(process.env, before);
+    }
+  });
+
+  it("hands the key to no child but the server's own start: not clean, not the status tools, not any argv", () => {
+    const dir = mkdtempSync(join(tmpdir(), "demo-children-"));
+    const log = join(dir, "log.txt");
+    // Stand-ins that record what they were given and, for node, carry on with the real one.
+    const record = (tool: string, tail: string) => writeFileSync(join(dir, tool), `#!/bin/sh
+if [ -n "$(printenv DEEPSEEK_API_KEY)" ]; then seen=HASKEY; else seen=NOKEY; fi
+if [ -n "$(printenv TERROIR_DEMO_LEDGER)" ]; then seen="$seen,LEDGER"; fi
+echo "${tool} $seen :: $*" >> ${JSON.stringify(log)}
+${tail}
+`, { mode: 0o700 });
+    record("node", `exec ${JSON.stringify(process.execPath)} "$@"`);
+    record("env", 'exec /usr/bin/env "$@"');
+    record("supabase", "echo '{}'");
+    try {
+      chmodSync(dir, 0o700);
+      const result = runBounded("bash", [WRAPPER, "node", "scripts/local/serve-private.mjs", "--origin=https://demo.example.ts.net"], 60_000, {
+        cwd: ROOT, env: { HOME: process.env.HOME ?? "", PATH: `${dir}:/usr/bin:/bin`, ...DEMO } as unknown as NodeJS.ProcessEnv,
+      });
+      const lines = readFileSync(log, "utf8").split("\n").filter(Boolean);
+      const by = (prefix: string) => lines.find((line) => line.startsWith(prefix));
+      expect(result.status).toBe(1);
+      expect(by("node NOKEY :: scripts/local/candidate-target.mjs clean")).toBeDefined();
+      expect(by("supabase NOKEY ::")).toBeDefined();
+      expect(by("node HASKEY,LEDGER :: scripts/local/serve-private.mjs")).toBeDefined();
+      expect(lines.filter((line) => line.startsWith("supabase") && line.includes("HASKEY"))).toEqual([]);
+      expect(by("env ")).toBeDefined();
+      expect(lines.filter((line) => line.includes(KEY))).toEqual([]);
+      expect(`${result.stdout}${result.stderr}`).not.toContain(KEY);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

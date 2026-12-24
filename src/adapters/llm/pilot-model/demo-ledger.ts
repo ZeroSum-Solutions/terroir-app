@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 /** The private demo's hard stop: 1,000 US cents, counted in millionths of a cent so no price rounds. */
@@ -11,6 +11,7 @@ export const DEMO_CAP_MICRO = DEMO_CAP_CENTS * MICRO_PER_CENT;
 const MAX_LEDGER_BYTES = 1_000_000;
 const LOCK_WAIT_MS = 3000;
 const LOCK_STALE_MS = 10_000;
+const PENDING_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 type LedgerFile = { version: 1; settledMicro: number; pending: Record<string, number> };
 
@@ -34,7 +35,7 @@ function parseLedger(text: string): LedgerFile | null {
   if (keys !== "pending,settledMicro,version" || record.version !== 1 || !isMicro(record.settledMicro)) return null;
   const pending = record.pending;
   if (typeof pending !== "object" || pending === null || Array.isArray(pending)) return null;
-  if (!Object.values(pending).every(isMicro)) return null;
+  if (!Object.entries(pending).every(([key, value]) => PENDING_KEY.test(key) && isMicro(value))) return null;
   return { version: 1, settledMicro: record.settledMicro, pending: { ...(pending as Record<string, number>) } };
 }
 
@@ -43,8 +44,12 @@ const totalOf = (ledger: LedgerFile) => Object.values(ledger.pending).reduce((su
 /** The ledger must be a plain file outside the working tree, so a checkout, a clean or a commit never touches it. */
 export function isLedgerPathAllowed(path: string, repoRoot = process.cwd()): boolean {
   if (!isAbsolute(path) || path.includes("\0") || resolve(path) !== path) return false;
-  const inside = relative(resolve(repoRoot), path);
-  return inside.startsWith("..") || isAbsolute(inside);
+  // Compare real paths, so a link into the working tree is the working tree.
+  const real = (value: string): string => {
+    try { return realpathSync(value); } catch { return value === dirname(value) ? value : join(real(dirname(value)), basename(value)); }
+  };
+  const inside = relative(real(resolve(repoRoot)), real(path));
+  return inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside);
 }
 
 function readLedger(path: string): LedgerFile | null {
@@ -61,7 +66,8 @@ function writeLedger(path: string, ledger: LedgerFile): void {
   const temp = `${path}.${randomUUID()}.tmp`;
   const fd = openSync(temp, "wx", 0o600);
   try {
-    writeSync(fd, JSON.stringify(ledger));
+    const bytes = Buffer.from(JSON.stringify(ledger));
+    if (writeSync(fd, bytes) !== bytes.length) throw new Error("ledger_short_write");
     fsyncSync(fd);
   } finally {
     closeSync(fd);
@@ -69,25 +75,46 @@ function writeLedger(path: string, ledger: LedgerFile): void {
   renameSync(temp, path);
 }
 
-async function withLock<T>(path: string, work: () => T): Promise<T | null> {
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
+const lockOwner = (lock: string): string | null => { try { return readFileSync(lock, "utf8"); } catch { return null; } };
+
+/**
+ * A lock is stale only when its holder's process is gone, or when it was never
+ * filled in and is old. A holder that is merely slow or suspended keeps it, so a
+ * waiter times out and refuses instead of taking it over and losing a reservation.
+ */
+function clearStaleLock(lock: string): void {
+  try {
+    const seen = lockOwner(lock);
+    const pid = Number(/^(\d+):/.exec(seen ?? "")?.[1]);
+    const dead = seen !== null && (seen === "" ? Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS : Number.isSafeInteger(pid) && pid > 0 && !alive(pid));
+    if (!dead || lockOwner(lock) !== seen) return;
+    const aside = `${lock}.${randomUUID()}.stale`;
+    renameSync(lock, aside);
+    unlinkSync(aside);
+  } catch { /* another process took it */ }
+}
+
+async function withLock<T>(path: string, work: (stillHeld: () => boolean) => T): Promise<T | null> {
   const lock = `${path}.lock`;
+  const token = `${process.pid}:${randomUUID()}`;
   const started = Date.now();
   for (;;) {
     try {
-      closeSync(openSync(lock, "wx", 0o600));
+      const fd = openSync(lock, "wx", 0o600);
+      try { writeSync(fd, token); } finally { closeSync(fd); }
       break;
     } catch {
-      try {
-        if (existsSync(lock) && Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) unlinkSync(lock);
-      } catch { /* another process took it */ }
+      clearStaleLock(lock);
       if (Date.now() - started > LOCK_WAIT_MS) return null;
       await sleep(20);
     }
   }
   try {
-    return work();
+    return work(() => lockOwner(lock) === token);
   } finally {
-    try { unlinkSync(lock); } catch { /* already gone */ }
+    // Only the owner removes it: after a takeover the lock is someone else's.
+    if (lockOwner(lock) === token) { try { unlinkSync(lock); } catch { /* already gone */ } }
   }
 }
 
@@ -106,11 +133,12 @@ export function openDemoLedger(path: string, repoRoot = process.cwd()): DemoLedg
     async reserve(micro) {
       if (!isMicro(micro) || micro === 0) return null;
       try {
-        return await withLock(path, () => {
+        return await withLock(path, (stillHeld) => {
           const ledger = readLedger(path);
           if (!ledger || totalOf(ledger) + micro > DEMO_CAP_MICRO) return null;
           const id = randomUUID();
           ledger.pending[id] = micro;
+          if (!stillHeld()) return null;
           writeLedger(path, ledger);
           return id;
         });
@@ -120,12 +148,15 @@ export function openDemoLedger(path: string, repoRoot = process.cwd()): DemoLedg
     },
     async settle(id, actualMicro) {
       try {
-        await withLock(path, () => {
+        await withLock(path, (stillHeld) => {
           const ledger = readLedger(path);
           const reserved = ledger?.pending[id];
           if (!ledger || reserved === undefined) return;
+          // Only a whole non-negative number settles; anything else keeps the whole reservation.
+          const settled = isMicro(actualMicro) ? actualMicro : reserved;
           delete ledger.pending[id];
-          ledger.settledMicro += actualMicro === null ? reserved : actualMicro;
+          ledger.settledMicro += settled;
+          if (!isMicro(ledger.settledMicro) || !stillHeld()) return;
           writeLedger(path, ledger);
         });
       } catch { /* the reservation stays, which only over-counts */ }
