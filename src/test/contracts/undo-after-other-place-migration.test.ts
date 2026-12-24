@@ -39,7 +39,7 @@ describe("migration 0195", () => {
     expect(code.match(/language sql stable security definer set search_path='' as \$\$/g)).toHaveLength(4);
     for (const fn of [`${INNER}(public.agent_proposals)`, "agent_internal.count_undo_eligible(public.agent_proposals)", "agent_internal.count_other_place(public.agent_proposals)",
       "agent_internal.count_basis_places(public.agent_proposals)", "agent_internal.count_reversed_delivery(public.agent_proposals)"])
-      expect(code).toMatch(new RegExp(`revoke all on function [^;]*${fn.replace(/[.()]/g, "\\$&")}[^;]* from public,anon,authenticated,service_role;`));
+      expect(code).toMatch(new RegExp(`revoke all on function [^;]*${fn.replace(/[\\.()]/g, "\\$&")}[^;]* from public,anon,authenticated,service_role;`));
     expect(code).not.toMatch(/grant execute/);
   });
   it("is taken back by a down file that restores the name", () => {
