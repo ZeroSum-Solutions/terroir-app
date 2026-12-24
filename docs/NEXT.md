@@ -1,6 +1,6 @@
 # Start here
 
-Where the work stood on 2026-12-23 and what comes next. Rules are in [AGENTS.md](../AGENTS.md).
+Where the work stood on 2026-12-24 and what comes next. Rules are in [AGENTS.md](../AGENTS.md).
 Replace this page when it is out of date; git keeps the old one.
 
 ## What the app is now
@@ -27,18 +27,29 @@ words or fewer, large rows split by rules, phone first.
 
 ## Do next, in this order
 
-1. **#219, a late count can overwrite newer stock.** The fix is written, but its database tests
-   have never run. They need a clean database built from `main`. The steps are on the pull request.
-2. **#196, undo and corrections that contradict a count.** Start again from its three database
-   guards only, on top of #219. The owner first decides whether a counted delivery may be corrected.
-3. **#193, the allergy sentence.** Ask Terroir must not answer allergy questions from guesswork.
-   Finish this before a live language model is connected.
-4. **#198 and #188**, small fixes in Venue settings and in Ask when two people share a device.
-5. **#223, stuck place changes in Service.** Rebuild it smaller; do not patch it again. The review
-   on the pull request lists what it broke.
-6. **#165, keep at least a set number of each wine.** The strongest parked feature.
+1. **#241, stock counts and corrections** (migrations 0191 to 0196; it contains #219 and the guards
+   that replace #196). Parked one step from landing: a short independent review of its last two
+   commits. The app goes out before the migrations, and the runbook gives the order. The owner can
+   still choose to allow correcting a delivery that was already counted; #241 refuses it.
+2. **#230, health questions in Ask.** Not solved. A list of words can't be the gate: each round closed
+   the listed examples and left near ones open. Even without a live model, Ask misses "Does Hill Red
+   have milk?". In live mode, allow only questions the app recognises as stock, place, delivery or
+   count work, and store the refusal with the conversation. **Keep the live model off until then.**
+3. **#239, five read tools for Ask** (losses, open bottles, venue, places, settings). Needs one short
+   review of its last commit, then it can land.
+4. **#236 and #237, better answers in Ask.** Land the screen redirects of #236 first and alone. #237
+   needs figures checked by unit against what the tools returned, not by word patterns.
+5. **#238, the Ask exam.** Use it to compare guided runs. It can't judge a live model yet.
+6. **#234, stuck place changes in Service**, which replaces #223. Three confirmed blockers are listed
+   on the pull request.
+7. **#231, a damaged stored sales record.** Needs one recovery state and a lock shared by every write.
+8. **#165, keep at least a set number of each wine.** Rebuild from `main` with only its own commits.
+9. **#240, a live model for a private demo.** After #230. It has never called a provider.
 
-The other open drafts are parked. Each one says why at the top of its description.
+Older drafts, still parked: #187, then #172, then #173 (receiving); #167 and #168 (counts); #170
+(currency); #179, then #183 (wine list); #174 (Ask cards); #157 with #169 (batch moves); #188 and #198
+(reproduce each fault on `main` first); #181 (only "pour on the house" is still missing). Rebuild each
+from `main` and carry over only the named part.
 
 ## Switched off or missing
 
@@ -50,30 +61,26 @@ The other open drafts are parked. Each one says why at the top of its descriptio
 ## Known faults that are still open
 
 - In Service, a place change with no answer stops every pour once the person's place access is
-  gone, and a room name typed on a full device can't be saved or dropped (#223).
+  gone, and a room name typed on a full device can't be saved or dropped (#234).
 - Two tabs can write a stored place change at the same moment; the later one wins
   (`src/domains/custody/venue-place-recovery.ts`).
 - Losing access while an edit lives only in memory drops that edit
   (`src/app/pilot/service/feature-access.tsx`).
 - A damaged stored sales record keeps offering the same retry
-  (`src/app/pilot/count/pos-panel.tsx`).
+  (`src/app/pilot/count/pos-panel.tsx`, #231).
 - Ask refuses some fair questions about names such as "Open Road" or "Box Room".
 - Many supplier lists now ask which wine a row means, because a wine is filled in only when its
   full identity matches.
 - Ask stops a link that would lose what was typed in it. The browser's own back button can't be
   stopped that way.
-- Work typed in Ask is still lost without a question in three places: "Change venue" inside Ask,
-  the plain links to home on Team, Set up, Today and a refused Collection, and a rejection note
-  when "New chat" is pressed. Send the links through `requestWorkspaceNavigation` and ask first in
-  the other two.
+- Work typed in Ask is still lost without a question in three places: "Change venue" inside Ask, a
+  rejection note when "New chat" is pressed, and the plain links on Receiving's own error pages
+  (`src/app/pilot/receiving/receiving-states.tsx`).
 - In Collection, if a photo is being checked when you leave the tab and the page then can't refresh,
   you can't leave or sign out until it does. Hold on `photoBusy` only while the form can be used.
 - In Collection, removing a photo before its retry succeeds leaves the date and kind you chose, so
   the next bottle asks about unsent work that is already saved.
-- In Cellar, an open rack covers the notice that stock may be out of date, a failed refresh with no
-  time from the server offers no "Refresh stock", and a count of a million clips on a narrow phone.
-- In Discover, a failed stock check stays on screen after the search or filter changes.
-- On Start, a click meant for a new tab still asks about work typed in Ask.
+- In Cellar, a count of a million may clip on a narrow phone. This was not looked at again.
 - In Settings, an unsaved venue edit or a typed team email is lost on a venue switch.
 - Cellar reads each place from the whole stock list, which is slow for a venue with very many places.
 - A personal account that opens `/pilot/cellar` by its address finds nothing there: it is for venues.
@@ -85,9 +92,7 @@ In the sample tour (`/pilot/tour`) only:
 - Changing the starting point drops a question that was not sent.
 - The strip that offers Undo covers part of the heading on a very short phone.
 - "Show another" drops the keyboard focus, and the confirm step shows no ring and names no wine.
-- "Pour - 20 ml of Fennomar", with a space after the minus, is read as 20 ml.
-- A bottle that is too young still offers "Open one", staff answers promise prices that aren't
-  shown, and Discover can say how much is left in an open bottle.
+- Discover can say how much is left in an open bottle.
 
 Not checked: a screen reader, the iOS keyboard, a real reset email, and the live-database suites
 on a clean database.
