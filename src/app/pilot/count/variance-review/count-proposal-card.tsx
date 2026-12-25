@@ -36,7 +36,7 @@ const COUNT_STATUS_TEXT: Record<CountProposalSummary["status"], string> = {
   executed: "Count confirmed",
   rejected: "Rejected",
   failed: "Not saved",
-  stale: "Out of date: stock changed",
+  stale: "Out of date: stock or counts changed",
 };
 
 export function countStatusText(proposal: CountProposalSummary): string {
@@ -215,7 +215,7 @@ export function CountProposalCard({ proposal, scope, onChange, onRead, canDecide
       ) : null}
       {undoStockBlocked ? (
         <p role="status" className="rounded-lg border border-rule bg-surface-raised p-sm text-sm text-ink-soft">
-          This can’t be undone, because this stock changed after the count.
+          This can’t be undone, because stock or counts changed after the count.
         </p>
       ) : null}
       {undoPermissionBlocked ? (

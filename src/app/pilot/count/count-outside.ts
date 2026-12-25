@@ -7,7 +7,7 @@ import { countReviewKey } from "./count-progress";
 
 /**
  * How many bottles outside the count a line named when its number was typed or ticked, by saved line key. A person takes
- * that number off a whole-shelf count and the database can't check it, so a number built on an older one must be checked again.
+ * that number off a whole-shelf count and the database sees only what moved after the count began, so a number built on an older one must be checked again.
  */
 export type OutsideSeen = Readonly<Record<string, number>>;
 const seenSchema = z.strictObject({ version: z.literal(1), sessionId: custodyId, packages: z.record(z.string(), z.number().int().nonnegative()) });

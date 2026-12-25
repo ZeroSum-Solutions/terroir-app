@@ -127,6 +127,123 @@ describe("variance after a delivery", () => {
   });
 });
 
+describe("variance after a counted delivery is corrected", () => {
+  /** 6 delivered and `counted` found at opening. At 18:00 the delivery is replaced by one of `right`, which takes over the count. */
+  function corrected(counted: number, right: number) {
+    const week = venueWeek(), wrong = week.lot(1, WINE, at(19, "10:00"), 6);
+    week.count(10, OPENED, [{ lot: 1, before: 6, after: counted }]);
+    week.restate(at(20, "17:59"), 1, counted, 6).reverse(wrong, at(20, "18:00"));
+    week.lot(2, WINE, at(20, "18:00"), right);
+    return week.restate(at(20, "18:01"), 2, right, counted);
+  }
+
+  it("refuses rather than show the corrected number as missing bottles", async () => {
+    for (const [counted, right] of [[6, 8], [4, 6], [4, 8]]) {
+      const week = corrected(counted, right).count(11, CLOSED, [{ lot: 2, after: counted }]);
+      expect(rowFor(await read(week), WINE), `${counted} of ${right}`).toMatchObject({ status: "unavailable", variance: null, message: expect.stringMatching(/corrected after it had been counted/i) });
+    }
+  });
+
+  it("refuses after a delivery counted short was taken back, or replaced by another wine", async () => {
+    for (const replacement of [null, 301]) {
+      const week = venueWeek(), wrong = week.lot(1, WINE, at(19, "10:00"), 6);
+      week.lot(3, WINE, at(18, "10:00"), 2);
+      week.count(10, OPENED, [{ lot: 1, before: 6, after: 4 }, { lot: 3, after: 2 }]);
+      week.restate(at(20, "17:59"), 1, 4, 6).reverse(wrong, at(20, "18:00"));
+      if (replacement) week.lot(2, replacement, at(20, "18:00"), 5);
+      week.count(11, CLOSED, [{ lot: 3, after: 2 }]);
+      expect(rowFor(await read(week), WINE), String(replacement)).toMatchObject({ status: "unavailable", variance: null, message: expect.stringMatching(/corrected after it had been counted/i) });
+    }
+  });
+
+  it("sees what two counts of another place left out of a delivery corrected later", async () => {
+    const week = venueWeek(), wrong = week.lot(1, WINE, at(1, "10:00"), 6);
+    week.move(at(2, "10:00"), 1, 61, CELLAR, BAR).count(9, at(3, "10:00"), [{ lot: 1, before: 5, after: 8 }]);
+    week.count(10, OPENED, [{ lot: 1, place: BAR, after: 1 }]).count(11, CLOSED, [{ lot: 1, place: BAR, after: 1 }]);
+    week.move(at(21, "09:00"), 1, 61, BAR, CELLAR).restate(at(21, "09:59"), 1, 9, 6).reverse(wrong, at(21, "10:00"));
+    expect(rowFor(await read(week), WINE)).toMatchObject({ status: "unavailable", variance: null });
+  });
+
+  it("does not miss bottles of a delivery counted down to nothing and taken back later", async () => {
+    const week = venueWeek(), wrong = week.lot(1, WINE, at(1, "10:00"), 6);
+    week.lot(3, WINE, at(1, "10:00"), 2);
+    week.count(9, at(18, "10:00"), [{ lot: 1, before: 6, after: 0 }, { lot: 3, after: 2 }]);
+    week.count(10, OPENED, [{ lot: 3, after: 2 }]).count(11, CLOSED, [{ lot: 3, after: 2 }]);
+    week.restate(at(21, "09:59"), 1, 0, 6).reverse(wrong, at(21, "10:00"));
+    expect(rowFor(await read(week), WINE)).toMatchObject({ status: "available", variance: 0 });
+  });
+
+  it("knows where a delivery taken back later had stood, whatever was counted elsewhere", async () => {
+    const both = (week: ReturnType<typeof venueWeek>) => week.count(10, OPENED, [{ lot: 1, place: BAR, after: 0 }, { lot: 3, place: BAR, after: 2 }])
+      .count(11, CLOSED, [{ lot: 1, place: BAR, after: 0 }, { lot: 3, place: BAR, after: 2 }]);
+    const start = () => {
+      const week = venueWeek(), wrong = week.lot(1, WINE, at(1, "10:00"), 1);
+      week.lot(3, WINE, at(1, "10:00"), 2);
+      for (const bottle of [71, 72]) week.move(at(2, "10:00"), 3, bottle, CELLAR, BAR);
+      // Lot 1 has stood at the bar too: only then can it be counted there.
+      week.move(at(2, "11:00"), 1, 61, CELLAR, BAR).move(at(2, "12:00"), 1, 61, BAR, CELLAR);
+      return { week, wrong };
+    };
+    // Counted in full at the bar after closing, moved back and taken back: the bar is not its home.
+    const counted = start();
+    both(counted.week).move(at(21, "08:00"), 1, 61, CELLAR, BAR).count(12, at(21, "08:30"), [{ lot: 1, place: BAR, after: 1 }])
+      .move(at(21, "09:00"), 1, 61, BAR, CELLAR).reverse(counted.wrong, at(21, "10:00"));
+    // Set aside and taken back, then counted at nothing.
+    const zero = start();
+    both(zero.week).count(13, at(21, "09:00"), [{ lot: 1, after: 1 }]).restate(at(21, "09:59"), 1, 1, 1).reverse(zero.wrong, at(21, "10:00")).count(12, at(21, "11:00"), [{ lot: 1, after: 0 }]);
+    // Never counted at home and taken back without a set-aside.
+    const never = start();
+    both(never.week).reverse(never.wrong, at(21, "10:00"));
+    // Split over two places, only the bar counted, moved back and taken back.
+    const split = { week: venueWeek() }, halves = split.week.lot(1, WINE, at(1, "10:00"), 2);
+    split.week.move(at(2, "10:00"), 1, 61, CELLAR, BAR).count(10, OPENED, [{ lot: 1, place: BAR, after: 1 }]).count(11, CLOSED, [{ lot: 1, place: BAR, after: 1 }])
+      .move(at(21, "09:00"), 1, 61, BAR, CELLAR).reverse(halves, at(21, "10:00"));
+    for (const [name, { week }] of Object.entries({ counted, zero, never, split })) {
+      expect(rowFor(await read(week, { closingSessionId: id(11) }), WINE), name).toMatchObject({ status: "unavailable", variance: null });
+    }
+  });
+
+  it("still compares when a delivery taken back later was counted where it stood", async () => {
+    const week = venueWeek(), wrong = week.lot(1, WINE, at(1, "10:00"), 1);
+    week.move(at(2, "10:00"), 1, 61, CELLAR, BAR).count(10, OPENED, [{ lot: 1, place: BAR, after: 1 }]).count(11, CLOSED, [{ lot: 1, place: BAR, after: 1 }]);
+    week.move(at(21, "09:00"), 1, 61, BAR, CELLAR).reverse(wrong, at(21, "10:00"));
+    expect(rowFor(await read(week), WINE)).toMatchObject({ status: "available", variance: 0 });
+  });
+
+  it("still compares when the count changed nothing", async () => {
+    const week = corrected(6, 6).count(11, CLOSED, [{ lot: 2, after: 5, before: 6 }]);
+    expect(rowFor(await read(week), WINE)).toMatchObject({ status: "available", expected: 4500, counted: 3750, variance: -750 });
+  });
+
+  it("compares again from the next count on", async () => {
+    const week = corrected(4, 8).count(11, CLOSED, [{ lot: 2, after: 4 }]).count(12, at(21, "23:30"), [{ lot: 2, before: 4, after: 3 }]);
+    expect(rowFor(await read(week), WINE)).toMatchObject({ status: "available", expected: 3000, counted: 2250, variance: -750 });
+  });
+
+  it("keeps an earlier comparison as it was when the correction comes after it", async () => {
+    const week = venueWeek(), wrong = week.lot(1, WINE, at(1, "10:00"), 6);
+    week.count(10, OPENED, [{ lot: 1, before: 6, after: 4 }]).count(11, CLOSED, [{ lot: 1, after: 4 }]);
+    week.restate(at(21, "09:59"), 1, 4, 6).reverse(wrong, at(21, "10:00"));
+    week.lot(2, WINE, at(21, "10:00"), 8);
+    week.restate(at(21, "10:01"), 2, 8, 4);
+    expect(rowFor(await read(week), WINE)).toMatchObject({ status: "available", expected: 3000, counted: 3000, variance: 0 });
+  });
+
+  it("does not ask for a count of a replacement that took one over, and does for any other", async () => {
+    for (const carried of [true, false]) {
+      const week = venueWeek(), wrong = week.lot(1, WINE, at(1, "10:00"), 6);
+      week.lot(3, 301, at(1, "10:00"), 2);
+      week.count(10, OPENED, [{ lot: 1, after: 6 }, { lot: 3, after: 2 }]).count(11, CLOSED, [{ lot: 1, after: 6 }]);
+      week.reverse(wrong, at(21, "10:00")).lot(2, WINE, at(21, "10:00"), 8);
+      if (carried) week.restate(at(21, "10:01"), 2, 8, 6);
+      week.count(12, at(21, "23:30"), [{ lot: 3, after: 2 }]);
+      const row = rowFor(await read(week), WINE);
+      expect(row).toMatchObject({ status: "available", variance: 0 });
+      if (carried) expect(row).not.toHaveProperty("note"); else expect(row?.note).toMatch(/not been counted yet/i);
+    }
+  });
+});
+
 describe("variance after a move", () => {
   it("counts a moved bottle once and expects no change in stock", async () => {
     const week = restockable();

@@ -42,6 +42,13 @@ export const FORWARD_SQL_SUITES = [
   "supabase/tests/0186_stock_read_speed.sql",
   "supabase/tests/0187_undo_before_count.sql",
   "supabase/tests/0190_operation_lookup.sql",
+  "supabase/tests/0191_count_moved_stock.sql",
+  "supabase/tests/0192_receive_account_unit.sql",
+  "supabase/tests/0193_correct_before_count.sql",
+  "supabase/tests/0194_count_reversed_delivery.sql",
+  "supabase/tests/0195_undo_after_other_place.sql",
+  "supabase/tests/0196_ask_count_baseline.sql",
+  "supabase/tests/0197_correct_counted_delivery.sql",
   "supabase/tests/agent_catalog_search.test.sql",
   "supabase/tests/agent_count_proposals.test.sql",
   "supabase/tests/agent_conversation_state.test.sql",
@@ -74,11 +81,13 @@ export const ROLLBACK_DOWN_ASSERTIONS = [
 
 /**
  * Recent additive migrations verified by a rolled-back down -> up round-trip on the bootstrapped stack.
- * A pair may name a `seed` file, sent between down and up, and a `check` file, sent after up.
+ * A pair may name a `seed` file, sent between down and up, and a `check` file, sent after up. `unwind` names the down files of
+ * later migrations that build on this one, sent first; the ROLLBACK brings them back.
  */
 export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
   name: "0170_agent_receiving_proposals", up: "supabase/migrations/0170_agent_receiving_proposals.sql",
   down: "supabase/migrations/down/0170_agent_receiving_proposals.down.sql",
+  unwind: ["supabase/migrations/down/0196_ask_count_baseline.down.sql"],
 }, {
   name: "0171_agent_conversation_state", up: "supabase/migrations/0171_agent_conversation_state.sql",
   down: "supabase/migrations/down/0171_agent_conversation_state.down.sql",
@@ -94,15 +103,18 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0175_restaurant_onboarding", up: "supabase/migrations/0175_restaurant_onboarding.sql",
   down: "supabase/migrations/down/0175_restaurant_onboarding.down.sql",
+  unwind: ["supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
 }, {
   name: "0176_service_write_offs", up: "supabase/migrations/0176_service_write_offs.sql",
   down: "supabase/migrations/down/0176_service_write_offs.down.sql",
+  unwind: ["supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
 }, {
   name: "0177_write_off_guards", up: "supabase/migrations/0177_write_off_guards.sql",
   down: "supabase/migrations/down/0177_write_off_guards.down.sql",
 }, {
   name: "0178_batch_setup_and_move", up: "supabase/migrations/0178_batch_setup_and_move.sql",
   down: "supabase/migrations/down/0178_batch_setup_and_move.down.sql",
+  unwind: ["supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
 }, {
   name: "0179_venue_settings", up: "supabase/migrations/0179_venue_settings.sql",
   down: "supabase/migrations/down/0179_venue_settings.down.sql",
@@ -122,6 +134,31 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0190_operation_lookup", up: "supabase/migrations/0190_operation_lookup.sql",
   down: "supabase/migrations/down/0190_operation_lookup.down.sql",
+}, {
+  name: "0191_count_moved_stock", up: "supabase/migrations/0191_count_moved_stock.sql",
+  down: "supabase/migrations/down/0191_count_moved_stock.down.sql",
+  unwind: ["supabase/migrations/down/0195_undo_after_other_place.down.sql", "supabase/migrations/down/0194_count_reversed_delivery.down.sql"],
+  seed: "supabase/tests/0191_roundtrip_seed.sql", check: "supabase/tests/0191_roundtrip_check.sql",
+}, {
+  name: "0192_receive_account_unit", up: "supabase/migrations/0192_receive_account_unit.sql",
+  down: "supabase/migrations/down/0192_receive_account_unit.down.sql",
+}, {
+  name: "0193_correct_before_count", up: "supabase/migrations/0193_correct_before_count.sql",
+  down: "supabase/migrations/down/0193_correct_before_count.down.sql",
+  unwind: ["supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
+}, {
+  name: "0194_count_reversed_delivery", up: "supabase/migrations/0194_count_reversed_delivery.sql",
+  down: "supabase/migrations/down/0194_count_reversed_delivery.down.sql",
+}, {
+  name: "0195_undo_after_other_place", up: "supabase/migrations/0195_undo_after_other_place.sql",
+  down: "supabase/migrations/down/0195_undo_after_other_place.down.sql",
+}, {
+  name: "0196_ask_count_baseline", up: "supabase/migrations/0196_ask_count_baseline.sql",
+  down: "supabase/migrations/down/0196_ask_count_baseline.down.sql",
+  seed: "supabase/tests/0196_roundtrip_seed.sql", check: "supabase/tests/0196_roundtrip_check.sql",
+}, {
+  name: "0197_correct_counted_delivery", up: "supabase/migrations/0197_correct_counted_delivery.sql",
+  down: "supabase/migrations/down/0197_correct_counted_delivery.down.sql",
 }];
 
 /** Python source-contract suites governing multi-session concurrency folders. */
@@ -280,9 +317,9 @@ function runForward(history, stack) {
   }
 }
 
-/** One pair as sent: down, its seed if any, up, its check if any, all undone. */
+/** One pair as sent: later downs if any, down, its seed if any, up, its check if any, all undone. */
 export function roundtripScript(pair, systemIdentifier, root = REPO_ROOT) {
-  const files = [pair.down, pair.seed, pair.up, pair.check].filter(Boolean);
+  const files = [...(pair.unwind ?? []), pair.down, pair.seed, pair.up, pair.check].filter(Boolean);
   return ["BEGIN;", clusterGuardSql(systemIdentifier), ...files.map((file) => readFileSync(resolve(root, file), "utf8")), "ROLLBACK;"].join("\n");
 }
 

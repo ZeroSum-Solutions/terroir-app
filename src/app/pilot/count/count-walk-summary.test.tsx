@@ -188,7 +188,8 @@ describe("count walk", () => {
     expect(recorded.textContent).not.toContain("before recording the count");
 
     const rejected = await render(<CountEndSummary lines={colliding} tails={tails} status="rejected" />);
-    expect(rejected.textContent).toContain("wasn’t recorded because stock changed first");
+    expect(rejected.textContent).toContain("The count wasn’t recorded. See the message at the top.");
+    expect(rejected.textContent).not.toContain("stock changed first");
     expect(rejected.textContent).not.toContain("waiting to hear back");
     expect(rejected.textContent).not.toContain("then record the count");
 

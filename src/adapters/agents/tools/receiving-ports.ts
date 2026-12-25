@@ -1,16 +1,35 @@
 import { z } from "zod";
 
-import { ToolRefusal, type CatalogEntryRow, type CatalogReadPort, type ReceiptCostPort, type ReceivingReadPort, type ToolScope } from "@/domains/agents/tools";
+import { ToolRefusal, type CatalogEntryRow, type CatalogReadPort, type ReceiptCostPort, type ReceiptLineRow, type ReceivingReadPort, type ToolScope } from "@/domains/agents/tools";
+import { receiptsWithCorrections, type ReceiptCorrections } from "@/domains/pilot/receiving/receipt-corrections";
 import type { ApprovedCatalogRow } from "@/domains/pilot/receiving";
 import { readApprovedCatalog, ReceivingAdapterError, type ReceivingDb } from "@/adapters/pilot/receiving-catalog";
+import { readReceiptCorrections } from "@/adapters/pilot/receipt-corrections";
 import { readReceiptHistory } from "@/adapters/pilot/receiving-history";
 import { pilotScope } from "./stock-ports";
+
+/** Who corrected what, by receipt, without email addresses. A failed read leaves the receipts readable and is said on each. */
+function correctionsOf(ids: readonly string[], read: ReceiptCorrections | null): Map<string, ReceiptLineRow["correction"]> {
+  const notes = new Map(read?.corrections.map((item) => [item.receiptId, item])), carried = new Map(read?.carried.map((item) => [item.receiptId, item.countedPackages]));
+  return new Map(ids.map((id) => {
+    const note = notes.get(id);
+    return [id, read === null ? "unread" : { carriedPackages: carried.get(id) ?? null, note: note ? {
+      reason: note.reason, by: note.self ? "you" : note.role, countedPackages: note.countedPackages, countKept: note.countKept } : null }];
+  }));
+}
 
 /** Receipts over `readReceiptHistory`. The tools name the window or the one receipt they need, and the database applies it. */
 export function createReceivingReadPort(client: ReceivingDb, now: () => Date): ReceivingReadPort {
   return {
     async readReceiptLines(scope, bound) {
       const rows = await readReceiptHistory(client, pilotScope(scope), bound);
+      const read = await readReceiptCorrections(client, pilotScope(scope), rows).catch((error: unknown) => {
+        // A delivery was corrected between the reads: its rows are out of date, so the whole read fails and can be asked again.
+        if (error instanceof ReceivingAdapterError && error.message === "receipt_corrections_incomplete") throw error;
+        console.error("[agents/receiving] correction read failed", { reason: error instanceof ReceivingAdapterError ? error.message : "unexpected" });
+        return null;
+      });
+      const corrections = correctionsOf(receiptsWithCorrections(rows), read);
       return {
         observedAt: now().toISOString(),
         rows: rows.map((row) => ({
@@ -19,6 +38,7 @@ export function createReceivingReadPort(client: ReceivingDb, now: () => Date): R
           packageCount: row.packageCount, volumeMl: row.packageVolumeMl, producerName: row.producerName,
           wineName: row.wineName, vintageKind: row.vintageKind, vintageYear: row.vintageYear,
           reversed: row.reversed, reversedAt: row.reversedAt, correctionEventId: row.correctionEventId,
+          ...(corrections.has(row.receiptId) ? { correction: corrections.get(row.receiptId) } : {}),
         })),
       };
     },

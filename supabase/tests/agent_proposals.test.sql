@@ -49,6 +49,7 @@ select ok((select bool_and(strpos(p.prosrc,'lock_venue_authority')>0 and strpos(
  from pg_proc p where p.oid in ('public.pilot_agent_propose(uuid,uuid,uuid,text,jsonb,text,text)'::regprocedure,'public.pilot_agent_confirm(uuid,uuid,uuid,text)'::regprocedure,
  'public.pilot_agent_reject(uuid,uuid,uuid,text,text)'::regprocedure,'public.pilot_agent_undo(uuid,uuid,uuid,text,uuid,text)'::regprocedure,
  'agent_internal.count_propose(uuid,uuid,uuid,jsonb,text,text)'::regprocedure,'agent_internal.count_confirm(uuid,uuid,uuid,text)'::regprocedure,
+ 'agent_internal.count_propose_before_baseline(uuid,uuid,uuid,jsonb,text,text)'::regprocedure,'agent_internal.count_confirm_before_baseline(uuid,uuid,uuid,text)'::regprocedure,
  'agent_internal.count_reject(uuid,uuid,uuid,text,text)'::regprocedure,'agent_internal.count_undo(uuid,uuid,uuid,text,uuid,text)'::regprocedure)),'lock order: grant gate precedes every proposal row lock');
 select ok((select strpos(prosrc,'grant_membership_gate(false)')>0 and strpos(prosrc,'grant_membership_gate(false)')<strpos(prosrc,'for share')
  from pg_proc where oid='stock_internal.lock_receiving_authority(uuid,uuid)'::regprocedure),'lock order: the shared gate precedes actor SHARE and grant UPDATE');

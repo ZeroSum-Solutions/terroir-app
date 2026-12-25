@@ -48,7 +48,7 @@ export const lotRowSchema = z.object({
       id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId,
       received_package_id: custodyId, received_packages: z.number().int().min(1),
       identity_snapshot: identitySnapshotSchema, receipt_id: custodyId,
-      receipt: z.object({ id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, received_at: z.string() }),
+      receipt: z.object({ id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, destination_location_id: custodyId, received_at: z.string() }),
     }),
   }),
 });

@@ -96,6 +96,7 @@ select ok(exists(select 1 from pg_constraint where conrelid='public.agent_propos
 select ok((select bool_and(strpos(p.prosrc,'lock_venue_authority')>0 and strpos(p.prosrc,'lock_venue_authority')<strpos(p.prosrc,'for update')
  and (strpos(p.prosrc,'pilot_begin_count')=0 or strpos(p.prosrc,'for update')<strpos(p.prosrc,'pilot_begin_count')))
  from pg_proc p where p.oid in ('agent_internal.count_propose(uuid,uuid,uuid,jsonb,text,text)'::regprocedure,'agent_internal.count_confirm(uuid,uuid,uuid,text)'::regprocedure,
+ 'agent_internal.count_propose_before_baseline(uuid,uuid,uuid,jsonb,text,text)'::regprocedure,'agent_internal.count_confirm_before_baseline(uuid,uuid,uuid,text)'::regprocedure,
  'agent_internal.count_reject(uuid,uuid,uuid,text,text)'::regprocedure,'agent_internal.count_undo(uuid,uuid,uuid,text,uuid,text)'::regprocedure)),
  'lock order: grant gate, then the proposal row, then the count writers');
 select ok((select strpos(prosrc,'grant_membership_gate(false)')>0 and strpos(prosrc,'grant_membership_gate(false)')<strpos(prosrc,'for share')

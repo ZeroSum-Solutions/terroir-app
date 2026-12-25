@@ -25,6 +25,8 @@ export type RecordedQuery = {
 /** Reads a column, or a `column->>key` path the way PostgREST does. */
 function columnValue(row: Record<string, unknown>, column: string): unknown {
   const [name, key] = column.split("->>");
+  // A row that doesn't say when it was recorded was recorded when it happened.
+  if (name === "recorded_at" && row.recorded_at === undefined) return row.occurred_at;
   return key ? (row[name] as Record<string, unknown> | null)?.[key] : row[name];
 }
 
@@ -80,7 +82,7 @@ export function stubDb(given: TableMap) {
           }
         }
         for (const [col, vals] of record.ins) rows = rows.filter((r) => vals.includes(String(r[col])));
-        for (const [col, val] of record.gtes) rows = rows.filter((r) => compareBound(r[col], val) >= 0);
+        for (const [col, val] of record.gtes) rows = rows.filter((r) => compareBound(columnValue(r, col), val) >= 0);
         for (const [col, val] of record.ltes) rows = rows.filter((r) => compareBound(r[col], val) <= 0);
         if (after) rows = rows.filter((r) => String(r[after![0]]) > after![1]);
         if (rangeLimit) rows = rows.slice(rangeLimit[0], rangeLimit[1] + 1);
@@ -106,7 +108,7 @@ export function lotRow(lotId: string, packageId: string, wineId: string, wineNam
           wine_name: wineName, vintage_year: 2021,
         },
         receipt_id: receiptId,
-        receipt: { id: receiptId, owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, received_at: "2026-12-19T10:00:00.000000Z" },
+        receipt: { id: receiptId, owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, destination_location_id: id(801), received_at: "2026-12-19T10:00:00.000000Z" },
       },
     },
   };

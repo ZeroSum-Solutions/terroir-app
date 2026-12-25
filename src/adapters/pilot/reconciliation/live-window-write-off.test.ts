@@ -25,12 +25,12 @@ const reason = (n: number, reasonCode: string, time: string): Row =>
   ({ ...owner, id: id(n + 200), kind: "write_off", reason_code: reasonCode, occurred_at: time });
 const comp = (n: number, pour: number, time: string): Row => ({ ...owner, id: id(n), pour_event_id: id(pour), recorded_at: time });
 
-function read(events: Row[], more: { movements?: Row[]; comps?: Row[] } = {}) {
+function read(events: Row[], more: { movements?: Row[]; comps?: Row[]; cellar?: Row[] } = {}) {
   const base = threeBottleShortageTables();
   const tables: TableMap = {
     ...base, physical_stock_events: { data: events, error: null },
     stock_movements: { data: more.movements ?? [], error: null }, pilot_pour_comps: { data: more.comps ?? [], error: null },
-    pilot_pos_observations: { data: [], error: null }, pilot_pos_links: { data: [], error: null },
+    ...(more.cellar ? { stock_cellar: { data: more.cellar, error: null } } : {}), pilot_pos_observations: { data: [], error: null }, pilot_pos_links: { data: [], error: null },
   };
   return { view: readLiveReconciliationWindow(stubDb(tables).client, SCOPE, {}, NOW) };
 }
@@ -98,8 +98,8 @@ describe("write-offs in a live window", () => {
     const before = "2026-12-20T15:00:00.000000Z";
     const result = await row([
       event(330, "write_off", sealed, gone, before), sealedCount(310, OPEN_OP, 5, OPEN_AT),
-      undo(331, 330, gone, sealed, at("20:00:00")), sealedCount(311, CLOSE_OP, 5, CLOSE_AT),
-    ], { movements: [reason(330, "corked", before)] });
+      { ...undo(331, 330, gone, sealed, at("20:00:00")), custody_location_id: id(120) }, sealedCount(311, CLOSE_OP, 5, CLOSE_AT),
+    ], { movements: [reason(330, "corked", before)], cellar: [{ ...owner, lot_id: LOT, custody_location_id: id(120), package_count: 5 }] });
     expect(result).toMatchObject({ expected: 4500, variance: -750, unexplained: -750, candidates: [] });
   });
 

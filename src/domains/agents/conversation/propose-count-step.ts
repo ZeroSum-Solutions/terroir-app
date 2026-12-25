@@ -88,7 +88,7 @@ function canonicalItems(items: CountIntent["items"]): CountIntent["items"] {
 }
 
 /** How a proposal that can no longer be confirmed ended. A delivery goes out of date for its wine or draft, a count for its stock. */
-export function endedText(status: string, changed = "Stock"): string {
+export function endedText(status: string, changed = "Stock or counts"): string {
   if (status === "rejected") return "It was rejected, so stock didn’t change.";
   if (status === "stale") return `${changed} changed before it was confirmed, so it wasn’t saved.`;
   return "It couldn’t be saved, so stock didn’t change.";

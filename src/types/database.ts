@@ -134,6 +134,34 @@ export type Database = {
           },
         ]
       }
+      agent_count_baselines: {
+        Row: {
+          outside: Json
+          owner_tenant_id: string
+          proposal_id: string
+          standing: string[]
+        }
+        Insert: {
+          outside: Json
+          owner_tenant_id: string
+          proposal_id: string
+          standing: string[]
+        }
+        Update: {
+          outside?: Json
+          owner_tenant_id?: string
+          proposal_id?: string
+          standing?: string[]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "agent_count_baselines_proposal_id_owner_tenant_id_fkey"
+            columns: ["proposal_id", "owner_tenant_id"]
+            referencedRelation: "agent_proposals"
+            referencedColumns: ["id", "owner_tenant_id"]
+          },
+        ]
+      }
       agent_proposal_events: {
         Row: {
           actor_id: string
@@ -2142,6 +2170,34 @@ export type Database = {
             columns: ["venue_id", "business_id"]
             referencedRelation: "venues"
             referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
+      pilot_count_baselines: {
+        Row: {
+          outside: Json
+          owner_tenant_id: string
+          session_id: string
+          standing: string[]
+        }
+        Insert: {
+          outside: Json
+          owner_tenant_id: string
+          session_id: string
+          standing: string[]
+        }
+        Update: {
+          outside?: Json
+          owner_tenant_id?: string
+          session_id?: string
+          standing?: string[]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pilot_count_baselines_session_id_owner_tenant_id_fkey"
+            columns: ["session_id", "owner_tenant_id"]
+            referencedRelation: "pilot_count_sessions"
+            referencedColumns: ["id", "owner_tenant_id"]
           },
         ]
       }
@@ -6697,6 +6753,14 @@ export type Database = {
       }
       pilot_read_venue_settings: {
         Args: { p_business_id: string; p_venue_id: string }
+        Returns: Json
+      }
+      pilot_receipt_corrections: {
+        Args: {
+          p_business_id: string
+          p_receipt_ids: string[]
+          p_venue_id: string
+        }
         Returns: Json
       }
       pilot_setup_add_venue: {

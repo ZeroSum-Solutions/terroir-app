@@ -1,6 +1,7 @@
 import { micros } from "@/domains/pilot/reconciliation/contract";
 import { parseInstant, type buildLotMeta } from "./live-window-assemble";
 import { bottleChange } from "./live-window-bottle-change";
+import { isCorrectionCount } from "./live-window-corrected-count";
 import type { LotReceipt } from "./live-window-receipts";
 import type { PhysicalEventRow } from "./live-window-schemas";
 import type { ExaminedSession, WineWindow } from "./live-window-select";
@@ -27,6 +28,8 @@ export type UncountedInput = {
   afterMicros: bigint;
   cutoff: string;
   stock: StockRecord | null;
+  /** The operations of every count, undone ones too. */
+  countOperations: ReadonlySet<string>;
 };
 
 /** True while the records still place some of the lot here. A lot sold through has nothing left to count. */
@@ -53,17 +56,22 @@ function stillHeld(
   return unsealed.size < lot.packages || open.size > 0;
 }
 
+/** True when the lot replaced a counted delivery and took over its count, so nobody still has to count it. */
+const carriesCount = (lot: LotReceipt, events: readonly PhysicalEventRow[], countOperations: ReadonlySet<string>) =>
+  events.some((row) => row.lot_id === lot.lotId && isCorrectionCount(row, countOperations));
+
 const arrivedBetween = (lot: LotReceipt, afterMicros: bigint, cutoffMicros: bigint) =>
   lot.receivedMicros > afterMicros && lot.receivedMicros <= cutoffMicros
   && (lot.reversedMicros === null || lot.reversedMicros > cutoffMicros);
 
 /** The compared wines that had a delivery after their own newest count, still here at the report's cutoff. */
 export function deliveredSinceCount(
-  input: Pick<UncountedInput, "lots" | "eventsByPackage" | "cutoff" | "stock">, wines: readonly WineWindow[],
+  input: Pick<UncountedInput, "lots" | "eventsByPackage" | "cutoff" | "stock" | "countOperations">, wines: readonly WineWindow[],
 ): Set<string> {
   const cutoffMicros = micros(input.cutoff);
   return new Set(wines.filter(({ packageId, closing }) => (input.lots.get(packageId) ?? []).some((lot) =>
     arrivedBetween(lot, closing.cutoff.cutoffMicros, cutoffMicros)
+    && !carriesCount(lot, input.eventsByPackage.get(packageId) ?? [], input.countOperations)
     && stillHeld(lot, input.eventsByPackage.get(packageId) ?? [], cutoffMicros, input.stock)))
     .map((wine) => wine.packageId));
 }
@@ -80,6 +88,7 @@ export function uncountedDeliveries(input: UncountedInput): ScopedPackageUnavail
     if (input.reported.has(packageId)) continue;
     const events = input.eventsByPackage.get(packageId) ?? [];
     const uncounted = lots.find((lot) => arrivedBetween(lot, input.afterMicros, cutoffMicros)
+      && !carriesCount(lot, events, input.countOperations)
       && !input.examined.some((session) => session.cutoffMicros >= lot.receivedMicros && session.counts.has(packageId))
       && stillHeld(lot, events, cutoffMicros, input.stock));
     const meta = uncounted && input.lotMeta.get(uncounted.lotId);

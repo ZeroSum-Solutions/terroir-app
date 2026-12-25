@@ -43,6 +43,12 @@ describe("persisted receipt correction workflow", () => {
     expect(container.textContent).not.toContain("taken back");
     expect(container.textContent).toContain("take it back out of stock");
   });
+  it("says, before saving, what happens to a count and who can read the note", async () => {
+    const { container } = await mount(); await click(button(container, "Correct this receipt"));
+    expect(container.textContent).toContain("If this delivery was counted, that count is set aside and none of it stays in stock.");
+    expect(container.textContent).toContain("Everyone who can see receipts here can read it.");
+    expect(document.getElementById(container.querySelector("input")!.getAttribute("aria-describedby")!)?.textContent).toContain("Kept with the receipt");
+  });
   it("does not expose fresh correction controls without authenticated capability", async () => {
     const { container } = await mount(false); expect(container.textContent).toBe(""); expect(container.querySelector("button")).toBeNull();
   });

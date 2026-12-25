@@ -2,9 +2,10 @@
 import type { ReactNode } from "react";
 import type { ReceiptHistoryRow } from "@/domains/pilot/receiving/history";
 import { dayWords, groupByInvoice, type HistoryReceipt } from "@/domains/pilot/receiving/history-groups";
+import { carriedCountWords, correctorWords, countOutcomeWords } from "@/domains/pilot/receiving/receipt-corrections";
 import { costWords } from "@/domains/pilot/receiving/replacement-check";
 import { formatVenueTime } from "../../today/venue-time";
-import type { HistoryView, KnownCosts } from "./history-view";
+import type { HistoryView, KnownCorrection, KnownCosts } from "./history-view";
 
 const LINK = "inline-flex min-h-11 items-center text-left text-control underline focus-ring";
 const vintage = (row: ReceiptHistoryRow) => row.vintageKind === "year" ? row.vintageYear : row.vintageKind === "non_vintage" ? "Non-vintage" : "Vintage not given";
@@ -13,6 +14,19 @@ export const receiptHeadingId = (receiptId: string) => `receipt-${receiptId}`;
 /** Rendered only for a person who may see costs. */
 function Cost({ costs }: { costs: KnownCosts }) {
   return <p className="mt-xs break-words text-control">{costs === "unread" ? "Costs can’t load right now." : costs.length ? `Cost: ${costWords(costs)}` : "No cost recorded"}</p>;
+}
+
+/** Who took this receipt back, why, and what became of a count of it. The same for everyone who can see the receipt. */
+function Correction({ row, known }: { row: ReceiptHistoryRow; known: KnownCorrection | undefined }) {
+  const note = known === "unread" || !known ? null : known.correction, carried = known === "unread" || !known ? null : known.carriedPackages;
+  const outcome = note && countOutcomeWords(note);
+  return <>
+    {row.reversed ? <p className="mt-xs break-words text-control">Reversed{row.reversedAt ? ` ${formatVenueTime(row.reversedAt) ?? ""}` : ""}{note ? ` by ${correctorWords(note)}` : ""}</p> : null}
+    {note ? <p className="mt-xs break-words text-control">Why: {note.reason}</p> : null}
+    {outcome ? <p className="mt-xs text-control">{outcome}</p> : null}
+    {carried === null ? null : <p className="mt-xs text-control">{carriedCountWords(carried)}</p>}
+    {known === "unread" ? <p className="mt-xs text-control">{row.reversed ? "Who corrected this and why can’t load right now." : "Whether a count was carried over can’t load right now."}</p> : null}
+  </>;
 }
 
 function ReceiptCard({ receipt, view, onOpen, correct }: { receipt: HistoryReceipt; view: HistoryView; onOpen: (receiptId: string) => void; correct: (row: ReceiptHistoryRow) => ReactNode }) {
@@ -24,7 +38,7 @@ function ReceiptCard({ receipt, view, onOpen, correct }: { receipt: HistoryRecei
       {receipt.lines.length > 1 ? `${row.producerName} ${row.wineName} · ` : ""}{row.packageCount} {row.packageCount === 1 ? "package" : "packages"} of {row.packageVolumeMl} ml · {vintage(row)}</p>)}
     <p className="mt-xs text-control text-grey">Received {formatVenueTime(first.receivedAt) ?? "at an unknown time"}</p>
     {costs ? <Cost costs={costs} /> : null}
-    {first.reversed ? <p className="mt-xs text-control">Reversed{first.reversedAt ? ` ${formatVenueTime(first.reversedAt) ?? ""}` : ""}</p> : null}
+    <Correction row={first} known={view.corrections.get(receipt.receiptId)} />
     <div className="flex flex-wrap gap-x-md">
       {replacedBy ? <button type="button" className={LINK} onClick={() => onOpen(replacedBy)}>Replaced by a later receipt</button> : null}
       {corrects ? <button type="button" className={LINK} onClick={() => onOpen(corrects)}>Corrects an earlier receipt</button> : null}

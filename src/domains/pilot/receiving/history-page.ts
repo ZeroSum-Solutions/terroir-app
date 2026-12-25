@@ -2,6 +2,7 @@ import { z } from "zod";
 import { receiptCostSchema } from "./cost";
 import { historyRowSchema } from "./history";
 import { historySearchPatterns, historySearchWords } from "./history-search";
+import { receiptCorrectionsSchema } from "./receipt-corrections";
 import { receivingId, receivingScopeSchema } from "./review-draft";
 import type { PilotScope } from "./types";
 
@@ -120,5 +121,7 @@ export const receiptHistoryPageSchema = z.strictObject({
   nextCursor: z.string().min(1).max(400).nullable(),
   /** Absent for a person who may not see costs. Null when they may, but the costs could not be read. */
   costs: z.array(receiptCostViewSchema).nullable().optional(),
+  /** Absent when nothing on this page was corrected. Null when something was, but who corrected it and why could not be read. */
+  corrections: receiptCorrectionsSchema.nullable().optional(),
 });
 export type ReceiptHistoryPage = z.infer<typeof receiptHistoryPageSchema>;

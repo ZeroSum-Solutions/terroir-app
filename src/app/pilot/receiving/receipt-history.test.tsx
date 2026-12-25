@@ -59,6 +59,23 @@ describe("past receipts", () => {
     expect(document.activeElement?.id).toBe(`receipt-${id(4)}`); expect(named(box, "Show older receipts")).toBeUndefined(); expect(box.textContent).toContain("Showing all 4 receipts.");
   });
 
+  it("shows who corrected a receipt, why, and what became of its count", async () => {
+    const gone = { reversed: true, reversedAt: "2026-10-12T00:00:00+00:00", correctionEventId: id(70) };
+    const note = { receiptId: id(5), correctedAt: "2026-10-12T00:00:00+00:00", reason: "Typed eight, six came", self: true, role: "receiver" as const, email: null, replacedBy: id(6), countedPackages: 6, countKept: true };
+    history = () => Response.json(page([row(6, { correctsReceiptId: id(5) }), row(5, gone), row(4, gone), row(3, gone)], { replacements: [{ receiptId: id(5), replacedBy: id(6) }],
+      corrections: { corrections: [note, { ...note, receiptId: id(4), self: false, countKept: false, countedPackages: 1 }, { ...note, receiptId: id(3), self: false, email: "one@example.test", replacedBy: null, countKept: false }], carried: [{ receiptId: id(6), countedPackages: 6 }] } }));
+    const { box } = await open(), card = (n: number) => box.querySelector(`#receipt-${id(n)}`)!.closest("article")!.textContent!;
+    expect(card(6)).toContain("The earlier count of 6 packages was carried over to this receipt.");
+    expect(card(5)).toMatch(/Reversed .* by you/); expect(card(5)).toContain("Why: Typed eight, six came"); expect(card(5)).toContain("It had been counted at 6 packages. That count was carried over");
+    expect(card(4)).toMatch(/by a receiver/); expect(card(4)).toContain("counted at 1 package. That count was set aside, so the replacement needed its own count.");
+    expect(card(3)).toMatch(/by one@example\.test/); expect(card(3)).toContain("That count was set aside.");
+  });
+
+  it("says when the corrections can't load, and never shows them as absent", async () => {
+    history = () => Response.json(page([row(5, { reversed: true, reversedAt: "2026-10-12T00:00:00+00:00", correctionEventId: id(70) }), row(4)], { corrections: null }));
+    const { box } = await open(); expect(box.textContent?.match(/Who corrected this and why can’t load right now\./g)).toHaveLength(1);
+  });
+
   it("keeps what is loaded when an older page fails, and tries that page again", async () => {
     let fail = true; history = (params) => !params.get("cursor") ? Response.json(page([row(6)], { nextCursor: "older" })) : fail ? Response.json({}, { status: 503 }) : Response.json(page([row(5)]));
     const { box } = await open(); await click(box, "Show older receipts");

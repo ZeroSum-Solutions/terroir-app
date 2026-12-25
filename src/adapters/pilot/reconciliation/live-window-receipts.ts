@@ -8,6 +8,8 @@ export type LotReceipt = {
   packageId: string;
   receivedMicros: bigint;
   packages: number;
+  /** Where the receipt put it. A delivery is taken back only when all of it stands here. */
+  homePlace: string;
   /** True only when one receive movement states this lot's quantity, so the calculation counts it. */
   recorded: boolean;
   reversedMicros: bigint | null;
@@ -34,7 +36,7 @@ export function buildLotReceipts(
     const reversal = found[0] && reversals.get(found[0].id);
     const list = byPackage.get(lot.package_id) ?? [];
     list.push({
-      lotId: lot.id, packageId: lot.package_id, packages: line.received_packages,
+      lotId: lot.id, packageId: lot.package_id, packages: line.received_packages, homePlace: line.receipt.destination_location_id,
       receivedMicros: micros(parseInstant(found[0]?.occurred_at ?? line.receipt.received_at)),
       recorded: found.length === 1 && linesByReceipt.get(line.receipt_id)!.size === 1,
       reversedMicros: reversal ? micros(parseInstant(reversal.occurred_at)) : null,

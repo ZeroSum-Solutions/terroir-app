@@ -2,17 +2,19 @@ import { createClient } from "@/lib/supabase/server";
 import { NO_STORE, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
 import { createAuthorityAdapter, ReceivingAdapterError, type ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { maySeeReceiptCosts, readReceiptCosts } from "@/adapters/pilot/receipt-costs";
+import { readReceiptCorrections } from "@/adapters/pilot/receipt-corrections";
 import { readReceiptPage, SEARCH_TOO_LONG } from "@/adapters/pilot/receiving-history";
 import { HISTORY_SEARCH_TOO_LONG, parseHistoryRequest } from "@/domains/pilot/receiving/history-page";
+import { receiptsWithCorrections } from "@/domains/pilot/receiving/receipt-corrections";
 import { safeErrorCode, safeErrorName } from "@/lib/observability/failure-report";
 import { noteFailure } from "@/lib/observability/note-failure";
 
-/** The page still goes out without costs, so the failure record, kept for 5xx answers only, would never show this. No message: it may carry identifiers. */
-function costsUnread(error: unknown): null {
+/** The page still goes out without them, so the failure record, kept for 5xx answers only, would never show this. No message: it may carry identifiers. */
+const unread = (what: "cost" | "correction") => (error: unknown): null => {
   noteFailure(error);
-  console.error("[pilot/receiving/history] cost read failed", { name: safeErrorName(error), code: safeErrorCode(error) });
+  console.error(`[pilot/receiving/history] ${what} read failed`, { name: safeErrorName(error), code: safeErrorCode(error) });
   return null;
-}
+};
 
 /** One page of past receipts, newest first, with what this person may do here. */
 export async function GET(request: Request): Promise<Response> {
@@ -32,9 +34,10 @@ export async function GET(request: Request): Promise<Response> {
       if (final.actorId !== resolution.actorId || final.context.businessId !== businessId || final.context.venueId !== venueId) return pilotJson("Pilot access is not assigned.", 403);
     }
     // Without the right there is no costs key at all. With it, a failed cost read must not take corrections away: it is null.
-    const costs = seeCosts ? { costs: await readReceiptCosts(client, scope, page.rows).catch(costsUnread) } : {};
+    const costs = seeCosts ? { costs: await readReceiptCosts(client, scope, page.rows).catch(unread("cost")) } : {};
+    const corrections = receiptsWithCorrections(page.rows).length ? { corrections: await readReceiptCorrections(client, scope, page.rows).catch(unread("correction")) } : {};
     return Response.json({ scope: { actorUserId: resolution.actorUserId, businessId, venueId },
-      permissions: { canReceive: receive.allowed, canCorrect: correct.allowed, canReplace: replace.allowed }, ...page, ...costs }, { headers: NO_STORE });
+      permissions: { canReceive: receive.allowed, canCorrect: correct.allowed, canReplace: replace.allowed }, ...page, ...costs, ...corrections }, { headers: NO_STORE });
   } catch (error) {
     if (error instanceof ReceivingAdapterError && error.message === SEARCH_TOO_LONG) return pilotJson(HISTORY_SEARCH_TOO_LONG, 400);
     noteFailure(error); return pilotJson("Receipt history is temporarily unavailable.", 503);

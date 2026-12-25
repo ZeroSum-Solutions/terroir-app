@@ -23051,3 +23051,720 @@ comment on function public.pilot_read_operation(uuid,uuid,uuid) is
  'the write itself needs none, and a kind that is closed today. No caller may take a new key or call the entry lost on it; only send '
  'the same entry again under the same key. If that is refused, the entry stays unresolved, never lost.';
 notify pgrst,'reload schema';
+
+-- === 0191_count_moved_stock.sql ===
+-- 0191: a sealed count is refused when it can no longer be true.
+-- 1. Stock of the same package at the same place moved after the count began, outside the counted deliveries (another
+--    delivery recorded or reversed, a bottle opened, written off or moved, a count of a neighbouring delivery). The count's
+--    own numbers still pass their own checks, so sending it would add the moved bottles a second time.
+-- 2. A newer count of the same delivery at that place stands, including one that found no difference and posted nothing.
+--    An assistant count that was undone, and the count that undid it, do not stand (the same rule as 0187).
+-- Both leave nothing behind: no key kept, the session still open. The person starts a new count and sends a corrected number.
+-- When the session began, one row keeps what the check later compares: the posting version of every other lot of the counted
+-- packages at the counted places, and which counts of the counted deliveries stood, by session. Later the count is refused
+-- when a count stands that is not among them. Their number would not do: a count that stood then can be undone since, and a
+-- newer one would take its place in the number. A posting version only rises when something is posted, and it is read under
+-- the venue lock that begin and every stock command take, so no clock is involved: a writer that took its time before it
+-- waited for the lock, or stamped it earlier than the count began, is still seen.
+-- Every session begun from now on gets its row, also one begun with a version 1 command: that one can hold deliveries too,
+-- and a version 2 count can finish it.
+-- The check runs after the 0168 command, which answers first for a wrong account, an invalid command, a used key or a replay;
+-- when it refuses, everything that command wrote is undone with it. A session begun before 0191 has no row and is passed on untouched.
+create table public.pilot_count_baselines (
+ session_id uuid primary key,owner_tenant_id uuid not null,outside jsonb not null,standing uuid[] not null,
+ foreign key(session_id,owner_tenant_id) references public.pilot_count_sessions(id,owner_tenant_id) on delete restrict
+);
+create trigger pilot_count_baselines_immutable before update or delete on public.pilot_count_baselines for each row execute function stock_internal.immutable_history();
+alter table public.pilot_count_baselines enable row level security;
+revoke all on public.pilot_count_baselines from public,anon,authenticated,service_role;
+
+-- Other lots of the counted packages at the counted places, with the posting version of each.
+create function stock_internal.count_outside(p_session uuid) returns jsonb language sql stable set search_path='' as $$
+ select coalesce(jsonb_object_agg(b.lot_id::text||':'||b.account_id::text,b.posting_version),'{}'::jsonb)
+ from public.stock_balances b join public.stock_lots o on o.id=b.lot_id
+ where (o.package_id,b.account_id) in (select l.package_id,s.account_id from public.pilot_count_lot_snapshots s join public.stock_lots l on l.id=s.lot_id where s.session_id=p_session)
+ and not exists(select 1 from public.pilot_count_lot_snapshots t where t.session_id=p_session and t.lot_id=b.lot_id and t.account_id=b.account_id) $$;
+-- The other sessions whose count holds one of this session's deliveries and stands.
+create function stock_internal.count_standing(p_session uuid) returns uuid[] language sql stable set search_path='' as $$
+ select coalesce(array_agg(distinct r.session_id),'{}'::uuid[]) from public.pilot_count_lot_snapshots s
+ join public.pilot_count_lot_snapshots t on t.lot_id=s.lot_id and t.account_id=s.account_id and t.session_id<>s.session_id
+ join public.pilot_count_reconciliations r on r.session_id=t.session_id join public.stock_operations so on so.id=r.operation_id
+ where s.session_id=p_session
+ and not exists(select 1 from public.agent_proposals ap where ap.owner_tenant_id=so.owner_tenant_id and so.venue_id is not null and ap.venue_id=so.venue_id
+ and ap.kind='count.commit' and ap.undo_state='undone' and so.operation_key in (ap.operation_key,ap.undo_operation_key)) $$;
+revoke all on function stock_internal.count_outside(uuid),stock_internal.count_standing(uuid) from public,anon,authenticated,service_role;
+
+alter function public.pilot_begin_count(uuid,uuid,uuid,jsonb) set schema stock_internal;
+alter function stock_internal.pilot_begin_count(uuid,uuid,uuid,jsonb) rename to pilot_begin_count_before_moved_stock;
+revoke all on function stock_internal.pilot_begin_count_before_moved_stock(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+create function public.pilot_begin_count(p_tenant_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare result_value jsonb;
+begin
+ result_value:=stock_internal.pilot_begin_count_before_moved_stock(p_tenant_id,p_venue_id,p_operation_key,p_command);
+ if result_value->'replayed'='false'::jsonb then
+ insert into public.pilot_count_baselines values((result_value->>'sessionId')::uuid,p_tenant_id,
+ stock_internal.count_outside((result_value->>'sessionId')::uuid),stock_internal.count_standing((result_value->>'sessionId')::uuid));
+ end if;
+ return result_value;
+end $$;
+revoke all on function public.pilot_begin_count(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.pilot_begin_count(uuid,uuid,uuid,jsonb) to authenticated;
+
+alter function public.pilot_commit_count(uuid,uuid,uuid,jsonb) set schema stock_internal;
+alter function stock_internal.pilot_commit_count(uuid,uuid,uuid,jsonb) rename to pilot_commit_count_before_moved_stock;
+revoke all on function stock_internal.pilot_commit_count_before_moved_stock(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+create function public.pilot_commit_count(p_tenant_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare result_value jsonb;base public.pilot_count_baselines%rowtype;
+begin
+ result_value:=stock_internal.pilot_commit_count_before_moved_stock(p_tenant_id,p_venue_id,p_operation_key,p_command);
+ if result_value->'replayed'='false'::jsonb then
+ select * into base from public.pilot_count_baselines where session_id=(p_command->>'sessionId')::uuid;
+ if found then
+ if not (stock_internal.count_standing(base.session_id) <@ base.standing) then raise exception using errcode='PT409',message='PHYSICAL_COUNT_SUPERSEDED'; end if;
+ if stock_internal.count_outside(base.session_id) is distinct from base.outside then raise exception using errcode='PT409',message='PHYSICAL_COUNT_STOCK_MOVED'; end if;
+ end if; end if;
+ return result_value;
+end $$;
+revoke all on function public.pilot_commit_count(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.pilot_commit_count(uuid,uuid,uuid,jsonb) to authenticated;
+notify pgrst,'reload schema';
+
+-- === 0192_receive_account_unit.sql ===
+-- 0192: a delivery is received against the business's package account for the outside, whichever outside account was made first.
+-- Opening a bottle makes a second outside account for the business, counted in millilitres. The receiving command picked
+-- "the" outside account without its unit and without an order, so it could take the millilitre one and the delivery's postings
+-- were refused (or a correction could not be made). The only change to the command is the unit in that one lookup; the body is
+-- the one 0153 made and the signature, locks, security definer, empty search path and rights are unchanged (create or replace
+-- keeps the rights). The public command still wraps it as 0155 and 0164 left it.
+create or replace function stock_internal.pilot_commit_receipt_v1(p_business_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare
+  actor uuid; g public.scope_grants%rowtype; old_op public.stock_operations%rowtype;
+  command_kind text; normalized jsonb; payload jsonb; payload_hash bytea;
+  approval uuid; package uuid; packages bigint; cost bigint; currency_code text; with_cost boolean;
+  target_receipt uuid; reason text; source text; snapshot jsonb; volume integer;
+  op_id uuid:=gen_random_uuid(); receipt_id uuid; line_id uuid; disposition_id uuid; lot_id uuid;
+  receive_id uuid; reverse_id uuid; orig public.stock_movements%rowtype;
+  location_id uuid; physical_id uuid; boundary_id uuid; chosen_id uuid;
+  result_value jsonb; at_time timestamptz:=clock_timestamp(); rec record; ids uuid[];
+begin
+  if auth.role() is distinct from 'authenticated' or auth.uid() is null then
+    raise exception using errcode='42501',message='STOCK_AUTH_REQUIRED';
+  end if;
+  if current_setting('transaction_isolation')<>'read committed' then
+    raise exception using errcode='22023',message='STOCK_ISOLATION_UNSUPPORTED';
+  end if;
+  if p_business_id is null or p_venue_id is null or p_operation_key is null
+    or jsonb_typeof(p_command) is distinct from 'object'
+    or p_command->'version' is distinct from '1'::jsonb
+    or p_command->>'kind' not in ('receive','reverse','replace') or p_command->>'kind' is null then
+    raise exception using errcode='22023',message='STOCK_COMMAND_INVALID';
+  end if;
+  command_kind:=p_command->>'kind'; source:=p_command->>'source_ref'; reason:=p_command->>'reason';
+  if jsonb_typeof(p_command->'source_ref') is distinct from 'string' or source<>btrim(source)
+    or char_length(source) not between 1 and 400 or source ~ '[[:cntrl:]]'
+    or exists(select 1 from jsonb_object_keys(p_command) k where k<>all(case command_kind
+      when 'receive' then array['version','kind','approval_id','package_id','package_count','source_ref','cost']
+      when 'reverse' then array['version','kind','receipt_id','source_ref','reason']
+      else array['version','kind','receipt_id','reason','approval_id','package_id','package_count','source_ref','cost'] end)) then
+    raise exception using errcode='22023',message='STOCK_COMMAND_INVALID';
+  end if;
+  normalized:=jsonb_build_object('version',1,'kind',command_kind,'source_ref',source);
+  if command_kind in ('reverse','replace') then
+    if jsonb_typeof(p_command->'receipt_id') is distinct from 'string'
+      or jsonb_typeof(p_command->'reason') is distinct from 'string'
+      or reason<>btrim(reason) or char_length(reason) not between 1 and 1000 or reason ~ '[[:cntrl:]]' then
+      raise exception using errcode='22023',message='STOCK_COMMAND_INVALID';
+    end if;
+    begin target_receipt:=(p_command->>'receipt_id')::uuid;
+    exception when invalid_text_representation then raise exception using errcode='22023',message='STOCK_COMMAND_INVALID'; end;
+    normalized:=normalized||jsonb_build_object('receipt_id',target_receipt,'reason',reason);
+  end if;
+  with_cost:=command_kind<>'reverse' and p_command ? 'cost' and p_command->'cost'<>'null'::jsonb;
+  if command_kind<>'reverse' then
+    if jsonb_typeof(p_command->'approval_id') is distinct from 'string' or jsonb_typeof(p_command->'package_id') is distinct from 'string'
+      or jsonb_typeof(p_command->'package_count') is distinct from 'string'
+      or (p_command->>'package_count') !~ '^[1-9][0-9]{0,9}$' then
+      raise exception using errcode='22023',message='STOCK_COMMAND_INVALID';
+    end if;
+    begin approval:=(p_command->>'approval_id')::uuid; package:=(p_command->>'package_id')::uuid;
+      packages:=(p_command->>'package_count')::bigint;
+    exception when invalid_text_representation or numeric_value_out_of_range then raise exception using errcode='22023',message='STOCK_COMMAND_INVALID'; end;
+    if packages>2147483647 then raise exception using errcode='22023',message='STOCK_COMMAND_INVALID'; end if;
+    normalized:=normalized||jsonb_build_object('approval_id',approval,'package_id',package,'package_count',packages::text);
+    if with_cost then
+      if jsonb_typeof(p_command->'cost') is distinct from 'object'
+        or jsonb_typeof(p_command->'cost'->'cost_minor') is distinct from 'string'
+        or (p_command->'cost'->>'cost_minor') !~ '^(0|[1-9][0-9]{0,18})$'
+        or jsonb_typeof(p_command->'cost'->'currency') is distinct from 'string'
+        or (p_command->'cost'->>'currency') !~ '^[A-Z]{3}$'
+        or exists(select 1 from jsonb_object_keys(p_command->'cost') k where k not in ('cost_minor','currency')) then
+        raise exception using errcode='22023',message='STOCK_COMMAND_INVALID';
+      end if;
+      begin cost:=(p_command->'cost'->>'cost_minor')::bigint;
+      exception when numeric_value_out_of_range then raise exception using errcode='22023',message='STOCK_COMMAND_INVALID'; end;
+      currency_code:=p_command->'cost'->>'currency';
+      normalized:=normalized||jsonb_build_object('cost',jsonb_build_object('cost_minor',cost::text,'currency',currency_code));
+    else normalized:=normalized||jsonb_build_object('cost',null); end if;
+  end if;
+  actor:=scope_internal.current_actor_id();
+  select sg.* into g from public.scope_grants sg where sg.actor_id=actor and sg.tenant_id=p_business_id
+    and sg.revoked_at is null and (sg.scope_kind='business_all' or (sg.scope_kind='venue' and sg.venue_id=p_venue_id))
+    and (command_kind='reverse' or sg.can_receive) and (command_kind='receive' or sg.can_correct)
+    and (not with_cost or (sg.enter_cost and sg.view_cost))
+    order by case when sg.scope_kind='venue' then 0 else 1 end,sg.id limit 1 for update;
+  if not found then raise exception using errcode='42501',message='STOCK_PERMISSION_DENIED'; end if;
+  -- Grant first, then tenant and venue. Tenant lock serializes shared boundary accounts.
+  perform 1 from public.tenants t join public.businesses b on b.id=t.id
+    where t.id=p_business_id and t.kind='business' and t.archived_at is null for update of t;
+  if not found then raise exception using errcode='42501',message='STOCK_PERMISSION_DENIED'; end if;
+  perform 1 from public.venues v where v.id=p_venue_id and v.business_id=p_business_id and v.archived_at is null for update;
+  if not found or scope_internal.current_actor_id() is distinct from actor then
+    raise exception using errcode='42501',message='STOCK_PERMISSION_DENIED';
+  end if;
+  payload:=jsonb_build_array(1,p_business_id,p_venue_id,actor,normalized);
+  payload_hash:=pg_catalog.sha256(pg_catalog.convert_to(payload::text,'UTF8'));
+  select * into old_op from public.stock_operations so where so.owner_tenant_id=p_business_id
+    and so.venue_id=p_venue_id and so.operation_key=p_operation_key;
+  if found then
+    if old_op.canonical_payload<>payload or old_op.payload_sha256<>payload_hash then
+      raise exception using errcode='23505',message='STOCK_OPERATION_CONFLICT';
+    end if;
+    return old_op.result;
+  end if;
+  if command_kind<>'reverse' then
+    perform 1 from public.pilot_packages p where p.id=package for update;
+    if not found then raise exception using errcode='22023',message='STOCK_APPROVAL_UNAVAILABLE'; end if;
+    perform 1 from public.pilot_catalog_approvals a where a.id=approval and a.package_id=package
+      and a.business_id=p_business_id and a.venue_id=p_venue_id and a.withdrawn_at is null
+      and a.effective_from<=current_date and (a.effective_to is null or a.effective_to>=current_date) for update;
+    if not found then raise exception using errcode='22023',message='STOCK_APPROVAL_UNAVAILABLE'; end if;
+    select p.volume_ml,jsonb_build_object('package_id',p.id,'package_kind',p.package_kind,'volume_ml',p.volume_ml,
+      'release_id',r.id,'wine_id',w.id,'producer_id',pr.id,'vintage_kind',r.vintage_kind,'vintage_year',r.vintage_year,
+      'wine_name',w.name,'producer_name',pr.name,'package_source_system',p.source_system,'package_source_id',p.source_id)
+      into volume,snapshot from public.pilot_packages p join public.pilot_releases r on r.id=p.release_id
+      join public.pilot_wines w on w.id=r.wine_id join public.pilot_producers pr on pr.id=w.producer_id where p.id=package;
+    receipt_id:=gen_random_uuid(); line_id:=gen_random_uuid(); disposition_id:=gen_random_uuid(); lot_id:=gen_random_uuid(); receive_id:=gen_random_uuid();
+  end if;
+  if command_kind<>'receive' then
+    select m.* into orig from public.stock_movements m where m.receipt_id=target_receipt and m.kind='receive'
+      and m.owner_tenant_id=p_business_id and m.venue_id=p_venue_id;
+    if not found then raise exception using errcode='22023',message='STOCK_RECEIPT_UNAVAILABLE'; end if;
+    perform 1 from public.stock_operations where id=orig.operation_id for update;
+    perform 1 from public.stock_movements where id=orig.id for update;
+    if exists(select 1 from public.stock_movements where reverses_movement_id=orig.id) then
+      raise exception using errcode='23505',message='STOCK_ALREADY_REVERSED';
+    end if;
+    reverse_id:=gen_random_uuid();
+    perform 1 from public.stock_lots l where l.id in(select p.lot_id from public.stock_postings p where p.movement_id=orig.id) order by l.id for update;
+  end if;
+  if command_kind<>'reverse' then
+    insert into public.custody_locations(tenant_id,venue_id,kind,name) values(p_business_id,p_venue_id,'venue','Venue stock')
+      on conflict (tenant_id,venue_id) where kind='venue' and parent_location_id is null do nothing;
+    select c.id into location_id from public.custody_locations c where c.tenant_id=p_business_id and c.venue_id=p_venue_id
+      and c.kind='venue' and c.parent_location_id is null and c.active;
+    if location_id is null then raise exception using errcode='22023',message='STOCK_LOCATION_UNAVAILABLE'; end if;
+    insert into public.stock_accounts(owner_tenant_id,custody_location_id,kind,unit_kind)
+      values(p_business_id,location_id,'available_sealed','package') on conflict do nothing;
+    insert into public.stock_accounts(owner_tenant_id,kind,unit_kind)
+      values(p_business_id,'external_receipt','package') on conflict do nothing;
+    select a.id into physical_id from public.stock_accounts a where a.owner_tenant_id=p_business_id and a.custody_location_id=location_id and a.kind='available_sealed' and a.active;
+    select a.id into boundary_id from public.stock_accounts a where a.owner_tenant_id=p_business_id and a.kind='external_receipt' and a.unit_kind='package' and a.active;
+    if physical_id is null or boundary_id is null then raise exception using errcode='22023',message='STOCK_ACCOUNT_UNAVAILABLE'; end if;
+  end if;
+  -- Lock all existing accounts before any balance rows, sorted identically for every command.
+  perform 1 from public.stock_accounts a where a.id in (physical_id,boundary_id)
+    or a.id in(select p.account_id from public.stock_postings p where p.movement_id=orig.id) order by a.id for update;
+  perform 1 from public.stock_balances b where b.lot_id in(select p.lot_id from public.stock_postings p where p.movement_id=orig.id)
+    order by b.account_id,b.lot_id for update;
+  if command_kind<>'receive' and exists(select 1 from public.stock_postings p join public.stock_accounts a on a.id=p.account_id
+    join public.custody_locations c on c.id=a.custody_location_id
+    left join public.stock_balances b on b.account_id=p.account_id and b.lot_id=p.lot_id
+    where p.movement_id=orig.id and (c.venue_id<>p_venue_id or c.tenant_id<>p_business_id or not c.active or not a.active
+      or b.quantity is null or b.quantity-p.quantity_delta<0)) then
+    raise exception using errcode='22023',message='STOCK_REVERSAL_UNAVAILABLE';
+  end if;
+  ids:=array_remove(array[reverse_id,receive_id],null);
+  result_value:=jsonb_build_object('version',1,'operation_id',op_id,'operation_key',p_operation_key,'kind',command_kind,
+    'receipt_id',receipt_id,'reversed_receipt_id',target_receipt,'event_ids',to_jsonb(ids),
+    'committed_at',to_char(at_time at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'));
+  insert into public.stock_operations values(op_id,p_business_id,p_venue_id,p_operation_key,actor,g.id,g.scope_kind,command_kind,1,payload,payload_hash,result_value,at_time);
+  if command_kind<>'reverse' then
+    insert into public.receipts values(receipt_id,p_business_id,p_venue_id,location_id,op_id,'manual_pilot',source,actor,at_time,target_receipt);
+    insert into public.receipt_lines(id,receipt_id,owner_tenant_id,venue_id,approval_id,received_package_id,received_packages,package_volume_ml,identity_snapshot)
+      values(line_id,receipt_id,p_business_id,p_venue_id,approval,package,packages,volume,snapshot);
+    insert into public.receipt_line_dispositions values(disposition_id,line_id,p_business_id,'accepted_available','sound',packages);
+    insert into public.stock_lots(id,owner_tenant_id,package_id,package_volume_ml,origin_disposition_id,condition_state,created_at)
+      values(lot_id,p_business_id,package,volume,disposition_id,'sound',at_time);
+    if with_cost then
+      insert into public.receipt_money_components(owner_tenant_id,receipt_id,receipt_line_id,component_kind,source_amount_text,amount_minor,currency,basis,
+        normalization_status,normalization_version,source_ref,recorded_by_actor_id,recorded_at)
+        values(p_business_id,receipt_id,line_id,'product',cost::text,cost,currency_code,'per_package','normalized','minor_integer_v1',source,actor,at_time);
+    end if;
+  end if;
+  if command_kind<>'receive' then
+    insert into public.stock_movements values(reverse_id,p_business_id,p_venue_id,op_id,target_receipt,'reverse',actor,g.id,g.scope_kind,at_time,source,orig.id,reason);
+    insert into public.stock_postings(movement_id,owner_tenant_id,lot_id,account_id,unit_kind,quantity_delta,posting_ordinal)
+      select reverse_id,p_business_id,p.lot_id,p.account_id,p.unit_kind,-p.quantity_delta,p.posting_ordinal from public.stock_postings p where p.movement_id=orig.id;
+  end if;
+  if command_kind<>'reverse' then
+    insert into public.stock_movements values(receive_id,p_business_id,p_venue_id,op_id,receipt_id,'receive',actor,g.id,g.scope_kind,at_time,source,null,null);
+    insert into public.stock_postings(movement_id,owner_tenant_id,lot_id,account_id,unit_kind,quantity_delta,posting_ordinal) values
+      (receive_id,p_business_id,lot_id,physical_id,'package',packages,1),
+      (receive_id,p_business_id,lot_id,boundary_id,'package',-packages,2);
+  end if;
+  for rec in select p.owner_tenant_id,p.lot_id,p.account_id,p.unit_kind,sum(p.quantity_delta)::bigint as delta,count(*) as increments
+    from public.stock_postings p where p.movement_id=any(ids) group by p.owner_tenant_id,p.lot_id,p.account_id,p.unit_kind order by p.account_id,p.lot_id loop
+    insert into public.stock_balances values(rec.owner_tenant_id,rec.lot_id,rec.account_id,rec.unit_kind,rec.delta,rec.increments,at_time)
+      on conflict on constraint stock_balances_pkey do update set quantity=public.stock_balances.quantity+excluded.quantity,
+        posting_version=public.stock_balances.posting_version+excluded.posting_version,updated_at=excluded.updated_at;
+  end loop;
+  perform stock_internal.check_operation(op_id);
+  return result_value;
+end $$;
+notify pgrst,'reload schema';
+
+-- === 0193_correct_before_count.sql ===
+-- 0193: a delivery that a standing count includes is not taken back or replaced.
+-- A person's correction of a delivery (reverse or replace) retires its bottles. A count of those bottles that stands would then
+-- stand on bottles that are gone, and "six received, six counted, corrected to eight" ends with stock saying eight. The person
+-- counts the difference instead. The refusal is the code the screen already knows for a delivery that cannot be corrected,
+-- STOCK_REVERSAL_UNAVAILABLE, with its screen words; no screen changes. This is the safe default: if the owner would rather let
+-- a counted delivery be corrected, the correction would also have to restate the count, which needs a different design.
+-- A count stands unless it is an assistant count that was undone, or the count that undid it (the same rule as 0187 and 0191).
+-- A delivery is included when any session that holds one of its lots, or one of its bottles, has a count recorded that stands.
+-- The correction command runs first, so a wrong account, an invalid command, a used key and a replay are answered as before:
+-- a key answered before is answered again, also after a count. When the check refuses, everything the correction wrote is
+-- undone with it. The check runs after the correction took its locks, which include the venue row the count commit also takes.
+-- Known limit: a delivery that was counted and then replaced before this migration leaves a replacement no count includes,
+-- so it can still be corrected; counting it closes that.
+create function stock_internal.count_stands(p_operation uuid) returns boolean language sql stable set search_path='' as $$
+ select not exists(select 1 from public.stock_operations so join public.agent_proposals ap on ap.owner_tenant_id=so.owner_tenant_id
+ and so.venue_id is not null and ap.venue_id=so.venue_id and ap.kind='count.commit' and ap.undo_state='undone'
+ and so.operation_key in (ap.operation_key,ap.undo_operation_key) where so.id=p_operation) $$;
+create function stock_internal.receipt_counted(p_tenant uuid,p_receipt uuid) returns boolean language sql stable set search_path='' as $$
+ select exists(select 1 from public.pilot_count_reconciliations r where stock_internal.count_stands(r.operation_id)
+ and exists(select 1 from public.stock_lots l join public.receipt_line_dispositions d on d.id=l.origin_disposition_id
+ join public.receipt_lines rl on rl.id=d.receipt_line_id
+ where rl.receipt_id=p_receipt and rl.owner_tenant_id=p_tenant and l.owner_tenant_id=p_tenant
+ and (exists(select 1 from public.pilot_count_lot_snapshots s where s.session_id=r.session_id and s.lot_id=l.id)
+ or exists(select 1 from public.pilot_count_bottle_snapshots s join public.physical_bottles b on b.id=s.bottle_id
+ where s.session_id=r.session_id and b.lot_id=l.id)))) $$;
+revoke all on function stock_internal.count_stands(uuid),stock_internal.receipt_counted(uuid,uuid) from public,anon,authenticated,service_role;
+
+alter function public.pilot_commit_receipt(uuid,uuid,uuid,jsonb) set schema stock_internal;
+alter function stock_internal.pilot_commit_receipt(uuid,uuid,uuid,jsonb) rename to pilot_commit_receipt_before_counted_delivery;
+revoke all on function stock_internal.pilot_commit_receipt_before_counted_delivery(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+create function public.pilot_commit_receipt(p_business_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare result_value jsonb;known boolean;
+begin
+ -- A reverse or replace takes the same locks as the command it wraps, in the same order (the person's grants as 0164 takes them,
+ -- the business, the venue), before this function looks at whether its key was used. A retry of a correction that is still running
+ -- waits here for the first call to end, then sees its key and gets the stored answer, whatever was counted in between. The same
+ -- order keeps two corrections from waiting on each other. A person with no right to correct at this place locks no business or
+ -- venue here and is refused by the command itself.
+ if p_command->>'kind' in ('reverse','replace') then
+  perform stock_internal.lock_receiving_authority(p_business_id,p_venue_id);
+  if exists(select 1 from public.scope_grants sg where sg.actor_id=scope_internal.current_actor_id() and sg.tenant_id=p_business_id
+   and sg.revoked_at is null and sg.can_correct and (sg.scope_kind='business_all' or (sg.scope_kind='venue' and sg.venue_id=p_venue_id))) then
+   perform 1 from public.tenants t join public.businesses b on b.id=t.id
+    where t.id=p_business_id and t.kind='business' and t.archived_at is null for update of t;
+   if found then
+    perform 1 from public.venues v where v.id=p_venue_id and v.business_id=p_business_id and v.archived_at is null for update;
+   end if;
+  end if;
+ end if;
+ -- A key recorded before this call is a replay: its first answer stands, whatever was counted since.
+ known:=exists(select 1 from public.stock_operations so where so.owner_tenant_id=p_business_id and so.venue_id=p_venue_id and so.operation_key=p_operation_key);
+ result_value:=stock_internal.pilot_commit_receipt_before_counted_delivery(p_business_id,p_venue_id,p_operation_key,p_command);
+ if not known and p_command->>'kind' in ('reverse','replace')
+ and stock_internal.receipt_counted(p_business_id,(p_command->>'receipt_id')::uuid) then
+ raise exception using errcode='22023',message='STOCK_REVERSAL_UNAVAILABLE'; end if;
+ return result_value;
+end $$;
+revoke all on function public.pilot_commit_receipt(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.pilot_commit_receipt(uuid,uuid,uuid,jsonb) to authenticated;
+
+-- The assistant's own undo of a delivery, and the flag that offers it, see a person's count as closing the delivery too.
+alter function agent_internal.receipt_counted(uuid,uuid) rename to receipt_counted_before_person_count;
+create function agent_internal.receipt_counted(t uuid,receipt uuid) returns boolean
+language sql stable security definer set search_path='' as $$
+ select agent_internal.receipt_counted_before_person_count(t,receipt) or stock_internal.receipt_counted(t,receipt) $$;
+revoke all on function agent_internal.receipt_counted_before_person_count(uuid,uuid),agent_internal.receipt_counted(uuid,uuid) from public,anon,authenticated,service_role;
+notify pgrst,'reload schema';
+
+-- === 0194_count_reversed_delivery.sql ===
+-- 0194: a count is refused when it would add bottles to a delivery that was taken back or replaced.
+-- A correction retires the bottles of a delivery and zeroes its stock, but a count sent for it afterwards (from a stale
+-- plan, or straight to the API) could raise it from zero again: bottles of a delivery that no longer exists. A count that
+-- lowers it, or finds it at zero, is still recorded: it adds nothing. A replacement delivery and a delivery that stands count as before.
+-- The check runs after the count command it wraps (0191, which wraps 0168), so a wrong account, an invalid command, a used key,
+-- a replay and the 0191 refusals are answered first, and when it refuses everything that command wrote is undone with it:
+-- no key is kept and the session stays open. A replayed key returns its first answer.
+-- The code is PHYSICAL_COUNT_DELIVERY_REVERSED, 22023 like the other refusals that are not about a stale snapshot.
+create function stock_internal.lot_delivery_reversed(p_lot uuid) returns boolean language sql stable set search_path='' as $$
+ select exists(select 1 from public.stock_lots l join public.receipt_line_dispositions d on d.id=l.origin_disposition_id
+ join public.receipt_lines rl on rl.id=d.receipt_line_id
+ join public.stock_movements m on m.receipt_id=rl.receipt_id and m.owner_tenant_id=l.owner_tenant_id and m.kind='receive'
+ join public.stock_movements r on r.reverses_movement_id=m.id and r.owner_tenant_id=m.owner_tenant_id
+ where l.id=p_lot) $$;
+revoke all on function stock_internal.lot_delivery_reversed(uuid) from public,anon,authenticated,service_role;
+
+alter function public.pilot_commit_count(uuid,uuid,uuid,jsonb) set schema stock_internal;
+alter function stock_internal.pilot_commit_count(uuid,uuid,uuid,jsonb) rename to pilot_commit_count_before_reversed_delivery;
+revoke all on function stock_internal.pilot_commit_count_before_reversed_delivery(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+create function public.pilot_commit_count(p_tenant_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare result_value jsonb;
+begin
+ result_value:=stock_internal.pilot_commit_count_before_reversed_delivery(p_tenant_id,p_venue_id,p_operation_key,p_command);
+ if result_value->'replayed'='false'::jsonb and exists(select 1 from public.stock_operations so
+ join public.stock_movements m on m.operation_id=so.id and m.owner_tenant_id=so.owner_tenant_id and m.kind='count'
+ join public.stock_postings p on p.movement_id=m.id and p.owner_tenant_id=m.owner_tenant_id and p.quantity_delta>0
+ join public.stock_accounts a on a.id=p.account_id and a.kind<>'external_receipt'
+ where so.owner_tenant_id=p_tenant_id and so.venue_id is not distinct from p_venue_id and so.operation_key=p_operation_key
+ and stock_internal.lot_delivery_reversed(p.lot_id)) then
+ raise exception using errcode='22023',message='PHYSICAL_COUNT_DELIVERY_REVERSED'; end if;
+ return result_value;
+end $$;
+revoke all on function public.pilot_commit_count(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.pilot_commit_count(uuid,uuid,uuid,jsonb) to authenticated;
+notify pgrst,'reload schema';
+
+-- === 0195_undo_after_other_place.sql ===
+-- 0195: an assistant's count is not undone after a later count found the same delivery at another place.
+-- The undo (0172) puts the counted place back to the quantity it had before the assistant's count, once nothing at that place was
+-- touched since. A person who counted the same delivery at another place afterwards may have found there the bottles the assistant
+-- took away, so the undo would count them twice. The first place is untouched in that case, so the 0172 check does not see it.
+-- The undo is refused while a count of the same delivery at another place stands that was recorded after the assistant's count.
+-- A count stands unless it is an assistant count that was undone, or the count that undid it (the same rule as 0187, 0191 and 0193).
+-- Order is the commit stamp of the two operations. It is taken from the clock after the venue lock, which every count command takes,
+-- so the stamps follow the order the commands ran in. A bottle count and a sealed count both count; the assistant's own count and
+-- its undo are at its own places and never count. A count recorded before the assistant's count is not touched by this check, and
+-- neither is one the 0172 check already sees: a count of the same bottle, or any count at a place whose sealed bottles the assistant
+-- counted. The place of an open bottle is not such a place: a sealed count there may have found what was taken away elsewhere.
+-- The 0172 function keeps its name and answers first: this one only adds a condition, so the view that offers the undo, the flag
+-- that says it can be done and the undo command itself all see it. The undo command refuses with AGENT_COUNT_UNDO_UNAVAILABLE,
+-- the same code and screen words as every other undo that is no longer possible. A proposal that already answered an undo is
+-- answered again before this check runs.
+-- The deliveries an assistant's count counted, and where: the sealed lot and place pairs of its basis, and the lot and current place
+-- of each open bottle in it (a bottle count does not move the bottle, so its place is where it was counted).
+create function agent_internal.count_basis_places(p public.agent_proposals) returns table(lot_id uuid,place_id uuid)
+language sql stable security definer set search_path='' as $$
+ select (x->>'lotId')::uuid,(x->>'custodyLocationId')::uuid from jsonb_array_elements(coalesce(p.basis->'lots','[]'::jsonb)) x
+ union
+ select b.lot_id,b.custody_location_id from jsonb_array_elements(coalesce(p.basis->'bottles','[]'::jsonb)) y
+ join public.physical_bottles b on b.id=(y->>'bottleId')::uuid and b.owner_tenant_id=p.owner_tenant_id $$;
+create function agent_internal.count_other_place(p public.agent_proposals) returns boolean
+language sql stable security definer set search_path='' as $$
+ select exists(select 1 from public.stock_operations o
+  join (select distinct c.lot_id from agent_internal.count_basis_places(p) c) x on true
+  join public.physical_stock_events e on e.owner_tenant_id=o.owner_tenant_id and e.lot_id=x.lot_id
+   and e.event_kind in ('sealed_count','count')
+  join public.stock_operations eo on eo.id=e.operation_id and eo.owner_tenant_id=e.owner_tenant_id
+  where o.owner_tenant_id=p.owner_tenant_id and o.venue_id=p.venue_id and o.operation_key=p.operation_key
+  and eo.committed_at>o.committed_at
+  and not (e.event_kind='count' and exists(select 1 from jsonb_array_elements(coalesce(p.basis->'bottles','[]'::jsonb)) y where (y->>'bottleId')::uuid=e.bottle_id))
+  and not exists(select 1 from jsonb_array_elements(coalesce(p.basis->'lots','[]'::jsonb)) z where (z->>'lotId')::uuid=e.lot_id and (z->>'custodyLocationId')::uuid=e.custody_location_id)
+  and stock_internal.count_stands(eo.id)) $$;
+-- The undo of a count would put its places back to what they held, which raises a delivery from zero when the assistant counted one
+-- that was taken back down to nothing; the count command refuses that (0194). The undo is closed for such a delivery too.
+create function agent_internal.count_reversed_delivery(p public.agent_proposals) returns boolean
+language sql stable security definer set search_path='' as $$
+ select exists(select 1 from agent_internal.count_basis_places(p) c where stock_internal.lot_delivery_reversed(c.lot_id)) $$;
+revoke all on function agent_internal.count_basis_places(public.agent_proposals),agent_internal.count_other_place(public.agent_proposals),agent_internal.count_reversed_delivery(public.agent_proposals) from public,anon,authenticated,service_role;
+
+alter function agent_internal.count_undo_eligible(public.agent_proposals) rename to count_undo_eligible_before_other_places;
+revoke all on function agent_internal.count_undo_eligible_before_other_places(public.agent_proposals) from public,anon,authenticated,service_role;
+create function agent_internal.count_undo_eligible(p public.agent_proposals) returns boolean
+language sql stable security definer set search_path='' as $$
+ select agent_internal.count_undo_eligible_before_other_places(p) and not agent_internal.count_other_place(p) and not agent_internal.count_reversed_delivery(p) $$;
+revoke all on function agent_internal.count_undo_eligible(public.agent_proposals) from public,anon,authenticated,service_role;
+notify pgrst,'reload schema';
+
+-- === 0196_ask_count_baseline.sql ===
+-- 0196: an assistant's count is not recorded when stock moved, or a newer count stood, between proposing and confirming it.
+-- The number is counted when the proposal is made, but its count session begins only when a person confirms it. 0191 compares
+-- stock with the start of the session, so it cannot see what happened in between: a delivery recorded meanwhile was added a
+-- second time, and a newer count that found no difference was overwritten. 0172 compares only the counted items themselves.
+-- The proposal now keeps the two facts 0191 keeps for a session, read under the venue lock when it is made: the posting version
+-- of every other lot of the counted packages at the counted places, and which counts of the counted deliveries stood, by
+-- session. Confirm compares them under the same lock before anything is written. A proposal that can no longer be true becomes
+-- stale, as one whose own bottles moved does already: no session, no stock change and no used key, and the event names the reason.
+-- A proposal made before 0196 has no row and is confirmed as before. Undo is not checked this way: it puts back the numbers
+-- from before the count, and is refused by its own rule once a counted item was touched.
+-- Needs 0191. The two reads in count_facts are those of stock_internal.count_outside and count_standing, over a proposal's
+-- lots in place of a session's: change them together.
+create table public.agent_count_baselines (
+ proposal_id uuid primary key,owner_tenant_id uuid not null,outside jsonb not null,standing uuid[] not null,
+ foreign key(proposal_id,owner_tenant_id) references public.agent_proposals(id,owner_tenant_id) on delete restrict
+);
+create trigger agent_count_baselines_immutable before update or delete on public.agent_count_baselines for each row execute function agent_internal.immutable_event();
+alter table public.agent_count_baselines enable row level security;
+revoke all on public.agent_count_baselines from public,anon,authenticated,service_role;
+
+create function agent_internal.count_facts(p public.agent_proposals,out outside jsonb,out standing uuid[]) language sql stable set search_path='' as $$
+ with counted as (select b.lot_id,b.account_id,l.package_id from jsonb_array_elements(p.basis->'lots') x
+  join public.stock_lots l on l.id=(x->>'lotId')::uuid and l.owner_tenant_id=p.owner_tenant_id
+  join public.stock_balances b on b.lot_id=l.id
+  join public.stock_accounts a on a.id=b.account_id and a.kind='available_sealed' and a.unit_kind='package' and a.custody_location_id=(x->>'custodyLocationId')::uuid)
+ select (select coalesce(jsonb_object_agg(b.lot_id::text||':'||b.account_id::text,b.posting_version),'{}'::jsonb)
+  from public.stock_balances b join public.stock_lots o on o.id=b.lot_id
+  where (o.package_id,b.account_id) in (select c.package_id,c.account_id from counted c)
+  and not exists(select 1 from counted c where c.lot_id=b.lot_id and c.account_id=b.account_id)),
+ (select coalesce(array_agg(distinct r.session_id),'{}'::uuid[]) from counted c
+  join public.pilot_count_lot_snapshots t on t.lot_id=c.lot_id and t.account_id=c.account_id
+  join public.pilot_count_reconciliations r on r.session_id=t.session_id join public.stock_operations so on so.id=r.operation_id
+  where not exists(select 1 from public.agent_proposals ap where ap.owner_tenant_id=so.owner_tenant_id and so.venue_id is not null and ap.venue_id=so.venue_id
+  and ap.kind='count.commit' and ap.undo_state='undone' and so.operation_key in (ap.operation_key,ap.undo_operation_key))) $$;
+
+alter function agent_internal.count_propose(uuid,uuid,uuid,jsonb,text,text) rename to count_propose_before_baseline;
+create function agent_internal.count_propose(p_business_id uuid,p_venue_id uuid,p_id uuid,p_payload jsonb,p_proposer text,p_agent_role text)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare known boolean;answer jsonb;
+begin
+ perform agent_internal.lock_venue_authority(p_business_id,p_venue_id);
+ -- A replay keeps the row of its first answer, and a proposal from before 0196 gets none now: it would be too young.
+ perform 1 from public.agent_proposals where id=p_id for update;
+ known:=found;
+ answer:=agent_internal.count_propose_before_baseline(p_business_id,p_venue_id,p_id,p_payload,p_proposer,p_agent_role);
+ if not known then
+  insert into public.agent_count_baselines select p.id,p.owner_tenant_id,f.outside,f.standing from public.agent_proposals p,agent_internal.count_facts(p) f where p.id=p_id;
+ end if;
+ return answer;
+end $$;
+
+alter function agent_internal.count_confirm(uuid,uuid,uuid,text) rename to count_confirm_before_baseline;
+create function agent_internal.count_confirm(p_business_id uuid,p_venue_id uuid,p_id uuid,p_digest text)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare au record;p public.agent_proposals%rowtype;base public.agent_count_baselines%rowtype;f record;reason text;
+begin
+ select * into au from agent_internal.lock_venue_authority(p_business_id,p_venue_id);
+ select * into p from public.agent_proposals where id=p_id for update;
+ -- Who may decide, and on which proposal, is answered before anything about stock, in the same words as before.
+ perform agent_internal.count_authorize(p,p_business_id,p_venue_id,au.actor_id,p_digest);
+ select * into base from public.agent_count_baselines where proposal_id=p_id;
+ if found and p.status='pending' then
+  select * into f from agent_internal.count_facts(p);
+  reason:=case when not (f.standing <@ base.standing) then 'PHYSICAL_COUNT_SUPERSEDED' when f.outside is distinct from base.outside then 'PHYSICAL_COUNT_STOCK_MOVED' end;
+  if reason is not null then
+   update public.agent_proposals set status='stale',decided_by_actor_id=au.actor_id,decided_at=clock_timestamp() where id=p.id returning * into p;
+   perform agent_internal.event(p,'stale',au.actor_id,jsonb_build_object('sqlstate','PT409','code',reason));
+   return agent_internal.count_view(p,true);
+  end if;
+ end if;
+ return agent_internal.count_confirm_before_baseline(p_business_id,p_venue_id,p_id,p_digest);
+end $$;
+revoke all on function agent_internal.count_facts(public.agent_proposals),agent_internal.count_propose(uuid,uuid,uuid,jsonb,text,text),
+ agent_internal.count_confirm(uuid,uuid,uuid,text) from public,anon,authenticated,service_role;
+notify pgrst,'reload schema';
+
+-- === 0197_correct_counted_delivery.sql ===
+-- 0197: a delivery that was counted can be corrected. Everything is added to the log; nothing in it is changed or removed.
+-- 0193 refused every correction of a counted delivery. This replaces that refusal; the rest of 0193 stays (its locks, and the
+-- assistant's own undo of a delivery, which stays closed once a delivery was counted).
+-- A correction of a counted delivery records up to three operations in one transaction, linked by the correction's key:
+--   count_set_aside  takes the count's difference out again, so the delivery is back at the packages it was received with;
+--   reverse/replace  the correction itself, unchanged, with its reason;
+--   count_carry      only when the same package replaces it: the new delivery is set to the number that was counted, because
+--                    people counted bottles and the paper was wrong. "Six received, six counted, corrected to eight" stays at six.
+--                    Its bottles are set up in the same step, so they can be served and counted at once. Zero keeps one retired
+--                    bottle, as a count to zero does: without it nobody could count a bottle that turns up later.
+-- Another wine or size starts at the corrected number and is not counted yet. A delivery taken back ends at zero.
+-- Still refused with STOCK_REVERSAL_UNAVAILABLE: a delivery with a bottle that was opened, used, written off or moved elsewhere.
+-- That is when taking the counts out does not leave exactly what was received, where it was received.
+-- Refused with the same code: a counted delivery whose last count is not the last thing that happened where its bottles stand. Another
+-- place was counted, or bottles left and came back. Whether such a count still says how many there are is not worked out from the
+-- log. The person counts the delivery where it stands, and the correction then goes through with that number.
+-- Known limit: when a count changed the number in another place and those bottles came home, the first rule keeps refusing.
+-- A replacement that carries a count is counted too: correcting it again sets the carried count aside in the same way.
+-- pilot_receipt_corrections reads who corrected a delivery, when, why, and what had been counted.
+alter table public.stock_operations drop constraint stock_operations_kind_check;
+alter table public.stock_operations add constraint stock_operations_kind_check check(kind in
+ ('receive','reverse','replace','physical_materialize','physical_service','physical_count','count_session',
+ 'collection_identity','collection_location','collection_move','collection_photo','personal_receive','pos_observe','pos_link',
+ 'pos_import','pos_import_v2','pos_mapping','venue_place_create','venue_sealed_move','bottle_disposal','pour_comp',
+ 'physical_materialize_batch','venue_sealed_batch_move','count_set_aside','count_carry'));
+
+-- The key of a count operation that belongs to a correction: fixed by the correction's key, so it can be made only once.
+create function stock_internal.count_correction_key(p_correction uuid,p_kind text) returns uuid language sql immutable set search_path='' as $$
+ select (substr(h,1,12)||'5'||substr(h,14,3)||'8'||substr(h,18,15))::uuid from (select pg_catalog.md5(p_correction::text||':'||p_kind) h) x $$;
+create function stock_internal.count_carried(p_tenant uuid,p_receipt uuid) returns boolean language sql stable set search_path='' as $$
+ select exists(select 1 from public.stock_movements m join public.stock_operations o on o.id=m.operation_id
+ where m.receipt_id=p_receipt and m.owner_tenant_id=p_tenant and m.kind='count' and o.kind='count_carry') $$;
+
+-- Writes one count_set_aside or count_carry. p_places: [{accountId,custodyLocationId,fromPackages,toPackages}], at least one.
+create function stock_internal.restate_count(p_tenant uuid,p_venue uuid,p_grant public.scope_grants,p_kind text,p_correction uuid,
+ p_receipt uuid,p_lot uuid,p_counted bigint,p_places jsonb) returns void language plpgsql set search_path='' as $$
+declare op uuid:=gen_random_uuid();op_key uuid:=stock_internal.count_correction_key(p_correction,p_kind);at_time timestamptz:=clock_timestamp();
+ command_value jsonb;boundary uuid;place jsonb;movement uuid;account uuid;delta bigint;version_before bigint;n integer:=0;
+begin
+ command_value:=jsonb_build_object('version',1,'kind',p_kind,'correctionKey',p_correction,'receiptId',p_receipt,'lotId',p_lot,'countedPackages',p_counted,
+ 'places',(select jsonb_agg(x-'accountId' order by position) from jsonb_array_elements(p_places) with ordinality e(x,position)));
+ perform stock_internal.save_physical_operation(op,p_tenant,p_venue,op_key,p_grant,p_kind,
+ stock_internal.command_payload(p_tenant,p_venue,p_grant.actor_id,command_value),
+ jsonb_build_object('version',1,'kind',p_kind,'operationKey',op_key,'actorId',p_grant.actor_id,'tenantId',p_tenant,'venueId',p_venue,'command',command_value,'replayed',false),at_time);
+ boundary:=stock_internal.account(p_tenant,null,'external_receipt','package');
+ for place in select x from jsonb_array_elements(p_places) with ordinality e(x,position) order by position loop
+ movement:=gen_random_uuid();account:=(place->>'accountId')::uuid;delta:=(place->>'toPackages')::bigint-(place->>'fromPackages')::bigint;
+ select posting_version into version_before from public.stock_balances where lot_id=p_lot and account_id=account;
+ insert into public.stock_movements values(movement,p_tenant,p_venue,op,p_receipt,'count',p_grant.actor_id,p_grant.id,p_grant.scope_kind,at_time,
+ case p_kind when 'count_carry' then 'Count carried over by a correction' else 'Count set aside by a correction' end,null,null);
+ if delta<>0 then
+ insert into public.stock_postings(movement_id,owner_tenant_id,lot_id,account_id,unit_kind,quantity_delta,posting_ordinal) values
+ (movement,p_tenant,p_lot,account,'package',delta,1),(movement,p_tenant,p_lot,boundary,'package',-delta,2);
+ perform stock_internal.project_movement(movement,at_time);end if;
+ insert into public.physical_stock_events values(gen_random_uuid(),op,p_tenant,p_venue,null,p_lot,(place->>'custodyLocationId')::uuid,movement,'sealed_count',n,p_grant.actor_id,
+ jsonb_build_object('packageCount',(place->>'fromPackages')::bigint,'postingVersion',version_before),
+ jsonb_build_object('packageCount',(place->>'toPackages')::bigint,'postingVersion',version_before+case when delta<>0 then 1 else 0 end),at_time,at_time,null);
+ n:=n+1;end loop;
+end $$;
+
+-- What the deferred ledger check holds these two kinds to, once the whole correction is written.
+create function stock_internal.check_count_restated(o public.stock_operations) returns void language plpgsql set search_path='' as $$
+declare c jsonb:=o.canonical_payload->4;correction public.stock_operations%rowtype;
+begin
+ select * into correction from public.stock_operations so where so.owner_tenant_id=o.owner_tenant_id and so.venue_id=o.venue_id
+ and so.operation_key=(c->>'correctionKey')::uuid and so.kind in ('reverse','replace');
+ if not found or correction.actor_id<>o.actor_id or c->>'kind' is distinct from o.kind
+ or o.operation_key is distinct from stock_internal.count_correction_key(correction.operation_key,o.kind)
+ or c->>'receiptId' is distinct from (case o.kind when 'count_set_aside' then correction.result->>'reversed_receipt_id' else correction.result->>'receipt_id' end)
+ or o.result is distinct from jsonb_build_object('version',1,'kind',o.kind,'operationKey',o.operation_key,'actorId',o.actor_id,'tenantId',o.owner_tenant_id,'venueId',o.venue_id,'command',c,'replayed',false)
+ or not exists(select 1 from public.stock_lots l join public.receipt_line_dispositions d on d.id=l.origin_disposition_id join public.receipt_lines rl on rl.id=d.receipt_line_id
+ where l.id=(c->>'lotId')::uuid and rl.receipt_id=(c->>'receiptId')::uuid) then
+ raise exception using errcode='23514',message='COUNT_CORRECTION_BINDING';end if;
+ -- One movement and one event for each place, and nothing else. The number people read is the number in the places.
+ if jsonb_typeof(c->'places') is distinct from 'array' or jsonb_typeof(c->'countedPackages') is distinct from 'number' then
+ raise exception using errcode='23514',message='COUNT_CORRECTION_EFFECT';end if;
+ if jsonb_array_length(c->'places')<1
+ or (c->>'countedPackages')::bigint is distinct from (select sum((x->>(case o.kind when 'count_carry' then 'toPackages' else 'fromPackages' end))::bigint) from jsonb_array_elements(c->'places') x)
+ or (select count(*) from public.stock_movements where operation_id=o.id)<>jsonb_array_length(c->'places')
+ or (select count(*) from public.physical_stock_events where operation_id=o.id)<>jsonb_array_length(c->'places')
+ or exists(select 1 from public.receipts where operation_id=o.id)
+ or exists(select 1 from public.stock_movements m where m.operation_id=o.id and (m.kind<>'count' or m.receipt_id::text<>c->>'receiptId' or m.occurred_at<>o.committed_at))
+ or exists(select 1 from jsonb_array_elements(c->'places') with ordinality e(place,position) where not exists(
+ select 1 from public.physical_stock_events ev where ev.operation_id=o.id and ev.entry_ordinal=e.position-1 and ev.event_kind='sealed_count' and ev.bottle_id is null
+ and ev.lot_id::text=c->>'lotId' and ev.custody_location_id::text=e.place->>'custodyLocationId'
+ and ev.before_state->'packageCount'=e.place->'fromPackages' and ev.after_state->'packageCount'=e.place->'toPackages'
+ and (e.place->>'toPackages')::bigint-(e.place->>'fromPackages')::bigint=(select coalesce(sum(p.quantity_delta),0) from public.stock_postings p
+ join public.stock_accounts a on a.id=p.account_id where p.movement_id=ev.movement_id and p.lot_id=ev.lot_id and a.kind='available_sealed' and a.custody_location_id=ev.custody_location_id)))
+ or exists(select 1 from public.stock_postings p join public.stock_movements m on m.id=p.movement_id join public.stock_accounts a on a.id=p.account_id
+ where m.operation_id=o.id and (p.lot_id::text<>c->>'lotId' or a.kind not in ('available_sealed','external_receipt') or (a.kind='available_sealed'
+ and not exists(select 1 from public.physical_stock_events ev where ev.movement_id=m.id and ev.custody_location_id=a.custody_location_id)))) then
+ raise exception using errcode='23514',message='COUNT_CORRECTION_EFFECT';end if;
+end $$;
+alter function stock_internal.check_operation(uuid) rename to check_operation_before_count_correction;
+create function stock_internal.check_operation(p_id uuid) returns void language plpgsql security definer set search_path='' as $$
+declare o public.stock_operations%rowtype;
+begin
+ perform stock_internal.check_operation_before_count_correction(p_id);
+ select * into o from public.stock_operations where id=p_id;
+ if not found then return;end if;
+ if o.kind in ('count_set_aside','count_carry') then perform stock_internal.check_count_restated(o);end if;
+end $$;
+
+create or replace function public.pilot_commit_receipt(p_business_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare result_value jsonb;target uuid;received public.stock_movements%rowtype;g public.scope_grants%rowtype;old_lot public.stock_lots%rowtype;
+ places jsonb;counted bigint;intact boolean;current_count boolean:=false;new_lot public.stock_lots%rowtype;
+begin
+ if p_command->>'kind' is null or p_command->>'kind' not in ('reverse','replace') then
+ return stock_internal.pilot_commit_receipt_before_counted_delivery(p_business_id,p_venue_id,p_operation_key,p_command);end if;
+ -- The same locks as the command it wraps, in the same order (0193): grants, business, venue. A retry of a correction that is
+ -- still running waits here, then sees its key. A person with no right to correct locks no business or venue and is refused below.
+ perform stock_internal.lock_receiving_authority(p_business_id,p_venue_id);
+ select sg.* into g from public.scope_grants sg where sg.actor_id=scope_internal.current_actor_id() and sg.tenant_id=p_business_id and sg.revoked_at is null
+ and sg.can_correct and (p_command->>'kind'='reverse' or sg.can_receive) and (sg.scope_kind='business_all' or (sg.scope_kind='venue' and sg.venue_id=p_venue_id))
+ order by case when sg.scope_kind='venue' then 0 else 1 end,sg.id limit 1;
+ if found then
+ perform 1 from public.tenants t join public.businesses b on b.id=t.id where t.id=p_business_id and t.kind='business' and t.archived_at is null for update of t;
+ if found then perform 1 from public.venues v where v.id=p_venue_id and v.business_id=p_business_id and v.archived_at is null for update;end if;
+ end if;
+ -- A used key, an unknown or already corrected delivery, a missing right and a delivery nobody counted go straight to the command.
+ if g.id is not null and p_operation_key is not null and not exists(select 1 from public.stock_operations so where so.owner_tenant_id=p_business_id
+ and so.venue_id=p_venue_id and so.operation_key=p_operation_key) then
+ begin target:=(p_command->>'receipt_id')::uuid;exception when invalid_text_representation then target:=null;end;
+ select m.* into received from public.stock_movements m where m.receipt_id=target and m.kind='receive' and m.owner_tenant_id=p_business_id and m.venue_id=p_venue_id
+ and not exists(select 1 from public.stock_movements r where r.reverses_movement_id=m.id);
+ end if;
+ if received.id is null or not (stock_internal.receipt_counted(p_business_id,target) or stock_internal.count_carried(p_business_id,target)) then
+ return stock_internal.pilot_commit_receipt_before_counted_delivery(p_business_id,p_venue_id,p_operation_key,p_command);end if;
+
+ select l.* into old_lot from public.stock_lots l where l.id=(select p.lot_id from public.stock_postings p where p.movement_id=received.id order by p.posting_ordinal limit 1) for update;
+ perform 1 from public.stock_accounts a where a.id in (select b.account_id from public.stock_balances b where b.lot_id=old_lot.id) order by a.id for update;
+ perform 1 from public.stock_balances b where b.lot_id=old_lot.id order by b.account_id for update;
+ -- Intact: without its counts, every account of the delivery holds exactly what the delivery put there, and nothing stands where
+ -- the delivery put nothing. The second half matters when a moved bottle was counted up in its new place and moved back.
+ select coalesce(bool_and(x.quantity-x.by_count=x.by_delivery and (x.by_delivery<>0 or x.quantity=0)),false),coalesce(sum(x.quantity) filter(where x.kind='available_sealed'),0),
+ jsonb_agg(jsonb_build_object('accountId',x.account_id,'custodyLocationId',x.custody_location_id,'fromPackages',x.quantity,'toPackages',x.by_delivery) order by x.account_id)
+ filter(where x.kind='available_sealed' and (x.quantity<>0 or x.by_delivery<>0)) into intact,counted,places
+ from (select b.account_id,a.kind,a.custody_location_id,b.quantity,
+ coalesce((select sum(p.quantity_delta) from public.stock_postings p join public.stock_movements m on m.id=p.movement_id
+ where p.lot_id=b.lot_id and p.account_id=b.account_id and m.kind='count'),0)::bigint by_count,
+ coalesce((select sum(p.quantity_delta) from public.stock_postings p where p.movement_id=received.id and p.lot_id=b.lot_id and p.account_id=b.account_id),0)::bigint by_delivery
+ from public.stock_balances b join public.stock_accounts a on a.id=b.account_id where b.lot_id=old_lot.id and a.kind<>'external_receipt') x;
+ -- The count stands only while it is the last thing that happened at every place of the delivery: the balance is still at the version
+ -- the count left it at. Every posting to a balance raises that version, so no time and no earlier sum is compared.
+ if intact and places is not null then
+ select coalesce(bool_and(exists(select 1 from public.physical_stock_events e join public.stock_operations o on o.id=e.operation_id
+ where e.lot_id=old_lot.id and e.custody_location_id=(x->>'custodyLocationId')::uuid and e.event_kind='sealed_count'
+ and (e.after_state->>'postingVersion')::bigint=b.posting_version and (o.kind='count_carry' or (o.kind='physical_count' and stock_internal.count_stands(o.id))))),false)
+ into current_count from jsonb_array_elements(places) x join public.stock_balances b on b.lot_id=old_lot.id and b.account_id=(x->>'accountId')::uuid;
+ end if;
+ if current_count then
+ perform stock_internal.restate_count(p_business_id,p_venue_id,g,'count_set_aside',p_operation_key,target,old_lot.id,counted,places);end if;
+ -- The command answers first: an invalid command, a missing right or a withdrawn wine is refused as before, and takes the set-aside with it.
+ result_value:=stock_internal.pilot_commit_receipt_before_counted_delivery(p_business_id,p_venue_id,p_operation_key,p_command);
+ if not current_count then raise exception using errcode='22023',message='STOCK_REVERSAL_UNAVAILABLE';end if;
+ if p_command->>'kind'='replace' then
+ select l.* into new_lot from public.stock_lots l join public.receipt_line_dispositions d on d.id=l.origin_disposition_id
+ join public.receipt_lines rl on rl.id=d.receipt_line_id where rl.receipt_id=(result_value->>'receipt_id')::uuid;
+ if new_lot.package_id=old_lot.package_id then
+ perform stock_internal.restate_count(p_business_id,p_venue_id,g,'count_carry',p_operation_key,(result_value->>'receipt_id')::uuid,new_lot.id,counted,
+ (select jsonb_agg(jsonb_build_object('accountId',b.account_id,'custodyLocationId',a.custody_location_id,'fromPackages',b.quantity,'toPackages',counted))
+ from public.stock_balances b join public.stock_accounts a on a.id=b.account_id where b.lot_id=new_lot.id and a.kind='available_sealed'));
+ insert into public.physical_bottles(owner_tenant_id,venue_id,lot_id,wine_id,custody_location_id,lot_ordinal,captured_capacity_ml,remaining_ml,status,retired)
+ select p_business_id,p_venue_id,new_lot.id,(rl.identity_snapshot->>'wine_id')::uuid,a.custody_location_id,n,new_lot.package_volume_ml,new_lot.package_volume_ml,'sealed',n>counted
+ from public.receipt_line_dispositions d join public.receipt_lines rl on rl.id=d.receipt_line_id join public.stock_balances b on b.lot_id=new_lot.id
+ join public.stock_accounts a on a.id=b.account_id and a.kind='available_sealed' cross join generate_series(1,greatest(counted,1)::integer) n where d.id=new_lot.origin_disposition_id;
+ end if;end if;
+ return result_value;
+end $$;
+revoke all on function public.pilot_commit_receipt(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.pilot_commit_receipt(uuid,uuid,uuid,jsonb) to authenticated;
+
+-- Who corrected these deliveries, when, why and what had been counted. Open to everyone who can see the deliveries.
+-- A person is named by their role here and "self"; the e-mail address is given to an owner only, as on the Team page (0175).
+create function public.pilot_receipt_corrections(p_business_id uuid,p_venue_id uuid,p_receipt_ids uuid[])
+returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare a uuid;owner_view boolean;corrections jsonb;carried jsonb;
+begin
+ if auth.role() is distinct from 'authenticated' or auth.uid() is null then raise exception using errcode='42501',message='STOCK_AUTH_REQUIRED';end if;
+ if p_business_id is null or p_venue_id is null or p_receipt_ids is null or cardinality(p_receipt_ids)>1000 then
+ raise exception using errcode='22023',message='STOCK_COMMAND_INVALID';end if;
+ if not coalesce(public.pilot_stock_scope_visible(p_business_id,p_venue_id),false) then raise exception using errcode='42501',message='STOCK_PERMISSION_DENIED';end if;
+ a:=scope_internal.current_actor_id();
+ owner_view:=exists(select 1 from public.scope_grants g where g.actor_id=a and g.tenant_id=p_business_id and g.revoked_at is null and setup_internal.is_owner_grant(g));
+ select coalesce(jsonb_agg(jsonb_build_object('receiptId',m.receipt_id,'correctedAt',m.occurred_at,'reason',m.reason_code,'self',m.actor_id=a,
+ 'role',setup_internal.role_of(g),'email',case when owner_view then u.email end,'replacedBy',o.result->'receipt_id',
+ 'countedPackages',s.canonical_payload->4->'countedPackages','countKept',k.id is not null) order by m.occurred_at desc,m.receipt_id),'[]'::jsonb) into corrections
+ from public.stock_movements m join public.stock_operations o on o.id=m.operation_id join public.scope_grants g on g.id=m.grant_id
+ join public.actors x on x.id=m.actor_id left join auth.users u on u.id=x.auth_user_id
+ left join public.stock_operations s on s.owner_tenant_id=o.owner_tenant_id and s.venue_id=o.venue_id and s.kind='count_set_aside'
+ and s.operation_key=stock_internal.count_correction_key(o.operation_key,'count_set_aside')
+ left join public.stock_operations k on k.owner_tenant_id=o.owner_tenant_id and k.venue_id=o.venue_id and k.kind='count_carry'
+ and k.operation_key=stock_internal.count_correction_key(o.operation_key,'count_carry')
+ where m.kind='reverse' and m.owner_tenant_id=p_business_id and m.venue_id=p_venue_id and m.receipt_id=any(p_receipt_ids);
+ select coalesce(jsonb_agg(jsonb_build_object('receiptId',m.receipt_id,'countedPackages',o.canonical_payload->4->'countedPackages') order by m.receipt_id),'[]'::jsonb) into carried
+ from public.stock_movements m join public.stock_operations o on o.id=m.operation_id
+ where o.kind='count_carry' and m.owner_tenant_id=p_business_id and m.venue_id=p_venue_id and m.receipt_id=any(p_receipt_ids);
+ return jsonb_build_object('version',1,'businessId',p_business_id,'venueId',p_venue_id,'corrections',corrections,'carried',carried);
+end $$;
+revoke all on function public.pilot_receipt_corrections(uuid,uuid,uuid[]),stock_internal.count_correction_key(uuid,text),stock_internal.count_carried(uuid,uuid),
+ stock_internal.restate_count(uuid,uuid,public.scope_grants,text,uuid,uuid,uuid,bigint,jsonb),stock_internal.check_count_restated(public.stock_operations),
+ stock_internal.check_operation_before_count_correction(uuid),stock_internal.check_operation(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.pilot_receipt_corrections(uuid,uuid,uuid[]) to authenticated;
+notify pgrst,'reload schema';

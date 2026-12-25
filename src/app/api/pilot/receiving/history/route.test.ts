@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fakePostgrest, historyLine, longHistory, packageId, receiptId, VENUE } from "@/adapters/pilot/postgrest-fake.test-helper";
+import { answerCorrections, correctionNote, fakePostgrest, historyLine, longHistory, packageId, receiptId, reversedLine, VENUE } from "@/adapters/pilot/postgrest-fake.test-helper";
 import { id } from "@/domains/custody/fixtures.test-helper";
 import { encodeHistoryCursor, HISTORY_WINES_MAX, receiptHistoryPageSchema } from "@/domains/pilot/receiving/history-page";
 import { GET as history } from "./route";
@@ -55,6 +55,21 @@ describe("receipt history route", () => {
     serve([historyLine(1, 1)], { fail: { table: "stock_receipt_costs", call: 1, answer: "nothing" } }); expect((await (await ask()).json()).costs).toBeNull(); logged.mockRestore();
   });
 
+  it("says who corrected a receipt and why to everyone who can see it, beside the rows", async () => {
+    grant(["can_view_catalog"]);
+    const note = correctionNote(1, { replacedBy: receiptId(2), countedPackages: 6, countKept: true }), carried = { receiptId: receiptId(2), countedPackages: 6 };
+    const rows = [reversedLine(1, 1), historyLine(2, 1, { corrects_receipt_id: receiptId(1) })]; serve(rows, { rpc: answerCorrections([note], [carried]) });
+    const page = receiptHistoryPageSchema.parse(await (await ask()).json());
+    expect(page.corrections).toEqual({ corrections: [note], carried: [carried] }); expect(JSON.stringify(page.rows)).not.toContain("Wrong number typed");
+    const { rpcCalls } = serve([historyLine(1, 1)]); expect(await (await ask()).json()).not.toHaveProperty("corrections"); expect(rpcCalls).toEqual([]);
+  });
+
+  it("keeps receipts usable, and says so, when the corrections can't be read", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {}); serve([reversedLine(1, 1)]);
+    const response = await ask(); expect(response.status).toBe(200); expect(await response.json()).toMatchObject({ corrections: null, rows: [{ receiptId: receiptId(1) }] });
+    expect(logged).toHaveBeenCalledOnce(); expect(JSON.stringify(logged.mock.calls)).toContain("correction read failed"); logged.mockRestore();
+  });
+
   it("asks for a shorter search when too many names look alike", async () => {
     serve(Array.from({ length: 30 }, (_, n) => historyLine(n + 1, 1, { identity_snapshot: { producer_name: "Més", wine_name: "Cabernet Sauvignon Réserve", vintage_kind: "unknown", vintage_year: null } })), { rowCap: 1 });
     const response = await ask(`?q=${encodeURIComponent("Mas Cabernet Sauvignon Reserve")}`);
@@ -102,6 +117,18 @@ describe("receipt export route", () => {
     const response = await download(); expect(response.headers.get("Content-Type")).toContain("text/csv"); expect(response.headers.get("Cache-Control")).toBe("no-store");
     const lines = (await response.text()).trimEnd().split("\r\n");
     expect(lines).toHaveLength(6001); expect(new Set(lines).size).toBe(6001); expect(lines.at(-1)).toContain("'=unsafe"); expect(lines.join()).not.toContain("cost");
+  });
+  it("gives the note, who, and what became of the count, protected from formulas", async () => {
+    const rpc = answerCorrections([correctionNote(1, { reason: "=note", replacedBy: receiptId(2), countedPackages: 0, countKept: true }), correctionNote(3, { email: "owner@example.test" })], [{ receiptId: receiptId(2), countedPackages: 0 }]);
+    serve([reversedLine(1, 1), historyLine(2, 1, { corrects_receipt_id: receiptId(1) }), reversedLine(3, 1), historyLine(4, 1)], { rpc });
+    const [header, ...lines] = (await (await download()).text()).trimEnd().split("\r\n").map((line) => line.split(","));
+    expect(header.slice(-5)).toEqual(["correction_reason", "corrected_by", "counted_before_correction", "count_kept", "count_carried_over"]);
+    const tail = (n: number) => lines.find((line) => line[0].includes(receiptId(n)))!.slice(-5).map((value) => value.replaceAll('"', ""));
+    expect(tail(1)).toEqual(["'=note", "receiver", "0", "true", ""]); expect(tail(2)).toEqual(["", "", "", "", "0"]);
+    expect(tail(3)).toEqual(["Wrong number typed", "owner@example.test", "", "", ""]); expect(tail(4)).toEqual(["", "", "", "", ""]);
+  });
+  it("sends no file when the corrections can't be read", async () => {
+    serve([reversedLine(1, 1)]); const response = await download(); expect(response.status).toBe(503); expect(response.headers.get("Content-Disposition")).toBeNull();
   });
   it("fails clearly, with no file, when a later page can't be read", async () => {
     serve(longHistory(3000), { fail: { table: "pilot_receipt_history", call: 3 } });
