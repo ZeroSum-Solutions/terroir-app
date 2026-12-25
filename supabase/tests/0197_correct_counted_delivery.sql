@@ -253,6 +253,9 @@ insert into corr_results values('n-count',pg_temp.commit_count(860,2));
 select pg_temp.move_one(870,pg_temp.bottle_in('n',pg_temp.k(811)),(select custody_location_id from public.physical_bottles where lot_id=pg_temp.lot('n') and custody_location_id<>pg_temp.k(811) limit 1));
 select is(pg_temp.stock('n'),'7 7','moved, counted, moved back: seven bottles, one of them in the bin');
 select throws_ok($$select pg_temp.replace_with(880,'n',1,8)$$,'22023','STOCK_REVERSAL_UNAVAILABLE','moved, counted, moved back: not replaced while a bottle stands elsewhere');
+-- Hundreds of ledger checks run in this one transaction, where the app runs one correction in each. Statistics taken while the tables
+-- were empty would make every check read whole tables, for minutes: so they are taken again here, and before the checks.
+reset role;analyze public.stock_operations,public.stock_movements,public.stock_postings,public.stock_balances,public.stock_accounts,public.stock_lots,public.physical_stock_events,public.physical_bottles;set local role authenticated;
 -- A count stands only while it is the last thing that happened to the bottles where they are. In every case below a count is there but
 -- no longer says how many bottles stand at home: the correction is refused, a new count at home settles it, and it then goes through.
 select pg_temp.deliver_home(2000,'q',6);
@@ -334,6 +337,7 @@ select pg_temp.shift(3230,'ah','bin','home',2);
 select pg_temp.count_at(3240,'ah','home',7);
 select throws_ok($$select pg_temp.replace_with(3250,'ah',1,8)$$,'22023','STOCK_REVERSAL_UNAVAILABLE','known limit: a bottle found in another place and brought home keeps the correction refused');
 select is(pg_temp.stock('ah'),'7 7','known limit: and stock is as it was');
+reset role;analyze public.stock_operations,public.stock_movements,public.stock_postings,public.stock_balances,public.stock_accounts,public.stock_lots,public.physical_stock_events,public.physical_bottles;set local role authenticated;
 select lives_ok('set constraints all immediate','counted elsewhere: every step passes the ledger checks');
 set constraints all deferred;
 select is(pg_temp.stock('g')||' '||pg_temp.stock('i'),'7 8 8 8','refused: stock is as it was, the opened bottle included');
