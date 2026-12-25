@@ -190,7 +190,7 @@ describe("variance after a counted delivery is corrected", () => {
       .move(at(21, "09:00"), 1, 61, BAR, CELLAR).reverse(counted.wrong, at(21, "10:00"));
     // Set aside and taken back, then counted at nothing.
     const zero = start();
-    both(zero.week).restate(at(21, "09:59"), 1, 1, 1).reverse(zero.wrong, at(21, "10:00")).count(12, at(21, "11:00"), [{ lot: 1, after: 0 }]);
+    both(zero.week).count(13, at(21, "09:00"), [{ lot: 1, after: 1 }]).restate(at(21, "09:59"), 1, 1, 1).reverse(zero.wrong, at(21, "10:00")).count(12, at(21, "11:00"), [{ lot: 1, after: 0 }]);
     // Never counted at home and taken back without a set-aside.
     const never = start();
     both(never.week).reverse(never.wrong, at(21, "10:00"));

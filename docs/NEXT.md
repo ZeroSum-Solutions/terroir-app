@@ -56,8 +56,13 @@ from `main` and carry over only the named part.
 
 ## Known faults that are still open
 
-- A counted delivery stays refused for correction when a count changed the number in another place and
-  those bottles then came home, also after a new count (0197). Counting still sets the right number.
+- A counted delivery stays refused for correction when a count changed the number in another place,
+  also after a new count at home (0197). Counting still sets the right number.
+- When only another, empty place was counted, the refusal of a correction talks about bottles that moved
+  after a count. Say "or only another place was counted" too (`src/app/pilot/receiving/correction-panel.tsx`
+  and the correction route).
+- The closing-shift report dates a count at the moment it began. A count left open across the opening and
+  closing counts and saved later speaks for its start; it is refused when its bottles moved in between.
 - In Service, a place change with no answer stops every pour once the person's place access is
   gone, and a room name typed on a full device can't be saved or dropped (#234).
 - Two tabs can write a stored place change at the same moment; the later one wins

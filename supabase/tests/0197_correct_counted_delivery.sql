@@ -329,7 +329,17 @@ select pg_temp.shift(3110,'ag','home','bin',1);
 select pg_temp.shift(3120,'ag','bin','home',1);
 select is(pg_temp.replaced(3130,'ag',8),'0 8','moved away and back, never counted: the corrected number');
 select is(pg_temp.kinds('ag2'),'replace','never counted: no count is carried over');
--- Known limit: a count in another place that changed the number there, whose bottles then came home, stays refused after a new count.
+select pg_temp.deliver_home(3300,'ai',6);
+select pg_temp.agent_count(3310,'ai',6);
+select pg_temp.agent_undo(3310);
+select is(pg_temp.replaced(3330,'ai',8),'0 8','counted only by an assistant, and undone: the corrected number');
+select is(pg_temp.kinds('ai2'),'replace','counted only by an assistant, and undone: no count is carried over');
+-- Known limit: a count that changed the number in another place keeps the correction refused after a new count at home.
+select pg_temp.deliver_home(3400,'aj',6);
+select pg_temp.shift(3410,'aj','home','bin',1);
+select pg_temp.count_at(3420,'aj','bin',0);
+select pg_temp.count_at(3430,'aj','home',6);
+select throws_ok($$select pg_temp.replace_with(3440,'aj',1,8)$$,'22023','STOCK_REVERSAL_UNAVAILABLE','known limit: a bottle missing in another place keeps the correction refused');
 select pg_temp.deliver_home(3200,'ah',6);
 select pg_temp.shift(3210,'ah','home','bin',1);
 select pg_temp.count_at(3220,'ah','bin',2);

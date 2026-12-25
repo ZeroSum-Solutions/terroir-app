@@ -378,8 +378,8 @@ everyone who can see the deliveries can call. It adds no table and changes no ri
 - **Take 0197 back before 0195, 0194, 0193, 0178, 0176 or 0175.** It relies on all six, and the database does not stop them being taken back first.
 - **It can't be taken back once it was used.** The down file stops with `COUNT_CORRECTIONS_RECORDED` when a counted delivery was
   corrected, because the older schema can't hold those entries and the log is never deleted. Go forward with a new migration.
-- **Known limit:** when a count changed the number in another place and those bottles then came home, the delivery stays refused,
-  also after a new count. The person corrects the number by counting; the delivery itself stays as it was received.
+- **Known limit:** when a count changed the number in another place (a bottle found or missing there), the delivery stays refused,
+  also after a new count at home. The person corrects the number by counting; the delivery itself stays as it was received.
 - **Known limit:** the role shown for a person is the one their grant holds now. When a person's role was changed in place, an
   older correction shows the newer role. The person recorded on the entry itself never changes.
 
