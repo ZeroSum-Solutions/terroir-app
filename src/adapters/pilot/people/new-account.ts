@@ -59,8 +59,9 @@ async function makeAccount(server: ServerClient, { email, password }: Form): Pro
 /** The first request may have made the account although its answer was lost. Then the email is in use by this very form. */
 async function isMade(server: ServerClient, id: string): Promise<boolean> {
   const { data, error } = await server.auth.admin.getUserById(id);
-  if (error && error.code !== "user_not_found") report(new PeopleUnavailable("can't tell whose account the email is", { cause: error }));
-  return data.user?.id === id;
+  const ours = data.user?.id === id;
+  if (!ours && error?.code !== "user_not_found") report(new PeopleUnavailable("can't tell whose account the email is", { cause: error }));
+  return ours;
 }
 
 /** Joins the new account in a session of its own, which ends here and is handed to nobody. */

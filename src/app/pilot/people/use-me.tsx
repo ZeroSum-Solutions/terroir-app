@@ -48,6 +48,7 @@ export function useMe() {
   const [said, setSaid] = useState<Said | null>(null);
   /** `asking`: this page asks again by itself or for the person in front of it, so nobody came or went. */
   const unsure = useRef(true), asking = useRef(false);
+  const hadFocus = useRef(false);
 
   /**
    * The next person must not read what was said to someone else. So a line goes on a real change, and waits on a return to
@@ -86,6 +87,8 @@ export function useMe() {
       }
       if (sent.status === 401) {
         unsure.current = false;
+        // Nobody is signed in now, so nothing is said to someone who is. What was not saved is still true.
+        setSaid((last) => last && !last.theirs ? { ...last, text: NOT_SAVED } : null);
         setLoad({ kind: "visitor", session: session.changes });
         return;
       }
@@ -105,6 +108,7 @@ export function useMe() {
   /** Every part of the page asks again, so one that also got no answer does not stay behind. */
   const checkAgain = useCallback(() => {
     setLoad((previous) => previous.kind === "unavailable" ? { kind: "loading" } : previous);
+    hadFocus.current = document.activeElement !== document.body;
     asking.current = true;
     recheckAccount();
     asking.current = false;
@@ -124,6 +128,12 @@ export function useMe() {
   const past = load.kind === "turned-off" ? load.check !== session.checks : "session" in load && load.session !== session.changes;
   const state: Load = past ? { kind: "loading" } : load;
   const held = state.kind === "signed-in" ? heldBy(state.confirmed, session.checks) : null;
+  // The button that asked again went with its page. The next press of Tab goes on in this page, and not at the top of the shell.
+  useEffect(() => {
+    if (!hadFocus.current || state.kind === "loading") return;
+    hadFocus.current = false;
+    if (document.activeElement === document.body) document.getElementById("pilot-content")?.focus({ preventScroll: true });
+  }, [state.kind]);
   return {
     state, held, refresh, checkAgain, done,
     said: said && (said.sure || (state.kind === "signed-in" && held === null)) ? said : null,
@@ -167,7 +177,12 @@ export function whileUnknown({ state, said, checkAgain }: Me): ReactNode {
       </section>
     </div>
   );
-  if (state.kind === "not-ready") return <p className="text-control text-ink-soft">{state.message}</p>;
+  if (state.kind === "not-ready") return (
+    <div className="grid justify-items-start gap-md">
+      <SaidLine said={said} />
+      <p className="text-control text-ink-soft">{state.message}</p>
+    </div>
+  );
   if (state.kind === "unavailable") return (
     <div className="grid justify-items-start gap-md">
       <SaidLine said={said} />

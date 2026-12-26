@@ -28,7 +28,12 @@ export function JoinClient() {
   }
   const form = { cleared, onJoined: joined, onSomeoneElse: page.someoneElse, onSend: page.unsay };
 
-  if (state.kind === "visitor") return <JoinForm account={null} {...form} />;
+  if (state.kind === "visitor") return (
+    <div className="grid gap-lg">
+      <SaidLine said={said} />
+      <JoinForm account={null} {...form} />
+    </div>
+  );
   if (state.kind !== "signed-in") return whileUnknown(page);
   const { me } = state;
   // What was typed can be cleared only where there is a form.

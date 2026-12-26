@@ -392,6 +392,63 @@ describe("what one person was told", () => {
     expect(document.activeElement).toBe(line);
   });
 
+  it.each([
+    ["nobody is signed in any more", () => { server.account = null; server.onRead = (reply) => reply(); }, "Email"],
+    ["the part is not built", () => { server.onRead = async () => Response.json({ code: "not_ready", message: "Not ready." }, { status: 503 }); }, "Not ready."],
+  ])("says also why the form is gone, and keeps the focus, when %s", async (_, answers, there) => {
+    const page = await open({ signedIn: true });
+    await signIn();
+    const read = later();
+    server.onRead = async (reply) => { await read.wait; answers(); return server.onRead(reply); };
+    await send(page);
+    await read.release();
+    expect(visible(page)).toContain(there);
+    expect(said(page)).toEqual([there === "Email" ? NOT_SAVED : PEOPLE_REFUSALS.ACCOUNT_CHANGED.message]);
+    expect(document.activeElement?.textContent).toBe(said(page)[0]);
+  });
+
+  it("tells nobody that they joined when they are signed out by then", async () => {
+    const page = await open({ signedIn: true });
+    server.onSend = async (reply) => { const done = await reply(); server.account = null; return done; };
+    await send(page);
+    expect(field(page, "email")).toBeTruthy();
+    expect(said(page)).toEqual([]);
+  });
+
+  it("goes on in the page, and not at the top of the shell, after Try again", async () => {
+    const content = document.body.appendChild(Object.assign(document.createElement("div"), { id: "pilot-content", tabIndex: -1 }));
+    for (const signedIn of [true, false]) {
+      server.onRead = lost;
+      if (signedIn) await signIn(); else server.account = null;
+      const page = await mount(<JoinPage />);
+      act(() => button(page, "Try again").focus());
+      server.onRead = (reply) => reply();
+      await click(button(page, "Try again"));
+      expect([field(page, "handle") !== null, document.activeElement]).toEqual([true, content]);
+      // Once: a later change of the page leaves the focus where it is.
+      content.blur();
+      await sessionChanged();
+      expect([field(page, "handle") !== null, document.activeElement]).toEqual([true, document.body]);
+      await cleanup();
+    }
+    // Not when they went on to something else, or had nothing in hand when the connection came back.
+    const other = document.body.appendChild(document.createElement("input"));
+    for (const went of [true, false]) {
+      server.onRead = lost;
+      const page = await mount(<JoinPage />), read = later();
+      act(() => { if (went) button(page, "Try again").focus(); });
+      server.onRead = async (reply) => { await read.wait; return reply(); };
+      await act(async () => { window.dispatchEvent(new Event("online")); });
+      expect([said(page), document.activeElement]).toEqual([["Checking who is signed in…"], document.body]);
+      if (went) act(() => other.focus());
+      await read.release();
+      expect([field(page, "handle") !== null, document.activeElement]).toEqual([true, went ? other : document.body]);
+      await cleanup();
+    }
+    other.remove();
+    content.remove();
+  });
+
   it("takes the focus once, and not again on each return to the tab", async () => {
     const page = await open({ signedIn: false });
     await signIn();
