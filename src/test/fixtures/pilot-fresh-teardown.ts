@@ -51,7 +51,7 @@ export async function signInWithPassword(ops: GuardedOps, actor: Actor): Promise
  * session confirms it is this run's, and confirms each is gone. Already absent
  * counts as done. Returns the users left, as `"name" (id)`.
  */
-export async function deleteRunUsers(ops: GuardedOps, runId: string, users: [name: string, id: string][]): Promise<string[]> {
+async function deleteRunUsers(ops: GuardedOps, runId: string, users: [PilotFreshActorName, string][]): Promise<string[]> {
   if (users.length === 0) return [];
   return ops.withWitness(async () => {
     const left: string[] = [];
