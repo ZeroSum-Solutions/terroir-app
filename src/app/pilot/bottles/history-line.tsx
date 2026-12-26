@@ -11,7 +11,7 @@ import { earlierWords, entryWords, SOURCE_WORDS } from "./history-words";
  */
 export function HistoryLine({ entry, onChange, onTakeBack, onUndo }: { entry: HistoryEntry; onUndo: (() => void) | null; onChange: ((entry: ClaimEntry) => void) | null; onTakeBack: ((entry: ClaimEntry) => void) | null }) {
   const { title, date, details } = entryWords(entry);
-  const said = entry.kind === "claim";
+  const said = entry.kind === "claim", undo = entry.kind === "take_out" ? "Put it back" : "Undo";
   const over = (said && entry.takenBackAt !== null) || ("undone" in entry && entry.undone);
   return (
     <li tabIndex={-1} data-entry={entry.entryId} data-over={over || undefined} className={`${styles.line} ${ENTRY_SOURCES[entry.kind] === "owner" ? styles.said : ""} focus-ring`}>
@@ -30,7 +30,7 @@ export function HistoryLine({ entry, onChange, onTakeBack, onUndo }: { entry: Hi
           <PressButton size="sm" aria-label={`Take back: ${title}, ${date}`} onClick={() => onTakeBack(entry)}>Take back</PressButton>
         </div>
       ) : null}
-      {onUndo ? <PressButton size="sm" className="mt-xs justify-self-start" aria-label={`Undo: ${title}, ${date}`} onClick={onUndo}>Undo</PressButton> : null}
+      {onUndo ? <PressButton size="sm" className="mt-xs justify-self-start" aria-label={`${undo}: ${title}, ${date}`} onClick={onUndo}>{undo}</PressButton> : null}
     </li>
   );
 }

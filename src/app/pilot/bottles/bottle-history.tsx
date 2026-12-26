@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { ActionDialog } from "@/components/action-dialog";
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
-import { bottleIdSchema, type BottleState, type HistoryEntry, type OwnBottle } from "@/domains/pilot/bottles/port";
+import { bottleIdSchema, type HistoryEntry, type OwnBottle } from "@/domains/pilot/bottles/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 
 import { useOnClear } from "../setup/setup-api";
@@ -13,6 +13,8 @@ import { ClaimForm, DOUBT, RISK, type ClaimEntry } from "./claim-form";
 import { HistoryLine } from "./history-line";
 import { newestLines, placeWords, stateWords, vintageWords } from "./history-words";
 import { takeBackQuestion, undoQuestion, type LineQuestion } from "./line-question";
+import { canTakeOut } from "./out-check";
+import { OUT_DOUBT, OutForm } from "./out-form";
 import { RecordsDownload } from "./records-download";
 import { Failed, SignedInOnly } from "./signed-in-only";
 import { stockActions } from "./stock-check";
@@ -46,6 +48,8 @@ const Elsewhere = ({ words }: { words: string }) => (
   </>
 );
 
+/** A form that isn't about a line. */
+type Asked = "new" | "year" | "out";
 /** What the owner said, as the list has it now, whatever it said when `entryId` was read. */
 const nowOf = (rows: readonly HistoryEntry[], entryId: string): ClaimEntry | null =>
   rows.findLast((entry): entry is ClaimEntry => entry.kind === "claim" && (entry.entryId === entryId || entry.earlier.some((before) => before.entryId === entryId))) ?? null;
@@ -53,10 +57,10 @@ const nowOf = (rows: readonly HistoryEntry[], entryId: string): ClaimEntry | nul
 function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: string; bottleId: string; check: number; cleared: number; onOpen: (isOpen: boolean) => void }) {
   const { held, task, problem, read } = useBottlePages({ view: "bottle", id: bottleId }, accountId, check);
   const heading = useRef<HTMLHeadingElement>(null), list = useRef<HTMLOListElement>(null), retry = useRef<HTMLButtonElement>(null);
-  const adding = useRef<HTMLButtonElement>(null), acting = useRef<HTMLButtonElement>(null), correcting = useRef<HTMLButtonElement>(null), refused = useRef<HTMLParagraphElement>(null), unsure = useRef<HTMLParagraphElement>(null);
+  const adding = useRef<HTMLButtonElement>(null), acting = useRef<HTMLButtonElement>(null), correcting = useRef<HTMLButtonElement>(null), leaving = useRef<HTMLButtonElement>(null), refused = useRef<HTMLParagraphElement>(null), unsure = useRef<HTMLParagraphElement>(null);
   const goOn = useGoOn(list, retry, task !== null);
-  /** The line that is being changed, "new" for one to add, "year" for the vintage, or null when none of these forms is open. */
-  const [form, setForm] = useState<ClaimEntry | "new" | "year" | null>(null);
+  /** The line that is being changed, "new" for one to add, "year" for the vintage, "out" for taking the bottle out, or null when none of these forms is open. */
+  const [form, setForm] = useState<ClaimEntry | Asked | null>(null);
   /** What is being recorded of the bottle itself. */
   const [stock, setStock] = useState<StockAsked | null>(null);
   /** Whether a part of the last one was saved when the rest was refused: finishing takes up to three commands. */
@@ -65,10 +69,10 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
   const [question, setQuestion] = useState<LineQuestion | null>(null);
   /** How the last question ended, and the line where the reader goes on once it is on screen. */
   const [said, setSaid] = useState<{ words: string; entryId: string | null } | null>(null);
-  const save = useBottleCommand(accountId), back = useBottleCommand(accountId), take = useBottleCommand(accountId), year = useBottleCommand(accountId);
+  const save = useBottleCommand(accountId), back = useBottleCommand(accountId), take = useBottleCommand(accountId), year = useBottleCommand(accountId), out = useBottleCommand(accountId);
   const isUnsure = back.problem?.code === "unknown";
   /** Also when the form went before its answer came. */
-  const doubt = form !== null ? null : save.problem?.code === "unknown" ? DOUBT : year.problem?.code === "unknown" ? YEAR_DOUBT : null;
+  const doubt = form !== null ? null : save.problem?.code === "unknown" ? DOUBT : year.problem?.code === "unknown" ? YEAR_DOUBT : out.problem?.code === "unknown" ? OUT_DOUBT : null;
 
   /** "Try again" goes while the list is read, so the reader waits at the end of it. */
   const beforeRetry = () => ((list.current?.lastElementChild as HTMLElement | null | undefined) ?? heading.current)?.focus({ preventScroll: true });
@@ -95,22 +99,22 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
   }, [question, back.problem]);
 
   /** One question at a time, and nothing more about the one before. */
-  function ask(about: { form: ClaimEntry | "new" | "year" } | { question: LineQuestion } | { stock: StockAsked }) {
+  function ask(about: { form: ClaimEntry | Asked } | { question: LineQuestion } | { stock: StockAsked }) {
     setSaid(null);
-    for (const command of [save, back, take, year]) command.reset();
+    for (const command of [save, back, take, year, out]) command.reset();
     if ("form" in about) setForm(about.form); else if ("stock" in about) setStock(about.stock); else setQuestion(about.question);
   }
   /** What had the focus goes, so the reader goes on at the line that they were on. */
-  function goBackTo(entry: HistoryEntry | "new" | "year" | "stock" | null) {
+  function goBackTo(entry: HistoryEntry | Asked | "stock" | null) {
     setTimeout(() => {
       if (document.activeElement !== document.body) return;
-      ((entry && typeof entry === "object" ? lineOf(list.current, entry.entryId) : entry === "stock" ? acting.current : entry === "year" ? correcting.current : null) ?? adding.current)?.focus();
+      ((entry && typeof entry === "object" ? lineOf(list.current, entry.entryId) : entry === "stock" ? acting.current : entry === "year" ? correcting.current : entry === "out" ? leaving.current : null) ?? adding.current)?.focus();
     });
   }
   function close() {
     setForm(null);
     setStock(null);
-    if ([save, take, year].some((command) => command.problem?.code === "unknown")) void read("all");
+    if ([save, take, year, out].some((command) => command.problem?.code === "unknown")) void read("all");
     goBackTo(stock ? "stock" : form);
   }
   function keep({ entry, doubt: words }: LineQuestion) {
@@ -143,7 +147,7 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
       }}
     />
   ) : null;
-  const bottle = held && newestOf(held.last.bottle, [take.state, back.state]);
+  const bottle = held && newestOf(held.last.bottle, [take.after, back.after, out.after]);
   // One heading before and after the first answer, so the focus can stay on it.
   const head = (
     <header className={held ? undefined : "mb-md"}>
@@ -161,17 +165,20 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
     <>
       {head}
       {form === "year" ? <div className="mt-md"><YearForm bottle={bottle} sameWine={held.last.sameWine} command={year} onSaved={onSaved} onRefused={onChanged} onClose={close} /></div> : null}
+      {form === "out" ? <div className="mt-md"><OutForm bottle={bottle} command={out} onSaved={onSaved} onRefused={onChanged} onClose={close} /></div> : null}
       <StockPanel
         bottle={bottle} asked={stock} isPart={isPart} isLocked={form !== null} command={take} first={acting} onAsk={(asked) => ask({ stock: asked })} onClose={close}
         onDone={onSaved} onRefused={(isOver, isLater) => { if (isOver) setStock(null); setPart(isLater); onChanged(); }}
-      />
+      >
+        {canTakeOut(bottle) ? <PressButton ref={leaving} onClick={() => ask({ form: "out" })}>Take it out of your collection</PressButton> : null}
+      </StockPanel>
       <section aria-labelledby="history" className="mt-xl">
         <h2 id="history" className="font-serif text-subheading font-bold">Where it has been</h2>
         <p className="mt-xs text-control text-ink-soft">The oldest line comes first, after any line without a date. What you said about its past has a dashed edge.</p>
         <div className="my-md grid justify-items-start gap-sm">
           <p role="status" className="text-control empty:hidden">{said?.words ?? doubt}</p>
           {back.problem && question === null ? <p ref={refused} tabIndex={-1} role="alert" className={`${RISK} focus-ring`}>{back.problem.words}</p> : null}
-          {stock !== null || form === "year" ? null : form === null ? <PressButton ref={adding} tone={stockActions(bottle).length > 0 ? "secondary" : "primary"} onClick={() => ask({ form: "new" })}>Add what you know</PressButton> : (
+          {stock !== null || form === "year" || form === "out" ? null : form === null ? <PressButton ref={adding} tone={stockActions(bottle).length > 0 ? "secondary" : "primary"} onClick={() => ask({ form: "new" })}>Add what you know</PressButton> : (
             <ClaimForm
               key={form === "new" ? "new" : form.entryId} bottleId={bottleId} entry={form === "new" ? null : form} now={form === "new" ? null : nowOf(held.rows, form.entryId)} command={save}
               onSaved={onSaved} onChanged={onChanged} onClose={close}
@@ -212,9 +219,9 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
   );
 }
 
-/** The bottle as the newest receipt has it, when the list is older or couldn't be read. One that was opened or finished has left its slot. */
-const newestOf = (read: OwnBottle, states: readonly (BottleState | null)[]) => states.reduce<OwnBottle>((now, state) =>
-  (state !== null && state.version > now.state.version ? { ...now, state, slot: state.status === now.state.status ? now.slot : null } : now), read);
+/** The bottle as the newest receipt has it, when the list is older or couldn't be read. One that was opened, finished or taken out has left its slot. */
+const newestOf = (read: OwnBottle, receipts: readonly (Pick<OwnBottle, "state" | "gone"> | null)[]) => receipts.reduce<OwnBottle>((now, after) =>
+  (after !== null && after.state.version > now.state.version ? { ...now, ...after, slot: after.state.status === now.state.status && !after.gone ? now.slot : null } : now), read);
 
 const lineOf = (list: HTMLElement | null, entryId: string) => list?.querySelector<HTMLElement>(`[data-entry="${entryId}"]`) ?? null;
 

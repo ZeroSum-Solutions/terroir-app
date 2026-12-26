@@ -109,7 +109,8 @@ describe("opening a bottle and pouring from it", () => {
     const saysOff = () => text().includes(BOTTLES_REFUSALS.BOTTLES_SERVICE_OFF.message);
     server.accounts[0].canService = false;
     await open();
-    expect([offered(), red(), saysOff()]).toEqual([["Add what you know"], ["Add what you know"], true]);
+    // It can still leave the collection.
+    expect([offered(), red(), saysOff()]).toEqual([["Take it out of your collection", "Add what you know"], ["Add what you know"], true]);
     server.bottles.retire(bottle);
     await comeBack();
     expect([offered(), saysOff()]).toEqual([["Add what you know"], false]);

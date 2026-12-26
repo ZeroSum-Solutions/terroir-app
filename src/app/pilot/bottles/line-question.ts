@@ -19,7 +19,13 @@ export function takeBackQuestion(entry: ClaimEntry, bottleId: string): LineQuest
 
 /** Null when this line can't be undone. The ledger wants to know that it is the same bottle, so the question asks for that. */
 export function undoQuestion(entry: HistoryEntry, bottle: OwnBottle): LineQuestion | null {
-  const command = bottle.canService ? undoCommand(bottle, entry) : null;
+  const isOut = entry.kind === "take_out";
+  // The right to open and pour isn't needed to put a bottle back.
+  const command = bottle.canService || isOut ? undoCommand(bottle, entry) : null;
+  if (command && isOut) return {
+    entry, title: "Put it back?", description: `${lineWords(entry)}. Put it back only if you have this same bottle, still sealed. The line stays in the history, crossed out.`, yes: "Yes, put it back", no: "Leave it out",
+    command, done: "It is back in your collection. Both lines stay in the history.", goOnAt: ({ entryId }) => entryId, doubt: "We don’t know if it was put back. Look at the bottle once the list has loaded.",
+  };
   return command && {
     entry, title: "Undo this?", description: `${lineWords(entry)}. Undo it only if you still have this same bottle. To correct it, record it again afterwards. The line stays in the history, crossed out.`, yes: "Yes, undo it", no: "Keep it",
     command, done: "Undone. Both lines stay in the history.", goOnAt: ({ entryId }) => entryId, doubt: "We don’t know if that was undone. Look at the line once the list has loaded.",
