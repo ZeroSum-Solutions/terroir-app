@@ -34,7 +34,7 @@ const leftWords = (ml: number) => `${ml} ml ${ml === 1 ? "was" : "were"} left.`;
 /** With the two questions of the form, so "Not sure" is never read as doubt about the source. */
 const knownWords = ({ source, confidence }: Said) => `How you know: ${CLAIM_SOURCES[source]}. How sure you are: ${CLAIM_CONFIDENCES[confidence]}.`;
 
-const correctedWords = ({ vintageKind, vintageYear }: BottleVintage) => (vintageKind === "unknown" ? "not known" : vintageKind === "non_vintage" ? "no vintage" : String(vintageYear));
+export const correctedWords = ({ vintageKind, vintageYear }: BottleVintage) => (vintageKind === "unknown" ? "not known" : vintageKind === "non_vintage" ? "no vintage" : String(vintageYear));
 /** The words for a reason, or the ones that the ledger holds when they are none of ours. */
 export const reasonWords = (reasons: Readonly<Record<string, string>>, reason: string) => (Object.hasOwn(reasons, reason) ? reasons[reason] : reason.trim());
 
