@@ -246,7 +246,8 @@ export const mediaRemovalsSchema = z.array(id).max(MEDIA_REMOVALS_MAX);
  *     `uploadReceiptSchema`. A second call gives the first receipt. A deleted photo is MEDIA_NOT_FOUND. When the bucket
  *     doesn't hold the object with that size and type it answers null, and the server says MEDIA_UNCONFIRMED.
  *   public_read_media(p_media_id) is the same yes or no for a visitor, after Platform's age check. The server also uses it
- *     for an account that has not joined or is turned off, never for a member's, or a blocked one would get the photo that way.
+ *     for an account that has not joined or is turned off. Never for a member whose account is on, or a blocked person would
+ *     get the photo that way.
  *   claim_media_removals(p_limit integer) answers uuid[], at most `p_limit` ids, from 1 to `MEDIA_REMOVALS_MAX`. It first
  *     deletes what `MEDIA_UNUSED_HOURS` is over for. Then it answers photos deleted at least an hour ago that `is_evidence`
  *     does not hold, on every call until they are confirmed: first those it never answered, then those it answered longest ago,

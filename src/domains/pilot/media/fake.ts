@@ -234,7 +234,7 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
         if (!who.ok) return who.refusal === "SETUP_ACTOR_DISABLED" ? show(null) : who;
         const { actorId, joined, ageConfirmed } = who.value;
         if (actorId !== null && live(photo) && photo.owner === actorId) return show(actorId);
-        // An account that has not joined reads as a visitor. One that has joined never does, or it could get round a block.
+        // An account that has not joined reads as a visitor. One that has joined and is on never does, or it could get round a block.
         if (actorId === null || joined === false) return show(null);
         return ageConfirmed === false ? refuse("PEOPLE_AGE_NEEDED") : show(actorId);
       },

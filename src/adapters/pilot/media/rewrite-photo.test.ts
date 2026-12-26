@@ -175,6 +175,9 @@ describe("a file that is refused", () => {
       full, renamed, broken,
     ];
     for (const file of tooMany) expect(await refusal(file)).toBe("MEDIA_FILE_TOO_MANY_PIXELS");
+    // A frame that only the count sees, because the bytes around a dropped comment once joined to a comment that hid it.
+    const hidden = Buffer.concat([full.subarray(0, 2), Buffer.from([0xff, 0xff, 0xfe, 0, 2, 0xfe, 0, 6, 0xff, 0xc2, 0, 2]), full.subarray(2)]);
+    expect(await refusal(hidden)).toBe("MEDIA_FILE_DAMAGED");
     // Just below each limit the header is fine, and only then the rest of the file is looked at.
     for (const file of [claiming(8000, 8000), claiming(SOURCE_MAX_SIDE, 1), claiming(4890, 4890, 16, 6), claiming(6920, 6920, 8, 6)]) {
       expect(await refusal(file)).toBe("MEDIA_FILE_DAMAGED");
@@ -219,7 +222,7 @@ describe("a file that is refused", () => {
   });
 
   it("arrives while enough others are being prepared, and can be sent again after them", async () => {
-    expect(AT_ONCE).toBeLessThanOrEqual(2); // each can take about 260 MB
+    expect(AT_ONCE).toBeLessThanOrEqual(2); // each can take about 275 MB
     const answers = await Promise.all(Array.from({ length: AT_ONCE + 1 }, () => refusal(jpeg)));
     expect(answers).toEqual([...Array(AT_ONCE).fill(null), "MEDIA_BUSY"]);
     expect(await refusal(jpeg.subarray(0, 24))).toBe("MEDIA_FILE_DAMAGED");

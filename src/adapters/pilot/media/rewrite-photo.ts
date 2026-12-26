@@ -20,7 +20,7 @@ export const SOURCE_MAX_SIDE = 16_384;
  * a colour, or a JPEG in several passes with every colour at full size.
  */
 export const SOURCE_MAX_MEMORY = SOURCE_MAX_PIXELS * 3;
-/** How many photos one server process opens at the same time. Each can take about 260 MB, and that sets this number. */
+/** How many photos one server process opens at the same time. Each can take about 275 MB, and that sets this number. */
 export const AT_ONCE = 2;
 
 export type RewrittenPhoto = { bytes: Uint8Array; width: number; height: number };
