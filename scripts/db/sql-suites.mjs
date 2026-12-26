@@ -13,7 +13,7 @@ import { clusterGuardSql } from "../local/live-verification.mjs";
 import { PGTAP_PRELUDE, parseTap } from "../local/verify-phase.mjs";
 import { acquireStackLock } from "./lock.mjs";
 import { forwardMigrations } from "./migrations.mjs";
-import { preflightForwardSuite } from "./sql-suite-plain.mjs";
+import { preflightForwardSuite, roundtripFileProblem } from "./sql-suite-plain.mjs";
 import { LEGACY_HISTORY_FLAG, PSQL_TIMEOUT_MS, assertHistoryMatches, assertOwnedStack, candidateStatus, pinnedQuery, redact, requireNetworkId, takeLegacyHistoryFlag } from "./stack.mjs";
 
 export { FORWARD_SUITE_HEADER, plainFileProblem, preflightForwardSuite, sqlStatements } from "./sql-suite-plain.mjs";
@@ -30,8 +30,9 @@ const MEMBER_MIGRATIONS = [
   "0201_member_safety",
   "0202_member_follows",
   "0203_member_reports",
+  "0204_member_moderation",
 ];
-const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports cascade;";
+const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants cascade;";
 
 /** Active forward pgTAP suites run against the full bootstrapped schema (0001..latest). */
 export const FORWARD_SQL_SUITES = [
@@ -336,22 +337,40 @@ function runForward(history, stack) {
   }
 }
 
-/** One pair as sent: its clearing if any, later downs if any, down, its seed if any, up, its check if any, all undone. */
-export function roundtripScript(pair, systemIdentifier, root = REPO_ROOT) {
-  const files = [...(pair.unwind ?? []), pair.down, pair.seed, pair.up, pair.check].filter(Boolean);
-  return ["BEGIN;", clusterGuardSql(systemIdentifier), pair.clear ?? "", ...files.map((file) => readFileSync(resolve(root, file), "utf8")), "ROLLBACK;"].join("\n");
+/** The files of one pair as text, in the order they are sent. One that the check finds unsafe, or can't follow, is refused before anything is sent. */
+function roundtripFiles(pair, root = REPO_ROOT) {
+  return [...(pair.unwind ?? []), pair.down, pair.seed, pair.up, pair.check].filter(Boolean).map((file) => {
+    const bytes = readFileSync(resolve(root, file)), problem = roundtripFileProblem(bytes);
+    if (problem) throw new Error(`REFUSING: ${file} (round trip of ${pair.name}) ${problem}. The runner owns the transaction of every round trip (docs/runbooks/sql-suites.md).`);
+    return bytes.toString("utf8");
+  });
+}
+
+/** The last line a round trip prints. Without it the script was cut short, whatever psql's exit code says. */
+const ROUND_TRIP_COMPLETE = "ROUND_TRIP_COMPLETE";
+
+/** One pair as sent: its clearing if any, later downs if any, down, its seed if any, up, its check if any, all undone.
+ * The marker set after BEGIN must still hold after the last file, or the round trip fails, as for a forward suite. With
+ * AUTOCOMMIT off, whatever follows a commit that the check did not see is still rolled back. */
+export function roundtripScript(pair, systemIdentifier, root = REPO_ROOT, marker = randomBytes(16).toString("hex")) {
+  const check = `do $roundtrip_runner$ begin if current_setting('terroir.roundtrip_runner', true) is distinct from '${marker}' then raise exception 'ROUND_TRIP_LEFT_RUNNER_TRANSACTION'; end if; end $roundtrip_runner$;`;
+  return ["\\set AUTOCOMMIT off", "BEGIN;", clusterGuardSql(systemIdentifier), `set local terroir.roundtrip_runner = '${marker}';`, pair.clear ?? "", ...roundtripFiles(pair, root),
+    check, `select '${ROUND_TRIP_COMPLETE}';`, "ROLLBACK;"].join("\n");
 }
 
 function runRollback(history, stack, only) {
   assertCleanInventory();
   const downCheck = spawnSync("node", ["scripts/check-down-migrations.mjs"], { cwd: REPO_ROOT, stdio: "inherit" });
   if (downCheck.status !== 0) throw new Error(`downs:check failed (exit ${downCheck.status ?? 1})`);
+  const pairs = ROLLBACK_ROUNDTRIP_MIGRATIONS.filter(({ name }) => !only || name.startsWith(`${only}_`));
+  // Every file is checked before the lock is taken and before any pair runs.
+  for (const pair of pairs) roundtripFiles(pair);
   const release = stack.lock("db:test:rollback");
   try {
-    const { read, systemIdentifier } = checkedStack(stack, history);
-    const pairs = ROLLBACK_ROUNDTRIP_MIGRATIONS.filter(({ name }) => !only || name.startsWith(`${only}_`));
+    const { read, systemIdentifier } = checkedStack(stack, history, forwardPsql());
     for (const pair of pairs) {
-      read.sql(roundtripScript(pair, systemIdentifier));
+      const output = read.sql(roundtripScript(pair, systemIdentifier));
+      if (output.split("\n").at(-1) !== ROUND_TRIP_COMPLETE) throw new Error(`round trip of ${pair.name} did not run to its end`);
       console.log(`rollback down->up ${pair.check ? "check" : "smoke test"} ok (rolled back): ${pair.name}`);
     }
     if (only) console.log(`NOT RUN (only ${only} was asked for): ${ROLLBACK_ROUNDTRIP_MIGRATIONS.length - pairs.length} other round trip(s)`);

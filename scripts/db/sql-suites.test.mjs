@@ -350,7 +350,127 @@ test("rollback takes one version of its list, and sends down, seed, up and check
   assert.ok(at[0] > 0 && at.every((place, index) => index === 0 || place > at[index - 1]), at.join(" "));
   const control = sqlStatements(script).filter((statement) => statement.control).map((statement) => statement.keyword);
   assert.deepEqual(control, ["begin", "rollback"], "only the runner's BEGIN and ROLLBACK");
-  assert.ok(script.startsWith("BEGIN;") && script.endsWith("ROLLBACK;"));
+  assert.ok(script.startsWith("\\set AUTOCOMMIT off\nBEGIN;\n") && script.endsWith("\nROLLBACK;"), "after a commit that nobody saw, psql must not commit the rest too");
+});
+
+/** Runs main() on a stand-in for the stack that holds `history` (this checkout's, if none is given) and answers every script with `output`. What it does goes into `events`. `pinned`: psql was the one with the client encoding pinned. */
+function runMain(argv, events, history = JSON.stringify(expectedHistory(forwardMigrations(join(REPO_ROOT, "supabase/migrations")))), output = "1..1\nok 1 - x\nROUND_TRIP_COMPLETE") {
+  const printed = [], note = (event) => { events[events.length] = event; };
+  let pinned = false;
+  const stack = {
+    lock: () => { note("lock"); return () => note("release"); },
+    status: () => {}, network: () => "net-1", inspect: () => ({}), confirm: () => CLUSTER, query: () => () => history,
+    readers: (_owned, exec) => { pinned = typeof exec === "function"; return { sql: () => { note("suite"); return output; } }; },
+  };
+  const { log } = console;
+  // main() refuses what the test runner adds to the environment candidate-env.sh passes.
+  const env = process.env;
+  process.env = Object.fromEntries(["HOME", "PATH", "PWD", "TMPDIR", "LANG", "CI"].flatMap((key) => (env[key] === undefined ? [] : [[key, env[key]]])));
+  console.log = (line) => { printed[printed.length] = String(line); };
+  try { runner.main(argv, stack); } catch (error) { return { error: error.message, printed: "", pinned }; } finally { console.log = log; process.env = env; }
+  return { error: null, printed: printed.join("\n"), pinned };
+}
+
+/** Calls `check` with a pair of small files, one of each kind that a pair may name, where `role` holds `body` instead. */
+function withPair(role, body, check) {
+  const files = Object.fromEntries(["unwind", "down", "seed", "up", "check"].map((name) => [name, `supabase/${name}.sql`]));
+  const texts = Object.entries(files).map(([name, file]) => [file, name === role ? body : `select '${name}';\n`]);
+  return withSuites(Object.fromEntries(texts), (root) => check({ ...files, name: "9999_sample", unwind: [files.unwind], clear: "truncate public.sample;" }, root));
+}
+
+for (const role of ["unwind", "down", "seed", "up", "check"]) {
+  test(`a round trip refuses a file that could end its transaction (${role})`, () => {
+    for (const bad of [
+      "commit;", "select 1;\n  -- note\n  COMMIT\n;", "/* lead */ End;", "select 1; rollback", "abort;", "begin;", "start transaction;", "savepoint a;", "release a;",
+      "prepare transaction 'x';", "commit and chain;", "do $$begin null;end $$;commit;", "\\c postgres", "\\i other.sql", "select 1 \\g", "select 'open;\ncommit;",
+      // The data lines of a COPY are not SQL: a quote in them hides what follows, and without the end mark psql reads the ROLLBACK as data.
+      "copy public.sample from stdin;\nit's\n\\.\ncommit;\n-- it's\n", "select '--'; COPY public.sample (a) FROM\n STDIN;\n1\n", "copy (select ';') to program 'x';",
+      // Read one way by a simple scan and another way by psql.
+      "select 1e--\\r \\\\ commit;", "select 1.e'\\' \\r \\\\ commit; --';", "select :e'\\' \\r \\\\ commit; --';", "\ufeff$$ \\r \\\\ commit; --$$", "select 8 :PROMPT3$$ 1 $$;commit;--$$",
+      "select E'a'\n'\\'; commit; --';", "-- a\rcommit;", "select 1;\u0000 'a'\ncommit;",
+      "set client_encoding='SJIS'; select E'\u3043\\';commit;--';", "set names 'SJIS';", "set standard_conforming_strings=off;", "select dblink_exec('x','commit');",
+      Buffer.from([0x2d, 0x2d, 0x20, 0xff, 0x0a]),
+    ]) {
+      withPair(role, bad, (pair, root) => assert.throws(() => runner.roundtripScript(pair, CLUSTER, root), new RegExp(`REFUSING: supabase/${role}\\.sql `), String(bad)));
+    }
+    // Said by the rule that is meant, not by another one that happens to catch the same text.
+    for (const [bad, why] of [["select 1;\r\n", /carriage return/], ["select 1;\u0001", /control byte/], ["set client_encoding='SJIS';", /a client encoding change/], ["copy t from stdin;", /transaction: copy t/]]) {
+      withPair(role, bad, (pair, root) => assert.throws(() => runner.roundtripScript(pair, CLUSTER, root), why));
+    }
+    const good = "-- commit;\ncreate function f() returns void language plpgsql as $$\nbegin\n  commit;\nend $$;\nselect 'commit;', \"commit\" from t;\n-- copy t from stdin;\nselect 'copy t from stdin;', 'one'\n  'string';\n";
+    withPair(role, good, (pair, root) => assert.ok(runner.roundtripScript(pair, CLUSTER, root).includes(good)));
+  });
+}
+
+test("a round trip fails if its transaction ended on the way, or if its last lines never ran", () => {
+  withPair("up", "select 'up';\n", (pair, root) => {
+    const script = runner.roundtripScript(pair, CLUSTER, root), marker = /^set local terroir\.roundtrip_runner = '([0-9a-f]{32})';$/m;
+    const at = ["\\set AUTOCOMMIT off", "\nBEGIN;", marker.exec(script)[0], pair.clear, "select 'unwind';", "select 'check';", `is distinct from '${marker.exec(script)[1]}' then raise exception 'ROUND_TRIP_LEFT_RUNNER_TRANSACTION'`,
+      "select 'ROUND_TRIP_COMPLETE';", "\nROLLBACK;"].map((part) => script.indexOf(part));
+    assert.ok(at.every((place, index) => place > (at[index - 1] ?? -1)), String(at));
+    assert.notEqual(marker.exec(runner.roundtripScript(pair, CLUSTER, root))[1], marker.exec(script)[1]);
+  });
+  for (const output of ["a row", "", "ROUND_TRIP_COMPLETE\na row", "a ROUND_TRIP_COMPLETE"]) {
+    const events = [], cut = runMain(["rollback", "0202"], events, undefined, output);
+    assert.match(cut.error ?? "", /0202_member_follows .*did not run to its end/, output);
+    assert.deepEqual(events, ["lock", "suite", "release"]);
+  }
+  assert.deepEqual(["forward", "rollback"].map((mode) => runMain([mode], []).pinned), [true, true]);
+});
+
+test("rollback checks every file of its round trips before it takes the lock or sends anything", () => {
+  const { ROLLBACK_ROUNDTRIP_MIGRATIONS: pairs } = runner;
+  const count = pairs.length;
+  const run = (body, place = count) => withPair("up", body, (pair, root) => {
+    const at = (file) => join(root, file), events = [];
+    pairs.splice(place, 0, { ...pair, unwind: pair.unwind.map(at), down: at(pair.down), up: at(pair.up), seed: undefined, check: undefined });
+    try { return { ...runMain(["rollback"], events), events }; } finally { pairs.splice(place, 1); }
+  });
+  for (const place of [0, 5, count]) {
+    const refused = run("select 1;\ncommit;\n", place);
+    assert.match(refused.error ?? "", /REFUSING: .*supabase\/up\.sql .*line 2: commit/, String(place));
+    assert.deepEqual(refused.events, [], String(place));
+  }
+  const sent = run("select 1;\n");
+  assert.equal(sent.error, null);
+  assert.deepEqual(sent.events, ["lock", ...Array.from({ length: count + 1 }, () => "suite"), "release"]);
+});
+
+/**
+ * The tables that the guards of a down file look at. It reads one way of writing a guard, the one the member migrations use:
+ * `if exists(select 1 from <schema>.<table>[ where ...])[ or exists(...)] then raise ..., message='<NAME>_DOWN_REQUIRES_<WHAT>';end if;`.
+ * A `do` block that raises in any other way is refused, and so is a guard's message outside such a block.
+ */
+function guardedTables(text) {
+  const blocks = [...text.matchAll(/\bdo\b[^$;]*(\$\w*\$)([\s\S]*?)\1/gi)].map(([, , body]) => body).join("\n");
+  const guards = [...blocks.matchAll(/ if ((?:(?! then\b)[\s\S])*) then\s+raise exception using errcode='55000',message='[A-Z]+(?:_[A-Z]+)*_DOWN_REQUIRES_[A-Z_]+';end if;/g)];
+  for (const [where, sign] of [[text, /_down_requires_/gi], [blocks, /\braise\s+exception\b/gi]]) assert.equal(guards.length, [...where.matchAll(sign)].length, "a guard that this test can't read");
+  return guards.flatMap(([, condition]) => condition.split(" or ").map((part) => {
+    const table = /^exists\(select 1 from ([a-z_]+\.[a-z_]+)(?: where (?:(?!\b(?:select|from|table)\b)[^()])*)?\)$/i.exec(part)?.[1];
+    assert.ok(table, `a guard that this test can't read: ${part}`);
+    return table;
+  }));
+}
+
+test("a guard that is written another way is refused, not read as none", () => {
+  const raise = "raise exception using errcode='55000',message='SAMPLE_DOWN_REQUIRES_NO_ROWS';end if;";
+  const guard = (condition, then = raise) => `do $$begin\n if ${condition} then ${then}\nend $$;\n`, one = "exists(select 1 from public.sample)";
+  assert.deepEqual(guardedTables("drop table public.sample;\n"), []);
+  assert.deepEqual(guardedTables(guard(one)), ["public.sample"]);
+  assert.deepEqual(guardedTables(guard("exists(SELECT 1 FROM public.sample WHERE a='x')")), ["public.sample"]);
+  assert.deepEqual(guardedTables(guard(`${one} or exists(select 1 from storage.objects where bucket_id='sample')`, `\n  ${raise}`)), ["public.sample", "storage.objects"]);
+  assert.deepEqual(guardedTables(`${guard(one)}do $other$ begin\n if a then b; end if;\n if exists(select 1 from public.other) then ${raise}\nend $other$;\n`), ["public.sample", "public.other"]);
+  for (const other of [
+    "exists(select 1\n from public.sample)", "exists(select 1 from public.sample a join public.other b on true)", "exists(select 1 from public.sample,public.other)",
+    "exists(select 1 from only public.sample)", 'exists(select 1 from public."sample")', "exists(select 1 from sample)", "exists(table public.sample)", "(select count(*) from public.sample)>0",
+    `${one} or n>0`, `${one} OR exists(select 1 from public.other)`, "exists(select 1 from public.sample where id in (select id from public.other))",
+    "exists(select 1 from public.sample where a='x' union select 1 from public.other where a='y')", "exists(select 1 from public.sample where a='x' union TABLE public.other)",
+  ]) assert.throws(() => guardedTables(guard(other)), /can't read/, other);
+  assert.throws(() => guardedTables(guard(one, "raise exception 'SAMPLE_DOWN_REQUIRES_NO_ROWS';end if;")), /can't read/);
+  for (const other of ["raise exception 'OTHER_DOWN_REQUIRES_NO_ROWS';end if;", "raise exception using errcode='55000',message='other_down_requires_no_rows';end if;", "raise exception 'rows';end if;", "RAISE\n EXCEPTION 'rows';end if;"]) {
+    assert.throws(() => guardedTables(guard(one) + guard(one, other)), /can't read/, other);
+    assert.throws(() => guardedTables(guard(one, other).replace("do $$", "do language plpgsql $a$").replace("end $$", "end $a$")), /can't read/, other);
+  }
 });
 
 test("a round trip of a member migration first empties each table that a down file refuses over, and no other round trip does", () => {
@@ -358,8 +478,7 @@ test("a round trip of a member migration first empties each table that a down fi
   const text = (file) => readFileSync(join(REPO_ROOT, file), "utf8");
   for (const pair of pairs) {
     if (pair.name < "0198") { assert.equal(pair.clear, undefined, pair.name); continue; }
-    const guards = [pair.down, ...(pair.unwind ?? [])].map((file) => /do \$\$begin[^$]*_DOWN_REQUIRES_/.exec(text(file))?.[0] ?? "");
-    const guarded = guards.flatMap((guard) => [...guard.matchAll(/ from ((?!storage\.)[\w.]+)/g)].map(([, table]) => table));
+    const guarded = [pair.down, ...(pair.unwind ?? [])].flatMap((file) => guardedTables(text(file)));
     assert.deepEqual(guarded.filter((table) => !new RegExp(`[ ,]${table}[ ,]`).test(pair.clear)), [], pair.name);
     const script = roundtripScript(pair, CLUSTER), at = script.indexOf(pair.clear);
     assert.ok(at > 0 && at < script.indexOf(text(pair.unwind?.[0] ?? pair.down)), pair.name);
@@ -369,22 +488,7 @@ test("a round trip of a member migration first empties each table that a down fi
 test("forward and rollback refuse a history without file text before any suite, and take it only with the flag", () => {
   const rows = expectedHistory(forwardMigrations(join(REPO_ROOT, "supabase/migrations")));
   const legacy = JSON.stringify(rows.map(([version, name]) => [version, name, null, null]));
-  const run = (argv, history) => {
-    const events = [];
-    const printed = [];
-    const stack = {
-      lock: () => { events.push("lock"); return () => { events.push("release"); }; },
-      status: () => {}, network: () => "net-1", inspect: () => ({}), confirm: () => CLUSTER, query: () => () => history,
-      readers: () => ({ sql: () => { events.push("suite"); return "1..1\nok 1 - x"; } }),
-    };
-    const { log } = console;
-    // main() refuses what the test runner adds to the environment candidate-env.sh passes.
-    const env = process.env;
-    process.env = Object.fromEntries(["HOME", "PATH", "PWD", "TMPDIR", "LANG", "CI"].flatMap((key) => (env[key] === undefined ? [] : [[key, env[key]]])));
-    console.log = (line) => { printed.push(String(line)); };
-    try { runner.main(argv, stack); } catch (error) { return { error: error.message, events, printed: "" }; } finally { console.log = log; process.env = env; }
-    return { error: null, events, printed: printed.join("\n") };
-  };
+  const run = (argv, history) => { const events = []; return { ...runMain(argv, events, history), events }; };
   for (const mode of ["forward", "rollback"]) {
     const refused = run([mode], legacy);
     assert.match(refused.error ?? "", /recorded no file text/, mode);

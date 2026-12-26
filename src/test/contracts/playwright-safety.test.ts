@@ -7,6 +7,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import NoSkippedTestsReporter from "../../../e2e/no-skips-reporter";
 import { BROWSER_SPECS } from "../../../scripts/local/browser-run.mjs";
+import { codeOnly } from "./server-key-scan";
 
 const repoRoot = path.resolve(__dirname, "../../..");
 
@@ -73,11 +74,49 @@ describe("Playwright safety contract", () => {
 
   test("the admitted specs address the app by path only: no other host, browser or request client", () => {
     // Requests a spec makes from Node (page.request) do not pass through the browser's proxy flags.
-    for (const file of [...BROWSER_SPECS, "e2e/sign-in.ts"]) {
-      const code = readFileSync(path.join(repoRoot, file), "utf8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
-      expect(code, file).not.toMatch(/https?:\/\/\w|newContext|\.launch\(|chromium|firefox|webkit|baseURL|supabase-js|node:(?!crypto")/);
+    // A second session is opened in one place, with no options: options could name another proxy, and so another address.
+    const session = "await browser.newContext();";
+    for (const file of [...BROWSER_SPECS, "e2e/sign-in.ts", "e2e/a11y.ts", "e2e/sound-page.ts", "e2e/two-people.ts"]) {
+      const written = codeOnly(file, readFileSync(path.join(repoRoot, file), "utf8"));
+      const code = file === "e2e/two-people.ts" ? written.replace(session, "") : written;
+      expect(written.includes(session), file).toBe(file === "e2e/two-people.ts");
+      expect(code, file).not.toMatch(/https?:\/\/\w|newContext|browser\.newPage|\.launch\(|chromium|firefox|webkit|baseURL|proxy|launchOptions|connectOptions|supabase-js|node:(?!crypto")/);
       expect(code, file).not.toMatch(/\b(?:goto|request\.\w+)\(\s*["'`](?!\/(?!\/))/);
     }
+  });
+
+  /** What a lane's own spec holds that it may not: a way to the database, to another browser, to a password or to a record of what is typed. */
+  const outsideTheLane = (text: string) => {
+    const code = codeOnly("spec.ts", text);
+    const shared = new Set(["@playwright/test", "./two-people", "./sound-page", "./sign-in", "./a11y"]);
+    return [
+      ...[...code.matchAll(/(?:\bfrom|\bimport|\b(?:import|require)\()\s*["'`]([^"'`]*)["'`]/gu)].map(([, name]) => name).filter((name) => !shared.has(name)),
+      ...[...code.matchAll(/\bprocess\b|(?<!\.)\bfetch\(|\.browser\(|[{,]\s*(?:browser|playwright|accounts|fixture)\b|\.tracing\b|\.(?:launch|connect)\w*\(|\b(?:channel|trace|video|screenshot)["']?\s*:/gu)].map(([found]) => found),
+      // Written out, so that a reader sees where each request goes.
+      ...[...code.matchAll(/\b(?:goto|request\.\w+)\((?!\s*["'`]\/(?!\/)).{0,40}/gu)].map(([found]) => found),
+    ];
+  };
+  test("a lane's own spec uses the shared helpers, and reaches the app by addresses it writes out", () => {
+    const specs = ["people", "storage", "inbox", "clubs", "market"].map((lane) => `e2e/pilot-${lane}.test.ts`);
+    expect(BROWSER_SPECS).toEqual(expect.arrayContaining(specs));
+    for (const file of specs) expect(outsideTheLane(readFileSync(path.join(repoRoot, file), "utf8")), file).toEqual([]);
+  });
+  test.each([
+    ['import { createClient } from "pg";'], ['import { readFileSync } from "node:fs";'], ['import { help } from "../src/test/fixtures/pilot-fresh";'], ['const net = require("node:net");'],
+    ["await page.request.get(rows);"], ["await page.goto(process.env.X);"], ["await fetch(rows);"], ['await page.goto("/pilot/*"); /* a */ await fetch(rows); /** b */'],
+    ["const other = await page.context().browser()!.newPage();"], ['test("x", async ({ browser: b }) => { await b.newPage(); });'], ['test("x", async ({ page, playwright }) => { await playwright.chromium.launchPersistentContext(""); });'],
+    ['test.use({ channel: "chrome" });'], ['test.use({ trace: "on" });'], ['test.use({ "trace": "on" });'], ["await page.context().tracing.start({ snapshots: true });"],
+    ['test("x", async ({ people: [one], fixture }) => { await one.page.getByLabel("Name").fill(fixture.actors.a1.password); });'], ['test("x", async ({ accounts }) => { await (await accounts()).cleanup(); });'],
+    ['await page.goto("//elsewhere.example");'],
+  ])("refuses %s in a lane's spec", (line) => { expect(outsideTheLane(line)).not.toEqual([]); });
+  test("lets a lane's spec use pages, tabs, requests to the app and the shared helpers", () => {
+    expect(outsideTheLane(`import { expect, test } from "./two-people";
+      // Not process.env, and no fetch( either.
+      test("a browser can launch and connect", async ({ people: [one], context }) => {
+        const tab = await context.newPage();
+        await tab.goto(\`/pilot/clubs/club?id=\${one.accountId}\`);
+        expect((await one.page.request.post("/api/pilot/clubs", { data: {} })).status()).toBe(503);
+      });`)).toEqual([]);
   });
 
   test("starts its own guarded local server", () => {
