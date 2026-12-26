@@ -198,18 +198,21 @@ describe("consumer navigation once the lanes are ready", () => {
     expect(await followHeld(container, "Discover")).toEqual([true, `/pilot/wines?tenantId=${personal.tenantId}`]);
   });
   it.each([
-    ["goes to another wine, because the sheet stays", "id=a", true],
-    ["is stopped where the person's own cellar would replace a workspace they can't open", `tenantId=${id(8)}`, false],
-  ])("with a question typed in Ask, a move that names no workspace %s", async (_what, query, goes) => {
-    route.pathname = "/pilot/wines"; route.query = query;
+    ["to another wine goes, because the sheet stays", "/pilot/wines?id=a", "/pilot/wines?id=b", true],
+    ["is stopped where the person's own cellar would replace a workspace they can't open", `/pilot/wines?tenantId=${id(8)}`, "/pilot/wines?id=b", false],
+    ["to another page is stopped, because the venue was picked for this page", `/pilot/wines?tenantId=${personal.tenantId}`, `/pilot/feed?tenantId=${personal.tenantId}`, false],
+    ["to a page without a workspace is stopped", `/pilot/service?businessId=${venue.tenantId}&venueId=${venue.venueId}`, "/pilot", false],
+  ])("with a question typed in Ask, a move %s", async (_what, from, to, goes) => {
+    [route.pathname, route.query] = from.split("?");
     stubWorkspaces(Response.json({ contexts: [venue, personal] }));
     const container = await mount();
     const press = async (words: string) => act(async () => { [...container.querySelectorAll("button")].find((button) => button.textContent?.includes(words))!.click(); });
-    await press("Ask Terroir"); await press("Dining room");
+    await press("Ask Terroir");
+    if (route.pathname !== "/pilot/service") await press("Dining room"); // a venue's own page asks about that venue
     const box = container.querySelector<HTMLInputElement>('input[placeholder^="Ask about"]')!;
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, "Half a thought"); box.dispatchEvent(new Event("input", { bubbles: true })); });
     let went: boolean | undefined;
-    act(() => { went = requestWorkspaceNavigation("/pilot/wines?id=b"); });
+    act(() => { went = requestWorkspaceNavigation(to); });
     expect(went).toBe(goes);
   });
 });
