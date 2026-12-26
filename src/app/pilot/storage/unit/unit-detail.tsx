@@ -22,11 +22,12 @@ const TITLE = "Storage unit";
 /** One rack, fridge or bin: what it is, where it stands, its photo and how full it is, and the way to change or delete it. */
 export function UnitDetail() {
   const params = useSearchParams();
-  const id = params.get("id") ?? "";
-  return <CellarOnly title={TITLE}>{(cellar) => <Unit key={id} id={id} cellar={cellar} />}</CellarOnly>;
+  const [id, bottle] = [params.get("id") ?? "", params.get("bottle")];
+  return <CellarOnly title={TITLE}>{(cellar) => <Unit key={`${id}/${bottle}`} id={id} wanted={bottle} cellar={cellar} />}</CellarOnly>;
 }
 
-function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
+/** `wanted` is the bottle that the person looked for. */
+function Unit({ id, wanted, cellar }: { id: string; wanted: string | null; cellar: Cellar }) {
   const router = useRouter();
   const { value, refused, stale, reload } = useStorageRead({ view: "unit", tenantId: cellar.tenantId, id }, cellar);
   /** What is sent from the slots. */
@@ -41,6 +42,7 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
   /** The last picture of it, for what is said once it is gone. */
   const [seen, setSeen] = useState(value);
   if (value && value !== seen) setSeen(value);
+  const [lit, setLit] = useState(wanted !== null);
   /** The part that was closed last, so its button takes the focus back. */
   const closed = useRef<"change" | "delete" | null>(null);
   const buttons = useRef<HTMLDivElement>(null);
@@ -87,6 +89,7 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
   function start(part: "change" | "delete") {
     if (waiting) return refused || command.problem ? showWhy() : undefined;
     setSaved(false);
+    setLit(false);
     setDoing(part);
   }
   return (
@@ -109,7 +112,7 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
         {doing === "change" ? <UnitForm cellar={cellar} opened={value} onSaved={() => close(true, true)} onClose={close} reload={reload} />
           : doing === "delete" ? <DeleteUnit command={removal} unit={unit} done={gone} onDeleted={deleted} onClose={close} /> : (
             <>
-              <SlotMap cellar={cellar} opened={value} command={command} last={last} setLast={setLast} stale={stale} refused={refused} reload={reload} />
+              <SlotMap cellar={cellar} opened={value} command={command} last={last} setLast={setLast} stale={stale} refused={refused} wanted={lit ? wanted : null} onSeen={() => setLit(false)} reload={reload} />
               {unit.photo ? <Photo photo={unit.photo} /> : null}
             </>
           )}
