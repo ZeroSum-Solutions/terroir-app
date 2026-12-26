@@ -114,7 +114,7 @@ describe("changing it", () => {
     server.nextRead = ["lost"];
     await send();
     expect(shown.textContent).toContain("Your changes are saved.");
-    expect(shown.textContent).toContain("We couldn’t load this. Check the connection, then try again.");
+    expect(shown.textContent).toContain("We couldn’t load the slots again. Check the connection.");
   });
 
   it("has the line for these words on the page before they come, so that a screen reader says them", async () => {
@@ -372,7 +372,7 @@ describe("changing its rows", () => {
 });
 
 describe("until what is saved is on the page", () => {
-  const why = () => document.querySelector('[role="alert"]');
+  const why = () => document.querySelector("[data-why]");
   /** Another phone changes the rack while the form is open, and there is no connection when the person wants to see that. */
   async function lostAfterRefusal() {
     await open();
@@ -397,9 +397,26 @@ describe("until what is saved is on the page", () => {
     expect(button(stop)).toBeDefined();
   });
 
+  it.each([["Change", "Cancel"], ["Delete", "Keep it"]])("opens no slot that comes under the finger when %s was open and %s is pressed twice", async (part, stop) => {
+    await open();
+    await press(part);
+    const tap = (target: Element, detail: number) => act(async () => { target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail })); });
+    const start = performance.now() + 10_000;
+    const now = vi.spyOn(performance, "now").mockReturnValue(start);
+    await tap(button(stop), 1);
+    const sheets = [];
+    for (const [later, detail] of [[300, 2], [500, 1]]) {
+      now.mockReturnValue(start + later);
+      await tap(document.querySelector('[data-opening="1/1"]')!, detail);
+      sheets[sheets.length] = document.querySelector("dialog") !== null;
+    }
+    now.mockRestore();
+    expect(sheets).toEqual([false, true]);
+  });
+
   it("goes to the reason when it couldn't be read, and once more when the person wants to change something", async () => {
     await lostAfterRefusal();
-    expect(why()!.textContent).toBe("We couldn’t load this. Check the connection, then try again.");
+    expect(why()!.textContent).toBe("We couldn’t load the slots again. Check the connection.");
     expect(document.activeElement).toBe(why());
     for (const part of ["Change", "Delete"]) {
       await act(async () => button(part).focus());

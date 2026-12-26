@@ -38,3 +38,22 @@
   .opening[data-look="full"] .mark { background: CanvasText; color: Canvas; }
   .opening[data-lit] { outline: 3px solid Highlight; outline-offset: -3px; }
 }
+
+/* What is said about the slots, over them while they scroll. It leaves the shell's words about a lost connection free, which stick there too on all but the shortest screens. */
+.bar { position: sticky; top: 12px; z-index: 10; }
+@media (min-height: 481px) { :global(html:has(.shell-content > [data-offline])) .bar { top: calc(112px + var(--safe-top)); } }
+
+/* What is in one opening: from the bottom on a phone, in the middle on a wider screen. */
+.sheet {
+  width: 100%; max-width: 520px; max-height: none; margin: auto auto 0; padding: 0; border: 0; border-radius: 24px 24px 0 0;
+  background: var(--t-surface); color: var(--t-ink);
+}
+.sheet::backdrop { background: var(--t-scrim, rgb(0 0 0 / 0.6)); }
+.sheetBody { display: grid; gap: 16px; max-height: 85dvh; overflow-y: auto; overscroll-behavior: contain; padding: 24px 16px calc(24px + var(--safe-bottom)); }
+/* The way out of it, and what is being sent, over the end of a list that is longer than the sheet. */
+.sending { --end: calc(24px + var(--safe-bottom)); position: sticky; bottom: calc(-1 * var(--end)); margin-block-end: calc(-1 * var(--end)); padding-block: 12px var(--end); background: var(--t-surface); }
+@media (min-width: 640px) {
+  .sheet { margin: auto; border-radius: 24px; }
+  .sheetBody { padding: 24px; }
+  .sending { --end: 24px; }
+}
