@@ -601,6 +601,12 @@ scope rows stay. Leftovers accumulate, so on the local stack only, under the loc
    A recorded witness restaurant whose witness user was already removed by hand makes
    `pnpm agent:viewer cleanup` fail with "was not removed" on every run until that
    restaurant is removed by hand; nothing foreign is deleted.
+6. A run with members makes three more accounts, `pilot-fresh-<run id>-m1` to `-m3`, and
+   announces each in `member_internal.accounts`. A run in which one of them joined is
+   `retained`: age and consent rows are immutable. An announcement without its account,
+   left by a stopped run, has no email. List those with
+   `select a.account_id, a.opened_at from member_internal.accounts a left join auth.users u on u.id = a.account_id where u.id is null;`
+   Either stops the down file of 0198.
 
 ### A stuck journal entry
 
