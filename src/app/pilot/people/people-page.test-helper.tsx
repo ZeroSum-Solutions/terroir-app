@@ -7,7 +7,7 @@ export async function open<T>(prepare?: (ada: Member) => Promise<T>) {
   const ada = await member("ada", "Ada Example");
   const around = await prepare?.(ada) as T;
   server.account = ada.account;
-  return { ada, around, page: await mount(<PeoplePage />) };
+  return { ada, around, page: await mount(await PeoplePage({ searchParams: Promise.resolve({}) })) };
 }
 export const rows = (page: Element, list: string) => [...page.querySelectorAll(`ul[aria-label="${list}"] > li`)];
 export const names = (page: Element, list: string) => rows(page, list).map((row) => row.querySelector("a, p")!.textContent);
