@@ -1,6 +1,6 @@
 # Pilot action map
 
-Assistant can propose: 2 of 32 write actions.
+Assistant can propose: 2 of 33 write actions.
 
 Each row of the table below is marked "assistant can propose: yes" or "no". This file is generated from
 `src/test/contracts/agent-action-map.data.ts` by `src/test/contracts/agent-action-map.render.ts`,
@@ -73,6 +73,7 @@ The receiving route is a person's direct commit, so it is `no`. `confirm`, `reje
 | Change a venue's settings | `src/app/api/pilot/setup/venue-settings/route.ts` | POST | other | `saveVenueSettings` (`pilot_setup_save_venue_settings`) | `/pilot/setup/venue` | no |  | Owner only; time zone, start of day and currency. |
 | Give or change access | `src/app/api/pilot/team/route.ts` | POST | permissions | `setTeamAccess` (`pilot_team_set_access`) | `/pilot/team` | no |  | Owner only; existing accounts by email. |
 | Remove access | `src/app/api/pilot/team/revoke/route.ts` | POST | permissions | `revokeTeamAccess` (`pilot_team_revoke`) | `/pilot/team` | no |  | Owner only; never the last owner. |
+| Make a member account, or join | `src/app/api/pilot/people/route.ts` | POST | permissions, other | `createDoor` (`open_member_signup`, Supabase `admin.createUser`, `join_terroir`); `createMember` (`join_terroir`) | `/pilot/people/join` | no |  | Person action. `create_account` writes the announced account id and an Auth account without a restaurant, then joins it in a session that it ends itself. `join` writes the signed-in person's profile, age answer, agreement to the member terms, personal cellar and their own access to it. Every other command answers 503, and so do these two until the database has migration 0200. |
 | Run an assistant turn | `src/app/api/pilot/agent/turn/route.ts` | POST | other | `createProposalOnlyWriter` | any `/pilot` page where Ask Terroir opens (`isAskAvailable`) | yes | `receive.commit`, `receive.commit_prepared_cost`, `count.commit` | Creates at most one proposal row through the propose-only writer, a receive or an exact count (`count.commit`, outside `PROPOSAL_KINDS`). No stock change. |
 | Forget a conversation | `src/app/api/pilot/agent/conversations/[id]/route.ts` | DELETE | other | `createConversationStore` (`pilot_agent_conversation_forget`) | any `/pilot` page where Ask Terroir opens (`isAskAvailable`) | no |  | Person action; deletes the caller's own conversation and its turns. Proposals and stock are untouched. |
 | Create a proposal | `src/app/api/pilot/agent/proposals/route.ts` | POST | other | `proposeReceiving`, `proposeCount`, `createProposalDesk` | none on main | yes | `receive.commit`, `receive.commit_prepared_cost`, `count.commit` | Creates one proposal row through the propose-only writer, a receive or an exact count (`count.commit`, outside `PROPOSAL_KINDS`). No stock change. |
@@ -114,7 +115,6 @@ The Clearing cases table says which files a row or an exclusion clears.
 - `src/app/api/pilot/learn/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
 - `src/app/api/pilot/market/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
 - `src/app/api/pilot/media/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
-- `src/app/api/pilot/people/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
 - `src/app/api/pilot/producers/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
 - `src/app/api/pilot/reviews/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
 - `src/app/api/pilot/safety/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
