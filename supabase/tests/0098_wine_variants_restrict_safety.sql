@@ -50,9 +50,14 @@ select is(
 -- 2. THE DECISIVE TEST: force a reversal of the wines/wine_variants
 -- restaurant_id cascade firing order, diagnostically confirm the reversal
 -- really happened, and prove restaurant teardown still succeeds under
--- RESTRICT even so. Drop+recreate wines_restaurant_id_fkey so its RI
--- triggers get fresh, LATER OIDs than wine_variants_restaurant_id_fkey's
--- (which fire first by default, in ascending OID order).
+-- RESTRICT even so. Postgres fires them in the order of their names,
+-- RI_ConstraintTrigger_a_<oid>, compared as text: "125723" comes before
+-- "19384". So a new wines_restaurant_id_fkey alone is not enough on a
+-- database server that has given out more than 99,999 OIDs. Make both
+-- again, wine_variants first: their OIDs then have the same length.
+alter table public.wine_variants drop constraint wine_variants_restaurant_id_fkey;
+alter table public.wine_variants add constraint wine_variants_restaurant_id_fkey
+  foreign key (restaurant_id) references public.restaurants(id) on delete cascade;
 alter table public.wines drop constraint wines_restaurant_id_fkey;
 alter table public.wines add constraint wines_restaurant_id_fkey
   foreign key (restaurant_id) references public.restaurants(id) on delete cascade;
