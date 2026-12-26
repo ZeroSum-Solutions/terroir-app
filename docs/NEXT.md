@@ -25,7 +25,14 @@ words or fewer, large rows split by rules, phone first.
 - A fresh machine has no accounts and no wine. `pnpm demo:restaurant provision` adds a made-up
   restaurant.
 
-## Do next, in this order
+## Two tracks
+
+The consumer side is built from [2026-12-26-consumer-build.md](plans/2026-12-26-consumer-build.md),
+in many small pull requests at once. The list below is the restaurant track. It is worked separately,
+and its drafts stay as they are. A migration from either track takes the next free number through the
+schema lane in that plan.
+
+## Do next on the restaurant track, in this order
 
 1. **#230, health questions in Ask.** Not solved. A list of words can't be the gate: each round closed
    the listed examples and left near ones open. Even without a live model, Ask misses "Does Hill Red
