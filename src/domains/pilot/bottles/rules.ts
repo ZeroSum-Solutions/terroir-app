@@ -1,0 +1,91 @@
+import type { BottleState, HistoryEntry, OwnBottle, StockCommand, WasteReason } from "./port";
+
+/** The rules of a bottle's history as plain functions. The database applies the same ones; screens and other lanes' fakes call these through `port.ts`. */
+
+type Recorded = Exclude<HistoryEntry, { kind: "claim" }>;
+type Said = Extract<HistoryEntry, { kind: "claim" }>;
+
+/** Dates and times here have one fixed form, so they compare as text. */
+const compare = (one: string | number, other: string | number) => (one < other ? -1 : one > other ? 1 : 0);
+/** The first moment of a claim's date. An unknown date comes before all others. */
+const startOf = (when: string | null) => (when === null ? "" : `${when}${"0000-01-01".slice(when.length)}T00:00:00.000000Z`);
+
+/**
+ * What Terroir recorded, in the order it happened. The receipt is where it starts. Stock events go by the bottle's version, never by
+ * the clock. A slot event doesn't raise the version, so those of one version go by their time, which Storage keeps rising.
+ */
+function byVersion(one: Recorded, other: Recorded): number {
+  const place = (entry: Recorded) => [
+    entry.kind === "added" ? 0 : entry.version,
+    // A slot event at a version came after the stock event that made that version.
+    entry.kind === "placed" || entry.kind === "left" ? 1 : 0,
+    entry.at,
+    // From one slot to another is two rows with one time.
+    entry.kind === "placed" ? 1 : 0,
+    entry.entryId,
+  ];
+  const [left, right] = [place(one), place(other)];
+  return left.reduce<number>((found, value, index) => found || compare(value, right[index]), 0);
+}
+
+/**
+ * A bottle's history, oldest first. What was recorded keeps its own order. A claim stands where its date begins in UTC, so "2019"
+ * comes before everything recorded in 2019, and before "2019-01". But it never stands later than the moment its owner first gave that
+ * date: today can begin many hours before it does in UTC. Claims that begin at the same moment go by when they were written down, then
+ * by id. If the server's clock went back, an entry counts as no earlier than the one before it.
+ */
+export function orderHistory(entries: readonly HistoryEntry[]): HistoryEntry[] {
+  let latest = "";
+  const recorded = entries.filter((entry): entry is Recorded => entry.kind !== "claim").sort(byVersion).map((entry) => {
+    if (entry.at > latest) latest = entry.at;
+    return { entry, time: latest };
+  });
+  const said = entries.filter((entry): entry is Said => entry.kind === "claim")
+    .sort((one, other) => compare(startOf(one.said.when), startOf(other.said.when)) || compare(one.said.when?.length ?? 0, other.said.when?.length ?? 0)
+      || compare(one.at, other.at) || compare(one.entryId, other.entryId))
+    .map((entry) => {
+      const [begins, given] = [startOf(entry.said.when), [...entry.earlier, entry].find(({ said: { when } }) => when === entry.said.when)?.at ?? entry.at];
+      return { entry, time: begins < given ? begins : given };
+    });
+  // The sort is stable, so entries with the same time keep the order they have here: claims first.
+  return [...said, ...recorded].sort((one, other) => compare(one.time, other.time)).map(({ entry }) => entry);
+}
+
+/** Whether a claim's date hasn't begun anywhere yet. The earliest clocks are 14 hours ahead of UTC. */
+export function claimIsAhead(when: string | null, now: Date): boolean {
+  return when !== null && when > new Date(now.getTime() + 14 * 3_600_000).toISOString().slice(0, when.length);
+}
+
+/** The bottle after a stock command, or null when the command doesn't fit it. The ledger decides again. */
+export function stateAfter({ state, capacityMl }: Pick<OwnBottle, "state" | "capacityMl">, command: StockCommand): BottleState | null {
+  if (command.expectedVersion !== state.version) return null;
+  const version = state.version + 1;
+  if (command.kind === "open") return state.status === "sealed" ? { ...state, status: "open", version } : null;
+  if (state.status !== "open") return null;
+  if (command.kind === "close") return state.remainingMl === 0 ? { ...state, status: "closed", version } : null;
+  const remainingMl = state.remainingMl + (command.kind === "undo" ? command.amountMl : -command.amountMl);
+  return command.remainingMl === state.remainingMl && remainingMl >= 0 && remainingMl <= capacityMl ? { ...state, remainingMl, version } : null;
+}
+
+/**
+ * What finishing a bottle takes. The ledger closes only an empty open bottle, so the rest is poured or thrown away first, and a
+ * bottle whose opening nobody recorded is opened first. A page keeps every command with its own key before it sends the first, and
+ * sends the next one only after a receipt for the one before. If it stops halfway, the bottle is truly in that state.
+ */
+export function finishCommands({ bottleId, state }: Pick<OwnBottle, "bottleId" | "state">, rest: { kind: "pour" } | { kind: "waste"; reason: WasteReason }): StockCommand[] {
+  const { status, remainingMl, version } = state;
+  if (status === "closed") return [];
+  const steps = [
+    ...(status === "sealed" ? [{ kind: "open", bottleId, preservation: "none" } as const] : []),
+    ...(remainingMl > 0 ? [{ ...rest, bottleId, remainingMl, amountMl: remainingMl }] : []),
+    { kind: "close", bottleId } as const,
+  ];
+  return steps.map((step, index) => ({ ...step, expectedVersion: version + index }));
+}
+
+/** The command that undoes this entry, or null when it can't be undone. It says that the same bottle is still here, so ask the person that first. */
+export function undoCommand({ bottleId, state, gone }: Pick<OwnBottle, "bottleId" | "state" | "gone">, entry: HistoryEntry): StockCommand | null {
+  if ((entry.kind !== "pour" && entry.kind !== "waste") || entry.undone || gone || state.status !== "open") return null;
+  const { amountMl, operationKey } = entry;
+  return { kind: "undo", bottleId, expectedVersion: state.version, remainingMl: state.remainingMl, amountMl, undoesKey: operationKey, sameBottleHere: true };
+}
