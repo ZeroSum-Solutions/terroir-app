@@ -122,7 +122,7 @@ No lane owns `src/domains/custody/`, `src/domains/wine-knowledge/` or the restau
   6. Development-only fake switch. The local wrapper refuses unknown variables, so add this exact one to `candidate-env.sh` and `candidate-target.mjs`. It is refused in CI and in production builds.
   7. Register the five `e2e` files with one small real check each, in `browser-run.mjs`, `playwright.config.ts`, the CI lint list and their contract tests. Add one guarded two-person helper; specs still can't open a browser themselves.
   8. The workspaces answer says whether the account carries the member mark. A marked account that has not finished joining goes to `/pilot/people/join`. An unmarked account still goes to `/pilot/setup`, and those tests do not change.
-  9. Consumer home.
+  9. Consumer home. The age page sends a visitor with no page to return to `/pilot`, so the signed-out home must give them a public place to open.
   10. Invented data runner that loads each lane's `demo.ts`.
   11. Move live consumer writes from the action map's exclusions into the map.
 - **Out of scope:** feature logic; a second workflow; hosting.
@@ -326,6 +326,12 @@ Any lane may build in Wave 1, but no write adapter for shared content merges unt
 9. **Styles stay in a lane's CSS module,** with `DESIGN.md` tokens. `globals.css` and `shell.css` are frozen.
 10. **Live database tests:** a test under `src/` that needs the database skips when there is none. It never imports the mandatory guard, because CI refuses any such file that P has not listed. Access rules are tested by S in `supabase/tests/`.
 11. **The coordinator keeps the schema queue:** who lands now, and which port S drafts next.
+12. **Age and signed-out reads.** `src/lib/pilot/public-read.ts` has one helper for each kind of view. A route looks at which view is asked for, then calls that helper before anything else.
+    - *Signed-out people may read it:* `openConsumerReader(request)`. Where the lane has a signed-in function for that view, a joined member is answered from it, because it knows about blocks. Everyone else, an account that is turned off included, is answered from its `public_*` function.
+    - *Only signed-in people may read it:* `openAccountReader()`. It never asks for an age, so a person's own lists always open. For a view that only members may read, such as Market or finding people, the lane's own function refuses first with PEOPLE_NOT_JOINED or PEOPLE_AGE_NEEDED.
+    - *By id, and it may be the person's own,* such as a photo or a profile: `readOwnFirst(request, own, everyone)`. It asks the lane's signed-in function first, because a person's own things need no age answer.
+
+    Before the age answer a visitor gets a 403 with code `age_needed`. A page's main read passes the code and its router to `askForAge` from `src/lib/pilot/age-visit.ts`; a panel shows nothing. A member whose account holds no current answer gets PEOPLE_AGE_NEEDED instead, even where the browser holds a visitor's yes, and the page links to `/pilot/people/me`. Wine content comes only from the API, never from the page file or its metadata.
 
 ## 6. Risks and what you would cut first
 

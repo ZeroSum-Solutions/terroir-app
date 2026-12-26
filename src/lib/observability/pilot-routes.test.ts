@@ -4,6 +4,7 @@ import path from "node:path";
 import type { IncomingMessage } from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubAppEnvironment, TOKEN_HASH } from "@/app/api/pilot/session/recovery/recovery.fixtures.test-helper";
+import { AGE_RULE } from "@/lib/pilot/age-contract";
 import { observePilotFailures, REFERENCE_HEADER } from "./failure-observer";
 import { memorySink } from "./failure-report";
 import { serve } from "./observed-server.test-helper";
@@ -38,12 +39,15 @@ const QUERY: Record<string, string> = { "GET team": `?businessId=${ID}`, "GET se
 const SESSION = JSON.stringify({ email: "guest@example.test", password: "synthetic" });
 const BODY: Record<string, string> = {
   "POST account/password": JSON.stringify({ accountId: ID, currentPassword: "synthetic-old", newPassword: "synthetic-new", confirmation: "synthetic-new" }),
+  "POST age": JSON.stringify({ oldEnough: true, ruleVersion: AGE_RULE.version }),
   "POST session/recovery": JSON.stringify({ email: "guest@example.test" }),
   "POST session/recovery/password": JSON.stringify({ tokenHash: TOKEN_HASH, password: "synthetic", confirm: "synthetic" }),
 };
 
 /** The consumer routes, which may answer "not ready" until their lane connects them. No other route may. */
-const CONSUMER = new Set(["age", "bottles", "clubs", "feed", "inbox", "label", "learn", "market", "media", "people", "producers", "reviews", "safety", "storage", "story", "wines"]);
+const CONSUMER = new Set(["bottles", "clubs", "feed", "inbox", "label", "learn", "market", "media", "people", "producers", "reviews", "safety", "storage", "story", "wines"]);
+/** Opens no session, because it keeps a visitor's own answer. It fails where it signs: this file sets no secret for it. */
+const NO_SESSION: Record<string, string> = { "POST age": "AGE_CHECK_NOT_CONFIGURED" };
 
 async function answer(incoming: IncomingMessage): Promise<Response> {
   const url = new URL(incoming.url ?? "/", "http://terroir.test");
@@ -89,7 +93,8 @@ describe("every pilot route", () => {
       // A consumer stub opens no session, so it has no error to note. A handler that opened one must note what it caught.
       const stub = CONSUMER.has(route) && sink.records[0].errorCode === "NOT_READY" && fail.mock.calls.length === 0;
       if (stub) expect(JSON.parse(body), key).toEqual({ code: "not_ready", message: "This part of Terroir is not ready yet." });
-      expect(sink.records[0].errorName, `${key}: call noteFailure(error) in the catch that answers 503`).toBe(stub ? "HandledFailureError" : "AuthRetryableFetchError");
+      expect(sink.records[0].errorName, `${key}: call noteFailure(error) in the catch that answers 503`).toBe(stub || key in NO_SESSION ? "HandledFailureError" : "AuthRetryableFetchError");
+      if (key in NO_SESSION) expect([sink.records[0].errorCode, fail.mock.calls.length], key).toEqual([NO_SESSION[key], 0]);
       expect(sink.records[0]).toMatchObject({ reference: response.headers.get(REFERENCE_HEADER),
         route: `/api/pilot/${route}`, operation: method });
       const output = JSON.stringify(sink.records) + JSON.stringify([...response.headers]) + body;
