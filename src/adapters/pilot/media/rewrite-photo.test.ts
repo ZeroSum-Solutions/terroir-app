@@ -21,11 +21,13 @@ const ftyp = (major: string, ...others: string[]) => {
   const brands = `${major}\0\0\0\0${others.join("")}`;
   return Buffer.concat([Buffer.from([0, 0, 0, 8 + brands.length]), Buffer.from(`ftyp${brands}`, "latin1"), Buffer.alloc(64, 7)]);
 };
-/** Left half red, right half blue. */
-const halves = async () => {
-  const blue = await sharp({ create: { width: 40, height: 40, channels: 3, background: "#0000ff" } }).png().toBuffer();
-  return sharp({ create: { width: 80, height: 40, channels: 3, background: "#ff0000" } }).composite([{ input: blue, left: 40, top: 0 }]);
-};
+/** The colour of one pixel. */
+async function pixel(file: Uint8Array, x: number, y: number) {
+  const { data, info } = await sharp(file).raw().toBuffer({ resolveWithObject: true });
+  return [...data.subarray((y * info.width + x) * info.channels, (y * info.width + x) * info.channels + 3)];
+}
+/** Whether each colour is within `most` of what it should be. */
+const near = (colour: number[], wanted: number[], most: number) => colour.every((value, index) => Math.abs(value - wanted[index]) <= most);
 
 const noise = (width: number, height: number) =>
   sharp({ create: { width, height, channels: 3, background: "#000", noise: { type: "gaussian", mean: 128, sigma: 60 } } });
@@ -67,14 +69,29 @@ describe("a photo that can be stored", () => {
   });
 
   it("is turned upright, with the size of the upright picture", async () => {
-    const sideways = await (await halves()).withMetadata({ orientation: 6 }).png().toBuffer();
-    const { bytes, width, height } = await rewritten(sideways);
-    expect([width, height]).toEqual([40, 80]);
-    const { data, info } = await sharp(bytes).raw().toBuffer({ resolveWithObject: true });
-    const pixel = (x: number, y: number) => [...data.subarray((y * width + x) * info.channels, (y * width + x) * info.channels + 3)];
-    const [top, bottom] = [pixel(20, 10), pixel(20, 70)];
-    expect(top[0]).toBeGreaterThan(200); // red was on the left, so a quarter turn puts it at the top
-    expect(bottom[2]).toBeGreaterThan(200);
+    // A blue picture with a red corner at the top left, and where that corner belongs for each way a camera can be held.
+    const corner = await sharp({ create: { width: 40, height: 20, channels: 3, background: "#ff0000" } }).png().toBuffer();
+    const places = ["top left", "top right", "bottom right", "bottom left"];
+    for (let orientation = 1; orientation <= 8; orientation += 1) {
+      const held = sharp({ create: { width: 80, height: 40, channels: 3, background: "#0000ff" } }).composite([{ input: corner, left: 0, top: 0 }]).withMetadata({ orientation });
+      for (const file of [await held.clone().jpeg().toBuffer(), await held.clone().png().toBuffer()]) {
+        const { bytes, width, height } = await rewritten(file);
+        expect([width, height], `${orientation}`).toEqual(orientation < 5 ? [80, 40] : [40, 80]);
+        const corners = [[5, 5], [width - 6, 5], [width - 6, height - 6], [5, height - 6]];
+        const red = await Promise.all(corners.map(async ([x, y]) => (await pixel(bytes, x, y))[0] > 200));
+        expect(places.filter((_, index) => red[index]), `${orientation}`).toEqual([places[(orientation - 1) % 4]]);
+      }
+    }
+  });
+
+  it("keeps its colours when it was taken in other ones, as phones and printers do", async () => {
+    const wine = [128, 0, 32];
+    const wide = await flat(60, 40).withIccProfile("p3").jpeg({ quality: 100 }).toBuffer();
+    expect(near(await pixel(await sharp(wide, { ignoreIcc: true }).png().toBuffer(), 30, 20), wine, 4)).toBe(false); // the numbers differ in the file
+    expect(near(await pixel((await rewritten(wide)).bytes, 30, 20), wine, 4)).toBe(true);
+    const print = await flat(60, 40).toColourspace("cmyk").jpeg({ quality: 100 }).toBuffer();
+    expect(await sharp(print).metadata()).toMatchObject({ space: "cmyk", channels: 4 });
+    expect(near(await pixel((await rewritten(print)).bytes, 30, 20), wine, 16)).toBe(true);
   });
 
   it("is made smaller to fit, never larger", async () => {
@@ -106,6 +123,8 @@ describe("a photo that can be stored", () => {
   it("may be as large as phones make them: 50 megapixels, or a long panorama", async () => {
     expect(await rewritten(await flat(8160, 6144).jpeg().toBuffer())).toMatchObject({ width: STORED_MAX_SIDE, height: 1542 });
     expect(await rewritten(await flat(SOURCE_MAX_SIDE, 1000).jpeg().toBuffer())).toMatchObject({ width: STORED_MAX_SIDE, height: 125 });
+    // Saved again for the web: in several passes, with each colour at half its size.
+    expect(await rewritten(await flat(8160, 6144).jpeg({ progressive: true }).toBuffer())).toMatchObject({ width: STORED_MAX_SIDE, height: 1542 });
   });
 
   it("may cause a warning, as files from some phones do", async () => {
@@ -143,18 +162,27 @@ describe("a file that is refused", () => {
   });
 
   it("would take too much memory, which its header tells before it is opened", async () => {
+    const full = await flat(5700, 5700).jpeg({ progressive: true, chromaSubsampling: "4:4:4" }).toBuffer(); // held whole, at 2 bytes a value
+    const renamed = Buffer.from(full); // says it with two values across and down for each colour, as a file with a pass for each colour may
+    for (const colour of [0, 1, 2]) renamed[renamed.indexOf(Buffer.from([0xff, 0xc2])) + 11 + colour * 3] = 0x22;
+    expect((await sharp(renamed).metadata()).chromaSubsampling).toBe("4:2:0");
+    // A second frame that says nothing about its colours doesn't hide what the first one needs.
+    const broken = Buffer.concat([full.subarray(0, -2), Buffer.from([0xff, 0xc2, 0, 11, 8, 0, 8, 0, 8, 1, 1, 0, 0]), full.subarray(-2)]);
     const tooMany = [
       claiming(8001, 8000, 8, 0), claiming(8001, 8000), claiming(50_000, 50_000),
       claiming(SOURCE_MAX_SIDE + 1, 1), claiming(1, SOURCE_MAX_SIDE + 1), // whole rows are held at once
       claiming(5000, 5000, 16, 6), claiming(7000, 7000, 8, 6), // 8 and 4 bytes a pixel
-      await flat(5700, 5700).jpeg({ progressive: true }).toBuffer(), // held whole, at 2 bytes a colour
+      full, renamed, broken,
     ];
     for (const file of tooMany) expect(await refusal(file)).toBe("MEDIA_FILE_TOO_MANY_PIXELS");
+    // A frame that only the count sees, because the bytes around a dropped comment once joined to a comment that hid it.
+    const hidden = Buffer.concat([full.subarray(0, 2), Buffer.from([0xff, 0xff, 0xfe, 0, 2, 0xfe, 0, 6, 0xff, 0xc2, 0, 2]), full.subarray(2)]);
+    expect(await refusal(hidden)).toBe("MEDIA_FILE_DAMAGED");
     // Just below each limit the header is fine, and only then the rest of the file is looked at.
     for (const file of [claiming(8000, 8000), claiming(SOURCE_MAX_SIDE, 1), claiming(4890, 4890, 16, 6), claiming(6920, 6920, 8, 6)]) {
       expect(await refusal(file)).toBe("MEDIA_FILE_DAMAGED");
     }
-    expect(await refusal(await flat(5700, 5700).jpeg().toBuffer())).toBeNull();
+    expect(await refusal(await flat(5700, 5700).jpeg({ chromaSubsampling: "4:4:4" }).toBuffer())).toBeNull(); // one pass, so a few rows at a time
   });
 
   it("is damaged or cut off", async () => {
@@ -194,7 +222,7 @@ describe("a file that is refused", () => {
   });
 
   it("arrives while enough others are being prepared, and can be sent again after them", async () => {
-    expect(AT_ONCE).toBeLessThanOrEqual(2); // each can take about 240 MB
+    expect(AT_ONCE).toBeLessThanOrEqual(2); // each can take about 275 MB
     const answers = await Promise.all(Array.from({ length: AT_ONCE + 1 }, () => refusal(jpeg)));
     expect(answers).toEqual([...Array(AT_ONCE).fill(null), "MEDIA_BUSY"]);
     expect(await refusal(jpeg.subarray(0, 24))).toBe("MEDIA_FILE_DAMAGED");
