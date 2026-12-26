@@ -21,7 +21,8 @@ describe("landing a consumer slice", () => {
     "src/app/pilot/layout.tsx", "src/app/pilot/cellar/page.tsx", "src/app/login/page.tsx", "src/proxy.ts",
     "supabase/migrations/0198_member_profiles.sql", "package.json", ".github/workflows/rebuild-source.yml",
     "scripts/local/land-slice.mjs", "AGENTS.md", "docs/feature-ledger.json", "e2e/pilot-discovery.test.ts",
-    "src/app/pilot/storage/logo.svg", "src/app/pilot/people/layout.tsx", "src/app/pilot/people/join-form.tsx",
+    "src/app/pilot/storage/logo.svg", "src/app/pilot/people/layout.tsx", "src/app/pilot/people/template.tsx",
+    "src/app/pilot/safety/layout.tsx", "src/app/pilot/producers/layout.tsx", "src/app/pilot/people/join-form.tsx",
     "src/app/pilot/people/(auth)/join/page.tsx", "src/app/pilot/safety/desk/page.tsx", "src/app/pilot/producers/manage/page.tsx",
     "src/app/pilot/collection/collection-gate.tsx", "e2e/pilot-people.test.ts", "e2e/pilot-wines.test.ts",
   ])("keeps %s for the lead", (path) => expect(ordinaryLane(path)).toBeNull());

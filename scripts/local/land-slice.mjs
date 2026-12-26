@@ -15,8 +15,11 @@ const LANE_SETS = {
 };
 const LANE_OF = new Map(Object.entries(LANE_SETS).flatMap(([lane, sets]) => sets.map((set) => [set, lane])));
 
-/** Screens about sign-in or permissions. */
-const PROTECTED_SCREENS = [/^people\/(.*\/)?(join|layout)/, /^safety\/(.*\/)?desk/, /^producers\/(.*\/)?manage/];
+/** Screens about sign-in or permissions, and the files that wrap them. */
+const PROTECTED_SCREENS = [
+  /^people\/(.*\/)?join/, /^safety\/(.*\/)?desk/, /^producers\/(.*\/)?manage/,
+  /^(people|safety|producers)\/(.*\/)?(layout|template)\./,
+];
 /** The browser tests P registers, except people (sign-in) and market. */
 const LANE_E2E = /^e2e\/pilot-(storage|inbox|clubs)\.test\.ts$/;
 
