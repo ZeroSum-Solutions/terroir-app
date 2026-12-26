@@ -2,8 +2,11 @@
 
 Rules for people and coding agents who work in this repository. `CLAUDE.md` points here.
 
-Terroir is wine inventory software for restaurants: receiving, cellar, counts and import.
-It is one Next.js and Supabase application. The product plan is kept outside this repository.
+Terroir is wine software for restaurants, collectors and the people who make and love wine.
+The restaurant side (receiving, cellar, counts and import) works today. The consumer side (bottle
+maps, wine stories, posts, chat, producers, clubs, tastings, listings and lessons) is being built
+from `docs/plans/2026-12-26-consumer-build.md`, which holds its specs, lanes and migration order.
+It is one Next.js and Supabase application. The restaurant product plan is kept outside this repository.
 This repository is public. No licence is granted (see `README.md` and `NOTICE.md`).
 
 ## Public repository rules
@@ -127,6 +130,7 @@ One workflow runs: `.github/workflows/rebuild-source.yml`, one job on a GitHub-h
 - Conventional commit subjects (`feat:`, `fix:`, `test:`, `ci:`, `docs:`, `chore:`).
   No attribution lines for tools or models in commits or pull request bodies.
 - Open a draft pull request. Mark it ready once, when the checks your change needs pass.
+  A cloud thread cannot change a draft to ready, so it opens the pull request ready, after those checks pass.
 - Squash merge after CI is green. A change to auth, permissions, stock, money, migrations or CI
   needs an independent review before the merge.
 - Do not force-push `main`. Force-push a feature branch only with `--force-with-lease`.
