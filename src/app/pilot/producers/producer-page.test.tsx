@@ -131,6 +131,7 @@ describe("a producer's page", () => {
     expect(note()?.value).toBe("An invented note");
     await press("Not now");
     expect([alertText(), text()]).toEqual([PRODUCER_REFUSALS.PRODUCER_NOT_FOUND.message, expect.not.stringContaining("Bodega Ejemplo")]);
+    expect(document.activeElement?.tagName).toBe("H1");
   });
 
   it("asks once more when a sheet is closed that an answer waited for", async () => {

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 import type { ProducerRead } from "@/domains/pilot/producers/port";
 import { REASONS } from "@/domains/pilot/safety/port";
@@ -21,7 +21,9 @@ import { useRetryOnReconnect } from "../shell/connection-notice";
 import { MISSING, OwnProblem } from "./own-problem";
 import { ProducerList } from "./producer-list";
 import { placeWords, TeamBadge } from "./producer-words";
+import { ReaderPart } from "./reader-part";
 import { readProducers, type Refused } from "./producers-api";
+import { useFocusHome } from "./use-focus-home";
 import { useProducerList } from "./use-producer-list";
 
 const BACK: [string, string] = ["/pilot/producers", "All producers"];
@@ -32,7 +34,7 @@ export function ProducerPage({ id }: { /** Null when the address names no page. 
   if (id === null) return <><Heading /><OwnProblem refused={MISSING} back={BACK} /></>;
   return <Producer id={id} />;
 }
-const Heading = () => <header className={pilot.pageHead}><h1 className="font-serif">Producer</h1></header>;
+const Heading = ({ title }: { title?: RefObject<HTMLHeadingElement | null> }) => <header className={pilot.pageHead}><h1 ref={title} tabIndex={-1} className="font-serif outline-none">Producer</h1></header>;
 
 function Producer({ id }: { id: string }) {
   const router = useRouter();
@@ -92,13 +94,14 @@ function Producer({ id }: { id: string }) {
   const title = useRef<HTMLHeadingElement>(null);
   const opened = shown !== null;
   useEffect(() => { if (opened && focusIsFree(null)) title.current?.focus({ preventScroll: true }); }, [opened]);
+  const keepFocus = useFocusHome(() => title.current);
 
   const problem = refused ? <OwnProblem refused={refused} onRetry={refresh} back={BACK} /> : null;
   // Somebody else may be here now, and a hidden page is for its team alone.
   if (shown === null || (shown.session !== changes && shown.answer.me?.hiddenFor)) {
     return (
       <>
-        <Heading />
+        <Heading title={title} />
         {problem ?? <p role="status" className="text-control text-ink-soft">Loading…</p>}
       </>
     );
@@ -106,7 +109,7 @@ function Producer({ id }: { id: string }) {
   const { page, me } = shown.answer;
   const reader = shown.session === changes ? { me, accountId: shown.accountId } : { me: null, accountId: null };
   return (
-    <article ref={article} className="grid gap-lg">
+    <article ref={article} onFocusCapture={keepFocus} className="grid gap-lg">
       {held ? <EndsWithSignIn sheet={openSheet} /> : null}
       <header>
         <h1 ref={title} tabIndex={-1} className="font-serif outline-none wrap-anywhere">{page.name}</h1>
@@ -129,6 +132,7 @@ function Producer({ id }: { id: string }) {
       <p className="text-control text-ink-soft">
         {page.claimed ? "A moderator accepted the team behind this page. This is a test: nobody has checked their papers." : "Nobody from this producer runs this page now."}
       </p>
+      {reader.me && reader.accountId ? <ReaderPart key={reader.accountId} page={page} me={reader.me} accountId={reader.accountId} onChanged={refresh} /> : null}
       {/* While the page is hidden, what is for everyone can't be read, and the team's own page says why. */}
       {me?.hiddenFor ? null : <Wines id={id} />}
     </article>
