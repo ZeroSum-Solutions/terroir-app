@@ -20,6 +20,8 @@ const PROTECTED_SCREENS = [
   /^people\/(.*\/)?join/, /^safety\/(.*\/)?desk/, /^producers\/(.*\/)?manage/,
   /^(people|safety|producers)\/(.*\/)?(layout|template)\./,
 ];
+/** A lane's fake, whole or in parts, and its tests. src/test/contracts/pilot-fakes.test.ts keeps the app from using it. */
+const LANE_FAKE = /^src\/domains\/pilot\/([a-z]+)\/fake(-[a-z0-9]+)*(\.test)?\.ts$/;
 /** The browser tests P registers, except people (sign-in) and market. */
 const LANE_E2E = /^e2e\/pilot-(storage|inbox|clubs)\.test\.ts$/;
 
@@ -32,7 +34,7 @@ export function ordinaryLane(path) {
     if (/(^|\/)route\.[a-z]+$/.test(rest)) return null; // a route, not a screen
     return /\.(tsx?|css|md)$/.test(rest) ? LANE_OF.get(set) ?? null : null;
   }
-  const other = /^src\/domains\/pilot\/([a-z]+)\/fake(\.test)?\.ts$/.exec(path) ?? LANE_E2E.exec(path);
+  const other = LANE_FAKE.exec(path) ?? LANE_E2E.exec(path);
   return other ? LANE_OF.get(other[1]) ?? null : null;
 }
 
