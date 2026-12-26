@@ -2,15 +2,48 @@ import type { z } from "zod";
 
 import { lessonContentSchema, lessonSourceSchema, LESSON_LIMITS, type LessonContent } from "@/domains/pilot/learn/port";
 
+import { readDraft, saveDraft } from "../../setup/setup-api";
+import type { Unsure } from "../use-learn-command";
+
 /** A lesson as it is typed. `key` is only for this page: it keeps a part's fields together while others come and go. */
 export type Section = { key: number; heading: string; text: string };
 export type Source = { key: number; title: string; by: string; url: string };
 export type Draft = { title: string; summary: string; sections: Section[]; sources: Source[] };
+/** `writeFor` is a producer page, null for Terroir. `unsure`: see `useLearnCommand`. */
+export type Kept = { writeFor: string | null; draft: Draft; unsure: Unsure[] };
+/** Where this tab keeps the words of a lesson until it is published. Signing out clears it. */
+export const draftSlot = (lessonId: string | null) => `lesson:${lessonId ?? "new"}`;
+
+/** Lessons that this device did not keep. */
+const unkept = new Set<string>();
+/** Keeps the words in this tab, or takes them out. Answers whether that worked. */
+export function keepWords(accountId: string, slot: string, words: string | null): boolean {
+  saveDraft(accountId, slot, words);
+  const kept = readDraft(accountId, slot) === words;
+  if (kept) unkept.delete(`${accountId} ${slot}`);
+  else unkept.add(`${accountId} ${slot}`);
+  return kept;
+}
+/** What became of words whose form is gone without its writer closing it. */
+export const wordsLeft = (accountId: string, slot: string): "kept" | "lost" | null =>
+  unkept.has(`${accountId} ${slot}`) ? "lost" : readDraft(accountId, slot) === null ? null : "kept";
 
 export const EMPTY_DRAFT: Draft = {
   title: "", summary: "", sections: [{ key: 1, heading: "", text: "" }], sources: [{ key: 1, title: "", by: "", url: "" }],
 };
 export const nextKey = (parts: readonly { key: number }[]) => Math.max(0, ...parts.map(({ key }) => key)) + 1;
+
+/** What was kept in this tab, or null when there is nothing or it can't be read any more. */
+export function keptOf(text: string | null): Kept | null {
+  try {
+    const kept = JSON.parse(text ?? "null") as Kept | null;
+    if (kept === null) return null;
+    const parts = [kept.unsure, kept.draft.sections, kept.draft.sources];
+    return typeof kept.draft.title === "string" && parts.every(Array.isArray) ? kept : null;
+  } catch {
+    return null;
+  }
+}
 
 /** A tab that came along with pasted text would be refused, and nobody can see it. */
 const plain = (text: string) => text.replaceAll("\t", " ");

@@ -10,18 +10,22 @@ import type { LearnRead } from "@/domains/pilot/learn/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { recheckAccount } from "@/lib/pilot/page-account";
 
+import { readDraft } from "../../setup/setup-api";
 import type { LearnProblem } from "../learn-api";
 import { ByLine, goOnHere, LearnProblemCard, lessonHref, Own, ShowMore, useGoOn } from "../learn-parts";
 import { dayOf, nameOf } from "../learn-words";
 import styles from "../learn.module.css";
 import { useLearnRead } from "../use-learn-read";
+import { draftSlot } from "./lesson-draft";
 import { LessonForm, type Published } from "./lesson-form";
 import { HELD, heldLines, RemoveLesson, type RemovalStep } from "./write-parts";
 
 type Row = LearnRead<"authoring">["rows"][number];
+const keepsWords = (accountId: string | null) => accountId !== null && readDraft(accountId, draftSlot(null)) !== null;
+
 /**
- * For people who may write lessons, or may take one away. Everybody else sees nothing. `here` is who the page knows is here now,
- * because a refusal names nobody. `plain` leaves the one red button to another part of the page.
+ * For people who may write lessons, and for someone who no longer may but left words here. Everybody else sees nothing. `here` is who
+ * the page knows is here now, because a refusal names nobody. `plain` leaves the one red button to another part of the page.
  * `above`: what the page already says is wrong.
  */
 export function WriteLessons({ here, plain, above }: { here: string | null; plain: boolean; above: LearnProblem["code"] | null }) {
@@ -31,6 +35,8 @@ export function WriteLessons({ here, plain, above }: { here: string | null; plai
   const [open, setOpen] = useState(false);
   /** Whose form is open. It stays when they may not write any more, also when their account was turned off. */
   const [writer, setWriter] = useState<string | null>(null);
+  /** Someone who may not write now, and has something here. They keep it while both reads ask again who is here. */
+  const [stays, setStays] = useState<string | null>(null);
   /** The form was closed before it was clear whether its lesson is published. */
   const [unsure, setUnsure] = useState(false);
   const line = useRef<HTMLParagraphElement>(null);
@@ -43,13 +49,16 @@ export function WriteLessons({ here, plain, above }: { here: string | null; plai
   const id = useId();
 
   const card = problem?.task === "all" && problem.code !== above ? <LearnProblemCard plain={plain} problem={problem} onRetry={() => ask("all")} /> : null;
-  const accountId = list.accountId ?? writer;
+  const refused = problem !== null && problem.code !== "unknown";
+  const nowStays = list.accountId !== null ? null : !refused || here === null ? stays : keepsWords(here) || news !== "" ? here : null;
+  if (nowStays !== stays) setStays(nowStays);
+  const accountId = list.accountId ?? writer ?? nowStays;
   // Someone who doesn't write need not know that this couldn't be read.
-  if (accountId === null) return null;
+  if (accountId === null) return keepsWords(here) ? card : null;
   const { authors, rows: lessons } = body ?? { authors: [], rows: [] };
-  const mayWrite = authors.length > 0, shown = body === null ? here === accountId : confirmed;
+  const mayWrite = authors.length > 0, kept = keepsWords(accountId), shown = body === null ? here === accountId : confirmed;
   // After the last lesson is gone, the words that say so still need a place.
-  if (!mayWrite && writer === null && lessons.length === 0 && said === "") return null;
+  if (!mayWrite && writer === null && lessons.length === 0 && !kept && said === "") return null;
 
   function write() {
     setNews("");
@@ -88,13 +97,14 @@ export function WriteLessons({ here, plain, above }: { here: string | null; plai
   return (
     <>
       {card}
-      <Own shown={shown} failed={problem !== null} held={heldLines(unsure && HELD.published, doubted && HELD.removed)} className={SECTION_ROW_SURFACE}>
-        <SectionRow label="Your lessons" hint={mayWrite ? `You write for ${new Intl.ListFormat("en").format(authors.map(nameOf))}.` : "Lessons you can remove."}
+      <Own shown={shown} failed={problem !== null} held={heldLines(kept && HELD.words, unsure && HELD.published, doubted && HELD.removed)} className={SECTION_ROW_SURFACE}>
+        <SectionRow label="Your lessons" hint={mayWrite ? `You write for ${new Intl.ListFormat("en").format(authors.map(nameOf))}.` : lessons.length > 0 ? "Lessons you can remove." : "What you wrote."}
           expanded={open} controls={id} onClick={() => setOpen(!open)} />
         <div id={id} hidden={!open} className="px-md pb-md">
           <div className="grid gap-md border-t border-rule pt-md">
             <p ref={line} role="status" tabIndex={-1} className="text-control text-ink-soft outline-none empty:hidden">{said}</p>
-            {mayWrite ? <PressButton tone={plain ? "secondary" : "primary"} className="justify-self-start" onClick={write}>Write a lesson</PressButton> : null}
+            {mayWrite ? <PressButton tone={plain ? "secondary" : "primary"} className="justify-self-start" onClick={write}>{kept ? "Go on with your new lesson" : "Write a lesson"}</PressButton>
+              : kept ? <PressButton className="justify-self-start" onClick={write}>See the lesson you were writing</PressButton> : null}
             {lessons.length > 0 ? (
               <ul ref={rows}>
                 {lessons.map((row) => <Mine key={row.lessonId} row={row} accountId={accountId} onStep={(step) => removal(row.lessonId, step)} />)}

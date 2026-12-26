@@ -13,6 +13,7 @@ import { ByLine, LearnProblemCard, lessonHref, PROGRESS, ShowMore, SignIn, useGo
 import { dayOf } from "./learn-words";
 import styles from "./learn.module.css";
 import { useLearnRead } from "./use-learn-read";
+import { WordsKept } from "./write/words-kept";
 import { WriteLessons } from "./write/write-lessons";
 
 /** Every lesson, and a person's own. A real session change starts the page over. */
@@ -36,6 +37,7 @@ function Lists() {
 
   return (
     <div className="grid gap-lg">
+      {signedOut ? <WordsKept lessonId={null} /> : null}
       {member ? <WriteLessons here={confirmed ? accountId : null} plain={problem !== null} above={above} /> : null}
       {body === null && task !== null ? <p role="status" className="text-control text-ink-soft">Loading lessons…</p> : null}
       {problem?.task === "all" ? <LearnProblemCard problem={problem} onRetry={() => ask("all")} /> : null}

@@ -10,7 +10,7 @@ import { sendLearn, stillThere, type LearnProblem } from "./learn-api";
 
 export type Sent = Awaited<ReturnType<typeof sendLearn>>;
 /** Something sent that may have been carried out, and the key it went under. */
-type Unsure = { text: string; key: string };
+export type Unsure = { text: string; key: string };
 
 /** Without a clear answer, or after a sign-in that ended, it may have been saved: the route asks who is here once more after the work. */
 export const mayBeSaved = (sent: Sent) => !sent.ok && (sent.code === "unknown" || sent.code === "SETUP_AUTH_REQUIRED");
@@ -18,15 +18,15 @@ export const mayBeSaved = (sent: Sent) => !sent.ok && (sent.code === "unknown" |
 const BEFORE_THE_KEY: readonly LearnProblem["code"][] = ["unknown", "refused", "not_ready", "age_needed", "SETUP_AUTH_REQUIRED", "SETUP_ACTOR_DISABLED", ACCOUNT_CHANGED, "PEOPLE_NOT_JOINED", "LEARN_REQUEST_INVALID"];
 
 /**
- * Sends one command at a time for the account on screen; there is none before the first read. For a form (`repeats`)
- * the same text goes out under the same key again until there is a clear answer, so it is carried out once. The others get a new key
- * for each press: the port answers `unchanged` when it is already so, and an old key would bring back an old answer after it was
- * changed on another device. `unsure` is what was sent without a clear answer.
+ * Sends one command at a time for the account on screen; there is none before the first read. A form for a lesson gives what it sent
+ * `earlier` without a clear answer, and keeps `unsure` with its words: the same text goes out under the same key again, also after a
+ * reload, so it is carried out once. The others get a new key for each press: the port answers `unchanged` when it is already so,
+ * and an old key would bring back an old answer after it was changed on another device.
  */
-export function useLearnCommand(accountId: string | null, { repeats = false } = {}) {
+export function useLearnCommand(accountId: string | null, earlier?: Unsure[]) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<LearnProblem & { pressed: true } | null>(null);
-  const [unsure, setUnsure] = useState<Unsure[]>([]);
+  const [unsure, setUnsure] = useState(earlier ?? []);
   const sending = useRef(false);
 
   /** Answers null when it was not sent, and when the answer was for the person before. */
@@ -37,7 +37,7 @@ export function useLearnCommand(accountId: string | null, { repeats = false } = 
     setBusy(true);
     setProblem(null);
     const text = JSON.stringify(command);
-    const again = repeats ? unsure.find((one) => one.text === text) : undefined;
+    const again = earlier && unsure.find((one) => one.text === text);
     const now = again ?? { text, key: crypto.randomUUID() };
     if (!again) setUnsure([...unsure, now]);
     const started = sessionCount();

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { cleanup, mount } from "@/test/render";
 
-import { ana, button, comeBack, estate, fields, focusedWords, gate, mo, press, pretendLearn, readable, run, settle, type } from "../learn.test-helper";
+import { ana, button, comeBack, estate, fields, focusedWords, gate, links, mo, press, pretendLearn, readable, run, settle, type } from "../learn.test-helper";
 import { LessonList } from "../lesson-list";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
@@ -167,12 +167,20 @@ describe("writing a lesson", () => {
     expect(router.push).not.toHaveBeenCalled();
   });
 
-  it("holds every way out until the words are published or thrown away", async () => {
+  it("keeps the words in this tab when the form is closed or the page is left, until they are thrown away", async () => {
     server.learn.producers.get(estate)!.team[mo] = "manager";
-    const page = await write();
+    let page = await write();
+    await choose(page, estate);
     await type(page, "Title", "Half a title");
-    await act(async () => { expect(requestWorkspaceNavigation("/pilot/home")).toBe(false); });
-    expect(page.querySelector("[role=alert]")?.textContent).toBe("What you typed is not published. Publish it, copy it or throw it away, then leave.");
+    expect(requestWorkspaceNavigation("/pilot/home")).toBe(true);
+    expect(requestWorkspaceNavigation("sign-out")).toBe(false);
+    await press(page, "Close and keep my words");
+    expect(document.activeElement?.textContent).toBe("What you typed is kept in this tab until you close it or sign out.");
+    expect(page.textContent).toContain("You write for Terroir and Example Estate.");
+    await cleanup();
+    page = await write("Go on with your new lesson");
+    expect(fields(page, "Title")[0].value).toBe("Half a title");
+    expect(page.querySelector("select")!.value).toBe(estate);
     await press(page, "Throw away");
     expect(document.activeElement?.textContent).toBe("Keep it");
     await press(page, "Keep it");
@@ -180,12 +188,24 @@ describe("writing a lesson", () => {
     await press(page, "Throw away");
     await press(page, "Throw it away");
     expect(document.activeElement?.textContent).toBe("What you typed is thrown away.");
-    expect(page.textContent).toContain("You write for Terroir and Example Estate.");
-    expect(requestWorkspaceNavigation("/pilot/home")).toBe(true);
-    await press(page, "Write a lesson");
-    expect(fields(page, "Title")[0].value).toBe("");
-    await press(page, "Close");
-    expect(document.activeElement?.textContent).toBe("The form is closed.");
+    expect(button(page, "Write a lesson")).toBeDefined();
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("tells a writer who left the page during the send, once they open it again, and publishes nothing twice", async () => {
+    await fill(await write());
+    const answer = gate();
+    server.hold = answer.shut;
+    await press(document.body, "Publish");
+    await cleanup();
+    await answer.open();
+    const page = await write("Go on with your new lesson");
+    expect(page.querySelector("[role=alert]")?.textContent).toBe("You sent this before, and this page didn’t get the answer. Send it again as it is: it won’t be published twice.");
+    await press(page, "Publish");
+    expect(server.sent[1]).toEqual(server.sent[0]);
+    expect(router.push).toHaveBeenCalledTimes(1);
+    expect(titles(await server.learn.as(null).read({ view: "lessons" }))).toEqual(["Why cork matters"]);
+    expect(sessionStorage.length).toBe(0);
   });
 
   it("doesn't publish a second time after a publish that was carried out and answered with a sign-in that ended", async () => {
@@ -203,13 +223,26 @@ describe("writing a lesson", () => {
     expect(titles(await server.learn.as(null).read({ view: "lessons" }))).toEqual(["Why cork matters"]);
   });
 
-  it("sends the same words again under the same key after an answer that never came", async () => {
-    const page = await write();
+  it("sends the same words again under the same key after an answer that never came, also after a reload", async () => {
+    let page = await write();
     await fill(page);
     server.loseNext = true;
     await press(page, "Publish");
     expect(page.querySelector("[role=alert]")?.textContent).toContain("send it again as it is. If you change it first, it may be published twice.");
+    expect(page.querySelectorAll("[role=alert]")).toHaveLength(1);
+    // It says that it may be out, and reads again whether it is.
+    await press(page, "Close and keep my words");
+    expect(document.activeElement?.textContent).toBe("What you typed is kept in this tab until you close it or sign out. It may have been published all the same, so look for it on this page.");
+    expect(page.querySelector("ul a")?.textContent).toBe("Why cork matters");
+    await cleanup();
+    page = await write("Go on with your new lesson");
+    // Other words would be a lesson of their own.
+    await type(page, "Title", "Why cork matters to us");
+    expect(page.querySelector("[role=alert]")?.textContent).toBe("What you sent before may be published already. Close this and look for it first, or it can come out twice.");
+    await type(page, "Title", "Why cork matters");
+    expect(page.querySelector("[role=alert]")?.textContent).toContain("it won’t be published twice.");
     await press(page, "Publish");
+    expect(server.sent).toHaveLength(2);
     expect(server.sent[1]).toEqual(server.sent[0]);
     expect(titles(await server.learn.as(null).read({ view: "lessons" }))).toEqual(["Why cork matters"]);
   });
@@ -234,26 +267,12 @@ describe("writing a lesson", () => {
     expect(document.activeElement?.textContent).toBe(alerts(page)[0]);
     expect(router.push).not.toHaveBeenCalled();
     expect(fields(page, "Title")[0].value).toBe("Why cork matters");
+    expect(sessionStorage.length).toBe(1);
     // The next press is a new lesson.
     await press(page, "Publish");
     expect(titles(await server.learn.as(null).read({ view: "lessons" }))).toEqual(["Why cork matters"]);
     expect(router.push).toHaveBeenCalledTimes(1);
-  });
-
-  it("says that it may be out when its words are thrown away, and still does without a connection", async () => {
-    const page = await loseOne();
-    server.lost = ["lessons", "authoring"];
-    await comeBack();
-    expect(readable(page)).toContain("You see it again as soon as this page loads.We don’t know yet if your lesson was published.");
-    server.lost = [];
-    await comeBack();
-    await press(page, "Throw away");
-    await press(page, "Throw it away");
-    expect(document.activeElement?.textContent).toBe("What you typed is thrown away. It may have been published all the same, so look for it on this page.");
-    expect(page.querySelector("ul a")?.textContent).toBe("Why cork matters");
-    server.lost = ["lessons", "authoring"];
-    await comeBack();
-    expect(readable(page)).toContain("We don’t know yet if your lesson was published.");
+    expect(sessionStorage.length).toBe(0);
   });
 
   it.each(["lost" as const, 401])("takes an answer to what was sent before as it is when it can't be read again: %s", async (answer) => {
@@ -261,6 +280,28 @@ describe("writing a lesson", () => {
     server.nextRead = [answer === "lost" ? answer : Response.json({ code: "SETUP_AUTH_REQUIRED" }, { status: answer })];
     await press(page, "Publish");
     expect(router.push).toHaveBeenCalledTimes(1);
+  });
+
+  it("still says that the words are kept, and what isn't known, while nothing can be read", async () => {
+    const page = await loseOne();
+    server.lost = ["lessons", "authoring"];
+    await comeBack();
+    expect(readable(page)).toContain("You see it again as soon as this page loads.We don’t know yet if your lesson was published.");
+    server.lost = [];
+    await comeBack();
+    server.lost = ["lessons", "authoring"];
+    await press(page, "Close and keep my words");
+    expect(readable(page)).toContain("What you typed is kept in this tab.We don’t know yet if your lesson was published.");
+    expect(readable(page)).not.toContain("Your lessons");
+    server.lost = [];
+    await press(page, "Try again");
+    expect(readable(page)).toContain("It may have been published all the same, so look for it on this page.");
+    expect(readable(page)).not.toContain("know yet");
+    await press(page, "Go on with your new lesson");
+    await press(page, "Publish");
+    server.lost = ["lessons", "authoring"];
+    await comeBack();
+    expect(readable(page)).not.toMatch(/What you typed|know yet/);
   });
 
   it("still sends the first words under their own key after others were refused", async () => {
@@ -301,6 +342,21 @@ describe("writing a lesson", () => {
     expect(server.sent[1].operationKey).not.toBe(server.sent[0].operationKey);
   });
 
+  it("warns before other words go out after a sign-in that ended, and holds a sign-out again", async () => {
+    const page = await write();
+    await fill(page);
+    const { fetch } = globalThis;
+    vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+      const answer = await fetch(address, init);
+      return init.method === "POST" ? Response.json({ message: "Sign in again." }, { status: 401 }) : answer;
+    });
+    await press(page, "Publish");
+    expect(requestWorkspaceNavigation("sign-out")).toBe(true);
+    await type(page, "Title", "Another title");
+    expect(alerts(page)).toEqual([TWICE]);
+    expect(requestWorkspaceNavigation("sign-out")).toBe(false);
+  });
+
   it("says that it may be out also to a writer who can't send it again", async () => {
     const page = await loseOne();
     server.learn.members.get(mo)!.moderator = false;
@@ -313,6 +369,29 @@ describe("writing a lesson", () => {
     await type(page, "Title", "");
     await press(page, "Publish");
     expect(alerts(page)).toEqual([TWICE, "This was not sent. Check the fields marked above."]);
+  });
+
+  it("brings what came of it into view", async () => {
+    const page = await write(), seen: (string | null)[] = [];
+    await type(page, "Title", "Mine");
+    HTMLElement.prototype.scrollIntoView = function scrolled(this: HTMLElement) { seen.push(this.textContent); };
+    await press(page, "Close and keep my words");
+    delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+    expect(seen).toEqual(["What you typed is kept in this tab until you close it or sign out."]);
+  });
+
+  it("says when the device can't keep the words, doesn't offer to, and still sends the same again under the same key", async () => {
+    vi.stubGlobal("sessionStorage", { length: 0, key: () => null, getItem: () => null, setItem: () => { throw new Error("Full."); }, removeItem: () => undefined, clear: () => undefined });
+    const page = await write();
+    await fill(page);
+    expect(page.querySelector('[role="alert"]')?.textContent).toContain("This device can’t keep what you typed.");
+    expect(button(page, "Close and keep my words")).toBeUndefined();
+    expect(button(page, "Throw away")).toBeDefined();
+    server.loseNext = true;
+    await press(page, "Publish");
+    await press(page, "Publish");
+    expect(server.sent).toHaveLength(2);
+    expect(server.sent[1]).toEqual(server.sent[0]);
   });
 });
 
@@ -377,6 +456,18 @@ describe("a form that is open when the writer comes back to the tab", () => {
     expect(button(page, "Publish")).toBeUndefined();
   });
 
+  it("makes way for the age page once its writer is signed out, also when the device can't keep the words", async () => {
+    vi.stubGlobal("sessionStorage", { length: 0, key: () => null, getItem: () => null, setItem: () => { throw new Error("Full."); }, removeItem: () => undefined, clear: () => undefined });
+    const page = await write();
+    await type(page, "Title", "Mine");
+    server.signedIn = null;
+    server.nextRead = [1, 2].map(() => Response.json({ code: "age_needed", message: "Confirm." }, { status: 403 }));
+    await comeBack();
+    expect(router.replace).toHaveBeenCalledWith(expect.stringContaining("/pilot/age?next="));
+    await comeBack();
+    expect(page.textContent).toContain("This device couldn’t keep the lesson you were writing, so it is gone.");
+  });
+
   it("stays when one check says that the sign-in ended", async () => {
     const page = await write();
     await type(page, "Title", "Mine");
@@ -418,9 +509,49 @@ describe("a form that is open when the writer comes back to the tab", () => {
     expect(fields(page, "Title")[0]).toBe(title);
     expect(document.activeElement).toBe(title);
     expect([...page.querySelectorAll(".bg-primary")].map((one) => one.textContent)).toEqual(["Confirm your age"]);
+    await press(page, "Close and keep my words");
+    expect([...page.querySelectorAll(".bg-primary")].map((one) => one.textContent)).toEqual(["Confirm your age"]);
+  });
+
+  it("lets a writer who closed it before they lost the right see their words again", async () => {
+    server.learn.members.get(mo)!.moderator = false;
+    server.learn.producers.get(estate)!.team[mo] = "manager";
+    let page = await write();
+    await type(page, "Title", "Three hours of typing");
+    await press(page, "Close and keep my words");
+    for (const lose of [() => { delete server.learn.producers.get(estate)!.team[mo]; }, () => { server.learn.members.get(mo)!.turnedOff = true; }]) {
+      lose();
+      await cleanup();
+      page = await open();
+      await press(page, "Your lessons");
+      await press(page, "See the lesson you were writing");
+      expect(fields(page, "Title")[0].value).toBe("Three hours of typing");
+      expect(button(page, "Publish")).toBeUndefined();
+      await press(page, "Close and keep my words");
+    }
+    await press(page, "See the lesson you were writing");
     await press(page, "Throw away");
     await press(page, "Throw it away");
-    expect([...page.querySelectorAll(".bg-primary")].map((one) => one.textContent)).toEqual(["Confirm your age"]);
+    expect(document.activeElement?.textContent).toBe("What you typed is thrown away.");
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it.each([["whose account was turned off", () => { server.learn.members.get(mo)!.turnedOff = true; }], ["without a profile", () => { server.learn.members.delete(mo); }]])("keeps the way to their words in its place for a writer %s", async (_, lose) => {
+    const page = await write();
+    await type(page, "Title", "Mine");
+    await press(page, "Close and keep my words");
+    lose();
+    await comeBack();
+    const see = button(page, "See the lesson you were writing"), answers = [gate(), gate()];
+    see.focus();
+    const { fetch } = globalThis;
+    vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => { await answers[address.includes("authoring") ? 1 : 0].shut; return fetch(address, init); });
+    await comeBack();
+    expect(see.closest("[inert]")).not.toBeNull();
+    expect(see.closest("[hidden]")).toBeNull();
+    for (const { open: arrive } of answers) await arrive();
+    expect(see.isConnected && see.closest("[inert]") === null).toBe(true);
+    expect(document.activeElement).toBe(see);
   });
 
   it("shows one red button to a writer without a profile who opens both of their lists", async () => {
@@ -431,6 +562,53 @@ describe("a form that is open when the writer comes back to the tab", () => {
     await press(page, "Lessons you finished");
     expect(page.querySelectorAll("a[href='/pilot/people/join']")).toHaveLength(2);
     expect(page.querySelectorAll(".bg-primary")).toHaveLength(1);
+  });
+
+  it("doesn't look like someone who may not write while that is still asked", async () => {
+    const page = await write();
+    await type(page, "Title", "Mine");
+    await cleanup();
+    const answer = gate(), { fetch } = globalThis;
+    vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => { if (address.includes("authoring")) await answer.shut; return fetch(address, init); });
+    const again = await open();
+    expect(again.textContent).not.toContain("Your lessons");
+    await answer.open();
+    expect(button(again, "Go on with your new lesson")).toBeDefined();
+  });
+
+  it("says that the way back to kept words could not be read, and tries again", async () => {
+    const page = await write();
+    await type(page, "Title", "Mine");
+    await cleanup();
+    server.lost = ["authoring"];
+    const again = await open();
+    server.lost = [];
+    await press(again, "Try again");
+    await press(again, "Your lessons");
+    expect(button(again, "Go on with your new lesson")).toBeDefined();
+  });
+
+  it("tells a writer whose sign-in ended when this device could not keep the words", async () => {
+    vi.stubGlobal("sessionStorage", { length: 0, key: () => null, getItem: () => null, setItem: () => { throw new Error("Full."); }, removeItem: () => undefined, clear: () => undefined });
+    const page = await write();
+    await type(page, "Title", "Mine");
+    server.signedIn = null;
+    await comeBack();
+    expect(page.querySelector('[role="alert"]')?.textContent).toBe("You’re signed out. This device couldn’t keep the lesson you were writing, so it is gone.Sign in");
+  });
+
+  it("tells a writer whose sign-in ended that the words are still there", async () => {
+    const page = await write();
+    await type(page, "Title", "Mine");
+    server.signedIn = null;
+    await comeBack();
+    expect(fields(page, "Title")).toEqual([]);
+    expect(page.querySelector('[role="alert"]')?.textContent).toContain("The lesson you were writing is still in this tab.");
+    expect(links(page).some((href) => href?.startsWith("/login?next="))).toBe(true);
+    // Also when the list itself is refused.
+    server.nextRead = [401, 401].map((status) => Response.json({ message: "Sign in again." }, { status }));
+    await comeBack();
+    expect(page.textContent).toContain("The lesson you were writing is still in this tab.");
   });
 
   it("gives an answer that came for the person before to nobody", async () => {

@@ -9,6 +9,7 @@ import { INPUT } from "../../setup/setup-api";
 import { LearnProblemCard } from "../learn-parts";
 import styles from "../learn.module.css";
 import { mayBeSaved, useLearnCommand } from "../use-learn-command";
+import { draftSlot, keepWords } from "./lesson-draft";
 
 type Option = { value: string; words: string; disabled?: boolean };
 
@@ -36,7 +37,7 @@ export function Field({ name, label, hint, problem, value, rows, options, type =
 
 /** In place of a person's own work on a lesson while the server can't say who is here. It gives away nothing they typed. */
 export const HELD = {
-  form: "The lesson you are writing is still here. You see it again as soon as this page loads.",
+  form: "The lesson you are writing is still here. You see it again as soon as this page loads.", words: "What you typed is kept in this tab.",
   published: "We don’t know yet if your lesson was published.", removed: "We don’t know yet if the lesson was removed.",
 } as const;
 /** The lines of it that count now, or null. */
@@ -70,6 +71,7 @@ export function RemoveLesson({ lessonId, accountId, about, onStep }: { lessonId:
   async function remove() {
     onStep("asked");
     const sent = await send({ kind: "remove", lessonId });
+    if (sent?.ok) keepWords(accountId, draftSlot(lessonId), null);
     if (sent && (sent.ok || mayBeSaved(sent))) onStep(sent.ok ? "removed" : "unsure");
   }
   return (
