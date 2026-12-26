@@ -25,6 +25,8 @@ export const losing = (bottles: number, path: readonly string[]) => `${count(bot
 
 export const storageHref = (tenantId: string) => `/pilot/storage?${new URLSearchParams({ tenantId })}`;
 export const unitHref = (tenantId: string, unitId: string) => `/pilot/storage/unit?${new URLSearchParams({ tenantId, id: unitId })}`;
+/** The page of a unit, with the slot of this bottle lit. */
+export const foundHref = (tenantId: string, unitId: string, bottleId: string) => `${unitHref(tenantId, unitId)}&${new URLSearchParams({ bottle: bottleId })}`;
 export const collectionHref = (tenantId: string) => `/pilot/collection?${new URLSearchParams({ tenantId })}`;
 
 /** Where a person can put right why they may not add or change a unit now. */
