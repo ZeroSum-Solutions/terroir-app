@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { cleanup, mount } from "@/test/render";
 
-import { ana, button, comeBack, estate, fields, focusedWords, gate, mo, press, pretendLearn, settle, type } from "../learn.test-helper";
+import { ana, button, comeBack, estate, fields, focusedWords, gate, mo, press, pretendLearn, readable, run, settle, type } from "../learn.test-helper";
 import { LessonList } from "../lesson-list";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
@@ -213,6 +213,107 @@ describe("writing a lesson", () => {
     expect(server.sent[1]).toEqual(server.sent[0]);
     expect(titles(await server.learn.as(null).read({ view: "lessons" }))).toEqual(["Why cork matters"]);
   });
+
+  /** A lesson that was published, and the answer lost. */
+  async function loseOne() {
+    const page = await write();
+    await fill(page);
+    server.loseNext = true;
+    await press(page, "Publish");
+    return page;
+  }
+  const alerts = (page: Element) => [...page.querySelectorAll('[role="alert"]')].map((one) => one.textContent);
+  const TWICE = "What you sent before may be published already. Close this and look for it first, or it can come out twice.";
+
+  it.each([["removed", (id: string) => run(server.learn, mo, { kind: "remove", lessonId: id })], ["hidden", async (id: string) => server.learn.hidden.add(id)]])("keeps the words when the lesson from before was %s in the meantime, and doesn't call it published", async (_, take) => {
+    const page = await loseOne();
+    const { rows: [{ lessonId }] } = (await server.learn.as(null).read({ view: "lessons" }) as { value: { rows: { lessonId: string }[] } }).value;
+    await take(lessonId);
+    await press(page, "Publish");
+    expect(alerts(page)).toEqual(["This was published before, and it was removed or hidden since. Nothing new was published. What you typed is still here. If the first one is shown again later, publishing this now makes two."]);
+    expect(document.activeElement?.textContent).toBe(alerts(page)[0]);
+    expect(router.push).not.toHaveBeenCalled();
+    expect(fields(page, "Title")[0].value).toBe("Why cork matters");
+    // The next press is a new lesson.
+    await press(page, "Publish");
+    expect(titles(await server.learn.as(null).read({ view: "lessons" }))).toEqual(["Why cork matters"]);
+    expect(router.push).toHaveBeenCalledTimes(1);
+  });
+
+  it("says that it may be out when its words are thrown away, and still does without a connection", async () => {
+    const page = await loseOne();
+    server.lost = ["lessons", "authoring"];
+    await comeBack();
+    expect(readable(page)).toContain("You see it again as soon as this page loads.We don’t know yet if your lesson was published.");
+    server.lost = [];
+    await comeBack();
+    await press(page, "Throw away");
+    await press(page, "Throw it away");
+    expect(document.activeElement?.textContent).toBe("What you typed is thrown away. It may have been published all the same, so look for it on this page.");
+    expect(page.querySelector("ul a")?.textContent).toBe("Why cork matters");
+    server.lost = ["lessons", "authoring"];
+    await comeBack();
+    expect(readable(page)).toContain("We don’t know yet if your lesson was published.");
+  });
+
+  it.each(["lost" as const, 401])("takes an answer to what was sent before as it is when it can't be read again: %s", async (answer) => {
+    const page = await loseOne();
+    server.nextRead = [answer === "lost" ? answer : Response.json({ code: "SETUP_AUTH_REQUIRED" }, { status: answer })];
+    await press(page, "Publish");
+    expect(router.push).toHaveBeenCalledTimes(1);
+  });
+
+  it("still sends the first words under their own key after others were refused", async () => {
+    const page = await loseOne();
+    await type(page, "Title", "Another title");
+    server.learn.members.get(mo)!.suspended = true;
+    await press(page, "Publish");
+    expect(alerts(page)).toEqual([expect.stringContaining("Your account is suspended"), TWICE]);
+    server.learn.members.get(mo)!.suspended = false;
+    await type(page, "Title", "Why cork matters");
+    await press(page, "Publish");
+    expect(server.sent).toHaveLength(3);
+    expect(server.sent[2]).toEqual(server.sent[0]);
+    expect(titles(await server.learn.as(null).read({ view: "lessons" }))).toEqual(["Why cork matters"]);
+  });
+
+  it.each([
+    ["that is too busy", () => new Response(null, { status: 429 })],
+    ["that is not ready", () => Response.json({ code: "not_ready", message: "x" }, { status: 503 })],
+    ["that has turned the account off", () => Response.json({ code: "SETUP_ACTOR_DISABLED", message: "x" }, { status: 403 })],
+  ])("keeps the key of a send without an answer after an answer from a server %s", async (_, answer) => {
+    const page = await loseOne();
+    server.turnAway = answer();
+    await press(page, "Publish");
+    expect(page.textContent).not.toContain("nothing was saved");
+    await press(page, "Publish");
+    expect(new Set(server.sent.map(({ operationKey }) => operationKey)).size).toBe(1);
+    expect(titles(await server.learn.as(null).read({ view: "lessons" }))).toEqual(["Why cork matters"]);
+  });
+
+  it("gives a refused lesson a new key, because nothing was sent before that may be out", async () => {
+    const page = await write();
+    await fill(page);
+    server.turnAway = Response.json({ code: "SAFETY_SLOW_DOWN", message: "x" }, { status: 429 });
+    await press(page, "Publish");
+    expect(alerts(page)).toHaveLength(1);
+    await press(page, "Publish");
+    expect(server.sent[1].operationKey).not.toBe(server.sent[0].operationKey);
+  });
+
+  it("says that it may be out also to a writer who can't send it again", async () => {
+    const page = await loseOne();
+    server.learn.members.get(mo)!.moderator = false;
+    await comeBack();
+    expect(alerts(page)).toEqual(["You can’t write lessons any more. Copy what you want to keep.", "What you sent before may be published already."]);
+  });
+
+  it("says about a press with a field missing only that this was not sent", async () => {
+    const page = await loseOne();
+    await type(page, "Title", "");
+    await press(page, "Publish");
+    expect(alerts(page)).toEqual([TWICE, "This was not sent. Check the fields marked above."]);
+  });
 });
 
 describe("a form that is open when the writer comes back to the tab", () => {
@@ -239,6 +340,31 @@ describe("a form that is open when the writer comes back to the tab", () => {
     expect(field.value).toBe("https://");
   });
 
+  it("brings that field back into view only when the page was short meanwhile", async () => {
+    const page = await write(), focus = vi.spyOn(HTMLElement.prototype, "focus");
+    fields(page, "Title")[1].focus();
+    await comeBack();
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+    server.lost = ["authoring", "lessons"];
+    await comeBack();
+    server.lost = [];
+    await comeBack();
+    expect(focus.mock.contexts.at(-1)).toBe(fields(page, "Title")[1]);
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: false });
+    await comeBack();
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+    // They had scrolled away from it to read something else.
+    for (const [top, bottom] of [[-900, -856], [2000, 2044]]) {
+      vi.spyOn(fields(page, "Title")[1], "getBoundingClientRect").mockReturnValue({ top, bottom } as DOMRect);
+      server.lost = ["authoring", "lessons"];
+      await comeBack();
+      server.lost = [];
+      await comeBack();
+      expect(document.activeElement).toBe(fields(page, "Title")[1]);
+      expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+    }
+  });
+
   it("stays with its words when the writer may not write any more", async () => {
     server.learn.members.get(mo)!.moderator = false;
     server.learn.producers.get(estate)!.team[mo] = "manager";
@@ -249,6 +375,52 @@ describe("a form that is open when the writer comes back to the tab", () => {
     expect(fields(page, "Title")[0].value).toBe("Mine");
     expect(page.querySelector('[role="alert"]')?.textContent).toBe("You can’t write lessons any more. Copy what you want to keep.");
     expect(button(page, "Publish")).toBeUndefined();
+  });
+
+  it("stays when one check says that the sign-in ended", async () => {
+    const page = await write();
+    await type(page, "Title", "Mine");
+    server.nextRead = [Response.json({ message: "Sign in again." }, { status: 401 })];
+    const [title] = fields(page, "Title");
+    await comeBack();
+    expect(fields(page, "Title")[0]).toBe(title);
+    expect(title.closest("[inert]")).toBeNull();
+  });
+
+  it("doesn't call it a lost right while the part isn't ready", async () => {
+    const page = await write();
+    await type(page, "Title", "Mine");
+    vi.stubGlobal("fetch", async () => Response.json({ code: "not_ready", message: "x" }, { status: 503 }));
+    await comeBack();
+    expect(page.querySelector("form")?.textContent).toContain("You can’t publish this right now.");
+    expect(page.textContent).not.toContain("any more");
+  });
+
+  it("stays with its words, and the reason, when the account was turned off", async () => {
+    const page = await write();
+    await type(page, "Title", "Mine");
+    server.learn.members.get(mo)!.turnedOff = true;
+    await comeBack();
+    expect(fields(page, "Title")[0].closest("[inert], [hidden]")).toBeNull();
+    expect(fields(page, "Title")[0].value).toBe("Mine");
+    expect(page.querySelector('[role="alert"]')?.textContent).toBe("From the server.");
+    expect(page.textContent).not.toContain("is still here");
+    expect(button(page, "Publish")).toBeUndefined();
+  });
+
+  it("stays open when the age answer ran out, and leaves the red button to the way to give it", async () => {
+    const page = await write();
+    await type(page, "Title", "Mine");
+    const [title] = fields(page, "Title");
+    title.focus();
+    server.learn.members.get(mo)!.ageConfirmed = false;
+    await comeBack();
+    expect(fields(page, "Title")[0]).toBe(title);
+    expect(document.activeElement).toBe(title);
+    expect([...page.querySelectorAll(".bg-primary")].map((one) => one.textContent)).toEqual(["Confirm your age"]);
+    await press(page, "Throw away");
+    await press(page, "Throw it away");
+    expect([...page.querySelectorAll(".bg-primary")].map((one) => one.textContent)).toEqual(["Confirm your age"]);
   });
 
   it("shows one red button to a writer without a profile who opens both of their lists", async () => {

@@ -60,6 +60,16 @@ export async function readLearn<Q extends LearnQuery>(query: Q, signal: AbortSig
   }
 }
 
+/** The lesson of an earlier send can be gone by the time its answer comes, and what was typed here can be the last of its words. */
+const PUBLISHED_BEFORE = "This was published before, and it was removed or hidden since. Nothing new was published. What you typed is still here.";
+/** For the answer to something that was sent before: whether its lesson is still there. */
+export async function stillThere(result: LearnResult): Promise<LearnProblem | null> {
+  const now = await readLearn({ view: "lesson", id: result.lessonId }, AbortSignal.timeout(SEND_LIMIT_MS)).catch(() => null);
+  if (now === null || now.ok || now.code !== "LEARN_NOT_FOUND") return null;
+  // One that is only hidden can come back, next to the new one that the next press makes.
+  return { ok: false, code: "LEARN_LESSON_CHANGED", words: result.kind === "publish" ? `${PUBLISHED_BEFORE} If the first one is shown again later, publishing this now makes two.` : PUBLISHED_BEFORE };
+}
+
 /** Never throws. An answer that doesn't prove the request was carried out counts as unknown. */
 export async function sendLearn(request: LearnRequest): Promise<{ ok: true; result: LearnResult } | LearnProblem> {
   const unclear = request.command.kind === "publish" ? UNKNOWN_NEW : UNKNOWN;

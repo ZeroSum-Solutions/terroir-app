@@ -37,7 +37,7 @@ export function Field({ name, label, hint, problem, value, rows, options, type =
 /** In place of a person's own work on a lesson while the server can't say who is here. It gives away nothing they typed. */
 export const HELD = {
   form: "The lesson you are writing is still here. You see it again as soon as this page loads.",
-  removed: "We don’t know yet if the lesson was removed.",
+  published: "We don’t know yet if your lesson was published.", removed: "We don’t know yet if the lesson was removed.",
 } as const;
 /** The lines of it that count now, or null. */
 export const heldLines = (...lines: (string | false | null)[]) => (lines.some(Boolean) ? lines.map((line) => (line ? <p key={line}>{line}</p> : null)) : null);

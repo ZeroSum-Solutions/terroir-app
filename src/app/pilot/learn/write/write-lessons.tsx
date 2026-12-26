@@ -8,6 +8,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { SECTION_ROW_SURFACE, SectionRow } from "@/components/terroir-ui/section-row";
 import type { LearnRead } from "@/domains/pilot/learn/port";
 import { guarded } from "@/lib/pilot/guarded-link";
+import { recheckAccount } from "@/lib/pilot/page-account";
 
 import type { LearnProblem } from "../learn-api";
 import { ByLine, goOnHere, LearnProblemCard, lessonHref, Own, ShowMore, useGoOn } from "../learn-parts";
@@ -30,6 +31,8 @@ export function WriteLessons({ here, plain, above }: { here: string | null; plai
   const [open, setOpen] = useState(false);
   /** Whose form is open. It stays when they may not write any more, also when their account was turned off. */
   const [writer, setWriter] = useState<string | null>(null);
+  /** The form was closed before it was clear whether its lesson is published. */
+  const [unsure, setUnsure] = useState(false);
   const line = useRef<HTMLParagraphElement>(null);
   const [news, setNews] = useState("");
   /** The lesson whose removal got no clear answer. It can also leave the list because this person may not change it any more. */
@@ -51,6 +54,7 @@ export function WriteLessons({ here, plain, above }: { here: string | null; plai
   function write() {
     setNews("");
     setDoubted(null);
+    setUnsure(false);
     setWriter(accountId);
   }
   function published({ lessonId }: Published) {
@@ -59,9 +63,11 @@ export function WriteLessons({ here, plain, above }: { here: string | null; plai
     setNews("Your lesson is published.");
     router.push(lessonHref(lessonId));
   }
-  function closed(words: string) {
+  function closed(words: string, sent: boolean) {
     setWriter(null);
     setNews(words);
+    setUnsure(sent);
+    if (sent) recheckAccount();
   }
   function removal(about: string, step: RemovalStep) {
     setDoubted(step === "unsure" ? about : null);
@@ -82,7 +88,7 @@ export function WriteLessons({ here, plain, above }: { here: string | null; plai
   return (
     <>
       {card}
-      <Own shown={shown} failed={problem !== null} held={heldLines(doubted && HELD.removed)} className={SECTION_ROW_SURFACE}>
+      <Own shown={shown} failed={problem !== null} held={heldLines(unsure && HELD.published, doubted && HELD.removed)} className={SECTION_ROW_SURFACE}>
         <SectionRow label="Your lessons" hint={mayWrite ? `You write for ${new Intl.ListFormat("en").format(authors.map(nameOf))}.` : "Lessons you can remove."}
           expanded={open} controls={id} onClick={() => setOpen(!open)} />
         <div id={id} hidden={!open} className="px-md pb-md">

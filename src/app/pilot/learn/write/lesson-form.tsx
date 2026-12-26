@@ -19,14 +19,19 @@ export type Published = Extract<LearnResult, { kind: "publish" }>;
 /** `no`: the server said that they may not write any more. `not_now`: it said something else that is in the way, or nothing yet. */
 export type Right = "yes" | "no" | "not_now";
 const pageOf = (author: LessonAuthor | undefined) => (author?.kind === "producer" ? author.pageId : null);
+const EARLIER = "What you sent before may be published already.";
 const NOT_OUT = "What you typed is not published. Publish it, copy it or throw it away, then leave.";
+/** While the form can't be seen, this is all that can be done. */
+const CANT_LEAVE = "What you typed is not published. Wait for this page to load, or reload it to throw that away.";
+
 /**
- * Writes a new lesson. `authors` is whom this person may write for now, and `right` whether they still may: an open form stays when
- * they no longer do, so that nothing they typed is lost. `onClose` gets what became of it. `plain` leaves the one red button to
- * another part of the page. `shown`, `failed` and `className` are for `Own`.
+ * Writes a new lesson. `authors` is whom this person may write for now, and `right` whether they
+ * still may: an open form stays when they no longer do, so that nothing they typed is lost. `onClose` gets what became of it, and whether
+ * something was sent that may have been published. `plain` leaves the one red button to another part of the page. `shown`, `failed`
+ * and `className` are for `Own`.
  */
 export function LessonForm({ accountId, authors, right, shown, failed, className, plain, onPublished, onClose }: {
-  accountId: string; authors: LessonAuthor[]; right: Right; shown: boolean; failed: boolean; className: string; plain: boolean; onPublished: (result: Published) => void; onClose: (words: string) => void;
+  accountId: string; authors: LessonAuthor[]; right: Right; shown: boolean; failed: boolean; className: string; plain: boolean; onPublished: (result: Published) => void; onClose: (words: string, unsure: boolean) => void;
 }) {
   const id = useId();
   /** `writeFor` is a producer page, null for Terroir. */
@@ -35,7 +40,7 @@ export function LessonForm({ accountId, authors, right, shown, failed, className
   const [{ tried, refused }, setTried] = useState({ tried: false, refused: false });
   const form = useRef<HTMLFormElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
-  const { send, busy, problem, reset } = useLearnCommand(accountId, { repeats: true });
+  const { send, busy, problem, unsure, reset } = useLearnCommand(accountId, { repeats: true });
   const command: LearnCommand = { kind: "publish", author: writeFor === null ? { kind: "terroir" } : { kind: "producer", pageId: writeFor }, content: contentOf(draft) };
   const typed = JSON.stringify(draft) !== JSON.stringify(EMPTY_DRAFT);
   /** Undefined for someone the writer may no longer write for. */
@@ -45,7 +50,14 @@ export function LessonForm({ accountId, authors, right, shown, failed, className
     return from ? found : new Map([["author", "Choose who this lesson is from."], ...found]);
   };
   const problems = tried ? faults() : new Map<string, string>();
-  const held = useLeaveGuardWithWords(busy || typed, busy ? "This lesson is still being sent. Wait for the answer, then leave." : NOT_OUT);
+  const again = unsure.some((sent) => sent.text === JSON.stringify(command));
+  // Right after a send without an answer its problem says this.
+  const doubt = unsure.length === 0 || busy ? null : right !== "yes" ? EARLIER : problem?.code === "unknown" ? null
+    : again ? "You sent this before, and this page didn’t get the answer. Send it again as it is: it won’t be published twice."
+      : `${EARLIER} Close this and look for it first, or it can come out twice.`;
+
+  const away = !shown && failed;
+  const held = useLeaveGuardWithWords(busy || typed, busy ? "This lesson is still being sent. Wait for the answer, then leave." : away ? CANT_LEAVE : NOT_OUT);
 
   useEffect(() => { title.current?.focus({ preventScroll: true }); title.current?.scrollIntoView?.({ block: "nearest" }); }, []);
   function change(part: Partial<Draft>) {
@@ -57,7 +69,7 @@ export function LessonForm({ accountId, authors, right, shown, failed, className
   const source = (key: number, part: Partial<Source>) => change({ sources: draft.sources.map((one) => (one.key === key ? { ...one, ...part } : one)) });
 
   function close() {
-    onClose(typed ? "What you typed is thrown away." : "The form is closed.");
+    onClose([typed ? "What you typed is thrown away." : "The form is closed.", ...(unsure.length === 0 ? [] : ["It may have been published all the same, so look for it on this page."])].join(" "), unsure.length > 0);
   }
 
   function published(result: LearnResult) {
@@ -84,7 +96,7 @@ export function LessonForm({ accountId, authors, right, shown, failed, className
 
   const field = (name: string) => ({ name, problem: problems.get(name), disabled: busy });
   return (
-    <Own shown={shown} failed={failed} className={className} held={heldLines(HELD.form)}>
+    <Own shown={shown} failed={failed} className={className} held={<>{heldLines(HELD.form, unsure.length > 0 && !busy && HELD.published)}{held}</>}>
       <form ref={form} onSubmit={(event) => void submit(event)} noValidate aria-labelledby={id} className="grid gap-lg">
         <div>
           <h2 id={id} ref={title} tabIndex={-1} className="font-serif text-heading-sm font-bold outline-none">Write a lesson</h2>
@@ -120,8 +132,9 @@ export function LessonForm({ accountId, authors, right, shown, failed, className
 
         {right !== "yes" ? <p role="alert" className={`${styles.problem} text-control`}>{right === "no" ? `You can’t write lessons any more.${typed ? " Copy what you want to keep." : ""}` : "You can’t publish this right now."}</p>
           : problem ? <LearnProblemCard problem={problem} /> : null}
+        {doubt ? <p role="alert" className="text-control text-risk-ink">{doubt}</p> : null}
         {refused && problems.size > 0 ? <p role="alert" className={`${styles.problem} text-control`}>This was not sent. Check the fields marked above.</p> : null}
-        {held}
+        {away ? null : held}
         <div className="flex flex-wrap items-start gap-sm">
           {right !== "yes" ? null : <PressButton type="submit" tone={plain ? "secondary" : "primary"} busy={busy}>Publish</PressButton>}
           {typed ? <AskFirst label="Throw away" question="Throw away what you typed here? You can’t undo this." yes="Throw it away" no="Keep it" busy={busy} onYes={close} />

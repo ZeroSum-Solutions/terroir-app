@@ -88,28 +88,34 @@ export function LearnProblemCard({ problem, plain = false, onRetry }: { problem:
 /**
  * What is one reader's own. Nobody can read or use it while the server is asked again who is here. It keeps its place for that
  * moment, and leaves no hole once the asking `failed`. Then the focus goes to a line that waits for it, or back to where it was,
- * unless the person has moved it since. `held` stands in for it when it is gone that way: what someone typed is not lost, and what
- * is not known yet still says so.
+ * unless the person has moved it since. A place they had scrolled away from doesn't come back into view. `held` stands in for it
+ * when it is gone that way: what someone typed is not lost, and what is not known yet still says so.
  */
 export function Own({ shown, failed = false, held, className = "", children }: { shown: boolean; failed?: boolean; held?: ReactNode; className?: string; children: ReactNode }) {
   const part = useRef<HTMLDivElement>(null);
-  const before = useRef<HTMLElement | null>(null);
+  const before = useRef<{ place: HTMLElement; seen: boolean } | null>(null);
+  /** It took no place meanwhile, so the page has moved. */
+  const wasGone = useRef(false);
   useEffect(() => {
     const remember = () => {
       const { activeElement } = document;
-      if (activeElement instanceof HTMLElement && part.current?.contains(activeElement)) before.current = activeElement;
+      if (!(activeElement instanceof HTMLElement) || !part.current?.contains(activeElement)) return;
+      const { top, bottom } = activeElement.getBoundingClientRect();
+      before.current = { place: activeElement, seen: bottom >= 0 && top <= window.innerHeight };
     };
     window.addEventListener("terroir:session-changed", remember);
     return () => window.removeEventListener("terroir:session-changed", remember);
   }, []);
   useLayoutEffect(() => {
+    if (!shown && failed) wasGone.current = true;
     if (!shown || part.current === null) return;
-    const next = waiting.get(part.current), place = before.current;
+    const next = waiting.get(part.current), last = before.current;
     waiting.delete(part.current);
     before.current = null;
     if (next?.line.isConnected) goOnHere(next.line, next);
-    else if (place?.isConnected && focusIsFree(place)) place.focus({ preventScroll: true });
-  }, [shown]);
+    else if (last?.place.isConnected && focusIsFree(last.place)) last.place.focus({ preventScroll: !(wasGone.current && last.seen) });
+    wasGone.current = false;
+  }, [shown, failed]);
   return (
     <>
       {held && !shown && failed ? <div className="grid gap-xs text-control">{held}</div> : null}

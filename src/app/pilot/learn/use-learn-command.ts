@@ -6,7 +6,7 @@ import type { LearnCommand } from "@/domains/pilot/learn/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { recheckAccount, sessionCount } from "@/lib/pilot/page-account";
 
-import { sendLearn, type LearnProblem } from "./learn-api";
+import { sendLearn, stillThere, type LearnProblem } from "./learn-api";
 
 export type Sent = Awaited<ReturnType<typeof sendLearn>>;
 /** Something sent that may have been carried out, and the key it went under. */
@@ -21,7 +21,7 @@ const BEFORE_THE_KEY: readonly LearnProblem["code"][] = ["unknown", "refused", "
  * Sends one command at a time for the account on screen; there is none before the first read. For a form (`repeats`)
  * the same text goes out under the same key again until there is a clear answer, so it is carried out once. The others get a new key
  * for each press: the port answers `unchanged` when it is already so, and an old key would bring back an old answer after it was
- * changed on another device.
+ * changed on another device. `unsure` is what was sent without a clear answer.
  */
 export function useLearnCommand(accountId: string | null, { repeats = false } = {}) {
   const [busy, setBusy] = useState(false);
@@ -41,7 +41,8 @@ export function useLearnCommand(accountId: string | null, { repeats = false } = 
     const now = again ?? { text, key: crypto.randomUUID() };
     if (!again) setUnsure([...unsure, now]);
     const started = sessionCount();
-    const sent = await sendLearn({ version: 1, accountId, operationKey: now.key, command });
+    let sent: Sent = await sendLearn({ version: 1, accountId, operationKey: now.key, command });
+    if (sent.ok && sent.result.replayed) sent = await stillThere(sent.result) ?? sent;
     sending.current = false;
     setBusy(false);
     if (started !== sessionCount()) return null;
@@ -53,5 +54,5 @@ export function useLearnCommand(accountId: string | null, { repeats = false } = 
     return sent;
   }
 
-  return { send, busy, problem, /** For when the person has dealt with the problem. */ reset: () => setProblem(null) };
+  return { send, busy, problem, unsure, /** For when the person has dealt with the problem. */ reset: () => setProblem(null) };
 }
