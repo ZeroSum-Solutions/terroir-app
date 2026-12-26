@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
-import { NotReadyPage } from "../shell/not-ready-page";
+import { ageReturnPath } from "@/lib/pilot/age-visit";
+import { AgeScreen } from "./age-screen";
 
-export const metadata: Metadata = { title: "Your age" };
+export const metadata: Metadata = { title: "Your age", robots: { index: false, follow: false } };
 
-export default function AgePage() {
-  return <NotReadyPage title="Your age" />;
+export default async function AgePage({ searchParams }: { searchParams: Promise<{ next?: string | string[] }> }) {
+  return <AgeScreen next={ageReturnPath((await searchParams).next)} />;
 }

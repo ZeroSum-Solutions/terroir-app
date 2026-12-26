@@ -50,6 +50,7 @@ export const FORWARD_SQL_SUITES = [
   "supabase/tests/0196_ask_count_baseline.sql",
   "supabase/tests/0197_correct_counted_delivery.sql",
   "supabase/tests/0198_member_accounts.sql",
+  "supabase/tests/0199_member_profiles.sql",
   "supabase/tests/agent_catalog_search.test.sql",
   "supabase/tests/agent_count_proposals.test.sql",
   "supabase/tests/agent_conversation_state.test.sql",
@@ -163,7 +164,14 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0198_member_accounts", up: "supabase/migrations/0198_member_accounts.sql",
   down: "supabase/migrations/down/0198_member_accounts.down.sql",
+}, {
+  name: "0199_member_profiles", up: "supabase/migrations/0199_member_profiles.sql",
+  down: "supabase/migrations/down/0199_member_profiles.down.sql",
 }];
+// From 0198 on each migration builds on the ones before it, so all later ones are taken back first, newest first.
+ROLLBACK_ROUNDTRIP_MIGRATIONS.filter(({ name }) => name >= "0198").forEach((pair, index, stack) => {
+  if (index < stack.length - 1) pair.unwind = stack.slice(index + 1).map(({ down }) => down).reverse();
+});
 
 /** Python source-contract suites governing multi-session concurrency folders. */
 export const CONCURRENCY_CONTRACT_SUITES = [
