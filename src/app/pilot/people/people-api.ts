@@ -1,0 +1,56 @@
+import { z } from "zod";
+
+import { accountCreatedSchema, memberAnswerSchema, myMembershipSchema, type MemberAnswer, type MyMembership, type PeopleCommand } from "@/domains/pilot/people/port";
+import { gateRefusalSchema, NOT_ALLOWED } from "@/lib/pilot/account-contract";
+import { sendSetup, type Sent } from "../setup/setup-api";
+
+const API = "/api/pilot/people";
+/** The part is not built yet, which trying again never changes. See `src/lib/pilot/not-ready.ts`. */
+export const NOT_READY = "not_ready";
+
+const refusalSchema = z.object({ code: z.string(), message: z.string().min(1) });
+const READ_FAILED = "Terroir can't answer right now. Try again in a moment.";
+/** Longer than making an account takes. Without an end, a dead connection would keep the person on the page. */
+const GIVE_UP_MS = 30_000;
+const MAYBE_SAVED = "We didn't get an answer, so we don't know if this was saved. Check the connection and send it again. Nothing is saved twice.";
+const MAYBE_MADE = "We didn't get an answer, so we don't know if your account was made. Check the connection and send the form again. Sending it twice does no harm.";
+
+/** Comes back to `page` after signing in. Use a plain link: /login is a document-only entrance. */
+export const signInTo = (page: string) => `/login?next=${encodeURIComponent(page)}`;
+
+/** Who is asking and where they stand. Never throws. */
+export async function readMe(signal?: AbortSignal): Promise<Sent<MyMembership>> {
+  const sent = await sendSetup(`${API}?view=me`, myMembershipSchema, { signal });
+  return !sent.ok && sent.code.startsWith("HTTP_") ? { ...sent, message: READ_FAILED } : sent;
+}
+
+type AnswerTo<C extends PeopleCommand> =
+  C extends { kind: "create_account" } ? z.infer<typeof accountCreatedSchema> : Extract<MemberAnswer, { kind: C["kind"] }>;
+
+/**
+ * Sends one command, once, and never throws. A refusal keeps the server's own words, because another lane's codes come this
+ * way too. No answer, or one this page can't read, is a 502 or 0: "we don't know", never "it was not saved".
+ */
+export async function sendPeople<C extends PeopleCommand>(command: C): Promise<Sent<AnswerTo<C>>> {
+  const unknown = (status: 0 | 502): Sent<AnswerTo<C>> =>
+    ({ ok: false, status, code: "NO_ANSWER", message: command.kind === "create_account" ? MAYBE_MADE : MAYBE_SAVED });
+  try {
+    // A redirect is refused, because it would send a password on to another address.
+    const response = await fetch(API, {
+      method: "POST", cache: "no-store", redirect: "error", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command),
+      signal: AbortSignal.timeout(GIVE_UP_MS),
+    });
+    const payload: unknown = await response.json().catch(() => null);
+    if (response.ok) {
+      const answer = accountCreatedSchema.or(memberAnswerSchema).safeParse(payload);
+      return answer.success && answer.data.kind === command.kind ? { ok: true, data: answer.data as AnswerTo<C> } : unknown(502);
+    }
+    const refusal = refusalSchema.safeParse(payload);
+    if (refusal.success) return { ok: false, status: response.status, ...refusal.data };
+    // The app's own gate answers with words and no code, before the route runs.
+    return response.status === 403 && gateRefusalSchema.safeParse(payload).success
+      ? { ok: false, status: 403, code: "NOT_ALLOWED", message: NOT_ALLOWED } : unknown(502);
+  } catch {
+    return unknown(0);
+  }
+}

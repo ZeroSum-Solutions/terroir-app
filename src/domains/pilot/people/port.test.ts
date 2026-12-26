@@ -112,7 +112,7 @@ describe("handles and names", () => {
     expect(displayNameSchema.parse(` ${name} `)).toBe(name);
   });
   it.each<[string, string]>([
-    ["nothing", "  "], ["a line break", "Vera\nAdmin"], ["text turned round", "Vera\u202eadmin"], ["a hidden space", "Ve\u200bra"],
+    ["nothing", "  "], ["a line break", "Vera\nAdmin"], ["text turned round", "Vera\u202eadmin"], ["a hidden space", "Ve\u200bra"], ["a hidden note mark", "Ve\ufff9ra"],
     ["a blank letter", "\u3164"], ["half a character", "Vera\ud83c"], ["no letter or digit", "🍷"], ["too much", "é".repeat(DISPLAY_NAME_MAX + 1)],
     ["our label for a closed profile", "Former\u00a0 member"], ["our label for a hidden name", "NAME hid\u200dden"],
     ["a joiner and a space before our name", "\u200c Terroir Support"], ["a space and a joiner after our label", "Former member \u200d"],
