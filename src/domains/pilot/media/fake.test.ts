@@ -12,6 +12,7 @@ const HOUR = 3_600_000;
 const NOT_FOUND = { ok: false, refusal: "MEDIA_NOT_FOUND" };
 const POST = { kind: "post", itemId: id(900) } as const;
 const CLUB = { kind: "club", itemId: id(901) } as const;
+const [OTHER_POST, POST_LIKE_CLUB] = [{ kind: "post", itemId: id(903) }, { kind: "post", itemId: CLUB.itemId }] as const;
 const RACK = { kind: "storage_unit", itemId: id(902) } as const;
 const [DAMAGED, HUGE] = [0, 201];
 
@@ -19,7 +20,7 @@ let time: number;
 let keys: number;
 let media: FakeMedia;
 let ann: FakeAccount, ben: FakeAccount, mo: FakeAccount;
-/** Who can see, review or judge what: `<actor or "visitor">/<item id>`, and photo ids. */
+/** Who can see, review or judge what: `<actor or "visitor">/<kind>/<item id>`, item ids and photo ids. */
 let seen: Set<string>, reviewed: Set<string>, named: Set<string>;
 let whilePreparing: () => void | Promise<void>;
 
@@ -48,6 +49,7 @@ async function add(who: FakeAccount, n = 1): Promise<string> {
   expect(matchMediaReceipt(request, answer.value)).toEqual(answer.value);
   return answer.value.photo.mediaId;
 }
+const show = (reader: string, { kind, itemId }: { kind: string; itemId: string }) => seen.add(`${reader}/${kind}/${itemId}`);
 const canLoad = async (who: FakeAccount | null, mediaId: string) => (await media.as(who?.accountId ?? null).read(mediaId)).ok;
 
 beforeEach(() => {
@@ -63,7 +65,7 @@ beforeEach(() => {
       return bytes[0] === DAMAGED ? { ok: false, refusal: "MEDIA_FILE_DAMAGED" }
         : { ok: true, value: { bytes: Uint8Array.from([99, ...bytes]), width: bytes[0] === HUGE ? 6000 : 800, height: 600 } };
     },
-    canSee: (reader, _kind, itemId) => seen.has(`${reader ?? "visitor"}/${itemId}`),
+    canSee: (reader, kind, itemId) => seen.has(`${reader ?? "visitor"}/${kind}/${itemId}`),
     canReview(reader, _kind, itemId) {
       if (itemId === RACK.itemId) throw new Error("a storage map can't be reported");
       return reader === actor(mo) && reviewed.has(itemId);
@@ -107,6 +109,7 @@ describe("uploading", () => {
     const stored = await send(ann, request, file(1));
     const conflict = { ok: false, refusal: "MEDIA_KEY_CONFLICT" };
     expect(await send(ann, uploadOf(ann, file(2), request.operationKey), file(2))).toEqual(conflict);
+    expect(await send(ann, { ...request, command: { ...request.command, rights: "has_permission" } }, file(1))).toEqual(conflict);
     const remove = { ...deleteOf(ann, stored.ok ? stored.value.photo.mediaId : ""), operationKey: request.operationKey };
     expect(await media.as(ann.accountId).remove(remove)).toEqual(conflict);
     expect((await send(ben, uploadOf(ben, file(2), request.operationKey), file(2))).ok).toBe(true);
@@ -132,6 +135,8 @@ describe("uploading", () => {
 
   it("refuses a visitor, another account and each person who may not act", async () => {
     const request = uploadOf(ann, file(1));
+    const stored = uploadOf(ann, file(2));
+    await send(ann, stored, file(2));
     const refusal = async (who: string | null) => {
       const answer = await media.as(who).upload(request, file(1));
       return answer.ok ? null : answer.refusal;
@@ -145,16 +150,18 @@ describe("uploading", () => {
     ] as const) {
       Object.assign(ann, account(1), { turnedOff: false, joined: true, ageConfirmed: true, consent: "given", suspended: false }, change);
       expect(await refusal(ann.accountId)).toBe(code);
+      expect((await send(ann, stored, null)).ok).toBe(code !== "SETUP_ACTOR_DISABLED"); // a known key is answered first
     }
+    expect(await send(ann, { ...request, operationKey: "one" }, file(1))).toEqual({ ok: false, refusal: "MEDIA_REQUEST_INVALID" });
   });
 
   it("counts new uploads by the hour for each person, and no repeats", async () => {
     const first = uploadOf(ann, file(1));
-    await send(ann, first, file(1));
+    for (const bytes of [null, null, file(1), null]) await send(ann, first, bytes);
     for (let n = 1; n < MEDIA_HOURLY_ALLOWANCE.upload; n += 1) await add(ann, n);
     expect(await send(ann, uploadOf(ann, file(3)), file(3))).toEqual({ ok: false, refusal: "SAFETY_SLOW_DOWN" });
     expect([(await send(ann, first, file(1))).ok, (await send(ben, uploadOf(ben, file(1)), file(1))).ok]).toEqual([true, true]);
-    later(1, 1);
+    later(1, 1); // Ben's upload and the repeats changed nothing for Ann
     expect(await send(ann, uploadOf(ann, file(3)), file(3))).toEqual({ ok: false, refusal: "SAFETY_SLOW_DOWN" });
     time += 1;
     expect((await send(ann, uploadOf(ann, file(3)), file(3))).ok).toBe(true);
@@ -175,7 +182,7 @@ describe("who can load a photo", () => {
     const photo = await add(ann);
     media.attach(actor(ann), RACK, [plain(photo)]);
     media.attach(actor(ann), POST, [plain(photo)]);
-    seen.add(`${actor(ben)}/${POST.itemId}`);
+    show(actor(ben), POST);
     expect([await canLoad(ben, photo), await canLoad(null, photo), await canLoad(ann, photo)]).toEqual([true, false, true]);
     seen.clear(); // the post was hidden, or Ben was blocked
     expect([await canLoad(ben, photo), await canLoad(ann, photo)]).toEqual([false, true]);
@@ -184,7 +191,7 @@ describe("who can load a photo", () => {
   it("reads as a visitor only for an account that has not joined", async () => {
     const photo = await add(ann);
     media.attach(actor(ann), POST, [plain(photo)]);
-    seen.add(`visitor/${POST.itemId}`);
+    show("visitor", POST);
     expect(await canLoad(ben, photo)).toBe(false); // blocked: the visitor's answer would be yes
     ben.joined = false;
     expect(await canLoad(ben, photo)).toBe(true);
@@ -197,13 +204,15 @@ describe("who can load a photo", () => {
     ben.ageConfirmed = false;
     for (const photo of [theirs, id(77)]) expect(await media.as(ben.accountId).read(photo)).toEqual({ ok: false, refusal: "PEOPLE_AGE_NEEDED" });
     expect(await canLoad(ben, mine)).toBe(true);
+    await media.as(ben.accountId).remove(deleteOf(ben, mine));
+    expect(await media.as(ben.accountId).read(mine)).toEqual({ ok: false, refusal: "PEOPLE_AGE_NEEDED" });
   });
 
   it("hides a person's photos from everyone else while their consent is withdrawn, on a club page and after they leave it too", async () => {
     const [photo, other] = [await add(ann, 1), await add(ben, 2)];
     media.attach(actor(ann), CLUB, [plain(photo)]);
     media.attach(actor(ben), CLUB, [plain(photo), plain(other)]);
-    for (const who of [ann, ben, mo].map(actor).concat("visitor")) seen.add(`${who}/${CLUB.itemId}`);
+    for (const who of [ann, ben, mo].map(actor).concat("visitor")) show(who, CLUB);
     const listed = (reader: string | null) => media.itemPhotos(reader, CLUB).map(({ mediaId }) => mediaId);
     for (const joined of [true, false]) {
       Object.assign(ann, { consent: "withdrawn", joined });
@@ -224,12 +233,14 @@ describe("deleting", () => {
   it("takes the photo from everyone at once and off every item", async () => {
     const photo = await add(ann);
     media.attach(actor(ann), POST, [plain(photo)]);
-    seen.add(`${actor(ben)}/${POST.itemId}`);
+    show(actor(ben), POST);
     expect(await canLoad(ben, photo)).toBe(true);
     const request = deleteOf(ann, photo);
     const first = await media.as(ann.accountId).remove(request);
     expect(first.ok && matchMediaReceipt(request, first.value)).toEqual(first.ok && first.value);
     expect([media.itemPhotosForReport(POST), await canLoad(ann, photo), await canLoad(ben, photo)]).toEqual([[], false, false]);
+    expect(await media.as(ann.accountId).mine(null)).toMatchObject({ value: { photos: [] } });
+    expect(await media.as(ann.accountId).remove(deleteOf(ann, photo))).toEqual(NOT_FOUND);
     later(5);
     media.sweep();
     expect(await media.as(ann.accountId).remove(request)).toEqual({ ok: true, value: { ...(first.ok && first.value), replayed: true } });
@@ -273,12 +284,12 @@ describe("deleting", () => {
   });
 
   it("takes everything of a person who leaves, also a photo in use and one that is being written", async () => {
-    const photo = await add(ann);
+    const [photo, bens] = [await add(ann), await add(ben)];
     media.attach(actor(ann), CLUB, [plain(photo)]);
-    seen.add(`${actor(ben)}/${CLUB.itemId}`);
+    show(actor(ben), CLUB);
     whilePreparing = () => media.removeMember(actor(ann));
     expect(await send(ann, uploadOf(ann, file(2)), file(2))).toEqual(NOT_FOUND);
-    expect([media.itemPhotosForReport(CLUB), await canLoad(ben, photo)]).toEqual([[], false]);
+    expect([media.itemPhotosForReport(CLUB), await canLoad(ben, photo), await canLoad(ben, bens)]).toEqual([[], false, true]);
     expect(await media.as(ann.accountId).mine(null)).toMatchObject({ value: { photos: [] } });
   });
 });
@@ -305,6 +316,21 @@ describe("my own photos", () => {
     expect(pages.flat().find((photo) => photo.mediaId === all[0])?.uses).toEqual([RACK]);
   });
 
+  it("says when and how each was stored, and everything that uses it", async () => {
+    const request = uploadOf(ann, file(1));
+    request.command = { ...request.command, rights: "has_permission", rightsVersion: "older-text" };
+    whilePreparing = () => later(1);
+    const stored = await send(ann, request, file(1));
+    const mediaId = stored.ok ? stored.value.photo.mediaId : "";
+    for (const item of [CLUB, RACK]) media.attach(actor(ann), item, [plain(mediaId)]);
+    expect(await media.as(ann.accountId).mine(null)).toEqual({ ok: true, value: {
+      version: 1, view: "mine", accountId: ann.accountId, next: null, photos: [{
+        mediaId, width: 800, height: 600, storedBytes: 6, rights: "has_permission", rightsVersion: "older-text",
+        uploadedAt: "2026-12-26T11:00:00.000000Z", uses: [CLUB, RACK],
+      }],
+    } });
+  });
+
   it("is empty for an account without an actor and refused for a visitor", async () => {
     ann.actorId = null;
     expect(await media.as(ann.accountId).mine(null)).toMatchObject({ ok: true, value: { photos: [], next: null } });
@@ -317,7 +343,7 @@ describe("photos on an item", () => {
     const [mine, theirs] = [await add(ann, 1), await add(ben, 2)];
     media.attach(actor(ann), POST, [plain(mine)]);
     media.attach(actor(ben), CLUB, [plain(theirs)]); // seeing it there lets nobody post it again
-    for (const other of [theirs, id(77)]) expect(media.attach(actor(ann), POST, [plain(other)])).toEqual(NOT_FOUND);
+    for (const list of [[theirs], [mine, theirs], [id(77)]]) expect(media.attach(actor(ann), POST, list.map(plain))).toEqual(NOT_FOUND);
     expect(media.itemPhotos(null, POST).map((photo) => photo.mediaId)).toEqual([mine]);
   });
 
@@ -327,6 +353,17 @@ describe("photos on an item", () => {
     const list = [plain(second), { mediaId: first, description: "Six glasses" }];
     expect(media.attach(actor(ben), CLUB, list).ok).toBe(true);
     expect(shownPhotosSchema.parse(media.itemPhotos(null, CLUB))).toEqual(list.map((photo) => ({ ...photo, width: 800, height: 600 })));
+    media.attach(actor(ben), CLUB, [plain(second)]);
+    expect([await canLoad(ann, first), await canLoad(ben, second)]).toEqual([false, true]);
+  });
+
+  it("changes one item alone, whatever its kind and id", async () => {
+    const photos = await Promise.all([POST, OTHER_POST, CLUB, POST_LIKE_CLUB].map(async (item, n) => {
+      const photo = await add(ann, n + 1);
+      media.attach(actor(ann), item, [plain(photo)]);
+      return { item, photo };
+    }));
+    for (const { item, photo } of photos) expect(media.itemPhotos(null, item).map(({ mediaId }) => mediaId)).toEqual([photo]);
   });
 
   it("deletes a photo that loses its last use, and keeps one that another item uses", async () => {
@@ -397,6 +434,7 @@ describe("cleaning up", () => {
   it("keeps a deleted photo for an hour, and longer while a report names it, for moderators alone", async () => {
     const [plainOne, reported] = [await add(ann, 1), await add(ann, 2)];
     named.add(reported);
+    ann.consent = "withdrawn";
     media.removeMember(actor(ann));
     later(1, 1);
     expect(media.sweep()).toEqual([]);
