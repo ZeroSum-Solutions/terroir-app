@@ -176,7 +176,7 @@ describe("reads", () => {
   });
 
   it("gives nothing beside the named fields, at any depth", () => {
-    const offer = { offerId: id(4), price, state: "waiting", madeAt: AT, settledAt: null };
+    const offer = { offerId: id(4), price, state: "waiting", madeAt: AT, settledAt: null, wineChanged: false };
     const enquiry = { enquiryId: id(3), listingId: id(2), side: "buying", listing: card, buyer: person, hidden: false, words: "Hello", askedAt: AT, chatId: null, offer };
     const bottle = { bottleId: id(1), sizeMl: 750, wine, vintageMissing: false, state: "ready", listingId: null };
     const { historyIds: _form, ...inList } = own;
@@ -189,7 +189,7 @@ describe("reads", () => {
   });
 
   it("says when an offer was settled, and only then", () => {
-    const offer = { offerId: id(4), price, state: "waiting", madeAt: AT, settledAt: null };
+    const offer = { offerId: id(4), price, state: "waiting", madeAt: AT, settledAt: null, wineChanged: false };
     const enquiry = { enquiryId: id(3), listingId: id(2), side: "selling", listing: card, buyer: person, hidden: false, words: "Hello", askedAt: AT, chatId: id(5), offer };
     expect(good("enquiry", enquiry)).toBe(true);
     expect(good("enquiry", { ...enquiry, chatId: null })).toBe(true);
@@ -197,6 +197,13 @@ describe("reads", () => {
     expect(good("enquiry", { ...enquiry, offer: { ...offer, settledAt: AT } })).toBe(false);
     expect(good("enquiry", { ...enquiry, offer: { ...offer, state: "accepted" } })).toBe(false);
     expect(good("enquiry", { ...enquiry, offer: { ...offer, state: "accepted", settledAt: AT } })).toBe(true);
+  });
+
+  it("marks only an offer that was accepted as one for another year", () => {
+    const offer = { offerId: id(4), price, state: "accepted", madeAt: AT, settledAt: AT, wineChanged: true };
+    const enquiry = { enquiryId: id(3), listingId: id(2), side: "buying", listing: card, buyer: person, hidden: false, words: "Hello", askedAt: AT, chatId: id(5), offer };
+    expect(good("enquiry", enquiry)).toBe(true);
+    expect(good("enquiry", { ...enquiry, offer: { ...offer, state: "waiting", settledAt: null } })).toBe(false);
   });
 
   it("gives a hidden enquiry without its words, and to the buyer alone", () => {

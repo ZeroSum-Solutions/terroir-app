@@ -31,10 +31,12 @@ import { LISTING_STATES } from "./rules";
  * Changing a listing. An offer is for the listing as the buyer read it. So a change that readers can see adds one to
  *   `listingVersion` and closes the offers that wait. The wine changed only if `wine_now` of the stored pair isn't the new pair: when
  *   two pages merge, readers see no change. Every save starts the `LISTING_DAYS` again, also one that changes nothing.
- * A corrected year. When the owner corrects the year of a wine they recorded (Bottles), each listing of its bottles that hasn't ended
- *   takes the pair that a save would take now, in the same transaction. If no page is linked any more, it keeps its page and loses the
- *   vintage. If readers then see another wine than before, the rule above holds: one more version, and the offers that wait are closed.
- *   An accepted offer stays accepted, and the days don't start again. A listing never stops anyone from putting their own record right.
+ * A corrected year. When the owner corrects the year of a wine they recorded (`collection_year_corrections`, Bottles), each listing of
+ *   its bottles that hasn't ended takes the pair that a save would take now, in the same transaction. Where a save would find none, because
+ *   no page is linked any more or a moderator hid it, the listing keeps its page and loses the vintage. If the two ids then aren't what
+ *   they were, the rule above holds: one more version, and the offers that wait are closed. An accepted offer stays accepted and is marked
+ *   `wineChanged`, because the buyer said yes to another year. The days don't start again. A listing never stops anyone from putting their
+ *   own record right.
  * Enquiries. One for each buyer on a listing. Its words stay here alone, because an enquiry is reported as its own kind. It opens no
  *   chat: a buyer could use that to get past a no in Inbox. The seller's first answer does, by `answer_enquiry` or `accept_offer`,
  *   with `open_chat` (Inbox) in the same transaction. That gives the one chat of the two, and the rest is said there. Answering the
@@ -68,8 +70,8 @@ import { LISTING_STATES } from "./rules";
  *   while that listing is locked. Of Market's commands only `save_listing` locks the bottle. Those on offers go by the mark that the
  *   trigger left. That trigger holds the bottle already, so it keeps this order. A transaction that retires several bottles, also lot
  *   by lot as `pilot_commit_count` does, first locks all those bottles and then all their listings, each in order of id, before it
- *   changes the first one. A corrected year reaches the listings by a trigger for the whole statement, which locks them all in order of
- *   id first. It crosses no `save_listing`, because both hold the owner's account.
+ *   changes the first one. A corrected year reaches the listings by a trigger for each statement that adds corrections. It locks them all
+ *   in order of id first. It crosses no `save_listing`, because both hold the owner's account.
  * Notices. `MARKET_NOTICES` go out through `notify` (Inbox), each about the listing and opening it. `enquiry_received` and
  *   `offer_received` also give the buyer as `p_by`, so that Inbox can hold back those of people whom the seller muted. The others give
  *   null there. When a buyer takes back an offer that waits, `forget_notice` takes its `offer_received` out of the seller's list. When
@@ -281,8 +283,11 @@ const ownSchema = z.strictObject({
 
 /** `closed`: something else ended it. The listing's state usually says what. No answer names a block, but a buyer can work one out, as in Safety. */
 export const OFFER_STATES = ["waiting", "accepted", "declined", "withdrawn", "closed"] as const;
-const offerSchema = z.strictObject({ offerId: id, price: priceSchema, state: z.enum(OFFER_STATES), madeAt: at, settledAt: at.nullable() })
-  .refine(({ state, settledAt }) => (state === "waiting") === (settledAt === null));
+const offerSchema = z.strictObject({
+  offerId: id, price: priceSchema, state: z.enum(OFFER_STATES), madeAt: at, settledAt: at.nullable(),
+  /** The seller corrected the year of the wine after they had accepted it. Both sides must know, as with `bottleGone`. */
+  wineChanged: z.boolean(),
+}).refine(({ state, settledAt, wineChanged }) => (state === "waiting") === (settledAt === null) && !(state === "waiting" && wineChanged));
 /**
  * `listing` is null while the reader can't see it: hidden or paused, its seller left, withdrew consent or stands behind a block, or
  * the reader has no current age answer. `buyer` is the reader on the buying side. `chatId` is the chat that the seller's yes opened,
