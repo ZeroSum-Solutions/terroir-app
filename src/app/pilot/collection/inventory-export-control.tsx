@@ -3,6 +3,7 @@ import { useWorkspaceAccess } from "../service/workspace-access";
 import { useEffect, useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CollectionWorkspace } from "@/domains/pilot/collection/contract";
+import { HistoryLink } from "./history-link";
 import { inventoryCsv, inventorySnapshotSchema } from "./inventory-export";
 
 export function InventoryExportControl({ data }: { data: CollectionWorkspace }) {
@@ -46,5 +47,6 @@ export function InventoryExportControl({ data }: { data: CollectionWorkspace }) 
     <PressButton busy={busy} onClick={() => void download()}>Download all bottles (CSV)</PressButton>
     <p className="text-control text-ink-soft">Downloads every bottle, including any hidden by filters, with its wine, place, status and bottle ID. Photos aren’t included. Keep the file private; it isn’t a backup.</p>
     <p role="status" aria-atomic="true" className="text-control text-ink-soft">{notice}</p>
+    <HistoryLink>Where your bottles have been, and those that left</HistoryLink>
   </section>;
 }
