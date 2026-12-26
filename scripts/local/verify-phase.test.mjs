@@ -29,12 +29,12 @@ test("paths go to their runners; --project needs an e2e path", () => {
   assert.throws(() => classify(["src/x", "--project=iphone"]), /no e2e path/);
 });
 
-test("exactly three browser specs are admitted, named exactly; every other e2e path is refused", () => {
-  assert.deepEqual([...BROWSER_SPECS], ["e2e/pilot-scope.test.ts", "e2e/pilot-receiving.test.ts", "e2e/pilot-proposal-receiving.test.ts"]);
+test("exactly eight browser specs are admitted, named exactly; every other e2e path is refused", () => {
+  assert.deepEqual([...BROWSER_SPECS], ["scope", "receiving", "proposal-receiving", "people", "storage", "inbox", "clubs", "market"].map((name) => `e2e/pilot-${name}.test.ts`));
   assert.deepEqual(classify([...BROWSER_SPECS]).e2e, [...BROWSER_SPECS]);
   assertPathsExist([...BROWSER_SPECS]);
   for (const refused of [
-    "e2e/pour-flow.test.ts", "e2e/demo-critical-journeys.test.ts", "e2e/next-ten/receiving.ts", "e2e/next-ten/x.test.ts",
+    "e2e/pour-flow.test.ts", "e2e/demo-critical-journeys.test.ts", "e2e/pilot-wines.test.ts", "e2e/two-people.ts", "e2e/next-ten/receiving.ts", "e2e/next-ten/x.test.ts",
     "e2e/../e2e/pilot-scope.test.ts", "src/../e2e/pilot-scope.test.ts", "e2e/next-ten/../pilot-scope.test.ts",
     "./e2e/pilot-scope.test.ts", "e2e//pilot-scope.test.ts", "e2e/pilot-scope.test.ts/", "e2e/pilot-scope", "e2e/pilot", "e2e/x.sql",
   ]) {
