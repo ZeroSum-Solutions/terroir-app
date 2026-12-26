@@ -199,10 +199,10 @@ export const memberCommandSchema = z.discriminatedUnion("kind", [
   /**
    * `close_membership` closes the profile. A marked account that never joined may use it too; an unmarked one that never
    * joined gets PEOPLE_NOT_JOINED. The name is wiped, the handle is kept only so that nobody gets it, follows end, and the
-   * stored answers of the person's other keys go. It answers `{ version, kind, deleteAccount, replayed }`: true for a
-   * marked account with no restaurant access. Only then does the server soft-delete the account (0182 turns the actor off;
-   * past work may point at the row, so a hard delete can be refused). If that fails, the same command tries again. An
-   * account that stays keeps its cellar: no grant is touched.
+   * stored answers of the person's other keys go. In that step every other lane deletes or ends its own part: only messages
+   * and shared pages stay, without a name. It answers `{ version, kind, deleteAccount, replayed }`: true for a marked account
+   * with no restaurant access. Only then does the server soft-delete the account (0182 turns the actor off; past work may
+   * point at the row, so a hard delete can be refused). If that fails, the same command tries again. An account that stays keeps its cellar and grants.
    * Never refused for age, consent or suspension. The server checks the password and passes it to nothing else. Bottles,
    * age and consent rows are kept, for nobody else to read, until the owner decides on retention.
    */

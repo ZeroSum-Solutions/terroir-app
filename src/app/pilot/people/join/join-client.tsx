@@ -2,14 +2,13 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 
-import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
+import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import type { MyProfile } from "@/domains/pilot/people/port";
 import { guarded } from "@/lib/pilot/guarded-link";
-import { useSignedInAccount } from "../../account/use-signed-in-account";
 import { HeldScreen } from "../../setup/held-screen";
 import { CARD, PRIMARY_LINK } from "../../setup/setup-api";
+import { SignedInAs, useWhose } from "../signed-in-as";
 import { SaidLine, useMe, whileUnknown } from "../use-me";
 import { JoinForm } from "./join-form";
 
@@ -45,10 +44,11 @@ export function JoinClient() {
         {me.state === "joined" ? <Welcome profile={me.profile} arrived={said?.tone === "ok" && said.fresh} /> : (
           <div className="grid gap-lg">
             <div className="grid gap-xs text-control">
-              <SignedInAs accountId={me.accountId} />
+              <JoinsAs accountId={me.accountId} />
               <p>{me.marked
                 ? "Joining isn't finished for this account. Pick a handle and finish here."
                 : "Join with this account. Your restaurant and your access to it stay as they are."}</p>
+              {me.marked ? <Link href="/pilot/people/me" onClick={guarded("/pilot/people/me")} className="inline-flex min-h-11 items-center justify-self-start underline focus-ring">Delete this account instead</Link> : null}
             </div>
             <JoinForm key={me.accountId} account={me.accountId} {...form} />
           </div>
@@ -58,26 +58,8 @@ export function JoinClient() {
   );
 }
 
-/** Whose account joins: on a shared device it may be a colleague's, and the handle and the answers stay with it. */
-function SignedInAs({ accountId }: { accountId: string }) {
-  const { state, reload } = useSignedInAccount();
-  const line = useRef<HTMLParagraphElement>(null);
-  const loading = state.kind === "loading";
-  const known = state.kind === "ready" && state.account.accountId === accountId ? state.account : null;
-  return (
-    <div>
-      <p ref={line} tabIndex={-1} aria-live="polite" className="outline-none">
-        {loading ? "Checking which account is signed in…" : !known ? "We can't show which account is signed in right now."
-          : known.email === null ? "You're signed in to an account without an email address." : <>Signed in as <span className="font-medium wrap-anywhere">{known.email}</span></>}
-      </p>
-      <div className="flex flex-wrap items-center gap-x-md gap-y-xs">
-        <Link href="/pilot/account" onClick={guarded("/pilot/account")} className="inline-flex min-h-11 items-center underline focus-ring">Not you? Sign out first</Link>
-        {/* It goes while the account is read, so the line above takes the focus from it. */}
-        {loading || known ? null : <PressButton onClick={() => { flushSync(reload); line.current?.focus(); }}>Show the account</PressButton>}
-      </div>
-    </div>
-  );
-}
+/** The handle and the answers stay with this account. */
+const JoinsAs = ({ accountId }: { accountId: string }) => <SignedInAs {...useWhose(accountId)} />;
 
 function Welcome({ profile, arrived }: { profile: MyProfile; arrived: boolean }) {
   const heading = useRef<HTMLHeadingElement>(null);

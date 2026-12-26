@@ -32,7 +32,7 @@ function save({ name, text }: { name: string; text: string }, kept: Map<string, 
 type Mine = Awaited<ReturnType<typeof readMyData>>;
 
 /** One file with what this lane holds about the reader. It is theirs to have also without a profile, and without their agreement. */
-export function DownloadRecords({ me, held }: { me: MyMembership; /** It is being checked whether they are still here. */ held: boolean }) {
+export function DownloadRecords({ me, held, onBusy }: { me: MyMembership; /** It is being checked whether they are still here. */ held: boolean; onBusy: (busy: boolean) => void }) {
   /**
    * The last try, with what was read. It is `done` once it is known that they are still here: when someone else is, this part
    * goes, and the file is not for them.
@@ -65,6 +65,7 @@ export function DownloadRecords({ me, held }: { me: MyMembership; /** It is bein
   }
 
   useEffect(() => { if (last?.done && last.read?.ok) save(last.read, files.current); }, [last]);
+  useEffect(() => { onBusy(busy); }, [busy, onBusy]);
   // The button loses the focus while it is busy.
   const wasBusy = useRef(false);
   useEffect(() => {
@@ -78,7 +79,7 @@ export function DownloadRecords({ me, held }: { me: MyMembership; /** It is bein
     <section aria-labelledby="my-data" tabIndex={-1} className={`${CARD} grid gap-sm text-control outline-none`}>
       <h2 id="my-data" className="font-serif text-subheading">Get a copy of your data</h2>
       <p>One file with {me.state === "joined" ? "your profile, your followers, who you follow and who asked to follow you, " : ""}your age answers with your country, each time you agreed to the member terms or took that back, and what we keep of profiles you closed.</p>
-      <p>It doesn&apos;t hold your email address{me.state === "joined" ? ", your bottles, or requests you sent that still wait" : " or your bottles"}.</p>
+      <p>It doesn&apos;t hold your email address{me.state === "joined" ? ", your bottles, requests you sent that still wait, or anything you posted, wrote or listed" : " or your bottles"}.</p>
       {notice ? <p role={notice.ok ? "status" : "alert"} className={notice.ok ? OK_NOTICE : RISK_NOTICE}>{notice.text}</p> : null}
       <PressButton ref={button} busy={busy} className="justify-self-start" onClick={() => void download()}>{busy ? "Getting your data…" : "Download my data"}</PressButton>
       {bottles ? <Link href={bottles} onClick={guarded(bottles)} className="inline-flex min-h-11 items-center justify-self-start font-medium underline focus-ring">Download your bottles from your collection</Link> : null}

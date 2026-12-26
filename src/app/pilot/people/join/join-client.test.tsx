@@ -196,6 +196,15 @@ describe("a visitor", () => {
     expect(visible(page)).toContain("Joining isn't finished for this account.");
     expect(document.activeElement?.textContent).toBe(PEOPLE_REFUSALS.PEOPLE_ALREADY_SIGNED_IN.message);
   });
+
+  it("who started joining before can delete that account instead, and nobody else is offered that", async () => {
+    for (const marked of [true, false]) {
+      const page = await openSignedIn({ marked });
+      const link = [...page.querySelectorAll("a")].find((one) => one.textContent === "Delete this account instead");
+      expect(link?.getAttribute("href")).toBe(marked ? "/pilot/people/me" : undefined);
+      await cleanup();
+    }
+  });
 });
 
 describe("someone signed in", () => {
