@@ -10,6 +10,7 @@ import { guarded } from "@/lib/pilot/guarded-link";
 import { Photo } from "../media/photo";
 import { CARD } from "../setup/setup-api";
 import { CellarOnly, Failed, OFF } from "./cellar-only";
+import { FindBottle } from "./find-bottle";
 import { forgetWords, wordsFor } from "./parting-words";
 import { UnitForm } from "./unit-form";
 import { filledWords, sizeWords, unitHref, whereWords } from "./unit-words";
@@ -85,6 +86,7 @@ function Units({ cellar }: { cellar: Cellar }) {
       <div className="grid gap-lg">
         {refused ? <Failed words={refused.words} onRetry={reload} /> : null}
         {words ? <p ref={said} tabIndex={-1} className="wrap-anywhere text-control font-medium outline-none">{words}</p> : null}
+        <FindBottle cellar={cellar} units={value.units} />
         {/* What is saved can be something else than this list: a rack may have been added although no answer came. */}
         <p role="status" className={stale && !refused ? "text-control text-ink-soft" : "sr-only"}>{stale && !refused ? "Loading what is saved…" : ""}</p>
         {value.units.length === 0

@@ -1,16 +1,18 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { slotName, type Address, type StorageRead } from "@/domains/pilot/storage/port";
+import { guarded } from "@/lib/pilot/guarded-link";
 import { useSettledPress } from "../../safety/settled-press";
 import { CARD } from "../../setup/setup-api";
 import { SlotGrid, type GridFocus, type Opening, type OpeningLook } from "../slot-grid";
-import { addressOf, byWine, inOpening, isDeep, markOf, openingName, openingOf, reversed, roomIn, sameSlot, shortWords, type InSlot, type Move } from "../slots";
+import { addressOf, byWine, inOpening, isDeep, markOf, openingName, openingOf, reversed, roomIn, sameSlot, shortWords, wineWords, type InSlot, type Move } from "../slots";
 import type { Refused } from "../storage-api";
 import styles from "../storage.module.css";
-import { count, placeWords } from "../unit-words";
+import { count, placeWords, storageHref } from "../unit-words";
 import type { Cellar, Command } from "../use-storage";
 import { OpeningSheet } from "./opening-sheet";
 import { Trouble } from "./trouble";
@@ -53,9 +55,10 @@ function useClear() {
  * it out. `command` belongs to the page, so that nothing else can start while a change is on its way. While what was read is `stale`
  * nothing can be changed, because it can show something else than what is saved. The same goes for an open sheet while it is `old`.
  */
-export function SlotMap({ cellar, opened, command, last, setLast, stale, old, refused, reload }: {
-  cellar: Cellar; opened: Opened; command: Command; stale: boolean; old: boolean; refused: Refused | null; reload: () => void;
+export function SlotMap({ cellar, opened, command, last, setLast, stale, old, refused, wanted, onSeen, reload }: {
+  cellar: Cellar; opened: Opened; command: Command; stale: boolean; old: boolean; refused: Refused | null;
   /** The change that was sent last. It belongs to the command, which can wait for an answer while the slots are off the page. */ last: Step | null; setLast: (step: Step) => void;
+  /** The bottle that the person looked for, until they press a slot. */ wanted: string | null; onSeen: () => void; reload: () => void;
 }) {
   const { unit, bottles } = opened;
   const { send, resend, busy, problem, unsure, clear } = command;
@@ -66,11 +69,12 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
   const [focus, setFocus] = useState<GridFocus | null>(null);
   const [quiet, setQuiet] = useState(false);
   const { section, bar } = useClear();
+  const gone = useRef<HTMLParagraphElement>(null);
   /** Other rows can have come from another phone. Then an opening that was pressed before is another one now, or none. */
   const at = open?.version === unit.unitVersion ? open.at : null;
   const lost = open && !at ? `${open.at.row}/${open.at.column}` : null;
   const find = (bottleId: string | null | undefined) => bottles.find(({ bottle }) => bottle.bottleId === bottleId) ?? null;
-  const found = find(mover?.bottleId);
+  const [sought, found] = [find(wanted), find(mover?.bottleId)];
   /** Only from where the person saw it. When it went to another slot meanwhile, two bottles could change places that they never meant. */
   const moving = found && mover && mover.version === unit.unitVersion && sameSlot(found, mover.from) && !mover.off ? found : null;
   const off = found ? "moved" : "gone";
@@ -92,6 +96,21 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
     const timer = setTimeout(() => setQuiet(false), QUIET_MS);
     return () => clearTimeout(timer);
   }, [at]);
+  /** Where the bottle is that the person looked for. When it has no slot here, it is the bottle itself. */
+  const aim = sought ? `${sought.row}/${sought.column}` : wanted;
+  const shown = useRef<string | null>(null);
+  // Its slot comes to the middle of the screen with the focus, or the words that say that it isn't here. It happens once for each slot it
+  // is in, after an account check that hides the page, and not to a person who is busy beside the slots. The page around them, which has the
+  // focus after "Try again" or a tap on nothing, isn't beside them.
+  useEffect(() => {
+    const around = section.current;
+    if (aim === null || aim === shown.current || !around || around.closest("[hidden]")) return;
+    shown.current = aim;
+    if (!document.activeElement?.contains(around) && !around.contains(document.activeElement)) return;
+    const target = around.querySelector<HTMLElement>("[data-lit]") ?? gone.current;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "center", inline: "center" });
+  }, [aim, cellar.check, section]);
   // An answer can come while the page is held for an account check, and what is hidden takes no focus.
   const kept = useRef<Opening | null>(null);
   useEffect(() => { kept.current = last && openingOf(last.moves); }, [last]);
@@ -143,6 +162,7 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
     change([move(bottle, to), move(other, addressOf(bottle))], shortWords(other) === words ? "The two bottles changed places." : `${words} and ${shortWords(other)} changed places.`);
   }
   function press(to: Opening) {
+    onSeen();
     const row = unit.rows[to.row - 1];
     if (!moving || isDeep(row)) {
       if (!moving) setMover(null);
@@ -166,8 +186,9 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
     const wines = byWine(here).map(({ words }) => words);
     const names = `${wines.slice(0, 3).join("; ")}${wines.length > 3 ? `; and ${count(wines.length - 3, "other wine", "other wines")}` : ""}`;
     const inside = here.length === 0 ? "empty" : holds === 1 ? names : `${here.length} of ${holds} bottles. ${names}`;
-    const lit = moving !== null && moving.row === to.row && moving.column === to.column;
-    const about = lit ? ". The bottle you are moving is here" : "";
+    const marked = moving ?? sought;
+    const lit = marked !== null && marked.row === to.row && marked.column === to.column;
+    const about = !lit ? "" : moving ? ". The bottle you are moving is here" : ". The bottle you looked for is here";
     return { words: `${openingName(to)}: ${inside}${about}`, text: markOf(unit.rows[to.row - 1], here.length), lit, look: here.length === 0 ? "empty" : here.length < holds ? "part" : "full" };
   }
 
@@ -210,8 +231,13 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
       <div className="mt-md grid gap-md">
         {/* One of these stands here, so the slots move as little as they can. */}
         {moving ? (single === 0 ? null : <p className="text-control text-ink-soft">{single < unit.rows.length ? "In a slot for one bottle, two bottles change places." : "If there is a bottle already, the two change places."}</p>)
-          : now && !(stale && !said) ? null : <p className="text-control text-ink-soft">Press a slot to see what is in it, or to put a bottle there. Row 1 is at the top, and column 1 on the left.</p>}
-        <SlotGrid label={`Slots of ${unit.name}`} rows={unit.rows} show={show} onPress={press} waiting={waiting} onWaiting={showWhy} focus={focus} />
+          : now && !(stale && !said) ? null : sought ? <p className="text-control font-medium wrap-anywhere">{wineWords(sought.bottle)} is in {slotName(unit.rows, sought)}. That slot is lit.</p> : wanted ? (
+            <p ref={gone} tabIndex={-1} className="text-control font-medium outline-none">The bottle you looked for isn’t in here any more. <Link href={storageHref(cellar.tenantId)} onClick={guarded(storageHref(cellar.tenantId))} className="underline focus-ring">Look for it again</Link></p>
+          ) : <p className="text-control text-ink-soft">Press a slot to see what is in it, or to put a bottle there. Row 1 is at the top, and column 1 on the left.</p>}
+        <SlotGrid
+          label={`Slots of ${unit.name}`} rows={unit.rows} show={show} onPress={press} waiting={waiting}
+          onWaiting={showWhy} focus={focus}
+        />
       </div>
       {at ? (
         <OpeningSheet
