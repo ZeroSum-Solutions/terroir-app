@@ -5,7 +5,7 @@ import { MESSAGE_MAX } from "@/domains/pilot/inbox/port";
 import { cleanup } from "@/test/render";
 
 import { alertText, button, run, settle } from "../inbox-test-helpers";
-import { again, atAna, buttons, field, messages, open, openTab, outgoing, picker, press, said, send, server, talk, tap, type } from "./writing-test-helpers";
+import { again, atAna, buttons, field, messages, open, openTab, outgoing, picker, press, said, send, server, talk, tap, type } from "./chat-test-helpers";
 
 describe("writing in a chat", () => {
   it("sends what was typed, shows it, and empties the field", async () => {

@@ -6,7 +6,7 @@ import { cleanup, click } from "@/test/render";
 
 import { clearSetupStorage } from "../../setup/setup-api";
 import { alertText, button, run, settle, write } from "../inbox-test-helpers";
-import { addPhoto, again, atAna, buttons, chatsOfAna, field, focused, follows, goesOut, keysSent, late, messages, online, onItsWay, open, openList, openWithClock, outgoing, page, press, refusal, route, send, server, talk, tap, type, use } from "./writing-test-helpers";
+import { addPhoto, again, atAna, buttons, chatsOfAna, field, focused, follows, goesOut, keysSent, late, messages, online, onItsWay, open, openList, openWithClock, outgoing, page, press, refusal, route, send, server, talk, tap, type, use } from "./chat-test-helpers";
 
 describe("a connection that drops", () => {
   it("loses and doubles nothing: the same message goes again until there is an answer, and the next one waits for it", async () => {

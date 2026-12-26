@@ -5,7 +5,7 @@ import { INBOX_PAGE } from "@/domains/pilot/inbox/port";
 import { click } from "@/test/render";
 
 import { button, pressInSheet, run, settle, write } from "../inbox-test-helpers";
-import { again, atAna, buttons, field, focused, late, loseBusy, messages, online, onItsWay, open, openWithClock, page, press, refusal, send, server, talk, type, use } from "./writing-test-helpers";
+import { again, atAna, buttons, field, focused, late, loseBusy, messages, online, onItsWay, open, openWithClock, page, press, refusal, send, server, talk, type, use } from "./chat-test-helpers";
 
 const failure = () => new Response("<html>", { status: 502 });
 

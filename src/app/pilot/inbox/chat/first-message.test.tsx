@@ -5,7 +5,7 @@ import { INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
 import { cleanup, click } from "@/test/render";
 
 import { alertText, button, pressInSheet, run, settle, write } from "../inbox-test-helpers";
-import { addPhoto, again, atAna, buttons, chatsOfAna, field, focused, follow, keysSent, late, messages, online, onItsWay, open, openList, openTab, openWithClock, outgoing, page, press, refusal, requestsOfAna, route, said, send, server, talk, type, use } from "./writing-test-helpers";
+import { addPhoto, again, atAna, buttons, chatsOfAna, field, focused, follow, keysSent, late, messages, online, onItsWay, open, openList, openTab, openWithClock, outgoing, page, press, refusal, requestsOfAna, route, said, send, server, talk, type, use } from "./chat-test-helpers";
 
 describe("a first message", () => {
   it("leaves no second field open while it has no answer", async () => {

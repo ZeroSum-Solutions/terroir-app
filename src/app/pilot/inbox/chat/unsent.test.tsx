@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { cleanup } from "@/test/render";
 
 import { settle, write } from "../inbox-test-helpers";
-import { again, atAna, follow, follows, goesOut, late, open, openList, outgoing, page, press, refusal, send, server, talk } from "./writing-test-helpers";
+import { again, atAna, follow, follows, goesOut, late, open, openList, outgoing, page, press, refusal, send, server, talk } from "./chat-test-helpers";
 
 describe("the way back from the inbox", () => {
   const line = () => [...document.querySelectorAll("p")].map((one) => one.textContent ?? "").find((words) => /of yours|your messages|Messages in/.test(words)) ?? null;

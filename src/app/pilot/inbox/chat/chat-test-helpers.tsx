@@ -1,4 +1,4 @@
-/** What the tests of writing share. The mocks stand here too, so a test imports the page from here. */
+/** What the tests of a chat share. The mocks stand here too, so a test imports the page from here. */
 import { act, useEffect, useState } from "react";
 import { afterEach, beforeEach, vi } from "vitest";
 
