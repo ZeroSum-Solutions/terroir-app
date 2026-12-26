@@ -29,8 +29,8 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
   const newest = useRef(found);
   const waits = useRef(false);
   const { moved, settledPress } = usePressGuard();
-  // Another version of the case, or the way to its top, brings something else under the finger.
-  useLayoutEffect(() => { moved(); }, [moved, found, toTop]);
+  // Each of these brings something else under the finger, also the page that comes back after a check of the account.
+  useLayoutEffect(() => { moved(); }, [moved, found, toTop, check]);
   useEffect(() => { newest.current = found; }, [found]);
 
   // Until the case with the decision in it is here, nothing is said about its state and no other decision is asked for.

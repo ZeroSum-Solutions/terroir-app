@@ -514,6 +514,19 @@ describe("a decision", () => {
     expect(pressed).toHaveBeenCalledOnce();
   });
 
+  it("saves nothing with a tap on what was there before the page came back", async () => {
+    await open();
+    await choose("Take no action");
+    await type(why(), "Fine.");
+    const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 500);
+    await comeBack();
+    await tap(document.querySelector("form button")!);
+    expect(server.sent).toEqual([]);
+    clock.mockReturnValue(performance.now() + 500);
+    await tap(document.querySelector("form button")!);
+    expect(server.sent).toHaveLength(1);
+  });
+
   it("opens no photo with the second half of a double tap on the button that reads the case again", async () => {
     server.safety.find(post)!.photoIds = [uuid(40)];
     server.safety.join({ accountId: uuid(4), memberId: member(uuid(4)), handle: "cy_test", displayName: "Cy" });
