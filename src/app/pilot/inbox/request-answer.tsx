@@ -10,23 +10,29 @@ import { useInboxCommand } from "./use-inbox-command";
 
 export type RequestAnswerProps = {
   chatId: string; accountId: string; /** Who wrote. */ name: string;
-  onYes: () => void;
-  /** It is no request any more, and why. */ onGone: (words: string) => void;
+  onYes: () => void; onNo: (words: string) => void;
+  /** Answered on another device, or one of the two has blocked the other since. */ onMissing: (words: string) => void;
 };
 
 /** A yes or a no to somebody's first message. The no is asked twice. */
-export function RequestAnswer({ chatId, accountId, name, onYes, onGone }: RequestAnswerProps) {
+export function RequestAnswer({ chatId, accountId, name, onYes, onNo, onMissing }: RequestAnswerProps) {
   const { send, busy, problem, forget } = useInboxCommand(accountId);
   const [sure, setSure] = useState(false);
   const question = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (sure) question.current?.focus(); }, [sure]);
+  const no = useRef<HTMLButtonElement>(null);
+  const wasSure = useRef(sure);
+  // The button that was pressed is gone. The reader goes on at the question, and after "Not now" where they came from.
+  useEffect(() => {
+    if (sure) question.current?.focus();
+    else if (wasSure.current) no.current?.focus();
+    wasSure.current = sure;
+  }, [sure]);
 
   async function answer(kind: "accept" | "leave") {
     const sent = await send({ kind, chatId });
     if (sent?.ok && kind === "accept") return onYes();
-    if (sent?.ok) return onGone("That request is gone. We didn’t tell them.");
-    // Answered on another device, or one of the two has blocked the other since.
-    if (sent?.code === "INBOX_NOT_FOUND") onGone("That request isn’t there any more.");
+    if (sent?.ok) return onNo("That request is gone. We didn’t tell them.");
+    if (sent?.code === "INBOX_NOT_FOUND") onMissing("That request isn’t there any more.");
   }
 
   return (
@@ -43,7 +49,7 @@ export function RequestAnswer({ chatId, accountId, name, onYes, onGone }: Reques
       ) : (
         <div className={styles.actions}>
           <PressButton busy={busy} aria-label={`Say yes to ${name}`} onClick={() => void answer("accept")}>{busy ? "Saying yes…" : "Say yes"}</PressButton>
-          <PressButton disabled={busy} aria-label={`Say no to ${name}`} onClick={() => { forget(); setSure(true); }}>Say no</PressButton>
+          <PressButton ref={no} disabled={busy} aria-label={`Say no to ${name}`} onClick={() => { forget(); setSure(true); }}>Say no</PressButton>
         </div>
       )}
     </>

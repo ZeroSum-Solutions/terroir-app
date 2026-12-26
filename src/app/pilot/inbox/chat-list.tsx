@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
@@ -10,7 +11,8 @@ import { useSettledPress } from "../safety/settled-press";
 import styles from "./inbox.module.css";
 import { chatHref, countWords, lastLine, nameOf, STATE_WORDS, when, type ChatRow } from "./inbox-words";
 import { RequestCard } from "./request-card";
-import { stops } from "./stopped";
+import { stops, Stopped } from "./stopped";
+import { useWhileHere } from "./use-inbox-command";
 import { useInboxList, type ListView } from "./use-inbox-list";
 
 const WORDS = {
@@ -20,10 +22,14 @@ const WORDS = {
 
 /** The reader's chats, or their requests with the answer beside each. */
 export function ChatList({ view, accountId, check, onAnswered }: { view: ListView; accountId: string; check: unknown; /** A request has just left the list. */ onAnswered: () => void }) {
-  const { rows, more, task, problem, read, drop } = useInboxList(view, accountId, check);
+  const items = useRef<HTMLUListElement>(null);
+  const isHeld = () => items.current?.querySelector("dialog[open]") != null;
+  const { rows, more, task, problem, read, drop } = useInboxList(view, accountId, check, isHeld);
+  const router = useRouter();
+  // Here and not in the card, which a read may take away while its answer is on the way.
+  const whileHere = useWhileHere();
   const [said, setSaid] = useState("");
   const [target, setTarget] = useState<string | null>(null);
-  const items = useRef<HTMLUListElement>(null);
   const status = useRef<HTMLParagraphElement>(null);
   const older = useRef<HTMLButtonElement>(null);
   // A list that is read again by itself can put another chat under the finger.
@@ -49,13 +55,13 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
     if (stayed) status.current?.focus();
   }
 
-  // The page says it once, in place of the list.
-  if (stops(problem)) return null;
+  // The counts say the same in place of the whole page, as soon as they are answered.
+  if (problem && stops(problem)) return <Stopped refused={problem} />;
   const words = WORDS[view];
   return (
     <section aria-label={words.title} onClickCapture={settledPress}>
       {view === "requests" && rows?.length ? <p className="mb-sm text-control text-ink-soft">These people wrote to you and wait for your yes. They can’t see if you have read it.</p> : null}
-      <p ref={status} role="status" tabIndex={-1} className="mb-sm text-control focus-ring empty:hidden">{said || (rows === null && task !== null ? "Loading…" : "")}</p>
+      <p ref={status} role="status" tabIndex={-1} className="mb-sm text-control focus-ring empty:mb-0">{said || (rows === null && task !== null ? "Loading…" : "")}</p>
       {problem ? (
         <div className="mb-md grid justify-items-start gap-sm">
           <p role="alert" className={`${styles.problem} text-control`}>{problem.words}{rows?.length ? " What you see here may be old." : ""}</p>
@@ -66,7 +72,7 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
         <ul ref={items} className={view === "chats" ? styles.chats : styles.requests}>
           {rows.map((row) => (
             <li key={row.chatId} data-row={row.chatId} tabIndex={-1} className="focus-ring">
-              {view === "chats" ? <ChatLink row={row} /> : <RequestCard row={row} accountId={accountId} onAnswered={(why) => answered(row.chatId, why)} />}
+              {view === "chats" ? <ChatLink row={row} /> : <RequestCard row={row} accountId={accountId} onYes={() => whileHere(() => router.push(chatHref(row.chatId)))} onGone={(why) => answered(row.chatId, why)} />}
             </li>
           ))}
         </ul>

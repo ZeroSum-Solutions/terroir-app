@@ -1,5 +1,7 @@
 /* One chat. The colours and the type are the tokens of DESIGN.md. */
-.chat { display: grid; gap: 16px; }
+/* `--under` is what lies below the place to write: the tabs, where there are any. */
+.chat { --under: calc(var(--safe-bottom) + 16px); display: grid; gap: 16px; }
+@media (max-width: 1023px) { :global(html:has(.shell-tabs)) .chat { --under: calc(var(--chrome-tabbar-total) + 8px); } }
 .head { display: grid; gap: 8px; }
 .name { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .person { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-height: 44px; padding-block: 8px; color: var(--t-ink); }
@@ -9,8 +11,9 @@
 .question p { margin: 0; }
 .answer { display: grid; gap: 12px; }
 
-.thread { display: grid; gap: 16px; scroll-margin-bottom: 16px; }
-.older { justify-self: center; }
+.thread { position: relative; display: grid; gap: 16px; scroll-margin-bottom: 16px; }
+.end { position: absolute; inset-block-end: 0; }
+.older { display: grid; justify-self: center; justify-items: center; gap: 8px; }
 /* The page keeps the place itself, so that every browser does. */
 .messages { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; overflow-anchor: none; }
 .day { margin-block: 12px 4px; color: var(--t-ink-soft); font-size: 14px; text-align: center; }
@@ -25,6 +28,7 @@
   display: inline-flex; align-items: center; width: fit-content; max-width: 100%; min-height: 44px; padding: 8px 14px; border: 1px solid currentColor;
   border-radius: 14px; color: inherit; font-weight: 560; overflow-wrap: anywhere;
 }
+.messages > li[data-mine] .wine:focus-visible { outline-color: var(--t-on-inverse); }
 .photos { display: grid; gap: 8px; width: min(320px, 70vw); max-width: 100%; }
 .meta { display: flex; align-items: center; gap: 4px; }
 .messages > li[data-mine] .meta { flex-direction: row-reverse; }
@@ -33,14 +37,13 @@
 .about { max-width: 100%; }
 .removed { margin: 0; padding-block: 8px; color: var(--t-ink-soft); font-style: italic; }
 .messages > li[data-mine] .removed { text-align: end; }
-/* It stays in reach while the messages move behind it, above the tabs where there are any. With photos in it, it is too tall for that. */
-.dock { position: sticky; bottom: calc(var(--safe-bottom) + 16px); z-index: 1; display: grid; gap: 8px; pointer-events: none; }
-.dock > * { pointer-events: auto; }
-/* What gets the focus is not left behind it. */
-.messages :is(li, a, button) { scroll-margin-block: 16px calc(var(--chrome-tabbar-total) + 148px); }
+/* It stays in reach while the messages move behind it. With photos in it, or on a very low screen, it is too tall for that. */
+.dock { position: sticky; bottom: var(--under); z-index: 1; }
 .dock:has([data-tall]) { position: static; }
-@media (max-width: 1023px) { :global(html:has(.shell-tabs)) .dock { bottom: calc(var(--chrome-tabbar-total) + 8px); } }
-.news { justify-self: center; }
+@media (max-height: 480px) { .dock { position: static; } }
+.news { position: sticky; bottom: calc(var(--under) + var(--dock, 0px)); z-index: 1; justify-self: center; }
+/* What the reader goes to is not left behind it. The page itself counts the tabs. */
+.messages :is(li, a, button, .question, .about) { scroll-margin-block: 16px calc(var(--dock, 0px) + 16px); }
 
 .refused { display: grid; justify-items: end; gap: 8px; max-width: min(85%, 52ch); }
 .composer { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--t-rule-strong); border-radius: 24px; background: var(--t-surface); }

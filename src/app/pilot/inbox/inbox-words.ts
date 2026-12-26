@@ -35,17 +35,20 @@ export const besidesWords = (hasWine: boolean, photos: number) => joined(hasWine
 const joined = (wine: string | null, photos: number): string | null =>
   [wine, photos > 0 ? `${photos} ${photos === 1 ? "photo" : "photos"}` : null].filter((part) => part !== null).join(" and ") || null;
 
+/** For a message whose wine or photos have gone since, and that had nothing else. */
+export const GONE_WORDS = "This can’t be shown any more";
+
 /** The newest message in one line of a list. */
-export function lastLine({ last }: Pick<ChatRow, "last">): string {
-  if (last === null) return "No messages yet";
+export function lastLine({ last, state }: Pick<ChatRow, "last" | "state">): string {
+  if (last === null) return state === "closed" ? "Nothing to show" : "No messages yet";
   if (last.state === "removed") return "This message was removed";
-  const said = last.text ?? besideWords(last) ?? "This can’t be shown any more";
+  const said = last.text ?? besideWords(last) ?? GONE_WORDS;
   return last.mine ? `You: ${said}` : said;
 }
 
-/** How a chat stands, where the person has to know. */
+/** How a chat stands, where the person has to know. A closed one can open again when the other person was only away. */
 export const STATE_WORDS: Record<ChatRow["state"], string | null> = {
-  open: null, request: null, waiting: "Waiting for an answer", closed: "This chat has ended",
+  open: null, request: null, waiting: "Waiting for an answer", closed: "You can’t write here now",
 };
 
 /** 100 stands for 100 or more. */

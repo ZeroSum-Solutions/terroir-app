@@ -40,6 +40,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await cleanup();
+  vi.useRealTimers();
   // The page remembers whose it was.
   window.dispatchEvent(new Event("terroir:session-changed"));
   vi.unstubAllGlobals();
@@ -132,6 +133,55 @@ describe("reading a chat", () => {
     expect(buttons()).not.toContain("1 new message");
   });
 
+  it("puts the keyboard at the first new message, and says each time that one came", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    const page = await open(chatId);
+    const said = () => page.querySelector('[role="status"].sr-only span')!;
+    await scroll(false);
+    const { messageId } = await say(chatId, "ana", "One");
+    await again();
+    const before = said();
+    await say(chatId, "ana", "Two");
+    await again();
+    // The same words in the same place would be said only once.
+    expect(said().textContent).toBe(before.textContent);
+    expect(said()).not.toBe(before);
+    await press("2 new messages");
+    expect(document.activeElement?.getAttribute("data-message")).toBe(messageId);
+  });
+
+  it("tells the server nothing from a tab that is not shown", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    await open(chatId);
+    expect(messages()).toEqual(["Ana: Hello"]);
+    expect(server.sent).toEqual([]);
+  });
+
+  it("lets the earlier messages come, however long they take, and says when they didn't", async () => {
+    const chatId = await talk();
+    for (let index = 0; index < INBOX_PAGE + 3; index += 1) await say(chatId, "ana", `Message ${index}`);
+    await open(chatId);
+    server.nextRead = [new Response("<html>", { status: 502 })];
+    await press("Show earlier messages");
+    await run(server.world, server.ana, { kind: "send", to: { kind: "chat", chatId }, text: "One more", wine: null, photos: [] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await wait(5_000);
+    expect(alertText()).toBe("We couldn’t load this. Check the connection, then try again.");
+    let arrive = () => {};
+    server.nextRead = [new Promise((done) => { arrive = () => done(null); })];
+    await click(button("Show earlier messages"));
+    await wait(9_000);
+    arrive();
+    await wait(100);
+    expect(messages()).toHaveLength(INBOX_PAGE + 4);
+    expect(alertText()).toBeNull();
+  });
+
   it("keeps what it shows when an answer doesn't come, and says so", async () => {
     const chatId = await talk();
     await say(chatId, "ana", "Hello");
@@ -161,10 +211,23 @@ describe("what a person can do about a chat", () => {
     await press("More about your message");
     await press("Not now");
     expect(messages()).toEqual(["You: Never mind"]);
+    expect(document.activeElement).toBe(button("More about your message"));
     await press("More about your message");
     await press("Delete");
     expect(messages()[0]).toMatch(/^You: This message was removed/);
+    expect(document.activeElement?.hasAttribute("data-message")).toBe(true);
     expect(server.sent.filter(({ command }) => command.kind === "delete")).toHaveLength(1);
+  });
+
+  it("deletes one's own message in a chat that is gone, and shows it", async () => {
+    const chatId = await talk();
+    await say(chatId, "bo", "Never mind");
+    await open(chatId);
+    await server.world.block(server.ana, server.bo);
+    await again();
+    await press("More about your message");
+    await press("Delete");
+    expect(messages()[0]).toMatch(/^You: This message was removed/);
   });
 
   it("reports somebody else's message, also when the chat has just gone from the inbox", async () => {
@@ -206,9 +269,25 @@ describe("what a person can do about a chat", () => {
     const page = await open(chatId);
     await press("Leave chat");
     expect(page.textContent).toContain("report it first");
+    await press("Not now");
+    expect(document.activeElement).toBe(button("Leave chat"));
+    await press("Leave chat");
     expect(route.replace).not.toHaveBeenCalled();
     await press("Leave chat");
     expect(route.replace).toHaveBeenCalledWith("/pilot/inbox");
+  });
+
+  it("takes nobody back who went somewhere else before the answer", async () => {
+    await open(await talk());
+    await press("Leave chat");
+    let arrive = () => {};
+    server.next = [new Promise((done) => { arrive = () => done(null); })];
+    await press("Leave chat");
+    await cleanup();
+    arrive();
+    await settle();
+    expect(server.sent.map(({ command }) => command.kind)).toEqual(["leave"]);
+    expect(route.replace).not.toHaveBeenCalled();
   });
 
   it("says how a chat stands that waits or has ended", async () => {

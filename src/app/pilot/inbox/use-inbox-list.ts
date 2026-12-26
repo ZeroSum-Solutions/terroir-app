@@ -36,21 +36,24 @@ export function useRecheckOnce() {
 /**
  * The reader's chats or requests. The list is read again from the start each time `check` changes and every few seconds after
  * that, as far down as it was open, and the old rows stay until the new ones are all there. After a refusal they go: this
- * person may not read them now. After no answer they stay, with the problem beside them.
+ * person may not read them now. After no answer they stay, with the problem beside them. While `isHeld` says so, nothing is read
+ * that nobody asked for: a sheet that is open on a row would go with the row, and what is typed in it too.
  */
-export function useInboxList(view: ListView, accountId: string, check: unknown): InboxList {
+export function useInboxList(view: ListView, accountId: string, check: unknown, isHeld: () => boolean): InboxList {
   const [held, setHeld] = useState<Held | null>(null);
   const [task, setTask] = useState<InboxList["task"]>("all");
   const [problem, setProblem] = useState<InboxList["problem"]>(null);
   const shown = useRef<Held | null>(null);
   const reading = useRef<AbortController | null>(null);
   const recheck = useRecheckOnce();
+  const holds = useRef(isHeld);
+  useEffect(() => { holds.current = isHeld; });
 
   const keep = useCallback((next: Held | null) => { shown.current = next; setHeld(next); }, []);
 
   const read = useCallback(async (kind: Task): Promise<ChatRow | null> => {
     // One that the person waits for is on its way already.
-    if (kind === "quiet" && reading.current) return null;
+    if (kind === "quiet" && (reading.current || holds.current())) return null;
     reading.current?.abort();
     const stop = new AbortController();
     reading.current = stop;
@@ -90,7 +93,7 @@ export function useInboxList(view: ListView, accountId: string, check: unknown):
 
   useEffect(() => {
     let left = false;
-    queueMicrotask(() => { if (!left) void read("all"); });
+    queueMicrotask(() => { if (!left && !holds.current()) void read("all"); });
     return () => {
       left = true;
       reading.current?.abort();

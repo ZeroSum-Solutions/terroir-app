@@ -19,7 +19,13 @@ export function AboutChat({ chat: { chatId, other, state }, accountId, gone, onL
   const [asked, setAsked] = useState(false);
   const { send, busy, problem, forget } = useInboxCommand(accountId);
   const question = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (asked) question.current?.focus(); }, [asked]);
+  const way = useRef<HTMLButtonElement>(null);
+  const wasAsked = useRef(asked);
+  useEffect(() => {
+    if (asked) question.current?.focus();
+    else if (wasAsked.current) way.current?.focus();
+    wasAsked.current = asked;
+  }, [asked]);
   const name = nameOf(other);
 
   async function leave() {
@@ -37,7 +43,7 @@ export function AboutChat({ chat: { chatId, other, state }, accountId, gone, onL
         <div ref={question} role="group" tabIndex={-1} aria-label="Leave this chat?" className={`${styles.question} focus-ring`}>
           <p>{state === "waiting"
             ? "Your message goes from their inbox too. We don’t tell them. You can write to them again later."
-            : "It leaves your inbox and you can’t read it again. They can see that the chat has ended. If a message here should be reported, report it first."}</p>
+            : `It leaves your inbox and you can’t read it again.${state === "open" ? " They can see that the chat has ended." : ""} If a message here should be reported, report it first.`}</p>
           {problem ? <SheetProblem>{problem}</SheetProblem> : null}
           <div className={styles.actions}>
             <PressButton tone="danger" busy={busy} onClick={() => void leave()}>{busy ? "Leaving…" : "Leave chat"}</PressButton>
@@ -47,7 +53,7 @@ export function AboutChat({ chat: { chatId, other, state }, accountId, gone, onL
       ) : (
         <div className={styles.ways}>
           {/* A request has its own no. */}
-          {gone || state === "request" ? null : <PressButton onClick={() => { forget(); setAsked(true); }}>Leave chat</PressButton>}
+          {gone || state === "request" ? null : <PressButton ref={way} onClick={() => { forget(); setAsked(true); }}>Leave chat</PressButton>}
           {other.state === "former" ? null : <BlockButton memberId={other.memberId} accountId={accountId} onBlocked={onLeft} />}
         </div>
       )}

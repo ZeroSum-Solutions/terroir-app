@@ -1,18 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 
 import { BlockButton } from "../safety/block-button";
 import { ReportButton } from "../safety/report-button";
 import styles from "./inbox.module.css";
-import { chatHref, nameOf, when, wineHref, wineLine, type ChatRow } from "./inbox-words";
+import { GONE_WORDS, nameOf, when, wineHref, wineLine, type ChatRow } from "./inbox-words";
 import { RequestAnswer } from "./request-answer";
 
 /** Somebody's first message, with a yes or a no to it. */
-export function RequestCard({ row, accountId, onAnswered }: { row: ChatRow; accountId: string; /** It is no request any more, and why. */ onAnswered: (words: string) => void }) {
+export function RequestCard({ row, accountId, onYes, onGone }: { row: ChatRow; accountId: string; onYes: () => void; /** It is no request any more, and why. */ onGone: (words: string) => void }) {
   const { chatId, other, last, at } = row;
-  const router = useRouter();
   const name = nameOf(other);
   return (
     <article className={styles.request}>
@@ -26,11 +24,12 @@ export function RequestCard({ row, accountId, onAnswered }: { row: ChatRow; acco
       </div>
       {last?.state === "shown" && last.text !== null ? <p className={styles.words} dir="auto">{last.text}</p> : null}
       {last?.state === "shown" && last.wine ? <Link href={wineHref(last.wine)} prefetch={false} className={`${styles.wine} focus-ring`}>{wineLine(last.wine)}</Link> : null}
-      <RequestAnswer chatId={chatId} accountId={accountId} name={name} onYes={() => router.push(chatHref(chatId))} onGone={onAnswered} />
+      {last?.state === "shown" && last.text === null && last.wine === null ? <p className="text-ink-soft">{GONE_WORDS}</p> : null}
+      <RequestAnswer chatId={chatId} accountId={accountId} name={name} onYes={onYes} onNo={onGone} onMissing={onGone} />
       <div className={styles.safety}>
         {last ? <ReportButton item={{ kind: "message", id: last.messageId }} accountId={accountId} /> : null}
         {other.state === "former" ? null
-          : <BlockButton memberId={other.memberId} accountId={accountId} onBlocked={() => onAnswered("They are blocked, and their message is out of your inbox.")} />}
+          : <BlockButton memberId={other.memberId} accountId={accountId} onBlocked={() => onGone("They are blocked, and their message is out of your inbox.")} />}
       </div>
     </article>
   );

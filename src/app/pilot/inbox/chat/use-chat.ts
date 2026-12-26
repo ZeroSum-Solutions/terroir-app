@@ -20,6 +20,7 @@ export type OpenChat = {
   /** Reads the messages before those on the page. The answer puts them there, so the caller can keep the place of what is being read. */
   older: () => Promise<(() => void) | null>;
   /** Reads the newest messages now, because one was just added. */ newest: () => Promise<void>;
+  /** The server has just deleted this message. */ removed: (messageId: string) => void;
 };
 
 /** One chat, read again from the start each time `check` changes and every few seconds after that. */
@@ -29,15 +30,15 @@ export function useChat(chatId: string, accountId: string, check: unknown): Open
   const [task, setTask] = useState<OpenChat["task"]>("all");
   const [problem, setProblem] = useState<OpenChat["problem"]>(null);
   const shown = useRef<HeldChat | null>(null);
-  const reading = useRef<AbortController | null>(null);
+  const reading = useRef<{ stop: AbortController; kind: Task } | null>(null);
   const recheck = useRecheckOnce();
 
   const read = useCallback(async (kind: Task): Promise<HeldChat | null> => {
     // One that the person waits for is on its way already.
     if (kind === "quiet" && reading.current) return null;
-    reading.current?.abort();
+    reading.current?.stop.abort();
     const stop = new AbortController();
-    reading.current = stop;
+    reading.current = { stop, kind };
     if (kind === "all" || kind === "older") {
       setTask(kind);
       setProblem(null);
@@ -69,7 +70,8 @@ export function useChat(chatId: string, accountId: string, check: unknown): Open
     }
     reading.current = null;
     setTask(null);
-    setProblem(null);
+    // What the person asked for and didn't get stays said until they ask again.
+    setProblem((said) => (kind !== "all" && said?.task === "older" ? said : null));
     setGone(false);
     return next;
   }, [chatId, accountId, recheck]);
@@ -86,7 +88,7 @@ export function useChat(chatId: string, accountId: string, check: unknown): Open
     queueMicrotask(() => { if (!left) void again(); });
     return () => {
       left = true;
-      reading.current?.abort();
+      reading.current?.stop.abort();
       reading.current = null;
     };
   }, [again, check]);
@@ -96,6 +98,15 @@ export function useChat(chatId: string, accountId: string, check: unknown): Open
     const next = await read("older");
     return next && (() => keep(next));
   }, [keep, read]);
-  const newest = useCallback(async () => keep(await read("newest")), [keep, read]);
-  return { held, gone, task, problem, again, older, newest };
+  // What the person waits for goes first: the whole page is read again anew, and after older messages the next read has the newest.
+  const newest = useCallback(async () => {
+    const running = reading.current?.kind;
+    if (running !== "older") keep(await read(running === "all" ? "all" : "newest"));
+  }, [keep, read]);
+  // Said here as well, because the server doesn't show it again when the chat is gone.
+  const removed = useCallback((messageId: string) => {
+    const now = shown.current;
+    if (now) keep({ ...now, messages: now.messages.map((one) => (one.messageId === messageId ? { messageId, mine: one.mine, at: one.at, state: "removed" } : one)) });
+  }, [keep]);
+  return { held, gone, task, problem, again, older, newest, removed };
 }

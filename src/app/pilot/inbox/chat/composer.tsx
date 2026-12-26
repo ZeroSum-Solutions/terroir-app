@@ -1,12 +1,13 @@
 "use client";
 
-import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { MESSAGE_MAX, MESSAGE_PHOTOS_MAX, messageTextSchema } from "@/domains/pilot/inbox/port";
+import { MESSAGE_MAX, MESSAGE_PHOTOS_MAX } from "@/domains/pilot/inbox/port";
 import type { AttachedPhotos } from "@/domains/pilot/media/port";
 
 import { PhotoPicker } from "../../media/photo-picker";
+import { tidyNote } from "../../safety/safety-api";
 import inbox from "../inbox.module.css";
 import styles from "./chat.module.css";
 import type { SendCommand } from "./outbox";
@@ -24,20 +25,24 @@ export function Composer({ mode, name, accountId, to, draft, write, post }: Comp
   const [photos, setPhotos] = useState<AttachedPhotos["photos"] | null>([]);
   const [round, setRound] = useState(0);
   const [problem, setProblem] = useState<string | null>(null);
+  const form = useRef<HTMLFormElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const id = useId();
   const withPhotos = open && mode === "at_once";
+  // With the photos it stands at the end of the chat, which may be far below.
+  useLayoutEffect(() => { if (withPhotos) form.current?.scrollIntoView({ block: "end" }); }, [withPhotos]);
 
   function submit(event?: FormEvent) {
     event?.preventDefault();
     const attached = withPhotos ? photos : [];
-    const words = draft.trim() === "" ? null : messageTextSchema.safeParse(draft);
+    const words = tidyNote(draft);
+    const over = (words?.length ?? 0) - MESSAGE_MAX;
     const missing = attached === null ? "A photo isn’t ready. Wait for it, try it again or remove it."
-      : words?.success === false ? "Some characters here can’t be sent. Type the words again."
+      : over > 0 ? `This is too long for one message. Take out ${over} ${over === 1 ? "character" : "characters"}.`
         : words === null && attached.length === 0 ? "Write something first." : null;
     setProblem(missing);
     if (missing !== null || attached === null) return field.current?.focus();
-    post({ kind: "send", to, text: words?.data ?? null, wine: null, photos: attached });
+    post({ kind: "send", to, text: words, wine: null, photos: attached });
     setOpen(false);
     setPhotos([]);
     setRound(round + 1);
@@ -47,7 +52,7 @@ export function Composer({ mode, name, accountId, to, draft, write, post }: Comp
   const keys = (event: KeyboardEvent) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) submit(event); };
 
   return (
-    <form noValidate aria-label={`Write to ${name}`} className={styles.composer} data-tall={withPhotos || undefined} onSubmit={submit}>
+    <form ref={form} noValidate aria-label={`Write to ${name}`} className={styles.composer} data-tall={withPhotos || undefined} onSubmit={submit}>
       {mode === "as_request" ? <p className="text-control text-ink-soft">This goes as a request: one message, without photos. You can write more once they say yes.</p> : null}
       {withPhotos ? <PhotoPicker key={round} accountId={accountId} opened={[]} most={MESSAGE_PHOTOS_MAX} onChange={(next) => { setPhotos(next?.photos ?? null); setProblem(null); }} /> : null}
       <label className={styles.field}>

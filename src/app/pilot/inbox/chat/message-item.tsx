@@ -8,22 +8,27 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import type { Message } from "@/domains/pilot/inbox/port";
 
 import { Photo } from "../../media/photo";
+import { focusIsFree } from "../../safety/free-focus";
 import { ReportButton } from "../../safety/report-button";
 import { SheetProblem } from "../../safety/safety-sheet";
-import { dayAndTime, wineHref, wineLine } from "../inbox-words";
+import { dayAndTime, GONE_WORDS, wineHref, wineLine } from "../inbox-words";
 import { useInboxCommand } from "../use-inbox-command";
 import styles from "./chat.module.css";
 
 export type MessageItemProps = {
   message: Message; accountId: string; /** The other person, in words. */ name: string;
   /** The other person has seen it, and none of the reader's own after it. */ isSeen: boolean;
-  onDeleted: () => void;
+  onDeleted: (messageId: string) => void;
 };
 
 /** One message, with what can be done about it behind a button of its own. */
 export function MessageItem({ message, accountId, name, isSeen, onDeleted }: MessageItemProps) {
   const [open, setOpen] = useState(false);
+  const more = useRef<HTMLButtonElement>(null);
+  const about = useRef<HTMLDivElement>(null);
   const id = useId();
+  // A small screen may not show what has just opened.
+  useEffect(() => { if (open) about.current?.scrollIntoView({ block: "nearest" }); }, [open]);
   const { mine, at } = message;
   const { time } = dayAndTime(at);
   const by = mine ? "You" : name;
@@ -38,18 +43,18 @@ export function MessageItem({ message, accountId, name, isSeen, onDeleted }: Mes
         {photos.length > 0 ? <div className={styles.photos}>{photos.map((photo) => <Photo key={photo.mediaId} photo={photo} />)}</div> : null}
         {text !== null ? <p dir="auto" className={styles.words}>{text}</p> : null}
         {wine ? <Link href={wineHref(wine)} prefetch={false} className={`${styles.wine} focus-ring`}>{wineLine(wine)}</Link> : null}
-        {text === null && wine === null && photos.length === 0 ? <p>This can’t be shown any more</p> : null}
+        {text === null && wine === null && photos.length === 0 ? <p>{GONE_WORDS}</p> : null}
       </div>
       <div className={styles.meta}>
         <span className={styles.time}>{time}{isSeen ? " · Seen" : ""}</span>
-        <button type="button" className={`${styles.more} focus-ring`} aria-expanded={open} aria-controls={open ? id : undefined}
+        <button ref={more} type="button" className={`${styles.more} focus-ring`} aria-expanded={open} aria-controls={open ? id : undefined}
           aria-label={`More about ${mine ? "your message" : `the message from ${name}`}, ${time}`} onClick={() => setOpen(!open)}>
           <Ellipsis size={18} aria-hidden="true" />
         </button>
       </div>
       {open ? (
-        <div id={id} className={styles.about}>
-          {mine ? <Delete messageId={message.messageId} accountId={accountId} onDeleted={onDeleted} onClose={() => setOpen(false)} />
+        <div ref={about} id={id} className={styles.about}>
+          {mine ? <Delete messageId={message.messageId} accountId={accountId} onDeleted={onDeleted} onClose={() => { setOpen(false); more.current?.focus(); }} />
             : <ReportButton item={{ kind: "message", id: message.messageId }} accountId={accountId} />}
         </div>
       ) : null}
@@ -57,13 +62,17 @@ export function MessageItem({ message, accountId, name, isSeen, onDeleted }: Mes
   );
 }
 
-function Delete({ messageId, accountId, onDeleted, onClose }: { messageId: string; accountId: string; onDeleted: () => void; onClose: () => void }) {
+function Delete({ messageId, accountId, onDeleted, onClose }: { messageId: string; accountId: string; onDeleted: (messageId: string) => void; onClose: () => void }) {
   const { send, busy, problem } = useInboxCommand(accountId);
   const question = useRef<HTMLDivElement>(null);
   useEffect(() => { question.current?.focus(); }, []);
   async function remove() {
     const sent = await send({ kind: "delete", messageId });
-    if (sent?.ok) onDeleted();
+    if (!sent?.ok) return;
+    // The buttons go with the message, and its place says what became of it.
+    const [place, stayed] = [question.current?.closest("li"), focusIsFree(question.current)];
+    onDeleted(messageId);
+    if (stayed) place?.focus({ preventScroll: true });
   }
   return (
     <div ref={question} role="group" tabIndex={-1} aria-label="Delete this message?" className={`${styles.question} focus-ring`}>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { InboxCommand } from "@/domains/pilot/inbox/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
@@ -10,6 +10,16 @@ import { sendInbox, type Refused, type ResultOf, type Sent } from "./inbox-api";
 
 /** The commands that say how things should be. A message is not one of them: sent twice, it would be there twice. */
 export type Settling = Exclude<InboxCommand, { kind: "send" }>;
+
+/** Does what an answer leads to only while this part of the page is still there. Nobody is taken away from where they went since. */
+export function useWhileHere() {
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => { here.current = false; };
+  }, []);
+  return useCallback((then: () => void) => { if (here.current) then(); }, []);
+}
 
 /**
  * Sends one command at a time, with a new key for each press: when it is already so, the answer is `unchanged`, and an old key

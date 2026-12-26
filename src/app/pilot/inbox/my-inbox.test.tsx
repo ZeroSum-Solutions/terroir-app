@@ -62,6 +62,23 @@ describe("who the page is for", () => {
     expect((await open()).textContent).toBe("This part of Terroir is not ready yet.");
   });
 
+  it("never shows an answer that was made for somebody else", async () => {
+    await friends();
+    await write(server.world, server.bo, server.ana, "Only for Ana");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const page = await mount(<MyInbox />);
+    await wait(100);
+    expect(rows()).toHaveLength(1);
+    // Ana signed in from another tab. This one still thinks that it is Bo's.
+    const answer = await server.world.reader(server.ana.accountId).read({ view: "chats" });
+    server.nextRead = Array.from({ length: 6 }, () => Response.json(answer.ok ? answer.value : null));
+    await wait(11_000);
+    expect(server.nextRead.length).toBeLessThan(6);
+    expect(page.textContent).not.toContain("Only for Ana");
+    expect(page.textContent).toContain("Someone else is signed in on this device now.");
+  });
+
   it("drops one person's chats as soon as somebody else is here", async () => {
     await friends();
     await write(server.world, server.ana, server.bo, "Only for Bo");
@@ -109,7 +126,7 @@ describe("chats", () => {
     expect(rows()[0]).toMatch(/^Name hidden.*This message was removed$/);
     await server.world.close(server.ana.accountId);
     await comeBack();
-    expect(rows()[0]).toMatch(/^Former member.*This chat has ended$/);
+    expect(rows()[0]).toMatch(/^Former member.*This message was removedYou can’t write here now$/);
   });
 
   it("reads further down, says who came first there, and keeps no chat twice", async () => {
@@ -120,6 +137,8 @@ describe("chats", () => {
     expect(rows()).toHaveLength(INBOX_PAGE + 2);
     expect(document.activeElement?.textContent).toMatch(/^Person 1\D/);
     expect(new Set(rows()).size).toBe(INBOX_PAGE + 2);
+    await comeBack();
+    expect(rows()).toHaveLength(INBOX_PAGE + 2);
   });
 
   it("keeps the list when it can't be read again, says so, and tries again", async () => {
@@ -189,6 +208,7 @@ describe("requests", () => {
     expect(server.sent).toEqual([]);
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Say no to Ana?");
     await press("Not now");
+    expect(document.activeElement).toBe(button("Say no to Ana"));
     await press("Say no to Ana");
     await press("Say no");
     expect(server.sent.map(({ command }) => command.kind)).toEqual(["leave"]);
@@ -213,6 +233,31 @@ describe("requests", () => {
     await press("Say yes to Ana");
     expect(rows()).toEqual([]);
     expect(statusText()).toBe("That request isn’t there any more.");
+    expect(route.push).not.toHaveBeenCalled();
+  });
+
+  it("reads nothing by itself while a sheet is open on a request, so the sheet stays", async () => {
+    await open("requests");
+    await server.world.close(server.ana.accountId);
+    const sheet = document.createElement("dialog");
+    sheet.setAttribute("open", "");
+    document.querySelector("li")!.append(sheet);
+    await comeBack();
+    expect(rows()).toHaveLength(1);
+    sheet.remove();
+    await comeBack();
+    expect(rows()).toEqual([]);
+  });
+
+  it("takes nobody to a chat who went somewhere else before the answer", async () => {
+    await open("requests");
+    let arrive = () => {};
+    server.next = [new Promise((done) => { arrive = () => done(null); })];
+    await press("Say yes to Ana");
+    await cleanup();
+    arrive();
+    await settle();
+    expect(server.sent).toHaveLength(1);
     expect(route.push).not.toHaveBeenCalled();
   });
 

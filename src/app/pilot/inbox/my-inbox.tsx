@@ -8,6 +8,7 @@ import { ChatList } from "./chat-list";
 import styles from "./inbox.module.css";
 import { countWords } from "./inbox-words";
 import { stops, Stopped } from "./stopped";
+import { Unsent } from "./unsent";
 import { useCounts } from "./use-counts";
 import type { ListView } from "./use-inbox-list";
 
@@ -40,6 +41,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
           </Link>
         ))}
       </nav>
+      <Unsent accountId={accountId} />
       <ChatList key={open} view={open} accountId={accountId} check={check} onAnswered={() => void refresh()} />
     </>
   );
