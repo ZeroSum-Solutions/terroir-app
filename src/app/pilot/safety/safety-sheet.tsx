@@ -80,6 +80,7 @@ export function SheetProblem({ children }: { children: string }) {
 /** What is missing in one field, whose control has the focus. A small screen may show the control and not this, so it comes into view. */
 export function FieldProblem({ id, children }: { id: string; children: string }) {
   const ref = useRef<HTMLParagraphElement>(null);
-  useEffect(() => ref.current?.scrollIntoView({ block: "center" }), []);
+  // In braces: newer browsers answer with a promise, which React would take for a cleanup.
+  useEffect(() => { ref.current?.scrollIntoView({ block: "center" }); }, []);
   return <p id={id} ref={ref} role="alert" className={styles.problem}>{children}</p>;
 }
