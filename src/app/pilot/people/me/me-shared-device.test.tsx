@@ -205,6 +205,43 @@ describe("whose page it is", () => {
     expect([visible(page).includes("You're signed out"), said(page)]).toEqual([true, []]);
   });
 
+  it("says no more that a question is answered once it is asked again behind another one, or once the profile is gone", async () => {
+    const page = await open(() => server.world.outdate(server.account!, "consent"));
+    field(page, "agreed").checked = true;
+    await send(page, "Read the new terms");
+    expect(said(page)).toEqual(["You agreed to the member terms."]);
+    await elsewhere({ kind: "set_consent", consent: { ...consent, agreed: false } });
+    await server.world.outdate(server.account!, "age");
+    await backToTab();
+    expect([said(page), visible(page).includes("You also took back your agreement")]).toEqual([[], true]);
+    field(page, "country").value = "ES";
+    field(page, "oldEnough").checked = true;
+    await send(page, "Confirm your age");
+    expect(said(page)).toEqual(["Your age is confirmed."]);
+    await elsewhere({ kind: "delete_account", currentPassword: "an invented password" });
+    await backToTab();
+    expect(said(page)).toEqual([CLOSED]);
+    await backToTab();
+    expect(said(page)).toEqual([]);
+  });
+
+  it("gives the focus back to the field the person went on to when an answer comes while the page is checked", async () => {
+    const page = await open(() => server.world.outdate(server.account!, "age"));
+    const answer = later(), check = later();
+    server.onSend = async (reply) => { await answer.wait; return reply(); };
+    field(page, "country").value = "ES";
+    field(page, "oldEnough").checked = true;
+    await send(page, "Confirm your age");
+    act(() => field(page, "displayName").focus());
+    server.onRead = async (reply) => { await check.wait; return reply(); };
+    await backToTab();
+    // A browser takes the focus from a part that is hidden.
+    act(() => (document.activeElement as HTMLElement).blur());
+    await answer.release();
+    await check.release();
+    expect([said(page), document.activeElement === field(page, "displayName")]).toEqual([["Your age is confirmed."], true]);
+  });
+
   it("says nothing about a closed profile to someone else who has none", async () => {
     const page = await open();
     server.account = await server.world.addAccount();

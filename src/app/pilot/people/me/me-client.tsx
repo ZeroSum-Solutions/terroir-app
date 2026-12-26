@@ -1,19 +1,20 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import type { MyMembership, MyProfile } from "@/domains/pilot/people/port";
+import { guarded } from "@/lib/pilot/guarded-link";
 import { HeldScreen } from "../../setup/held-screen";
 import { NotJoinedCard, SignedOutCard } from "../standing-cards";
 import { STILL_UNKNOWN } from "../use-command";
 import { useFocusTrail } from "../use-focus-trail";
-import { SaidLine, useMe, whileUnknown } from "../use-me";
+import { ENDED, SaidLine, useMe, whileUnknown } from "../use-me";
 import { isAnswered, MissingAnswer, missingAnswer, questionOf, WORDS, type Missing } from "./missing-answer";
 import { ProfileForm, type Heard, type Times } from "./profile-form";
 
-/** Said in place of a page that went with the sign-in. It tells nothing about the person, because anyone may read it now. */
-const ENDED = { tone: "risk", takesFocus: true, fresh: true, text: "The sign-in ended before we knew if everything you sent was saved. Sign in again to see what is stored." } as const;
-
+const PEOPLE = "/pilot/people";
 /** Closing drops everything, so it doesn't matter what was typed or sent here. It stays true beside a new profile. */
 const CLOSED = { tone: "risk", takesFocus: true, fresh: true, text: "Your earlier profile was closed on another page or device. Nothing you changed on it is kept." } as const;
 
@@ -31,9 +32,9 @@ export function MeClient() {
   const [saving, setSaving] = useState(false);
   const [asked, setAsked] = useState<{ memberId: string; missing: Missing }[]>([]);
   const toOthers = (missing: Missing) => asked.filter((one) => questionOf(one.missing) !== questionOf(missing));
-  const isOpen = useRef({ saving, asked });
-  useEffect(() => { isOpen.current = { saving, asked }; });
-  const { state, said, done } = page;
+  const { state, said, done, unsay, held } = page;
+  const isOpen = useRef({ saving, asked, held });
+  useEffect(() => { isOpen.current = { saving, asked, held }; });
   const read = state.kind === "signed-in" ? state.me : null;
   // A read can come while an answer is on its way. The answer is newer than that one too.
   const latest = useRef(read);
@@ -61,8 +62,9 @@ export function MeClient() {
     if (open.length < asked.length) setAsked(open);
   }
   // The focus was in the card, or the person went on to the profile and is typing there. For an answer from another device
-  // the line only shows: it may come when nothing had the focus, and would then scroll the page away.
-  useEffect(() => { if (found) done(WORDS[found.what].done, { takesFocus: found.here && document.activeElement === document.body }); }, [found, done]);
+  // the line only shows: it may come when nothing had the focus, and would then scroll the page away. The same goes for one that
+  // comes while the page is held, because the page gives the focus back to where it was.
+  useEffect(() => { if (found) done(WORDS[found.what].done, { takesFocus: found.here && isOpen.current.held === null && document.activeElement === document.body }); }, [found, done]);
   const trail = useFocusTrail();
   const nothingOpen = () => { setSaving(false); setAsked([]); };
   // Whoever is here has no profile, so what is open was not theirs, or went with it. Nobody knows whose account is turned off.
@@ -75,7 +77,9 @@ export function MeClient() {
     setClosed(last?.accountId === me.accountId && last.memberId !== null);
     setLast({ accountId: me.accountId, memberId });
   }
-  if (closed && (page.held !== null || me === null)) setClosed(false);
+  if (closed && (held !== null || me === null)) setClosed(false);
+  // What was said before that was about the profile that is gone.
+  useEffect(() => { if (closed) unsay(); }, [closed, unsay]);
 
   if (state.kind === "visitor") return (
     <div className="grid gap-lg">
@@ -100,7 +104,9 @@ export function MeClient() {
     page.someoneElse(unknown ? `${message} ${STILL_UNKNOWN}` : message);
   }
   const shared = { accountId: me.accountId, cleared, onRefresh: page.refresh };
-  const unsay = () => { setClosed(false); page.unsay(); };
+  const restart = () => { setClosed(false); unsay(); };
+  /** The question that the line says is answered is asked again. */
+  const isPast = (["age", "outdated"] as const).some((what) => said?.text === WORDS[what].done && !isAnswered(me, what));
   function answered(what: Missing) {
     const upTo = latest.current!;
     setGiven((last) => ({ ...(last?.read === upTo ? last : null), read: upTo, ...(what === "age" ? { age: true } : { consent: true }) }));
@@ -108,20 +114,20 @@ export function MeClient() {
   }
   return (
     <div className="grid gap-lg">
-      {/* A question that comes back takes the line about its last answer away. */}
-      <SaidLine said={closed ? CLOSED : missing && said?.text === WORDS[missing].done ? null : said} />
+      <SaidLine said={closed ? CLOSED : isPast ? null : said} />
       <HeldScreen held={page.held} onRetry={page.checkAgain} onClear={() => setCleared((value) => value + 1)}>
         {/* Someone who closed their profile and joined again has a new one, which nothing typed for the old one may change. */}
         <div key={memberId} tabIndex={-1} {...trail} className="grid gap-lg outline-none">
           {missing ? (
             <MissingAnswer key={missing} missing={missing} hidden={me.consent === "withdrawn"} open={asked.length > 0} lost={toOthers(missing).length < asked.length} {...shared}
               onSomeoneElse={(message, unknown) => someoneElse(message, unknown || isOpen.current.saving)}
-              onSend={() => { unsay(); setAsked([...toOthers(missing), { memberId: me.profile.memberId, missing }]); }}
+              onSend={() => { restart(); setAsked([...toOthers(missing), { memberId: me.profile.memberId, missing }]); }}
               onRefused={() => setAsked((last) => last.filter((one) => one.missing !== missing))} onDone={() => answered(missing)} />
           ) : null}
           <ProfileForm profile={profile} owes={{ age: !me.ageConfirmed, consent: me.consent !== "given" }} heard={heard} times={times} {...shared}
             onSomeoneElse={(message, unknown) => someoneElse(message, unknown || isOpen.current.asked.length > 0)}
-            onOpen={setSaving} onSaved={(next) => { setSaved(next); unsay(); page.refresh(); }} />
+            onOpen={setSaving} onSaved={(next) => { setSaved(next); restart(); page.refresh(); }} />
+          <Link href={PEOPLE} onClick={guarded(PEOPLE)} className={`${SECONDARY_LINK} justify-self-start`}>Find people and see your followers</Link>
         </div>
       </HeldScreen>
     </div>

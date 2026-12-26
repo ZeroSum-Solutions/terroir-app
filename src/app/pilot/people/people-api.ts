@@ -1,6 +1,8 @@
 import { z } from "zod";
 
-import { accountCreatedSchema, memberAnswerSchema, myMembershipSchema, type MemberAnswer, type MyMembership, type PeopleCommand } from "@/domains/pilot/people/port";
+import {
+  accountCreatedSchema, followListSchema, foundPeopleSchema, memberAnswerSchema, myMembershipSchema, type FollowList, type MemberAnswer, type PeopleCommand,
+} from "@/domains/pilot/people/port";
 import { gateRefusalSchema, NOT_ALLOWED } from "@/lib/pilot/account-contract";
 import { sendSetup, type Sent } from "../setup/setup-api";
 
@@ -18,11 +20,18 @@ const MAYBE_MADE = "We didn't get an answer, so we don't know if your account wa
 /** Comes back to `page` after signing in. Use a plain link: /login is a document-only entrance. */
 export const signInTo = (page: string) => `/login?next=${encodeURIComponent(page)}`;
 
-/** Who is asking and where they stand. Never throws. */
-export async function readMe(signal?: AbortSignal): Promise<Sent<MyMembership>> {
-  const sent = await sendSetup(`${API}?view=me`, myMembershipSchema, { signal });
+/** Never throws. */
+async function read<T>(query: Record<string, string>, schema: z.ZodType<T>, signal?: AbortSignal): Promise<Sent<T>> {
+  const sent = await sendSetup(`${API}?${new URLSearchParams(query)}`, schema, { signal });
   return !sent.ok && sent.code.startsWith("HTTP_") ? { ...sent, message: READ_FAILED } : sent;
 }
+/** Who is asking and where they stand. */
+export const readMe = (signal?: AbortSignal) => read({ view: "me" }, myMembershipSchema, signal);
+export const findPeople = (handle: string, signal?: AbortSignal) => read({ view: "find", handle }, foundPeopleSchema, signal);
+export type FollowView = FollowList["view"];
+/** One page of the reader's own list, from `cursor` on. */
+export const readFollows = (view: FollowView, cursor: string | null, signal?: AbortSignal) =>
+  read({ view, ...(cursor === null ? {} : { cursor }) }, followListSchema, signal);
 
 type AnswerTo<C extends PeopleCommand> =
   C extends { kind: "create_account" } ? z.infer<typeof accountCreatedSchema> : Extract<MemberAnswer, { kind: C["kind"] }>;
