@@ -173,7 +173,10 @@ export function assertNoRuntimeDotenv(root = REPO_ROOT, readDirectory = readdirS
   }
 }
 
-export function assertCleanProcessEnvironment() {
+/** Set only by the private demo start path; the wrapper forwards them for no other command. */
+export const PRIVATE_DEMO_VARIABLES = ["TERROIR_PRIVATE_DEMO_MODEL", "DEEPSEEK_API_KEY", "TERROIR_DEMO_VENUES", "TERROIR_DEMO_LEDGER"];
+
+export function assertCleanProcessEnvironment({ allowPrivateDemo = false } = {}) {
   assertNoRuntimeDotenv();
   // macOS inserts its text-encoding hint even after env -i.
   const allowed = new Set(["HOME", "PATH", "PWD", "SHLVL", "_", "TMPDIR", "LANG", "__CF_USER_TEXT_ENCODING", "NEXT_TELEMETRY_DISABLED", "DO_NOT_TRACK", "PUPPETEER_SKIP_DOWNLOAD"]);
@@ -183,6 +186,8 @@ export function assertCleanProcessEnvironment() {
   if (process.env.TERROIR_AGENT_MODEL === "guided-demo") allowed.add("TERROIR_AGENT_MODEL");
   // And the password reset switch only as its exact opt-in value.
   if (process.env.TERROIR_PASSWORD_RESET === "on") allowed.add("TERROIR_PASSWORD_RESET");
+  // The private demo variables pass only for the one caller that asks, and only with the exact opt-in.
+  if (allowPrivateDemo && process.env.TERROIR_PRIVATE_DEMO_MODEL === "deepseek") for (const name of PRIVATE_DEMO_VARIABLES) allowed.add(name);
   if (Object.keys(process.env).some((key) => !allowed.has(key))) {
     throw new Error("REFUSING: launch through candidate-env.sh with a clean process environment.");
   }

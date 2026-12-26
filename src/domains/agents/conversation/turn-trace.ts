@@ -38,7 +38,7 @@ export function outcomeOf(result: TurnResult): TurnOutcomeCode {
 }
 
 /** A provider's public model name. The setting is typed by hand, so anything else in it could be a key. */
-const MODEL_NAME = /^(?:claude|gpt|chatgpt|o\d)[a-z0-9.-]{0,40}$/;
+const MODEL_NAME = /^(?:claude|gpt|chatgpt|deepseek|o\d)[a-z0-9.-]{0,40}$/;
 
 function modelFields(model: TurnModel | null): Pick<TurnTraceRecord, "mode" | "model" | "fallback" | "costCents"> {
   try {

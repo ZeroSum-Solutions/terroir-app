@@ -89,6 +89,8 @@ function resolveAssistantMode(): AssistantMode {
   const raw = (process.env.TERROIR_AGENT_MODEL ?? "").trim();
   if (raw === "guided-demo") return "guided-demo";
   if (raw === "live") return "live";
+  // The private demo start path's opt-in; the model still answers only for its allowlisted venues.
+  if (process.env.TERROIR_PRIVATE_DEMO_MODEL === "deepseek") return "live";
   return "offline";
 }
 

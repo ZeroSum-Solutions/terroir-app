@@ -90,6 +90,15 @@ describe("GET /api/health", () => {
     expect(mockHttpsRequest).not.toHaveBeenCalled();
   });
 
+  it("reports the private demo opt-in as live, and anything else as offline", async () => {
+    const mode = async () => (await (await GET(new Request("http://localhost/api/health?readiness=1"))).json()).assistantMode;
+    expect(await mode()).toBe("offline");
+    vi.stubEnv("TERROIR_PRIVATE_DEMO_MODEL", "deepseek");
+    expect(await mode()).toBe("live");
+    vi.stubEnv("TERROIR_PRIVATE_DEMO_MODEL", "on");
+    expect(await mode()).toBe("offline");
+  });
+
   it("reports a successful probe as connected", async () => {
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://project.supabase.co");
     vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "service-role-secret");

@@ -394,6 +394,19 @@ everyone who can see the deliveries can call. It adds no table and changes no ri
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
 - [ ] Explicit product-owner approval recorded before promotion or enabling any live LLM provider.
 
+## Private demo model (local, made-up data only)
+
+Off by default. The one start path is `bash scripts/local/serve-private.sh --origin=...` with these set on
+that command only (the wrapper refuses them for every other command and strips the key everywhere else):
+`TERROIR_PRIVATE_DEMO_MODEL=deepseek`, `DEEPSEEK_API_KEY`, `TERROIR_DEMO_VENUES` (exact venue ids, comma
+separated) and `TERROIR_DEMO_LEDGER` (an absolute path outside the repository). Create the ledger once with
+`{"version":1,"settledMicro":0,"pending":{}}`; it is never created by the app, so a missing, unreadable or
+damaged file means no live call and the guided answers. Each call reserves its worst case first and settles
+from the reply's usage; the total stops at 1,000 US cents. The build never receives these variables.
+
+A lock file `<ledger>.lock` left by a crashed start is cleared by the next call once its process is
+gone. If calls keep refusing and no start is running, check for that file and remove it by hand.
+
 ## Turning password reset on
 
 Password reset is off until `TERROIR_PASSWORD_RESET=on` is set on the server. With it off, sign-in shows no

@@ -3,7 +3,7 @@ import { createServer } from "node:net";
 import { randomBytes } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { CANDIDATE, assertCandidateApiUrl, assertCandidateDbUrl, assertCleanProcessEnvironment } from "./candidate-target.mjs";
+import { CANDIDATE, PRIVATE_DEMO_VARIABLES, assertCandidateApiUrl, assertCandidateDbUrl, assertCleanProcessEnvironment } from "./candidate-target.mjs";
 
 const MODULE_PATH = fileURLToPath(import.meta.url.split("?")[0]);
 
@@ -16,9 +16,14 @@ export function probeAppPort(port, host) {
   });
 }
 
+/** The environment for a helper CLI: the private demo's key, venues and ledger path are not its business. */
+export function withoutDemoVariables(env = process.env) {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !PRIVATE_DEMO_VARIABLES.includes(name)));
+}
+
 function readCommandJson(command, args) {
   try {
-    return JSON.parse(execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
+    return JSON.parse(execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: withoutDemoVariables() }));
   } catch {
     // execFileSync errors retain stdout, which for status includes local keys.
     throw new Error(`Candidate ${command} status unavailable or malformed; output redacted.`);
