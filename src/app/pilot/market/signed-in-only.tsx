@@ -1,0 +1,58 @@
+"use client";
+
+import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
+
+import { useSignedInAccount } from "../account/use-signed-in-account";
+import { HeldScreen } from "../setup/held-screen";
+import { CARD, PRIMARY_LINK } from "../setup/setup-api";
+import { useNoSheets } from "./focus";
+import { ClearedMore, PageProvider, type PageState } from "./held-words";
+import { Failed, signInHere } from "./market-answers";
+import { BesideLink } from "./market-parts";
+
+const UNSURE = "We can’t show which account is signed in right now.";
+const SIGNED_OUT = "You’re signed out. Sign in again in another tab, then come back here.";
+
+/**
+ * Shows its content for the account that the server names, and hides it while that is asked again or can't be answered. What was
+ * typed in it stays for that same person, also when their sign-in ran out and they sign in again in another tab. It goes with a
+ * sign-out, and never shows for somebody else. `check` grows with every answer, so the content is read again too.
+ */
+export function SignedInOnly({ why, hasFields = false, children }: {
+  /** What signing in gives. */ why: string; /** Something can be typed here, so it can also be cleared while the page is hidden. */ hasFields?: boolean;
+  children: (accountId: string, check: number) => ReactNode;
+}) {
+  const { state, session, reload } = useSignedInAccount();
+  const [last, setLast] = useState<{ state: typeof state; session: number; accountId: string; check: number } | null>(null);
+  const [clearings, setClearings] = useState(0);
+  if (state.kind === "ready" && last?.state !== state) setLast({ state, session, accountId: state.account.accountId, check: (last?.check ?? 0) + 1 });
+  const held = state.kind === "ready" ? "no" : state.kind === "loading" ? "checking" : "stuck", check = last?.check ?? 0;
+  const page = useMemo<PageState>(() => ({ check, held }), [check, held]);
+
+  const box = useRef<HTMLDivElement>(null);
+  useNoSheets(box, held === "stuck");
+
+  const isOut = state.kind === "signed-out";
+  if (isOut && !(hasFields && last?.session === session)) {
+    if (last !== null) setLast(null);
+    return (
+      <section className={CARD}>
+        <h2 className="font-serif text-subheading">You’re signed out</h2>
+        <p className="mt-xs text-control text-ink-soft">{why}</p>
+        {/* Plain link: /login is a document-only entrance. */}
+        <a href={signInHere()} className={`mt-md ${PRIMARY_LINK}`}>Sign in</a>
+      </section>
+    );
+  }
+  if (last === null) {
+    return state.kind === "unavailable" ? <Failed words={UNSURE} onRetry={reload} /> : <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>;
+  }
+  return (
+    <div ref={box} className="grid gap-md">
+      <HeldScreen held={state.kind === "ready" ? null : { message: isOut ? SIGNED_OUT : state.kind === "unavailable" ? UNSURE : null }} onRetry={reload} onClear={hasFields ? () => setClearings(clearings + 1) : undefined}>
+        <PageProvider value={page}><ClearedMore by={clearings}><Fragment key={last.accountId}>{children(last.accountId, last.check)}</Fragment></ClearedMore></PageProvider>
+      </HeldScreen>
+      {isOut ? <div><BesideLink look={PRIMARY_LINK} href={signInHere()}>Sign in</BesideLink></div> : null}
+    </div>
+  );
+}
