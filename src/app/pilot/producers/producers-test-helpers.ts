@@ -1,0 +1,80 @@
+import { act, type ReactElement } from "react";
+import { vi } from "vitest";
+
+import { FakeProducers } from "@/domains/pilot/producers/fake";
+import {
+  PRODUCER_REFUSALS, type ProducerCommand, type ProducerQuery, type ProducerRefusalCode, type ProducerRequest, type ProducerResult,
+} from "@/domains/pilot/producers/port";
+import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
+import { cleanup, click, mount } from "@/test/render";
+
+export type Who = { accountId: string; memberId: string };
+type Answer = Response | undefined;
+
+/** The producers route and the account route, answered by the in-memory port for the person who is signed in; null is a visitor. */
+export function pretendProducers() {
+  const world = new FakeProducers();
+  const server = {
+    world, signedIn: null as string | null, reads: [] as string[],
+    /** Answers one read another way, or when it settles; undefined lets the port answer after all. */ nextRead: [] as (Answer | Promise<Answer>)[],
+  };
+  const refused = (code: ProducerRefusalCode) => refusal(code, PRODUCER_REFUSALS[code].status, PRODUCER_REFUSALS[code].message);
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
+    if (url === "/api/pilot/account") return server.signedIn === null ? new Response(null, { status: 401 }) : Response.json({ accountId: server.signedIn, email: null });
+    if (init.method !== undefined || !url.startsWith("/api/pilot/producers?")) throw new Error(`Not a request to producers: ${url}`);
+    const asked = Object.fromEntries(new URL(url, "http://test").searchParams) as unknown as ProducerQuery;
+    server.reads = [...server.reads, url.slice(url.indexOf("?"))];
+    const other = await server.nextRead.shift();
+    if (other) return other;
+    const reader = server.signedIn;
+    const answer = await world.as(reader).read(asked);
+    if (!answer.ok) return refused(answer.refusal);
+    return Response.json({ version: 1, accountId: reader, view: asked.view, body: answer.value });
+  }));
+  return server;
+}
+export const refusal = (code: string, status: number, message = "From the server.") => Response.json({ code, message }, { status });
+export const lost = () => new Response("<html>", { status: 502 });
+
+/** Sends commands as one person, past the screen, and answers with the last result. */
+export async function run(world: FakeProducers, accountId: string, ...commands: ProducerCommand[]): Promise<ProducerResult> {
+  let last: ProducerResult | null = null;
+  for (const command of commands) {
+    const request: ProducerRequest = { version: 1, accountId, operationKey: crypto.randomUUID(), command };
+    const answer = await world.as(accountId).run(request);
+    if (!answer.ok) throw new Error(answer.refusal);
+    last = answer.value;
+  }
+  return last!;
+}
+/** One person claims a page and a moderator accepts it. `claimsSeen` counts the claims made on it before, and this one. */
+export async function accept(world: FakeProducers, accountId: string, pageId: string, claimsSeen = 1) {
+  const { claimId } = await run(world, accountId, { kind: "claim", pageId, statement: "I make the wine here." });
+  const mod = await world.join("mod_test");
+  await world.setStanding(mod.accountId, { moderator: true });
+  await run(world, mod.accountId, { kind: "decide_claim", claimId: claimId!, accept: true, note: "Fits.", claimsSeen });
+}
+
+/** Draws a part of the app for one person, or for a visitor, and waits for what it reads. */
+export async function show(server: ReturnType<typeof pretendProducers>, element: ReactElement, who: Who | null) {
+  server.signedIn = who?.accountId ?? null;
+  const page = await mount(element);
+  await settle();
+  return page;
+}
+/** Leaves nothing for the next test. The page remembers whose it was. */
+export async function endTest() {
+  await cleanup();
+  window.dispatchEvent(new Event("terroir:session-changed"));
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+}
+/** Lets every read that is on its way arrive, and every pause in typing end. */
+export async function settle(ms = 0) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+}
+export const button = (words: string) => [...document.querySelectorAll("button")].find((one) => one.textContent === words);
+export const alertText = () => document.querySelector('[role="alert"]')?.textContent ?? null;
+export const press = async (words: string) => { await click(button(words)!); await settle(); };
+/** The person returns to the tab, and everything is asked again. */
+export const comeBack = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
