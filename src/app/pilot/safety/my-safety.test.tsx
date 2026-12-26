@@ -292,7 +292,7 @@ describe("blocks and mutes", () => {
     expect(focused()?.getAttribute("aria-label")).toBe("Unblock Person 10?");
   });
 
-  it("never tells one person’s answer as another’s, and says nothing old after a return to the tab", async () => {
+  it("never tells one person’s answer as another’s", async () => {
     people(12);
     await run(server.safety, bo, block(10), block(11));
     await open();
@@ -311,8 +311,23 @@ describe("blocks and mutes", () => {
     await act(async () => second.resolve(undefined));
     await settle();
     expect(said("Blocked people")).toBe("Your block of Person 11 had already ended. You can block them again on their profile.");
+  });
+
+  it.each([
+    ["still says that a block has ended", null, false, "Your block has ended.", "Your block has ended."],
+    ["still says that a block had ended before", "saved but lost", true, "Your block of ana_test had already ended. You can block them again on their profile.", "Your block of ana_test had already ended. You can block them again on their profile."],
+    ["no longer says that a block stands, because it may have ended elsewhere", "lost", true, "Your block of ana_test still stands.", ""],
+  ] as const)("%s after a return to the tab", async (_what, answer, keeps, before, after) => {
+    await run(server.safety, bo, block(1));
+    await open();
+    await press("Unblock ana_test");
+    server.next = [answer];
+    await click(questioned("Unblock"));
+    await settle();
+    if (keeps) await press("Keep the block");
+    expect(said("Blocked people")).toBe(before);
     await comeBack();
-    expect(said("Blocked people")).toBe("");
+    expect(said("Blocked people")).toBe(after);
   });
 
   it("ends no block with a tap on what was there before the page came back", async () => {
