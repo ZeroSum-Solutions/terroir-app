@@ -11,14 +11,15 @@ import { guarded } from "@/lib/pilot/guarded-link";
 import { useOnClear } from "../setup/setup-api";
 import { ClaimForm, DOUBT, RISK, type ClaimEntry } from "./claim-form";
 import { HistoryLine } from "./history-line";
-import { placeWords, saidWords, stateWords, vintageWords } from "./history-words";
+import { newestLines, placeWords, saidWords, stateWords, vintageWords } from "./history-words";
+import { RecordsDownload } from "./records-download";
 import { Failed, SignedInOnly } from "./signed-in-only";
+import { ToCollection } from "./to-collection";
 import { useBottleCommand } from "./use-bottle-command";
 import { useBottlePages } from "./use-bottle-pages";
 import { focusIsFree, useGoOn } from "./use-go-on";
 
-const COLLECTION = "/pilot/collection";
-const ToCollection = ({ words }: { words: string }) => <Link href={COLLECTION} onClick={guarded(COLLECTION)} className={SECONDARY_LINK}>{words}</Link>;
+const ALL = "/pilot/bottles";
 
 /** One of the reader's own bottles and everything that is known of it, from the oldest line to the newest. */
 export function BottleHistory({ bottleId }: { bottleId: string | null }) {
@@ -40,12 +41,6 @@ const Elsewhere = ({ words }: { words: string }) => (
     <ToCollection words="Go to your collection" />
   </>
 );
-
-/** Leaves out what the owner said before when the words that replaced it are here too: they can come on a later page. */
-function newest(rows: readonly HistoryEntry[]) {
-  const replaced = new Set(rows.flatMap((entry) => (entry.kind === "claim" ? entry.earlier.map(({ entryId }) => entryId) : [])));
-  return rows.filter(({ entryId }) => !replaced.has(entryId));
-}
 
 /** What the owner said, as the list has it now, whatever it said when `entryId` was read. */
 const nowOf = (rows: readonly HistoryEntry[], entryId: string): ClaimEntry | null =>
@@ -148,7 +143,7 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
     return <>{head}<p role="alert" className="mb-md text-control">{problem?.refused.words}</p><ToCollection words="Go to your collection" /></>;
   }
   if (held === null) return <>{head}{failed ?? <p role="status" className="text-control text-ink-soft">Loading…</p>}</>;
-  const rows = newest(held.rows), about = leaving ? `${saidWords(leaving.said)}. ` : "";
+  const rows = newestLines(held.rows), about = leaving ? `${saidWords(leaving.said)}. ` : "";
   return (
     <>
       {head}
@@ -174,13 +169,18 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
         >
           {back.problem ? <p ref={unsure} tabIndex={-1} role="alert" className={`${RISK} focus-ring`}>{back.problem.words}</p> : null}
         </ActionDialog>
-        <div className="mt-md grid justify-items-start gap-md">
+        <div className="mt-md grid justify-items-start gap-md empty:hidden">
           {failed}
           {held.last.next !== null && problem?.task !== "more"
             ? <PressButton busy={task === "more"} disabled={task !== null} onClick={() => { goOn(); void read("more"); }}>Show later lines</PressButton> : null}
-          <ToCollection words="Back to your collection" />
         </div>
       </section>
+      <section aria-labelledby="copy" className="my-xl">
+        <h2 id="copy" className="mb-md font-serif text-subheading font-bold">Take a copy</h2>
+        <RecordsDownload accountId={accountId} bottleId={bottleId} />
+        <Link href={ALL} onClick={guarded(ALL)} className={`mt-md ${SECONDARY_LINK}`}>A copy of all your bottles</Link>
+      </section>
+      <ToCollection words="Back to your collection" />
     </>
   );
 }

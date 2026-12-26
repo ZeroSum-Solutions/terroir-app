@@ -355,6 +355,7 @@ describe("leaving with something typed", () => {
   it("asks first, and lets go once it is cancelled", async () => {
     await begin({ year: "2019" });
     expect(await isKept(toCollection())).toBe(true);
+    expect(await isKept(document.querySelector('a[href="/pilot/bottles"]')!)).toBe(true);
     expect(alerts()).toEqual(["Save this or cancel it before you leave this page."]);
     await press("Cancel");
     expect(requestWorkspaceNavigation("/pilot/collection")).toBe(true);
