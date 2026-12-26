@@ -19,7 +19,7 @@ export type FakeItem = {
   kind: ItemKind; id: string; /** The member id of the person who wrote it, or last changed it. */ writer: string | null;
   audience: Audience; text: string; photoIds: string[]; madeAt: string; deleted: boolean;
   /** Readers see only a page's name on it. */ asPage: boolean; /** The accounts behind its page or club. */ team: string[];
-  /** For a kind with a rule of its own, such as a message: the accounts it lets in beside the writer. */ insiders: string[] | null;
+  /** For a kind with a rule of its own, such as a message: the accounts it lets in, and unless the kind is shared its writer. */ insiders: string[] | null;
 };
 
 type Held = { memberId: string; name: { handle: string; displayName: string } | null; at: string };
@@ -111,8 +111,8 @@ export class FakeSafety {
 
   private letsIn({ kind, writer, insiders }: FakeItem, viewer: string | null): boolean {
     if (insiders === null && !CLOSED_KINDS.has(kind)) return true;
-    // Only its owner ever sees a storage map.
-    return viewer !== null && (viewer === this.accountOf(writer) || (kind !== "storage_unit" && insiders?.includes(viewer) === true));
+    // Whoever last changed a shared thing has no right of their own to it. Only its owner ever sees a storage map.
+    return viewer !== null && ((!isShared(kind) && viewer === this.accountOf(writer)) || (kind !== "storage_unit" && insiders?.includes(viewer) === true));
   }
 
   private stamp(): string {
