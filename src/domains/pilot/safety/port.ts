@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { PEOPLE_REFUSALS } from "@/domains/pilot/people/port";
 import { hasLoneSurrogate } from "@/domains/pilot/receiving/text-rules";
 import { SETUP_REFUSALS } from "@/domains/setup/onboarding-contract";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
@@ -231,10 +232,10 @@ export const SAFETY_REFUSALS = {
   SETUP_AUTH_REQUIRED: SETUP_REFUSALS.SETUP_AUTH_REQUIRED,
   SETUP_ACTOR_DISABLED: { status: 403, message: "This account is turned off, so nothing was changed." },
   [ACCOUNT_CHANGED]: { status: 409, message: "Someone else is signed in on this device now, so nothing was saved." },
-  /** These three are the codes of `people/port.ts`, in the order the standing helper gives them. */
-  PEOPLE_NOT_JOINED: { status: 403, message: "Finish joining first." },
-  PEOPLE_AGE_NEEDED: { status: 403, message: "Confirm your age first. Nothing was saved." },
-  PEOPLE_CONSENT_NEEDED: { status: 403, message: "Agree to the member terms first. Nothing was saved." },
+  /** In the order People's standing helper gives them. */
+  PEOPLE_NOT_JOINED: PEOPLE_REFUSALS.PEOPLE_NOT_JOINED,
+  PEOPLE_AGE_NEEDED: PEOPLE_REFUSALS.PEOPLE_AGE_NEEDED,
+  PEOPLE_CONSENT_NEEDED: PEOPLE_REFUSALS.PEOPLE_CONSENT_NEEDED,
   SAFETY_SUSPENDED: { status: 403, message: "Your account is suspended, so you can't do this now. You can still read, export your data and leave." },
   SAFETY_NOT_OPEN: { status: 403, message: "This part of Terroir isn't open yet." },
   SAFETY_SLOW_DOWN: { status: 429, message: "You've done this many times in the last hour. Try again later." },
