@@ -2,20 +2,23 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import type { InboxRead } from "@/domains/pilot/inbox/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { recheckAccount } from "@/lib/pilot/page-account";
 
 import { readInbox, type Refused } from "./inbox-api";
-import type { ChatRow } from "./inbox-words";
 import { LIST_PACE, usePoll } from "./use-poll";
 
-type Held = { rows: ChatRow[]; next: string | null; pages: number };
+export type ListView = "chats" | "notices";
+export type Row = InboxRead<ListView>["rows"][number];
+export const rowId = (row: Row) => ("chatId" in row ? row.chatId : row.noticeId);
+type Held = { rows: Row[]; next: string | null; pages: number };
 /** `quiet` is a read that nobody asked for. */
 type Task = "all" | "older" | "quiet";
 export type InboxList = {
-  /** Null until the first read has answered. */ rows: ChatRow[] | null;
+  /** Null until the first read has answered. */ rows: Row[] | null;
   more: boolean; task: Exclude<Task, "quiet"> | null; problem: (Refused & { task: Task }) | null;
-  /** Reads the list again, or what comes after it, and answers with the first of the older rows. */ read: (task: "all" | "older") => Promise<ChatRow | null>;
+  /** Reads the list again, or what comes after it, and answers with the first of the older rows. */ read: (task: "all" | "older") => Promise<Row | null>;
 };
 
 /**
@@ -32,11 +35,11 @@ export function useRecheckOnce() {
 }
 
 /**
- * The reader's chats. The list is read again from the start each time `check` changes and every few seconds after
+ * The reader's chats or notices. The list is read again from the start each time `check` changes and every few seconds after
  * that, as far down as it was open, and the old rows stay until the new ones are all there. After a refusal they go: this
  * person may not read them now. After no answer they stay, with the problem beside them.
  */
-export function useInboxList(accountId: string, check: unknown): InboxList {
+export function useInboxList(view: ListView, accountId: string, check: unknown): InboxList {
   const [held, setHeld] = useState<Held | null>(null);
   const [task, setTask] = useState<InboxList["task"]>("all");
   const [problem, setProblem] = useState<InboxList["problem"]>(null);
@@ -46,7 +49,7 @@ export function useInboxList(accountId: string, check: unknown): InboxList {
 
   const keep = useCallback((next: Held | null) => { shown.current = next; setHeld(next); }, []);
 
-  const read = useCallback(async (kind: Task): Promise<ChatRow | null> => {
+  const read = useCallback(async (kind: Task): Promise<Row | null> => {
     // One that the person waits for is on its way already.
     if (kind === "quiet" && reading.current) return null;
     reading.current?.abort();
@@ -58,10 +61,10 @@ export function useInboxList(accountId: string, check: unknown): InboxList {
     }
     const before = kind === "older" ? shown.current : null;
     const until = kind === "older" ? (before?.pages ?? 0) + 1 : Math.max(1, shown.current?.pages ?? 1);
-    let [rows, next, pages]: [ChatRow[], string | null, number] = [before?.rows ?? [], before?.next ?? null, before?.pages ?? 0];
+    let [rows, next, pages]: [Row[], string | null, number] = [before?.rows ?? [], before?.next ?? null, before?.pages ?? 0];
     try {
       do {
-        const sent = await readInbox({ view: "chats", ...(next === null ? {} : { after: next }) }, accountId, stop.signal);
+        const sent = await readInbox({ view, ...(next === null ? {} : { after: next }) }, accountId, stop.signal);
         if (stop.signal.aborted) return null;
         recheck(sent.ok ? null : sent.code);
         if (!sent.ok) {
@@ -73,8 +76,8 @@ export function useInboxList(accountId: string, check: unknown): InboxList {
           return null;
         }
         // What moved up in between is on two pages, and belongs where it was read first.
-        const known = new Set(rows.map(({ chatId }) => chatId));
-        [rows, next, pages] = [[...rows, ...sent.value.rows.filter(({ chatId }) => !known.has(chatId))], sent.value.next, pages + 1];
+        const known = new Set(rows.map(rowId));
+        [rows, next, pages] = [[...rows, ...sent.value.rows.filter((row: Row) => !known.has(rowId(row)))], sent.value.next, pages + 1];
       } while (next !== null && pages < until);
     } catch {
       // Stopped by a newer read, or because the list left the page.
@@ -85,7 +88,7 @@ export function useInboxList(accountId: string, check: unknown): InboxList {
     setTask(null);
     setProblem(null);
     return kind === "older" ? rows[before?.rows.length ?? 0] ?? null : null;
-  }, [accountId, keep, recheck]);
+  }, [view, accountId, keep, recheck]);
 
   useEffect(() => {
     let left = false;

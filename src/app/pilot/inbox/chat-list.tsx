@@ -9,22 +9,30 @@ import { focusIsFree } from "../safety/free-focus";
 import { useSettledPress } from "../safety/settled-press";
 import styles from "./inbox.module.css";
 import { chatHref, countWords, lastLine, nameOf, STATE_WORDS, when, type ChatRow } from "./inbox-words";
+import { noticeWords, type NoticeRow } from "./notice-words";
 import { stops, Stopped } from "./stopped";
 import { useFocusKept } from "./use-focus-kept";
-import { useInboxList } from "./use-inbox-list";
+import { rowId, useInboxList, type ListView } from "./use-inbox-list";
+import { useNoticesSeen } from "./use-notices-seen";
 
-/** The reader's chats, newest first. */
-export function ChatList({ accountId, check }: { accountId: string; check: unknown }) {
+const WORDS = {
+  chats: { title: "Chats", empty: "No chats yet. When you write to somebody, or say yes to a request, the chat is here.", older: "Show earlier chats" },
+  notices: { title: "Notices", empty: "No notices. When somebody follows you, answers you or invites you, it says so here.", older: "Show earlier notices" },
+} as const satisfies Record<ListView, { title: string; empty: string; older: string }>;
+
+/** The reader's chats or their notices. */
+export function ChatList({ view, accountId, check, onSeen }: { view: ListView; accountId: string; check: unknown; /** They have seen what was new here. */ onSeen: () => void }) {
   const page = useRef<HTMLElement>(null);
   const items = useRef<HTMLUListElement>(null);
-  const { rows, more, task, problem, read } = useInboxList(accountId, check);
+  const { rows, more, task, problem, read } = useInboxList(view, accountId, check);
+  const fresh = useNoticesSeen(rows, accountId, onSeen);
   /** What the reader asked for is read, with the first row that it brought. */
   const [came, setCame] = useState<{ task: "all" | "older"; first: string | null } | null>(null);
   const retry = useRef<HTMLButtonElement>(null);
   const status = useRef<HTMLParagraphElement>(null);
   const older = useRef<HTMLButtonElement>(null);
   // A list that is read again by itself can put another chat under the finger.
-  const settledPress = useSettledPress(`${rows?.map(({ chatId }) => chatId)} ${problem?.words}`);
+  const settledPress = useSettledPress(`${rows?.map(rowId)} ${problem?.words}`);
 
   // The button that was pressed may be gone, so the reader goes on at the first row it brought, or at what they can press now.
   useEffect(() => {
@@ -43,10 +51,12 @@ export function ChatList({ accountId, check }: { accountId: string; check: unkno
   });
   async function readOn(task: "all" | "older") {
     const first = await asked(read(task));
-    setCame({ task, first: first && first.chatId });
+    setCame({ task, first: first && rowId(first) });
   }
 
+  // The counts say the same in place of the whole page, as soon as they are answered.
   if (problem && stops(problem)) return <Stopped refused={problem} />;
+  const words = WORDS[view];
   // Where the button for them was, which may be far below.
   const isAtFoot = more && problem?.task === "older";
   const failed = problem ? (
@@ -56,17 +66,19 @@ export function ChatList({ accountId, check }: { accountId: string; check: unkno
     </div>
   ) : null;
   return (
-    <section {...around} aria-label="Chats" onClickCapture={settledPress}>
+    <section {...around} aria-label={words.title} onClickCapture={settledPress}>
       <p ref={status} role="status" tabIndex={-1} className="mb-sm text-control focus-ring empty:mb-0">{rows === null && task !== null ? "Loading…" : ""}</p>
       {isAtFoot ? null : failed}
       {rows?.length ? (
         <ul ref={items} className={styles.chats}>
           {rows.map((row) => (
-            <li key={row.chatId} data-row={row.chatId} tabIndex={-1} className="focus-ring"><ChatLink row={row} /></li>
+            <li key={rowId(row)} data-row={rowId(row)} tabIndex={-1} className="focus-ring">
+              {"noticeId" in row ? <NoticeLink row={row} isNew={row.isNew || fresh.has(row.noticeId)} /> : <ChatLink row={row} />}
+            </li>
           ))}
         </ul>
-      ) : rows && !more ? <p className="text-control">No chats yet. When you write to somebody, or say yes to a request, the chat is here.</p> : null}
-      {isAtFoot ? failed : more ? <PressButton ref={older} className="mt-md" busy={task === "older"} disabled={task !== null} onClick={() => void readOn("older")}>Show earlier chats</PressButton> : null}
+      ) : rows && !more ? <p className="text-control">{words.empty}</p> : null}
+      {isAtFoot ? failed : more ? <PressButton ref={older} className="mt-md" busy={task === "older"} disabled={task !== null} onClick={() => void readOn("older")}>{words.older}</PressButton> : null}
     </section>
   );
 }
@@ -85,6 +97,16 @@ function ChatLink({ row }: { row: ChatRow }) {
         {row.unread > 0 ? <span className={styles.count}>{countWords(row.unread)}<span className="sr-only"> new</span></span> : null}
       </span>
       {state ? <span className={styles.state}>{state}</span> : null}
+    </Link>
+  );
+}
+
+function NoticeLink({ row, isNew }: { row: NoticeRow; isNew: boolean }) {
+  const { name, words, href } = noticeWords(row);
+  return (
+    <Link href={href} prefetch={false} className={`${styles.chat} focus-ring`}>
+      <span className={styles.notice} data-unread={isNew || undefined}>{isNew ? <span className="sr-only">New: </span> : null}{name !== null ? <><bdi>{name}</bdi> {words}</> : words}</span>
+      <span className={styles.time}>{when(row.at)}</span>
     </Link>
   );
 }

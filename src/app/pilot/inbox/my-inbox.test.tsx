@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { INBOX_PAGE, INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
@@ -8,8 +8,14 @@ import { cleanup, click, mount } from "@/test/render";
 import { alertText, button, pretendInbox, run, settle, write, type PretendInbox } from "./inbox-test-helpers";
 import { MyInbox } from "./my-inbox";
 
+const route = vi.hoisted(() => ({ query: "" }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(route.query) }));
+
 let server: PretendInbox;
-beforeEach(async () => { server = await pretendInbox(); });
+beforeEach(async () => {
+  route.query = "";
+  server = await pretendInbox();
+});
 afterEach(async () => {
   await cleanup();
   vi.useRealTimers();
@@ -28,6 +34,7 @@ async function open() {
 const focusedName = () => document.activeElement?.querySelector("bdi")?.textContent;
 const press = async (name: string) => { await click(button(name)); await settle(); };
 const rows = () => [...document.querySelectorAll("li")].map((row) => row.textContent ?? "");
+const tab = (label: string) => [...document.querySelectorAll("nav a")].find((one) => one.textContent?.startsWith(label))!;
 const comeBack = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
 const failure = () => new Response("<html>", { status: 502 });
 /** Ana and Bo follow each other, so what they write is no request. */
@@ -41,6 +48,22 @@ async function openWithClock() {
   await wait(100);
   return wait;
 }
+/** The page, and what a press on one of its tabs does: the address is another one, and the page is drawn again. */
+async function openWithTabs() {
+  let turn = () => {};
+  function Page() {
+    const [, draw] = useState(0);
+    turn = () => draw((count) => count + 1);
+    return <MyInbox />;
+  }
+  await mount(<Page />);
+  await settle();
+  return async (label: string) => {
+    route.query = tab(label).getAttribute("href")!.split("?")[1] ?? "";
+    await act(async () => turn());
+    await settle();
+  };
+}
 const people = async (count: number) => { for (let n = 0; n < count; n += 1) await server.world.openChat(await server.world.join({ displayName: `Person ${n}` }), server.bo); };
 
 describe("who the page is for", () => {
@@ -53,7 +76,7 @@ describe("who the page is for", () => {
   it.each([
     ["somebody who has not joined", "/pilot/people/join", async () => { server.signedIn = await server.world.addAccount(); }],
     ["a member without a current age answer", "/pilot/people/me", () => server.world.set(server.bo.accountId, { ageConfirmed: false })],
-  ])("shows %s one way on, and no list", async (_who, href, change) => {
+  ])("shows %s one way on, and no lists", async (_who, href, change) => {
     await change();
     const page = await open();
     expect([...page.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual([href]);
@@ -69,7 +92,7 @@ describe("who the page is for", () => {
   });
 
   it("says once that the part is not ready", async () => {
-    server.nextRead = [Response.json({ code: "not_ready", message: "x" }, { status: 503 })];
+    server.nextRead = [0, 1].map(() => Response.json({ code: "not_ready", message: "x" }, { status: 503 }));
     expect((await open()).textContent).toBe("This part of Terroir is not ready yet.");
   });
 
@@ -113,6 +136,8 @@ describe("chats", () => {
     expect(rows()[0]).toMatch(/^Cai.*You: Hello CaiWaiting for an answer$/);
     expect(rows()[1]).toMatch(/^Ana.*Second2 new$/);
     expect(page.querySelectorAll("li a")[1].getAttribute("href")).toBe(`/pilot/inbox/chat?id=${chatId}`);
+    expect(tab("Chats").textContent).toBe("Chats1 with new messages");
+    expect(tab("Chats").getAttribute("aria-current")).toBe("page");
   });
 
   it.each([
@@ -276,6 +301,20 @@ describe("chats", () => {
     expect([rows().length, document.activeElement?.getAttribute("role")]).toEqual([0, "status"]);
   });
 
+  it("opens the notices from their tab, and shows no chat there while they are not read yet", async () => {
+    await people(1);
+    const turnTo = await openWithTabs();
+    expect(rows()).toHaveLength(1);
+    let arrive = () => {};
+    server.nextRead = [new Promise((done) => { arrive = () => done(null); })];
+    await turnTo("Notices");
+    expect([rows(), tab("Notices").getAttribute("aria-current"), document.querySelector("section")?.getAttribute("aria-label")]).toEqual([[], "page", "Notices"]);
+    arrive();
+    await settle();
+    await turnTo("Chats");
+    expect(rows()[0]).toMatch(/^Person 0/);
+  });
+
   it("says at the end of the list when what comes after it can't be read, with the way to try again there", async () => {
     await people(INBOX_PAGE + 2);
     await open();
@@ -303,7 +342,7 @@ describe("chats", () => {
     await friends();
     await write(server.world, server.ana, server.bo, "Still here");
     await open();
-    server.nextRead = [failure()];
+    server.nextRead = [failure(), failure()];
     await comeBack();
     expect(alertText()).toMatch(/couldn’t load this.*may be old/);
     expect(rows()[0]).toContain("Still here");
@@ -322,6 +361,7 @@ describe("chats", () => {
     expect(rows()).toEqual([]);
     await wait(10_000);
     expect(rows()[0]).toContain("Are you there?");
+    expect(tab("Chats").textContent).toBe("Chats1 with new messages");
     await wait(150_000);
     const before = server.reads.length;
     await wait(50_000);
@@ -344,7 +384,7 @@ describe("chats", () => {
   it("asks nothing any more after the page was left, also when an answer was on its way then", async () => {
     const wait = await openWithClock();
     let arrive = () => {};
-    server.nextRead = [new Promise((done) => { arrive = () => done(null); })];
+    server.nextRead = [0, 1].map(() => new Promise((done) => { arrive = ((before) => () => { before(); done(null); })(arrive); }));
     await wait(10_500);
     await cleanup();
     const left = server.reads.length;
