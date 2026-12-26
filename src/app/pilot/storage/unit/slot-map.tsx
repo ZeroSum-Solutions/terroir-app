@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { slotName, type Address, type StorageRead } from "@/domains/pilot/storage/port";
 import { guarded } from "@/lib/pilot/guarded-link";
+import { cn } from "@/lib/utils";
 import { useSettledPress } from "../../safety/settled-press";
 import { CARD, useLeaveGuard } from "../../setup/setup-api";
 import { SlotGrid, type GridFocus, type Opening, type OpeningLook } from "../slot-grid";
@@ -15,6 +16,7 @@ import styles from "../storage.module.css";
 import { count, placeWords, storageHref } from "../unit-words";
 import type { Cellar, Command } from "../use-storage";
 import { OpeningSheet } from "./opening-sheet";
+import { PhotoWithSlots } from "./photo-stage";
 import { Trouble } from "./trouble";
 
 type Opened = StorageRead<"unit">;
@@ -25,11 +27,12 @@ const QUIET_MS = 60;
 
 /**
  * The words stick to the top of the screen, and any place or wine can make them long. So their height is measured, and the opening with
- * the focus stays in view when they come to lie on it, or push it down.
+ * the focus stays in view when they come to lie on it, or push it down, but not while the person is `away` from the slots.
  */
-function useClear() {
+function useClear(away: boolean) {
   const section = useRef<HTMLElement>(null);
   const bar = useRef<HTMLDivElement>(null);
+  const isAway = useEffectEvent(() => away);
   useLayoutEffect(() => {
     if (!bar.current || typeof ResizeObserver === "undefined") return;
     let height = bar.current.offsetHeight;
@@ -39,7 +42,7 @@ function useClear() {
       const grown = words.offsetHeight - height;
       height = words.offsetHeight;
       around.style.setProperty("--under", `${height}px`);
-      if (!focused?.matches("[data-opening]") || !around.contains(focused)) return;
+      if (isAway() || !focused?.matches("[data-opening]") || !around.contains(focused)) return;
       const [over, under] = [words.getBoundingClientRect(), focused.getBoundingClientRect()];
       // Only one that was on the screen before. A person who has scrolled away from it stays where they are.
       if (under.bottom > over.top && under.top - grown < window.innerHeight) focused.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -68,7 +71,10 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, refused
   const [said, setSaid] = useState<Step | null>(null);
   const [focus, setFocus] = useState<GridFocus | null>(null);
   const [quiet, setQuiet] = useState(false);
-  const { section, bar } = useClear();
+  /** The person works on the photo, with a finger or a mouse. The focus still goes to the slots, but the page doesn't leave the photo for them. It ends with a key, a press in the grid, or when the photo leaves the screen. */
+  const [pressedThere, setOnPhoto] = useState(false);
+  const onPhoto = pressedThere && Boolean(unit.photo?.corners);
+  const { section, bar } = useClear(onPhoto);
   const gone = useRef<HTMLParagraphElement>(null);
   /** Other rows can have come from another phone. Then an opening that was pressed before is another one now, or none. */
   const at = open?.version === unit.unitVersion ? open.at : null;
@@ -80,10 +86,10 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, refused
   // The slots can come under a finger that pressed Cancel twice. A sheet that closes has a guard of its own.
   const settled = useSettledPress(null);
   // The sheet that had the focus was closed by the page. The opening can be gone too, and then it is the one that the Tab key goes to.
-  useEffect(() => {
-    if (!lost) return;
-    (section.current?.querySelector<HTMLElement>(`[data-opening="${lost}"]`) ?? section.current?.querySelector<HTMLElement>('[data-opening][tabindex="0"]'))?.focus();
-  }, [lost, section]);
+  const giveFocus = useEffectEvent((opening: string) => {
+    (section.current?.querySelector<HTMLElement>(`[data-opening="${opening}"]`) ?? section.current?.querySelector<HTMLElement>('[data-opening][tabindex="0"]'))?.focus({ preventScroll: onPhoto });
+  });
+  useEffect(() => { if (lost) giveFocus(lost); }, [lost]);
   useEffect(() => {
     if (at) return;
     const timer = setTimeout(() => setQuiet(false), QUIET_MS);
@@ -145,7 +151,8 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, refused
     const [one, two] = shortWords(other) === words ? [wineWords(bottle.bottle), wineWords(other.bottle)] : [words, shortWords(other)];
     change([move(bottle, to), move(other, addressOf(bottle))], `${one} and ${two} changed places.`);
   }
-  function press(to: Opening) {
+  function press(to: Opening, seenOnPhoto = false) {
+    setOnPhoto(seenOnPhoto);
     onSeen();
     const row = unit.rows[to.row - 1];
     if (!moving || isDeep(row)) {
@@ -196,33 +203,41 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, refused
     return { words: said.words, more: stale ? "Loading the slots…" : undefined, button: said.undo ? undo : null };
   }
   const now = at || quiet ? null : notice();
+  /** A margin at the top would show below the bar while that has no height. */
+  const gap = onPhoto ? "" : "mt-md";
   const single = unit.rows.filter(({ holds }) => holds === 1).length;
+  const help = <p className="text-control text-ink-soft">Press a slot to see what is in it, or to put a bottle there. Row 1 is at the top, and column 1 on the left.</p>;
+  /** With the keyboard it is the slot with the focus that has to be seen. What is typed in a sheet, or closes it, leaves the photo where it is. */
+  function onKeys({ target }: KeyboardEvent) {
+    if (!(target as Element).closest("dialog")) setOnPhoto(false);
+  }
 
   return (
-    <section ref={section} className={`${CARD} min-w-0`} aria-labelledby="slots-title" onClickCapture={settled}>
+    <section ref={section} className={`${CARD} min-w-0`} aria-labelledby="slots-title" onClickCapture={settled} onKeyDownCapture={onKeys}>
       <h2 id="slots-title" className="font-serif text-subheading">Slots</h2>
-      <div ref={bar} className={styles.bar}>
+      <div ref={bar} className={cn(styles.bar, onPhoto && styles.over)}>
         {/* Always there, so that a screen reader hears the words arrive, and only the new ones. */}
         <div role="status" aria-atomic="false">
           {now ? (
-            <div className={`mt-md flex flex-wrap items-center justify-between gap-x-sm gap-y-xs rounded-md p-sm text-control ${now.strong ? "bg-surface-inverse text-on-inverse" : "border border-rule bg-surface-raised"}`}>
+            <div className={`${gap} flex flex-wrap items-center justify-between gap-x-sm gap-y-xs rounded-md p-sm text-control ${now.strong ? "bg-surface-inverse text-on-inverse" : "border border-rule bg-surface-raised"}`}>
               <div className="min-w-0 flex-1 basis-48 wrap-anywhere"><p tabIndex={-1} data-why="" className="outline-none">{now.words}</p>{now.more ? <p>{now.more}</p> : null}</div>
               {now.button}
             </div>
           ) : null}
         </div>
-        {at || !trouble ? null : <div className="mt-md">{trouble}</div>}
+        {at || !trouble ? null : <div className={gap}>{trouble}</div>}
       </div>
       <div className="mt-md grid gap-md">
         {/* One of these stands here, so the slots move as little as they can. */}
-        {moving ? (single === 0 ? null : <p className="text-control text-ink-soft">{single < unit.rows.length ? "In a slot for one bottle, two bottles change places." : "If there is a bottle already, the two change places."}</p>)
+        {onPhoto ? help : moving ? (single === 0 ? null : <p className="text-control text-ink-soft">{single < unit.rows.length ? "In a slot for one bottle, two bottles change places." : "If there is a bottle already, the two change places."}</p>)
           : now && !(stale && !said) ? null : found ? <p className="text-control font-medium wrap-anywhere">{wineWords(found.bottle)} is in {slotName(unit.rows, found)}. That slot is lit.</p> : wanted ? (
             <p ref={gone} tabIndex={-1} className="text-control font-medium outline-none">The bottle you looked for isn’t in here any more. <Link href={storageHref(cellar.tenantId)} onClick={guarded(storageHref(cellar.tenantId))} className="underline focus-ring">Look for it again</Link></p>
-          ) : <p className="text-control text-ink-soft">Press a slot to see what is in it, or to put a bottle there. Row 1 is at the top, and column 1 on the left.</p>}
+          ) : help}
         <SlotGrid
           label={`Slots of ${unit.name}`} rows={unit.rows} show={show} onPress={press} waiting={waiting}
-          focus={focus}
+          focus={focus} still={onPhoto}
         />
+        {unit.photo ? <PhotoWithSlots opened={opened} photo={unit.photo} lit={moving ?? found} onPress={(to) => { if (!waiting) press(to, true); }} onGone={() => setOnPhoto(false)} /> : null}
       </div>
       {at ? (
         <OpeningSheet

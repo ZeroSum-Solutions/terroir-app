@@ -41,6 +41,8 @@
 
 /* What is said about the slots, over them while they scroll. It leaves the shell's words about a lost connection free, which stick there too on all but the shortest screens. */
 .bar { position: sticky; top: 12px; z-index: 10; }
+/* While the person works on the photo, which lies below the slots, words that come and go don't move it. */
+.over { height: 0; }
 @media (min-height: 481px) { :global(html:has(.shell-content > [data-offline])) .bar { top: calc(112px + var(--safe-top)); } }
 
 /* What is in one opening: from the bottom on a phone, in the middle on a wider screen. */

@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import type { Row } from "@/domains/pilot/storage/port";
 import { cn } from "@/lib/utils";
@@ -24,10 +24,10 @@ export type GridFocus = { at: Opening; turn: number };
  * An opening that is gone leaves the focus to the one that the Tab key goes to. The scroll that comes with the focus leaves an opening
  * partly under the row numbers, so it is a second step.
  */
-function focusOn(grid: HTMLElement | null, opening: string) {
+function focusOn(grid: HTMLElement | null, opening: string, still = false) {
   const target = grid?.querySelector<HTMLElement>(`[data-opening="${opening}"]`) ?? grid?.querySelector<HTMLElement>('[tabindex="0"]');
   target?.focus({ preventScroll: true });
-  target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (!still) target?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 const closest = (columns: number[], to: number) => columns.reduce((best, column) => (Math.abs(column - to) < Math.abs(best - to) ? column : best));
 /** The column numbers stand above the first row, above each row that has another number of openings, and again every ten rows. */
@@ -38,10 +38,11 @@ const NUMBERS_EVERY = 10;
  * the ends of the row. A wide unit scrolls sideways, and the row numbers stay in view. `rowPress` makes the numbers buttons too, and
  * `gaps` shows the places without an opening, both for the page that changes the rows. While it is `waiting`, a press does nothing and
  * the focus stays. What sticks to the top of the screen gives its height as `--under`, and the opening with the focus stays clear of it.
+ * While it is `still`, the page doesn't scroll to an opening that `focus` names.
  */
-export function SlotGrid({ label, rows, show, onPress, rowPress, gaps = false, focus = null, disabled = false, waiting = false }: {
+export function SlotGrid({ label, rows, show, onPress, rowPress, gaps = false, focus = null, still = false, disabled = false, waiting = false }: {
   label: string; rows: readonly Row[]; show: (at: Opening) => OpeningLook; onPress: (at: Opening) => void;
-  rowPress?: { selected: number; onSelect: (row: number) => void }; gaps?: boolean; focus?: GridFocus | null; disabled?: boolean; waiting?: boolean;
+  rowPress?: { selected: number; onSelect: (row: number) => void }; gaps?: boolean; focus?: GridFocus | null; still?: boolean; disabled?: boolean; waiting?: boolean;
 }) {
   const grid = useRef<HTMLDivElement>(null);
   const [stop, setStop] = useState<Opening>(focus?.at ?? { row: 1, column: rowPress ? 0 : 1 });
@@ -57,7 +58,8 @@ export function SlotGrid({ label, rows, show, onPress, rowPress, gaps = false, f
   const tab = { row, column: closest(openings(row), stop.column) };
 
   const wanted = focus && `${focus.at.row}/${focus.at.column} ${focus.turn}`;
-  useLayoutEffect(() => { if (wanted) focusOn(grid.current, wanted.split(" ")[0]); }, [wanted]);
+  const goTo = useEffectEvent((opening: string) => focusOn(grid.current, opening, still));
+  useLayoutEffect(() => { if (wanted) goTo(wanted.split(" ")[0]); }, [wanted]);
 
   function move(event: KeyboardEvent) {
     // With one of these it is a shortcut of the browser, such as Alt and the left arrow for the page before.
