@@ -71,6 +71,8 @@ export function appEnvironment(status, origin) {
     SUPABASE_SERVICE_ROLE_KEY: status.SERVICE_ROLE_KEY,
     NEXT_PUBLIC_APP_URL: origin,
     ACTIVE_RESTAURANT_COOKIE_SECRET: randomBytes(32).toString("hex"),
+    // New at every start, so a visitor is asked for their age again after a restart.
+    TERROIR_AGE_COOKIE_SECRET: randomBytes(32).toString("hex"),
   };
 }
 

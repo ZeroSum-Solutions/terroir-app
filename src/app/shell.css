@@ -93,4 +93,4 @@ html:has(.shell-content > [data-offline]) { scroll-padding-block-start: calc(112
 }
 .app-shell:not(:has(.shell-workspace)) .shell-content { padding-block-end: 24px; }
 .app-shell:not(:has(.shell-tabs)) .shell-content { padding-block-end: 24px; }
-@media (forced-colors: active) { .shell-tabs a[aria-current="page"] { outline: 2px solid CanvasText; outline-offset: -3px; } .shell-venue-select { opacity: 0; } }
+@media (forced-colors: active) { .shell-tabs a[aria-current="page"]:not(:focus-visible) { outline: 2px solid CanvasText; outline-offset: -3px; } .shell-venue-select { opacity: 0; } }
