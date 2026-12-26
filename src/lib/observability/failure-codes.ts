@@ -10,6 +10,8 @@ export const FAILURE_CODES = [
   "UPSTREAM_ABORTED", "UPSTREAM_TIMEOUT",
   /** An answer or a stored row that did not match its schema. */
   "DATA_SHAPE_INVALID",
+  /** A consumer route that its lane has not connected yet (`src/lib/pilot/not-ready.ts`). */
+  "NOT_READY",
 ] as const;
 export type FailureCode = (typeof FAILURE_CODES)[number];
 

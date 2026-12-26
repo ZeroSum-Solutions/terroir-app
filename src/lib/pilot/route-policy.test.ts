@@ -371,6 +371,19 @@ it("admits one method on each exact purchasing, brief, open-age, chat list, loss
   }
 });
 
+it.each([
+  "age", "bottles", "clubs", "feed", "inbox", "label", "learn", "market", "media", "people", "producers", "reviews",
+  "safety", "storage", "story", "wines",
+])("admits only GET and POST on the one consumer route of %s", (name) => {
+  const path = `/api/pilot/${name}`;
+  for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+    expect(classifyPilotRoute(path, method), `${method} ${path}`).toBe(["GET", "POST"].includes(method) ? "candidate-api" : "denied");
+  }
+  for (const variant of [path + "/", path.toUpperCase(), path + "/export", path + ".json", path + "s"]) {
+    for (const method of ["GET", "POST"]) expect(classifyPilotRoute(variant, method), `${method} ${variant}`).toBe("denied");
+  }
+});
+
 it("admits only the exact account page, account read and password change", () => {
   for (const [path, allowed] of [["/api/pilot/account", "GET"], ["/api/pilot/account/password", "POST"]]) {
     for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
