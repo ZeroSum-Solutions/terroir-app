@@ -5,7 +5,7 @@
 // for this checkout's port that started during the run and lost its parent. Every one is remembered by pid AND start time, so a pid that another
 // program reuses is never killed.
 import { spawnSync } from "node:child_process";
-import { readlinkSync } from "node:fs";
+import { readFileSync, readdirSync, readlinkSync } from "node:fs";
 
 import { pidAlive } from "../db/lock.mjs";
 import { CANDIDATE, REPO_ROOT } from "./candidate-target.mjs";
@@ -72,6 +72,24 @@ export function workingDirectory(pid) {
   return /^n(\/.*)$/m.exec(result.stdout ?? "")?.[1] ?? null;
 }
 
+/**
+ * The same from /proc, for IPv4. lsof 4.95 on Linux leaves out a process whose name opens a bracket and never closes it,
+ * and Linux cuts the name of Next's server to `next-server (v1`.
+ */
+function procListeners(port) {
+  const listening = readFileSync("/proc/net/tcp", "utf8").split("\n").map((line) => line.trim().split(/\s+/))
+    .filter(([, local, , state]) => state === "0A" && Number.parseInt(local.split(":")[1], 16) === port);
+  const sockets = new Set(listening.map((columns) => `socket:[${columns[9]}]`));
+  const holds = (pid) => {
+    try {
+      return readdirSync(`/proc/${pid}/fd`).some((fd) => {
+        try { return sockets.has(readlinkSync(`/proc/${pid}/fd/${fd}`)); } catch { return false; }
+      });
+    } catch { return false; }
+  };
+  return sockets.size === 0 ? [] : readdirSync("/proc").filter((name) => /^\d+$/.test(name) && holds(name)).map(Number);
+}
+
 /** The pids that listen on a TCP port. Throws when that cannot be told. */
 export function portListeners(port) {
   const result = spawnSync("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"], {
@@ -79,7 +97,8 @@ export function portListeners(port) {
   });
   // lsof exits 1 with no output when nothing listens.
   if (result.error || (result.status !== 0 && (result.status !== 1 || result.stderr))) throw new Error(`what listens on port ${port} could not be read`);
-  return result.stdout.split("\n").filter(Boolean).map(Number);
+  const pids = result.stdout.split("\n").filter(Boolean).map(Number);
+  return pids.length === 0 && process.platform === "linux" ? procListeners(port) : pids;
 }
 
 /** The TCP ports a process listens on, or null when that cannot be read. */
