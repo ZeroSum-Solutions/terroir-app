@@ -18,10 +18,12 @@ export type NoSession = { ended: boolean; error: AuthFailure | null };
  * not 502, because the client asks again after a 502, and the person would wait most of a minute. A real 502 stays one.
  */
 async function readable(response: Response): Promise<Response> {
-  const text = await response.clone().text();
+  // A failure whose words break off is one without words. A success that does is a lost answer, and the client asks again.
+  const text = await response.clone().text().catch((error: unknown) => { if (response.ok) throw error; return ""; });
   let answer: unknown = null;
   try { answer = JSON.parse(text); } catch { /* Not JSON, so not an object either. */ }
-  return typeof answer === "object" && answer !== null ? response : Response.json({}, { status: Math.max(500, response.status) });
+  if (typeof answer === "object" && answer !== null) return response;
+  return Response.json({}, { status: response.status > 500 && response.status < 600 ? response.status : 500 });
 }
 
 /**
@@ -41,7 +43,9 @@ export async function pinSession(): Promise<PinnedSession | NoSession> {
   /** The status of Auth's last answer to the step under way, or null when it was not asked. */
   let status: number | null = null;
   const send: typeof fetch = async (input, init) => {
-    const response = await readable(await fetch(input, init));
+    const answer = await fetch(input, init);
+    status = answer.status;
+    const response = await readable(answer);
     status = response.status;
     return response;
   };

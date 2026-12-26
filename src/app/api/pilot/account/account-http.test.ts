@@ -21,6 +21,8 @@ const RENEW = "POST token?grant_type=refresh_token";
 const page = (status: number) => () => new Response("<html>blocked</html>", { status });
 /** An answer with no object in it, which says nothing about the sign-in. */
 const nothing = (status: number) => () => Response.json(null, { status });
+/** A failure that breaks off while its words are read. */
+const cutOff = (status: number) => () => new Response(new ReadableStream({ start: (body) => body.error(new TypeError("cut off")) }), { status });
 const unreachable = () => { throw new TypeError("transport detail"); };
 
 function request(body: unknown = typed, requestOrigin: string | null = origin, address = "192.0.2.1") {
@@ -77,7 +79,7 @@ describe("who is signed in", () => {
   });
 
   it("keeps the person signed in when Auth throttles or fails a renewal, and names the failure", async () => {
-    for (const reply of [refusal(429), refusal(500), refusal(400), page(400), page(401), refusal(403), page(404), refusal(400, "request_timeout"), refusal(400, "user_banned"), nothing(200), nothing(400)]) {
+    for (const reply of [refusal(429), refusal(500), refusal(400), page(400), page(401), refusal(403), page(404), refusal(400, "request_timeout"), refusal(400, "user_banned"), nothing(200), nothing(400), cutOff(400)]) {
       noteFailure.mockClear(); await signInAs(alice); rewriteCookie({ expires_at: secondsFromNow(30) }); replies.set(RENEW, reply);
       expect((await accountResponse()).status).toBe(503);
       expect(signedInCookie()).toBe(true); expect(written).toEqual([]); expect(noteFailure).toHaveBeenCalledOnce();
