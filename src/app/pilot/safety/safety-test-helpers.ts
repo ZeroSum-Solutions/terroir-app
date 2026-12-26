@@ -22,10 +22,11 @@ const answered = (answer: SafetyAnswer<unknown>, body: (value: unknown) => unkno
  */
 export function pretendSafety(signedIn: string | null = bo) {
   let ids = 9000;
-  const safety = new FakeSafety(() => Date.parse("2026-12-26T12:00:00Z"), () => uuid(++ids));
+  const time = { now: Date.parse("2026-12-26T12:00:00Z") };
+  const safety = new FakeSafety(() => time.now, () => uuid(++ids));
   for (const [accountId, handle] of [[ana, "ana_test"], [bo, "bo_test"]]) safety.join({ accountId, memberId: member(accountId), handle, displayName: handle });
   safety.put({ ...post, writer: member(ana), text: "First words" });
-  const server = { safety, signedIn, sent: [] as SafetyRequest[], next: [] as (Answer | Promise<Answer>)[], reads: [] as string[], nextRead: [] as (Response | undefined | Promise<undefined> | (() => Promise<undefined>))[] };
+  const server = { safety, time, signedIn, sent: [] as SafetyRequest[], next: [] as (Answer | Promise<Answer>)[], reads: [] as string[], nextRead: [] as (Response | undefined | Promise<undefined> | (() => Promise<undefined>))[] };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
     if (url === "/api/pilot/account") return server.signedIn === null ? new Response(null, { status: 401 }) : Response.json({ accountId: server.signedIn, email: null });
     if (init.method === undefined) {

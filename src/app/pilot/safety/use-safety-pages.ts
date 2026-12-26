@@ -14,15 +14,18 @@ type PagedQuery<V extends PagedView> = { view: V } & (V extends "desk" ? { state
 /** A list is its own page. A case has pages of reports, and the rest of it comes with each. */
 export type RowOf<V extends PagedView> = V extends "case" ? SafetyRead<"case">["reports"]["rows"][number]
   : SafetyRead<Exclude<V, "case">>["rows"][number];
+/** Names a row for good, wherever it stands in its list. */
+export const rowKey = (row: RowOf<PagedView>) => ("item" in row ? `${row.item.kind} ${row.item.id}` : "memberId" in row ? row.memberId : "decisionId" in row ? row.decisionId : row.reportId);
 type Held<Row, Value> = { asked: string; rows: Row[]; next: string | null; pages: number; value: Value };
 type Task = "all" | "older";
 /** How often one read of a case starts over because somebody decided on it in the meantime. */
 const RESTARTS = 3;
+const RESTLESS = { code: "unknown", words: "This case keeps changing, so we couldn’t load all of it. Try again in a moment." } as const;
 export type SafetyPages<Row, Value = unknown> = {
   /** Null until the first read has answered. */ rows: Row[] | null;
   /** The newest answer as it came. */ value: Value | null;
   more: boolean; task: Task | null; problem: { task: Task; code: Refused["code"]; words: string } | null;
-  /** Reads it again, or what comes after it, and answers with the first of the new rows. */ read: (task: Task) => Promise<Row | null>;
+  /** Reads it again, or what comes after it, and answers with the first row that was not there before. */ read: (task: Task) => Promise<Row | null>;
   /** Takes out a row that the server has just let go. */ drop: (gone: (row: Row) => boolean) => void;
 };
 
@@ -63,34 +66,38 @@ export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accoun
     setTask(kind);
     setProblem(null);
     const mine = shown.current?.asked === asked ? shown.current : null;
-    const had = kind === "older" ? mine?.rows.length ?? 0 : 0;
+    const had = new Set(kind === "older" ? mine?.rows.map(rowKey) : []);
     // The reports of a case are read from the start each time, because a decision may have closed the ones above.
     const before = kind === "older" && !asked.includes('"item"') ? mine : null;
     const until = kind === "older" ? (mine?.pages ?? 0) + 1 : Math.max(1, mine?.pages ?? 1);
     let [rows, next, pages] = [before?.rows ?? [], before?.next ?? null, before?.pages ?? 0];
+    const fail = ({ code, words }: Pick<Refused, "code" | "words">) => {
+      reading.current = null;
+      if (code !== "unknown") keep(null);
+      setProblem({ task: kind, code, words });
+      setTask(null);
+      return null;
+    };
     let value: SafetyRead<V>, state: string | null = null, restarts = 0;
     try {
       for (;;) {
         const sent = await readSafety({ ...JSON.parse(asked), ...(next === null ? {} : { after: next }) } as SafetyQuery, accountId, stop.signal);
         if (stop.signal.aborted) return null;
         recheck(sent.ok ? null : sent.code);
-        if (!sent.ok) {
-          reading.current = null;
-          if (sent.code !== "unknown") keep(null);
-          setProblem({ task: kind, code: sent.code, words: sent.words });
-          setTask(null);
-          return null;
-        }
+        if (!sent.ok) return fail(sent);
         value = sent.value as SafetyRead<V>;
         const page = ("copies" in sent.value ? sent.value.reports : sent.value) as { rows: RowOf<V>[]; next: string | null };
         const now = "copies" in sent.value ? JSON.stringify([sent.value.seen.decisions, sent.value.seen.suspensions]) : null;
-        if (state !== null && now !== state && restarts < RESTARTS) {
+        if (state !== null && now !== state) {
           // The rows of the pages before would show reports as open that the decision has closed.
+          if (restarts === RESTARTS) return fail(RESTLESS);
           [rows, next, pages, state, restarts] = [[], null, 0, null, restarts + 1];
           continue;
         }
         state = now;
-        [rows, next, pages] = [[...rows, ...page.rows], page.next, pages + 1];
+        // A case that was closed and reported again has moved down, so it can come a second time.
+        const come = new Set(page.rows.map(rowKey));
+        [rows, next, pages] = [[...rows.filter((row) => !come.has(rowKey(row))), ...page.rows], page.next, pages + 1];
         if (next === null || pages >= until) break;
       }
     } catch {
@@ -100,7 +107,7 @@ export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accoun
     reading.current = null;
     keep({ asked, rows, next, pages, value });
     setTask(null);
-    return rows[had] ?? null;
+    return rows.find((row) => !had.has(rowKey(row))) ?? null;
   }, [asked, accountId, keep, recheck]);
 
   useEffect(() => {

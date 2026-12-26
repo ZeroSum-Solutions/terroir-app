@@ -50,6 +50,14 @@ async function decide(decision: Decision, item: ReportedItem = post) {
 }
 const rows = () => [...document.querySelectorAll("li")].map((row) => (row.textContent ?? "").replace(/[\u2068\u2069]/g, ""));
 const comeBack = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
+/** As a press does in a browser: the button has the focus first, and it goes with the button. */
+const pressAndWait = async (label: string) => { button(label).focus(); await click(button(label)); await settle(); };
+/** Opens or closes the photos, as a browser does and the test page does not. */
+const unfold = (open: boolean) => act(async () => {
+  const photos = document.querySelector("details")!;
+  photos.open = open;
+  photos.dispatchEvent(new Event("toggle"));
+});
 /** Fifty-five people report the post, which is more than one page. */
 async function manyReports() {
   for (let n = 10; n < 65; n += 1) {
@@ -86,6 +94,62 @@ describe("the list of cases", () => {
     await settle();
     expect([document.activeElement, link.isConnected, link.getAttribute("aria-current")]).toEqual([link, true, "page"]);
     expect(page.textContent).toContain("There are no decided cases here.");
+  });
+
+  /** Sixty posts are reported, one every ten minutes, as nobody may report more in an hour. */
+  async function manyCases() {
+    for (let n = 0; n < 60; n += 1) {
+      const item = { kind: "post" as const, id: uuid(800 + n) };
+      server.safety.put({ ...item, writer: member(ana), text: `Post ${n}` });
+      server.time.now += 600_000;
+      await run(server.safety, bo, report(item));
+    }
+  }
+  const links = () => [...document.querySelectorAll("li a")].map((link) => Number(link.getAttribute("href")!.slice(-3)) - 800);
+
+  it("shows a case once when it was closed and reported again, and goes on at one that is new", async () => {
+    await manyCases();
+    await open();
+    expect(links()).toEqual(Array.from({ length: 50 }, (_, n) => n));
+    for (const n of [0, 7]) {
+      const item = { kind: "post" as const, id: uuid(800 + n) };
+      await decide({ action: "dismiss" }, item);
+      server.time.now += 600_000;
+      await run(server.safety, bo, report(item, "Again"));
+    }
+    // One of them comes before every case that is new.
+    await decide({ action: "dismiss" }, { kind: "post", id: uuid(850) });
+    await pressAndWait("Show later cases");
+    expect(links()).toEqual([1, 2, 3, 4, 5, 6, ...Array.from({ length: 42 }, (_, n) => n + 8), ...Array.from({ length: 9 }, (_, n) => n + 51), 0, 7]);
+    expect(document.activeElement?.querySelector("a")?.getAttribute("href")).toContain(uuid(851));
+  });
+
+  it("keeps the reader’s place when there is nothing further down, or it can’t be read", async () => {
+    await manyCases();
+    await open();
+    server.nextRead = [new Response(null, { status: 502 })];
+    await pressAndWait("Show later cases");
+    expect([alertText(), document.activeElement?.textContent]).toEqual([expect.stringContaining("We couldn’t load this."), "Try again"]);
+    for (let n = 50; n < 60; n += 1) await decide({ action: "dismiss" }, { kind: "post", id: uuid(800 + n) });
+    await pressAndWait("Try again");
+    expect([links().length, alertText()]).toEqual([50, null]);
+    expect(document.activeElement?.querySelector("a")?.getAttribute("href")).toContain(uuid(849));
+  });
+
+  it("goes on at a case that is new, also when ones that were shown before come first", async () => {
+    await manyCases();
+    await open();
+    // Every case that was further down is closed, and two from above are reported again before a new one.
+    for (let n = 50; n < 60; n += 1) await decide({ action: "dismiss" }, { kind: "post", id: uuid(800 + n) });
+    for (const n of [3, 4, 58]) {
+      const item = { kind: "post" as const, id: uuid(800 + n) };
+      if (n < 50) await decide({ action: "dismiss" }, item);
+      server.time.now += 600_000;
+      await run(server.safety, bo, report(item, "Again"));
+    }
+    await pressAndWait("Show later cases");
+    expect(links().slice(-3)).toEqual([3, 4, 58]);
+    expect(document.activeElement?.querySelector("a")?.getAttribute("href")).toContain(uuid(858));
   });
 
   it("shows no case any more once the person is no moderator", async () => {
@@ -125,8 +189,12 @@ describe("a case", () => {
     const page = await open(caseOf(post));
     expect(document.activeElement?.textContent).toBe("Post by \u2068ana_test\u2069");
     expect([...page.querySelectorAll("blockquote")].map((copy) => copy.textContent)).toEqual(["Changed words", "First words"]);
+    // Nothing of a photo is asked for before somebody wants to see it, and it stays once it is there.
+    expect([page.querySelector("details")?.open, page.querySelectorAll("img").length]).toEqual([false, 0]);
+    await unfold(true);
     expect([...page.querySelectorAll("img")].map((image) => image.getAttribute("src"))).toEqual([uuid(40), uuid(41)].map((id) => `/api/pilot/media?id=${id}`));
-    expect(page.querySelector("details")?.open).toBe(false);
+    await unfold(false);
+    expect(page.querySelectorAll("img")).toHaveLength(2);
     expect(page.textContent).toContain("“Look at\nthis”");
     expect(page.textContent).not.toMatch(/bo_test/);
   });
@@ -135,11 +203,15 @@ describe("a case", () => {
     server.safety.find(post)!.photoIds = [uuid(40), uuid(41)];
     await run(server.safety, bo, report());
     const page = await open(caseOf(post));
+    await unfold(true);
     await act(async () => { page.querySelector("img")!.dispatchEvent(new Event("error")); });
-    expect(page.querySelector("details")!.textContent).toContain("Reported photo 1 of 2 can’t be shown right now.");
+    expect(page.querySelector("details [role=status]")!.textContent).toBe("Reported photo 1 of 2 can’t be shown right now.");
     expect([...page.querySelectorAll("img")].map((image) => image.alt)).toEqual(["Reported photo 2 of 2"]);
-    await click(button("Try again"));
+    await pressAndWait("Try again");
     expect(page.querySelectorAll("img")).toHaveLength(2);
+    // The button is gone, and the reader is where the photo comes.
+    expect(document.activeElement?.contains(page.querySelector("img"))).toBe(true);
+    expect(document.activeElement).not.toBe(document.body);
   });
 
   it("says when there are more versions than it shows", async () => {
@@ -236,6 +308,46 @@ describe("a case", () => {
     expect(page.textContent).toContain("Warned the person");
     expect(rows().filter((row) => /Open$/.test(row))).toEqual([]);
     expect(rows().filter((row) => /Closed$/.test(row))).toHaveLength(55);
+  });
+
+  it("keeps the case as it was, and says so, when somebody decides each time it is read further", async () => {
+    await manyReports();
+    const page = await open(caseOf(post));
+    const before = rows();
+    const warned = async () => { await decide({ action: "warn", rule: "spam" }); return undefined; };
+    server.nextRead = Array.from({ length: 20 }, (_, n) => (n % 2 ? warned : undefined));
+    await pressAndWait("Show later reports");
+    expect(alertText()).toBe("This case keeps changing, so we couldn’t load all of it. Try again in a moment.");
+    expect([rows(), page.textContent?.includes("Warned the person")]).toEqual([before, false]);
+    server.nextRead = [];
+    await pressAndWait("Try again");
+    expect([alertText(), rows().filter((row) => /Closed$/.test(row)).length, rows().filter((row) => /Open$/.test(row)).length]).toEqual([null, 55, 0]);
+  });
+
+  it("keeps the reader’s place when the case could not be loaded, and gives it to the case", async () => {
+    await run(server.safety, bo, report());
+    server.nextRead = [new Response(null, { status: 502 })];
+    const page = await open(caseOf(post));
+    const late = Promise.withResolvers<undefined>();
+    server.nextRead = [late.promise];
+    await pressAndWait("Try again");
+    expect([document.activeElement?.textContent, page.contains(document.activeElement)]).toEqual(["All casesLoading…", true]);
+    await act(async () => late.resolve(undefined));
+    await settle();
+    expect(document.activeElement).toBe(page.querySelector("h2"));
+  });
+
+  it("leaves the focus where the person has gone while the case was loading", async () => {
+    await run(server.safety, bo, report());
+    const late = Promise.withResolvers<undefined>();
+    server.nextRead = [late.promise];
+    const page = await open(caseOf(post));
+    const back = page.querySelector("a")!;
+    back.focus();
+    await act(async () => late.resolve(undefined));
+    await settle();
+    expect(page.textContent).toContain("First words");
+    expect([document.activeElement, back.textContent]).toEqual([back, "All cases"]);
   });
 
   it("offers to try again when it could not load, and reads it again on a return to the tab", async () => {

@@ -85,7 +85,7 @@ function Reports({ accountId, check }: { accountId: string; check: number }) {
   return (
     <SafetyList
       title="Your reports" about="What you reported, and what came of it." empty="You haven’t reported anything." older="Show earlier reports"
-      list={list} rowKey={(row) => row.reportId}
+      list={list}
     >
       {(row) => (
         <>
@@ -105,7 +105,7 @@ function Notices({ accountId, check }: { accountId: string; check: number }) {
     <SafetyList
       title="Decisions about you" empty="There are none."
       about="If a moderator hides something you wrote, warns you or suspends you, it is listed here. What is decided about a club, an event, a lesson or a page is not."
-      older="Show earlier decisions" list={list} rowKey={(row) => row.decisionId}
+      older="Show earlier decisions" list={list}
     >
       {(row) => (
         <>

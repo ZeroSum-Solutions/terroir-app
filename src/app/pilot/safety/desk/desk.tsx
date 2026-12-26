@@ -54,7 +54,7 @@ function Cases({ state, accountId, check }: { state: keyof typeof VIEWS; account
             </Link>
           ))}
         </nav>
-        <SafetyList title={title} empty={empty} older={older} list={list} rowKey={(row) => `${row.item.kind} ${row.item.id}`}>
+        <SafetyList title={title} empty={empty} older={older} list={list}>
           {(row) => (
             <>
               <Link href={caseUrl(row.item)} className="inline-flex min-h-11 min-w-11 items-center font-medium underline wrap-anywhere focus-ring">{caseTitle(row)}</Link>
