@@ -138,7 +138,7 @@ export {
 } from "./pilot-fresh-teardown";
 
 // Exported here because a live suite must import this file (scripts/local/live-suite-admission.mjs).
-export { createPilotMembers, type MemberName, type PilotMembers } from "./pilot-fresh-members";
+export { MEMBER_NAMES, createPilotMembers, type MemberName, type PilotMembers } from "./pilot-fresh-members";
 
 export {
   FRESH_CANDIDATE,

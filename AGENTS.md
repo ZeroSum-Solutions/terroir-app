@@ -146,7 +146,7 @@ This section is the short form. The plan holds the full lists and wins if the tw
   `supabase/`, `src/adapters/`, `src/app/api/`, `src/lib/` and `src/proxy.ts`; dependencies, gates and CI;
   anything that touches sign-in, permissions, stock, listing prices or offers; the join, moderation desk and producer team screens;
   `src/app/pilot/collection/`; and all work by lanes P, S and L13 (Market).
-  Never land it from a thread: post "ready for review" with the commit, the commands and their results.
+  Never land it from a thread: post "ready for review" with the full commit id, the commands and their results.
   The local lead reviews and lands it.
 - A change that is both, or fits neither, is protected.
 

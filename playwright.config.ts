@@ -55,7 +55,10 @@ export default defineConfig({
     external: ["**/scripts/local/candidate-target.mjs"],
   },
   testDir: "./e2e",
-  testMatch: ["pilot-scope.test.ts", "pilot-receiving.test.ts", "pilot-proposal-receiving.test.ts"],
+  testMatch: [
+    "pilot-scope.test.ts", "pilot-receiving.test.ts", "pilot-proposal-receiving.test.ts",
+    "pilot-people.test.ts", "pilot-storage.test.ts", "pilot-inbox.test.ts", "pilot-clubs.test.ts", "pilot-market.test.ts",
+  ],
   // A leftover test.only would run one test and leave the others out of the report.
   forbidOnly: true,
   reporter: failOnSkippedTests

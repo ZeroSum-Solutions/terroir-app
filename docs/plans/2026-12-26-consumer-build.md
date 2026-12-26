@@ -86,7 +86,7 @@ Today a collector's wine gets its own private random identity. So restaurant and
 
 ## 3. Lanes
 
-**Path rule.** "Set `x`" means `src/domains/pilot/x/`, `src/adapters/pilot/x/`, `src/app/pilot/x/`, `src/app/api/pilot/x/` and `e2e/pilot-x.test.ts`. CI already lints the `src` folders. An `e2e` file runs only if P has registered it, and P registers five: `people`, `storage`, `inbox`, `clubs` and `market`. Each lane has one new API route, and its `POST` takes every command: create, change and delete. Existing routes stay as they are. The proxy uses exact paths for pages and new routes, so ids go in the query (`/pilot/wines?id=`).
+**Path rule.** "Set `x`" means `src/domains/pilot/x/`, `src/adapters/pilot/x/`, `src/app/pilot/x/`, `src/app/api/pilot/x/` and `e2e/pilot-x.test.ts`. CI already lints the `src` folders. An `e2e` file runs only if P has registered it, and P has registered five: `people`, `storage`, `inbox`, `clubs` and `market`. Run one with `pnpm verify:phase e2e/pilot-x.test.ts`; `e2e/two-people.ts` gives a test two signed-in people, and `e2e/sound-page.ts` checks a page at three widths. Each lane has one new API route, and its `POST` takes every command: create, change and delete. Existing routes stay as they are. The proxy uses exact paths for pages and new routes, so ids go in the query (`/pilot/wines?id=`).
 
 **Protected** in the table names the reason a lane's rules and adapters need the lead's review. Section 4 says which slices that covers.
 
@@ -307,6 +307,14 @@ Each lane has at most one open pull request. At most three protected pull reques
 | 2 | S lands `conversations` to `wine_watches`. L8 and L10 to L15 connect real data | up to 17 | Chat, producers, clubs, market, story and lessons pass the block matrix |
 | 3 | Fitted rack, slot suggestions, 3D viewer, consumer home, invented data, accessibility and full journeys | 6 to 8 | The definition of done passes on a fresh clone |
 
+**L4 to L15 start early.** They need not wait for the end of Wave 0. Until `member_reads` is on `main`, these rules hold for them:
+
+- They may write `port.ts`, `fake.ts`, port tests, domain rules, screens against the fake and demo data. They may not write a migration outside S's queue, a real adapter, a connected route, or anything to a database. A lane asks S for its tables by handing over its port.
+- A lane's first pull request is its port alone, small, with its fake and tests. The ports that other lanes read from go first. The coordinator keeps the order, because the limit of three protected pull requests is for all lanes together.
+- Screens can use P's switch for the fakes, which is on `main`. A lane lands the screens in its own folder itself.
+- If a new thread can't install, run tests or run the gates on its machine, that lane stops and tells the owner. The full check of a fresh machine with the database still comes after `member_reads`.
+- No usage credits and no paid services. When the plan's usage limit is reached, open pull requests are finished first: S, P, L1, L2, L3, then the rest.
+
 Any lane may build in Wave 1, but no write adapter for shared content merges until L2's adapter is on `main`. The database enforces this too: content commands call the safety helpers.
 
 ### How a cloud thread works
@@ -316,9 +324,10 @@ Any lane may build in Wave 1, but no write adapter for shared content merges unt
 3. One slice, one pull request, under about 500 hand-written lines. Report generated lines separately.
 4. Open the pull request ready for review, because cloud threads cannot change a draft to ready. Do that only once your checks pass. No tool or model names in commits or the pull request text.
 5. **Ordinary** means only `fake.ts`, screens, styles, display helpers, their tests and docs inside your own lane. Screens show people's text as text, never as HTML. When an agent that did not write it finds no open problem and CI is green, land it yourself with `node scripts/local/land-slice.mjs`. It needs a branch named `cloud/<lane>-<slice>`, refuses other lanes' files and the protected paths it can tell by name, then runs `land`. A pass is not proof that a change is ordinary. `entry.ts` is ordinary once P has added it. Tests of rules are protected.
-6. **Protected** means every `port.ts` (it is a schema request), every other file under `src/domains/pilot/` except `fake.ts` and its test (these are the rules), and anything touching sign-in, permissions, stock, listing prices or offers, `supabase/`, `src/adapters/`, `src/app/api/`, `src/proxy.ts`, `src/lib/`, dependencies, gates or CI, the join, moderation desk and producer team screens, `src/app/pilot/collection/`, and all of P, S and Market. Never land these. Say "ready for review" in your thread with the commit, the commands you ran and their results. The local lead reviews with a second model, re-runs the live database tests and lands.
+6. **Protected** means every `port.ts` (it is a schema request), every other file under `src/domains/pilot/` except `fake.ts` and its test (these are the rules), and anything touching sign-in, permissions, stock, listing prices or offers, `supabase/`, `src/adapters/`, `src/app/api/`, `src/proxy.ts`, `src/lib/`, dependencies, gates or CI, the join, moderation desk and producer team screens, `src/app/pilot/collection/`, and all of P, S and Market. Never land these. Say "ready for review" in your thread with the full commit id, the commands you ran and their results. The local lead merges nothing protected before that line, reviews with a second model, re-runs the live database tests and lands.
 7. After a second failed review, close the pull request and cut a smaller slice.
 8. If you are blocked, say what you need in one line, then take the next slice in your lane that does not need it.
+9. Browser tests need the machine's own browser under the name that this repository's Playwright looks for. Link it once: `mkdir -p ~/.cache/ms-playwright && ln -s /opt/pw-browsers/ffmpeg-1011 ~/.cache/ms-playwright/ && ln -s /opt/pw-browsers/chromium_headless_shell-1243 ~/.cache/ms-playwright/chromium_headless_shell-1217`. Never add a browser download to the repository's scripts.
 
 ## 5. Shared-file rules
 

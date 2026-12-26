@@ -37,6 +37,10 @@ export function fakeStack(home: string) {
   const hooks = {
     /** Throw to fail an owner write (after it is logged). */
     sql: (_sql: string): void => undefined,
+    /** Runs before each owner read. */
+    query: (_sql: string): void => undefined,
+    /** Auth makes the accounts under this id instead of the one asked for. */
+    otherId: undefined as string | undefined,
     /** Return an error status to fail one Auth deletion. */
     deleteStatus: (_id: string): number => 200,
     /** Runs after each successful create, with its 1-based number. */
@@ -58,6 +62,8 @@ export function fakeStack(home: string) {
   let authReads = 0;
   let created = 0;
   let witnesses = 0;
+
+  const restaurantsOf = (user: string) => [...db.restaurants].filter(([, row]) => row.member === user).map(([id]) => id);
 
   /** The record check's three modelled mismatches; raises like the real DO block. */
   function recordCheck(sql: string): void {
@@ -96,7 +102,10 @@ export function fakeStack(home: string) {
     }
     const ids = [...sql.matchAll(/'([0-9a-f-]{36})'::uuid/g)].map(([, id]) => id);
     if (sql.includes("public.open_member_signup(id)")) for (const id of ids) db.announced.add(id);
-    if (sql.startsWith("DELETE FROM member_internal.accounts a")) for (const id of ids) if (!db.users.has(id)) db.announced.delete(id);
+    if (sql.includes("DELETE FROM member_internal.accounts a")) {
+      for (const [, id, email] of sql.matchAll(/\('([0-9a-f-]{36})'::uuid, '([^']+)'\)/g)) if (db.users.get(id) === email && !db.joined.has(id) && restaurantsOf(id).length === 0) db.users.delete(id);
+      for (const id of ids) if (!db.users.has(id)) db.announced.delete(id);
+    }
     const group = sql.match(/INSERT INTO public\.operating_groups \(id, name\) VALUES\n  \('([^']+)'/);
     if (group) db.groups.add(group[1]);
     const ungroup = sql.match(/DELETE FROM public\.operating_groups WHERE id = '([^']+)'/);
@@ -116,6 +125,7 @@ export function fakeStack(home: string) {
 
   function runQuery(_target: unknown, sql: string): string[] {
     log.queries.push(sql);
+    hooks.query(sql);
     if (sql.startsWith("DO $record_check$")) {
       recordCheck(sql);
       return [];
@@ -127,7 +137,18 @@ export function fakeStack(home: string) {
     }
     const grant = sql.match(/^SELECT revoked_at IS NULL FROM public\.scope_grants\s+WHERE id = '([^']+)'::uuid AND actor_id = '[^']+'::uuid$/);
     if (grant) return [db.revokedGrants.has(grant[1]) ? "f" : "t"];
-    if (sql.startsWith("SELECT a.auth_user_id FROM public.actors a")) return [...db.joined].filter((id) => sql.includes(id));
+    if (sql.startsWith("SELECT 'actor', a.auth_user_id")) {
+      // Each part of the statement answers for its own table, and only for the ids and emails it names.
+      const part = (start: string) => sql.split("\n").find((line) => line.includes(start)) ?? "";
+      const byId = (line: string, ids: Iterable<string>) => [...ids].filter((id) => /\bu\.id IN|\ba\.a\w+_id IN/.test(line) && line.includes(`'${id}'::uuid`));
+      const people = (line: string) => [...db.users].filter(([id, email]) => byId(line, [id]).length > 0 || (line.includes("u.email IN") && line.includes(`'${email}'`))).map(([id]) => id);
+      const actors = part("SELECT 'actor', a.auth_user_id FROM public.actors a WHERE a.auth_user_id IN (");
+      const users = part("SELECT 'account', u.id FROM auth.users u WHERE ");
+      const venues = part("SELECT 'restaurant', m.restaurant_id FROM public.memberships m JOIN auth.users u ON u.id = m.user_id WHERE ");
+      const announced = part("SELECT 'announcement', a.account_id FROM member_internal.accounts a WHERE a.account_id IN (");
+      return [...byId(actors, db.joined).map((id) => `actor|${id}`), ...people(users).map((id) => `account|${id}`),
+        ...people(venues).flatMap(restaurantsOf).map((id) => `restaurant|${id}`), ...byId(announced, db.announced).map((id) => `announcement|${id}`)];
+    }
     const byEmail = sql.match(/^SELECT u\.id FROM auth\.users u WHERE u\.email = '([^']+)'$/);
     if (byEmail) return [...db.users].filter(([, email]) => email === byEmail[1]).map(([id]) => id);
     const groupRow = sql.match(/^SELECT 1 FROM public\.operating_groups WHERE id = '([^']+)'::uuid$/);
@@ -184,7 +205,7 @@ export function fakeStack(home: string) {
       const status = hooks.createStatus(created);
       if (status !== 200) return json({ msg: "create failed" }, status);
       const body = JSON.parse(String(init?.body)) as { id?: string; email: string; app_metadata?: object; user_metadata?: { restaurant_name: string } };
-      const id = body.id ?? uuid("8000", created);
+      const id = hooks.otherId ?? body.id ?? uuid("8000", created);
       if (body.app_metadata) db.marks.set(id, body.app_metadata);
       if (!hooks.authElsewhere) {
         db.users.set(id, body.email);
@@ -215,6 +236,7 @@ export function fakeStack(home: string) {
       const status = hooks.deleteStatus(deletion[1]);
       if (status !== 200) return json({ msg: "delete failed" }, status);
       db.users.delete(deletion[1]);
+      db.joined.delete(deletion[1]); // actors.auth_user_id is ON DELETE SET NULL (0152)
       for (const row of db.restaurants.values()) if (row.member === deletion[1]) row.member = null;
       return json({ id: deletion[1] });
     }
