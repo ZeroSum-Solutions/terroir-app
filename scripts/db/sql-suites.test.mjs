@@ -353,6 +353,19 @@ test("rollback takes one version of its list, and sends down, seed, up and check
   assert.ok(script.startsWith("BEGIN;") && script.endsWith("ROLLBACK;"));
 });
 
+test("a round trip of a member migration first empties each table that a down file refuses over, and no other round trip does", () => {
+  const { ROLLBACK_ROUNDTRIP_MIGRATIONS: pairs, roundtripScript } = runner;
+  const text = (file) => readFileSync(join(REPO_ROOT, file), "utf8");
+  for (const pair of pairs) {
+    if (pair.name < "0198") { assert.equal(pair.clear, undefined, pair.name); continue; }
+    const guards = [pair.down, ...(pair.unwind ?? [])].map((file) => /do \$\$begin[^$]*_DOWN_REQUIRES_/.exec(text(file))?.[0] ?? "");
+    const guarded = guards.flatMap((guard) => [...guard.matchAll(/ from ((?!storage\.)[\w.]+)/g)].map(([, table]) => table));
+    assert.deepEqual(guarded.filter((table) => !new RegExp(`[ ,]${table}[ ,]`).test(pair.clear)), [], pair.name);
+    const script = roundtripScript(pair, CLUSTER), at = script.indexOf(pair.clear);
+    assert.ok(at > 0 && at < script.indexOf(text(pair.unwind?.[0] ?? pair.down)), pair.name);
+  }
+});
+
 test("forward and rollback refuse a history without file text before any suite, and take it only with the flag", () => {
   const rows = expectedHistory(forwardMigrations(join(REPO_ROOT, "supabase/migrations")));
   const legacy = JSON.stringify(rows.map(([version, name]) => [version, name, null, null]));

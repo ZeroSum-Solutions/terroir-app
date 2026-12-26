@@ -225,8 +225,19 @@ reset role;
 select is(pg_temp.profile(1)||'; '||pg_temp.profile(3),'rosa closed, rosa_two closed; rory closed, rory_two Rory Test open','the new profile is closed only where the account goes');
 
 -- An account that is deleted takes its open profile along; one that is only turned off does not.
+-- Nobody finds or opens the profile of an actor that is turned off, also when it is open to everyone.
+create function pg_temp.seen(k text) returns text language plpgsql as $$
+declare id uuid:=pg_temp.member(2);
+begin
+ perform pg_temp.as_user(10);
+ return case k when 'read' then public.read_member_profile(id)->>'detail' when 'visitor' then public.public_member_profile(id)->>'detail'
+  when 'search' then case when 'rosalind'=any(pg_temp.found('rosalind')) then 'full' else 'PEOPLE_NOT_FOUND' end end;
+exception when insufficient_privilege then return sqlerrm;end $$;
+update public.member_profiles p set audience='everyone' where p.member_id=pg_temp.member(2);
+select is(pg_temp.seen(k),'full','before it is turned off: '||k) from unnest(array['read','search','visitor']) k;
 update public.actors a set disabled_at=now() where a.auth_user_id=pg_temp.account(2);
 select is(pg_temp.profile(2),'rosalind Rosalind Test open','turned off');
+select is(pg_temp.seen(k),'PEOPLE_NOT_FOUND','turned off, and still open to everyone: '||k) from unnest(array['read','search','visitor']) k;
 select pg_temp.come_back(1,61,'rosa_three');
 update public.member_profiles p set audience='everyone' where p.handle='rosa_three';
 select is((select member_internal.profile_access(null,p.member_id) from public.member_profiles p where p.handle='rosa_three'),'full','everyone reads this page');
@@ -246,10 +257,13 @@ select is((select array_agg(p.proname order by p.proname) from pg_proc p where p
  array['disable_actor_with_account','end_with_account']::name[],'the two triggers run with their owner''s rights');
 -- The down file deletes the answers that these commands stored. 0199's looks for profiles only, and closing also answers
 -- somebody who never joined.
-select is((select array_agg(r.kind) from member_internal.requests r where not exists(select 1 from public.member_profiles p where p.actor_id=r.actor_id)),array['delete_account'],'closing left an answer for somebody without a profile');
+create function pg_temp.answers() returns text[] language sql as $$ select array_agg(distinct concat(r.kind,case when p.actor_id is null then ' without a profile' end))
+ from member_internal.requests r join public.actors a on a.id=r.actor_id and a.auth_user_id::text like 'f1991000-%' left join public.member_profiles p on p.actor_id=a.id $$;
+select pg_temp.as_user(10);
+select public.confirm_member_age(pg_temp.key(92),true,'age-1','US'),public.set_member_consent(pg_temp.key(93),true,'membership-test-1'),public.save_member_profile(pg_temp.key(94),1,'Test','members');
+select is(pg_temp.answers(),array['confirm_age','delete_account','delete_account without a profile','join','save_profile','set_consent'],'an answer of every kind is there, one of somebody without a profile');
 delete from member_internal.requests where kind in ('confirm_age','save_profile','set_consent','delete_account');
-select is((select array_agg(distinct concat_ws(' ',r.kind,exists(select 1 from public.member_profiles p where p.actor_id=r.actor_id))) from member_internal.requests r),array['join t'],
- 'after the down file only joining has answers, each of somebody with a profile');
+select is(pg_temp.answers(),array['join'],'after the down file only joining has answers, each of somebody with a profile');
 -- A search gives 20 people at most.
 insert into auth.users(id,aud,role,email,created_at,updated_at) select pg_temp.account(100+i),'authenticated','authenticated','many-200-'||i||'@example.test',now(),now() from generate_series(1,21) i;
 set local role authenticated;
