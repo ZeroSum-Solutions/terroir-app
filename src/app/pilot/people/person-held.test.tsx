@@ -181,7 +181,11 @@ it("lets a report be read or finished when the person is gone meanwhile, and say
   await as(bo.account, { kind: "save_profile", expectedVersion: 2, displayName: "Bo Example", audience: "only_me" });
   await backToTab();
   expect([title(page), sheet(page)!.open]).toEqual(["Bo Example", true]);
+  server.onRead = fault;
   await act(async () => { sheet(page)!.close(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect([title(page), visible(page).includes("Try again")]).toEqual(["Profile", true]);
+  server.onRead = passOn;
+  await online();
   expect(visible(page)).toContain("We can't find that person");
 });
 

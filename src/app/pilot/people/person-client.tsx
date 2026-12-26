@@ -117,9 +117,9 @@ function Person({ id, reader, checkedRef, sure }: { id: string | null; reader: R
       const doubtful = asVisitor || (!sent.ok && sent.status === 401 && reader.kind === "signed-in");
       if (askWho(doubtful ? SIGNED_OUT : null)) return;
       if (sent.ok) { setShown(sent.data); setRefused(null); setBlocked(false); return; }
-      // An open sheet still tells what the reader did here, for instance that they blocked this person. The page goes once it is closed.
+      // An open sheet still tells what the reader did here, for instance that they blocked this person. The page goes once it is closed, also when it can't be read then.
       const sheet = sent.code === "PEOPLE_NOT_FOUND" ? part.current?.querySelector("dialog[open]") : null;
-      if (sheet) { sheet.addEventListener("close", readAgain, { once: true, signal: controller.signal }); return; }
+      if (sheet) { sheet.addEventListener("close", () => { setShown(null); readAgain(); }, { once: true, signal: controller.signal }); return; }
       // No answer keeps what is on screen, and with it anything typed there. A refusal ends it.
       if (!mayPass(sent)) setShown(null);
       // Before the age answer the age page opens, and it comes back here.
