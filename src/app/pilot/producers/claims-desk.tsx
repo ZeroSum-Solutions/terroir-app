@@ -11,7 +11,7 @@ import { focusIsFree } from "../safety/free-focus";
 import safety from "../safety/safety.module.css";
 import { SignedInOnly } from "../safety/signed-in-only";
 import { useSessionRevision } from "../setup/setup-api";
-import { DecideSheet } from "./claim-decisions";
+import { DecideSheet, EndSheet } from "./claim-decisions";
 import { OwnProblem } from "./own-problem";
 import { ProducerList } from "./producer-list";
 import { claimsHref, MANAGE, PersonName, placeWords, producerHref, ROLE_WORDS, Statement, when, type ClaimRow, type ClaimsState } from "./producer-words";
@@ -98,7 +98,9 @@ function Listed({ rows, list, empty, single, accountId, refresh, home, notes, on
   const [asked, setAsked] = useState<ClaimRow | null>(null);
   const keepFocus = useFocusHome(home);
   const { said, say, unsay } = useSaid();
-  const now = (id: string) => rows?.find(({ claimId }) => claimId === id) ?? null;
+  /** The claim as it is now. One that isn't in the rows may stand further down, where nobody has read yet. The waiting list only grows at its end. */
+  const now = (id: string) => rows?.find(({ claimId }) => claimId === id) ?? (list.more && asked?.state !== "waiting" ? asked : null);
+  const Sheet = asked?.state === "waiting" ? DecideSheet : EndSheet;
   return (
     <div onFocusCapture={keepFocus} className="grid gap-md">
       <SaidLine said={said} />
@@ -106,7 +108,7 @@ function Listed({ rows, list, empty, single, accountId, refresh, home, notes, on
         {(claim) => <Claim claim={claim} single={single} onAsk={() => { unsay(); setAsked(claim); }} />}
       </ProducerList>
       {asked ? (
-        <DecideSheet
+        <Sheet
           key={asked.claimId} opened={asked} now={now(asked.claimId)} accountId={accountId} onStale={refresh}
           note={notes[noteKey(asked)] ?? ""} onNote={(text) => onNotes({ ...notes, [noteKey(asked)]: text })}
           onClose={() => setAsked(null)} onDone={(text) => { setAsked(null); say(text); refresh(); }}
@@ -116,7 +118,7 @@ function Listed({ rows, list, empty, single, accountId, refresh, home, notes, on
   );
 }
 
-const ACTION: Partial<Record<ClaimRow["state"], string>> = { waiting: "Decide" };
+const ACTION: Partial<Record<ClaimRow["state"], string>> = { waiting: "Decide", accepted: "End the team", ended: "Take it away" };
 
 function Claim({ claim, single, onAsk }: { claim: ClaimRow; single: boolean; onAsk: () => void }) {
   const { page, hidden, person, state, at, decidedAt, team, statement, note, refusedBefore, claimsMade, othersWaiting } = claim;

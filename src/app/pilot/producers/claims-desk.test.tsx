@@ -134,7 +134,7 @@ describe("the moderators' list of claims", () => {
   });
 
   it("keeps the reason on the way through the lists and through a check without an answer, for that moderator and that decision alone", async () => {
-    await claims(ana);
+    const claimId = await claims(ana);
     server.signedIn = mod.accountId;
     const box = document.body.appendChild(document.createElement("div")), root = createRoot(box);
     const draw = async (state: "waiting" | "accepted", of: string | null) => { await act(async () => root.render(<ClaimsDesk state={state} of={of} />)); await settle(); };
@@ -152,6 +152,9 @@ describe("the moderators' list of claims", () => {
     await click(button("Try again")!);
     await settle();
     expect(await note()).toBe("Their site names them.");
+    await run(server.world, mod.accountId, { kind: "decide_claim", claimId, accept: true, note: "Fits.", claimsSeen: 1 });
+    await draw("accepted", null);
+    expect(await note("End the team")).toBe("");
     await draw("waiting", null);
     const cat = await server.world.join("cat_test"), other = (await run(server.world, bo.accountId, { kind: "add_page", name: "Cantina Esempio", country: "IT" })).pageId;
     await run(server.world, bo.accountId, { kind: "claim", pageId: other, statement: "Mine." });
