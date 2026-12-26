@@ -34,9 +34,12 @@ function Block({ memberId, accountId, onBlocked }: { memberId: string; accountId
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<Kind | null>(null);
   const [asked, setAsked] = useState<Kind | null>(null);
-  const { send, busy, problem, reset } = useSafetyCommand(accountId);
+  /** A block that never got an answer came before the mute. */
+  const [maybeBlocked, setMaybeBlocked] = useState(false);
+  const { send, busy, problem, code, reset } = useSafetyCommand(accountId);
 
   async function choose(kind: Kind) {
+    setMaybeBlocked(kind === "mute" && (maybeBlocked || (asked === "block" && code === "unknown")));
     setAsked(kind);
     if (await send({ kind, memberId })) setSaved(kind);
   }
@@ -44,6 +47,7 @@ function Block({ memberId, accountId, onBlocked }: { memberId: string; accountId
   function close() {
     setOpen(false);
     setSaved(null);
+    setMaybeBlocked(false);
     reset();
     if (saved === "block") onBlocked?.();
   }
@@ -58,6 +62,7 @@ function Block({ memberId, accountId, onBlocked }: { memberId: string; accountId
           {saved ? (
             <>
               <p className={styles.text}>{DONE[saved].text}</p>
+              {maybeBlocked ? <p className={styles.text}>We don’t know if your block before that was saved too. Your Safety page shows it.</p> : null}
               <div className={styles.actions}><PressButton onClick={close}>Close</PressButton></div>
             </>
           ) : (

@@ -6,7 +6,7 @@ import type { SafetyCommand, SafetyResult } from "@/domains/pilot/safety/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { recheckAccount } from "@/lib/pilot/page-account";
 
-import { sendSafety } from "./safety-api";
+import { sendSafety, type Refused } from "./safety-api";
 
 /**
  * Sends one command at a time. A report or a decision keeps its key until an answer proves it, so sending the same again
@@ -15,7 +15,7 @@ import { sendSafety } from "./safety-api";
  */
 export function useSafetyCommand(accountId: string) {
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Refused | null>(null);
   const kept = useRef<{ command: string; operationKey: string } | null>(null);
   const sending = useRef(false);
 
@@ -35,7 +35,7 @@ export function useSafetyCommand(accountId: string) {
       kept.current = null;
       return sent.value;
     }
-    setProblem(sent.words);
+    setProblem(sent);
     if (sent.code === ACCOUNT_CHANGED || sent.code === "SETUP_AUTH_REQUIRED") recheckAccount();
     return null;
   }
@@ -46,5 +46,5 @@ export function useSafetyCommand(accountId: string) {
     setProblem(null);
   }
 
-  return { send, busy, problem, reset };
+  return { send, busy, problem: problem?.words ?? null, code: problem?.code ?? null, reset };
 }
