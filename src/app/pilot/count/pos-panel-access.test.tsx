@@ -6,6 +6,7 @@ import { SALES_REFUSED } from "./pos-api";
 import { StockWorkspaceLoader } from "../service/stock-workspace";
 import { shortRef } from "../service/service-words";
 import { actorUserId,scope,workspace,observe,observation } from "@/domains/pilot/pos/fixtures.test-helper";
+import { MAY_BE_SENT } from "./pos-saved-edits";
 import { STOCK_TOO_LARGE_MESSAGE } from "@/domains/custody/stock-read";
 import { beginPosOperation,emptyPosDraft,posKey } from "@/domains/pilot/pos/recovery";
 vi.mock("motion/react",()=>{const element=(tag:string)=>function MockMotion(props:Record<string,unknown>){const{children,initial:_i,layout:_l,layoutId:_id,layoutDependency:_d,animate:_a,transition:_t,whileTap:_w,...dom}=props;return createElement(tag,dom,children as ReactNode);};return{motion:{button:element("button"),section:element("section"),span:element("span")}};});
@@ -193,6 +194,93 @@ describe("saved sales edits this device can't read",()=>{
  it("still holds the person for an edit that isn't saved",async()=>{
   await mount();await click("Enter a sale by hand");onStorage("setItem").mockImplementation(()=>{throw new Error("full");});
   await fill("Till record number","Synthetic-78");expect(leaves()).toBe(false);expect(labels()).not.toContain(LEAVE);
+ });
+});
+describe("a damaged sales record kept on this device",()=>{
+ const ASK="Keep a copy and start a new sales record",YES="Yes, keep a copy and start a new sales record";
+ const backups=()=>Object.keys(localStorage).filter(name=>name.startsWith(`${key}:damaged:`));
+ it("offers a way out that keeps a copy, then takes new sales edits",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();expect(labels()).toContain(ASK);expect(container.textContent).toContain("The sales record saved on this device is damaged");
+  await click(ASK);expect(localStorage.getItem(key)).toBe("corrupt");expect(backups()).toEqual([]);
+  await click(YES);expect(backups()).toHaveLength(1);expect(localStorage.getItem(backups()[0])).toBe("corrupt");expect(localStorage.getItem(key)).toBeNull();
+  expect(labels()).not.toContain(ASK);expect(labels()).not.toContain("Leave without sales edits");expect(labels()).toContain("Enter a sale by hand");
+  await click("Enter a sale by hand");await fill("Till record number","Synthetic-90");expect(JSON.parse(localStorage.getItem(key)!).draft.sourceEventId).toBe("Synthetic-90");expect(leaves()).toBe(true);
+ });
+ it("can be declined, and then changes nothing",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();await click(ASK);const write=onStorage("setItem");await click("Cancel");
+  expect(write).not.toHaveBeenCalled();expect(localStorage.getItem(key)).toBe("corrupt");expect(labels()).toContain(ASK);
+ });
+ it("is not offered when the browser's storage can't be read, which keeps the old words and button",async()=>{
+  onStorage("getItem").mockImplementation(()=>{throw new Error("unavailable");});await mount();
+  expect(labels()).not.toContain(ASK);expect(labels()).toContain("Try saving sales edits again");expect(container.textContent).toContain("This device can’t save your sales edits, so nothing can be sent.");expect(container.textContent).not.toContain("is damaged");
+ });
+ it("leaves the record where it was when the copy can't be written",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();await click(ASK);
+  onStorage("setItem").mockImplementation(()=>{throw new Error("full");});await click(YES);
+  expect(localStorage.getItem(key)).toBe("corrupt");expect(backups()).toEqual([]);expect(labels()).toContain(ASK);expect(labels()).toContain("Leave without sales edits");expect(container.textContent).toContain("nothing was changed");
+ });
+ it("keeps the warning about a sale that may have been sent",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();expect(container.textContent).toContain(MAY_BE_SENT);await click(ASK);await click(YES);expect(container.textContent).toContain("A copy of the damaged sales record is kept on this device");
+ });
+ it("reads the sales list again after setting a record aside, and keeps the notice",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();const calls=()=>vi.mocked(fetch).mock.calls.length;
+  await click(ASK);const before=calls();await click(YES);
+  expect(calls()).toBeGreaterThan(before);expect(container.textContent).toContain("A copy of the damaged sales record is kept on this device");expect(container.textContent).toContain("Check your sales records");
+ });
+ it("drops the control and says nothing changed when another tab already fixed the record",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();await click(ASK);localStorage.removeItem(key);await click(YES);
+  expect(backups()).toEqual([]);expect(container.textContent).toContain("nothing was changed");expect(labels()).not.toContain(ASK);expect(labels()).toContain("Enter a sale by hand");
+ });
+ it("reads the sales list again when another tab already fixed the record, and keeps the warning until that read works",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();await click(ASK);localStorage.removeItem(key);
+  const calls=()=>vi.mocked(fetch).mock.calls.length;const before=calls();status=500;await click(YES);
+  expect(calls()).toBeGreaterThan(before);expect(container.textContent).toContain("couldn’t be loaded");expect(container.textContent).toContain(MAY_BE_SENT);
+  status=200;await click("Try loading sales records again");
+  expect(container.textContent).not.toContain(MAY_BE_SENT);expect(labels()).toContain("Enter a sale by hand");
+ });
+ it("drops the warning at once when the read after another tab's fix works",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();await click(ASK);localStorage.removeItem(key);
+  const before=vi.mocked(fetch).mock.calls.length;await click(YES);
+  expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(before);expect(container.textContent).not.toContain(MAY_BE_SENT);
+ });
+ it("still offers the way out after the last change is dropped from an unreadable saved record",async()=>{
+  await mount();await click("Enter a sale by hand");const write=onStorage("setItem").mockImplementation(()=>{throw new Error("full");});
+  await fill("Till record number","Synthetic-91");write.mockRestore();localStorage.setItem(key,"corrupt");await click("Use what is saved");
+  expect(labels()).toContain("Drop my last change");await click("Drop my last change");
+  expect(labels()).toContain(ASK);
+ });
+ const entry=()=>container.querySelector<HTMLInputElement>('[aria-label="Till record number"]');
+ const fixed={...allowed,observations:[{...observation,sourceEventId:"Register-sale-99"}]};
+ const older={...allowed,period:{...allowed.period,latest:false}};
+ it("keeps the warning and the lock when the read after setting aside fails, until a read works",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();await click(ASK);status=500;await click(YES);
+  expect(container.textContent).toContain("couldn’t be loaded");expect(container.textContent).toContain(MAY_BE_SENT);
+  await click("Enter a sale by hand");expect(entry()?.disabled).toBe(true);
+  status=200;answer=fixed;await click("Try loading sales records again");
+  expect(container.textContent).not.toContain(MAY_BE_SENT);expect(container.textContent).toContain("Register-sale-99");expect(entry()?.disabled).toBe(false);
+ });
+ it("keeps the warning when an older period is read while the latest sales could not be",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();await click(ASK);status=500;await click(YES);expect(container.textContent).toContain(MAY_BE_SENT);
+  status=200;answer=older;await click("Show older sales");
+  expect(container.textContent).toContain(MAY_BE_SENT);
+  answer=fixed;await click("Show the latest sales");expect(container.textContent).not.toContain(MAY_BE_SENT);
+ });
+ it("does not bring the warning back after the read it waited for worked",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();await click(ASK);await click(YES);expect(container.textContent).not.toContain(MAY_BE_SENT);
+  answer=older;await click("Show older sales");expect(container.textContent).not.toContain(MAY_BE_SENT);
+ });
+ it("reads the sales again, and shows what the other tab saved, when 'Try saving sales edits again' finds the record fixed",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();expect(container.textContent).not.toContain("Register-sale-99");
+  localStorage.removeItem(key);answer=fixed;await click("Try saving sales edits again");
+  expect(container.textContent).toContain("Register-sale-99");expect(container.textContent).not.toContain(MAY_BE_SENT);
+ });
+ it("keeps the warning and the lock when that read fails",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();localStorage.removeItem(key);status=500;await click("Try saving sales edits again");
+  expect(container.textContent).toContain(MAY_BE_SENT);await click("Enter a sale by hand");expect(entry()?.disabled).toBe(true);
+ });
+ it("says the record was already fixed, not that a copy could not be kept",async()=>{
+  localStorage.setItem(key,"corrupt");await mount();await click(ASK);localStorage.removeItem(key);await click(YES);
+  expect(container.textContent).toContain("already fixed in another tab");expect(container.textContent).not.toContain("couldn’t keep a copy");
  });
 });
 /** Whether the workspace menu may leave this screen. */
