@@ -87,3 +87,15 @@
 .corner:focus-visible { box-shadow: 0 0 0 6px var(--t-surface); }
 @media (prefers-reduced-motion: reduce) { .spot[data-lit] { animation: none; } }
 @media (forced-colors: active) { .spot[data-lit] { outline: 3px solid Highlight; } }
+
+/* A small picture of a unit. An opening is a part of its row's background, and a bin is as wide as it can be. */
+.model { display: flex; flex-direction: column; width: 100%; padding: 4px; border: 2px solid var(--t-edge); border-radius: 8px; background: var(--t-surface); forced-color-adjust: none; }
+.shelf {
+  position: relative; flex: 1 1 0; min-height: 0; background-size: calc(100% / var(--columns)) 100%;
+  background-image: radial-gradient(circle closest-side, var(--t-edge) 62%, transparent 72%);
+}
+.shelf[data-pile] { background-image: linear-gradient(to right, transparent 8%, var(--t-edge) 8% 92%, transparent 92%); border-block: 1px solid var(--t-surface); }
+/* Where a pixel of the screen is as large as an opening of a long row, none of them would hit a dot. */
+@media (max-resolution: 1.2dppx) { .shelf:not([data-pile]) { background-image: radial-gradient(circle closest-side, var(--t-edge) max(62%, 0.75px), transparent max(72%, 0.85px)); } }
+.none { position: absolute; inset-block: 0; translate: -50% 0; width: calc(100% / var(--columns)); background: var(--t-surface); }
+.light { position: absolute; z-index: 1; top: 50%; translate: -50% -50%; width: clamp(9px, 100% / var(--columns), 14px); aspect-ratio: 1; border-radius: 999px; background: var(--t-lit); }
