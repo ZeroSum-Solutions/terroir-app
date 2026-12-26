@@ -84,9 +84,17 @@ export function useStory({ wineId, editionId, onlyNew, accountId }: { wineId: st
     return () => { left = true; reading.current?.abort(); };
   }, [read]);
 
+  /** For a mark that is sent without reading again: nothing counts as new any more, and the entries on the page keep their label. */
+  function markRead(readTo: string) {
+    const open = shown.current;
+    if (!open?.watch || open.watch.readTo !== readTo) return;
+    shown.current = { ...open, watch: { ...open.watch, seenUntil: readTo, newCount: 0 } };
+    setHeld(shown.current);
+  }
+
   const now = held?.about === about ? held : null;
   const problem = refused?.about === about ? refused : null;
   // The watch is about the whole wine, so it stays while another vintage or only what is new is read.
   const known = held?.wine === wine ? held : null;
-  return { rows: now?.rows ?? null, more: now !== null && now.next !== null, isKnown: known !== null, watch: known?.watch ?? null, task, problem, read, again: () => setTurn((before) => before + 1), isBehind: turn !== settled, isUnread: known !== null && known.turn !== turn };
+  return { rows: now?.rows ?? null, more: now !== null && now.next !== null, isKnown: known !== null, watch: known?.watch ?? null, task, problem, read, again: () => setTurn((before) => before + 1), markRead, isBehind: turn !== settled, isUnread: known !== null && known.turn !== turn };
 }

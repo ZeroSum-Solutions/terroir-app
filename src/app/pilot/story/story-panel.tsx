@@ -8,7 +8,9 @@ import type { StoryCommand, StoryEntry, Watch } from "@/domains/pilot/story/port
 import { focusIsFree } from "../safety/free-focus";
 import type { WinePanelProps } from "../shell/wine-panels";
 import { StoryEntryView } from "./story-entry";
+import { readAfter, sendStory } from "./story-api";
 import styles from "./story.module.css";
+import { useSeen } from "./use-seen";
 import { entryKey, useStory } from "./use-story";
 import { useWatch } from "./use-watch";
 import { WatchBar } from "./watch-bar";
@@ -38,7 +40,7 @@ export function StoryPanel({ wineId, editionId, accountId }: WinePanelProps) {
   /** The last answer about older entries, with the first one it brought. */
   const [answered, setAnswered] = useState<{ first: StoryEntry | null } | null>(null);
   const [onlyNew, setOnlyNew] = useState(false);
-  const { rows, more, isKnown, watch, task, problem, read, again, isBehind, isUnread } = useStory({ wineId, editionId, onlyNew, accountId });
+  const { rows, more, isKnown, watch, task, problem, read, again, markRead, isBehind, isUnread } = useStory({ wineId, editionId, onlyNew, accountId });
   const { send, busy: sending, problem: refused } = useWatch(accountId ?? "");
   /** The last command that was or may have been carried out. */
   const [last, setLast] = useState<{ command: StoryCommand; isSaved: boolean } | null>(null);
@@ -76,7 +78,15 @@ export function StoryPanel({ wineId, editionId, accountId }: WinePanelProps) {
     const isOver = (before.current.hasButtons && !hasButtons) || (before.current.isMarking && !isMarking);
     if (isOver && focusIsFree(null, heading.current)) heading.current?.focus({ preventScroll: true });
     before.current = { hasButtons, isMarking };
-  }, [hasButtons, isMarking]);
+  });
+  // Silent: a mark that didn't arrive only shows the same things as new once more.
+  useSeen(list, rows, watch, (readTo) => {
+    if (accountId === null) return;
+    // Nobody pressed anything, so the reader stays where they are, unless the focus is on a button that goes now.
+    if (focusIsFree(null, heading.current)) before.current.hasButtons = false;
+    markRead(readTo);
+    readAfter(sendStory({ version: 1, accountId, operationKey: crypto.randomUUID(), command: { kind: "mark_read", wineId, readTo } }));
+  });
   const isClear = refused?.code === "unknown" && last !== null && (isBehind || isDone(last.command, watch));
 
   if (problem && SAID_BY_THE_PAGE.has(problem.why.code)) return null;
