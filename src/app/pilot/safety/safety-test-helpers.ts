@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useEffect, useState } from "react";
 import { vi } from "vitest";
 
 import { FakeSafety } from "@/domains/pilot/safety/fake";
@@ -85,4 +85,12 @@ export async function run(safety: FakeSafety, accountId: string, ...commands: Sa
 /** Lets every read that is on its way arrive. */
 export async function settle() {
   for (let i = 0; i < 4; i += 1) await act(async () => { await new Promise((done) => setTimeout(done)); });
+}
+
+/** Where a page starts, and the way to another place, for tests that put `useTestAddress` in place of `useSearchParams`. */
+export const testAddress = { where: "", go: (where: string): void => void where };
+export function useTestAddress() {
+  const [where, setWhere] = useState(testAddress.where);
+  useEffect(() => { testAddress.go = setWhere; }, []);
+  return new URLSearchParams(where);
 }

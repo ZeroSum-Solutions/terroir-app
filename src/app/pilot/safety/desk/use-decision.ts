@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { Decision, DecisionAction, Reason, SafetyRead } from "@/domains/pilot/safety/port";
 
@@ -12,8 +12,8 @@ type Case = SafetyRead<"case">;
 export type Days = 1 | 7 | 30 | null;
 /** `on` is the version of the case that the choice was made on. */
 type Draft = { action: DecisionAction | null; on: string | null; rule: Reason | ""; days: Days | undefined; note: string };
-/** The answer about a decision whose case had left the page before it came. */
-export type Left = { on: Case; action: DecisionAction; /** Null: it was saved. */ refused: Refused | null; /** One before it never got an answer. */ doubted: boolean };
+/** What became of one decision. */
+export type Outcome = { on: Pick<Case, "item" | "about" | "seen">; action: DecisionAction; /** Null: it was saved. */ refused: Refused | null; /** One before it never got an answer. */ doubted: boolean };
 const NO_DRAFT: Draft = { action: null, on: null, rule: "", days: undefined, note: "" };
 
 /** Answers that say this person may not have the case open any more. */
@@ -30,11 +30,12 @@ const NOT_YET = `${NO_ANSWER}. It was not saved when this case was last read.`;
  * in doubt. It outlasts the case on the page, which can be taken down and read again at any moment. A choice holds only for
  * the version of the case it was made on, so one press never decides about something that nobody has looked at.
  */
-export function useDecision({ found, accountId, onClosed, onSend, onSaved, onLeft }: {
+export function useDecision({ found, accountId, onClosed, onSend, onSaved, onOutcome }: {
   /** The case as it is on the page, or null while there is none to decide on. */ found: Case | null; accountId: string;
   /** This person may not have the case open any more. */ onClosed: (refused: Refused) => void; onSend: () => void;
   /** `made`: how many decisions the case has with this one. */ onSaved: (action: DecisionAction, made: number) => void;
-  /** Instead of the others. */ onLeft: (left: Left) => void;
+  /** Of each decision that was saved, and of one that still was not when the case left the page. `late`: the answer came after that. */
+  onOutcome: (outcome: Outcome, late: boolean) => void;
 }) {
   const [draft, setDraft] = useState(NO_DRAFT);
   /** The first version that was on the page since the last decision that was saved. */
@@ -43,17 +44,28 @@ export function useDecision({ found, accountId, onClosed, onSend, onSaved, onLef
   const [doubt, setDoubt] = useState<number | null>(null);
   /** The case that was on the page when the last refusal came: once another one is read, that refusal is no longer news. */
   const [refusedOn, setRefusedOn] = useState<Case | "the next one" | null>(null);
-  const sent = useRef<{ on: Case; action: DecisionAction } | null>(null);
+  /** The decision on its way. */
+  const sent = useRef<Pick<Outcome, "on" | "action"> | null>(null);
+  /** The last one that was not saved, or may not have been, for as long as the page says so. */
+  const unsaved = useRef<Outcome | null>(null);
   const left = useRef(false);
+  const tell = useRef(onOutcome);
+  useEffect(() => { tell.current = onOutcome; });
   useEffect(() => {
     left.current = false;
-    return () => { left.current = true; };
+    return () => {
+      left.current = true;
+      // An answer can come after the press on a link and before the next page is there, so nobody may have read it.
+      if (unsaved.current) tell.current(unsaved.current, false);
+    };
   }, []);
 
   const { send, busy, ...answer } = useSafetyCommand(accountId, (refused) => {
     if (sent.current === null) return;
     const { on, action } = sent.current;
-    if (left.current) return onLeft({ on, action, refused, doubted: doubt === on.seen.decisions });
+    sent.current = null;
+    unsaved.current = { on, action, refused, doubted: doubt === on.seen.decisions };
+    if (left.current) return tell.current(unsaved.current, true);
     if (refused.code === "unknown") setDoubt(on.seen.decisions);
     // The words of these stand in place of the case, and are no news about the one that comes after them.
     setRefusedOn(CLOSES.includes(refused.code) ? null : "the next one");
@@ -69,10 +81,13 @@ export function useDecision({ found, accountId, onClosed, onSend, onSaved, onLef
   async function decide(on: Case, reports: number, decision: Decision, note: string) {
     if (busy) return;
     const { action } = decision, made = on.seen.decisions + 1;
-    sent.current = { on, action };
+    sent.current = { on: { item: on.item, about: on.about, seen: on.seen }, action };
+    unsaved.current = null;
     onSend();
     if (!await send({ kind: "decide", item: on.item, decision, note, seen: { ...on.seen, reports } })) return;
-    if (left.current) return onLeft({ on, action, refused: null, doubted: false });
+    tell.current({ ...sent.current, refused: null, doubted: false }, left.current);
+    sent.current = null;
+    if (left.current) return;
     setDoubt(null);
     setDraft(NO_DRAFT);
     setOpened(null);
@@ -80,6 +95,8 @@ export function useDecision({ found, accountId, onClosed, onSend, onSaved, onLef
   }
 
   const later = found !== null && doubt !== null && doubt !== found.seen.decisions;
+  const seenSince = later || (doubt === null && readSince);
+  useLayoutEffect(() => { if (seenSince) unsaved.current = null; }, [seenSince, found]);
   function words(): string | null {
     if (doubt === null) return problem;
     // The same can still be sent again, under its key.

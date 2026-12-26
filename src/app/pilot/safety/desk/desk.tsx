@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { reportedItemSchema } from "@/domains/pilot/safety/port";
+import { reportedItemSchema, type ReportedItem } from "@/domains/pilot/safety/port";
 
 import { SafetyList } from "../safety-list";
 import { mayPass } from "../safety-api";
@@ -14,68 +14,72 @@ import { Moved, usePressGuard, useSettledPress } from "../settled-press";
 import { NotRead, SignedInOnly } from "../signed-in-only";
 import { useSafetyPages } from "../use-safety-pages";
 import { CaseView } from "./case-view";
-import { caseTitle, caseUrl, deskUrl, leftWords, reasonsWords, reportsWords, sameItem, STATE, type DeskState } from "./desk-words";
-import type { Left } from "./use-decision";
+import { caseTitle, caseUrl, deskUrl, newsOf, reasonsWords, reportsWords, sameItem, STATE, type DeskState } from "./desk-words";
+import type { Outcome } from "./use-decision";
 
 const VIEWS = {
   open: { label: "Open", title: "Open cases", empty: "Nothing waits for you.", older: "Show later cases" },
   decided: { label: "Decided", title: "Decided cases", empty: "There are no decided cases here.", older: "Show earlier cases" },
 } as const;
 
-type News = Left & { count: number; accountId: string };
+type Kept = Outcome & { count: number; accountId: string };
 
 /** The list of cases, or the one case that the address names. The server decides who may read either. */
 export function Desk() {
   const params = useSearchParams();
   const item = reportedItemSchema.safeParse({ kind: params.get("kind"), id: params.get("id") }).data;
   const state = params.get("state") === "decided" ? "decided" : "open";
-  /** What became of decisions whose case was left before the answer came. */
-  const [late, setLate] = useState<{ count: number; news: News[] }>({ count: 0, news: [] });
-  const isOpen = ({ on }: News) => sameItem(on.item, item);
+  /** What became of the decisions made here. `heard` grows with each answer that came late: what is on the page then may be out of date. */
+  const [{ heard, count, kept }, setOutcomes] = useState<{ heard: number; count: number; kept: Kept[] }>({ heard: 0, count: 0, kept: [] });
   const where = params.toString();
   const [shownAt, setShownAt] = useState(where);
   if (shownAt !== where) {
     setShownAt(where);
-    // What was saved is news until the next step. Anything else stays until its case is opened, or the person closes it.
-    setLate({ ...late, news: late.news.filter((one) => one.refused !== null && !isOpen(one)) });
+    // Whoever opens the case sees how it is.
+    setOutcomes({ heard, count, kept: kept.filter((one) => one.refused === null || !sameItem(one.on.item, item)) });
   }
-  const settledPress = useSettledPress(late);
+  const { moved, settledPress } = usePressGuard();
   const place = useRef<HTMLDivElement>(null);
-  function close(closed: News) {
+  function close(closed: Kept) {
     // The button that was pressed goes.
     place.current?.focus({ preventScroll: true });
-    setLate(({ count, news }) => ({ count, news: news.filter((one) => one !== closed) }));
+    setOutcomes((now) => ({ ...now, kept: now.kept.filter((one) => one !== closed) }));
   }
   return (
     <SignedInOnly why="Sign in to open the desk.">
-      {(accountId, check) => {
-        const mine = late.news.filter((one) => one.accountId === accountId), about = mine.filter(isOpen);
-        const words = (one: News) => <p className="font-semibold">{leftWords(one, item)}</p>;
-        const way = (one: News) => (isOpen(one) ? null : <Link href={caseUrl(one.on.item, "open")} className="inline-flex min-h-11 items-center font-semibold underline focus-ring">Open the case</Link>);
-        return (
-          <div ref={place} tabIndex={-1} className="focus-ring" onClickCapture={settledPress}>
-            <div role="status" className="text-control">
-              {mine.map((one) => (one.refused === null ? <div key={one.count} className="mb-md">{words(one)}{way(one)}</div> : null))}
-            </div>
-            <div className="mb-md grid gap-sm empty:hidden">
-              {mine.map((one) => (one.refused === null ? null : (
-                <div key={one.count} role="alert" className={`${styles.problem} text-control`}>
-                  {words(one)}
-                  <div className="mt-xs flex flex-wrap items-center gap-md">{way(one)}<PressButton onClick={() => close(one)}>Close</PressButton></div>
-                </div>
-              )))}
-            </div>
-            {item ? (
-              <CaseView
-                key={`${accountId} ${item.kind} ${item.id}`} item={item} from={state} accountId={accountId} check={`${check} ${about.at(-1)?.count}`}
-                made={Math.max(0, ...about.map(({ refused, on }) => (refused === null ? on.seen.decisions + 1 : 0)))}
-                onLeft={(left) => setLate(({ count, news }) => ({ count: count + 1, news: [...news, { ...left, count: count + 1, accountId }] }))}
-              />
-            ) : <Cases key={accountId} state={state} accountId={accountId} check={`${check} ${late.count}`} />}
-          </div>
-        );
-      }}
+      {(accountId, check) => (
+        <div ref={place} tabIndex={-1} className="focus-ring" onClickCapture={settledPress}>
+          <Unsaved news={newsOf(kept.filter((one) => one.accountId === accountId), item)} open={item} moved={moved} onClose={close} />
+          {item ? (
+            <CaseView
+              key={`${accountId} ${item.kind} ${item.id}`} item={item} from={state} accountId={accountId} check={check} heard={heard}
+              onOutcome={(outcome, late) => setOutcomes((now) => ({
+                heard: now.heard + (late ? 1 : 0), count: now.count + 1, kept: [...now.kept, { ...outcome, count: now.count, accountId }],
+              }))}
+            />
+          ) : <Cases key={accountId} state={state} accountId={accountId} check={`${check} ${heard}`} />}
+        </div>
+      )}
     </SignedInOnly>
+  );
+}
+
+/** Decisions that were not saved, or may not have been, and whose case was left. Each stays until its case is opened or the person closes it. */
+function Unsaved({ news, open, moved, onClose }: { news: { one: Kept; words: string }[]; open: ReportedItem | undefined; moved: () => void; onClose: (one: Kept) => void }) {
+  const said = news.map(({ words }) => words).join(" ");
+  useLayoutEffect(() => { moved(); }, [moved, said]);
+  return (
+    <div className="mb-md grid gap-sm empty:hidden">
+      {news.map(({ one, words }) => (
+        <div key={one.count} role="alert" className={`${styles.problem} text-control`}>
+          <p className="font-semibold">{words}</p>
+          <div className="mt-xs flex flex-wrap items-center gap-md">
+            {sameItem(one.on.item, open) ? null : <Link href={caseUrl(one.on.item, "open")} className="inline-flex min-h-11 items-center font-semibold underline focus-ring">Open the case</Link>}
+            <PressButton onClick={() => onClose(one)}>Close</PressButton>
+          </div>
+        </div>
+      ))}
+    </div>
   );
 }
 

@@ -1,90 +1,17 @@
-import { act, useState } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { describe, expect, it, vi } from "vitest";
 
-import { SAFETY_REFUSALS, type Decision, type ReportedItem } from "@/domains/pilot/safety/port";
-import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
-import { cleanup, click, mount } from "@/test/render";
+import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
+import { click } from "@/test/render";
 
-import { alertText, ana, bo, button, member, post, pretendSafety, run, settle, tap, type, uuid } from "../safety-test-helpers";
-import { Desk } from "./desk";
+import { alertText, ana, bo, button, member, post, run, settle, tap, type, uuid } from "../safety-test-helpers";
+import {
+  choices, choose, chosen, club, comeBack, decideTests, decisions, elsewhere, heading, justBack, labels, later, manyReports, mod, open, press, rule, rulings, save, server, slowDown, warn, why,
+} from "./decide-test-helpers";
 
-let address = "";
-let goTo: (item: ReportedItem | null) => Promise<void>;
-vi.mock("next/navigation", () => ({
-  useSearchParams: () => {
-    const [where, setWhere] = useState(address);
-    goTo = async (item) => {
-      await act(async () => setWhere(item ? `kind=${item.kind}&id=${item.id}` : ""));
-      await settle();
-    };
-    return new URLSearchParams(where);
-  },
-}));
+vi.mock("next/navigation", async () => ({ useSearchParams: (await import("../safety-test-helpers")).useTestAddress }));
 
-const mod = uuid(3);
-const club = { kind: "club" as const, id: uuid(710) };
-let server: ReturnType<typeof pretendSafety>;
-/** How far this clock is ahead of the real one. */
-let ahead = 0;
-
-beforeEach(async () => {
-  ahead = 0;
-  const real = performance.now.bind(performance);
-  vi.spyOn(performance, "now").mockImplementation(() => real() + ahead);
-  server = pretendSafety(mod);
-  server.safety.join({ accountId: mod, memberId: member(mod), handle: "mod_test", displayName: "Mod Test" });
-  server.safety.moderators.add(mod);
-  server.safety.put({ ...club, writer: member(ana), text: "Our club" });
-  for (const item of [post, club]) await run(server.safety, bo, { kind: "report", item, reason: "hate", note: null });
-});
-afterEach(async () => {
-  await cleanup();
-  window.dispatchEvent(new Event("terroir:session-changed"));
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
-
-async function open(item: ReportedItem = post) {
-  address = `kind=${item.kind}&id=${item.id}`;
-  const page = await mount(<Desk />);
-  await settle();
-  return page;
-}
-const why = () => document.querySelector("textarea")!;
-const choices = () => [...document.querySelectorAll("fieldset")][0].querySelectorAll("label");
-const choose = (label: string) => click([...document.querySelectorAll("label")].find((one) => one.textContent === label)!.querySelector("input")!);
-const rule = (value: string) => act(async () => {
-  const select = document.querySelector("select")!;
-  select.value = value;
-  select.dispatchEvent(new Event("change", { bubbles: true }));
-});
-const save = async () => {
-  await act(async () => { document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
-  await settle();
-};
-const justBack = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
-const comeBack = async () => { await justBack(); ahead += 500; };
-const press = async (label: string) => { await click(button(label)); await settle(); };
-/** What another moderator decides in the meantime. */
-async function elsewhere(decision: Decision, item: ReportedItem = post) {
-  const read = await server.safety.as(mod).read({ view: "case", item });
-  if (!read.ok) throw new Error(read.refusal);
-  await run(server.safety, mod, { kind: "decide", item, decision, note: "First.", seen: read.value.seen });
-}
-/** Fifty-five more people report the post, which is more than one page. */
-async function manyReports() {
-  for (let n = 10; n < 65; n += 1) {
-    server.safety.join({ accountId: uuid(n), memberId: member(uuid(n)), handle: `h${n}`, displayName: `Person ${n}` });
-    await run(server.safety, uuid(n), { kind: "report", item: post, reason: "threat", note: `Note ${n}` });
-  }
-}
-const rulings = async () => {
-  const read = await server.safety.as(mod).read({ view: "case", item: post });
-  return read.ok ? read.value.decisions.map(({ action }) => action) : [];
-};
-const labels = () => [...choices()].map((label) => label.textContent);
-const heading = () => document.querySelector("h2");
-const decisions = () => server.sent.map(({ command }) => (command.kind === "decide" ? command : null));
+decideTests();
 
 describe("a decision", () => {
   it("hides an item for a rule and a reason, and shows the case as it is then", async () => {
@@ -223,7 +150,6 @@ describe("a decision", () => {
   });
 
   const refusedOnce = () => Response.json({ code: "SETUP_AUTH_REQUIRED" }, { status: 401 });
-  const chosen = () => document.querySelectorAll("input:checked").length;
 
   it.each([["asks for it", "button"], ["was refused it for a moment", "refusal"]] as const)("drops the choice, and nothing else, when there is another decision once the moderator %s again", async (_when, how) => {
     const page = await open();
@@ -577,12 +503,6 @@ describe("a decision", () => {
     expect(pressed).toHaveBeenCalledOnce();
   });
 
-  const warn = async (note = "Be kind.") => {
-    await choose("Warn the person");
-    await rule("hate");
-    await type(why(), note);
-  };
-
   it("keeps no word of an earlier decision once another one is sent", async () => {
     const page = await open();
     await warn();
@@ -666,137 +586,9 @@ describe("a decision", () => {
     await choose("Suspend the person");
     expect([...document.querySelectorAll('input[type="radio"]')].map((one) => held(one, false))).toEqual(Array(8).fill(false));
     await warn();
-    ahead += 500;
+    later();
     await save();
     expect(server.sent).toHaveLength(1);
-  });
-
-  it.each([
-    ["saved", null, "was saved: warn the person."],
-    ["lost", "saved but lost", "got no answer, so it may have been saved."],
-    ["refused", Response.json({ code: "SAFETY_CASE_CHANGED" }, { status: 409 }), `was not saved. ${SAFETY_REFUSALS.SAFETY_CASE_CHANGED.message}`],
-  ] as const)("tells a moderator who has gone on to another case that a decision was %s", async (_what, answer, end) => {
-    for (const next of [club, null]) {
-      server.next = [];
-      const page = await open();
-      await warn(next ? "To a case." : "To the list.");
-      const late = Promise.withResolvers<typeof answer>();
-      server.next = [late.promise];
-      await save();
-      await goTo(next);
-      server.reads = [];
-      await act(async () => late.resolve(answer instanceof Response ? answer.clone() as never : answer));
-      await settle();
-      // Two cases can have the same title.
-      const words = next ? `Your decision about another case, “Post by \u2068ana_test\u2069”, ${end}` : `Your decision about “Post by \u2068ana_test\u2069” ${end}`;
-      expect(page.textContent).toContain(words);
-      expect([alertText()?.includes(words) ?? false, page.querySelector(`[role="${answer === null ? "status" : "alert"}"] a`)?.getAttribute("href")])
-        .toEqual([answer !== null, `/pilot/safety/desk?kind=post&id=${post.id}`]);
-      // The list still had the case as it was before.
-      expect(server.reads).toEqual(next ? [] : ["desk"]);
-      // What was not saved, or may not have been, stays until its case is opened.
-      await goTo(next ? null : club);
-      expect(page.textContent?.includes("Your decision about")).toBe(answer !== null);
-      await goTo(post);
-      await goTo(null);
-      expect(page.textContent).not.toContain("Your decision about");
-      await cleanup();
-    }
-  });
-
-  /** Sends what is filled in and goes to the list. The answer comes when the function it gives back is called. */
-  async function saveAndLeave() {
-    const late = Promise.withResolvers<null | Response | "saved but lost">();
-    server.next = [late.promise];
-    await save();
-    await goTo(null);
-    return async (answer: null | Response | "saved but lost") => { await act(async () => late.resolve(answer)); await settle(); };
-  }
-  const slowDown = () => Response.json({ code: "SAFETY_SLOW_DOWN" }, { status: 429 });
-  const news = () => [...document.querySelectorAll('[role="alert"] > p')].map((one) => (one.textContent ?? "").replace(/[\u2068\u2069]/g, ""));
-
-  it("keeps every piece of late news until the moderator has opened its case or closed it", async () => {
-    const page = await open();
-    await warn();
-    const first = await saveAndLeave();
-    await goTo(club);
-    await choose("Take no action");
-    await type(why(), "Fine.");
-    const second = await saveAndLeave();
-    await first("saved but lost");
-    await second(slowDown());
-    const [lost, refused] = ["Your decision about “Post by ana_test” got no answer, so it may have been saved.", `Your decision about “Club” was not saved. ${SAFETY_REFUSALS.SAFETY_SLOW_DOWN.message}`];
-    expect(news()).toEqual([lost, refused]);
-    // The second half of a double tap closes nothing.
-    ahead += 500;
-    await tap(button("Close"));
-    await tap(button("Close"));
-    expect(news()).toEqual([refused]);
-    expect(page.contains(document.activeElement)).toBe(true);
-    await goTo(post);
-    expect(news()).toEqual([`Your decision about another case, “Club”, was not saved. ${SAFETY_REFUSALS.SAFETY_SLOW_DOWN.message}`]);
-    await goTo(club);
-    expect(news()).toEqual([]);
-  });
-
-  it("looks again when the late news is about the case that was opened again, and says nothing that is not so any more", async () => {
-    const page = await open();
-    await choose("Hide it");
-    await rule("hate");
-    await type(why(), "Clear.");
-    const answer = await saveAndLeave();
-    await goTo(post);
-    await type(why(), "What I write now.");
-    why().focus();
-    // Even when the look gets no answer.
-    server.nextRead = [new Response(null, { status: 502 })];
-    await answer(null);
-    expect(page.textContent).toContain("Your earlier decision about this case was saved: hide it.");
-    expect(page.textContent).not.toMatch(/It is not hidden|\. Open|Open the case/);
-    expect(page.textContent).toContain("This case has changed since you opened it");
-    expect([document.activeElement, why().value]).toEqual([why(), "What I write now."]);
-    await press("Read the case again");
-    expect(page.textContent).toContain("It is hidden now.");
-    expect(why().value).toBe("What I write now.");
-  });
-
-  it("does not say that the person is suspended under the late news that this has ended", async () => {
-    await elsewhere({ action: "suspend", rule: "threat", days: null });
-    const page = await open();
-    await choose("End the suspension");
-    await type(why(), "Long enough.");
-    const answer = await saveAndLeave();
-    await goTo(post);
-    expect(page.textContent).toContain("This person is suspended");
-    await answer(null);
-    expect(page.textContent).toContain("Your earlier decision about this case was saved: end the suspension.");
-    expect(page.textContent).not.toContain("This person is suspended");
-  });
-
-  it("offers no link to the case that is open when the late news about it is not good", async () => {
-    const page = await open();
-    await warn();
-    const answer = await saveAndLeave();
-    await goTo(post);
-    await answer("saved but lost");
-    expect(news()).toEqual(["Your earlier decision about this case got no answer, so it may have been saved."]);
-    expect(page.querySelector('[role="alert"] a')).toBeNull();
-    expect(page.textContent).toContain("This case has changed since you opened it");
-    await click(button("Read the case again"));
-    await settle();
-    expect(page.textContent).toContain("Warned the person");
-  });
-
-  it("keeps the doubt about a first try in the late news about the second one", async () => {
-    server.next = ["saved but lost"];
-    await open();
-    await warn();
-    await save();
-    await type(why(), "Be kinder.");
-    const answer = await saveAndLeave();
-    await answer(null);
-    expect(await rulings()).toEqual(["warn"]);
-    expect(news()).toEqual(["Your decision about “Post by ana_test” was not saved. We never got an answer about the one before it, so that one may have been saved."]);
   });
 
   it("still says that a decision is in doubt when the case comes back after it was taken down", async () => {
@@ -851,28 +643,10 @@ describe("a decision", () => {
   it("chooses nothing else with the second half of a double tap on a choice", async () => {
     await open();
     await tap(choices()[3]);
-    ahead += 500;
+    later();
     await tap(choices()[2]);
     await tap(choices()[1]);
     expect(document.querySelector("input:checked")!.closest("label")!.textContent).toBe("Warn the person");
-  });
-
-  it("tells nobody else about a decision of the person who was here before", async () => {
-    const page = await open();
-    await warn();
-    const late = Promise.withResolvers<null>();
-    server.next = [late.promise];
-    await save();
-    server.safety.join({ accountId: uuid(4), memberId: member(uuid(4)), handle: "cy_test", displayName: "Cy" });
-    server.safety.moderators.add(uuid(4));
-    server.signedIn = uuid(4);
-    await comeBack();
-    server.signedIn = mod;
-    await act(async () => late.resolve(null));
-    server.signedIn = uuid(4);
-    await settle();
-    expect(page.textContent).toContain("ana_test");
-    expect(page.textContent).not.toMatch(/ecision about|Saved/);
   });
 
   it("says that a decision may have been saved when its case can’t be shown", async () => {
@@ -923,25 +697,6 @@ describe("a decision", () => {
     const profile = { kind: "member_profile" as const, id: member(ana) };
     await run(server.safety, bo, { kind: "report", item: profile, reason: "hate", note: null });
     expect((await open(profile)).textContent).toContain("Nobody else can see it until a moderator brings it back.");
-  });
-
-  it("opens nothing with the second half of a double tap when the news about a decision comes in", async () => {
-    await open();
-    await warn();
-    const late = Promise.withResolvers<Response>();
-    server.next = [late.promise];
-    await save();
-    await goTo(null);
-    ahead += 500;
-    await act(async () => late.resolve(Response.json({ code: "SAFETY_SLOW_DOWN" }, { status: 429 })));
-    await settle();
-    const link = document.querySelector("li a")!, pressed = vi.fn((event: Event) => event.preventDefault());
-    link.addEventListener("click", pressed);
-    await tap(link);
-    expect(pressed).not.toHaveBeenCalled();
-    ahead += 500;
-    await tap(link);
-    expect(pressed).toHaveBeenCalledOnce();
   });
 
   it("does not ask for two things at once about a case that has changed", async () => {

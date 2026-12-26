@@ -24,11 +24,12 @@ type Case = SafetyRead<"case">;
 const MOST_COPIES = 20;
 
 /** One case: what was reported, why, and what was decided so far. It never says who reported it. */
-export function CaseView({ item, from, accountId, check, made, onLeft }: {
-  item: ReportedItem; /** The list it was opened from. */ from: DeskState; accountId: string; /** Another value when the case may be out of date. */ check: string;
-  /** How many decisions it has at least, after late news about one. */ made: number; onLeft: Parameters<typeof useDecision>[0]["onLeft"];
+export function CaseView({ item, from, accountId, check, heard, onOutcome }: {
+  item: ReportedItem; /** The list it was opened from. */ from: DeskState; accountId: string; check: number;
+  /** Grows with each late answer to a decision. Also one about another case can change this one: it may have suspended the same person. */ heard: number;
+  onOutcome: Parameters<typeof useDecision>[0]["onOutcome"];
 }) {
-  const list = useSafetyPages({ view: "case", item }, accountId, check);
+  const list = useSafetyPages({ view: "case", item }, accountId, `${check} ${heard}`);
   const found = list.value;
   const top = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -47,10 +48,8 @@ export function CaseView({ item, from, accountId, check, made, onLeft }: {
 
   // Until the case with the decision in it is here, nothing is said about its state and no other decision is asked for.
   const old = found !== null && found.seen.decisions < saved.made;
-  // After late news of a decision the form stays, because the person may be writing in it.
-  const behind = old || (found !== null && found.seen.decisions < made);
   const deciding = useDecision({
-    found: old ? null : found, accountId, onLeft, onClosed: list.refuse,
+    found: old ? null : found, accountId, onOutcome, onClosed: list.refuse,
     onSend: () => setSaved((last) => ({ ...last, words: "" })),
     onSaved: (action, made) => {
       setSaved(({ count }) => ({ count: count + 1, words: `Saved: ${ACTION_LABELS[action].toLowerCase()}.`, made }));
@@ -101,19 +100,19 @@ export function CaseView({ item, from, accountId, check, made, onLeft }: {
         <div ref={top} tabIndex={-1} className="focus-ring">
           {back}
           <h2 ref={heading} tabIndex={-1} className="mt-xs font-serif text-heading-sm wrap-anywhere focus-ring">{caseTitle(found)}</h2>
-          <p className="text-control text-ink-soft">{found.about ? `@${found.about.handle}. ` : ""}{behind ? "" : STATE[found.itemState]}</p>
+          <p className="text-control text-ink-soft">{found.about ? `@${found.about.handle}. ` : ""}{old ? "" : STATE[found.itemState]}</p>
           <p role="status" className="mt-xs text-control font-semibold empty:hidden">{saved.words}{!old && saved.words && found.seen.decisions > saved.made ? " Something else was decided after it." : ""}</p>
           <p role="status" className="mt-xs text-control text-ink-soft empty:hidden">{list.task === "all" ? "Reading the case again…" : ""}</p>
           {list.stale ? <div className="mt-sm"><Failed words={stale} onRetry={readAgain} /></div> : null}
         </div>
-        {!behind && found.suspensions.length > 0 ? <Suspended running={found.suspensions} /> : null}
+        {!old && found.suspensions.length > 0 ? <Suspended running={found.suspensions} /> : null}
         <Copies copies={found.copies} />
         <SafetyList title="Reports" empty="There are none." older="Show later reports" list={unread ? { ...list, problem: null } : list}>
           {(row) => (
             <>
               <p className="font-medium">{REASONS[row.reason]}</p>
               {row.note === null ? null : <p className={`${styles.written} mt-xs`}>“{row.note}”</p>}
-              <p className="text-ink-soft">Reported {when(row.at)}.{behind ? "" : row.open ? " Open" : " Closed"}</p>
+              <p className="text-ink-soft">Reported {when(row.at)}.{old ? "" : row.open ? " Open" : " Closed"}</p>
             </>
           )}
         </SafetyList>
@@ -121,7 +120,7 @@ export function CaseView({ item, from, accountId, check, made, onLeft }: {
         {old ? null : (
           <DecideForm
             key={saved.count} found={found} deciding={deciding} shown={{ all: reports.length, open: reports.filter((row) => row.open).length }}
-            changed={list.changed || behind} check={check} onAgain={readAgain}
+            changed={list.changed} check={check} onAgain={readAgain}
           />
         )}
       </div>

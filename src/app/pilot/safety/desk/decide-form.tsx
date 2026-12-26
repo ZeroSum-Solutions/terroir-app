@@ -26,7 +26,7 @@ const enterSendsOnce = (event: KeyboardEvent) => { if (event.key === "Enter" && 
 /** One decision on a case. It is sent with what the page showed: it closes no report that was not on it, and the server refuses it after another decision. */
 export function DecideForm({ found, deciding, shown, changed, check, onAgain }: {
   found: SafetyRead<"case">; deciding: Deciding; /** How many reports are on the page. */ shown: { all: number; open: number };
-  /** The server has another case now than the page shows. */ changed: boolean; /** Another value when the page comes back. */ check: string; /** Reads the case again. */ onAgain: () => void;
+  /** The server has another case now than the page shows. */ changed: boolean; /** Grows when the page comes back. */ check: number; /** Reads the case again. */ onAgain: () => void;
 }) {
   const id = useId();
   const { busy, problem, moved, outdated } = deciding;

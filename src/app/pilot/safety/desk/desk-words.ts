@@ -3,7 +3,7 @@ import {
 } from "@/domains/pilot/safety/port";
 
 import { capital, when } from "../safety-words";
-import type { Left } from "./use-decision";
+import type { Outcome } from "./use-decision";
 
 /** The desk in plain words. */
 type Row = SafetyRead<"desk">["rows"][number];
@@ -86,12 +86,24 @@ export function tellsWords({ item, about }: Told, { actions, shown, later }: { /
   return [`${told} Whoever reported it can see whether a moderator acted, and nothing more.`, `${closes}${open}`.trim()].filter(Boolean);
 }
 
-/** What became of a decision whose case had left the page before the answer came. `open` is the case on the page now: two cases can have the same title. */
-export function leftWords({ on, action, refused, doubted }: Left, open: ReportedItem | undefined): string {
-  const what = sameItem(on.item, open) ? "Your earlier decision about this case" : `Your decision about ${open ? "another case, " : ""}“${caseTitle(on)}”${open ? "," : ""}`;
-  if (refused === null) return `${what} was saved: ${ACTION_LABELS[action].toLowerCase()}.`;
-  if (refused.code === "unknown") return `${what} got no answer, so it may have been saved.`;
-  // "Nothing was saved" would be about the last try, and be read as if it were about both.
-  if (doubted) return `${what} was not saved. We never got an answer about the one before it, so that one may have been saved.`;
-  return `${what} was not saved. ${refused.words}`;
+/**
+ * What is still news of the outcomes that one person's decisions had: the ones that were not saved, or may not have been.
+ * `open` is the case on the page: two cases can have the same title.
+ */
+export function newsOf<One extends Outcome>(kept: readonly One[], open: ReportedItem | undefined): { one: One; words: string }[] {
+  return kept.flatMap((one) => {
+    if (one.refused === null) return [];
+    const [before, after] = [one.on.seen.decisions, kept.filter(({ on, refused }) => refused === null && sameItem(on.item, one.on.item))];
+    // The person has decided the same again, or has seen what came of this one and decided after it.
+    if (after.some(({ on, action }) => on.seen.decisions > before || (on.seen.decisions === before && action === one.action))) return [];
+    // The server takes no two decisions about the same state of a case. So when another one was saved, this one was not.
+    return [{ one, words: unsavedWords(one, open, after.some(({ on }) => on.seen.decisions === before)) }];
+  });
+}
+function unsavedWords({ on, action, refused, doubted }: Outcome, open: ReportedItem | undefined, earlier: boolean): string {
+  const which = `Your ${earlier ? "earlier " : ""}decision about`, what = ACTION_LABELS[action].toLowerCase();
+  const about = sameItem(on.item, open) ? "Your earlier decision about this case" : open ? `${which} another case, “${caseTitle(on)}”,` : `${which} “${caseTitle(on)}”`;
+  if (!earlier && refused?.code === "unknown") return `${about} got no answer, so it may have been saved: ${what}.`;
+  // Why is left out: it was about the moment of the answer, and this can stand for long.
+  return `${about} was not saved: ${what}.${!earlier && doubted ? " We never got an answer about the one before it, so that one may have been saved." : ""}`;
 }
