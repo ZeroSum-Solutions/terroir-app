@@ -20,8 +20,8 @@ words or fewer, large rows split by rules, phone first.
 - The database stack needs Docker and the Supabase CLI. `pnpm db:bootstrap` builds it from empty;
   [local-stack.md](runbooks/local-stack.md) has the steps. This has not been tried on Linux or in
   a cloud session.
-- `pnpm db:types` is pinned to an arm64 image and refuses on another architecture. Change that
-  pin on purpose, in its own commit, or run that one command on an arm64 machine.
+- `pnpm db:types` runs one pinned generator image. Its digest covers arm64 and x86-64, and the
+  refusal prints the pull command. Change that pin on purpose, in its own commit.
 - A fresh machine has no accounts and no wine. `pnpm demo:restaurant provision` adds a made-up
   restaurant.
 

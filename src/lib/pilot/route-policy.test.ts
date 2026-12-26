@@ -1,8 +1,9 @@
 // @vitest-environment node
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { NextRequest } from "next/server";
 import { describe, expect, it } from "vitest";
+import { CONSUMER_PAGES } from "@/domains/personas/consumer-pages";
 import { proxy } from "../../proxy";
 import { classifyPilotRoute } from "./route-policy";
 
@@ -156,6 +157,20 @@ describe("candidate route policy", () => {
     ["HEAD", "/pilot/count"],
   ])("allows exact candidate method %s %s", (method, pathname) => {
     expect(classifyPilotRoute(pathname, method)).not.toBe("denied");
+  });
+
+  it.each(CONSUMER_PAGES)("admits the consumer page %s to reads only, by its exact address", (pathname) => {
+    expect(existsSync(resolve(process.cwd(), `src/app${pathname}/page.tsx`))).toBe(true);
+    for (const method of ["GET", "HEAD"]) expect(classifyPilotRoute(pathname, method)).toBe("candidate-page");
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) expect(classifyPilotRoute(pathname, method)).toBe("denied");
+    for (const near of [`${pathname}/`, `${pathname}/other`, pathname.toUpperCase(), `${pathname}s`, pathname.replace("/pilot/", "/pilot%2F")]) expect(classifyPilotRoute(near, "GET")).toBe("denied");
+  });
+
+  it("registers every page a lane has, and lists it with the consumer pages", () => {
+    const sets = new Set(CONSUMER_PAGES.map((page) => page.split("/")[2]));
+    const files = [...sets].flatMap((set) => readdirSync(resolve(process.cwd(), "src/app/pilot", set), { recursive: true, encoding: "utf8" })
+      .filter((file) => /(^|\/)page\.tsx$/u.test(file)).map((file) => dirname(`/pilot/${set}/${file}`)));
+    expect(files.sort()).toEqual([...CONSUMER_PAGES].sort());
   });
 
   it("admits the root entrance as a document read only", () => {

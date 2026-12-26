@@ -8,6 +8,12 @@ import type { WorkspaceContext } from "@/domains/personas/workspace-context";
 const route = vi.hoisted(() => ({ pathname: "/pilot/service", query: "", push: vi.fn() }));
 vi.mock("next/navigation", () => ({ usePathname: () => route.pathname, useSearchParams: () => new URLSearchParams(route.query), useRouter: () => ({ push: route.push }) }));
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+/** Off, as before any lane had a screen, unless a test turns them all on. The lanes' own flags change nothing here. */
+const lanes = vi.hoisted(() => ({ ready: false }));
+vi.mock("./shell/lane-entries", async (load) => {
+  const { LANE_ENTRIES } = await load<typeof import("./shell/lane-entries")>();
+  return { LANE_ENTRIES: Object.fromEntries(Object.entries(LANE_ENTRIES).map(([name, entry]) => [name, { ...entry, get ready() { return lanes.ready; } }])) };
+});
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
 const venue: WorkspaceContext = { kind: "business", tenantId: id(1), tenantName: "Venue owner", venueId: id(2), venueName: "Dining room", capabilities: { receive: false, correct: false, service: true, count: false, collection: false } };
 const fullVenue: WorkspaceContext = { ...venue, capabilities: { receive: true, correct: true, service: true, count: true, collection: false } };
@@ -15,6 +21,7 @@ const personal: WorkspaceContext = { kind: "personal", tenantId: id(3), tenantNa
 const roots: Root[] = [];
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  lanes.ready = false;
   route.pathname = "/pilot/service"; route.query = `businessId=${venue.tenantId}&venueId=${venue.venueId}`; route.push.mockReset();
 });
 afterEach(async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
@@ -116,5 +123,49 @@ describe("authenticated workspace navigation", () => {
     await act(async () => { Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" }); document.dispatchEvent(new Event("visibilitychange")); });
     expect(container.textContent).not.toContain("Private owner"); expect(container.querySelector("select")).toBeNull();
     await act(async () => release(Response.json({ contexts: [personal] }))); expect(container.textContent).toContain("Private owner");
+  });
+});
+
+describe("consumer navigation once the lanes are ready", () => {
+  const links = (container: HTMLElement, name: string) => [...container.querySelectorAll(`nav[aria-label="${name}"] a`)].map((link) => link.textContent);
+  beforeEach(() => { lanes.ready = true; });
+
+  it("gives a person five tabs and the places inside the open one", async () => {
+    route.pathname = "/pilot/storage/unit"; route.query = `tenantId=${personal.tenantId}`;
+    stubWorkspaces(Response.json({ contexts: [venue, personal] }));
+    const container = await mount();
+    expect(links(container, "Workspace sections")).toEqual(["Home", "Cellar", "Discover", "Inbox", "Me"]);
+    expect(links(container, "Inside Cellar")).toEqual(["Bottles", "Storage", "Scan a label"]);
+    expect([...container.querySelectorAll('a[aria-current="page"]')].map((link) => link.textContent)).toEqual(["Cellar", "Storage"]);
+  });
+  it("leaves the restaurant's own navigation as it is", async () => {
+    stubWorkspaces(Response.json({ contexts: [fullVenue, personal] }));
+    const container = await mount();
+    expect([...container.querySelectorAll("nav a")].map((link) => link.textContent)).toEqual(["Today", "Service", "Receive", "Count", "Discover", "Purchasing"]);
+  });
+  it.each([["signed out", 401], ["signed in with no workspace", 403]])("lets a visitor look round when %s", async (_who, status) => {
+    route.pathname = "/pilot/clubs"; route.query = "";
+    stubWorkspaces(new Response(null, { status }));
+    const container = await mount();
+    expect(links(container, "Look around")).toEqual(["Discover", "Producers", "Clubs", "Learn"]);
+    expect(container.querySelector('a[aria-current="page"]')?.getAttribute("href")).toBe("/pilot/clubs");
+    expect(container.textContent).not.toContain("Workspace navigation is unavailable");
+  });
+  it("shows a person with a restaurant and a cellar as themselves on a consumer link that names no workspace", async () => {
+    route.pathname = "/pilot/wines"; route.query = "id=example";
+    stubWorkspaces(Response.json({ contexts: [venue, personal] }));
+    const container = await mount();
+    expect(links(container, "Workspace sections")).toEqual(["Home", "Cellar", "Discover", "Inbox", "Me"]);
+    expect(container.querySelector('a[aria-current="page"]')?.getAttribute("href")).toBe(`/pilot/wines?tenantId=${personal.tenantId}`);
+  });
+  it.each([
+    ["a restaurant page names none", "/pilot/service", ""],
+    ["a consumer link names one they can't open", "/pilot/wines", `tenantId=${id(8)}`],
+  ])("still asks which workspace when %s", async (_when, pathname, query) => {
+    route.pathname = pathname; route.query = query;
+    stubWorkspaces(Response.json({ contexts: [venue, personal] }));
+    const container = await mount();
+    expect(container.querySelector(".shell-tabs")).toBeNull();
+    expect(links(container, "Choose a workspace")).toHaveLength(2);
   });
 });
