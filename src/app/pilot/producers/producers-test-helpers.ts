@@ -99,6 +99,7 @@ export const title = () => dialog()?.querySelector("h2")?.textContent;
 export const text = () => document.body.textContent;
 export const status = () => [...document.querySelectorAll('[role="status"]')].map((line) => line.textContent).filter(Boolean);
 export const press = async (words: string) => { await click(button(words)!); await settle(); };
+export const pressLabelled = async (label: string) => { await click(labelled(label)); await settle(); };
 export const submit = async () => { await act(async () => document.querySelector("form")!.requestSubmit()); await settle(); };
 /** The person returns to the tab, and everything is asked again. */
 export const comeBack = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
