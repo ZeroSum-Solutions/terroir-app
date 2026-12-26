@@ -1,13 +1,17 @@
 "use client";
 
 import { Search } from "lucide-react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useId, useState } from "react";
 
+import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import { PRODUCER_NAME_MAX, type ProducerQuery } from "@/domains/pilot/producers/port";
 import { askForAge } from "@/lib/pilot/age-visit";
+import { guarded } from "@/lib/pilot/guarded-link";
 import { INPUT } from "../setup/setup-api";
 import { ProducerList, ProducerRow } from "./producer-list";
+import { MANAGE } from "./producer-words";
 import { useProducerList } from "./use-producer-list";
 
 /** Typing this long ago counts as a question. */
@@ -59,6 +63,11 @@ export function Directory() {
       >
         {(card) => <ProducerRow card={card} />}
       </ProducerList>
+      {code === "PEOPLE_AGE_NEEDED" ? null : (
+        <div className="flex flex-wrap gap-xs">
+          <Link href={MANAGE} onClick={guarded(MANAGE)} className={SECONDARY_LINK}>Your producers</Link>
+        </div>
+      )}
     </div>
   );
 }

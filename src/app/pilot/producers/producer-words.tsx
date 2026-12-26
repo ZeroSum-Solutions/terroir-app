@@ -1,4 +1,6 @@
-import type { ProducerCard, ProducerRole } from "@/domains/pilot/producers/port";
+import type { Person } from "@/domains/pilot/people/port";
+import type { ClaimState, ProducerCard, ProducerRole } from "@/domains/pilot/producers/port";
+import { readingTime } from "@/domains/setup/reading-time";
 
 let names: Intl.DisplayNames | null = null;
 /** "Priorat, Spain". Call it in the browser: a server may name a country differently. */
@@ -22,3 +24,19 @@ export const ROLE_WORDS: Record<ProducerRole, { a: string; does: string }> = {
   manager: { a: "a manager", does: "A manager changes the page, runs the team and posts as the page." },
   writer: { a: "a writer", does: "A writer posts as the page and answers its messages." },
 };
+export const CLAIM_WORDS: Record<ClaimState, string> = {
+  waiting: "Waiting for a moderator.",
+  accepted: "Accepted. It started the team that runs the page now.",
+  declined: "A moderator said no. You can claim the page again.",
+  closed: "Closed, because somebody else’s claim was accepted.",
+  withdrawn: "You took it back.",
+  ended: "Accepted. The team that it started has ended.",
+  taken_away: "A moderator found that this claim was false.",
+};
+/** A time inside a sentence: "today, 6:42 PM" or "Mar 4, 6:42 PM". */
+export const when = (at: string) => readingTime(at).replace(/^(Today|Yesterday),/, (word) => word.toLowerCase());
+
+export function PersonName({ person }: { person: Person }) {
+  if (person.state !== "member") return <span className="text-ink-soft">{person.state === "hidden" ? "Name hidden" : "Former member"}</span>;
+  return <span className="wrap-anywhere"><bdi className="font-semibold">{person.displayName}</bdi> <span className="text-ink-soft">@{person.handle}</span></span>;
+}

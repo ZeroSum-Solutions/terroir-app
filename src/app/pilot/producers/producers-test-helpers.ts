@@ -17,7 +17,7 @@ const FOR_ALL = ["directory", "wines", "of_wine"];
 export function pretendProducers() {
   const world = new FakeProducers();
   const server = {
-    world, signedIn: null as string | null, reads: [] as string[], sent: [] as ProducerRequest[],
+    world, signedIn: null as string | null, /** Every read is answered for this account instead. */ readsAs: null as string | null, reads: [] as string[], sent: [] as ProducerRequest[],
     /** Answers one read another way, or when it settles; undefined lets the port answer after all. */ nextRead: [] as (Answer | Promise<Answer>)[],
     /** The same for what is sent. `lostAfter`: the port carries it out, and the answer gets lost. */ nextSend: [] as (Answer | "lostAfter")[],
   };
@@ -38,7 +38,7 @@ export function pretendProducers() {
     server.reads = [...server.reads, url.slice(url.indexOf("?"))];
     const other = await server.nextRead.shift();
     if (other) return other;
-    const reader = server.signedIn;
+    const reader = server.readsAs ?? server.signedIn;
     const answer = await world.as(reader).read(asked);
     if (!answer.ok) return refused(answer.refusal);
     return Response.json({ version: 1, accountId: FOR_ALL.includes(asked.view) ? null : reader, view: asked.view, body: answer.value });
@@ -93,6 +93,7 @@ export async function type(field: HTMLInputElement | HTMLTextAreaElement | HTMLS
 }
 export const button = (words: string) => [...document.querySelectorAll("button")].find((one) => one.textContent === words);
 export const alertText = () => document.querySelector('[role="alert"]')?.textContent ?? null;
+export const labelled = (label: string) => document.querySelector(`[aria-label="${label}"]`)!;
 export const dialog = () => document.querySelector("dialog");
 export const title = () => dialog()?.querySelector("h2")?.textContent;
 export const text = () => document.body.textContent;
@@ -101,3 +102,14 @@ export const press = async (words: string) => { await click(button(words)!); awa
 export const submit = async () => { await act(async () => document.querySelector("form")!.requestSubmit()); await settle(); };
 /** The person returns to the tab, and everything is asked again. */
 export const comeBack = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
+/** Holds back the answer to what is sent next, until it is let go. The port has carried it out by then. */
+export function holdAnswers() {
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  let go: () => void = () => undefined;
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    const response = await answer(url, init);
+    if (init?.method === "POST") await new Promise<void>((resolve) => { go = resolve; });
+    return response;
+  });
+  return async () => { vi.mocked(fetch).mockImplementation(answer); await act(async () => go()); await settle(); };
+}
