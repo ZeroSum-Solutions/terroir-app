@@ -56,6 +56,10 @@ export function SafetySheet({ title, busy = false, onClose, children }: { title:
 /** Why something was not saved, or may not have been. It takes the focus that the pressed button lost while it was busy. */
 export function SheetProblem({ children }: { children: string }) {
   const ref = useRef<HTMLParagraphElement>(null);
-  useEffect(() => ref.current?.focus(), []);
+  useEffect(() => {
+    // In the middle of a small screen, so that the buttons below it can be seen too.
+    ref.current?.focus({ preventScroll: true });
+    ref.current?.scrollIntoView({ block: "center" });
+  }, []);
   return <p ref={ref} role="alert" tabIndex={-1} className={`${styles.problem} focus-ring`}>{children}</p>;
 }

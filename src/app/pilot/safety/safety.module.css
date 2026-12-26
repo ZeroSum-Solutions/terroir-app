@@ -24,6 +24,7 @@
   background: var(--t-surface); color: var(--t-ink); font: 400 16px/1.5 var(--font-sans); resize: vertical;
 }
 .problem { margin: 0; padding: 8px 12px; border: 1px solid var(--t-risk-ink); border-radius: 12px; background: var(--t-risk-wash); color: var(--t-risk-ink); }
+.reasons .problem { margin: 8px 0; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 @media (min-width: 640px) {

@@ -14,7 +14,7 @@ export type Sent<T> = { ok: true; value: T } | Refused;
 
 const UNKNOWN: Refused = {
   ok: false, code: "unknown",
-  words: "We couldn’t reach Terroir, so we don’t know if this was saved. Check the connection and send it again. Nothing is saved twice.",
+  words: "We didn’t get a clear answer, so we don’t know if this was saved. Check the connection and send it again. Nothing is saved twice.",
 };
 const refusalSchema = z.object({ code: z.string() });
 
