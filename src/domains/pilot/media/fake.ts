@@ -230,7 +230,8 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
           photo?.picture && canRead(reader, photo) ? { ok: true, value: Uint8Array.from(photo.picture.bytes) } : refuse("MEDIA_NOT_FOUND");
         if (accountId === null) return show(null);
         const who = signedIn();
-        if (!who.ok) return who;
+        // The server asks as a visitor for an account that is turned off, also about its own photos.
+        if (!who.ok) return who.refusal === "SETUP_ACTOR_DISABLED" ? show(null) : who;
         const { actorId, joined, ageConfirmed } = who.value;
         if (actorId !== null && live(photo) && photo.owner === actorId) return show(actorId);
         // An account that has not joined reads as a visitor. One that has joined never does, or it could get round a block.
