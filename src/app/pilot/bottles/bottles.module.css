@@ -1,0 +1,7 @@
+/* A line that Terroir recorded has a full edge. What the owner said has a dashed one, so the two never look the same, also without colour. */
+.line { display: grid; gap: 4px; padding: 14px 16px; border-inline-start: 4px solid var(--t-mark); border-radius: 6px 16px 16px 6px; background: var(--t-surface); overflow-wrap: anywhere; }
+.said { border-inline-start-style: dashed; background: var(--t-surface-raised); }
+/* What a person wrote runs in its own direction, line by line. */
+.line p, .line li { unicode-bidi: plaintext; }
+/* It stays, because nothing is taken out of a history. The words below say why it no longer counts. */
+.line[data-over] .title { color: var(--t-ink-soft); text-decoration: line-through; }
