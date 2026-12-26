@@ -17,8 +17,10 @@ type Values = Pick<MyProfile, "displayName" | "audience">;
 type Draft = { values: Partial<Values>; from: number };
 /** The answers that the server asks for before some changes. True while one is missing. */
 type Owes = { age: boolean; consent: boolean };
-/** What was heard last: a read, which tells about both answers, or what was given here since then, which tells only about that. */
-export type Heard = { from: "read" | "here" } & { [Answer in keyof Owes]?: true };
+/** The answers that are stored, by what was heard last: a read, or an answer given here since then, which tells only about itself. */
+export type Heard = { [Answer in keyof Owes]?: true };
+/** How often each question went from this page because its answer was stored. */
+export type Times = Record<keyof Owes, number>;
 /**
  * What became of the last save. `version` is the one it made, or the one it refused to change. `asks` is the answer that a
  * refusal waits for, and `answered` is that refusal once it was given. `found`: a read told it, and what is stored is not
@@ -50,13 +52,14 @@ function changesIn(values: Partial<Values>, stored: Values): Partial<Values> {
  * The name and who can see the profile. The page owns what is stored. This form keeps only what the person changed, so a newer
  * version from another device shows through wherever they changed nothing.
  */
-export function ProfileForm({ accountId, profile, owes, heard, cleared, onSaved, onRefresh, onSomeoneElse, onOpen }: {
+export function ProfileForm({ accountId, profile, owes, heard, times, cleared, onSaved, onRefresh, onSomeoneElse, onOpen }: {
   accountId: string;
   profile: MyProfile;
   /** While one is missing, its own card holds the page's one red button. */
   owes: Owes;
   /** Another one with each read and each answer given here, also when it says the same. */
   heard: Heard;
+  times: Times;
   cleared: number;
   onSaved: (profile: MyProfile) => void;
   onRefresh: () => void;
@@ -75,8 +78,8 @@ export function ProfileForm({ accountId, profile, owes, heard, cleared, onSaved,
   const { sending, run } = useCommand(accountId, (message) => onSomeoneElse(message, doubt !== null));
 
   const [seen, setSeen] = useState({ profile, heard });
-  const latest = useRef(heard);
-  useEffect(() => { latest.current = heard; });
+  const latest = useRef({ owes, times });
+  useEffect(() => { latest.current = { owes, times }; });
   let open = doubt;
   if (seen.profile.profileVersion !== profile.profileVersion) {
     setSeen({ ...seen, profile });
@@ -137,7 +140,7 @@ export function ProfileForm({ accountId, profile, owes, heard, cleared, onSaved,
       return;
     }
     // What is stored is on the page, beside the changes when it is newer than they are. So a save starts from there.
-    const asked: Values = { displayName: name.data, audience: values.audience }, version = profile.profileVersion, before = heard;
+    const asked: Values = { displayName: name.data, audience: values.audience }, version = profile.profileVersion;
     setOutcome(null);
     const sent = await run("profile", { kind: "save_profile", expectedVersion: version, ...asked });
     if (!sent) return;
@@ -154,8 +157,8 @@ export function ProfileForm({ accountId, profile, owes, heard, cleared, onSaved,
     if (maybeDone(sent)) setDoubt({ text: sent.message, version, sent: asked });
     else {
       const asks = sent.code === "PEOPLE_AGE_NEEDED" ? "age" : sent.code === "PEOPLE_CONSENT_NEEDED" ? "consent" : undefined, now = latest.current;
-      // An answer that was given here while this was on its way came too late for it, and is not asked for again.
-      const given = asks && now.from === "here" && now[asks] && !(before.from === "here" && before[asks]);
+      // Its question was answered while this was on its way. That came too late for it, and is not asked for again.
+      const given = asks && !now.owes[asks] && now.times[asks] > times[asks];
       setOutcome({ kind: given ? "answered" : "refused", text: sent.message, version, asks });
     }
     // What is stored may be newer than the page: the server said so, or the answer was lost.

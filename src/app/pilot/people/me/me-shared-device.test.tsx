@@ -162,6 +162,49 @@ describe("whose page it is", () => {
     expect(said(page)[0]).toMatch(/^The sign-in ended before we knew/u);
   });
 
+  it("doesn't forget it either when the other question was asked and answered in between", async () => {
+    const page = await open(() => server.world.outdate(server.account!, "consent"));
+    server.onSend = offline;
+    field(page, "agreed").checked = true;
+    await send(page, "Read the new terms");
+    await server.world.outdate(server.account!, "age");
+    await backToTab();
+    const confirm = async () => { field(page, "country").value = "ES"; field(page, "oldEnough").checked = true; await send(page, "Confirm your age"); };
+    server.onSend = async () => refusal("PEOPLE_TOO_MANY_ATTEMPTS");
+    await confirm();
+    const refused = `${PEOPLE_REFUSALS.PEOPLE_TOO_MANY_ATTEMPTS.message} ${UNKNOWN}`;
+    expect(said(page)).toEqual([refused]);
+    server.onSend = passOn;
+    await confirm();
+    server.onSend = async () => refusal("PEOPLE_TOO_MANY_ATTEMPTS");
+    field(page, "agreed").checked = true;
+    await send(page, "Read the new terms");
+    expect(said(page)).toEqual([refused]);
+  });
+
+  it("keeps nothing of a refused answer when the open one to the other question is settled", async () => {
+    const page = await open(() => server.world.outdate(server.account!, "consent"));
+    server.onSend = offline;
+    field(page, "agreed").checked = true;
+    await send(page, "Read the new terms");
+    await server.world.outdate(server.account!, "age");
+    await backToTab();
+    server.onSend = async () => refusal("PEOPLE_TOO_MANY_ATTEMPTS");
+    field(page, "country").value = "ES";
+    field(page, "oldEnough").checked = true;
+    await send(page, "Confirm your age");
+    act(() => (document.activeElement as HTMLElement).blur());
+    // Another device gives both answers. The one to the age didn't come from here, so its line leaves the focus alone.
+    await elsewhere({ kind: "confirm_age", age });
+    await backToTab();
+    expect([said(page), document.activeElement]).toEqual([["Your age is confirmed."], document.body]);
+    await elsewhere({ kind: "set_consent", consent });
+    await backToTab();
+    server.account = null;
+    await backToTab();
+    expect([visible(page).includes("You're signed out"), said(page)]).toEqual([true, []]);
+  });
+
   it("says nothing about a closed profile to someone else who has none", async () => {
     const page = await open();
     server.account = await server.world.addAccount();

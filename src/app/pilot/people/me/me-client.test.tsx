@@ -821,7 +821,35 @@ describe("a missing answer", () => {
       field(page, "oldEnough").checked = true;
       await send(page, "Confirm your age");
     } else await backToTab();
-    expect([said(page), document.activeElement?.textContent]).toEqual([["Your age is confirmed."], "Your age is confirmed."]);
+    // The focus stays on the page, near where it was.
+    expect([said(page), document.activeElement?.contains(field(page, "displayName"))]).toEqual([["Your age is confirmed."], true]);
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("only says so when nothing had the focus, which would scroll the page away", async () => {
+    const page = await open(() => server.world.outdate(server.account!, "age"));
+    await elsewhere({ kind: "confirm_age", age });
+    await backToTab();
+    expect([said(page), document.activeElement]).toEqual([["Your age is confirmed."], document.body]);
+    // The question comes back, and the line about its answer goes.
+    await server.world.outdate(server.account!, "age");
+    await backToTab();
+    expect([said(page), reds(page)]).toEqual([[], ["Confirm my age"]]);
+  });
+
+  it.each([[false, READY], [true, PEOPLE_REFUSALS.PEOPLE_CONSENT_NEEDED.message]])("knows it also when the page was read before the refusal arrives, unless it asks again: %s", async (again, line) => {
+    const page = await open(() => server.world.outdate(server.account!, "consent"));
+    const slow = later();
+    server.onSend = async (reply) => { const done = await reply(); await slow.wait; return done; };
+    await type(page, "Ada of the Cellar");
+    await send(page);
+    server.onSend = passOn;
+    field(page, "agreed").checked = true;
+    await send(page, "Read the new terms");
+    if (again) { await server.world.outdate(server.account!, "consent"); await backToTab(); }
+    server.onRead = offline;
+    await slow.release();
+    expect(said(page).at(-1)).toBe(line);
   });
 
   it("asks for an answer again when a read says so after it was given here", async () => {

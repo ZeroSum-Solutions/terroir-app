@@ -17,6 +17,8 @@ export function missingAnswer(me: Extract<MyMembership, { state: "joined" }>): M
   return !me.ageConfirmed ? "age" : me.consent === "given" ? null : me.consent;
 }
 
+/** The new terms, and the terms that were taken back, are one question: the same answer goes with both. */
+export const questionOf = (missing: Missing) => missing === "age" ? "age" : "consent";
 /** Whether an answer to `asked` is stored, whoever's reply said so. */
 export const isAnswered = (me: Extract<MyMembership, { state: "joined" }>, asked: Missing) => asked === "age" ? me.ageConfirmed : me.consent === "given";
 
@@ -36,12 +38,12 @@ export const WORDS: Record<Missing, { title: string; line: string; button: strin
 };
 
 /** Asks for the one answer that a member still owes. It is never filled in for them. */
-export function MissingAnswer({ accountId, missing, hidden, open, cleared, onSend, onRefused, onDone, onSomeoneElse, onRefresh }: {
+export function MissingAnswer({ accountId, missing, hidden, open, lost, cleared, onSend, onRefused, onDone, onSomeoneElse, onRefresh }: {
   accountId: string; missing: Missing;
   /** They took back their agreement, which matters more than the answer asked for here. */
   hidden: boolean;
-  /** Another card sent an answer before this one, and it has no reply yet. */
-  open: boolean;
+  /** Something that was sent before got no reply. `lost`: that was an answer to this question. */
+  open: boolean; lost: boolean;
   cleared: number;
   /** Sent. Without a reply, the page finds out by reading. */
   onSend: () => void;
@@ -55,9 +57,7 @@ export function MissingAnswer({ accountId, missing, hidden, open, cleared, onSen
   const form = useRef<HTMLFormElement>(null);
   const [problems, setProblems] = useState<Problems>({});
   const [notice, setNotice] = useState<string | null>(null);
-  /** An answer was sent and got no reply. A refusal of a later one doesn't tell what became of it. */
-  const [lost, setLost] = useState(open);
-  const { sending, run } = useCommand(accountId, (message) => onSomeoneElse(message, lost));
+  const { sending, run } = useCommand(accountId, (message) => onSomeoneElse(message, open));
   useRetryOnReconnect(lost, onRefresh);
   useOnClear(cleared, () => { form.current?.reset(); setProblems({}); });
   const words = WORDS[missing];
@@ -75,9 +75,10 @@ export function MissingAnswer({ accountId, missing, hidden, open, cleared, onSen
       : await run("consent", { kind: "set_consent", consent: { agreed: true, version: MEMBER_CONSENT.version } });
     if (!sent) return;
     if (sent.ok) { onDone(); return; }
+    // `open` and `lost` are from before this one was sent. Its refusal doesn't tell what became of an earlier one.
     const unknown = maybeDone(sent);
-    if (unknown) setLost(true); else if (!lost) onRefused();
-    flushSync(() => setNotice(lost && !unknown ? `${sent.message} ${STILL_UNKNOWN}` : sent.message));
+    if (!unknown && !lost) onRefused();
+    flushSync(() => setNotice(open && !unknown ? `${sent.message} ${STILL_UNKNOWN}` : sent.message));
     // The button loses the focus while it is busy, and trying again is what comes next.
     if (document.activeElement === document.body) form.current?.querySelector<HTMLElement>("[type=submit]")?.focus();
     onRefresh();
