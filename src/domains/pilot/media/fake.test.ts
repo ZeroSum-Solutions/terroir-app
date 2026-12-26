@@ -20,7 +20,7 @@ let time: number;
 let keys: number;
 let media: FakeMedia;
 let ann: FakeAccount, ben: FakeAccount, mo: FakeAccount;
-/** Who can see, review or judge what: `<actor or "visitor">/<kind>/<item id>`, item ids and photo ids. */
+/** Who can see, review or judge what: `<actor or "visitor">/<kind>/<item id>`, `<kind>/<item id>` and photo ids. */
 let seen: Set<string>, reviewed: Set<string>, named: Set<string>;
 let whilePreparing: () => void | Promise<void>;
 
@@ -69,9 +69,9 @@ beforeEach(() => {
         : { ok: true, value: { bytes: Uint8Array.from([99, ...bytes]), width: bytes[0] === HUGE ? 6000 : 800, height: 600 } };
     },
     canSee: (reader, kind, itemId) => seen.has(`${reader ?? "visitor"}/${kind}/${itemId}`),
-    canReview(reader, _kind, itemId) {
+    canReview(reader, kind, itemId) {
       if (itemId === RACK.itemId) throw new Error("a storage map can't be reported");
-      return reader === actor(mo) && reviewed.has(itemId);
+      return reader === actor(mo) && reviewed.has(`${kind}/${itemId}`);
     },
     canReviewPhoto: (reader, mediaId) => reader === actor(mo) && named.has(mediaId),
     isEvidence: (mediaId) => named.has(mediaId),
@@ -196,7 +196,7 @@ describe("who can load a photo", () => {
     attach(ann, POST, [plain(photo)]);
     show("visitor", POST);
     expect(await canLoad(ben, photo)).toBe(false); // blocked: the visitor's answer would be yes
-    ben.joined = false;
+    Object.assign(ben, { joined: false, ageConfirmed: false }); // the page's own age check covers a visitor
     expect(await canLoad(ben, photo)).toBe(true);
     ben.actorId = null;
     expect(await canLoad(ben, photo)).toBe(true);
@@ -223,7 +223,7 @@ describe("who can load a photo", () => {
       expect([listed(actor(ben)), listed(null), listed(actor(ann))]).toEqual([[other], [other], [photo, other]]);
     }
     expect(media.itemPhotosForReport(CLUB).map(({ mediaId }) => mediaId)).toEqual([photo, other]);
-    reviewed.add(CLUB.itemId); // a moderator judges a report about the club
+    reviewed.add(`club/${CLUB.itemId}`); // a moderator judges a report about the club
     expect(await canLoad(mo, photo)).toBe(true);
     for (const consent of ["given", "outdated"] as const) {
       ann.consent = consent;
@@ -322,14 +322,13 @@ describe("my own photos", () => {
   it("says when and how each was stored, and everything that uses it", async () => {
     const request = uploadOf(ann, file(1));
     request.command = { ...request.command, rights: "has_permission", rightsVersion: "older-text" };
-    whilePreparing = () => later(1);
     const stored = await send(ann, request, file(1));
     const mediaId = stored.ok ? stored.value.photo.mediaId : "";
     for (const item of [CLUB, RACK]) attach(ann, item, [plain(mediaId)]);
     expect(await media.as(ann.accountId).mine(null)).toEqual({ ok: true, value: {
       version: 1, view: "mine", accountId: ann.accountId, next: null, photos: [{
         mediaId, width: 800, height: 600, storedBytes: 6, rights: "has_permission", rightsVersion: "older-text",
-        uploadedAt: "2026-12-26T11:00:00.000000Z", uses: [CLUB, RACK],
+        uploadedAt: "2026-12-26T10:00:00.000000Z", uses: [CLUB, RACK],
       }],
     } });
   });
@@ -356,6 +355,8 @@ describe("photos on an item", () => {
     const list = [plain(second), { mediaId: first, description: "Six glasses" }];
     expect(attach(ben, CLUB, list).ok).toBe(true);
     expect(shownPhotosSchema.parse(media.itemPhotos(null, CLUB))).toEqual(list.map((photo) => ({ ...photo, width: 800, height: 600 })));
+    attach(ben, CLUB, [plain(first), plain(second)]);
+    expect(media.itemPhotos(null, CLUB).map(({ mediaId }) => mediaId)).toEqual([first, second]);
     attach(ben, CLUB, [plain(second)]);
     expect([await canLoad(ann, first), await canLoad(ben, second)]).toEqual([false, true]);
   });
@@ -441,7 +442,7 @@ describe("cleaning up", () => {
     later(23);
     await send(ann, request, null);
     // What a sweep deletes, the sweep one hour later answers: at 46 hours it was too early, at 47 it was not.
-    for (const [hours, gone] of [[23, 0], [1, 0], [1, 1]]) {
+    for (const [hours, gone] of [[23, 0], [1, 0], [0.5, 0], [0.5, 1]]) {
       later(hours);
       expect(media.sweep()).toHaveLength(gone);
     }
@@ -460,5 +461,18 @@ describe("cleaning up", () => {
     expect([await canLoad(mo, reported), await canLoad(ann, reported), await canLoad(ben, reported)]).toEqual([true, false, false]);
     named.clear();
     expect(media.sweep()).toEqual([reported]);
+  });
+
+  it("runs after each upload and delete, and a report holds back the file alone", async () => {
+    const [reported, unused] = [await add(ann, 1), await add(ann, 2)];
+    named.add(reported);
+    later(24);
+    const bens = await add(ben, 3);
+    expect([await canLoad(ann, reported), await canLoad(ann, unused), await canLoad(mo, reported)]).toEqual([false, false, true]);
+    const late = await add(ann, 4);
+    attach(ben, RACK, [plain(bens)]);
+    later(24);
+    await media.as(ben.accountId).remove(deleteOf(ben, bens));
+    expect(await canLoad(ann, late)).toBe(false);
   });
 });
