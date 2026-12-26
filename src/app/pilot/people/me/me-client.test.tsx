@@ -381,6 +381,22 @@ describe("another device, or no answer", () => {
     expect([said(page)[0], picked(page)]).toEqual([AFTER_ALL, ["only_me"]]);
   });
 
+  it("still knows it when more has changed before the second is answered", async () => {
+    const page = await open();
+    await click(level(page, "everyone"));
+    Object.assign(server, { onSend: losesAnswers, onRead: offline });
+    await send(page);
+    await click(level(page, "followers"));
+    const reply = later();
+    Object.assign(server, { onSend: async () => { await reply.wait; return refusal("PEOPLE_TOO_MANY_ATTEMPTS"); }, onRead: passOn });
+    await send(page);
+    await backToTab();
+    await server.world.outdate(server.account!, "age");
+    await backToTab();
+    await reply.release();
+    expect(said(page)).toEqual([AFTER_ALL, "Saved now: Ada Example, seen by Everyone."]);
+  });
+
   it("says so too when they went back to what was stored before", async () => {
     for (const [change, back] of [
       [(page: Element) => click(level(page, "everyone")), (page: Element) => click(level(page, "followers"))],
@@ -502,6 +518,13 @@ describe("another device, or no answer", () => {
     await phone({ expectedVersion: 2, displayName: "Ada once more", audience: "members" });
     await backToTab();
     expect(alertOf(page)).toBe("We couldn't confirm that save, and your profile has changed since.");
+    // Nor when the other change happens to be what they chose here next.
+    await click(level(page, "everyone"));
+    await send(page);
+    await click(level(page, "only_me"));
+    await phone({ expectedVersion: 3, displayName: "Ada once more", audience: "only_me" });
+    await backToTab();
+    expect(alertOf(page)).toBe("We couldn't confirm that save, and your profile has changed since.");
   });
 
   it("shows what a save that arrived late has stored, beside what is chosen now", async () => {
@@ -528,6 +551,15 @@ describe("another device, or no answer", () => {
     expect(alertOf(page)).toBe(PEOPLE_REFUSALS.PEOPLE_TOO_MANY_ATTEMPTS.message);
     await click(level(page, "members"));
     expect(alertOf(page)).toBeNull();
+  });
+
+  it("keeps the refusal through a read that doesn't know its question yet", async () => {
+    const page = await open();
+    await phone({});
+    server.onSend = async () => refusal("PEOPLE_AGE_NEEDED");
+    await type(page, "Ada of the Cellar");
+    await send(page);
+    expect([alertOf(page), visible(page).includes("Saved now:")]).toEqual([PEOPLE_REFUSALS.PEOPLE_AGE_NEEDED.message, true]);
   });
 
   it("says that its save was overtaken once another device has stored something else", async () => {

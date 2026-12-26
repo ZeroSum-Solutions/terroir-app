@@ -71,7 +71,7 @@ export function ProfileForm({ accountId, profile, owes, cleared, onSaved, onRefr
   let open = doubt;
   if (seen.profile.profileVersion !== profile.profileVersion || seen.owes.age !== owes.age || seen.owes.consent !== owes.consent) {
     setSeen({ profile, owes });
-    if (open && !open.before && profile.profileVersion > open.version) setDoubt(open = { ...open, before: { ...seen.profile, ...draft?.values } });
+    if (open && seen.profile.profileVersion <= open.version && profile.profileVersion > open.version) setDoubt(open = { ...open, before: { ...seen.profile, ...draft?.values } });
     const { displayName, ...rest } = draft?.values ?? {};
     // The old name with a space behind it is not a change either, and phones add one.
     const old = displayName === undefined || displayName.trim() === seen.profile.displayName;
@@ -152,7 +152,7 @@ export function ProfileForm({ accountId, profile, owes, cleared, onSaved, onRefr
     return { ok: true, text: newerThan(outcome.version) ? "Your changes were saved. After that, your profile was changed on another page or device." : outcome.text };
   }
   const said = notice();
-  const showStored = (changed && newerThan(draft?.from)) || (doubt?.checked && !sending) || outcome?.kind === "found" || (outcome?.kind === "refused" && newerThan(outcome.version));
+  const showStored = (changed && newerThan(draft?.from)) || doubt?.checked || outcome?.kind === "found" || (outcome?.kind === "refused" && newerThan(outcome.version));
   return (
     <form ref={form} onSubmit={(event) => void save(event)} noValidate aria-label="Your profile" aria-busy={sending || undefined} className={`${CARD} grid gap-md`}>
       <TextField id={id} name="displayName" problems={{ displayName: problem }} label="Name" hint="Other people see this. It can be a nickname."
