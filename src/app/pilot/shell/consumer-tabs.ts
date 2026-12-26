@@ -6,7 +6,7 @@ import { LANE_ENTRIES, type LaneEntries } from "./lane-entries";
 import type { LaneEntry } from "./lane-entry";
 import type { NavigationEntry } from "./navigation-entries";
 
-/** A page that works today and stands in for the tab's first lane until that lane is ready. */
+/** A page that works today. It opens the tab until the tab's first lane is ready, then stays as its last place. */
 type Standing = { path: WorkspacePath; tab: string; label: string };
 type Tab = { label: string; Icon: LucideIcon; lanes: (keyof LaneEntries)[]; standing?: Standing; needsCollection?: true };
 
@@ -33,9 +33,10 @@ export function consumerTabs(context: WorkspaceContext, lanes: LaneEntries = LAN
     const ready = names.map((name) => lanes[name]).filter((lane) => lane.ready);
     if (ready.length === 0) return standing ? [{ ...link(standing.path, standing.tab), sections: [] }] : [];
     const sections = ready.map((lane) => link(lane.path, lane.label, lane.also));
-    if (standing && !lanes[names[0]].ready) sections.unshift(link(standing.path, standing.label));
-    const within = [...sections.flatMap((section) => [section.pathname, ...(section.also ?? [])]), ...(standing ? [standing.path] : [])];
-    return [{ ...sections[0], label: tabLabel, also: within, sections }];
+    if (standing && !sections.some((section) => section.pathname === standing.path)) {
+      sections.splice(lanes[names[0]].ready ? sections.length : 0, 0, link(standing.path, standing.label));
+    }
+    return [{ ...sections[0], label: tabLabel, also: sections.flatMap((section) => [section.pathname, ...(section.also ?? [])]), sections }];
   });
 }
 

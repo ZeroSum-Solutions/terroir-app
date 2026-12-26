@@ -1,9 +1,12 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import type { WorkspaceContext } from "@/domains/personas/workspace-context";
 import { consumerTabs, isCurrent, publicEntries, sectionsAt } from "./consumer-tabs";
 import { LANE_ENTRIES, type LaneEntries } from "./lane-entries";
+import type { LaneEntry } from "./lane-entry";
 import { manageEntries, workEntries } from "./navigation-entries";
 import { TabSections } from "./tab-sections";
 
@@ -18,9 +21,25 @@ const scope = `?tenantId=${id(3)}`;
 
 type Lane = keyof LaneEntries;
 const ALL = Object.keys(LANE_ENTRIES) as Lane[];
-/** The real entries with exactly these lanes ready, so the tests hold whichever flags the lanes have turned on. */
+/** Example words and places, held here: a lane may change its own `entry.ts` without turning these tests red. */
+const PLACES: Record<Lane, Omit<LaneEntry, "ready">> = {
+  bottles: { path: "/pilot/collection", label: "Bottles", also: ["/pilot/bottles"] },
+  clubs: { path: "/pilot/clubs", label: "Clubs" },
+  feed: { path: "/pilot/feed", label: "Feed" },
+  inbox: { path: "/pilot/inbox", label: "Inbox" },
+  label: { path: "/pilot/label", label: "Scan a label" },
+  learn: { path: "/pilot/learn", label: "Learn" },
+  market: { path: "/pilot/market", label: "Market" },
+  people: { path: "/pilot/people/me", label: "Profile" },
+  producers: { path: "/pilot/producers", label: "Producers" },
+  safety: { path: "/pilot/safety", label: "Safety" },
+  storage: { path: "/pilot/storage", label: "Storage" },
+  story: { path: "/pilot/story", label: "Story" },
+  wines: { path: "/pilot/wines", label: "Wines" },
+};
+/** The lanes with exactly these ones ready. */
 const ready = (...on: Lane[]): LaneEntries =>
-  Object.fromEntries(ALL.map((lane) => [lane, { ...LANE_ENTRIES[lane], ready: on.includes(lane) }])) as LaneEntries;
+  Object.fromEntries(ALL.map((lane) => [lane, { ...PLACES[lane], ready: on.includes(lane) }])) as LaneEntries;
 const names = (entries: { label: string }[]) => entries.map((entry) => entry.label);
 
 describe("a person's own tabs", () => {
@@ -38,7 +57,7 @@ describe("a person's own tabs", () => {
       ["Inbox", `/pilot/inbox${scope}`], ["Me", `/pilot/people/me${scope}`],
     ]);
     expect(tabs.map(({ sections }) => names(sections))).toEqual([
-      ["Feed", "Story"], ["Bottles", "Storage", "Scan a label"], ["Wines", "Producers", "Clubs", "Market", "Learn"], ["Inbox"], ["Profile", "Safety"],
+      ["Feed", "Story"], ["Bottles", "Storage", "Scan a label"], ["Wines", "Producers", "Clubs", "Market", "Learn", "Find a wine"], ["Inbox"], ["Profile", "Safety"],
     ]);
   });
 
@@ -48,7 +67,7 @@ describe("a person's own tabs", () => {
     expect(tabs.map(({ sections }) => names(sections))).toEqual([["Story"], [], [], ["Safety"]]);
   });
 
-  it("keeps today's page in reach until the lane that replaces it is ready", () => {
+  it("opens today's page first until the tab's own first lane is ready", () => {
     const [cellar, discover] = consumerTabs(personal, ready("storage", "clubs"));
     expect([cellar.label, cellar.href, names(cellar.sections)]).toEqual(["Cellar", `/pilot/collection${scope}`, ["Collection", "Storage"]]);
     expect([discover.label, discover.href, names(discover.sections)]).toEqual(["Discover", `/pilot/discovery${scope}`, ["Find a wine", "Clubs"]]);
@@ -63,6 +82,14 @@ describe("a person's own tabs", () => {
     expect(workEntries(venue).at(-1)?.href).toMatch(/^\/pilot\/discovery\?businessId=/u);
     expect([...workEntries(venue), ...manageEntries(venue)].every((entry) => entry.also === undefined)).toBe(true);
     expect(sectionsAt("/pilot/discovery", venue, ready(...ALL))).toBeNull();
+  });
+});
+
+describe("a lane's entry", () => {
+  it.each(ALL)("of %s is plain data, because every pilot screen loads it, restaurant ones too", (lane) => {
+    const source = readFileSync(resolve(process.cwd(), `src/app/pilot/${lane}/entry.ts`), "utf8");
+    expect(source.match(/^import .*$/gmu)).toEqual(['import type { LaneEntry } from "../shell/lane-entry";']);
+    expect(source).not.toMatch(/\bimport\(|\brequire\(/u);
   });
 });
 

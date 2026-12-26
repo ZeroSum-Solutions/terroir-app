@@ -2,6 +2,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
+import { LANE_ENTRIES } from "./shell/lane-entries";
 import { WorkspaceNavigation } from "./workspace-navigation";
 import type { WorkspaceContext } from "@/domains/personas/workspace-context";
 
@@ -11,8 +12,8 @@ vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, u
 /** Off, as before any lane had a screen, unless a test turns them all on. The lanes' own flags change nothing here. */
 const lanes = vi.hoisted(() => ({ ready: false }));
 vi.mock("./shell/lane-entries", async (load) => {
-  const { LANE_ENTRIES } = await load<typeof import("./shell/lane-entries")>();
-  return { LANE_ENTRIES: Object.fromEntries(Object.entries(LANE_ENTRIES).map(([name, entry]) => [name, { ...entry, get ready() { return lanes.ready; } }])) };
+  const real = await load<typeof import("./shell/lane-entries")>();
+  return { LANE_ENTRIES: Object.fromEntries(Object.entries(real.LANE_ENTRIES).map(([name, entry]) => [name, { ...entry, get ready() { return lanes.ready; } }])) };
 });
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
 const venue: WorkspaceContext = { kind: "business", tenantId: id(1), tenantName: "Venue owner", venueId: id(2), venueName: "Dining room", capabilities: { receive: false, correct: false, service: true, count: false, collection: false } };
@@ -135,8 +136,8 @@ describe("consumer navigation once the lanes are ready", () => {
     stubWorkspaces(Response.json({ contexts: [venue, personal] }));
     const container = await mount();
     expect(links(container, "Workspace sections")).toEqual(["Home", "Cellar", "Discover", "Inbox", "Me"]);
-    expect(links(container, "Inside Cellar")).toEqual(["Bottles", "Storage", "Scan a label"]);
-    expect([...container.querySelectorAll('a[aria-current="page"]')].map((link) => link.textContent)).toEqual(["Cellar", "Storage"]);
+    expect(links(container, "Inside Cellar")).toEqual([LANE_ENTRIES.bottles.label, LANE_ENTRIES.storage.label, LANE_ENTRIES.label.label]);
+    expect([...container.querySelectorAll('a[aria-current="page"]')].map((link) => link.textContent)).toEqual(["Cellar", LANE_ENTRIES.storage.label]);
   });
   it("leaves the restaurant's own navigation as it is", async () => {
     stubWorkspaces(Response.json({ contexts: [fullVenue, personal] }));

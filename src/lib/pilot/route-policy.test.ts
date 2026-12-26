@@ -167,8 +167,10 @@ describe("candidate route policy", () => {
   });
 
   it("registers every page a lane has, and lists it with the consumer pages", () => {
-    const sets = new Set(CONSUMER_PAGES.map((page) => page.split("/")[2]));
-    const files = [...sets].flatMap((set) => readdirSync(resolve(process.cwd(), "src/app/pilot", set), { recursive: true, encoding: "utf8" })
+    // Media and Reviews show inside other lanes' pages. A page of their own would land and never open.
+    const sets = [...new Set([...CONSUMER_PAGES.map((page) => page.split("/")[2]), "media", "reviews"])]
+      .filter((set) => existsSync(resolve(process.cwd(), "src/app/pilot", set)));
+    const files = sets.flatMap((set) => readdirSync(resolve(process.cwd(), "src/app/pilot", set), { recursive: true, encoding: "utf8" })
       .filter((file) => /(^|\/)page\.tsx$/u.test(file)).map((file) => dirname(`/pilot/${set}/${file}`)));
     expect(files.sort()).toEqual([...CONSUMER_PAGES].sort());
   });
