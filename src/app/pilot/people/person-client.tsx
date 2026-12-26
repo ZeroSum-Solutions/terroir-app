@@ -99,6 +99,8 @@ function Person({ id, reader, checkedRef, sure }: { id: string | null; reader: R
   const [blocked, setBlocked] = useState(false);
   const [again, setAgain] = useState(0);
   const router = useRouter(), askWho = useWhoAgain(), trail = useFocusTrail(), part = useRef<HTMLDivElement>(null);
+  /** The newest answer about this person was "not found". Only an answer that has them ends that, and no failed read does. */
+  const gone = useRef(false);
   const readAgain = () => setAgain((value) => value + 1);
   useRetryOnReconnect(refused !== null && mayPass(refused), readAgain);
 
@@ -116,12 +118,13 @@ function Person({ id, reader, checkedRef, sure }: { id: string | null; reader: R
         && (sent.ok ? !sent.data.isMe && sent.data.relation === null : sent.code === "PEOPLE_NOT_FOUND" && !justChecked && !blocked);
       const doubtful = asVisitor || (!sent.ok && sent.status === 401 && reader.kind === "signed-in");
       if (askWho(doubtful ? SIGNED_OUT : null)) return;
-      if (sent.ok) { setShown(sent.data); setRefused(null); setBlocked(false); return; }
+      if (sent.ok) { gone.current = false; setShown(sent.data); setRefused(null); setBlocked(false); return; }
       // An open sheet still tells what the reader did here, for instance that they blocked this person. The page goes once it is closed, also when it can't be read then.
-      const sheet = sent.code === "PEOPLE_NOT_FOUND" ? part.current?.querySelector("dialog[open]") : null;
+      gone.current ||= sent.code === "PEOPLE_NOT_FOUND";
+      const sheet = gone.current ? part.current?.querySelector("dialog[open]") : null;
       if (sheet) { sheet.addEventListener("close", () => { setShown(null); readAgain(); }, { once: true, signal: controller.signal }); return; }
       // No answer keeps what is on screen, and with it anything typed there. A refusal ends it.
-      if (!mayPass(sent)) setShown(null);
+      if (gone.current || !mayPass(sent)) setShown(null);
       // Before the age answer the age page opens, and it comes back here.
       setRefused(askForAge(sent.code, router) ? null : sent);
     });

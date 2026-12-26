@@ -189,6 +189,32 @@ it("lets a report be read or finished when the person is gone meanwhile, and say
   expect(visible(page)).toContain("We can't find that person");
 });
 
+it.each(["failed", "is still under way"])("remembers that the person is gone while a sheet is open, also after a read that %s", async (how) => {
+  const { bo, page } = await open(), answer = later();
+  await click(report(page));
+  await as(bo.account, { kind: "save_profile", expectedVersion: 2, displayName: "Bo Example", audience: "only_me" });
+  await backToTab();
+  // Who is here gets an answer, and the page of the person doesn't.
+  server.onRead = (reply) => asked().at(-1) !== "person" ? reply() : how === "failed" ? fault() : answer.wait.then(fault);
+  await backToTab();
+  expect([title(page), sheet(page)!.open]).toEqual(["Bo Example", true]);
+  await act(async () => { sheet(page)!.close(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+  await answer.release();
+  expect(visible(page)).not.toContain("Bo Example");
+});
+
+it("keeps the page of a person who was gone and is back when a later read fails", async () => {
+  const { bo, page } = await open();
+  await as(bo.account, { kind: "save_profile", expectedVersion: 2, displayName: "Bo Example", audience: "only_me" });
+  await backToTab();
+  expect(visible(page)).toContain("We can't find that person");
+  await as(bo.account, { kind: "save_profile", expectedVersion: 3, displayName: "Bo Example", audience: "members" });
+  await backToTab();
+  server.onRead = async (reply) => asked().at(-1) !== "person" ? reply() : fault();
+  await backToTab();
+  expect([title(page), visible(page).includes("Try again")]).toEqual(["Bo Example", true]);
+});
+
 it("says that something may be lost also when the account here is turned off now, and to the same person who comes back only what is true", async () => {
   const { page } = await open(), { account } = server;
   server.onRead = async (reply) => (await reply()) && refusal("SETUP_ACTOR_DISABLED");
