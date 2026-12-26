@@ -6,9 +6,11 @@ import Link from "next/link";
 import { REASONS, type SafetyRead } from "@/domains/pilot/safety/port";
 
 import { CARD, PRIMARY_LINK } from "../setup/setup-api";
+import { DESK } from "./desk/desk-words";
 import { HeldPeople } from "./held-people";
 import { readSafety, type Refused } from "./safety-api";
 import { SafetyList } from "./safety-list";
+import styles from "./safety.module.css";
 import { aKind, because, capital, noticeWords, OUTCOMES, suspensionWords, when } from "./safety-words";
 import { Moved, usePressGuard } from "./settled-press";
 import { Failed, SignedInOnly } from "./signed-in-only";
@@ -62,6 +64,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
     <Moved value={moved}>
       <div className="grid gap-lg" onClickCapture={settledPress}>
         {failed}
+        {standing.moderator && !standing.suspension ? <Link href={DESK} className="inline-flex min-h-11 items-center justify-self-start text-control font-semibold underline focus-ring">Open the moderation desk</Link> : null}
         {standing.suspension ? (
           <section className="rounded-card border border-risk-ink bg-risk-wash p-md text-control text-risk-ink">
             <h2 className="font-semibold">{suspensionWords(standing.suspension)}</h2>
@@ -78,16 +81,16 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
 }
 
 function Reports({ accountId, check }: { accountId: string; check: number }) {
-  const list = useSafetyPages("reports", accountId, check);
+  const list = useSafetyPages({ view: "reports" }, accountId, check);
   return (
     <SafetyList
       title="Your reports" about="What you reported, and what came of it." empty="You haven’t reported anything." older="Show earlier reports"
-      list={list} rowKey={(row) => row.reportId}
+      list={list}
     >
       {(row) => (
         <>
           <p className="font-medium">{capital(aKind(row.kind))}: {REASONS[row.reason].toLowerCase()}</p>
-          {row.note === null ? null : <p className="mt-xs whitespace-pre-line wrap-anywhere">“{row.note}”</p>}
+          {row.note === null ? null : <p className={`${styles.written} mt-xs`}>“{row.note}”</p>}
           <p className="mt-xs">{OUTCOMES[row.outcome]}</p>
           <p className="text-ink-soft">Reported {when(row.at)}{row.decidedAt === null ? "" : `. Closed ${when(row.decidedAt)}`}</p>
         </>
@@ -97,12 +100,12 @@ function Reports({ accountId, check }: { accountId: string; check: number }) {
 }
 
 function Notices({ accountId, check }: { accountId: string; check: number }) {
-  const list = useSafetyPages("notices", accountId, check);
+  const list = useSafetyPages({ view: "notices" }, accountId, check);
   return (
     <SafetyList
       title="Decisions about you" empty="There are none."
       about="If a moderator hides something you wrote, warns you or suspends you, it is listed here. What is decided about a club, an event, a lesson or a page is not."
-      older="Show earlier decisions" list={list} rowKey={(row) => row.decisionId}
+      older="Show earlier decisions" list={list}
     >
       {(row) => (
         <>

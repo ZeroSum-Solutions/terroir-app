@@ -2,20 +2,30 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { SafetyRead } from "@/domains/pilot/safety/port";
+import type { ReportedItem, SafetyQuery, SafetyRead, SafetyView } from "@/domains/pilot/safety/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { recheckAccount } from "@/lib/pilot/page-account";
 
 import { readSafety, type Refused } from "./safety-api";
 
-export type OwnList = "blocks" | "mutes" | "reports" | "notices";
-export type OwnRow<V extends OwnList> = SafetyRead<V>["rows"][number];
-type Held<Row> = { rows: Row[]; next: string | null; pages: number };
+type PagedView = Exclude<SafetyView, "standing" | "relation">;
+/** What `SafetyQuery` asks for a view, without `after`. */
+type PagedQuery<V extends PagedView> = { view: V } & (V extends "desk" ? { state: "open" | "decided" } : V extends "case" ? { item: ReportedItem } : unknown);
+/** A list is its own page. A case has pages of reports, and the rest of it comes with each. */
+export type RowOf<V extends PagedView> = V extends "case" ? SafetyRead<"case">["reports"]["rows"][number]
+  : SafetyRead<Exclude<V, "case">>["rows"][number];
+/** Names a row for good, wherever it stands in its list. */
+export const rowKey = (row: RowOf<PagedView>) => ("item" in row ? `${row.item.kind} ${row.item.id}` : "memberId" in row ? row.memberId : "decisionId" in row ? row.decisionId : row.reportId);
+type Held<Row, Value> = { asked: string; rows: Row[]; next: string | null; pages: number; value: Value };
 type Task = "all" | "older";
-export type SafetyPages<Row> = {
+/** How often one read of a case starts over because somebody decided on it in the meantime. */
+const RESTARTS = 3;
+const RESTLESS = { code: "unknown", words: "This case keeps changing, so we couldn’t load all of it. Try again in a moment." } as const;
+export type SafetyPages<Row, Value = unknown> = {
   /** Null until the first read has answered. */ rows: Row[] | null;
-  more: boolean; task: Task | null; problem: { task: Task; words: string } | null;
-  /** Reads the list again, or what comes after it, and answers with the first of the older rows. */ read: (task: Task) => Promise<Row | null>;
+  /** The newest answer as it came. */ value: Value | null;
+  more: boolean; task: Task | null; problem: { task: Task; code: Refused["code"]; words: string } | null;
+  /** Reads it again, or what comes after it, and answers with the first row that was not there before. */ read: (task: Task) => Promise<Row | null>;
   /** Takes out a row that the server has just let go. */ drop: (gone: (row: Row) => boolean) => void;
 };
 
@@ -33,52 +43,72 @@ export function useRecheckOnce() {
 }
 
 /**
- * One of a person's own lists. It is read again from the start each time `check` changes, as far down as it was open, and
- * the old rows stay until the new ones are all there. After a refusal they go: this person may not read them now.
+ * One list, or the reports of one case. It is read again from the start each time `check` changes, as far down as it was
+ * open, and the old rows stay until the new ones are all there. After a refusal they go: this person may not read them now.
  */
-export function useSafetyPages<V extends OwnList>(view: V, accountId: string, check: unknown): SafetyPages<OwnRow<V>> {
-  const [held, setHeld] = useState<Held<OwnRow<V>> | null>(null);
+export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accountId: string, check: unknown): SafetyPages<RowOf<V>, SafetyRead<V>> {
+  type Mine = Held<RowOf<V>, SafetyRead<V>>;
+  const [held, setHeld] = useState<Mine | null>(null);
   const [task, setTask] = useState<Task | null>("all");
-  const [problem, setProblem] = useState<{ task: Task; words: string } | null>(null);
-  const shown = useRef<Held<OwnRow<V>> | null>(null);
+  const [problem, setProblem] = useState<SafetyPages<RowOf<V>>["problem"]>(null);
+  const shown = useRef<Mine | null>(null);
   const reading = useRef<AbortController | null>(null);
+  // A caller may write the query out on every draw.
+  const asked = JSON.stringify(query);
   const recheck = useRecheckOnce();
 
-  const keep = useCallback((next: Held<OwnRow<V>> | null) => { shown.current = next; setHeld(next); }, []);
+  const keep = useCallback((next: Mine | null) => { shown.current = next; setHeld(next); }, []);
 
-  const read = useCallback(async (kind: Task): Promise<OwnRow<V> | null> => {
+  const read = useCallback(async (kind: Task): Promise<RowOf<V> | null> => {
     reading.current?.abort();
     const stop = new AbortController();
     reading.current = stop;
     setTask(kind);
     setProblem(null);
-    const before = kind === "older" ? shown.current : null;
-    const until = kind === "older" ? (before?.pages ?? 0) + 1 : Math.max(1, shown.current?.pages ?? 1);
+    const mine = shown.current?.asked === asked ? shown.current : null;
+    const had = new Set(kind === "older" ? mine?.rows.map(rowKey) : []);
+    // The reports of a case are read from the start each time, because a decision may have closed the ones above.
+    const before = kind === "older" && !asked.includes('"item"') ? mine : null;
+    const until = kind === "older" ? (mine?.pages ?? 0) + 1 : Math.max(1, mine?.pages ?? 1);
     let [rows, next, pages] = [before?.rows ?? [], before?.next ?? null, before?.pages ?? 0];
+    const fail = ({ code, words }: Pick<Refused, "code" | "words">) => {
+      reading.current = null;
+      if (code !== "unknown") keep(null);
+      setProblem({ task: kind, code, words });
+      setTask(null);
+      return null;
+    };
+    let value: SafetyRead<V>, state: string | null = null, restarts = 0;
     try {
-      do {
-        const sent = await readSafety({ view, ...(next === null ? {} : { after: next }) }, accountId, stop.signal);
+      for (;;) {
+        const sent = await readSafety({ ...JSON.parse(asked), ...(next === null ? {} : { after: next }) } as SafetyQuery, accountId, stop.signal);
         if (stop.signal.aborted) return null;
         recheck(sent.ok ? null : sent.code);
-        if (!sent.ok) {
-          reading.current = null;
-          if (sent.code !== "unknown") keep(null);
-          setProblem({ task: kind, words: sent.words });
-          setTask(null);
-          return null;
+        if (!sent.ok) return fail(sent);
+        value = sent.value as SafetyRead<V>;
+        const page = ("copies" in sent.value ? sent.value.reports : sent.value) as { rows: RowOf<V>[]; next: string | null };
+        const now = "copies" in sent.value ? JSON.stringify([sent.value.seen.decisions, sent.value.seen.suspensions]) : null;
+        if (state !== null && now !== state) {
+          // The rows of the pages before would show reports as open that the decision has closed.
+          if (restarts === RESTARTS) return fail(RESTLESS);
+          [rows, next, pages, state, restarts] = [[], null, 0, null, restarts + 1];
+          continue;
         }
-        const page = sent.value as { rows: OwnRow<V>[]; next: string | null };
-        [rows, next, pages] = [[...rows, ...page.rows], page.next, pages + 1];
-      } while (next !== null && pages < until);
+        state = now;
+        // A case that was closed and reported again has moved down, so it can come a second time.
+        const come = new Set(page.rows.map(rowKey));
+        [rows, next, pages] = [[...rows.filter((row) => !come.has(rowKey(row))), ...page.rows], page.next, pages + 1];
+        if (next === null || pages >= until) break;
+      }
     } catch {
       // Stopped by a newer read, or because the list left the page.
       return null;
     }
     reading.current = null;
-    keep({ rows, next, pages });
+    keep({ asked, rows, next, pages, value });
     setTask(null);
-    return kind === "older" ? rows[before?.rows.length ?? 0] ?? null : null;
-  }, [view, accountId, keep, recheck]);
+    return rows.find((row) => !had.has(rowKey(row))) ?? null;
+  }, [asked, accountId, keep, recheck]);
 
   useEffect(() => {
     let left = false;
@@ -91,12 +121,14 @@ export function useSafetyPages<V extends OwnList>(view: V, accountId: string, ch
   }, [read, check]);
 
   // A read on its way may still have the row, so that one starts again. So does a list with nothing left of what it had read.
-  const drop = useCallback((gone: (row: OwnRow<V>) => boolean) => {
+  const drop = useCallback((gone: (row: RowOf<V>) => boolean) => {
     const now = shown.current;
     const rows = now?.rows.filter((row) => !gone(row)) ?? [];
     if (now) keep({ ...now, rows });
     if (reading.current || (rows.length === 0 && now?.next)) void read("all");
   }, [keep, read]);
 
-  return { rows: held?.rows ?? null, more: held !== null && held.next !== null, task, problem, read, drop };
+  // What was read for another query is not an answer to this one.
+  const mine = held?.asked === asked ? held : null;
+  return { rows: mine?.rows ?? null, value: mine?.value ?? null, more: mine !== null && mine.next !== null, task, problem, read, drop };
 }

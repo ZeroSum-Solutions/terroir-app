@@ -10,7 +10,7 @@ import { SafetyList } from "./safety-list";
 import { SheetProblem } from "./safety-sheet";
 import { when } from "./safety-words";
 import { useSafetyCommand } from "./use-safety-command";
-import { useSafetyPages, type OwnRow } from "./use-safety-pages";
+import { useSafetyPages, type RowOf } from "./use-safety-pages";
 
 const WORDS = {
   blocks: {
@@ -24,7 +24,7 @@ const WORDS = {
   },
 } as const;
 
-type Row = OwnRow<"blocks">;
+type Row = RowOf<"blocks">;
 const of = (name: Row["name"]) => (name ? ` of \u2068${name.displayName}\u2069` : "");
 type Said = {
   words: string; /** Whose answer it waits for, so that nobody else's answer replaces it. */ waitsFor?: string;
@@ -34,7 +34,7 @@ type Said = {
 /** The people this person blocked or muted, and the way to undo it. */
 export function HeldPeople({ view, accountId, check }: { view: "blocks" | "mutes"; accountId: string; check: unknown }) {
   const words = WORDS[view];
-  const list = useSafetyPages(view, accountId, check);
+  const list = useSafetyPages({ view }, accountId, check);
   const { send, busy, problem, code, reset } = useSafetyCommand(accountId);
   /** The person whose button was pressed last. */
   const [asked, setAsked] = useState<string | null>(null);
@@ -92,7 +92,7 @@ export function HeldPeople({ view, accountId, check }: { view: "blocks" | "mutes
   }
 
   return (
-    <SafetyList title={words.title} about={words.about} empty={words.empty} older={words.older} list={list} rowKey={(row) => row.memberId} heading={heading} status={said.words} change={`${sure} ${problem} ${busy}`}>
+    <SafetyList title={words.title} about={words.about} empty={words.empty} older={words.older} list={list} heading={heading} status={said.words} change={`${sure} ${problem} ${busy}`}>
       {(row) => (
         <Person
           row={row} words={words} busy={busy} working={busy && asked === row.memberId} sure={sure === row.memberId} asking={sure !== null}

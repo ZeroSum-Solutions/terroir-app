@@ -1,12 +1,14 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
+import Link from "next/link";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 
 import { heldAccount, useSignedInAccount } from "../account/use-signed-in-account";
 import { HeldScreen } from "../setup/held-screen";
 import { CARD, PRIMARY_LINK } from "../setup/setup-api";
+import { mayPass, type Refused } from "./safety-api";
 import styles from "./safety.module.css";
 
 /**
@@ -32,6 +34,17 @@ export function SignedInOnly({ why, children }: { /** What signing in gives. */ 
   if (state.kind === "unavailable") return <Failed words="We can’t show which account is signed in right now." onRetry={reload} />;
   if (known === null) return <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>;
   return <HeldScreen held={state.kind === "loading" ? { message: null } : null} onRetry={reload}>{children(known.accountId, checked.count)}</HeldScreen>;
+}
+
+/** Stands in place of what could not be read, with the way on where there is one. */
+export function NotRead({ problem: { code, words }, onRetry }: { problem: Pick<Refused, "code" | "words">; onRetry: () => void }) {
+  if (mayPass(code)) return <Failed words={words} onRetry={onRetry} />;
+  return (
+    <div className="grid justify-items-start gap-md">
+      <p role="alert" className={`${styles.problem} text-control`}>{words}</p>
+      {code === "PEOPLE_NOT_JOINED" ? <Link href="/pilot/people/join" className={PRIMARY_LINK}>Join</Link> : null}
+    </div>
+  );
 }
 
 export function Failed({ words, onRetry }: { words: string; onRetry: () => void }) {

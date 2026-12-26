@@ -18,22 +18,25 @@ const answered = (answer: SafetyAnswer<unknown>, body: (value: unknown) => unkno
 
 /**
  * The account and Safety routes, answered by the in-memory port for the person who is signed in; null is nobody. `next`
- * answers one command another way, and `nextRead` one Safety read.
+ * answers one command another way, and `nextRead` one Safety read; a function there runs just before that read.
  */
 export function pretendSafety(signedIn: string | null = bo) {
   let ids = 9000;
-  const safety = new FakeSafety(() => Date.parse("2026-12-26T12:00:00Z"), () => uuid(++ids));
+  const time = { now: Date.parse("2026-12-26T12:00:00Z") };
+  const safety = new FakeSafety(() => time.now, () => uuid(++ids));
   for (const [accountId, handle] of [[ana, "ana_test"], [bo, "bo_test"]]) safety.join({ accountId, memberId: member(accountId), handle, displayName: handle });
   safety.put({ ...post, writer: member(ana), text: "First words" });
-  const server = { safety, signedIn, sent: [] as SafetyRequest[], next: [] as (Answer | Promise<Answer>)[], reads: [] as string[], nextRead: [] as (Response | undefined | Promise<undefined>)[] };
+  const server = { safety, time, signedIn, sent: [] as SafetyRequest[], next: [] as (Answer | Promise<Answer>)[], reads: [] as string[], nextRead: [] as (Response | undefined | Promise<undefined> | (() => Promise<undefined>))[] };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
     if (url === "/api/pilot/account") return server.signedIn === null ? new Response(null, { status: 401 }) : Response.json({ accountId: server.signedIn, email: null });
     if (init.method === undefined) {
-      const asked = Object.fromEntries(new URL(url, "http://test").searchParams) as { view: string };
+      const { kind, id, ...rest } = Object.fromEntries(new URL(url, "http://test").searchParams);
+      const asked = { ...rest, ...(kind ? { item: { kind, id } } : {}) } as SafetyQuery;
       server.reads = [...server.reads, asked.view];
-      const other = await server.nextRead.shift();
+      const given = server.nextRead.shift();
+      const other = await (typeof given === "function" ? given() : given);
       if (other) return other;
-      return answered(await safety.as(server.signedIn).read(asked as SafetyQuery), (body) => ({ version: 1, accountId: server.signedIn, view: asked.view, body }));
+      return answered(await safety.as(server.signedIn).read(asked), (body) => ({ version: 1, accountId: server.signedIn, view: asked.view, body }));
     }
     const request = JSON.parse(init.body as string) as SafetyRequest;
     server.sent.push(request);
