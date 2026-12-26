@@ -5,43 +5,45 @@ export class PilotBodyError extends Error {
   }
 }
 
-/** Bound allocation and total read time, including requests without Content-Length. */
+const BLOCK_BYTES = 16_384;
+
+/**
+ * Bound allocation and total read time, including requests without Content-Length. Each piece is copied into a block and
+ * let go, because a body can come one byte at a time: kept, its pieces take hundreds of times the memory of the body.
+ */
 export async function readPilotBytes(request: Request, maxBytes: number, totalMillis = 5000): Promise<Uint8Array> {
   if (Number(request.headers.get("content-length")) > maxBytes) throw new PilotBodyError("too_large");
   if (!request.body) throw new PilotBodyError("invalid");
   const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
+  const blocks: Uint8Array[] = [];
   let length = 0;
+  let late = false;
   let finished = false;
-  let timer: ReturnType<typeof setTimeout>;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      reject(new PilotBodyError("timeout"));
-      void reader.cancel().catch(() => {});
-    }, totalMillis);
-  });
+  // Cancelling answers the read that is waiting. A race of each read against one long promise would keep every read alive.
+  const timer = setTimeout(() => {
+    late = true;
+    void reader.cancel().catch(() => {});
+  }, totalMillis);
   try {
     while (true) {
-      const chunk = await Promise.race([reader.read(), deadline]);
-      if (chunk.done) { finished = true; break; }
-      const value = chunk.value;
+      const { done, value } = await reader.read();
+      if (late) throw new PilotBodyError("timeout");
+      if (done) { finished = true; break; }
       if (length + value.byteLength > maxBytes) throw new PilotBodyError("too_large");
-      if (value.byteLength > 0) {
-        chunks.push(value);
-        length += value.byteLength;
+      for (let from = 0; from < value.byteLength;) {
+        const used = length % BLOCK_BYTES;
+        if (used === 0) blocks.push(new Uint8Array(BLOCK_BYTES));
+        const part = value.subarray(from, from + BLOCK_BYTES - used);
+        blocks[blocks.length - 1].set(part, used);
+        from += part.byteLength;
+        length += part.byteLength;
       }
     }
-    if (chunks.length === 0) return new Uint8Array(0);
-    if (chunks.length === 1) return chunks[0];
     const bytes = new Uint8Array(length);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
+    blocks.forEach((block, i) => bytes.set(block.subarray(0, length - i * BLOCK_BYTES), i * BLOCK_BYTES));
     return bytes;
   } finally {
-    clearTimeout(timer!);
+    clearTimeout(timer);
     if (!finished) void reader.cancel().catch(() => {});
     try { reader.releaseLock(); } catch { /* A cancelled pending read may still be settling. */ }
   }
