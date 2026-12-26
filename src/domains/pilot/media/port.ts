@@ -6,8 +6,8 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 
 /**
  * Media port, lane L3: photos on racks, posts, messages, clubs and producer pages. It is also the request to lane S for
- * migration 0200. The schemas say what goes in and comes out. What the database must do beyond them stands beside the
- * schema it belongs to, and the functions are listed at the end.
+ * the Media migration, which comes after Safety's. The schemas say what goes in and comes out. What the database must do
+ * beyond them stands beside the schema it belongs to, and the functions are listed at the end.
  *
  * - A photo belongs to the person who uploaded it: their actor, found from the session and never sent. Closing a profile
  *   and joining again does not change that.
@@ -35,7 +35,7 @@ export const MEDIA_DESCRIPTION_MAX = 300;
 export const MEDIA_PAGE_LIMIT = 100;
 /** A photo that no item uses this long after its last `start_media_upload` is deleted. */
 export const MEDIA_UNUSED_HOURS = 24;
-/** The row 0200 adds to `write_allowances`: how many uploads one person may start in a rolling hour. */
+/** The row this migration adds to `write_allowances`: how many uploads one person may start in a rolling hour. */
 export const MEDIA_HOURLY_ALLOWANCE = { upload: 60 } as const;
 
 const side = z.number().int().min(1).max(MEDIA_MAX_SIDE);
@@ -152,12 +152,13 @@ export type OwnPhotos = z.infer<typeof ownPhotosSchema>;
 /* ---------------------------------------------------------------- Refusals */
 
 /**
- * The refusals of this port, with the status and the plain message a route answers. The functions of 0200 raise the first
- * five, with the code as the message. The others come from the server's own checks.
+ * The refusals of this port, with the status and the plain message a route answers. The database raises the first six, with
+ * the code as the message. The others come from the server's own checks.
  * An upload can also get any refusal of `assert_can_act`, and a read PEOPLE_AGE_NEEDED. Those keep their own lane's words.
  */
 export const MEDIA_REFUSALS = {
   SETUP_AUTH_REQUIRED: SETUP_REFUSALS.SETUP_AUTH_REQUIRED,
+  SETUP_ACTOR_DISABLED: { status: 403, message: "This account is turned off, so nothing was changed." },
   MEDIA_REQUEST_INVALID: { status: 400, message: "Something in this request isn't right. Nothing was saved." },
   /** One answer for missing, deleted, hidden, private, blocked and somebody else's. */
   MEDIA_NOT_FOUND: { status: 404, message: "This photo isn't available." },
@@ -197,7 +198,7 @@ export interface MediaPort {
   mine(after: string | null): Promise<MediaAnswer<OwnPhotos>>;
 }
 
-/* ---------------------------------------------------------------- The functions of 0200 */
+/* ---------------------------------------------------------------- The functions of the migration */
 
 /** `start_media_upload`: send the file, or, when this key already stored it, the first receipt. */
 export const uploadStartSchema = z.discriminatedUnion("state", [
@@ -212,7 +213,7 @@ export const storedFileSchema = z.strictObject({ sha256, storedBytes: byteCount,
  * only the server's own client moves bytes, and nobody can store a file that skipped the rewrite. A photo's object is
  * `<mediaId>.webp`, which says nothing about its owner. `service_role` gets no rights on the tables either.
  *
- * To `authenticated`. The person is read from the verified token.
+ * To `authenticated`. The person is read from the verified token. An account that is turned off gets SETUP_ACTOR_DISABLED.
  *   start_media_upload(p_operation_key, p_command) answers `uploadStartSchema`. A known key is answered first and spends
  *     nothing. Otherwise it asks `assert_can_act(actor, 'upload', null)` and keeps a started photo. Nobody can see, use,
  *     list or delete one that is only started.
@@ -221,7 +222,8 @@ export const storedFileSchema = z.strictObject({ sha256, storedBytes: byteCount,
  *     Then, for any id, real or not, it raises PEOPLE_NOT_JOINED or PEOPLE_AGE_NEEDED as `read_member_profile` does, because
  *     `can_see` doesn't ask for the age answer. Then it answers what `can_read_media` says. It never passes null as the
  *     reader, or an account without an actor would pass for a visitor whose age was checked.
- *   read_my_media(p_after) answers `ownPhotosSchema`, also for a person who has closed their profile.
+ *   read_my_media(p_after) answers `ownPhotosSchema`, also for a person who has closed their profile. An account that never
+ *     had an actor has no photos: an empty page here, and MEDIA_NOT_FOUND from `delete_media`.
  *
  * To `service_role` alone.
  *   finish_media_upload(p_media_id, p_stored) takes `storedFileSchema`, stores the started photo and answers
@@ -233,15 +235,18 @@ export const storedFileSchema = z.strictObject({ sha256, storedBytes: byteCount,
  *     least an hour ago that `is_evidence` does not hold, on every call until they are confirmed. After that hour, no upload
  *     or report that was running then still is. The server asks for a few after each upload and delete. Another job may too.
  *   confirm_media_removed(p_media_ids) drops the rows once the objects are gone, because SQL can't remove an object. The
- *     keys and their answers stay. Only the key of an upload that never finished goes, so the same request can start again.
+ *     keys and their answers stay. Only the key of an upload that never finished goes, as soon as its photo is deleted, so
+ *     the same request can start again.
  *
  * Internal.
  *   can_read_media(p_reader, p_media_id): the reader is an actor, or null for a visitor. Yes for the owner of a photo that
  *     isn't deleted; yes when an item that uses the photo now passes `can_see` or `can_review`; yes when `can_review_photo`
- *     does, also after the photo was deleted or taken off the item. The helpers of 0199 decide on audience, blocks and hiding.
+ *     does, also after the photo was deleted or taken off the item. Those Safety helpers decide on audience, blocks and
+ *     hiding. While the owner's consent is withdrawn it is no for everyone else but the moderators, on a club or producer
+ *     page too: a photo belongs to one person even where the page does not.
  *   attach_media(p_kind, p_item_id, p_photos): see `attachedPhotosSchema`. More than the most is MEDIA_ITEM_FULL.
- *   item_photos(p_kind, p_item_id) answers `shownPhotosSchema`. The caller has asked `can_see`. The function of 0199 that
- *     copies a reported item calls it too: the ids and descriptions in a report never come from the reporter.
+ *   item_photos(p_kind, p_item_id) answers `shownPhotosSchema`. The caller has asked `can_see`. The Safety function
+ *     that copies a reported item calls it too: the ids and descriptions in a report never come from the reporter.
  *   remove_member_media(p_actor) deletes all photos of a person, started ones too. `close_membership` calls it when the
  *     account goes as well. When the account stays, its cellar stays, and so do its rack photos.
  *

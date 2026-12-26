@@ -151,6 +151,7 @@ describe("my own photos", () => {
 describe("refusals", () => {
   it("recognises its own codes and nothing inherited", () => {
     expect(isMediaRefusal("MEDIA_NOT_FOUND")).toBe(true);
+    expect(isMediaRefusal("SETUP_ACTOR_DISABLED")).toBe(true);
     expect(isMediaRefusal("toString")).toBe(false);
     expect(isMediaRefusal("SAFETY_SUSPENDED")).toBe(false);
   });
