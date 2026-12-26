@@ -14,17 +14,19 @@ const CHAT_PACE: Pace = { busyMs: 4_000, idleMs: 30_000 };
 type Task = "all" | "older" | "quiet";
 export type OpenChat = {
   /** Null until the first read has answered. */ held: HeldChat | null;
-  /** The server doesn't show this chat any more. What was read before stays on the page. */ gone: boolean;
+  /** The server doesn't show this chat any more. What was read before stays on the page, so that it can still be reported. */ gone: boolean;
   task: "all" | "older" | null; problem: (Refused & { task: Task }) | null;
   /** Reads what the page holds again, as far back as it goes. */ again: () => Promise<void>;
   /** Reads the messages before those on the page. The answer puts them there, so the caller can keep the place of what is being read. */
   older: () => Promise<(() => void) | null>;
+  /** The server has just deleted this message. */ removed: (messageId: string) => void;
 };
 
 /**
- * One chat, read again from the start each time `check` changes and every few seconds after that.
+ * One chat, read again from the start each time `check` changes and every few seconds after that. While `isHeld` says so, the page
+ * stays as it is: a sheet that is open on a message would go with the message, and what is typed in it too.
  */
-export function useChat(chatId: string, accountId: string, check: unknown): OpenChat {
+export function useChat(chatId: string, accountId: string, check: unknown, isHeld: () => boolean): OpenChat {
   const [held, setHeld] = useState<HeldChat | null>(null);
   const [gone, setGone] = useState(false);
   const [task, setTask] = useState<OpenChat["task"]>("all");
@@ -36,6 +38,8 @@ export function useChat(chatId: string, accountId: string, check: unknown): Open
   /** Since the chat went, the server has said that the same person is signed in. */
   const isSame = useRef(false);
   const recheck = useRecheckOnce();
+  const holds = useRef(isHeld);
+  useEffect(() => { holds.current = isHeld; });
 
   const read = useCallback(async (kind: Task): Promise<HeldChat | null> => {
     // One that the person waits for is on its way already.
@@ -48,7 +52,7 @@ export function useChat(chatId: string, accountId: string, check: unknown): Open
       setProblem(null);
     }
     if (kind === "all") owes.current = true;
-    const isWhole = owes.current && kind !== "older";
+    const isWhole = owes.current && (kind === "all" || (kind !== "older" && !holds.current()));
     const before = shown.current;
     let next: HeldChat | null = isWhole ? null : before;
     // As far back as the page went, by the time of its oldest message: some of them may be gone.
@@ -86,6 +90,8 @@ export function useChat(chatId: string, accountId: string, check: unknown): Open
     reading.current = null;
     setTask(null);
     setProblem((said) => (kind !== "all" && said?.task === "older" ? said : null));
+    // The next read has all of this.
+    if (kind !== "older" && holds.current()) return null;
     if (isWhole) owes.current = false;
     isSame.current = false;
     setGone(false);
@@ -114,5 +120,10 @@ export function useChat(chatId: string, accountId: string, check: unknown): Open
     const next = await read("older");
     return next && (() => keep(next));
   }, [keep, read]);
-  return { held, gone, task, problem, again, older };
+  // Said here as well, because the server doesn't show it again when the chat is gone.
+  const removed = useCallback((messageId: string) => {
+    const now = shown.current;
+    if (now) keep({ ...now, messages: now.messages.map((one) => (one.messageId === messageId ? { messageId, mine: one.mine, at: one.at, state: "removed" } : one)) });
+  }, [keep]);
+  return { held, gone, task, problem, again, older, removed };
 }

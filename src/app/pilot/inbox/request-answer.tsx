@@ -13,7 +13,7 @@ import { useInboxCommand } from "./use-inbox-command";
 export type RequestAnswerProps = {
   chatId: string; accountId: string; /** Who wrote. */ name: string;
   onYes: () => void; onNo: (words: string) => void; /** An answer that may have been saved. */ onUnsure?: (answer: "yes" | "no") => void;
-  /** Answered on another device, or one of the two has blocked the other since. */ onMissing: (words: string) => void;
+  /** Answered on another device, and maybe with a yes, or one of the two has blocked the other since. */ onMissing: (words: string, isOpen: boolean) => void;
 };
 
 const OPEN_ALREADY: Refused = { ok: false, code: "INBOX_NOT_FOUND", words: "That chat is open already, so nothing was changed. It is with your chats." };
@@ -49,7 +49,7 @@ export function RequestAnswer({ chatId, accountId, name, onYes, onNo, onUnsure, 
       setIsDone(true);
       return onYes();
     }
-    if (sent?.code === "INBOX_NOT_FOUND") onMissing("That request isn’t there any more.");
+    if (sent?.code === "INBOX_NOT_FOUND") onMissing("That request isn’t there any more.", false);
     if (sent?.code === "unknown") onUnsure?.("yes");
   }
 
@@ -64,7 +64,7 @@ export function RequestAnswer({ chatId, accountId, name, onYes, onNo, onUnsure, 
       setIsDone(true);
       return onNo("That request is gone. We didn’t tell them.");
     }
-    if (sent?.code === "INBOX_NOT_FOUND") onMissing(sent === OPEN_ALREADY ? sent.words : "That request isn’t there any more.");
+    if (sent?.code === "INBOX_NOT_FOUND") onMissing(sent === OPEN_ALREADY ? sent.words : "That request isn’t there any more.", sent === OPEN_ALREADY);
     if (sent?.code === "unknown" && sent !== NOT_REACHED) onUnsure?.("no");
   }
 

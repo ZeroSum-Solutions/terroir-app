@@ -2,9 +2,14 @@
 /* `--under` is what lies over the end of the page: the tabs, where there are any. */
 .chat { --under: calc(var(--safe-bottom) + 16px); display: grid; gap: 16px; }
 @media (max-width: 1023px) { :global(html:has(.shell-tabs)) .chat { --under: calc(var(--chrome-tabbar-total) + 8px); } }
+.head { display: grid; gap: 8px; }
 .name { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .person { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-height: 44px; padding-block: 8px; color: var(--t-ink); }
 .handle, .time { color: var(--t-ink-soft); font-size: 14px; font-weight: 400; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.ways, .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.question { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--t-rule); border-radius: 14px; }
+.question p { margin: 0; }
+.answer { display: grid; gap: 12px; }
 
 .thread { position: relative; display: grid; gap: 16px; scroll-margin-bottom: 16px; }
 .end { position: absolute; inset-block-end: 0; }
@@ -27,8 +32,11 @@
 .photos { display: grid; gap: 8px; width: min(320px, 70vw); max-width: 100%; }
 .meta { display: flex; align-items: center; gap: 4px; }
 .messages > li[data-mine] .meta { flex-direction: row-reverse; }
+.more { display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; border-radius: 999px; color: var(--t-ink-soft); }
+@media (hover: hover) { .more:hover { background: var(--t-surface-sunken); color: var(--t-ink); } }
+.about { max-width: 100%; }
 .removed { margin: 0; padding-block: 8px; color: var(--t-ink-soft); font-style: italic; }
 .messages > li[data-mine] .removed { text-align: end; }
 .news { position: sticky; bottom: var(--under); z-index: 1; justify-self: center; }
 /* What the reader goes to is not left behind it. The page itself counts the tabs. */
-.messages :is(li, a, button) { scroll-margin-block: 16px; }
+.messages :is(li, a, button, .question, .about) { scroll-margin-block: 16px; }

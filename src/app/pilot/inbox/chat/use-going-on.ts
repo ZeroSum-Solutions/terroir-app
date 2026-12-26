@@ -27,7 +27,7 @@ export function useGoingOn() {
   const { around, asked } = useFocusKept(page, "[data-message]", (part) => (part?.isConnected ? part : newestOn(page.current))?.focus({ preventScroll: true }));
 
   return {
-    around, retry,
+    page, around, retry,
     /** For a press that needs an answer: goes on at the newest message once that is there, or at `retry` when there was none. */
     goOnAfter: useCallback(async (answer: Promise<void>) => {
       await asked(answer);

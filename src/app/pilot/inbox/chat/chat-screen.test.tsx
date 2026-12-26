@@ -5,11 +5,11 @@ import { INBOX_PAGE, INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click, mount } from "@/test/render";
 
-import { alertText, button, pretendInbox, run, settle, write, type PretendInbox } from "../inbox-test-helpers";
+import { alertText, button, escapeForSure, pressInSheet, pretendInbox, run, sendReportSlowly, settle, typeInto, write, type PretendInbox } from "../inbox-test-helpers";
 import { ChatScreen } from "./open-chat";
 
-const route = vi.hoisted(() => ({ query: "" }));
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(route.query) }));
+const route = vi.hoisted(() => ({ query: "", replace: vi.fn() }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(route.query), useRouter: () => ({ replace: route.replace }) }));
 
 let server: PretendInbox;
 /** Whether the newest message is on the screen, as the browser would say it. */
@@ -17,6 +17,7 @@ let scroll: (...isAtEnd: boolean[]) => Promise<void>;
 const toEnd = vi.fn<() => void>();
 
 beforeEach(async () => {
+  route.replace.mockClear();
   server = await pretendInbox();
   const watching = new Set<(...isAtEnd: boolean[]) => void>();
   // The links on the page watch themselves as well. Only the mark at the end is a plain part of the page.
@@ -295,6 +296,29 @@ describe("reading a chat", () => {
     expect(buttons().join()).not.toContain("new message");
   });
 
+  it("moves nothing while something is open on a message, and says that a new one came", async () => {
+    const chatId = await talk();
+    await say(chatId, "bo", "Never mind");
+    await open(chatId);
+    await press("More about your message");
+    toEnd.mockClear();
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 5_000, 300, 20));
+    await say(chatId, "ana", "What?");
+    await again();
+    expect(toEnd).not.toHaveBeenCalled();
+    expect(buttons()).toContain("1 new message");
+    // It is below the screen, so nobody has seen it, and the reader goes on where they were once they are done.
+    expect(server.sent).toEqual([]);
+    await press("Not now");
+    const { messageId } = await say(chatId, "ana", "Bo?");
+    await again();
+    expect(toEnd).not.toHaveBeenCalled();
+    expect(buttons()).toContain("2 new messages");
+    await scroll(false);
+    await scroll(true);
+    expect(server.sent.map(({ command }) => command)).toEqual([{ kind: "seen", chatId, messageId }]);
+  });
+
   it("goes on at the newest message after a second try, and at the button when that fails too", async () => {
     const chatId = await talk();
     const { messageId } = await say(chatId, "ana", "Hello");
@@ -358,7 +382,7 @@ describe("reading a chat", () => {
     expect(alerts[0].compareDocumentPosition(document.querySelector("ol")!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
-  it.each(["got no answer", "was stopped by a press on the earlier messages"])("takes away an old message that was deleted, also when the read of the whole page %s", async (why) => {
+  it.each(["got no answer", "came while a sheet was open", "was stopped by a press on the earlier messages"])("takes away an old message that was deleted, also when the read of the whole page %s", async (why) => {
     const chatId = await talk();
     const { messageId } = await say(chatId, "ana", "Old secret");
     for (let index = 0; index < 2 * INBOX_PAGE + 3; index += 1) await say(chatId, "ana", `Message ${index}`);
@@ -371,14 +395,30 @@ describe("reading a chat", () => {
     expect(isThere()).toBe(true);
     await run(server.world, server.ana, { kind: "delete", messageId: target });
     if (why.startsWith("got")) server.nextRead = [failure()];
+    if (why.startsWith("came")) { await click(button("Block or mute")); await wait(100); }
     let arrive = () => {};
     if (why.startsWith("was")) server.nextRead = [new Promise((done) => { arrive = () => done(null); })];
     await act(async () => requestPilotVisibilityCheck());
     await wait(100);
+    if (why.startsWith("came")) await act(async () => [...document.querySelectorAll<HTMLElement>("dialog[open] button")].find((one) => one.textContent === "Not now")!.click());
     if (why.startsWith("was")) { await click(button("Show earlier messages")); arrive(); }
     await wait(5_000);
     expect(isThere()).toBe(false);
     expect(alertText()).toBeNull();
+  });
+
+  it("reads no more than the newest messages while a sheet is open, whatever it owes", async () => {
+    const chatId = await talk();
+    for (let index = 0; index < INBOX_PAGE + 3; index += 1) await say(chatId, "ana", `Message ${index}`);
+    const wait = await openWithClock(chatId);
+    await click(button("Show earlier messages"));
+    await wait(100);
+    await click(button("Block or mute"));
+    await act(async () => requestPilotVisibilityCheck());
+    await wait(100);
+    const before = server.reads.length;
+    await wait(9_000);
+    expect(server.reads.length - before).toBe(2);
   });
 
   it("asks more slowly when nobody touches the page, and still asks", async () => {
@@ -495,7 +535,269 @@ describe("who may read a chat", () => {
   });
 });
 
-describe("how a chat stands", () => {
+describe("what a person can do about a chat", () => {
+  it("deletes one's own message, after a second yes, and shows that something was there", async () => {
+    const chatId = await talk();
+    await say(chatId, "bo", "Never mind");
+    await open(chatId);
+    await press("More about your message");
+    expect(document.body.textContent).toContain("Delete this message? It goes for both of you. They may have read it.");
+    await press("Not now");
+    expect(messages()).toEqual(["You: Never mind"]);
+    expect(document.activeElement).toBe(button("More about your message"));
+    await press("More about your message");
+    await press("Delete");
+    expect(messages()[0]).toMatch(/^You: This message was removed/);
+    expect(document.activeElement?.hasAttribute("data-message")).toBe(true);
+    expect(server.sent.filter(({ command }) => command.kind === "delete")).toHaveLength(1);
+  });
+
+  it("deletes one's own message in a chat that is gone, and shows it", async () => {
+    const chatId = await talk();
+    await say(chatId, "bo", "Never mind");
+    await open(chatId);
+    await server.world.block(server.ana, server.bo);
+    await again();
+    await press("More about your message");
+    await press("Delete");
+    expect(messages()[0]).toMatch(/^You: This message was removed/);
+  });
+
+  it("shows no message as deleted before the server has said so", async () => {
+    const chatId = await talk();
+    await say(chatId, "bo", "Never mind");
+    await open(chatId);
+    // Nothing is read again after this, so nothing would put it right.
+    await server.world.block(server.ana, server.bo);
+    await again();
+    await press("More about your message");
+    server.next = ["lost"];
+    await press("Delete");
+    expect(messages()).toEqual(["You: Never mind"]);
+    expect(alertText()).toMatch(/don’t know if this was saved/);
+  });
+
+  it("reports the message that the button stands at, and goes back to the list after a block", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    const { messageId } = await say(chatId, "ana", "Abuse");
+    await open(chatId);
+    const more = document.querySelector<HTMLElement>(`[data-message="${messageId}"] button`)!;
+    await click(more);
+    await press("Report this message");
+    await click(document.querySelector("dialog[open] input[type=radio]")!);
+    await pressInSheet("Send report");
+    expect(server.safety).toMatchObject([{ kind: "report", item: { kind: "message", id: messageId } }]);
+    await pressInSheet("Close");
+    await press("Block or mute");
+    await pressInSheet("Block");
+    expect(route.replace).not.toHaveBeenCalled();
+    await pressInSheet("Close");
+    expect(server.safety.at(-1)).toEqual({ kind: "block", memberId: server.ana.memberId });
+    expect(route.replace).toHaveBeenCalledWith("/pilot/inbox");
+  });
+
+  it.each(["the message is deleted", "the chat ends, and it is an old message"])("keeps a report open with its words when %s, and catches up after it", async (why) => {
+    const isOld = why.startsWith("the chat");
+    const chatId = await talk();
+    const { messageId } = await say(chatId, "ana", "Abuse");
+    if (isOld) for (let index = 0; index < INBOX_PAGE; index += 1) await say(chatId, "ana", `Message ${index}`);
+    const wait = await openWithClock(chatId);
+    const tap = async (name: string) => { await click(button(name)); await wait(500); };
+    if (isOld) await tap("Show earlier messages");
+    await click(document.querySelector(`[data-message="${messageId}"] button`)!);
+    let arrive = () => {};
+    // One read is on its way when the sheet opens, and others would follow.
+    server.nextRead = [new Promise((done) => { arrive = () => done(null); })];
+    await wait(4_000);
+    await tap("Report this message");
+    await typeInto(document.querySelector("dialog[open] textarea"), "They have done this before");
+    await run(server.world, server.ana, isOld ? { kind: "leave", chatId } : { kind: "delete", messageId });
+    arrive();
+    await wait(20_000);
+    await act(async () => requestPilotVisibilityCheck());
+    await wait(500);
+    expect(document.querySelector<HTMLTextAreaElement>("dialog[open] textarea")?.value).toBe("They have done this before");
+    await act(async () => [...document.querySelectorAll<HTMLElement>("dialog[open] button")].find((one) => one.textContent === "Not now")!.click());
+    await wait(5_000);
+    if (isOld) expect(document.body.textContent).toContain("You can read this chat, but you can’t write in it now.");
+    else expect(messages()[0]).toMatch(/^Ana: This message was removed/);
+  });
+
+  it("reports somebody else's message, also when the chat has just gone from the inbox", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Abuse");
+    const page = await open(chatId);
+    await server.world.block(server.ana, server.bo);
+    await again();
+    expect(messages()).toEqual(["Ana: Abuse"]);
+    expect(page.textContent).toContain("This chat isn’t there any more.");
+    expect(buttons()).not.toContain("Leave chat");
+    await press("More about the message from Ana");
+    expect(buttons()).toContain("Report this message");
+    // It goes on by itself once the chat is back.
+    await server.world.block(server.ana, server.bo, false);
+    await again();
+    expect(page.textContent).not.toContain("This chat isn’t there any more.");
+  });
+
+  it("keeps what was typed in a report while the button for it is away", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    await open(chatId);
+    const note = () => document.querySelector<HTMLTextAreaElement>("dialog[open] textarea");
+    await press("More about the message from Ana");
+    await press("Report this message");
+    await typeInto(note(), "They have done this before");
+    await pressInSheet("Not now");
+    await press("More about the message from Ana");
+    expect(button("Report this message").closest("[hidden]")).not.toBeNull();
+    await press("More about the message from Ana");
+    expect(button("Report this message").closest("[hidden]")).toBeNull();
+    await press("Report this message");
+    expect(note()?.value).toBe("They have done this before");
+  });
+
+  it("says why a no changed nothing when the yes was given somewhere else", async () => {
+    const { chatId } = await write(server.world, server.ana, server.bo, "Hello");
+    await open(chatId);
+    await press("Say no");
+    await run(server.world, server.bo, { kind: "accept", chatId });
+    const why = () => document.body.textContent.split("That chat is open already, so nothing was changed.").length - 1;
+    let arrive = () => {};
+    server.nextRead = [null, new Promise((done) => { arrive = () => done(null); })];
+    await press("Say no");
+    expect(why()).toBe(1);
+    arrive();
+    await settle();
+    expect(server.sent.filter(({ command }) => command.kind === "leave")).toEqual([]);
+    expect(buttons()).toContain("Leave chat");
+    expect(why()).toBe(1);
+    await server.world.block(server.ana, server.bo);
+    await again();
+    expect(why()).toBe(0);
+  });
+
+  it("doesn't say of an open chat that its request isn't there, when that was so only for a moment", async () => {
+    const { chatId } = await write(server.world, server.ana, server.bo, "Hello");
+    await open(chatId);
+    await server.world.block(server.ana, server.bo);
+    await press("Say yes");
+    expect(document.body.textContent).toContain("This chat isn’t there any more.");
+    await server.world.block(server.ana, server.bo, false);
+    await again();
+    await press("Say yes");
+    expect(buttons()).toContain("Leave chat");
+    expect(document.body.textContent).not.toContain("isn’t there any more");
+  });
+
+  it.each([false, true])("answers a request in place, with a yes or a no (the keyboard has gone on: %s)", async (goesOn) => {
+    const first = await write(server.world, server.ana, server.bo, "Hello");
+    const page = await open(first.chatId);
+    expect(page.textContent).toContain("They can’t see if you have read this.");
+    expect(buttons()).not.toContain("Leave chat");
+    let arrive = () => {};
+    server.nextRead = [new Promise((done) => { arrive = () => done(null); })];
+    await press("Say yes");
+    // A no would end the chat for both by now.
+    expect([button("Say yes").disabled, button("Say no").disabled]).toEqual([true, true]);
+    // Somebody who went on in the meantime is left where they are.
+    if (goesOn) button("Block or mute").focus();
+    arrive();
+    await settle();
+    expect(page.textContent).not.toContain("They can’t see if you have read this.");
+    expect(buttons()).toContain("Leave chat");
+    expect(document.activeElement).toBe(goesOn ? button("Block or mute") : page.querySelector("[data-message]"));
+    await cleanup();
+    const cy = await server.world.join({ displayName: "Cy" });
+    await open((await write(server.world, cy, server.bo, "Hello")).chatId);
+    await press("Say no");
+    await press("Say no");
+    expect(route.replace).toHaveBeenCalledWith("/pilot/inbox?view=requests");
+  });
+
+  it.each([["Say no", "/pilot/inbox?view=requests"], ["Leave chat", "/pilot/inbox"]])("goes back after a slow \"%s\" only once a report that was started since is closed", async (name, list) => {
+    const { chatId } = await write(server.world, server.ana, server.bo, "Hello");
+    if (name === "Leave chat") await run(server.world, server.bo, { kind: "accept", chatId });
+    await open(chatId);
+    let arrive = () => {};
+    server.next = [new Promise((done) => { arrive = () => done(null); })];
+    await press(name);
+    await press(name);
+    await click(document.querySelector("[data-message] button")!);
+    await press("Report this message");
+    arrive();
+    await settle();
+    await again();
+    expect([document.querySelectorAll("dialog[open]").length, route.replace.mock.calls]).toEqual([1, []]);
+    expect(buttons()).not.toContain("Leave chat");
+    await pressInSheet("Not now");
+    expect(route.replace.mock.calls).toEqual([[list]]);
+  });
+
+  it("goes back after a slow no only once a report that is being sent has its answer, also after a few presses of Escape", async () => {
+    await open((await write(server.world, server.ana, server.bo, "Hello")).chatId);
+    let arrive = () => {};
+    server.next = [new Promise((done) => { arrive = () => done(null); })];
+    await press("Say no");
+    await press("Say no");
+    await press("More about the message from Ana");
+    await press("Report this message");
+    const answerReport = await sendReportSlowly();
+    arrive();
+    await settle();
+    await escapeForSure();
+    expect([route.replace.mock.calls, document.querySelector("dialog[open]")?.textContent?.includes("Sending…")]).toEqual([[], true]);
+    await answerReport();
+    await pressInSheet("Close");
+    expect(route.replace.mock.calls).toEqual([["/pilot/inbox?view=requests"]]);
+  });
+
+  it("leaves after a second yes, with the report offered first, and goes back to the list", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    const page = await open(chatId);
+    await press("Leave chat");
+    expect(page.textContent).toContain("report it first");
+    await press("Not now");
+    expect(document.activeElement).toBe(button("Leave chat"));
+    await press("Leave chat");
+    expect(route.replace).not.toHaveBeenCalled();
+    await press("Leave chat");
+    expect(route.replace).toHaveBeenCalledWith("/pilot/inbox");
+  });
+
+  it("takes nobody back who went somewhere else before the answer", async () => {
+    await open(await talk());
+    await press("Leave chat");
+    let arrive = () => {};
+    server.next = [new Promise((done) => { arrive = () => done(null); })];
+    await press("Leave chat");
+    await cleanup();
+    arrive();
+    await settle();
+    expect(server.sent.map(({ command }) => command.kind)).toEqual(["leave"]);
+    expect(route.replace).not.toHaveBeenCalled();
+  });
+
+  it("asks for no answer to a request that isn't there any more", async () => {
+    await open((await write(server.world, server.ana, server.bo, "Hello")).chatId);
+    await server.world.block(server.ana, server.bo);
+    await again();
+    expect(buttons().join()).not.toContain("Say");
+  });
+
+  it("waits for no answer to a message that was taken back, also in the question before leaving", async () => {
+    const { chatId } = await write(server.world, server.bo, server.ana, "Hello");
+    const page = await open(chatId);
+    await press("More about your message");
+    await press("Delete");
+    expect(messages().join()).toContain("This message was removed");
+    expect(page.textContent).not.toContain("They haven’t answered yet.");
+    await press("Leave chat");
+    expect(page.textContent).toContain("It leaves your inbox. We don’t tell them. You can write to them again later.");
+  });
+
   it("says how a chat stands that waits or has ended", async () => {
     const { chatId } = await write(server.world, server.bo, server.ana, "Hello");
     const page = await open(chatId);
@@ -510,6 +812,7 @@ describe("how a chat stands", () => {
     await server.world.close(server.ana.accountId);
     expect((await open(ended)).textContent).toContain("you can’t write in it now");
     expect(messages()).toEqual(["You: Hello", "Former member: Goodbye"]);
+    expect(buttons()).not.toContain("Block or mute");
     await cleanup();
     const cy = await server.world.join();
     const empty = await server.world.openChat(cy, server.bo);

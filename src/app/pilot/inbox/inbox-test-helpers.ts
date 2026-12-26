@@ -85,6 +85,13 @@ export async function escapeForSure() {
   await act(async () => document.querySelector<HTMLDialogElement>("dialog[open]")!.close());
   await settle();
 }
+/** Types into a field, as a person does. */
+export async function typeInto(field: HTMLTextAreaElement | null, words: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, words);
+    field!.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
 /** The button whose words, or whose name for a screen reader, start like this. */
 export function button(name: string): HTMLButtonElement {
   const found = [...document.querySelectorAll("button")].find((one) => (one.getAttribute("aria-label") ?? one.textContent ?? "").startsWith(name));

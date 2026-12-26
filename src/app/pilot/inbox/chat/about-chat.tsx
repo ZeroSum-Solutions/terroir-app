@@ -1,0 +1,65 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+
+import { PressButton } from "@/components/terroir-ui/press-button";
+import type { Chat } from "@/domains/pilot/inbox/port";
+
+import { BlockButton } from "../../safety/block-button";
+import { SheetProblem } from "../../safety/safety-sheet";
+import { nameOf } from "../inbox-words";
+import { useInboxCommand } from "../use-inbox-command";
+import styles from "./chat.module.css";
+
+export type AboutChatProps = {
+  chat: Chat; accountId: string; /** The server doesn't show it any more. */ gone: boolean;
+  /** The reader deleted their first message before an answer. */ isTakenBack: boolean; onLeft: () => void; onBlocked: () => void;
+};
+
+/** Who the chat is with, and the ways out of it. */
+export function AboutChat({ chat: { chatId, other, state }, accountId, gone, isTakenBack, onLeft, onBlocked }: AboutChatProps) {
+  const [asked, setAsked] = useState(false);
+  const { send, busy, problem, forget } = useInboxCommand(accountId);
+  const question = useRef<HTMLDivElement>(null);
+  const way = useRef<HTMLButtonElement>(null);
+  const wasAsked = useRef(asked);
+  useEffect(() => {
+    if (asked) question.current?.focus();
+    else if (wasAsked.current) way.current?.focus();
+    wasAsked.current = asked;
+  }, [asked]);
+  const name = nameOf(other);
+
+  async function leave() {
+    const sent = await send({ kind: "leave", chatId });
+    if (sent?.ok) onLeft();
+  }
+
+  return (
+    <section aria-label="About this chat" className={styles.head}>
+      <h2 data-heading tabIndex={-1} className={`${styles.name} focus-ring`}>
+        {other.state === "member"
+          ? <Link href={`/pilot/people?id=${other.memberId}`} prefetch={false} className={`${styles.person} focus-ring`}><bdi>{name}</bdi> <span className={styles.handle}>@{other.handle}</span></Link> : name}
+      </h2>
+      {asked && !gone ? (
+        <div key="question" ref={question} role="group" tabIndex={-1} aria-label="Leave this chat?" className={`${styles.question} focus-ring`}>
+          <p>{isTakenBack ? "It leaves your inbox. We don’t tell them. You can write to them again later." : state === "waiting"
+            ? "Your message goes from their inbox too. We don’t tell them. You can write to them again later."
+            : `It leaves your inbox and you can’t read it again.${state === "open" ? " They can see that the chat has ended." : ""} If a message here should be reported, report it first.`}</p>
+          {problem ? <SheetProblem>{problem.words}</SheetProblem> : null}
+          <div className={styles.actions}>
+            <PressButton tone="danger" busy={busy} onClick={() => void leave()}>{busy ? "Leaving…" : "Leave chat"}</PressButton>
+            <PressButton disabled={busy} onClick={() => { setAsked(false); forget(); }}>Not now</PressButton>
+          </div>
+        </div>
+      ) : (
+        <div key="ways" className={styles.ways}>
+          {/* A request has its own no. */}
+          {gone || state === "request" ? null : <PressButton ref={way} onClick={() => { forget(); setAsked(true); }}>Leave chat</PressButton>}
+          {other.state === "former" ? null : <BlockButton memberId={other.memberId} accountId={accountId} onBlocked={onBlocked} />}
+        </div>
+      )}
+    </section>
+  );
+}

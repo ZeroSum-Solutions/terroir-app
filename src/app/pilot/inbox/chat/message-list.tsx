@@ -13,10 +13,11 @@ import type { HeldChat } from "./held-chat";
 import { MessageItem } from "./message-item";
 
 export type MessageListProps = {
-  held: HeldChat; /** The other person, in words. */ name: string;
+  held: HeldChat; accountId: string; /** The other person, in words. */ name: string;
   /** The server doesn't show this chat any more. */ gone: boolean;
   isReadingOlder: boolean; /** Reads them, and answers with what puts them on the page. */ older: () => Promise<(() => void) | null>;
   /** Why they didn't come. */ olderProblem: string | null;
+  onDeleted: (messageId: string) => void;
   /** Whether the newest message is on the screen. */ onEnd: (isAtEnd: boolean) => void;
   /** What stands below them all. */ foot?: ReactNode;
 };
@@ -25,7 +26,7 @@ export type MessageListProps = {
  * The messages, oldest first. The page opens at the newest one and stays there while the reader is there. A reader further up
  * is never moved: a button says that something new came.
  */
-export function MessageList({ held, name, gone, isReadingOlder, older, olderProblem, onEnd, foot }: MessageListProps) {
+export function MessageList({ held, accountId, name, gone, isReadingOlder, older, olderProblem, onDeleted, onEnd, foot }: MessageListProps) {
   const { chat, messages, next, seenByOther } = held;
   const thread = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
@@ -46,6 +47,8 @@ export function MessageList({ held, name, gone, isReadingOlder, older, olderProb
 
   // All of it, with what stands below the newest message.
   const toEnd = useCallback(() => thread.current?.scrollIntoView({ block: "end" }), []);
+  /** Something is open on one message, and must not move away from under the reader. */
+  const isBusy = useCallback(() => list.current?.querySelector('[aria-expanded="true"]') != null, []);
 
   useEffect(() => {
     const mark = end.current;
@@ -68,29 +71,36 @@ export function MessageList({ held, name, gone, isReadingOlder, older, olderProb
     if (newest === undefined || (before !== undefined && newest.at <= before)) return;
     last.current = newest.at;
     const theirs = isFirst ? [] : messages.filter(({ mine, state, at }) => !mine && state === "shown" && (before === undefined || at > before));
-    const isShown = atEnd.current;
-    if (isShown) toEnd();
+    const busy = isBusy();
+    if (atEnd.current && !busy) toEnd();
+    // Where nothing moved, what came may be on the screen all the same.
+    const isShown = atEnd.current && (!busy || (end.current?.getBoundingClientRect().top ?? 0) <= window.innerHeight);
+    // Said here because the browser says it only after this is drawn, and by then the message would count as seen.
+    if (!isShown && atEnd.current) {
+      atEnd.current = false;
+      onEnd(false);
+    }
     if (isFirst) return;
     const came = theirs.length === 0 ? [] : [theirs.length === 1 ? `New message from ${name}` : `${theirs.length} new messages from ${name}`];
     queueMicrotask(() => {
       if (!isShown && theirs.length > 0) setUnseen((now) => ({ first: now?.first ?? theirs[0].messageId, count: (now?.count ?? 0) + theirs.length }));
       setSaid({ words: [...came, ...(newest.mine && newest.state === "shown" ? ["Your message was sent"] : [])].join(". "), about: newest.messageId, name });
     });
-  }, [messages, newest, name, toEnd]);
+  }, [messages, newest, name, toEnd, isBusy, onEnd]);
 
-  // A reader at the end stays there when the messages grow. What is above them may still be
-  // loading when the page opens, so until the reader does something the same goes for the whole page.
+  // A reader at the end stays there when the messages grow, unless they are busy with one message. What
+  // is above them may still be loading when the page opens, so until the reader does something the same goes for the whole page.
   useEffect(() => {
     if (!thread.current) return;
     const page = document.body;
-    const grown = new ResizeObserver(() => { if (atEnd.current) toEnd(); });
+    const grown = new ResizeObserver(() => { if (atEnd.current && !isBusy()) toEnd(); });
     grown.observe(thread.current);
     grown.observe(page);
     const stop = () => grown.unobserve(page);
     const signs = ["pointerdown", "wheel", "keydown"] as const;
     for (const sign of signs) window.addEventListener(sign, stop, { once: true, passive: true });
     return () => { grown.disconnect(); for (const sign of signs) window.removeEventListener(sign, stop); };
-  }, [toEnd]);
+  }, [toEnd, isBusy]);
 
   // The button lost the focus while it was busy.
   useEffect(() => { if (olderProblem !== null && focusIsFree(null)) earlier.current?.focus({ preventScroll: true }); }, [olderProblem]);
@@ -132,7 +142,7 @@ export function MessageList({ held, name, gone, isReadingOlder, older, olderProb
             <Fragment key={message.messageId}>
               {isNewDay ? <li className={styles.day}>{day}</li> : null}
               <li data-message={message.messageId} data-mine={message.mine || undefined} tabIndex={-1} className="focus-ring">
-                <MessageItem message={message} time={time} name={name} isSeen={message.messageId === seenByOther} />
+                <MessageItem message={message} time={time} accountId={accountId} name={name} isSeen={message.messageId === seenByOther} onDeleted={onDeleted} />
               </li>
             </Fragment>
           );
