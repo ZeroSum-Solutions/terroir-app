@@ -9,12 +9,15 @@ import { LEARN_REFUSALS, type LearnRead } from "@/domains/pilot/learn/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 
 import { ReportButton } from "../../safety/report-button";
-import { CARD, useSessionRevision } from "../../setup/setup-api";
+import { CARD, readDraft, useSessionRevision } from "../../setup/setup-api";
 import { ByLine, goOnHere, LearnProblemCard, LESSONS, Own, useGoOn } from "../learn-parts";
 import { AUTHOR_NOTE, dayOf, siteOf, wineLine } from "../learn-words";
 import styles from "../learn.module.css";
 import { useLearnRead } from "../use-learn-read";
 import { ChangeLesson } from "../write/change-lesson";
+import { draftSlot, type Base } from "../write/lesson-draft";
+import { LessonForm, type Published } from "../write/lesson-form";
+import { WordsKept } from "../write/words-kept";
 import { HELD, heldLines, type RemovalStep } from "../write/write-parts";
 import { ChangedSince, LessonProgress } from "./lesson-progress";
 
@@ -35,28 +38,76 @@ export function LessonReader({ id }: { id: string | null }) {
 const Title = ({ children }: { children: string }) => <div className={styles.lesson}><h1 dir="auto" className={`font-serif ${styles.title}`}>{children}</h1></div>;
 
 function Lesson({ id }: { id: string }) {
-  const { body, accountId, confirmed, problem, ask, goOn, amend } = useLearnRead({ view: "lesson", id });
+  const { body, accountId, confirmed, problem, ask, read, goOn, amend } = useLearnRead({ view: "lesson", id });
   const top = useGoOn<HTMLElement>(goOn);
+  const [writing, setWriting] = useState<{ lesson: Base; accountId: string } | null>(null);
   const [removed, setRemoved] = useState(false);
-  /** A removal without a clear answer, to say so also while that part can't be shown. */
-  const [doubt, setDoubt] = useState(false);
+  /** What `by` has just done, for them alone. `newest` is the version they published. An older one would look as if that went wrong. */
+  const [{ by, said, newest }, setDone] = useState<{ by: string | null; said: string; newest: number }>({ by: null, said: "", newest: 0 });
+  /** What was sent without a clear answer, to say so also while their part can't be shown. */
+  const [doubt, setDoubt] = useState<"changed" | "removed" | null>(null);
+  // A refusal names nobody. Only when the sign-in ended does it say who is here.
+  const visitor = body === null ? problem?.code === "SETUP_AUTH_REQUIRED" : accountId === null;
+  // Their form doesn't come back by itself, not even for a moment while it is asked again who is here. What they typed is kept, or named as lost.
+  if (visitor && writing !== null) setWriting(null);
+  const right = body === null ? "not_now" : body.mine?.canChange ? "yes" : "no";
   const failed = problem ? <LearnProblemCard problem={problem} onRetry={() => ask("all")} /> : null;
-  if (body === null) return <><Title>Lesson</Title>{failed ?? <p role="status" className="text-control text-ink-soft">Loading the lesson…</p>}</>;
-  if (removed && accountId !== null) return <><Title>Lesson</Title>{failed}<Own shown={confirmed} failed={problem !== null}><Said>The lesson is removed.</Said></Own></>;
-  function removal(step: RemovalStep) {
-    setDoubt(step === "unsure");
-    if (step === "removed") setRemoved(true);
+  const loading = failed ?? <p role="status" className="text-control text-ink-soft">Loading the lesson…</p>;
+
+  const isHere = (account: string) => confirmed && accountId === account;
+  const mine = (account: string, children: ReactNode, held?: ReactNode) => <Own shown={isHere(account)} failed={problem !== null} held={held}>{children}</Own>;
+  function write(lesson: Base, account: string) {
+    setDone({ by: null, said: "", newest });
+    setDoubt(null);
+    setWriting({ lesson, accountId: account });
   }
+  function published(account: string, { outcome, published: { version } }: Published) {
+    setDone(outcome === "done" ? { by: account, said: "Your changes are published.", newest: version } : { by: account, said: "Nothing in the lesson was different, so there is no new version.", newest });
+    setWriting(null);
+    void read("all");
+  }
+  function closed(account: string, words: string, unsure: boolean) {
+    setDone({ by: account, said: words, newest });
+    setDoubt(unsure ? "changed" : null);
+    setWriting(null);
+    if (unsure) void read("all");
+  }
+  function removal(step: RemovalStep) {
+    setDoubt(step === "unsure" ? "removed" : null);
+    if (step === "removed") {
+      setDone({ by: accountId, said: "The lesson is removed.", newest });
+      setRemoved(true);
+    }
+  }
+  const done = by === null || visitor || body === null ? null : mine(by, <Said key={said}>{said}</Said>);
+  if (removed && body !== null && !visitor) return <><Title>Lesson</Title>{failed}{done}</>;
+  // An open form stays while its writer may still be here, also when the lesson is not theirs to change any more, so nothing they typed is lost.
+  if (writing !== null) {
+    const lesson = body ?? writing.lesson;
+    return (
+      <>
+        <Title>{lesson.title || "Lesson"}</Title>
+        {body === null ? loading : failed}
+        <LessonForm accountId={writing.accountId} lesson={lesson} right={right} shown={isHere(writing.accountId)} failed={problem !== null}
+          onPublished={(result) => published(writing.accountId, result)} onClose={(words, unsure) => closed(writing.accountId, words, unsure)} />
+      </>
+    );
+  }
+  const words = visitor ? <WordsKept lessonId={id} /> : null;
+  const kept = accountId !== null && readDraft(accountId, draftSlot(id)) !== null;
+  const held = heldLines(kept && HELD.words, doubt && HELD[doubt]);
+  if (body === null) return <><Title>Lesson</Title>{words}{loading}</>;
+  if (body.version < newest && !visitor) return <><Title>Lesson</Title>{done}{loading}</>;
   return (
     <>
       {failed}
+      {done}
+      {words}
       <Own shown={confirmed} failed={problem !== null}><ChangedSince lesson={body} /></Own>
       <Words lesson={body} top={top} />
       <div><ReportButton item={{ kind: "lesson", id }} accountId={accountId} /></div>
       <Own shown={confirmed} failed={problem !== null}><LessonProgress lesson={body} accountId={accountId} onSaved={(finished) => amend((lesson) => ({ ...lesson, mine: lesson.mine && { ...lesson.mine, finished } }))} /></Own>
-      {accountId !== null && body.mine?.canChange ? (
-        <Own shown={confirmed} failed={problem !== null} held={heldLines(doubt && HELD.removed)}><ChangeLesson lessonId={id} accountId={accountId} onRemoval={removal} /></Own>
-      ) : null}
+      {accountId !== null && body.mine?.canChange ? mine(accountId, <ChangeLesson lessonId={id} accountId={accountId} onChange={() => write(body, accountId)} onRemoval={removal} />, held) : null}
     </>
   );
 }

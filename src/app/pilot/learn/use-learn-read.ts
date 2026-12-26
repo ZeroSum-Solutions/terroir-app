@@ -140,6 +140,6 @@ export function useLearnRead<Q extends LearnQuery>(query: Q, { panel = false } =
   useRetryOnReconnect(problem?.code === "unknown", () => void again(problem?.task ?? "all"));
   return {
     /** Null until the first answer, and after a refusal. */ body: now?.body ?? null, accountId: now?.accountId ?? null,
-    confirmed: now?.check === check, more: Boolean(pagedOf(now?.body)?.next), task, problem, ask, goOn, amend,
+    confirmed: now?.check === check, more: Boolean(pagedOf(now?.body)?.next), task, problem, ask, read: again, goOn, amend,
   };
 }

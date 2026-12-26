@@ -154,6 +154,9 @@ describe("taking a lesson away", () => {
     server.learn.members.get(mo)!.suspended = false;
     await press(page, "Keep it");
     expect(document.activeElement?.textContent).toBe("Remove this lesson");
+    // Something else was said here before.
+    await press(page, "Change it");
+    await press(page, "Close");
     await press(page, "Remove this lesson");
     await press(page, "Remove for good");
     expect(document.activeElement?.textContent).toBe("The lesson is removed.");

@@ -19,7 +19,7 @@ const NOT_READ: LearnProblem = { ok: false, code: "unknown", words: "We couldn�
 const UNKNOWN: LearnProblem = {
   ok: false, code: "unknown", words: "We didn’t get a clear answer, so we don’t know if this was saved. Check the connection and send it again. Nothing is saved twice.",
 };
-/** For a new lesson, which can come out twice. */
+/** For a new lesson, which has no version yet to compare with. */
 const UNKNOWN_NEW: LearnProblem = {
   ok: false, code: "unknown", words: "We didn’t get a clear answer, so we don’t know if this was published. Check the connection and send it again as it is. If you change it first, it may be published twice.",
 };
