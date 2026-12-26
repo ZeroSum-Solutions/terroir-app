@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { STORY_PAGE } from "@/domains/pilot/story/port";
 import { cleanup, click, mount } from "@/test/render";
 
-import { ana, barolo, bo, member, pretendStory, settle, uuid, y2015, y2016 } from "./story.test-helper";
+import { ana, barolo, bo, member, openPanel as open, pretendStory, settle, uuid, y2015, y2016 } from "./story.test-helper";
 import { WinePanel } from "./wine-panel";
 
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -12,11 +12,6 @@ afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMoc
 const entries = () => [...document.querySelectorAll("li")];
 const button = (words: string) => [...document.querySelectorAll("button")].find((one) => one.textContent === words);
 const reports = () => document.querySelectorAll('button[aria-label^="Report"]');
-async function open(accountId: string | null = ana, editionId: string | null = null) {
-  const page = await mount(<WinePanel wineId={barolo} editionId={editionId} accountId={accountId} />);
-  await settle();
-  return page;
-}
 
 describe("the story on a wine page", () => {
   it("shows the date, the kind and the source of every entry, from new to old", async () => {
@@ -54,15 +49,20 @@ describe("the story on a wine page", () => {
 
   it("offers a report for what others wrote, and never for one's own, a statement or to a visitor", async () => {
     const server = pretendStory();
-    server.post(bo);
-    server.post(ana);
-    server.statement("1998");
+    for (const put of [() => server.post(bo), () => server.post(ana), () => server.statement("1998"), server.review, server.tasting, server.lesson]) put();
     await open();
-    expect(reports()).toHaveLength(1);
+    const names = [...reports()].map((one) => one.getAttribute("aria-label")).sort();
+    expect(names).toEqual(["Report this event", "Report this lesson", "Report this post", "Report this review"]);
     await cleanup();
     server.signedIn = null;
     await open(null);
-    expect([entries().length, reports().length]).toEqual([3, 0]);
+    expect([entries().length, reports().length]).toEqual([6, 0]);
+  });
+
+  it("says when a review comes from the wine's own producer", async () => {
+    pretendStory().review({ shows: { kind: "wine_review", halfStars: 10, text: null, editedAt: null, byProducer: true } });
+    await open();
+    expect(entries()[0].textContent).toContain("by someone from this producer");
   });
 
   it("shows words as text, and says when they go on", async () => {
@@ -100,14 +100,18 @@ describe("the story on a wine page", () => {
     expect(entries()).toHaveLength(STORY_PAGE + 1);
   });
 
-  it("reads another vintage from the top, and says when it has nothing", async () => {
+  it("shows nothing of one vintage under another, and says when that has nothing", async () => {
     const server = pretendStory();
     server.review();
-    await open(ana, y2015);
+    const { choose } = await open(ana, y2015);
     expect(entries()).toHaveLength(1);
-    await cleanup();
-    await open(ana, y2016);
-    expect(document.body.textContent).toContain("Nothing about this vintage yet.");
+    let go = () => {};
+    server.next = [new Promise<void>((done) => { go = done; })];
+    await choose(y2016);
+    expect([entries().length, document.querySelector("section")!.textContent]).toEqual([0, expect.stringContaining("Loading the story…")]);
+    await act(async () => { go(); });
+    await settle();
+    expect(document.body.textContent).toContain("There is nothing to read about this vintage yet.");
     expect(server.reads.map((read) => read.editionId)).toEqual([y2015, y2016]);
   });
 
@@ -123,11 +127,27 @@ describe("the story on a wine page", () => {
     window.removeEventListener("terroir:session-changed", rechecks);
   });
 
+  it("takes everything away once somebody else is signed in, and asks only once who that is", async () => {
+    const server = pretendStory();
+    for (let n = 0; n < STORY_PAGE + 1; n += 1) server.post(ana, { audience: "only_me" });
+    const rechecks = vi.fn();
+    window.addEventListener("terroir:session-changed", rechecks);
+    await open();
+    server.signedIn = bo;
+    await click(button("Show older entries")!);
+    await settle();
+    expect(entries()).toHaveLength(0);
+    await click(button("Try again")!);
+    await settle();
+    expect([entries().length, rechecks.mock.calls.length]).toEqual([0, 1]);
+    window.removeEventListener("terroir:session-changed", rechecks);
+  });
+
   it("shows nothing while the page itself asks about age, or while this part isn't there", async () => {
     const server = pretendStory();
     for (const [status, code] of [[403, "age_needed"], [403, "PEOPLE_AGE_NEEDED"], [503, "not_ready"], [404, "STORY_NOT_FOUND"]] as const) {
       server.next = [Response.json({ code }, { status })];
-      expect((await open()).innerHTML).toBe("");
+      expect((await open()).page.innerHTML).toBe("");
       await cleanup();
     }
   });

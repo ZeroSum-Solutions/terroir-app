@@ -8,7 +8,8 @@ export const SEEN_BY: Record<Audience, string> = {
   everyone: "Yours, open to everyone", members: "Yours, for members", followers: "Yours, for your followers", only_me: "Only you can see this",
 };
 
-const parts = (locale: string | undefined, timeZone: string | undefined, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, { ...options, timeZone });
+/** Always the calendar of the vintages and of a bare year, also where the reader's own counts the years another way. */
+const parts = (locale: string | undefined, timeZone: string | undefined, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, { ...options, timeZone, calendar: "gregory" });
 const DAY = { day: "numeric", month: "long", year: "numeric" } as const;
 
 /** Only as exact as the date is: a year stays a year. A moment is a day for the reader; the time of day tells nothing here. */

@@ -1,8 +1,11 @@
-import { act } from "react";
+import { act, createElement, useEffect, useState } from "react";
 import { vi } from "vitest";
 
 import { FakeStory, type FakeItem } from "@/domains/pilot/story/fake";
 import { STORY_REFUSALS, type StoryAnswer, type StoryQuery } from "@/domains/pilot/story/port";
+import { mount } from "@/test/render";
+
+import { WinePanel } from "./wine-panel";
 
 export const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 /** Accounts, and the public member id of each. */
@@ -53,4 +56,17 @@ export function pretendStory(signedIn: string | null = ana) {
 /** Lets every read that is on its way arrive. */
 export async function settle() {
   for (let i = 0; i < 4; i += 1) await act(async () => { await new Promise((done) => setTimeout(done)); });
+}
+
+/** The panel as the wine page shows it. Another vintage keeps it on the page. */
+export async function openPanel(accountId: string | null = ana, editionId: string | null = null) {
+  let choose = (_editionId: string | null) => {};
+  function Page() {
+    const [chosen, setChosen] = useState(editionId);
+    useEffect(() => { choose = setChosen; }, []);
+    return createElement(WinePanel, { wineId: barolo, editionId: chosen, accountId });
+  }
+  const page = await mount(createElement(Page));
+  await settle();
+  return { page, choose: (next: string | null) => act(async () => { choose(next); }) };
 }

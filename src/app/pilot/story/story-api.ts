@@ -15,9 +15,12 @@ const NOT_READ: Refused = { ok: false, code: "unknown", words: "We couldn’t lo
 const refusalSchema = z.object({ code: z.string() });
 const answerSchema = z.strictObject({ version: z.literal(1), accountId: z.string().nullable(), view: z.string(), body: z.unknown() });
 
+/** The port's words for these two are about something that wasn't saved. A read saves nothing. */
+const READ_WORDS: Partial<Record<StoryRefusalCode, string>> = { PEOPLE_AGE_NEEDED: "Confirm your age to see this.", SETUP_ACTOR_DISABLED: "This account is turned off." };
+
 function refusedWith(body: unknown): Refused {
   const code = refusalSchema.safeParse(body).data?.code ?? "";
-  if (isStoryRefusal(code)) return { ok: false, code, words: STORY_REFUSALS[code].message };
+  if (isStoryRefusal(code)) return { ok: false, code, words: READ_WORDS[code] ?? STORY_REFUSALS[code].message };
   if (code === "not_ready") return { ok: false, code, words: "This part of Terroir is not ready yet." };
   if (code === AGE_NEEDED) return { ok: false, code, words: "Terroir needs to know your age first." };
   return NOT_READ;

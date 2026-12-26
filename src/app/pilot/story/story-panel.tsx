@@ -12,7 +12,7 @@ import { entryKey, useStory } from "./use-story";
 /** The page around the panel says these itself, once: the age question, a wine that is gone, and a part of Terroir that isn't there yet. */
 const SAID_BY_THE_PAGE = new Set<string>(["not_ready", "age_needed", "PEOPLE_AGE_NEEDED", "STORY_NOT_FOUND"]);
 
-/** What has been said and done about this wine over time, from new to old. */
+/** What has been said and done about this wine over time, from new to old. It never says that nobody wrote: there may be more than this reader may see. */
 export function StoryPanel({ wineId, editionId, accountId }: WinePanelProps) {
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -45,7 +45,7 @@ export function StoryPanel({ wineId, editionId, accountId }: WinePanelProps) {
             <li key={entryKey(entry)} data-entry={entryKey(entry)} tabIndex={-1} className={`${styles.entry} focus-ring`}><StoryEntryView entry={entry} accountId={accountId} /></li>
           ))}
         </ol>
-      ) : rows ? <p className={styles.quiet}>{editionId === null ? "Nobody has said anything about this wine yet." : "Nothing about this vintage yet. Other vintages may have a story."}</p> : null}
+      ) : rows ? <p className={styles.quiet}>{editionId === null ? "There is nothing to read about this wine yet." : "There is nothing to read about this vintage yet. Other vintages may have a story."}</p> : null}
       {problem ? (
         <div className={styles.problem}>
           <p role="alert">{problem.why.words}</p>

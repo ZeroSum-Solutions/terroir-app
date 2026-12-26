@@ -49,11 +49,11 @@ function Body({ entry }: { entry: StoryEntry }) {
   switch (entry.kind) {
     case "club_event": return (
       <>
-        <p className={styles.title}>{entry.title}</p>
+        <p dir="auto" className={styles.title}>{entry.title}</p>
         {entry.state === "cancelled" ? <p className={styles.cancelled}>This tasting was cancelled.</p> : null}
       </>
     );
-    case "lesson": return <><p className={styles.title}>{entry.title}</p><p className={styles.words}>{entry.summary}</p></>;
+    case "lesson": return <><p dir="auto" className={styles.title}>{entry.title}</p><p dir="auto" className={styles.words}>{entry.summary}</p></>;
     case "wine_review": return (
       <>
         <p>{starWords(entry.halfStars)}{entry.byProducer ? ", by someone from this producer" : ""}{entry.editedAt === null ? "" : ", edited"}</p>
@@ -65,4 +65,4 @@ function Body({ entry }: { entry: StoryEntry }) {
   }
 }
 
-const Words = ({ text, cut }: { text: string | null; cut: boolean }) => (text === null ? null : <p className={styles.words}>{text}{cut ? "…" : ""}</p>);
+const Words = ({ text, cut }: { text: string | null; cut: boolean }) => (text === null ? null : <p dir="auto" className={styles.words}>{text}{cut ? "…" : ""}</p>);
