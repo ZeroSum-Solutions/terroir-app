@@ -1,5 +1,6 @@
 "use client";
 
+import { useLayoutEffect } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
@@ -36,6 +37,8 @@ function Cases({ state, accountId, check }: { state: keyof typeof VIEWS; account
   const list = useSafetyPages({ view: "desk", state }, accountId, check);
   const { title, empty, older } = VIEWS[state];
   const { moved, settledPress } = usePressGuard();
+  // The page that comes back after a check of the account counts too.
+  useLayoutEffect(() => { moved(); }, [moved, check]);
   // Someone who may not open the desk reads why, and no list.
   if (list.rows === null && list.problem && list.problem.code !== "unknown") return <Refused words={list.problem.words} />;
   return (

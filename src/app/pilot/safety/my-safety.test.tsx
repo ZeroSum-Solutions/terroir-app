@@ -32,6 +32,8 @@ async function open() {
 }
 const section = (title: string) => [...document.querySelectorAll("section")].find((one) => one.querySelector("h2")?.textContent === title)!;
 const rows = (title: string) => [...section(title).querySelectorAll("li")].map((row) => row.textContent ?? "");
+/** What the list says about what was just done, without the marks around a name. */
+const said = (title: string) => section(title).querySelector('[role="status"]')?.textContent?.replace(/[\u2068\u2069]/g, "");
 const press = async (name: string) => { await click(button(name)); await settle(); };
 const block = (n: number) => ({ kind: "block" as const, memberId: member(uuid(n)) });
 const mute = (n: number) => ({ kind: "mute" as const, memberId: member(uuid(n)) });
@@ -225,7 +227,7 @@ describe("blocks and mutes", () => {
     server.reads = [];
     await press("Keep the block");
     expect([rows("Blocked people").length, alertText(), server.reads]).toEqual([over ? 1 : 2, null, ["relation"]]);
-    expect(section("Blocked people").textContent?.includes("Your block had already ended.")).toBe(over);
+    expect(said("Blocked people")).toBe(over ? "Your block of Person 11 had already ended. You can block them again on their profile." : "Your block still stands.");
     expect(focused()).toBe(over ? section("Blocked people").querySelector("li") : button("Unblock Person 11"));
   });
 
@@ -241,7 +243,68 @@ describe("blocks and mutes", () => {
     server.reads = [];
     server.nextRead = [failure()];
     await press("Keep the block");
-    expect([server.reads, rows("Blocked people").length, alertText()]).toEqual([reads, 1, null]);
+    expect([server.reads, rows("Blocked people").length, alertText(), said("Blocked people")]).toEqual([reads, 1, null, ""]);
+  });
+
+  it("leaves a problem with one person alone when another one stays blocked", async () => {
+    people(12);
+    await run(server.safety, bo, block(10), block(11));
+    await open();
+    await press("Unblock Person 11");
+    server.next = ["saved but lost"];
+    await click(questioned("Unblock"));
+    await press("Unblock Person 10");
+    server.reads = [];
+    await press("Keep the block");
+    expect([server.reads, rows("Blocked people")]).toEqual([[], [expect.stringContaining("we don’t know if this was saved"), expect.stringContaining("Person 10")]]);
+  });
+
+  it.each([
+    ["the same person is refused", "Person 11", Response.json({ code: "SAFETY_SLOW_DOWN" }, { status: 429 }), ["Person 10"], "Your mute of Person 11 had already ended. You can mute them again on their profile."],
+    ["another person is unmuted", "Person 10", null, [], "Your mute of Person 11 had already ended. You can mute them again on their profile."],
+  ] as const)("finds out about an answer that never came when %s next", async (_what, next, answer, left, words) => {
+    people(12);
+    await run(server.safety, bo, mute(10), mute(11));
+    await open();
+    server.next = ["saved but lost", answer];
+    await press("Unmute Person 11");
+    expect(rows("Muted people")).toHaveLength(2);
+    await press(`Unmute ${next}`);
+    expect(rows("Muted people")).toEqual(left.map((name) => expect.stringContaining(name)));
+    expect(said("Muted people")).toBe(words);
+  });
+
+  it("leaves the question about one person open when the answer about another comes", async () => {
+    people(12);
+    await run(server.safety, bo, block(10), block(11));
+    await open();
+    await press("Unblock Person 11");
+    server.next = ["saved but lost"];
+    await click(questioned("Unblock"));
+    const late = Promise.withResolvers<undefined>();
+    server.nextRead = [late.promise];
+    await press("Keep the block");
+    expect(said("Blocked people")).toBe("Checking if your block still stands…");
+    await press("Unblock Person 10");
+    await act(async () => late.resolve(undefined));
+    await settle();
+    expect(rows("Blocked people")).toHaveLength(1);
+    expect(focused()?.getAttribute("aria-label")).toBe("Unblock Person 10?");
+  });
+
+  it("ends no block with a tap on what was there before the page came back", async () => {
+    await run(server.safety, bo, block(1));
+    await open();
+    await press("Unblock ana_test");
+    const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 500);
+    // The lists have not answered yet, so nothing but the page itself has come back.
+    server.nextRead = Array.from({ length: 5 }, () => new Promise<undefined>(() => undefined));
+    await comeBack();
+    await tap(questioned("Unblock"));
+    expect(server.sent).toEqual([]);
+    clock.mockReturnValue(performance.now() + 500);
+    await tap(questioned("Unblock"));
+    expect(server.sent).toHaveLength(1);
   });
 
   it("leaves the focus alone when the person has gone on before the answer", async () => {
