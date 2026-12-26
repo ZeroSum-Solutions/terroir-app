@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useRef } from "react";
+
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import type { OwnReview } from "@/domains/pilot/reviews/port";
 import type { NamedWine } from "@/domains/pilot/wines/port";
@@ -15,15 +17,18 @@ export function WayIn({ signedIn }: { signedIn: boolean }) {
   return <a href="/login" onClick={(event) => { event.currentTarget.href = signInHere(); }} className={`mt-sm ${SECONDARY_LINK}`}>Sign in to write a review</a>;
 }
 
-/** The reader's own review of the vintage on the page, and the way to write or change it. */
-export function MyReview({ wine, mine, drafted, onWrite }: {
-  wine: NamedWine; mine: OwnReview | null; /** Words for this vintage were typed in this tab and not saved. */ drafted: boolean; onWrite: () => void;
+/** The reader's own review of the vintage on the page, and the way to write, change or delete it. */
+export function MyReview({ wine, mine, drafted, kept, onWrite, onDelete }: {
+  wine: NamedWine; mine: OwnReview | null; /** Words for this vintage were typed in this tab and not saved. */ drafted: boolean;
+  /** The person was asked whether to delete it, and kept it. */ kept: boolean; onWrite: () => void; onDelete: () => void;
 }) {
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (kept) button.current?.focus(); }, [kept]);
   if (mine === null) return <PressButton className="mt-sm" onClick={onWrite}>{drafted ? "Go on with your review" : "Write a review"}</PressButton>;
   return (
     <div className="mt-sm rounded-md bg-surface-raised p-md text-control">
       <h3 className="font-medium">Your review {aboutWords(wine)}</h3>
-      {mine.state === "hidden" ? <p className="mt-xs">A moderator hid your review, so nobody else can see it and it can’t be changed.</p> : (
+      {mine.state === "hidden" ? <p className="mt-xs">A moderator hid your review, so nobody else can see it and it can’t be changed. You can delete it.</p> : (
         <>
           <p><Stars halfStars={mine.halfStars} /></p>
           {mine.note === null ? null : <Note>{mine.note}</Note>}
@@ -31,7 +36,10 @@ export function MyReview({ wine, mine, drafted, onWrite }: {
           <Counting byProducer={mine.byProducer} counted={mine.counted} />
         </>
       )}
-      {mine.state === "hidden" ? null : <PressButton className="mt-sm" onClick={onWrite}>{drafted ? "Go on editing" : "Edit"}</PressButton>}
+      <div className="mt-sm flex flex-wrap gap-sm">
+        {mine.state === "hidden" ? null : <PressButton onClick={onWrite}>{drafted ? "Go on editing" : "Edit"}</PressButton>}
+        <PressButton ref={button} onClick={onDelete}>Delete</PressButton>
+      </div>
     </div>
   );
 }
