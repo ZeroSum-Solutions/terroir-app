@@ -215,6 +215,18 @@ it("keeps the page of a person who was gone and is back when a later read fails"
   expect([title(page), visible(page).includes("Try again")]).toEqual(["Bo Example", true]);
 });
 
+it("remembers that the person is gone also while it asks who was told so", async () => {
+  const { bo, page } = await open();
+  const personFails = async (reply: () => Promise<Response>) => asked().at(-1) !== "person" ? reply() : fault();
+  server.onRead = personFails;
+  await backToTab();
+  await as(bo.account, { kind: "save_profile", expectedVersion: 2, displayName: "Bo Example", audience: "only_me" });
+  vi.mocked(fetch).mockClear();
+  server.onRead = async (reply) => { if (asked().at(-1) === "person") server.onRead = personFails; return reply(); };
+  await click(button(page, "Try again"));
+  expect([asked(), title(page), visible(page).includes("Try again")]).toEqual([["person", "me", "person"], "Profile", true]);
+});
+
 it("says that something may be lost also when the account here is turned off now, and to the same person who comes back only what is true", async () => {
   const { page } = await open(), { account } = server;
   server.onRead = async (reply) => (await reply()) && refusal("SETUP_ACTOR_DISABLED");

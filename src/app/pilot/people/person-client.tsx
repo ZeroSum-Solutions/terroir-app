@@ -117,10 +117,10 @@ function Person({ id, reader, checkedRef, sure }: { id: string | null; reader: R
       const asVisitor = reader.kind === "signed-in" && reader.me.state === "joined"
         && (sent.ok ? !sent.data.isMe && sent.data.relation === null : sent.code === "PEOPLE_NOT_FOUND" && !justChecked && !blocked);
       const doubtful = asVisitor || (!sent.ok && sent.status === 401 && reader.kind === "signed-in");
+      gone.current ||= !sent.ok && sent.code === "PEOPLE_NOT_FOUND";
       if (askWho(doubtful ? SIGNED_OUT : null)) return;
       if (sent.ok) { gone.current = false; setShown(sent.data); setRefused(null); setBlocked(false); return; }
       // An open sheet still tells what the reader did here, for instance that they blocked this person. The page goes once it is closed, also when it can't be read then.
-      gone.current ||= sent.code === "PEOPLE_NOT_FOUND";
       const sheet = gone.current ? part.current?.querySelector("dialog[open]") : null;
       if (sheet) { sheet.addEventListener("close", () => { setShown(null); readAgain(); }, { once: true, signal: controller.signal }); return; }
       // No answer keeps what is on screen, and with it anything typed there. A refusal ends it.
