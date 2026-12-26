@@ -32,12 +32,13 @@ const near = (colour: number[], wanted: number[], most: number) => colour.every(
 const noise = (width: number, height: number) =>
   sharp({ create: { width, height, channels: 3, background: "#000", noise: { type: "gaussian", mean: 128, sigma: 60 } } });
 /** A small PNG whose header names another size, depth and kind of colour. */
-function claiming(width: number, height: number, depth = 8, colours = 2) {
+function claiming(width: number, height: number, depth = 8, colours = 2, interlaced = 0) {
   const file = Buffer.from(png);
   file.writeUInt32BE(width, 16);
   file.writeUInt32BE(height, 20);
   file[24] = depth;
   file[25] = colours;
+  file[28] = interlaced;
   file.writeUInt32BE(crc32(file.subarray(12, 29)), 29);
   return file;
 }
@@ -188,7 +189,7 @@ describe("a file that is refused", () => {
     const hidden = Buffer.concat([full.subarray(0, 2), Buffer.from([0xff, 0xff, 0xfe, 0, 2, 0xfe, 0, 6, 0xff, 0xc2, 0, 2]), full.subarray(2)]);
     expect(await refusal(hidden)).toBe("MEDIA_FILE_DAMAGED");
     // Just below each limit the header is fine, and only then the rest of the file is looked at.
-    for (const file of [claiming(8000, 8000), claiming(SOURCE_MAX_SIDE, 1), claiming(4890, 4890, 16, 6), claiming(6920, 6920, 8, 6)]) {
+    for (const file of [claiming(8000, 8000), claiming(8000, 8000, 8, 2, 1), claiming(SOURCE_MAX_SIDE, 1), claiming(4890, 4890, 16, 6), claiming(6920, 6920, 8, 6)]) {
       expect(await refusal(file)).toBe("MEDIA_FILE_DAMAGED");
     }
     expect(await refusal(await flat(5700, 5700).jpeg({ chromaSubsampling: "4:4:4" }).toBuffer())).toBeNull(); // one pass, so a few rows at a time

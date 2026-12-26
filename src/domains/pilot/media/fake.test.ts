@@ -206,6 +206,7 @@ describe("who can load a photo", () => {
     const photo = await add(ann);
     attach(ann, POST, [plain(photo)]);
     show("visitor", POST);
+    expect(await media.as(id(99)).read(photo)).toEqual({ ok: false, refusal: "SETUP_AUTH_REQUIRED" }); // no such account
     expect(await canLoad(ben, photo)).toBe(false); // blocked: the visitor's answer would be yes
     Object.assign(ben, { joined: false, ageConfirmed: false }); // the page's own age check covers a visitor
     expect(await canLoad(ben, photo)).toBe(true);
