@@ -1,12 +1,12 @@
 import type { DecisionAction, SafetyRefusalCode } from "./port";
 
 /**
- * The safety rules as plain functions. The database applies the same ones (0199), and another lane's `fake.ts` calls
+ * The safety rules as plain functions. The database applies the same ones, and another lane's `fake.ts` calls
  * these through `port.ts`. Every "no" from `canSee` and `canContact` reads as a missing item, so neither says that there is a block.
  * A person can still work it out, for example from a public post that opens signed out but not signed in.
  */
 
-/** The four words of `people/port.ts`. An item in a chat, a club or a private store brings its own rule. */
+/** The four words of `people/port.ts`. A message, a private club or event, a tasting note and an enquiry bring their own rule. */
 export type Audience = "everyone" | "members" | "followers" | "only_me";
 
 export type SeeFacts = {
@@ -34,6 +34,7 @@ export type SeeFacts = {
 /**
  * `can_see`. It does not ask about a mute, which thins out lists and closes nothing. For an `everyone` item, or
  * the viewer's own, it does not ask for the age answer: a read that a signed-in person can call directly checks that first.
+ * What a moderator hid is closed to its author too. The read of one's own page in `people/port.ts` does not ask this.
  */
 export function canSee(facts: SeeFacts): boolean {
   if (facts.deleted || facts.hidden) return false;
@@ -48,6 +49,8 @@ export function canSee(facts: SeeFacts): boolean {
  * A report looks past a block, a missing follow and a withdrawn consent. The author can cause each of them, so otherwise
  * someone could send abuse, block the person, and never be reported for it. The price: an item that can be reported but not
  * opened hints at a block. Only a moderator sees the copy, and their own report does not open it for them past a block (`ReviewFacts`).
+ * This is for the four audiences. A kind with its own rule asks that rule first, and looks past the same three things but never
+ * past the rule: someone outside a chat, a private club or an enquiry can't report what is in it.
  */
 export function canReport(facts: SeeFacts): boolean {
   return facts.viewer === "member" && !facts.own && canSee({ ...facts, blocked: false, withdrawn: false, follows: true });
@@ -88,6 +91,10 @@ export function actRefusal(facts: ActFacts): SafetyRefusalCode | null {
 }
 
 export type ReviewFacts = {
+  /** Has an open profile. */
+  joined: boolean;
+  /** Has a current age answer. Consent is not asked, because a decision shares nothing. */
+  ageConfirmed: boolean;
   /** Granted by the local script and not taken back. */
   moderator: boolean;
   suspended: boolean;
@@ -100,8 +107,13 @@ export type ReviewFacts = {
   party: boolean;
 };
 
-/** `can_review`: may this person open and decide this case? A party gets the same answer as for a case that does not exist. */
+/**
+ * `can_review`: may this person open and decide this case? The desk itself asks all but the last line. A party gets the
+ * same answer as for a case that does not exist.
+ */
 export function reviewRefusal(facts: ReviewFacts): SafetyRefusalCode | null {
+  if (!facts.joined) return "PEOPLE_NOT_JOINED";
+  if (!facts.ageConfirmed) return "PEOPLE_AGE_NEEDED";
   if (!facts.moderator) return "SAFETY_NOT_MODERATOR";
   if (facts.suspended) return "SAFETY_SUSPENDED";
   return facts.reported && !facts.party ? null : "SAFETY_NOT_FOUND";
@@ -110,7 +122,10 @@ export function reviewRefusal(facts: ReviewFacts): SafetyRefusalCode | null {
 export type CaseFacts = {
   openReports: number;
   itemState: "visible" | "hidden" | "deleted";
-  /** One person wrote the item and the account still exists, even if that profile is closed. False for a kind in `SHARED_KINDS`. */
+  /**
+   * One person wrote the item and the account still exists, even if that profile is closed. False for a kind in `SHARED_KINDS`, and
+   * once the account is deleted, also when its row is kept (a soft delete).
+   */
   hasPerson: boolean;
   personSuspended: boolean;
 };
