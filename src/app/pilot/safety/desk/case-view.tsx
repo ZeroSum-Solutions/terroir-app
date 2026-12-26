@@ -29,7 +29,7 @@ export function CaseView({ item, from, accountId, check }: { item: ReportedItem;
   const heading = useRef<HTMLHeadingElement>(null);
   const loaded = found !== null;
   // The person may have gone to the link while the case was loading.
-  useEffect(() => { if (loaded && (focusIsFree() || document.activeElement === top.current)) heading.current?.focus(); }, [loaded]);
+  useEffect(() => { if (loaded && focusIsFree(null, top.current)) heading.current?.focus(); }, [loaded]);
   function readAgain() {
     // The button that was pressed goes.
     (heading.current ?? top.current)?.focus();

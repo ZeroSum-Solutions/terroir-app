@@ -409,6 +409,25 @@ describe("a case", () => {
     expect(document.activeElement).toBe(page.querySelector("h2"));
   });
 
+  it("goes on from a press that left the focus with the page around it", async () => {
+    // As in Safari, where a button that is pressed does not take the focus, and as after a press on plain text anywhere.
+    await manyReports();
+    address = caseOf(post);
+    const late = Promise.withResolvers<undefined>();
+    server.nextRead = [late.promise];
+    const page = await mount(<div tabIndex={-1}><Desk /></div>);
+    await settle();
+    const around = page.firstElementChild as HTMLElement;
+    around.focus();
+    await act(async () => late.resolve(undefined));
+    await settle();
+    expect(document.activeElement).toBe(page.querySelector("h2"));
+    around.focus();
+    await click(button("Show later reports"));
+    await settle();
+    expect(document.activeElement?.textContent).toContain("Note 60");
+  });
+
   it("leaves the focus where the person has gone while the case was loading", async () => {
     await run(server.safety, bo, report());
     const late = Promise.withResolvers<undefined>();

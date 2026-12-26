@@ -33,7 +33,7 @@ export function SafetyList<Row extends Parameters<typeof rowKey>[0]>({ title, ab
   // The button that was pressed may be gone, so the reader goes on at the first row it brought, which is where the button was.
   // Without one they go on at what can be pressed now, or at the last row.
   useEffect(() => {
-    if (answered === null || !focusIsFree(button.current)) return;
+    if (answered === null || !focusIsFree(button.current, section.current)) return;
     const rowsNow = section.current?.querySelectorAll<HTMLElement>("[data-row]") ?? [];
     const first = [...rowsNow].find((row) => row.dataset.row === answered.first);
     for (const place of [first, retry.current, button.current, rowsNow[rowsNow.length - 1], section.current?.querySelector("h2")]) {
