@@ -26,9 +26,10 @@ const WORDS = {
 
 type Row = OwnRow<"blocks">;
 const of = (name: Row["name"]) => (name ? ` of \u2068${name.displayName}\u2069` : "");
-/** What the list says now, and whose answer that waits for, so that nobody else's answer replaces it. */
-type Said = { words: string; waitsFor: string | null };
-const say = (words: string, waitsFor: string | null = null): Said => ({ words, waitsFor });
+type Said = {
+  words: string; /** Whose answer it waits for, so that nobody else's answer replaces it. */ waitsFor?: string;
+  /** It tells how things are and not what has happened, so it may be wrong once the list is read again. */ ages?: boolean;
+};
 
 /** The people this person blocked or muted, and the way to undo it. */
 export function HeldPeople({ view, accountId, check }: { view: "blocks" | "mutes"; accountId: string; check: unknown }) {
@@ -38,12 +39,12 @@ export function HeldPeople({ view, accountId, check }: { view: "blocks" | "mutes
   /** The person whose button was pressed last. */
   const [asked, setAsked] = useState<string | null>(null);
   const [sure, setSure] = useState<string | null>(null);
-  const [said, setSaid] = useState(say(""));
-  // The list is read again, so what was said about the one before may not hold for it.
+  const [said, setSaid] = useState<Said>({ words: "" });
   const [checked, setChecked] = useState(check);
   if (checked !== check) {
     setChecked(check);
-    if (said.waitsFor === null) setSaid(say(""));
+    // What has ended stays: the answer may have come while nobody was looking.
+    if (said.ages) setSaid({ words: "" });
   }
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -53,7 +54,7 @@ export function HeldPeople({ view, accountId, check }: { view: "blocks" | "mutes
     // Somebody on the list whose last answer never came. What is said about it goes with this press.
     const unsure = code === "unknown" ? list.rows?.find((row) => row.memberId === asked) : undefined;
     setAsked(memberId);
-    setSaid(say(""));
+    setSaid({ words: "" });
     const done = await send({ kind: words.command, memberId });
     if (done) ended(memberId, words.undone);
     if (unsure && !(done && unsure.memberId === memberId)) await findOut(unsure);
@@ -65,7 +66,7 @@ export function HeldPeople({ view, accountId, check }: { view: "blocks" | "mutes
     const next = (row?.nextElementSibling ?? row?.previousElementSibling ?? heading.current) as HTMLElement | null;
     const stayed = focusIsFree(row);
     setSure((now) => (now === memberId ? null : now));
-    setSaid(say(why));
+    setSaid({ words: why });
     list.drop((one) => one.memberId === memberId);
     if (stayed) next?.focus({ preventScroll: true });
   }
@@ -75,7 +76,8 @@ export function HeldPeople({ view, accountId, check }: { view: "blocks" | "mutes
     const now = await readSafety({ view: "relation", memberId }, accountId, new AbortController().signal);
     const over = `Your ${words.noun}${of(name)} had already ended. You can ${words.noun} them again on their profile.`;
     if (now.ok && !now.value[words.state] && rowOf(memberId)) return ended(memberId, over);
-    setSaid((last) => (last.waitsFor !== memberId ? last : say(!now.ok ? "" : now.value[words.state] ? `Your ${words.noun}${of(name)} still stands.` : over)));
+    setSaid((last) => (last.waitsFor !== memberId ? last
+      : now.ok && now.value[words.state] ? { words: `Your ${words.noun}${of(name)} still stands.`, ages: true } : { words: now.ok ? over : "" }));
     if (!now.ok) void list.read("all");
   }
 
@@ -85,7 +87,7 @@ export function HeldPeople({ view, accountId, check }: { view: "blocks" | "mutes
     if (asked !== row.memberId) return;
     reset();
     if (code !== "unknown") return;
-    setSaid(say(`Checking if your ${words.noun}${of(row.name)} still stands…`, row.memberId));
+    setSaid({ words: `Checking if your ${words.noun}${of(row.name)} still stands…`, waitsFor: row.memberId });
     void findOut(row);
   }
 
