@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 
-import { click } from "@/test/render";
+import { cleanup, click } from "@/test/render";
 
-import { back, bea, dialog, elsewhere, later, named, onScreens, pretendMarket, press, primaries, run, sam, section, show, terrasses, type Server } from "./market-test-helpers";
+import { openAsked } from "./listing-test-helpers";
+import { back, bea, dialog, elsewhere, later, named, onScreens, pretendMarket, press, primaries, run, sam, section, show, terrasses, uuid, type Server } from "./market-test-helpers";
 import { OneListing } from "./one-listing";
 import { MyQuestions } from "./questions";
 
@@ -64,6 +65,80 @@ describe("what members asked the seller", () => {
     await come(null);
     expect(named(page, "Open the chat")).toBeDefined();
     expect(document.activeElement).toBe(link);
+  });
+
+  it.each([
+    ["the question is hidden", (server: Server, enquiryId: string) => server.world.hide("listing_enquiry", enquiryId)],
+    ["the buyer hid their name", (server: Server) => server.world.set(bea, { consent: "withdrawn" })],
+  ])("says where to go on when the offer was accepted and %s", async (_, change) => {
+    const server = await pretendMarket(sam);
+    const { listingId, enquiryId } = await listed(server);
+    await agreeOn(server, enquiryId);
+    const page = await show(<OneListing listingId={listingId} />);
+    expect(page.textContent).not.toContain("can’t be shown now");
+    await change(server, enquiryId);
+    await back();
+    const questions = section(page, "Questions about it");
+    expect(questions.textContent).toContain("There are no questions to show.");
+    expect(questions.textContent).toContain("The question of the buyer whose offer you accepted can’t be shown now. Your chat with them is in your inbox.");
+    expect(named(questions, "Open your inbox").getAttribute("href")).toBe("/pilot/inbox");
+  });
+
+  it("names no missing buyer while the list isn't new, isn't whole, or shows them", async () => {
+    const server = await pretendMarket(sam);
+    const { listingId, enquiryId } = await listed(server);
+    const { offerId } = await run(server.world, bea, { kind: "make_offer", enquiryId, seenVersion: 1, price: { amountMinor: "15000", currency: "EUR" }, terms: "market-terms-test-1" });
+    const page = await show(<OneListing listingId={listingId} />);
+    const claims = () => page.textContent!.includes("can’t be shown now");
+    await run(server.world, sam, { kind: "accept_offer", offerId, terms: "market-terms-test-1" });
+    const { answer, come } = later<"lost">();
+    // On a return the questions are asked for first.
+    server.nextRead = [answer, null];
+    await back();
+    expect(page.textContent).toContain("You accepted an offer");
+    expect(claims()).toBe(false);
+    await come("lost");
+    expect(page.textContent).toContain("Offers EUR 150.00");
+    expect(claims()).toBe(false);
+    await back();
+    // The buyer takes it back, and only the listing isn't read again.
+    await run(server.world, bea, { kind: "withdraw_offer", offerId });
+    server.nextRead = [null, "lost"];
+    await back();
+    expect(page.textContent).toContain("Took back an offer of EUR 150.00.");
+    expect(claims()).toBe(false);
+    await cleanup();
+    // The rest of the list may hold the question.
+    await agreeOn(server, enquiryId);
+    server.nextRead = [null, Response.json({ version: 1, accountId: sam, view: "enquiries", body: { rows: [], next: uuid(77) } })];
+    const parts = await show(<OneListing listingId={listingId} />);
+    expect(parts.textContent).not.toContain("can’t be shown now");
+  });
+
+  it("has no doubt about an answer any more once the page has shown that it was saved, also when the question goes after that", async () => {
+    const { page, server } = await openAsked({ reader: sam, offer: { amountMinor: "15000", currency: "EUR" } });
+    const questions = section(page, "Questions about it");
+    await press(page, "Accept");
+    server.next = ["saved but lost"];
+    await press(dialog(), "Accept");
+    expect(questions.textContent).toContain("You accepted EUR 150.00.");
+    await server.world.set(bea, { consent: "withdrawn" });
+    await press(page, "The sale is done");
+    expect(questions.textContent).toContain("The question of the buyer whose offer you accepted can’t be shown now.");
+    expect(questions.textContent).not.toContain("That question can’t be shown any more.");
+  });
+
+  it("names the missing buyer also when another one's closed offer stands there", async () => {
+    const server = await pretendMarket(sam);
+    const { listingId, enquiryId } = await listed(server);
+    await server.world.addMember("Carl Sample", uuid(3));
+    const other = await run(server.world, uuid(3), { kind: "enquire", listingId, words: "Hello" });
+    await run(server.world, uuid(3), { kind: "make_offer", enquiryId: other.enquiryId, seenVersion: 1, price: { amountMinor: "14000", currency: "EUR" }, terms: "market-terms-test-1" });
+    await agreeOn(server, enquiryId);
+    await server.world.set(bea, { consent: "withdrawn" });
+    const page = await show(<OneListing listingId={listingId} />);
+    expect(page.textContent).toContain("The offer of EUR 140.00 is closed.");
+    expect(page.textContent).toContain("The question of the buyer whose offer you accepted can’t be shown now.");
   });
 
   it("goes on in the row when the chat turns out to be open already", async () => {

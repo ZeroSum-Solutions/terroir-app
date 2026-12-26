@@ -19,8 +19,8 @@ describe("Market takes no payment and sends nothing", () => {
     ]);
   });
 
-  it("has no word, field or command of a shop", () => {
+  it("has no word, field or command of a shop, but for the one that says that Terroir has no part in it", () => {
     const found = files.flatMap((file) => said(file).split("\n").flatMap((line) => (line.match(OF_A_SHOP) ? [`${file.split("/").at(-1)}: ${line.trim()}`] : [])));
-    expect(found).toEqual([]);
+    expect(found).toEqual([expect.stringContaining("Settle payment and handover between the two of you, in your chat. Terroir takes no part in either.")]);
   });
 });

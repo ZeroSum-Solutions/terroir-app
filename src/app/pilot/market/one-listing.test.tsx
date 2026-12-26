@@ -7,7 +7,7 @@ import { cleanup, click, mount } from "@/test/render";
 
 import { openListing, past, type Context } from "./listing-test-helpers";
 import { PersonName } from "./market-parts";
-import { agree, alertOf, back, bea, buttons, cutOff, dialog, elsewhere, focused, holdAccount, later, named, onScreens, press, pretendMarket, refusal, run, sam, settle, show, terrasses, type, uuid, ways } from "./market-test-helpers";
+import { agree, alertOf, askAndOffer, back, bea, buttons, cutOff, dialog, elsewhere, focused, holdAccount, later, named, onScreens, press, pretendMarket, refusal, run, sam, settle, show, terrasses, type, uuid, ways } from "./market-test-helpers";
 import { historyWords, whenWords } from "./market-words";
 import { OneListing } from "./one-listing";
 
@@ -256,6 +256,18 @@ describe("somebody else's listing", () => {
     await back();
     expect(named(page, "Report")).toBeDefined();
     expect(document.querySelector("dialog[open]")).toBeNull();
+  });
+
+  it("lets go of a question that is open when the listing goes and words stay", async () => {
+    const { page, server, listingId } = await openListing({ prepare: askAndOffer });
+    await press(page, "Change it");
+    await type(page, "note", "My new words");
+    await press(page, "Decline");
+    await server.world.hide("listing", listingId);
+    await back();
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    expect(document.body.style.overflow).toBe("");
+    expect(ways(page)).toContain("Drop what I typed");
   });
 
   it("puts a report away while it is being sent and nobody can say who is signed in, and shows its answer after that", async () => {

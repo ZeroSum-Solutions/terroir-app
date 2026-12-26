@@ -6,36 +6,73 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import type { Enquiry } from "@/domains/pilot/market/port";
 
 import { ChatLink, ChatOrWait, Said } from "./enquiry-parts";
-import { focusIsFree } from "./focus";
-import { ReportThis } from "./held-words";
+import { focusIsFree, useFocusAt } from "./focus";
+import { ReportThis, usePage, useStaysUntil } from "./held-words";
 import { ListingRow, PagedRows } from "./market-lists";
 import { Problem } from "./market-answers";
-import { AppLink, listingPage, MARKET, PersonName, personWords } from "./market-parts";
+import { AppLink, listingPage, MARKET, PersonName, personWords, RISK_NOTICE } from "./market-parts";
 import { dayWords, offerWords, stateWords } from "./market-words";
-import { TakeBack } from "./offers";
+import { TakeBack, TheirOffer } from "./offers";
 import type { Listing } from "./one-listing";
 import { SignedInOnly } from "./signed-in-only";
 import { useMarketCommand } from "./use-market-command";
 import { useMarketPages } from "./use-market-pages";
 
 /** What members asked about one listing, for its seller. */
-export function Questions({ accountId, listing, check }: { accountId: string; listing: Listing; check: number }) {
+export function Questions({ accountId, listing, isSettled, check, onDone }: {
+  accountId: string; listing: Listing; /** The listing is as the last read gave it, and none is on its way. */ isSettled: boolean; check: number; /** Reads the listing again. */ onDone: () => Promise<void>;
+}) {
   const list = useMarketPages({ view: "enquiries", side: "selling", listingId: listing.listingId }, accountId, check);
+  const both = async () => { await Promise.all([list.read("all"), onDone()]); };
+  // The two are read apart, so they are compared only when both are new.
+  // A moderator can hide the question, and the buyer their name, while the offer in it stays accepted.
+  const lacksAccepted = listing.state === "agreed" && isSettled && list.task === null && list.problem === null && list.held?.next === null && !list.held.rows.some(({ offer }) => offer?.state === "accepted");
+  // A no can come with the end of its row: the buyer left, or blocked the seller. It stays until the person comes back to the page.
+  const page = usePage(), staysUntil = useStaysUntil();
+  const [refused, setRefused] = useState<{ enquiryId: string; isUnsure: boolean; until: number } | null>(null);
+  // With more to come it may only have moved to the next page.
+  const isGone = refused !== null && page.check <= refused.until && list.held?.next === null && !list.held.rows.some(({ enquiryId }) => enquiryId === refused.enquiryId);
   return (
     <section aria-labelledby="questions" className="grid gap-sm">
       <h2 id="questions" className="font-serif text-subheading font-bold">Questions about it</h2>
+      {isGone ? <Gone isUnsure={refused.isUnsure} /> : null}
       <PagedRows isPart list={list} rowKey={({ enquiryId }) => enquiryId} older="Show earlier questions" empty={<p className="text-control">There are no questions to show.</p>}>
-        {(enquiry) => <Question accountId={accountId} enquiry={enquiry} />}
+        {(enquiry) => (
+          <Question
+            accountId={accountId} listing={listing} enquiry={enquiry} onDone={both}
+            onStart={() => setRefused(null)} onRefused={(isUnsure) => {
+              if (isUnsure !== null) setRefused({ enquiryId: enquiry.enquiryId, isUnsure, until: staysUntil() });
+              else setRefused((last) => (last?.enquiryId === enquiry.enquiryId ? null : last));
+            }}
+          />
+        )}
       </PagedRows>
+      {lacksAccepted ? (
+        <div className="grid justify-items-start gap-sm">
+          <p className="text-control">The question of the buyer whose offer you accepted can’t be shown now. Your chat with them is in your inbox.</p>
+          <AppLink href="/pilot/inbox">Open your inbox</AppLink>
+        </div>
+      ) : null}
     </section>
   );
 }
 
-function Question({ accountId, enquiry }: { accountId: string; enquiry: Enquiry }) {
+/** What is left of a question that went while the seller answered its offer. */
+function Gone({ isUnsure }: { isUnsure: boolean }) {
+  const words = useRef<HTMLParagraphElement>(null);
+  useFocusAt(words, 1);
+  return <p ref={words} role="alert" tabIndex={-1} className={`${RISK_NOTICE} focus-ring`}>That question can’t be shown any more. {isUnsure ? "We don’t know if your answer to its offer was saved." : "Nothing was saved."}</p>;
+}
+
+function Question({ accountId, listing, enquiry, ...rest }: {
+  accountId: string; listing: Listing; enquiry: Enquiry; onStart: () => void; onDone: () => Promise<void>; onRefused: (isUnsure: boolean | null) => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
   return (
-    <div className="grid justify-items-start gap-xs">
+    <div ref={box} className="grid justify-items-start gap-xs">
       <PersonName person={enquiry.buyer} />
       <Said enquiry={enquiry} />
+      {enquiry.offer ? <TheirOffer accountId={accountId} listing={listing} enquiry={enquiry} offer={enquiry.offer} {...rest} onTaken={() => box.current?.closest("li")?.focus()} /> : null}
       <Answer accountId={accountId} enquiry={enquiry} />
       <div className="-ml-sm"><ReportThis item={{ kind: "listing_enquiry", id: enquiry.enquiryId }} accountId={accountId} /></div>
     </div>

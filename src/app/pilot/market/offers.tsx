@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { MARKET_TERMS, type Enquiry, type ListingCard, type Price } from "@/domains/pilot/market/port";
+import { MARKET_TERMS, sellerSteps, type Enquiry, type ListingCard, type Price } from "@/domains/pilot/market/port";
 import type { CostCurrency } from "@/domains/pilot/receiving/cost";
 
 import { AskedSteps, type AskedStep } from "./asked-steps";
@@ -11,7 +11,8 @@ import { useFocusAt } from "./focus";
 import { useCleared, useUnsent } from "./held-words";
 import { isSame, readAmount, stillWrong, type ListingProblems } from "./listing-check";
 import { Problem } from "./market-answers";
-import { offerWords, priceWords, samePrice } from "./market-words";
+import { nameWithin, personWords, RISK_NOTICE } from "./market-parts";
+import { offerWords, priceWords, samePrice, theirOfferWords } from "./market-words";
 import type { Listing } from "./one-listing";
 import { PriceFields, type PriceTyped } from "./price-fields";
 import { useMarketCommand, type Doubt, type ReadAgain } from "./use-market-command";
@@ -20,6 +21,28 @@ type Offer = NonNullable<Enquiry["offer"]>;
 /** A new offer in the place of the last one is another state too. */
 const stateOf = ({ offerId, state }: Offer) => `${offerId} ${state}`;
 const Terms = () => <p className="text-control">You agree to this: {MARKET_TERMS.words}</p>;
+
+/**
+ * What the two do after a yes, for the one who reads it. Terroir's part ends here: it takes no money, holds no bottle and sends nothing.
+ */
+export function WhatNow({ side, listing: { bottleGone, state }, wineChanged }: { side: Enquiry["side"]; listing: Pick<ListingCard, "bottleGone" | "state">; /** After the yes. */ wineChanged: boolean }) {
+  const isBuyer = side === "buying", isOver = state === "ended";
+  const next = [
+    isOver ? null : "Settle payment and handover between the two of you, in your chat. Terroir takes no part in either.",
+    isBuyer ? "When you have the bottle, add it to your collection yourself. Nothing moves it there." : null,
+    isBuyer || isOver ? null : `When it’s done, say so at “Your listing”. If it falls through, ${bottleGone ? "take the listing down" : "show the listing again"} there.`,
+    isBuyer || bottleGone ? null : "The bottle stays in your collection. Nothing takes it out after a sale.",
+  ].filter((words) => words !== null);
+  if (next.length === 0) return null;
+  return (
+    <div className="grid gap-xs">
+      {bottleGone && !isOver ? <p role="status" className={RISK_NOTICE}>{isBuyer ? "The bottle was opened or taken out of the seller’s collection after you agreed. Ask the seller before you go on." : "You opened this bottle or took it out of your collection after you agreed. Tell the buyer."}</p> : null}
+      {wineChanged && !isOver ? <p role="status" className={RISK_NOTICE}>{isBuyer ? "The seller corrected the year of this wine after you agreed. Read the listing again, and ask the seller before you go on." : "You corrected the year of this wine after you agreed. Tell the buyer."}</p> : null}
+      <h3 className="text-body-lg font-semibold">What happens now</h3>
+      <ol className="grid list-decimal gap-xs pl-lg text-control">{next.map((words) => <li key={words}>{words}</li>)}</ol>
+    </div>
+  );
+}
 
 /** Takes the reader's own offer back, waiting or accepted. An ended listing keeps its offers as they were. */
 export function TakeBack({ accountId, enquiry, offer, listing, about, onStart, onDone, onTaken }: {
@@ -86,6 +109,7 @@ export function MyOffer({ accountId, listing, enquiry, writing, onWriting, onDon
         {offer === null ? (isUnclear ? null : "You haven’t made one.") : unread?.isReplay ? `You offered ${priceWords(unread.price)}.` : offerWords(offer, listing)}
         {isUnclear ? ` We don’t know if your offer of ${priceWords(unclear.price)} was saved.` : null}
       </p>
+      {offer?.state === "accepted" ? <WhatNow side="buying" listing={listing} wineChanged={offer.wineChanged} /> : null}
       {writing === "yes" ? <OfferForm accountId={accountId} listing={listing} enquiryId={enquiry.enquiryId} latest={offer} onStale={onStale} onClose={close} /> : (
         <div className="flex flex-wrap items-start gap-sm">
           {canOffer ? <PressButton onClick={() => { setSent(false); onWriting("yes"); }}>{offer ? "Make another offer" : "Make an offer"}</PressButton> : null}
@@ -159,5 +183,31 @@ function OfferForm({ accountId, listing: { listingVersion, price }, enquiryId, l
         <PressButton disabled={busy} onClick={() => onClose(null)}>Cancel</PressButton>
       </div>
     </form>
+  );
+}
+
+/** A buyer's latest offer, for the seller, with the yes and the no. */
+export function TheirOffer({ listing, enquiry, offer, ...rest }: {
+  accountId: string; listing: Listing; enquiry: Enquiry; offer: Offer; onStart: () => void; onDone: () => Promise<void>; onTaken: () => void; onRefused: (isUnsure: boolean | null) => void;
+}) {
+  const price = priceWords(offer.price), waits = offer.state === "waiting", from = `From ${nameWithin(enquiry.buyer)}.`;
+  const canAccept = sellerSteps(listing).includes("accept");
+  const steps: AskedStep[] = [
+    ...(waits && canAccept ? [{
+      button: "Accept", command: { kind: "accept_offer" as const, offerId: offer.offerId, terms: MARKET_TERMS.version }, title: `Accept this offer of ${price}?`,
+      description: `${from} Nobody else can make an offer then, and the other offers are closed. A chat with this buyer opens.`, more: <Terms />,
+    }] : []),
+    ...(waits ? [{
+      button: "Decline", command: { kind: "decline_offer" as const, offerId: offer.offerId }, title: `Decline this offer of ${price}?`,
+      description: `${from} They’re told, and can make another offer while your listing is on show.`,
+    }] : []),
+  ];
+  return (
+    <>
+      <p className="text-body-lg font-semibold">{theirOfferWords(offer)}</p>
+      {offer.state === "accepted" ? <WhatNow side="selling" listing={listing} wineChanged={offer.wineChanged} /> : null}
+      {waits && !canAccept && listing.state === "expired" ? <p className="text-control">List the bottle again before you accept this.</p> : null}
+      <AskedSteps {...rest} of={enquiry} state={stateOf(offer)} about={personWords(enquiry.buyer)} steps={steps} />
+    </>
   );
 }
