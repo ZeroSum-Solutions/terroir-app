@@ -16,8 +16,6 @@ export type ActionRow = Readonly<{
   /** Typed from ALL_PROPOSAL_KINDS, the kinds the proposal domain accepts. Empty exactly when assistantCanPropose is false. */
   kinds: readonly AnyProposalKind[];
   note: string;
-  /** A write route that is a read in effect. The doc's read-in-effect sentence is computed from this flag. */
-  readInEffect?: true;
 }>;
 
 export type TransportUser = Readonly<{ file: string; reason: string }>;
@@ -35,7 +33,7 @@ export const actionRows: readonly ActionRow[] = [
   { action: "Correct or replace a receipt", handler: "src/app/api/pilot/receiving/correction/route.ts", method: "POST", changes: ["stock"],
     domainFunction: "`correct`, `replaceReceipt`", pages: "`/pilot/receiving`", assistantCanPropose: false, kinds: [], note: "" },
   { action: "Suggest wines for a delivery list", handler: "src/app/api/pilot/receiving/match/route.ts", method: "POST", changes: ["other"],
-    domainFunction: "`matchDeliveryRows`", pages: "`/pilot/receiving`", assistantCanPropose: false, kinds: [], note: "Read in effect; no database write seen.", readInEffect: true },
+    domainFunction: "`matchDeliveryRows`", pages: "`/pilot/receiving`", assistantCanPropose: false, kinds: [], note: "Read in effect; no database write seen." },
   { action: "Save a private cost draft", handler: "src/app/api/pilot/receiving/cost-draft/route.ts", method: "POST", changes: ["money"],
     domainFunction: "`writeCostRecord` (`pilot_write_receiving_cost_draft`)", pages: "`/pilot/receiving`", assistantCanPropose: false, kinds: [], note: "" },
   { action: "Begin or commit a count", handler: "src/app/api/pilot/count/route.ts", method: "POST", changes: ["stock"],
@@ -57,10 +55,9 @@ export const actionRows: readonly ActionRow[] = [
   { action: "Assert wine facts", handler: "src/app/api/pilot/discovery/facts/route.ts", method: "POST", changes: ["catalog"],
     domainFunction: "`commitWineAssertion` (`pilot_assert_wine_facts`)", pages: "`/pilot/discovery`", assistantCanPropose: false, kinds: [], note: "" },
   { action: "Ask for stock advice", handler: "src/app/api/pilot/discovery/advice/route.ts", method: "POST", changes: ["other"],
-    domainFunction: "`evaluateStockAdvice`", pages: "`/pilot/discovery`", assistantCanPropose: false, kinds: [], note: "Read in effect; no database write seen.", readInEffect: true },
+    domainFunction: "`evaluateStockAdvice`", pages: "`/pilot/discovery`", assistantCanPropose: false, kinds: [], note: "Read in effect; no database write seen." },
   { action: "Recheck advice candidates", handler: "src/app/api/pilot/discovery/recheck/route.ts", method: "POST", changes: ["other"],
-    domainFunction: "`readAdviceCandidates`", pages: "`/pilot/discovery`", assistantCanPropose: false, kinds: [], note: "Read in effect; no database write seen.",
-    readInEffect: true },
+    domainFunction: "`readAdviceCandidates`", pages: "`/pilot/discovery`", assistantCanPropose: false, kinds: [], note: "Read in effect; no database write seen." },
   { action: "Sign in", handler: "src/app/api/pilot/session/route.ts", method: "POST", changes: ["permissions"],
     domainFunction: "Supabase `createClient`", pages: "`/login` (`src/app/login/password-form.tsx`), `/pilot`", assistantCanPropose: false, kinds: [], note: "Sets the session cookie." },
   { action: "Sign out", handler: "src/app/api/pilot/session/route.ts", method: "DELETE", changes: ["permissions"],
@@ -147,8 +144,8 @@ const legacyApi = [
 /**
  * Consumer routes of docs/plans/2026-12-26-consumer-build.md. The pull request that connects one changes its line here,
  * whichever lane it is. A `GET` that works: "reads". A `POST` that works: delete the line and add one row above for it,
- * which names every command and everything it writes, with `readInEffect: true` when it writes nothing.
- * `agent-action-map.test.ts` fails while a line or a row is untrue.
+ * which names every command and everything it writes. If it writes nothing, its note begins "Read in effect".
+ * `agent-action-map.test.ts` fails while a line is untrue or a row is missing.
  */
 export const consumerRoutes: Readonly<Record<string, "not connected" | "reads">> = {
   bottles: "not connected",

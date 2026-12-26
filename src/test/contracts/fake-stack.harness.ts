@@ -24,6 +24,12 @@ export function fakeStack(home: string) {
     restaurants: new Map<string, Restaurant>(),
     /** Grants the exact revoke statement revoked. */
     revokedGrants: new Set<string>(),
+    /** Member accounts that were announced (0198): their sign-up makes no restaurant. */
+    announced: new Set<string>(),
+    /** The `app_metadata` that an account was created with. */
+    marks: new Map<string, object>(),
+    /** Accounts that joined (0199), which gives them a row in actors. */
+    joined: new Set<string>(),
     /** Operating groups the provisioning statement made and the cleanup has not removed. */
     groups: new Set<string>(),
   };
@@ -44,8 +50,8 @@ export function fakeStack(home: string) {
     signInStatus: (_email: string): number => 200,
     /** Return an error status to fail one Auth user update. */
     updateStatus: (_email: string): number => 200,
-    /** Answers one database function; undefined (the default) is a missing function. */
-    rpc: (_name: string, _args: Record<string, unknown>): unknown => undefined,
+    /** Answers one database function; undefined (the default) is a missing function. `caller` is the account whose token it is. */
+    rpc: (_name: string, _args: Record<string, unknown>, _caller?: string): unknown => undefined,
     /** Runs before each Auth admin read of a user, with its 1-based number. */
     authRead: (_n: number): void => undefined,
   };
@@ -88,6 +94,9 @@ export function fakeStack(home: string) {
         if (db.restaurants.get(id)?.name === name) db.restaurants.delete(id);
       }
     }
+    const ids = [...sql.matchAll(/'([0-9a-f-]{36})'::uuid/g)].map(([, id]) => id);
+    if (sql.includes("public.open_member_signup(id)")) for (const id of ids) db.announced.add(id);
+    if (sql.startsWith("DELETE FROM member_internal.accounts a")) for (const id of ids) if (!db.users.has(id)) db.announced.delete(id);
     const group = sql.match(/INSERT INTO public\.operating_groups \(id, name\) VALUES\n  \('([^']+)'/);
     if (group) db.groups.add(group[1]);
     const ungroup = sql.match(/DELETE FROM public\.operating_groups WHERE id = '([^']+)'/);
@@ -118,6 +127,7 @@ export function fakeStack(home: string) {
     }
     const grant = sql.match(/^SELECT revoked_at IS NULL FROM public\.scope_grants\s+WHERE id = '([^']+)'::uuid AND actor_id = '[^']+'::uuid$/);
     if (grant) return [db.revokedGrants.has(grant[1]) ? "f" : "t"];
+    if (sql.startsWith("SELECT a.auth_user_id FROM public.actors a")) return [...db.joined].filter((id) => sql.includes(id));
     const byEmail = sql.match(/^SELECT u\.id FROM auth\.users u WHERE u\.email = '([^']+)'$/);
     if (byEmail) return [...db.users].filter(([, email]) => email === byEmail[1]).map(([id]) => id);
     const groupRow = sql.match(/^SELECT 1 FROM public\.operating_groups WHERE id = '([^']+)'::uuid$/);
@@ -166,21 +176,22 @@ export function fakeStack(home: string) {
     }
     const rpc = url.pathname.match(/^\/rest\/v1\/rpc\/([a-z_]+)$/);
     if (method === "POST" && rpc) {
-      const answer = hooks.rpc(rpc[1], JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      const answer = hooks.rpc(rpc[1], JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>, new Headers(init?.headers).get("Authorization")?.match(/^Bearer fake-token-(.+)$/)?.[1]);
       return answer === undefined ? json({ code: "PGRST202", message: "no such function" }, 404) : json(answer);
     }
     if (method === "POST" && url.pathname === "/auth/v1/admin/users") {
       created += 1;
       const status = hooks.createStatus(created);
       if (status !== 200) return json({ msg: "create failed" }, status);
-      const body = JSON.parse(String(init?.body)) as { email: string; user_metadata?: { restaurant_name: string } };
-      const id = uuid("8000", created);
+      const body = JSON.parse(String(init?.body)) as { id?: string; email: string; app_metadata?: object; user_metadata?: { restaurant_name: string } };
+      const id = body.id ?? uuid("8000", created);
+      if (body.app_metadata) db.marks.set(id, body.app_metadata);
       if (!hooks.authElsewhere) {
         db.users.set(id, body.email);
-        db.restaurants.set(uuid("9000", created), { name: body.user_metadata?.restaurant_name ?? "My restaurant", member: id });
+        if (!db.announced.has(id)) db.restaurants.set(uuid("9000", created), { name: body.user_metadata?.restaurant_name ?? "My restaurant", member: id });
       }
       hooks.created(created);
-      return json({ id, email: body.email, aud: "authenticated", app_metadata: {}, user_metadata: body.user_metadata });
+      return json({ id, email: body.email, aud: "authenticated", app_metadata: body.app_metadata ?? {}, user_metadata: body.user_metadata });
     }
     // Password sign-in, the session's user read and signup, as Auth answers them.
     if (method === "POST" && url.pathname === "/auth/v1/token") {

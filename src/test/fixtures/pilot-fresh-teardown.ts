@@ -9,6 +9,8 @@
 // any of the run's rows remain.
 import { isDeepStrictEqual } from "node:util";
 
+import type { SupabaseClient } from "@supabase/supabase-js";
+
 import {
   NAMES, fixtureEmail, freshId, provisioningIds, type Actor, type PilotFreshActorName, type ProvisioningIds,
 } from "./pilot-fresh-env";
@@ -32,12 +34,24 @@ export function throwIfRefused(ops: GuardedOps): void {
   if (refusal) throw refusal;
 }
 
+/** Signs one account in with its password and checks that Auth names it. */
+export async function signInWithPassword(ops: GuardedOps, actor: Actor): Promise<{ client: SupabaseClient; accessToken: string }> {
+  const login = ops.anon();
+  const { data, error } = await login.auth.signInWithPassword({ email: actor.email, password: actor.password });
+  throwIfRefused(ops);
+  if (error || !data.session?.access_token || data.user.id !== actor.id) throw new Error("Fresh pilot fixture password sign-in failed.");
+  const accessToken = data.session.access_token;
+  const verified = await login.auth.getUser(accessToken);
+  if (verified.error || verified.data.user.id !== actor.id) throw new Error("Fresh pilot fixture Auth actor verification failed.");
+  return { accessToken, client: ops.jwt(accessToken) };
+}
+
 /**
  * Deletes users through the guarded admin client, each only after the owner
  * session confirms it is this run's, and confirms each is gone. Already absent
  * counts as done. Returns the users left, as `"name" (id)`.
  */
-async function deleteRunUsers(ops: GuardedOps, runId: string, users: [PilotFreshActorName, string][]): Promise<string[]> {
+export async function deleteRunUsers(ops: GuardedOps, runId: string, users: [name: string, id: string][]): Promise<string[]> {
   if (users.length === 0) return [];
   return ops.withWitness(async () => {
     const left: string[] = [];
