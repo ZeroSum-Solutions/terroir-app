@@ -110,7 +110,8 @@ export const deleteCommandSchema = z.strictObject({ kind: z.literal("delete"), m
 /**
  * `accountId` is the account the page shows. It can only stop the command (ACCOUNT_CHANGED), never choose whose it is.
  * The same key with the same command gives the first answer again with `replayed: true`. The same key with another command
- * is MEDIA_KEY_CONFLICT. An upload whose photo has since been deleted is MEDIA_NOT_FOUND.
+ * is MEDIA_KEY_CONFLICT. An upload whose photo has since been deleted is MEDIA_NOT_FOUND. When a person leaves, these answers
+ * go or stay with their account, as their photos do.
  */
 const request = { version, accountId: id, operationKey: id };
 export const uploadRequestSchema = z.strictObject({ ...request, command: uploadCommandSchema });
@@ -250,10 +251,10 @@ export const mediaRemovalsSchema = z.array(id).max(MEDIA_REMOVALS_MAX);
  *     for an account that has not joined or is turned off. Never for a member whose account is on, or a blocked person would
  *     get the photo that way.
  *   claim_media_removals(p_limit integer) answers uuid[], at most `p_limit` ids, from 1 to `MEDIA_REMOVALS_MAX`. It first
- *     deletes what `MEDIA_UNUSED_HOURS` is over for. Then it answers photos deleted at least an hour ago that `is_evidence`
- *     does not hold, on every call until they are confirmed: first those it never answered, then those it answered longest ago,
- *     so one that keeps failing holds up no other. After that hour, no upload or report that was running then still is. The
- *     server asks for a few after each upload and delete. Another job may too.
+ *     deletes up to `p_limit` photos that `MEDIA_UNUSED_HOURS` is over for, the oldest first. Then it answers photos deleted at
+ *     least an hour ago that `is_evidence` does not hold, on every call until they are confirmed: first those it never answered,
+ *     then those it answered longest ago, so one that keeps failing holds up no other. After that hour, no upload or report that
+ *     was running then still is. The server asks for a few after each upload and delete. Another job may too.
  *   confirm_media_removed(p_media_ids uuid[]) answers uuid[]: the ids whose rows it dropped. The server calls it after it asked
  *     the bucket to remove the objects, because SQL can't remove one. Under the photo's lock it drops a row only when the
  *     bucket no longer holds the object, the photo is still deleted and `is_evidence` does not hold it. Any other row stays,
@@ -270,7 +271,8 @@ export const mediaRemovalsSchema = z.array(id).max(MEDIA_REMOVALS_MAX);
  *     - The reader is signed in, and `can_review_photo` says yes, also after the photo was deleted or taken off the item.
  *   attach_media(p_actor, p_kind, p_item_id, p_photos) answers nothing. `p_actor` is the person who changes the item, and
  *     `p_photos` is an `attachedPhotosSchema`: see there. Null, or anything else that the schema refuses, is
- *     MEDIA_REQUEST_INVALID. Only too many `photos` is MEDIA_ITEM_FULL.
+ *     MEDIA_REQUEST_INVALID. Only too many `photos` is MEDIA_ITEM_FULL. What the database refuses in a description stands at
+ *     `photoDescriptionSchema`.
  *   detach_media(p_kind, p_item_id) answers nothing. It takes every photo off an item that is being deleted, those that some
  *     people don't see too. A photo that loses its last use is deleted.
  *   item_photos(p_reader, p_kind, p_item_id) answers `shownPhotosSchema` for a page. The reader is as in `can_read_media`, and
