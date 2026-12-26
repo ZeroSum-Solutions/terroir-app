@@ -4,7 +4,7 @@ export type PilotRouteKind =
   | "required-asset"
   | "denied";
 
-const CANDIDATE_PAGES = new Set([
+export const CANDIDATE_PAGES: ReadonlySet<string> = new Set([
   "/pilot", "/pilot/receiving", "/pilot/start",
   "/pilot/service", "/pilot/count", "/pilot/collection", "/pilot/discovery",
   "/pilot/today", "/pilot/cellar", "/pilot/tour", "/pilot/setup", "/pilot/setup/venue", "/pilot/team", "/pilot/purchasing", "/pilot/account",

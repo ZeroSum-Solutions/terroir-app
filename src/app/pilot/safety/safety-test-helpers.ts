@@ -10,7 +10,8 @@ export const [ana, bo] = [uuid(1), uuid(2)];
 export const member = (accountId: string) => uuid(100 + Number(accountId.slice(-3)));
 export const post = { kind: "post" as const, id: uuid(700) };
 
-type Answer = Response | "lost" | "saved but lost";
+/** `null`: the port answers after all. */
+type Answer = Response | "lost" | "saved but lost" | null;
 
 const answered = (answer: SafetyAnswer<unknown>, body: (value: unknown) => unknown = (value) => value) => (answer.ok ? Response.json(body(answer.value))
   : Response.json({ code: answer.refusal, message: "From the server." }, { status: SAFETY_REFUSALS[answer.refusal].status }));
@@ -24,13 +25,13 @@ export function pretendSafety(signedIn: string | null = bo) {
   const safety = new FakeSafety(() => Date.parse("2026-12-26T12:00:00Z"), () => uuid(++ids));
   for (const [accountId, handle] of [[ana, "ana_test"], [bo, "bo_test"]]) safety.join({ accountId, memberId: member(accountId), handle, displayName: handle });
   safety.put({ ...post, writer: member(ana), text: "First words" });
-  const server = { safety, signedIn, sent: [] as SafetyRequest[], next: [] as (Answer | Promise<Answer>)[], reads: [] as string[], nextRead: [] as (Response | undefined)[] };
+  const server = { safety, signedIn, sent: [] as SafetyRequest[], next: [] as (Answer | Promise<Answer>)[], reads: [] as string[], nextRead: [] as (Response | undefined | Promise<undefined>)[] };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
     if (url === "/api/pilot/account") return server.signedIn === null ? new Response(null, { status: 401 }) : Response.json({ accountId: server.signedIn, email: null });
     if (init.method === undefined) {
       const asked = Object.fromEntries(new URL(url, "http://test").searchParams) as { view: string };
       server.reads = [...server.reads, asked.view];
-      const other = server.nextRead.shift();
+      const other = await server.nextRead.shift();
       if (other) return other;
       return answered(await safety.as(server.signedIn).read(asked as SafetyQuery), (body) => ({ version: 1, accountId: server.signedIn, view: asked.view, body }));
     }
@@ -54,6 +55,12 @@ export function button(name: string): HTMLButtonElement {
 }
 export const dialog = () => document.querySelector("dialog");
 export const alertText = () => document.querySelector('[role="alert"]')?.textContent ?? null;
+
+/** A finger's or a mouse's press, which `click` of the test tools is not: that one counts as a keyboard's. */
+export const tap = (target: Element) => act(async () => {
+  target.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+});
 
 export async function type(field: HTMLTextAreaElement, text: string) {
   await act(async () => {

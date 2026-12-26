@@ -3,17 +3,15 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 
-import { ITEM_KINDS, REASONS, type SafetyRead } from "@/domains/pilot/safety/port";
-import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
-import { recheckAccount } from "@/lib/pilot/page-account";
+import { REASONS, type SafetyRead } from "@/domains/pilot/safety/port";
 
 import { CARD, PRIMARY_LINK } from "../setup/setup-api";
 import { HeldPeople } from "./held-people";
 import { readSafety, type Refused } from "./safety-api";
 import { SafetyList } from "./safety-list";
-import { because, noticeWords, OUTCOMES, suspensionWords, when } from "./safety-words";
+import { aKind, because, capital, noticeWords, OUTCOMES, suspensionWords, when } from "./safety-words";
 import { Failed, SignedInOnly } from "./signed-in-only";
-import { useSafetyPages } from "./use-safety-pages";
+import { useRecheckOnce, useSafetyPages } from "./use-safety-pages";
 
 /** The signed-in person's own blocks, mutes, reports, and what moderators decided about them. */
 export function MySafety() {
@@ -28,18 +26,21 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
   const [standing, setStanding] = useState<SafetyRead<"standing"> | null>(null);
   const [refused, setRefused] = useState<Refused | null>(null);
   const [again, setAgain] = useState(0);
+  const recheck = useRecheckOnce();
 
   // First, so that a person who can't use this part yet reads that once and not once for each list.
   useEffect(() => {
     const stop = new AbortController();
     void readSafety({ view: "standing" }, accountId, stop.signal).then((sent) => {
       if (stop.signal.aborted) return;
+      // After no answer the old one stays, and the page says that it may be old. After a refusal it goes.
       if (sent.ok) setStanding(sent.value);
-      else if (sent.code === ACCOUNT_CHANGED || sent.code === "SETUP_AUTH_REQUIRED") recheckAccount();
+      else if (sent.code !== "unknown") setStanding(null);
       setRefused(sent.ok ? null : sent);
+      recheck(sent.ok ? null : sent.code);
     }, () => undefined);
     return () => stop.abort();
-  }, [accountId, check, again]);
+  }, [accountId, check, again, recheck]);
 
   if (refused?.code === "PEOPLE_NOT_JOINED") {
     return (
@@ -50,10 +51,12 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
     );
   }
   if (refused?.code === "not_ready") return <p className="text-control text-ink-soft">{refused.words}</p>;
-  if (refused && standing === null) return <Failed words={refused.words} onRetry={() => { setRefused(null); setAgain((value) => value + 1); }} />;
+  const failed = refused ? <Failed words={refused.words} onRetry={() => { setRefused(null); setAgain((value) => value + 1); }} /> : null;
+  if (standing === null && failed) return failed;
   if (standing === null) return <p role="status" className="text-control text-ink-soft">Loading…</p>;
   return (
     <div className="grid gap-lg">
+      {failed}
       {standing.suspension ? (
         <section className="rounded-card border border-risk-ink bg-risk-wash p-md text-control text-risk-ink">
           <h2 className="font-semibold">{suspensionWords(standing.suspension)}</h2>
@@ -77,7 +80,7 @@ function Reports({ accountId, check }: { accountId: string; check: number }) {
     >
       {(row) => (
         <>
-          <p className="font-medium">A {ITEM_KINDS[row.kind]}: {REASONS[row.reason].toLowerCase()}</p>
+          <p className="font-medium">{capital(aKind(row.kind))}: {REASONS[row.reason].toLowerCase()}</p>
           {row.note === null ? null : <p className="mt-xs whitespace-pre-line wrap-anywhere">“{row.note}”</p>}
           <p className="mt-xs">{OUTCOMES[row.outcome]}</p>
           <p className="text-ink-soft">Reported {when(row.at)}{row.decidedAt === null ? "" : `. Closed ${when(row.decidedAt)}`}</p>
@@ -91,7 +94,8 @@ function Notices({ accountId, check }: { accountId: string; check: number }) {
   const list = useSafetyPages("notices", accountId, check);
   return (
     <SafetyList
-      title="Decisions about you" about="If a moderator hides something of yours, warns you or suspends you, it is listed here." empty="There are none."
+      title="Decisions about you" empty="There are none."
+      about="If a moderator hides something you wrote, warns you or suspends you, it is listed here. What is decided about a club, an event, a lesson or a page is not."
       older="Show earlier decisions" list={list} rowKey={(row) => row.decisionId}
     >
       {(row) => (

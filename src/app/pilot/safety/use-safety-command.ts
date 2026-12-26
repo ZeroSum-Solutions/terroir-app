@@ -36,7 +36,7 @@ export function useSafetyCommand(accountId: string) {
       return sent.value;
     }
     setProblem(sent.words);
-    if (sent.code === ACCOUNT_CHANGED) recheckAccount();
+    if (sent.code === ACCOUNT_CHANGED || sent.code === "SETUP_AUTH_REQUIRED") recheckAccount();
     return null;
   }
 

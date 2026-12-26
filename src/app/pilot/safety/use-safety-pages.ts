@@ -6,7 +6,7 @@ import type { SafetyRead } from "@/domains/pilot/safety/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { recheckAccount } from "@/lib/pilot/page-account";
 
-import { readSafety } from "./safety-api";
+import { readSafety, type Refused } from "./safety-api";
 
 export type OwnList = "blocks" | "mutes" | "reports" | "notices";
 export type OwnRow<V extends OwnList> = SafetyRead<V>["rows"][number];
@@ -20,8 +20,21 @@ export type SafetyPages<Row> = {
 };
 
 /**
+ * Asks again who is signed in when a read's refusal puts that in doubt, once until a read is answered another way. If the
+ * server keeps naming the same person, the refusal stays on screen instead of a page that asks for ever.
+ */
+export function useRecheckOnce() {
+  const asked = useRef(false);
+  return useCallback((code: Refused["code"] | null) => {
+    const doubted = code === ACCOUNT_CHANGED || code === "SETUP_AUTH_REQUIRED";
+    if (doubted && !asked.current) recheckAccount();
+    asked.current = doubted;
+  }, []);
+}
+
+/**
  * One of a person's own lists. It is read again from the start each time `check` changes, as far down as it was open, and
- * the old rows stay until the new ones are all there.
+ * the old rows stay until the new ones are all there. After a refusal they go: this person may not read them now.
  */
 export function useSafetyPages<V extends OwnList>(view: V, accountId: string, check: unknown): SafetyPages<OwnRow<V>> {
   const [held, setHeld] = useState<Held<OwnRow<V>> | null>(null);
@@ -29,6 +42,7 @@ export function useSafetyPages<V extends OwnList>(view: V, accountId: string, ch
   const [problem, setProblem] = useState<{ task: Task; words: string } | null>(null);
   const shown = useRef<Held<OwnRow<V>> | null>(null);
   const reading = useRef<AbortController | null>(null);
+  const recheck = useRecheckOnce();
 
   const keep = useCallback((next: Held<OwnRow<V>> | null) => { shown.current = next; setHeld(next); }, []);
 
@@ -45,11 +59,12 @@ export function useSafetyPages<V extends OwnList>(view: V, accountId: string, ch
       do {
         const sent = await readSafety({ view, ...(next === null ? {} : { after: next }) }, accountId, stop.signal);
         if (stop.signal.aborted) return null;
+        recheck(sent.ok ? null : sent.code);
         if (!sent.ok) {
           reading.current = null;
+          if (sent.code !== "unknown") keep(null);
           setProblem({ task: kind, words: sent.words });
           setTask(null);
-          if (sent.code === ACCOUNT_CHANGED || sent.code === "SETUP_AUTH_REQUIRED") recheckAccount();
           return null;
         }
         const page = sent.value as { rows: OwnRow<V>[]; next: string | null };
@@ -63,7 +78,7 @@ export function useSafetyPages<V extends OwnList>(view: V, accountId: string, ch
     keep({ rows, next, pages });
     setTask(null);
     return kind === "older" ? rows[before?.rows.length ?? 0] ?? null : null;
-  }, [view, accountId, keep]);
+  }, [view, accountId, keep, recheck]);
 
   useEffect(() => {
     let left = false;
@@ -71,14 +86,16 @@ export function useSafetyPages<V extends OwnList>(view: V, accountId: string, ch
     return () => {
       left = true;
       reading.current?.abort();
+      reading.current = null;
     };
   }, [read, check]);
 
-  // A read on its way may still have the row, so that one starts again.
+  // A read on its way may still have the row, so that one starts again. So does a list with nothing left of what it had read.
   const drop = useCallback((gone: (row: OwnRow<V>) => boolean) => {
     const now = shown.current;
-    if (now) keep({ ...now, rows: now.rows.filter((row) => !gone(row)) });
-    if (reading.current) void read("all");
+    const rows = now?.rows.filter((row) => !gone(row)) ?? [];
+    if (now) keep({ ...now, rows });
+    if (reading.current || (rows.length === 0 && now?.next)) void read("all");
   }, [keep, read]);
 
   return { rows: held?.rows ?? null, more: held !== null && held.next !== null, task, problem, read, drop };

@@ -54,7 +54,7 @@ function Block({ memberId, accountId, onBlocked }: { memberId: string; accountId
         <Ban size={18} aria-hidden="true" />Block or mute
       </button>
       {open ? (
-        <SafetySheet title={saved ? DONE[saved].title : "Block this person?"} busy={busy} onClose={close}>
+        <SafetySheet title={saved ? DONE[saved].title : "Block this person?"} notice={problem} busy={busy} onClose={close}>
           {saved ? (
             <>
               <p className={styles.text}>{DONE[saved].text}</p>

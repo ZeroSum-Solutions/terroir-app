@@ -1,12 +1,13 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Decision } from "@/domains/pilot/safety/port";
+import { SAFETY_REFUSALS, type Decision } from "@/domains/pilot/safety/port";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click, mount } from "@/test/render";
 
 import { MySafety } from "./my-safety";
-import { alertText, ana, bo, button, member, post, pretendSafety, run, settle, uuid } from "./safety-test-helpers";
+import { noticeWords } from "./safety-words";
+import { alertText, ana, bo, button, member, post, pretendSafety, run, settle, tap, uuid } from "./safety-test-helpers";
 
 const mod = uuid(3);
 let server: ReturnType<typeof pretendSafety>;
@@ -21,6 +22,7 @@ afterEach(async () => {
   // The page remembers whose it was.
   window.dispatchEvent(new Event("terroir:session-changed"));
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 async function open() {
@@ -32,6 +34,14 @@ const section = (title: string) => [...document.querySelectorAll("section")].fin
 const rows = (title: string) => [...section(title).querySelectorAll("li")].map((row) => row.textContent ?? "");
 const press = async (name: string) => { await click(button(name)); await settle(); };
 const block = (n: number) => ({ kind: "block" as const, memberId: member(uuid(n)) });
+const mute = (n: number) => ({ kind: "mute" as const, memberId: member(uuid(n)) });
+/** "Person 10" and so on, up to but not `to`. */
+const people = (to: number) => { for (let n = 10; n < to; n += 1) server.safety.join({ accountId: uuid(n), memberId: member(uuid(n)), handle: `h${n}`, displayName: `Person ${n}` }); };
+const comeBack = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
+const focused = () => document.activeElement;
+/** An answer to one read that is not the port's. */
+const page = (view: string, body: unknown) => Response.json({ version: 1, accountId: bo, view, body });
+const failure = () => new Response("<html>", { status: 502 });
 async function decide(decision: Decision) {
   const answer = await server.safety.as(mod).read({ view: "case", item: post });
   if (!answer.ok) throw new Error(answer.refusal);
@@ -79,6 +89,37 @@ describe("who the page is for", () => {
     expect(server.reads.slice(0, 2)).toEqual(["standing", "standing"]);
     expect(page.textContent).toContain("Blocked people");
   });
+
+  it("stops asking who is here when that does not help", async () => {
+    const refused = () => Response.json({ code: "SETUP_AUTH_REQUIRED", message: "x" }, { status: 401 });
+    server.nextRead = Array.from({ length: 40 }, refused);
+    await open();
+    await settle();
+    expect(server.reads).toEqual(["standing", "standing"]);
+    expect(alertText()).toBe(SAFETY_REFUSALS.SETUP_AUTH_REQUIRED.message);
+  });
+
+  it("shows nothing that was read before, once the server says that this person may not read it", async () => {
+    await run(server.safety, bo, block(1));
+    const page = await open();
+    const refused = () => Response.json({ code: "SETUP_ACTOR_DISABLED", message: "x" }, { status: 403 });
+    server.nextRead = [undefined, refused()];
+    await comeBack();
+    expect([section("Blocked people").querySelector("li"), alertText()]).toEqual([null, SAFETY_REFUSALS.SETUP_ACTOR_DISABLED.message]);
+    server.nextRead = [refused()];
+    await comeBack();
+    expect(page.textContent).toBe(`${SAFETY_REFUSALS.SETUP_ACTOR_DISABLED.message}Try again`);
+  });
+
+  it("says when it could not ask again whether the person is suspended", async () => {
+    await open();
+    server.nextRead = [failure()];
+    await comeBack();
+    expect(alertText()).toBe("We couldn’t load this. Check the connection, then try again.");
+    expect(section("Blocked people")).toBeTruthy();
+    await press("Try again");
+    expect(alertText()).toBeNull();
+  });
 });
 
 describe("blocks and mutes", () => {
@@ -106,8 +147,88 @@ describe("blocks and mutes", () => {
     await press("Unmute ana_test");
     expect(alertText()).toContain("we don’t know if this was saved");
     expect(rows("Muted people")).toHaveLength(1);
+    // The next stop after the problem is the same person's button.
+    expect(focused()).toBe(document.querySelector('[role="alert"]'));
+    expect([...section("Muted people").querySelectorAll('[role="alert"], button')].map((one) => one.getAttribute("aria-label"))).toEqual([null, "Unmute ana_test"]);
     await press("Unmute ana_test");
     expect(rows("Muted people")).toEqual([]);
+  });
+
+  it("claims no more than the end of the mute, because a block may still stand", async () => {
+    await run(server.safety, bo, mute(1), block(1));
+    await open();
+    await press("Unmute ana_test");
+    expect(section("Muted people").querySelector('[role="status"]')!.textContent).toBe("Your mute has ended.");
+    expect(rows("Blocked people")).toHaveLength(1);
+  });
+
+  it("goes on at the next person, and unmutes nobody with the second half of a double tap", async () => {
+    people(13);
+    await run(server.safety, bo, mute(10), mute(11), mute(12));
+    await open();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 500);
+    await tap(button("Unmute Person 11"));
+    expect(focused()?.textContent).toContain("Person 10");
+    await tap(button("Unmute Person 10"));
+    expect(server.sent).toHaveLength(1);
+    server.next = ["lost"];
+    clock.mockReturnValue(performance.now() + 500);
+    await tap(button("Unmute Person 10"));
+    // The problem moved the buttons.
+    await tap(button("Unmute Person 12"));
+    expect(server.sent).toHaveLength(2);
+  });
+
+  it("asks about the person whose button was pressed, also while it asks about another", async () => {
+    people(12);
+    await run(server.safety, bo, block(10), block(11));
+    await open();
+    await press("Unblock Person 10");
+    await press("Unblock Person 11");
+    expect(focused()?.getAttribute("aria-label")).toBe("Unblock Person 11?");
+    expect(document.querySelectorAll('[role="group"]')).toHaveLength(1);
+  });
+
+  it.each([["saved but lost", 0], ["lost", 1]] as const)("reads the list again when the answer was %s and the person decides to keep the block", async (answer, left) => {
+    await run(server.safety, bo, block(1));
+    await open();
+    await press("Unblock ana_test");
+    server.next = [answer];
+    await click([...document.querySelectorAll('[role="group"] button')].find((one) => one.textContent === "Unblock")!);
+    expect(focused()).toBe(document.querySelector('[role="group"] [role="alert"]'));
+    await press("Keep the block");
+    expect([rows("Blocked people").length, alertText()]).toEqual([left, null]);
+  });
+
+  it("leaves the focus alone when the person has gone on before the answer", async () => {
+    people(62);
+    await run(server.safety, bo, mute(10), mute(11), ...Array.from({ length: 52 }, (_, i) => block(10 + i)));
+    await open();
+    const elsewhere = section("Your reports").querySelector("h2")!;
+    for (const [name, answer] of [["Show earlier blocks", undefined], ["Unmute Person 11", null], ["Unmute Person 10", "lost"]] as const) {
+      const late = Promise.withResolvers<typeof answer>();
+      if (answer === undefined) server.nextRead = [late.promise as Promise<undefined>]; else server.next = [late.promise as Promise<null | "lost">];
+      elsewhere.blur();
+      await click(button(name));
+      elsewhere.focus();
+      await act(async () => late.resolve(answer));
+      await settle();
+      expect(focused()).toBe(elsewhere);
+    }
+    expect([rows("Blocked people").length, rows("Muted people").length]).toEqual([52, 1]);
+    expect(alertText()).toContain("we don’t know");
+  });
+
+  it("does not say that the list is empty while there is more of it", async () => {
+    people(12);
+    await run(server.safety, bo, mute(10), mute(11));
+    const first = { memberId: member(uuid(11)), name: { handle: "h11", displayName: "Person 11" }, at: "2026-12-26T12:00:00.000000Z" };
+    server.nextRead = [undefined, undefined, page("mutes", { rows: [first], next: "older" })];
+    await open();
+    expect(rows("Muted people")).toHaveLength(1);
+    await click(button("Unmute Person 11"));
+    await settle();
+    expect(rows("Muted people")).toEqual([expect.stringContaining("Person 10")]);
   });
 
   it("does not make up a name that it was not given", async () => {
@@ -119,7 +240,7 @@ describe("blocks and mutes", () => {
   });
 
   it("reads further down, goes on at the first new row, and stays that far down on a return to the tab", async () => {
-    for (let n = 10; n < 70; n += 1) server.safety.join({ accountId: uuid(n), memberId: member(uuid(n)), handle: `h${n}`, displayName: `Person ${n}` });
+    people(70);
     await run(server.safety, bo, ...Array.from({ length: 60 }, (_, i) => block(10 + i)));
     await open();
     expect(rows("Blocked people")).toHaveLength(50);
@@ -127,16 +248,15 @@ describe("blocks and mutes", () => {
     expect(rows("Blocked people")).toHaveLength(60);
     expect(document.activeElement?.textContent).toContain("Person 19");
     await run(server.safety, bo, { kind: "unblock", memberId: member(uuid(69)) });
-    await act(async () => requestPilotVisibilityCheck());
-    await settle();
+    await comeBack();
     expect(rows("Blocked people")).toHaveLength(59);
   });
 
   it("keeps what is shown when reading further fails, and tries again", async () => {
-    for (let n = 10; n < 62; n += 1) server.safety.join({ accountId: uuid(n), memberId: member(uuid(n)), handle: `h${n}`, displayName: `Person ${n}` });
+    people(62);
     await run(server.safety, bo, ...Array.from({ length: 52 }, (_, i) => block(10 + i)));
     await open();
-    server.nextRead = [new Response("<html>", { status: 502 })];
+    server.nextRead = [failure()];
     await press("Show earlier blocks");
     expect([alertText(), rows("Blocked people").length]).toEqual(["We couldn’t load this. Check the connection, then try again.", 50]);
     await press("Try again");
@@ -151,8 +271,7 @@ describe("reports and decisions", () => {
     expect(rows("Your reports")[0]).toContain("A post: hate“Line one\nLine two”Waiting for a moderator.Reported");
     expect(rows("Your reports")[0]).not.toMatch(/First words|ana_test/);
     await decide({ action: "hide", rule: "hate" });
-    await act(async () => requestPilotVisibilityCheck());
-    await settle();
+    await comeBack();
     expect(rows("Your reports")[0]).toMatch(/A moderator acted on it\..*Closed /);
   });
 
@@ -168,5 +287,22 @@ describe("reports and decisions", () => {
       expect.stringContaining("A moderator warned you about your post from then. Reason: hate."),
     ]);
     expect(page.textContent).not.toMatch(/mod_test|bo_test|Seen\./);
+  });
+
+  it("does not say that something is hidden, because a later decision may have brought it back", async () => {
+    await run(server.safety, bo, { kind: "report", item: post, reason: "hate", note: null });
+    await decide({ action: "hide", rule: "hate" });
+    await decide({ action: "restore" });
+    server.signedIn = ana;
+    await open();
+    expect(rows("Decisions about you").map((row) => row.replace(/ from .*?\. ?/, " from then. "))).toEqual([
+      expect.stringMatching(/^A moderator brought back your post from then\. Decided /),
+      expect.stringMatching(/^A moderator hid your post from then\. Reason: hate\.Decided /),
+    ]);
+  });
+
+  it("writes an event and a post as a person would", () => {
+    const words = (kind: "listing_enquiry" | "post") => noticeWords({ action: "warn", kind, madeAt: null, until: null });
+    expect([words("listing_enquiry"), words("post")]).toEqual(["A moderator warned you about an enquiry of yours.", "A moderator warned you about a post of yours."]);
   });
 });

@@ -5,23 +5,29 @@ import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from "re
 import { PressButton } from "@/components/terroir-ui/press-button";
 
 import { CARD } from "../setup/setup-api";
+import { focusIsFree } from "./free-focus";
+import styles from "./safety.module.css";
+import { useSettledPress } from "./settled-press";
 import type { SafetyPages } from "./use-safety-pages";
 
 /** One titled list of the Safety page: loading, empty, failed, and the older rows. `rowKey` names a row for good. */
-export function SafetyList<Row>({ title, about, empty, older, list, rowKey, heading, status, children }: {
+export function SafetyList<Row>({ title, about, empty, older, list, rowKey, heading, status, moved, children }: {
   title: string; about: string; empty: string; /** The words of the button that reads further. */ older: string;
   list: SafetyPages<Row>; rowKey: (row: Row) => string; heading?: Ref<HTMLHeadingElement>;
-  /** What was just done here. */ status?: string; children: (row: Row) => ReactNode;
+  /** What was just done here. */ status?: string; /** Changes when something else than the rows moves what is on it. */ moved?: string; children: (row: Row) => ReactNode;
 }) {
   const id = useId();
   const items = useRef<HTMLUListElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   const [target, setTarget] = useState<string | null>(null);
   const { rows, more, task, problem, read } = list;
+  // Rows that come and go bring another row's button under the finger.
+  const [settledRows, settledRest] = [useSettledPress(rows), useSettledPress(moved)];
 
-  // The button that was pressed may be gone, so the reader goes on at the first row it brought.
+  // The button that was pressed may be gone, so the reader goes on at the first row it brought, which is where the button was.
   useEffect(() => {
     if (target === null) return;
-    items.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(target)}"]`)?.focus();
+    if (focusIsFree(button.current)) items.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(target)}"]`)?.focus({ preventScroll: true });
     queueMicrotask(() => setTarget(null));
   }, [target]);
 
@@ -31,7 +37,7 @@ export function SafetyList<Row>({ title, about, empty, older, list, rowKey, head
   }
 
   return (
-    <section aria-labelledby={id} className={CARD}>
+    <section aria-labelledby={id} className={CARD} onClickCapture={(event) => { settledRows(event); settledRest(event); }}>
       <h2 id={id} ref={heading} tabIndex={-1} className="font-serif text-subheading focus-ring">{title}</h2>
       <p className="mt-xs text-control text-ink-soft">{about}</p>
       <p role="status" className="text-control empty:hidden mt-sm">{status || (rows === null && task !== null ? "Loading…" : "")}</p>
@@ -39,13 +45,22 @@ export function SafetyList<Row>({ title, about, empty, older, list, rowKey, head
         <ul ref={items} className="mt-sm">
           {rows.map((row) => <li key={rowKey(row)} data-row={rowKey(row)} tabIndex={-1} className="border-t border-rule py-sm text-control focus-ring">{children(row)}</li>)}
         </ul>
-      ) : rows ? <p className="mt-sm text-control">{empty}</p> : null}
+      ) : rows && !more ? <p className="mt-sm text-control">{empty}</p> : null}
       {problem ? (
         <div className="mt-sm grid justify-items-start gap-sm">
-          <p role="alert" className="text-control text-risk-ink">{problem.words}</p>
-          <PressButton onClick={() => void (problem.task === "older" ? readOlder() : read("all"))}>Try again</PressButton>
+          <p role="alert" className={`${styles.problem} text-control`}>{problem.words}</p>
+          <PressButton
+            onClick={(event) => {
+              if (problem.task === "older") return void readOlder();
+              // This button goes while the list is read.
+              event.currentTarget.closest("section")?.querySelector("h2")?.focus({ preventScroll: true });
+              void read("all");
+            }}
+          >
+            Try again
+          </PressButton>
         </div>
-      ) : more ? <PressButton className="mt-sm" busy={task === "older"} disabled={task !== null} onClick={() => void readOlder()}>{older}</PressButton> : null}
+      ) : more ? <PressButton ref={button} className="mt-sm" busy={task === "older"} disabled={task !== null} onClick={() => void readOlder()}>{older}</PressButton> : null}
     </section>
   );
 }

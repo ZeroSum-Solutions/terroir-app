@@ -1,11 +1,10 @@
-import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
 import { cleanup, click, mount } from "@/test/render";
 
 import { BlockButton } from "./block-button";
-import { alertText, ana, bo, button, dialog, member, post, pretendSafety, uuid } from "./safety-test-helpers";
+import { alertText, ana, bo, button, dialog, member, post, pretendSafety, tap, uuid } from "./safety-test-helpers";
 
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -70,16 +69,30 @@ describe("the block button", () => {
     const server = pretendSafety();
     await mount(<BlockButton memberId={member(ana)} accountId={bo} />);
     await click(button("Block or mute"));
-    const tap = (target: Element) => act(async () => {
-      target.dispatchEvent(new Event("pointerdown", { bubbles: true }));
-      target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
-    });
     await tap(button("Mute instead"));
     await tap(dialog()!);
     expect([server.sent.length, dialog() === null]).toEqual([0, false]);
-    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 500);
+    const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 500);
+    server.next = ["lost"];
     await tap(button("Mute instead"));
-    expect(server.sent).toHaveLength(1);
+    expect(alertText()).toContain("we don’t know");
+    // The problem moved the buttons.
+    await tap(button("Not now"));
+    expect([server.sent.length, alertText()]).toEqual([1, expect.any(String)]);
+    clock.mockReturnValue(performance.now() + 500);
+    await tap(button("Mute instead"));
+    await tap(button("Close"));
+    expect([server.sent.length, dialog()?.querySelector("h2")!.textContent]).toEqual([2, "Muted"]);
+  });
+
+  it("starts afresh when it is opened again", async () => {
+    pretendSafety().next = ["lost"];
+    await mount(<BlockButton memberId={member(ana)} accountId={bo} />);
+    await click(button("Block or mute"));
+    await click(button("Mute instead"));
+    await click(button("Not now"));
+    await click(button("Block or mute"));
+    expect([dialog()!.querySelector("h2")!.textContent, alertText()]).toEqual(["Block this person?", null]);
   });
 
   it("says why it did not work, and never that the person is blocked", async () => {
