@@ -49,9 +49,9 @@ function useClear() {
 }
 
 /**
- * The slots of a unit with their bottles. A press on an opening shows what is in it, and the way to move it or take it out. `command`
- * belongs to the page, so that nothing else can start while a change is on its way. While what was read is `stale` nothing can be changed,
- * because it can show something else than what is saved.
+ * The slots of a unit with their bottles. A press on an opening shows what is in it, and the way to put a bottle there, move it or take
+ * it out. `command` belongs to the page, so that nothing else can start while a change is on its way. While what was read is `stale`
+ * nothing can be changed, because it can show something else than what is saved.
  */
 export function SlotMap({ cellar, opened, command, last, setLast, stale, refused, reload }: {
   cellar: Cellar; opened: Opened; command: Command; stale: boolean; refused: Refused | null; reload: () => void;
@@ -195,7 +195,7 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, refused
       <div className="mt-md grid gap-md">
         {/* One of these stands here, so the slots move as little as they can. */}
         {moving ? (single === 0 ? null : <p className="text-control text-ink-soft">{single < unit.rows.length ? "In a slot for one bottle, two bottles change places." : "If there is a bottle already, the two change places."}</p>)
-          : now && !(stale && !said) ? null : <p className="text-control text-ink-soft">Press a slot to see what is in it. Row 1 is at the top, and column 1 on the left.</p>}
+          : now && !(stale && !said) ? null : <p className="text-control text-ink-soft">Press a slot to see what is in it, or to put a bottle there. Row 1 is at the top, and column 1 on the left.</p>}
         <SlotGrid label={`Slots of ${unit.name}`} rows={unit.rows} show={show} onPress={press} waiting={waiting} focus={focus} />
       </div>
       {at ? (
