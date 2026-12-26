@@ -245,11 +245,11 @@ describe("whose page it is", () => {
   });
 
   it("asks a visitor to sign in, and someone who has not joined to join", async () => {
-    let page = await mount(<PeoplePage />);
+    let page = await mount(await PeoplePage({ searchParams: Promise.resolve({}) }));
     expect(page.querySelector("a")!.getAttribute("href")).toBe("/login?next=%2Fpilot%2Fpeople");
     await cleanup();
     server.account = await server.world.addAccount({ restaurant: true });
-    page = await mount(<PeoplePage />);
+    page = await mount(await PeoplePage({ searchParams: Promise.resolve({}) }));
     expect(page.querySelector("a")!.getAttribute("href")).toBe("/pilot/people/join");
   });
 
