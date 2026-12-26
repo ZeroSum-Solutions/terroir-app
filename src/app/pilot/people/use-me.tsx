@@ -111,22 +111,23 @@ export function useMe() {
   }, []);
   useRetryOnReconnect(load.kind === "unavailable", checkAgain);
 
+  /**
+   * Something worked for the person on screen. Pass `takesFocus` when that took away the part they were using, and
+   * `everywhere` to have the shell read again too.
+   */
+  const done = useCallback((text: string, { takesFocus = false, everywhere = false } = {}) => {
+    const sure = !unsure.current;
+    if (everywhere) recheckAccount();
+    setSaid({ tone: "ok", text, takesFocus, theirs: true, sure, seen: looking(), fresh: true });
+  }, []);
+
   const past = load.kind === "turned-off" ? load.check !== session.checks : "session" in load && load.session !== session.changes;
   const state: Load = past ? { kind: "loading" } : load;
   const held = state.kind === "signed-in" ? heldBy(state.confirmed, session.checks) : null;
   return {
-    state, held, refresh, checkAgain,
+    state, held, refresh, checkAgain, done,
     said: said && (said.sure || (state.kind === "signed-in" && held === null)) ? said : null,
     unsay: () => setSaid(null),
-    /**
-     * Something worked for the person on screen. Pass `takesFocus` when that took away the part they were using, and
-     * `everywhere` to have the shell read again too.
-     */
-    done: (text: string, { takesFocus = false, everywhere = false } = {}) => {
-      const sure = !unsure.current;
-      if (everywhere) recheckAccount();
-      setSaid({ tone: "ok", text, takesFocus, theirs: true, sure, seen: looking(), fresh: true });
-    },
     /** Someone else is here now, or this person signed in elsewhere. The page starts over for them, and tells them why. */
     someoneElse: (message: string) => {
       const text = unsure.current ? NOT_SAVED : message;
@@ -140,7 +141,7 @@ export function useMe() {
 export type Me = ReturnType<typeof useMe>;
 
 /** It takes the focus when what the person was using is gone from the page. That also scrolls it into view. */
-export function SaidLine({ said }: { said: Me["said"] }) {
+export function SaidLine({ said }: { said: Pick<Said, "tone" | "text" | "takesFocus" | "fresh"> | null }) {
   const line = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (said?.takesFocus && said.fresh) line.current?.focus(); }, [said]);
   if (!said) return null;
