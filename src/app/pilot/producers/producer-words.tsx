@@ -1,5 +1,5 @@
 import type { Person } from "@/domains/pilot/people/port";
-import type { ClaimState, ProducerCard, ProducerRole } from "@/domains/pilot/producers/port";
+import type { ClaimState, ProducerCard, ProducerQuery, ProducerRead, ProducerRole } from "@/domains/pilot/producers/port";
 import { readingTime } from "@/domains/setup/reading-time";
 
 let names: Intl.DisplayNames | null = null;
@@ -18,6 +18,9 @@ export const producerHref = (pageId: string) => `/pilot/producers?id=${pageId}`;
 export const MANAGE = "/pilot/producers/manage";
 export const manageHref = (pageId: string) => `${MANAGE}?id=${pageId}`;
 export const editHref = (pageId: string) => `${MANAGE}?edit=${pageId}`;
+/** The moderators' lists of claims, on every page or on one. */
+export type ClaimsState = Extract<ProducerQuery, { view: "claims" }>["state"];
+export const claimsHref = (state: ClaimsState, pageId: string | null) => `${MANAGE}?${new URLSearchParams({ claims: state, ...(pageId === null ? {} : { of: pageId }) })}`;
 
 /** What a review says of somebody on the team. The claim and the invitation both tell it before the person says yes. */
 export const LABEL_WORDS = "Your reviews of wines that name this producer, also those you already wrote, get a label that says you work or worked there. They stop counting in the average. The label also shows while the page is hidden and after you leave the team.";
@@ -40,4 +43,10 @@ export const when = (at: string) => readingTime(at).replace(/^(Today|Yesterday),
 export function PersonName({ person }: { person: Person }) {
   if (person.state !== "member") return <span className="text-ink-soft">{person.state === "hidden" ? "Name hidden" : "Former member"}</span>;
   return <span className="wrap-anywhere"><bdi className="font-semibold">{person.displayName}</bdi> <span className="text-ink-soft">@{person.handle}</span></span>;
+}
+
+export type ClaimRow = ProducerRead<"claims">["rows"][number];
+/** What somebody wrote for the moderators with a claim. */
+export function Statement({ text }: { text: string | null }) {
+  return text === null ? <p className="text-ink-soft">What this person wrote can’t be shown now.</p> : <p className="whitespace-pre-line wrap-anywhere">“{text}”</p>;
 }
