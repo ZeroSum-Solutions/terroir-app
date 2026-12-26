@@ -1,0 +1,36 @@
+/* One chat. The colours and the type are the tokens of DESIGN.md. */
+.chat { display: grid; gap: 16px; }
+.head { display: grid; gap: 8px; }
+.name { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.person { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-height: 44px; padding-block: 8px; color: var(--t-ink); }
+.handle, .time { color: var(--t-ink-soft); font-size: 14px; font-weight: 400; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.ways, .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.question { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--t-rule); border-radius: 14px; }
+.question p { margin: 0; }
+.answer { display: grid; gap: 12px; }
+
+.thread { display: grid; gap: 16px; }
+.older { justify-self: center; }
+/* The page keeps the place itself, so that every browser does. */
+.messages { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; overflow-anchor: none; }
+.day { margin-block: 12px 4px; color: var(--t-ink-soft); font-size: 14px; text-align: center; }
+.message { display: grid; justify-items: start; gap: 2px; }
+.messages > li[data-mine] .message { justify-items: end; }
+.bubble { display: grid; gap: 8px; max-width: min(85%, 52ch); padding: 10px 14px; border-radius: 18px; background: var(--t-surface); color: var(--t-ink); }
+.messages > li[data-mine] .bubble { background: var(--t-surface-inverse); color: var(--t-on-inverse); }
+@media (forced-colors: active) { .bubble { border: 1px solid CanvasText; } }
+.bubble p { margin: 0; }
+.words { white-space: pre-line; overflow-wrap: anywhere; }
+.wine {
+  display: inline-flex; align-items: center; width: fit-content; max-width: 100%; min-height: 44px; padding: 8px 14px; border: 1px solid currentColor;
+  border-radius: 14px; color: inherit; font-weight: 560; overflow-wrap: anywhere;
+}
+.photos { display: grid; gap: 8px; width: min(320px, 70vw); max-width: 100%; }
+.meta { display: flex; align-items: center; gap: 4px; }
+.messages > li[data-mine] .meta { flex-direction: row-reverse; }
+.more { display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; border-radius: 999px; color: var(--t-ink-soft); }
+@media (hover: hover) { .more:hover { background: var(--t-surface-sunken); color: var(--t-ink); } }
+.about { max-width: 100%; }
+.removed { margin: 0; padding-block: 8px; color: var(--t-ink-soft); font-style: italic; }
+.messages > li[data-mine] .removed { text-align: end; }
+.news { position: sticky; bottom: calc(var(--chrome-tabbar-total) + 16px); justify-self: center; }

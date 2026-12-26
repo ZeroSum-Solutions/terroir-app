@@ -11,6 +11,13 @@ export const nameOf = (person: Person) => (person.state === "member" ? person.di
 /** A time inside a sentence: "today, 6:42 PM" or "Mar 4, 6:42 PM". */
 export const when = (at: string) => readingTime(at).replace(/^(Today|Yesterday),/, (word) => word.toLowerCase());
 
+/** The day and the time of a message, for a heading and the line under it. A time has no comma in it, and a day may. */
+export function dayAndTime(at: string): { day: string; time: string } {
+  const said = readingTime(at);
+  const comma = said.lastIndexOf(", ");
+  return { day: said.slice(0, comma), time: said.slice(comma + 2) };
+}
+
 /** STAND-IN for the line that lane Wines makes of a wine, until its port is on main. */
 export function wineLine({ producer, name, vintage }: NamedWine): string {
   return [producer, name, vintage === "non_vintage" ? "non-vintage" : vintage].filter((part) => part !== null).join(" ");

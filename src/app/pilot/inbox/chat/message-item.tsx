@@ -1,0 +1,78 @@
+"use client";
+
+import { Ellipsis } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useId, useRef, useState } from "react";
+
+import { PressButton } from "@/components/terroir-ui/press-button";
+import type { Message } from "@/domains/pilot/inbox/port";
+
+import { Photo } from "../../media/photo";
+import { ReportButton } from "../../safety/report-button";
+import { SheetProblem } from "../../safety/safety-sheet";
+import { dayAndTime, wineHref, wineLine } from "../inbox-words";
+import { useInboxCommand } from "../use-inbox-command";
+import styles from "./chat.module.css";
+
+export type MessageItemProps = {
+  message: Message; accountId: string; /** The other person, in words. */ name: string;
+  /** The other person has seen it, and none of the reader's own after it. */ isSeen: boolean;
+  onDeleted: () => void;
+};
+
+/** One message, with what can be done about it behind a button of its own. */
+export function MessageItem({ message, accountId, name, isSeen, onDeleted }: MessageItemProps) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const { mine, at } = message;
+  const { time } = dayAndTime(at);
+  const by = mine ? "You" : name;
+  if (message.state === "removed") {
+    return <p className={styles.removed}><span className="sr-only">{by}: </span>This message was removed <span className={styles.time}>{time}</span></p>;
+  }
+  const { text, wine, photos } = message;
+  return (
+    <div className={styles.message}>
+      <div className={styles.bubble}>
+        <span className="sr-only">{by}: </span>
+        {photos.length > 0 ? <div className={styles.photos}>{photos.map((photo) => <Photo key={photo.mediaId} photo={photo} />)}</div> : null}
+        {text !== null ? <p dir="auto" className={styles.words}>{text}</p> : null}
+        {wine ? <Link href={wineHref(wine)} prefetch={false} className={`${styles.wine} focus-ring`}>{wineLine(wine)}</Link> : null}
+        {text === null && wine === null && photos.length === 0 ? <p>This can’t be shown any more</p> : null}
+      </div>
+      <div className={styles.meta}>
+        <span className={styles.time}>{time}{isSeen ? " · Seen" : ""}</span>
+        <button type="button" className={`${styles.more} focus-ring`} aria-expanded={open} aria-controls={open ? id : undefined}
+          aria-label={`More about ${mine ? "your message" : `the message from ${name}`}, ${time}`} onClick={() => setOpen(!open)}>
+          <Ellipsis size={18} aria-hidden="true" />
+        </button>
+      </div>
+      {open ? (
+        <div id={id} className={styles.about}>
+          {mine ? <Delete messageId={message.messageId} accountId={accountId} onDeleted={onDeleted} onClose={() => setOpen(false)} />
+            : <ReportButton item={{ kind: "message", id: message.messageId }} accountId={accountId} />}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function Delete({ messageId, accountId, onDeleted, onClose }: { messageId: string; accountId: string; onDeleted: () => void; onClose: () => void }) {
+  const { send, busy, problem } = useInboxCommand(accountId);
+  const question = useRef<HTMLDivElement>(null);
+  useEffect(() => { question.current?.focus(); }, []);
+  async function remove() {
+    const sent = await send({ kind: "delete", messageId });
+    if (sent?.ok) onDeleted();
+  }
+  return (
+    <div ref={question} role="group" tabIndex={-1} aria-label="Delete this message?" className={`${styles.question} focus-ring`}>
+      <p>Delete this message? It goes for both of you, and its photos with it. They may have read it.</p>
+      {problem ? <SheetProblem>{problem}</SheetProblem> : null}
+      <div className={styles.actions}>
+        <PressButton tone="danger" busy={busy} onClick={() => void remove()}>{busy ? "Deleting…" : "Delete"}</PressButton>
+        <PressButton disabled={busy} onClick={onClose}>Not now</PressButton>
+      </div>
+    </div>
+  );
+}
