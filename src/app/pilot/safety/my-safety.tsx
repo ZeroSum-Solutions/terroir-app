@@ -10,6 +10,7 @@ import { DESK } from "./desk/desk-words";
 import { HeldPeople } from "./held-people";
 import { readSafety, type Refused } from "./safety-api";
 import { SafetyList } from "./safety-list";
+import styles from "./safety.module.css";
 import { aKind, because, capital, noticeWords, OUTCOMES, suspensionWords, when } from "./safety-words";
 import { Moved, usePressGuard } from "./settled-press";
 import { Failed, SignedInOnly } from "./signed-in-only";
@@ -89,7 +90,7 @@ function Reports({ accountId, check }: { accountId: string; check: number }) {
       {(row) => (
         <>
           <p className="font-medium">{capital(aKind(row.kind))}: {REASONS[row.reason].toLowerCase()}</p>
-          {row.note === null ? null : <p className="mt-xs whitespace-pre-line wrap-anywhere">“{row.note}”</p>}
+          {row.note === null ? null : <p className={`${styles.written} mt-xs`}>“{row.note}”</p>}
           <p className="mt-xs">{OUTCOMES[row.outcome]}</p>
           <p className="text-ink-soft">Reported {when(row.at)}{row.decidedAt === null ? "" : `. Closed ${when(row.decidedAt)}`}</p>
         </>

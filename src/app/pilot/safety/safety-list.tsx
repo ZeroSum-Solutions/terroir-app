@@ -22,8 +22,10 @@ export function SafetyList<Row>({ title, about, empty, older, list, rowKey, head
   const [target, setTarget] = useState<string | null>(null);
   const { rows, more, task, problem, read } = list;
   const moved = useContext(Moved);
-  // What comes and goes here brings another button under the finger, in the lists below it too.
-  useLayoutEffect(() => { moved(); }, [moved, rows, more, problem, status, change]);
+  // What comes and goes here brings another button under the finger, in the lists below it too. A list that was read again
+  // and is the same moves nothing.
+  const drawn = JSON.stringify(rows);
+  useLayoutEffect(() => { moved(); }, [moved, drawn, more, problem, status, change]);
 
   // The button that was pressed may be gone, so the reader goes on at the first row it brought, which is where the button was.
   useEffect(() => {
