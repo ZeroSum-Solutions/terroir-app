@@ -76,6 +76,8 @@ create function pg_temp.reversed(p_key text) returns bigint language sql stable 
 create function pg_temp.definer_and_path(p_fn text) returns text language sql stable security definer as $$select p.prosecdef::text||' '||coalesce(array_to_string(p.proconfig,','),'none') from pg_proc p where p.oid=p_fn::regprocedure$$;
 create function pg_temp.agent_counted(p_key text) returns boolean language sql stable security definer as $$select agent_internal.receipt_counted('f1534000-0000-4000-8000-000000000001',(pg_temp.r(p_key)->>'receipt_id')::uuid)$$;
 update public.scope_grants set can_manage_places=true,can_place_sealed=true where id='f1536000-0000-4000-8000-000000000001';
+-- The lock comes first: this suite analyzes the table below, and a vacuum that starts in between waits for this grant.
+lock table public.physical_bottles in share update exclusive mode;
 grant select on public.physical_bottles to authenticated;
 -- The replacement of a correction, by its result key, so the other helpers can follow it like a delivery.
 create function pg_temp.set_up(n integer,p_key text) returns jsonb language sql as $$select public.pilot_materialize_bottles('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n),
