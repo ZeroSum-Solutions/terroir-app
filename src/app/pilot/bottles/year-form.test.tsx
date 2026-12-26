@@ -233,15 +233,16 @@ describe("when it doesn't go through", () => {
   });
 
   const REFUSALS = [
-    ["Correct the vintage", { vintageYear: "2015" }, "BOTTLES_CHANGED", "Your earlier correction of the vintage wasn’t saved."], ["Add what you know", VALID, "BOTTLES_CLAIMS_FULL", "What you said earlier wasn’t saved."],
+    ["Correct the vintage", { vintageYear: "2015" }, "BOTTLES_CHANGED", "Your earlier correction of the vintage wasn’t saved.", "Save"], ["Add what you know", VALID, "BOTTLES_CLAIMS_FULL", "What you said earlier wasn’t saved.", "Save"],
+    ["Take it out of your collection", { reason: "sold" }, "BOTTLES_CHANGED", "Your earlier request to take it out wasn’t saved.", "Take it out"],
   ] as const;
-  it.each(REFUSALS)("still says that it was refused when the form was cleared before that (%s)", async (name, values, code, what) => {
+  it.each(REFUSALS)("still says that it was refused when the form was cleared before that (%s)", async (name, values, code, what, send) => {
     await open();
     await press(name);
     await fill(values);
     const post = later();
     server.nextSent = [post.wait.then(() => fails(code, 409))];
-    await press("Save");
+    await press(send);
     server.nextAccount = ["lost"];
     await comeBack();
     await press("Clear what I typed");
@@ -253,13 +254,13 @@ describe("when it doesn't go through", () => {
     expect(alerts()).toEqual([]);
   });
 
-  it.each(REFUSALS)("says it also when the refusal came while the page was hidden (%s)", async (name, values, code, what) => {
+  it.each(REFUSALS)("says it also when the refusal came while the page was hidden (%s)", async (name, values, code, what, send) => {
     await open();
     await press(name);
     await fill(values);
     const post = later();
     server.nextSent = [post.wait.then(() => fails(code, 409))];
-    await press("Save");
+    await press(send);
     server.nextAccount = ["lost"];
     await comeBack();
     await post.go();

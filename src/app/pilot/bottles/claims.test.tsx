@@ -575,7 +575,7 @@ it("names the months right west of Greenwich", async () => {
   process.env.TZ = "America/Los_Angeles";
   vi.resetModules();
   const { ClaimForm: Fresh } = await import("./claim-form") as { ClaimForm: typeof ClaimForm };
-  const command = { send: async () => null, busy: false, problem: null, missed: null, state: null, reset: () => {}, leave: () => {}, isUnknown: () => false };
+  const command = { send: async () => null, busy: false, problem: null, missed: null, after: null, reset: () => {}, leave: () => {}, isUnknown: () => false };
   await mount(<Fresh bottleId={bottle} command={command} entry={null} now={null} onSaved={() => {}} onChanged={() => {}} onClose={() => {}} />);
   expect(field("month").querySelectorAll("option")[1].textContent).toBe("January");
   if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;

@@ -7,7 +7,7 @@ export type ClaimProblems = Partial<Record<ClaimField, string>>;
 export const CLAIM_FIELDS: readonly ClaimField[] = ["kind", "when", "words", "source", "confidence"];
 
 /** A tab and the breaks that some programs paste are a space. Other control characters than a new line go, and half letters. Null when nothing is left. */
-const tidy = (typed: string) => typed.replace(/[\t\v\f\u0085]/g, " ").replace(/(?!\n)[\p{Cc}\p{Cs}]/gu, "").trim() || null;
+export const tidy = (typed: string) => typed.replace(/[\t\v\f\u0085]/g, " ").replace(/(?!\n)[\p{Cc}\p{Cs}]/gu, "").trim() || null;
 
 const AHEAD = { problem: "That date is still to come. Choose an earlier one, or leave it out." };
 /** As much of the date as was typed: null for none of it, or what is wrong with it. */
