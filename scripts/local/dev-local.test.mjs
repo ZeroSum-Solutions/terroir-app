@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { pathToFileURL } from "node:url";
 import { CANDIDATE, REPO_ROOT } from "./candidate-target.mjs";
+import { appEnvironment } from "./dev-local.mjs";
 import { parsePrivateOrigin } from "./serve-private.mjs";
 
 // CLI fixtures only: these tests never start Next, Docker or Supabase.
@@ -75,6 +76,20 @@ test("guarded launch strips provider credentials and pins app/API origin", () =>
     assert.equal(proof.db, CANDIDATE.api);
     assert.deepEqual(proof.args, ["exec", "next", "dev", "--hostname", "127.0.0.1", "--port", "3140"]);
     for (const key of ["OPENROUTER_API_KEY", "SENTRY_AUTH_TOKEN", "HTTP_PROXY"]) assert.ok(!proof.keys.includes(key));
+  } finally { f.cleanup(); }
+});
+test("every start makes its own cookie secrets, takes none from outside and prints none", () => {
+  const names = ["ACTIVE_RESTAURANT_COOKIE_SECRET", "TERROIR_AGE_COOKIE_SECRET"];
+  const made = [1, 2].flatMap(() => { const env = appEnvironment({}, CANDIDATE.app); return names.map((name) => env[name]); });
+  for (const value of made) assert.match(value, /^[a-f0-9]{64}$/);
+  assert.equal(new Set(made).size, 4);
+  const f = fixture();
+  f.env.TERROIR_AGE_COOKIE_SECRET = "synthetic-sentinel";
+  try {
+    const result = launchWithFreePort(f);
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(JSON.parse(readFileSync(f.marker, "utf8")).keys.includes("TERROIR_AGE_COOKIE_SECRET"));
+    assert.doesNotMatch(result.stdout + result.stderr, /[a-f0-9]{64}|synthetic-sentinel/);
   } finally { f.cleanup(); }
 });
 test("wrong API, wrong SQL, missing keys and wrong container cannot launch", () => {

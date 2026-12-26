@@ -12,6 +12,8 @@ export const FAILURE_CODES = [
   "DATA_SHAPE_INVALID",
   /** A consumer route that its lane has not connected yet (`src/lib/pilot/not-ready.ts`). */
   "NOT_READY",
+  /** The server has no secret to sign an age answer with, or no key to call the `public_*` functions with. */
+  "AGE_CHECK_NOT_CONFIGURED", "PUBLIC_READ_NOT_CONFIGURED",
 ] as const;
 export type FailureCode = (typeof FAILURE_CODES)[number];
 

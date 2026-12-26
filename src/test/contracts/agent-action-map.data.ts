@@ -146,7 +146,7 @@ const legacyApi = [
  */
 const CONSUMER = "Consumer route. It answers 503 and writes nothing until its lane connects real data; lane P then moves its writes into the table above (`docs/plans/2026-12-26-consumer-build.md`, slice 11). The assistant has no transport to it.";
 const consumerApi = [
-  "age", "bottles", "clubs", "feed", "inbox", "label", "learn", "market", "media", "people", "producers", "reviews",
+  "bottles", "clubs", "feed", "inbox", "label", "learn", "market", "media", "people", "producers", "reviews",
   "safety", "storage", "story", "wines",
 ];
 
@@ -154,6 +154,7 @@ const consumerApi = [
 export const outsideTheMap: readonly OutsideEntry[] = [
   ...legacyApi.map((name) => ({ prefix: `src/app/api/${name}/`, reason: LEGACY })),
   ...consumerApi.map((name) => ({ prefix: `src/app/api/pilot/${name}/`, reason: CONSUMER })),
+  { prefix: "src/app/api/pilot/age/", reason: "A visitor's own answer about their age. It sets one signed cookie in that browser, writes no row and changes no account. The assistant has no transport to it." },
   { prefix: "src/app/api/dev-login/", reason: "Development sign-in bypass: it answers 404 in production, `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it." },
   { prefix: "src/app/auth/", reason: "Account state (sign-out route, password reset server action), not a pilot write. `src/proxy.ts` answers 404 for these paths, and the assistant has no transport to them." },
   { prefix: "src/app/login/", reason: "Sign-in server actions. `src/proxy.ts` answers 404 to a server action post to `/login`; pilot sign-in is the `Sign in` row. The assistant has no transport to them." },
