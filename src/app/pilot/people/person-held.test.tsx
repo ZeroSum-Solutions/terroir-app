@@ -5,7 +5,7 @@ import { FakeSafety } from "@/domains/pilot/safety/fake";
 import type { SafetyRequest } from "@/domains/pilot/safety/port";
 import { cleanup, click, mount } from "@/test/render";
 import { PersonClient } from "./person-client";
-import { as, backToTab, button, installPeopleServer, later, member, said, server, sessionChanged, visible, type Member } from "./people.test-helper";
+import { as, backToTab, button, installPeopleServer, later, member, refusal, said, server, sessionChanged, visible, type Member } from "./people.test-helper";
 
 /** The page of one person when it is not known, or no longer true, who reads it. The Report and Block sheets are the real ones. */
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
@@ -16,7 +16,8 @@ vi.mock("../shell/person-panels", () => ({ PersonPanels: () => null }));
 installPeopleServer();
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-const OVER = "Nobody is signed in here any more. If you just sent something from this page, it may not have been saved.";
+const LOST = "What was sent from this page before that may not have been saved.";
+const OVER = `Nobody is signed in here any more. ${LOST}`, CHANGED = `The account on this device changed. ${LOST}`;
 const passOn = (reply: () => Promise<Response>) => reply();
 const fault = async () => new Response("Bad gateway", { status: 502 });
 const online = () => act(async () => { window.dispatchEvent(new Event("online")); });
@@ -62,13 +63,14 @@ it("says that something may not have been saved when the sign-in ends, and not t
 });
 
 /** The Safety lane's own route, which answers from its fake once `answer` is let go. */
-function safetyRoute(people: Member[]) {
+function safetyRoute(people: Member[], done?: () => unknown) {
   const safety = new FakeSafety(), answer = later(), others = vi.mocked(fetch).getMockImplementation()!;
   people.forEach(({ account, memberId }, at) => safety.join({ accountId: account, memberId, handle: `person_${at}`, displayName: `Person ${at}` }));
   vi.mocked(fetch).mockImplementation(async (address, init) => {
     if (address !== "/api/pilot/safety") return others(address, init);
     await answer.wait;
     const sent = await safety.as(server.account).run(JSON.parse(String(init!.body)) as SafetyRequest);
+    if (sent.ok) await done?.();
     return sent.ok ? Response.json(sent.value) : Response.json({ code: sent.refusal }, { status: 409 });
   });
   return answer;
@@ -136,9 +138,68 @@ it("doesn't bring a sheet back to someone else, and tells them that what was sen
   server.onRead = passOn;
   const opens = vi.spyOn(HTMLDialogElement.prototype, "showModal");
   await click(button(page, "Try again"));
-  expect([title(page), sheet(page), opens.mock.calls, said(page)]).toEqual(["Bo Example", null, [], ["Someone else is signed in here now. If you just sent something from this page, it may not have been saved."]]);
+  expect([title(page), sheet(page), opens.mock.calls, said(page)]).toEqual(["Bo Example", null, [], [CHANGED]]);
   await backToTab();
   expect(said(page)).toHaveLength(1);
+});
+
+it("keeps a sheet also when the browser says only later that it closed, as in a tab that was hidden", async () => {
+  const { page } = await open();
+  await click(report(page));
+  let tell!: () => void;
+  vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) { this.removeAttribute("open"); tell = () => this.dispatchEvent(new Event("close")); });
+  server.onRead = fault;
+  await backToTab();
+  expect(sheet(page)!.open).toBe(false);
+  const check = later();
+  server.onRead = async (reply) => { await check.wait; return reply(); };
+  await backToTab();
+  await act(async () => tell());
+  await check.release();
+  expect(sheet(page)?.open).toBe(true);
+  // From here on its own part is told again.
+  await act(async () => { sheet(page)!.close(); tell(); });
+  expect(sheet(page)).toBeNull();
+});
+
+it("shows that a block worked until the reader closes that, also when the page finds nobody any more", async () => {
+  const { ada, bo, page } = await open();
+  await safetyRoute([ada, bo], () => server.world.block(ada.account, bo.account)).release();
+  await click(button(page, "Block or mute"));
+  await click(inSheet(page, "Block"));
+  for (let visit = 0; visit < 2; visit += 1) {
+    await backToTab();
+    expect([title(page), sheet(page)?.textContent]).toEqual(["Bo Example", expect.stringContaining("Blocked")]);
+  }
+  await act(async () => { sheet(page)!.close(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(visible(page)).toContain("You blocked this person");
+});
+
+it("lets a report be read or finished when the person is gone meanwhile, and says so after it", async () => {
+  const { bo, page } = await open();
+  await click(report(page));
+  await as(bo.account, { kind: "save_profile", expectedVersion: 2, displayName: "Bo Example", audience: "only_me" });
+  await backToTab();
+  expect([title(page), sheet(page)!.open]).toEqual(["Bo Example", true]);
+  await act(async () => { sheet(page)!.close(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(visible(page)).toContain("We can't find that person");
+});
+
+it("says that something may be lost also when the account here is turned off now, and to the same person who comes back only what is true", async () => {
+  const { page } = await open(), { account } = server;
+  server.onRead = async (reply) => (await reply()) && refusal("SETUP_ACTOR_DISABLED");
+  await sessionChanged();
+  expect(said(page)[0]).toBe(`The account that is signed in here is turned off. ${LOST}`);
+  server.onRead = passOn;
+  await sessionChanged();
+  expect(said(page)).toEqual([]);
+  const cy = await member("cy_example", "Cy Example");
+  for (const [who, line] of [[cy.account, [CHANGED]], [null, [OVER]], [cy.account, [CHANGED]]] as const) {
+    server.account = who;
+    await sessionChanged();
+    if (who === null) expect(said(page)).toEqual(expect.arrayContaining([...line])); else expect(said(page)).toEqual(line);
+  }
+  expect(account).not.toBe(cy.account);
 });
 
 it("gives the browser a place in the page to put the focus back when the sheet closes", async () => {

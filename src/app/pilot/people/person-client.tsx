@@ -28,9 +28,9 @@ const PEOPLE = "/pilot/people", ME = "/pilot/people/me", JOIN = "/pilot/people/j
 /** The server answers an account that is turned off as it answers a visitor. */
 type Reader = Extract<ReturnType<typeof useMe>["state"], { kind: "visitor" | "turned-off" | "signed-in" }>;
 
-/** For a page whose reader went a moment ago. Anyone may read it now, so it says nothing about them. */
-const isOver = (what: string) => ({ tone: "risk", takesFocus: false, fresh: false, text: `${what} If you just sent something from this page, it may not have been saved.` }) as const;
-const SIGN_IN_OVER = isOver("Nobody is signed in here any more."), READER_CHANGED = isOver("Someone else is signed in here now.");
+/** For a page whose reader went. Anyone may read it now, also much later, so it names nobody and is true for whoever that is. */
+const isOver = (what: string) => ({ tone: "risk", takesFocus: false, fresh: false, text: `${what} What was sent from this page before that may not have been saved.` }) as const;
+const SIGN_IN_OVER = isOver("Nobody is signed in here any more."), READER_CHANGED = isOver("The account on this device changed."), TURNED_OFF = isOver("The account that is signed in here is turned off.");
 
 /** One person's page, for a visitor too. The server decides what the reader gets, and this shows that and no more. A null `id` is a broken link. */
 export function PersonClient({ id }: { id: string | null }) {
@@ -39,7 +39,7 @@ export function PersonClient({ id }: { id: string | null }) {
   /** Who was signed in here last, and whether somebody else was before them. */
   const [last, setLast] = useState<{ accountId: string; second: boolean } | null>(null);
   if (state.kind === "signed-in" && state.me.accountId !== last?.accountId) setLast({ accountId: state.me.accountId, second: last !== null });
-  const over = last && (state.kind === "visitor" ? SIGN_IN_OVER : state.kind === "signed-in" && last.second ? READER_CHANGED : null);
+  const over = last && (state.kind === "visitor" ? SIGN_IN_OVER : state.kind === "turned-off" ? TURNED_OFF : state.kind === "signed-in" && last.second ? READER_CHANGED : null);
   const content = useSheetsAside(page.held === null ? "shown" : page.held.message === null ? "asking" : "stuck");
   // Another person starts afresh. Another reader does too, because the page goes away until it is known who they are, and so
   // does one who joined or left meanwhile.
@@ -71,12 +71,13 @@ function useSheetsAside(page: "shown" | "asking" | "stuck"): RefObject<HTMLDivEl
       for (const sheet of back) sheet.showModal();
     }
     if (page !== "stuck") return;
-    const unheard = (event: Event) => event.stopPropagation();
-    part.addEventListener("close", unheard, true);
     const open = [...part.querySelectorAll<HTMLDialogElement>("dialog[open]")];
     aside.current = [...aside.current, ...open];
-    for (const sheet of open) sheet.close();
-    return () => part.removeEventListener("close", unheard, true);
+    for (const sheet of open) {
+      // The browser tells it with the next picture it draws. In a hidden tab that is when the person comes back.
+      sheet.addEventListener("close", (event) => event.stopImmediatePropagation(), { capture: true, once: true });
+      sheet.close();
+    }
   }, [page]);
   return around;
 }
@@ -97,7 +98,7 @@ function Person({ id, reader, checkedRef, sure }: { id: string | null; reader: R
   const [refused, setRefused] = useState<Refused | null>(null);
   const [blocked, setBlocked] = useState(false);
   const [again, setAgain] = useState(0);
-  const router = useRouter(), askWho = useWhoAgain(), trail = useFocusTrail();
+  const router = useRouter(), askWho = useWhoAgain(), trail = useFocusTrail(), part = useRef<HTMLDivElement>(null);
   const readAgain = () => setAgain((value) => value + 1);
   useRetryOnReconnect(refused !== null && mayPass(refused), readAgain);
 
@@ -116,6 +117,9 @@ function Person({ id, reader, checkedRef, sure }: { id: string | null; reader: R
       const doubtful = asVisitor || (!sent.ok && sent.status === 401 && reader.kind === "signed-in");
       if (askWho(doubtful ? SIGNED_OUT : null)) return;
       if (sent.ok) { setShown(sent.data); setRefused(null); setBlocked(false); return; }
+      // An open sheet still tells what the reader did here, for instance that they blocked this person. The page goes once it is closed.
+      const sheet = sent.code === "PEOPLE_NOT_FOUND" ? part.current?.querySelector("dialog[open]") : null;
+      if (sheet) { sheet.addEventListener("close", readAgain, { once: true, signal: controller.signal }); return; }
       // No answer keeps what is on screen, and with it anything typed there. A refusal ends it.
       if (!mayPass(sent)) setShown(null);
       // Before the age answer the age page opens, and it comes back here.
@@ -126,7 +130,7 @@ function Person({ id, reader, checkedRef, sure }: { id: string | null; reader: R
 
   const failed = refused ? <FailedRead refused={refused} page={`${PEOPLE}?id=${id}`} onRetry={readAgain} /> : null;
   return (
-    <div tabIndex={-1} className="outline-none" {...trail}>
+    <div ref={part} tabIndex={-1} className="outline-none" {...trail}>
       {blocked ? <Blocked />
         : id === null || refused?.code === "PEOPLE_NOT_FOUND" ? <NotFound id={id} reader={reader} />
           : shown ? <Shown page={shown} reader={reader} failed={failed} onChanged={readAgain} onBlocked={() => setBlocked(true)} />
