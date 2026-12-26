@@ -2016,6 +2016,104 @@ export type Database = {
           },
         ]
       }
+      moderation_actions: {
+        Row: {
+          action: string
+          author_actor_id: string | null
+          created_at: string
+          decision_id: string
+          id: number
+          item_id: string
+          item_made_at: string | null
+          kind: string
+          moderator_actor_id: string
+          moderator_member_id: string
+          note: string
+          number: number
+          reports_seen: number
+          rule: string | null
+          until: string | null
+        }
+        Insert: {
+          action: string
+          author_actor_id?: string | null
+          created_at?: string
+          decision_id?: string
+          id?: never
+          item_id: string
+          item_made_at?: string | null
+          kind: string
+          moderator_actor_id: string
+          moderator_member_id: string
+          note: string
+          number: number
+          reports_seen: number
+          rule?: string | null
+          until?: string | null
+        }
+        Update: {
+          action?: string
+          author_actor_id?: string | null
+          created_at?: string
+          decision_id?: string
+          id?: never
+          item_id?: string
+          item_made_at?: string | null
+          kind?: string
+          moderator_actor_id?: string
+          moderator_member_id?: string
+          note?: string
+          number?: number
+          reports_seen?: number
+          rule?: string | null
+          until?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "moderation_actions_author_actor_id_fkey"
+            columns: ["author_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "moderation_actions_moderator_actor_id_fkey"
+            columns: ["moderator_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "moderation_actions_moderator_member_id_fkey"
+            columns: ["moderator_member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
+      moderator_grants: {
+        Row: {
+          actor_id: string
+          granted_at: string
+          revoked_at: string | null
+        }
+        Insert: {
+          actor_id: string
+          granted_at?: string
+          revoked_at?: string | null
+        }
+        Update: {
+          actor_id?: string
+          granted_at?: string
+          revoked_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "moderator_grants_actor_id_fkey"
+            columns: ["actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       open_bottles: {
         Row: {
           closed_at: string | null
@@ -6669,6 +6767,21 @@ export type Database = {
           p_session_id?: string
           p_source_sha256?: string
           p_total_rows: number
+        }
+        Returns: Json
+      }
+      decide_case: {
+        Args: {
+          p_action: string
+          p_days: number
+          p_item: string
+          p_kind: string
+          p_note: string
+          p_operation_key: string
+          p_rule: string
+          p_seen_decisions: number
+          p_seen_reports: number
+          p_seen_suspensions: number
         }
         Returns: Json
       }

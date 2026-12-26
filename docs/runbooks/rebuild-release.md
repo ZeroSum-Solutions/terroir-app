@@ -465,12 +465,26 @@ Nobody can read a report until the moderation desk's reads land.
 - **It can't be taken back while there is a report.** The down file stops with `MEMBER_REPORTS_DOWN_REQUIRES_NO_ROWS`.
   Somebody asked for help, and the copy is the only evidence.
 
+### Migration 0204 on a database in use
+
+0204 adds moderators, decisions and suspensions: two closed tables and one command. No stored row changes. It replaces six
+helpers of 0200 to 0203, so a hidden name and a suspension count in every command at once. `content_reports` gets a check: a
+report about what is not shared names who wrote it. 0203 can't have stored any other.
+
+- **Nobody is a moderator after it.** The app can't make one. As `postgres`, for a member's handle:
+  `insert into public.moderator_grants(actor_id) select actor_id from public.member_profiles where handle = '<handle>' and closed_at is null on conflict (actor_id) do update set granted_at = clock_timestamp(), revoked_at = null;`
+  To take it back: `update public.moderator_grants g set revoked_at = clock_timestamp() from public.member_profiles p where p.actor_id = g.actor_id and p.handle = '<handle>' and p.closed_at is null;`
+- **A suspension belongs to an account.** Closing a membership deletes an account that was made for membership alone. Its
+  owner can sign up anew, with the same address, and is then not suspended.
+- **It can't be taken back once somebody is a moderator or anything was decided.** The down file stops with
+  `MEMBER_MODERATION_DOWN_REQUIRES_NO_ROWS`: hidden names would show again, and suspended people could write again.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202` and `0203`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203` and `0204`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
