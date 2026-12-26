@@ -244,6 +244,15 @@ select member_internal.attach_media(pg_temp.actor(1),'club',pg_temp.key(21),'{"p
 select is(pg_temp.holds(pg_temp.key(501)),true,'saving an item holds the photos on it, also one that was not shown');
 select member_internal.attach_media(pg_temp.actor(1),'club',pg_temp.key(24),jsonb_build_object('shown','[]'::jsonb,'photos',jsonb_build_array(jsonb_build_object('mediaId',pg_temp.key(504),'description',null))));
 select is(pg_temp.holds(pg_temp.key(504)),true,'and the photos that are new to it');
+select throws_ok(format('select member_internal.attach_media(pg_temp.actor(2),%L,pg_temp.key(25),jsonb_build_object(%L,%L::jsonb,%L,jsonb_build_array(jsonb_build_object(%L,pg_temp.key(503),%L,null))))',
+ 'club','shown','[]','photos','mediaId','description'),'42501','MEDIA_NOT_FOUND','ben names a photo of ana''s');
+select is(pg_temp.holds(pg_temp.key(503)),false,'and never holds it, so no wait tells him that it exists');
+select pg_temp.as_user(2);
+set local track_functions='all';
+create temporary table s_calls as select coalesce(pg_stat_get_xact_function_calls('setup_internal.require_session()'::regprocedure),0) n;
+select is(member_internal.own_actor(),pg_temp.actor(2),'ben''s own actor');
+select is(pg_stat_get_xact_function_calls('setup_internal.require_session()'::regprocedure)-(select n from s_calls),1::bigint,'the session is checked once, not once for every account');
+reset track_functions;
 select member_internal.detach_media('club',pg_temp.key(24));
 select member_internal.detach_media('club',pg_temp.key(22));
 select is(pg_temp.holds(pg_temp.key(502)),true,'deleting an item holds them too');

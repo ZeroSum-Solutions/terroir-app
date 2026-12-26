@@ -25285,9 +25285,9 @@ create index member_media_uses_media_idx on public.member_media_uses(media_id);
 -- still delete their photos and take a copy.
 create function member_internal.own_actor() returns uuid
 language plpgsql stable security definer set search_path='' as $$
-declare a public.actors%rowtype;
+declare uid uuid:=setup_internal.require_session();a public.actors%rowtype;
 begin
- select * into a from public.actors x where x.auth_user_id=setup_internal.require_session();
+ select * into a from public.actors x where x.auth_user_id=uid;
  if a.disabled_at is not null then raise exception using errcode='42501',message='SETUP_ACTOR_DISABLED';end if;
  return a.id;
 end $$;
@@ -25413,7 +25413,8 @@ begin
  or (select count(distinct x->>'mediaId')<count(*) from jsonb_array_elements(p_photos->'photos') x) then raise exception using errcode='22023',message='MEDIA_REQUEST_INVALID';end if;
  wanted:=array(select (x->>'mediaId')::uuid from jsonb_array_elements(p_photos->'photos') with ordinality l(x,n) order by n);
  shown:=array(select x::uuid from jsonb_array_elements_text(p_photos->'shown') x);
- perform 1 from public.member_media m where m.media_id in (select w from unnest(wanted) w
+ -- Somebody else's photo that isn't on the item is not waited for: the wait would tell that it exists.
+ perform 1 from public.member_media m where m.media_id in (select w.media_id from public.member_media w where w.media_id=any(wanted) and w.owner_actor_id=p_actor
   union select u.media_id from public.member_media_uses u where u.kind=p_kind and u.item_id=p_item_id) order by m.media_id for update;
  -- What stays unseen: each with how many of the ones p_actor can't see come from it on, so the last of those go first.
  unseen:=array(select x.media_id from (select u.media_id,u.position,h.hidden,count(*) filter(where h.hidden) over(order by u.position desc,u.media_id desc) from_here,count(*) over() most
