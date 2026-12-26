@@ -1,29 +1,78 @@
 "use client";
 
-import type { ComponentType } from "react";
+import { useRef, useState, type ComponentType } from "react";
 
 import type { Total } from "@/domains/pilot/reviews/port";
 import { vintageWords, type NamedWine } from "@/domains/pilot/wines/port";
 
 import type { WinePanelProps } from "../shell/wine-panels";
+import { MyReview, WayIn } from "./my-review";
+import { draftOf, keptDraft, type Draft, type ShownReview } from "./review-drafts";
+import { ReviewForm } from "./review-form";
 import { PagedRows, PanelSection, ReviewRow } from "./review-list";
+import { focusIsFree } from "./review-parts";
 import { Statements } from "./statements";
-import { averageWords, totalWords } from "./review-words";
-import { useReviewPages } from "./use-review-pages";
+import { aboutWords, averageWords, totalWords } from "./review-words";
+import { useReviewPages, type ReviewPages } from "./use-review-pages";
 import { UNKNOWN } from "./reviews-api";
 
-/** Ratings and notes on this wine: the averages, what people wrote, and what outside sources said. */
+/** What stands in place of the reader's own review: the form. It keeps its own vintage, whatever the page shows by then. */
+type Doing = { kind: "write"; wine: NamedWine; saved: ShownReview | null; draft: Draft; moved: boolean };
+
+/** Ratings and notes on this wine: the averages, the reader's own review, everybody else's, and what outside sources said. */
 export const WinePanel: ComponentType<WinePanelProps> = ({ wineId, editionId, accountId }) => {
   const list = useReviewPages<"wine">({ view: "wine", wine: wineId, ...(editionId === null ? {} : { edition: editionId }) }, accountId);
+  const [doing, setDoing] = useState<Doing | null>(null);
+  const [said, setSaid] = useState("");
+  const [shown, setShown] = useState(editionId);
+  const panel = useRef<HTMLDivElement>(null), place = useRef<HTMLDivElement>(null);
   const { page, problem } = list;
-  // Not built yet, no age answer yet, or no such page now: the page itself says so, or nothing has to be said.
-  if (page === null && problem && problem.refused.code !== UNKNOWN) return null;
+  // What was said about one vintage doesn't stay above the next one.
+  if (shown !== editionId) {
+    setShown(editionId);
+    setSaid("");
+  }
 
+  // Not built yet, no age answer yet, or no such page now: the page itself says so, or nothing has to be said.
+  if (page === null && doing === null && problem && problem.refused.code !== UNKNOWN) return null;
+
+  /** Takes the form away. `words` say what was changed. Without them nothing was. */
+  function finish(words = "") {
+    const heading = panel.current?.querySelector("h2");
+    // The answer can come late. Whoever went on to something else stays there.
+    if (focusIsFree(place.current)) {
+      heading?.focus({ preventScroll: true });
+      heading?.scrollIntoView?.({ block: "nearest" });
+    }
+    setDoing(null);
+    setSaid(words);
+    list.renew(words !== "");
+  }
+  function write(wine: NamedWine, saved: ShownReview | null) {
+    setSaid("");
+    setDoing({ kind: "write", wine, saved, draft: draftOf(saved), moved: false, ...keptDraft(accountId ?? "", wine, saved) });
+  }
+
+  const mine = page?.mine ?? null, saved = mine?.state === "shown" ? mine : null;
+  // The reader's own review of this vintage stands above the list, with its buttons. After a change none of theirs is sure to be so.
+  const others: ReviewPages<"wine"> = { ...list, rows: list.rows.filter((row) => row.reviewId !== mine?.reviewId && !(list.isOutdated && row.isMine)) };
   return (
-    <div className="grid gap-md">
-      <PanelSection title="Reviews" status={page === null && problem === null ? "Loading…" : ""}>
+    <div ref={panel} className="grid gap-md">
+      <PanelSection title="Reviews" status={[said, problem === null && (page === null || list.isOutdated) ? "Loading…" : ""].filter(Boolean).join(" ")}>
         {page ? <Totals wine={page.wine} totals={page.totals} /> : null}
-        <PagedRows list={list} rowKey={(row) => row.reviewId} older="Show earlier reviews" empty="No reviews to show yet.">
+        {doing ? (
+          <div ref={place} className="mt-md border-t border-rule pt-md">
+            <ReviewForm
+              key={doing.wine.editionId ?? ""} {...doing} accountId={accountId ?? ""}
+              onSaved={() => finish(`Your review ${aboutWords(doing.wine)} is saved.`)} onClose={() => finish()}
+            />
+          </div>
+        ) : page === null || list.isOutdated ? null : page.accountId === null ? <WayIn signedIn={accountId !== null} /> : (
+          <MyReview
+            wine={page.wine} mine={mine} drafted={keptDraft(page.accountId, page.wine, saved) !== null} onWrite={() => write(page.wine, saved)}
+          />
+        )}
+        <PagedRows list={others} rowKey={(row) => row.reviewId} older="Show earlier reviews" empty={mine ? "No other reviews to show." : "No reviews to show yet."}>
           {(row) => <ReviewRow review={row} names="writer" vintage={editionId === null} reader={page?.accountId ?? null} />}
         </PagedRows>
       </PanelSection>

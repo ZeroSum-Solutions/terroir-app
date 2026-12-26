@@ -79,10 +79,10 @@ const WAY_OUT: Record<string, { href: string; words: string }> = {
   SAFETY_SUSPENDED: { href: "/pilot/safety", words: "See the decision" },
 };
 
-/** Why something was not saved, or may not have been. It takes the focus that the pressed button lost while it was busy. */
+/** Why something was not saved, or may not have been. It takes the focus that the pressed button lost while it was busy, unless the person went on to something else. */
 export function Problem({ problem }: { problem: Refused }) {
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => { box.current?.focus(); }, [problem]);
+  useEffect(() => { if (focusIsFree(box.current?.closest("form") ?? box.current?.parentElement ?? null)) box.current?.focus(); }, [problem]);
   const out = problem.code === "SETUP_AUTH_REQUIRED" ? { href: signInHere(), words: "Sign in" } : Object.hasOwn(WAY_OUT, problem.code) ? WAY_OUT[problem.code] : null;
   return (
     <div ref={box} role="alert" tabIndex={-1} className={`${RISK_NOTICE} focus-ring`}>

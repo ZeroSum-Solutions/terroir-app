@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup } from "@/test/render";
 
 import {
-  alertText, ana, bo, button, cy, guest, hasButton, member, mod, openPanel, page, press, pretendReviews, refused, rows, run, save, text, v2019, v2020, type Server,
+  alertText, ana, bo, button, cy, guest, hasButton, member, mod, noteField, openPanel, page, press, pretendReviews, refused, rows, run, save, settle, text, v2019, v2020, type Server,
 } from "./reviews-test-helpers";
 
 let server: Server;
@@ -68,6 +68,17 @@ describe("what everybody reads", () => {
     expect(rows()[1]).toContain("Your review. Who can see it: everyone");
   });
 
+  it("shows one's own review of the vintage once, above the others, and says when it doesn't count", async () => {
+    await save(server, ana, { audience: "followers", note: "Mine." });
+    await open();
+    expect([text().split("Mine.").length - 1, rows()]).toEqual([1, []]);
+    expect(text()).toMatch(/Who can see it: my followers\. Saved .*Not counted in the average\.Edit.*No other reviews to show\./);
+    await save(server, bo);
+    await cleanup();
+    await open();
+    expect(rows().map((row) => /^bo_test/.test(row))).toEqual([true]);
+  });
+
   async function writeMany(count = 23) {
     for (let n = 0; n < count; n += 1) {
       const accountId = `00000000-0000-4000-8000-0000000005${String(n).padStart(2, "0")}`;
@@ -83,6 +94,27 @@ describe("what everybody reads", () => {
     expect(rows()).toHaveLength(23);
     expect(document.activeElement?.textContent).toMatch(/^Person 2@/);
     expect(hasButton("Show earlier")).toBe(false);
+  });
+
+  it("goes to the last review when only the reader's own was left to bring", async () => {
+    await save(server, ana);
+    await writeMany(20);
+    await open();
+    await press(button("Show earlier reviews"));
+    expect([rows().length, document.activeElement?.textContent?.startsWith("Person 0")]).toEqual([20, true]);
+  });
+
+  it("leaves the focus where the person went while the earlier reviews were on their way", async () => {
+    await writeMany();
+    await open();
+    let answer!: (value: undefined) => void;
+    server.nextRead = [new Promise<undefined>((done) => { answer = done; })];
+    await press(button("Show earlier reviews"));
+    await press(button("Write a review"));
+    noteField().focus();
+    answer(undefined);
+    await settle();
+    expect([rows().length, document.activeElement === noteField()]).toEqual([23, true]);
   });
 
   it.each([["empty lines", `a${"\n \n".repeat(600)}b`, "a\n\nb", false], ["a letter on each line", "a\n".repeat(900), `${"a\n".repeat(9)}a …`, true], ["one long line", "word ".repeat(390), `${"word ".repeat(99)}word …`, true]])("keeps a note of %s from filling the page", async (_, note, start, hasMore) => {
@@ -159,5 +191,19 @@ describe("when there is nothing to show", () => {
     await show(v2020);
     await show(v2019);
     expect(text()).not.toContain("bo_test");
+  });
+});
+
+describe("the way in", () => {
+  it("sends a visitor to sign in and back here, and somebody who hasn't joined to join", async () => {
+    await open(null);
+    const link = document.querySelector<HTMLAnchorElement>('a[href="/login"]')!;
+    link.addEventListener("click", (event) => event.preventDefault());
+    await press(link);
+    expect(link.getAttribute("href")).toBe(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+    await cleanup();
+    await open(guest);
+    expect(document.querySelector('a[href="/pilot/people/join"]')?.textContent).toBe("Join to write a review");
+    expect(hasButton("Write a review")).toBe(false);
   });
 });
