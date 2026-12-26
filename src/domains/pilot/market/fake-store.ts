@@ -24,7 +24,9 @@ export type Listing = Shown & {
   bottleGone: boolean; outcome: "finished" | "taken_down" | null; deleted: boolean;
 };
 export type Asked = { id: string; listing: Listing; buyer: Account; words: string; askedAt: number; chatId: string | null; deleted: boolean };
-export type Offer = { id: string; enquiry: Asked; price: Price; state: (typeof OFFER_STATES)[number]; madeAt: number; settledAt: number | null };
+export type Offer = {
+  id: string; enquiry: Asked; price: Price; state: (typeof OFFER_STATES)[number]; madeAt: number; settledAt: number | null; wineChanged: boolean;
+};
 
 class Refused extends Error {
   constructor(readonly code: MarketRefusalCode) { super(code); }
@@ -134,6 +136,14 @@ export function createStore(clock: () => number) {
   }
   /** Null once a moderator hid the page, as `name_wine` and `linked_wine` have it. */
   const wineOf = (wine: Wine | null) => (wine && isHidden("wine_page", wine.wineId) ? null : wine);
+  /** The bottle of this listing got another year. `wine` is what a save would take now, or null when it would find none. */
+  function correctWine(listing: Listing, wine: Wine | null): void {
+    const right = wine ?? { ...listing.wine, editionId: null, vintage: null };
+    if (right.wineId === listing.wine.wineId && right.editionId === listing.wine.editionId) return;
+    closeOffers(listing, { accepted: false, notice: true });
+    for (const offer of offersOn(listing)) if (offer.state === "accepted") offer.wineChanged = true;
+    Object.assign(listing, { wine: right, version: listing.version + 1 });
+  }
   function member(accountId: string | null): Account {
     const me = accountId === null ? undefined : accounts.get(accountId);
     if (!me) return refuse("SETUP_AUTH_REQUIRED");
@@ -143,6 +153,6 @@ export function createStore(clock: () => number) {
 
   return {
     accounts, bottles, listings, enquiries, offers, blocks, mutes, hidden, off, now, stamp, newId, notify, forgetNotice, noticesOf, openChat, closeChat, isHidden, offersOn, stateOf,
-    enquiryOf, seesListing, seesEnquiry, reaches, settle, closeOffers, ownBottle, liveListing, ownListing, wineOf, member,
+    enquiryOf, seesListing, seesEnquiry, reaches, settle, closeOffers, ownBottle, liveListing, ownListing, wineOf, correctWine, member,
   };
 }

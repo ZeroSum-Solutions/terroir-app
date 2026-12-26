@@ -70,7 +70,7 @@ function pageOf<R, T>(rows: R[], time: (row: R) => number, after: string | undef
 export function createMarketWorld(clock: () => number = () => Date.now()): MarketWorld {
   const {
     accounts, bottles, listings, enquiries, offers, blocks, mutes, hidden, off, now, stamp, newId, notify, forgetNotice, noticesOf, openChat, closeChat, isHidden,
-    offersOn, stateOf, enquiryOf, seesListing, seesEnquiry, reaches, settle, closeOffers, ownBottle, liveListing, ownListing, wineOf, member,
+    offersOn, stateOf, enquiryOf, seesListing, seesEnquiry, reaches, settle, closeOffers, ownBottle, liveListing, ownListing, wineOf, correctWine, member,
   } = createStore(clock);
   const answers = new Map<string, { command: MarketCommand; result: MarketResult }>();
   let uses: { by: Account; action: string; at: number }[] = [];
@@ -156,7 +156,7 @@ export function createMarketWorld(clock: () => number = () => Date.now()): Marke
     if (terms !== MARKET_TERMS.version) return refuse("MARKET_TERMS_CHANGED");
     if (listing.price && listing.price.currency !== price.currency) return refuse("MARKET_REQUEST_INVALID");
     for (const earlier of offersOn(listing)) if (earlier.enquiry === enquiry && earlier.state === "waiting") settle(earlier, "withdrawn");
-    const offer: Offer = { id: newId(), enquiry, price, state: "waiting", madeAt: stamp(), settledAt: null };
+    const offer: Offer = { id: newId(), enquiry, price, state: "waiting", madeAt: stamp(), settledAt: null, wineChanged: false };
     offers.set(offer.id, offer);
     notify(listing.seller, "offer_received", listing, me);
     return { enquiryId, offerId: offer.id };
@@ -256,7 +256,7 @@ export function createMarketWorld(clock: () => number = () => Date.now()): Marke
       askedAt: moment(enquiry.askedAt), chatId: enquiry.chatId,
       offer: offer ? {
         offerId: offer.id, price: offer.price, state: offer.state, madeAt: moment(offer.madeAt),
-        settledAt: offer.settledAt === null ? null : moment(offer.settledAt),
+        settledAt: offer.settledAt === null ? null : moment(offer.settledAt), wineChanged: offer.wineChanged,
       } : null,
     };
   }
@@ -363,11 +363,7 @@ export function createMarketWorld(clock: () => number = () => Date.now()): Marke
     async correctYear(bottleId, wine, vintageMissing = false) {
       const bottle = Object.assign(bottles.get(bottleId)!, { wine, vintageMissing });
       const listing = liveListing(bottle);
-      if (!listing) return;
-      const right = wineOf(wine) ?? { ...listing.wine, editionId: null, vintage: null };
-      if (right.wineId === listing.wine.wineId && right.editionId === listing.wine.editionId) return;
-      closeOffers(listing, { accepted: false, notice: true });
-      Object.assign(listing, { wine: right, version: listing.version + 1 });
+      if (listing) correctWine(listing, wineOf(wine));
     },
     async dropEntry(entryId) { for (const { history } of bottles.values()) for (const entry of history) if (entry.entryId === entryId) entry.current = false; },
     async block(by, of) {
