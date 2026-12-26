@@ -99,7 +99,9 @@ export function useMe() {
         if (sent.code === NOT_READY) return { kind: "not-ready", message: sent.message };
         // No answer keeps what was on screen, so nobody loses what they typed to a weak connection.
         if (!mayPass(sent) || (previous.kind !== "visitor" && previous.kind !== "signed-in") || previous.session !== session.changes) return { kind: "unavailable", message: sent.message };
-        return previous.kind === "visitor" || previous.confirmed.checked === session.checks ? previous : { ...previous, confirmed: failedAt(session.checks, sent.message) };
+        // A new object, so that a visitor's page reads again what it shows, and says when that fails.
+        if (previous.kind === "visitor") return { ...previous };
+        return previous.confirmed.checked === session.checks ? previous : { ...previous, confirmed: failedAt(session.checks, sent.message) };
       });
     })();
     return () => controller.abort();
@@ -116,7 +118,6 @@ export function useMe() {
     recheckAccount();
     asking.current = false;
   }, [load.kind]);
-  useRetryOnReconnect(load.kind === "unavailable", checkAgain);
 
   /**
    * Something worked for the person on screen. Pass `takesFocus` when that took away the part they were using, and
@@ -133,6 +134,7 @@ export function useMe() {
   const past = load.kind === "turned-off" ? load.check !== session.checks : "session" in load && load.session !== session.changes;
   const state: Load = past ? { kind: "loading" } : load;
   const held = state.kind === "signed-in" ? heldBy(state.confirmed, session.checks) : null;
+  useRetryOnReconnect(state.kind === "unavailable" || (held !== null && held.message !== null), checkAgain);
   // The button that asked again went with its page. The next press of Tab goes on in this page, and not at the top of the shell.
   useEffect(() => {
     if (!hadFocus.current || state.kind === "loading") return;

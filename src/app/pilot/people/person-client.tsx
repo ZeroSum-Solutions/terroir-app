@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import { PEOPLE_REFUSALS, type MyMembership, type PersonPage } from "@/domains/pilot/people/port";
@@ -21,24 +21,33 @@ import { PersonPanels } from "../shell/person-panels";
 import { FailedRead } from "./failed-read";
 import { readPerson, signInTo } from "./people-api";
 import { useFocusTrail } from "./use-focus-trail";
-import { useMe, whileUnknown } from "./use-me";
+import { SaidLine, useMe, whileUnknown } from "./use-me";
 import { useWhoAgain } from "./use-who-again";
 
 const PEOPLE = "/pilot/people", ME = "/pilot/people/me", JOIN = "/pilot/people/join", SAFETY = "/pilot/safety", ACCOUNT = "/pilot/account";
 /** The server answers an account that is turned off as it answers a visitor. */
 type Reader = Extract<ReturnType<typeof useMe>["state"], { kind: "visitor" | "turned-off" | "signed-in" }>;
 
+/** For a page whose reader was signed in a moment ago. Anyone may read it, so it says nothing about them. */
+const SIGN_IN_OVER = { tone: "risk", takesFocus: false, fresh: false, text: "Nobody is signed in here any more. If you just sent something from this page, it may not have been saved." } as const;
+
 /** One person's page, for a visitor too. The server decides what the reader gets, and this shows that and no more. A null `id` is a broken link. */
 export function PersonClient({ id }: { id: string | null }) {
-  const page = useMe(), trail = useFocusTrail();
+  const page = useMe(), trail = useFocusTrail(), content = useRef<HTMLDivElement>(null), checked = useRef<Reader | null>(null);
   const { state } = page;
+  const [wasIn, setWasIn] = useState(false);
+  if (state.kind === "signed-in" && !wasIn) setWasIn(true);
+  // An open sheet takes every press, also from the button that tries again. Closed, it keeps what was typed.
+  const stuck = page.held !== null && page.held.message !== null;
+  useEffect(() => { if (stuck) content.current?.querySelectorAll("dialog").forEach((sheet) => sheet.close()); }, [stuck]);
   // Another person starts afresh. Another reader does too, because the page goes away until it is known who they are, and so
   // does one who joined or left meanwhile.
   const myId = state.kind === "signed-in" && state.me.state === "joined" ? state.me.profile.memberId : null;
   return (
-    <div tabIndex={-1} className="outline-none" {...trail}>
-      {state.kind === "visitor" || state.kind === "turned-off" ? <Person key={id} id={id} reader={state} sure />
-        : state.kind === "signed-in" ? <HeldScreen held={page.held} onRetry={page.checkAgain}><Person key={`${id} ${myId}`} id={id} reader={state} sure={page.held === null} /></HeldScreen>
+    <div ref={content} tabIndex={-1} className="outline-none" {...trail}>
+      {state.kind === "visitor" && wasIn ? <div className="mb-md"><SaidLine said={SIGN_IN_OVER} /></div> : null}
+      {state.kind === "visitor" || state.kind === "turned-off" ? <Person key={id} id={id} reader={state} checkedRef={checked} sure />
+        : state.kind === "signed-in" ? <HeldScreen held={page.held} onRetry={page.checkAgain}><Person key={`${id} ${myId}`} id={id} reader={state} checkedRef={checked} sure={page.held === null} /></HeldScreen>
           : <><Head name="Profile" />{whileUnknown(page)}</>}
     </div>
   );
@@ -53,9 +62,9 @@ const SIGNED_OUT: Refused = { ok: false, status: 401, code: "SETUP_AUTH_REQUIRED
 
 /**
  * `reader` is new after each check of who is here, and the page is read again with it. Nothing is read while that is not
- * `sure`: it would be read for whoever is here then.
+ * `sure`: it would be read for whoever is here then. `checkedRef` has the last one that a page was read for, whoever's page it was.
  */
-function Person({ id, reader, sure }: { id: string | null; reader: Reader; sure: boolean }) {
+function Person({ id, reader, checkedRef, sure }: { id: string | null; reader: Reader; checkedRef: RefObject<Reader | null>; sure: boolean }) {
   const [shown, setShown] = useState<PersonPage | null>(null);
   const [refused, setRefused] = useState<Refused | null>(null);
   const [blocked, setBlocked] = useState(false);
@@ -64,12 +73,12 @@ function Person({ id, reader, sure }: { id: string | null; reader: Reader; sure:
   const readAgain = () => setAgain((value) => value + 1);
   useRetryOnReconnect(refused !== null && mayPass(refused), readAgain);
 
-  const checked = useRef<Reader | null>(null);
   useEffect(() => {
-    if (id === null || !sure) return;
+    if (!sure) return;
+    const justChecked = checkedRef.current !== reader;
+    checkedRef.current = reader;
+    if (id === null) return;
     const controller = new AbortController();
-    const justChecked = checked.current !== reader;
-    checked.current = reader;
     void readPerson(id, controller.signal).then((sent) => {
       if (controller.signal.aborted) return;
       // Once a sign-in has ended, the server answers as it does a visitor, and doesn't say so. A member would hear who
@@ -85,7 +94,7 @@ function Person({ id, reader, sure }: { id: string | null; reader: Reader; sure:
       setRefused(askForAge(sent.code, router) ? null : sent);
     });
     return () => controller.abort();
-  }, [id, reader, sure, blocked, again, router, askWho]);
+  }, [id, reader, checkedRef, sure, blocked, again, router, askWho]);
 
   const failed = refused ? <FailedRead refused={refused} page={`${PEOPLE}?id=${id}`} onRetry={readAgain} /> : null;
   return (
