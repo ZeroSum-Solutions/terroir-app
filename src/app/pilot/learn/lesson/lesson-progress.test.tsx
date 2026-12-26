@@ -35,7 +35,7 @@ describe("marking a lesson as done", () => {
     const page = await open();
     await press(page, "Mark as done");
     expect(await kept()).toBe(1);
-    expect(document.activeElement?.textContent).toBe("Done.");
+    expect(document.activeElement?.textContent).toBe("Done. It’s in your finished lessons.");
     expect(button(page, "Mark as done")).toBeUndefined();
     await cleanup();
     const again = await open();
@@ -72,7 +72,7 @@ describe("marking a lesson as done", () => {
     link.focus();
     await answer.open();
     expect(document.activeElement).toBe(link);
-    expect(status(page)).toBe("Done.");
+    expect(status(page)).toBe("Done. It’s in your finished lessons.");
     await run(server.learn, ana, { kind: "unfinish", lessonId: id });
     await comeBack();
     expect(status(page)).toBe("");
@@ -110,7 +110,7 @@ describe("marking a lesson as done", () => {
 
   it("asks for nothing any more after a lost answer, once a newer read says that it is so", async () => {
     const page = await open();
-    for (const [words, said] of [["Mark as done", "Done."], ["Not done yet", "This lesson isn’t marked as done any more."]]) {
+    for (const [words, said] of [["Mark as done", "Done. It’s in your finished lessons."], ["Not done yet", "This lesson isn’t marked as done any more."]]) {
       server.loseNext = true;
       await press(page, words);
       expect(page.querySelector('[role="alert"]')?.textContent).toContain("we don’t know if this was saved");
@@ -159,7 +159,7 @@ describe("marking a lesson as done", () => {
     spy.mockRestore();
     expect(page.querySelector('[aria-label="Your progress"]')?.textContent).toContain("You finished this lesson on");
     expect(page.querySelector("[inert]")).toBeNull();
-    expect(document.activeElement?.textContent).toBe("Done.");
+    expect(document.activeElement?.textContent).toBe("Done. It’s in your finished lessons.");
   });
 
   it("gives the focus back to the button that had it before the reader left the tab", async () => {

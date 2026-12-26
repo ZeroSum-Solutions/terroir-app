@@ -67,14 +67,14 @@ const WAY_ON: Partial<Record<LearnProblem["code"], { href: string; words: string
 
 /**
  * Why nothing came or was saved, with the way on. Someone who pressed for it goes on at its words. `onRetry` is for a read. Without
- * it, the button that was pressed is still there to press again.
+ * it, the button that was pressed is still there to press again. `plain` leaves the one red button to another part of the page.
  */
-export function LearnProblemCard({ problem, onRetry }: { problem: LearnProblem & { pressed: boolean }; onRetry?: () => void }) {
+export function LearnProblemCard({ problem, plain = false, onRetry }: { problem: LearnProblem & { pressed: boolean }; plain?: boolean; onRetry?: () => void }) {
   const words = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (problem.pressed) goOnHere(words.current, { far: true }); }, [problem]);
   if (problem.code === "not_ready") return <p ref={words} tabIndex={-1} data-problem="" className="text-control text-ink-soft outline-none">{problem.words}</p>;
   const way = WAY_ON[problem.code];
-  const look = problem.pressed && !onRetry ? SECONDARY_LINK : PRIMARY_LINK;
+  const look = plain || (problem.pressed && !onRetry) ? SECONDARY_LINK : PRIMARY_LINK;
   return (
     <div className="grid justify-items-start gap-md">
       <p ref={words} tabIndex={-1} data-problem="" role="alert" className={`${styles.problem} text-control outline-none`}>{problem.words}</p>
@@ -90,7 +90,7 @@ export function LearnProblemCard({ problem, onRetry }: { problem: LearnProblem &
  * moment, and leaves no hole once the asking `failed`. Then the focus goes to a line that waits for it, or back to where it was,
  * unless the person has moved it since.
  */
-export function Own({ shown, failed, children }: { shown: boolean; failed: boolean; children: ReactNode }) {
+export function Own({ shown, failed = false, className = "", children }: { shown: boolean; failed?: boolean; className?: string; children: ReactNode }) {
   const part = useRef<HTMLDivElement>(null);
   const before = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -110,7 +110,7 @@ export function Own({ shown, failed, children }: { shown: boolean; failed: boole
     else if (place?.isConnected && focusIsFree(place)) place.focus({ preventScroll: true });
   }, [shown]);
   return (
-    <div ref={part} className={`empty:hidden ${shown ? "" : "invisible"}`} inert={!shown} hidden={!shown && failed}>{children}</div>
+    <div ref={part} className={`${className} empty:hidden ${shown ? "" : "invisible"}`} inert={!shown} hidden={!shown && failed}>{children}</div>
   );
 }
 

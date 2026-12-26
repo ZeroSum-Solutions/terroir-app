@@ -19,8 +19,8 @@ const answered = (answer: LearnAnswer<unknown>, body: (value: unknown) => unknow
 
 /**
  * The Learn route, answered by the in-memory port for the person who is signed in; null is a visitor. `nextRead` answers one
- * read another way. `sent` holds every command that arrived. With `loseNext` the next command is carried out and its answer is lost,
- * and `hold` keeps answers back until it is done.
+ * read another way, and reads of the views in `lost` get no answer. `sent` holds every command that arrived. `turnAway` answers the next
+ * command before it is looked at. With `loseNext` it is carried out and its answer is lost, and `hold` keeps answers back until it is done.
  */
 export function pretendLearn(signedIn: string | null = null) {
   let ids = 9000, time = Date.parse("2026-12-26T12:00:00Z");
@@ -30,13 +30,15 @@ export function pretendLearn(signedIn: string | null = null) {
   }
   learn.producers.set(estate, { name: "Example Estate", accepted: true, hidden: false, teamId: uuid(80), team: { [pat]: "manager" } });
   learn.wines.set(wine, { producer: "Example Estate", name: "Slope", style: "red", editions: { [v2019]: 2019 }, hidden: false, mergedInto: null });
-  const server = { learn, signedIn, reads: [] as string[], sent: [] as LearnRequest[], nextRead: [] as (Response | "lost" | Promise<Response | null>)[], loseNext: false, hold: Promise.resolve() };
+  const server = { learn, signedIn, reads: [] as string[], sent: [] as LearnRequest[], nextRead: [] as (Response | "lost" | Promise<Response | null>)[], lost: [] as string[], turnAway: null as Response | null, loseNext: false, hold: Promise.resolve() };
   vi.stubGlobal("fetch", vi.fn(async (address: string, init: RequestInit = {}) => {
     const url = new URL(address, "http://test");
     if (url.pathname !== "/api/pilot/learn") throw new Error(`Not a Learn request: ${address}`);
     if (init.method === "POST") {
       const request = learnRequestSchema.parse(JSON.parse(String(init.body)));
       server.sent = [...server.sent, request];
+      const { turnAway } = server;
+      if (turnAway) { server.turnAway = null; return turnAway; }
       const answer = await learn.as(server.signedIn).run(request);
       await server.hold;
       if (server.loseNext) { server.loseNext = false; throw new TypeError("Failed to fetch"); }
@@ -45,7 +47,7 @@ export function pretendLearn(signedIn: string | null = null) {
     server.reads = [...server.reads, url.search];
     const query = Object.fromEntries(url.searchParams) as LearnQuery;
     const other = await server.nextRead.shift();
-    if (other === "lost") throw new TypeError("Failed to fetch");
+    if (other === "lost" || server.lost.includes(query.view)) throw new TypeError("Failed to fetch");
     if (other) return other;
     return answered(await learn.as(server.signedIn).read(query), (body) => ({ version: 1, accountId: server.signedIn, view: query.view, body }));
   }));
@@ -109,4 +111,10 @@ export async function comeBack() {
   await act(async () => requestPilotVisibilityCheck());
   loseFocus();
   await settle();
+}
+/** The words of everything that got the focus, as they were at that moment: a browser can't focus a line that is still empty. */
+export function focusedWords(): (string | null)[] {
+  const words: (string | null)[] = [], { focus } = HTMLElement.prototype;
+  vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function focused(this: HTMLElement, options) { words.push(this.textContent); focus.call(this, options); });
+  return words;
 }

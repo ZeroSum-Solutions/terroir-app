@@ -25,6 +25,7 @@ async function open() {
   await settle();
   return page;
 }
+const lessonsRead = () => server.reads.filter((read) => read === "?view=lessons");
 const titles = (page: Element) => [...page.querySelectorAll("li h2")].map((title) => title.textContent);
 
 describe("the list of lessons", () => {
@@ -145,6 +146,21 @@ describe("the list of lessons", () => {
     expect(titles(page)).toHaveLength(53);
     expect(document.activeElement).toBe(document.body);
   });
+
+  it("brings the whole page back with one press after a return to the tab that got no answer", async () => {
+    server.signedIn = ana;
+    await run(server.learn, ana, { kind: "finish", lessonId: await publish(server.learn), version: 1 });
+    const page = await open();
+    await press(page, "Lessons you finished");
+    server.lost = ["lessons", "finished"];
+    await comeBack();
+    expect(page.querySelectorAll("section [inert]")).toHaveLength(1);
+    // The reason stands outside what is hidden, and once for the whole page.
+    expect([...page.querySelectorAll('[role="alert"]')].map((line) => line.closest("[inert]"))).toEqual([null]);
+    server.lost = [];
+    await press(page, "Try again");
+    expect(page.querySelector("[inert], .invisible, [role=alert]")).toBeNull();
+  });
 });
 
 describe("who is reading", () => {
@@ -163,6 +179,28 @@ describe("who is reading", () => {
     const page = await open();
     expect(links(page)).toEqual(["/pilot/people/me"]);
     expect(page.querySelector('[role="alert"]')?.textContent).toBe("From the server.");
+    // Their own list needs no age answer, and stays open while it is asked again who is here.
+    await press(page, "Lessons you finished");
+    expect(page.textContent).toContain("You haven’t finished a lesson yet.");
+    const { shut, open: arrive } = gate();
+    server.nextRead = [shut.then(() => null), shut.then(() => null), "lost", "lost"];
+    const row = button(page, "Lessons you finished");
+    await comeBack();
+    expect(button(page, "Lessons you finished")).toBe(row);
+    await arrive();
+    await comeBack();
+    expect(button(page, "Lessons you finished")).toBe(row);
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("closes nothing for someone who is still signed in when one check says otherwise", async () => {
+    server.signedIn = ana;
+    const page = await open();
+    await press(page, "Lessons you finished");
+    server.nextRead = [Response.json({ message: "Sign in again." }, { status: 401 })];
+    await comeBack();
+    expect(button(page, "Lessons you finished").getAttribute("aria-expanded")).toBe("true");
+    expect(page.querySelector("[role=alert]")).toBeNull();
   });
 
   it("asks once more who is here when a sign-in has ended, and shows nobody's marks after that", async () => {
@@ -176,13 +214,25 @@ describe("who is reading", () => {
     await comeBack();
     expect(page.querySelector("li")?.textContent).not.toContain("Finished");
     expect(links(page).at(-1)).toMatch(/^\/login\?next=/);
-    expect(server.reads).toHaveLength(3);
+    expect(lessonsRead()).toHaveLength(3);
     // Refused twice in a row, it stops and offers to sign in.
     server.nextRead = [ended(), ended()];
     await comeBack();
-    expect(server.reads).toHaveLength(5);
+    expect(lessonsRead()).toHaveLength(5);
     expect(titles(page)).toEqual([]);
     expect(links(page)).toHaveLength(1);
+  });
+
+  it("asks the whole page once more when it is their own list that finds the sign-in ended", async () => {
+    server.signedIn = ana;
+    await run(server.learn, ana, { kind: "finish", lessonId: await publish(server.learn), version: 1 });
+    const page = await open();
+    server.signedIn = null;
+    await press(page, "Lessons you finished");
+    expect(page.querySelector("li")?.textContent).not.toContain("Finished");
+    expect(button(page, "Lessons you finished")).toBeUndefined();
+    expect(links(page).at(-1)).toMatch(/^\/login\?next=/);
+    expect(server.reads.length).toBeLessThan(9);
   });
 
   it("says nothing about saving when a read is refused", async () => {

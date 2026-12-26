@@ -16,7 +16,7 @@ type Lesson = LearnRead<"lesson">;
 type Mine = NonNullable<Lesson["mine"]>;
 const DOUBLE_TAP_MS = 400;
 /** What came of the last press. */
-const SAID = { finish: "Done.", unfinish: "This lesson isn’t marked as done any more." };
+const SAID = { finish: "Done. It’s in your finished lessons.", unfinish: "This lesson isn’t marked as done any more." };
 
 /** Above a lesson that has a newer version than the one this person finished: what is new since. */
 export function ChangedSince({ lesson }: { lesson: Lesson }) {
