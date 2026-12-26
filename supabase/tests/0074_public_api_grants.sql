@@ -36,7 +36,8 @@ select ok(
       and tablename not like 'agent\_%' escape '\'
       and tablename not in (
         'actors', 'businesses', 'operating_groups', 'personal_contexts',
-        'receipts', 'scope_grants', 'tenants', 'venues'
+        'receipts', 'scope_grants', 'tenants', 'venues',
+        'age_confirmations', 'member_consents', 'member_profiles'
       )
       and not (
         has_table_privilege('service_role', format('%I.%I', schemaname, tablename), 'select')
@@ -97,7 +98,8 @@ select ok(
         'lwin_xwines_link_tombstones', 'wine_reference_notes', 'xwines_link_runs',
         -- Post-0152 canonical scope/ledger tables gated behind SECURITY DEFINER writers
         'actors', 'businesses', 'operating_groups', 'personal_contexts',
-        'receipts', 'scope_grants', 'tenants', 'venues'
+        'receipts', 'scope_grants', 'tenants', 'venues',
+        'age_confirmations', 'member_consents', 'member_profiles'
       )
       and not (
         has_table_privilege('authenticated', format('%I.%I', schemaname, tablename), 'select')
@@ -130,7 +132,8 @@ select ok(
           'descriptors', 'lwin_xwines_links', 'lwin_xwines_link_tombstones',
           'wine_reference_notes', 'xwines_link_runs',
           'actors', 'businesses', 'operating_groups', 'personal_contexts',
-          'receipts', 'scope_grants', 'tenants', 'venues'
+          'receipts', 'scope_grants', 'tenants', 'venues',
+          'age_confirmations', 'member_consents', 'member_profiles'
         )
       )
       and has_table_privilege('authenticated', format('%I.%I', schemaname, tablename), 'insert,update,delete')

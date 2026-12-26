@@ -39,6 +39,40 @@ export type Database = {
         }
         Relationships: []
       }
+      age_confirmations: {
+        Row: {
+          confirmed_at: string
+          country: string
+          data_region: string
+          id: number
+          member_id: string
+          rule_version: string
+        }
+        Insert: {
+          confirmed_at?: string
+          country: string
+          data_region: string
+          id?: never
+          member_id: string
+          rule_version: string
+        }
+        Update: {
+          confirmed_at?: string
+          country?: string
+          data_region?: string
+          id?: never
+          member_id?: string
+          rule_version?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "age_confirmations_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
       agent_conversation_turns: {
         Row: {
           admitted_at: string
@@ -1663,6 +1697,92 @@ export type Database = {
             columns: ["xwines_wine_id"]
             referencedRelation: "xwines_catalog"
             referencedColumns: ["wine_id"]
+          },
+        ]
+      }
+      member_consents: {
+        Row: {
+          agreed: boolean
+          data_region: string
+          id: number
+          member_id: string
+          purpose: string
+          recorded_at: string
+          version: string
+        }
+        Insert: {
+          agreed: boolean
+          data_region: string
+          id?: never
+          member_id: string
+          purpose: string
+          recorded_at?: string
+          version: string
+        }
+        Update: {
+          agreed?: boolean
+          data_region?: string
+          id?: never
+          member_id?: string
+          purpose?: string
+          recorded_at?: string
+          version?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_consents_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
+      member_profiles: {
+        Row: {
+          actor_id: string
+          audience: string
+          closed_at: string | null
+          display_name: string | null
+          handle: string
+          joined_at: string
+          member_id: string
+          personal_tenant_id: string
+          version: number
+        }
+        Insert: {
+          actor_id: string
+          audience?: string
+          closed_at?: string | null
+          display_name?: string | null
+          handle: string
+          joined_at?: string
+          member_id?: string
+          personal_tenant_id: string
+          version?: number
+        }
+        Update: {
+          actor_id?: string
+          audience?: string
+          closed_at?: string | null
+          display_name?: string | null
+          handle?: string
+          joined_at?: string
+          member_id?: string
+          personal_tenant_id?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_profiles_actor_id_fkey"
+            columns: ["actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "member_profiles_personal_tenant_id_fkey"
+            columns: ["personal_tenant_id"]
+            referencedRelation: "personal_contexts"
+            referencedColumns: ["id"]
           },
         ]
       }
@@ -6346,6 +6466,19 @@ export type Database = {
         }
         Returns: boolean
       }
+      join_terroir: {
+        Args: {
+          p_age_version: string
+          p_agreed: boolean
+          p_consent_version: string
+          p_country: string
+          p_display_name: string
+          p_handle: string
+          p_old_enough: boolean
+          p_operation_key: string
+        }
+        Returns: Json
+      }
       list_open_bottle_items: {
         Args: { p_restaurant_id: string }
         Returns: {
@@ -6853,6 +6986,7 @@ export type Database = {
         }
         Returns: Json
       }
+      read_my_membership: { Args: never; Returns: Json }
       reclaim_stuck_invoice_extract_jobs: {
         Args: { p_stuck_after_seconds: number }
         Returns: {
