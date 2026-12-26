@@ -1,20 +1,15 @@
-import { rateLimit } from "@/lib/api/rate-limit";
 import {
   ACCOUNT_CHANGED, CURRENT_PASSWORD_WRONG, PASSWORD_OUTCOME_UNKNOWN, changePasswordRequestSchema, passwordProblem, type ChangePasswordRequest,
 } from "@/lib/pilot/account-contract";
-import { AUTH_ATTEMPT_LIMIT, AUTH_ATTEMPT_WINDOW_MS } from "@/lib/auth/attempt-rate-limit";
-import { endOwnSession, endSessions, pinSession, setPassword, type PinnedSession } from "@/lib/auth/pinned-session";
+import { checkCurrentPassword, recordLeftOpen, type PasswordCheck } from "@/lib/auth/current-password";
+import { endSessions, pinSession, setPassword, type PinnedSession } from "@/lib/auth/pinned-session";
 import { classifyAuthError, isSameOrigin, isSessionEnded, type AuthFailure } from "@/lib/auth/session-http";
-import { createStatelessAuthClient } from "@/lib/auth/stateless-client";
-import { reportFailure } from "@/lib/observability/failure-report";
 import { noteFailure } from "@/lib/observability/note-failure";
 import { PilotBodyError, readPilotJson } from "@/lib/pilot/request-body";
 import { NO_STORE, pilotJson } from "@/lib/pilot/scope-context";
 
 const PASSWORD_BODY_LIMIT = 16384;
-/** Guesses at one account's current password, from any address. Kept by this server process, like the sign-in limits. */
-export const PASSWORD_GUESS_LIMIT = 10;
-export const PASSWORD_GUESS_WINDOW_MS = 15 * 60_000;
+export { PASSWORD_GUESS_LIMIT } from "@/lib/auth/current-password";
 
 const refuse = (code: string, message: string, status: number, headers: Record<string, string> = {}) =>
   Response.json({ code, message }, { status, headers: { ...NO_STORE, ...headers } });
@@ -76,16 +71,10 @@ export async function changePasswordResponse(request: Request): Promise<Response
     if (user.id !== input.accountId) return someoneElse();
     if (!user.email) return refuse("NO_EMAIL", "This account has no email address, so its password can't be changed here.", 409);
 
-    // Counted for the account Auth just named and apart from sign-ins: a stranger's tries from the same network can't use
-    // it up, and changes here can't stop anyone signing in.
-    const burst = rateLimit(user.id, AUTH_ATTEMPT_LIMIT, AUTH_ATTEMPT_WINDOW_MS, Date.now(), "password-burst");
-    if (!burst.ok) return tooMany(burst.retryAfterSeconds);
-    const guess = rateLimit(user.id, PASSWORD_GUESS_LIMIT, PASSWORD_GUESS_WINDOW_MS, Date.now(), "password-guess");
-    if (!guess.ok) return tooMany(guess.retryAfterSeconds);
-
     const check = await checkCurrentPassword({ id: user.id, email: user.email }, input.currentPassword);
-    const { answer, othersEnded } = check.refused ? { answer: check.refused, othersEnded: false } : await replacePassword(session, input);
-    if (check.leftOpen && !othersEnded) recordLeftOpen(check.leftOpen);
+    const { answer, othersEnded } = check.refused ? { answer: checkRefusal(check), othersEnded: false } : await replacePassword(session, input);
+    // Signing out the other devices, after a change that worked, ends the check's own session too.
+    if (check.leftOpen && !othersEnded) recordLeftOpen("/api/pilot/account/password", check.leftOpen);
     return answer;
   } catch (error) {
     return nothingChanged(error);
@@ -111,31 +100,13 @@ async function readInput(request: Request): Promise<ChangePasswordRequest | Resp
   return problem ? refuse("NEW_PASSWORD_REFUSED", problem, 400) : parsed.data;
 }
 
-/** `refused` is null when the password belongs to this exact account. `leftOpen` is why the check's own session wouldn't end. */
-type Check = { refused: Response | null; leftOpen: AuthFailure | null };
-
-async function checkCurrentPassword(user: { id: string; email: string }, password: string): Promise<Check> {
-  const { data, error } = await createStatelessAuthClient().auth.signInWithPassword({ email: user.email, password });
-  if (error) {
-    const refuseWith = (refused: Response): Check => ({ refused, leftOpen: null });
-    if (classifyAuthError(error) === 429) return refuseWith(tooMany());
-    // Only Auth's own "wrong email or password" says the password is wrong. A 400 is how older servers say it.
-    if (error.code === "invalid_credentials" || (error.status === 400 && !error.code)) {
-      return refuseWith(currentPasswordWrong());
-    }
-    return refuseWith(nothingChanged(error));
+function checkRefusal(check: Exclude<PasswordCheck, { refused: null }>): Response {
+  switch (check.refused) {
+    case "too_many": return tooMany(check.retryAfterSeconds);
+    case "wrong": return currentPasswordWrong();
+    case "someone_else": return signedOut();
+    case "unavailable": return nothingChanged(check.cause);
   }
-  // Signing out the other devices, after a change that worked, ends it too.
-  const leftOpen = await endOwnSession(data.session.access_token);
-  return { refused: data.user.id === user.id ? null : signedOut(), leftOpen };
-}
-
-/** Written here, because most answers it can come with leave no failure record. */
-function recordLeftOpen(cause: AuthFailure): void {
-  reportFailure({
-    route: "/api/pilot/account/password", operation: "POST", status: 500,
-    error: Object.assign(new Error("check session left open", { cause }), { code: "CHECK_SESSION_LEFT_OPEN" }),
-  });
 }
 
 async function replacePassword({ accessToken }: PinnedSession, input: ChangePasswordRequest): Promise<{ answer: Response; othersEnded: boolean }> {
