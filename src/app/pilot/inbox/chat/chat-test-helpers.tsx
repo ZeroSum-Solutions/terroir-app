@@ -7,6 +7,7 @@ import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click, mount } from "@/test/render";
 
 import { button, pretendInbox, settle, typeInto, type PretendInbox } from "../inbox-test-helpers";
+import { MyInbox } from "../my-inbox";
 import { ChatScreen } from "./open-chat";
 
 const route = vi.hoisted(() => ({ query: "", replace: vi.fn() }));
@@ -115,6 +116,21 @@ export async function openTab() {
     await act(async () => draw());
     await settle();
   };
+}
+/** Follows a link by its words. With Ctrl held, another tab goes there and this one stays. */
+export async function follows(words: string, held: MouseEventInit = {}): Promise<void> {
+  const link = [...document.querySelectorAll("a")].find((one) => one.textContent === words)!;
+  link.addEventListener("click", (event) => event.preventDefault());
+  await act(async () => { link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...held })); });
+  if (held.ctrlKey) return settle();
+  await cleanup();
+  await open(link.getAttribute("href")!.split("?")[1]);
+}
+export async function openList(view: "chats" | "requests" = "chats") {
+  route.query = view === "requests" ? "view=requests" : "";
+  const page = await mount(<MyInbox />);
+  await settle();
+  return page;
 }
 export const page = () => document.body.textContent;
 /** One photo that is ready, in the form. */

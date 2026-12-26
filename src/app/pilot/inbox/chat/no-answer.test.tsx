@@ -6,7 +6,7 @@ import { cleanup, click } from "@/test/render";
 
 import { clearSetupStorage } from "../../setup/setup-api";
 import { alertText, button, run, settle, write } from "../inbox-test-helpers";
-import { addPhoto, again, atAna, buttons, chatsOfAna, field, focused, goesOut, keysSent, late, messages, online, onItsWay, open, openWithClock, outgoing, page, press, refusal, route, send, server, talk, tap, type, use } from "./chat-test-helpers";
+import { addPhoto, again, atAna, buttons, chatsOfAna, field, focused, follows, goesOut, keysSent, late, messages, online, onItsWay, open, openList, openWithClock, outgoing, page, press, refusal, route, send, server, talk, tap, type, use } from "./chat-test-helpers";
 
 describe("a connection that drops", () => {
   it("loses and doubles nothing: the same message goes again until there is an answer, and the next one waits for it", async () => {
@@ -183,6 +183,37 @@ describe("a connection that drops", () => {
     expect(alertText()).toContain("nothing was saved");
   });
 
+  it("keeps a refusal that comes after the page was left, and sends that message only when the person says so", async () => {
+    const chatId = await talk();
+    await open(`id=${chatId}`);
+    const answer = late(refusal("SAFETY_SLOW_DOWN"));
+    server.next = [answer.promise];
+    await send("One");
+    await cleanup();
+    await openList();
+    await answer.arrive();
+    expect(page()).toContain("A message of yours waits for you.");
+    await follows("Open that chat");
+    expect([alertText(), await atAna(chatId)]).toEqual([INBOX_REFUSALS.SAFETY_SLOW_DOWN.message, []]);
+    await press("Send again");
+    expect(await atAna(chatId)).toEqual(["One"]);
+  });
+
+  it("asks about a message that the person had stopped, also when the chat has the same words from before", async () => {
+    const chatId = await talk();
+    await open(`id=${chatId}`);
+    await send("Yes");
+    await run(server.world, server.ana, { kind: "send", to: { kind: "chat", chatId }, text: "Shall I buy the case?", wine: null, photos: [] });
+    server.next = ["lost"];
+    await send("Yes");
+    await press("Stop trying");
+    await cleanup();
+    await openList();
+    await follows("Open that chat");
+    expect(await atAna(chatId)).toEqual(["Yes", "Shall I buy the case?"]);
+    expect(buttons()).toContain("Throw it away");
+  });
+
   it("goes to the field with words that are taken back, and stays at the message or goes on to the newest one", async () => {
     const chatId = await talk();
     await open(`id=${chatId}`);
@@ -357,6 +388,25 @@ describe("a connection that drops", () => {
     expect([await atAna(chatId), outgoing()]).toEqual([["Two"], []]);
   });
 
+  it("holds the way out of the account while something would be lost with it, and no link", async () => {
+    await open(`id=${await talk()}`);
+    const goes = (destination: string) => window.dispatchEvent(new CustomEvent("terroir:workspace-navigation", { cancelable: true, detail: { destination } }));
+    expect(goes("sign-out")).toBe(true);
+    await type("A long half-written message");
+    expect([goes("sign-out"), goes("/pilot")]).toEqual([false, true]);
+    server.next = ["lost", "lost", "lost"];
+    await press("Send");
+    expect(goes("sign-out")).toBe(false);
+    await cleanup();
+    await openList();
+    expect(goes("sign-out")).toBe(false);
+    await follows("Open that chat");
+    await press("Stop trying");
+    expect(goes("sign-out")).toBe(false);
+    await press("Throw it away");
+    expect(goes("sign-out")).toBe(true);
+  });
+
   it("gives the words of a refused message back to the field", async () => {
     await open(`id=${await talk()}`);
     server.next = [refusal("SAFETY_SLOW_DOWN")];
@@ -415,7 +465,8 @@ describe("a connection that drops", () => {
       await server.world.join({ accountId: server.bo.accountId, displayName: "Somebody new" });
     } else await server.world.block(server.ana, server.bo);
     await cleanup();
-    await open(`id=${chatId}`);
+    await openList();
+    await follows("Open that chat");
     expect(page()).toContain("We can’t find that chat");
     expect([outgoing(), buttons()]).toEqual([["You: Words I want back"], ["Throw it away", "Throw it away"]]);
     expect(page()).toContain("and a draft");
@@ -427,6 +478,7 @@ describe("a connection that drops", () => {
     expect(focused()).toContain("We can’t find that chat");
     await press("Throw it away");
     await cleanup();
+    expect((await openList()).textContent).not.toContain("Open that chat");
     expect(JSON.stringify({ ...sessionStorage })).not.toContain("draft");
   });
 
@@ -441,7 +493,7 @@ describe("a connection that drops", () => {
     expect(page()).toContain("What you wrote here and didn’t send goes with it.");
     await press("Leave chat");
     await cleanup();
-    expect({ ...sessionStorage }).toEqual({});
+    expect((await openList()).textContent).not.toContain("Open that chat");
   });
 
   it("doesn't go out any more once the person leaves the chat, however long that takes", async () => {
