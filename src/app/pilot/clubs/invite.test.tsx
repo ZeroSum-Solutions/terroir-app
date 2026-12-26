@@ -7,6 +7,7 @@ import { ClubScreen } from "./club/club-screen";
 import {
   alertText, ana, bo, button, buttons, comeBack, cy, eachTest, focused, goTo, holdBack, isCommand, isRead, link, member, noAnswer, press, refusal, section, settle, stopClock, uuid,
 } from "./clubs-test-helpers";
+import { PersonPanel } from "./person-panel";
 
 vi.mock("next/navigation", async () => (await import("./clubs-test-helpers")).navigation);
 const here = eachTest(ana);
@@ -266,5 +267,129 @@ describe("finding somebody to invite", () => {
     here.server.signedIn = bo;
     await open(clubId);
     expect(document.querySelector("form")).toBeNull();
+  });
+});
+
+describe("the panel on a person's page", () => {
+  const show = async (memberId: string, accountId: string | null = ana, isMe = false) => {
+    const page = await mount(<PersonPanel memberId={memberId} accountId={accountId} isMe={isMe} />);
+    await settle();
+    return page;
+  };
+
+  it("offers only the open clubs that the reader runs", async () => {
+    const [first, second, closed] = [await here.server.start("public", "Porto Pours"), await here.server.start("private", "Secret Sippers"), await here.server.start("public", "Old Corks")];
+    await here.server.run(ana, { kind: "close_club", clubId: closed });
+    await here.server.run(cy, { kind: "start_club", name: "Not mine", about: null, area: null, access: "public" }, { kind: "join_club", clubId: first });
+    const page = await show(member(cy));
+    expect(page.textContent).toBe("Invite to a clubSecret SippersInvitePorto PoursInvite");
+    await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="Invite to Secret Sippers"]')!.click(); });
+    await settle();
+    await press("Invite");
+    expect(page.textContent).toBe("Invite to a clubSecret SippersInvited. They say yes or no themselves.Porto PoursThey’re already in this club.");
+    expect(await place(cy, second)).toBe("invited");
+  });
+
+  it("offers a club that the reader started before their fifty latest places", async () => {
+    const own = await here.server.start("private", "Long Ago");
+    for (let n = 1; n <= 50; n += 1) {
+      here.server.time.now += 3_600_001;
+      const clubId = await here.server.run(cy, { kind: "start_club", name: `Club ${n}`, about: null, area: null, access: "public" });
+      await here.server.run(ana, { kind: "join_club", clubId });
+    }
+    const page = await show(member(bo));
+    expect([page.textContent, here.server.reads]).toEqual(["Invite to a clubLong AgoInvite", ["mine", "mine"]]);
+    await press("Invite");
+    expect(await place(bo, own)).toBe("invited");
+  });
+
+  it("lets in somebody who had asked, and says so, and says it of an invite that stands", async () => {
+    const [asks, invited] = [await here.server.start("request", "Garage Reds"), await here.server.start("private", "Secret Sippers")];
+    await here.server.run(bo, { kind: "join_club", clubId: asks });
+    await here.server.run(ana, { kind: "admit_person", clubId: invited, memberId: member(bo), from: "none" });
+    const page = await show(member(bo));
+    await press("Invite");
+    await press("Invite");
+    expect(page.textContent).toBe("Invite to a clubSecret SippersThey’re already invited, and haven’t answered yet.Garage RedsThey had asked to join, so they’re in now.");
+  });
+
+  it("says why somebody can't be invited, beside that club", async () => {
+    await here.server.start("private", "Secret Sippers");
+    const page = await show(member(bo));
+    here.server.next = [refusal("SAFETY_SLOW_DOWN")];
+    await press("Invite");
+    expect([page.querySelector("li [role=alert]")?.textContent?.includes("many times"), buttons()]).toEqual([true, ["Invite"]]);
+  });
+
+  it("says no more what came of an invite after a return to the tab, because it may be untrue by then", async () => {
+    const clubId = await here.server.start("private", "Secret Sippers"), page = await show(member(bo));
+    await press("Invite");
+    expect(page.textContent).toContain("Invited.");
+    await here.server.run(ana, { kind: "remove_person", clubId, memberId: member(bo), from: "invited" });
+    await here.server.start("private", "New Corks");
+    await comeBack();
+    expect(page.textContent).toBe("Invite to a clubNew CorksInviteSecret SippersInvite");
+  });
+
+  it("says that the clubs didn't come, and finds them at the next try", async () => {
+    await here.server.start("private", "Secret Sippers");
+    here.server.nextRead = [noAnswer()];
+    const page = await show(member(bo));
+    expect([page.textContent?.startsWith("Invite to a clubWe couldn’t load this."), buttons()]).toEqual([true, ["Try again"]]);
+    await press("Try again");
+    expect(page.textContent).toBe("Invite to a clubSecret SippersInvite");
+  });
+
+  it("says nothing before it is known that there is a club", async () => {
+    await here.server.start("private");
+    const release = holdBack(isRead("mine")), page = await show(member(bo));
+    expect(page.textContent).toBe("");
+    await release();
+    expect(page.textContent).toContain("Tuesday Tasters");
+  });
+
+  it("stays, and keeps the keyboard, while the clubs are read again", async () => {
+    await here.server.start("private", "Long Ago");
+    for (let n = 1; n <= 50; n += 1) {
+      here.server.time.now += 3_600_001;
+      await here.server.run(ana, { kind: "join_club", clubId: await here.server.run(bo, { kind: "start_club", name: `Club ${n}`, about: null, area: null, access: "public" }) });
+    }
+    here.server.nextRead = [noAnswer()];
+    const page = await show(member(bo)), drawn: (string | null)[] = [], watch = new MutationObserver(() => { drawn.push(page.textContent); });
+    const release = holdBack(isRead("mine"));
+    watch.observe(page, { childList: true, subtree: true, characterData: true });
+    await press("Try again");
+    expect([page.textContent, focused()]).toEqual(["Invite to a clubLoading…", "Invite to a club"]);
+    await release();
+    watch.disconnect();
+    // The club that they run is on the second page, and nothing goes in between.
+    expect([page.textContent, focused(), drawn.includes("")]).toEqual(["Invite to a clubLong AgoInvite", "Invite to a club", false]);
+  });
+
+  it("says that only the older clubs didn't come, and asks for nothing by itself then", async () => {
+    await here.server.start("private", "Long Ago");
+    for (let n = 1; n <= 50; n += 1) {
+      here.server.time.now += 3_600_001;
+      await here.server.start("public", `Club ${n}`);
+    }
+    const real = fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => (url.includes("after=") ? noAnswer() : real(url, init)));
+    const page = await show(member(bo));
+    expect([page.querySelectorAll("li").length, page.querySelectorAll('[role="alert"]').length]).toEqual([50, 1]);
+    vi.stubGlobal("fetch", real);
+    await press("Try again");
+    expect([page.querySelectorAll("li").length, alertText()]).toEqual([51, null]);
+  });
+
+  it.each(["not_ready", "PEOPLE_NOT_JOINED"])("stays away when the answer is %s", async (code) => {
+    here.server.nextRead = [Response.json({ code, message: "x" }, { status: 503 })];
+    expect((await show(member(bo))).textContent).toBe("");
+  });
+
+  it("shows nothing to a visitor, on the reader's own page, or to somebody who runs no club", async () => {
+    await here.server.start("public");
+    expect([(await show(member(bo), null)).textContent, (await show(member(ana), ana, true)).textContent, here.server.reads]).toEqual(["", "", []]);
+    here.server.signedIn = bo;
+    expect([(await show(member(ana), bo)).textContent, buttons()]).toEqual(["", []]);
   });
 });
