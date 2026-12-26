@@ -5,7 +5,7 @@ import { INBOX_PAGE, INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click, mount } from "@/test/render";
 
-import { alertText, button, pressInSheet, pretendInbox, run, settle, typeInto, write, type PretendInbox } from "../inbox-test-helpers";
+import { alertText, button, escapeForSure, pressInSheet, pretendInbox, run, sendReportSlowly, settle, typeInto, write, type PretendInbox } from "../inbox-test-helpers";
 import { ChatScreen } from "./open-chat";
 
 const route = vi.hoisted(() => ({ query: "", replace: vi.fn() }));
@@ -649,6 +649,24 @@ describe("what a person can do about a chat", () => {
     expect(buttons()).not.toContain("Leave chat");
     await pressInSheet("Not now");
     expect(route.replace.mock.calls).toEqual([[list]]);
+  });
+
+  it("goes back after a slow no only once a report that is being sent has its answer, also after a few presses of Escape", async () => {
+    await open((await write(server.world, server.ana, server.bo, "Hello")).chatId);
+    let arrive = () => {};
+    server.next = [new Promise((done) => { arrive = () => done(null); })];
+    await press("Say no");
+    await press("Say no");
+    await press("More about the message from Ana");
+    await press("Report this message");
+    const answerReport = await sendReportSlowly();
+    arrive();
+    await settle();
+    await escapeForSure();
+    expect([route.replace.mock.calls, document.querySelector("dialog[open]")?.textContent?.includes("Sending…")]).toEqual([[], true]);
+    await answerReport();
+    await pressInSheet("Close");
+    expect(route.replace.mock.calls).toEqual([["/pilot/inbox?view=requests"]]);
   });
 
   it("leaves after a second yes, with the report offered first, and goes back to the list", async () => {

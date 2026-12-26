@@ -11,6 +11,7 @@ import { useSettledPress } from "../safety/settled-press";
 import styles from "./inbox.module.css";
 import { chatHref, countWords, lastLine, nameOf, STATE_WORDS, when, type ChatRow } from "./inbox-words";
 import { noticeWords, type NoticeRow } from "./notice-words";
+import { onceClosed } from "./once-closed";
 import { RequestCard } from "./request-card";
 import { stops, Stopped } from "./stopped";
 import { useWhileHere } from "./use-inbox-command";
@@ -72,7 +73,7 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   /** It is no request any more. A sheet that was opened on it since stays, with what is typed in it, and the row goes once that has closed. */
   function answered(chatId: string, words: string) {
     const row = items.current?.querySelector(`[data-row="${CSS.escape(chatId)}"]`);
-    const sheet = row?.querySelector("dialog[open]");
+    const sheet = row?.querySelector<HTMLDialogElement>("dialog[open]");
     const go = () => {
       const stayed = focusIsFree(row);
       drop(chatId);
@@ -81,7 +82,7 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
     setSaid(words);
     setUnsure((now) => (now?.chatId === chatId ? null : now));
     onAnswered();
-    if (sheet) sheet.addEventListener("close", go, { once: true });
+    if (sheet) onceClosed(sheet, go);
     else go();
   }
 

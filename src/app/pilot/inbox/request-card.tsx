@@ -38,7 +38,7 @@ export function RequestCard({ row, accountId, onYes, onUnsure, onGone, onBlocked
       <div className={styles.safety}>
         {last ? <ReportButton item={{ kind: "message", id: last.messageId }} accountId={accountId} /> : null}
         {other.state === "former" ? null
-          : <BlockButton memberId={other.memberId} accountId={accountId} onBlocked={onBlocked} />}
+          : <BlockButton memberId={other.memberId} accountId={accountId} onBlocked={() => { emptyPlace(accountId, place); onBlocked(); }} />}
       </div>
     </article>
   );

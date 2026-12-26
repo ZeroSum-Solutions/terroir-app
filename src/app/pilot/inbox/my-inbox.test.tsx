@@ -5,7 +5,7 @@ import { INBOX_PAGE } from "@/domains/pilot/inbox/port";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click, mount } from "@/test/render";
 
-import { alertText, button, pressInSheet, pretendInbox, run, settle, statusText, write, type PretendInbox } from "./inbox-test-helpers";
+import { alertText, button, escapeForSure, pressInSheet, pretendInbox, run, sendReportSlowly, settle, statusText, write, type PretendInbox } from "./inbox-test-helpers";
 import { MyInbox } from "./my-inbox";
 
 const route = vi.hoisted(() => ({ query: "", push: vi.fn() }));
@@ -425,6 +425,23 @@ describe("requests", () => {
     await settle();
     expect([rows().length, statusText()]).toEqual([1, "That request is gone. We didn’t tell them."]);
     expect(document.activeElement).toBe(button("Say yes to Ana"));
+  });
+
+  it("keeps a report open that is being sent when a no is answered, also after a few presses of Escape", async () => {
+    await open("requests");
+    let arrive = () => {};
+    server.next = [new Promise((done) => { arrive = () => done(null); })];
+    await press("Say no to Ana");
+    await press("Say no");
+    await press("Report");
+    const answerReport = await sendReportSlowly();
+    arrive();
+    await settle();
+    await escapeForSure();
+    expect([rows().length, document.querySelector("dialog[open]")?.textContent?.includes("Sending…")]).toEqual([1, true]);
+    await answerReport();
+    await pressInSheet("Close");
+    expect([rows(), statusText()]).toEqual([[], "That request is gone. We didn’t tell them."]);
   });
 
   it.each(["on another device", "here, without an answer"])("ends no chat with a no when the yes was already given: %s", async (where) => {

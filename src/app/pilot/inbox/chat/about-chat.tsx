@@ -48,7 +48,7 @@ export function AboutChat({ chat: { chatId, other, state }, accountId, gone, uns
           ? <Link href={`/pilot/people?id=${other.memberId}`} prefetch={false} className={`${styles.person} focus-ring`}><bdi>{name}</bdi> <span className={styles.handle}>@{other.handle}</span></Link> : name}
       </h2>
       {asked && !gone ? (
-        <div ref={question} role="group" tabIndex={-1} aria-label="Leave this chat?" className={`${styles.question} focus-ring`}>
+        <div key="question" ref={question} role="group" tabIndex={-1} aria-label="Leave this chat?" className={`${styles.question} focus-ring`}>
           <p>{isTakenBack ? "It leaves your inbox. We don’t tell them. You can write to them again later." : state === "waiting"
             ? "Your message goes from their inbox too. We don’t tell them. You can write to them again later."
             : `It leaves your inbox and you can’t read it again.${state === "open" ? " They can see that the chat has ended." : ""} If a message here should be reported, report it first.`}{unsent ? " What you wrote here and didn’t send goes with it." : ""}</p>
@@ -59,7 +59,7 @@ export function AboutChat({ chat: { chatId, other, state }, accountId, gone, uns
           </div>
         </div>
       ) : (
-        <div className={styles.ways}>
+        <div key="ways" className={styles.ways}>
           {/* A request has its own no. */}
           {gone || state === "request" ? null : <PressButton ref={way} onClick={() => { forget(); setAsked(true); }}>Leave chat</PressButton>}
           {other.state === "former" ? null : <BlockButton memberId={other.memberId} accountId={accountId} onBlocked={onBlocked} />}

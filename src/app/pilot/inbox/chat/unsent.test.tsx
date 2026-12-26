@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { cleanup } from "@/test/render";
 
-import { settle } from "../inbox-test-helpers";
-import { again, atAna, follows, goesOut, late, open, openList, outgoing, page, press, refusal, send, server, talk } from "./writing-test-helpers";
+import { settle, write } from "../inbox-test-helpers";
+import { again, atAna, follow, follows, goesOut, late, open, openList, outgoing, page, press, refusal, send, server, talk } from "./writing-test-helpers";
 
 describe("the way back from the inbox", () => {
   const line = () => [...document.querySelectorAll("p")].map((one) => one.textContent ?? "").find((words) => /of yours|your messages|Messages in/.test(words)) ?? null;
@@ -103,6 +103,30 @@ describe("the way back from the inbox", () => {
     await openList();
     expect(line()).toBe("Messages in 2 chats are not settled. Open each to see why.");
     expect([...document.querySelectorAll('a[href*="/chat?"]')].map((one) => one.textContent)).toEqual(expect.arrayContaining(["Open the chat with “One”", "Open the chat with “Hello”"]));
+  });
+
+  it.each(["Say no", "Leave chat"])("says nothing any more once a slow \"%s\" has taken it away, and lets the person sign out", async (words) => {
+    const answer = late();
+    if (words === "Say no") {
+      await open(`with=${server.ana.memberId}`);
+      server.next = ["lost", "lost", answer.promise];
+      await send("One");
+      await write(server.world, server.ana, server.bo, "Hi Bo");
+      await again();
+      await follow();
+    } else {
+      await open(`id=${await talk()}`);
+      server.next = ["lost", answer.promise];
+      await send("One");
+    }
+    await press(words);
+    await press(words);
+    await cleanup();
+    await openList();
+    expect([line(), goesOut()]).toEqual(["A message of yours waits for you. Open its chat to see why.", false]);
+    await answer.arrive();
+    expect(server.sent.at(-1)?.command.kind).toBe("leave");
+    expect([line(), goesOut()]).toEqual([null, true]);
   });
 
   it("has nothing to say about a message that arrived, also when the chat couldn't show it any more", async () => {

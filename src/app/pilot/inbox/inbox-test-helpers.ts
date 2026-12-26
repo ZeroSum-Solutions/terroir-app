@@ -67,6 +67,24 @@ export async function pressInSheet(words: string) {
   await act(async () => found.click());
   await settle();
 }
+/** Sends the report on the open sheet, and leaves its answer to the test. */
+export async function sendReportSlowly() {
+  const answers = vi.mocked(fetch).getMockImplementation()!;
+  let arrive = () => {};
+  const isHere = new Promise<void>((done) => { arrive = done; });
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    if (url === "/api/pilot/safety") await isHere;
+    return answers(url, init);
+  });
+  await act(async () => document.querySelector<HTMLElement>("dialog[open] input[type=radio]")!.click());
+  await pressInSheet("Send report");
+  return async () => { arrive(); await settle(); };
+}
+/** A few presses of Escape, one after the other: the browser closes the sheet then, whatever the page says. */
+export async function escapeForSure() {
+  await act(async () => document.querySelector<HTMLDialogElement>("dialog[open]")!.close());
+  await settle();
+}
 /** Types into a field, as a person does. */
 export async function typeInto(field: HTMLTextAreaElement | null, words: string) {
   await act(async () => {

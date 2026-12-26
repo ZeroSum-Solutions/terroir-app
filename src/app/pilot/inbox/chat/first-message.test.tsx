@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
 import { cleanup, click } from "@/test/render";
 
-import { alertText, button, run, settle, write } from "../inbox-test-helpers";
+import { alertText, button, pressInSheet, run, settle, write } from "../inbox-test-helpers";
 import { addPhoto, again, atAna, buttons, chatsOfAna, field, focused, follow, keysSent, late, messages, online, onItsWay, open, openList, openTab, openWithClock, outgoing, page, press, refusal, requestsOfAna, route, said, send, server, talk, type, use } from "./writing-test-helpers";
 
 describe("a first message", () => {
@@ -242,6 +242,64 @@ describe("a first message", () => {
     if (how.includes("list")) expect(page()).toContain("That chat is open already");
   });
 
+  it.each(["says no there", "says no in the list", "leaves the chat"].flatMap((how) => (["first", "second"] as const).flatMap((lost) => [[how, "before", lost], [how, "after", lost]] as const)))(
+  "comes before a no or a goodbye when two pages have sent it: the person %s %s the %s try is lost", async (how, when, lost) => {
+    await open(`with=${server.ana.memberId}`);
+    const tries = { first: late(lost === "first" ? "lost" : null), second: late(lost === "second" ? "lost" : null) };
+    server.next = [tries.first.promise, tries.second.promise];
+    await send("Hello Ana");
+    const { chatId } = await write(server.world, server.ana, server.bo, "Hi Bo");
+    if (how.startsWith("leaves")) await run(server.world, server.bo, { kind: "accept", chatId });
+    await again();
+    await follow();
+    expect([...new Set(keysSent())]).toEqual([keysSent()[1]]);
+    if (how.includes("list")) {
+      await cleanup();
+      await openList("requests");
+    }
+    const words = how.startsWith("leaves") ? "Leave chat" : "Say no";
+    if (when === "after") await tries[lost].arrive();
+    await press(words);
+    await press(words);
+    if (when === "before") await tries[lost].arrive();
+    expect(server.sent.map(({ command }) => command.kind)).toEqual(["send", "send"]);
+    await (lost === "first" ? tries.second : tries.first).arrive();
+    expect(await chatsOfAna()).toEqual([how.startsWith("leaves") ? "closed: Hi Bo, Hello Ana" : "open: Hi Bo, Hello Ana"]);
+  });
+
+  it("goes with a block in the list too", async () => {
+    await open(`with=${server.ana.memberId}`);
+    server.next = ["lost", "lost"];
+    await send("Hello Ana");
+    await write(server.world, server.ana, server.bo, "Hi Bo");
+    await again();
+    await follow();
+    await cleanup();
+    await openList("requests");
+    expect(page()).toContain("a message of yours");
+    await press("Block or mute");
+    await pressInSheet("Block");
+    await pressInSheet("Close");
+    expect(page()).toContain("They are blocked");
+    expect([page()?.includes("of yours"), { ...sessionStorage }]).toEqual([false, {}]);
+  });
+
+  it("leads nobody else away who signs in on the page while its answer is on its way", async () => {
+    await open(`with=${server.ana.memberId}`);
+    let arrive: (answer: Response) => void = () => {};
+    server.next = [new Promise((done) => { arrive = done; })];
+    await send("Hello Ana");
+    const saved = await server.world.reader(server.bo.accountId).run(server.sent[0]);
+    server.signedIn = (await server.world.join({ displayName: "Cai" })).accountId;
+    await act(async () => window.dispatchEvent(new Event("terroir:session-changed")));
+    await settle();
+    await type("Dear Ana, this is Cai");
+    arrive(Response.json(saved.ok && saved.value));
+    await settle();
+    expect(await requestsOfAna()).toEqual(["Hello Ana"]);
+    expect([route.replace.mock.calls, field()?.value]).toEqual([[], "Dear Ana, this is Cai"]);
+  });
+
   it("is thrown away with a no in the list, which says so first", async () => {
     await open(`with=${server.ana.memberId}`);
     server.next = ["lost", "lost"];
@@ -423,6 +481,20 @@ describe("a first message", () => {
     await use("Send again");
     expect(focused()).toBe("You: Hello");
     expect(page()).toContain("They haven’t answered yet");
+  });
+
+  it.each(["got no answer", "was refused"])("says that the chat is gone when that happens just before another one takes its place, which %s", async (how) => {
+    const { chatId } = await write(server.world, server.bo, server.ana, "Helo");
+    await open(`id=${chatId}`);
+    await press("More about your message");
+    await press("Delete");
+    await type("Hello");
+    await server.world.block(server.ana, server.bo);
+    if (how.startsWith("got")) server.next = ["lost"];
+    await press("Send");
+    await again();
+    expect([outgoing(), field()]).toEqual([["You: Hello"], null]);
+    expect(page()).toContain("This chat isn’t there any more.");
   });
 
   it("can take its place also when the first answer to whether it may is lost, and says what leaving means then", async () => {

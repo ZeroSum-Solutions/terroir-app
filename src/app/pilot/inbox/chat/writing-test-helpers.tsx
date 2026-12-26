@@ -56,6 +56,14 @@ export const said = () => [...document.querySelectorAll('[role="status"].sr-only
 export const press = async (name: string) => { await click(button(name)); await settle(); };
 /** A press by the keyboard. */
 export const use = async (name: string) => { button(name).focus(); await press(name); };
+/** What a browser does to a button that is busy: the focus goes, and the page hears of it. */
+export const loseBusy = () => act(() => {
+  const one = document.activeElement as HTMLButtonElement;
+  if (!one.matches("button:disabled")) throw new Error("The focus is on nothing that is busy");
+  Object.defineProperty(one, "disabled", { value: false, configurable: true });
+  one.blur();
+  Reflect.deleteProperty(one, "disabled");
+});
 export const field = () => document.querySelector("textarea");
 export const type = (words: string) => typeInto(field(), words);
 export const send = async (words: string) => { await type(words); await press("Send"); };

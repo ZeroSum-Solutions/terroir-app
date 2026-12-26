@@ -6,7 +6,7 @@ import { cleanup, click } from "@/test/render";
 
 import { clearSetupStorage } from "../../setup/setup-api";
 import { alertText, button, run, settle, write } from "../inbox-test-helpers";
-import { addPhoto, again, atAna, buttons, chatsOfAna, field, focused, follows, goesOut, keysSent, late, messages, online, onItsWay, open, openList, outgoing, page, press, refusal, route, send, server, talk, tap, type, use } from "./writing-test-helpers";
+import { addPhoto, again, atAna, buttons, chatsOfAna, field, focused, follows, goesOut, keysSent, late, messages, online, onItsWay, open, openList, openWithClock, outgoing, page, press, refusal, route, send, server, talk, tap, type, use } from "./writing-test-helpers";
 
 describe("a connection that drops", () => {
   it("loses and doubles nothing: the same message goes again until there is an answer, and the next one waits for it", async () => {
@@ -75,9 +75,8 @@ describe("a connection that drops", () => {
       await press("Stop trying");
       await press("Throw it away");
       await second.arrive();
-      expect(page()).not.toContain("No answer yet");
-      await online();
-      expect(await atAna(chatId)).toEqual(["Two"]);
+      // It goes at once too.
+      expect([await atAna(chatId), page()?.includes("No answer yet")]).toEqual([["Two"], false]);
       return;
     }
     server.next = [first.promise, "lost"];
@@ -89,6 +88,21 @@ describe("a connection that drops", () => {
     await first.arrive();
     // It goes at once, and not when the one before it would have been tried again.
     expect(await atAna(chatId)).toEqual(["One", "Two"]);
+  });
+
+  it("doesn't wait longer for a message because of the one before it, which was thrown away", async () => {
+    const chatId = await talk();
+    const wait = await openWithClock(`id=${chatId}`);
+    const third = late("lost");
+    server.next = ["lost", "lost", third.promise, "lost"];
+    for (const words of ["One", "Two"]) { await type(words); await click(button("Send")); }
+    await wait(8_000);
+    for (const name of ["Stop trying", "Throw it away"]) await click(button(name));
+    await act(async () => void third.arrive());
+    await wait(100);
+    expect([keysSent().length, outgoing()]).toEqual([4, ["You: Two"]]);
+    await wait(2_100);
+    expect(await atAna(chatId)).toEqual(["Two"]);
   });
 
   it("says of one that is stopped before it went off that it wasn't sent", async () => {

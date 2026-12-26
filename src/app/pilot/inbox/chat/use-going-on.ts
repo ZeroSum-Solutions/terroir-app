@@ -12,6 +12,8 @@ function find(page: HTMLElement | null, goal: Goal): HTMLElement | null {
   return goal === "field" ? last("textarea") : last("[data-message], [data-outgoing]") ?? last("[data-heading]");
 }
 
+const placeOf = (control: Element) => ({ control, message: control.closest("[data-message], [data-outgoing]") });
+
 /**
  * Keeps somebody who uses the keyboard on the page. What has the focus often goes with what it did, or with what a read brings:
  * then they go on at the message that it was in, or at the newest one. The focus moves only while nothing else has it. `around`
@@ -36,16 +38,18 @@ export function useGoingOn() {
     // Nothing on it takes the focus while the account is checked. The page is drawn again after that.
     if (page.current?.closest("[inert]")) return;
     const { message } = on.current;
-    on.current = null;
+    // A sheet gives the focus back while the page is being drawn, and React says nothing of that.
+    const active = document.activeElement;
+    on.current = active !== null && page.current?.contains(active) ? placeOf(active) : null;
     if (focusIsFree(null)) (message instanceof HTMLElement && message.isConnected ? message : find(page.current, "newest"))?.focus({ preventScroll: true });
   });
 
   const around = {
     ref: page,
-    onFocus: ({ target }: FocusEvent) => { on.current = { control: target, message: target.closest("[data-message], [data-outgoing]") }; },
-    // Another window takes nothing away from here: the page goes on where it was. Nor does hiding the page while the account is
-    // checked. React says nothing of what it takes out itself.
-    onBlur: ({ target }: FocusEvent) => { if (document.activeElement !== target && !target.closest("[inert]")) on.current = null; },
+    onFocus: ({ target }: FocusEvent) => { on.current = placeOf(target); },
+    // The person has let go of it. Another window takes nothing away from here, and neither does hiding the page while the account
+    // is checked, or a button that is busy: the page goes on where it was. React says nothing of what it takes out itself.
+    onBlur: ({ target }: FocusEvent) => { if (document.activeElement !== target && !target.closest("[inert]") && !target.matches(":disabled")) on.current = null; },
   };
   return {
     page, around, retry,

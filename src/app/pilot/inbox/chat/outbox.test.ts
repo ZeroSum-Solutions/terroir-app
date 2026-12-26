@@ -12,7 +12,7 @@ const message = (text: string | null, more: Partial<Outgoing> = {}, photos: Outg
 /** The answer that one of them has arrived. */
 const ok = ({ operationKey, command }: Outgoing): Answered => {
   const sent = { ok: true, value: { version: 1, operationKey, replayed: false, kind: "send", chatId, messageId: crypto.randomUUID(), at: "2026-07-01T00:00:00.000Z", state: "open" } } as const;
-  return { operationKey, command, sent, outcome: outcomeOf(sent, false) };
+  return { accountId: me, operationKey, command, sent, outcome: outcomeOf(sent, false) };
 };
 const texts = (entries: readonly Outgoing[]) => entries.map(({ command }) => command.text);
 
@@ -58,7 +58,7 @@ describe("what waits in the tab", () => {
 
   it("says where something waits, and lets go of one that arrived late without touching the rest", () => {
     const [one, two] = [message("One", { tried: true }), message("Two")];
-    setOff(one.operationKey, Promise.resolve());
+    const isIn = setOff(one.operationKey, Promise.resolve());
     keepOutbox(me, chat, { draft: "", entries: [one, two] });
     keepOutbox(me, person, { draft: "only a draft", entries: [] });
     // Its answer is on its way. The one behind it never went off.
@@ -68,7 +68,8 @@ describe("what waits in the tab", () => {
     keepOutbox(me, chat, { draft: "", entries: [one] });
     expect(unsentPlaces(me)).toEqual([]);
     keepOutbox(me, chat, { draft: "typed since", entries: [one, two] });
-    answered(me, ok(one));
+    isIn();
+    answered(ok(one));
     expect(openOutbox(me, chat)).toEqual({ draft: "typed since", entries: [two] });
     expect(unsentPlaces(me)).toEqual([{ place: chat, how: "untried", words: "Two" }]);
     keepOutbox(me, chat, { draft: "", entries: [{ ...two, refused: REFUSED }] });
@@ -98,9 +99,9 @@ describe("what waits in the tab", () => {
   it("keeps a refusal that came after the page was left, wherever the message waits by then, and none once it has arrived", () => {
     const one = message("One", { tried: true });
     const sent = { ok: false, code: "INBOX_CLOSED", words: "Not now." } as const;
-    const refused = { ...one, sent, outcome: outcomeOf(sent, false) };
+    const refused = { ...one, accountId: me, sent, outcome: outcomeOf(sent, false) };
     keepOutbox(me, person, { draft: "a draft", entries: [one] });
-    answered(me, refused);
+    answered(refused);
     expect(openOutbox(me, person)).toEqual({ draft: "a draft", entries: [{ ...one, tried: false, refused: REFUSED }] });
     const box = { draft: "", entries: [{ ...one, sentAs: crypto.randomUUID() }] };
     expect(withOutcome(box, one.operationKey, refused.outcome!)).toEqual(box);

@@ -1,10 +1,11 @@
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 
+import { INBOX_PAGE } from "@/domains/pilot/inbox/port";
 import { click } from "@/test/render";
 
-import { button, run, write } from "../inbox-test-helpers";
-import { again, atAna, field, focused, late, messages, online, onItsWay, open, openWithClock, page, press, refusal, send, server, talk, type, use } from "./writing-test-helpers";
+import { button, pressInSheet, run, settle, write } from "../inbox-test-helpers";
+import { again, atAna, buttons, field, focused, late, loseBusy, messages, online, onItsWay, open, openWithClock, page, press, refusal, send, server, talk, type, use } from "./writing-test-helpers";
 
 const failure = () => new Response("<html>", { status: 502 });
 
@@ -46,6 +47,78 @@ describe("where the keyboard goes when a button goes", () => {
     expect(document.activeElement).toBe(opener);
     await again();
     expect(document.activeElement).toBe(opener);
+  });
+
+  it("goes on from the button of a closed sheet too, when its message is deleted later", async () => {
+    const chatId = await talk();
+    const { messageId } = await run(server.world, server.ana, { kind: "send", to: { kind: "chat", chatId }, text: "Hello", wine: null, photos: [] });
+    await open(`id=${chatId}`);
+    await use("More about the message from Ana");
+    const opener = button("Report this message");
+    vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) { this.removeAttribute("open"); opener.focus(); });
+    await use("Report this message");
+    await pressInSheet("Not now");
+    await again();
+    expect(document.activeElement).toBe(opener);
+    await run(server.world, server.ana, { kind: "delete", messageId });
+    await again();
+    expect(focused()).toMatch(/^Ana: This message was removed/);
+  });
+
+  it("takes nobody back who is somewhere else on the screen when a sheet has closed", async () => {
+    await open(`id=${await talk()}`);
+    const elsewhere = document.body.appendChild(document.createElement("button"));
+    vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) { this.removeAttribute("open"); elsewhere.focus(); });
+    await use("Block or mute");
+    await pressInSheet("Not now");
+    await again();
+    expect(document.activeElement).toBe(elsewhere);
+    elsewhere.remove();
+    await again();
+    expect(focused()).toBeNull();
+  });
+
+  it("goes on at the newest message when the chat goes while the person is asked if they want to leave it", async () => {
+    const chatId = await talk();
+    await run(server.world, server.ana, { kind: "send", to: { kind: "chat", chatId }, text: "Hello", wine: null, photos: [] });
+    await open(`id=${chatId}`);
+    await use("Leave chat");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Leave this chat?");
+    await server.world.block(server.ana, server.bo);
+    await again();
+    expect(focused()).toBe("Ana: Hello");
+  });
+
+  it.each(["Delete", "Leave chat", "Say no"])("goes on when a read shows that \"%s\" was saved before its answer comes, or without one", async (name) => {
+    const { chatId } = await write(server.world, server.ana, server.bo, "Hi Bo");
+    if (name !== "Say no") await run(server.world, server.bo, { kind: "accept", chatId });
+    const { messageId } = name !== "Delete" ? { messageId: null } : await run(server.world, server.bo, { kind: "send", to: { kind: "chat", chatId }, text: "Hello", wine: null, photos: [] });
+    await open(`id=${chatId}`);
+    await use(messageId ? "More about your message" : name);
+    const answer = late("lost");
+    server.next = [answer.promise];
+    await use(name);
+    loseBusy();
+    await run(server.world, server.bo, messageId ? { kind: "delete", messageId } : { kind: "leave", chatId });
+    await again();
+    const goal = messageId ? /^You: This message was removed/ : /^Ana: Hi Bo/;
+    expect(focused()).toMatch(goal);
+    await answer.arrive();
+    expect(focused()).toMatch(goal);
+  });
+
+  it("goes on at the message that was being read when the earliest ones have come, and their button has gone", async () => {
+    const chatId = await talk();
+    for (let index = 0; index < INBOX_PAGE + 3; index += 1) await run(server.world, server.ana, { kind: "send", to: { kind: "chat", chatId }, text: `Message ${index}`, wine: null, photos: [] });
+    await open(`id=${chatId}`);
+    let arrive = () => {};
+    server.nextRead = [new Promise((done) => { arrive = () => done(null); })];
+    await use("Show earlier messages");
+    loseBusy();
+    arrive();
+    await settle();
+    expect(buttons()).not.toContain("Show earlier messages");
+    expect(focused()).toBe("Ana: Message 3");
   });
 
   it("goes on at the message also when its button went while the page was hidden to check the account", async () => {

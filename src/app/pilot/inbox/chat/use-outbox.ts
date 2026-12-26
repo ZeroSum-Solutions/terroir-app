@@ -6,7 +6,7 @@ import { useLeaveGuard } from "../../setup/setup-api";
 import { sendInbox, type ResultOf } from "../inbox-api";
 import { useRecheckOnce } from "../use-inbox-list";
 import {
-  answered, asked, carryWords, doubt, EMPTY, keepOutbox, moveOutbox, onUnsentChange, openOutbox, outcomeOf, setOff, settled, toChange, withOutcome, type Outbox, type Outgoing,
+  answered, asked, carryWords, doubt, EMPTY, emptyPlace, keepOutbox, moveOutbox, onUnsentChange, openOutbox, outcomeOf, setOff, settled, toChange, withOutcome, type Outbox, type Outgoing,
   type Place, type SendCommand,
 } from "./outbox";
 
@@ -72,31 +72,34 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
   }, [accountId]);
   const mark = useCallback((operationKey: string, patch: Partial<Outgoing>) => change((now) => withOutcome(now, operationKey, patch)), [change]);
   const flush = useCallback(async () => {
+    const waitsFirst = () => current.current.entries.find(({ sentAs }) => sentAs === null);
     const mine = page.current;
     if (mine === null || running.current) return;
     clearTimeout(timer.current);
     running.current = true;
     for (;;) {
-      const first = current.current.entries.find(({ sentAs }) => sentAs === null);
+      const first = waitsFirst();
       if (!first || first.refused !== null || stands.current !== "there") break;
       const { operationKey, command } = first;
       const wasTried = first.tried;
       if (!wasTried) mark(operationKey, { tried: true });
       const answer = sendInbox({ version: 1, accountId, operationKey, command });
-      setOff(operationKey, answer);
+      const isIn = setOff(operationKey, answer);
       const sent = await answer;
+      isIn();
       const outcome = outcomeOf(sent, wasTried);
       // Without a clear answer it stays in the tab's storage, and the next page sends it again with the same key.
-      answered(accountId, { operationKey, command, sent, outcome });
+      answered({ accountId, operationKey, command, sent, outcome });
       if (page.current !== mine) return;
       recheck(sent.ok ? null : sent.code);
       setStuck(outcome === null ? operationKey : null);
-      if (sent.ok) tries.current = 0;
-      if (outcome === null) {
+      // One that was thrown away meanwhile holds nothing up.
+      if (outcome === null && waitsFirst()?.operationKey === operationKey) {
         timer.current = setTimeout(() => void flushLater.current(), AGAIN_AFTER_MS[Math.min(tries.current, AGAIN_AFTER_MS.length - 1)]);
         tries.current += 1;
         break;
       }
+      tries.current = 0;
     }
     running.current = false;
   }, [accountId, mark, recheck]);
@@ -105,7 +108,8 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
 
   // Every answer is heard here, also the one to a message that went off before its page was left and opened again.
   useEffect(() => onUnsentChange((answer) => {
-    if (answer === null) return;
+    // Somebody else may have signed in since, on the page of the same person.
+    if (answer?.accountId !== accountId) return;
     const { operationKey, command, sent, outcome } = answer;
     const isKept = current.current.entries.some((entry) => entry.operationKey === operationKey);
     // One that the person has taken out since has arrived all the same, and the page has to show it.
@@ -114,7 +118,7 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
     if (outcome !== null && (isKept || isFromHere)) told.current(sent.ok ? sent.value : null);
     // What waits behind it can go now.
     if (outcome !== null) void flush();
-  }), [mark, flush]);
+  }), [accountId, mark, flush]);
 
   useEffect(() => {
     page.current = {};
@@ -161,7 +165,11 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
       const one = current.current.entries.find((entry) => entry.operationKey === operationKey);
       if (one) change((now) => toChange(now, one));
     },
-    clear: () => change(() => EMPTY),
+    clear: () => {
+      change(() => EMPTY);
+      // The list may be open by now, when what this follows was answered late.
+      emptyPlace(accountId, where.current);
+    },
     shown: useCallback((messageIds) => {
       const isShown = ({ sentAs }: Outgoing) => sentAs !== null && messageIds.includes(sentAs);
       if (current.current.entries.some(isShown)) change(({ draft, entries }) => ({ draft, entries: entries.filter((one) => !isShown(one)) }));

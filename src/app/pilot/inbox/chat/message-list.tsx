@@ -128,10 +128,10 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
     const first = list.current?.querySelector<HTMLElement>("[data-message]");
     if (!put || !first) return;
     const top = first.getBoundingClientRect().top;
+    // The button will be above the older messages, or gone.
+    if (focusIsFree(above.current, list.current)) first.focus({ preventScroll: true });
     flushSync(put);
     window.scrollBy({ top: first.getBoundingClientRect().top - top, behavior: "instant" });
-    // The button is above the older messages now, or gone.
-    if (focusIsFree(above.current, list.current)) first.focus({ preventScroll: true });
   }
 
   /** Goes to what came, and on from there: the button goes. When not all of it fits on the screen, the first one stands at the top. */

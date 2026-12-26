@@ -13,6 +13,7 @@ import { SignedInOnly } from "../../safety/signed-in-only";
 import { readInbox } from "../inbox-api";
 import inbox from "../inbox.module.css";
 import { nameOf, writeHref } from "../inbox-words";
+import { onceClosed } from "../once-closed";
 import { RequestAnswer } from "../request-answer";
 import { stops, Stopped } from "../stopped";
 import { useWhileHere } from "../use-inbox-command";
@@ -128,10 +129,10 @@ function Open({ chatId, accountId, check, isLed, onMade }: OpenProps) {
   };
   /** The same after an answer that may be slow. A sheet that was opened since would go too, with what is typed in it. */
   const answeredSo = (list: string) => {
-    const sheet = page.current?.querySelector("dialog[open]");
+    const sheet = page.current?.querySelector<HTMLDialogElement>("dialog[open]");
     if (!sheet) return leaveTo(list);
     outbox.clear();
-    sheet.addEventListener("close", () => leaveTo(list), { once: true });
+    onceClosed(sheet, () => leaveTo(list));
   };
   // A chat that is read again by itself can put another button under the finger. The place to write keeps its own place, and a
   // press on Send must not be lost.
@@ -166,8 +167,8 @@ function Open({ chatId, accountId, check, isLed, onMade }: OpenProps) {
   const mode = !canWrite ? null : chat.state === "open" ? "at_once" : entries.length > 0 ? null : "as_request";
   const canCarry = chat.state === "closed" && !gone && chat.other.state === "member";
   // Another first message is on its way, and says itself how it stands.
-  const stands = showsNone && entries.length > 0 ? null : gone ? "This chat isn’t there any more. What you see stays until you close the page, so you can still report a message."
-    : showsNone && askAgain === "unreachable" ? "You can’t write to them now."
+  const stands = gone ? "This chat isn’t there any more. What you see stays until you close the page, so you can still report a message."
+    : showsNone && entries.length > 0 ? null : showsNone && askAgain === "unreachable" ? "You can’t write to them now."
       : chat.state === "closed" && held.messages.length === 0 ? "You can’t write in this chat now." : STANDS[chat.state];
   const foot = (
     <>
