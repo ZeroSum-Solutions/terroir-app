@@ -7,7 +7,7 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { recheckAccount } from "@/lib/pilot/page-account";
 
 import { finishRequestKey, requestKeyFor } from "../setup/setup-api";
-import { sendClubs, type Refused, type Sent } from "./clubs-api";
+import { answerTo, sendClubs, type Refused, type Sent } from "./clubs-api";
 
 export type ClubsSender = ReturnType<typeof useClubsCommand>;
 type Screen = {
@@ -21,6 +21,8 @@ export type ClubChange = Extract<ClubsCommand, { kind: "start_club" | "save_club
 export const isClubChange = (command: ClubsCommand): command is ClubChange => command.kind === "start_club" || command.kind === "save_club";
 /** Where its key is kept in this tab. Each club has its own place, or changing one would lose the key of another. */
 const slotOf = (command: ClubChange) => (command.kind === "start_club" ? "club:new" : `club:${command.clubId}`);
+/** The answer to one that was sent by a form that has gone since. Null once it has come. */
+export const answerOnItsWay = (accountId: string, command: ClubChange) => answerTo(requestKeyFor(accountId, slotOf(command), command));
 
 /**
  * Sends one command at a time. Starting and changing a club keep their key after an answer that never came, also when the page
@@ -39,8 +41,11 @@ export function useClubsCommand(accountId: string, { shows, reread, check }: Scr
   const isUnknown = failed?.refused.code === "unknown";
   if (isUnknown && shows != null && shows !== failed.shows) setFailed({ refused: LOOKED_AGAIN, shows, check });
 
-  /** Null for a second press, which can come before the button is drawn as busy. `isAgain`: it was sent before, without a clear answer. */
-  async function send(command: ClubsCommand, { isAgain }: { isAgain?: boolean } = {}): Promise<Sent<ClubsResult> | null> {
+  /**
+   * Null for a second press, which can come before the button is drawn as busy. `isAgain`: it was sent before, without a clear
+   * answer. `onItsWay`: its answer, when a page before this one sent it.
+   */
+  async function send(command: ClubsCommand, { isAgain, onItsWay }: { isAgain?: boolean; onItsWay?: Promise<Sent<ClubsResult>> | null } = {}): Promise<Sent<ClubsResult> | null> {
     if (sending.current) return null;
     sending.current = true;
     const slot = isClubChange(command) ? slotOf(command) : null, text = JSON.stringify(command);
@@ -48,7 +53,7 @@ export function useClubsCommand(accountId: string, { shows, reread, check }: Scr
     if (slot !== null) open.current = { text, operationKey };
     setBusy(command);
     setFailed(null);
-    const sent = await sendClubs({ version: 1, accountId, operationKey, command }, isAgain);
+    const sent = await (onItsWay ?? sendClubs({ version: 1, accountId, operationKey, command }, isAgain));
     sending.current = false;
     setBusy(null);
     if (slot !== null && (sent.ok || !sent.unclear)) {

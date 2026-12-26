@@ -48,6 +48,7 @@ async function refusedWith(response: Response, isRead: boolean): Promise<Refused
 
 /** The answers that are on their way, by the key of the command. */
 const awaited = new Map<string, Promise<Sent<ClubsResult>>>();
+export const answerTo = (operationKey: string) => awaited.get(operationKey) ?? null;
 /** Ends once every command has its answer that is on its way now. Null when there is none. */
 export const allAnswered = () => (awaited.size === 0 ? null : Promise.allSettled([...awaited.values()]));
 /** Never throws. The same command again, while it is on its way, isn't sent twice: it hears the same answer. `isAgain`: an earlier try had no clear answer. */

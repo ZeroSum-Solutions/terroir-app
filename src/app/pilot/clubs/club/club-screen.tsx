@@ -23,12 +23,14 @@ import { useClubsCommand } from "../use-clubs-command";
 import { useClubsRead, type ClubsReading } from "../use-clubs-read";
 import { useLastDone } from "../use-last-done";
 import { PersonName } from "./person-name";
+import { StartClub } from "./write-club";
 import { YourPlace } from "./your-place";
 
-/** One club, by the `id` in the address. */
+/** One club, by the `id` in the address, or without an id a form for a new club. */
 export function ClubScreen() {
   const clubId = useSearchParams()?.get("id") ?? null;
-  if (clubId === null || !clubsQuerySchema.safeParse({ view: "club", clubId }).success) {
+  if (clubId === null) return <ClubsReader isForm>{(accountId, check) => <StartClub key={accountId} accountId={accountId} check={check} />}</ClubsReader>;
+  if (!clubsQuerySchema.safeParse({ view: "club", clubId }).success) {
     return <div className="grid gap-md"><h1 className="font-serif">Club</h1><p className="text-control">This link doesn’t lead to a club.</p><AllClubs /></div>;
   }
   return <ClubsReader>{(accountId, check) => <Club key={`${accountId} ${clubId}`} clubId={clubId} accountId={accountId} check={check} />}</ClubsReader>;

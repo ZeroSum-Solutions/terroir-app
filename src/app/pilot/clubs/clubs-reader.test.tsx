@@ -5,13 +5,13 @@ import { mount } from "@/test/render";
 
 import type { Refused } from "./clubs-api";
 import { ClubsProblem, ClubsReader } from "./clubs-reader";
-import { alertText, bo, buttons, comeBack, cy, eachTest, focused, goTo, loseAccount, press, settle, signIn } from "./clubs-test-helpers";
+import { alertText, bo, buttons, comeBack, cy, eachTest, focused, goTo, link, loseAccount, press, settle, signIn } from "./clubs-test-helpers";
 
 const here = eachTest();
 
 describe("whose page it is", () => {
-  const open = async () => {
-    await mount(<main><h1 tabIndex={-1}>Clubs</h1><ClubsReader>{(accountId, check) => <div key={accountId}><output>{`${accountId} ${check}`}</output><input /></div>}</ClubsReader></main>);
+  const open = async (isForm = false) => {
+    await mount(<main><h1 tabIndex={-1}>Clubs</h1><ClubsReader isForm={isForm}>{(accountId, check) => <div key={accountId}><output>{`${accountId} ${check}`}</output><input /></div>}</ClubsReader></main>);
     await settle();
   };
   const typed = () => document.querySelector("input")?.value;
@@ -65,6 +65,21 @@ describe("whose page it is", () => {
     loseAccount();
     await signIn(here.server, cy);
     expect([shown(), typed()]).toEqual([null, undefined]);
+  });
+
+  it("says to somebody who may have typed that it is kept, also when they were signed out", async () => {
+    await open(true);
+    const back = loseAccount();
+    await comeBack();
+    expect(alertText()).toBe("We can’t show which account is signed in right now. Anything you typed is still here.");
+    back();
+    here.server.signedIn = null;
+    await press("Try again");
+    expect([shown(), alertText(), link("Sign in") !== null]).toEqual(["null 2", "You were signed out. Sign in again, and the words you typed are here. Photos may have to be added again.", true]);
+    await comeBack();
+    expect(alertText()).toContain("You were signed out.");
+    await signIn(here.server, bo);
+    expect([shown(), alertText()]).toEqual([`${bo} 4`, null]);
   });
 
   it("says that somebody was signed out, but not to a visitor", async () => {

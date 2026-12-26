@@ -22,9 +22,9 @@ const WHO = "We can’t show which account is signed in right now.";
  * Shows its content for whoever reads the page: the account that the server names, or null for a visitor. `check` grows each
  * time the server has answered, so that what stands below is read again too. While that is asked again, or has no answer, a
  * visitor's page stays as it is, because nothing on it is anybody's. A signed-in person's page is out of sight, and keeps what
- * was typed and what was sent.
+ * was typed and what was sent. `isForm`: something can be typed on it.
  */
-export function ClubsReader({ children }: { children: (accountId: string | null, check: number) => ReactNode }) {
+export function ClubsReader({ isForm = false, children }: { isForm?: boolean; children: (accountId: string | null, check: number) => ReactNode }) {
   const { state, session, reload } = useSignedInAccount();
   const [seen, setSeen] = useState<{ state: typeof state; count: number; session: number; who?: string | null; hasEnded: boolean }>({ state, count: 0, session, hasEnded: false });
   if (seen.state !== state && (state.kind === "ready" || state.kind === "signed-out")) {
@@ -42,11 +42,11 @@ export function ClubsReader({ children }: { children: (accountId: string | null,
   }, [isKnown]);
 
   if (typeof who === "string") {
-    const held = state.kind === "ready" ? null : { message: isLost ? WHO : null };
+    const held = state.kind === "ready" ? null : { message: isLost ? WHO + (isForm ? " Anything you typed is still here." : "") : null };
     return <HeldScreen held={held} onRetry={reload}><LastPress>{children(who, seen.count)}</LastPress></HeldScreen>;
   }
   const problem = isLost ? <ClubsProblem problem={{ code: "unknown", words: WHO }} onRetry={() => { again.current = !isKnown; reload(); }} />
-    : seen.hasEnded && who === null ? <ClubsProblem problem={{ code: "SETUP_AUTH_REQUIRED", words: "You were signed out. Sign in again to go on." }} /> : null;
+    : seen.hasEnded && who === null ? <ClubsProblem problem={{ code: "SETUP_AUTH_REQUIRED", words: `You were signed out. ${isForm ? "Sign in again, and the words you typed are here. Photos may have to be added again." : "Sign in again to go on."}` }} /> : null;
   if (who === undefined) return problem ?? <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>;
   return <>{problem ? <div className="mb-lg">{problem}</div> : null}<LastPress>{children(null, seen.count)}</LastPress></>;
 }
@@ -58,6 +58,8 @@ const WAYS: Partial<Record<Refused["code"], Way>> = {
   PEOPLE_CONSENT_NEEDED: { href: "/pilot/people/me", words: "Open your profile" },
   [AGE_NEEDED]: { href: "/pilot/age", words: "Confirm your age" },
 };
+/** The person has to do something about their account first, on another page. */
+export const needsAccount = ({ code }: Pick<Refused, "code">) => WAYS[code] !== undefined;
 
 /** Why something wasn't shown or saved, with the way on where there is one. */
 export function ClubsProblem({ problem: { code, words }, onRetry, of, pressed = onRetry === undefined }: {
