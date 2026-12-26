@@ -1,18 +1,25 @@
 import sharp from "sharp";
 
-import { isAnimatedPhoto } from "@/adapters/pilot/collection-photo";
 import type { MediaAnswer, MediaRefusalCode } from "@/domains/pilot/media/port";
+import { jpegParts, pngParts } from "./picture-parts";
 
 /**
  * Writes an uploaded photo again as WebP, so the stored file holds the picture and nothing else: no location, camera
- * data, comment or bytes after the end. The file as sent is never stored.
+ * data, comment, bytes after the end or colours under a transparent part. The file as sent is never stored.
  */
 
 /** Enough for a phone screen at full zoom, at about 0.1 to 0.3 MB for a photo. */
 export const STORED_MAX_SIDE = 2048;
-/** Takes the 50-megapixel photos that phones make. A larger one needs too much memory to open. */
+/** Takes the 50-megapixel photos that phones make. */
 export const SOURCE_MAX_PIXELS = 64_000_000;
-/** How many photos one server process opens at the same time. A large one can need 175 MB. */
+/** Takes the panoramas that phones make. Several whole rows are held at once, so a few very long ones would take gigabytes. */
+export const SOURCE_MAX_SIDE = 16_384;
+/**
+ * The most memory for the opened photo. One that is turned, interlaced or progressive is held whole. This is what the largest
+ * plain photo takes. A small file can ask for far more, with transparency, 16 bits a colour or a progressive JPEG.
+ */
+export const SOURCE_MAX_MEMORY = SOURCE_MAX_PIXELS * 3;
+/** How many photos one server process opens at the same time. The memory that each can take sets this number. */
 export const AT_ONCE = 2;
 
 export type RewrittenPhoto = { bytes: Uint8Array; width: number; height: number };
@@ -34,6 +41,13 @@ function kindOf(file: Uint8Array): "jpeg" | "png" | "webp" | "heic" | null {
   return !brands.includes("avif") && !brands.includes("avis") && brands.some((brand) => HEIF_BRANDS.includes(brand)) ? "heic" : null;
 }
 
+/** Whether opening this photo would take too much, by its header alone. */
+async function isTooLarge(picture: Uint8Array): Promise<boolean> {
+  const { width, height, channels, depth, format, isProgressive } = await sharp(picture, { limitInputPixels: false }).metadata();
+  const bytesEach = channels * (depth === "ushort" || (format === "jpeg" && isProgressive) ? 2 : 1);
+  return Math.max(width, height) > SOURCE_MAX_SIDE || width * height > SOURCE_MAX_PIXELS || width * height * bytesEach > SOURCE_MAX_MEMORY;
+}
+
 let open = 0;
 
 export async function rewritePhoto(file: Uint8Array): Promise<MediaAnswer<RewrittenPhoto>> {
@@ -43,14 +57,15 @@ export async function rewritePhoto(file: Uint8Array): Promise<MediaAnswer<Rewrit
   if (open >= AT_ONCE) return refuse("MEDIA_BUSY");
   open += 1;
   try {
-    // Reads the header alone, so the limit is checked before anything is opened.
-    const { width, height, pages = 1 } = await sharp(file, { limitInputPixels: false }).metadata();
-    if (width * height > SOURCE_MAX_PIXELS) return refuse("MEDIA_FILE_TOO_MANY_PIXELS");
-    if (pages > 1 || (kind === "png" && isAnimatedPhoto(file, "image/png"))) return refuse("MEDIA_FILE_MOVING");
+    const picture = kind === "jpeg" ? jpegParts(file) : kind === "png" ? pngParts(file) : file;
+    if ("refusal" in picture) return refuse(picture.refusal);
+    if (await isTooLarge(picture)) return refuse("MEDIA_FILE_TOO_MANY_PIXELS");
+    if (((await sharp(picture).metadata()).pages ?? 1) > 1) return refuse("MEDIA_FILE_MOVING");
     // Some phones write files that only cause a warning. A file that is cut off is an error.
-    const { data, info } = await sharp(file, { limitInputPixels: SOURCE_MAX_PIXELS, failOn: "error" })
-      .timeout({ seconds: 10 })
+    const { data, info } = await sharp(picture, { limitInputPixels: SOURCE_MAX_PIXELS, failOn: "error" })
+      .timeout({ seconds: 10 }) // Doesn't count the time to open or turn a photo. The limits above bound that.
       .autoOrient()
+      .flatten({ background: "#ffffff" })
       .resize({ width: STORED_MAX_SIDE, height: STORED_MAX_SIDE, fit: "inside", withoutEnlargement: true })
       .webp({ quality: 82 })
       .toBuffer({ resolveWithObject: true });

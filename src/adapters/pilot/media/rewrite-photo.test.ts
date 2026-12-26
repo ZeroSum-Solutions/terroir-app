@@ -1,9 +1,11 @@
 // @vitest-environment node
+import { crc32 } from "node:zlib";
 import sharp from "sharp";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { MEDIA_MAX_BYTES, MEDIA_MAX_SIDE } from "@/domains/pilot/media/port";
-import { AT_ONCE, rewritePhoto, SOURCE_MAX_PIXELS, STORED_MAX_SIDE } from "./rewrite-photo";
+import { JPEG_MAX_PASSES } from "./picture-parts";
+import { AT_ONCE, rewritePhoto, SOURCE_MAX_SIDE, STORED_MAX_SIDE } from "./rewrite-photo";
 
 const refusal = async (file: Uint8Array) => {
   const answer = await rewritePhoto(file);
@@ -24,6 +26,19 @@ const halves = async () => {
   const blue = await sharp({ create: { width: 40, height: 40, channels: 3, background: "#0000ff" } }).png().toBuffer();
   return sharp({ create: { width: 80, height: 40, channels: 3, background: "#ff0000" } }).composite([{ input: blue, left: 40, top: 0 }]);
 };
+
+const noise = (width: number, height: number) =>
+  sharp({ create: { width, height, channels: 3, background: "#000", noise: { type: "gaussian", mean: 128, sigma: 60 } } });
+/** A small PNG whose header names another size, depth and kind of colour. */
+function claiming(width: number, height: number, depth = 8, colours = 2) {
+  const file = Buffer.from(png);
+  file.writeUInt32BE(width, 16);
+  file.writeUInt32BE(height, 20);
+  file[24] = depth;
+  file[25] = colours;
+  file.writeUInt32BE(crc32(file.subarray(12, 29)), 29);
+  return file;
+}
 
 let jpeg: Buffer, png: Buffer, webp: Buffer;
 beforeAll(async () => {
@@ -67,14 +82,30 @@ describe("a photo that can be stored", () => {
     expect([wide.width, wide.height]).toEqual([STORED_MAX_SIDE, 41]);
     const line = await rewritten(await flat(9000, 1).png().toBuffer());
     expect([line.width, line.height]).toEqual([STORED_MAX_SIDE, 1]);
+    const tall = await rewritten(await flat(100, 5000).png().toBuffer());
+    expect([tall.width, tall.height]).toEqual([41, STORED_MAX_SIDE]);
     expect(STORED_MAX_SIDE).toBeLessThanOrEqual(MEDIA_MAX_SIDE);
   });
 
-  it("stays far below the size limit at its worst, which is noise", async () => {
-    const noise = await sharp({ create: { width: 1024, height: 1024, channels: 3, background: "#000", noise: { type: "gaussian", mean: 128, sigma: 60 } } })
-      .png().toBuffer();
-    const largest = (await rewritten(noise)).bytes.length * (STORED_MAX_SIDE / 1024) ** 2;
-    expect(largest).toBeLessThan(MEDIA_MAX_BYTES / 2);
+  it("keeps its detail, and stays far below the size limit at its worst, which is noise", async () => {
+    const largest = (await rewritten(await noise(1024, 1024).png().toBuffer())).bytes.length * (STORED_MAX_SIDE / 1024) ** 2;
+    expect(largest).toBeGreaterThan(2_300_000); // a lower quality ruins every photo for good, because the file as sent is gone
+    expect(largest).toBeLessThan(MEDIA_MAX_BYTES / 3);
+  });
+
+  it("gets a white ground where it is transparent, so nobody can bring back what was rubbed out", async () => {
+    const rubbed = Buffer.alloc(64 * 64 * 4);
+    for (let pixel = 0; pixel < 64 * 64; pixel += 1) rubbed.set([pixel % 7 < 3 ? 255 : 0, 0, 0, pixel % 64 < 32 ? 255 : 0], pixel * 4);
+    const { bytes } = await rewritten(await sharp(rubbed, { raw: { width: 64, height: 64, channels: 4 } }).png().toBuffer());
+    const { data, info } = await sharp(bytes).raw().toBuffer({ resolveWithObject: true });
+    expect(info.channels).toBe(3);
+    const right = [...data].filter((_, index) => Math.floor(index / 3) % 64 >= 40);
+    expect(Math.min(...right)).toBeGreaterThan(245);
+  });
+
+  it("may be as large as phones make them: 50 megapixels, or a long panorama", async () => {
+    expect(await rewritten(await flat(8160, 6144).jpeg().toBuffer())).toMatchObject({ width: STORED_MAX_SIDE, height: 1542 });
+    expect(await rewritten(await flat(SOURCE_MAX_SIDE, 1000).jpeg().toBuffer())).toMatchObject({ width: STORED_MAX_SIDE, height: 125 });
   });
 
   it("may cause a warning, as files from some phones do", async () => {
@@ -111,14 +142,19 @@ describe("a file that is refused", () => {
     expect(await refusal(Buffer.concat([png.subarray(0, 33), control, png.subarray(33)]))).toBe("MEDIA_FILE_MOVING");
   });
 
-  it("has too many pixels, which its header tells before it is opened", async () => {
-    const huge = Buffer.from(png);
-    huge.writeUInt32BE(50_000, 16);
-    huge.writeUInt32BE(50_000, 20);
-    const crc = (await import("node:zlib")).crc32(huge.subarray(12, 29));
-    huge.writeUInt32BE(crc, 29);
-    expect(await refusal(huge)).toBe("MEDIA_FILE_TOO_MANY_PIXELS");
-    expect(SOURCE_MAX_PIXELS).toBeGreaterThan(8160 * 6144); // what a 50-megapixel phone makes
+  it("would take too much memory, which its header tells before it is opened", async () => {
+    const tooMany = [
+      claiming(8001, 8000, 8, 0), claiming(8001, 8000), claiming(50_000, 50_000),
+      claiming(SOURCE_MAX_SIDE + 1, 1), claiming(1, SOURCE_MAX_SIDE + 1), // whole rows are held at once
+      claiming(5000, 5000, 16, 6), claiming(7000, 7000, 8, 6), // 8 and 4 bytes a pixel
+      await flat(5700, 5700).jpeg({ progressive: true }).toBuffer(), // held whole, at 2 bytes a colour
+    ];
+    for (const file of tooMany) expect(await refusal(file)).toBe("MEDIA_FILE_TOO_MANY_PIXELS");
+    // Just below each limit the header is fine, and only then the rest of the file is looked at.
+    for (const file of [claiming(8000, 8000), claiming(SOURCE_MAX_SIDE, 1), claiming(4890, 4890, 16, 6), claiming(6920, 6920, 8, 6)]) {
+      expect(await refusal(file)).toBe("MEDIA_FILE_DAMAGED");
+    }
+    expect(await refusal(await flat(5700, 5700).jpeg().toBuffer())).toBeNull();
   });
 
   it("is damaged or cut off", async () => {
@@ -126,9 +162,39 @@ describe("a file that is refused", () => {
       expect(await refusal(file.subarray(0, Math.floor(file.length / 2)))).toBe("MEDIA_FILE_DAMAGED");
       expect(await refusal(file.subarray(0, 24))).toBe("MEDIA_FILE_DAMAGED");
     }
+    const whole = await noise(400, 300).jpeg().toBuffer(); // cut inside the picture, where a decoder can fill in the rest
+    expect(await refusal(whole)).toBeNull();
+    expect(await refusal(whole.subarray(0, Math.floor(whole.length * 0.9)))).toBe("MEDIA_FILE_DAMAGED");
+  });
+
+  it("is a JPEG with far more passes than any camera writes, which could keep the server busy for minutes", async () => {
+    const part = (mark: number, ...body: number[]) => Buffer.from([0xff, mark, 0, body.length + 2, ...body]);
+    /** A grey square of 8 pixels that is valid, but sends each bit of each part of its pattern in a pass of its own. */
+    const square = (passes: number) => Buffer.concat([
+      Buffer.from([0xff, 0xd8]), part(0xdb, 0, ...Array<number>(64).fill(1)), part(0xc2, 8, 0, 8, 0, 8, 1, 1, 0x11, 0),
+      ...[0x00, 0x10].map((table) => part(0xc4, table, 1, ...Array<number>(16).fill(0))),
+      ...Array.from({ length: passes }, (_, index) => {
+        const [step, bit] = [Math.ceil(index / 14), 13 - ((index + 13) % 14)];
+        return Buffer.concat([part(0xda, 1, 1, 0, step, step, index === 0 ? 0 : bit === 13 ? 13 : ((bit + 1) << 4) | bit), Buffer.from([0x7f])]);
+      }),
+      Buffer.from([0xff, 0xd9]),
+    ]);
+    expect((await sharp(square(500), { failOn: "warning" }).toBuffer({ resolveWithObject: true })).info).toMatchObject({ width: 8, height: 8 });
+    expect([await refusal(square(JPEG_MAX_PASSES)), await refusal(square(JPEG_MAX_PASSES + 1))]).toEqual([null, "MEDIA_FILE_DAMAGED"]);
+  });
+
+  it("takes too long, which may be the server's fault, so it can be sent again", async () => {
+    const work = vi.spyOn(Object.getPrototypeOf(sharp(jpeg)), "toBuffer").mockRejectedValueOnce(new Error("timeout: 1% complete"));
+    try {
+      expect(await refusal(jpeg)).toBe("MEDIA_BUSY");
+    } finally {
+      work.mockRestore();
+    }
+    expect(await refusal(jpeg)).toBeNull();
   });
 
   it("arrives while enough others are being prepared, and can be sent again after them", async () => {
+    expect(AT_ONCE).toBeLessThanOrEqual(2); // each can take about 240 MB
     const answers = await Promise.all(Array.from({ length: AT_ONCE + 1 }, () => refusal(jpeg)));
     expect(answers).toEqual([...Array(AT_ONCE).fill(null), "MEDIA_BUSY"]);
     expect(await refusal(jpeg.subarray(0, 24))).toBe("MEDIA_FILE_DAMAGED");

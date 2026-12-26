@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  attachedPhotosSchema, deleteRequestSchema, isMediaRefusal, matchMediaReceipt, MEDIA_DESCRIPTION_MAX,
+  attachedPhotosSchema, deleteRequestSchema, isMediaRefusal, matchMediaReceipt, mediaRemovalsSchema, MEDIA_REMOVALS_MAX, MEDIA_DESCRIPTION_MAX,
   MEDIA_MAX_BYTES, MEDIA_MAX_PER_ITEM, MEDIA_MAX_SIDE, MEDIA_PAGE_LIMIT, MEDIA_REFUSALS, MEDIA_RIGHTS_VERSION, mediaObjectName, mediaQuerySchema,
   ownPhotosSchema, photoDescriptionSchema, shownPhotosSchema, storedFileSchema, uploadReceiptSchema, uploadRequestSchema, uploadStartSchema,
 } from "./port";
@@ -53,17 +53,19 @@ describe("what a person sends", () => {
 describe("photos on an item", () => {
   const photo = (n: number, description: string | null = null) => ({ mediaId: id(n), description });
 
-  it("keeps the order and accepts an empty list", () => {
-    expect(attachedPhotosSchema.parse([photo(3), photo(1)]).map((entry) => entry.mediaId)).toEqual([id(3), id(1)]);
-    expect(attachedPhotosSchema.parse([])).toEqual([]);
+  it("keeps the order, accepts empty lists and asks what the person was shown", () => {
+    expect(attachedPhotosSchema.parse({ photos: [photo(3), photo(1)], shown: [] }).photos.map((entry) => entry.mediaId)).toEqual([id(3), id(1)]);
+    expect(attachedPhotosSchema.parse({ photos: [], shown: [id(1)] })).toEqual({ photos: [], shown: [id(1)] });
+    for (const list of [null, [], { photos: [] }, { shown: [] }]) expect(attachedPhotosSchema.safeParse(list).success).toBe(false);
   });
 
   it("refuses the same photo twice and more than the most, sent or shown", () => {
     const many = Array.from({ length: MEDIA_MAX_PER_ITEM + 1 }, (_, n) => photo(n));
     const show = (photos: object[]) => shownPhotosSchema.safeParse(photos.map((entry) => ({ ...entry, width: 800, height: 600 }))).success;
-    expect(attachedPhotosSchema.safeParse(many.slice(1)).success && show(many.slice(1))).toBe(true);
+    const send = (photos: object[]) => attachedPhotosSchema.safeParse({ photos, shown: [] }).success;
+    expect(send(many.slice(1)) && show(many.slice(1))).toBe(true);
     for (const list of [many, [photo(1), photo(2), photo(1, "Again")]]) {
-      expect(attachedPhotosSchema.safeParse(list).success || show(list)).toBe(false);
+      expect(send(list) || show(list)).toBe(false);
     }
   });
 
@@ -122,6 +124,13 @@ describe("receipts", () => {
     expect(storedFileSchema.safeParse({ ...file, width: MEDIA_MAX_SIDE + 1 }).success).toBe(false);
     expect(storedFileSchema.safeParse({ ...file, height: 0 }).success).toBe(false);
     expect(uploadReceiptSchema.safeParse({ ...uploaded, photo: { ...uploaded.photo, width: 1.5 } }).success).toBe(false);
+  });
+});
+
+describe("removing files", () => {
+  it("names photos by id, up to a hundred at a time", () => {
+    const ids = Array.from({ length: MEDIA_REMOVALS_MAX + 1 }, (_, n) => id(n));
+    expect([[], ids.slice(1), ids, ["photo.webp"]].map((list) => mediaRemovalsSchema.safeParse(list).success)).toEqual([true, true, false, false]);
   });
 });
 

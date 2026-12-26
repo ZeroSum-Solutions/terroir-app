@@ -62,6 +62,7 @@ describe("schema snapshot", () => {
         writeFileSync(join(root, OUT), "stale");
         const result = runBounded(process.execPath, [script], BUILDER_BOUND_MS, { cwd: root });
         expect(result.stderr).toBe("");
+        expect(result.status, script).toBe(0);
         expect(readFileSync(join(root, OUT), "utf8"), script).toBe("-- === 0001_a.sql ===\nselect 1;\n");
       }
     } finally {

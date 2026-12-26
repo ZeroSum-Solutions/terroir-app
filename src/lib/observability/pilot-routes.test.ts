@@ -42,6 +42,9 @@ const BODY: Record<string, string> = {
   "POST session/recovery/password": JSON.stringify({ tokenHash: TOKEN_HASH, password: "synthetic", confirm: "synthetic" }),
 };
 
+/** The consumer routes, which may answer "not ready" until their lane connects them. No other route may. */
+const CONSUMER = new Set(["age", "bottles", "clubs", "feed", "inbox", "label", "learn", "market", "media", "people", "producers", "reviews", "safety", "storage", "story", "wines"]);
+
 async function answer(incoming: IncomingMessage): Promise<Response> {
   const url = new URL(incoming.url ?? "/", "http://terroir.test");
   const route = url.pathname.replace("/api/pilot/", "").replace(ID, "[id]");
@@ -82,12 +85,14 @@ describe("every pilot route", () => {
         { method, ...(method === "POST" ? { body: BODY[key] ?? SESSION } : {}) });
       expect(response.status, `${key}: open the session before you check the query or the body`).toBe(503);
       expect(sink.records, key).toHaveLength(1);
+      const body = await response.text();
       // A consumer stub opens no session, so it has no error to note. A handler that opened one must note what it caught.
-      const stub = sink.records[0].errorCode === "NOT_READY" && fail.mock.calls.length === 0;
+      const stub = CONSUMER.has(route) && sink.records[0].errorCode === "NOT_READY" && fail.mock.calls.length === 0;
+      if (stub) expect(JSON.parse(body), key).toEqual({ code: "not_ready", message: "This part of Terroir is not ready yet." });
       expect(sink.records[0].errorName, `${key}: call noteFailure(error) in the catch that answers 503`).toBe(stub ? "HandledFailureError" : "AuthRetryableFetchError");
       expect(sink.records[0]).toMatchObject({ reference: response.headers.get(REFERENCE_HEADER),
         route: `/api/pilot/${route}`, operation: method });
-      const output = JSON.stringify(sink.records) + JSON.stringify([...response.headers]) + await response.text();
+      const output = JSON.stringify(sink.records) + JSON.stringify([...response.headers]) + body;
       for (const secret of [...SECRETS, ID]) expect(output, key).not.toContain(secret);
     }
   });

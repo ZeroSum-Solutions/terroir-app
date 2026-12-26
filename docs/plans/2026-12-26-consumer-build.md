@@ -47,7 +47,7 @@ Run repo commands through `bash scripts/local/candidate-env.sh`, as `AGENTS.md` 
 
 **While its tables have not landed**, a lane builds the domain rules, screens and tests against `fake.ts`, an in-memory version of its port. Its route answers 503 "not ready". A development-only switch may serve the fake for screenshots; a test proves production builds ignore it. When the migration lands, one PR adds the real adapter, and the same port tests run against both. Pilot adapters use an untyped database client and check rows with zod, so lanes never wait for generated types.
 
-**Generated types.** The generator is pinned to one arm64 image. S's first PR adds a reviewed x86 pin. Until then the local lead regenerates types at landing. CI checks neither the snapshot nor the types today, so the same PR adds a test that rebuilds and compares the snapshot, and one that checks the real migration folder for missing down files.
+**Generated types.** The generator is pinned to one image digest, which covers arm64 and x86-64, so any thread's machine can regenerate types. CI checks the snapshot and the down files (`src/test/contracts/schema-snapshot.test.ts` and `schema-down-files.test.ts`). It does not check that the types match the schema.
 
 **Access rule for every new table.** Row security is on. `anon` and `authenticated` have no table rights. All access goes through functions with a fixed `search_path` and explicit grants. Writes take an operation key and replay safely. Signed-out reads use a few `public_*` functions that return named columns only. `anon` can't call them: the app server does, with its existing server-only client, after it has checked the age cookie. So nobody can skip the age screen by calling the database directly. That client bypasses row security, so these functions apply the audience rules themselves.
 
@@ -134,7 +134,7 @@ No lane owns `src/domains/custody/`, `src/domains/wine-knowledge/` or the restau
 - **Screens and routes:** none.
 - **Edge cases:** a down file refuses when rows exist; a replay returns the first answer; two people act at once.
 - **Acceptance checks:** all database commands in item 13; each migration has an access matrix test for owner, member, blocked, suspended, moderator, signed-out.
-- **PR slices:** 1. Types pin chosen by processor type, keeping the arm64 one, and the snapshot test. 2. Manifest: mark old rows superseded in their text only; the check still needs each row and file name. New tests go in `src/test/contracts/schema-*.test.ts`, because CI refuses unlisted tests under `scripts/`. 3 onward: one migration per PR, in table order. If hand-written lines pass 500, move the functions to the next number.
+- **PR slices:** 1. The snapshot test. The types pin already covers both processors. 2. Manifest: mark old rows superseded in their text only; the check still needs each row and file name. New tests go in `src/test/contracts/schema-*.test.ts`, because CI refuses unlisted tests under `scripts/`. 3 onward: one migration per PR, in table order. If hand-written lines pass 500, move the functions to the next number.
 - **Out of scope:** editing landed migrations; screens.
 
 ### L1. People
@@ -316,7 +316,7 @@ Any lane may build in Wave 1, but no write adapter for shared content merges unt
 ## 5. Shared-file rules
 
 1. **Paths are registered once.** P's skeleton adds every page, route, workspace path, inventory row and reconciliation row in one go. Lanes keep the stub's `export async function GET` and `POST`, so the generated inventory does not change.
-2. **Navigation reads lanes.** Each lane owns `src/app/pilot/<set>/entry.ts` with a label and `ready: false`. The lane flips its own flag.
+2. **Navigation reads lanes.** Each lane owns `src/app/pilot/<set>/entry.ts` with a label and `ready: false`. The lane flips its own flag. Reviews and Media have no page, so they have no entry: they show inside other lanes' pages.
 3. **Panels, not edits.** To appear on a wine or person page, a lane fills its own `wine-panel.tsx` or `person-panel.tsx`. It never edits the host page.
 4. **A new route after the skeleton is a request to P.** Generated files are regenerated, never merged by hand.
 5. **Do not touch `docs/feature-ledger.json` or `docs/product-contract-conformance.json`.** The checks fix the ledger at 269 old requirements.
