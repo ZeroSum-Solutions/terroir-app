@@ -31,7 +31,7 @@ describe("what became of one upload", () => {
     }
   });
 
-  it.each([[400, false], [401, false], [403, false], [408, true], [409, false], [413, false], [422, false], [429, true], [500, true], [503, true]])(
+  it.each([[400, false], [401, true], [403, true], [408, true], [409, false], [413, false], [422, false], [429, true], [500, true], [503, true]])(
     "keeps the server's words after status %i, and offers the same request again: %s", async (status, again) => {
       expect((await send(() => Response.json({ message: "Plain words." }, { status }))).outcome).toEqual({ state: "failed", message: "Plain words.", again });
     });

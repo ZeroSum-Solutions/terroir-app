@@ -36,6 +36,12 @@ type Job = { key: string; file: File; rights: Rights; request?: UploadRequest };
 const RIGHTS_WORDS: Record<Rights, string> = { took_it: "I took them myself", has_permission: "I have permission to use them" };
 const UNREADABLE = "This file can’t be read. Choose it again.";
 const count = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`;
+/** The button that every card has, at its end. It gets the focus when the button that had it is gone. */
+const focusRemove = (card: Element | null | undefined) => {
+  const button = card?.querySelector<HTMLElement>("button:last-of-type");
+  button?.focus();
+  return !!button;
+};
 const storable = (text: string) => text.trim() === "" || photoDescriptionSchema.safeParse(text).success;
 
 /** The list for the item's command, or null while a photo is on its way, was refused or has a description that can't be stored. */
@@ -51,7 +57,7 @@ function listed(entries: readonly Entry[], opened: ShownPhotos): AttachedPhotos 
 /**
  * Chooses, sends, orders and describes the photos of one item. A photo is stored as soon as it is chosen, for its owner
  * alone, and belongs to the item once the lane's own command names it. One that no item uses is deleted after a day.
- * When the item is read again, give the picker a new `key`: it reads `opened` once.
+ * When the item is read again or the account changes, give the picker a new `key`: it reads `opened` once.
  */
 export function PhotoPicker({ accountId, opened, most = MEDIA_MAX_PER_ITEM, onChange, disabled = false }: PhotoPickerProps) {
   const [first] = useState(opened);
@@ -73,9 +79,13 @@ export function PhotoPicker({ accountId, opened, most = MEDIA_MAX_PER_ITEM, onCh
   useEffect(() => () => { waiting.current = []; current.current?.stop.abort(); }, []);
 
   const limit = Math.min(most, MEDIA_MAX_PER_ITEM);
-  const full = entries.length >= limit;
+  /** A file that can never be sent takes no place, so another copy can be chosen. */
+  const held = entries.filter(({ now }) => now.state !== "failed" || now.again).length;
+  const full = held >= limit;
   const sending = entries.filter(({ now }) => now.state === "sending").length;
-  const refused = entries.filter(({ now }) => now.state === "failed").length;
+  const unsaved = entries.filter(({ now }) => now.state === "failed" && now.again).length;
+  const unusable = entries.length - held;
+  const ready = entries.filter(({ now, fileName }) => now.state === "stored" && fileName !== null).length;
   const change = (key: string, patch: Partial<Entry>) =>
     setEntries((all) => all.map((entry) => (entry.key === key ? { ...entry, ...patch } : entry)));
 
@@ -87,7 +97,9 @@ export function PhotoPicker({ accountId, opened, most = MEDIA_MAX_PER_ITEM, onCh
       const stop = new AbortController();
       current.current = { key, stop };
       try {
-        job.request ??= await uploadRequest(accountId, file, job.rights);
+        // A file that changed or went away since it was chosen can't be sent, and the browser only says so when it is read.
+        if (job.request) await file.slice(0, 1).arrayBuffer();
+        else job.request = await uploadRequest(accountId, file, job.rights);
       } catch {
         change(key, { now: { state: "failed", message: UNREADABLE, again: false } });
         continue;
@@ -104,12 +116,12 @@ export function PhotoPicker({ accountId, opened, most = MEDIA_MAX_PER_ITEM, onCh
 
   function choose(files: File[]) {
     if (!rights || files.length === 0) return;
-    const room = Math.max(0, limit - entries.length);
+    const room = Math.max(0, limit - held);
     const added = files.slice(0, room).map((file): Entry => {
       const key = crypto.randomUUID();
       const problem = fileProblem(file);
       if (problem) return { key, text: "", fileName: file.name, now: { state: "failed", message: problem, again: false } };
-      const job = { key, file, rights };
+      const job = { key, file, rights }; // the answer about rights belongs to the photos that were chosen under it
       kept.current.set(key, job);
       waiting.current.push(job);
       return { key, text: "", fileName: file.name, now: { state: "sending" } };
@@ -119,20 +131,27 @@ export function PhotoPicker({ accountId, opened, most = MEDIA_MAX_PER_ITEM, onCh
     void run();
   }
 
-  function sendAgain(key: string) {
+  function sendAgain(event: MouseEvent, key: string) {
     const job = kept.current.get(key);
     if (!job) return;
-    change(key, { now: { state: "sending" } });
+    const card = event.currentTarget.closest("li");
+    flushSync(() => { change(key, { now: { state: "sending" } }); setNotice(""); });
+    focusRemove(card);
     waiting.current.push(job);
     void run();
   }
 
-  function remove(key: string) {
+  function remove(event: MouseEvent, key: string) {
+    const card = event.currentTarget.closest("li");
+    const beside = card?.nextElementSibling ?? card?.previousElementSibling;
     kept.current.delete(key);
     waiting.current = waiting.current.filter((job) => job.key !== key);
     if (current.current?.key === key) current.current.stop.abort();
-    flushSync(() => { setEntries((all) => all.filter((entry) => entry.key !== key)); setNotice("Photo removed."); });
-    input.current?.focus(); // the button that had the focus is gone
+    flushSync(() => {
+      setEntries((all) => all.filter((entry) => entry.key !== key));
+      setNotice(`Photo removed. ${count(entries.length - 1, "photo", "photos")} left.`);
+    });
+    if (!focusRemove(beside)) input.current?.focus();
   }
 
   function move(event: MouseEvent<HTMLButtonElement>, from: number, by: 1 | -1) {
@@ -143,7 +162,7 @@ export function PhotoPicker({ accountId, opened, most = MEDIA_MAX_PER_ITEM, onCh
         next.splice(from + by, 0, ...next.splice(from, 1));
         return next;
       });
-      setNotice(`Now photo ${from + by + 1} of ${entries.length}.`);
+      setNotice(`Photo ${from + 1} is now photo ${from + by + 1} of ${entries.length}.`);
     });
     // At either end this button turns off, so the focus goes to the one that moves the photo back.
     const next = button.disabled ? (by < 0 ? button.nextElementSibling : button.previousElementSibling) : button;
@@ -151,7 +170,7 @@ export function PhotoPicker({ accountId, opened, most = MEDIA_MAX_PER_ITEM, onCh
   }
 
   return (
-    <section className="@container grid grid-cols-1 gap-md" aria-labelledby={`${id}-title`}>
+    <section className="@container grid w-full min-w-0 grid-cols-1 gap-md" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`} className="font-serif text-subheading">Photos</h2>
       {entries.length > 0 && <ol className="grid grid-cols-1 gap-md">
         {entries.map(({ key, now, text, fileName }, index) => {
@@ -164,18 +183,20 @@ export function PhotoPicker({ accountId, opened, most = MEDIA_MAX_PER_ITEM, onCh
                 {fileName && <p className="break-all text-ledger text-ink-soft">{fileName}</p>}
               </div>
               <div className="grid min-w-0 content-start gap-sm">
-                {now.state === "failed" && <p className="rounded-md bg-risk-wash p-sm text-control text-risk-ink">{now.message}</p>}
+                {now.state === "failed" && <p id={`${key}-why`} className="rounded-md bg-risk-wash p-sm text-control text-risk-ink">{now.message}</p>}
                 <label className="grid gap-xs text-control">What {name} shows
-                  <input type="text" value={text} maxLength={MEDIA_DESCRIPTION_MAX} disabled={disabled} aria-describedby={`${id}-help`} aria-invalid={!storable(text) || undefined}
+                  <input type="text" value={text} maxLength={MEDIA_DESCRIPTION_MAX} disabled={disabled} aria-invalid={!storable(text) || undefined}
+                    aria-describedby={[now.state === "failed" && `${key}-why`, !storable(text) && `${key}-text`, `${id}-help`].filter(Boolean).join(" ")}
                     className="min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled aria-invalid:border-risk-ink"
+                    onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault(); }} // or it would send the form around it
                     onChange={(event) => change(key, { text: event.target.value })} />
                 </label>
-                {!storable(text) && <p className="text-control text-risk-ink">Some characters here can’t be saved. Type the words again.</p>}
+                {!storable(text) && <p id={`${key}-text`} className="rounded-md bg-risk-wash p-sm text-control text-risk-ink">Some characters here can’t be saved. Type the words again.</p>}
                 <div className="flex flex-wrap gap-xs">
-                  {now.state === "failed" && now.again && <PressButton size="sm" disabled={disabled} aria-label={`Try again to send ${name}`} onClick={() => sendAgain(key)}>Try again</PressButton>}
+                  {now.state === "failed" && now.again && <PressButton size="sm" disabled={disabled} aria-label={`Try again to send ${name}`} onClick={(event) => sendAgain(event, key)}>Try again</PressButton>}
                   {entries.length > 1 && <PressButton size="sm" disabled={disabled || index === 0} aria-label={`Earlier: move ${name}`} onClick={(event) => move(event, index, -1)}>Earlier</PressButton>}
                   {entries.length > 1 && <PressButton size="sm" disabled={disabled || index === entries.length - 1} aria-label={`Later: move ${name}`} onClick={(event) => move(event, index, 1)}>Later</PressButton>}
-                  <PressButton size="sm" disabled={disabled} aria-label={`Remove ${name}`} onClick={() => remove(key)}>Remove</PressButton>
+                  <PressButton size="sm" disabled={disabled} aria-label={`Remove ${name}`} onClick={(event) => remove(event, key)}>Remove</PressButton>
                 </div>
               </div>
             </li>
@@ -183,24 +204,26 @@ export function PhotoPicker({ accountId, opened, most = MEDIA_MAX_PER_ITEM, onCh
         })}
       </ol>}
       {entries.length > 0 && <p id={`${id}-help`} className="text-control text-ink-soft">The words are read out to people who can’t see the photo. You can leave them out.</p>}
-      <fieldset className="grid gap-xs" disabled={disabled || full}>
+      <fieldset className="grid gap-xs" disabled={disabled}>
         <legend className="mb-xs text-control font-semibold">May you use the photos you add?</legend>
         {MEDIA_RIGHTS.map((right) => (
           <label key={right} className="flex min-h-11 items-center gap-sm text-control">
-            <input type="radio" name={`${id}-rights`} className="focus-ring" checked={rights === right} onChange={() => { setRights(right); setNotice(""); }} />{RIGHTS_WORDS[right]}
+            <input type="radio" name={`${id}-rights`} className="shrink-0 accent-mark focus-ring" checked={rights === right} onChange={() => { setRights(right); setNotice(""); }} />{RIGHTS_WORDS[right]}
           </label>
         ))}
-        <label className={cn(SECONDARY_LINK, "relative mt-xs w-fit cursor-pointer", (disabled || full) && "cursor-not-allowed text-ink-disabled")}>
+        <label className={cn(SECONDARY_LINK, "relative mt-xs w-fit cursor-pointer", (disabled || full) && "pointer-events-none border-rule text-ink-disabled [background:var(--t-surface-sunken)] [box-shadow:none]")}>
           Add photos
-          <input ref={input} type="file" multiple accept={MEDIA_UPLOAD_TYPES.join(",")} className="sr-only" aria-describedby={`${id}-limits`}
-            onClick={(event) => { if (!rights) { event.preventDefault(); setNotice("First say whether you may use the photos."); } }}
+          <input ref={input} type="file" multiple accept={MEDIA_UPLOAD_TYPES.join(",")} className="sr-only" aria-describedby={`${id}-limits`} aria-disabled={full || undefined}
+            onClick={(event) => { if (full || !rights) { event.preventDefault(); setNotice(full ? "" : "First say whether you may use the photos."); } }}
             onChange={(event) => { choose([...(event.target.files ?? [])]); event.target.value = ""; }} />
         </label>
       </fieldset>
-      <p id={`${id}-limits`} className="text-control text-ink-soft">{full ? `This is full: ${count(limit, "photo", "photos")}.` : `JPEG, PNG or WebP, up to 10 MB each. ${count(limit - entries.length, "more fits", "more fit")}.`}</p>
+      <p id={`${id}-limits`} className="text-control text-ink-soft">{full ? `This is full: ${count(limit, "photo", "photos")}.` : `JPEG, PNG or WebP, up to 10 MB each. ${count(limit - held, "more fits", "more fit")}.`}</p>
       <p role="status" className="text-control">{[
         sending > 0 && `Sending ${count(sending, "photo", "photos")}. Keep this page open.`,
-        refused > 0 && `${count(refused, "photo isn’t", "photos aren’t")} saved. Try again or remove ${refused === 1 ? "it" : "them"}.`,
+        unsaved > 0 && `${count(unsaved, "photo isn’t", "photos aren’t")} saved. Try again or remove ${unsaved === 1 ? "it" : "them"}.`,
+        unusable > 0 && `${count(unusable, "file", "files")} can’t be used. Remove ${unusable === 1 ? "it" : "them"}.`,
+        sending === 0 && ready > 0 && `${count(ready, "new photo is", "new photos are")} ready.`,
         notice,
       ].filter(Boolean).join(" ")}</p>
     </section>

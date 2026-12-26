@@ -44,8 +44,8 @@ export async function sendPhoto(request: UploadRequest, file: File, stop: AbortC
       return receipt ? { state: "stored", receipt } : UNCONFIRMED;
     }
     const refusal = refusalSchema.safeParse(answer);
-    // A busy server or a used-up allowance passes. A refused file or person stays refused.
-    return refusal.success ? failed(refusal.data.message, response.status >= 500 || response.status === 429 || response.status === 408) : UNCONFIRMED;
+    // A busy server or a used-up allowance passes, and a person can sign in again or answer what is missing. A refused file stays refused.
+    return refusal.success ? failed(refusal.data.message, response.status >= 500 || [401, 403, 408, 429].includes(response.status)) : UNCONFIRMED;
   } catch {
     return UNCONFIRMED;
   } finally {

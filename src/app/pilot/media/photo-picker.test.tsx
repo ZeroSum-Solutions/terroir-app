@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -117,7 +117,7 @@ describe("adding photos", () => {
     await picker.allow(1);
     await picker.choose(photo("one"), photo("two"), photo("three"));
     expect(picker.last()).toBeNull();
-    await settle(() => expect(picker.status()).toBe(""));
+    await settle(() => expect(picker.status()).toBe("3 new photos are ready."));
     expect(most).toBe(1);
     expect(sent.map(({ request }) => request.command)).toEqual(["one", "two", "three"].map((words) => ({
       kind: "upload", sourceSha256: createHash("sha256").update(words).digest("hex"), sourceBytes: words.length,
@@ -139,6 +139,17 @@ describe("adding photos", () => {
     expect(picker.rows().map((row) => row.textContent)).toEqual([expect.stringContaining("Sending…one.jpg"), expect.stringContaining("Sending…two.jpg")]);
   });
 
+  it("lets files that are chosen later wait their turn, and says nothing is ready before all of it is", async () => {
+    between = (nth, _, signal) => (nth === 2 ? never(signal) : null);
+    const picker = await mount();
+    await picker.allow();
+    await picker.choose(photo("one"), photo("two"));
+    await settle(() => expect(picker.status()).toBe("Sending 1 photo. Keep this page open."));
+    await picker.choose(photo("three"));
+    await settle(() => expect(picker.status()).toBe("Sending 2 photos. Keep this page open."));
+    expect([sent.length, most]).toEqual([2, 1]);
+  });
+
   it("sends the same request again when the answer got lost, so the photo is stored once", async () => {
     between = (nth, answer) => (nth === 1 ? answer().then(() => { throw new TypeError("offline"); }) : null);
     const picker = await mount();
@@ -146,6 +157,8 @@ describe("adding photos", () => {
     await picker.choose(photo("one"));
     await settle(() => expect(picker.rows()[0].textContent).toContain(MEDIA_REFUSALS.MEDIA_UNCONFIRMED.message));
     expect(picker.status()).toBe("1 photo isn’t saved. Try again or remove it.");
+    const [why] = picker.rows()[0].querySelector("input")!.getAttribute("aria-describedby")!.split(" ");
+    expect(document.getElementById(why)!.textContent).toBe(MEDIA_REFUSALS.MEDIA_UNCONFIRMED.message);
     expect(picker.last()).toBeNull();
     await picker.describe(1, "The first shelf");
     await picker.press("Try again to send photo 1");
@@ -165,8 +178,80 @@ describe("adding photos", () => {
     expect(picker.last()).toBeNull();
     await picker.press("Remove photo 1");
     expect(picker.last()!.photos).toHaveLength(1);
-    expect(picker.status()).toBe("Photo removed.");
-    expect(document.activeElement).toBe(picker.input());
+    expect(picker.status()).toBe("1 new photo is ready. Photo removed. 1 photo left.");
+  });
+
+  it("lets a person choose another copy when a file can never be sent, also where only one photo fits", async () => {
+    const picker = await mount({ most: 1 });
+    await picker.allow();
+    await picker.choose(photo("not a photo"));
+    await settle(() => expect(picker.status()).toBe("1 file can’t be used. Remove it."));
+    expect(picker.box.textContent).toContain("1 more fits.");
+    await picker.choose(photo("two"));
+    await settle(() => expect(picker.box.querySelectorAll("img")).toHaveLength(1));
+    expect(picker.last()).toBeNull();
+    await picker.press("Remove photo 1");
+    expect(picker.last()!.photos).toHaveLength(1);
+    expect(picker.box.textContent).toContain("This is full: 1 photo.");
+  });
+
+  it("keeps the words and the file when the person has to sign in again first", async () => {
+    between = (nth) => (nth === 1 ? Promise.resolve(Response.json({ message: "Sign in again to continue." }, { status: 401 })) : null);
+    const picker = await mount();
+    await picker.allow();
+    await picker.choose(photo("one"));
+    await settle(() => expect(picker.rows()[0].textContent).toContain("Sign in again to continue."));
+    await picker.describe(1, "The first shelf");
+    await picker.press("Try again to send photo 1");
+    await settle(() => expect(picker.last()?.photos).toMatchObject([{ description: "The first shelf" }]));
+  });
+
+  it("asks for the file again when it changed before the next try", async () => {
+    between = (nth) => (nth === 1 ? Promise.reject(new TypeError("offline")) : null);
+    const [picker, file] = [await mount(), photo("one")];
+    await picker.allow();
+    await picker.choose(file);
+    await settle(() => expect(picker.button("Try again to send photo 1")).toBeDefined());
+    file.slice = () => Object.assign(new Blob(), { arrayBuffer: () => Promise.reject(new DOMException("changed", "NotReadableError")) });
+    await picker.press("Try again to send photo 1");
+    await settle(() => expect(picker.rows()[0].textContent).toContain("This file can’t be read. Choose it again."));
+    expect(sent).toHaveLength(1);
+  });
+
+  it("puts new photos after the ones that are there, and lets the same file be chosen again", async () => {
+    const picker = await mount({ opened: opened.slice(0, 1) });
+    let field = "C:\\fakepath\\one.jpg";
+    Object.defineProperty(picker.input(), "value", { configurable: true, get: () => field, set: (value: string) => { field = value; } });
+    await picker.allow();
+    await picker.choose(photo("one"));
+    await settle(() => expect(picker.last()?.photos).toHaveLength(2));
+    expect(picker.last()!.photos[0].mediaId).toBe(id(11));
+    expect(field).toBe("");
+    expect(picker.input().accept).toBe("image/jpeg,image/png,image/webp");
+  });
+
+  it("keeps two files with one name apart, with the words typed for each while they are on their way", async () => {
+    const answers: (() => void)[] = [];
+    between = (nth, answer) => new Promise((resolve) => { answers[nth - 1] = () => resolve(nth === 1 ? Response.json({ message: "Busy." }, { status: 503 }) : answer()); });
+    const picker = await mount();
+    await picker.allow();
+    await picker.choose(new File(["one"], "image.jpg"), new File(["two"], "image.jpg"));
+    await settle(() => expect(sent).toHaveLength(1));
+    await picker.describe(1, "The first shelf");
+    answers[0]();
+    await settle(() => expect(sent).toHaveLength(2));
+    answers[1]();
+    await settle(() => expect(picker.box.querySelectorAll("img")).toHaveLength(1));
+    expect([...picker.box.querySelectorAll<HTMLInputElement>("input[type=text]")].map(({ value }) => value)).toEqual(["The first shelf", ""]);
+  });
+
+  it("records the answer about rights that the person reads", async () => {
+    const picker = await mount();
+    const label = [...picker.box.querySelectorAll("label")].find((one) => one.textContent === "I took them myself")!;
+    await act(async () => label.click());
+    await picker.choose(photo("one"));
+    await settle(() => expect(sent).toHaveLength(1));
+    expect(sent[0].request.command.rights).toBe("took_it");
   });
 
   it("stores nothing when somebody else is signed in now", async () => {
@@ -186,7 +271,7 @@ describe("adding photos", () => {
     const picker = await mount();
     await picker.allow();
     await picker.choose(large, photo(""), locked);
-    await settle(() => expect(picker.status()).toBe("3 photos aren’t saved. Try again or remove them."));
+    await settle(() => expect(picker.status()).toBe("3 files can’t be used. Remove them."));
     expect(picker.rows().map((row) => row.querySelector("p.text-risk-ink")!.textContent)).toEqual([
       MEDIA_REFUSALS.MEDIA_FILE_TOO_LARGE.message, MEDIA_REFUSALS.MEDIA_FILE_DAMAGED.message, "This file can’t be read. Choose it again.",
     ]);
@@ -199,11 +284,13 @@ describe("adding photos", () => {
     await picker.allow();
     await picker.choose(photo("one"), photo("two"), photo("three"));
     await settle(() => expect(picker.last()?.photos).toHaveLength(2));
-    expect(picker.status()).toBe("Up to 2 photos fit here, so 2 were left out.");
+    expect(picker.status()).toBe("1 new photo is ready. Up to 2 photos fit here, so 2 were left out.");
     expect(picker.box.textContent).toContain("This is full: 2 photos.");
-    expect(picker.box.querySelector("fieldset")!.disabled).toBe(true);
+    const click = async () => { const event = new MouseEvent("click", { bubbles: true, cancelable: true }); await act(async () => { picker.input().dispatchEvent(event); }); return event.defaultPrevented ? "stopped" : "opened"; };
+    // Off, but it keeps the focus that a browser would take from a disabled field.
+    expect([await click(), picker.input().getAttribute("aria-disabled"), picker.input().matches(":disabled")]).toEqual(["stopped", "true", false]);
     await picker.press("Remove photo 1");
-    expect(picker.box.querySelector("fieldset")!.disabled).toBe(false);
+    expect([await click(), picker.input().hasAttribute("aria-disabled")]).toEqual(["opened", false]);
   });
 
   it("never takes more than the port allows, whatever the screen asks", async () => {
@@ -227,6 +314,34 @@ describe("stopping", () => {
     // The queue isn't stuck: another photo still goes.
     await picker.choose(photo("four"));
     await settle(() => expect(picker.last()?.photos).toHaveLength(2));
+  });
+
+  it("goes on after a file that can't be read, and after one that is removed while it is read", async () => {
+    const [locked, slow] = [photo("locked"), photo("slow")];
+    let read = () => {};
+    locked.arrayBuffer = () => Promise.reject(new DOMException("no", "NotReadableError"));
+    slow.arrayBuffer = () => new Promise((resolve) => { read = () => resolve(new ArrayBuffer(4)); });
+    const picker = await mount();
+    await picker.allow();
+    await picker.choose(locked, slow, photo("three"));
+    await settle(() => expect(picker.rows()[0].textContent).toContain("This file can’t be read."));
+    await picker.press("Remove photo 2");
+    read();
+    await settle(() => expect(picker.box.querySelectorAll("img")).toHaveLength(1));
+    expect(sent).toHaveLength(1);
+  });
+
+  it("does not stop a photo on its way when another one is removed", async () => {
+    let finish = () => {};
+    between = (_, answer) => new Promise((resolve) => { finish = () => resolve(answer()); });
+    const picker = await mount({ opened });
+    await picker.allow();
+    await picker.choose(photo("one"));
+    await settle(() => expect(sent).toHaveLength(1));
+    await picker.press("Remove photo 1");
+    expect(sent[0].signal.aborted).toBe(false);
+    finish();
+    await settle(() => expect(picker.last()?.photos).toHaveLength(3));
   });
 
   it("sends nothing more after the screen closes", async () => {
@@ -267,6 +382,52 @@ describe("changing the photos of an item", () => {
     expect(picker.last()!.photos[0].description).toBeNull();
   });
 
+  it("never says that it showed a photo that only a later read brought, or a save would delete it", async () => {
+    const picker = await mount({ opened: opened.slice(0, 1) });
+    await picker.show({ opened: opened.slice(0, 2) });
+    await picker.describe(1, "Changed");
+    expect(picker.last()).toEqual({ photos: [{ mediaId: id(11), description: "Changed" }], shown: [id(11)] });
+  });
+
+  it("reports a change once, also to a screen that keeps the value and draws again", async () => {
+    let drawn = 0;
+    function Screen() {
+      const [value, setValue] = useState<AttachedPhotos | null>(null);
+      drawn += 1;
+      return <><PhotoPicker accountId={account} opened={opened} onChange={setValue} />{value?.photos.length}</>;
+    }
+    const box = document.createElement("div"); document.body.append(box);
+    const root = createRoot(box); roots.push(root);
+    await act(async () => root.render(<Screen />));
+    expect(drawn).toBeLessThan(5);
+  });
+
+  it("keeps the focus in the list when a photo is removed or sent again", async () => {
+    between = () => Promise.reject(new TypeError("offline"));
+    const picker = await mount({ opened, most: 2 });
+    await picker.press("Remove photo 1");
+    expect(document.activeElement).toBe(picker.button("Remove photo 1")); // of the card that took its place
+    await picker.press("Remove photo 2");
+    expect(document.activeElement).toBe(picker.button("Remove photo 1"));
+    await picker.allow();
+    await picker.choose(photo("one"), photo("two"));
+    await settle(() => expect(picker.button("Try again to send photo 2")).toBeDefined());
+    expect(picker.status()).toContain("so 1 was left out.");
+    between = (_, __, signal) => never(signal);
+    await picker.press("Try again to send photo 2");
+    expect(document.activeElement).toBe(picker.button("Remove photo 2"));
+    expect(picker.status()).toBe("Sending 1 photo. Keep this page open."); // and nothing of what happened before
+    await picker.press("Remove photo 2");
+    await picker.press("Remove photo 1");
+    expect(document.activeElement).toBe(picker.input());
+  });
+
+  it("does not send the form around it when a person presses Enter in a description", async () => {
+    const picker = await mount({ opened });
+    const press = (key: string) => { const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }); picker.box.querySelector("input[type=text]")!.dispatchEvent(event); return event.defaultPrevented; };
+    expect([press("Enter"), press("a")]).toEqual([true, false]);
+  });
+
   it("moves a photo and keeps the focus on a button that works", async () => {
     const picker = await mount({ opened });
     const order = () => picker.last()!.photos.map(({ mediaId }) => mediaId);
@@ -274,7 +435,7 @@ describe("changing the photos of an item", () => {
     await picker.press("Earlier: move photo 3");
     expect(order()).toEqual([id(11), id(13), id(12)]);
     expect(document.activeElement).toBe(picker.button("Earlier: move photo 2"));
-    expect(picker.status()).toBe("Now photo 2 of 3.");
+    expect(picker.status()).toBe("Photo 3 is now photo 2 of 3.");
     await picker.press("Earlier: move photo 2");
     expect(order()).toEqual([id(13), id(11), id(12)]);
     expect(document.activeElement).toBe(picker.button("Later: move photo 1"));
@@ -288,7 +449,10 @@ describe("changing the photos of an item", () => {
     await picker.describe(2, "odd \u0085 text");
     expect(picker.last()).toBeNull();
     expect(picker.rows()[1].textContent).toContain("Some characters here can’t be saved.");
-    expect(picker.rows()[1].querySelector("input")!.getAttribute("aria-invalid")).toBe("true");
+    const field = picker.rows()[1].querySelector("input")!;
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    const [why, help] = field.getAttribute("aria-describedby")!.split(" ").map((one) => document.getElementById(one)?.textContent);
+    expect([why, help]).toEqual([expect.stringContaining("Some characters"), expect.stringContaining("read out to people")]);
     await picker.describe(2, "plain text");
     expect(picker.last()!.photos[1].description).toBe("plain text");
   });

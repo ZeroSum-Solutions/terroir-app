@@ -33,7 +33,7 @@ it("keeps the space and says so when the photo can't be loaded, and tries again 
   await show();
   await act(async () => { box.querySelector("img")!.dispatchEvent(new Event("error")); });
   expect(box.querySelector("img")).toBeNull();
-  expect(box.textContent).toBe("This photo isn’t available.");
+  expect(box.textContent).toBe("This photo can’t be shown right now. The top shelf");
   expect((box.firstElementChild as HTMLElement).style.aspectRatio).toBe("800 / 600");
   await show({ mediaId: id(2) });
   expect(address()).toBe(`/api/pilot/media?id=${id(2)}`);
