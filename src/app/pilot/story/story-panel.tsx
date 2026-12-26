@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { StoryCommand, StoryEntry, Watch } from "@/domains/pilot/story/port";
 
 import { focusIsFree } from "../safety/free-focus";
 import type { WinePanelProps } from "../shell/wine-panels";
+import { sheetClosed } from "./open-sheet";
 import { StoryEntryView } from "./story-entry";
 import { readAfter, sendStory } from "./story-api";
 import styles from "./story.module.css";
@@ -40,7 +41,11 @@ export function StoryPanel({ wineId, editionId, accountId }: WinePanelProps) {
   /** The last answer about older entries, with the first one it brought. */
   const [answered, setAnswered] = useState<{ first: StoryEntry | null } | null>(null);
   const [onlyNew, setOnlyNew] = useState(false);
-  const { rows, more, isKnown, watch, task, problem, read, again, markRead, isBehind, isUnread } = useStory({ wineId, editionId, onlyNew, accountId });
+  /** Also for a command that was sent before "Only new" was pressed. */
+  const isOnlyNew = useRef(false);
+  useEffect(() => { isOnlyNew.current = onlyNew; });
+  const untilFree = useCallback((kept: string[], stopped?: AbortSignal) => sheetClosed(list, kept, heading, stopped), []);
+  const { rows, more, isKnown, watch, task, problem, read, again, markRead, isBehind, isUnread } = useStory({ wineId, editionId, onlyNew, accountId, untilFree });
   const { send, busy: sending, problem: refused } = useWatch(accountId ?? "");
   /** The last command that was or may have been carried out. */
   const [last, setLast] = useState<{ command: StoryCommand; isSaved: boolean } | null>(null);
@@ -62,6 +67,8 @@ export function StoryPanel({ wineId, editionId, accountId }: WinePanelProps) {
   async function run(command: StoryCommand) {
     const sent = await send(command);
     if (sent === false) return;
+    // "Only new" ends with it, and until the whole story is read there is no entry.
+    if (command.kind !== "watch" && isOnlyNew.current) await untilFree([]);
     // After no clear answer the story itself tells how things are. By now another vintage may be chosen.
     setLast({ command, isSaved: sent === true });
     if (command.kind !== "watch") setOnlyNew(false);

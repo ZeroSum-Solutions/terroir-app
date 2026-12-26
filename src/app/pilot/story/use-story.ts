@@ -21,9 +21,11 @@ const joined = (rows: StoryEntry[], more: StoryEntry[]) => {
  * One wine's story, a page at a time. Another vintage, or only what is new, starts from the top, and nothing of what was
  * there before is shown for it. `all` reads it again as far down as it was open, and the old rows stay until then. `again`
  * does the same for whatever is chosen by then: `isBehind` says that this is still to come, and `isUnread` that what is here
- * is from before it.
+ * is from before it. Before an entry goes, `untilFree` is asked with the ones that stay.
  */
-export function useStory({ wineId, editionId, onlyNew, accountId }: { wineId: string; editionId: string | null; onlyNew: boolean; accountId: string | null }) {
+export function useStory({ wineId, editionId, onlyNew, accountId, untilFree }: {
+  wineId: string; editionId: string | null; onlyNew: boolean; accountId: string | null; untilFree: (kept: string[], stopped: AbortSignal) => Promise<void>;
+}) {
   const wine = `${wineId} ${accountId}`;
   const about = `${wine} ${editionId} ${onlyNew}`;
   const [held, setHeld] = useState<Held | null>(null);
@@ -55,11 +57,15 @@ export function useStory({ wineId, editionId, onlyNew, accountId }: { wineId: st
       // Stopped by a newer read, or because the panel left the page.
       if (got === null || stop.signal.aborted) return null;
       if (!got.ok) {
+        const isSomeoneElse = got.code === ACCOUNT_CHANGED || got.code === "SETUP_AUTH_REQUIRED";
+        // Nothing waits when someone else may be here now: what was typed is private to who was signed in.
+        if (!isSomeoneElse && got.code !== "unknown") await untilFree([], stop.signal);
+        if (stop.signal.aborted) return null;
         setTask(null);
         setSettled(turn);
         setRefused({ about, task: kind, why: got });
         // Asked once: if the server keeps naming somebody else, the words stay on screen instead of a page that asks for ever.
-        if ((got.code === ACCOUNT_CHANGED || got.code === "SETUP_AUTH_REQUIRED") && !rechecked.current) {
+        if (isSomeoneElse && !rechecked.current) {
           rechecked.current = true;
           recheckAccount();
         }
@@ -69,6 +75,8 @@ export function useStory({ wineId, editionId, onlyNew, accountId }: { wineId: st
       // What is new, and up to when, comes from the first page: it covers the whole wine.
       next = { wine, about, rows: joined(next?.rows ?? [], got.value.rows), next: got.value.next, pages: (next?.pages ?? 0) + 1, turn, watch: next ? next.watch : got.value.watch };
     } while (next.next !== null && next.pages < until);
+    await untilFree(next.rows.map(entryKey), stop.signal);
+    if (stop.signal.aborted) return null;
     rechecked.current = false;
     shown.current = next;
     // Together with the rows: a button that waits for them comes back with its new words.
@@ -76,7 +84,7 @@ export function useStory({ wineId, editionId, onlyNew, accountId }: { wineId: st
     setTask(null);
     setSettled(turn);
     return { first: kind === "older" ? next.rows[open?.rows.length ?? 0] ?? null : null };
-  }, [wine, about, wineId, editionId, onlyNew, accountId, turn]);
+  }, [wine, about, wineId, editionId, onlyNew, accountId, turn, untilFree]);
 
   useEffect(() => {
     let left = false;

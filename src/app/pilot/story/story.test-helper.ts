@@ -44,7 +44,7 @@ const answered = (answer: StoryAnswer<unknown>, body: (value: unknown) => unknow
  */
 export function pretendStory(signedIn: string | null = ana) {
   const invented = inventedStory();
-  const server = { ...invented, signedIn, reads: [] as Record<string, string>[], next: [] as (Response | "lost" | Promise<void>)[], sent: [] as StoryCommand[], nextSent: [] as (Response | "lost" | "saved but lost" | Promise<void>)[] };
+  const server = { ...invented, signedIn, reads: [] as Record<string, string>[], next: [] as (Response | "lost" | Promise<Response | "lost" | void>)[], sent: [] as StoryCommand[], nextSent: [] as (Response | "lost" | "saved but lost" | Promise<void>)[] };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
     if (url === "/api/pilot/account") return server.signedIn === null ? new Response(null, { status: 401 }) : Response.json({ accountId: server.signedIn, email: null });
     if (init.method === "POST") {
