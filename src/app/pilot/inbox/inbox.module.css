@@ -1,0 +1,20 @@
+/* The Inbox lane. The colours and the type are the tokens of DESIGN.md. */
+.count {
+  flex: none; min-width: 24px; padding: 2px 8px; border-radius: 999px; background: var(--t-surface-inverse); color: var(--t-on-inverse);
+  font-size: 14px; font-weight: 600; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums;
+}
+
+.problem { margin: 0; padding: 8px 12px; border: 1px solid var(--t-risk-ink); border-radius: 12px; background: var(--t-risk-wash); color: var(--t-risk-ink); }
+
+.chats { margin: 0; overflow: hidden; border-radius: 24px; background: var(--t-surface); }
+.chats > li + li { border-top: 1px solid var(--t-rule); }
+.chat { display: grid; gap: 4px; min-height: 64px; padding: 14px 16px; color: var(--t-ink); text-decoration: none; }
+/* The list cuts what stands out of it, so the ring is drawn inside. */
+.chat:focus-visible, .chats > li:focus-visible { outline-offset: -3px; }
+@media (hover: hover) { .chat:hover { background: var(--t-surface-raised); } }
+.chatHead, .chatLine { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; min-width: 0; }
+.chatHead { flex-wrap: wrap; }
+.name { min-width: 0; font-size: 17px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.time, .state { color: var(--t-ink-soft); font-size: 14px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.last { display: -webkit-box; min-width: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--t-ink-soft); overflow-wrap: anywhere; }
+.last[data-unread] { color: var(--t-ink); font-weight: 600; }
