@@ -227,7 +227,7 @@ describe("blocks and mutes", () => {
     server.reads = [];
     await press("Keep the block");
     expect([rows("Blocked people").length, alertText(), server.reads]).toEqual([over ? 1 : 2, null, ["relation"]]);
-    expect(said("Blocked people")).toBe(over ? "Your block of Person 11 had already ended. You can block them again on their profile." : "Your block still stands.");
+    expect(said("Blocked people")).toBe(over ? "Your block of Person 11 had already ended. You can block them again on their profile." : "Your block of Person 11 still stands.");
     expect(focused()).toBe(over ? section("Blocked people").querySelector("li") : button("Unblock Person 11"));
   });
 
@@ -284,12 +284,35 @@ describe("blocks and mutes", () => {
     const late = Promise.withResolvers<undefined>();
     server.nextRead = [late.promise];
     await press("Keep the block");
-    expect(said("Blocked people")).toBe("Checking if your block still stands…");
+    expect(said("Blocked people")).toBe("Checking if your block of Person 11 still stands…");
     await press("Unblock Person 10");
     await act(async () => late.resolve(undefined));
     await settle();
     expect(rows("Blocked people")).toHaveLength(1);
     expect(focused()?.getAttribute("aria-label")).toBe("Unblock Person 10?");
+  });
+
+  it("never tells one person’s answer as another’s, and says nothing old after a return to the tab", async () => {
+    people(12);
+    await run(server.safety, bo, block(10), block(11));
+    await open();
+    const [first, second] = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()];
+    server.next = ["lost", "saved but lost"];
+    server.nextRead = [first.promise, second.promise];
+    for (const name of ["Person 10", "Person 11"]) {
+      await press(`Unblock ${name}`);
+      await click(questioned("Unblock"));
+      await press("Keep the block");
+      expect(said("Blocked people")).toBe(`Checking if your block of ${name} still stands…`);
+    }
+    await act(async () => first.resolve(undefined));
+    await settle();
+    expect(said("Blocked people")).toBe("Checking if your block of Person 11 still stands…");
+    await act(async () => second.resolve(undefined));
+    await settle();
+    expect(said("Blocked people")).toBe("Your block of Person 11 had already ended. You can block them again on their profile.");
+    await comeBack();
+    expect(said("Blocked people")).toBe("");
   });
 
   it("ends no block with a tap on what was there before the page came back", async () => {
