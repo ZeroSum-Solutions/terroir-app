@@ -349,10 +349,11 @@ function roundtripFiles(pair, root = REPO_ROOT) {
 const ROUND_TRIP_COMPLETE = "ROUND_TRIP_COMPLETE";
 
 /** One pair as sent: its clearing if any, later downs if any, down, its seed if any, up, its check if any, all undone.
- * The marker set after BEGIN must still hold after the last file, or the round trip fails, as for a forward suite. */
+ * The marker set after BEGIN must still hold after the last file, or the round trip fails, as for a forward suite. With
+ * AUTOCOMMIT off, whatever follows a commit that the check did not see is still rolled back. */
 export function roundtripScript(pair, systemIdentifier, root = REPO_ROOT, marker = randomBytes(16).toString("hex")) {
   const check = `do $roundtrip_runner$ begin if current_setting('terroir.roundtrip_runner', true) is distinct from '${marker}' then raise exception 'ROUND_TRIP_LEFT_RUNNER_TRANSACTION'; end if; end $roundtrip_runner$;`;
-  return ["BEGIN;", clusterGuardSql(systemIdentifier), `set local terroir.roundtrip_runner = '${marker}';`, pair.clear ?? "", ...roundtripFiles(pair, root),
+  return ["\\set AUTOCOMMIT off", "BEGIN;", clusterGuardSql(systemIdentifier), `set local terroir.roundtrip_runner = '${marker}';`, pair.clear ?? "", ...roundtripFiles(pair, root),
     check, `select '${ROUND_TRIP_COMPLETE}';`, "ROLLBACK;"].join("\n");
 }
 

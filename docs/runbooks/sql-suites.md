@@ -151,7 +151,7 @@ the suite's counts.
 Before it takes the lock, the rollback run reads every down, `unwind`, `seed`, up and `check`
 file it will send. It refuses the whole run if one of them:
 
-- is not valid UTF-8, or holds a carriage return or another control byte,
+- is not valid UTF-8, or holds a control byte other than tab and line feed (a carriage return is one),
 - has transaction control or a psql meta-command. Two readings must both find none: the one
   that [db:migrate](local-migrate.md) uses, and the one of the forward suites. So what either
   refuses is refused here, also where it does no harm: a quote after a backslash in a plain
@@ -163,12 +163,13 @@ file it will send. It refuses the whole run if one of them:
 
 A string that continues over a line break is accepted here: migrations on `main` hold some.
 
-The check is a drift guard, with the [limits](#limits) of the forward one. Behind it, each
-round trip sets a random marker after its `BEGIN` and tests it after the last file. If the
-transaction ended on the way, the run fails with `ROUND_TRIP_LEFT_RUNNER_TRANSACTION`. Then the
-script prints `ROUND_TRIP_COMPLETE`. A round trip that doesn't print it fails too, because its
-last lines never ran. Neither undoes a commit. After one, rebuild the stack
-([local-stack.md](local-stack.md)).
+The check is a drift guard, not a proof: like the forward one it can miss dynamic SQL and
+corners of psql's scanner ([Limits](#limits)). Behind it, each round trip sets a random marker
+after its `BEGIN` and tests it after the last file. If the transaction ended on the way, the
+run fails with `ROUND_TRIP_LEFT_RUNNER_TRANSACTION`. Then the script prints
+`ROUND_TRIP_COMPLETE`. A round trip that doesn't end with that line fails too, because its last
+lines never ran. Neither undoes a commit. What came after it is rolled back, because psql runs
+with `AUTOCOMMIT` off. After a commit, rebuild the stack ([local-stack.md](local-stack.md)).
 
 ## Writing a forward suite
 
