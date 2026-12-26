@@ -74,8 +74,9 @@ const distinct = (photos: readonly { mediaId: string }[]) => new Set(photos.map(
  * - A photo already on the item may stay, move or go, whoever added it.
  * - A photo on the item that is in neither list stays, after the listed ones, in its old order and with its description. The
  *   person never saw it: its owner's consent was withdrawn, or somebody else just added it. A save must not delete that.
- *   Only when there is no room left do the last of them go. MEDIA_ITEM_FULL counts `photos` alone, or photos that nobody
- *   sees could block an item for good.
+ * - Listed and staying, there can't be more than `MEDIA_MAX_PER_ITEM`. If there are, the last of those that `item_photos`
+ *   still leaves out for this person go first, or photos they can't see could block the item for good. If it is still too
+ *   many, it is MEDIA_ITEM_FULL and nothing changes: when they open the item again, they see what somebody else added.
  * - A photo that loses its last use is deleted in the same transaction.
  * An item that is deleted calls `detach_media`. An item that is hidden keeps its photos, because it can be restored.
  */
@@ -267,7 +268,8 @@ export const mediaRemovalsSchema = z.array(id).max(MEDIA_REMOVALS_MAX);
  *       refuse the photo to somebody who may see it on a post.
  *     - The reader is signed in, and `can_review_photo` says yes, also after the photo was deleted or taken off the item.
  *   attach_media(p_actor, p_kind, p_item_id, p_photos) answers nothing. `p_actor` is the person who changes the item, and
- *     `p_photos` is an `attachedPhotosSchema`: see there. Null, or anything else, is MEDIA_REQUEST_INVALID.
+ *     `p_photos` is an `attachedPhotosSchema`: see there. Null, or anything else that the schema refuses, is
+ *     MEDIA_REQUEST_INVALID. Only too many `photos` is MEDIA_ITEM_FULL.
  *   detach_media(p_kind, p_item_id) answers nothing. It takes every photo off an item that is being deleted, those that some
  *     people don't see too. A photo that loses its last use is deleted.
  *   item_photos(p_reader, p_kind, p_item_id) answers `shownPhotosSchema` for a page. The reader is as in `can_read_media`, and
