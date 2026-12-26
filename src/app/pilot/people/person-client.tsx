@@ -17,7 +17,7 @@ import { PersonPanels } from "../shell/person-panels";
 import { FailedRead } from "./failed-read";
 import type { Refused } from "./form-parts";
 import { readPerson, signInTo } from "./people-api";
-import { SaidLine, useMe, whileUnknown } from "./use-me";
+import { useMe, whileUnknown } from "./use-me";
 
 const PEOPLE = "/pilot/people", ME = "/pilot/people/me", JOIN = "/pilot/people/join", SAFETY = "/pilot/safety";
 type Reader = Extract<ReturnType<typeof useMe>["state"], { kind: "visitor" | "signed-in" }>;
@@ -25,15 +25,10 @@ type Reader = Extract<ReturnType<typeof useMe>["state"], { kind: "visitor" | "si
 /** One person's page, for a visitor too. The server decides what the reader gets, and this shows that and no more. A null `id` is a broken link. */
 export function PersonClient({ id }: { id: string | null }) {
   const page = useMe();
-  const { state, said } = page;
+  const { state } = page;
   if (state.kind === "visitor") return <Person key={`visitor ${id}`} id={id} reader={state} />;
   if (state.kind !== "signed-in") return <><Head name="Profile" />{whileUnknown(page)}</>;
-  return (
-    <>
-      <SaidLine said={said} />
-      <HeldScreen held={page.held} onRetry={page.checkAgain}><Person key={`${state.me.accountId} ${id}`} id={id} reader={state} /></HeldScreen>
-    </>
-  );
+  return <HeldScreen held={page.held} onRetry={page.checkAgain}><Person key={`${state.me.accountId} ${id}`} id={id} reader={state} /></HeldScreen>;
 }
 
 function Head({ name, children }: { name: string; children?: ReactNode }) {
