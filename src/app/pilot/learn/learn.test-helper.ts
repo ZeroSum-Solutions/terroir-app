@@ -1,0 +1,83 @@
+import { act } from "react";
+import { vi } from "vitest";
+
+import { FakeLearn } from "@/domains/pilot/learn/fake";
+import { LEARN_REFUSALS, type LearnAnswer, type LearnCommand, type LearnQuery, type LessonContent, type WriteAs } from "@/domains/pilot/learn/port";
+import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
+
+export const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+/** Accounts: Ana reads, Mo moderates, Pat manages the estate's page. */
+export const [ana, mo, pat, estate, wine, v2019] = [1, 2, 3, 50, 60, 70].map(uuid);
+export const content = (change: Partial<LessonContent> = {}): LessonContent => ({
+  title: "Why old vines matter", summary: "What age does to a vine.", sections: [{ heading: "Fewer grapes", text: "An old vine carries less." }],
+  sources: [{ title: "The Vine Growers' Handbook", by: "Example Press", url: "https://www.example.org/vines" }], wines: [], ...change,
+});
+
+/** The shared session check answers before the lane does, with words and no code. */
+const answered = (answer: LearnAnswer<unknown>, body: (value: unknown) => unknown = (value) => value) => (answer.ok ? Response.json(body(answer.value))
+  : Response.json({ ...(answer.refusal === "SETUP_AUTH_REQUIRED" ? {} : { code: answer.refusal }), message: "From the server." }, { status: LEARN_REFUSALS[answer.refusal].status }));
+
+/**
+ * The Learn route, answered by the in-memory port for the person who is signed in; null is a visitor. `nextRead` answers one
+ * read another way.
+ */
+export function pretendLearn(signedIn: string | null = null) {
+  let ids = 9000, time = Date.parse("2026-12-26T12:00:00Z");
+  const learn = new FakeLearn(() => (time += 1000), () => uuid(++ids));
+  for (const [accountId, moderator] of [[ana, false], [mo, true], [pat, false]] as const) {
+    learn.join({ accountId, memberId: uuid(100 + Number(accountId.slice(-3))), handle: `h${accountId.slice(-1)}`, displayName: "Example Person", moderator });
+  }
+  learn.producers.set(estate, { name: "Example Estate", accepted: true, hidden: false, teamId: uuid(80), team: { [pat]: "manager" } });
+  learn.wines.set(wine, { producer: "Example Estate", name: "Slope", style: "red", editions: { [v2019]: 2019 }, hidden: false, mergedInto: null });
+  const server = { learn, signedIn, reads: [] as string[], nextRead: [] as (Response | "lost" | Promise<Response | null>)[] };
+  vi.stubGlobal("fetch", vi.fn(async (address: string) => {
+    const url = new URL(address, "http://test");
+    if (url.pathname !== "/api/pilot/learn") throw new Error(`Not a Learn request: ${address}`);
+    server.reads = [...server.reads, url.search];
+    const query = Object.fromEntries(url.searchParams) as LearnQuery;
+    const other = await server.nextRead.shift();
+    if (other === "lost") throw new TypeError("Failed to fetch");
+    if (other) return other;
+    return answered(await learn.as(server.signedIn).read(query), (body) => ({ version: 1, accountId: server.signedIn, view: query.view, body }));
+  }));
+  return server;
+}
+
+/** Sends a command as one person, past the screen, and answers the lesson it was about. */
+export async function run(learn: FakeLearn, accountId: string, command: LearnCommand): Promise<string> {
+  const answer = await learn.as(accountId).run({ version: 1, accountId, operationKey: crypto.randomUUID(), command });
+  if (!answer.ok) throw new Error(answer.refusal);
+  return answer.value.lessonId;
+}
+export const publish = (learn: FakeLearn, change: Partial<LessonContent> = {}, author: WriteAs = { kind: "terroir" }) =>
+  run(learn, author.kind === "terroir" ? mo : pat, { kind: "publish", author, content: content(change) });
+
+/** Lets every read that is on its way arrive. */
+export async function settle() {
+  for (let i = 0; i < 4; i += 1) await act(async () => { await new Promise((done) => setTimeout(done)); });
+}
+
+export const button = (page: Element, words: string) => [...page.querySelectorAll("button")].find((one) => one.textContent === words)!;
+/** Takes the focus from what has it. A disabled button here can't be made to let go of it. */
+function focusNobody() {
+  const field = document.body.appendChild(document.createElement("input"));
+  field.focus();
+  field.blur();
+  field.remove();
+}
+/** Presses a button and waits for what comes of it. It loses the focus at once, as it does by being busy, and in Safari always. */
+export async function press(page: Element, words: string) {
+  const one = button(page, words);
+  await act(async () => {
+    one.focus();
+    one.click();
+    if (document.activeElement === one) focusNobody();
+  });
+  await settle();
+}
+export const links = (page: Element) => [...page.querySelectorAll("a")].map((link) => link.getAttribute("href"));
+/** A return to the tab, which asks again who is here. */
+export async function comeBack() {
+  await act(async () => requestPilotVisibilityCheck());
+  await settle();
+}
