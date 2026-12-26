@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createFakeMedia, type FakeAccount, type FakeMedia } from "./fake";
 import {
@@ -158,6 +158,17 @@ describe("uploading", () => {
     expect(await send(ann, { ...request, operationKey: "one" }, file(1))).toEqual({ ok: false, refusal: "MEDIA_REQUEST_INVALID" });
   });
 
+  it("gives the reasons in the order of the People and Safety lanes", async () => {
+    Object.assign(ann, { joined: false, ageConfirmed: false, consent: "withdrawn", suspended: true });
+    for (const [change, refusal] of [
+      [{}, "PEOPLE_NOT_JOINED"], [{ joined: true }, "PEOPLE_AGE_NEEDED"], [{ ageConfirmed: true }, "PEOPLE_CONSENT_NEEDED"],
+      [{ consent: "given" }, "SAFETY_SUSPENDED"],
+    ] as const) {
+      Object.assign(ann, change);
+      expect(await send(ann, uploadOf(ann, file(1)), file(1))).toEqual({ ok: false, refusal });
+    }
+  });
+
   it("counts new uploads by the hour for each person, and no repeats", async () => {
     const first = uploadOf(ann, file(1));
     for (const bytes of [null, null, file(1), null]) await send(ann, first, bytes);
@@ -240,13 +251,16 @@ describe("deleting", () => {
     expect(await canLoad(ben, photo)).toBe(true);
     const request = deleteOf(ann, photo);
     const first = await media.as(ann.accountId).remove(request);
-    expect(first.ok && matchMediaReceipt(request, first.value)).toEqual(first.ok && first.value);
+    if (!first.ok) throw new Error(first.refusal);
+    const { deletedAt } = first.value;
+    expect(matchMediaReceipt(request, first.value)).toEqual(first.value);
+    first.value.deletedAt = "changed by the caller";
     expect([media.itemPhotosForReport(POST), await canLoad(ann, photo), await canLoad(ben, photo)]).toEqual([[], false, false]);
     expect(await media.as(ann.accountId).mine(null)).toMatchObject({ value: { photos: [] } });
     expect(await media.as(ann.accountId).remove(deleteOf(ann, photo))).toEqual(NOT_FOUND);
     later(5);
     media.sweep();
-    expect(await media.as(ann.accountId).remove(request)).toEqual({ ok: true, value: { ...(first.ok && first.value), replayed: true } });
+    expect(await media.as(ann.accountId).remove(request)).toEqual({ ok: true, value: { ...first.value, deletedAt, replayed: true } });
     expect(await media.as(ann.accountId).remove(deleteOf(ann, photo))).toEqual(NOT_FOUND);
     const other = { ...deleteOf(ann, await add(ann)), operationKey: request.operationKey };
     expect(await media.as(ann.accountId).remove(other)).toEqual({ ok: false, refusal: "MEDIA_KEY_CONFLICT" });
@@ -389,6 +403,7 @@ describe("photos on an item", () => {
     attach(ann, CLUB, [plain(late), described]);
     attach(ben, CLUB, [plain(bens)], shown);
     expect(media.itemPhotos(null, CLUB).map(({ mediaId, description }) => ({ mediaId, description }))).toEqual([plain(bens), plain(late), described]);
+    ann.consent = "withdrawn"; // what others don't see goes with the item too
     media.detach(CLUB);
     expect([media.itemPhotosForReport(CLUB), await canLoad(ann, late), await canLoad(ann, hidden)]).toEqual([[], false, false]);
   });
@@ -408,6 +423,21 @@ describe("photos on an item", () => {
     expect([all(), await canLoad(ann, second)]).toEqual([[...bens.slice(0, 8), first, mos], false]);
   });
 
+  it("never makes room with a photo that the person listed, also when its owner has withdrawn consent since", async () => {
+    const [first, mos] = [await add(ann, 1), await add(mo, 2)];
+    const bens = await Promise.all(Array.from({ length: MEDIA_MAX_PER_ITEM - 1 }, (_, n) => add(ben, n + 10)));
+    attach(ann, CLUB, [plain(first)]);
+    attach(mo, CLUB, [plain(first), plain(mos)]);
+    ann.consent = "withdrawn"; // Ben opened the club before this, and before Mo's photo
+    expect(attach(ben, CLUB, [first, ...bens].map(plain), [first])).toEqual({ ok: false, refusal: "MEDIA_ITEM_FULL" });
+    expect(media.itemPhotosForReport(CLUB).map(({ mediaId }) => mediaId)).toEqual([first, mos]);
+  });
+
+  it("throws for an item whose id could never be read back", async () => {
+    const photo = await add(ann);
+    expect(() => media.attach(actor(ann), { kind: "post", itemId: "post-1" }, { photos: [plain(photo)], shown: [] })).toThrow();
+  });
+
   it("refuses too many, the same one twice, and a description that nobody trimmed", async () => {
     const photo = await add(ann);
     const many = Array.from({ length: MEDIA_MAX_PER_ITEM + 1 }, (_, n) => plain(id(n)));
@@ -420,6 +450,20 @@ describe("photos on an item", () => {
 });
 
 describe("cleaning up", () => {
+  it("goes by the clock of the moment, also one that a test replaces later", async () => {
+    const own = createFakeMedia({ accounts: [ann], prepare: async (bytes) => ({ ok: true, value: { bytes, width: 8, height: 6 } }) });
+    vi.useFakeTimers({ now: Date.UTC(2030, 0, 1), toFake: ["Date"] });
+    try {
+      await own.as(ann.accountId).upload(uploadOf(ann, file(1)), file(1));
+      expect(await own.as(ann.accountId).mine(null)).toMatchObject({ value: { photos: [{ uploadedAt: "2030-01-01T00:00:00.000000Z" }] } });
+      vi.setSystemTime(Date.UTC(2030, 0, 2));
+      own.sweep();
+      expect(await own.as(ann.accountId).mine(null)).toMatchObject({ value: { photos: [] } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("deletes what nothing used for a day after it was last asked for, and leaves the rest", async () => {
     const used = await add(ann, 2);
     attach(ann, RACK, [plain(used)]);
