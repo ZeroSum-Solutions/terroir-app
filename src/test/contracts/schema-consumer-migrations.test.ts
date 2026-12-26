@@ -211,13 +211,36 @@ function count(sum: Map<string, number>, { head, text }: Statement): void {
 
 /**
  * The commands of a migration keep their answers in a table of 0199, whose down file looks for profiles only. So the down
- * file of each migration deletes the answers of its own commands. A kind in a parameter counts as every kind that its
- * function lets in with "<parameter> not in (...)".
+ * file of each migration deletes the answers of its own commands: every kind that its functions store and no earlier one
+ * did. A kind is written out, or it is a parameter that its function lets in with one "<parameter> not in (...)". Anything
+ * else stands for itself, so no down file can match it.
  */
-const ANSWERS = "member_internal.requests";
-const answersOf = (made: Made[]) => new Set(made.filter(({ replaces }) => !replaces).flatMap(({ statement }) => statement.bodies).flatMap((body) =>
-  [...body.matchAll(/\bmember_internal\s*\.\s*remember\s*\([^,]*,\s*('\w+'|\w+)/gi)].flatMap(([, kind]) =>
-    kind!.startsWith("'") ? [kind!] : new RegExp(`\\b${kind} not in \\(([^)]*)\\)`).exec(body)?.[1]!.match(/'\w+'/g) ?? [kind!])));
+const ANSWERS = "member_internal.requests", STORE = "member_internal.remember(";
+const kindsIn = (bodies: string[]) => bodies.flatMap((body) => {
+  const text = statements(body).map((one) => one.text).join(";");
+  return text.split(STORE).slice(1).flatMap((call) => {
+    const kind = parts(call.slice(0, closing(call)))[1] ?? "", lists = [...text.matchAll(/([\w.]+) not in ?\(([^()]*)\)/g)].filter(([, name]) => name === kind);
+    return /^'\w+'$/.test(kind) || lists.length !== 1 ? [kind] : parts(lists[0]![2]!);
+  });
+});
+/** Where the bracket ends that was open at the start. */
+function closing(text: string): number {
+  let depth = 1, at = 0;
+  for (; at < text.length; at += 1) { if (text[at] === "(") depth += 1; else if (text[at] === ")" && (depth -= 1) === 0) break; }
+  return at;
+}
+function answersOf({ made, earlier }: Migration): Set<string> {
+  const older = new Set([...earlier.values()].flatMap((texts) => [...texts.values()]).filter((text) => text.toLowerCase().includes(STORE))
+    .flatMap((text) => kindsIn(statements(`create function ${text}`).flatMap(({ bodies }) => bodies))));
+  return new Set(kindsIn(made.flatMap(({ statement }) => statement.bodies)).filter((kind) => !older.has(kind)));
+}
+
+/** The deletes of answers that a suite doesn't run word for word between two looks at the answers, by itself or with a helper. */
+function unseen(down: Statement[], text: string): string[] {
+  const suite = statements(text), helpers = suite.filter(({ bodies }) => bodies.some((body) => body.includes(ANSWERS))).flatMap(({ head }) => /^create function (pg_temp\.\w+\()/.exec(head)?.[1] ?? []);
+  const looks = (step?: Statement) => !!step?.head.startsWith("select is(") && [ANSWERS, ...helpers].some((name) => step.text.includes(name));
+  return down.filter(({ head, raw }) => head.startsWith(`delete from ${ANSWERS} `) && !suite.some((step, at) => step.raw === raw && looks(suite[at - 1]) && looks(suite[at + 1]))).map(({ raw }) => raw);
+}
 
 const CHECKS = {
   "uses only the forms that these checks can read": ({ up, down }: Migration) => [
@@ -241,10 +264,11 @@ const CHECKS = {
       .map((name) => `${name}: ${earlier.has(name) ? "not put back as it was" : "not dropped"}`)];
   },
 
-  "takes nothing away from older migrations, and its down file drops all it made and nothing else": ({ up, down, made }: Migration) => {
+  "takes nothing away from older migrations, and its down file drops all it made and nothing else": (one: Migration) => {
+    const { up, down, made } = one;
     const sum = new Map<string, number>(), constraints = "alter table (NAME drop constraint \\w+)";
     for (const statement of up) count(sum, statement);
-    for (const kind of answersOf(made)) sum.set(`row kind=${kind} on ${ANSWERS}`, 1);
+    for (const kind of answersOf(one)) sum.set(`row kind=${kind} on ${ANSWERS}`, 1);
     const taken = [...sum].filter(([, by]) => by < 0).map(([thing]) => `${thing}: an older migration made it`);
     const inside = down.flatMap(({ bodies }) => bodies.flatMap(statements)).filter(({ head }) => head.startsWith("delete "));
     for (const statement of [...down, ...inside]) count(sum, statement);
@@ -326,10 +350,8 @@ describe.each(consumer)("migration $name", (one) => {
     if (guard) expect(readFileSync(join(process.cwd(), "supabase/tests", `${one.name}.sql`), "utf8")).toContain(`throws_ok($down$${guard};$down$`);
   });
 
-  it("has a suite that sees its down file delete the answers of its commands", () => {
-    const suite = readFileSync(join(process.cwd(), "supabase/tests", `${one.name}.sql`), "utf8");
-    for (const { raw } of one.down.filter(({ head }) => head.startsWith(`delete from ${ANSWERS} `))) expect(suite).toContain(`\n${raw};\n`);
-  });
+  it("has a suite that sees its down file delete the answers of its commands", () =>
+    expect(unseen(one.down, readFileSync(join(process.cwd(), "supabase/tests", `${one.name}.sql`), "utf8"))).toEqual([]));
 });
 
 it("0198 adds one step at the start of the two functions it replaces, and nothing else", () => {
@@ -406,6 +428,62 @@ notify pgrst,'reload schema';`;
     expect(sample(send("p_kind"), gone("'buy'"))).toEqual([left("p_kind"), left("'buy'", "dropped, but not made here")]);
   });
 
+  it("reads an answer's kind however it is written, and refuses one that it can't read", () => {
+    const send = (body: string) => swap(UP, "revoke all on public.posts", `create function shop.send(p_kind text) returns jsonb language plpgsql set search_path='' as $$begin
+      ${body};end $$;\nrevoke all on public.posts`), rest = ",null,'[]','{}')";
+    const problems = (body: string) => sample(send(body), more(DOWN, "delete from member_internal.requests where kind='buy'"));
+    const unread = (kind: string) => [`row kind=${kind} on member_internal.requests: not dropped`, "row kind='buy' on member_internal.requests: dropped, but not made here"];
+    for (const good of [`return MEMBER_INTERNAL.Remember ( null, -- the actor\n 'buy'${rest}`, `return member_internal.remember(null,/* kind */'buy'${rest}`,
+      `-- return member_internal.remember(null,'old'${rest};\n return member_internal.remember(coalesce(null,gen_random_uuid()),'buy'${rest}`,
+      `if p_kind NOT IN\n ('buy') then return null;end if;return member_internal.remember(null,p_kind${rest}`]) expect(problems(good)).toEqual([]);
+    expect(problems(`return member_internal.remember(null,(case when true then 'buy' else 'sell' end)${rest}`)).toEqual(unread("(case when true then 'buy' else 'sell' end)"));
+    expect(problems(`if p_kind not in ('buy') then return null;end if;if p_kind not in ('buy','sell') then return null;end if;return member_internal.remember(null,p_kind${rest}`))
+      .toEqual(unread("p_kind"));
+  });
+
+  it("wants only the kinds deleted that no older function stores", () => {
+    const send = (kinds: string, replace = " or replace") => `create${replace} function shop_send.send(p_kind text) returns jsonb language plpgsql set search_path='' as $$begin
+      if p_kind not in (${kinds}) then return null;end if;return member_internal.remember(null,p_kind,null,'[]','{}');end $$`;
+    const before: Functions = new Map(earlier);
+    for (const statement of statements(send("'buy'", ""))) follow(before, statement);
+    const run = (up: string, down: string) => problemsOf(migration("9999_sample", more(UP, up), more(DOWN, down), before));
+    const gone = (kinds: string) => `;\ndelete from member_internal.requests where kind in (${kinds})`, left = (kind: string, how: string) => [`row kind=${kind} on member_internal.requests: ${how}`];
+    expect(run(send("'buy','sell'"), send("'buy'") + gone("'sell'"))).toEqual([]);
+    expect(run(send("'buy','sell'"), send("'buy'"))).toEqual(left("'sell'", "not dropped"));
+    expect(run(send("'buy','sell'"), send("'buy'") + gone("'buy','sell'"))).toEqual(left("'buy'", "dropped, but not made here"));
+  });
+
+  it("wants the suite to look at the answers right before and right after the down file's delete", () => {
+    const gone = "delete from member_internal.requests where kind='buy'", down = statements(`${DOWN};\n${gone};`);
+    const look = "select is((select count(*) from member_internal.requests),1::bigint,'there')", helped = "select is(pg_temp.answers(),array['buy'],'there')";
+    const helper = (body: string) => `create function pg_temp.answers() returns text[] language sql as $$ ${body} $$`, reads = helper("select array_agg(kind) from member_internal.requests");
+    const run = (...steps: string[]) => unseen(down, `${steps.join(";\n")};`);
+    expect(unseen(statements(DOWN), "select 1;")).toEqual([]);
+    for (const good of [[look, gone, look], [reads, helped, gone, helped], [reads, "select 1", helped, `-- as the down file\n${gone}`, look]]) expect(run(...good)).toEqual([]);
+    for (const bad of [[look, look], [look, gone], [gone, look], [look, gone, "select 1", look], [look, "select 1", gone, look], [look, `${gone} and true`, look], [helped, gone, helped],
+      [helper("select array['buy']"), helped, gone, helped], [look, gone, "select count(*) from member_internal.requests"], [look, `-- ${gone}`, look]]) expect(run(...bad)).toEqual([gone]);
+  });
+
+  it("accepts a closed counter, and an older function that is renamed, or renamed and written new, and put back", () => {
+    expect(sample(swap(swap(UP, "posts (id uuid primary key", "posts (id bigint generated always as identity primary key"),
+      "revoke all on public.posts from", "revoke all on sequence public.posts_id_seq,public.actors_id_seq from public,anon,authenticated,service_role;\nrevoke all on public.posts from"), DOWN)).toEqual([]);
+    const away = "alter function public.is_member(uuid) rename to is_member_before", back = "alter function public.is_member_before(uuid) rename to is_member";
+    expect(sample(more(UP, away), more(DOWN, back))).toEqual([]);
+    const written = `create function public.is_member(p_id uuid) returns boolean language sql set search_path='' as $$ select true $$;\nrevoke all on function public.is_member(uuid) ${CLOSE}`;
+    expect(sample(more(UP, `${away};\n${written}`), more(DOWN, `drop function public.is_member(uuid);\n${back}`))).toEqual([]);
+    const [out, home] = ["alter function public.is_member(uuid) set schema shop", "alter function shop.is_member(uuid) set schema public"];
+    expect(sample(more(UP, out), swap(DOWN, "drop schema shop", `${home};\ndrop schema shop`))).toEqual([]);
+    expect(sample(more(UP, out), more(DOWN, home))).toEqual(["public.is_member: not put back as it was"]);
+  });
+
+  it("wants no guard for functions alone, and one for a table that goes with its schema", () => {
+    const make = (schema: string) => `create function ${schema}.small() returns boolean language sql set search_path='' as $$ select true $$;`, last = "notify pgrst,'reload schema';";
+    expect(sample(`${make("public")}\nrevoke all on function public.small() ${CLOSE};\n${last}`, `drop function public.small();\n${last}`)).toEqual([]);
+    const box = `create schema box;\ncreate table box.things (id uuid);\nalter table box.things enable row level security;\n${make("box")}
+      revoke all on all tables in schema box ${CLOSE};\nrevoke all on all functions in schema box ${CLOSE};\n${last}`;
+    expect(sample(box, `lock table box.things in access exclusive mode;\ndrop schema box cascade;\n${last}`)).toEqual([NO_GUARD]);
+  });
+
   it.each<[string, string, string, ...string[]]>([
     // The down file: its guard comes first, and only looks.
     ["a guard that is only a comment", UP, swap(DOWN, GUARD, "-- POSTS_DOWN_REQUIRES_NO_ROWS"), NO_GUARD],
@@ -461,6 +539,10 @@ notify pgrst,'reload schema';`;
     ["a replaced function that is not put back", more(UP, raw("0182_disable_actor_with_account.sql", "public.is_member").replace("deleted_at", "disabled_at")), DOWN,
       "public.is_member: not put back as it was", PATH("public.is_member")],
     ["an older function that is dropped", UP, more(DOWN, "drop function public.is_member(uuid)"), "public.is_member: not put back as it was"],
+    ["an older function that keeps its new name", more(UP, "alter function public.is_member(uuid) rename to is_member_before"), DOWN,
+      "public.is_member: not put back as it was", "public.is_member_before: not dropped"],
+    ["one of two older functions of a name dropped and written again", more(UP, "drop function public.match_xwines(text,text,float,integer)"),
+      more(DOWN, raw("0134_match_xwines_top_n.sql", "public.match_xwines")), "public.match_xwines: replaces nothing with these arguments"],
     ["a drop that takes others with it", UP, swap(DOWN, "read_posts(uuid)", "read_posts(uuid) cascade"), cannot("drop function public.read_posts(uuid) cascade")],
     // The migration.
     ["a constraint taken away", swap(UP, ",add constraint actors_ck check (true)", ""), DOWN, "constraint actors_ck on public.actors: an older migration made it",
@@ -495,6 +577,7 @@ notify pgrst,'reload schema';`;
   it.each([
     "select on public.posts to anon", "execute on function public.read_posts(uuid) to anon", "execute on function public.read_posts(uuid) to authenticated,anon",
     "execute on function public.read_posts(uuid) to authenticated with grant option", "execute on function shop.gone() to authenticated",
+    "execute on function public.read_posts(uuid),shop.gone() to authenticated", "execute on function shop_public.gone() to authenticated",
     "execute on all functions in schema public to authenticated", "usage on schema shop to authenticated", "authenticated to anon",
   ])("refuses, indented and in upper case: grant %s", (grant) =>
     expect(sample(more(UP, `  GRANT ${grant}`), DOWN)).toEqual([`grant ${grant}: not a grant of single public functions to one role`]));
@@ -517,6 +600,16 @@ notify pgrst,'reload schema';`;
     "create sequence public.notes_seq", "create function public.other() returns void language sql set search_path='' as 'select'",
     "create function other() returns void language sql set search_path='' as $$select$$", "select public.read_posts(null)", "alter role anon bypassrls",
   ])("refuses a form that it can't read: %s", (statement) => expect(sample(more(UP, statement), DOWN).filter((problem) => problem.endsWith(cannot("")))).toHaveLength(1));
+
+  it.each([
+    "revoke all on posts from anon", "create table notes (id uuid)", "alter table posts add note text", "drop table posts", "truncate posts", "insert into posts values (null)",
+    "update posts set id=null", "merge into posts using people on true when matched then do nothing", "copy posts to stdout", "lock table posts", "perform gone()", "call gone()",
+    "perform set_config('role','postgres',true)", "perform public.gone()", "x:=shop.gone()",
+  ])("refuses a do block with: %s", (step) => {
+    const block = `do $$begin ${step};end $$`;
+    expect(sample(more(UP, block), DOWN)).toEqual([cannot("do $body$")]);
+    expect(sample(UP, more(DOWN, block))).toEqual([cannot("do $body$")]);
+  });
 
   it("splits SQL where the database does", () => {
     const [first, second, ...none] = statements(`/* a /* nested; */ note */ CREATE  "table"\t"Odd;Name" ( a TEXT DEFAULT E'it\\'s;' , b text default 'x''; --' ); -- end;
