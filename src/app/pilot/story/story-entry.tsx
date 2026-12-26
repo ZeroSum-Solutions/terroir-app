@@ -6,6 +6,7 @@ import { Photo } from "../media/photo";
 import { ReportButton } from "../safety/report-button";
 import { entryDate, itemPage, KINDS, SEEN_BY, sourceLine, starWords, vintageWords, type SourceLine } from "./story-words";
 import styles from "./story.module.css";
+import { entryKey } from "./use-story";
 
 /** One entry of a story: its date, its kind and who says so always come first. */
 export function StoryEntryView({ entry, accountId }: { entry: StoryEntry; accountId: string | null }) {
@@ -15,7 +16,7 @@ export function StoryEntryView({ entry, accountId }: { entry: StoryEntry; accoun
   const reported = entry.kind === "wine_statement" || entry.own !== null ? null : { kind: entry.kind, id: entry.id };
   return (
     <>
-      <p className={styles.facts}>
+      <p className={styles.facts} data-new={entry.isNew ? entryKey(entry) : undefined}>
         {entry.isNew ? <span className={styles.new}>New</span> : null}
         <span className={styles.date}>{entry.date === null ? entryDate(entry) : <time dir="auto" dateTime={entry.date}>{entryDate(entry)}</time>}</span>
         <span>{KINDS[entry.kind]}{vintages && `, ${vintages}`}</span>

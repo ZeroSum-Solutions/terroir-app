@@ -8,59 +8,85 @@ import { recheckAccount } from "@/lib/pilot/page-account";
 
 import { readStory, type Refused } from "./story-api";
 
-type Task = "first" | "older";
-type Held = { about: string; rows: StoryEntry[]; next: string | null; watch: StoryRead<"story">["watch"] };
+type Task = "all" | "older";
+type Held = { wine: string; about: string; rows: StoryEntry[]; next: string | null; pages: number; turn: number; watch: StoryRead<"story">["watch"] };
 export const entryKey = ({ kind, id }: Pick<StoryEntry, "kind" | "id">) => `${kind} ${id}`;
+/** An entry whose own date was changed between two pages can come twice. */
+const joined = (rows: StoryEntry[], more: StoryEntry[]) => {
+  const known = new Set(rows.map(entryKey));
+  return [...rows, ...more.filter((row) => !known.has(entryKey(row)))];
+};
 
-/** One wine's story, a page at a time. Another vintage starts again from the top, and nothing of the one before is shown for it. */
-export function useStory({ wineId, editionId, accountId }: { wineId: string; editionId: string | null; accountId: string | null }) {
-  const about = `${wineId} ${editionId} ${accountId}`;
+/**
+ * One wine's story, a page at a time. Another vintage, or only what is new, starts from the top, and nothing of what was
+ * there before is shown for it. `all` reads it again as far down as it was open, and the old rows stay until then. `again`
+ * does the same for whatever is chosen by then: `isBehind` says that this is still to come, and `isUnread` that what is here
+ * is from before it.
+ */
+export function useStory({ wineId, editionId, onlyNew, accountId }: { wineId: string; editionId: string | null; onlyNew: boolean; accountId: string | null }) {
+  const wine = `${wineId} ${accountId}`;
+  const about = `${wine} ${editionId} ${onlyNew}`;
   const [held, setHeld] = useState<Held | null>(null);
-  const [task, setTask] = useState<Task | null>("first");
+  const [task, setTask] = useState<Task | null>("all");
   const [refused, setRefused] = useState<{ about: string; task: Task; why: Refused } | null>(null);
+  const [turn, setTurn] = useState(0);
+  const [settled, setSettled] = useState(0);
   const shown = useRef<Held | null>(null);
   const reading = useRef<AbortController | null>(null);
   const rechecked = useRef(false);
+  /** How far down it was asked for: `again` can stop the read of the older entries. */
+  const wanted = useRef({ about, pages: 1 });
 
   /** Answers with the first of the older entries that it brought, or null when a newer read or leaving stopped it. */
   const read = useCallback(async (kind: Task): Promise<{ first: StoryEntry | null } | null> => {
     reading.current?.abort();
     const stop = new AbortController();
     reading.current = stop;
-    const before = kind === "older" && shown.current?.about === about ? shown.current : null;
+    const open = shown.current?.about === about ? shown.current : null;
+    const pages = open?.pages ?? 1;
+    const until = kind === "older" ? pages + 1 : Math.max(pages, wanted.current.about === about ? wanted.current.pages : 1);
+    wanted.current = { about, pages: until };
+    // Older entries don't follow what stood here before a command, or the watch would stay as it was then.
+    let next: Held | null = kind === "older" && open?.turn === turn ? open : null;
     setTask(kind);
     setRefused(null);
-    const got = await readStory({ view: "story", wineId, editionId: editionId ?? undefined, after: before?.next ?? undefined }, accountId, stop.signal).catch(() => null);
-    if (got === null || stop.signal.aborted) return null;
-    setTask(null);
-    if (!got.ok) {
-      setRefused({ about, task: kind, why: got });
-      // Asked once: if the server keeps naming somebody else, the words stay on screen instead of a page that asks for ever.
-      if ((got.code === ACCOUNT_CHANGED || got.code === "SETUP_AUTH_REQUIRED") && !rechecked.current) {
-        rechecked.current = true;
-        recheckAccount();
+    do {
+      const got = await readStory({ view: "story", wineId, editionId: editionId ?? undefined, only: onlyNew ? "new" : undefined, after: next?.next ?? undefined }, accountId, stop.signal).catch(() => null);
+      // Stopped by a newer read, or because the panel left the page.
+      if (got === null || stop.signal.aborted) return null;
+      if (!got.ok) {
+        setTask(null);
+        setSettled(turn);
+        setRefused({ about, task: kind, why: got });
+        // Asked once: if the server keeps naming somebody else, the words stay on screen instead of a page that asks for ever.
+        if ((got.code === ACCOUNT_CHANGED || got.code === "SETUP_AUTH_REQUIRED") && !rechecked.current) {
+          rechecked.current = true;
+          recheckAccount();
+        }
+        if (got.code !== "unknown") { shown.current = null; setHeld(null); }
+        return { first: null };
       }
-      if (got.code !== "unknown") { shown.current = null; setHeld(null); }
-      return { first: null };
-    }
+      // What is new, and up to when, comes from the first page: it covers the whole wine.
+      next = { wine, about, rows: joined(next?.rows ?? [], got.value.rows), next: got.value.next, pages: (next?.pages ?? 0) + 1, turn, watch: next ? next.watch : got.value.watch };
+    } while (next.next !== null && next.pages < until);
     rechecked.current = false;
-    // An entry whose own date was changed meanwhile can come a second time.
-    const known = new Set(before?.rows.map(entryKey));
-    const older = got.value.rows.filter((row) => !known.has(entryKey(row)));
-    // What is new, and up to when, comes from the first page: it covers the whole wine.
-    const next = { about, rows: [...(before?.rows ?? []), ...older], next: got.value.next, watch: before ? before.watch : got.value.watch };
     shown.current = next;
+    // Together with the rows: a button that waits for them comes back with its new words.
     setHeld(next);
-    return { first: before && (older[0] ?? null) };
-  }, [about, wineId, editionId, accountId]);
+    setTask(null);
+    setSettled(turn);
+    return { first: kind === "older" ? next.rows[open?.rows.length ?? 0] ?? null : null };
+  }, [wine, about, wineId, editionId, onlyNew, accountId, turn]);
 
   useEffect(() => {
     let left = false;
-    queueMicrotask(() => { if (!left) void read("first"); });
+    queueMicrotask(() => { if (!left) void read("all"); });
     return () => { left = true; reading.current?.abort(); };
   }, [read]);
 
   const now = held?.about === about ? held : null;
   const problem = refused?.about === about ? refused : null;
-  return { rows: now?.rows ?? null, more: now !== null && now.next !== null, watch: now?.watch ?? null, task, problem, read };
+  // The watch is about the whole wine, so it stays while another vintage or only what is new is read.
+  const known = held?.wine === wine ? held : null;
+  return { rows: now?.rows ?? null, more: now !== null && now.next !== null, isKnown: known !== null, watch: known?.watch ?? null, task, problem, read, again: () => setTurn((before) => before + 1), isBehind: turn !== settled, isUnread: known !== null && known.turn !== turn };
 }

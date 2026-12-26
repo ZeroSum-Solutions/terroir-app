@@ -2,7 +2,7 @@ import { act, createElement, useEffect, useState } from "react";
 import { vi } from "vitest";
 
 import { FakeStory, type FakeItem } from "@/domains/pilot/story/fake";
-import { STORY_REFUSALS, type StoryAnswer, type StoryQuery } from "@/domains/pilot/story/port";
+import { STORY_REFUSALS, type StoryAnswer, type StoryCommand, type StoryQuery, type StoryRequest } from "@/domains/pilot/story/port";
 import { click, mount } from "@/test/render";
 
 import { WinePanel } from "./wine-panel";
@@ -38,13 +38,27 @@ export function inventedStory() {
 const answered = (answer: StoryAnswer<unknown>, body: (value: unknown) => unknown) => (answer.ok ? Response.json(body(answer.value))
   : Response.json({ code: answer.refusal, message: "From the server." }, { status: STORY_REFUSALS[answer.refusal].status }));
 
-/** The Story route, answered by the in-memory port for the person who is signed in; null is a visitor. `next` answers one read another way. */
+/**
+ * The account route and the Story route, answered by the in-memory port for the person who is signed in; null is a visitor. `next` answers one read
+ * another way, and `nextSent` one command.
+ */
 export function pretendStory(signedIn: string | null = ana) {
   const invented = inventedStory();
-  const server = { ...invented, signedIn, reads: [] as Record<string, string>[], next: [] as (Response | "lost" | Promise<void>)[] };
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+  const server = { ...invented, signedIn, reads: [] as Record<string, string>[], next: [] as (Response | "lost" | Promise<void>)[], sent: [] as StoryCommand[], nextSent: [] as (Response | "lost" | "saved but lost" | Promise<void>)[] };
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
+    if (url === "/api/pilot/account") return server.signedIn === null ? new Response(null, { status: 401 }) : Response.json({ accountId: server.signedIn, email: null });
+    if (init.method === "POST") {
+      const request = JSON.parse(init.body as string) as StoryRequest;
+      server.sent = [...server.sent, request.command];
+      const other = await server.nextSent.shift();
+      if (other instanceof Response) return other;
+      if (other === "lost") throw new TypeError("Failed to fetch");
+      const answer = await invented.story.as(server.signedIn).run(request);
+      if (other === "saved but lost") throw new TypeError("Failed to fetch");
+      return answered(answer, (value) => value);
+    }
     const asked = Object.fromEntries(new URL(url, "http://test").searchParams);
-    server.reads.push(asked);
+    server.reads = [...server.reads, asked];
     const other = await server.next.shift();
     if (other === "lost") throw new TypeError("Failed to fetch");
     if (other) return other;
@@ -86,3 +100,15 @@ export const otherField = () => document.querySelector("textarea") ?? document.b
 export const loseFocus = () => { otherField().focus(); otherField().blur(); };
 /** Safari gives the focus of a press on a button to the block around it that can have it, as the page's layout has one. */
 export const focusAround = () => { const around = document.querySelector<HTMLElement>("body > div")!; around.tabIndex = -1; around.focus(); };
+/** What a screen reader is told without asking. */
+export const said = () => [...document.querySelectorAll('[role="status"]')].map((one) => one.textContent).join(" ");
+/** The date lines of what is new. */
+export const marks = () => [...document.querySelectorAll("[data-new]")];
+
+/** Ana watches the wine, and then others say something about it. */
+export async function watched(...after: ((server: ReturnType<typeof pretendStory>) => void)[]) {
+  const server = pretendStory();
+  await server.story.as(ana).run({ version: 1, accountId: ana, operationKey: uuid(1), command: { kind: "watch", wineId: barolo } });
+  after.forEach((say) => say(server));
+  return server;
+}
