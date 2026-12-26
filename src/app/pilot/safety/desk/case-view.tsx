@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 import { REASONS, type ReportedItem, type SafetyRead } from "@/domains/pilot/safety/port";
@@ -10,6 +10,7 @@ import { SafetyList } from "../safety-list";
 import { because, when } from "../safety-words";
 import { Failed } from "../signed-in-only";
 import { useSafetyPages } from "../use-safety-pages";
+import { DecideForm } from "./decide-form";
 import { caseTitle, DESK, rulingWords, runningWords, STATE } from "./desk-words";
 
 type Case = SafetyRead<"case">;
@@ -20,6 +21,16 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
   const found = list.value;
   const heading = useRef<HTMLHeadingElement>(null);
   const loaded = found !== null;
+  const [saved, setSaved] = useState({ count: 0, words: "" });
+
+  /** The form starts over once the case with its decision in it is here. */
+  async function decided(words: string) {
+    setSaved(({ count }) => ({ count, words }));
+    heading.current?.focus();
+    await list.read("all");
+    setSaved(({ count }) => ({ count: count + 1, words }));
+  }
+
   useEffect(() => { if (loaded) heading.current?.focus(); }, [loaded]);
 
   const back = <Link href={DESK} className="inline-flex min-h-11 items-center text-control font-semibold underline focus-ring">All cases</Link>;
@@ -39,6 +50,7 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
         {back}
         <h2 ref={heading} tabIndex={-1} className="mt-xs font-serif text-heading-sm wrap-anywhere focus-ring">{caseTitle(found)}</h2>
         <p className="text-control text-ink-soft">{found.about ? `@${found.about.handle}. ` : ""}{STATE[found.itemState]}</p>
+        <p role="status" className="mt-xs text-control font-semibold empty:hidden">{saved.words}</p>
       </div>
       {found.suspensions.map((running) => (
         <p key={running.at} className="rounded-card border border-risk-ink bg-risk-wash p-md text-control text-risk-ink">{runningWords(running)} {because(running.rule)}</p>
@@ -54,6 +66,7 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
         )}
       </SafetyList>
       <Decisions decisions={found.decisions} />
+      <DecideForm key={saved.count} found={found} accountId={accountId} reading={list.task !== null} onAgain={() => void list.read("all")} onDecided={(words) => void decided(words)} />
     </div>
   );
 }
