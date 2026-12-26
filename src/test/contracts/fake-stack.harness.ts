@@ -137,6 +137,9 @@ export function fakeStack(home: string) {
     }
     const grant = sql.match(/^SELECT revoked_at IS NULL FROM public\.scope_grants\s+WHERE id = '([^']+)'::uuid AND actor_id = '[^']+'::uuid$/);
     if (grant) return [db.revokedGrants.has(grant[1]) ? "f" : "t"];
+    if (/^SELECT a\.account_id FROM member_internal\.accounts a WHERE a\.account_id IN \([^)]+\) AND NOT EXISTS \(SELECT 1 FROM auth\.users u WHERE u\.id = a\.account_id\)$/.test(sql)) {
+      return [...db.announced].filter((id) => sql.includes(`'${id}'::uuid`) && !db.users.has(id));
+    }
     if (sql.startsWith("SELECT 'actor', a.auth_user_id")) {
       // Each part of the statement answers for its own table, and only for the ids and emails it names.
       const part = (start: string) => sql.split("\n").find((line) => line.includes(start)) ?? "";
