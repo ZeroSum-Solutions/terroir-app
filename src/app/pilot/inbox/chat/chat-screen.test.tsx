@@ -14,7 +14,7 @@ vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(r
 let server: PretendInbox;
 /** Whether the newest message is on the screen, as the browser would say it. */
 let scroll: (isAtEnd: boolean) => Promise<void>;
-let toEnd: ReturnType<typeof vi.fn>;
+const toEnd = vi.fn<() => void>();
 
 beforeEach(async () => {
   route.replace.mockClear();
@@ -34,7 +34,7 @@ beforeEach(async () => {
     disconnect() { watching.delete(this.tell); }
   });
   scroll = async (isAtEnd) => { await act(async () => watching.forEach((tell) => tell(isAtEnd))); await settle(); };
-  toEnd = vi.fn();
+  toEnd.mockClear();
   vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(toEnd);
 });
 afterEach(async () => {

@@ -10,15 +10,16 @@ import { withNewest, withOlder, type HeldChat } from "./held-chat";
 /** Two people who are both here see a message within ten seconds, whatever one read takes. */
 const CHAT_PACE: Pace = { busyMs: 4_000, idleMs: 30_000 };
 
-/** `quiet` is a read that nobody asked for. */
-type Task = "all" | "older" | "quiet";
+/** `quiet` is a read that nobody asked for. `newest` is the same one, and doesn't wait for one that began before. */
+type Task = "all" | "older" | "quiet" | "newest";
 export type OpenChat = {
   /** Null until the first read has answered. */ held: HeldChat | null;
   /** The server doesn't show this chat any more. What was read before stays on the page, so that it can still be reported. */ gone: boolean;
-  task: Exclude<Task, "quiet"> | null; problem: (Refused & { task: Task }) | null;
+  task: "all" | "older" | null; problem: (Refused & { task: Task }) | null;
   /** Reads what the page holds again, as far back as it goes. */ again: () => Promise<void>;
   /** Reads the messages before those on the page. The answer puts them there, so the caller can keep the place of what is being read. */
   older: () => Promise<(() => void) | null>;
+  /** Reads the newest messages now, because one was just added. */ newest: () => Promise<void>;
 };
 
 /** One chat, read again from the start each time `check` changes and every few seconds after that. */
@@ -37,7 +38,7 @@ export function useChat(chatId: string, accountId: string, check: unknown): Open
     reading.current?.abort();
     const stop = new AbortController();
     reading.current = stop;
-    if (kind !== "quiet") {
+    if (kind === "all" || kind === "older") {
       setTask(kind);
       setProblem(null);
     }
@@ -95,5 +96,6 @@ export function useChat(chatId: string, accountId: string, check: unknown): Open
     const next = await read("older");
     return next && (() => keep(next));
   }, [keep, read]);
-  return { held, gone, task, problem, again, older };
+  const newest = useCallback(async () => keep(await read("newest")), [keep, read]);
+  return { held, gone, task, problem, again, older, newest };
 }

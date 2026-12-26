@@ -1,0 +1,67 @@
+"use client";
+
+import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+
+import { PressButton } from "@/components/terroir-ui/press-button";
+import { MESSAGE_MAX, MESSAGE_PHOTOS_MAX, messageTextSchema } from "@/domains/pilot/inbox/port";
+import type { AttachedPhotos } from "@/domains/pilot/media/port";
+
+import { PhotoPicker } from "../../media/photo-picker";
+import inbox from "../inbox.module.css";
+import styles from "./chat.module.css";
+import type { SendCommand } from "./outbox";
+
+export type ComposerProps = {
+  /** A first message to somebody who has to say yes goes without photos. */ mode: "at_once" | "as_request";
+  name: string; accountId: string; to: SendCommand["to"];
+  draft: string; write: (draft: string) => void; post: (command: SendCommand) => void;
+};
+
+/** Where a message is written. What is typed stays until it is sent, also through a reload. */
+export function Composer({ mode, name, accountId, to, draft, write, post }: ComposerProps) {
+  const [open, setOpen] = useState(false);
+  /** Null while a photo is not ready. A new picker for each message. */
+  const [photos, setPhotos] = useState<AttachedPhotos["photos"] | null>([]);
+  const [round, setRound] = useState(0);
+  const [problem, setProblem] = useState<string | null>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const id = useId();
+  const withPhotos = open && mode === "at_once";
+
+  function submit(event?: FormEvent) {
+    event?.preventDefault();
+    const attached = withPhotos ? photos : [];
+    const words = draft.trim() === "" ? null : messageTextSchema.safeParse(draft);
+    const missing = attached === null ? "A photo isn’t ready. Wait for it, try it again or remove it."
+      : words?.success === false ? "Some characters here can’t be sent. Type the words again."
+        : words === null && attached.length === 0 ? "Write something first." : null;
+    setProblem(missing);
+    if (missing !== null || attached === null) return field.current?.focus();
+    post({ kind: "send", to, text: words?.data ?? null, wine: null, photos: attached });
+    setOpen(false);
+    setPhotos([]);
+    setRound(round + 1);
+    field.current?.focus();
+  }
+  /** Enter makes a new line, as on a phone. With Ctrl or Cmd it sends. */
+  const keys = (event: KeyboardEvent) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) submit(event); };
+
+  return (
+    <form noValidate aria-label={`Write to ${name}`} className={styles.composer} data-tall={withPhotos || undefined} onSubmit={submit}>
+      {mode === "as_request" ? <p className="text-control text-ink-soft">This goes as a request: one message, without photos. You can write more once they say yes.</p> : null}
+      {withPhotos ? <PhotoPicker key={round} accountId={accountId} opened={[]} most={MESSAGE_PHOTOS_MAX} onChange={(next) => { setPhotos(next?.photos ?? null); setProblem(null); }} /> : null}
+      <label className={styles.field}>
+        <span className="sr-only">Your message to {name}</span>
+        <textarea ref={field} value={draft} rows={1} maxLength={MESSAGE_MAX} placeholder="Write a message" className="focus-ring" onKeyDown={keys}
+          aria-invalid={problem !== null || undefined} aria-describedby={problem !== null ? `${id}-problem` : undefined}
+          onChange={(event) => { write(event.target.value); setProblem(null); }} />
+      </label>
+      {problem !== null ? <p id={`${id}-problem`} role="alert" className={`${inbox.problem} text-control`}>{problem}</p> : null}
+      {draft.length > MESSAGE_MAX - 200 ? <p className="text-control text-ink-soft">{draft.length} of {MESSAGE_MAX} characters</p> : null}
+      <div className={styles.send}>
+        {mode === "at_once" ? <PressButton aria-expanded={open} onClick={() => { setOpen(!open); setPhotos([]); setRound(round + 1); }}>{open ? "No photos" : "Photos"}</PressButton> : null}
+        <PressButton type="submit" tone="primary">Send</PressButton>
+      </div>
+    </form>
+  );
+}

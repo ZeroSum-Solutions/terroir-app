@@ -6,6 +6,8 @@ import { readingTime } from "@/domains/setup/reading-time";
 export type ChatRow = InboxRead<"chats">["rows"][number];
 
 export const chatHref = (chatId: string) => `/pilot/inbox/chat?id=${chatId}`;
+/** Where a first message to this person is written. It leads on to the chat when there is one. */
+export const writeHref = (memberId: string) => `/pilot/inbox/chat?with=${memberId}`;
 export const nameOf = (person: Person) => (person.state === "member" ? person.displayName : person.state === "hidden" ? NAME_HIDDEN : FORMER_MEMBER);
 
 /** A time inside a sentence: "today, 6:42 PM" or "Mar 4, 6:42 PM". */
@@ -26,9 +28,12 @@ export const wineHref = ({ wineId, editionId }: NamedWine) => `/pilot/wines?${ne
 
 /** What a message holds beside its words, or what is left of it. */
 export function besideWords({ wine, photos }: Pick<Extract<NonNullable<ChatRow["last"]>, { state: "shown" }>, "wine" | "photos">): string | null {
-  const parts = [wine ? wineLine(wine) : null, photos.length > 0 ? `${photos.length} ${photos.length === 1 ? "photo" : "photos"}` : null];
-  return parts.filter((part) => part !== null).join(" and ") || null;
+  return joined(wine ? wineLine(wine) : null, photos.length);
 }
+/** The same for a message on its way, which knows its wine by id only. */
+export const besidesWords = (hasWine: boolean, photos: number) => joined(hasWine ? "A wine" : null, photos);
+const joined = (wine: string | null, photos: number): string | null =>
+  [wine, photos > 0 ? `${photos} ${photos === 1 ? "photo" : "photos"}` : null].filter((part) => part !== null).join(" and ") || null;
 
 /** The newest message in one line of a list. */
 export function lastLine({ last }: Pick<ChatRow, "last">): string {

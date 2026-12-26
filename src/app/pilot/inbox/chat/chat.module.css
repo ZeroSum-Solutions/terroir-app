@@ -34,3 +34,20 @@
 .removed { margin: 0; padding-block: 8px; color: var(--t-ink-soft); font-style: italic; }
 .messages > li[data-mine] .removed { text-align: end; }
 .news { position: sticky; bottom: calc(var(--chrome-tabbar-total) + 16px); justify-self: center; }
+
+.refused { display: grid; justify-items: end; gap: 8px; max-width: min(85%, 52ch); }
+/* It stays in reach above the tabs while the messages move behind it. With photos in it, it is too tall for that. */
+.composer {
+  position: sticky; bottom: calc(var(--chrome-tabbar-total) + 8px); z-index: 1; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--t-rule-strong);
+  border-radius: 24px; background: var(--t-surface);
+}
+.composer[data-tall] { position: static; }
+.composer p { margin: 0; }
+.field { display: grid; }
+.field textarea {
+  width: 100%; min-height: 44px; max-height: 30dvh; padding: 10px 12px; border: 1px solid var(--t-edge); border-radius: 14px; background: var(--t-surface); color: var(--t-ink);
+  font-size: 16px; line-height: 1.4; resize: none; field-sizing: content;
+}
+.send { display: flex; justify-content: space-between; gap: 8px; }
+.send > :only-child { margin-inline-start: auto; }
+@media (min-width: 1024px) { .composer, .news { bottom: 16px; } }

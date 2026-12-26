@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
@@ -16,13 +16,14 @@ export type MessageListProps = {
   isReadingOlder: boolean; /** Reads them, and answers with what puts them on the page. */ older: () => Promise<(() => void) | null>;
   onDeleted: () => void;
   /** Whether the newest message is on the screen. */ onEnd: (isAtEnd: boolean) => void;
+  /** The reader's own messages on their way, below the others, and how many. */ children?: ReactNode; onTheirWay?: number;
 };
 
 /**
  * The messages, oldest first. The page opens at the newest one and stays there while the reader is there. A reader further up
  * is never moved: a button says that something new came.
  */
-export function MessageList({ held, accountId, name, isReadingOlder, older, onDeleted, onEnd }: MessageListProps) {
+export function MessageList({ held, accountId, name, isReadingOlder, older, onDeleted, onEnd, children, onTheirWay = 0 }: MessageListProps) {
   const { messages, next, seenByOther } = held;
   const list = useRef<HTMLOListElement>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -57,6 +58,13 @@ export function MessageList({ held, accountId, name, isReadingOlder, older, onDe
     if (came > 0) queueMicrotask(() => setSaid(came === 1 ? `New message from ${name}` : `${came} new messages from ${name}`));
   }, [messages, newest, name]);
 
+  // Somebody who sends a message goes to it.
+  const before = useRef(onTheirWay);
+  useLayoutEffect(() => {
+    if (onTheirWay > before.current) toEnd();
+    before.current = onTheirWay;
+  }, [onTheirWay]);
+
   /** Puts them above what is being read, which stays where it is on the screen. */
   async function showOlder() {
     const put = await older();
@@ -86,7 +94,8 @@ export function MessageList({ held, accountId, name, isReadingOlder, older, onDe
           );
         })}
       </ol>
-      {messages.length === 0 ? <p className="text-control text-ink-soft">No messages here yet.</p> : null}
+      {children}
+      {messages.length === 0 && onTheirWay === 0 ? <p className="text-control text-ink-soft">No messages here yet.</p> : null}
       <p role="status" className="sr-only">{said}</p>
       {unseen > 0 ? <PressButton tone="primary" className={styles.news} onClick={toEnd}>{unseen === 1 ? "1 new message" : `${unseen} new messages`}</PressButton> : null}
       <div ref={end} />
