@@ -1,5 +1,5 @@
 /**
- * Reads the one form that the photo route takes: two parts, `request` with text and `photo` with a file, as every browser writes them.
+ * Reads the one form that a route takes a photo in: two parts, `request` with text and `photo` with a file, as every browser writes them.
  * Node's own `formData()` goes through a form byte by byte and takes any number of parts, with names of any length. A made-up one of
  * 10 MB stopped the server for seconds, or took hundreds of MB. This reader copies nothing and looks at each part once.
  */

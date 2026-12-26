@@ -10,10 +10,11 @@ import { pinSession, type PinnedSession } from "@/lib/auth/pinned-session";
 import { isSameOrigin } from "@/lib/auth/session-http";
 import { reportFailure } from "@/lib/observability/failure-report";
 import { noteFailure } from "@/lib/observability/note-failure";
+import { boundaryOf, readPhotoForm } from "@/lib/pilot/photo/photo-form";
+import { inPhotoPlace } from "@/lib/pilot/photo/photo-places";
 import { openAccountReader, readOwnFirst } from "@/lib/pilot/public-read";
 import { PilotBodyError, readPilotBytes, readPilotJson } from "@/lib/pilot/request-body";
 import { NO_STORE, pilotJson } from "@/lib/pilot/scope-context";
-import { boundaryOf, readPhotoForm } from "./photo-form";
 
 /**
  * The largest photo and its form. The web server cuts a body a little below 10,485,760 bytes and changes the length header
@@ -23,11 +24,6 @@ const SENT_MAX_BYTES = MEDIA_MAX_BYTES + 100_000;
 const SENT_MAX_MS = 60_000;
 /** For the request itself, alone or in a form. It has about 400. */
 const REQUEST_MAX_BYTES = 16_384;
-/**
- * How many forms of one person are read and worked on at a time, because each holds a photo of up to 10 MB. The second place is for
- * the next try after one that hangs. The web server has taken in the whole body by now, whoever sent it: this can't limit that.
- */
-const FORMS_AT_ONCE = 2;
 
 /** `refusal` is a code that `WRITE_REFUSALS` holds: nothing else is ever refused by name. */
 const refused = (refusal: string): Response => {
@@ -93,26 +89,6 @@ async function readSent(request: Request, boundary: string | null): Promise<Sent
   }
 }
 
-/** How many forms of each account are being worked on now. */
-const forms = new Map<string, number>();
-
-/** Does the work of one form, unless this person has enough of them already. */
-async function inPlace(accountId: string, work: () => Promise<Response>): Promise<Response> {
-  const others = forms.get(accountId) ?? 0;
-  if (others >= FORMS_AT_ONCE) {
-    noteFailure(null);
-    return refused("MEDIA_BUSY");
-  }
-  forms.set(accountId, others + 1);
-  try {
-    return await work();
-  } finally {
-    const left = forms.get(accountId)! - 1;
-    if (left > 0) forms.set(accountId, left);
-    else forms.delete(accountId);
-  }
-}
-
 /** POST takes every command. After any 503 the same request can be sent again: nothing is stored or deleted twice. */
 export async function answerMediaCommand(request: Request): Promise<Response> {
   if (!isSameOrigin(request)) return Response.json({ code: "NOT_ALLOWED", message: "Request not allowed." }, { status: 403, headers: NO_STORE });
@@ -127,7 +103,11 @@ export async function answerMediaCommand(request: Request): Promise<Response> {
       return refused("MEDIA_UNCONFIRMED");
     }
     const work = async () => command(session, await readSent(request, boundary));
-    return boundary === null ? await work() : await inPlace(session.user.id, work);
+    if (boundary === null) return await work();
+    const answer = await inPhotoPlace(session.user.id, work);
+    if (answer.ok) return answer.value;
+    noteFailure(null); // is recorded only when the refusal is a 503
+    return refused(answer.refusal);
   } catch (error) {
     noteFailure(error);
     return refused("MEDIA_UNCONFIRMED");

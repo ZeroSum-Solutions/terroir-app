@@ -12,8 +12,8 @@ import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import type { PinnedSession } from "@/lib/auth/pinned-session";
 import { createStatelessAuthClient } from "@/lib/auth/stateless-client";
+import { rewritePhoto } from "@/lib/pilot/photo/rewrite-photo";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
-import { rewritePhoto } from "./rewrite-photo";
 
 /**
  * Photos in the database and the private bucket. The database decides who may upload, delete or see a photo: from the person's
