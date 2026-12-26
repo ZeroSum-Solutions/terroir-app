@@ -13,9 +13,9 @@ import { samePerson, type FollowItem, type Shown } from "./use-follow-list";
 type About = { item: FollowItem; view: FollowView; turn: number };
 /** What was said, and whether the reader has seen it and left the tab since. */
 type Read = { read: boolean };
-/** What is known of it. `past`: a later read had the person in that list, so what is said was before that. `again`: the last one had. */
-type Known = About & Read & { says: Says; past: boolean; again: boolean };
-/** It got no answer. `there`: a later read still had the person in that list, so nothing has come of it yet. */
+/** What is known of it. `again`: the last read had the person in that list, so what is said was before that. */
+type Known = About & Read & { says: Says; again: boolean };
+/** It got no answer. `there`: the last read still had the person in that list, so nothing has come of it yet. */
 type Open = About & { there: boolean };
 type State = { known: Known[]; refused: (Refused & Read) | null; open: Open[] };
 export type Line = { key: string; ok: boolean; text: ReactNode } | { key: string; refused: Refused };
@@ -68,24 +68,25 @@ export function useFollowActs(me: Joined, place: RefObject<HTMLElement | null>, 
 
   function heard(shown: Shown) {
     const { known, open } = latest.current;
-    const says = (one: About) => one.view === shown.view && shown.turn > one.turn ? findIn(shown, one.item) : null;
+    const isNews = (one: About) => one.view === shown.view && shown.turn > one.turn;
     const settled: Known[] = [], still: Open[] = [];
     for (const one of open) {
+      if (!isNews(one)) { still.push(one); continue; }
       // While the same person is being answered again, that answer comes first.
-      const row = busy.current && samePerson(busy.current, one.item) ? null : says(one);
+      const row = busy.current && samePerson(busy.current, one.item) ? null : findIn(shown, one.item);
       if (row === null || (row !== "gone" && row.since === one.item.since)) {
-        still.push(row ? { ...one, item: row, there: true } : one);
+        still.push({ ...one, item: row ?? one.item, there: row !== null });
         continue;
       }
       // With another date it is a new row of the same person, and the one that was answered is over all the same.
       const again = row !== "gone";
-      settled.push({ ...one, item: again ? row : one.item, says: OVER[one.view], past: again, again, read: false });
+      settled.push({ ...one, item: again ? row : one.item, says: OVER[one.view], again, read: false });
       // The next answer about them is a new one. With the old key it would get the old reply, and nothing would be done.
       forget(slotOf(one.item));
     }
     const seen = known.map((one) => {
-      const row = says(one);
-      return row === null ? one : row === "gone" ? { ...one, again: false } : { ...one, item: row, past: true, again: true };
+      const row = isNews(one) ? findIn(shown, one.item) : null;
+      return row === null ? one : row === "gone" ? { ...one, again: false } : { ...one, item: row, again: true };
     });
     tell({ known: [...seen, ...settled], open: still });
   }
@@ -114,12 +115,12 @@ export function useFollowActs(me: Joined, place: RefObject<HTMLElement | null>, 
     if (sent.ok) {
       // A repeat brings back the first answer. They may have asked again since then, and that is still to be answered.
       const { replayed } = sent.data;
-      tell({ known: [{ ...about, says: replayed ? BEFORE : DONE[what], past: false, again: false, read: false }], open: others });
+      tell({ known: [{ ...about, says: replayed ? BEFORE : DONE[what], again: false, read: false }], open: others });
       return !replayed;
     }
     // Answered on another device or by a send whose answer was lost, or taken back. Either way the row is over.
     const gone = sent.code === "PEOPLE_REQUEST_GONE";
-    if (gone && before) tell({ known: [{ ...about, says: OVER[view], past: false, again: false, read: false }], open: others });
+    if (gone && before) tell({ known: [{ ...about, says: OVER[view], again: false, read: false }], open: others });
     else tell({ refused: { ...sent, read: false } });
     return gone;
   }
@@ -132,7 +133,7 @@ export function useFollowActs(me: Joined, place: RefObject<HTMLElement | null>, 
     turnTo: () => tell({ known: [], refused: null }),
     lines: (view: FollowView): Line[] => [
       ...(state.refused ? [{ key: "refused", refused: state.refused }] : []),
-      ...state.known.map((one) => ({ key: `known ${one.view} ${slotOf(one.item)}`, ok: true, text: <>{one.says(<Who item={one.item} />, one.past)}{one.again ? AGAIN[one.view] : ""}</> })),
+      ...state.known.map((one) => ({ key: `known ${one.view} ${slotOf(one.item)}`, ok: true, text: <>{one.says(<Who item={one.item} />, one.again)}{one.again ? AGAIN[one.view] : ""}</> })),
       // While someone is being answered again, nothing is said about the time before.
       ...state.open.filter((one) => !acting || !samePerson(acting.item, one.item)).map((one) => ({ key: `open ${one.view} ${slotOf(one.item)}`, ok: false, text: unsure(<Who item={one.item} />, one.view, one.there, one.view === view) })),
     ],

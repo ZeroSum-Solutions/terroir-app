@@ -7,8 +7,8 @@ import { nameOf } from "./person-name";
 import type { FollowItem } from "./use-follow-list";
 
 export type FollowAct = "accept" | "refuse" | "remove_follower" | "unfollow";
-/** `past`: a later read had the person in that list again, so it must be true of the time before that. */
-export type Says = (who: ReactNode, past: boolean) => ReactNode;
+/** `again`: the last read had the person in that list again, so it must be true of the time before that. */
+export type Says = (who: ReactNode, again: boolean) => ReactNode;
 
 /** Each list with what it means and what an empty one says. */
 export const VIEWS: Record<FollowView, { label: string; about: string; empty: string }> = {
@@ -18,16 +18,15 @@ export const VIEWS: Record<FollowView, { label: string; about: string; empty: st
 };
 export const WITHDRAWN = "You took back your agreement to the member terms, so nobody sees what you shared until you agree again.";
 
-/** Said once the server has answered: what the reader did, which stays true whatever the other person does next. */
-export const DONE: Record<FollowAct, Says> = {
-  accept: (who) => <>You said yes to {who}.</>, refuse: (who) => <>You said no to {who}.</>,
-  remove_follower: (who) => <>You removed {who} from your followers.</>, unfollow: (who) => <>You stopped following {who}.</>,
-};
 /** For a row that is over when nobody knows what ended it: another device may have answered, or the other person. */
 export const OVER: Record<FollowView, Says> = {
-  requests: (who, past) => past ? <>The earlier request of {who} is over.</> : <>{who} isn&apos;t waiting for an answer any more. Followers shows whether they follow you now.</>,
-  followers: (who, past) => past ? <>{who} didn&apos;t follow you for a while.</> : <>{who} doesn&apos;t follow you any more.</>,
-  following: (who, past) => past ? <>You didn&apos;t follow {who} for a while.</> : <>You don&apos;t follow {who} any more.</>,
+  requests: (who, again) => again ? <>The earlier request of {who} is over.</> : <>{who} isn&apos;t waiting for an answer any more. Followers shows whether they follow you now.</>,
+  followers: (who, again) => again ? <>{who} didn&apos;t follow you for a while.</> : <>{who} doesn&apos;t follow you any more.</>,
+  following: (who, again) => again ? <>You didn&apos;t follow {who} for a while.</> : <>You don&apos;t follow {who} any more.</>,
+};
+/** Said once the server has answered. The other person may have ended a follow first, so the last two don't say who did. */
+export const DONE: Record<FollowAct, Says> = {
+  accept: (who) => <>You said yes to {who}.</>, refuse: (who) => <>You said no to {who}.</>, remove_follower: OVER.followers, unfollow: OVER.following,
 };
 /** For an answer that the server had stored before: what was pressed just now did nothing. */
 export const BEFORE: Says = (who) => <>What you sent before about {who} was saved.</>;
