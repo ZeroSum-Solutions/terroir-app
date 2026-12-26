@@ -42,7 +42,7 @@ export function wineTitle(identities: readonly Named[], complete: boolean): stri
 }
 
 /** A receipt's received date as a UTC calendar date, whatever offset the stored time carries. */
-function utcDate(time: string): string {
+export function utcDate(time: string): string {
   const at = new Date(time);
   return Number.isNaN(at.getTime()) ? "date unknown" : `${at.toISOString().slice(0, 10)} UTC`;
 }
@@ -67,9 +67,14 @@ const LABEL_MAX = 500;
  * before any name; a clip never splits a surrogate pair.
  */
 export function evidenceRef(kind: string, id: string, label: string, asOf: string) {
-  if (label.length <= LABEL_MAX) return { kind, id, label, asOf };
-  let end = LABEL_MAX - 1;
-  const last = label.charCodeAt(end - 1);
+  return { kind, id, label: clipText(label, LABEL_MAX), asOf };
+}
+
+/** Text of at most `max` characters, the end replaced by an ellipsis when cut; a cut never splits a surrogate pair. */
+export function clipText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let end = max - 1;
+  const last = text.charCodeAt(end - 1);
   if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  return { kind, id, label: `${label.slice(0, end)}…`, asOf };
+  return `${text.slice(0, end)}…`;
 }

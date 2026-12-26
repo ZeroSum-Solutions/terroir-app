@@ -1,4 +1,5 @@
 import { normalizeKey, type RefRegistry } from "./ref-map";
+import { collectOpsRefs, OPS_TOOLS, projectOpsData } from "./tool-projection-ops";
 import {
   asArray,
   copyEvidenceIds,
@@ -9,6 +10,7 @@ import {
   isRecord,
   isToolPermitted,
   latestOf,
+  NEVER_SENT_OR_CITATIONS,
   overLongLists,
   registerEvidenceIds,
   registerId,
@@ -69,6 +71,10 @@ export function collectToolRefs(toolName: string, parsed: Obj, registry: RefRegi
       for (const cit of everyRow(pkg.citations)) if (isRecord(cit)) registerId(cit.id, registry, privateIds);
     }
     for (const cit of everyRow(data.topCitations)) if (isRecord(cit)) registerId(cit.id, registry, privateIds);
+    return;
+  }
+  if (OPS_TOOLS.has(toolName)) {
+    collectOpsRefs(toolName, data, registry, privateIds);
     return;
   }
   if (toolName === "describe_entity" || toolName === "screen_describe_entity") {
@@ -295,11 +301,12 @@ export function projectToolPayload(toolName: string, parsed: Obj, registry: RefR
   const out: Obj = {};
   for (const k of ["truncated", "refused", "note", "error", "code"]) copyPrimitive(out, parsed, k, scrub);
   if (isRecord(parsed.data)) {
-    if (overLongLists(parsed.data)) out.truncated = true;
+    if (overLongLists(parsed.data, OPS_TOOLS.has(toolName) ? NEVER_SENT_OR_CITATIONS : undefined)) out.truncated = true;
     if (toolName === "catalog_search" || toolName === "catalog.find") out.data = projectCatalogData(parsed.data, registry, scrub);
     else if (toolName === "find_wines") out.data = projectWineFacts(parsed.data, registry, scrub);
     else if (toolName === "stock_on_hand") out.data = projectStockData(parsed.data, registry, scrub);
     else if (toolName === "explain_variance") out.data = projectVarianceData(parsed.data, registry, scrub);
+    else if (OPS_TOOLS.has(toolName)) out.data = projectOpsData(toolName, parsed.data, registry, scrub);
     else if (toolName === "describe_entity" || toolName === "screen_describe_entity") out.data = projectDescribeEntity(parsed.data, registry, scrub);
     else out.data = projectBottleOrReceiving(toolName, parsed.data, registry, scrub);
   }

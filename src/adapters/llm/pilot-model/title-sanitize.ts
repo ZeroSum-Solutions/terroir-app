@@ -19,6 +19,11 @@ const TOOL_DATA_CLASS: Readonly<Record<string, AllowedDataClass>> = {
   recent_receiving: "stock_summary",
   receiving_recent: "stock_summary",
   find_wines: "wine_facts",
+  losses_summary: "stock_summary",
+  open_bottle_age: "stock_summary",
+  venue_overview: "stock_summary",
+  venue_places: "stock_summary",
+  venue_settings: "stock_summary",
 };
 
 export const DENIED_FACT_LABEL_TOKENS = [
@@ -34,8 +39,8 @@ const PRIVATE_TITLE_PATTERNS = [
   /\b(?:purchase\s+order\s*(?:#|:|-|no\.?)?\s*[a-z0-9._/-]+|po\s*(?:#|:|-|no\.?)\s*[a-z0-9._/-]+)/gi,
   /\b(?:receipt|rcpt)\b(?:\s*(?:#|:|-|no\.?|num\.?|ref\.?|id)?\s*(?!received\b)[a-z0-9][a-z0-9._/-]*)?/gi,
   /\b(?:source\s*ref|ref)\s*(?:#|:|=|-)\s*(?!ref_\d+\b)[a-z0-9._/-]+/gi,
-  /\b(?:unit\s+|landed\s+|wholesale\s+)?(?:cost|price|total|subtotal|margin|markup)\b\s*(?::|=|of|is)?\s*(?:[$€£¥]|USD|EUR|GBP|CAD|AUD)?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:USD|EUR|GBP|CAD|AUD|cents))?(?:\s*\/\s*[a-z]+)?/gi,
-  /(?:[$€£¥]\s*\d[\d,]*(?:\.\d+)?(?:\s*\/\s*[a-z]+)?|\b(?:USD|EUR|GBP|CAD|AUD)\s+\d[\d,]*(?:\.\d+)?(?:\s*\/\s*[a-z]+)?|\b\d[\d,]*(?:\.\d+)?\s*(?:USD|EUR|GBP|CAD|AUD|cents)\b)/gi,
+  /\b(?:unit\s+|landed\s+|wholesale\s+)?(?:cost|price|total|subtotal|margin|markup)\b\s*(?::|=|of|is)?\s*(?:[$€£¥]|USD|EUR|GBP|CAD|AUD|JPY|KWD)?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:USD|EUR|GBP|CAD|AUD|JPY|KWD|cents))?(?:\s*\/\s*[a-z]+)?/gi,
+  /(?:[$€£¥]\s*\d[\d,]*(?:\.\d+)?(?:\s*\/\s*[a-z]+)?|\b(?:USD|EUR|GBP|CAD|AUD|JPY|KWD)\s*\d[\d,]*(?:\.\d+)?(?:\s*\/\s*[a-z]+)?|\b\d[\d,]*(?:\.\d+)?\s*(?:USD|EUR|GBP|CAD|AUD|JPY|KWD|cents)\b)/gi,
 ];
 
 export const isRecord = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -48,11 +53,16 @@ export const everyRow = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 /** Lists that are never sent, whatever their length. The app withholds them on purpose, so they cut nothing short. */
 const NEVER_SENT = new Set(["costs"]);
+/**
+ * For the ops tools, whose figures are totals read in full, a citation list names records for the model to cite:
+ * cutting one short loses no figure, so its length never marks the result cut.
+ */
+export const NEVER_SENT_OR_CITATIONS: ReadonlySet<string> = new Set([...NEVER_SENT, "evidenceIds"]);
 
 /** True when any list in a tool result that is sent, however deep, has more rows than are sent. */
-export function overLongLists(v: unknown): boolean {
-  if (Array.isArray(v)) return v.length > MAX_ARRAY_ITEMS || v.some(overLongLists);
-  return isRecord(v) && Object.entries(v).some(([key, value]) => !NEVER_SENT.has(key) && overLongLists(value));
+export function overLongLists(v: unknown, skip: ReadonlySet<string> = NEVER_SENT): boolean {
+  if (Array.isArray(v)) return v.length > MAX_ARRAY_ITEMS || v.some((item) => overLongLists(item, skip));
+  return isRecord(v) && Object.entries(v).some(([key, value]) => !skip.has(key) && overLongLists(value, skip));
 }
 
 export function requiredDataClassForTool(toolName: string): AllowedDataClass | null {
@@ -79,7 +89,8 @@ export function sanitizePrivateTitle(text: string, isDelivery = false): string {
     .replace(/\(\s*[,;·-]*\s*\)/g, "")
     .replace(/\[\s*[,;·-]*\s*\]/g, "")
     .replace(/(?:\s*[·|]\s*){2,}/g, " · ")
-    .replace(/^[\s·|,;:-]+|[\s·|,;:-]+$/g, "")
+    // A leading minus belongs to a name such as "-1 Cellar".
+    .replace(/^(?:[\s·|,;:]|-(?!\d))+|[\s·|,;:-]+$/g, "")
     .replace(/\s{2,}/g, " ")
     .trim();
   return cleaned || "Untitled";
