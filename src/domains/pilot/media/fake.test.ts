@@ -64,7 +64,10 @@ beforeEach(() => {
         : { ok: true, value: { bytes: Uint8Array.from([99, ...bytes]), width: bytes[0] === HUGE ? 6000 : 800, height: 600 } };
     },
     canSee: (reader, _kind, itemId) => seen.has(`${reader ?? "visitor"}/${itemId}`),
-    canReview: (reader, _kind, itemId) => reader === actor(mo) && reviewed.has(itemId),
+    canReview(reader, _kind, itemId) {
+      if (itemId === RACK.itemId) throw new Error("a storage map can't be reported");
+      return reader === actor(mo) && reviewed.has(itemId);
+    },
     canReviewPhoto: (reader, mediaId) => reader === actor(mo) && named.has(mediaId),
     isEvidence: (mediaId) => named.has(mediaId),
     now: () => time,
@@ -196,17 +199,23 @@ describe("who can load a photo", () => {
     expect(await canLoad(ben, mine)).toBe(true);
   });
 
-  it("hides a person's photos while their consent is withdrawn, on a club page too, but not from a moderator", async () => {
-    const photo = await add(ann);
+  it("hides a person's photos from everyone else while their consent is withdrawn, on a club page and after they leave it too", async () => {
+    const [photo, other] = [await add(ann, 1), await add(ben, 2)];
     media.attach(actor(ann), CLUB, [plain(photo)]);
-    for (const who of [actor(ben), actor(mo), "visitor"]) seen.add(`${who}/${CLUB.itemId}`);
-    ann.consent = "withdrawn";
-    expect([await canLoad(ben, photo), await canLoad(null, photo), await canLoad(mo, photo), await canLoad(ann, photo)]).toEqual([false, false, false, true]);
-    reviewed.add(CLUB.itemId);
+    media.attach(actor(ben), CLUB, [plain(photo), plain(other)]);
+    for (const who of [ann, ben, mo].map(actor).concat("visitor")) seen.add(`${who}/${CLUB.itemId}`);
+    const listed = (reader: string | null) => media.itemPhotos(reader, CLUB).map(({ mediaId }) => mediaId);
+    for (const joined of [true, false]) {
+      Object.assign(ann, { consent: "withdrawn", joined });
+      expect([await canLoad(ben, photo), await canLoad(null, photo), await canLoad(mo, photo), await canLoad(ann, photo)]).toEqual([false, false, false, true]);
+      expect([listed(actor(ben)), listed(null), listed(actor(ann))]).toEqual([[other], [other], [photo, other]]);
+    }
+    expect(media.itemPhotosForReport(CLUB).map(({ mediaId }) => mediaId)).toEqual([photo, other]);
+    reviewed.add(CLUB.itemId); // a moderator judges a report about the club
     expect(await canLoad(mo, photo)).toBe(true);
     for (const consent of ["given", "outdated"] as const) {
       ann.consent = consent;
-      expect(await canLoad(ben, photo)).toBe(true);
+      expect([await canLoad(ben, photo), listed(null)]).toEqual([true, [photo, other]]);
     }
   });
 });
@@ -220,7 +229,7 @@ describe("deleting", () => {
     const request = deleteOf(ann, photo);
     const first = await media.as(ann.accountId).remove(request);
     expect(first.ok && matchMediaReceipt(request, first.value)).toEqual(first.ok && first.value);
-    expect([media.itemPhotos(POST), await canLoad(ann, photo), await canLoad(ben, photo)]).toEqual([[], false, false]);
+    expect([media.itemPhotosForReport(POST), await canLoad(ann, photo), await canLoad(ben, photo)]).toEqual([[], false, false]);
     later(5);
     media.sweep();
     expect(await media.as(ann.accountId).remove(request)).toEqual({ ok: true, value: { ...(first.ok && first.value), replayed: true } });
@@ -269,7 +278,7 @@ describe("deleting", () => {
     seen.add(`${actor(ben)}/${CLUB.itemId}`);
     whilePreparing = () => media.removeMember(actor(ann));
     expect(await send(ann, uploadOf(ann, file(2)), file(2))).toEqual(NOT_FOUND);
-    expect([media.itemPhotos(CLUB), await canLoad(ben, photo)]).toEqual([[], false]);
+    expect([media.itemPhotosForReport(CLUB), await canLoad(ben, photo)]).toEqual([[], false]);
     expect(await media.as(ann.accountId).mine(null)).toMatchObject({ value: { photos: [] } });
   });
 });
@@ -309,7 +318,7 @@ describe("photos on an item", () => {
     media.attach(actor(ann), POST, [plain(mine)]);
     media.attach(actor(ben), CLUB, [plain(theirs)]); // seeing it there lets nobody post it again
     for (const other of [theirs, id(77)]) expect(media.attach(actor(ann), POST, [plain(other)])).toEqual(NOT_FOUND);
-    expect(media.itemPhotos(POST).map((photo) => photo.mediaId)).toEqual([mine]);
+    expect(media.itemPhotos(null, POST).map((photo) => photo.mediaId)).toEqual([mine]);
   });
 
   it("lets a second organiser keep, move and describe the first one's photo", async () => {
@@ -317,7 +326,7 @@ describe("photos on an item", () => {
     media.attach(actor(ann), CLUB, [plain(first)]);
     const list = [plain(second), { mediaId: first, description: "Six glasses" }];
     expect(media.attach(actor(ben), CLUB, list).ok).toBe(true);
-    expect(shownPhotosSchema.parse(media.itemPhotos(CLUB))).toEqual(list.map((photo) => ({ ...photo, width: 800, height: 600 })));
+    expect(shownPhotosSchema.parse(media.itemPhotos(null, CLUB))).toEqual(list.map((photo) => ({ ...photo, width: 800, height: 600 })));
   });
 
   it("deletes a photo that loses its last use, and keeps one that another item uses", async () => {
@@ -327,6 +336,22 @@ describe("photos on an item", () => {
     media.attach(actor(ann), POST, []);
     expect([await canLoad(ann, once), await canLoad(ann, twice)]).toEqual([false, true]);
     expect(media.attach(actor(ann), POST, [plain(once)])).toEqual(NOT_FOUND);
+  });
+
+  it("keeps a photo that the person was not shown, until the item is deleted", async () => {
+    const [hidden, bens] = [await add(ann, 1), await add(ben, 2)];
+    const full = await Promise.all(Array.from({ length: MEDIA_MAX_PER_ITEM - 1 }, (_, n) => add(ben, n + 10)));
+    media.attach(actor(ann), CLUB, [plain(hidden)]);
+    ann.consent = "withdrawn";
+    const all = () => media.itemPhotosForReport(CLUB).map(({ mediaId }) => mediaId);
+    media.attach(actor(ben), CLUB, [plain(bens)]);
+    expect(all()).toEqual([bens, hidden]);
+    expect(media.attach(actor(ben), CLUB, [bens, ...full].map(plain))).toEqual({ ok: false, refusal: "MEDIA_ITEM_FULL" });
+    expect(media.attach(actor(ben), CLUB, full.map(plain)).ok).toBe(true);
+    media.attach(actor(ben), CLUB, []);
+    expect([all(), await canLoad(ann, hidden)]).toEqual([[hidden], true]);
+    media.attach(actor(ben), CLUB, null);
+    expect([all(), await canLoad(ann, hidden)]).toEqual([[], false]);
   });
 
   it("refuses too many, the same one twice, and a description that nobody trimmed", async () => {

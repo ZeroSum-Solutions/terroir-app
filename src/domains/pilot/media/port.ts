@@ -15,6 +15,10 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   only through that item.
  * - A photo the reader may not see, a deleted one and one that never existed get the same answer.
  * - No answer to anyone else says who uploaded a photo or what the file was called.
+ * - While its owner's consent is WITHDRAWN, nobody else sees a photo, on a club or producer page too: it belongs to one person
+ *   even where the page does not. The one exception is a moderator who judges something reported. People keeps consent by
+ *   member id, so this goes by the newest consent row of all the owner's profiles, closed ones too: withdrawn means it says
+ *   no. Closing the profile therefore shows nothing again. Only a new yes does, such as the one for joining again.
  */
 
 const id = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
@@ -67,15 +71,19 @@ const distinct = (photos: readonly { mediaId: string }[]) => new Set(photos.map(
  * check, a save from an older page would delete a photo that somebody else just added. Then `attach_media` checks:
  * - A photo that is new to the item is the caller's own, stored and not deleted. Otherwise MEDIA_NOT_FOUND.
  * - A photo already on the item may stay, move or go, whoever added it.
+ * - A photo that `item_photos` leaves out for this person can't be in their list. It stays, after the listed ones, and
+ *   counts towards the most. Otherwise their save would delete a photo they were never shown.
  * - A photo that loses its last use is deleted in the same transaction.
- * An item that is deleted gets an empty list. An item that is hidden keeps its photos, because it can be restored.
+ * An item that is deleted sends null, which takes every photo off. An item that is hidden keeps its photos, because it can
+ * be restored.
  */
 export const attachedPhotosSchema = z.array(z.strictObject({ mediaId: id, description: photoDescriptionSchema.nullable() }))
   .max(MEDIA_MAX_PER_ITEM).refine(distinct);
 export type AttachedPhotos = z.infer<typeof attachedPhotosSchema>;
 
 /**
- * The photos of an item as its lane answers them, from `item_photos`. The picture is at `/api/pilot/media?id=<mediaId>`.
+ * The photos of an item as its lane answers them to one reader, from `item_photos`. It leaves out what the reader may not
+ * load, so every picture here is at `/api/pilot/media?id=<mediaId>`.
  * A stored description is never refused here, so one odd row can't close a page.
  */
 export const shownPhotosSchema = z.array(z.strictObject({ mediaId: id, description: z.string().nullable(), ...size }))
@@ -207,6 +215,9 @@ export const uploadStartSchema = z.discriminatedUnion("state", [
 ]);
 /** `finish_media_upload`: what the server wrote. The digest lets a restored backup be checked. */
 export const storedFileSchema = z.strictObject({ sha256, storedBytes: byteCount, ...size });
+/** The photos that `claim_media_removals` answers and that `confirm_media_removed` takes and answers: an array of ids. */
+export const MEDIA_REMOVALS_MAX = 100;
+export const mediaRemovalsSchema = z.array(id).max(MEDIA_REMOVALS_MAX);
 
 /**
  * BUCKET `member-media` is private, takes only `MEDIA_STORED_TYPE` up to `MEDIA_MAX_BYTES`, and has no storage policy. So
@@ -231,22 +242,32 @@ export const storedFileSchema = z.strictObject({ sha256, storedBytes: byteCount,
  *     doesn't hold the object with that size and type it answers null, and the server says MEDIA_UNCONFIRMED.
  *   public_read_media(p_media_id) is the same yes or no for a visitor, after Platform's age check. The server also uses it
  *     for an account that has not joined, never for one that has, or a blocked person would get the photo that way.
- *   claim_media_removals(p_limit) first deletes what `MEDIA_UNUSED_HOURS` is over for. Then it answers photos deleted at
- *     least an hour ago that `is_evidence` does not hold, on every call until they are confirmed. After that hour, no upload
- *     or report that was running then still is. The server asks for a few after each upload and delete. Another job may too.
- *   confirm_media_removed(p_media_ids) drops the rows once the objects are gone, because SQL can't remove an object. The
- *     keys and their answers stay. Only the key of an upload that never finished goes, as soon as its photo is deleted, so
- *     the same request can start again.
+ *   claim_media_removals(p_limit integer) answers uuid[], at most `p_limit` ids, from 1 to `MEDIA_REMOVALS_MAX`. It first
+ *     deletes what `MEDIA_UNUSED_HOURS` is over for. Then it answers photos deleted at least an hour ago that `is_evidence`
+ *     does not hold, on every call until they are confirmed. After that hour, no upload or report that was running then still
+ *     is. The server asks for a few after each upload and delete. Another job may too.
+ *   confirm_media_removed(p_media_ids uuid[]) answers uuid[]: the ids whose rows it dropped. The server calls it after it asked
+ *     the bucket to remove the objects, because SQL can't remove one. Under the photo's lock it drops a row only when the
+ *     bucket no longer holds the object, the photo is still deleted and `is_evidence` does not hold it. Any other row stays
+ *     and is claimed again, so a removal that failed is tried again. The keys and their answers stay. Only the key of an
+ *     upload that never finished goes, as soon as its photo is deleted, so the same request can start again.
  *
  * Internal.
- *   can_read_media(p_reader, p_media_id): the reader is an actor, or null for a visitor. Yes for the owner of a photo that
- *     isn't deleted; yes when an item that uses the photo now passes `can_see` or `can_review`; yes when `can_review_photo`
- *     does, also after the photo was deleted or taken off the item. Those Safety helpers decide on audience, blocks and
- *     hiding. While the owner's consent is withdrawn it is no for everyone else but the moderators, on a club or producer
- *     page too: a photo belongs to one person even where the page does not.
- *   attach_media(p_kind, p_item_id, p_photos): see `attachedPhotosSchema`. More than the most is MEDIA_ITEM_FULL.
- *   item_photos(p_kind, p_item_id) answers `shownPhotosSchema`. The caller has asked `can_see`. The Safety function
- *     that copies a reported item calls it too: the ids and descriptions in a report never come from the reporter.
+ *   can_read_media(p_reader, p_media_id): the reader is an actor, or null for a visitor. Yes in these four cases alone. The
+ *     Safety helpers they name decide on audience, blocks and hiding.
+ *     - The photo is the reader's own and isn't deleted.
+ *     - An item that uses it now passes `can_see`, and the owner's consent isn't withdrawn.
+ *     - The reader is signed in, and an item of a kind in Safety's `REPORTABLE_KINDS` that uses it now passes `can_review`.
+ *       For any other kind, such as a storage map, `can_review` raises an error, so it isn't asked: that error would also
+ *       refuse the photo to somebody who may see it on a post.
+ *     - The reader is signed in, and `can_review_photo` says yes, also after the photo was deleted or taken off the item.
+ *   attach_media(p_actor, p_kind, p_item_id, p_photos) answers nothing. `p_actor` is the person who changes the item, and
+ *     `p_photos` is an `attachedPhotosSchema`, or null: see there. More than the most is MEDIA_ITEM_FULL.
+ *   item_photos(p_reader, p_kind, p_item_id) answers `shownPhotosSchema` for a page. The caller has asked `can_see` for the
+ *     same reader. It leaves out a photo whose owner's consent is withdrawn, its id and description too, unless the reader
+ *     is that owner.
+ *   item_photos_for_report(p_kind, p_item_id) answers `shownPhotosSchema` with every photo. Only the Safety function that
+ *     copies a reported item calls it: the ids and descriptions in a report never come from the reporter.
  *   remove_member_media(p_actor) deletes all photos of a person, started ones too. `close_membership` calls it when the
  *     account goes as well. When the account stays, its cellar stays, and so do its rack photos.
  *

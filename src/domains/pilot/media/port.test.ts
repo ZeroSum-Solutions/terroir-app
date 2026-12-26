@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  attachedPhotosSchema, deleteRequestSchema, isMediaRefusal, matchMediaReceipt, MEDIA_DESCRIPTION_MAX,
+  attachedPhotosSchema, deleteRequestSchema, isMediaRefusal, matchMediaReceipt, mediaRemovalsSchema, MEDIA_REMOVALS_MAX, MEDIA_DESCRIPTION_MAX,
   MEDIA_MAX_BYTES, MEDIA_MAX_PER_ITEM, MEDIA_MAX_SIDE, MEDIA_PAGE_LIMIT, MEDIA_REFUSALS, MEDIA_RIGHTS_VERSION, mediaObjectName, mediaQuerySchema,
   ownPhotosSchema, photoDescriptionSchema, shownPhotosSchema, storedFileSchema, uploadReceiptSchema, uploadRequestSchema, uploadStartSchema,
 } from "./port";
@@ -122,6 +122,13 @@ describe("receipts", () => {
     expect(storedFileSchema.safeParse({ ...file, width: MEDIA_MAX_SIDE + 1 }).success).toBe(false);
     expect(storedFileSchema.safeParse({ ...file, height: 0 }).success).toBe(false);
     expect(uploadReceiptSchema.safeParse({ ...uploaded, photo: { ...uploaded.photo, width: 1.5 } }).success).toBe(false);
+  });
+});
+
+describe("removing files", () => {
+  it("names photos by id, up to a hundred at a time", () => {
+    const ids = Array.from({ length: MEDIA_REMOVALS_MAX + 1 }, (_, n) => id(n));
+    expect([[], ids.slice(1), ids, ["photo.webp"]].map((list) => mediaRemovalsSchema.safeParse(list).success)).toEqual([true, true, false, false]);
   });
 });
 

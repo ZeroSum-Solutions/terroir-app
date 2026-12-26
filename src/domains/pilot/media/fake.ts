@@ -21,7 +21,7 @@ export type FakeAccount = {
   /** True unless a test says otherwise, like `ageConfirmed`. */
   joined?: boolean;
   ageConfirmed?: boolean;
-  /** "given" unless a test says otherwise. */
+  /** The newest answer of all their profiles, so it stays when a profile closes. "given" unless a test says otherwise. */
   consent?: "given" | "outdated" | "withdrawn";
   suspended?: boolean;
 };
@@ -34,7 +34,8 @@ export type FakeMediaOptions = {
   prepare(file: Uint8Array): Promise<MediaAnswer<Picture>>;
   /** The Safety lane's answers. The reader is an actor, or null for a visitor. Each one is no until a test says otherwise. */
   canSee?(reader: string | null, kind: MediaItemKind, itemId: string): boolean;
-  canReview?(reader: string, kind: MediaItemKind, itemId: string): boolean;
+  /** Never asked about a storage map, which nobody can report. */
+  canReview?(reader: string, kind: Exclude<MediaItemKind, "storage_unit">, itemId: string): boolean;
   canReviewPhoto?(reader: string, mediaId: string): boolean;
   isEvidence?(mediaId: string): boolean;
   /** Milliseconds since 1970. */
@@ -44,10 +45,12 @@ export type FakeMediaOptions = {
 export type FakeMedia = {
   /** The port for one signed-in account, or for a visitor who has passed the age check. */
   as(accountId: string | null): MediaPort;
-  /** `attach_media`. The caller has locked the item and checked that this person may change it. */
-  attach(actorId: string, item: Item, photos: AttachedPhotos): MediaAnswer<ShownPhotos>;
-  /** `item_photos`. The caller has asked `can_see`. */
-  itemPhotos(item: Item): ShownPhotos;
+  /** `attach_media`. The caller has locked the item and checked that this person may change it. Null when the item is deleted. */
+  attach(actorId: string, item: Item, photos: AttachedPhotos | null): MediaAnswer<null>;
+  /** `item_photos`. The caller has asked `can_see` for the same reader. */
+  itemPhotos(reader: string | null, item: Item): ShownPhotos;
+  /** `item_photos_for_report`. */
+  itemPhotosForReport(item: Item): ShownPhotos;
   /** `remove_member_media`. */
   removeMember(actorId: string): void;
   /** `claim_media_removals`, the removal of the files and `confirm_media_removed` in one. Answers the photos that are gone for good. */
@@ -115,12 +118,15 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
     return null;
   }
 
+  /** Whether withdrawn consent hides this photo from this reader. */
+  const withheld = (reader: string | null, mediaId: string) => options.accounts.some(({ actorId, consent }) =>
+    consent === "withdrawn" && actorId !== reader && actorId === photos.get(mediaId)?.owner);
+
   function canRead(reader: string | null, photo: Photo): boolean {
     if (photo.deletedAt === null && photo.owner === reader) return true;
     if (reader !== null && options.canReviewPhoto?.(reader, photo.mediaId)) return true;
-    const withdrawn = options.accounts.some(({ actorId, consent }) => actorId === photo.owner && consent === "withdrawn");
-    return usesOf(photo.mediaId).some(({ kind, itemId }) =>
-      (!withdrawn && options.canSee?.(reader, kind, itemId)) || (reader !== null && options.canReview?.(reader, kind, itemId)));
+    return usesOf(photo.mediaId).some(({ kind, itemId }) => (!withheld(reader, photo.mediaId) && options.canSee?.(reader, kind, itemId))
+      || (reader !== null && kind !== "storage_unit" && options.canReview?.(reader, kind, itemId)));
   }
 
   /** `start_media_upload`: the photo to send, or the receipt when this key already stored it. */
@@ -248,36 +254,38 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
     };
   }
 
-  function itemPhotos(item: Item): ShownPhotos {
+  function itemPhotosForReport(item: Item): ShownPhotos {
     return uses.filter(isOn(item)).flatMap(({ mediaId, description }) => {
       const picture = photos.get(mediaId)?.picture;
       return picture ? [{ mediaId, description, width: picture.width, height: picture.height }] : [];
     });
   }
+  const itemPhotos = (reader: string | null, item: Item) => itemPhotosForReport(item).filter(({ mediaId }) => !withheld(reader, mediaId));
 
-  function attach(actorId: string, { kind, itemId }: Item, wanted: AttachedPhotos): MediaAnswer<ShownPhotos> {
-    if (wanted.length > MEDIA_MAX_PER_ITEM) return refuse("MEDIA_ITEM_FULL");
-    const parsed = attachedPhotosSchema.safeParse(wanted);
+  function attach(actorId: string, { kind, itemId }: Item, wanted: AttachedPhotos | null): MediaAnswer<null> {
+    const parsed = attachedPhotosSchema.safeParse(wanted ?? []);
+    const before = uses.filter(isOn({ kind, itemId }));
+    // What the person was not shown can't be in their list, so it stays, unless the item is deleted.
+    const kept = wanted === null ? [] : before.filter(({ mediaId }) => withheld(actorId, mediaId) && !wanted.some((photo) => photo.mediaId === mediaId));
+    if (wanted && wanted.length + kept.length > MEDIA_MAX_PER_ITEM) return refuse("MEDIA_ITEM_FULL");
     // The schema trims a description, but the database refuses one that wasn't trimmed before.
-    if (!parsed.success || parsed.data.some(({ description }, index) => description !== wanted[index].description)) return refuse("MEDIA_REQUEST_INVALID");
-    const here = isOn({ kind, itemId });
-    const before = uses.filter(here).map((use) => use.mediaId);
+    if (!parsed.success || parsed.data.some(({ description }, index) => description !== wanted?.[index].description)) return refuse("MEDIA_REQUEST_INVALID");
     const allowed = parsed.data.every(({ mediaId }) => {
       const photo = photos.get(mediaId);
-      return live(photo) && (before.includes(mediaId) || photo.owner === actorId);
+      return live(photo) && (before.some((use) => use.mediaId === mediaId) || photo.owner === actorId);
     });
     if (!allowed) return refuse("MEDIA_NOT_FOUND");
-    uses = [...uses.filter((use) => !here(use)), ...parsed.data.map((photo) => ({ kind, itemId, ...photo }))];
-    for (const mediaId of before) {
+    uses = [...uses.filter((use) => !before.includes(use)), ...parsed.data.map((photo) => ({ kind, itemId, ...photo })), ...kept];
+    for (const { mediaId } of before) {
       const photo = photos.get(mediaId);
       if (photo && usesOf(mediaId).length === 0) drop(photo);
     }
-    return { ok: true, value: itemPhotos({ kind, itemId }) };
+    return { ok: true, value: null };
   }
 
   function removeMember(actorId: string): void {
     for (const photo of photos.values()) if (photo.owner === actorId && photo.deletedAt === null) drop(photo);
   }
 
-  return { as, attach, itemPhotos, removeMember, sweep };
+  return { as, attach, itemPhotos, itemPhotosForReport, removeMember, sweep };
 }
