@@ -2,37 +2,45 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { SafetyRead } from "@/domains/pilot/safety/port";
+import type { ReportedItem, SafetyQuery, SafetyRead, SafetyView } from "@/domains/pilot/safety/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { recheckAccount } from "@/lib/pilot/page-account";
 
-import { readSafety } from "./safety-api";
+import { readSafety, type Refused } from "./safety-api";
 
-export type OwnList = "blocks" | "mutes" | "reports" | "notices";
-export type OwnRow<V extends OwnList> = SafetyRead<V>["rows"][number];
-type Held<Row> = { rows: Row[]; next: string | null; pages: number };
+type PagedView = Exclude<SafetyView, "standing" | "relation">;
+/** What `SafetyQuery` asks for a view, without `after`. */
+type PagedQuery<V extends PagedView> = { view: V } & (V extends "desk" ? { state: "open" | "decided" } : V extends "case" ? { item: ReportedItem } : unknown);
+/** A list is its own page. A case has pages of reports, and the rest of it comes with each. */
+export type RowOf<V extends PagedView> = V extends "case" ? SafetyRead<"case">["reports"]["rows"][number]
+  : SafetyRead<Exclude<V, "case">>["rows"][number];
+type Held<Row, Value> = { rows: Row[]; next: string | null; pages: number; value: Value };
 type Task = "all" | "older";
-export type SafetyPages<Row> = {
+export type SafetyPages<Row, Value = unknown> = {
   /** Null until the first read has answered. */ rows: Row[] | null;
-  more: boolean; task: Task | null; problem: { task: Task; words: string } | null;
-  /** Reads the list again, or what comes after it, and answers with the first of the older rows. */ read: (task: Task) => Promise<Row | null>;
+  /** The newest answer as it came. */ value: Value | null;
+  more: boolean; task: Task | null; problem: { task: Task; code: Refused["code"]; words: string } | null;
+  /** Reads it again, or what comes after it, and answers with the first of the new rows. */ read: (task: Task) => Promise<Row | null>;
   /** Takes out a row that the server has just let go. */ drop: (gone: (row: Row) => boolean) => void;
 };
 
 /**
- * One of a person's own lists. It is read again from the start each time `check` changes, as far down as it was open, and
- * the old rows stay until the new ones are all there.
+ * One list, or the reports of one case. It is read again from the start each time `check` changes, as far down as it was
+ * open, and the old rows stay until the new ones are all there.
  */
-export function useSafetyPages<V extends OwnList>(view: V, accountId: string, check: unknown): SafetyPages<OwnRow<V>> {
-  const [held, setHeld] = useState<Held<OwnRow<V>> | null>(null);
+export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accountId: string, check: unknown): SafetyPages<RowOf<V>, SafetyRead<V>> {
+  type Mine = Held<RowOf<V>, SafetyRead<V>>;
+  const [held, setHeld] = useState<Mine | null>(null);
   const [task, setTask] = useState<Task | null>("all");
-  const [problem, setProblem] = useState<{ task: Task; words: string } | null>(null);
-  const shown = useRef<Held<OwnRow<V>> | null>(null);
+  const [problem, setProblem] = useState<SafetyPages<RowOf<V>>["problem"]>(null);
+  const shown = useRef<Mine | null>(null);
   const reading = useRef<AbortController | null>(null);
+  // A caller may write the query out on every draw.
+  const asked = JSON.stringify(query);
 
-  const keep = useCallback((next: Held<OwnRow<V>> | null) => { shown.current = next; setHeld(next); }, []);
+  const keep = useCallback((next: Mine | null) => { shown.current = next; setHeld(next); }, []);
 
-  const read = useCallback(async (kind: Task): Promise<OwnRow<V> | null> => {
+  const read = useCallback(async (kind: Task): Promise<RowOf<V> | null> => {
     reading.current?.abort();
     const stop = new AbortController();
     reading.current = stop;
@@ -41,18 +49,20 @@ export function useSafetyPages<V extends OwnList>(view: V, accountId: string, ch
     const before = kind === "older" ? shown.current : null;
     const until = kind === "older" ? (before?.pages ?? 0) + 1 : Math.max(1, shown.current?.pages ?? 1);
     let [rows, next, pages] = [before?.rows ?? [], before?.next ?? null, before?.pages ?? 0];
+    let value: SafetyRead<V>;
     try {
       do {
-        const sent = await readSafety({ view, ...(next === null ? {} : { after: next }) }, accountId, stop.signal);
+        const sent = await readSafety({ ...JSON.parse(asked), ...(next === null ? {} : { after: next }) } as SafetyQuery, accountId, stop.signal);
         if (stop.signal.aborted) return null;
         if (!sent.ok) {
           reading.current = null;
-          setProblem({ task: kind, words: sent.words });
+          setProblem({ task: kind, code: sent.code, words: sent.words });
           setTask(null);
           if (sent.code === ACCOUNT_CHANGED || sent.code === "SETUP_AUTH_REQUIRED") recheckAccount();
           return null;
         }
-        const page = sent.value as { rows: OwnRow<V>[]; next: string | null };
+        value = sent.value as SafetyRead<V>;
+        const page = ("copies" in sent.value ? sent.value.reports : sent.value) as { rows: RowOf<V>[]; next: string | null };
         [rows, next, pages] = [[...rows, ...page.rows], page.next, pages + 1];
       } while (next !== null && pages < until);
     } catch {
@@ -60,10 +70,10 @@ export function useSafetyPages<V extends OwnList>(view: V, accountId: string, ch
       return null;
     }
     reading.current = null;
-    keep({ rows, next, pages });
+    keep({ rows, next, pages, value });
     setTask(null);
-    return kind === "older" ? rows[before?.rows.length ?? 0] ?? null : null;
-  }, [view, accountId, keep]);
+    return rows[before?.rows.length ?? 0] ?? null;
+  }, [asked, accountId, keep]);
 
   useEffect(() => {
     let left = false;
@@ -75,11 +85,11 @@ export function useSafetyPages<V extends OwnList>(view: V, accountId: string, ch
   }, [read, check]);
 
   // A read on its way may still have the row, so that one starts again.
-  const drop = useCallback((gone: (row: OwnRow<V>) => boolean) => {
+  const drop = useCallback((gone: (row: RowOf<V>) => boolean) => {
     const now = shown.current;
     if (now) keep({ ...now, rows: now.rows.filter((row) => !gone(row)) });
     if (reading.current) void read("all");
   }, [keep, read]);
 
-  return { rows: held?.rows ?? null, more: held !== null && held.next !== null, task, problem, read, drop };
+  return { rows: held?.rows ?? null, value: held?.value ?? null, more: held !== null && held.next !== null, task, problem, read, drop };
 }

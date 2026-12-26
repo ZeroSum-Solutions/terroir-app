@@ -7,7 +7,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { SafetyList } from "./safety-list";
 import { when } from "./safety-words";
 import { useSafetyCommand } from "./use-safety-command";
-import { useSafetyPages, type OwnRow } from "./use-safety-pages";
+import { useSafetyPages, type RowOf } from "./use-safety-pages";
 
 const WORDS = {
   blocks: {
@@ -24,7 +24,7 @@ const WORDS = {
 /** The people this person blocked or muted, and the way to undo it. */
 export function HeldPeople({ view, accountId, check }: { view: "blocks" | "mutes"; accountId: string; check: unknown }) {
   const words = WORDS[view];
-  const list = useSafetyPages(view, accountId, check);
+  const list = useSafetyPages({ view }, accountId, check);
   const { send, busy, problem } = useSafetyCommand(accountId);
   /** The person whose button was pressed last. */
   const [asked, setAsked] = useState<string | null>(null);
@@ -57,7 +57,7 @@ export function HeldPeople({ view, accountId, check }: { view: "blocks" | "mutes
 }
 
 function Person({ row, words, busy, working, sure, problem, onAsk, onUndo, onKeep }: {
-  row: OwnRow<"blocks">; words: (typeof WORDS)["blocks" | "mutes"]; busy: boolean; working: boolean; sure: boolean; problem: string | null;
+  row: RowOf<"blocks">; words: (typeof WORDS)["blocks" | "mutes"]; busy: boolean; working: boolean; sure: boolean; problem: string | null;
   onAsk: () => void; onUndo: () => void; onKeep: () => void;
 }) {
   const question = useRef<HTMLDivElement>(null);

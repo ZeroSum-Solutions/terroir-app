@@ -9,7 +9,7 @@ import type { SafetyPages } from "./use-safety-pages";
 
 /** One titled list of the Safety page: loading, empty, failed, and the older rows. `rowKey` names a row for good. */
 export function SafetyList<Row>({ title, about, empty, older, list, rowKey, heading, status, children }: {
-  title: string; about: string; empty: string; /** The words of the button that reads further. */ older: string;
+  title: string; about?: string; empty: string; /** The words of the button that reads further. */ older: string;
   list: SafetyPages<Row>; rowKey: (row: Row) => string; heading?: Ref<HTMLHeadingElement>;
   /** What was just done here. */ status?: string; children: (row: Row) => ReactNode;
 }) {
@@ -33,7 +33,7 @@ export function SafetyList<Row>({ title, about, empty, older, list, rowKey, head
   return (
     <section aria-labelledby={id} className={CARD}>
       <h2 id={id} ref={heading} tabIndex={-1} className="font-serif text-subheading focus-ring">{title}</h2>
-      <p className="mt-xs text-control text-ink-soft">{about}</p>
+      {about ? <p className="mt-xs text-control text-ink-soft">{about}</p> : null}
       <p role="status" className="text-control empty:hidden mt-sm">{status || (rows === null && task !== null ? "Loading…" : "")}</p>
       {rows && rows.length > 0 ? (
         <ul ref={items} className="mt-sm">
@@ -43,7 +43,7 @@ export function SafetyList<Row>({ title, about, empty, older, list, rowKey, head
       {problem ? (
         <div className="mt-sm grid justify-items-start gap-sm">
           <p role="alert" className="text-control text-risk-ink">{problem.words}</p>
-          <PressButton onClick={() => void (problem.task === "older" ? readOlder() : read("all"))}>Try again</PressButton>
+          {problem.code !== "unknown" ? null : <PressButton onClick={() => void (problem.task === "older" ? readOlder() : read("all"))}>Try again</PressButton>}
         </div>
       ) : more ? <PressButton className="mt-sm" busy={task === "older"} disabled={task !== null} onClick={() => void readOlder()}>{older}</PressButton> : null}
     </section>

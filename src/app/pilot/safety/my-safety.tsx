@@ -69,7 +69,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
 }
 
 function Reports({ accountId, check }: { accountId: string; check: number }) {
-  const list = useSafetyPages("reports", accountId, check);
+  const list = useSafetyPages({ view: "reports" }, accountId, check);
   return (
     <SafetyList
       title="Your reports" about="What you reported, and what came of it." empty="You haven’t reported anything." older="Show earlier reports"
@@ -88,7 +88,7 @@ function Reports({ accountId, check }: { accountId: string; check: number }) {
 }
 
 function Notices({ accountId, check }: { accountId: string; check: number }) {
-  const list = useSafetyPages("notices", accountId, check);
+  const list = useSafetyPages({ view: "notices" }, accountId, check);
   return (
     <SafetyList
       title="Decisions about you" about="If a moderator hides something of yours, warns you or suspends you, it is listed here." empty="There are none."

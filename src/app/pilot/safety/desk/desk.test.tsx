@@ -1,0 +1,139 @@
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { SAFETY_REFUSALS, type Decision, type ReportedItem } from "@/domains/pilot/safety/port";
+import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
+import { cleanup, click, mount } from "@/test/render";
+
+import { alertText, ana, bo, button, member, post, pretendSafety, run, settle, uuid } from "../safety-test-helpers";
+import { Desk } from "./desk";
+
+let address = "";
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(address), usePathname: () => "/pilot/safety/desk" }));
+
+const mod = uuid(3);
+const club = { kind: "club" as const, id: uuid(710) };
+let server: ReturnType<typeof pretendSafety>;
+
+beforeEach(() => {
+  address = "";
+  server = pretendSafety(mod);
+  server.safety.join({ accountId: mod, memberId: member(mod), handle: "mod_test", displayName: "Mod Test" });
+  server.safety.moderators.add(mod);
+});
+afterEach(async () => {
+  await cleanup();
+  window.dispatchEvent(new Event("terroir:session-changed"));
+  vi.unstubAllGlobals();
+});
+
+async function open(where = "") {
+  await cleanup();
+  address = where;
+  const page = await mount(<Desk />);
+  await settle();
+  return page;
+}
+const caseOf = ({ kind, id }: ReportedItem) => `kind=${kind}&id=${id}`;
+const report = (item: ReportedItem = post, note: string | null = null) => ({ kind: "report" as const, item, reason: "hate" as const, note });
+async function decide(decision: Decision, item: ReportedItem = post) {
+  const answer = await server.safety.as(mod).read({ view: "case", item });
+  if (!answer.ok) throw new Error(answer.refusal);
+  await run(server.safety, mod, { kind: "decide", item, decision, note: "Seen and judged.", seen: answer.value.seen });
+}
+const rows = () => [...document.querySelectorAll("li")].map((row) => row.textContent ?? "");
+
+describe("the list of cases", () => {
+  it("lists open cases with a link to each, and decided ones on their own tab", async () => {
+    server.safety.put({ ...club, writer: member(ana), text: "Our club" });
+    await run(server.safety, bo, report(), report(club));
+    await open();
+    expect(rows()).toEqual([expect.stringMatching(/^Post by ana_testHate\.1 open report, the first today, /), expect.stringMatching(/^ClubHate\./)]);
+    expect(document.querySelector("li a")?.getAttribute("href")).toBe(`/pilot/safety/desk?kind=post&id=${post.id}`);
+    await decide({ action: "hide", rule: "hate" });
+    await open("state=decided");
+    expect(rows()).toEqual([expect.stringMatching(/^Post by ana_testHate\.Last reported today, .*\. It is hidden now\.$/)]);
+    expect(document.querySelector('[aria-current="page"]')?.textContent).toBe("Decided");
+    await open("");
+    expect(rows()).toHaveLength(1);
+  });
+
+  it.each([
+    ["is no moderator", "SAFETY_NOT_MODERATOR", () => server.safety.moderators.clear()],
+    ["has no current age answer", "PEOPLE_AGE_NEEDED", () => { server.safety.profiles.get(member(mod))!.ageConfirmed = false; }],
+  ] as const)("says why it stays closed to someone who %s, for a case too", async (_who, code, change) => {
+    await run(server.safety, bo, report());
+    change();
+    for (const where of ["", caseOf(post)]) {
+      const page = await open(where);
+      expect(alertText()).toBe(SAFETY_REFUSALS[code].message);
+      expect(page.textContent).not.toMatch(/First words|ana_test/);
+      expect([...document.querySelectorAll("button")]).toEqual([]);
+    }
+  });
+});
+
+describe("a case", () => {
+  it("shows what was reported as it was then, the newest version first, and never who reported it", async () => {
+    await run(server.safety, bo, report(post, "Look at\nthis"));
+    server.safety.find(post)!.text = "Changed words";
+    server.safety.find(post)!.photoIds = [uuid(40), uuid(41)];
+    await run(server.safety, bo, report());
+    const page = await open(caseOf(post));
+    expect(document.activeElement?.textContent).toBe("Post by ana_test");
+    expect([...page.querySelectorAll("blockquote")].map((copy) => copy.textContent)).toEqual(["Changed words", "First words"]);
+    expect([...page.querySelectorAll("img")].map((image) => image.getAttribute("src"))).toEqual([uuid(40), uuid(41)].map((id) => `/api/pilot/media?id=${id}`));
+    expect(page.querySelector("details")?.open).toBe(false);
+    expect(page.textContent).toContain("“Look at\nthis”");
+    expect(page.textContent).not.toMatch(/bo_test/);
+  });
+
+  it("shows earlier decisions with their reasons, and a suspension that still runs", async () => {
+    await run(server.safety, bo, report());
+    await decide({ action: "warn", rule: "spam" });
+    await decide({ action: "suspend", rule: "threat", days: null });
+    const page = await open(caseOf(post));
+    expect(page.textContent).toContain("This person is suspended until a moderator ends it. Reason: a threat or danger to someone.");
+    expect(page.textContent).toMatch(/Decisions so far.*Suspended the person until a moderator ends it.*“Seen and judged\.”Mod Test, today, .*Warned the person.*Reason: spam or a scam\./);
+    server.safety.profiles.get(member(ana))!.closed = true;
+    expect((await open(caseOf(post))).querySelector("h2")?.textContent).toBe("Post by someone who has left");
+  });
+
+  it("gives one answer for a case that is not there and one about the moderator", async () => {
+    server.safety.put({ kind: "post", id: uuid(720), writer: member(mod), text: "Mine" });
+    await run(server.safety, bo, report({ kind: "post", id: uuid(720) }));
+    const seen = [];
+    for (const id of [uuid(720), uuid(721)]) seen.unshift((await open(`kind=post&id=${id}`)).innerHTML);
+    expect(seen[0]).toBe(seen[1]);
+    expect(alertText()).toBe(SAFETY_REFUSALS.SAFETY_NOT_FOUND.message);
+  });
+
+  it("reads later reports, keeps the ones before them, and takes the rest of the case from the newest answer", async () => {
+    for (let n = 10; n < 65; n += 1) {
+      server.safety.join({ accountId: uuid(n), memberId: member(uuid(n)), handle: `h${n}`, displayName: `Person ${n}` });
+      await run(server.safety, uuid(n), report(post, `Note ${n}`));
+    }
+    const page = await open(caseOf(post));
+    const notes = () => (page.textContent ?? "").match(/“Note \d+”/g)?.length;
+    expect(notes()).toBe(50);
+    await decide({ action: "warn", rule: "spam" });
+    await click(button("Show later reports"));
+    await settle();
+    expect(notes()).toBe(55);
+    expect(document.activeElement?.textContent).toContain("Note 60");
+    expect(page.textContent).toContain("Warned the person");
+  });
+
+  it("offers to try again when it could not load, and reads it again on a return to the tab", async () => {
+    await run(server.safety, bo, report());
+    server.nextRead = [new Response(null, { status: 502 })];
+    const page = await open(caseOf(post));
+    await click(button("Try again"));
+    await settle();
+    expect(page.textContent).toContain("People can see it now.");
+    server.safety.find(post)!.deleted = true;
+    await act(async () => requestPilotVisibilityCheck());
+    await settle();
+    expect(page.textContent).toContain("It has been deleted.");
+  });
+});

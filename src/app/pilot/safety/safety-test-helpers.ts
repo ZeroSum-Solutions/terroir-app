@@ -28,11 +28,12 @@ export function pretendSafety(signedIn: string | null = bo) {
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
     if (url === "/api/pilot/account") return server.signedIn === null ? new Response(null, { status: 401 }) : Response.json({ accountId: server.signedIn, email: null });
     if (init.method === undefined) {
-      const asked = Object.fromEntries(new URL(url, "http://test").searchParams) as { view: string };
+      const { kind, id, ...rest } = Object.fromEntries(new URL(url, "http://test").searchParams);
+      const asked = { ...rest, ...(kind ? { item: { kind, id } } : {}) } as SafetyQuery;
       server.reads = [...server.reads, asked.view];
       const other = server.nextRead.shift();
       if (other) return other;
-      return answered(await safety.as(server.signedIn).read(asked as SafetyQuery), (body) => ({ version: 1, accountId: server.signedIn, view: asked.view, body }));
+      return answered(await safety.as(server.signedIn).read(asked), (body) => ({ version: 1, accountId: server.signedIn, view: asked.view, body }));
     }
     const request = JSON.parse(init.body as string) as SafetyRequest;
     server.sent.push(request);
