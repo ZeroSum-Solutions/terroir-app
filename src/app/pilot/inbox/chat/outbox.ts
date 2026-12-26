@@ -127,6 +127,12 @@ export function setOff(operationKey: string, answer: Promise<unknown>): () => vo
 }
 /** Waits until nothing is on its way, from whatever page it went off. A first message that comes after a no would take it back. */
 export const settled = async (): Promise<void> => void await Promise.all([...underway].map(({ answer }) => answer));
+/** For a list, where the place has no page: leaves what waits there to the person, and waits for what is on its way. */
+export async function restPlace(accountId: string, place: Place): Promise<void> {
+  keepOutbox(accountId, place, asked(openOutbox(accountId, place)));
+  tell(null);
+  await settled();
+}
 export function emptyPlace(accountId: string, place: Place): void {
   keepOutbox(accountId, place, EMPTY);
   tell(null);

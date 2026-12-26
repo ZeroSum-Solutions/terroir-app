@@ -16,12 +16,13 @@ import type { SendCommand } from "./outbox";
 const DOUBLE_TAP_MS = 400;
 
 export type ComposerProps = {
+  /** A first message to somebody who has to say yes goes without photos. */ mode: "at_once" | "as_request";
   name: string; accountId: string; to: SendCommand["to"];
   draft: string; write: (draft: string) => void; post: (command: SendCommand) => void;
 };
 
 /** Where a message is written. What is typed stays until it is sent, also through a reload. */
-export function Composer({ name, accountId, to, draft, write, post }: ComposerProps) {
+export function Composer({ mode, name, accountId, to, draft, write, post }: ComposerProps) {
   const [open, setOpen] = useState(false);
   /** Null while a photo is not ready. A new picker for each message. */
   const [photos, setPhotos] = useState<AttachedPhotos["photos"] | null>([]);
@@ -34,17 +35,18 @@ export function Composer({ name, accountId, to, draft, write, post }: ComposerPr
   const picker = useRef<HTMLDivElement>(null);
   const postedAt = useRef(-DOUBLE_TAP_MS);
   const id = useId();
+  const withPhotos = open && mode === "at_once";
   // With the photos it stands at the end of the chat, which may be far below.
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!withPhotos) return;
     form.current?.scrollIntoView({ block: "end" });
     // It opens above the button that was pressed.
     picker.current?.focus({ preventScroll: true });
-  }, [open]);
+  }, [withPhotos]);
 
   function submit(event?: FormEvent) {
     event?.preventDefault();
-    const attached = open ? photos : [];
+    const attached = withPhotos ? photos : [];
     const words = tidyNote(draft);
     // The rest of the press that has just sent it.
     if (words === null && attached?.length === 0 && performance.now() - postedAt.current < DOUBLE_TAP_MS) return field.current?.focus();
@@ -70,8 +72,9 @@ export function Composer({ name, accountId, to, draft, write, post }: ComposerPr
   }
 
   return (
-    <form ref={form} noValidate aria-label={`Write to ${name}`} className={styles.composer} data-tall={open || undefined} onSubmit={submit}>
-      {open ? (
+    <form ref={form} noValidate aria-label={`Write to ${name}`} className={styles.composer} data-tall={withPhotos || undefined} onSubmit={submit}>
+      {mode === "as_request" ? <p className="text-control text-ink-soft">This goes as a request: one message, without photos. You can write more once they say yes.</p> : null}
+      {withPhotos ? (
         <div ref={picker} role="group" tabIndex={-1} aria-label="Photos for this message" className="focus-ring">
           <PhotoPicker key={round} accountId={accountId} opened={[]} most={MESSAGE_PHOTOS_MAX} onChange={(next) => { setPhotos(next?.photos ?? null); setFailed(null); }} />
         </div>
@@ -85,7 +88,7 @@ export function Composer({ name, accountId, to, draft, write, post }: ComposerPr
       {problem !== null ? <p id={`${id}-problem`} role="alert" className={`${inbox.problem} text-control`}>{problem}</p> : null}
       {draft.length > MESSAGE_MAX - 200 ? <p className="text-control text-ink-soft">{draft.length} of {MESSAGE_MAX} characters</p> : null}
       <div className={styles.send}>
-        <PressButton onClick={() => { setOpen(!open); setPhotos([]); setRound(round + 1); setFailed(null); }}>{!open ? "Photos" : photos?.length === 0 ? "Close photos" : "Take out the photos"}</PressButton>
+        {mode === "at_once" ? <PressButton onClick={() => { setOpen(!open); setPhotos([]); setRound(round + 1); setFailed(null); }}>{!open ? "Photos" : photos?.length === 0 ? "Close photos" : "Take out the photos"}</PressButton> : null}
         <PressButton type="submit" tone="primary">Send</PressButton>
       </div>
     </form>

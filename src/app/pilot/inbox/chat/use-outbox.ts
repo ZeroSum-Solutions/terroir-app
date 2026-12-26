@@ -6,7 +6,7 @@ import { useLeaveGuard } from "../../setup/setup-api";
 import { sendInbox, type ResultOf } from "../inbox-api";
 import { useRecheckOnce } from "../use-inbox-list";
 import {
-  answered, asked, doubt, EMPTY, emptyPlace, keepOutbox, onUnsentChange, openOutbox, outcomeOf, setOff, settled, toChange, withOutcome, type Outbox, type Outgoing,
+  answered, asked, carryWords, doubt, EMPTY, emptyPlace, keepOutbox, moveOutbox, onUnsentChange, openOutbox, outcomeOf, setOff, settled, toChange, withOutcome, type Outbox, type Outgoing,
   type Place, type SendCommand,
 } from "./outbox";
 
@@ -24,6 +24,8 @@ export type UseOutbox = {
   /** Takes one back to the field, with those behind it. */ change: (operationKey: string) => void;
   /** Throws everything away. */ clear: () => void;
   /** Lets go of those that the page shows now. */ shown: (messageIds: readonly string[]) => void;
+  /** Takes everything along to the page of another place. */ moveTo: (place: Place) => void;
+  /** Takes along only the words that can't go out from here. */ carryTo: (place: Place) => void;
 };
 
 const staysInTheTab = () => false;
@@ -33,6 +35,12 @@ const staysInTheTab = () => false;
  */
 export const useKeptFromLoss = (waits: boolean) => useLeaveGuard(waits, staysInTheTab);
 
+/** A first message that was left here without an answer is not sent by itself: it could be a second one, under a new profile. */
+function reopen(accountId: string, place: Place): Outbox {
+  const box = openOutbox(accountId, place);
+  return place.startsWith("with=") ? asked(box) : box;
+}
+
 /**
  * Messages on their way from one place. They go one at a time and in order. One without an answer is sent again by itself with
  * the same key, sooner when the connection is back, and one that was refused stops those behind it until the person decides.
@@ -41,11 +49,11 @@ export const useKeptFromLoss = (waits: boolean) => useLeaveGuard(waits, staysInT
  * are not as the page shows them then.
  */
 export function useOutbox(accountId: string, place: Place, onSettled: (sent: ResultOf<SendCommand> | null) => void, chat: "unread" | "there" | "missing" = "there"): UseOutbox {
-  const [box, setBox] = useState(() => openOutbox(accountId, place));
+  const [box, setBox] = useState(() => reopen(accountId, place));
   /** The key of the last one that got no answer. */
   const [stuck, setStuck] = useState<string | null>(null);
   const current = useRef(box);
-  /** Where it is kept. */
+  /** Where it is kept. Another place once the page is on its way there. */
   const where = useRef(place);
   /** The page as it is mounted now. What an earlier one started touches nothing any more. */
   const page = useRef<object | null>(null);
@@ -102,10 +110,10 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
   useEffect(() => onUnsentChange((answer) => {
     // Somebody else may have signed in since, on the page of the same person.
     if (answer?.accountId !== accountId) return;
-    const { operationKey, sent, outcome } = answer;
+    const { operationKey, command, sent, outcome } = answer;
     const isKept = current.current.entries.some((entry) => entry.operationKey === operationKey);
     // One that the person has taken out since has arrived all the same, and the page has to show it.
-    const isFromHere = sent.ok && where.current === `id=${sent.value.chatId}`;
+    const isFromHere = sent.ok && (where.current === `id=${sent.value.chatId}` || (command.to.kind === "member" && where.current === `with=${command.to.memberId}`));
     if (outcome !== null && isKept) mark(operationKey, outcome);
     if (outcome !== null && (isKept || isFromHere)) told.current(sent.ok ? sent.value : null);
     // What waits behind it can go now.
@@ -166,5 +174,11 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
       const isShown = ({ sentAs }: Outgoing) => sentAs !== null && messageIds.includes(sentAs);
       if (current.current.entries.some(isShown)) change(({ draft, entries }) => ({ draft, entries: entries.filter((one) => !isShown(one)) }));
     }, [change]),
+    moveTo: useCallback((to) => {
+      if (where.current === to) return;
+      current.current = moveOutbox(accountId, where.current, to, current.current);
+      where.current = to;
+    }, [accountId]),
+    carryTo: (to) => change((now) => carryWords(accountId, now, to)),
   };
 }

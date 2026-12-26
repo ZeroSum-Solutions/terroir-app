@@ -150,3 +150,15 @@ export async function chatsOfAna() {
   }
   return all;
 }
+/** Goes where the page has just sent the person. */
+export async function follow() {
+  const [href] = route.replace.mock.calls.at(-1)!;
+  await cleanup();
+  return open(href.split("?")[1]);
+}
+/** What Bo wrote to Ana and Ana can see, over all their chats. */
+export async function requestsOfAna() {
+  const answer = await server.world.reader(server.ana.accountId).read({ view: "requests" });
+  if (!answer.ok) throw new Error(answer.refusal);
+  return answer.value.rows.map(({ last }) => (last?.state === "shown" ? last.text : last?.state));
+}

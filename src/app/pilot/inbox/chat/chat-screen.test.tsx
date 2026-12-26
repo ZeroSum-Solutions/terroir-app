@@ -796,15 +796,13 @@ describe("what a person can do about a chat", () => {
     expect(buttons().join()).not.toContain("Say");
   });
 
-  it("waits for no answer to a message that was taken back, also in the question before leaving", async () => {
-    const { chatId } = await write(server.world, server.bo, server.ana, "Hello");
+  it("promises no answer to a message that was taken back, from a person who can't be reached", async () => {
+    const { chatId, messageId } = await write(server.world, server.bo, server.ana, "Hello");
+    await run(server.world, server.bo, { kind: "delete", messageId });
+    await server.world.setAudience(server.ana, "only_me");
     const page = await open(chatId);
-    await press("More about your message");
-    await press("Delete");
-    expect(messages().join()).toContain("This message was removed");
-    expect(page.textContent).not.toContain("They haven’t answered yet.");
-    await press("Leave chat");
-    expect(page.textContent).toContain("It leaves your inbox. We don’t tell them. You can write to them again later.");
+    expect(page.textContent).toContain("You can’t write to them now.");
+    expect(page.textContent).not.toContain("once they do");
   });
 
   it("says how a chat stands that waits or has ended", async () => {

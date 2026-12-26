@@ -12,6 +12,7 @@ import type { UseOutbox } from "./use-outbox";
 export type OutgoingListProps = Pick<UseOutbox, "draft" | "write" | "entries" | "isStuck" | "tryNow" | "stop" | "sendAgain" | "takeOut" | "change"> & {
   /** A message can go out from here. */ canSend: boolean;
   /** There is a place to write here, now or once these are gone, and whether it takes photos. */ canWrite: boolean; takesPhotos?: boolean;
+  /** The words can go along to a new chat. */ canCarry?: boolean;
 };
 
 /** With the same photos in it, it would be refused again. */
@@ -29,7 +30,7 @@ function whatIsLost(entries: Outgoing[], entry: Outgoing, takesPhotos: boolean):
 export const KeptHere = () => <p className="text-control">What you wrote here is kept. You see what became of it once this has loaded.</p>;
 
 /** The reader's own messages that the chat doesn't show yet, with what became of each, and the words that have no place to be written in. */
-export function OutgoingList({ draft, write, entries, isStuck, tryNow, stop, sendAgain, takeOut, change, canSend, canWrite, takesPhotos = false }: OutgoingListProps) {
+export function OutgoingList({ draft, write, entries, isStuck, tryNow, stop, sendAgain, takeOut, change, canSend, canWrite, takesPhotos = false, canCarry = false }: OutgoingListProps) {
   const first = entries.find(({ sentAs }) => sentAs === null);
   return (
     <>
@@ -39,7 +40,8 @@ export function OutgoingList({ draft, write, entries, isStuck, tryNow, stop, sen
             const { operationKey, command: { text, wine, photos }, refused, sentAs } = entry;
             const beside = besidesWords(wine !== null, photos.length);
             const isFirst = entry === first;
-            const lost = canWrite && text !== null ? whatIsLost(entries, entry, takesPhotos) : null;
+            const lost = canWrite && text !== null ? whatIsLost(entries, entry, takesPhotos)
+              : canCarry && text !== null && photos.length > 0 ? "If you write to them again, its words go along without the photos." : null;
             return (
               <li key={operationKey} data-mine data-outgoing={operationKey} tabIndex={-1} className="focus-ring">
                 <div className={styles.message}>

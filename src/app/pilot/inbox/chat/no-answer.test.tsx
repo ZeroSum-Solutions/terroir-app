@@ -266,7 +266,7 @@ describe("a connection that drops", () => {
     ["has no current age answer", () => server.world.set(server.bo.accountId, { ageConfirmed: false })],
     ["is no member any more", () => server.world.close(server.bo.accountId)],
   ])("lets somebody out of an account that %s, where the page can't show what waits", async (_what, change) => {
-    const queries = [`id=${await talk()}`];
+    const queries = [`id=${await talk()}`, `with=${(await server.world.join()).memberId}`];
     for (const query of queries) {
       await open(query);
       await type("Half a message");
@@ -281,8 +281,8 @@ describe("a connection that drops", () => {
     }
   });
 
-  it("says that something is kept while its page can't be loaded, and holds the way out", async () => {
-    const query = `id=${await talk()}`;
+  it.each(["id", "with"])("says that something is kept while its page can't be loaded, and holds the way out (%s)", async (by) => {
+    const query = by === "id" ? `id=${await talk()}` : `with=${server.ana.memberId}`;
     await open(query);
     await type("Half a message");
     await cleanup();
@@ -388,8 +388,8 @@ describe("a connection that drops", () => {
     expect([await atAna(chatId), outgoing()]).toEqual([["Two"], []]);
   });
 
-  it("holds the way out of the account while something would be lost with it, and no link", async () => {
-    await open(`id=${await talk()}`);
+  it.each(["id", "with"])("holds the way out of the account while something would be lost with it, and no link (%s)", async (by) => {
+    await open(by === "id" ? `id=${await talk()}` : `with=${server.ana.memberId}`);
     const goes = (destination: string) => window.dispatchEvent(new CustomEvent("terroir:workspace-navigation", { cancelable: true, detail: { destination } }));
     expect(goes("sign-out")).toBe(true);
     await type("A long half-written message");
@@ -401,7 +401,7 @@ describe("a connection that drops", () => {
     await openList();
     expect(goes("sign-out")).toBe(false);
     await follows("Open that chat");
-    await press("Stop trying");
+    if (by === "id") await press("Stop trying");
     expect(goes("sign-out")).toBe(false);
     await press("Throw it away");
     expect(goes("sign-out")).toBe(true);
@@ -450,6 +450,48 @@ describe("a connection that drops", () => {
     await press("Send");
     expect(alertText()).toBe(INBOX_REFUSALS.MEDIA_NOT_FOUND.message);
     expect(buttons().filter((words) => words !== "Leave chat" && words !== "Block or mute")).toEqual(["Throw it away", "Photos", "Send"]);
+  });
+
+  it("keeps the words on the page when the chat has ended, and takes them along to the next one", async () => {
+    const chatId = await talk();
+    const screen = await open(`id=${chatId}`);
+    server.next = ["lost", "lost"];
+    await send("One");
+    await send("Two");
+    await run(server.world, server.ana, { kind: "leave", chatId });
+    await press("Try now");
+    expect(alertText()).toBe(INBOX_REFUSALS.INBOX_CLOSED.message);
+    expect(outgoing()).toEqual(["You: One", "You: Two"]);
+    expect(screen.querySelector("form")).toBeNull();
+    // There is nowhere to change it, and no use in sending it again.
+    expect(buttons()).not.toContain("Change it");
+    expect(buttons()).not.toContain("Send again");
+    await follows("Write to them again");
+    expect(field()?.value).toBe("One\nTwo");
+    await cleanup();
+    await open(`id=${chatId}`);
+    expect(outgoing()).toEqual([]);
+  });
+
+  it("takes the words of a message with a photo along to the next chat, and says that the photo stays behind", async () => {
+    const chatId = await talk();
+    await open(`id=${chatId}`);
+    await addPhoto();
+    await run(server.world, server.ana, { kind: "leave", chatId });
+    await send("This one");
+    expect(page()).toContain("If you write to them again, its words go along without the photos.");
+    await follows("Write to them again");
+    expect(field()?.value).toBe("This one");
+  });
+
+  it("keeps the words on this page when the way to the next chat is opened in another tab", async () => {
+    const chatId = await talk();
+    await open(`id=${chatId}`);
+    await type("I wanted to say");
+    await run(server.world, server.ana, { kind: "leave", chatId });
+    await again();
+    await follows("Write to them again", { ctrlKey: true });
+    expect(page()).toContain("I wanted to say");
   });
 
   it.each(["the other person has blocked them", "their profile was closed, and they have joined again"])("shows what waits in a chat that is gone, until it is thrown away: %s", async (why) => {

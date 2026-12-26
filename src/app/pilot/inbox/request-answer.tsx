@@ -11,7 +11,8 @@ import { WayOn } from "./stopped";
 import { useInboxCommand } from "./use-inbox-command";
 
 export type RequestAnswerProps = {
-  chatId: string; accountId: string; /** Who wrote. */ name: string;
+  chatId: string; accountId: string; /** Who wrote. */ name: string; /** Something of the reader's own waits there to be sent. */ unsent: boolean;
+  /** Keeps that from going out. */ rest: () => Promise<void>;
   onYes: () => void; onNo: (words: string) => void; /** An answer that may have been saved. */ onUnsure?: (answer: "yes" | "no") => void;
   /** Answered on another device, and maybe with a yes, or one of the two has blocked the other since. */ onMissing: (words: string, isOpen: boolean) => void;
 };
@@ -20,7 +21,7 @@ const OPEN_ALREADY: Refused = { ok: false, code: "INBOX_NOT_FOUND", words: "That
 const NOT_REACHED: Refused = { ok: false, code: "unknown", words: "We couldn’t reach Terroir, so we didn’t send your no. Check the connection, then try again." };
 
 /** A yes or a no to somebody's first message. The no is asked twice. */
-export function RequestAnswer({ chatId, accountId, name, onYes, onNo, onUnsure, onMissing }: RequestAnswerProps) {
+export function RequestAnswer({ chatId, accountId, name, unsent, rest, onYes, onNo, onUnsure, onMissing }: RequestAnswerProps) {
   const { post, run, busy, problem, forget } = useInboxCommand(accountId);
   const [sure, setSure] = useState(false);
   /** It is saved, and what it leads to is on its way or waits for an open sheet. Nothing is asked any more: a no would end the chat for both. */
@@ -55,6 +56,7 @@ export function RequestAnswer({ chatId, accountId, name, onYes, onNo, onUnsure, 
 
   async function sayNo() {
     const sent = await run(async () => {
+      await rest();
       // Said yes on another device, or here without an answer: a no would end a chat that is open for both.
       const now = await read();
       if (!now.ok) return now.code === "unknown" ? NOT_REACHED : now;
@@ -74,7 +76,7 @@ export function RequestAnswer({ chatId, accountId, name, onYes, onNo, onUnsure, 
       {problem ? <><SheetProblem>{problem.words}</SheetProblem><WayOn code={problem.code} /></> : null}
       {sure ? (
         <div ref={question} role="group" tabIndex={-1} aria-label={`Say no to ${name}?`} className={`${styles.question} focus-ring`}>
-          <p>This message leaves your inbox. We don’t tell them, and you won’t see it if they write again, unless you write to them first.</p>
+          <p>This message leaves your inbox. We don’t tell them, and you won’t see it if they write again, unless you write to them first.{unsent ? " What you wrote to them and didn’t send goes with it." : ""}</p>
           <div className={styles.actions}>
             <PressButton tone="danger" busy={isOver} onClick={() => void sayNo()}>{isOver ? "Saying no…" : "Say no"}</PressButton>
             <PressButton disabled={isOver} onClick={() => { setSure(false); forget(); }}>Not now</PressButton>

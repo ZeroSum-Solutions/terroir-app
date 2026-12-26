@@ -6,6 +6,8 @@ import { readingTime } from "@/domains/setup/reading-time";
 export type ChatRow = InboxRead<"chats">["rows"][number];
 
 export const chatHref = (chatId: string) => `/pilot/inbox/chat?id=${chatId}`;
+/** Where a first message to this person is written. It leads on to the chat when there is one. */
+export const writeHref = (memberId: string) => `/pilot/inbox/chat?with=${memberId}`;
 export const nameOf = (person: Person) => (person.state === "member" ? person.displayName : person.state === "hidden" ? NAME_HIDDEN : FORMER_MEMBER);
 
 /** A time inside a sentence: "today, 6:42 PM" or "Mar 4, 6:42 PM". */

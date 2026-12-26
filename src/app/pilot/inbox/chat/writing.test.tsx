@@ -202,6 +202,7 @@ describe("writing in a chat", () => {
 describe("two chats in one tab", () => {
   it.each([
     ["id", async () => [await talk(), await server.world.openChat(await server.world.join({ displayName: "Cy" }), server.bo)]],
+    ["with", async () => [server.ana.memberId, (await server.world.join({ displayName: "Cy" })).memberId]],
   ] as const)("never sends what was typed for one person to another (%s)", async (by, make) => {
     const [ana, cy] = await make();
     const turnTo = await openTab();
