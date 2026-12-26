@@ -77,13 +77,39 @@ describe("the report button", () => {
     await send();
     expect(alertText()).toContain("we don’t know if this was saved");
     expect(document.activeElement?.getAttribute("role")).toBe("alert");
-    // Closing the sheet loses neither the words nor the key.
-    await click(button("Not now"));
-    await click(button("Report this"));
-    expect([note().value, alertText()]).toEqual(["Please look.", expect.stringContaining("we don’t know")]);
+    expect(note().value).toBe("Please look.");
     await send();
     expect(heading().textContent).toBe("Report sent");
     expect(server.sent[1]).toEqual(server.sent[0]);
+  });
+
+  it("starts afresh when it is opened again, with the words that were not sent", async () => {
+    const server = pretendSafety();
+    server.next = ["saved but lost"];
+    await open();
+    await send();
+    await click(button("Not now"));
+    await click(button("Report this"));
+    expect(alertText()).toBeNull();
+    await choose(REASONS.hate);
+    await type(note(), "Please look.");
+    await send();
+    await click(button("Not now"));
+    await click(button("Report this"));
+    expect([note().value, alertText()]).toEqual(["Please look.", null]);
+    await send();
+    // An answer to the earlier press would say that this one was sent.
+    expect(server.sent[1].operationKey).not.toBe(server.sent[0].operationKey);
+    expect(heading().textContent).toBe("You already reported this");
+  });
+
+  it("sends the kind and the id only, whatever else the page's row holds", async () => {
+    const server = pretendSafety();
+    await open({ ...post, title: "Private" } as ReportedItem);
+    await choose(REASONS.spam);
+    await send();
+    expect(server.sent[0].command).toEqual({ kind: "report", item: post, reason: "spam", note: null });
+    expect(heading().textContent).toBe("Report sent");
   });
 
   it("uses a new key once the words have changed", async () => {

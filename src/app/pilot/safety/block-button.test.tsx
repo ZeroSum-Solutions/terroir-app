@@ -1,3 +1,4 @@
+import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
@@ -6,7 +7,7 @@ import { cleanup, click, mount } from "@/test/render";
 import { BlockButton } from "./block-button";
 import { alertText, ana, bo, button, dialog, member, post, pretendSafety, uuid } from "./safety-test-helpers";
 
-afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); });
+afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("the block button", () => {
   it("shows nothing to a visitor", async () => {
@@ -48,6 +49,37 @@ describe("the block button", () => {
     await click(button("Block or mute"));
     await click(button("Not now"));
     expect([dialog(), server.sent, onBlocked.mock.calls.length]).toEqual([null, [], 0]);
+  });
+
+  it("asks again after a lost answer, and never takes an old answer for today's", async () => {
+    const server = pretendSafety();
+    server.next = ["saved but lost"];
+    await mount(<BlockButton memberId={member(ana)} accountId={bo} />);
+    const press = async () => click([...dialog()!.querySelectorAll("button")].find((one) => one.textContent === "Block")!);
+    await click(button("Block or mute"));
+    await press();
+    expect(alertText()).toContain("we don’t know if this was saved");
+    // Undone on another device in the meantime.
+    await server.safety.as(bo).run({ version: 1, accountId: bo, operationKey: uuid(60), command: { kind: "unblock", memberId: member(ana) } });
+    await press();
+    expect(dialog()!.querySelector("h2")!.textContent).toBe("Blocked");
+    expect(server.safety.sees(bo, post)).toBe(false);
+  });
+
+  it("takes no choice from the second half of a double tap", async () => {
+    const server = pretendSafety();
+    await mount(<BlockButton memberId={member(ana)} accountId={bo} />);
+    await click(button("Block or mute"));
+    const tap = (target: Element) => act(async () => {
+      target.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    });
+    await tap(button("Mute instead"));
+    await tap(dialog()!);
+    expect([server.sent.length, dialog() === null]).toEqual([0, false]);
+    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 500);
+    await tap(button("Mute instead"));
+    expect(server.sent).toHaveLength(1);
   });
 
   it("says why it did not work, and never that the person is blocked", async () => {

@@ -8,7 +8,11 @@ import { recheckAccount } from "@/lib/pilot/page-account";
 
 import { sendSafety } from "./safety-api";
 
-/** Sends one command at a time. The key is kept until an answer proves the command, so sending the same again does it once. */
+/**
+ * Sends one command at a time. A report or a decision keeps its key until an answer proves it, so sending the same again
+ * does it once. A block, a mute or an end of one gets a new key for each press: the port answers `unchanged` when it is
+ * already so, and an old key would bring back an old answer after it was changed on another device.
+ */
 export function useSafetyCommand(accountId: string) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -18,12 +22,13 @@ export function useSafetyCommand(accountId: string) {
   async function send(command: SafetyCommand): Promise<SafetyResult | null> {
     // A second press can come before the button is drawn as busy.
     if (sending.current) return null;
+    const text = JSON.stringify(command);
+    const operationKey = kept.current?.command === text ? kept.current.operationKey : crypto.randomUUID();
+    kept.current = "memberId" in command ? null : { command: text, operationKey };
     sending.current = true;
     setBusy(true);
     setProblem(null);
-    const text = JSON.stringify(command);
-    if (kept.current?.command !== text) kept.current = { command: text, operationKey: crypto.randomUUID() };
-    const sent = await sendSafety({ version: 1, accountId, operationKey: kept.current.operationKey, command });
+    const sent = await sendSafety({ version: 1, accountId, operationKey, command });
     sending.current = false;
     setBusy(false);
     if (sent.ok) {
@@ -35,5 +40,11 @@ export function useSafetyCommand(accountId: string) {
     return null;
   }
 
-  return { send, busy, problem };
+  /** For when the person leaves the question: what is sent later is a new command, and an old problem is no longer news. */
+  function reset() {
+    kept.current = null;
+    setProblem(null);
+  }
+
+  return { send, busy, problem, reset };
 }

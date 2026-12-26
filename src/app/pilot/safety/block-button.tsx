@@ -20,7 +20,7 @@ export type BlockButtonProps = {
 
 type Kind = "block" | "mute";
 const DONE = {
-  block: { title: "Blocked", text: "You no longer see each other. You can undo this on your Safety page, but a follow does not come back." },
+  block: { title: "Blocked", text: "You don’t see each other while you’re signed in. You can undo this on your Safety page, but a follow does not come back." },
   mute: { title: "Muted", text: "They are out of your lists now. You can undo this on your Safety page." },
 } as const satisfies Record<Kind, { title: string; text: string }>;
 
@@ -34,7 +34,7 @@ function Block({ memberId, accountId, onBlocked }: { memberId: string; accountId
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<Kind | null>(null);
   const [asked, setAsked] = useState<Kind | null>(null);
-  const { send, busy, problem } = useSafetyCommand(accountId);
+  const { send, busy, problem, reset } = useSafetyCommand(accountId);
 
   async function choose(kind: Kind) {
     setAsked(kind);
@@ -44,6 +44,7 @@ function Block({ memberId, accountId, onBlocked }: { memberId: string; accountId
   function close() {
     setOpen(false);
     setSaved(null);
+    reset();
     if (saved === "block") onBlocked?.();
   }
 
@@ -62,9 +63,10 @@ function Block({ memberId, accountId, onBlocked }: { memberId: string; accountId
           ) : (
             <>
               <p className={styles.text}>
-                You stop seeing each other’s profile and posts, neither can write to the other, and any follow between you ends. We don’t tell them, but they
-                may notice.
+                While you’re signed in, you don’t see each other’s profile and posts, and neither can write to the other. Any follow between you ends. We
+                don’t tell them, but they may notice.
               </p>
+              <p className={styles.text}>What you share with everyone can still be read by anyone who is signed out.</p>
               <p className={styles.text}>Muting only takes them out of your lists. They can’t tell.</p>
               {problem ? <SheetProblem>{problem}</SheetProblem> : null}
               <div className={styles.actions}>
