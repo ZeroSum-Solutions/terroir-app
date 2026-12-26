@@ -122,6 +122,15 @@ describe("a long history", () => {
     expect(lines()).toHaveLength(103);
   });
 
+  it("shows a claim once when it was changed on another device between two pages", async () => {
+    const { entryId } = await server.run(ana, { kind: "add_claim", bottleId: bottle, claim: { ...GIFT, when: null } });
+    await open();
+    expect(titles()[0]).toBe("Received as a gift");
+    await server.run(ana, { kind: "correct_claim", bottleId: bottle, entryId, claim: { ...GIFT, when: new Date(server.clock.time).toISOString().slice(0, 10), kind: "bought" } });
+    await press("Show later lines");
+    expect(titles().filter((title) => title === "Received as a gift" || title === "Bought")).toEqual(["Bought"]);
+  });
+
   it("keeps the lines that are there when the next ones don't come", async () => {
     await open();
     server.next = ["lost"];

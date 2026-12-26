@@ -2,7 +2,7 @@ import { act } from "react";
 import { vi } from "vitest";
 
 import { createFakeBottles, type NewBottles } from "@/domains/pilot/bottles/fake";
-import { BOTTLES_REFUSALS, type BottleCommand, type BottlesQuery } from "@/domains/pilot/bottles/port";
+import { BOTTLES_REFUSALS, type BottleCommand, type BottleRequest, type BottlesAnswer, type BottlesQuery } from "@/domains/pilot/bottles/port";
 
 export const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 /** Two accounts. The actor of each has the number 100 more. */
@@ -17,7 +17,7 @@ export const TINTO: NewBottles = { wine: { producerName: "Casa Verde", wineName:
 export function pretendBottles(signedIn: string | null = ana) {
   const clock = { time: Date.UTC(2025, 4, 1, 12) };
   const bottles = createFakeBottles({ accounts: [ana, bo].map((accountId) => ({ accountId, actorId: actorOf(accountId) })), now: () => clock.time });
-  const server = { bottles, clock, signedIn, reads: [] as string[], next: [] as (Response | "lost" | Promise<Response | null> | null)[], run };
+  const server = { bottles, clock, signedIn, reads: [] as string[], next: [] as (Response | "lost" | Promise<Response | null> | null)[], sent: [] as BottleRequest[], nextSent: [] as (Response | "lost" | "saved but lost")[], run };
   /** Does something as one person, a day later. */
   async function run(accountId: string, command: BottleCommand) {
     clock.time += 86_400_000;
@@ -25,8 +25,20 @@ export function pretendBottles(signedIn: string | null = ana) {
     if (!answer.ok) throw new Error(answer.refusal);
     return answer.value;
   }
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+  const refused = (answer: Extract<BottlesAnswer<never>, { ok: false }>) =>
+    Response.json({ code: answer.refusal, message: "From the server." }, { status: BOTTLES_REFUSALS[answer.refusal].status });
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
     if (url === "/api/pilot/account") return server.signedIn === null ? new Response(null, { status: 401 }) : Response.json({ accountId: server.signedIn, email: null });
+    if (init.method === "POST") {
+      const request = JSON.parse(init.body as string) as BottleRequest;
+      server.sent = [...server.sent, request];
+      const other = server.nextSent.shift();
+      if (other === "lost") throw new TypeError("Failed to fetch");
+      if (other instanceof Response) return other;
+      const answer = await bottles.as(server.signedIn).run(request);
+      if (other === "saved but lost") throw new TypeError("Failed to fetch");
+      return answer.ok ? Response.json(answer.value) : refused(answer);
+    }
     server.reads = [...server.reads, url];
     const other = await server.next.shift();
     if (other === "lost") throw new TypeError("Failed to fetch");
@@ -34,7 +46,7 @@ export function pretendBottles(signedIn: string | null = ana) {
     const query = Object.fromEntries(new URL(url, "http://test").searchParams) as BottlesQuery;
     const answer = await bottles.as(server.signedIn).read(query);
     return answer.ok ? Response.json({ version: 1, accountId: server.signedIn, view: query.view, body: answer.value })
-      : Response.json({ code: answer.refusal, message: "From the server." }, { status: BOTTLES_REFUSALS[answer.refusal].status });
+      : refused(answer);
   }));
   return server;
 }
