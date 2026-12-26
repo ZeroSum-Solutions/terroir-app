@@ -17,6 +17,7 @@ export function TeamBadge() {
 export const producerHref = (pageId: string) => `/pilot/producers?id=${pageId}`;
 export const MANAGE = "/pilot/producers/manage";
 export const manageHref = (pageId: string) => `${MANAGE}?id=${pageId}`;
+export const editHref = (pageId: string) => `${MANAGE}?edit=${pageId}`;
 
 /** What a review says of somebody on the team. The claim and the invitation both tell it before the person says yes. */
 export const LABEL_WORDS = "Your reviews of wines that name this producer, also those you already wrote, get a label that says you work or worked there. They stop counting in the average. The label also shows while the page is hidden and after you leave the team.";

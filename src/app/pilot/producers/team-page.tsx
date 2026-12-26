@@ -15,7 +15,7 @@ import { CARD } from "../setup/setup-api";
 import { InvitePerson } from "./invite-person";
 import { LeaveSheet, type Leaving } from "./leave-team";
 import { MISSING, OwnProblem } from "./own-problem";
-import { MANAGE, PersonName, producerHref, ROLE_WORDS, when } from "./producer-words";
+import { editHref, MANAGE, PersonName, producerHref, ROLE_WORDS, when } from "./producer-words";
 import { TeamHistory } from "./team-history";
 import { useFocusHome } from "./use-focus-home";
 import { useOwnRead } from "./use-own-read";
@@ -75,6 +75,7 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
 }
 
 function Top({ team: { page, hiddenFor, role } }: { team: Team }) {
+  const manager = role === "manager";
   const { pageId } = page;
   return (
     <>
@@ -82,13 +83,14 @@ function Top({ team: { page, hiddenFor, role } }: { team: Team }) {
         <h2 className="font-serif text-heading-sm wrap-anywhere">{page.name}</h2>
         <p className="mt-xs text-control text-ink-soft">You are {ROLE_WORDS[role].a}. {ROLE_WORDS[role].does}</p>
         <div className="mt-md flex flex-wrap gap-xs">
+          {manager ? <Link href={editHref(pageId)} onClick={guarded(editHref(pageId))} className={SECONDARY_LINK}>Change the page</Link> : null}
           <Link href={producerHref(pageId)} onClick={guarded(producerHref(pageId))} className={SECONDARY_LINK}>See the page</Link>
           <YoursLink />
         </div>
       </header>
       {hiddenFor ? (
         <p className={RISK_NOTICE}>
-          A moderator hid this page. The reason: {REASONS[hiddenFor]}. Until it is restored, nobody can post as it or join its team.
+          A moderator hid this page. The reason: {REASONS[hiddenFor]}. Until it is restored, nobody can post as it or join its team.{manager ? " You can still change it." : ""}
         </p>
       ) : null}
     </>
