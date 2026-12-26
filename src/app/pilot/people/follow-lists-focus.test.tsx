@@ -1,7 +1,7 @@
 import { act, createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { PAGE_LIMIT } from "@/domains/pilot/people/port";
+import { AGE_RULE, PAGE_LIMIT } from "@/domains/pilot/people/port";
 import { cleanup } from "@/test/render";
 import { everyList, names, noLists, open, passOn, press, rows } from "./people-page.test-helper";
 import { as, backToTab, button, field, follow, installPeopleServer, later, member, said, server, type Member } from "./people.test-helper";
@@ -66,6 +66,23 @@ it.each([["row", "Requests", "Say no to Cy Example"], ["question", "Followers", 
   for (const one of Object.values(around) as Member[]) await as(one.account, { kind: "unfollow", memberId: ada.memberId });
   await backToTab();
   expect([names(page, list), here()]).toEqual([[], { standsIn: true, text: expect.stringMatching(/^Nobody/u) }]);
+});
+
+it.each(["finder", "way to confirm the age"])("stays on the page when the %s with the focus is gone on a return to the tab", async (part) => {
+  const { ada, page } = await open(async (one) => { if (part !== "finder") await server.world.outdate(one.account, "age"); });
+  await focusOn(part === "finder" ? field(page, "handle") : page.querySelector('a[href="/pilot/people/me"]')!);
+  if (part === "finder") await server.world.outdate(ada.account, "age");
+  else await as(ada.account, { kind: "confirm_age", age: { oldEnough: true, ruleVersion: AGE_RULE.version, country: "ES" } });
+  await backToTab();
+  expect([field(page, "handle") === null, here()]).toEqual([part === "finder", { standsIn: true, text: expect.stringContaining("Who follows whom") }]);
+});
+
+it.each(["profile", "sign-in"])("stays on the page when the %s is gone on a return to the tab", async (what) => {
+  const { ada, page } = await open(everyList);
+  await focusOn(button(page, "Followers"));
+  if (what === "sign-in") server.account = null; else await as(ada.account, { kind: "delete_account", currentPassword: "an invented password" });
+  await backToTab();
+  expect([page.querySelector("ul"), here()]).toEqual([null, { standsIn: true, text: expect.stringMatching(/people/u) }]);
 });
 
 it("goes to an answer that came while the page was checked, once the page is back", async () => {

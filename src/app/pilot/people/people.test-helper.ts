@@ -88,8 +88,14 @@ export const field = (container: Element, name: string) => container.querySelect
 /** The words a field points to: its hint and its problem. */
 export const words = (container: Element, name: string) =>
   (field(container, name).getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent ?? "").join(" ").trim();
+/** Someone looks at another tab, or puts the phone away. */
+export const leaveTab = () => act(async () => {
+  const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  document.dispatchEvent(new Event("visibilitychange"));
+  hidden.mockRestore();
+});
 /** Someone comes back to the tab, and another tab may have changed who is signed in. */
-export const backToTab = () => act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+export const backToTab = () => act(async () => { document.dispatchEvent(new Event("visibilitychange")); window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
 export const sessionChanged = () => act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); });
 /** An answer that waits until the test lets it go. */
 export function later() {

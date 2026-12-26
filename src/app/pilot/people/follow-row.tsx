@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { calledIn, when, Who, type FollowAct } from "./follow-words";
+import { when, Who, type FollowAct } from "./follow-words";
 import type { FollowView } from "./people-api";
 import { PersonName } from "./person-name";
 import type { FollowItem } from "./use-follow-list";
@@ -15,8 +15,10 @@ const ENDINGS = {
 } as const;
 
 /** One person in the reader's own list. A closed profile has no id, so there is nothing left to end. */
-export function FollowRow({ view, item, busy, sending, onAct }: {
+export function FollowRow({ view, item, who, busy, sending, onAct }: {
   view: FollowView; item: FollowItem;
+  /** What the buttons call this person. No other row of the list has the same. */
+  who: string;
   /** Something is being sent about any row of the list. `sending`: what is sent about this one. */
   busy: boolean; sending: FollowAct | null;
   onAct: (act: FollowAct) => void;
@@ -27,7 +29,7 @@ export function FollowRow({ view, item, busy, sending, onAct }: {
     if (asking) group.current?.focus(); else if (wasAsking.current) opener.current?.focus();
     wasAsking.current = asking;
   }, [asking]);
-  const { person, since } = item, who = calledIn(item);
+  const { person, since } = item;
   /** A button that is being sent says so in place of its name. */
   const words = (act: FollowAct, name: string, label: string) => sending === act ? { children: "Saving…" } : { children: name, "aria-label": label };
   const ending = view === "requests" ? null : ENDINGS[view];

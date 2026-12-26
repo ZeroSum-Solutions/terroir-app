@@ -1,11 +1,11 @@
 import { act, createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { PAGE_LIMIT, PEOPLE_REFUSALS } from "@/domains/pilot/people/port";
+import { AGE_RULE, MEMBER_CONSENT, PAGE_LIMIT, PEOPLE_REFUSALS } from "@/domains/pilot/people/port";
 import { cleanup } from "@/test/render";
 import { everyList, joined, losesAnswers, names, noLists, offline, open, passOn, press, rows } from "./people-page.test-helper";
 import {
-  as, backToTab, button, follow, installPeopleServer, later, member, refusal, said, server, visible, yes, type Member,
+  as, backToTab, button, follow, installPeopleServer, later, leaveTab, member, refusal, said, server, visible, yes, type Member,
 } from "./people.test-helper";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
@@ -255,6 +255,26 @@ describe("the reader's own lists", () => {
     expect((server.sent as { operationKey: string }[]).map(({ operationKey }, at, all) => all.findIndex((one) => one.operationKey === operationKey) === at)).toEqual([true, true]);
   });
 
+  it.each([
+    ["Requests", ["Say no to Cy Example"], `The earlier request of ${CY} is over. They asked again after that.`],
+    ["Followers", ["Remove Bo Example", "Yes, remove"], "Bo Example (@bo_example) had stopped following you. They follow you again now."],
+    ["Following", ["Unfollow Bo Example", "Yes, unfollow"], "You had stopped following Bo Example (@bo_example). You follow them again now."],
+  ] as const)("knows a new row of the same person from the one that a lost answer was about: %s", async (list, presses, words) => {
+    const { ada, page, around: { bo, cy } } = await open(everyList);
+    await press(page, list);
+    Object.assign(server, { onSend: losesAnswers, onRead: noLists });
+    for (const label of presses) await press(page, label);
+    if (list === "Requests") await follow(cy, ada);
+    else if (list === "Following") await follow(ada, bo);
+    else { await follow(bo, ada); await yes(ada, bo); }
+    Object.assign(server, { onSend: passOn, onRead: passOn });
+    await backToTab();
+    expect([said(page), names(page, list)]).toEqual([[words], [list === "Requests" ? "Cy Example" : "Bo Example"]]);
+    // The next answer is about the new row, and is no repeat of the first.
+    for (const label of presses) await press(page, label);
+    expect([said(page).join().includes("What you sent before"), names(page, list)]).toEqual([false, []]);
+  });
+
   it("doesn't say that something was done when the server only repeats its first answer", async () => {
     const { ada, page, around: { cy } } = await open(everyList);
     Object.assign(server, { onSend: losesAnswers, onRead: noLists });
@@ -299,6 +319,25 @@ describe("the reader's own lists", () => {
     expect(said(page)[0]).toBe(ACTS[0][2]);
     await press(page, "Following");
     expect(said(page)).toEqual([expect.stringContaining("Check the connection")]);
+  });
+
+  it("lets what was read go once the person has been away from the tab, and keeps what they have not seen yet", async () => {
+    const { ada, page, around: { cy } } = await open(everyList);
+    await press(page, "Let them follow: Cy Example");
+    await leaveTab();
+    expect(said(page)).toEqual(["Cy Example (@cy_example) follows you now."]);
+    await backToTab();
+    expect(said(page)).toEqual([]);
+    await as(cy.account, { kind: "unfollow", memberId: ada.memberId });
+    await follow(cy, ada);
+    await backToTab();
+    const answer = later();
+    server.onSend = async (reply) => { const done = await reply(); await answer.wait; return done; };
+    await press(page, "Say no to Cy Example");
+    await leaveTab();
+    await answer.release();
+    await backToTab();
+    expect(said(page)).toEqual(["You said no to Cy Example (@cy_example)."]);
   });
 
   it("takes nobody out of another list than the one that the answer was for", async () => {
@@ -399,6 +438,33 @@ describe("the reader's own lists", () => {
     expect(said(page)).toEqual(["That is a lot at once. Wait a little."]);
     await press(page, "Followers");
     expect(said(page)).toEqual([]);
+  });
+
+  it.each(["consent", "age"] as const)("stops asking for the %s that was given on another device meanwhile", async (what) => {
+    const { ada, page } = await open(async (one) => {
+      await follow(await member("bo_example", "Bo Example"), one);
+      await server.world.outdate(one.account, what);
+    });
+    const { message } = PEOPLE_REFUSALS[what === "age" ? "PEOPLE_AGE_NEEDED" : "PEOPLE_CONSENT_NEEDED"];
+    await press(page, "Let them follow: Bo Example");
+    await leaveTab();
+    await backToTab();
+    expect(said(page).join()).toContain(message);
+    await as(ada.account, what === "age" ? { kind: "confirm_age", age: { oldEnough: true, ruleVersion: AGE_RULE.version, country: "ES" } } : { kind: "set_consent", consent: { agreed: true, version: MEMBER_CONSENT.version } });
+    await backToTab();
+    expect(said(page)).toEqual([]);
+  });
+
+  it("calls two hidden names from the same minute by their place in the list", async () => {
+    const { page } = await open(async (ada) => {
+      for (const name of ["bo", "cy"]) {
+        const one = await member(`${name}_example`, name);
+        await follow(one, ada);
+        await as(one.account, { kind: "set_consent", consent: { agreed: false, version: MEMBER_CONSENT.version } });
+      }
+    });
+    const labels = [...page.querySelectorAll('button[aria-label^="Say no"]')].map((one) => one.getAttribute("aria-label"));
+    expect(labels).toEqual([expect.stringMatching(/\), row 1$/u), expect.stringMatching(/\), row 2$/u)]);
   });
 
   it("shows one page at a time and loses its place for nothing", async () => {

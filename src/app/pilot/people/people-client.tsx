@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import { guarded } from "@/lib/pilot/guarded-link";
@@ -10,6 +10,7 @@ import { FindPeople } from "./find-people";
 import { FollowLists } from "./follow-lists";
 import { NotJoinedCard, SignedOutCard } from "./standing-cards";
 import { STILL_UNKNOWN } from "./use-command";
+import { useFocusTrail } from "./use-focus-trail";
 import { ENDED, SaidLine, useMe, whileUnknown } from "./use-me";
 
 const ME = "/pilot/people/me";
@@ -26,16 +27,19 @@ export function PeopleClient() {
     if (!still) setUnknown(false);
     page.someoneElse(still ? `${message} ${STILL_UNKNOWN}` : message);
   }
-  if (state.kind === "visitor") return (
-    <div className="grid gap-lg">
+  const trail = useFocusTrail();
+  // One part around every state of the page, so the focus has somewhere to go when a whole state goes.
+  const around = (content: ReactNode) => <div tabIndex={-1} {...trail} className="grid gap-lg outline-none">{content}</div>;
+  if (state.kind === "visitor") return around(
+    <>
       <SaidLine said={unknown ? ENDED : said} />
       <SignedOutCard page="/pilot/people">Sign in to find people, and to see who follows you.</SignedOutCard>
-    </div>
+    </>,
   );
-  if (state.kind !== "signed-in") return whileUnknown(page);
+  if (state.kind !== "signed-in") return around(whileUnknown(page));
   const { me } = state;
-  return (
-    <div className="grid gap-lg">
+  return around(
+    <>
       <SaidLine said={said} />
       <HeldScreen held={page.held} onRetry={page.checkAgain}>
         {me.state === "not_joined" ? <NotJoinedCard>Join with this account to find people and follow them.</NotJoinedCard> : (
@@ -52,6 +56,6 @@ export function PeopleClient() {
           </div>
         )}
       </HeldScreen>
-    </div>
+    </>,
   );
 }

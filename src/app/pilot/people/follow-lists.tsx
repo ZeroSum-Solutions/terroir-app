@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { useLeaveGuardWithWords } from "../setup/setup-api";
 import { FailedRead } from "./failed-read";
 import { FollowRow } from "./follow-row";
-import { VIEWS, WITHDRAWN, type FollowAct } from "./follow-words";
+import { calledIn, VIEWS, WITHDRAWN, type FollowAct } from "./follow-words";
 import { OK_NOTICE, RefusedLine, RISK_NOTICE } from "./form-parts";
 import type { FollowView } from "./people-api";
 import { useFocusTrail } from "./use-focus-trail";
@@ -29,7 +29,7 @@ export function FollowLists({ me, onSomeoneElse, onUnknown }: {
   onUnknown: (unknown: boolean) => void;
 }) {
   const [view, setView] = useState<FollowView>("requests");
-  const { act, acting, sending, heard, unknown, turnTo, lines } = useFollowActs(me.accountId, onSomeoneElse);
+  const { act, acting, sending, heard, unknown, turnTo, lines } = useFollowActs(me, onSomeoneElse);
   const { shown, refused, turn, growing, showMore, readAgain, drop } = useFollowList(view, me, heard);
   const held = useLeaveGuardWithWords(sending, "Your answer is still being saved. Wait a moment, then leave.");
   const line = useRef<HTMLDivElement>(null), list = useRef<HTMLUListElement>(null);
@@ -65,6 +65,9 @@ export function FollowLists({ me, onSomeoneElse, onUnknown }: {
   }
 
   const { label, about, empty } = VIEWS[view];
+  // Hidden names from the same minute are called the same.
+  const names = shown?.people.map(calledIn) ?? [];
+  const called = (name: string, index: number) => names.indexOf(name) === names.lastIndexOf(name) ? name : `${name}, row ${index + 1}`;
   return (
     <section aria-labelledby="follow-lists" tabIndex={-1} {...trail} className="grid gap-sm outline-none">
       <h2 id="follow-lists" className="font-serif text-subheading">Who follows whom</h2>
@@ -86,8 +89,8 @@ export function FollowLists({ me, onSomeoneElse, onUnknown }: {
             <p className="text-control text-ink-soft">{me.consent === "withdrawn" && view !== "following" ? WITHDRAWN : about}</p>
             <ul ref={list} aria-label={label} className="border-t border-rule">
               {shown.people.map((item, index) => (
-                // A closed profile has no id, and its row has no state to mix up.
-                <FollowRow key={item.person.state === "former" ? `former-${index}` : item.person.memberId} view={view} item={item}
+                // A closed profile has no id, and its row has no state to mix up. With another date it is a new row, which asks again.
+                <FollowRow key={item.person.state === "former" ? `former-${index}` : `${item.person.memberId} ${item.since}`} view={view} item={item} who={called(names[index], index)}
                   busy={sending} sending={acting !== null && samePerson(acting.item, item) ? acting.what : null} onAct={(what) => void answer(item, what)} />
               ))}
             </ul>

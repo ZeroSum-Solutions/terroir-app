@@ -27,6 +27,11 @@ export const OVER: Record<FollowView, Says> = {
   requests: (who) => <>{who} isn&apos;t waiting for an answer any more. Followers shows whether they follow you now.</>,
   followers: DONE.remove_follower, following: DONE.unfollow,
 };
+/** For a row that is over when the person is in that list again, with another date. Goes before `AGAIN`. */
+export const PAST: Record<FollowView, Says> = {
+  requests: (who) => <>The earlier request of {who} is over.</>,
+  followers: (who) => <>{who} had stopped following you.</>, following: (who) => <>You had stopped following {who}.</>,
+};
 /** For an answer that the server had stored before: what was pressed just now did nothing. */
 export const BEFORE: Says = (who) => <>What you sent before about {who} was saved.</>;
 /** Behind any of these, when the person is in that list again. */
