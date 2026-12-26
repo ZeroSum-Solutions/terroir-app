@@ -428,6 +428,9 @@ function membershipRules(createWorld: () => PeopleWorld | Promise<PeopleWorld>) 
       const again = await vera.run({ kind: "join", ...details("vera_2"), age: { ...age, country: "PT" } });
       expect(again).toMatchObject({ outcome: "joined", tenantId: vera.tenantId, profile: { audience: NEW_PROFILE_AUDIENCE } });
       expect(again.profile.memberId).not.toBe(vera.memberId);
+      // Closing counted one on, and so did joining. A page that still shows the closed profile, at version 2, changes nothing.
+      expect(again.profile.profileVersion).toBe(4);
+      await refused(vera.run({ kind: "save_profile", expectedVersion: 2, displayName: "Old", audience: "everyone" }), "PEOPLE_PROFILE_STALE");
       await refused(page(vera, vera), "PEOPLE_NOT_FOUND");
       await close(await member("other"));
       const records = await vera.read({ view: "records" });
