@@ -48,6 +48,7 @@ const lintPaths = [
   "scripts/local/browser-run.mjs", "scripts/local/browser-run.test.mjs", "scripts/local/process-tree.mjs", "scripts/local/live-stack.mjs",
   "scripts/local/dev-local.mjs", "scripts/local/dev-local.test.mjs", "scripts/ci-commit-check.test.mjs",
   "e2e/pilot-scope.test.ts", "e2e/pilot-receiving.test.ts", "e2e/pilot-proposal-receiving.test.ts", "e2e/sign-in.ts",
+  "e2e/pilot-people.test.ts", "e2e/pilot-storage.test.ts", "e2e/pilot-inbox.test.ts", "e2e/pilot-clubs.test.ts", "e2e/pilot-market.test.ts", "e2e/two-people.ts", "e2e/sound-page.ts",
 ];
 // Tracked scripts node tests that are not on the Release guard line, each with the
 // reason. A file leaves this map in the same change that adds it to the line.
