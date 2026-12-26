@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent, type Ref } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
 import { flushSync } from "react-dom";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
@@ -29,10 +29,10 @@ type Ends = {
 };
 
 /** What can be done with the bottle now. Each stock command takes the bottle as the person saw it, so one that changed meanwhile is refused, never changed twice. */
-export function StockPanel({ bottle, asked, isPart, isLocked, isTold, command, first, onAsk, ...ends }: Ends & {
+export function StockPanel({ bottle, asked, isPart, isLocked, isTold, command, first, onAsk, children, ...ends }: Ends & {
   /** As the page has it now. */ bottle: OwnBottle; asked: StockAsked | null; /** What was refused was the rest of something. */ isPart: boolean; /** Another form is open. */ isLocked: boolean;
   /** The page says already that the right to it is gone. */ isTold: boolean;
-  command: Command; /** The first button. */ first: Ref<HTMLButtonElement>; onAsk: (asked: StockAsked) => void;
+  command: Command; /** The first button. */ first: Ref<HTMLButtonElement>; onAsk: (asked: StockAsked) => void; /** Another button, or null. */ children: ReactNode;
 }) {
   const { problem } = command;
   const reason = useRef<HTMLParagraphElement>(null);
@@ -48,9 +48,10 @@ export function StockPanel({ bottle, asked, isPart, isLocked, isTold, command, f
     <div className="mt-md grid justify-items-start gap-sm empty:hidden">
       {words === null ? null : <p ref={reason} tabIndex={-1} role="alert" className={`${RISK} focus-ring`}>{words}</p>}
       {asked !== null ? <StockForm key={asked.action} {...asked} {...ends} command={command} />
-        : isLocked || actions.length === 0 ? null : (
+        : isLocked || (actions.length === 0 && children === null) ? null : (
           <div className="flex flex-wrap gap-sm">
             {actions.map((action, index) => <PressButton key={action} ref={index === 0 ? first : undefined} tone={index === 0 ? "primary" : "secondary"} onClick={() => onAsk({ action, bottle })}>{NAMES[action]}</PressButton>)}
+            {children}
           </div>
         )}
       {bottle.canService || bottle.gone || bottle.state.status === "closed" || words === SERVICE_OFF || isTold ? null : <p className="text-control text-ink-soft">{SERVICE_OFF}</p>}

@@ -215,13 +215,16 @@ describe("when it doesn't go through", () => {
     expect([alerts(), field("vintageYear").value, field("vintageYear").disabled]).toEqual([[DOUBT], "2016", false]);
   });
 
-  it.each([["Correct the vintage", { vintageYear: "2015" }, "BOTTLES_CHANGED"], ["Add what you know", VALID, "BOTTLES_CLAIMS_FULL"]] as const)("still says that it was refused when the form was cleared before that (%s)", async (name, values, code) => {
+  it.each([
+    ["Correct the vintage", { vintageYear: "2015" }, "BOTTLES_CHANGED", "Save"], ["Add what you know", VALID, "BOTTLES_CLAIMS_FULL", "Save"],
+    ["Take it out of your collection", { reason: "sold" }, "BOTTLES_CHANGED", "Take it out"],
+  ] as const)("still says that it was refused when the form was cleared before that (%s)", async (name, values, code, send) => {
     await open();
     await press(name);
     await fill(values);
     const post = later();
     server.nextSent = [post.wait.then(() => fails(code, 409))];
-    await press("Save");
+    await press(send);
     server.nextAccount = ["lost"];
     await comeBack();
     await press("Clear what I typed");
@@ -229,7 +232,7 @@ describe("when it doesn't go through", () => {
     expect([form(), alerts()]).toEqual([null, []]);
     await post.go();
     expect([form(), alerts()]).toEqual([null, [BOTTLES_REFUSALS[code].message]]);
-    await press("Add what you know");
+    await press(name);
     expect(alerts()).toEqual([]);
   });
 
