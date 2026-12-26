@@ -5,18 +5,22 @@ import { flushSync } from "react-dom";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { AGE_RULE, MEMBER_CONSENT, type MyMembership } from "@/domains/pilot/people/port";
-import { CARD } from "../../setup/setup-api";
+import { CARD, useOnClear } from "../../setup/setup-api";
+import { useRetryOnReconnect } from "../../shell/connection-notice";
 import { ageProblems, termsProblems } from "../field-checks";
 import { AgeFields, MemberTerms, RISK_NOTICE, TickField, type Problems } from "../form-parts";
-import { useCommand } from "../use-command";
+import { maybeDone, STILL_UNKNOWN, useCommand } from "../use-command";
 
-type Missing = "age" | "outdated" | "withdrawn";
+export type Missing = "age" | "outdated" | "withdrawn";
 /** The one answer to ask for now: the age first, as the server does. Null when nothing is missing. */
 export function missingAnswer(me: Extract<MyMembership, { state: "joined" }>): Missing | null {
   return !me.ageConfirmed ? "age" : me.consent === "given" ? null : me.consent;
 }
 
-const WORDS: Record<Missing, { title: string; line: string; button: string; done: string }> = {
+/** Whether an answer to `asked` is stored, whoever's reply said so. */
+export const isAnswered = (me: Extract<MyMembership, { state: "joined" }>, asked: Missing) => asked === "age" ? me.ageConfirmed : me.consent === "given";
+
+export const WORDS: Record<Missing, { title: string; line: string; button: string; done: string }> = {
   age: {
     title: "Confirm your age", button: "Confirm my age", done: "Your age is confirmed.",
     line: "The age rule changed after you last answered. Until you answer, you can't look people up, share anything new, change your name or open your profile to more people.",
@@ -32,17 +36,26 @@ const WORDS: Record<Missing, { title: string; line: string; button: string; done
 };
 
 /** Asks for the one answer that a member still owes. It is never filled in for them. */
-export function MissingAnswer({ accountId, missing, hidden, onDone, onSomeoneElse, onRefresh }: {
+export function MissingAnswer({ accountId, missing, hidden, cleared, onSend, onRefused, onDone, onSomeoneElse, onRefresh }: {
   accountId: string; missing: Missing;
   /** They took back their agreement, which matters more than the answer asked for here. */
   hidden: boolean;
-  onDone: (words: string) => void; onSomeoneElse: (message: string) => void; onRefresh: () => void;
+  cleared: number;
+  /** Sent. Without a reply, the page finds out by reading. */
+  onSend: () => void;
+  /** Nothing that was sent can have been stored. */
+  onRefused: () => void;
+  onDone: () => void; onSomeoneElse: (message: string) => void; onRefresh: () => void;
 }) {
   const id = useId();
   const form = useRef<HTMLFormElement>(null);
   const [problems, setProblems] = useState<Problems>({});
   const [notice, setNotice] = useState<string | null>(null);
+  /** An answer was sent and got no reply. A refusal of a later one doesn't tell what became of it. */
+  const [lost, setLost] = useState(false);
   const { sending, run } = useCommand(accountId, onSomeoneElse);
+  useRetryOnReconnect(lost, onRefresh);
+  useOnClear(cleared, () => { form.current?.reset(); setProblems({}); });
   const words = WORDS[missing];
 
   async function answer(event: FormEvent) {
@@ -52,12 +65,15 @@ export function MissingAnswer({ accountId, missing, hidden, onDone, onSomeoneEls
     flushSync(() => { setProblems(found); setNotice(null); });
     const first = Object.keys(found).find((name) => found[name]);
     if (first) { (form.current?.elements.namedItem(first) as HTMLElement | null)?.focus(); return; }
+    onSend();
     const sent = missing === "age"
       ? await run("age", { kind: "confirm_age", age: { oldEnough: true, ruleVersion: AGE_RULE.version, country: String(typed.get("country")) } })
       : await run("consent", { kind: "set_consent", consent: { agreed: true, version: MEMBER_CONSENT.version } });
     if (!sent) return;
-    if (sent.ok) { onDone(words.done); return; }
-    flushSync(() => setNotice(sent.message));
+    if (sent.ok) { onDone(); return; }
+    const unknown = maybeDone(sent);
+    if (unknown) setLost(true); else if (!lost) onRefused();
+    flushSync(() => setNotice(lost && !unknown ? `${sent.message} ${STILL_UNKNOWN}` : sent.message));
     // The button loses the focus while it is busy, and trying again is what comes next.
     if (document.activeElement === document.body) form.current?.querySelector<HTMLElement>("[type=submit]")?.focus();
     onRefresh();
