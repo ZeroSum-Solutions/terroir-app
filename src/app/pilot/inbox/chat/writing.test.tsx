@@ -5,7 +5,7 @@ import { MESSAGE_MAX } from "@/domains/pilot/inbox/port";
 import { cleanup } from "@/test/render";
 
 import { alertText, button, run, settle } from "../inbox-test-helpers";
-import { again, atAna, buttons, field, messages, open, openTab, outgoing, picker, press, said, send, server, talk, tap, type } from "./chat-test-helpers";
+import { again, atAna, buttons, field, messages, open, openTab, outgoing, picker, press, refusal, said, send, server, talk, tap, type } from "./chat-test-helpers";
 
 describe("writing in a chat", () => {
   it("sends what was typed, shows it, and empties the field", async () => {
@@ -29,6 +29,22 @@ describe("writing in a chat", () => {
     expect(buttons()).not.toContain("Not now");
     await tap("Send");
     expect(await atAna(chatId)).toEqual(["Hi", "Hello"]);
+  });
+
+  it.each(["Throw it away", "Change it"])("sends nothing for the second half of a double tap on \"%s\", which may bring Send under the finger", async (name) => {
+    const chatId = await talk();
+    await open(`id=${chatId}`);
+    server.next = [refusal("SAFETY_SLOW_DOWN")];
+    await send("One");
+    if (name === "Throw it away") await type("Not ready yet");
+    const now = vi.spyOn(performance, "now").mockReturnValue(10_000);
+    await tap(name);
+    now.mockReturnValue(10_200);
+    await tap("Send");
+    expect([await atAna(chatId), field()?.value]).toEqual([[], name === "Throw it away" ? "Not ready yet" : "One"]);
+    now.mockReturnValue(11_000);
+    await tap("Send");
+    expect(await atAna(chatId)).toHaveLength(1);
   });
 
   it("takes a double tap on Send, and keys that are held down, for one press", async () => {
@@ -120,6 +136,13 @@ describe("writing in a chat", () => {
     const chatId = await talk();
     const photo = { mediaId: await server.world.addPhoto(server.bo.accountId), description: null };
     const page = await open(`id=${chatId}`);
+    await press("Photos");
+    await act(async () => picker.change(null));
+    await press("Send");
+    expect(alertText()).toContain("A photo isn’t ready.");
+    // It is said of these photos, and goes with them.
+    await press("Take out the photos");
+    expect([alertText(), field()?.getAttribute("aria-invalid")]).toEqual([null, null]);
     await press("Photos");
     await act(async () => picker.change(null));
     await press("Send");

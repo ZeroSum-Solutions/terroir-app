@@ -27,7 +27,9 @@ export function Composer({ mode, name, accountId, to, draft, write, post }: Comp
   /** Null while a photo is not ready. A new picker for each message. */
   const [photos, setPhotos] = useState<AttachedPhotos["photos"] | null>([]);
   const [round, setRound] = useState(0);
-  const [problem, setProblem] = useState<string | null>(null);
+  /** Why it didn't go. Other words, or other photos, may not have that problem. */
+  const [failed, setFailed] = useState<{ words: string; draft: string } | null>(null);
+  const problem = failed?.draft === draft ? failed.words : null;
   const form = useRef<HTMLFormElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLDivElement>(null);
@@ -52,7 +54,7 @@ export function Composer({ mode, name, accountId, to, draft, write, post }: Comp
     const missing = attached === null ? "A photo isn’t ready. Wait for it, try it again or remove it."
       : over > 0 ? `This is too long for one message. Take out ${over} ${over === 1 ? "character" : "characters"}.`
         : words === null && attached.length === 0 ? "Write something first." : null;
-    setProblem(missing);
+    setFailed(missing === null ? null : { words: missing, draft });
     if (missing !== null || attached === null) return field.current?.focus();
     post({ kind: "send", to, text: words, wine: null, photos: attached });
     postedAt.current = performance.now();
@@ -74,19 +76,19 @@ export function Composer({ mode, name, accountId, to, draft, write, post }: Comp
       {mode === "as_request" ? <p className="text-control text-ink-soft">This goes as a request: one message, without photos. You can write more once they say yes.</p> : null}
       {withPhotos ? (
         <div ref={picker} role="group" tabIndex={-1} aria-label="Photos for this message" className="focus-ring">
-          <PhotoPicker key={round} accountId={accountId} opened={[]} most={MESSAGE_PHOTOS_MAX} onChange={(next) => { setPhotos(next?.photos ?? null); setProblem(null); }} />
+          <PhotoPicker key={round} accountId={accountId} opened={[]} most={MESSAGE_PHOTOS_MAX} onChange={(next) => { setPhotos(next?.photos ?? null); setFailed(null); }} />
         </div>
       ) : null}
       <label className={styles.field}>
         <span className="sr-only">Your message to {name}</span>
         <textarea ref={field} dir="auto" value={draft} rows={1} placeholder="Write a message" className="focus-ring" onKeyDown={keys}
           aria-invalid={problem !== null || undefined} aria-describedby={problem !== null ? `${id}-problem` : undefined}
-          onChange={(event) => { write(event.target.value); setProblem(null); }} />
+          onChange={(event) => { write(event.target.value); setFailed(null); }} />
       </label>
       {problem !== null ? <p id={`${id}-problem`} role="alert" className={`${inbox.problem} text-control`}>{problem}</p> : null}
       {draft.length > MESSAGE_MAX - 200 ? <p className="text-control text-ink-soft">{draft.length} of {MESSAGE_MAX} characters</p> : null}
       <div className={styles.send}>
-        {mode === "at_once" ? <PressButton onClick={() => { setOpen(!open); setPhotos([]); setRound(round + 1); }}>{!open ? "Photos" : photos?.length === 0 ? "Close photos" : "Take out the photos"}</PressButton> : null}
+        {mode === "at_once" ? <PressButton onClick={() => { setOpen(!open); setPhotos([]); setRound(round + 1); setFailed(null); }}>{!open ? "Photos" : photos?.length === 0 ? "Close photos" : "Take out the photos"}</PressButton> : null}
         <PressButton type="submit" tone="primary">Send</PressButton>
       </div>
     </form>

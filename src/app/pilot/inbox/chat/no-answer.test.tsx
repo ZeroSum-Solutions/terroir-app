@@ -60,6 +60,17 @@ describe("a connection that drops", () => {
     expect(page.textContent).toContain("Sending…");
     await answer.arrive();
     expect(await atAna(chatId)).toEqual(["One", "Two"]);
+    // Nor of one that has only just gone, when the one before it got none and was thrown away.
+    const last = late();
+    server.next = ["lost", last.promise];
+    await send("Three");
+    await send("Four");
+    await press("Stop trying");
+    await press("Throw it away");
+    expect(outgoing()).toEqual(["You: Four"]);
+    expect(page.textContent).not.toContain("No answer yet");
+    expect(page.textContent).toContain("Sending…");
+    await last.arrive();
   });
 
   it.each(["the one before it was thrown away", "the one before it arrived late, after its page was left"])("never says of one that didn't go off that it may have arrived: %s", async (why) => {

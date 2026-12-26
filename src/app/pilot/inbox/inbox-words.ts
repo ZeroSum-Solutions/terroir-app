@@ -14,12 +14,13 @@ export const nameOf = (person: Person) => (person.state === "member" ? person.di
 export const when = (at: string) => readingTime(at).replace(/^(Today|Yesterday),/, (word) => word.toLowerCase());
 
 type DayAndTime = { day: string; time: string };
-/** What was worked out today, by the moment. It is slow, and a chat is drawn again for each letter that is typed and after each read. */
+/** What was worked out today in this time zone, by the moment. It is slow, and a chat is drawn again for each letter that is typed and after each read. */
 const known = { today: "", words: new Map<string, DayAndTime>() };
 
 /** The day and the time of a message, for a heading and the line under it. A time has no comma in it, and a day may. */
 export function dayAndTime(at: string): DayAndTime {
-  const today = new Date().toDateString();
+  const now = new Date();
+  const today = `${now.toDateString()} ${now.getTimezoneOffset()}`;
   if (known.today !== today) Object.assign(known, { today, words: new Map() });
   const before = known.words.get(at);
   if (before) return before;

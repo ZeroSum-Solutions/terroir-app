@@ -37,10 +37,12 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   const whileHere = useWhileHere();
   const [said, setSaid] = useState("");
   /** The last answer that may not have been saved. When a later read has no such request any more, that says what became of it. */
-  const [unsure, setUnsure] = useState<{ chatId: string; answer: "yes" | "no" } | null>(null);
+  const [unsure, setUnsure] = useState<{ chatId: string; at: string; answer: "yes" | "no" } | null>(null);
   const [settled, setSettled] = useState<object | null>(null);
+  /** Of a request that has left the list. One that is older than all of these may wait on the next page. */
+  const goneWords = (at: string) => (more && !rows?.some((row) => row.at < at) ? "That request isn’t on this page any more." : "That request isn’t waiting any more.");
   if (unsure !== null && rows !== null && !rows.some((row) => rowId(row) === unsure.chatId)) {
-    setSaid(`That request isn’t waiting any more.${unsure.answer === "yes" ? " If your yes was saved, the chat is with your chats." : ""}`);
+    setSaid(`${goneWords(unsure.at)}${unsure.answer === "yes" ? " If your yes was saved, the chat is with your chats." : ""}`);
     setUnsure(null);
     setSettled({});
   }
@@ -68,16 +70,21 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   useEffect(() => { if (settled !== null && focusIsFree(null)) status.current?.focus({ preventScroll: true }); }, [settled]);
   // What has the focus can also go with a read that nobody asked for: a problem that has passed, or the row itself.
   const { around, asked } = useFocusKept(page, "[data-row], [data-foot]", (part) => {
-    // A request can go by itself while the reader is busy with it.
-    if (view === "requests" && part?.matches("[data-row]") && !part.isConnected) {
-      setSaid("That request isn’t waiting any more.");
+    // Only something in it has gone, as a name does that is hidden now.
+    if (part?.matches("[data-row]") && part.isConnected) return part.focus({ preventScroll: true });
+    // A request can go by itself while the reader is busy with it. After a refusal all of them go, and may be back soon.
+    if (view === "requests" && rows !== null && part?.matches("[data-row]")) {
+      setSaid(goneWords(part.dataset.at ?? ""));
       return status.current?.focus({ preventScroll: true });
     }
-    const first = items.current?.querySelector<HTMLElement>("[data-row]");
-    ((part?.matches("[data-foot]") ? older.current : null) ?? first ?? status.current)?.focus({ preventScroll: true });
+    const all = items.current?.querySelectorAll<HTMLElement>("[data-row]");
+    // The button for more rests while the whole list is read, and takes no focus then.
+    const foot = part?.matches("[data-foot]") ? (older.current?.disabled ? null : older.current) ?? all?.[all.length - 1] : null;
+    (foot ?? all?.[0] ?? retry.current ?? status.current)?.focus({ preventScroll: true });
   });
 
   async function readOn(task: "all" | "older") {
+    setSaid("");
     const first = await asked(read(task));
     setCame({ task, first: first && rowId(first) });
   }
@@ -123,9 +130,9 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
       {rows?.length ? (
         <ul ref={items} className={view === "requests" ? styles.requests : styles.chats}>
           {rows.map((row) => (
-            <li key={rowId(row)} data-row={rowId(row)} tabIndex={-1} className="focus-ring">
+            <li key={rowId(row)} data-row={rowId(row)} data-at={row.at} tabIndex={-1} className="focus-ring">
               {"noticeId" in row ? <NoticeLink row={row} isNew={row.isNew || fresh.has(row.noticeId)} /> : view === "chats" ? <ChatLink row={row} /> : <RequestCard row={row} accountId={accountId} onYes={() => whileHere(() => opened(row.chatId))}
-                onUnsure={(answer) => setUnsure({ chatId: row.chatId, answer })} onGone={(why) => answered(row.chatId, why)}
+                onUnsure={(answer) => setUnsure({ chatId: row.chatId, at: row.at, answer })} onGone={(why) => answered(row.chatId, why)}
                 onBlocked={() => answered(row.chatId, "They are blocked, and their message is out of your inbox.")} />}
             </li>
           ))}

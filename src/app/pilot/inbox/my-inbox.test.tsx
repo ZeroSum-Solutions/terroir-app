@@ -1,7 +1,7 @@
 import { act, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { INBOX_PAGE } from "@/domains/pilot/inbox/port";
+import { INBOX_PAGE, INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click, mount } from "@/test/render";
 
@@ -42,6 +42,7 @@ async function atAna() {
 const press = async (name: string) => { await click(button(name)); await settle(); };
 const rows = () => [...document.querySelectorAll("li")].map((row) => row.textContent ?? "");
 const tab = (label: string) => [...document.querySelectorAll("nav a")].find((one) => one.textContent?.startsWith(label))!;
+const page = () => document.body.textContent ?? "";
 const comeBack = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
 const failure = () => new Response("<html>", { status: 502 });
 /** Ana and Bo follow each other, so what they write is no request. */
@@ -259,6 +260,24 @@ describe("chats", () => {
     await wait(11_000);
     expect(alertText()).toBeNull();
     expect(document.activeElement).toBe(where === "above the list" ? document.querySelector("li") : button("Show earlier chats"));
+  });
+
+  it("stays at the end of the list when all of it is read again, which takes the way to try again away", async () => {
+    await people(INBOX_PAGE + 2);
+    await open();
+    server.nextRead = [failure()];
+    await press("Show earlier chats");
+    expect(document.activeElement).toBe(button("Try again"));
+    let arrive = () => {};
+    const slow = new Promise<null>((done) => { arrive = () => done(null); });
+    server.nextRead = [slow, slow];
+    await comeBack();
+    expect(button("Show earlier chats").disabled).toBe(true);
+    const last = [...document.querySelectorAll("li")].at(-1);
+    expect(document.activeElement).toBe(last);
+    arrive();
+    await settle();
+    expect([rows().length, document.activeElement]).toEqual([INBOX_PAGE, last]);
   });
 
   it("goes on at the first chat when the one with the focus goes, and moves nobody who has let go of it", async () => {
@@ -664,6 +683,42 @@ describe("requests", () => {
     expect(rows()).toHaveLength(1);
     expect(document.activeElement?.getAttribute("role")).toBe("status");
     expect(document.activeElement?.textContent).toBe("That request isn’t waiting any more.");
+  });
+
+  it("stays at a request when only the name in it goes", async () => {
+    await write(server.world, await server.world.join({ displayName: "Cai" }), server.bo, "Me too");
+    await open("requests");
+    const asked = [...document.querySelectorAll("li")].find((row) => row.textContent?.startsWith("Ana"))!;
+    asked.querySelector("a")!.focus();
+    await server.world.set(server.ana.accountId, { nameHidden: true });
+    await comeBack();
+    expect([rows().length, asked.querySelector("a")]).toEqual([2, null]);
+    expect(document.activeElement).toBe(asked);
+  });
+
+  it.each(["is about to say no", "has said yes and got no answer"])("says of a request that has moved to the next page only that it isn't on this one: the reader %s", async (what) => {
+    for (let n = 1; n < INBOX_PAGE; n += 1) await write(server.world, await server.world.join({ displayName: `Person ${n}` }), server.bo, "Hello");
+    await open("requests");
+    if (what.startsWith("has")) [server.next, server.nextRead] = [["lost"], [failure()]];
+    await press(`${what.startsWith("has") ? "Say yes" : "Say no"} to Ana`);
+    await write(server.world, await server.world.join({ displayName: "Cai" }), server.bo, "Me too");
+    await comeBack();
+    expect(rows().join()).not.toContain("Ana");
+    expect(statusText()).toMatch(what.startsWith("has") ? /^That request isn’t on this page any more. If your yes was saved/ : /^That request isn’t on this page any more.$/);
+    expect(document.activeElement?.getAttribute("role")).toBe("status");
+    await press("Show earlier requests");
+    expect([rows().at(-1)?.startsWith("Ana"), statusText()]).toEqual([true, ""]);
+  });
+
+  it("says nothing of a request that is gone only for as long as the list is refused", async () => {
+    const wait = await openWithClock("requests");
+    await click(button("Say no to Ana"));
+    server.nextRead = [Response.json({ code: "SAFETY_SLOW_DOWN", message: "x" }, { status: INBOX_REFUSALS.SAFETY_SLOW_DOWN.status })];
+    await wait(11_000);
+    expect(rows()).toEqual([]);
+    expect(document.activeElement).toBe(button("Try again"));
+    await wait(11_000);
+    expect([rows().length, page()]).toEqual([1, expect.not.stringContaining("any more")]);
   });
 
   it("goes on to the requests behind the first page once all of that are answered", async () => {

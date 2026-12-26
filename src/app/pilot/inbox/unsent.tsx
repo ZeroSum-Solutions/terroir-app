@@ -19,7 +19,9 @@ export function Unsent({ accountId, onMoved }: { accountId: string; /** What sta
   const [places, setPlaces] = useState(() => unsentPlaces(accountId));
   // The answer to one that was just sent can come after its page was left.
   useEffect(() => onUnsentChange(() => setPlaces(unsentPlaces(accountId))), [accountId]);
-  useLayoutEffect(() => { onMoved(); }, [onMoved, places]);
+  // An answer that changes nothing here moves nothing either.
+  const shown = JSON.stringify(places);
+  useLayoutEffect(() => { onMoved(); }, [onMoved, shown]);
   useKeptFromLoss(places.length > 0);
   if (places.length === 0) return null;
   const isOne = places.length === 1;

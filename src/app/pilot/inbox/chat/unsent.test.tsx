@@ -109,6 +109,22 @@ describe("the way back from the inbox", () => {
     expect(page()).toContain("This message leaves your inbox.");
   });
 
+  it("loses no tap on the list to an answer that changes nothing there", async () => {
+    await write(server.world, await server.world.join({ displayName: "Cai" }), server.bo, "May I ask you something?");
+    await open(`id=${await talk()}`);
+    const answer = late();
+    server.next = [answer.promise];
+    await send("One");
+    await cleanup();
+    const now = vi.spyOn(performance, "now").mockReturnValue(10_000);
+    await openList("requests");
+    now.mockReturnValue(20_000);
+    await answer.arrive();
+    expect(line()).toBeNull();
+    await tap("Say no");
+    expect(page()).toContain("This message leaves your inbox.");
+  });
+
   it("promises nothing for one that waits for the person's word", async () => {
     await open(`id=${await talk()}`);
     server.next = [refusal("SAFETY_SLOW_DOWN")];

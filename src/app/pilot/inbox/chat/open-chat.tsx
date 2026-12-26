@@ -8,7 +8,6 @@ import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-butto
 import { chatIdSchema, type Chat } from "@/domains/pilot/inbox/port";
 import { memberIdSchema } from "@/domains/pilot/people/port";
 
-import { useSettledPress } from "../../safety/settled-press";
 import { SignedInOnly } from "../../safety/signed-in-only";
 import { readInbox } from "../inbox-api";
 import inbox from "../inbox.module.css";
@@ -25,6 +24,7 @@ import { MessageList } from "./message-list";
 import { isUnsent } from "./outbox";
 import { KeptHere, OutgoingList } from "./outgoing-list";
 import { useChat } from "./use-chat";
+import { useChatPress } from "./use-chat-press";
 import { useGoingOn } from "./use-going-on";
 import { useKeptFromLoss, useOutbox, type UseOutbox } from "./use-outbox";
 import { useSeen } from "./use-seen";
@@ -45,17 +45,22 @@ export function ChatScreen() {
   const memberId = memberIdSchema.safeParse(asked.get("with")).data;
   /** The chat that the page of a first message has led to, and the one that it has arrived in. */
   const [led, setLed] = useState<string | null>(null);
-  const [made, setMade] = useState<string | null>(null);
+  const [made, setMade] = useState<{ chatId: string; accountId: string } | null>(null);
+  const madeIn = made?.chatId;
+  // Once that chat is left it is no news any more, also on the way back.
+  useEffect(() => (id !== undefined && id === madeIn ? () => setMade(null) : undefined), [id, madeIn]);
   if (id === undefined && memberId === undefined) return <NoChat />;
   return (
-    <>
-      {/* The page of the first message goes as soon as it has arrived, and this stays. */}
-      <p role="status" className="sr-only">{id !== undefined && id === made ? "Your message was sent" : ""}</p>
-      <SignedInOnly why="Sign in to read and answer your messages.">
-        {(accountId, check) => (id !== undefined ? <Open key={`${accountId} ${id}`} chatId={id} accountId={accountId} check={check} isLed={id === led} onMade={() => setMade(id)} />
-          : <WithPerson key={`${accountId} ${memberId}`} memberId={memberId!} accountId={accountId} check={check} onLed={setLed} onMade={setMade} />)}
-      </SignedInOnly>
-    </>
+    <SignedInOnly why="Sign in to read and answer your messages.">
+      {(accountId, check) => (
+        <>
+          {/* The page of the first message goes as soon as it has arrived, and this stays. */}
+          <p role="status" className="sr-only">{id !== undefined && id === madeIn && made?.accountId === accountId ? "Your message was sent" : ""}</p>
+          {id !== undefined ? <Open key={`${accountId} ${id}`} chatId={id} accountId={accountId} check={check} isLed={id === led} onMade={() => setMade({ chatId: id, accountId })} />
+            : <WithPerson key={`${accountId} ${memberId}`} memberId={memberId!} accountId={accountId} check={check} onLed={setLed} onMade={(chatId) => setMade({ chatId, accountId })} />}
+        </>
+      )}
+    </SignedInOnly>
   );
 }
 
@@ -84,8 +89,9 @@ function useAskAgain(memberId: string | null, accountId: string, check: unknown)
     let timer: ReturnType<typeof setTimeout> | undefined;
     void readInbox({ view: "with", id: memberId }, accountId, stop.signal).then((sent) => {
       if (stop.signal.aborted) return;
-      setMay(sent.ok ? (sent.value.message === "as_request" ? "yes" : "no") : sent.code === "INBOX_NOT_FOUND" ? "unreachable" : "no");
+      // Without an answer it stays as it was, so that nobody loses the field that they are typing in.
       if (!sent.ok && sent.code === "unknown") timer = setTimeout(() => setRound((count) => count + 1), ASK_AGAIN_MS);
+      else setMay(sent.ok ? (sent.value.message === "as_request" ? "yes" : "no") : sent.code === "INBOX_NOT_FOUND" ? "unreachable" : "no");
     }, () => undefined);
     return () => {
       stop.abort();
@@ -134,12 +140,12 @@ function Open({ chatId, accountId, check, isLed, onMade }: OpenProps) {
     outbox.clear();
     onceClosed(sheet, () => leaveTo(list));
   };
-  // A chat that is read again by itself can put another button under the finger. The place to write keeps its own place, and a
-  // press on Send must not be lost.
   const { shown, entries } = outbox;
-  const settledPress = useSettledPress(`${held?.chat.state} ${held?.messages.at(-1)?.messageId} ${gone} ${problem?.words} ${entries.map(({ operationKey, refused }) => `${operationKey} ${refused?.code}`)}`);
+  const settledPress = useChatPress(`${held?.chat.state} ${held?.messages.at(-1)?.messageId} ${gone} ${problem?.words}`, entries);
   const onEnd = useSeen(gone ? null : held, accountId);
   const onDeleted = useCallback((messageId: string) => { removed(messageId); void again(); }, [removed, again]);
+  /** Why a no changed nothing. The answer that shows the open chat takes the question away, with what it said. */
+  const [said, setSaid] = useState("");
   const readFor = (to: "field" | "newest") => void goOnAfter(again(), to);
   useEffect(() => shown(held?.messages.map(({ messageId }) => messageId) ?? []), [shown, held, entries]);
   const isRead = held !== null;
@@ -174,20 +180,21 @@ function Open({ chatId, accountId, check, isLed, onMade }: OpenProps) {
   const foot = (
     <>
       {failed}
+      {said && chat.state === "open" && !gone ? <p role="status" className="text-control text-ink-soft">{said}</p> : null}
       {stands && mode === null ? <p role="status" className="text-control text-ink-soft">{stands}</p> : null}
       {canCarry && chat.other.state === "member" ? <WriteAgain memberId={chat.other.memberId} carryTo={outbox.carryTo} /> : null}
       {chat.state === "request" && !gone
         ? <div className={styles.answer}><RequestAnswer chatId={chatId} accountId={accountId} name={name} unsent={unsent} rest={outbox.rest}
-            onYes={() => readFor("field")} onNo={() => answeredSo(`${LIST}?view=requests`)} onMissing={() => readFor("newest")} /></div> : null}
+            onYes={() => readFor("field")} onNo={() => answeredSo(`${LIST}?view=requests`)} onMissing={(why) => { setSaid(why); readFor("newest"); }} /></div> : null}
     </>
   );
   return (
-    <div {...around} className={styles.chat} onClickCapture={(event) => { if (!(event.target as Element).closest("form")) settledPress(event); }}>
+    <div {...around} className={styles.chat} onClickCapture={settledPress}>
       {mode ? <button type="button" className="shell-skip focus-ring" onClick={() => page.current?.querySelector("textarea")?.focus()}>Go to the place to write</button> : null}
       <AboutChat chat={chat} accountId={accountId} gone={gone} unsent={unsent} isTakenBack={showsNone} rest={outbox.rest} onLeft={() => answeredSo(LIST)} onBlocked={() => leaveTo(LIST)} />
       <MessageList held={held} accountId={accountId} name={name} gone={gone} isReadingOlder={task === "older"} older={older} olderProblem={problem?.task === "older" ? problem.words : null}
         onDeleted={onDeleted} onEnd={onEnd} onTheirWay={entries.length}
-        foot={foot} dock={mode ? <Composer mode={mode} name={name} accountId={accountId} to={{ kind: "chat", chatId }} draft={outbox.draft} write={outbox.write} post={outbox.post} /> : null}>
+        foot={foot} dock={mode ? <Composer mode={mode} name={name} accountId={accountId} to={{ kind: "chat", chatId }} draft={outbox.draft} write={outbox.write} post={(command) => { setSaid(""); outbox.post(command); }} /> : null}>
         <OutgoingList {...outgoing} canSend={canWrite || (chat.state === "request" && !gone)} canWrite={canWrite} takesPhotos={mode === "at_once"} canCarry={canCarry} />
       </MessageList>
     </div>

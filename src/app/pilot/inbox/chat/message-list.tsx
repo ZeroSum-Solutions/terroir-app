@@ -71,7 +71,7 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
     // Messages leave the page when their writer withdraws a consent, and come back with it. Neither is news.
     if (newest === undefined || (before !== undefined && newest.at <= before)) return;
     last.current = newest.at;
-    const theirs = isFirst ? [] : messages.filter(({ mine, at }) => !mine && (before === undefined || at > before));
+    const theirs = isFirst ? [] : messages.filter(({ mine, state, at }) => !mine && state === "shown" && (before === undefined || at > before));
     const busy = isBusy();
     if (atEnd.current && !busy) toEnd();
     // Where nothing moved, what came may be on the screen all the same.

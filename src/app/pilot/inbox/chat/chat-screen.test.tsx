@@ -97,7 +97,7 @@ describe("reading a chat", () => {
     expect(toEnd).toHaveBeenCalled();
   });
 
-  it("works out a time once, and again on the next day", async () => {
+  it("works out a time once, and again on the next day and in another time zone", async () => {
     const chatId = await talk();
     await say(chatId, "ana", "Hello");
     const wait = await openWithClock(chatId);
@@ -105,11 +105,15 @@ describe("reading a chat", () => {
     vi.setSystemTime("2026-12-26T14:00:00Z");
     await wait(5_000);
     expect(day()).toBe("Today");
-    const [made, reads] = [vi.spyOn(Intl, "DateTimeFormat"), server.reads.length];
+    const [real, reads] = [Intl.DateTimeFormat, server.reads.length];
+    const made = vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (...how) { return new real(...how); });
     await wait(5_000);
     expect(server.reads.length).toBeGreaterThan(reads);
     expect(made).not.toHaveBeenCalled();
-    made.mockRestore();
+    // In another time zone it is another time.
+    vi.spyOn(Date.prototype, "getTimezoneOffset").mockReturnValue(new Date().getTimezoneOffset() - 60);
+    await wait(5_000);
+    expect(made).toHaveBeenCalled();
     vi.setSystemTime("2026-12-27T14:00:00Z");
     await wait(5_000);
     expect(day()).toBe("Yesterday");
@@ -267,6 +271,12 @@ describe("reading a chat", () => {
     await again();
     expect(messages()).toEqual(["You: Mine", "Ana: Hers"]);
     expect([said(), toEnd.mock.calls.length, buttons().filter((words) => words?.includes("new message"))]).toEqual(["", 0, []]);
+    // One that was taken back before it was read is none either.
+    const { messageId } = await say(chatId, "ana", "Oops");
+    await run(server.world, server.ana, { kind: "delete", messageId });
+    await again();
+    expect(messages()).toHaveLength(3);
+    expect([said(), buttons().filter((words) => words?.includes("new message"))]).toEqual(["", []]);
     await say(chatId, "ana", "News");
     await again();
     expect(said()).toBe("New message from Ana");
@@ -632,6 +642,34 @@ describe("what a person can do about a chat", () => {
     await server.world.block(server.ana, server.bo, false);
     await again();
     expect(page.textContent).not.toContain("This chat isn’t there any more.");
+  });
+
+  it("keeps what was typed in a report while the button for it is away", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    await open(chatId);
+    const note = () => document.querySelector<HTMLTextAreaElement>("dialog[open] textarea");
+    await press("More about the message from Ana");
+    await press("Report this message");
+    await typeInto(note(), "They have done this before");
+    await pressInSheet("Not now");
+    await press("More about the message from Ana");
+    expect(button("Report this message").closest("[hidden]")).not.toBeNull();
+    await press("More about the message from Ana");
+    expect(button("Report this message").closest("[hidden]")).toBeNull();
+    await press("Report this message");
+    expect(note()?.value).toBe("They have done this before");
+  });
+
+  it("says why a no changed nothing when the yes was given somewhere else", async () => {
+    const { chatId } = await write(server.world, server.ana, server.bo, "Hello");
+    await open(chatId);
+    await press("Say no");
+    await run(server.world, server.bo, { kind: "accept", chatId });
+    await press("Say no");
+    expect(server.sent.filter(({ command }) => command.kind === "leave")).toEqual([]);
+    expect(buttons()).toContain("Leave chat");
+    expect(document.body.textContent).toContain("That chat is open already, so nothing was changed.");
   });
 
   it.each([false, true])("answers a request in place, with a yes or a no (the keyboard has gone on: %s)", async (goesOn) => {

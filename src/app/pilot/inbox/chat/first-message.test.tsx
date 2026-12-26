@@ -1,11 +1,11 @@
 import { act } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
 import { cleanup, click } from "@/test/render";
 
 import { alertText, button, pressInSheet, run, settle, write } from "../inbox-test-helpers";
-import { addPhoto, again, atAna, buttons, chatsOfAna, field, focused, follow, keysSent, late, messages, online, onItsWay, open, openList, openTab, openWithClock, outgoing, page, press, refusal, requestsOfAna, route, said, send, server, talk, type, use } from "./chat-test-helpers";
+import { addPhoto, again, atAna, buttons, chatsOfAna, field, focused, follow, keysSent, late, messages, online, onItsWay, open, openList, openTab, openWithClock, outgoing, page, press, refusal, requestsOfAna, route, said, send, server, talk, tap, type, use } from "./chat-test-helpers";
 
 describe("a first message", () => {
   it("leaves no second field open while it has no answer", async () => {
@@ -117,6 +117,44 @@ describe("a first message", () => {
     await turnTo(`with=${server.ana.memberId}`);
     await turnTo(chat);
     expect([messages(), said()]).toEqual([["You: Hello Ana"], ""]);
+  });
+
+  it("is not said to be sent when its chat is left and opened again, or to somebody else who signs in", async () => {
+    const turnTo = await openTab();
+    await turnTo(`with=${server.ana.memberId}`);
+    await send("Hello Ana");
+    const chat = route.replace.mock.calls.at(-1)![0].split("?")[1];
+    await turnTo(chat);
+    await turnTo(`id=${await server.world.openChat(await server.world.join({ displayName: "Cai" }), server.bo)}`);
+    await turnTo(chat);
+    expect([messages(), said()]).toEqual([["You: Hello Ana"], ""]);
+    await turnTo(`with=${(await server.world.join({ displayName: "Dee" })).memberId}`);
+    await send("Hello Dee");
+    await turnTo(route.replace.mock.calls.at(-1)![0].split("?")[1]);
+    expect(said()).toBe("Your message was sent");
+    server.signedIn = (await server.world.join({ displayName: "Eli" })).accountId;
+    await act(async () => window.dispatchEvent(new Event("terroir:session-changed")));
+    await settle();
+    expect(page()).toContain("We can’t find that chat.");
+    expect(page()).not.toContain("Your message was sent");
+  });
+
+  it.each(["Stop trying", "Send"])("is not thrown away by the second half of a double tap on \"%s\"", async (name) => {
+    await open(`with=${server.ana.memberId}`);
+    const now = vi.spyOn(performance, "now").mockReturnValue(10_000);
+    server.next = [name === "Send" ? refusal("SAFETY_SLOW_DOWN") : "lost"];
+    await type("Hello Ana");
+    await tap("Send");
+    if (name === "Stop trying") {
+      now.mockReturnValue(20_000);
+      await tap("Stop trying");
+    }
+    now.mockReturnValue(name === "Send" ? 10_200 : 20_200);
+    await tap("Throw it away");
+    expect(outgoing()).toEqual(["You: Hello Ana"]);
+    now.mockReturnValue(30_000);
+    await tap("Throw it away");
+    expect(outgoing()).toEqual([]);
   });
 
   it("leads the keyboard on when a refused one is changed or thrown away", async () => {
@@ -522,6 +560,19 @@ describe("a first message", () => {
     expect(field()).not.toBeNull();
     await click(button("Leave chat"));
     expect(page()).toContain("It leaves your inbox. We don’t tell them.");
+  });
+
+  it("leaves the field to somebody who types in it when whether they may is asked again and gets no answer", async () => {
+    const { chatId } = await write(server.world, server.bo, server.ana, "Helo");
+    await open(`id=${chatId}`);
+    await press("More about your message");
+    await press("Delete");
+    await type("Hello");
+    [server.reads, server.nextRead] = [[], [new Response("<html>", { status: 502 })]];
+    await again();
+    expect(server.reads[0]).toBe("with");
+    expect(field()?.value).toBe("Hello");
+    expect(page()).not.toContain("You were writing this.");
   });
 
   it("says in one way that a person can't be written to, whatever the reason", async () => {

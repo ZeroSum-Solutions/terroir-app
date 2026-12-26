@@ -23,7 +23,8 @@ export type MessageItemProps = {
 
 /** One message, with what can be done about it behind a button of its own. A letter that is typed below them doesn't draw them all again. */
 export const MessageItem = memo(function MessageItem({ message, time, accountId, name, isSeen, onDeleted }: MessageItemProps) {
-  const [open, setOpen] = useState(false);
+  /** Null before it was ever open. */
+  const [open, setOpen] = useState<boolean | null>(null);
   const more = useRef<HTMLButtonElement>(null);
   const about = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -46,13 +47,14 @@ export const MessageItem = memo(function MessageItem({ message, time, accountId,
       </div>
       <div className={styles.meta}>
         <span className={styles.time}>{time}{isSeen ? " · Seen" : ""}</span>
-        <button ref={more} type="button" className={`${styles.more} focus-ring`} aria-expanded={open} aria-controls={open ? id : undefined}
+        <button ref={more} type="button" className={`${styles.more} focus-ring`} aria-expanded={open === true} aria-controls={open ? id : undefined}
           aria-label={`More about ${mine ? "your message" : `the message from ${name}`}, ${time}`} onClick={() => setOpen(!open)}>
           <Ellipsis size={18} aria-hidden="true" />
         </button>
       </div>
-      {open ? (
-        <div ref={about} id={id} className={styles.about}>
+      {/* What was typed in a report stays there also while this is closed. */}
+      {open || (open === false && !mine) ? (
+        <div ref={about} id={id} hidden={!open} className={styles.about}>
           {mine ? <Delete messageId={message.messageId} hasPhotos={photos.length > 0} accountId={accountId} onDeleted={onDeleted} onClose={() => { setOpen(false); more.current?.focus(); }} />
             : <ReportButton item={{ kind: "message", id: message.messageId }} accountId={accountId} />}
         </div>
