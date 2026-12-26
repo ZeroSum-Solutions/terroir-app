@@ -8,7 +8,6 @@ import { pipeline } from "node:stream/promises";
 
 import { CANDIDATE } from "../local/candidate-target.mjs";
 
-const PHOTO_BUCKET = "collection-evidence";
 const DOWNLOAD_TIMEOUT_MS = 2 * 60 * 1000;
 const WINE_IMAGE_PREFIX = `${CANDIDATE.api}/storage/v1/object/public/wine-images/`;
 const keyOf = ({ bucket, path }) => `${bucket}/${path}`;
@@ -38,10 +37,16 @@ export function missingLegacy(inventory) {
   return [...new Set(legacyReferences(inventory).map(keyOf))].filter((key) => !stored.has(key)).sort();
 }
 
-/** Bottle photos with no stored file. Checked before any copy, so the run stops early. */
+/** Every photo whose size and digest the database recorded. */
+const recordedPhotos = (inventory) => [
+  ...inventory.photos.map((photo) => ({ ...photo, bucket: "collection-evidence" })),
+  ...inventory.member_photos.map((photo) => ({ ...photo, bucket: "member-media" })),
+];
+
+/** Bottle photos and members' photos with no stored file. Checked before any copy, so the run stops early. */
 export function missingPhotos(inventory) {
   const stored = new Set(inventory.objects.map(keyOf));
-  return inventory.photos.map(({ path }) => keyOf({ bucket: PHOTO_BUCKET, path })).filter((key) => !stored.has(key));
+  return recordedPhotos(inventory).map(keyOf).filter((key) => !stored.has(key));
 }
 
 /**
@@ -62,12 +67,12 @@ export function storedFileFailures({ inventory, entries, accepted = [] }) {
     }
   }
   for (const key of copied.keys()) if (!stored.has(key)) failures.push(`file is not listed in the database: ${key}`);
-  for (const photo of inventory.photos) {
-    const key = keyOf({ bucket: PHOTO_BUCKET, path: photo.path });
+  for (const photo of recordedPhotos(inventory)) {
+    const key = keyOf(photo);
     const entry = copied.get(key);
-    if (!entry) failures.push(`bottle photo is missing: ${key}`);
+    if (!entry) failures.push(`photo is missing: ${key}`);
     else if (entry.sha256 !== photo.sha256 || entry.bytes !== photo.bytes) {
-      failures.push(`bottle photo does not match its recorded SHA-256 and size: ${key}`);
+      failures.push(`photo does not match its recorded SHA-256 and size: ${key}`);
     }
   }
   for (const key of missingLegacy(inventory)) if (!accepted.includes(key)) failures.push(`referenced image is missing: ${key}`);
@@ -120,9 +125,9 @@ export async function copyStoredFiles({ inventory, folder, serviceKey, fetchImpl
 }
 
 /** A file replaced or removed while the copy ran no longer matches the snapshot. */
-export function changedDuringCopy(before, after) {
-  const now = new Map(after.objects.map((object) => [keyOf(object), object]));
-  return before.objects.filter((object) => {
+export function changedDuringCopy(copied, rowsNow) {
+  const now = new Map(rowsNow.map((object) => [keyOf(object), object]));
+  return copied.filter((object) => {
     const current = now.get(keyOf(object));
     return !current || current.id !== object.id || current.version !== object.version || current.updated_at !== object.updated_at;
   }).map(keyOf);

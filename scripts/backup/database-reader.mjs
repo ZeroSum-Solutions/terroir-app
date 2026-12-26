@@ -1,5 +1,5 @@
 // Read-only database access for `backup:local` and `backup:verify`: one connection
-// service in a private file, one exported snapshot, and two JSON reads. PG* variables
+// service in a private file, one exported snapshot, and a few JSON reads. PG* variables
 // are set only for the child processes; the candidate guards refuse them in this one.
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
@@ -68,7 +68,7 @@ function readJson(serviceFile, snapshot, sql, step) {
     { env: databaseEnv(serviceFile), maxBuffer: 256 * 1024 * 1024, timeout: RESTORE_LONG_STEP_TIMEOUT_MS }));
 }
 
-// Everything the database says about stored files: the storage rows, the bottle photos
+// What the database says about stored files: the storage rows, the bottle photos
 // with their recorded digests, and the image addresses of invoice scans, wines and the wine catalog.
 export const INVENTORY_SQL = `select pg_catalog.jsonb_build_object(
   'objects', (select coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('id', o.id, 'bucket', o.bucket_id, 'path', o.name,
@@ -84,8 +84,29 @@ export const INVENTORY_SQL = `select pg_catalog.jsonb_build_object(
       select w.hero_image_url as url from public.wines w where w.hero_image_url <> ''
       union select c.image_url from public.xwines_catalog c where c.image_url <> '') w))`;
 
+// The photos that members still have (0205), and deleted ones that an open report holds, with their recorded digests.
+export const HAS_MEMBER_PHOTOS_SQL = "select pg_catalog.to_jsonb(pg_catalog.to_regclass('public.member_media') is not null)";
+export const MEMBER_PHOTOS_SQL = `select coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('path', m.media_id || '.webp',
+  'sha256', m.sha256, 'bytes', m.stored_bytes) order by m.media_id), '[]'::jsonb)
+  from public.member_media m where m.stored_at is not null and (m.deleted_at is null or member_internal.is_evidence(m.media_id))`;
+
+/**
+ * Every stored file that a backup holds, and what must be true of it. `left_out` counts the other files in member-media:
+ * of deleted photos that no open report holds, which the app itself removes at any moment, and of uploads that never
+ * finished. A backup from before 0205 restores without the table of members' photos, and can still be verified.
+ */
 export function readInventory(serviceFile, snapshot, step = run) {
-  return readJson(serviceFile, snapshot, INVENTORY_SQL, step);
+  const read = (sql) => readJson(serviceFile, snapshot, sql, step);
+  const inventory = read(INVENTORY_SQL);
+  const memberPhotos = read(HAS_MEMBER_PHOTOS_SQL) ? read(MEMBER_PHOTOS_SQL) : [];
+  const kept = new Set(memberPhotos.map(({ path }) => path));
+  const objects = inventory.objects.filter(({ bucket, path }) => bucket !== "member-media" || kept.has(path));
+  return { ...inventory, objects, member_photos: memberPhotos, left_out: inventory.objects.length - objects.length };
+}
+
+/** Every storage row as it is now, for a second look after the copy. */
+export function readStorageRows(serviceFile, step = run) {
+  return readJson(serviceFile, null, INVENTORY_SQL, step).objects;
 }
 
 // Each balance must equal the sum of its postings, and its version their count. A
