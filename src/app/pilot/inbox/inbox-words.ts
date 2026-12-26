@@ -27,7 +27,7 @@ export function wineLine({ producer, name, vintage }: NamedWine): string {
 export const wineHref = ({ wineId, editionId }: NamedWine) => `/pilot/wines?${new URLSearchParams({ id: wineId, ...(editionId ? { edition: editionId } : {}) })}`;
 
 /** What a message holds beside its words, or what is left of it. */
-export function besideWords({ wine, photos }: Pick<Extract<NonNullable<ChatRow["last"]>, { state: "shown" }>, "wine" | "photos">): string | null {
+function besideWords({ wine, photos }: Pick<Extract<NonNullable<ChatRow["last"]>, { state: "shown" }>, "wine" | "photos">): string | null {
   return joined(wine ? wineLine(wine) : null, photos.length);
 }
 /** The same for a message on its way, which knows its wine by id only. */

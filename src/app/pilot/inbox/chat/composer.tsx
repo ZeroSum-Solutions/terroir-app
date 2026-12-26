@@ -57,7 +57,7 @@ export function Composer({ mode, name, accountId, to, draft, write, post }: Comp
       {withPhotos ? <PhotoPicker key={round} accountId={accountId} opened={[]} most={MESSAGE_PHOTOS_MAX} onChange={(next) => { setPhotos(next?.photos ?? null); setProblem(null); }} /> : null}
       <label className={styles.field}>
         <span className="sr-only">Your message to {name}</span>
-        <textarea ref={field} value={draft} rows={1} maxLength={MESSAGE_MAX} placeholder="Write a message" className="focus-ring" onKeyDown={keys}
+        <textarea ref={field} value={draft} rows={1} placeholder="Write a message" className="focus-ring" onKeyDown={keys}
           aria-invalid={problem !== null || undefined} aria-describedby={problem !== null ? `${id}-problem` : undefined}
           onChange={(event) => { write(event.target.value); setProblem(null); }} />
       </label>

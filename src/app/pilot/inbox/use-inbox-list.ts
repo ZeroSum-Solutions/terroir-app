@@ -38,8 +38,8 @@ export function useRecheckOnce() {
 /**
  * The reader's chats, requests or notices. The list is read again from the start each time `check` changes and every few seconds after
  * that, as far down as it was open, and the old rows stay until the new ones are all there. After a refusal they go: this
- * person may not read them now. After no answer they stay, with the problem beside them. While `isHeld` says so, nothing is read
- * that nobody asked for: a sheet that is open on a row would go with the row, and what is typed in it too.
+ * person may not read them now. After no answer they stay, with the problem beside them. While `isHeld` says so, the rows stay
+ * too: a sheet that is open on a row would go with the row, and what is typed in it too.
  */
 export function useInboxList(view: ListView, accountId: string, check: unknown, isHeld: () => boolean): InboxList {
   const [held, setHeld] = useState<Held | null>(null);
@@ -55,7 +55,7 @@ export function useInboxList(view: ListView, accountId: string, check: unknown, 
 
   const read = useCallback(async (kind: Task): Promise<Row | null> => {
     // One that the person waits for is on its way already.
-    if (kind === "quiet" && (reading.current || holds.current())) return null;
+    if (kind === "quiet" && reading.current) return null;
     reading.current?.abort();
     const stop = new AbortController();
     reading.current = stop;
@@ -87,6 +87,11 @@ export function useInboxList(view: ListView, accountId: string, check: unknown, 
       return null;
     }
     reading.current = null;
+    // The next read has all of this.
+    if (kind !== "older" && holds.current()) {
+      setTask(null);
+      return null;
+    }
     keep({ rows, next, pages });
     setTask(null);
     setProblem(null);
@@ -95,7 +100,7 @@ export function useInboxList(view: ListView, accountId: string, check: unknown, 
 
   useEffect(() => {
     let left = false;
-    queueMicrotask(() => { if (!left && !holds.current()) void read("all"); });
+    queueMicrotask(() => { if (!left) void read("all"); });
     return () => {
       left = true;
       reading.current?.abort();

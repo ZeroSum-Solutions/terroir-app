@@ -7,7 +7,7 @@ import {
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { readFetch } from "@/lib/pilot/read-fetch";
 
-export const INBOX_API = "/api/pilot/inbox";
+const INBOX_API = "/api/pilot/inbox";
 /** After this long without an answer the outcome is unknown, never a failure. */
 const SEND_LIMIT_MS = 20_000;
 

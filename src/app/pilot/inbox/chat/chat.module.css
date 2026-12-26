@@ -14,7 +14,7 @@
 .thread { position: relative; display: grid; gap: 16px; scroll-margin-bottom: 16px; }
 .end { position: absolute; inset-block-end: 0; }
 .older { display: grid; justify-self: center; justify-items: center; gap: 8px; }
-/* The page keeps the place itself, so that every browser does. */
+/* The page keeps the place itself when earlier messages come, so that every browser does. */
 .messages { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; overflow-anchor: none; }
 .day { margin-block: 12px 4px; color: var(--t-ink-soft); font-size: 14px; text-align: center; }
 .message { display: grid; justify-items: start; gap: 2px; }
@@ -53,5 +53,6 @@
   width: 100%; min-height: 44px; max-height: 30dvh; padding: 10px 12px; border: 1px solid var(--t-edge); border-radius: 14px; background: var(--t-surface); color: var(--t-ink);
   font-size: 16px; line-height: 1.4; resize: none; field-sizing: content;
 }
+.field textarea::placeholder { color: var(--t-ink-soft); opacity: 1; }
 .send { display: flex; justify-content: space-between; gap: 8px; }
 .send > :only-child { margin-inline-start: auto; }

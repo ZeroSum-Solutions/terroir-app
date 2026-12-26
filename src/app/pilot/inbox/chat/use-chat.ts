@@ -7,7 +7,7 @@ import { useRecheckOnce } from "../use-inbox-list";
 import { usePoll, type Pace } from "../use-poll";
 import { withNewest, withOlder, type HeldChat } from "./held-chat";
 
-/** Two people who are both here see a message within ten seconds, whatever one read takes. */
+/** Somebody who is busy on the page sees a message within ten seconds, on a line that answers. After two minutes without a touch it can take half a minute. */
 const CHAT_PACE: Pace = { busyMs: 4_000, idleMs: 30_000 };
 
 /** `quiet` is a read that nobody asked for. `newest` is the same one, and doesn't wait for one that began before. */
@@ -23,8 +23,11 @@ export type OpenChat = {
   /** The server has just deleted this message. */ removed: (messageId: string) => void;
 };
 
-/** One chat, read again from the start each time `check` changes and every few seconds after that. */
-export function useChat(chatId: string, accountId: string, check: unknown): OpenChat {
+/**
+ * One chat, read again from the start each time `check` changes and every few seconds after that. While `isHeld` says so, the page
+ * stays as it is: a sheet that is open on a message would go with the message, and what is typed in it too.
+ */
+export function useChat(chatId: string, accountId: string, check: unknown, isHeld: () => boolean): OpenChat {
   const [held, setHeld] = useState<HeldChat | null>(null);
   const [gone, setGone] = useState(false);
   const [task, setTask] = useState<OpenChat["task"]>("all");
@@ -32,6 +35,8 @@ export function useChat(chatId: string, accountId: string, check: unknown): Open
   const shown = useRef<HeldChat | null>(null);
   const reading = useRef<{ stop: AbortController; kind: Task } | null>(null);
   const recheck = useRecheckOnce();
+  const holds = useRef(isHeld);
+  useEffect(() => { holds.current = isHeld; });
 
   const read = useCallback(async (kind: Task): Promise<HeldChat | null> => {
     // One that the person waits for is on its way already.
@@ -72,6 +77,8 @@ export function useChat(chatId: string, accountId: string, check: unknown): Open
     setTask(null);
     // What the person asked for and didn't get stays said until they ask again.
     setProblem((said) => (kind !== "all" && said?.task === "older" ? said : null));
+    // The next read has all of this.
+    if (kind !== "older" && holds.current()) return null;
     setGone(false);
     return next;
   }, [chatId, accountId, recheck]);

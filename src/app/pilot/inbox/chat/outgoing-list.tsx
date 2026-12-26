@@ -5,15 +5,28 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import inbox from "../inbox.module.css";
 import { besidesWords } from "../inbox-words";
 import styles from "./chat.module.css";
+import { behind, type Outgoing } from "./outbox";
 import type { UseOutbox } from "./use-outbox";
 
-export type OutgoingListProps = Pick<UseOutbox, "draft" | "write" | "entries" | "isStuck" | "tryNow" | "sendAgain" | "takeOut"> & {
+export type OutgoingListProps = Pick<UseOutbox, "draft" | "write" | "entries" | "isStuck" | "tryNow" | "stop" | "sendAgain" | "takeOut" | "change"> & {
   /** A message can go out from here. */ canSend: boolean;
-  /** There is a place to write here, now or once these are gone. */ canWrite: boolean;
+  /** There is a place to write here, now or once these are gone, and whether it takes photos. */ canWrite: boolean; takesPhotos?: boolean;
+  /** The words can go along to a new chat. */ canCarry?: boolean;
 };
 
+/** With the same photos in it, it would be refused again. */
+const NOT_AGAIN = ["INBOX_PHOTOS_LATER", "MEDIA_NOT_FOUND"];
+
+/** What becomes of the photos, and of the messages behind this one, when its words are taken somewhere else. */
+function whatIsLost(entries: Outgoing[], entry: Outgoing, takesPhotos: boolean): string | null {
+  const others = behind(entries, entry);
+  const hasPhotos = [entry, ...others].some(({ command }) => command.photos.length > 0);
+  if (others.length > 0) return `If you change it, the messages behind it come back to the field too.${hasPhotos ? " Add their photos again." : ""}`;
+  return !hasPhotos ? null : takesPhotos ? "If you change it, add its photos again." : "If you change it, it goes without its photos.";
+}
+
 /** The reader's own messages that the chat doesn't show yet, with what became of each, and the words that have no place to be written in. */
-export function OutgoingList({ draft, write, entries, isStuck, tryNow, sendAgain, takeOut, canSend, canWrite }: OutgoingListProps) {
+export function OutgoingList({ draft, write, entries, isStuck, tryNow, stop, sendAgain, takeOut, change, canSend, canWrite, takesPhotos = false, canCarry = false }: OutgoingListProps) {
   const first = entries.find(({ sentAs }) => sentAs === null);
   return (
     <>
@@ -23,6 +36,8 @@ export function OutgoingList({ draft, write, entries, isStuck, tryNow, sendAgain
             const { operationKey, command: { text, wine, photos }, refused, sentAs } = entry;
             const beside = besidesWords(wine !== null, photos.length);
             const isFirst = entry === first;
+            const lost = canWrite && text !== null ? whatIsLost(entries, entry, takesPhotos)
+              : canCarry && text !== null && photos.length > 0 ? "If you write to them again, its words go along without the photos." : null;
             return (
               <li key={operationKey} data-mine data-outgoing={operationKey}>
                 <div className={styles.message}>
@@ -33,19 +48,22 @@ export function OutgoingList({ draft, write, entries, isStuck, tryNow, sendAgain
                   </div>
                   {refused !== null ? (
                     <div className={styles.refused}>
-                      <p role="alert" className={`${inbox.problem} text-control`}>{refused}</p>
-                      {canWrite && text !== null && photos.length > 0 ? <p className="text-control text-ink-soft">If you change it, add its photos again.</p> : null}
+                      <p role="alert" className={`${inbox.problem} text-control`}>{refused.words}</p>
+                      {lost ? <p className="text-control text-ink-soft">{lost}</p> : null}
                       <div className={styles.actions}>
-                        {canSend ? <PressButton size="sm" onClick={() => sendAgain(operationKey)}>Send again</PressButton> : null}
-                        {canWrite && text !== null ? <PressButton size="sm" onClick={() => takeOut(operationKey, true)}>Change it</PressButton> : null}
-                        <PressButton size="sm" onClick={() => takeOut(operationKey, false)}>Throw it away</PressButton>
+                        {canSend && !NOT_AGAIN.includes(refused.code) ? <PressButton size="sm" onClick={() => sendAgain(operationKey)}>Send again</PressButton> : null}
+                        {canWrite && text !== null ? <PressButton size="sm" onClick={() => change(operationKey)}>Change it</PressButton> : null}
+                        <PressButton size="sm" onClick={() => takeOut(operationKey)}>Throw it away</PressButton>
                       </div>
                     </div>
                   ) : isFirst && isStuck ? (
                     // The button stays through each try, so that it keeps the focus.
                     <div className={styles.refused}>
                       <p role="status" className="text-control text-ink-soft">No answer yet, so we can’t tell if this arrived. Keep this chat open: we keep trying, and it arrives only once.</p>
-                      <PressButton size="sm" onClick={tryNow}>Try now</PressButton>
+                      <div className={styles.actions}>
+                        <PressButton size="sm" onClick={tryNow}>Try now</PressButton>
+                        <PressButton size="sm" onClick={stop}>Stop trying</PressButton>
+                      </div>
                     </div>
                   ) : <p className={styles.time}>{sentAs !== null ? "Sent" : isFirst ? "Sending…" : "Waits for the one before it"}</p>}
                 </div>

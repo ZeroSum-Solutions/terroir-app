@@ -33,22 +33,30 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   // Here and not in the card, which a read may take away while its answer is on the way.
   const whileHere = useWhileHere();
   const [said, setSaid] = useState("");
-  const [target, setTarget] = useState<string | null>(null);
+  /** What the reader asked for is read, with the first row that it brought. */
+  const [came, setCame] = useState<{ task: "all" | "older"; first: string | null } | null>(null);
+  /** A row has just gone by the reader's own hand. */
+  const [left, setLeft] = useState<object | null>(null);
+  const retry = useRef<HTMLButtonElement>(null);
   const status = useRef<HTMLParagraphElement>(null);
   const older = useRef<HTMLButtonElement>(null);
   // A list that is read again by itself can put another chat under the finger.
   const settledPress = useSettledPress(`${rows?.map(rowId)} ${problem?.words} ${said}`);
 
-  // The button that was pressed may be gone, so the reader goes on at the first row it brought.
+  // The button that was pressed may be gone, so the reader goes on at the first row it brought, or at what they can press now.
   useEffect(() => {
-    if (target === null) return;
-    if (focusIsFree(older.current)) items.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(target)}"]`)?.focus({ preventScroll: true });
-    queueMicrotask(() => setTarget(null));
-  }, [target]);
+    if (came === null || !focusIsFree(older.current)) return;
+    const row = (which: string) => items.current?.querySelector<HTMLElement>(which);
+    const place = (came.first === null ? null : row(`[data-row="${CSS.escape(came.first)}"]`)) ?? retry.current ?? (came.task === "older" ? older.current : null) ?? row("[data-row]") ?? status.current;
+    // The way to try again stands below its problem, which may be lower than the button was.
+    place?.focus({ preventScroll: place !== retry.current });
+  }, [came]);
+  // Once the sheet that it went through has closed: nothing behind an open one takes the focus.
+  useEffect(() => { if (left !== null) status.current?.focus(); }, [left]);
 
-  async function readOlder() {
-    const first = await read("older");
-    if (first) setTarget(rowId(first));
+  async function readOn(asked: "all" | "older") {
+    const first = await read(asked);
+    setCame({ task: asked, first: first && rowId(first) });
   }
 
   function answered(chatId: string, words: string) {
@@ -56,22 +64,25 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
     setSaid(words);
     drop(chatId);
     onAnswered();
-    if (stayed) status.current?.focus();
+    if (stayed) setLeft({});
   }
 
   // The counts say the same in place of the whole page, as soon as they are answered.
   if (problem && stops(problem)) return <Stopped refused={problem} />;
   const words = WORDS[view];
+  // Where the button for them was, which may be far below.
+  const isAtFoot = more && problem?.task === "older";
+  const failed = problem ? (
+    <div className={`${isAtFoot ? "mt-md" : "mb-md"} grid justify-items-start gap-sm`}>
+      <p role="alert" className={`${styles.problem} text-control`}>{problem.words}{rows?.length ? " What you see here may be old." : ""}</p>
+      <PressButton ref={retry} onClick={() => void readOn(problem.task === "older" ? "older" : "all")}>Try again</PressButton>
+    </div>
+  ) : null;
   return (
     <section aria-label={words.title} onClickCapture={settledPress}>
       {view === "requests" && rows?.length ? <p className="mb-sm text-control text-ink-soft">These people wrote to you and wait for your yes. They can’t see if you have read it.</p> : null}
       <p ref={status} role="status" tabIndex={-1} className="mb-sm text-control focus-ring empty:mb-0">{said || (rows === null && task !== null ? "Loading…" : "")}</p>
-      {problem ? (
-        <div className="mb-md grid justify-items-start gap-sm">
-          <p role="alert" className={`${styles.problem} text-control`}>{problem.words}{rows?.length ? " What you see here may be old." : ""}</p>
-          <PressButton onClick={() => void (problem.task === "older" ? readOlder() : read("all"))}>Try again</PressButton>
-        </div>
-      ) : null}
+      {isAtFoot ? null : failed}
       {rows?.length ? (
         <ul ref={items} className={view === "requests" ? styles.requests : styles.chats}>
           {rows.map((row) => (
@@ -81,13 +92,14 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
           ))}
         </ul>
       ) : rows && !more ? <p className="text-control">{words.empty}</p> : null}
-      {more && problem?.task !== "older" ? <PressButton ref={older} className="mt-md" busy={task === "older"} disabled={task !== null} onClick={() => void readOlder()}>{words.older}</PressButton> : null}
+      {isAtFoot ? failed : more ? <PressButton ref={older} className="mt-md" busy={task === "older"} disabled={task !== null} onClick={() => void readOn("older")}>{words.older}</PressButton> : null}
     </section>
   );
 }
 
 function ChatLink({ row }: { row: ChatRow }) {
-  const state = STATE_WORDS[row.state];
+  // Nobody has anything to answer once the first message was taken back.
+  const state = row.state === "waiting" && row.last?.state === "removed" ? null : STATE_WORDS[row.state];
   return (
     <Link href={chatHref(row.chatId)} prefetch={false} className={`${styles.chat} focus-ring`}>
       <span className={styles.chatHead}>

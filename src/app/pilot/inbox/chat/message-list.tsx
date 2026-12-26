@@ -32,8 +32,10 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
   const thread = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
   const end = useRef<HTMLDivElement>(null);
+  const earlier = useRef<HTMLButtonElement>(null);
   const atEnd = useRef(true);
   const newest = messages.at(-1);
+  /** When the newest one that was ever here was written. */
   const last = useRef<string | undefined>(undefined);
   const drawn = useRef(false);
   /** What came while the reader was further up: the first of them, and how many. */
@@ -42,6 +44,8 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
 
   // All of it, with what stands below: the newest message alone would lie behind the dock.
   const toEnd = useCallback(() => thread.current?.scrollIntoView({ block: "end" }), []);
+  /** Something is open on one message, and must not move away from under the reader. */
+  const isBusy = useCallback(() => list.current?.querySelector('[aria-expanded="true"]') != null, []);
 
   useEffect(() => {
     const mark = end.current;
@@ -57,34 +61,36 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
 
   useLayoutEffect(() => {
     const [before, isFirst] = [last.current, !drawn.current];
-    last.current = newest?.messageId;
     drawn.current = true;
-    if (newest === undefined || before === newest.messageId) return;
-    const from = messages.findIndex(({ messageId }) => messageId === before);
-    const theirs = isFirst ? [] : messages.slice(from + 1).filter(({ mine }) => !mine);
-    const isShown = atEnd.current || newest.mine;
-    if (isShown) toEnd();
+    // Messages leave the page when their writer withdraws a consent, and come back with it. Neither is news.
+    if (newest === undefined || (before !== undefined && newest.at <= before)) return;
+    last.current = newest.at;
+    const theirs = isFirst ? [] : messages.filter(({ mine, at }) => !mine && (before === undefined || at > before));
+    const busy = isBusy();
+    if (atEnd.current && !busy) toEnd();
+    // Where nothing moved, what came may be on the screen all the same.
+    const isShown = atEnd.current && (!busy || (end.current?.getBoundingClientRect().top ?? 0) <= window.innerHeight);
     if (isFirst) return;
     const came = theirs.length === 0 ? [] : [theirs.length === 1 ? `New message from ${name}` : `${theirs.length} new messages from ${name}`];
     queueMicrotask(() => {
-      if (!isShown) setUnseen((now) => ({ first: now?.first ?? theirs[0].messageId, count: (now?.count ?? 0) + theirs.length }));
+      if (!isShown && theirs.length > 0) setUnseen((now) => ({ first: now?.first ?? theirs[0].messageId, count: (now?.count ?? 0) + theirs.length }));
       setSaid({ words: [...came, ...(newest.mine ? ["Your message was sent"] : [])].join(". "), about: newest.messageId });
     });
-  }, [messages, newest, name, toEnd]);
+  }, [messages, newest, name, toEnd, isBusy]);
 
   // A reader at the end stays there when the messages or the place to write grow, unless they are busy with one message. What
   // is above them may still be loading when the page opens, so until the reader does something the same goes for the whole page.
   useEffect(() => {
     if (!thread.current) return;
     const page = document.body;
-    const grown = new ResizeObserver(() => { if (atEnd.current && !list.current?.querySelector('[aria-expanded="true"]')) toEnd(); });
+    const grown = new ResizeObserver(() => { if (atEnd.current && !isBusy()) toEnd(); });
     grown.observe(thread.current);
     grown.observe(page);
     const stop = () => grown.unobserve(page);
     const signs = ["pointerdown", "wheel", "keydown"] as const;
     for (const sign of signs) window.addEventListener(sign, stop, { once: true, passive: true });
     return () => { grown.disconnect(); for (const sign of signs) window.removeEventListener(sign, stop); };
-  }, [toEnd]);
+  }, [toEnd, isBusy]);
 
   /** How much of the screen the dock covers, so that nothing the reader goes to is left behind it. */
   const measured = useCallback((bar: HTMLDivElement | null) => {
@@ -103,6 +109,9 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
     before.current = onTheirWay;
   }, [onTheirWay, toEnd]);
 
+  // The button lost the focus while it was busy.
+  useEffect(() => { if (olderProblem !== null && focusIsFree(null)) earlier.current?.focus({ preventScroll: true }); }, [olderProblem]);
+
   /** Puts them above what is being read, which stays where it is on the screen. */
   async function showOlder() {
     const put = await older();
@@ -115,10 +124,13 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
     if (focusIsFree(list.current?.parentElement)) first.focus({ preventScroll: true });
   }
 
-  /** Goes to what came, and on from there: the button goes. */
+  /** Goes to what came, and on from there: the button goes. When not all of it fits on the screen, the first one stands at the top. */
   function showNew() {
+    const first = list.current?.querySelector<HTMLElement>(`[data-message="${CSS.escape(unseen?.first ?? "")}"]`);
     toEnd();
-    list.current?.querySelector<HTMLElement>(`[data-message="${CSS.escape(unseen?.first ?? "")}"]`)?.focus({ preventScroll: true });
+    first?.focus({ preventScroll: true });
+    if (first && first.getBoundingClientRect().top < 0) first.scrollIntoView({ block: "start" });
+    setUnseen(null);
   }
 
   return (
@@ -126,7 +138,7 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
       {next !== null && !gone ? (
         <div className={styles.older}>
           {olderProblem ? <p role="alert" className={`${inbox.problem} text-control`}>{olderProblem}</p> : null}
-          <PressButton busy={isReadingOlder} onClick={() => void showOlder()}>Show earlier messages</PressButton>
+          <PressButton ref={earlier} busy={isReadingOlder} onClick={() => void showOlder()}>Show earlier messages</PressButton>
         </div>
       ) : null}
       <ol ref={list} aria-label="Messages" className={styles.messages}>

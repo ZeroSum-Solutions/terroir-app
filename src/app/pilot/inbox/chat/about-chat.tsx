@@ -12,10 +12,10 @@ import { nameOf } from "../inbox-words";
 import { useInboxCommand } from "../use-inbox-command";
 import styles from "./chat.module.css";
 
-export type AboutChatProps = { chat: Chat; accountId: string; /** The server doesn't show it any more. */ gone: boolean; /** The reader is done with it. */ onLeft: () => void };
+export type AboutChatProps = { chat: Chat; accountId: string; /** The server doesn't show it any more. */ gone: boolean; /** Something that the reader wrote here waits to be sent. */ unsent: boolean; /** The reader is done with it. */ onLeft: () => void };
 
 /** Who the chat is with, and the ways out of it. */
-export function AboutChat({ chat: { chatId, other, state }, accountId, gone, onLeft }: AboutChatProps) {
+export function AboutChat({ chat: { chatId, other, state }, accountId, gone, unsent, onLeft }: AboutChatProps) {
   const [asked, setAsked] = useState(false);
   const { send, busy, problem, forget } = useInboxCommand(accountId);
   const question = useRef<HTMLDivElement>(null);
@@ -43,7 +43,7 @@ export function AboutChat({ chat: { chatId, other, state }, accountId, gone, onL
         <div ref={question} role="group" tabIndex={-1} aria-label="Leave this chat?" className={`${styles.question} focus-ring`}>
           <p>{state === "waiting"
             ? "Your message goes from their inbox too. We don’t tell them. You can write to them again later."
-            : `It leaves your inbox and you can’t read it again.${state === "open" ? " They can see that the chat has ended." : ""} If a message here should be reported, report it first.`}</p>
+            : `It leaves your inbox and you can’t read it again.${state === "open" ? " They can see that the chat has ended." : ""} If a message here should be reported, report it first.`}{unsent ? " What you wrote here and didn’t send goes with it." : ""}</p>
           {problem ? <SheetProblem>{problem}</SheetProblem> : null}
           <div className={styles.actions}>
             <PressButton tone="danger" busy={busy} onClick={() => void leave()}>{busy ? "Leaving…" : "Leave chat"}</PressButton>

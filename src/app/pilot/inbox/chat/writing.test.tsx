@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { INBOX_REFUSALS, MESSAGE_MAX } from "@/domains/pilot/inbox/port";
@@ -6,7 +6,8 @@ import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click, mount } from "@/test/render";
 
 import { clearSetupStorage } from "../../setup/setup-api";
-import { alertText, button, pretendInbox, run, settle, write, type PretendInbox } from "../inbox-test-helpers";
+import { alertText, button, pretendInbox, run, settle, typeInto, write, type PretendInbox } from "../inbox-test-helpers";
+import { MyInbox } from "../my-inbox";
 import { ChatScreen } from "./open-chat";
 
 const route = vi.hoisted(() => ({ query: "", replace: vi.fn() }));
@@ -41,12 +42,7 @@ async function open(query: string) {
 }
 const press = async (name: string) => { await click(button(name)); await settle(); };
 const field = () => document.querySelector("textarea");
-async function type(words: string) {
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field(), words);
-    field()!.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-}
+const type = (words: string) => typeInto(field(), words);
 const send = async (words: string) => { await type(words); await press("Send"); };
 const wordsOf = (selector: string) => [...document.querySelectorAll(selector)].map((one) => one.querySelector("[class*=bubble]")?.textContent ?? "");
 const messages = () => wordsOf("[data-message]");
@@ -62,6 +58,54 @@ const talk = () => server.world.openChat(server.ana, server.bo);
 const again = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
 const buttons = () => [...document.querySelectorAll("button")].map((one) => one.textContent);
 const refusal = (code: keyof typeof INBOX_REFUSALS) => Response.json({ code, message: "From the server." }, { status: INBOX_REFUSALS[code].status });
+/** The page with another address in place of the one before, as the way back in a browser leaves it. */
+async function openTab() {
+  let draw = () => {};
+  function Tab() {
+    const [, setCount] = useState(0);
+    useEffect(() => { draw = () => setCount((count) => count + 1); }, []);
+    return <ChatScreen />;
+  }
+  await mount(<Tab />);
+  return async (query: string) => {
+    route.query = query;
+    await act(async () => draw());
+    await settle();
+  };
+}
+/** Follows a link by its words. With Ctrl held, another tab goes there and this one stays. */
+async function follows(words: string, held: MouseEventInit = {}): Promise<void> {
+  const link = [...document.querySelectorAll("a")].find((one) => one.textContent === words)!;
+  link.addEventListener("click", (event) => event.preventDefault());
+  await act(async () => { link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...held })); });
+  if (held.ctrlKey) return settle();
+  await cleanup();
+  await open(link.getAttribute("href")!.split("?")[1]);
+}
+async function openList() {
+  route.query = "";
+  const page = await mount(<MyInbox />);
+  await settle();
+  return page;
+}
+const page = () => document.body.textContent;
+/** One photo that is ready, in the form. */
+async function addPhoto() {
+  const mediaId = await server.world.addPhoto(server.bo.accountId);
+  await press("Photos");
+  await act(async () => picker.change({ photos: [{ mediaId, description: null }], shown: [] }));
+  return mediaId;
+}
+/** Every chat as Ana sees it, with how it stands. */
+async function chatsOfAna() {
+  const all: string[] = [];
+  for (const view of ["requests", "chats"] as const) {
+    const answer = await server.world.reader(server.ana.accountId).read({ view });
+    if (!answer.ok) throw new Error(answer.refusal);
+    for (const { chatId, state } of answer.value.rows) all.push(`${state}: ${(await atAna(chatId)).join(", ")}`);
+  }
+  return all;
+}
 /** Goes where the page has just sent the person. */
 async function follow() {
   const [href] = route.replace.mock.calls.at(-1)!;
@@ -103,6 +147,8 @@ describe("writing in a chat", () => {
     expect(alertText()).toBe("Write something first.");
     await send("a".repeat(MESSAGE_MAX + 2));
     expect(alertText()).toBe("This is too long for one message. Take out 2 characters.");
+    // The browser would cut the end off what is pasted, and say nothing.
+    expect(field()?.hasAttribute("maxlength")).toBe(false);
     expect(field()?.value).toHaveLength(MESSAGE_MAX + 2);
     expect(document.activeElement).toBe(field());
     expect(server.sent).toEqual([]);
@@ -169,6 +215,24 @@ describe("writing in a chat", () => {
     window.dispatchEvent(new Event("terroir:session-changed"));
     await open(`id=${chatId}`);
     expect(field()?.value).toBe("");
+  });
+});
+
+describe("two chats in one tab", () => {
+  it.each([
+    ["id", async () => [await talk(), await server.world.openChat(await server.world.join({ displayName: "Cy" }), server.bo)]],
+    ["with", async () => [server.ana.memberId, (await server.world.join({ displayName: "Cy" })).memberId]],
+  ] as const)("never sends what was typed for one person to another (%s)", async (by, make) => {
+    const [ana, cy] = await make();
+    const turnTo = await openTab();
+    await turnTo(`${by}=${ana}`);
+    await type("Only for Ana");
+    await turnTo(`${by}=${cy}`);
+    expect(field()?.value).toBe("");
+    await press("Send");
+    expect(server.sent).toEqual([]);
+    await turnTo(`${by}=${ana}`);
+    expect(field()?.value).toBe("Only for Ana");
   });
 });
 
@@ -278,6 +342,73 @@ describe("a connection that drops", () => {
     expect(keysSent()).toHaveLength(2);
   });
 
+  it.each([
+    ["an answer to another message", async () => Response.json(await write(server.world, await server.world.join(), server.ana, "Another"))],
+    ["a word from something in front of the server", async () => new Response("Sign in", { status: 401 })],
+  ])("takes %s for no answer, and sends the same one again", async (_what, answer) => {
+    const chatId = await talk();
+    await open(`id=${chatId}`);
+    server.next = [await answer()];
+    await send("Hello");
+    expect(outgoing()).toEqual(["You: Hello"]);
+    expect(buttons()).not.toContain("Send again");
+    await press("Try now");
+    expect([await atAna(chatId), new Set(keysSent()).size]).toEqual([["Hello"], 1]);
+  });
+
+  it("stops trying when the person has had enough, and then asks what to do with it", async () => {
+    const chatId = await talk();
+    await open(`id=${chatId}`);
+    server.next = ["saved but lost", "lost"];
+    await send("One");
+    await send("Two");
+    let arrive = () => {};
+    server.next = [new Promise((done) => { arrive = () => done(null); })];
+    await press("Try now");
+    await press("Stop trying");
+    expect(alertText()).toBe("We didn’t get an answer to this, so it may have arrived already.");
+    await act(async () => window.dispatchEvent(new Event("online")));
+    await settle();
+    expect(outgoing()).toEqual(["You: One", "You: Two"]);
+    // The last try is answered after all, and there is nothing to ask any more, also before the chat shows it.
+    server.nextRead = [new Response("<html>", { status: 502 }), new Response("<html>", { status: 502 })];
+    arrive();
+    await settle();
+    expect(buttons()).not.toContain("Throw it away");
+    await again();
+    expect([await atAna(chatId), messages(), outgoing(), alertText()]).toEqual([["One", "Two"], ["You: One", "You: Two"], [], null]);
+  });
+
+  it("lets the next one go when the one that got no answer is thrown away", async () => {
+    const chatId = await talk();
+    await open(`id=${chatId}`);
+    server.next = ["lost", "lost"];
+    await send("One");
+    await send("Two");
+    await press("Stop trying");
+    await press("Throw it away");
+    expect([await atAna(chatId), outgoing()]).toEqual([["Two"], []]);
+  });
+
+  it.each(["id", "with"])("holds the way out of the account while something would be lost with it, and no link (%s)", async (by) => {
+    await open(by === "id" ? `id=${await talk()}` : `with=${server.ana.memberId}`);
+    const goes = (destination: string) => window.dispatchEvent(new CustomEvent("terroir:workspace-navigation", { cancelable: true, detail: { destination } }));
+    expect(goes("sign-out")).toBe(true);
+    await type("A long half-written message");
+    expect([goes("sign-out"), goes("/pilot")]).toEqual([false, true]);
+    server.next = ["lost", "lost", "lost"];
+    await press("Send");
+    expect(goes("sign-out")).toBe(false);
+    await cleanup();
+    await openList();
+    expect(goes("sign-out")).toBe(false);
+    await follows("Open that chat");
+    if (by === "id") await press("Stop trying");
+    expect(goes("sign-out")).toBe(false);
+    await press("Throw it away");
+    expect(goes("sign-out")).toBe(true);
+  });
+
   it("gives the words of a refused message back to the field", async () => {
     await open(`id=${await talk()}`);
     server.next = [refusal("SAFETY_SLOW_DOWN")];
@@ -287,9 +418,33 @@ describe("a connection that drops", () => {
     expect([outgoing(), field()?.value]).toEqual([[], "One\nand more"]);
   });
 
+  it("takes those behind it back too, so that nothing arrives before it", async () => {
+    const chatId = await talk();
+    await open(`id=${chatId}`);
+    server.next = ["lost", "lost", "lost", refusal("SAFETY_SLOW_DOWN")];
+    await send("One");
+    await send("Two");
+    await addPhoto();
+    await send("Three");
+    await press("Try now");
+    expect(page()).toContain("If you change it, the messages behind it come back to the field too. Add their photos again.");
+    await press("Change it");
+    expect([await atAna(chatId), outgoing(), field()?.value]).toEqual([[], [], "One\nTwo\nThree"]);
+    await press("Send");
+    expect(await atAna(chatId)).toEqual(["One\nTwo\nThree"]);
+  });
+
+  it("offers no second try with a photo that is gone", async () => {
+    await open(`id=${await talk()}`);
+    await server.world.removePhoto(await addPhoto());
+    await press("Send");
+    expect(alertText()).toBe(INBOX_REFUSALS.MEDIA_NOT_FOUND.message);
+    expect(buttons().filter((words) => words !== "Leave chat" && words !== "Block or mute")).toEqual(["Throw it away", "Photos", "Send"]);
+  });
+
   it("keeps the words on the page when the chat has ended, and takes them along to the next one", async () => {
     const chatId = await talk();
-    const page = await open(`id=${chatId}`);
+    const screen = await open(`id=${chatId}`);
     server.next = ["lost", "lost"];
     await send("One");
     await send("Two");
@@ -297,21 +452,75 @@ describe("a connection that drops", () => {
     await press("Try now");
     expect(alertText()).toBe(INBOX_REFUSALS.INBOX_CLOSED.message);
     expect(outgoing()).toEqual(["You: One", "You: Two"]);
-    expect(page.querySelector("form")).toBeNull();
+    expect(screen.querySelector("form")).toBeNull();
     // There is nowhere to change it, and no use in sending it again.
     expect(buttons()).not.toContain("Change it");
     expect(buttons()).not.toContain("Send again");
-    await press("Throw it away");
-    expect(outgoing()).toEqual(["You: Two"]);
-    const link = [...page.querySelectorAll("a")].find((one) => one.textContent === "Write to them again")!;
-    link.addEventListener("click", (event) => event.preventDefault());
-    await click(link);
-    await cleanup();
-    await open(link.getAttribute("href")!.split("?")[1]);
-    expect(field()?.value).toBe("Two");
+    await follows("Write to them again");
+    expect(field()?.value).toBe("One\nTwo");
     await cleanup();
     await open(`id=${chatId}`);
     expect(outgoing()).toEqual([]);
+  });
+
+  it("takes the words of a message with a photo along to the next chat, and says that the photo stays behind", async () => {
+    const chatId = await talk();
+    await open(`id=${chatId}`);
+    await addPhoto();
+    await run(server.world, server.ana, { kind: "leave", chatId });
+    await send("This one");
+    expect(page()).toContain("If you write to them again, its words go along without the photos.");
+    await follows("Write to them again");
+    expect(field()?.value).toBe("This one");
+  });
+
+  it("keeps the words on this page when the way to the next chat is opened in another tab", async () => {
+    const chatId = await talk();
+    await open(`id=${chatId}`);
+    await type("I wanted to say");
+    await run(server.world, server.ana, { kind: "leave", chatId });
+    await again();
+    await follows("Write to them again", { ctrlKey: true });
+    expect(page()).toContain("I wanted to say");
+  });
+
+  it.each(["the other person has blocked them", "their profile was closed, and they have joined again"])("shows what waits in a chat that is gone, until it is thrown away: %s", async (why) => {
+    const chatId = await talk();
+    await open(`id=${chatId}`);
+    server.next = ["lost", "lost"];
+    await send("Words I want back");
+    await type("and a draft");
+    if (why.startsWith("their")) {
+      await server.world.close(server.bo.accountId);
+      await act(async () => window.dispatchEvent(new Event("online")));
+      await settle();
+      await server.world.join({ accountId: server.bo.accountId, displayName: "Somebody new" });
+    } else await server.world.block(server.ana, server.bo);
+    await cleanup();
+    await openList();
+    await follows("Open that chat");
+    expect(page()).toContain("We can’t find that chat");
+    expect([outgoing(), buttons()]).toEqual([["You: Words I want back"], ["Throw it away", "Throw it away"]]);
+    expect(page()).toContain("and a draft");
+    await press("Throw it away");
+    await press("Throw it away");
+    await cleanup();
+    expect((await openList()).textContent).not.toContain("Open that chat");
+    expect(JSON.stringify({ ...sessionStorage })).not.toContain("draft");
+  });
+
+  it("goes with a chat that the person leaves, who is told so first", async () => {
+    await open(`id=${await talk()}`);
+    await press("Leave chat");
+    expect(page()).not.toContain("didn’t send");
+    await press("Not now");
+    server.next = [refusal("SAFETY_SLOW_DOWN")];
+    await send("Never mind then");
+    await press("Leave chat");
+    expect(page()).toContain("What you wrote here and didn’t send goes with it.");
+    await press("Leave chat");
+    await cleanup();
+    expect((await openList()).textContent).not.toContain("Open that chat");
   });
 
   it("shows a half-written message when the chat has ended, until the person throws it away", async () => {
@@ -368,9 +577,97 @@ describe("a first message", () => {
     await follow();
     await press("Say yes");
     expect(field()?.value).toBe("Hello Ana");
+    expect(Object.values({ ...sessionStorage }).join().split("Hello Ana")).toHaveLength(2);
+  });
+
+  it("can be sent again from the request that the other person has sent since", async () => {
+    await open(`with=${server.ana.memberId}`);
+    server.next = ["lost", "lost", refusal("SAFETY_SLOW_DOWN")];
+    await send("Hello Ana");
+    const { chatId } = await write(server.world, server.ana, server.bo, "Hi Bo");
+    await again();
+    await follow();
+    await press("Try now");
+    await press("Send again");
+    expect(await atAna(chatId)).toEqual(["Hi Bo", "Hello Ana"]);
+  });
+
+  it.each([true, false])("stands there once when it had arrived and only its answer was lost (Ana follows: %s)", async (isFollowed) => {
+    if (isFollowed) await server.world.follow(server.ana, server.bo);
+    await open(`with=${server.ana.memberId}`);
+    server.next = ["saved but lost"];
+    await send("Hello Ana");
     await cleanup();
     await open(`with=${server.ana.memberId}`);
-    expect(field()?.value ?? "").toBe("");
+    await follow();
+    expect([messages(), outgoing(), alertText()]).toEqual([["You: Hello Ana"], [], null]);
+    expect(await chatsOfAna()).toEqual([`${isFollowed ? "open" : "request"}: Hello Ana`]);
+  });
+
+  it("asks about it in a chat that doesn't show whether it arrived", async () => {
+    await server.world.follow(server.ana, server.bo);
+    await open(`with=${server.ana.memberId}`);
+    server.next = ["lost"];
+    await send("Hello Ana");
+    await cleanup();
+    await write(server.world, server.ana, server.bo, "Hi Bo");
+    await run(server.world, server.bo, { kind: "send", to: { kind: "member", memberId: server.ana.memberId }, text: "From my phone", wine: null, photos: [] });
+    await open(`with=${server.ana.memberId}`);
+    await follow();
+    expect([messages(), outgoing()]).toEqual([["Ana: Hi Bo", "You: From my phone"], ["You: Hello Ana"]]);
+    expect(alertText()).toBe("We didn’t get an answer to this, so it may have arrived already.");
+  });
+
+  it.each([true, false])("is not sent by itself from its chat under a new profile (Ana follows: %s)", async (isFollowed) => {
+    if (isFollowed) await server.world.follow(server.ana, server.bo);
+    await open(`with=${server.ana.memberId}`);
+    server.next = ["saved but lost", "lost", "lost", "lost"];
+    await send("Hello Ana");
+    await again();
+    await follow();
+    const chat = route.query;
+    expect(chat).toMatch(/^id=/);
+    await cleanup();
+    await server.world.close(server.bo.accountId);
+    await server.world.join({ accountId: server.bo.accountId, displayName: "Somebody new" });
+    server.next = [];
+    const before = await chatsOfAna();
+    await open(chat);
+    expect(await chatsOfAna()).toEqual(before);
+    expect([outgoing(), buttons()]).toEqual([["You: Hello Ana"], ["Throw it away"]]);
+  });
+
+  it("is not sent any more after a no to that person", async () => {
+    await open(`with=${server.ana.memberId}`);
+    server.next = ["lost", "lost"];
+    await send("Hello Ana");
+    await write(server.world, server.ana, server.bo, "Hi Bo");
+    await again();
+    await follow();
+    await press("Say no");
+    expect(page()).toContain("What you wrote to them and didn’t send goes with it.");
+    await press("Say no");
+    const chat = route.query;
+    await cleanup();
+    expect((await openList()).textContent).not.toContain("Open that chat");
+    await cleanup();
+    await open(chat);
+    await act(async () => window.dispatchEvent(new Event("online")));
+    await settle();
+    expect(await chatsOfAna()).toEqual(["waiting: Hi Bo"]);
+  });
+
+  it("can be changed without its photo when that person stopped following, and says so", async () => {
+    await server.world.follow(server.ana, server.bo);
+    await open(`with=${server.ana.memberId}`);
+    await addPhoto();
+    await server.world.follow(server.ana, server.bo, false);
+    await send("Look");
+    expect(alertText()).toBe(INBOX_REFUSALS.INBOX_PHOTOS_LATER.message);
+    expect(page()).toContain("If you change it, it goes without its photos.");
+    expect(buttons()).toEqual(["Change it", "Throw it away"]);
+    await press("Change it");
+    expect(field()?.value).toBe("Look");
   });
 
   it("asks before it sends one again that was left without an answer: the profile may be another one since", async () => {
@@ -433,8 +730,11 @@ describe("a first message", () => {
   it("goes at once, with photos, to somebody who follows the writer", async () => {
     await server.world.follow(server.ana, server.bo);
     const page = await open(`with=${server.ana.memberId}`);
-    expect(page.textContent).not.toContain("this goes as a request");
-    expect(page.textContent).toContain("Photos");
+    expect(page.textContent).not.toMatch(/this goes as a request/i);
+    await addPhoto();
+    server.next = [refusal("SAFETY_SLOW_DOWN")];
+    await send("Look");
+    expect(page.textContent).toContain("If you change it, add its photos again.");
   });
 
   it("opens the chat when there is one", async () => {
@@ -449,9 +749,16 @@ describe("a first message", () => {
     expect(field()).toBeNull();
     await press("More about your message");
     await press("Delete");
+    server.next = ["lost"];
     await send("Hello");
+    // One message until they answer, also while this one has no answer yet, or is there and not read.
+    expect([outgoing(), field()]).toEqual([["You: Hello"], null]);
+    server.nextRead = [new Response("<html>", { status: 502 })];
+    await press("Try now");
+    expect([outgoing(), field()]).toEqual([["You: Hello"], null]);
+    await again();
     expect(await atAna(chatId)).toEqual(["removed", "Hello"]);
-    expect(field()).toBeNull();
+    expect([messages().at(-1), field()]).toEqual(["You: Hello", null]);
   });
 
   it("says in one way that a person can't be written to, whatever the reason", async () => {
@@ -466,5 +773,67 @@ describe("a first message", () => {
     await run(server.world, server.ana, { kind: "leave", chatId });
     const page = await open(`id=${chatId}`);
     expect(page.querySelector(`a[href="/pilot/inbox/chat?with=${server.ana.memberId}"]`)?.textContent).toBe("Write to them again");
+  });
+});
+
+describe("the way back from the inbox", () => {
+  const line = () => [...document.querySelectorAll("p")].map((one) => one.textContent ?? "").find((words) => /of yours|your messages|Messages in/.test(words)) ?? null;
+
+  it.each(["chat", "person"])("says nothing of a message whose answer is only late, and nothing once it has arrived: %s", async (to) => {
+    await open(to === "chat" ? `id=${await talk()}` : `with=${server.ana.memberId}`);
+    let arrive = () => {};
+    server.next = [new Promise((done) => { arrive = () => done(null); })];
+    await send("One");
+    await cleanup();
+    await openList();
+    expect(line()).toBeNull();
+    arrive();
+    await settle();
+    await again();
+    expect(page()).toContain("You: One");
+    expect(line()).toBeNull();
+    expect({ ...sessionStorage }).toEqual({});
+  });
+
+  it("leads to a message that got no answer, and says so as soon as that is clear", async () => {
+    const chatId = await talk();
+    await open(`id=${chatId}`);
+    let fail = () => {};
+    server.next = [new Promise((done) => { fail = () => done("lost"); })];
+    await send("One");
+    await cleanup();
+    await openList();
+    fail();
+    await settle();
+    expect(line()).toBe("We can’t tell yet if a message of yours arrived. We keep trying while its chat is open.");
+    expect(document.querySelector(`a[href="/pilot/inbox/chat?id=${chatId}"]`)?.textContent).toBe("Open that chat");
+    await follows("Open that chat");
+    expect(await atAna(chatId)).toEqual(["One"]);
+  });
+
+  it("promises nothing for one that waits for the person's word", async () => {
+    await open(`id=${await talk()}`);
+    server.next = [refusal("SAFETY_SLOW_DOWN")];
+    await send("One");
+    await cleanup();
+    await openList();
+    expect(line()).toBe("A message of yours waits for you. Open its chat to see why.");
+    await cleanup();
+    await open(`with=${(await server.world.join()).memberId}`);
+    server.next = ["lost"];
+    await send("Hello");
+    await cleanup();
+    await openList();
+    expect(line()).toBe("Messages in 2 chats are not settled. Open each to see why.");
+  });
+
+  it("has nothing to say about a message that arrived, also when the chat couldn't show it any more", async () => {
+    await open(`id=${await talk()}`);
+    server.nextRead = [0, 1].map(() => new Response("<html>", { status: 502 }));
+    await send("One");
+    expect(outgoing()).toEqual(["You: One"]);
+    await cleanup();
+    await openList();
+    expect(line()).toBeNull();
   });
 });

@@ -1,11 +1,11 @@
-import { act } from "react";
+import { act, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { INBOX_PAGE } from "@/domains/pilot/inbox/port";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click, mount } from "@/test/render";
 
-import { alertText, button, pretendInbox, run, settle, statusText, write, type PretendInbox } from "./inbox-test-helpers";
+import { alertText, button, pressInSheet, pretendInbox, run, settle, statusText, write, type PretendInbox } from "./inbox-test-helpers";
 import { MyInbox } from "./my-inbox";
 
 const route = vi.hoisted(() => ({ query: "", push: vi.fn() }));
@@ -40,6 +40,17 @@ const failure = () => new Response("<html>", { status: 502 });
 /** Ana and Bo follow each other, so what they write is no request. */
 const friends = async () => { await server.world.follow(server.ana, server.bo); await server.world.follow(server.bo, server.ana); };
 
+/** The clock of the page, once it is there. */
+async function openWithClock(view: "chats" | "requests" = "chats") {
+  route.query = view === "requests" ? "view=requests" : "";
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  await mount(<MyInbox />);
+  await wait(100);
+  return wait;
+}
+const people = async (count: number) => { for (let n = 0; n < count; n += 1) await server.world.openChat(await server.world.join({ displayName: `Person ${n}` }), server.bo); };
+
 describe("who the page is for", () => {
   it("sends a visitor to sign in, and reads nothing", async () => {
     server.signedIn = null;
@@ -55,6 +66,14 @@ describe("who the page is for", () => {
     const page = await open();
     expect([...page.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual([href]);
     expect(page.querySelectorAll("p")).toHaveLength(1);
+  });
+
+  it("opens as soon as that person has joined", async () => {
+    server.signedIn = await server.world.addAccount();
+    await open();
+    await server.world.join({ accountId: server.signedIn });
+    await comeBack();
+    expect(document.body.textContent).toContain("No chats yet");
   });
 
   it("says once that the part is not ready", async () => {
@@ -129,8 +148,17 @@ describe("chats", () => {
     expect(rows()[0]).toMatch(/^Former member.*This message was removedYou can’t write here now$/);
   });
 
+  it("asks for no answer to a message that its writer took back", async () => {
+    const { messageId } = await write(server.world, server.bo, server.ana, "Hello");
+    await open();
+    expect(rows()[0]).toContain("Waiting for an answer");
+    await run(server.world, server.bo, { kind: "delete", messageId });
+    await comeBack();
+    expect(rows()[0]).toMatch(/This message was removed$/);
+  });
+
   it("reads further down, says who came first there, and keeps no chat twice", async () => {
-    for (let n = 0; n < INBOX_PAGE + 2; n += 1) await server.world.openChat(await server.world.join({ displayName: `Person ${n}` }), server.bo);
+    await people(INBOX_PAGE + 2);
     await open();
     expect(rows()).toHaveLength(INBOX_PAGE);
     await press("Show earlier chats");
@@ -141,6 +169,31 @@ describe("chats", () => {
     expect(rows()).toHaveLength(INBOX_PAGE + 2);
   });
 
+  it("keeps a chat once that has moved from one page to the next in between", async () => {
+    await people(INBOX_PAGE + 2);
+    const reader = server.world.reader(server.bo.accountId);
+    const first = await reader.read({ view: "chats" });
+    if (!first.ok) throw new Error(first.refusal);
+    const second = await reader.read({ view: "chats", after: first.value.next! });
+    if (!second.ok) throw new Error(second.refusal);
+    await open();
+    server.nextRead = [Response.json({ ...second.value, rows: [first.value.rows.at(-1), ...second.value.rows] })];
+    await press("Show earlier chats");
+    expect(rows()).toHaveLength(INBOX_PAGE + 2);
+  });
+
+  it("says at the end of the list when what comes after it can't be read, with the way to try again there", async () => {
+    await people(INBOX_PAGE + 2);
+    await open();
+    server.nextRead = [failure()];
+    await press("Show earlier chats");
+    expect(document.querySelector("ul")!.compareDocumentPosition(document.querySelector('[role="alert"]')!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(document.activeElement).toBe(button("Try again"));
+    await press("Try again");
+    expect(rows()).toHaveLength(INBOX_PAGE + 2);
+    expect(document.activeElement?.textContent).toMatch(/^Person 1\D/);
+  });
+
   it("keeps the list when it can't be read again, says so, and tries again", async () => {
     await friends();
     await write(server.world, server.ana, server.bo, "Still here");
@@ -149,29 +202,48 @@ describe("chats", () => {
     await comeBack();
     expect(alertText()).toMatch(/couldn’t load this.*may be old/);
     expect(rows()[0]).toContain("Still here");
+    server.nextRead = [failure()];
+    await press("Try again");
+    expect(document.activeElement).toBe(button("Try again"));
     await press("Try again");
     expect(alertText()).toBeNull();
+    expect(document.activeElement).toBe(document.querySelector("li"));
   });
 
   it("asks for new messages by itself, slower when nobody touches the page, and not in a hidden tab", async () => {
     await friends();
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-    await mount(<MyInbox />);
-    await wait(100);
+    const wait = await openWithClock();
     await write(server.world, server.ana, server.bo, "Are you there?");
     expect(rows()).toEqual([]);
     await wait(10_000);
     expect(rows()[0]).toContain("Are you there?");
+    expect(tab("Chats").textContent).toBe("Chats1 with new messages");
     await wait(150_000);
     const before = server.reads.length;
     await wait(50_000);
     expect(server.reads.length - before).toBeLessThanOrEqual(2);
+    // Whoever touches the page again is back.
+    const rested = server.reads.length;
+    await act(async () => { window.dispatchEvent(new Event("pointerdown")); });
+    await wait(100);
+    expect(server.reads.length).toBeGreaterThan(rested);
     vi.spyOn(document, "hidden", "get").mockReturnValue(true);
     await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
     const hidden = server.reads.length;
     await wait(600_000);
     expect(server.reads).toHaveLength(hidden);
+  });
+
+  it("asks nothing any more after the page was left, also when an answer was on its way then", async () => {
+    const wait = await openWithClock();
+    let arrive = () => {};
+    server.nextRead = [0, 1].map(() => new Promise((done) => { arrive = ((before) => () => { before(); done(null); })(arrive); }));
+    await wait(10_500);
+    await cleanup();
+    const left = server.reads.length;
+    arrive();
+    await wait(120_000);
+    expect(server.reads).toHaveLength(left);
   });
 });
 
@@ -194,9 +266,10 @@ describe("requests", () => {
       .toEqual([`/pilot/people?id=${cai.memberId}`, `/pilot/wines?id=${wine.wineId}&edition=${wine.editionId}`]);
   });
 
-  it("goes to the chat after a yes", async () => {
+  it("goes to the chat after a yes, and asks nothing more until it is there", async () => {
     await open("requests");
     await press("Say yes to Ana");
+    expect([button("Say yes").disabled, button("Say no").disabled]).toEqual([true, true]);
     const { command } = server.sent[0];
     expect(command).toEqual({ kind: "accept", chatId: expect.any(String) });
     expect(route.push).toHaveBeenCalledWith(`/pilot/inbox/chat?id=${"chatId" in command ? command.chatId : ""}`);
@@ -236,7 +309,7 @@ describe("requests", () => {
     expect(route.push).not.toHaveBeenCalled();
   });
 
-  it("reads nothing by itself while a sheet is open on a request, so the sheet stays", async () => {
+  it("keeps a request that is gone for as long as a sheet is open on it", async () => {
     await open("requests");
     await server.world.close(server.ana.accountId);
     const sheet = document.createElement("dialog");
@@ -247,6 +320,77 @@ describe("requests", () => {
     sheet.remove();
     await comeBack();
     expect(rows()).toEqual([]);
+  });
+
+  it.each(["opened before the read", "opened while the read was on its way"])("keeps a report that somebody writes when its request goes, %s", async (when) => {
+    const wait = await openWithClock("requests");
+    const report = async () => { await click(button("Report")); await wait(500); };
+    let arrive = () => {};
+    if (when.endsWith("way")) server.nextRead = [0, 1].map(() => new Promise((done) => { arrive = ((before) => () => { before(); done(null); })(arrive); }));
+    else await report();
+    await wait(10_000);
+    if (when.endsWith("way")) await report();
+    await server.world.close(server.ana.accountId);
+    arrive();
+    await wait(25_000);
+    expect([rows().length, document.querySelectorAll("dialog[open]").length]).toEqual([1, 1]);
+    await act(async () => [...document.querySelectorAll<HTMLElement>("dialog[open] button")].find((one) => one.textContent === "Not now")!.click());
+    await wait(11_000);
+    expect(rows()).toEqual([]);
+  });
+
+  it("brings no answered request back from a read that was on its way", async () => {
+    const wait = await openWithClock("requests");
+    const old = await server.world.reader(server.bo.accountId).read({ view: "requests" });
+    if (!old.ok) throw new Error(old.refusal);
+    let arrive = () => {};
+    const late = new Promise<Response>((done) => { arrive = () => done(Response.json(old.value)); });
+    server.nextRead = [late.then((answer) => answer.clone()), late.then((answer) => answer.clone())];
+    await wait(10_000);
+    await click(button("Say no to Ana"));
+    await wait(500);
+    await click(button("Say no"));
+    await wait(100);
+    expect(rows()).toEqual([]);
+    arrive();
+    await wait(100);
+    expect(rows()).toEqual([]);
+  });
+
+  it("goes on to the requests behind the first page once all of that are answered", async () => {
+    for (let n = 0; n < INBOX_PAGE; n += 1) await write(server.world, await server.world.join({ displayName: `Person ${n}` }), server.bo, "Hello");
+    await open("requests");
+    expect(rows()).toHaveLength(INBOX_PAGE);
+    for (let n = INBOX_PAGE - 1; n >= 0; n -= 1) {
+      await click(button("Say no to"));
+      await press("Say no");
+    }
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toMatch(/^Ana/);
+  });
+
+  it("shows no chat with a yes and a no while the requests are not read yet", async () => {
+    await friends();
+    await write(server.world, server.bo, await server.world.join({ displayName: "Cai" }), "Hello");
+    const requests = await server.world.reader(server.bo.accountId).read({ view: "requests" });
+    function Tab() {
+      const [, draw] = useState(0);
+      turn = () => draw((count) => count + 1);
+      return <MyInbox />;
+    }
+    let turn = () => {};
+    await mount(<Tab />);
+    await settle();
+    expect(rows()).toHaveLength(1);
+    let arrive = () => {};
+    server.nextRead = [new Promise((done) => { arrive = () => done(Response.json(requests.ok ? requests.value : null)); })];
+    route.query = "view=requests";
+    await act(async () => turn());
+    await settle();
+    expect(rows()).toEqual([]);
+    arrive();
+    await settle();
+    expect(rows()[0]).toMatch(/^Ana/);
   });
 
   it("takes nobody to a chat who went somewhere else before the answer", async () => {
@@ -261,10 +405,23 @@ describe("requests", () => {
     expect(route.push).not.toHaveBeenCalled();
   });
 
-  it("offers to report the message and to block its writer", async () => {
+  it("reports the message itself, and takes the request away with a block of its writer", async () => {
     await open("requests");
-    expect(button("Report")).toBeTruthy();
-    expect(button("Block or mute")).toBeTruthy();
+    const answer = await server.world.reader(server.bo.accountId).read({ view: "requests" });
+    await press("Report");
+    await click(document.querySelector("dialog[open] input[type=radio]")!);
+    await pressInSheet("Send report");
+    expect(server.safety).toMatchObject([{ kind: "report", item: { kind: "message", id: answer.ok && answer.value.rows[0].last?.messageId } }]);
+    await pressInSheet("Close");
+    await press("Block or mute");
+    await pressInSheet("Block");
+    await server.world.block(server.bo, server.ana);
+    expect(rows()).toHaveLength(1);
+    await pressInSheet("Close");
+    expect(server.safety.at(-1)).toEqual({ kind: "block", memberId: server.ana.memberId });
+    expect(rows()).toEqual([]);
+    expect(document.activeElement?.textContent).toBe("They are blocked, and their message is out of your inbox.");
+    expect(tab("Requests").textContent).toBe("Requests");
   });
 
   it("does nothing for a press right after the list has moved", async () => {

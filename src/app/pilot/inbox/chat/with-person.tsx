@@ -14,8 +14,9 @@ import { stops, Stopped } from "../stopped";
 import { useRecheckOnce } from "../use-inbox-list";
 import { Composer } from "./composer";
 import styles from "./chat.module.css";
+import { isUnsent } from "./outbox";
 import { OutgoingList } from "./outgoing-list";
-import { useOutbox } from "./use-outbox";
+import { useKeptFromLoss, useOutbox } from "./use-outbox";
 
 /** A first message to a person. When there is a chat with them already, this is the way to it. */
 export function WithPerson({ memberId, accountId, check }: { memberId: string; accountId: string; check: unknown }) {
@@ -27,6 +28,7 @@ export function WithPerson({ memberId, accountId, check }: { memberId: string; a
   const [chatId, setChatId] = useState<string | null>(null);
   const outbox = useOutbox(accountId, `with=${memberId}`, (sent) => (sent ? setChatId(sent.chatId) : setTries((count) => count + 1)));
   const { moveTo } = outbox;
+  useKeptFromLoss(isUnsent(outbox) && (found !== null || problem?.code === "INBOX_NOT_FOUND"));
   // What was typed here, or not sent, goes along.
   useEffect(() => {
     if (chatId === null) return;
@@ -70,7 +72,7 @@ export function WithPerson({ memberId, accountId, check }: { memberId: string; a
   return (
     <div className={styles.chat}>
       <h2 className={styles.name}>{other.state === "member" ? <Link href={`/pilot/people?id=${memberId}`} prefetch={false} className={`${styles.person} focus-ring`}><bdi>{name}</bdi> <span className={styles.handle}>@{other.handle}</span></Link> : name}</h2>
-      <OutgoingList {...outbox} canSend={message !== "wait"} canWrite={message !== "wait"} />
+      <OutgoingList {...outbox} canSend={message !== "wait"} canWrite={message !== "wait"} takesPhotos={message === "at_once"} />
       {/* The chat begins with one message, and the page goes there as soon as it has arrived. */}
       {outbox.entries.length > 0 ? null : message === "wait" ? <p className="text-control">They haven’t answered your first message yet.</p>
         : <Composer mode={message} name={name} accountId={accountId} to={{ kind: "member", memberId }} draft={outbox.draft} write={outbox.write} post={outbox.post} />}
