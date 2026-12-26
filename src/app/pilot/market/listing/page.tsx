@@ -1,8 +1,18 @@
 import type { Metadata } from "next";
-import { NotReadyPage } from "../../shell/not-ready-page";
+
+import styles from "../../service/pilot-flow.module.css";
+import { OneListing } from "../one-listing";
 
 export const metadata: Metadata = { title: "Listing" };
 
-export default function ListingPage() {
-  return <NotReadyPage title="Listing" />;
+export default async function ListingPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const { id } = await searchParams;
+  return (
+    <main className={styles.flow}>
+      <div className={`${styles.content} ${styles.prose}`}>
+        <header className={styles.pageHead}><h1 className="font-serif">Listing</h1></header>
+        <OneListing listingId={typeof id === "string" ? id : null} />
+      </div>
+    </main>
+  );
 }

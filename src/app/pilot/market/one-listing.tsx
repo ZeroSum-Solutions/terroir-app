@@ -1,0 +1,87 @@
+"use client";
+
+import { MARKET_TERMS, marketQuerySchema, type MarketRead } from "@/domains/pilot/market/port";
+
+import { ReportThis } from "./held-words";
+import { Loaded } from "./market-answers";
+import { AppLink, COLLECTION, MARKET, PersonName, WineHead } from "./market-parts";
+import { historyWords, priceWords, stateWords } from "./market-words";
+import { SignedInOnly } from "./signed-in-only";
+import { useMarketRead } from "./use-market-read";
+
+export type Listing = MarketRead<"listing">;
+
+/** One listing, for a member who may want the bottle and for the member who sells it. */
+export function OneListing({ listingId }: { listingId: string | null }) {
+  if (!marketQuerySchema.safeParse({ view: "listing", id: listingId }).success || listingId === null) {
+    return <div className="grid justify-items-start gap-md"><p className="text-body-lg">This address doesn’t name a listing.</p><AppLink primary href={MARKET}>See all listings</AppLink></div>;
+  }
+  return (
+    <SignedInOnly hasFields why="Listings are for members. Sign in to see this one.">
+      {(accountId, check) => <Shown key={listingId} accountId={accountId} listingId={listingId} check={check} />}
+    </SignedInOnly>
+  );
+}
+
+function Shown({ accountId, listingId, check }: { accountId: string; listingId: string; check: number }) {
+  const found = useMarketRead({ view: "listing", id: listingId }, accountId, check);
+  return (
+    <Loaded of={found} elsewhere={<AppLink href={MARKET}>See all listings</AppLink>}>
+      {(listing) => (
+        <article className="grid gap-xl">
+          <Bottle listing={listing} />
+          <Past listing={listing} />
+          <section aria-labelledby="terms" className="grid justify-items-start gap-xs">
+            <h2 id="terms" className="font-serif text-subheading font-bold">How a sale works</h2>
+            <p className="text-control">{MARKET_TERMS.words}</p>
+            {listing.own ? null : <div className="-ml-sm"><ReportThis item={{ kind: "listing", id: listingId }} accountId={accountId} /></div>}
+          </section>
+        </article>
+      )}
+    </Loaded>
+  );
+}
+
+function Bottle({ listing }: { listing: Listing }) {
+  const { wine, sizeMl, price, seller, note, own, state } = listing;
+  return (
+    <div className="grid justify-items-start gap-md">
+      <WineHead wine={wine} sizeMl={sizeMl} />
+      <div>
+        <p className="font-serif text-heading-sm font-bold tabular-nums">{price ? priceWords(price) : "No price given"}</p>
+        <p className="text-control text-ink-soft empty:hidden">{price ? `What ${own ? "you ask" : "the seller asks"}. Terroir doesn’t check it.` : state === "open" ? `${own ? "You wait" : "The seller waits"} for offers.` : null}</p>
+      </div>
+      {own ? null : <div><p className="text-control text-ink-soft">Offered by</p><PersonName person={seller} /><p className="text-control">{stateWords(listing)}</p></div>}
+      {note === null ? null : <div><h2 className="font-serif text-subheading font-bold">{own ? "Your note" : "The seller’s note"}</h2><p className="mt-xs whitespace-pre-line wrap-anywhere text-control">{note}</p></div>}
+      {wine ? <AppLink href={`/pilot/wines?${new URLSearchParams({ id: wine.wineId, ...(wine.editionId && { vintage: wine.editionId }) })}`}>See the wine’s page</AppLink> : own ? <AppLink href={COLLECTION}>Go to your collection</AppLink> : null}
+    </div>
+  );
+}
+
+function Past({ listing: { history, own, state, seller } }: { listing: Listing }) {
+  const isOwn = own !== null;
+  const readers = state === "open" && seller.state === "member" ? "Members read it like this."
+    : own?.outcome === "finished" && seller.state === "member" ? "Only you and the buyer can still read this." : own?.outcome ? "Only you can still read this." : null;
+  return (
+    <section aria-labelledby="past">
+      <h2 id="past" className="font-serif text-subheading font-bold">Where the bottle has been</h2>
+      {isOwn && history.length > 0 && readers ? <p className="text-control text-ink-soft">{readers}</p> : null}
+      {history.length > 0 ? (
+        <ol className="mt-sm grid gap-sm">
+          {history.map((entry, index) => {
+            const { said, title, date, who, details } = historyWords(entry);
+            return (
+              // What Terroir recorded has a full edge, and what the seller says a dashed one, so they never look the same, also without colour.
+              <li key={index} className={`rounded-r-md border-l-4 bg-surface px-md py-sm ${said ? "border-dashed border-edge" : "border-mark"}`}>
+                <p className="text-body-sm text-ink-soft">{date} · {who}</p>
+                <h3 className="text-body-lg font-semibold">{title}</h3>
+                {details.map((words, line) => <p key={line} className="whitespace-pre-line wrap-anywhere text-control">{words}</p>)}
+              </li>
+            );
+          })}
+        </ol>
+      ) : <p className="mt-xs text-control">{isOwn ? "You show no history of this bottle." : state === "ended" ? "No history of this bottle is shown here."
+        : `The seller shows no history of this bottle. There may still be something to know.`}</p>}
+    </section>
+  );
+}
