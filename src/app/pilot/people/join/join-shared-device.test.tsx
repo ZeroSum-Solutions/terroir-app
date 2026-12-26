@@ -2,7 +2,9 @@ import { act, createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PEOPLE_REFUSALS } from "@/domains/pilot/people/port";
+import { sessionCount } from "@/lib/pilot/page-account";
 import { cleanup, click, mount } from "@/test/render";
+import { useSignedInAccount } from "../../account/use-signed-in-account";
 import { backToTab, button, field, fill, installPeopleServer, later, refusal, said, send, server, sessionChanged, visible } from "../people.test-helper";
 import JoinPage from "./page";
 
@@ -84,7 +86,7 @@ describe("what one person typed", () => {
     await act(async () => { window.dispatchEvent(new Event("online")); });
     expect(typed(page)).toBe("");
     expect(visible(page)).toContain("Not you? Sign out first");
-    expect(said(page)).toEqual([PEOPLE_REFUSALS[code].message]);
+    expect(said(page)).toEqual([]);
   });
 
   it("does not stay in the tab after a clear answer, after leaving the page, or once it is cleared", async () => {
@@ -133,51 +135,83 @@ describe("what one person was told", () => {
     }
   });
 
-  it("is off the screen while it is checked who came back to the tab", async () => {
+  it("is off the screen as soon as someone comes back to the tab", async () => {
     const page = await open({ signedIn: true });
     await send(page);
     expect(said(page)).toEqual(["You've joined Terroir."]);
-    const answer = later();
-    server.onRead = async (reply) => { await answer.wait; return reply(); };
+    server.onRead = () => new Promise(() => {});
     await backToTab();
-    expect(visible(page)).not.toContain("You've joined Terroir.");
+    expect(said(page)).toEqual(["Checking your account…"]);
+  });
+
+  it("waits, when the answer comes after a return to the tab, until it is known who came", async () => {
+    const page = await open({ signedIn: true });
+    const answer = later(), read = later();
+    server.onSend = async (reply) => { const done = await reply(); await answer.wait; return done; };
+    await send(page);
+    server.onRead = async (reply) => { await read.wait; return reply(); };
+    await backToTab();
     await answer.release();
+    expect(visible(page)).not.toContain("You've joined Terroir.");
+    await read.release();
     expect(said(page)).toEqual(["You've joined Terroir."]);
   });
 
-  it("goes with the person it was for, and never to a third one", async () => {
-    const page = await open({ signedIn: false });
-    await signIn();
-    await send(page);
-    expect(said(page)).toEqual([PEOPLE_REFUSALS.PEOPLE_ALREADY_SIGNED_IN.message]);
-    await signIn();
-    await sessionChanged();
-    expect(visible(page)).toContain("Joining isn't finished for this account.");
-    expect(said(page)).toEqual([]);
-  });
-
-  it("goes when nobody had read yet who is here, and someone else signs in", async () => {
-    const page = await open({ signedIn: false });
-    await signIn();
+  it("is told to the person who joined, also when the page can't be read again", async () => {
+    const page = await open({ signedIn: true });
     server.onRead = lost;
     await send(page);
+    expect(said(page)).toEqual(["You've joined Terroir.", expect.stringContaining("Check the connection")]);
+  });
+
+  /** The shell reads who is here too, on every page. */
+  function Shell() { useSignedInAccount(); return <JoinPage />; }
+  it("is told to someone else also when the shell finds out first that they are here", async () => {
     await signIn();
-    await sessionChanged();
-    expect(visible(page)).not.toContain(PEOPLE_REFUSALS.PEOPLE_ALREADY_SIGNED_IN.message);
+    const page = await mount(<Shell />);
+    fill(page, FILLED);
+    await signIn();
+    const slow = later();
+    server.onRead = async (reply) => { await slow.wait; return reply(); };
+    await send(page);
+    await slow.release();
+    expect(visible(page)).toContain("Joining isn't finished for this account.");
+    expect(said(page)).toEqual([PEOPLE_REFUSALS.ACCOUNT_CHANGED.message]);
+  });
+
+  it.each([
+    ["the page is told", true, sessionChanged], ["they come back to the tab", true, backToTab],
+    ["the page is told, and nobody had read who is here", false, sessionChanged], ["they come back to the tab, and nobody had read who is here", false, backToTab],
+  ] as const)("never reaches a third person: %s", async (_, answered, finds) => {
+    const page = await open({ signedIn: false });
+    await signIn();
+    if (!answered) server.onRead = lost;
+    await send(page);
+    expect(said(page)[0]).toBe(PEOPLE_REFUSALS.PEOPLE_ALREADY_SIGNED_IN.message);
     server.onRead = (reply) => reply();
-    await click(button(page, "Try again"));
+    await signIn();
+    await finds();
     expect(visible(page)).toContain("Joining isn't finished for this account.");
     expect(said(page)).toEqual([]);
   });
 
-  it("goes when their account was turned off and someone else signs in", async () => {
+  it.each([["the page is told", sessionChanged], ["they come back to the tab", backToTab]])("goes when an account was turned off and someone else signs in: %s", async (_, finds) => {
     server.onRead = async () => refusal("SETUP_ACTOR_DISABLED");
     const page = await open({ signedIn: true });
     expect(visible(page)).toContain("This account is turned off");
     server.onRead = () => new Promise(() => {});
     await signIn();
-    await sessionChanged();
+    await finds();
     expect(visible(page)).not.toContain("This account is turned off");
+  });
+
+  it("leaves the other tabs of the one who is signed in alone, because nothing changed for them", async () => {
+    const page = await open({ signedIn: false });
+    await signIn();
+    const before = sessionCount();
+    await send(page);
+    expect(said(page)).toEqual([PEOPLE_REFUSALS.PEOPLE_ALREADY_SIGNED_IN.message]);
+    expect(sessionCount()).toBe(before);
   });
 
   it("goes when a visitor who was already signed in signs out", async () => {
@@ -215,6 +249,20 @@ describe("what one person was told", () => {
     await answer.release();
     expect(visible(page)).toContain("Joining isn't finished for this account.");
     expect(said(page)).toEqual([]);
+  });
+
+  it("does not take the focus back when the connection returns", async () => {
+    const other = document.body.appendChild(document.createElement("input"));
+    const page = await open({ signedIn: false });
+    await signIn();
+    server.onRead = lost;
+    await send(page);
+    expect(document.activeElement?.textContent).toBe(PEOPLE_REFUSALS.PEOPLE_ALREADY_SIGNED_IN.message);
+    other.focus();
+    server.onRead = (reply) => reply();
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(document.activeElement).toBe(other);
+    other.remove();
   });
 
   it("takes the focus once, and not again on each return to the tab", async () => {
@@ -255,11 +303,8 @@ describe("a request", () => {
 
   it("offers to try again when someone else signs in and there is no answer about them", async () => {
     const page = await open({ signedIn: true });
-    await send(page);
-    expect(said(page)).toEqual(["You've joined Terroir."]);
     server.onRead = lost;
     await sessionChanged();
     expect(button(page, "Try again")).toBeTruthy();
-    expect(visible(page)).not.toContain("You've joined Terroir.");
   });
 });

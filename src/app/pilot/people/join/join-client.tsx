@@ -7,7 +7,6 @@ import { flushSync } from "react-dom";
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import type { MyProfile } from "@/domains/pilot/people/port";
 import { guarded } from "@/lib/pilot/guarded-link";
-import { recheckAccount } from "@/lib/pilot/page-account";
 import { useSignedInAccount } from "../../account/use-signed-in-account";
 import { HeldScreen } from "../../setup/held-screen";
 import { CARD, PRIMARY_LINK } from "../../setup/setup-api";
@@ -25,8 +24,7 @@ export function JoinClient() {
 
   /** The page and the shell both read again, so the new workspace shows everywhere at once. */
   function joined(outcome: "joined" | "already_joined") {
-    page.done(outcome === "joined" ? "You've joined Terroir." : "You had already joined, so nothing in this form was saved.");
-    recheckAccount();
+    page.done(outcome === "joined" ? "You've joined Terroir." : "You had already joined, so nothing in this form was saved.", { everywhere: true });
   }
   const form = { cleared, onJoined: joined, onSomeoneElse: page.someoneElse, onSend: page.unsay };
 
@@ -36,20 +34,22 @@ export function JoinClient() {
   // What was typed can be cleared only where there is a form.
   const clear = me.state === "joined" ? undefined : () => setCleared((value) => value + 1);
   return (
-    <HeldScreen held={page.held} onRetry={page.checkAgain} onClear={clear}>
-      <div className="grid gap-lg">
-        <SaidLine said={said} />
-        {me.state === "joined" ? <Welcome profile={me.profile} arrived={said?.tone === "ok"} /> : <>
-          <div className="grid gap-xs text-control">
-            <SignedInAs accountId={me.accountId} />
-            <p>{me.marked
-              ? "Joining isn't finished for this account. Pick a handle and finish here."
-              : "Join with this account. Your restaurant and your access to it stay as they are."}</p>
+    <div className="grid gap-lg">
+      <SaidLine said={said} />
+      <HeldScreen held={page.held} onRetry={page.checkAgain} onClear={clear}>
+        {me.state === "joined" ? <Welcome profile={me.profile} arrived={said?.tone === "ok"} /> : (
+          <div className="grid gap-lg">
+            <div className="grid gap-xs text-control">
+              <SignedInAs accountId={me.accountId} />
+              <p>{me.marked
+                ? "Joining isn't finished for this account. Pick a handle and finish here."
+                : "Join with this account. Your restaurant and your access to it stay as they are."}</p>
+            </div>
+            <JoinForm key={me.accountId} account={me.accountId} {...form} />
           </div>
-          <JoinForm key={me.accountId} account={me.accountId} {...form} />
-        </>}
-      </div>
-    </HeldScreen>
+        )}
+      </HeldScreen>
+    </div>
   );
 }
 
