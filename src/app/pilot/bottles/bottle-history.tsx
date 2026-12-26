@@ -5,15 +5,18 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { ActionDialog } from "@/components/action-dialog";
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
-import { bottleIdSchema, type BottleVintage, type HistoryEntry, type OwnBottle } from "@/domains/pilot/bottles/port";
+import { bottleIdSchema, type BottleState, type BottleVintage, type HistoryEntry, type OwnBottle } from "@/domains/pilot/bottles/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 
 import { useOnClear } from "../setup/setup-api";
 import { ClaimForm, DOUBT, RISK, type ClaimEntry } from "./claim-form";
 import { HistoryLine } from "./history-line";
-import { newestLines, placeWords, saidWords, stateWords, vintageWords } from "./history-words";
+import { newestLines, placeWords, stateWords, vintageWords } from "./history-words";
+import { takeBackQuestion, undoOf, undoQuestion, type LineQuestion } from "./line-question";
 import { RecordsDownload } from "./records-download";
 import { Failed, SignedInOnly } from "./signed-in-only";
+import { stockActions } from "./stock-check";
+import { StockPanel, type StockAsked } from "./stock-panel";
 import { ToCollection } from "./to-collection";
 import { useBottleCommand } from "./use-bottle-command";
 import { useBottlePages } from "./use-bottle-pages";
@@ -50,22 +53,26 @@ const nowOf = (rows: readonly HistoryEntry[], entryId: string): ClaimEntry | nul
 function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: string; bottleId: string; check: number; cleared: number; onOpen: (isOpen: boolean) => void }) {
   const { held, task, problem, read, now } = useBottlePages({ view: "bottle", id: bottleId }, accountId, check);
   const heading = useRef<HTMLHeadingElement>(null), list = useRef<HTMLOListElement>(null), retry = useRef<HTMLButtonElement>(null);
-  const adding = useRef<HTMLButtonElement>(null), correcting = useRef<HTMLButtonElement>(null), refused = useRef<HTMLParagraphElement>(null), unsure = useRef<HTMLParagraphElement>(null);
+  const adding = useRef<HTMLButtonElement>(null), acting = useRef<HTMLButtonElement>(null), correcting = useRef<HTMLButtonElement>(null), refused = useRef<HTMLParagraphElement>(null), unsure = useRef<HTMLParagraphElement>(null);
   const goOn = useGoOn(list, retry, task !== null);
-  /** The line that is being changed, "new" for one to add, "year" for the vintage, or null when no form is open. */
+  /** The line that is being changed, "new" for one to add, "year" for the vintage, or null when none of these forms is open. */
   const [form, setForm] = useState<ClaimEntry | "new" | "year" | null>(null);
   /** A vintage that was corrected after `held` was read. It is on screen at once, also when nothing newer can be read. */
   const [corrected, setCorrected] = useState<{ vintage: BottleVintage; held: typeof held } | null>(null);
-  /** The line that the person is asked about. */
-  const [leaving, setLeaving] = useState<ClaimEntry | null>(null);
+  /** What is being recorded of the bottle itself. */
+  const [stock, setStock] = useState<StockAsked | null>(null);
+  /** Whether a part of the last one was saved when the rest was refused: finishing takes up to three commands. */
+  const [isPart, setPart] = useState(false);
+  /** What the person is asked about one line. */
+  const [question, setQuestion] = useState<LineQuestion | null>(null);
   /** How the last question ended, and the line where the reader goes on once it is on screen. */
   const [said, setSaid] = useState<{ words: string; entryId: string | null } | null>(null);
-  const save = useBottleCommand(accountId), back = useBottleCommand(accountId), year = useBottleCommand(accountId);
+  const save = useBottleCommand(accountId), back = useBottleCommand(accountId), take = useBottleCommand(accountId), year = useBottleCommand(accountId);
   const isUnsure = back.problem?.code === "unknown";
   /** Also when the form went before its answer came. */
   const doubt = form !== null ? null : save.problem?.code === "unknown" ? DOUBT : year.problem?.code === "unknown" ? YEAR_DOUBT : null;
   /** The same for one that was refused then. A form says it itself. */
-  const missed = form !== null ? undefined : [save, year].find(({ problem: late }) => late !== null && late.code !== "unknown")?.problem?.words;
+  const missed = form !== null || stock !== null ? undefined : [save, year].find(({ problem: late }) => late !== null && late.code !== "unknown")?.problem?.words;
 
   /** "Try again" goes while the list is read, so the reader waits at the end of it. */
   const beforeRetry = () => ((list.current?.lastElementChild as HTMLElement | null | undefined) ?? heading.current)?.focus({ preventScroll: true });
@@ -86,46 +93,50 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
   // A refusal closes the question, and the focus goes back to its button, which may be far from the reason or gone.
   useEffect(() => {
     if (!back.problem) return;
-    const reason = leaving === null ? refused.current : unsure.current;
+    const reason = question === null ? refused.current : unsure.current;
     reason?.focus({ preventScroll: true });
     reason?.scrollIntoView?.({ block: "center" });
-  }, [leaving, back.problem]);
+  }, [question, back.problem]);
 
   /** One question at a time, and nothing more about the one before. */
-  function ask(about: { form: ClaimEntry | "new" | "year" } | { leaving: ClaimEntry }) {
+  function ask(about: { form: ClaimEntry | "new" | "year" } | { question: LineQuestion } | { stock: StockAsked }) {
     setSaid(null);
-    for (const command of [save, back, year]) command.reset();
-    if ("form" in about) setForm(about.form); else setLeaving(about.leaving);
+    for (const command of [save, back, take, year]) command.reset();
+    if ("form" in about) setForm(about.form); else if ("stock" in about) setStock(about.stock); else setQuestion(about.question);
   }
   /** What had the focus goes, so the reader goes on at the line that they were on. */
-  function goBackTo(entry: typeof form) {
-    setTimeout(() => { if (document.activeElement === document.body) ((entry && typeof entry === "object" ? lineOf(list.current, entry.entryId) : entry === "year" ? correcting.current : null) ?? adding.current)?.focus(); });
+  function goBackTo(entry: HistoryEntry | "new" | "year" | "stock" | null) {
+    setTimeout(() => {
+      if (document.activeElement !== document.body) return;
+      ((entry && typeof entry === "object" ? lineOf(list.current, entry.entryId) : entry === "stock" ? acting.current : entry === "year" ? correcting.current : null) ?? adding.current)?.focus();
+    });
   }
   function close() {
     setForm(null);
-    const own = form === "year" ? year : save;
+    const own = form === "year" ? year : form !== null ? save : null;
     // Its form has said this. A refusal that comes after it is news.
-    if (own.problem && own.problem.code !== "unknown") own.reset();
-    if (save.problem?.code === "unknown" || year.problem?.code === "unknown") void read("all");
-    goBackTo(form);
+    if (own?.problem && own.problem.code !== "unknown") own.reset();
+    setStock(null);
+    if ([save, take, year].some((command) => command.problem?.code === "unknown")) void read("all");
+    goBackTo(stock ? "stock" : form);
   }
-  function keep() {
-    setLeaving(null);
+  function keep({ entry, doubt: words }: LineQuestion) {
+    setQuestion(null);
     if (isUnsure) {
-      setSaid({ words: "We don’t know if that was taken back. Look at the line once the list has loaded.", entryId: null });
+      setSaid({ words, entryId: null });
       void read("all");
     }
     back.reset();
-    goBackTo(leaving);
+    goBackTo(entry);
   }
-  async function takeBack({ entryId }: ClaimEntry) {
-    const receipt = await back.send({ kind: "take_back_claim", bottleId, entryId });
-    if (receipt) setSaid({ words: "You took it back. It stays in the history.", entryId });
-    if (receipt || !back.isUnknown()) setLeaving(null);
+  async function answer({ command, done, goOnAt }: LineQuestion) {
+    const receipt = await back.send(command);
+    if (receipt) setSaid({ words: done, entryId: goOnAt(receipt) });
+    if (receipt || !back.isUnknown()) setQuestion(null);
     void read("all");
   }
-  // The form is drawn only beside the list.
-  const isOpen = form !== null && held !== null;
+  // A form is drawn only beside the list.
+  const isOpen = (form !== null || stock !== null) && held !== null;
   useEffect(() => { onOpen(isOpen); return () => onOpen(false); }, [onOpen, isOpen]);
   useOnClear(cleared, close);
 
@@ -139,12 +150,12 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
       }}
     />
   ) : null;
-  const bottle = held && (corrected?.held === held ? { ...held.last.bottle, wine: { ...held.last.bottle.wine, ...corrected.vintage } } : held.last.bottle);
+  const bottle = held && newestOf(corrected?.held === held ? { ...held.last.bottle, wine: { ...held.last.bottle.wine, ...corrected.vintage } } : held.last.bottle, [take.state, back.state]);
   // One heading before and after the first answer, so the focus can stay on it.
   const head = (
     <header className={held ? undefined : "mb-md"}>
       <h1 ref={heading} tabIndex={-1} className="wrap-anywhere font-serif focus-ring">{bottle?.wine.wineName ?? "Bottle history"}</h1>
-      {bottle ? <Facts bottle={bottle}>{form === null ? <PressButton ref={correcting} size="sm" onClick={() => ask({ form: "year" })}>Correct the vintage</PressButton> : null}</Facts> : null}
+      {bottle ? <Facts bottle={bottle}>{isOpen ? null : <PressButton ref={correcting} size="sm" onClick={() => ask({ form: "year" })}>Correct the vintage</PressButton>}</Facts> : null}
     </header>
   );
   if (refusal === "BOTTLES_NOT_FOUND" || refusal === "not_ready" || refusal === "SETUP_ACTOR_DISABLED") {
@@ -152,8 +163,8 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
   }
   if (held === null || bottle === null) return <>{head}{failed ?? <p role="status" className="text-control text-ink-soft">Loading…</p>}</>;
   /** Closes only its own form: the answer to an older one can come while another is open. */
-  const savedIn = (own: "claim" | "year") => (words: string, entryId: string) => {
-    setForm((now) => ((now === "year") === (own === "year") ? null : now));
+  const savedIn = (own: "claim" | "year" | "stock") => (words: string, entryId: string) => {
+    if (own === "stock") setStock(null); else setForm((now) => ((now === "year") === (own === "year") ? null : now));
     setSaid({ words, entryId });
     void read("all");
   };
@@ -162,19 +173,23 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
     savedIn("year")(words, entryId);
   }
   const onChanged = () => void read("all");
-  const rows = newestLines(held.rows), about = leaving ? `${saidWords(leaving.said)}. ` : "";
+  const rows = newestLines(held.rows);
   return (
     <>
       {head}
       {form === "year" ? <div className="mt-md"><YearForm bottle={bottle} sameWine={held.last.sameWine} command={year} onSaved={onCorrected} onRefused={onChanged} onClose={close} /></div> : null}
+      <StockPanel
+        bottle={bottle} asked={stock} isPart={isPart} isLocked={form !== null} isTold={back.problem?.code === "BOTTLES_SERVICE_OFF"} command={take} first={acting}
+        onAsk={(asked) => ask({ stock: asked })} onClose={close} onDone={savedIn("stock")} onRefused={(isOver, isLater) => { if (isOver) setStock(null); setPart(isLater); onChanged(); }}
+      />
       <section aria-labelledby="history" className="mt-xl">
         <h2 id="history" className="font-serif text-subheading font-bold">Where it has been</h2>
         <p className="mt-xs text-control text-ink-soft">The oldest line comes first, after any line without a date. What you said about its past has a dashed edge.</p>
         <div className="my-md grid justify-items-start gap-sm">
           <p role="status" className="text-control empty:hidden">{said?.words ?? doubt}</p>
-          {back.problem && leaving === null ? <p ref={refused} tabIndex={-1} role="alert" className={`${RISK} focus-ring`}>{back.problem.words}</p> : null}
+          {back.problem && question === null ? <p ref={refused} tabIndex={-1} role="alert" className={`${RISK} focus-ring`}>{back.problem.words}</p> : null}
           {missed === undefined ? null : <p role="alert" className={RISK}>{missed}</p>}
-          {form === "year" ? null : form === null ? <PressButton ref={adding} tone="primary" onClick={() => ask({ form: "new" })}>Add what you know</PressButton> : (
+          {stock !== null || form === "year" ? null : form === null ? <PressButton ref={adding} tone={stockActions(bottle).length > 0 ? "secondary" : "primary"} onClick={() => ask({ form: "new" })}>Add what you know</PressButton> : (
             <ClaimForm
               key={form === "new" ? "new" : form.entryId} bottleId={bottleId} entry={form === "new" ? null : form} now={form === "new" ? null : nowOf(held.rows, form.entryId)} command={save}
               onSaved={savedIn("claim")} onChanged={onChanged} onClose={close}
@@ -182,11 +197,20 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
           )}
         </div>
         <ol ref={list} className="grid gap-sm">
-          {rows.map((entry) => <HistoryLine key={entry.entryId} entry={entry} onChange={form === null ? (line) => ask({ form: line }) : null} onTakeBack={form === null ? (line) => ask({ leaving: line }) : null} />)}
+          {rows.map((entry) => {
+            // While the list is behind, a line can look as if it wasn't undone yet.
+            const undo = isOpen || bottle !== held.last.bottle ? null : undoOf(entry, bottle);
+            return (
+              <HistoryLine
+                key={entry.entryId} entry={entry} onChange={isOpen ? null : (line) => ask({ form: line })} onTakeBack={isOpen ? null : (line) => ask({ question: takeBackQuestion(line, bottleId) })}
+                onUndo={undo && (() => ask({ question: undoQuestion(entry, undo) }))}
+              />
+            );
+          })}
         </ol>
         <ActionDialog
-          open={leaving !== null} title="Take this back?" description={`${about}It stays in the history, crossed out, with the date. You can write a new line later.`}
-          confirmLabel={isUnsure ? "Send again" : "Take it back"} cancelLabel={isUnsure ? "Close" : "Keep it"} tone="neutral" busy={back.busy} onClose={keep} onConfirm={() => { if (leaving) void takeBack(leaving); }}
+          open={question !== null} title={question?.title ?? ""} description={question?.description ?? ""} confirmLabel={isUnsure ? "Send again" : question?.yes ?? ""} cancelLabel={isUnsure ? "Close" : question?.no}
+          tone="neutral" busy={back.busy} onClose={() => { if (question) keep(question); }} onConfirm={() => { if (question) void answer(question); }}
         >
           {back.problem ? <p ref={unsure} tabIndex={-1} role="alert" className={`${RISK} focus-ring`}>{back.problem.words}</p> : null}
         </ActionDialog>
@@ -205,6 +229,10 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
     </>
   );
 }
+
+/** The bottle as the newest receipt has it, when the list is older or couldn't be read. One that was opened or finished has left its slot. */
+const newestOf = (read: OwnBottle, states: readonly (BottleState | null)[]) => states.reduce<OwnBottle>((now, state) =>
+  (state !== null && state.version > now.state.version ? { ...now, state, slot: state.status === now.state.status ? now.slot : null } : now), read);
 
 const lineOf = (list: HTMLElement | null, entryId: string) => list?.querySelector<HTMLElement>(`[data-entry="${entryId}"]`) ?? null;
 

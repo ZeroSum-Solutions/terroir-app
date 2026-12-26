@@ -2,12 +2,15 @@
 
 import { useRef, useState } from "react";
 
-import type { BottleCommand, BottleReceipt, BottlesRefusalCode } from "@/domains/pilot/bottles/port";
+import { isStockCommand, type BottleCommand, type BottleReceipt, type BottlesRefusalCode, type BottleState } from "@/domains/pilot/bottles/port";
 
 import { sendBottle, UNKNOWN, type Refused } from "./bottles-api";
 
-/** The refusals that come after the search for the key. So after one of these an earlier try of the same command was not saved either. */
-const KEY_IS_NEW: ReadonlySet<string> = new Set<BottlesRefusalCode>(["BOTTLES_KEY_CONFLICT", "BOTTLES_NOT_FOUND", "BOTTLES_CHANGED", "BOTTLES_CLAIM_CHANGED", "BOTTLES_CLAIMS_FULL", "BOTTLES_DATE_AHEAD"]);
+/** The refusals that come after the search for the key. So after one of these an earlier try of the same command was not saved either. The ledger looks whose bottle it is, and at the grant, before its keys. */
+const KEY_IS_NEW: Record<"claim" | "stock", ReadonlySet<string>> = {
+  claim: new Set<BottlesRefusalCode>(["BOTTLES_KEY_CONFLICT", "BOTTLES_NOT_FOUND", "BOTTLES_CHANGED", "BOTTLES_CLAIM_CHANGED", "BOTTLES_CLAIMS_FULL", "BOTTLES_DATE_AHEAD"]),
+  stock: new Set<BottlesRefusalCode>(["BOTTLES_KEY_CONFLICT", "BOTTLES_CHANGED", "BOTTLES_UNDO_UNAVAILABLE"]),
+};
 /** How a command ended, for the page to say. */
 export const savedWords = ({ replayed }: BottleReceipt, words: string) => (replayed ? "This was already saved, so it wasn’t written again." : words);
 
@@ -15,6 +18,8 @@ export const savedWords = ({ replayed }: BottleReceipt, words: string) => (repla
 export function useBottleCommand(accountId: string) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Refused | null>(null);
+  /** The bottle as the last receipt of a stock command had it. */
+  const [state, setState] = useState<BottleState | null>(null);
   const kept = useRef<{ command: string; operationKey: string } | null>(null);
   const sending = useRef(false);
   /** Whether the last answer left it open. The state is only there at the next render. */
@@ -31,12 +36,13 @@ export function useBottleCommand(accountId: string) {
     setBusy(true);
     setProblem(null);
     const answer = await sendBottle({ version: 1, accountId, operationKey, command });
-    const sent = isDoubted && !answer.ok && !KEY_IS_NEW.has(answer.code) ? UNKNOWN : answer;
+    const sent = isDoubted && !answer.ok && !KEY_IS_NEW[isStockCommand(command) ? "stock" : "claim"].has(answer.code) ? UNKNOWN : answer;
     sending.current = false;
     setBusy(false);
     unknown.current = !sent.ok && sent.code === "unknown";
     if (sent.ok) {
       kept.current = null;
+      if (sent.value.state) setState(sent.value.state);
       return sent.value;
     }
     setProblem(sent);
@@ -44,5 +50,5 @@ export function useBottleCommand(accountId: string) {
   }
   /** For when a question is opened: an old problem is no longer news. The key stays, so the same command is still done once. */
   const reset = () => setProblem(null);
-  return { send, busy, problem, reset, isUnknown: () => unknown.current };
+  return { send, busy, problem, state, reset, isUnknown: () => unknown.current };
 }

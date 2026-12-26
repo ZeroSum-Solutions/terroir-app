@@ -16,7 +16,7 @@ const claim: Extract<HistoryEntry, { kind: "claim" }> = { kind: "claim", entryId
 const drawn = { entryId: uuid(2), at, version: 2, amountMl: 150, remainingMl: 600, operationKey: uuid(9) };
 async function line(entry: HistoryEntry) {
   await cleanup();
-  await mount(<ol><HistoryLine entry={entry} onChange={null} onTakeBack={null} /></ol>);
+  await mount(<ol><HistoryLine entry={entry} onChange={null} onTakeBack={null} onUndo={null} /></ol>);
   return document.querySelector("li")!;
 }
 

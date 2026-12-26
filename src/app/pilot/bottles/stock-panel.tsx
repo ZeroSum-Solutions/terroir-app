@@ -1,0 +1,141 @@
+"use client";
+
+import { useEffect, useId, useRef, useState, type FormEvent, type Ref } from "react";
+import { flushSync } from "react-dom";
+
+import { PressButton } from "@/components/terroir-ui/press-button";
+import { BOTTLES_REFUSALS, WASTE_REASONS, type OwnBottle, type StockCommand } from "@/domains/pilot/bottles/port";
+
+import { CARD, INPUT, useLeaveGuardWithWords } from "../setup/setup-api";
+import { Choice, Labelled, leaveWords, RISK } from "./claim-form";
+import { checkStock, STOCK_FIELDS, stockActions, type StockAction, type StockField, type StockProblems } from "./stock-check";
+import { savedWords, type useBottleCommand } from "./use-bottle-command";
+
+/** What the person is recording, and the bottle as they saw it when they began. */
+export type StockAsked = { action: StockAction; bottle: OwnBottle };
+const NAMES: Record<StockAction, string> = { open: "Open it", draw: "Pour or throw away", finish: "Finish it" };
+const DONE: Record<StockAction, string> = { open: "Opened.", draw: "The amount was recorded.", finish: "Finished." };
+const FATES = [["pour", "It was poured"], ["waste", "It was thrown away"]] as const;
+const KEPT_WITH = [["none", "Nothing"], ["vacuum", "A vacuum stopper"], ["argon", "Argon"], ["coravin", "Coravin"]] as const;
+
+const SERVICE_OFF = BOTTLES_REFUSALS.BOTTLES_SERVICE_OFF.message;
+const DOUBT = "We don’t know if that was saved. Look at the bottle and its history once they have loaded, before you record it again.";
+const PART = "Only a part of finishing the bottle was saved. Look at the bottle and its history before you go on.";
+
+type Command = ReturnType<typeof useBottleCommand>;
+type Ends = {
+  /** With the words that say it, and the line that was written last. */ onDone: (words: string, entryId: string) => void; onClose: () => void;
+  /** The bottle isn't as it is on screen. `isOver`: it is known that this was refused. `isLater`: after a part of it was saved. */ onRefused: (isOver: boolean, isLater: boolean) => void;
+};
+
+/** What can be done with the bottle now. Each stock command takes the bottle as the person saw it, so one that changed meanwhile is refused, never changed twice. */
+export function StockPanel({ bottle, asked, isPart, isLocked, isTold, command, first, onAsk, ...ends }: Ends & {
+  /** As the page has it now. */ bottle: OwnBottle; asked: StockAsked | null; /** What was refused was the rest of something. */ isPart: boolean; /** Another form is open. */ isLocked: boolean;
+  /** The page says already that the right to it is gone. */ isTold: boolean;
+  command: Command; /** The first button. */ first: Ref<HTMLButtonElement>; onAsk: (asked: StockAsked) => void;
+}) {
+  const { problem } = command;
+  const reason = useRef<HTMLParagraphElement>(null);
+  const words = asked !== null || problem === null ? null : problem.code === "unknown" ? DOUBT : isPart ? PART : problem.words;
+  // The form is gone, and what had the focus with it.
+  useEffect(() => {
+    if (words === null || document.activeElement !== document.body) return;
+    reason.current?.focus({ preventScroll: true });
+    reason.current?.scrollIntoView?.({ block: "center" });
+  }, [words]);
+  const actions = stockActions(bottle);
+  return (
+    <div className="mt-md grid justify-items-start gap-sm empty:hidden">
+      {words === null ? null : <p ref={reason} tabIndex={-1} role="alert" className={`${RISK} focus-ring`}>{words}</p>}
+      {asked !== null ? <StockForm key={asked.action} {...asked} {...ends} command={command} />
+        : isLocked || actions.length === 0 ? null : (
+          <div className="flex flex-wrap gap-sm">
+            {actions.map((action, index) => <PressButton key={action} ref={index === 0 ? first : undefined} tone={index === 0 ? "primary" : "secondary"} onClick={() => onAsk({ action, bottle })}>{NAMES[action]}</PressButton>)}
+          </div>
+        )}
+      {bottle.canService || bottle.gone || bottle.state.status === "closed" || words === SERVICE_OFF || isTold ? null : <p className="text-control text-ink-soft">{SERVICE_OFF}</p>}
+    </div>
+  );
+}
+
+const TITLES: Record<StockAction, string> = { open: "Open this bottle", draw: "Pour or throw away", finish: "Finish this bottle" };
+const NOTES: Record<StockAction, string> = {
+  open: "It is recorded with the time now. This can’t be undone.",
+  draw: "It is recorded with the time now. You can undo it until the bottle is finished.",
+  finish: "It is recorded with the time now. This can’t be undone, and no earlier pour can be undone after it.",
+};
+
+function StockForm({ action, bottle, command: { send, busy, problem, isUnknown }, onDone, onRefused, onClose }: StockAsked & Ends & { command: Command }) {
+  const id = useId();
+  const form = useRef<HTMLFormElement>(null), title = useRef<HTMLHeadingElement>(null), save = useRef<HTMLButtonElement>(null);
+  const [problems, setProblems] = useState<StockProblems>({});
+  const [typed, setTyped] = useState(false);
+  const [fate, setFate] = useState("");
+  /** What is still to be sent, and whether some of it was saved. `useBottleCommand` keeps the key of the first one until its receipt comes. */
+  const [left, setLeft] = useState<{ commands: StockCommand[]; isLater: boolean } | null>(null);
+  /** From the first command to the last receipt: it is never free in between. */
+  const [isRunning, setRunning] = useState(false);
+  /** The form was cleared, or somebody else is here now, or nobody. Asking again who is here doesn’t stop it. */
+  const isGone = useRef(false);
+  useEffect(() => { isGone.current = false; return () => { isGone.current = true; }; }, []);
+  const waits = busy || isRunning, unsure = !waits && problem?.code === "unknown" && left !== null;
+  const held = useLeaveGuardWithWords(typed || waits || unsure, leaveWords(waits, unsure));
+  useEffect(() => { title.current?.focus(); }, []);
+  useEffect(() => { if (unsure && document.activeElement === document.body) save.current?.focus(); }, [unsure]);
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!form.current || waits) return;
+    if (unsure) return void deliver(left);
+    const checked = checkStock(action, bottle, new FormData(form.current));
+    // As in the form for what the owner knows: drawn before the focus moves, and anew each time.
+    flushSync(() => setProblems({}));
+    if ("commands" in checked) return void deliver({ commands: checked.commands, isLater: false });
+    flushSync(() => setProblems(checked.problems));
+    form.current.querySelector<HTMLElement>(`[data-field="${STOCK_FIELDS.find((name) => checked.problems[name])}"]`)?.focus();
+  }
+  /** One after the other, the next only after a receipt, and none once the form is gone. If it stops halfway, the bottle is truly in that state. */
+  async function deliver({ commands, isLater }: { commands: StockCommand[]; isLater: boolean }) {
+    setRunning(true);
+    for (const [index, command] of commands.entries()) {
+      const rest = { commands: commands.slice(index), isLater: isLater || index > 0 };
+      setLeft(rest);
+      const receipt = await send(command);
+      const isLast = rest.commands.length === 1;
+      if (receipt && !isLast && !isGone.current) continue;
+      setRunning(false);
+      if (receipt) onDone(isLast ? savedWords(receipt, DONE[action]) : PART, receipt.entryId);
+      else onRefused(!isUnknown(), rest.isLater);
+      return;
+    }
+  }
+
+  const { remainingMl } = bottle.state;
+  const field = (name: StockField) => ({
+    name, "data-field": name, disabled: waits || unsure, className: INPUT, "aria-invalid": problems[name] ? true : undefined, "aria-describedby": problems[name] ? `${id}-${name}` : undefined,
+  });
+  // The reason goes with its problem when the wine was poured after all.
+  const isStopped = STOCK_FIELDS.some((name) => problems[name] && (name !== "reason" || fate === "waste"));
+  const wrong = (name: StockField) => (problems[name] ? <p id={`${id}-${name}`} className={`mt-xs ${RISK}`}>{problems[name]}</p> : null);
+  return (
+    <form ref={form} noValidate aria-labelledby={`${id}-title`} onSubmit={submit} onChange={() => setTyped(true)} className={`${CARD} grid w-full gap-md`}>
+      <h2 id={`${id}-title`} ref={title} tabIndex={-1} className="font-serif text-subheading font-bold focus-ring">{TITLES[action]}</h2>
+      {action === "open" ? <Labelled label="Kept fresh with"><Choice name="preservation" disabled={waits || unsure} className={INPUT} choices={KEPT_WITH} chosen="none" none={null} /></Labelled> : null}
+      {action !== "open" && remainingMl > 0 ? (
+        <>
+          <Labelled label={action === "draw" ? "What happened to the wine" : `What happened to the last ${remainingMl} ml`} problem={wrong("fate")}><Choice {...field("fate")} choices={FATES} onChange={(event) => setFate(event.target.value)} /></Labelled>
+          {fate === "waste" ? <Labelled label="Why" problem={wrong("reason")}><Choice {...field("reason")} choices={Object.entries(WASTE_REASONS)} /></Labelled> : null}
+          {action === "draw" ? <Labelled label={`How much, in ml. ${remainingMl} ml ${remainingMl === 1 ? "was" : "were"} left when you began.`} problem={wrong("amount")}><input {...field("amount")} inputMode="numeric" autoComplete="off" /></Labelled> : null}
+        </>
+      ) : null}
+      <p id={`${id}-note`} className="text-control text-ink-soft">{action === "finish" && bottle.state.status === "sealed" ? "It is recorded as opened, emptied and finished. " : null}{NOTES[action]}</p>
+      {unsure ? <p role="alert" className={RISK}>{problem.words}</p> : problem?.code === "unknown" && left === null ? <p role="alert" className={RISK}>{DOUBT}</p> : null}
+      {isStopped ? <p role="alert" className={RISK}>Nothing was sent. Check the fields marked above.</p> : null}
+      {held}
+      <div className="flex flex-wrap gap-sm">
+        <PressButton ref={save} type="submit" tone="primary" aria-describedby={`${id}-note`} busy={waits}>{unsure ? "Send again" : action === "draw" ? "Save" : NAMES[action]}</PressButton>
+        <PressButton disabled={waits} onClick={onClose}>{unsure ? "Close" : "Cancel"}</PressButton>
+      </div>
+    </form>
+  );
+}
