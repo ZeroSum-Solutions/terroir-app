@@ -140,7 +140,8 @@ describe("someone with a session cookie", () => {
     ["Auth fails with a word that sounds like a sign-out", () => replies.set("GET user", refusal(500, "session_not_found"))],
     ["Auth is busy and uses a word that sounds like a sign-out", () => replies.set("GET user", refusal(429, "session_not_found"))],
     ["Auth gives up with a word that sounds like a sign-out", () => replies.set("GET user", refusal(408, "session_not_found"))],
-    ["Auth names nobody", () => replies.set("GET user", () => Response.json(null))],
+    ["Auth answers with no object", () => replies.set("GET user", () => Response.json(null))],
+    ["Auth names nobody", () => replies.set("GET user", () => Response.json({}))],
     ...([
       ["nothing in it", () => Response.json({})], ["no object at all", () => Response.json(null)],
       ["a refusal that has no words", () => Response.json(null, { status: 400 })], ["a page", () => new Response("<p>Back soon</p>")],

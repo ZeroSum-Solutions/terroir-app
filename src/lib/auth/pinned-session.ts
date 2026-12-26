@@ -15,7 +15,7 @@ export type NoSession = { ended: boolean; error: AuthFailure | null };
 /**
  * Auth answers with a JSON object. Anything else says nothing about a sign-in, so the client is handed a failure instead.
  * Left alone, a bare `null` makes the client reject a promise of its own that nobody listens to. The status is 500, and
- * not 502, because the client asks again after a 502, and the person would wait most of a minute. A real 502 stays one.
+ * not 502, because the client asks again after a 502 for about 25 seconds. A real 502 stays one.
  */
 async function readable(response: Response): Promise<Response> {
   // A failure whose words break off is one without words. A success that does is a lost answer, and the client asks again.
@@ -24,6 +24,23 @@ async function readable(response: Response): Promise<Response> {
   try { answer = JSON.parse(text); } catch { /* Not JSON, so not an object either. */ }
   if (typeof answer === "object" && answer !== null) return response;
   return Response.json({}, { status: response.status > 500 && response.status < 600 ? response.status : 500 });
+}
+
+/**
+ * A `fetch` for one client that remembers what became of its last request: null when none was sent, 0 while no answer has
+ * come, then the answer's status. Each client has its own, because the one with the cookie can renew in the background.
+ */
+function watched() {
+  const last: { status: number | null } = { status: null };
+  const send: typeof fetch = async (input, init) => {
+    last.status = 0;
+    const response = await readable(await fetch(input, init));
+    last.status = response.status;
+    return response;
+  };
+  /** Auth itself said no. A fault, a throttle or a timeout can carry the same words. */
+  const refused = () => last.status !== null && last.status >= 400 && last.status < 500 && last.status !== 408 && last.status !== 429;
+  return { last, send, refused };
 }
 
 /**
@@ -40,33 +57,26 @@ async function readable(response: Response): Promise<Response> {
  * sounds like it. So a sign-in counts as over only when Auth itself refused, or when there was nothing to ask it about.
  */
 export async function pinSession(): Promise<PinnedSession | NoSession> {
-  /** The status of Auth's last answer to the step under way, or null when it was not asked. */
-  let status: number | null = null;
-  const send: typeof fetch = async (input, init) => {
-    const answer = await fetch(input, init);
-    status = answer.status;
-    const response = await readable(answer);
-    status = response.status;
-    return response;
-  };
-  const isOver = (error: AuthFailure) =>
-    isSessionEnded(error) && (status === null || (status >= 400 && status < 500 && status !== 408 && status !== 429));
-  const { client, persistSessionCookies } = await createVerifiedSessionClient(send);
+  const renewal = watched();
+  const { client, persistSessionCookies } = await createVerifiedSessionClient(renewal.send);
   const pin = async (reading: () => Promise<{ data: { session: { access_token: string } | null }; error: AuthFailure | null }>): Promise<PinnedSession | (NoSession & { tokenRefused?: boolean })> => {
     // The client returns every failure of Auth's. It throws for a cookie it can't decode or renew from, which it finds out
     // without asking.
-    status = null;
+    renewal.last.status = null;
     const read = await reading().catch((error: AuthFailure) => ({ unreadable: error }));
-    if ("unreadable" in read) return { ended: status === null, error: read.unreadable };
-    if (read.error) return { ended: isOver(read.error), error: read.error };
+    const neverAsked = renewal.last.status === null;
+    if ("unreadable" in read) return { ended: neverAsked, error: read.unreadable };
+    if (read.error) return { ended: isSessionEnded(read.error) && (neverAsked || renewal.refused()), error: read.error };
     if (!read.data.session) return { ended: true, error: null };
     persistSessionCookies();
 
     const accessToken = read.data.session.access_token;
-    status = null;
-    const owner = await createStatelessAuthClient(send).auth.getUser(accessToken);
-    if (owner.error) return { ended: isOver(owner.error), error: owner.error, tokenRefused: owner.error.code === "bad_jwt" };
-    return { user: owner.data.user, accessToken };
+    const check = watched();
+    const { data, error } = await createStatelessAuthClient(check.send).auth.getUser(accessToken);
+    if (error) return { ended: isSessionEnded(error) && check.refused(), error, tokenRefused: error.code === "bad_jwt" && check.refused() };
+    // The client passes on whatever object Auth sent as the user. One that names nobody proves nothing.
+    if (typeof data.user.id !== "string" || data.user.id === "") return { ended: false, error: null };
+    return { user: data.user, accessToken };
   };
   const session = await pin(() => client.auth.getSession());
   return "tokenRefused" in session && session.tokenRefused ? pin(() => client.auth.refreshSession()) : session;

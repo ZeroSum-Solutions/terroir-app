@@ -19,6 +19,8 @@ const CHECK = "POST token?grant_type=password";
 const RENEW = "POST token?grant_type=refresh_token";
 /** What a gateway in between answers: no word of Auth's own. */
 const page = (status: number) => () => new Response("<html>blocked</html>", { status });
+/** Answers to "whose token is this" that name no account. */
+const nobody = [{}, [], { id: "" }, { id: 7 }, { user: { email: alice.email } }].map((body) => () => Response.json(body));
 /** An answer with no object in it, which says nothing about the sign-in. */
 const nothing = (status: number) => () => Response.json(null, { status });
 /** A failure that breaks off while its words are read. */
@@ -75,6 +77,20 @@ describe("who is signed in", () => {
       await signInAs(alice); replies.set("GET user", reply);
       const response = await accountResponse();
       expect(response.status).toBe(status); expect(await response.text()).not.toContain("transport detail");
+    }
+  });
+
+  it("never answers with an account that Auth did not name", async () => {
+    for (const reply of nobody) {
+      noteFailure.mockClear(); await signInAs(alice); replies.set("GET user", reply);
+      expect((await accountResponse()).status).toBe(503); expect(noteFailure).toHaveBeenCalledOnce(); expect(signedInCookie()).toBe(true);
+    }
+  });
+
+  it("takes a refused token as refused only in a refusal, so a fault never ends a sign-in", async () => {
+    for (const status of [408, 429, 500]) {
+      replies.clear(); await signInAs(alice); replies.set("GET user", refusal(status, "bad_jwt")); replies.set(RENEW, refusal(400, "refresh_token_already_used"));
+      expect((await accountResponse()).status, String(status)).toBe(503); expect(asked(RENEW)).toBe(0); expect(signedInCookie()).toBe(true);
     }
   });
 
@@ -194,7 +210,7 @@ describe("whose password", () => {
 
   it("answers 401 when signed out and 503 when Auth cannot say, changing nothing and leaving the cookie", async () => {
     expect((await change()).status).toBe(401);
-    for (const [reply, status] of [[refusal(403, "session_not_found"), 401], [refusal(403), 503], [refusal(502), 503], [unreachable, 503]] as const) {
+    for (const [reply, status] of [[refusal(403, "session_not_found"), 401], [refusal(403), 503], [refusal(502), 503], [nobody[0], 503], [unreachable, 503]] as const) {
       __resetRateLimitForTests(); await signInAs(alice); replies.set("GET user", reply);
       expect((await change()).status).toBe(status);
       expect(sent().map(([what]) => what)).toEqual(["GET user"]); expect(signedInCookie()).toBe(true);
