@@ -19,6 +19,7 @@ export type FakeItem = {
   kind: ItemKind; id: string; /** The member id of the person who wrote it, or last changed it. */ writer: string | null;
   audience: Audience; text: string; photoIds: string[]; madeAt: string; deleted: boolean;
   /** Readers see only a page's name on it. */ asPage: boolean; /** The accounts behind its page or club. */ team: string[];
+  /** For a kind with a rule of its own, such as a message: the accounts it lets in. Null for the four audiences alone. */ insiders: string[] | null;
 };
 
 type Held = { memberId: string; name: { handle: string; displayName: string } | null; at: string };
@@ -95,7 +96,7 @@ export class FakeSafety {
   }
 
   put(item: Pick<FakeItem, "kind" | "id" | "writer" | "text"> & Partial<FakeItem>): FakeItem {
-    const whole = { audience: "members" as const, photoIds: [], madeAt: this.stamp(), deleted: false, asPage: false, team: [], ...item };
+    const whole = { audience: "members" as const, photoIds: [], madeAt: this.stamp(), deleted: false, asPage: false, team: [], insiders: null, ...item };
     this.items.push(whole);
     return whole;
   }
@@ -103,7 +104,11 @@ export class FakeSafety {
   /** `can_see`, for an account or a visitor. An unknown item reads as a missing one. */
   sees(viewer: string | null, item: { kind: ItemKind; id: string }): boolean {
     const found = this.find(item);
-    return found !== null && canSee(this.facts(viewer, found));
+    return found !== null && this.letsIn(found, viewer) && canSee(this.facts(viewer, found));
+  }
+
+  private letsIn({ insiders }: FakeItem, viewer: string | null): boolean {
+    return insiders === null || (viewer !== null && insiders.includes(viewer));
   }
 
   private stamp(): string {
@@ -120,7 +125,7 @@ export class FakeSafety {
     const profile = this.profiles.get(id);
     return profile ? {
       kind, id, writer: id, audience: profile.audience, text: `@${profile.handle}\n${profile.displayName}`, photoIds: [],
-      madeAt: profile.joinedAt, deleted: profile.closed, asPage: false, team: [],
+      madeAt: profile.joinedAt, deleted: profile.closed, asPage: false, team: [], insiders: null,
     } : null;
   }
 
@@ -190,9 +195,18 @@ export class FakeSafety {
     return result;
   }
 
+  /** Turned off, as a deleted account is. */
+  private isOff(accountId: string): boolean {
+    return [...this.profiles.values()].some((profile) => profile.accountId === accountId && profile.disabled);
+  }
+
   private joined(accountId: string): FakeProfile {
-    if ([...this.profiles.values()].some((profile) => profile.accountId === accountId && profile.disabled)) return refuse("SETUP_ACTOR_DISABLED");
+    if (this.isOff(accountId)) return refuse("SETUP_ACTOR_DISABLED");
     return this.openProfile(accountId) ?? refuse("PEOPLE_NOT_JOINED");
+  }
+
+  private isNameless(profile: FakeProfile): boolean {
+    return profile.closed || profile.consentWithdrawn || this.isHidden({ kind: "member_profile", id: profile.memberId });
   }
 
   private hold(me: FakeProfile, { kind, memberId }: Extract<SafetyCommand, { memberId: string }>): "done" | "unchanged" {
@@ -202,9 +216,9 @@ export class FakeSafety {
     const key = pair(me.accountId, memberId);
     if (kind === "unblock" || kind === "unmute") return held.delete(key) ? "done" : "unchanged";
     if (held.has(key)) return "unchanged";
-    const nameless = other.closed || other.consentWithdrawn || this.isHidden({ kind: "member_profile", id: memberId })
-      || this.hasBlocked(other.accountId, me.accountId) || (this.hasBlocked(me.accountId, other.accountId) && !this.blocks.has(key));
-    held.set(key, { memberId, name: nameless ? null : { handle: other.handle, displayName: other.displayName }, at: this.stamp() });
+    // The name only if the caller could open that person's page now: a mute must not read a private name.
+    const opens = me.ageConfirmed && !this.isNameless(other) && other.audience !== "only_me" && !this.blocked(me.accountId, other.accountId);
+    held.set(key, { memberId, name: opens ? { handle: other.handle, displayName: other.displayName } : null, at: this.stamp() });
     if (kind === "block") for (const [from, to] of [[me, other], [other, me]]) this.follows.delete(pair(from.accountId, to.accountId));
     return "done";
   }
@@ -215,7 +229,7 @@ export class FakeSafety {
     const facts = this.facts(me.accountId, item);
     if (facts.own) return refuse("SAFETY_SELF");
     // A handle and a name also reach people who can't open the profile.
-    if (!canReport({ ...facts, audience: item.kind === "member_profile" ? "members" : facts.audience })) return refuse("SAFETY_NOT_FOUND");
+    if (!this.letsIn(item, me.accountId) || !canReport({ ...facts, audience: item.kind === "member_profile" ? "members" : facts.audience })) return refuse("SAFETY_NOT_FOUND");
     const all = this.reports.filter((report) => same(report.item, command.item));
     const mine = all.filter((report) => report.by === me.accountId && report.closedBy === null);
     const version = (one: { text: string; photoIds: string[] }) => JSON.stringify([one.text, one.photoIds]);
@@ -231,6 +245,10 @@ export class FakeSafety {
     return { reportId, outcome: "done" };
   }
 
+  private moderating({ accountId, ageConfirmed }: FakeProfile) {
+    return { joined: true, ageConfirmed, moderator: this.moderators.has(accountId), suspended: this.suspensions(accountId).length > 0 };
+  }
+
   /** The case, if this moderator may open it. Otherwise the refusal. */
   private caseFor(me: FakeProfile, ref: ReportedItem) {
     const reports = this.reports.filter((report) => same(report.item, ref));
@@ -238,7 +256,7 @@ export class FakeSafety {
     const writer = this.accountOf(item?.writer ?? null);
     const apart = !isShared(ref.kind) && this.blocked(me.accountId, writer);
     const refusal = reviewRefusal({
-      moderator: this.moderators.has(me.accountId), suspended: this.suspensions(me.accountId).length > 0,
+      ...this.moderating(me),
       reported: item !== null && reports.some((report) => !apart || report.by !== me.accountId),
       party: writer === me.accountId || reports.some((report) => report.writer === me.accountId) || item?.team.includes(me.accountId) === true,
     });
@@ -252,7 +270,7 @@ export class FakeSafety {
       reports: reports.length, decisions: rulings.length,
       suspensions: this.rulings.filter((ruling) => about !== null && ruling.about === about && ["suspend", "lift"].includes(ruling.decision.action)).length,
     };
-    const actions = availableActions({ openReports: open.length, itemState, hasPerson: about !== null, personSuspended: running.length > 0 });
+    const actions = availableActions({ openReports: open.length, itemState, hasPerson: about !== null && !this.isOff(about), personSuspended: running.length > 0 });
     return { ref, item, about, reports, open, rulings, running, itemState, seen, actions };
   }
 
@@ -314,7 +332,7 @@ export class FakeSafety {
       case "blocks":
       case "mutes": {
         const held = [...this[query.view]].filter(([key]) => key.startsWith(pair(accountId, "")));
-        return pageOf(held.map(([, row]) => ({ key: pair(row.at, row.memberId), row: this.profiles.get(row.memberId)?.closed ? { ...row, name: null } : row })), query.after, "newest");
+        return pageOf(held.map(([, row]) => ({ key: pair(row.at, row.memberId), row: this.isNameless(this.profiles.get(row.memberId)!) ? { ...row, name: null } : row })), query.after, "newest");
       }
       case "reports":
         return pageOf(this.reports.filter((report) => report.by === accountId).map((report) => ({ key: pair(report.at, report.reportId), row: {
@@ -327,7 +345,7 @@ export class FakeSafety {
         }]), query.after, "newest");
       case "desk": {
         const refs = this.reports.filter((report) => report.number === 1).map((report) => report.item);
-        const refusal = reviewRefusal({ moderator: this.moderators.has(accountId), suspended: this.suspensions(accountId).length > 0, reported: true, party: false });
+        const refusal = reviewRefusal({ ...this.moderating(me), reported: true, party: false });
         if (refusal !== null) return refuse(refusal);
         const rows = refs.flatMap((ref) => {
           const found = this.caseFor(me, ref);

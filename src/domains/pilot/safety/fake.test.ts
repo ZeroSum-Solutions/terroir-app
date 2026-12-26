@@ -117,6 +117,20 @@ describe("blocks and mutes", () => {
     expect(rows.map((row) => [row.memberId, row.name])).toEqual([
       [member(mod2), null], [member(mod), null], [member(cy), null], [member(bo), { handle: "person_1", displayName: "Person 1" }],
     ]);
+    // Later too, for as long as it lasts.
+    const names = async () => (await read(ana, { view: `${kind}s` })).rows.map((row) => row.name?.displayName ?? null);
+    safety.profiles.get(member(bo))!.consentWithdrawn = true;
+    expect(await names()).toEqual([null, null, null, null]);
+    safety.profiles.get(member(bo))!.consentWithdrawn = false;
+    expect(await names()).toEqual([null, null, null, "Person 1"]);
+  });
+
+  it.each(["block", "mute"] as const)("reads no name with a %s that the person's page would not have shown", async (kind) => {
+    safety.profiles.get(member(bo))!.audience = "only_me";
+    expect(await send(ana, person(kind, bo))).toMatchObject({ outcome: "done" });
+    safety.profiles.get(member(ana))!.ageConfirmed = false;
+    expect(await send(ana, person(kind, cy))).toMatchObject({ outcome: "done" });
+    expect((await read(ana, { view: `${kind}s` })).rows.map((row) => row.name)).toEqual([null, null]);
   });
 
   it("asks who is looking, whether the writer withdrew, and whose name is on it", async () => {
@@ -258,6 +272,16 @@ describe("reports", () => {
     expect(await send(bo, person("block", ana))).toMatchObject({ outcome: "done" });
   });
 
+  it("lets nobody report what is said in a chat they are not in, and looks past a block for those who are", async () => {
+    const item = { kind: "message" as const, id: uuid(740) };
+    safety.put({ ...item, writer: member(ana), text: "In the chat", insiders: [ana, bo] });
+    expect([bo, cy, null].map((viewer) => safety.sees(viewer, item))).toEqual([true, false, false]);
+    expect(await send(cy, reporting(item))).toBe("SAFETY_NOT_FOUND");
+    await send(ana, person("block", bo));
+    expect(safety.sees(bo, item)).toBe(false);
+    expect(await send(bo, reporting(item))).toMatchObject({ outcome: "done" });
+  });
+
   it("allows twenty an hour, hides nothing by itself, and refuses the next until the hour has passed", async () => {
     for (let n = 0; n <= 20; n += 1) {
       const item = { kind: "comment" as const, id: uuid(800 + n) };
@@ -373,6 +397,11 @@ describe("decisions", () => {
     expect(await by()).toBeNull();
   });
 
+  it("offers nothing against a person whose account is deleted", async () => {
+    Object.assign(safety.profiles.get(member(ana))!, { closed: true, disabled: true });
+    expect((await read(mod, { view: "case", item: post })).actions).toEqual(["dismiss", "hide"]);
+  });
+
   it("never blames one person for a shared page", async () => {
     const page = { kind: "wine_page" as const, id: uuid(710) };
     safety.put({ ...page, writer: member(ana), text: "A slur" });
@@ -394,6 +423,9 @@ describe("the desk", () => {
     expect(await refusalOf(bo, { view: "case", item: post })).toBe("SAFETY_NOT_MODERATOR");
     const dismiss = { kind: "decide" as const, item: post, decision: { action: "dismiss" as const }, note: "Fine.", seen: { reports: 1, decisions: 0, suspensions: 0 } };
     expect(await send(bo, dismiss)).toBe("SAFETY_NOT_MODERATOR");
+    safety.profiles.get(member(mod))!.ageConfirmed = false;
+    expect([await refusalOf(mod, open), await refusalOf(mod, { view: "case", item: post }), await send(mod, dismiss)]).toEqual(Array(3).fill("PEOPLE_AGE_NEEDED"));
+    safety.profiles.get(member(mod))!.ageConfirmed = true;
     await send(bo, reporting({ kind: "member_profile", id: member(mod) }));
     await decide(mod2, { action: "suspend", rule: "hate", days: 1 }, { kind: "member_profile", id: member(mod) });
     expect(await refusalOf(mod, open)).toBe("SAFETY_SUSPENDED");
