@@ -11,6 +11,7 @@ import { NotJoinedCard, SignedOutCard } from "../standing-cards";
 import { STILL_UNKNOWN } from "../use-command";
 import { useFocusTrail } from "../use-focus-trail";
 import { ENDED, SaidLine, useMe, whileUnknown } from "../use-me";
+import { DownloadRecords } from "./download-records";
 import { MissingAnswer } from "./missing-answer";
 import { ProfileForm } from "./profile-form";
 import { TakeBack } from "./take-back";
@@ -64,6 +65,7 @@ export function MeClient() {
       <HeldScreen held={held} onRetry={page.checkAgain}>
         <div tabIndex={-1} {...trail} className="grid gap-lg outline-none">
           <NotJoinedCard>Join with this account to get a profile.</NotJoinedCard>
+          <DownloadRecords me={me} held={held !== null} />
         </div>
       </HeldScreen>
     </div>
@@ -87,6 +89,7 @@ export function MeClient() {
             onSomeoneElse={(message, unknown) => someoneElse(message, unknown || isOpen.current)}
             onOpen={setSaving} onSaved={(next) => { setSaved(next); restart(); page.refresh(); }} />
           <Link href={PEOPLE} onClick={guarded(PEOPLE)} className={`${SECONDARY_LINK} justify-self-start`}>Find people and see your followers</Link>
+          <DownloadRecords me={me} held={held !== null} />
           {me.consent === "withdrawn" ? null : <TakeBack cleared={cleared} {...answers.partOf("no")} />}
         </div>
       </HeldScreen>

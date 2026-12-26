@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import {
-  accountCreatedSchema, followListSchema, foundPeopleSchema, memberAnswerSchema, myMembershipSchema, PEOPLE_REFUSALS, personPageSchema, type FollowList, type MemberAnswer, type PeopleCommand,
+  accountCreatedSchema, followListSchema, foundPeopleSchema, memberAnswerSchema, memberRecordsSchema, myMembershipSchema, PEOPLE_REFUSALS, personPageSchema, type FollowList, type MemberAnswer, type PeopleCommand,
 } from "@/domains/pilot/people/port";
 import { gateRefusalSchema, NOT_ALLOWED } from "@/lib/pilot/account-contract";
 import { sendSetup, type Sent } from "../setup/setup-api";
@@ -29,6 +29,8 @@ async function read<T>(query: Record<string, string>, schema: z.ZodType<T>, sign
 }
 /** Who is asking and where they stand. */
 export const readMe = (signal?: AbortSignal) => read({ view: "me" }, myMembershipSchema, signal);
+/** What this lane holds about the reader, for a copy of their data. */
+export const readRecords = (signal?: AbortSignal) => read({ view: "records" }, memberRecordsSchema, signal);
 /** One person's page, as far as the reader may see it. */
 export const readPerson = (id: string, signal?: AbortSignal) => read({ view: "person", id }, personPageSchema, signal);
 export const findPeople = (handle: string, signal?: AbortSignal) => read({ view: "find", handle }, foundPeopleSchema, signal);
