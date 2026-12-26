@@ -1,0 +1,158 @@
+import { act } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { REASONS, SAFETY_REFUSALS, type ReportedItem } from "@/domains/pilot/safety/port";
+import { cleanup, click, mount } from "@/test/render";
+
+import { ReportButton } from "./report-button";
+import { alertText, ana, bo, button, dialog, member, post, pretendSafety, type } from "./safety-test-helpers";
+
+afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); });
+
+const note = () => document.querySelector("textarea")!;
+const choose = (reason: string) => click([...document.querySelectorAll("label")].find((label) => label.textContent === reason)!.querySelector("input")!);
+const send = () => act(async () => { document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+const heading = () => document.querySelector("dialog h2")!;
+async function open(item: ReportedItem = post, accountId: string | null = bo) {
+  const page = await mount(<ReportButton item={item} accountId={accountId} />);
+  if (accountId) await click(button("Report this"));
+  return page;
+}
+
+describe("the report button", () => {
+  it("shows nothing to a visitor", async () => {
+    expect((await open(post, null)).innerHTML).toBe("");
+  });
+
+  it("sends the reason and the note, and says that it arrived", async () => {
+    const server = pretendSafety();
+    await open();
+    expect(heading().textContent).toBe("Report this post");
+    expect(document.activeElement).toBe(heading());
+    for (const reason of Object.values(REASONS)) expect(dialog()!.textContent).toContain(reason);
+    await choose(REASONS.harassment);
+    await type(note(), " Every\tday. ");
+    await send();
+    expect(server.sent).toMatchObject([{ accountId: bo, command: { kind: "report", item: post, reason: "harassment", note: "Every day." } }]);
+    expect(heading().textContent).toBe("Report sent");
+    expect(document.activeElement).toBe(heading());
+    await click(button("Close"));
+    expect(dialog()).toBeNull();
+    await click(button("Report this"));
+    expect([note().value, document.querySelectorAll("input:checked").length]).toEqual(["", 0]);
+  });
+
+  it("asks for a reason first, and for words when the reason is something else", async () => {
+    const server = pretendSafety();
+    await open();
+    await send();
+    expect([alertText(), document.activeElement]).toEqual(["Choose what is wrong first.", document.querySelector("input")]);
+    await choose(REASONS.other);
+    await type(note(), "   ");
+    await send();
+    expect([alertText(), document.activeElement]).toEqual(["Say what is wrong first.", note()]);
+    expect(server.sent).toEqual([]);
+  });
+
+  it("says when an earlier report still waits, so nobody thinks that the new words arrived", async () => {
+    pretendSafety();
+    await open();
+    for (const words of ["One", "Two"]) {
+      if (!dialog()) await click(button("Report this"));
+      await choose(REASONS.spam);
+      await type(note(), words);
+      await send();
+      if (words === "One") await click(button("Close"));
+    }
+    expect(heading().textContent).toBe("You already reported this");
+    expect(dialog()!.textContent).toContain("Nothing new was sent");
+  });
+
+  it("keeps what was typed after a lost answer, and sends it again under the same key", async () => {
+    const server = pretendSafety();
+    server.next.push("saved but lost");
+    await open();
+    await choose(REASONS.hate);
+    await type(note(), "Please look.");
+    await send();
+    expect(alertText()).toContain("we don’t know if this was saved");
+    expect(document.activeElement?.getAttribute("role")).toBe("alert");
+    // Closing the sheet loses neither the words nor the key.
+    await click(button("Not now"));
+    await click(button("Report this"));
+    expect([note().value, alertText()]).toEqual(["Please look.", expect.stringContaining("we don’t know")]);
+    await send();
+    expect(heading().textContent).toBe("Report sent");
+    expect(server.sent[1]).toEqual(server.sent[0]);
+  });
+
+  it("uses a new key once the words have changed", async () => {
+    const server = pretendSafety();
+    server.next.push("lost");
+    await open();
+    await choose(REASONS.hate);
+    await send();
+    await type(note(), "More.");
+    await send();
+    expect(server.sent[1].operationKey).not.toBe(server.sent[0].operationKey);
+  });
+
+  it("sends once however often it is pressed, and stays open until the answer is there", async () => {
+    const server = pretendSafety();
+    let answer!: (value: "lost") => void;
+    server.next.push(new Promise((resolve) => { answer = resolve; }));
+    await open();
+    await choose(REASONS.spam);
+    await send();
+    await send();
+    expect(button("Sending").disabled).toBe(true);
+    await act(async () => { dialog()!.dispatchEvent(new Event("cancel", { cancelable: true })); });
+    // Some browsers close it anyway.
+    await act(async () => dialog()!.close());
+    expect(dialog()?.open).toBe(true);
+    await act(async () => answer("lost"));
+    expect(alertText()).toContain("we don’t know");
+    expect(server.sent).toHaveLength(1);
+    await act(async () => { dialog()!.dispatchEvent(new Event("cancel", { cancelable: true })); });
+    expect(dialog()).toBeNull();
+  });
+
+  it("closes on a press that starts and ends on the backdrop, and not on one that started inside", async () => {
+    pretendSafety();
+    await open();
+    const press = (from: Element, to: Element) => act(async () => {
+      from.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      to.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await press(note(), dialog()!);
+    expect(dialog()).not.toBeNull();
+    await press(dialog()!, dialog()!);
+    expect(dialog()).toBeNull();
+  });
+
+  it("asks who is signed in when it turns out to be somebody else", async () => {
+    pretendSafety(ana);
+    const recheck = vi.fn();
+    window.addEventListener("terroir:session-changed", recheck, { once: true });
+    await open();
+    await choose(REASONS.spam);
+    await send();
+    expect(alertText()).toBe(SAFETY_REFUSALS.ACCOUNT_CHANGED.message);
+    expect(recheck).toHaveBeenCalledOnce();
+  });
+
+  it("drops one person's words when the page is somebody else's", async () => {
+    pretendSafety();
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(document.body.appendChild(document.createElement("div")));
+    const show = (accountId: string) => act(async () => root.render(<ReportButton item={{ kind: "member_profile", id: member(ana) }} accountId={accountId} />));
+    await show(bo);
+    await click(button("Report this profile"));
+    await type(note(), "Private words");
+    await show(ana);
+    expect(dialog()).toBeNull();
+    await click(button("Report this profile"));
+    expect(note().value).toBe("");
+    await act(async () => root.unmount());
+  });
+});

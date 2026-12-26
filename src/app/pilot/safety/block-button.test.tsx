@@ -1,0 +1,61 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
+import { cleanup, click, mount } from "@/test/render";
+
+import { BlockButton } from "./block-button";
+import { alertText, ana, bo, button, dialog, member, post, pretendSafety, uuid } from "./safety-test-helpers";
+
+afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); });
+
+describe("the block button", () => {
+  it("shows nothing to a visitor", async () => {
+    expect((await mount(<BlockButton memberId={member(ana)} accountId={null} />)).innerHTML).toBe("");
+  });
+
+  it("asks before it blocks, and tells the page once the answer has been read", async () => {
+    const server = pretendSafety();
+    const onBlocked = vi.fn();
+    await mount(<BlockButton memberId={member(ana)} accountId={bo} onBlocked={onBlocked} />);
+    await click(button("Block or mute"));
+    expect(server.sent).toEqual([]);
+    expect(document.activeElement?.textContent).toBe("Block this person?");
+    await click([...dialog()!.querySelectorAll("button")].find((one) => one.textContent === "Block")!);
+    expect(dialog()!.textContent).toContain("Blocked");
+    expect(server.safety.sees(bo, post)).toBe(false);
+    expect(onBlocked).not.toHaveBeenCalled();
+    await click(button("Close"));
+    expect(onBlocked).toHaveBeenCalledOnce();
+    expect(dialog()).toBeNull();
+  });
+
+  it("mutes instead, which closes nothing and does not count as a block", async () => {
+    const server = pretendSafety();
+    const onBlocked = vi.fn();
+    await mount(<BlockButton memberId={member(ana)} accountId={bo} onBlocked={onBlocked} />);
+    await click(button("Block or mute"));
+    await click(button("Mute instead"));
+    expect(server.sent).toMatchObject([{ command: { kind: "mute", memberId: member(ana) } }]);
+    expect(dialog()!.textContent).toContain("Muted");
+    await click(button("Close"));
+    expect([server.safety.sees(bo, post), onBlocked.mock.calls.length]).toEqual([true, 0]);
+  });
+
+  it("does nothing when the person decides against it", async () => {
+    const server = pretendSafety();
+    const onBlocked = vi.fn();
+    await mount(<BlockButton memberId={member(ana)} accountId={bo} onBlocked={onBlocked} />);
+    await click(button("Block or mute"));
+    await click(button("Not now"));
+    expect([dialog(), server.sent, onBlocked.mock.calls.length]).toEqual([null, [], 0]);
+  });
+
+  it("says why it did not work, and never that the person is blocked", async () => {
+    pretendSafety();
+    await mount(<BlockButton memberId={uuid(999)} accountId={bo} />);
+    await click(button("Block or mute"));
+    await click(button("Mute instead"));
+    expect(alertText()).toBe(SAFETY_REFUSALS.SAFETY_NOT_FOUND.message);
+    expect(dialog()!.querySelector("h2")!.textContent).toBe("Block this person?");
+  });
+});
