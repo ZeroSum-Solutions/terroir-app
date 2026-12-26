@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import { selectedWorkspace, workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
@@ -20,6 +20,19 @@ type Load =
   | { kind: "loading" } | { kind: "signed-out" } | { kind: "no-cellar" } | { kind: "unavailable"; message: string }
   | { kind: "ready"; accountId: string; cellars: Personal[]; confirmed: Confirmed; session: number; /** How often the server has named them. */ count: number };
 
+const Typing = createContext<(drop: (() => void) | null) => void>(() => undefined);
+/** A form says that it holds typing. When the account can't be confirmed, the page can then offer to `drop` it, so that links work again. */
+export function useTyping(typing: boolean, drop: () => void) {
+  const tell = useContext(Typing);
+  const latest = useRef(drop);
+  useEffect(() => { latest.current = drop; });
+  useEffect(() => {
+    if (!typing) return;
+    tell(() => () => latest.current());
+    return () => tell(null);
+  }, [typing, tell]);
+}
+
 /**
  * Shows its content for one personal cellar of the signed-in person: the one in the address, or the only one there is. With
  * several and none named, the person picks. Each return to the tab hides the page until the same account is confirmed.
@@ -30,6 +43,7 @@ export function CellarOnly({ children }: { children: (cellar: Cellar) => ReactNo
   const pathname = usePathname();
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [again, setAgain] = useState(0);
+  const [drop, setDrop] = useState<(() => void) | null>(null);
 
   useEffect(() => {
     const stop = new AbortController();
@@ -89,8 +103,12 @@ export function CellarOnly({ children }: { children: (cellar: Cellar) => ReactNo
     return `${pathname}?${next}`;
   }
   return (
-    <HeldScreen held={heldBy(confirmed, session.checks)} onRetry={retry}>
-      {cellar ? <Fragment key={`${accountId}/${cellar.tenantId}`}>{children({ accountId, tenantId: cellar.tenantId, check: count })}</Fragment> : cellars.length === 0 ? <NoCellar /> : (
+    <HeldScreen held={heldBy(confirmed, session.checks)} onRetry={retry} onClear={drop ?? undefined}>
+      {cellar ? (
+        <Typing value={setDrop}>
+          <Fragment key={`${accountId}/${cellar.tenantId}`}>{children({ accountId, tenantId: cellar.tenantId, check: count })}</Fragment>
+        </Typing>
+      ) : cellars.length === 0 ? <NoCellar /> : (
         <section className={CARD}>
           <h2 className="font-serif text-subheading">Choose a cellar</h2>
           <div className="mt-md flex flex-wrap gap-sm">
@@ -112,9 +130,12 @@ const NoCellar = () => (
   </section>
 );
 
-/** What could not be shown, and the way to ask again. */
-export function Failed({ words, onRetry }: { words: string; onRetry: () => void }) {
+/** What could not be shown, and the way to ask again. With `onCancel` it stands in for something the person opened, so it takes the focus and has a way back. */
+export function Failed({ words, onRetry, onCancel }: { words: string; onRetry: () => void; onCancel?: () => void }) {
   const box = useRef<HTMLDivElement>(null);
+  const reason = useRef<HTMLParagraphElement>(null);
+  const opened = onCancel !== undefined;
+  useEffect(() => { if (opened) reason.current?.focus(); }, [opened]);
   /** All of this goes while it is asked again, so the part of the page around it takes the focus. */
   function again() {
     box.current?.closest<HTMLElement>('[tabindex="-1"]')?.focus({ preventScroll: true });
@@ -122,8 +143,11 @@ export function Failed({ words, onRetry }: { words: string; onRetry: () => void 
   }
   return (
     <div ref={box} className={`${CARD} grid justify-items-start gap-md`}>
-      <p role="alert" className="w-full rounded-md bg-risk-wash p-sm text-control text-risk-ink">{words}</p>
-      <PressButton onClick={again}>Try again</PressButton>
+      <p ref={reason} tabIndex={-1} role="alert" className="w-full rounded-md bg-risk-wash p-sm text-control text-risk-ink outline-none">{words}</p>
+      <div className="flex flex-wrap gap-sm">
+        <PressButton onClick={again}>Try again</PressButton>
+        {onCancel ? <PressButton onClick={onCancel}>Cancel</PressButton> : null}
+      </div>
     </div>
   );
 }
