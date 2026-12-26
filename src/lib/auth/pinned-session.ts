@@ -37,8 +37,8 @@ export async function pinSession(): Promise<PinnedSession | NoSession> {
     isSessionEnded(error) && (status === null || (status >= 400 && status < 500 && status !== 408 && status !== 429));
   const { client, persistSessionCookies } = await createVerifiedSessionClient(send);
   const pin = async (reading: () => Promise<{ data: { session: { access_token: string } | null }; error: AuthFailure | null }>): Promise<PinnedSession | (NoSession & { tokenRefused?: boolean })> => {
-    // The client returns every failure of Auth's that it can read. It throws for a cookie it can't decode or renew from,
-    // which it finds out without asking, and for an answer that is not an object.
+    // A cookie the client can't decode or renew from can throw before Auth is asked.
+    // Once asked, an exception alone cannot prove the sign-in is over.
     status = null;
     const read = await reading().catch((error: AuthFailure) => ({ unreadable: error }));
     if ("unreadable" in read) return { ended: status === null, error: read.unreadable };

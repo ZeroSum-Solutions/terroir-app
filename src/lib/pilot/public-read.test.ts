@@ -150,7 +150,10 @@ describe("someone with a session cookie", () => {
     const { cookie } = await yes();
     await signInAs(alice);
     breakIt();
+    const before = jar.getAll();
     expect(await open(cookie)).toEqual({ status: 503, body: { message: "We can't show this right now. Try again in a moment." } });
+    expect(jar.getAll()).toEqual(before);
+    expect(asked().some((what) => what.startsWith("POST logout"))).toBe(false);
     expect(noteFailure).toHaveBeenCalledOnce();
     expect(asked()).not.toContain(PUBLIC);
   });

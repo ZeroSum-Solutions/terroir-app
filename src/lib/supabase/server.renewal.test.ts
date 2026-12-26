@@ -42,6 +42,15 @@ describe.each(Object.entries(clients))("a sign-in that is due for renewal, read 
     }
   });
 
+  it.each([["an empty object", {}], ["null", null], ["a string", "invalid"]] as const)(
+    "keeps the cookie when a successful renewal returns %s",
+    async (_what, body) => {
+      expect(await read(() => Response.json(body))).toEqual({ user: null, status: 500 });
+      expect(written).toEqual([]);
+      expect(signedInCookie()).toBe(true);
+    },
+  );
+
   it("still removes the cookie when Auth says the sign-in is over", async () => {
     const older = () => Response.json({ code: 400, error_code: "refresh_token_not_found", msg: "refused" }, { status: 400 });
     for (const reply of [older, ...["refresh_token_not_found", "refresh_token_already_used", "session_not_found", "session_expired"].map((code) => refusal(400, code))]) {

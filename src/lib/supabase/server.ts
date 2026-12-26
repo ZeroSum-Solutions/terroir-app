@@ -1,5 +1,6 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { z } from "zod";
 import type { Database } from "@/types/database";
 import { authAnswerCode, isSessionEnded } from "@/lib/auth/session-http";
 import { requireSupabasePublicConfig } from "@/lib/supabase/config";
@@ -15,6 +16,12 @@ import { sessionCookieOptions } from "@/lib/supabase/session-cookies";
  */
 type SessionCookie = { name: string; value: string; options: CookieOptions };
 
+const renewal = z.object({
+  access_token: z.string().min(1),
+  refresh_token: z.string().min(1),
+  expires_in: z.number().positive(),
+});
+
 /**
  * The Auth client drops its session for almost any renewal that fails, whoever answered it, and would then delete the
  * sign-in cookie of someone who is still signed in. This notes whether the last renewal failed without Auth's own word
@@ -26,7 +33,17 @@ function watchRenewals(send: typeof fetch) {
     if (!/\/auth\/v1\/token\?grant_type=refresh_token$/.test(input instanceof Request ? input.url : String(input))) return send(input, init);
     undecided = true;
     const response = await send(input, init);
-    undecided = !response.ok && !isSessionEnded({ status: response.status, code: await authAnswerCode(response.clone()) });
+    if (response.ok) {
+      // Auth JS treats {} as a missing session and rejects an internal promise on null.
+      // Report a service failure without retrying a possibly rotated refresh token.
+      const body: unknown = await response.clone().json().catch(() => null);
+      if (!renewal.safeParse(body).success) {
+        return Response.json({ message: "Invalid session renewal" }, { status: 500 });
+      }
+      undecided = false;
+    } else {
+      undecided = !isSessionEnded({ status: response.status, code: await authAnswerCode(response.clone()) });
+    }
     return response;
   };
   return { transport, undecided: () => undecided };
