@@ -15,16 +15,21 @@ export const CORNER_NAMES = ["top left", "top right", "bottom right", "bottom le
 /** For a photo that nobody has fitted yet: a little inside its edges, where every corner can be seen. */
 export const START: Corners = [{ x: 1_000, y: 1_000 }, { x: 9_000, y: 1_000 }, { x: 9_000, y: 9_000 }, { x: 1_000, y: 9_000 }];
 
-/**
- * The view of the grid from where the photo was taken: `across` and `down` run from 0 to 1 over the unit as you face it, and what is
- * further away comes out smaller. It is the one projective map that takes the corners of a square to these four.
- */
-export function onPhoto([a, b, c, d]: Corners): (across: number, down: number) => Point {
+/** How fast the unit goes away from where the photo was taken, along its rows and down its side. */
+function depth([a, b, c, d]: Corners): [number, number] {
   const from = (one: Point, other: Point) => ({ x: one.x - other.x, y: one.y - other.y });
   const [right, below, rest] = [from(b, c), from(d, c), from(from(a, b), from(d, c))];
   // Never 0: `canHoldGrid` refuses a shape whose corners don't turn.
   const turn = right.x * below.y - right.y * below.x;
-  const [g, h] = [(rest.x * below.y - rest.y * below.x) / turn, (right.x * rest.y - right.y * rest.x) / turn];
+  return [(rest.x * below.y - rest.y * below.x) / turn, (right.x * rest.y - right.y * rest.x) / turn];
+}
+/**
+ * The view of the grid from where the photo was taken: `across` and `down` run from 0 to 1 over the unit as you face it, and what is
+ * further away comes out smaller. It is the one projective map that takes the corners of a square to these four.
+ */
+export function onPhoto(corners: Corners): (across: number, down: number) => Point {
+  const [a, b, , d] = corners;
+  const [g, h] = depth(corners);
   return (across, down) => {
     const far = 1 + g * across + h * down;
     const along = (axis: "x" | "y") => (a[axis] + (b[axis] * (1 + g) - a[axis]) * across + (d[axis] * (1 + h) - a[axis]) * down) / far;
@@ -56,6 +61,21 @@ export function spotsOn(rows: readonly Row[], corners: Corners, height: number):
       return { row: index + 1, column, ...middle, size };
     });
   });
+}
+
+/** The opening under a point on the photo: the same view the other way round. There is none beside the unit, or where the row has a gap. */
+export function openingAt(rows: readonly Row[], corners: Corners, { x, y }: Point): Opening | null {
+  const [a, b, , d] = corners;
+  const [g, h] = depth(corners);
+  const [right, below] = [{ x: b.x * (1 + g) - a.x - g * x, y: b.y * (1 + g) - a.y - g * y }, { x: d.x * (1 + h) - a.x - h * x, y: d.y * (1 + h) - a.y - h * y }];
+  const turn = right.x * below.y - right.y * below.x;
+  const [across, down] = [((x - a.x) * below.y - (y - a.y) * below.x) / turn, (right.x * (y - a.y) - right.y * (x - a.x)) / turn];
+  if (!(across >= 0 && across < 1 && down >= 0 && down < 1)) return null;
+  let left = down * rows.reduce((sum, row) => sum + row.height, 0);
+  const index = rows.findIndex(({ height }) => (left -= height) < 0);
+  if (index < 0) return null;
+  const column = Math.floor(across * rows[index].columns) + 1;
+  return rows[index].missing.includes(column) ? null : { row: index + 1, column };
 }
 
 const between = (value: number, least: number, most: number) => Math.min(Math.max(value, least), most);
