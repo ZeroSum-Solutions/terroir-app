@@ -112,12 +112,11 @@ export function useMe() {
   /** Every part of the page asks again, so one that also got no answer does not stay behind. */
   const checkAgain = useCallback(() => {
     setLoad((previous) => previous.kind === "unavailable" ? { kind: "loading" } : previous);
-    // A page that only waits for the answer stays, and with it the focus.
-    hadFocus.current = load.kind === "unavailable" && document.activeElement !== document.body;
+    hadFocus.current = document.activeElement !== document.body;
     asking.current = true;
     recheckAccount();
     asking.current = false;
-  }, [load.kind]);
+  }, []);
 
   /**
    * Something worked for the person on screen. Pass `takesFocus` when that took away the part they were using, and
@@ -135,12 +134,14 @@ export function useMe() {
   const state: Load = past ? { kind: "loading" } : load;
   const held = state.kind === "signed-in" ? heldBy(state.confirmed, session.checks) : null;
   useRetryOnReconnect(state.kind === "unavailable" || (held !== null && held.message !== null), checkAgain);
-  // The button that asked again went with its page. The next press of Tab goes on in this page, and not at the top of the shell.
+  // The button to ask again went, also when the connection came back before it was pressed. The next press of Tab goes on in this
+  // page, and not at the top of the shell.
+  const isShown = state.kind !== "loading" && held === null;
   useEffect(() => {
-    if (!hadFocus.current || state.kind === "loading") return;
+    if (!hadFocus.current || !isShown) return;
     hadFocus.current = false;
     if (document.activeElement === document.body) document.getElementById("pilot-content")?.focus({ preventScroll: true });
-  }, [state.kind]);
+  }, [isShown]);
   return {
     state, held, refresh, checkAgain, done,
     said: said && (said.sure || (state.kind === "signed-in" && held === null)) ? said : null,

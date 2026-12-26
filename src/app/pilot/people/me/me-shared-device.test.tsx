@@ -51,6 +51,21 @@ describe("whose page it is", () => {
     expect(field(page, "displayName").value).toBe("Ada Example");
   });
 
+  it("keeps the focus in the page when the connection comes back and takes the button away that had it", async () => {
+    const content = document.body.appendChild(Object.assign(document.createElement("div"), { id: "pilot-content", tabIndex: -1 }));
+    const page = await open();
+    for (const [before, during, after] of [[null, "Try again", content], [null, null, document.body], ["displayName", "Clear what I typed", "displayName"]] as const) {
+      act(() => { if (before) field(page, before).focus(); else (document.activeElement as HTMLElement).blur(); });
+      server.onRead = offline;
+      await backToTab();
+      act(() => { if (during) button(page, during).focus(); });
+      server.onRead = passOn;
+      await act(async () => { window.dispatchEvent(new Event("online")); });
+      expect(document.activeElement).toBe(typeof after === "string" ? field(page, after) : after);
+    }
+    content.remove();
+  });
+
   it("keeps no sent words once the page is left, and shows none to the next person", async () => {
     const page = await open();
     await type(page, "Typed by Ada");

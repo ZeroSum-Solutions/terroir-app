@@ -1,9 +1,11 @@
 import { act, createElement, useState, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { FakeSafety } from "@/domains/pilot/safety/fake";
+import type { SafetyRequest } from "@/domains/pilot/safety/port";
 import { cleanup, click, mount } from "@/test/render";
 import { PersonClient } from "./person-client";
-import { as, backToTab, button, installPeopleServer, member, said, server, sessionChanged, visible } from "./people.test-helper";
+import { as, backToTab, button, installPeopleServer, later, member, said, server, sessionChanged, visible, type Member } from "./people.test-helper";
 
 /** The page of one person when it is not known, or no longer true, who reads it. The Report and Block sheets are the real ones. */
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
@@ -59,23 +61,105 @@ it("says that something may not have been saved when the sign-in ends, and not t
   expect(said(visitor).join()).not.toContain(OVER);
 });
 
-it("closes an open sheet when nobody can tell who is here, because it would block the way on, and keeps what was typed", async () => {
+/** The Safety lane's own route, which answers from its fake once `answer` is let go. */
+function safetyRoute(people: Member[]) {
+  const safety = new FakeSafety(), answer = later(), others = vi.mocked(fetch).getMockImplementation()!;
+  people.forEach(({ account, memberId }, at) => safety.join({ accountId: account, memberId, handle: `person_${at}`, displayName: `Person ${at}` }));
+  vi.mocked(fetch).mockImplementation(async (address, init) => {
+    if (address !== "/api/pilot/safety") return others(address, init);
+    await answer.wait;
+    const sent = await safety.as(server.account).run(JSON.parse(String(init!.body)) as SafetyRequest);
+    return sent.ok ? Response.json(sent.value) : Response.json({ code: sent.refusal }, { status: 409 });
+  });
+  return answer;
+}
+const sheet = (page: Element) => page.querySelector("dialog");
+const inSheet = (page: Element, name: string) => [...sheet(page)!.querySelectorAll("button")].find((one) => one.textContent === name)!;
+
+it("puts an open sheet aside when nobody can tell who is here, because it would block the way on, and brings it back as it was", async () => {
   const { page } = await open();
   await click(report(page));
-  const note = () => page.querySelector("textarea");
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(note(), "An invented note");
-  await act(async () => { note()!.dispatchEvent(new Event("input", { bubbles: true })); });
+  const note = page.querySelector("textarea")!;
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(note, "An invented note");
+  await act(async () => { note.dispatchEvent(new Event("input", { bubbles: true })); });
+  // While the page only checks who is here, the sheet stays: that is over in a moment.
+  const check = later();
+  server.onRead = async (reply) => { await check.wait; return reply(); };
+  await backToTab();
+  expect([visible(page).includes("Checking your account"), sheet(page)!.open]).toEqual([true, true]);
+  await check.release();
   server.onRead = fault;
   await backToTab();
-  expect([page.querySelector("dialog"), visible(page)]).toEqual([null, expect.stringContaining("Try again")]);
+  for (let press = 0; press < 2; press += 1) {
+    expect([sheet(page)!.open, visible(page)]).toEqual([false, expect.stringContaining("Try again")]);
+    await click(button(page, "Try again"));
+  }
+  server.onRead = passOn;
+  const opens = vi.spyOn(HTMLDialogElement.prototype, "showModal");
+  await click(button(page, "Try again"));
+  expect([sheet(page)!.open, page.querySelector("textarea")!.value]).toEqual([true, "An invented note"]);
+  // Once: from here on it is as open or as closed as its own part says.
+  await backToTab();
+  expect(opens).toHaveBeenCalledTimes(1);
+  // The browser may close it by itself, and then its part is told again.
+  await act(async () => { sheet(page)!.close(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(sheet(page)).toBeNull();
+});
+
+it.each([
+  ["Block or mute", "Block", "Blocking…", "You don’t see each other while you’re signed in."],
+  ["Report", "Send report", "Sending…", "A moderator will look at it."],
+])("leaves the way on free also while something is being sent, and then shows its answer: %s", async (opener, send, sending, words) => {
+  const { ada, bo, page } = await open();
+  const answer = safetyRoute([ada, bo]);
+  await click([...page.querySelectorAll("button")].find((one) => one.textContent === opener)!);
+  const reason = page.querySelector<HTMLInputElement>("dialog input[type=radio]");
+  if (reason) await click(reason);
+  await click(inSheet(page, send));
+  expect(inSheet(page, sending).disabled).toBe(true);
+  server.onRead = fault;
+  await backToTab();
+  expect(sheet(page)!.open).toBe(false);
+  await answer.release();
+  expect([sheet(page)!.open, visible(page)]).toEqual([false, expect.stringContaining("Try again")]);
   server.onRead = passOn;
   await click(button(page, "Try again"));
-  expect(title(page)).toBe("Bo Example");
+  expect([sheet(page)!.open, sheet(page)!.textContent]).toEqual([true, expect.stringContaining(words)]);
+});
+
+it("doesn't bring a sheet back to someone else, and tells them that what was sent may be lost", async () => {
+  const { page } = await open();
   await click(report(page));
-  expect(note()!.value).toBe("An invented note");
-  // While the page only checks who is here, the sheet stays: that is over in a moment.
+  server.onRead = fault;
   await backToTab();
-  expect(note()!.value).toBe("An invented note");
+  server.account = (await member("cy_example", "Cy Example")).account;
+  server.onRead = passOn;
+  const opens = vi.spyOn(HTMLDialogElement.prototype, "showModal");
+  await click(button(page, "Try again"));
+  expect([title(page), sheet(page), opens.mock.calls, said(page)]).toEqual(["Bo Example", null, [], ["Someone else is signed in here now. If you just sent something from this page, it may not have been saved."]]);
+  await backToTab();
+  expect(said(page)).toHaveLength(1);
+});
+
+it("gives the browser a place in the page to put the focus back when the sheet closes", async () => {
+  const { page } = await open();
+  expect(document.activeElement).toBe(document.body);
+  let from: Element | null = null;
+  vi.spyOn(HTMLDialogElement.prototype, "showModal").mockImplementation(function (this: HTMLDialogElement) { from = document.activeElement; this.setAttribute("open", ""); });
+  // A browser gives no focus to what is in a closed sheet, because that isn't drawn. jsdom does.
+  const { focus } = HTMLElement.prototype;
+  vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (this: HTMLElement, options) { if (!this.closest("dialog:not([open])")) focus.call(this, options); });
+  const elsewhere = document.body.appendChild(document.createElement("button"));
+  await click(report(page));
+  for (const at of [null, "Try again", elsewhere]) {
+    server.onRead = fault;
+    await backToTab();
+    act(() => { if (at === null) (document.activeElement as HTMLElement).blur(); else (typeof at === "string" ? button(page, at) : at).focus(); });
+    server.onRead = passOn;
+    await online();
+    if (at === elsewhere) expect(from).toBe(elsewhere); else expect([from === document.body, page.contains(from)]).toEqual([false, true]);
+  }
+  elsewhere.remove();
 });
 
 it("comes back by itself with the connection, for a member whose page is covered", async () => {

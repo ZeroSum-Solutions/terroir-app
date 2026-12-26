@@ -20,7 +20,7 @@ import { PanelBoundary } from "../shell/panel-boundary";
 import { PersonPanels } from "../shell/person-panels";
 import { FailedRead } from "./failed-read";
 import { readPerson, signInTo } from "./people-api";
-import { useFocusTrail } from "./use-focus-trail";
+import { focusIsFree, useFocusTrail } from "./use-focus-trail";
 import { SaidLine, useMe, whileUnknown } from "./use-me";
 import { useWhoAgain } from "./use-who-again";
 
@@ -28,29 +28,57 @@ const PEOPLE = "/pilot/people", ME = "/pilot/people/me", JOIN = "/pilot/people/j
 /** The server answers an account that is turned off as it answers a visitor. */
 type Reader = Extract<ReturnType<typeof useMe>["state"], { kind: "visitor" | "turned-off" | "signed-in" }>;
 
-/** For a page whose reader was signed in a moment ago. Anyone may read it, so it says nothing about them. */
-const SIGN_IN_OVER = { tone: "risk", takesFocus: false, fresh: false, text: "Nobody is signed in here any more. If you just sent something from this page, it may not have been saved." } as const;
+/** For a page whose reader went a moment ago. Anyone may read it now, so it says nothing about them. */
+const isOver = (what: string) => ({ tone: "risk", takesFocus: false, fresh: false, text: `${what} If you just sent something from this page, it may not have been saved.` }) as const;
+const SIGN_IN_OVER = isOver("Nobody is signed in here any more."), READER_CHANGED = isOver("Someone else is signed in here now.");
 
 /** One person's page, for a visitor too. The server decides what the reader gets, and this shows that and no more. A null `id` is a broken link. */
 export function PersonClient({ id }: { id: string | null }) {
-  const page = useMe(), trail = useFocusTrail(), content = useRef<HTMLDivElement>(null), checked = useRef<Reader | null>(null);
+  const page = useMe(), trail = useFocusTrail(), checked = useRef<Reader | null>(null);
   const { state } = page;
-  const [wasIn, setWasIn] = useState(false);
-  if (state.kind === "signed-in" && !wasIn) setWasIn(true);
-  // An open sheet takes every press, also from the button that tries again. Closed, it keeps what was typed.
-  const stuck = page.held !== null && page.held.message !== null;
-  useEffect(() => { if (stuck) content.current?.querySelectorAll("dialog").forEach((sheet) => sheet.close()); }, [stuck]);
+  /** Who was signed in here last, and whether somebody else was before them. */
+  const [last, setLast] = useState<{ accountId: string; second: boolean } | null>(null);
+  if (state.kind === "signed-in" && state.me.accountId !== last?.accountId) setLast({ accountId: state.me.accountId, second: last !== null });
+  const over = last && (state.kind === "visitor" ? SIGN_IN_OVER : state.kind === "signed-in" && last.second ? READER_CHANGED : null);
+  const content = useSheetsAside(page.held === null ? "shown" : page.held.message === null ? "asking" : "stuck");
   // Another person starts afresh. Another reader does too, because the page goes away until it is known who they are, and so
   // does one who joined or left meanwhile.
   const myId = state.kind === "signed-in" && state.me.state === "joined" ? state.me.profile.memberId : null;
   return (
     <div ref={content} tabIndex={-1} className="outline-none" {...trail}>
-      {state.kind === "visitor" && wasIn ? <div className="mb-md"><SaidLine said={SIGN_IN_OVER} /></div> : null}
+      {over ? <div className="mb-md"><SaidLine said={over} /></div> : null}
       {state.kind === "visitor" || state.kind === "turned-off" ? <Person key={id} id={id} reader={state} checkedRef={checked} sure />
         : state.kind === "signed-in" ? <HeldScreen held={page.held} onRetry={page.checkAgain}><Person key={`${id} ${myId}`} id={id} reader={state} checkedRef={checked} sure={page.held === null} /></HeldScreen>
           : <><Head name="Profile" />{whileUnknown(page)}</>}
     </div>
   );
+}
+
+/**
+ * An open sheet takes every press, also one on the button that tries again. So the sheets go while that button is the way on,
+ * and come back with the page. They aren't told: one that is still sending would open again at once, and one that has an answer
+ * would drop it unread. Put the ref on the element around them.
+ */
+function useSheetsAside(page: "shown" | "asking" | "stuck"): RefObject<HTMLDivElement | null> {
+  const around = useRef<HTMLDivElement>(null), aside = useRef<HTMLDialogElement[]>([]);
+  useEffect(() => {
+    const part = around.current!;
+    if (page === "shown") {
+      const back = aside.current.filter((sheet) => sheet.isConnected);
+      aside.current = [];
+      // The browser gives the focus back to this when the sheet closes. The button that opened it is forgotten.
+      if (back.length > 0 && focusIsFree()) part.focus({ preventScroll: true });
+      for (const sheet of back) sheet.showModal();
+    }
+    if (page !== "stuck") return;
+    const unheard = (event: Event) => event.stopPropagation();
+    part.addEventListener("close", unheard, true);
+    const open = [...part.querySelectorAll<HTMLDialogElement>("dialog[open]")];
+    aside.current = [...aside.current, ...open];
+    for (const sheet of open) sheet.close();
+    return () => part.removeEventListener("close", unheard, true);
+  }, [page]);
+  return around;
 }
 
 function Head({ name, children }: { name: string; children?: ReactNode }) {
