@@ -1,0 +1,105 @@
+import { randomUUID } from "node:crypto";
+
+import { z } from "zod";
+
+import {
+  AGE_RULE, createAccountSchema, isReservedHandle, MEMBER_CONSENT, MEMBER_MARK, type JoinPort, type PeopleCommand,
+} from "@/domains/pilot/people/port";
+import { endOwnSession } from "@/lib/auth/pinned-session";
+import { classifyAuthError } from "@/lib/auth/session-http";
+import { createStatelessAuthClient } from "@/lib/auth/stateless-client";
+import { reportFailure } from "@/lib/observability/failure-report";
+import { createServiceRoleClient } from "@/lib/supabase/service-role";
+import { joinWith } from "./member";
+import { callsAs, callsWith } from "./people-calls";
+import { callPeople, pause, PeopleUnavailable } from "./people-rpc";
+
+type Form = Extract<PeopleCommand, { kind: "create_account" }>;
+type ServerClient = NonNullable<ReturnType<typeof createServiceRoleClient>>;
+/** Has work go on after the answer was sent. */
+type Later = (work: Promise<void>) => void;
+
+/**
+ * When the answer goes out, whatever was found by then. Making an account takes longer than finding that the email is in
+ * use, so an answer sent when the work is done would tell the two apart. A slow server finishes the work after it.
+ */
+export const ANSWER_AFTER_MS = 1500;
+/** What Auth says about an address it doesn't take, whether anyone uses it or not. */
+const BAD_EMAIL = new Set(["validation_failed", "email_address_invalid"]);
+
+function problemWith({ age, consent, handle }: Form) {
+  if (age.ruleVersion !== AGE_RULE.version || consent.version !== MEMBER_CONSENT.version) return "PEOPLE_RULES_CHANGED";
+  if (!age.oldEnough) return "PEOPLE_AGE_NEEDED";
+  if (!consent.agreed) return "PEOPLE_CONSENT_NEEDED";
+  return isReservedHandle(handle) ? "PEOPLE_HANDLE_RESERVED" : null;
+}
+
+/** When the email is in use, nothing about that account is read, tried or changed. */
+async function makeAccount(server: ServerClient, { email, password }: Form): Promise<{ id: string } | "in_use" | "bad_email"> {
+  const id = randomUUID();
+  // Committed before Auth adds the account: the sign-up trigger looks for this row, and makes a restaurant without it.
+  const announced = await callPeople(callsWith(server), "open_member_signup", { p_account_id: id }, z.null())
+    .catch((cause: unknown) => { throw new PeopleUnavailable("sign-up was not announced", { cause, nothingDone: true }); });
+  if (!announced.ok) throw new PeopleUnavailable("sign-up was not announced", { nothingDone: true });
+  // Mail is off, so no message can prove the email. Auth lets nobody sign in without this flag; the mark says what it is worth.
+  const make = () => server.auth.admin.createUser({ id, email, password, email_confirm: true, app_metadata: { [MEMBER_MARK]: true } });
+  let made = await make();
+  // Of two forms with one email at the same moment, Auth answers the second with a fault of its own. Asked again, it knows.
+  if (made.error && classifyAuthError(made.error) === 503) made = await make();
+  const { data, error } = made;
+  if (error?.code === "email_exists") return "in_use";
+  if (BAD_EMAIL.has(error?.code ?? "")) return "bad_email";
+  if (error) throw new PeopleUnavailable("account was not made", { cause: error });
+  // An Auth server that ignores the id would have made a restaurant account, which must never join as a member's.
+  if (data.user.id !== id) throw new PeopleUnavailable("account has another id");
+  return { id };
+}
+
+/** Joins the new account in a session of its own, which ends here and is handed to nobody. */
+async function joinOnce(id: string, form: Form): Promise<void> {
+  const { data, error } = await createStatelessAuthClient().auth.signInWithPassword({ email: form.email, password: form.password });
+  if (error) throw error;
+  const { access_token: accessToken } = data.session;
+  try {
+    if (data.user.id !== id) throw new PeopleUnavailable("signed in as someone else");
+    const joined = await joinWith(callsAs(accessToken), randomUUID(), form);
+    // A handle that is taken is the person's to change once they sign in. The answer keeps it to itself.
+    if (!joined.ok && joined.code !== "PEOPLE_HANDLE_TAKEN") throw new PeopleUnavailable("joining was refused");
+  } finally {
+    const cause = await endOwnSession(accessToken);
+    if (cause) report(Object.assign(new Error("sign-up session left open", { cause }), { code: "CHECK_SESSION_LEFT_OPEN" }));
+  }
+}
+
+/** The person's answer does not say that something here went wrong, so no response carries it to the record. */
+function report(error: unknown): void {
+  reportFailure({ route: "/api/pilot/people", operation: "POST", status: 500, error });
+}
+
+/**
+ * Makes an account for someone who is signed out. The caller has checked the attempt limit and that nobody is signed in.
+ * Once the form passes, there is one answer, at one moment, for a new email, a used one and a handle that is taken. If
+ * joining fails after the account was made, that is the answer too: the person signs in, and the join page asks for the rest.
+ */
+export function createDoor(later: Later): JoinPort {
+  return {
+    async createAccount(sent) {
+      const { data: form } = createAccountSchema.safeParse(sent);
+      if (!form) return { ok: false, code: "PEOPLE_REQUEST_INVALID" };
+      const problem = problemWith(form);
+      if (problem) return { ok: false, code: problem };
+      const server = createServiceRoleClient();
+      if (!server) throw new PeopleUnavailable("the server's own key is missing", { nothingDone: true });
+      let answered = false;
+      const moment = pause(ANSWER_AFTER_MS).then(() => { answered = true; });
+      const making = makeAccount(server, form);
+      later(making.then(
+        (made) => typeof made === "string" ? undefined : joinOnce(made.id, form).catch(report),
+        (error: unknown) => { if (answered) report(error); },
+      ));
+      if (await Promise.race([making, moment]) === "bad_email") return { ok: false, code: "PEOPLE_REQUEST_INVALID" };
+      await moment;
+      return { ok: true, value: { version: 1, kind: "create_account", next: "sign_in" } };
+    },
+  };
+}
