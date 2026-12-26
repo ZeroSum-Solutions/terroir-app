@@ -10,10 +10,10 @@ import { isAnswered, MissingAnswer, missingAnswer, WORDS, type Missing } from ".
 import { ProfileForm } from "./profile-form";
 
 /** Said in place of a page that went with the sign-in. It tells nothing about the person, because anyone may read it now. */
-const ENDED = { tone: "risk", takesFocus: true, fresh: true, text: "The sign-in ended before we knew if the last change was saved. Sign in again to see what is stored." } as const;
+const ENDED = { tone: "risk", takesFocus: true, fresh: true, text: "The sign-in ended before we knew if everything you sent was saved. Sign in again to see what is stored." } as const;
 
-/** Closing drops everything, so it doesn't matter what was typed or sent here. */
-const CLOSED = { tone: "risk", takesFocus: true, fresh: true, text: "Your profile was closed on another page or device. Nothing you changed here is kept." } as const;
+/** Closing drops everything, so it doesn't matter what was typed or sent here. It stays true beside a new profile. */
+const CLOSED = { tone: "risk", takesFocus: true, fresh: true, text: "Your earlier profile was closed on another page or device. Nothing you changed on it is kept." } as const;
 
 /** A member's own profile: the name, who can see it, and an answer that is missing. Nobody else ever sees this page. */
 export function MeClient() {
@@ -78,7 +78,8 @@ export function MeClient() {
   );
 
   const profile = saved && saved.memberId === me.profile.memberId && saved.profileVersion > me.profile.profileVersion ? saved : me.profile;
-  const someoneElse = (message: string) => { nothingOpen(); page.someoneElse(message); };
+  // What still has no answer stays open: if nobody is signed in now, the page tells them that.
+  const someoneElse = (message: string, unknown: boolean) => { if (!unknown) nothingOpen(); page.someoneElse(message); };
   const shared = { accountId: me.accountId, cleared, onSomeoneElse: someoneElse, onRefresh: page.refresh };
   const unsay = () => { setClosed(false); page.unsay(); };
   function answered(what: Missing) {
@@ -96,7 +97,7 @@ export function MeClient() {
             <MissingAnswer key={missing} missing={missing} hidden={me.consent === "withdrawn"} {...shared}
               onSend={() => { unsay(); setAsked({ memberId: me.profile.memberId, missing }); }} onRefused={() => setAsked(null)} onDone={() => answered(missing)} />
           ) : null}
-          <ProfileForm profile={profile} missing={missing} {...shared} onOpen={setSaving} onSaved={(next) => { setSaved(next); unsay(); page.refresh(); }} />
+          <ProfileForm profile={profile} owes={{ age: !me.ageConfirmed, consent: me.consent !== "given" }} {...shared} onOpen={setSaving} onSaved={(next) => { setSaved(next); unsay(); page.refresh(); }} />
         </div>
       </HeldScreen>
     </div>

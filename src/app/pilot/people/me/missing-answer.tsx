@@ -45,7 +45,9 @@ export function MissingAnswer({ accountId, missing, hidden, cleared, onSend, onR
   onSend: () => void;
   /** Nothing that was sent can have been stored. */
   onRefused: () => void;
-  onDone: () => void; onSomeoneElse: (message: string) => void; onRefresh: () => void;
+  onDone: () => void;
+  /** `unknown`: an earlier answer still has no reply. */
+  onSomeoneElse: (message: string, unknown: boolean) => void; onRefresh: () => void;
 }) {
   const id = useId();
   const form = useRef<HTMLFormElement>(null);
@@ -53,7 +55,7 @@ export function MissingAnswer({ accountId, missing, hidden, cleared, onSend, onR
   const [notice, setNotice] = useState<string | null>(null);
   /** An answer was sent and got no reply. A refusal of a later one doesn't tell what became of it. */
   const [lost, setLost] = useState(false);
-  const { sending, run } = useCommand(accountId, (message) => onSomeoneElse(lost ? `${message} ${STILL_UNKNOWN}` : message));
+  const { sending, run } = useCommand(accountId, (message) => onSomeoneElse(lost ? `${message} ${STILL_UNKNOWN}` : message, lost));
   useRetryOnReconnect(lost, onRefresh);
   useOnClear(cleared, () => { form.current?.reset(); setProblems({}); });
   const words = WORDS[missing];
