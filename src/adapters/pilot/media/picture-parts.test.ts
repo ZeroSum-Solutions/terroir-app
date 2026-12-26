@@ -9,7 +9,7 @@ const text = (words: string) => Buffer.from(words, "latin1");
 const flat = (width: number, height: number) => sharp({ create: { width, height, channels: 3, background: "#800020" } });
 /** Puts bytes into a file at one place. */
 const put = (file: Buffer, at: number, ...more: Buffer[]) => Buffer.concat([file.subarray(0, at), ...more, file.subarray(at)]);
-const cleaned = (answer: ReturnType<typeof jpegParts>) => ("refusal" in answer ? answer.refusal : Buffer.from(answer));
+const cleaned = (answer: ReturnType<typeof jpegParts>) => ("refusal" in answer ? answer.refusal : Buffer.from(answer.bytes));
 
 describe("a JPEG", () => {
   const part = (mark: number, body: Buffer) => Buffer.concat([Buffer.from([0xff, mark, (body.length + 2) >> 8, (body.length + 2) & 255]), body]);
@@ -31,6 +31,8 @@ describe("a JPEG", () => {
     for (const note of [part(0xe0, text("JFIF\0\x01\x01")), part(0xe1, text("Exif\0\0II")), part(0xe2, text("ICC_PROFILE\0\x01\x01")), part(0xee, text("Adobe\0d"))]) {
       expect(cleaned(jpegParts(put(plain, 2, note)))).toEqual(put(plain, 2, note));
     }
+    const profile = put(plain, 2, ...[1, 2, 3].map((n) => part(0xe2, text(`ICC_PROFILE\0${String.fromCharCode(n)}\x03words ${n}`)))); // a long one comes in several parts
+    expect(cleaned(jpegParts(profile))).toEqual(profile);
   });
 
   it("loses comments, notes of other programs and whatever comes after its end, such as a second picture", () => {
@@ -49,6 +51,22 @@ describe("a JPEG", () => {
     expect(cleaned(jpegParts(inNote))).toEqual(inNote);
     expect(cleaned(jpegParts(Buffer.concat([plain, ...Array<Buffer>(99).fill(pass)])))).toEqual(plain);
     expect(JPEG_MAX_PASSES).toBeGreaterThan(20);
+  });
+
+  it("says how many values it holds for each pixel, by its frame and not by its name", async () => {
+    const values = (file: Buffer) => { const answer = jpegParts(file); return "refusal" in answer ? answer.refusal : answer.valuesPerPixel; };
+    const full = await flat(60, 40).jpeg({ progressive: true, chromaSubsampling: "4:4:4" }).toBuffer();
+    const grey = await flat(60, 40).toColourspace("b-w").jpeg().toBuffer();
+    expect([plain, progressive, full, grey].map(values)).toEqual([1.5, 1.5, 3, 1]);
+    const at = full.indexOf(Buffer.from([0xff, 0xc2])) + 11;
+    const sized = (...sizes: number[]) => { const file = Buffer.from(full); sizes.forEach((size, index) => { file[at + index * 3] = size; }); return file; };
+    expect([sized(0x21, 0x11, 0x11), sized(0x22, 0x22, 0x11), sized(0x11, 0x22, 0x22), sized(0x22, 0x22, 0x22)].map(values)).toEqual([2, 2.25, 2.25, 3]);
+    const extended = Buffer.from(plain); // another kind of frame, with the same body
+    extended[plain.indexOf(Buffer.from([0xff, 0xc0])) + 1] = 0xc1;
+    expect(values(extended)).toBe(1.5);
+    expect(values(put(plain, 2, part(0xc4, Buffer.alloc(19, 0x12))))).toBe(1.5); // a table that some cameras write before the frame
+    const frame = full.subarray(at - 11, at + 8);
+    expect([put(plain, 2, frame), put(plain, plain.length - 2, frame)].map(values)).toEqual([3, 1.5]); // the first of two, as the decoder does
   });
 
   it("is followed through stray bytes, filling, marks inside the data and zeros after 0xff", () => {
@@ -84,7 +102,7 @@ describe("a PNG", () => {
     const pale = await sharp({ create: { width: 9, height: 9, channels: 4, background: { r: 1, g: 2, b: 3, alpha: 0.5 } } }).png({ palette: true }).toBuffer();
     expect(pale.includes("PLTE") && pale.includes("tRNS")).toBe(true);
     for (const file of [tagged, pale]) {
-      const kept = Buffer.from(pngParts(file) as Uint8Array);
+      const kept = cleaned(pngParts(file)) as Buffer;
       const about = async (one: Buffer) => { const { width, height, orientation, icc } = await sharp(one).metadata(); return { width, height, orientation, icc }; };
       expect(await about(kept)).toEqual(await about(file));
       expect(await sharp(kept).raw().toBuffer()).toEqual(await sharp(file).raw().toBuffer());
@@ -94,7 +112,7 @@ describe("a PNG", () => {
   });
 
   it("keeps the parts that say how to show the picture", () => {
-    const base = Buffer.from(pngParts(plain) as Uint8Array);
+    const base = cleaned(pngParts(plain)) as Buffer;
     for (const kind of ["PLTE", "tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "eXIf"]) {
       const note = part(kind, Buffer.from([1, 2, 3]));
       expect(cleaned(pngParts(put(base, HEADER_END, note)))).toEqual(put(base, HEADER_END, note));
@@ -121,7 +139,7 @@ describe("a PNG", () => {
   });
 
   it("gives an answer when it is cut off anywhere, or when a part says it is longer than the file", () => {
-    for (let length = 8; length < plain.length; length += 1) expect(pngParts(plain.subarray(0, length))).toBeInstanceOf(Uint8Array);
+    for (let length = 8; length < plain.length; length += 1) expect(cleaned(pngParts(plain.subarray(0, length)))).toBeInstanceOf(Uint8Array);
     const long = Buffer.from(plain);
     long.writeUInt32BE(0xffffffff, HEADER_END);
     expect(cleaned(pngParts(long)).length).toBeLessThanOrEqual(long.length);
