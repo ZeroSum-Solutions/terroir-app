@@ -44,7 +44,7 @@ export function MeClient() {
         <div key={me.accountId} className="grid gap-lg">
           {missing ? (
             <MissingAnswer key={missing} missing={missing} hidden={me.consent === "withdrawn"} {...shared}
-              onDone={(words) => { setGiven({ ...now, read: read!, ...(missing === "age" ? { age: true } : { consent: true }) }); page.done(words, true); page.refresh(); }} />
+              onDone={(words) => { setGiven({ ...now, read: read!, ...(missing === "age" ? { age: true } : { consent: true }) }); page.done(words, { takesFocus: true }); page.refresh(); }} />
           ) : null}
           <ProfileForm profile={profile} ready={missing === null} cleared={cleared} {...shared} onSaved={(next) => { setSaved(next); page.unsay(); page.refresh(); }} />
         </div>

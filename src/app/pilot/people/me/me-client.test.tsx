@@ -388,6 +388,17 @@ describe("whose page it is", () => {
     expect(field(page, "displayName").value).toBe("Typed and not saved");
   });
 
+  it("hides also what it last said on a return to the tab", async () => {
+    const page = await open(() => server.world.outdate(server.account!, "age"));
+    field(page, "country").value = "FR";
+    field(page, "oldEnough").checked = true;
+    await send(page, "Confirm your age");
+    expect(said(page)).toContain("Your age is confirmed.");
+    server.onRead = offline;
+    await backToTab();
+    expect(visible(page)).not.toContain("Your age is confirmed.");
+  });
+
   it("can drop what was typed while it can't be confirmed whose page it is", async () => {
     const page = await open();
     await type(page, "Typed and not saved");
