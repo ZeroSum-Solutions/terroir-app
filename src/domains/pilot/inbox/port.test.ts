@@ -1,47 +1,115 @@
 import { describe, expect, it } from "vitest";
 
+import { MEDIA_MAX_PER_ITEM } from "@/domains/pilot/media/port";
 import {
-  INBOX_PAGE, INBOX_REFUSALS, INBOX_VIEWS, inboxCommandSchema, inboxQuerySchema, inboxRequestSchema, inboxResultSchema, isInboxRefusal, matchesInboxResult, NOTICE_KINDS,
-  type InboxCommand,
+  chatState, INBOX_REFUSALS, INBOX_VIEWS, inboxCommandSchema, inboxQuerySchema, inboxRequestSchema, inboxResultSchema, isInboxRefusal,
+  matchesInboxResult, MESSAGE_MAX, MESSAGE_PHOTOS_MAX, messageSchema, messageTextSchema, nextMessage, NOTICE_KINDS, provesNothingDone,
+  type ChatFacts, type InboxCommand, type Side,
 } from "./port";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const AT = "2026-12-26T12:00:00.000000Z";
-const seen: InboxCommand = { kind: "notices_seen", until: AT };
+const photo = (n: number) => ({ mediaId: id(n), description: null });
+const send: Extract<InboxCommand, { kind: "send" }> = { kind: "send", to: { kind: "member", memberId: id(5) }, text: "Hello", wine: null, photos: [] };
+const COMMANDS: InboxCommand[] = [
+  send, { kind: "accept", chatId: id(7) }, { kind: "leave", chatId: id(7) }, { kind: "delete", messageId: id(8) },
+  { kind: "seen", chatId: id(7), messageId: id(8) }, { kind: "notices_seen", until: AT },
+];
 const accepts = (command: unknown) => inboxCommandSchema.safeParse(command).success;
 
-describe("the command", () => {
-  const request = { version: 1 as const, accountId: id(1), operationKey: id(2), command: seen };
-
-  it("takes a time in UTC, and no word about who is asking", () => {
-    expect(accepts(seen)).toBe(true);
-    for (const until of [undefined, "2026-12-26T12:00:00Z", "2026-12-26T12:00:00.000000+01:00", "now"]) expect(accepts({ ...seen, until })).toBe(false);
-    expect(accepts({ ...seen, memberId: id(5) })).toBe(false);
+describe("commands", () => {
+  it("has an example of every command, and refuses one with a field missing or unknown", () => {
+    expect(COMMANDS.map(({ kind }) => kind)).toEqual(["send", "accept", "leave", "delete", "seen", "notices_seen"]);
+    for (const command of COMMANDS) {
+      expect(accepts(command), command.kind).toBe(true);
+      for (const missing of Object.keys(command)) expect(accepts({ ...command, [missing]: undefined }), `${command.kind} ${missing}`).toBe(false);
+      for (const extra of ["actorId", "from", "senderId"]) expect(accepts({ ...command, [extra]: id(9) }), extra).toBe(false);
+    }
+    const request = { version: 1, accountId: id(1), operationKey: id(2), command: send };
     expect(inboxRequestSchema.safeParse(request).success).toBe(true);
-    for (const wrong of [{ actorId: id(3) }, { accountId: undefined }, { operationKey: undefined }]) expect(inboxRequestSchema.safeParse({ ...request, ...wrong }).success).toBe(false);
+    expect(inboxRequestSchema.safeParse({ ...request, actorId: id(3) }).success).toBe(false);
   });
 
-  it("has an answer that proves the request it belongs to, and no other", () => {
-    for (const outcome of ["done", "unchanged"]) {
-      const result = inboxResultSchema.parse({ version: 1, operationKey: id(2), replayed: false, kind: "notices_seen", outcome });
-      expect(matchesInboxResult(request, result)).toBe(true);
-      expect(matchesInboxResult({ ...request, operationKey: id(3) }, result)).toBe(false);
+  it("sends words, a wine or a photo, and never nothing", () => {
+    const wine = { wineId: id(3), editionId: null };
+    expect(accepts({ ...send, text: null })).toBe(false);
+    for (const something of [{ wine }, { photos: [photo(1)] }, { wine, photos: [photo(1)] }]) expect(accepts({ ...send, text: null, ...something })).toBe(true);
+    // The wine is an id. A name typed by the sender would be a wine that nobody can check.
+    expect(accepts({ ...send, wine: { ...wine, name: "Clos Exemple" } })).toBe(false);
+  });
+
+  it("takes a few different photos, by id", () => {
+    const some = (count: number) => Array.from({ length: count }, (_, index) => photo(index));
+    expect(MESSAGE_PHOTOS_MAX).toBeLessThanOrEqual(MEDIA_MAX_PER_ITEM);
+    expect(accepts({ ...send, photos: some(MESSAGE_PHOTOS_MAX) })).toBe(true);
+    expect(accepts({ ...send, photos: some(MESSAGE_PHOTOS_MAX + 1) })).toBe(false);
+    expect(accepts({ ...send, photos: [photo(1), photo(1)] })).toBe(false);
+  });
+
+  it("goes to a person or to a chat, and to nothing else yet", () => {
+    expect(accepts({ ...send, to: { kind: "chat", chatId: id(7) } })).toBe(true);
+    for (const to of [{ kind: "producer_page", pageId: id(7) }, { kind: "member", chatId: id(7) }, { kind: "chat", chatId: id(7), memberId: id(5) }]) {
+      expect(accepts({ ...send, to })).toBe(false);
     }
+  });
+
+  it("trims words, keeps line breaks, and refuses control characters, broken text and too many", () => {
+    expect(messageTextSchema.parse("  One.\nTwo. ")).toBe("One.\nTwo.");
+    for (const text of ["", " \n ", "a\u0000b", "a\u001bb", "a\u0085b", "a\ud800b", "x".repeat(MESSAGE_MAX + 1)]) expect(messageTextSchema.safeParse(text).success).toBe(false);
+    expect(messageTextSchema.safeParse("x".repeat(MESSAGE_MAX)).success).toBe(true);
+  });
+});
+
+describe("results", () => {
+  const answered = { version: 1, operationKey: id(2), replayed: false };
+  const request = (command: InboxCommand, operationKey = id(2)) => ({ version: 1 as const, accountId: id(1), operationKey, command });
+  const RESULTS = [
+    { ...answered, kind: "send", chatId: id(7), messageId: id(8), at: AT, state: "open" }, { ...answered, kind: "accept", chatId: id(7), outcome: "done" },
+    { ...answered, kind: "leave", chatId: id(7), outcome: "done" }, { ...answered, kind: "delete", messageId: id(8), outcome: "done" },
+    { ...answered, kind: "seen", chatId: id(7), outcome: "done" }, { ...answered, kind: "notices_seen", outcome: "unchanged" },
+  ].map((result) => inboxResultSchema.parse(result));
+
+  it("proves the request it answers, and no other", () => {
+    COMMANDS.forEach((command, asked) => RESULTS.forEach((result, given) => {
+      expect(matchesInboxResult(request(command), result), `${command.kind} ${result.kind}`).toBe(asked === given);
+      expect(matchesInboxResult(request(command, id(3)), result)).toBe(false);
+    }));
+    expect(matchesInboxResult(request({ ...send, to: { kind: "chat", chatId: id(7) } }), RESULTS[0])).toBe(true);
+    expect(matchesInboxResult(request({ ...send, to: { kind: "chat", chatId: id(6) } }), RESULTS[0])).toBe(false);
+    expect(matchesInboxResult(request({ kind: "accept", chatId: id(6) }), RESULTS[1])).toBe(false);
+    expect(matchesInboxResult(request({ kind: "delete", messageId: id(6) }), RESULTS[3])).toBe(false);
   });
 });
 
 describe("what a reader is told", () => {
   const other = { state: "member", memberId: id(5), handle: "vera_01", displayName: "Vera" };
+  const message = { state: "shown", messageId: id(8), mine: false, at: AT, text: "Hello", wine: null, photos: [] };
+  const chat = { chatId: id(7), other, state: "open", at: AT, unread: 1 };
 
-  it("is asked for by view, and answered for a named account", () => {
-    for (const after of [undefined, "a cursor"]) expect(inboxQuerySchema.safeParse({ view: "notices", after }).success).toBe(true);
-    expect(inboxQuerySchema.safeParse({ view: "notices", accountId: id(1) }).success).toBe(false);
-    const answer = { version: 1, accountId: id(1), view: "notices", rows: [], next: null };
-    expect(INBOX_VIEWS.notices.safeParse(answer).success).toBe(true);
-    const row = { noticeId: id(9), kind: "followed", by: other, aboutId: null, opensId: null, at: AT, isNew: true };
-    const rows = (count: number) => INBOX_VIEWS.notices.safeParse({ ...answer, rows: Array(count).fill(row) }).success;
-    expect([rows(INBOX_PAGE), rows(INBOX_PAGE + 1)]).toEqual([true, false]);
-    expect(INBOX_VIEWS.notices.safeParse({ ...answer, accountId: undefined }).success).toBe(false);
+  it("opens a chat with an odd stored text, and never says why a message was removed", () => {
+    expect(messageSchema.safeParse({ ...message, text: "a\u001bb" }).success).toBe(true);
+    const removed = { state: "removed", messageId: id(8), mine: false, at: AT };
+    expect(messageSchema.safeParse(removed).success).toBe(true);
+    for (const extra of [{ text: "Hello" }, { by: "moderator" }, { photos: [] }]) expect(messageSchema.safeParse({ ...removed, ...extra }).success).toBe(false);
+  });
+
+  it("has no word for a request that was turned down", () => {
+    const row = { ...chat, last: message };
+    const parse = (state: string) => INBOX_VIEWS.chats.safeParse({ version: 1, accountId: id(1), view: "chats", rows: [{ ...row, state }], next: null }).success;
+    expect(["open", "waiting", "request", "closed"].every(parse)).toBe(true);
+    expect(["refused", "declined", "blocked", "left"].some(parse)).toBe(false);
+  });
+
+  it("asks for exactly the views it answers, each for a named account", () => {
+    const queries = { counts: {}, chats: {}, requests: {}, chat: { id: id(7) }, with: { id: id(5) }, received: {}, notices: {}, records: {} };
+    expect(Object.keys(queries).sort()).toEqual(Object.keys(INBOX_VIEWS).sort());
+    for (const [view, rest] of Object.entries(queries)) {
+      expect(inboxQuerySchema.safeParse({ view, ...rest }).success, view).toBe(true);
+      expect(inboxQuerySchema.safeParse({ view, ...rest, accountId: id(1) }).success, view).toBe(false);
+    }
+    const counts = { version: 1, accountId: id(1), view: "counts", chats: 1, requests: 0, notices: 100 };
+    expect(INBOX_VIEWS.counts.safeParse(counts).success).toBe(true);
+    expect(INBOX_VIEWS.counts.safeParse({ ...counts, accountId: undefined }).success).toBe(false);
   });
 
   it("names a person in a notice only where the kind does, and gives ids where the kind has them", () => {
@@ -76,6 +144,59 @@ describe("what a reader is told", () => {
       expect(words.toLowerCase()).not.toContain("block");
     }
     expect(isInboxRefusal("toString")).toBe(false);
-    expect(Object.keys(INBOX_REFUSALS)).toEqual(["SETUP_AUTH_REQUIRED", "SETUP_ACTOR_DISABLED", "ACCOUNT_CHANGED", "PEOPLE_NOT_JOINED", "PEOPLE_AGE_NEEDED", "INBOX_REQUEST_INVALID"]);
+  });
+
+  it("knows which refusals leave an earlier try unknown", () => {
+    const unknown = Object.keys(INBOX_REFUSALS).filter((code) => isInboxRefusal(code) && !provesNothingDone(code));
+    expect(unknown).toEqual(["SETUP_AUTH_REQUIRED", "SETUP_ACTOR_DISABLED", "ACCOUNT_CHANGED", "PEOPLE_NOT_JOINED"]);
+    // So none of these may say that nothing was sent.
+    for (const code of unknown) expect(isInboxRefusal(code) && INBOX_REFUSALS[code].message).not.toMatch(/nothing/i);
+  });
+});
+
+describe("the rules of a chat", () => {
+  const yes: Side = { joined: true, left: false }, gone: Side = { joined: true, left: true };
+  const asked: Side = { joined: false, left: false }, no: Side = { joined: false, left: true };
+  const state = (mine: Side, other: Side, more: Partial<ChatFacts> = {}) => chatState({ mine, other, blocked: false, unreachable: false, ...more });
+
+  /** Every pair of sides that can happen. The one who wrote first has always said yes. */
+  it.each<[string, Side, Side, ReturnType<typeof chatState>, ReturnType<typeof nextMessage>, ReturnType<typeof nextMessage>]>([
+    ["both said yes", yes, yes, "open", "same_chat", "same_chat"],
+    ["I wait for an answer", yes, asked, "waiting", "wait", "wait"],
+    ["they said no", yes, no, "waiting", "wait", "wait"],
+    ["they left", yes, gone, "closed", "new_request", "new_request"],
+    ["they ask me", asked, yes, "request", "same_chat", "same_chat"],
+    ["they took their request away", asked, gone, null, "new_request", "new_request"],
+    ["I said no", no, yes, null, "same_chat", "same_chat"],
+    ["I said no and they left", no, gone, null, "new_request", "new_request"],
+    ["I left", gone, yes, null, "new_request", "new_chat"],
+    ["I took my request away", gone, asked, null, "new_request", "new_request"],
+    ["I took my request away and they said no", gone, no, null, "new_request", "new_request"],
+    ["both left", gone, gone, null, "new_request", "new_request"],
+  ])("%s", (_when, mine, other, expected, next, nextToFollower) => {
+    expect(state(mine, other)).toBe(expected);
+    expect(nextMessage({ mine, other, takenBack: false }, false)).toBe(next);
+    expect(nextMessage({ mine, other, takenBack: false }, true)).toBe(nextToFollower);
+    // Somebody who took their first message back may write another first one. Nothing else changes with it.
+    for (const follows of [true, false]) expect(nextMessage({ mine, other, takenBack: true }, follows)).toBe(next === "wait" ? "same_request" : follows ? nextToFollower : next);
+    // A block hides every chat from both.
+    expect(state(mine, other, { blocked: true })).toBeNull();
+  });
+
+  it("looks the same to the one who wrote, whether the other has not answered or said no", () => {
+    for (const more of [{}, { unreachable: true }, { blocked: true }]) expect(state(yes, no, more)).toBe(state(yes, asked, more));
+    for (const mine of [yes, gone]) for (const follows of [true, false]) for (const takenBack of [true, false]) {
+      expect(nextMessage({ mine, other: no, takenBack }, follows)).toBe(nextMessage({ mine, other: asked, takenBack }, follows));
+    }
+  });
+
+  it("starts as a request, unless that person follows the writer", () => {
+    expect(nextMessage(null, false)).toBe("new_request");
+    expect(nextMessage(null, true)).toBe("new_chat");
+  });
+
+  it("closes a chat with somebody who can't be reached, and drops their request", () => {
+    for (const other of [yes, asked, no, gone]) expect(state(yes, other, { unreachable: true })).toBe("closed");
+    expect(state(asked, yes, { unreachable: true })).toBeNull();
   });
 });
